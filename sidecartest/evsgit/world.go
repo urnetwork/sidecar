@@ -92,6 +92,17 @@ type WorldSettings struct {
 	// What git execs as git-remote-ur for a ur:// remote, git's <remote> and <url> appended: the test binary, a
 	// -test.run naming the test that calls RemoteHelper, then "--" (transport.go). Nil serves no ur:// remote.
 	RemoteHelperCommand []string
+	// The repo's kind, in its config row, its gkm group and its evs object: unspecified for a general repo. An agents'
+	// repo's inbox/ takes messages only (§20.4's AgentsInboxGuard).
+	RepoKind protocol.RepoKind
+}
+
+// The repo's kind: the settings', a general repo's where they name none.
+func (self *WorldSettings) repoKind() protocol.RepoKind {
+	if self.RepoKind == protocol.RepoKind_REPO_KIND_UNSPECIFIED {
+		return protocol.RepoKind_REPO_KIND_GENERAL
+	}
+	return self.RepoKind
 }
 
 // A world's defaults: the caller names its HookCommand.
@@ -393,7 +404,7 @@ func (self *World) Jump(d time.Duration) {
 
 // The world's state as the log's next position: the repo's row, its readers, writers and admins.
 func (self *World) publishWithLock() {
-	row := &protocol.AclRepo{RepoId: self.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, OwnerMemberId: self.memberId.Bytes()}
+	row := &protocol.AclRepo{RepoId: self.repoId.Bytes(), Kind: self.settings.repoKind(), OwnerMemberId: self.memberId.Bytes()}
 	for _, adminId := range self.admins {
 		row.Admins = append(row.Admins, &protocol.AclRepoAdminRow{SidecarId: adminId.Bytes()})
 	}
@@ -529,6 +540,9 @@ type DeviceSettings struct {
 	OtherMember bool
 	// A tagged sidecar, a cloud agent's or an enclave's, which no member's row names.
 	Tagged bool
+	// A device with no local tier, as head mode's or a daemon's with no system git: its client registers no mount,
+	// and the device has no Mounts, Mount or daemon, so its git-mode writes go through the bundled git (GIT-M13-03).
+	NoLocalTier bool
 }
 
 // A new device of the world's member that writes the repo, its mount made and running.
@@ -607,6 +621,12 @@ func (self *World) Device(label string, settings *DeviceSettings) *Device {
 	}
 	if first {
 		self.placeRepo(gkmClient, sidecarId)
+	}
+	if settings.NoLocalTier {
+		self.stateLock.Lock()
+		self.devices = append(self.devices, device)
+		self.stateLock.Unlock()
+		return device
 	}
 	directory := shortDirectory(t)
 	device.directory = directory
@@ -704,7 +724,7 @@ func (self *World) placeRepo(gkmClient sidecar.GkmClient, creatorId sidecar.Id) 
 	t := self.t
 	t.Helper()
 	ctx := self.ctx
-	if _, err := gkmClient.CreateGroup(ctx, &sidecar.GkmCreateGroupArgs{RepoId: self.repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL}); err != nil {
+	if _, err := gkmClient.CreateGroup(ctx, &sidecar.GkmCreateGroupArgs{RepoId: self.repoId, Kind: self.settings.repoKind()}); err != nil {
 		t.Fatal(err)
 	}
 	placeBytes, err := (&sidecar.EvsRepoPlace{ClusterId: self.cluster.ClusterId(), CreatorSidecarId: creatorId}).Marshal()
@@ -715,7 +735,7 @@ func (self *World) placeRepo(gkmClient sidecar.GkmClient, creatorId sidecar.Id) 
 		t.Fatal(err)
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
-		RepoId: self.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
+		RepoId: self.repoId.Bytes(), Kind: self.settings.repoKind(), State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
 		Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(),
 	})
 	if err != nil {
