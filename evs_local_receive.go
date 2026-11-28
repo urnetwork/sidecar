@@ -224,7 +224,7 @@ func (self *EvsLocalRepo) objectsWith(ctx context.Context, env []string) (*evsLo
 		return nil, err
 	}
 	return &evsLocalHookObjects{
-		EvsLocalObjects: &EvsLocalObjects{process: process, reader: bufio.NewReaderSize(process.Stdout, 64*1024)},
+		EvsLocalObjects: newEvsLocalObjects(process, self.git.settings),
 		check:           check, checked: bufio.NewReader(check.Stdout),
 	}, nil
 }
