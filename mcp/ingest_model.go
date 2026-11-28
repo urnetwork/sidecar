@@ -33,6 +33,16 @@
 // reaches the receiver anyway, from an exporter a person set up by hand or an earlier install's table not yet
 // removed, is passed over, and an export holding nothing else is refused 401 as one holding no model call.
 // Off unless Ingest.ModelCalls is set: M6's capture, off by default.
+//
+// The gateway's calls (DESIGN-COMPUTE §8.9, §24.8; GW-M12-06): where a harness is set to the local gateway, the gateway
+// writes each call's model_call itself, with the provider's counts and the charge. Before a hook's or telemetry's call
+// is written, the network's gateway is asked whether it answered the call's request id
+// (Sidecar.SessionGatewayHookModelCall): where it did, the hook's call merges with the gateway's, keeping the gateway's
+// counts, so no second entry is written and the call counts once in RECORD.md 13.1's sums; the report still names its
+// source in the run's coverage. The merge is by request id alone, never by time. Where the gateway did not answer it,
+// the call is written as before, and the gateway's recorder counts the run's context_partial gap, that call's context
+// being only what the transcript shows (CTXH's). A network whose gateway recorder does not build recorded no gateway
+// call, so its hooks' calls stand as they are.
 
 package mcp
 
@@ -44,6 +54,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,8 +112,40 @@ func codexModelCall(payload []byte) (*ingestModelCall, bool) {
 	}, true
 }
 
-// A model call as a model_call entry of run's, source hook, each string redacted and cut. The run's lock is held.
+// A network whose gateway records model calls (*sidecar.Sidecar; DESIGN-COMPUTE §8.9, §24.8): whether its gateway
+// answered a hook's or telemetry's request id, counting the run's context_partial gap where it did not.
+type ingestGatewayModelCallNetwork interface {
+	SessionGatewayHookModelCall(ctx context.Context, harness string, runId sidecar.Id, requestId string) (bool, error)
+}
+
+// Whether the network's gateway wrote call's model_call (see the file header): true where its call answered call's
+// request id; false where none did, and where the network records no gateway call here. The run's lock is held.
+func (self *Ingest) gatewayRecordedWithLock(ctx context.Context, run *ingestRun, call *ingestModelCall) bool {
+	gateway, ok := run.network.(ingestGatewayModelCallNetwork)
+	if !ok {
+		return false
+	}
+	seen, err := gateway.SessionGatewayHookModelCall(ctx, run.state.Harness, run.runId, call.requestId)
+	if err != nil {
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[ingest]the gateway's calls do not read, so a hook's call stands as reported: %s", err)
+		}
+		return false
+	}
+	return seen
+}
+
+// A model call as a model_call entry of run's, source hook, each string redacted and cut, unless the gateway wrote the
+// call's model_call already, with which it merges (see the file header). The run's lock is held.
 func (self *Ingest) captureModelCallWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, call *ingestModelCall, coverageSource string) {
+	if self.gatewayRecordedWithLock(ctx, run, call) {
+		// the gateway's model_call is the call's, its counts kept: the report adds only its source to the coverage
+		if coverageSource != "" && !slices.Contains(run.state.Sources, coverageSource) {
+			run.state.Sources = append(run.state.Sources, coverageSource)
+			run.dirty = true
+		}
+		return
+	}
 	text := func(value string) string {
 		redacted := self.redact(ctx, run, redactor, []byte(value))
 		cut, truncated := ingestCut(redacted, self.settings.ModelCallFieldByteCount)

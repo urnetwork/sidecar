@@ -701,7 +701,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	if gateway != nil {
-		if err := startUrDaemonGateway(daemon, gateway, log); err != nil {
+		if err := startUrDaemonGateway(daemon, gateway, settings, log); err != nil {
 			daemon.Close()
 			return err
 		}
