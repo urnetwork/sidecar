@@ -768,6 +768,8 @@ func (self *deviceSealInferSealer) Open(ctx context.Context, repoId Id, purpose 
 	})
 }
 
+// Registers this seal as INFER's inner seal for the cache secret's copies (§6.6), which every Sidecar on a compute leg
+// then constructs at its use.
 func init() {
 	registerInferCacheSealer(newSidecarDeviceSealInferSealer)
 }

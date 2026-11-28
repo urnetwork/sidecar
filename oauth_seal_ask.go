@@ -794,6 +794,8 @@ func (self *DeviceSealKeeper) recordHolds(found [][]byte, complete bool) error {
 	return self.sealer.host.holdReaderKeys(holds)
 }
 
+// Registers the keeper, which every Sidecar on a compute leg then constructs, and its hold on this device's
+// ReaderKeys, which its gkm upkeep then asks before it erases one.
 func init() {
 	registerComputeComponent(deviceSealComponentName, newSidecarDeviceSealKeeper, (*DeviceSealKeeper).Close)
 	registerGkmReaderKeyHold(deviceSealHeld)
