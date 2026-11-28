@@ -202,12 +202,15 @@ func TestEvsWriteAtTipStopsWhenThePathMoves(t *testing.T) {
 	}
 }
 
-// A client with no mount registry has no local tier: EVS_GIT_REF, as §16.2 says; and the effect of a git-mode write
-// runs through WriteAtTip, answering the version Lookup finds.
+// A client with no mount registry has no local tier: it commits through the bundled git, never answering EVS_GIT_REF
+// (Appendix D's §11.11 row, GIT-M13-03; git_push_test.go's TestWriteAtTipWithoutLocalTier holds the write end to end);
+// and the effect of a git-mode write runs through WriteAtTip, answering the version Lookup finds.
 func TestEvsWriteAtTipWithNoLocalTierAndTheEffect(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
-	if _, err := publisher.writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "x", Content: []byte("x"), AgentLabel: "a"}); !errors.Is(err, ErrEvsGitRef) {
-		t.Fatalf("no local tier: %v", err)
+	publisher.writer.server.know("x")
+	written, err := publisher.writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "x", Content: []byte("x"), AgentLabel: "a"})
+	if errors.Is(err, ErrEvsGitRef) || err != nil || written.PathVersion != 1 {
+		t.Fatalf("no local tier: %+v, %v", written, err)
 	}
 	writer := newEvsTestTipWriter(t)
 	writer.land(map[string]string{"a.txt": "zero\n"})

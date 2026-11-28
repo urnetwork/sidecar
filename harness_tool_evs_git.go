@@ -1,7 +1,8 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !ios_extension && !sidecar_http
 
-// The evs tools' reading of the local tier's errors, on the legs that commit git-mode refs through it
-// (evs_local_write.go): its tip moved on every try, or the write changed nothing.
+// The evs tools' reading of WriteAtTip's errors, on the legs that commit git-mode refs, through the local tier
+// (evs_local_write.go) or the bundled git (evs_git_write_at_tip.go): its tip moved on every try, or the write changed
+// nothing. The page Worker's leg, whose WriteAtTip answers EVS_GIT_REF, builds no harness tool.
 
 package sidecar
 
