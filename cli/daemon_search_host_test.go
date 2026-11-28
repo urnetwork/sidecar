@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -136,7 +137,7 @@ func readHostedSearchPage(ctx context.Context, running *sidecar.Sidecar, r *side
 	}
 }
 
-// Startup ingestion, and each ingest a commit cues, syncs the signed reader beside a search. A sync that starts once the
+// Startup ingestion and each ingest a commit cues sync the signed reader beside a search. A sync that starts once the
 // search has opened its scan expires the page, and one still reading leaves the log incomplete, so the search finds
 // neither an index nor a scan and reports the log unbuilt. Under load such a sync outlasts any count of tries, so a try
 // that ends either way waits for the next completed sync of a log the request names, as the record's WatchSyncs reports
@@ -219,7 +220,21 @@ func TestDaemonSearchOpensSignedVaultDocumentsOnTheirWriterRef(t *testing.T) {
 	if d := record.Retention().SearchableDays(vault, sidecar.RecordClassCoordination); d != 1 {
 		t.Fatalf("signed retention policy: %d days", d)
 	}
-	world.net.Clock().Advance(24*time.Hour + time.Second)
+	// The day passes inside a completed sync of the vault, which holds the vault's sync lock, so no sync of it straddles
+	// the move. One that did, an ingest the policy's commit cued, had an evs read in flight across the move and then
+	// waited out a retry on this clock, which nothing moves again, so the vault stayed half read for every later search
+	// (beside a CPU burner). Whichever sync ends first takes the move, and this one returns only once it is done.
+	var moveOnce sync.Once
+	stop := record.WatchSyncs(func(logId sidecar.Id) {
+		if logId == vault {
+			moveOnce.Do(func() { world.net.Clock().Advance(24*time.Hour + time.Second) })
+		}
+	})
+	err = record.Reader().Sync(world.ctx, vault)
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if hits, _ := hostedRecordSearchPage(t, world.ctx, running, request); len(hits) != 0 {
 		t.Fatalf("signed searchable age still exposed: %+v", hits)
 	}
