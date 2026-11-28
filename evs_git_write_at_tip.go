@@ -24,7 +24,9 @@
 //
 // Only a shared branch is written so, as the local tier's: an owned ref answers from its queue, and a tag takes no
 // update past its creation. Each try replays the ref's history into its scratch store: a store kept per repo across
-// calls, on the device's storage (QD-641), is not built (incomplete). A refusal names no path or content (I-13).
+// calls, on the device's storage (QD-641), is not built (incomplete). The scratch store lives under the OS's
+// temporary directory, so a phone's host must point TMPDIR at its own (Android's default is no app's): one over the
+// client's sealed store is not built (incomplete). A refusal names no path or content (I-13).
 //
 // On every leg but the forwarding role's and the page Worker's (GIT-M13-08 brings the page leg). Safe for concurrent
 // use: the tip CAS orders tries against every other publisher of the ref.
