@@ -33,8 +33,8 @@
 // one, and DeviceSealKeeper, on any device that holds the value, seals it one at its next sync (oauth_seal_ask.go).
 // A device keeps the private half of every ReaderKey one of its entries is sealed to (§25.6): its keeper records
 // them at each sync, and its gkm upkeep keeps those keys past ReaderKeyKeepAfterNotAfter until no entry names them
-// (GkmUpkeepArgs.Held), so an entry a device has not yet re-sealed, a read_only device's above all, never stops
-// opening for it. No device drops another's entry for its age: only one of a device no longer consented goes.
+// (GkmUpkeepArgs.Held), so an entry a device has not yet re-sealed never stops opening for it. No device drops
+// another's entry for its age: only one of a device no longer consented goes.
 //
 // The value is in no clear field, error or log line here, and reaches testHookSecret at every seal and open. A
 // DeviceSealer holds no state of its own and is safe for concurrent use; a DeviceSealedSecret is its caller's to guard.

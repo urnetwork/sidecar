@@ -1,9 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // A device's ask for its entries, and the keeper that answers asks (DESIGN-COMPUTE §25.6's row, Q-CONN-15; CONN-M13-01).
-// A device that holds no entry of a value its platform uses, a new device or one whose ReaderKey lapsed, cannot open
-// the value, and no one but a device that holds it can seal it one, since the platform is each device's own word and
-// SidecarRow names none. So it asks:
+// A device that holds no entry of a value its platform uses, a new device or one whose entry names a ReaderKey it no
+// longer keeps, cannot open the value, and no one but a device that holds it can seal it one, since the platform is
+// each device's own word and SidecarRow names none. So it asks (a read_only device, which writes nothing, cannot):
 //
 //	seal_asks/<sidecar id, 32 hex>.json   DeviceSealAsk v1 {format, sidecar_id, platform, reader_key_sha256,
 //	                                      asked_at_ms}, one file a device, versionless where the network's format 2
@@ -34,10 +34,10 @@
 // The hold (§25.6: a device "keeps a ReaderKey's private half while an entry is sealed to it"): each sync records,
 // in the seal's namespace of the network's keychain (deviceSealHoldRecordName), the SHA-256s of this device's
 // ReaderKeys its entries stand sealed to, and gkm's upkeep keeps each of those keys past ReaderKeyKeepAfterNotAfter
-// (GkmUpkeepArgs.Held, through registerGkmReaderKeyHold), so an entry not yet re-sealed, a read_only device's that it
-// cannot re-seal, or one on a device back after weeks away, still opens. A full sync that read every repo replaces
-// the record; any other sync only adds to it, so a repo it could not read keeps the keys it held. The record names
-// only keys this device still keeps.
+// (GkmUpkeepArgs.Held, through registerGkmReaderKeyHold), so an entry not yet re-sealed, as on a device back after
+// weeks away whose upkeep runs before its first sync, still opens. A full sync that read every repo replaces the
+// record; any other sync only adds to it, so a repo it could not read keeps the keys it held. The record names only
+// keys this device still keeps.
 //
 // The value is opened only where the sync has work for it, and held for that repo's step alone. Barriers:
 // oauth_seal.write.before and .after around each conditional write, keyed by the repo's id. Safe for concurrent use:
