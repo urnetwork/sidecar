@@ -700,6 +700,8 @@ barrier mxedge.starttls.before mxedgeservice/service.go
 barrier mxedge.wake_hint.after mxedgeservice/wake_hold.go
 barrier mxedge.wake_hint.before mxedgeservice/wake_hold.go
 barrier mxedge.wake_hold.begin mxedgeservice/wake_hold.go
+barrier oauth_seal.write.after oauth_seal_ask.go
+barrier oauth_seal.write.before oauth_seal_ask.go
 barrier posture.commit.after device/posture_apply.go
 barrier posture.commit.before device/posture_apply.go
 barrier posture.floor.after device/posture_apply.go
@@ -1040,6 +1042,7 @@ secret delegation_reader_seed identity_admission.go
 secret delegation_reader_seed record_secret_match.go
 secret delegation_signing_seed config_authkey.go
 secret delegation_signing_seed identity_admission.go
+secret device_sealed_secret oauth_seal.go
 secret dkim_private_key record_secret_match_components.go
 secret dkim_private_key smtp_dkim_keys.go
 secret dkim_private_key smtp_dkim_rotate.go
@@ -1082,6 +1085,7 @@ secret pushservice.apns_provider_token pushservice/wake_vendor_apns.go
 secret pushservice.fcm_access_token pushservice/wake_vendor_fcm.go
 secret pushservice.fcm_assertion pushservice/wake_vendor_fcm.go
 secret pushservice.fcm_key pushservice/wake_vendor_fcm.go
+secret reader_private_key oauth_seal.go
 secret reader_private_key record_secret_match.go
 secret record_entry_key record_capture.go
 secret record_entry_key record_chain.go
