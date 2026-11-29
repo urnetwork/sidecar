@@ -22,7 +22,8 @@
 //
 // What every mode serves (a hostile issuer the same, below):
 //
-//	discovery   <issuer>/.well-known/openid-configuration (Microsoft's per tenant), and the JWKS of the issuer's ES256 key
+//	discovery   <issuer>/.well-known/openid-configuration (Microsoft's per tenant), and the JWKS of the issuer's
+//	            ES256 key
 //	authorize   the authorization endpoint, which the test drives as the person: SignIn opens an authorization URL in
 //	            the person's browser, the fake's cookie naming what the person does there (FakeOauthConsent: who signs
 //	            in, whatever the login_hint; the scopes left off at the consent screen; a decline or an organization's
@@ -48,13 +49,16 @@
 // answers the next matching requests with an error, touching nothing, or, AfterApplying, after the fake applied them:
 // an answer lost to a 5xx.
 //
+// A client reaches the fake through its DialContext and RootCAs, or through CONN's own egress code with Egress
+// (oauth_egress.go), a sidecar.ServiceEgressDialer.
+//
 // A hostile issuer (FakeOauthIssuerArgs.Hostile) takes any client and any redirect and sends the browser where the
 // consent says, carrying its own code and the iss the consent names, for the mix-up cases (RFC 9700 §4.4); one made
 // Beside another serves on that one's listener under its authority, so one dialer and one pool reach both.
 //
-// Every value is synthetic: .example hosts; client ids, subjects, tenant ids, codes and tokens drawn from the seed and a
-// counter, so one script on one seed and one clock makes the same bytes. Nothing here is Google's or Microsoft's real
-// endpoint or id. Every time is the injected clock's; nothing sleeps: a stop is a barrier the test releases.
+// Every value is synthetic: .example hosts; client ids, subjects, tenant ids, codes and tokens drawn from the seed and
+// a counter, so one script on one seed and one clock makes the same bytes. Nothing here is Google's or Microsoft's
+// real endpoint or id. Every time is the injected clock's; nothing sleeps: a stop is a barrier the test releases.
 //
 // Safe for concurrent use.
 
@@ -663,6 +667,7 @@ type FakeOauthIssuer struct {
 	ownsHttps       bool
 	signingKey      *ecdsa.PrivateKey
 	keyId           string
+	egress          *FakeOauthEgress
 	// microsoft: the tenant a user's args name none of, and the personal accounts' tenant
 	workTenantId     string
 	personalTenantId string
@@ -771,6 +776,7 @@ func NewFakeOauthIssuer(args *FakeOauthIssuerArgs) (*FakeOauthIssuer, error) {
 	}
 	self.signingKey = signingKey
 	self.keyId = hex.EncodeToString(fakeBytes(seed, "oauth kid "+self.Issuer(), 8))
+	self.egress = newFakeOauthEgress(self)
 
 	if args.Beside != nil {
 		self.https = args.Beside.https

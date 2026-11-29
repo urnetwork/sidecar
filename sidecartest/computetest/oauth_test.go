@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -1191,5 +1192,103 @@ func TestFakeOauthIssuerArgs(t *testing.T) {
 	_, keyId := plain.SigningKey()
 	if key, _ := keys[0].(map[string]any); key["kid"] != keyId || key["crv"] != "P-256" || key["alg"] != "ES256" {
 		t.Fatalf("the JWK is %v", key)
+	}
+}
+
+func TestFakeOauthEgressCarriesTheExchange(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	issuer := newTestOauthIssuer(t, &FakeOauthIssuerArgs{Mode: FakeOauthIssuerGoogle, Clock: clock})
+	egress, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Dialer: issuer.Egress(), RootCAs: issuer.RootCAs(), Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := &sidecar.ComputeRoutePolicy{Enabled: true, Egress: sidecar.AclComputeEgressAuto}
+	hosts := []*sidecar.ServiceEgressHost{{Name: FakeGoogleOauthHost, Port: 443}}
+	post := func(session *sidecar.ServiceEgressSession, form url.Values) (int, map[string]any) {
+		request, err := http.NewRequest(http.MethodPost, issuer.TokenEndpoint(), strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response, err := session.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body := map[string]any{}
+		if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, body
+	}
+
+	// a code's exchange through CONN's egress: one exit drawn under auto, the token host resolved through it
+	session, err := egress.Session(&sidecar.ServiceEgressSessionArgs{Policy: policy, Hosts: hosts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		session.Close()
+	})
+	desktop, _ := issuer.Client(FakeOauthPlatformDesktop)
+	redirectUri := "http://127.0.0.1:50201/cb/google"
+	verifier, challenge := testOauthPkce("egress")
+	redirect, err := issuer.SignIn(context.Background(), testOauthAuthorizationUrl(issuer, &testOauthAsk{clientId: desktop.Id, redirectUri: redirectUri, scopes: []string{"openid"}, challenge: challenge, method: "S256"}), &FakeOauthConsent{User: testOauthUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body := post(session, url.Values{"grant_type": {FakeOauthGrantAuthorizationCode}, "client_id": {desktop.Id}, "code": {redirect.Code}, "redirect_uri": {redirectUri}, "code_verifier": {verifier}})
+	if status != http.StatusOK || body["refresh_token"] == nil {
+		t.Fatalf("the exchange through the egress answered %d: %v", status, body)
+	}
+	exit := session.Exit()
+	windows := issuer.Egress().Windows()
+	if exit == nil || len(windows) != 1 || windows[0].Egress != sidecar.AclComputeEgressAuto || windows[0].ClientId != exit.ClientId || !slices.Equal(windows[0].Lookups, []string{FakeGoogleOauthHost}) {
+		t.Fatalf("the exit is %+v and the windows %+v", exit, windows)
+	}
+
+	// the exit leaves: a session that keeps it replaces it, writing the next before its refresh leaves
+	issuer.Egress().ExitLeaves(exit.ClientId)
+	keptExits := make(chan *sidecar.ServiceExit, 4)
+	refreshSession, err := egress.Session(&sidecar.ServiceEgressSessionArgs{
+		Policy: policy,
+		Route:  &sidecar.ServiceRoute{Egress: sidecar.AclComputeEgressAuto, Exit: exit},
+		Hosts:  hosts,
+		KeepExit: func(ctx context.Context, previous *sidecar.ServiceExit, next *sidecar.ServiceExit) (*sidecar.ServiceExit, error) {
+			keptExits <- next
+			return next, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		refreshSession.Close()
+	})
+	if status, body := post(refreshSession, testOauthRefreshForm(desktop.Id, body["refresh_token"].(string))); status != http.StatusOK {
+		t.Fatalf("the refresh through a replaced exit answered %d: %v", status, body)
+	}
+	select {
+	case next := <-keptExits:
+		if next.ClientId == exit.ClientId || len(next.Changes) != 1 || next.Changes[0].Reason != sidecar.ServiceExitReasonGone {
+			t.Fatalf("the replacing exit is %+v", next)
+		}
+	default:
+		t.Fatalf("no replacing exit was written")
+	}
+	windows = issuer.Egress().Windows()
+	if len(windows) != 2 || !slices.Contains(windows[1].Exclude, exit.ClientId) || windows[1].ClientId == exit.ClientId {
+		t.Fatalf("after the exit left the windows are %+v", windows)
+	}
+	// a window resolves nothing the listener does not serve, and dials only the address it answered
+	window, err := issuer.Egress().Session(context.Background(), &sidecar.ServiceEgressDialArgs{Egress: sidecar.AclComputeEgressDirect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := window.Resolve(context.Background(), "elsewhere.example"); !errors.Is(err, ErrFakeHostUnserved) {
+		t.Fatalf("an unserved host resolved: %v", err)
+	}
+	if _, err := window.DialPinned(context.Background(), FakeGoogleOauthHost, 443, nil); !errors.Is(err, sidecar.ErrServiceEgressAddressRefused) {
+		t.Fatalf("a dial to no checked address answered %v", err)
 	}
 }

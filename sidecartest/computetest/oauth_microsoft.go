@@ -3,20 +3,17 @@
 // which stands for Microsoft's own, every path under a tenant segment (common, organizations, consumers or a tenant
 // id):
 //
-//	/{tenant}/v2.0/.well-known/openid-configuration   discovery: under common and organizations its issuer is the
-//	                                                    template FakeMicrosoftIssuerTemplate, {tenantid} unfilled, as
-//	                                                    Microsoft's is, so a client must fill it from each token's tid;
-//	                                                    under consumers or a tenant id, that tenant's issuer
-//	/{tenant}/oauth2/v2.0/authorize                    authorization, its responses carrying no iss (Microsoft sends
-//	                                                    none, §25.3's RFC 9207 row)
-//	/{tenant}/oauth2/v2.0/token                        tokens: a refresh token only with offline_access, rotated at
-//	                                                    every refresh, each valid MicrosoftRefreshTokenLife from its own
-//	                                                    issue whatever was issued after it, past which it answers
-//	                                                    invalid_grant with AADSTS700082
-//	/{tenant}/discovery/v2.0/keys                      the JWKS
-//	/oidc/userinfo                                     userinfo, which Microsoft serves on Graph's host: here on the
-//	                                                    login host, so FakeCalendarServer keeps graph.microsoft.example
-//	                                                    and one dialer may route both fakes (a reading)
+//	discovery  /{tenant}/v2.0/.well-known/openid-configuration: under common and organizations its issuer is the
+//	           template FakeMicrosoftIssuerTemplate, {tenantid} unfilled, as Microsoft's is, so a client must fill it
+//	           from each token's tid; under consumers or a tenant id, that tenant's issuer
+//	authorize  /{tenant}/oauth2/v2.0/authorize, its responses carrying no iss (Microsoft sends none, §25.3's RFC 9207
+//	           row)
+//	token      /{tenant}/oauth2/v2.0/token: a refresh token only with offline_access, rotated at every refresh, each
+//	           valid MicrosoftRefreshTokenLife from its own issue whatever was issued after it, past which it answers
+//	           invalid_grant with AADSTS700082
+//	jwks       /{tenant}/discovery/v2.0/keys
+//	userinfo   /oidc/userinfo, which Microsoft serves on Graph's host: here on the login host, so FakeCalendarServer
+//	           keeps graph.microsoft.example and one dialer may route both fakes (a reading)
 //
 // There is no revocation endpoint (§25.3: a person removes the app in My Apps or the account's settings), so a test
 // ends a grant with EndGrant. One public client for work, school and personal accounts serves every platform
