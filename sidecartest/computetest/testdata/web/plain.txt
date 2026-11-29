@@ -1,0 +1,3 @@
+A plain text fixture.
+
+It has two paragraphs and no markup at all.

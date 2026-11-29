@@ -85,6 +85,12 @@ func schemaGuardRedisFamily(key string) MetadataFamily {
 	return family
 }
 
+// The Redis family key is under, as CheckStores reads a store's keys: what a harness holds a store's keys to rows by,
+// as computetest's holds compute's stores to compute's rows alone (D-CSRV-2).
+func MetadataRedisFamily(key string) MetadataFamily {
+	return schemaGuardRedisFamily(key)
+}
+
 // The family text builds, if it reads as a key at all.
 func schemaGuardClassifyLiteral(text string) (*schemaGuardKeyLiteral, bool) {
 	text = schemaGuardVerbPattern.ReplaceAllString(text, schemaGuardPlaceholder)

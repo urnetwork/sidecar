@@ -1,0 +1,5 @@
+# a commit, nothing changed since
+write a.txt "one\n"
+write dir/b.txt "two\n"
+git add -A
+git commit -q -m first

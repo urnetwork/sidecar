@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Widget API reference</title></head>
+<body>
+<main>
+<h1>Widget API reference</h1>
+<p>The widget service answers JSON over HTTPS. Every request names its widget by id.</p>
+<h2>GET /widgets/{id}</h2>
+<p>Returns one widget.</p>
+<pre><code>curl https://site.example/widgets/42</code></pre>
+<h2>POST /widgets</h2>
+<p>Creates a widget from a JSON body with a <code>name</code> and a <code>size</code>.</p>
+<h3>Errors</h3>
+<ul><li><code>400</code> for a body that does not parse</li><li><code>404</code> for an unknown id</li></ul>
+</main>
+</body>
+</html>

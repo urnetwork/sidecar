@@ -1,0 +1,11 @@
+# a file staged then changed again, one changed only, one added
+write a.txt "one\n"
+write b.txt "two\n"
+git add -A
+git commit -q -m first
+write a.txt "one, staged\n"
+git add a.txt
+write a.txt "one, staged, then changed\n"
+write b.txt "two, changed\n"
+write c.txt "three\n"
+git add c.txt

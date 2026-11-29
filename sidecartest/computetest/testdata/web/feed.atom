@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>The Synthetic Gazette</title>
+<id>urn:example:gazette</id>
+<updated>2026-01-02T03:04:05Z</updated>
+<entry><title>Tide pools after the storm</title><id>urn:example:gazette:1</id><link href="https://site.example/"/><updated>2026-01-02T03:04:05Z</updated></entry>
+</feed>
