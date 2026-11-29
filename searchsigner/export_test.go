@@ -150,13 +150,6 @@ func (self *memorySearchSignerStore) StopReason() int {
 	return int(stop.reason)
 }
 
-// Adds a facilitator's settlement address.
-func (self *memorySearchSignerStore) AddFacilitator(address sidecar.WebSearchAddress) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.facilitatorTimes[address] = sidecartest.DefaultClockStart()
-}
-
 // The stop reasons, as the external tests name them.
 const (
 	TestStopForeignTransfer = int(searchSignerStopForeignTransfer)

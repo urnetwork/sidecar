@@ -70,7 +70,9 @@ func newTestSettleWorld(t testing.TB, start time.Time) *testSettleWorld {
 	base.Fund(computetest.FakeEvmAddress(self.world.Payer()), big.NewInt(1_000_000_000))
 	self.facilitator = computetest.NewFakeEvmKey("settle", "facilitator")
 	self.stranger = computetest.NewFakeEvmKey("settle", "stranger")
-	self.world.Store().AddFacilitator(sidecar.WebSearchAddress(self.facilitator.Address()))
+	if err := self.world.Signer().AddFacilitator(self.ctx, sidecar.WebSearchAddress(self.facilitator.Address())); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := self.world.Signer().Settle(self.ctx); err != nil {
 		t.Fatalf("the first pass: %v", err)
 	}

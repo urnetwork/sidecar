@@ -201,6 +201,13 @@ func (self *SearchSigner) judge(ctx context.Context, transactions []*searchSigne
 	return judgment, nil
 }
 
+// Records a facilitator's settlement address (§21.5's Submitted around the facilitator): what G-SRCH-parallel's load
+// test records, and a review extends when Coinbase adds one, through the operator's command, which CSRV-M13-01's
+// sidecarctl hosts. A settlement whose sender is no recorded address is out of band; with none recorded, every one is.
+func (self *SearchSigner) AddFacilitator(ctx context.Context, address sidecar.WebSearchAddress) error {
+	return self.store.addFacilitator(ctx, address, self.clock.Now())
+}
+
 // The line settlement reads the asset from: the newest policy's, else the last this signer held, so authorizations in
 // flight settle across a policy that drops its search line. nil where it never held one, when nothing was issued.
 func (self *SearchSigner) settleLine() *sidecar.WebSearchPolicyLine {
