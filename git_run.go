@@ -65,6 +65,7 @@ type gitRunOutput struct {
 	details  any
 }
 
+// Adds lines to standard output, each ended by a newline.
 func (self *gitRunOutput) out(lines ...string) {
 	for _, line := range lines {
 		self.stdout.WriteString(line)
@@ -72,6 +73,7 @@ func (self *gitRunOutput) out(lines ...string) {
 	}
 }
 
+// Adds lines to standard error, each ended by a newline.
 func (self *gitRunOutput) err(lines ...string) {
 	for _, line := range lines {
 		self.stderr.WriteString(line)
@@ -99,6 +101,7 @@ type gitUnknownOptionError struct {
 	option string
 }
 
+// The refusal as git's option parser words it: `unknown option` for a long flag, `unknown switch` for a short one.
 func (self *gitUnknownOptionError) Error() string {
 	if strings.HasPrefix(self.option, "--") {
 		return fmt.Sprintf("unknown option `%s'", strings.TrimPrefix(self.option, "--"))
@@ -198,6 +201,7 @@ func gitRunOpen(ctx context.Context, args *GitRunArgs, settings *GitSettings) (*
 	return repository, nil
 }
 
+// init [<remote>]: see git_init.go.
 func gitRunInit(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	remote := ""
 	for arg, ok := rest.next(); ok; arg, ok = rest.next() {
@@ -217,6 +221,7 @@ func gitRunInit(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	return nil
 }
 
+// clone <remote> [<dir>] [--branch <b>] [--sparse <prefix>]: GIT-M13-02's clone, its remote resolved first.
 func gitRunClone(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	url, dir, branch, sparse := "", "", "", ""
 	for arg, ok := rest.next(); ok; arg, ok = rest.next() {
@@ -270,6 +275,8 @@ func gitRunClone(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 	return nil
 }
 
+// status [-s] [-b] [--porcelain[=v1]] [--long]: the long form, or the short one for -s and --porcelain, with the
+// file list in the details.
 func gitRunStatus(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	short, branch, porcelain := false, false, false
 	for arg, ok := rest.next(); ok; arg, ok = rest.next() {
@@ -328,6 +335,7 @@ func gitRunPaths(rest *gitArgs, flag func(arg string) (bool, error)) ([]string, 
 	return paths, nil
 }
 
+// add [-A | -u] [--] [<path>...], or git's hint where nothing is named.
 func gitRunAdd(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	addArgs := &GitAddArgs{}
 	paths, err := gitRunPaths(rest, func(arg string) (bool, error) {
@@ -369,6 +377,7 @@ func gitRunAdd(ctx context.Context, args *GitRunArgs, settings *GitSettings, res
 	return nil
 }
 
+// rm [--cached] [-r] [-f] [--] <path>..., each path removed named as git names it.
 func gitRunRm(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	rmArgs := &GitRmArgs{}
 	paths, err := gitRunPaths(rest, func(arg string) (bool, error) {
@@ -412,6 +421,7 @@ func gitRunRm(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest
 	return nil
 }
 
+// mv <source>... <destination>.
 func gitRunMv(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	paths, err := gitRunPaths(rest, func(arg string) (bool, error) { return false, nil })
 	if err != nil {
@@ -429,6 +439,8 @@ func gitRunMv(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest
 	return repository.Mv(ctx, paths[:len(paths)-1], paths[len(paths)-1])
 }
 
+// commit [-m <message>]... [-a] [--amend] [--allow-empty]: no editor runs, so the message is -m's alone, or an
+// amend's own.
 func gitRunCommit(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	commitArgs := &GitCommitArgs{Committer: args.Committer}
 	for arg, ok := rest.next(); ok; arg, ok = rest.next() {
@@ -490,6 +502,7 @@ func gitRunCommit(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 	return nil
 }
 
+// log [-n <count> | -<count>] [--oneline] [--stat] [--format=<format>] [<rev>] [-- <path>...].
 func gitRunLog(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	logArgs := &GitLogArgs{}
 	revs := []string{}
@@ -573,6 +586,7 @@ func gitRunLog(ctx context.Context, args *GitRunArgs, settings *GitSettings, res
 	return nil
 }
 
+// show [<object>...]: each commit's header and patch, or a blob's bytes, in the order named.
 func gitRunShow(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	objects, err := gitRunPaths(rest, func(arg string) (bool, error) { return false, nil })
 	if err != nil {
@@ -609,6 +623,7 @@ func gitRunShow(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	return nil
 }
 
+// branch [--list], branch <name> [<start>], or branch -d | -D <name>....
 func gitRunBranch(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	deleting, force := false, false
 	names, err := gitRunPaths(rest, func(arg string) (bool, error) {
@@ -706,6 +721,7 @@ func gitRunSwitchTo(ctx context.Context, repository *GitRepository, settings *Gi
 	return nil
 }
 
+// switch [-c] <branch> [<start>].
 func gitRunSwitch(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	create := false
 	names, err := gitRunPaths(rest, func(arg string) (bool, error) {
@@ -740,6 +756,7 @@ func gitRunSwitch(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 	return err
 }
 
+// checkout <branch>, checkout -- <path>..., or checkout <path>, a name no branch takes.
 func gitRunCheckout(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	names, err := gitRunPaths(rest, func(arg string) (bool, error) { return false, nil })
 	if err != nil {
@@ -812,6 +829,7 @@ func gitRunIsBranch(repository *GitRepository, name string) (bool, error) {
 	return false, nil
 }
 
+// restore [--staged | -S] [--worktree | -W] [--] <path>....
 func gitRunRestore(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	staged := false
 	paths, err := gitRunPaths(rest, func(arg string) (bool, error) {
@@ -843,6 +861,7 @@ func gitRunRestore(ctx context.Context, args *GitRunArgs, settings *GitSettings,
 	return err
 }
 
+// reset [--soft | --mixed | --hard] [<rev>], --hard's warning said before anything changes.
 func gitRunReset(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	mode := GitResetMixed
 	revs, err := gitRunPaths(rest, func(arg string) (bool, error) {
@@ -885,6 +904,8 @@ func gitRunReset(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 	return nil
 }
 
+// diff [--staged | --cached] [--stat | --name-only | --name-status] [-U<n>] [--no-renames] [<rev> [<rev>] |
+// <rev>..<rev>] [--] [<path>...]: GIT-M13-04's diff, with its details.
 func gitRunDiff(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	diffArgs := &GitDiffArgs{Context: -1}
 	form := "patch"
@@ -970,6 +991,7 @@ func gitRunDiff(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	return nil
 }
 
+// fetch [origin] [<branch>...]: GIT-M13-02's fetch, each ref it moved named as git names it.
 func gitRunFetch(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	branches, err := gitRunPaths(rest, func(arg string) (bool, error) { return false, nil })
 	if err != nil {
@@ -1006,6 +1028,8 @@ func gitRunFetch(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 	return nil
 }
 
+// push [-u] [origin] [<branch>[:<remote branch>]]: GIT-M13-03's push, a refusal at a stale tip as git's `rejected
+// (fetch first)`.
 func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	pushArgs := &GitPushArgs{RunTainted: args.RunTainted, AgentId: args.AgentId}
 	names, err := gitRunPaths(rest, func(arg string) (bool, error) {

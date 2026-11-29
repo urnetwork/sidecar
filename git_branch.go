@@ -177,6 +177,7 @@ type GitCheckoutConflictError struct {
 	Removed     []string
 }
 
+// The refusal's blocks as git prints them, each with its advice, then `Aborting`.
 func (self *GitCheckoutConflictError) Error() string {
 	lines := []string{}
 	block := func(paths []string, head string, advice string) {
