@@ -116,10 +116,12 @@ func servicePathCharacter(b byte) bool {
 	return false
 }
 
+// Whether b is a hexadecimal digit, in either case (RFC 3986's HEXDIG).
 func serviceHexDigit(b byte) bool {
 	return ('0' <= b && b <= '9') || ('a' <= b && b <= 'f') || ('A' <= b && b <= 'F')
 }
 
+// The value of the hexadecimal digit b, which serviceHexDigit passed.
 func serviceHexValue(b byte) byte {
 	switch {
 	case '0' <= b && b <= '9':
