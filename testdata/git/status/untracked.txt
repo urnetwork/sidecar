@@ -1,0 +1,12 @@
+# untracked files and directories, one holding only an empty directory
+write a.txt "one\n"
+git add a.txt
+git commit -q -m first
+write b.txt "untracked\n"
+write fresh/c.txt "a new directory\n"
+write fresh/deep/d.txt "deeper\n"
+mkdir hollow/empty
+write tracked/e.txt "tracked\n"
+git add tracked/e.txt
+git commit -q -m second
+write tracked/f.txt "untracked beside a tracked file\n"

@@ -8,8 +8,8 @@
 //
 // GIT-M13-01 fills the worktree's limits (§13.4's workspace, modes and collisions rows, §13.7's limits) and the
 // format limits its readers hold git's files to; GIT-M13-02 the fetch's state and promisor limits; GIT-M13-03 the
-// push journal's; GIT-M13-04 the diff's and the renames'. Later GIT tasks add their own (the porcelain's clock, merge,
-// output).
+// push journal's; GIT-M13-04 the diff's and the renames'; GIT-M13-05 the porcelain's clock and dates. Later GIT tasks
+// add their own (merge, output).
 //
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
@@ -92,6 +92,14 @@ type GitSettings struct {
 	RenameSpanBuckets   int
 	// The line diff's weights and the diff's text (git_diff_myers.go, git_diff_format.go).
 	Diff *GitDiffSettings
+
+	// GIT-M13-05's porcelain. The clock a commit's dates and log's relative dates read: nil is real time; a test's
+	// fake clock makes them fixed.
+	Clock Clock
+	// The cutoffs log's relative dates step at (git_log.go).
+	RelativeDate *GitRelativeDateSettings
+	// The tab stops log's and show's medium format expands a message's tabs to: every 8 columns, git's default.
+	MessageTabWidth int
 }
 
 // The component's defaults, the only place one is set.
@@ -124,5 +132,7 @@ func DefaultGitSettings() *GitSettings {
 		RenameSpanByteCount:         64,
 		RenameSpanBuckets:           107927,
 		Diff:                        DefaultGitDiffSettings(),
+		RelativeDate:                DefaultGitRelativeDateSettings(),
+		MessageTabWidth:             8,
 	}
 }

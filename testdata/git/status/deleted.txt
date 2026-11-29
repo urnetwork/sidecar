@@ -1,0 +1,8 @@
+# a file gone from the worktree, one removed from the index alone
+write a.txt "one\n"
+write b.txt "two\n"
+write c.txt "three\n"
+git add -A
+git commit -q -m first
+remove a.txt
+git rm -q --cached b.txt

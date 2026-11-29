@@ -1,0 +1,7 @@
+# a staged rename, changed a little after it
+write docs/old.md "a line of a document long enough to be compared\nanother line of it\na third line of it\na fourth line of it\n"
+write keep.txt "kept\n"
+git add -A
+git commit -q -m first
+git mv docs/old.md docs/new.md
+write docs/new.md "a line of a document long enough to be compared\nanother line of it\na third line of it\na fourth line, changed\n"
