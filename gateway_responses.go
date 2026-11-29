@@ -521,6 +521,7 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 		Body:       prepared.routed,
 		ResponseId: responseId,
 		Model:      prepared.request.Model,
+		Reasoning:  prepared.request.Reasoning,
 	})
 	if err != nil {
 		return nil, gatewayUnavailable(GatewayErrorCodeRecordUnavailable, "the call's context could not be recorded, so it is not sent (IC-19)")
@@ -559,6 +560,7 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 			Api:         prepared.front.api(),
 			ResponseId:  responseId,
 			Model:       prepared.request.Model,
+			Reasoning:   prepared.request.Reasoning,
 			BeganMillis: run.createdAt.UnixMilli(),
 		})
 	} else {

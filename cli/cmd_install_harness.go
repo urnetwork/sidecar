@@ -32,6 +32,12 @@
 // since its files are committed. Codex reports its model calls by its PostModelRequest hook, which every Codex install
 // writes, so it takes no exporter settings and loses the [otel] table an earlier install wrote (QD-835), and Cursor
 // documents no exporter setting; the install says which.
+//
+// --gateway adds the local gateway's settings (DESIGN-COMPUTE §8.8; GW-M12-07; cmd_gateway_install.go): the person's
+// models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
+// the models written asked on /dev/tty, and the daemon's unit installed where absent, all sealed with the rest; Codex
+// alone at this release, Cursor refused (Q-GW-2). --default makes the gateway the harness's own default, keeping what it
+// replaced for ur uninstall-harness to restore. --network names the network the grant and the models key are read on.
 
 package main
 
@@ -54,8 +60,9 @@ import (
 
 func init() {
 	registerUrCommand(&urCommand{
-		name:    "install-harness",
-		usage:   "  ur install-harness <harness> [--agent=<name>] [--project] [--cloud-key-file=<path>] [--record-required]",
+		name: "install-harness",
+		usage: "  ur install-harness <harness> [--agent=<name>] [--project] [--cloud-key-file=<path>] [--record-required]\n" +
+			"  ur install-harness <harness> --gateway [--default] [--agent=<name>] [--record-required] [--network=<net>]",
 		summary: "install ur's MCP entry, outward-tool ask rule and hooks in a harness: " + strings.Join(mcp.HarnessNames(), ", "),
 		run:     runUrInstallHarness,
 	})
@@ -108,11 +115,17 @@ func urHarnessTelemetry(ingest *sidecar.SidecarIngestSettings, stateDirectory st
 
 func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	harness, _ := options.String("<harness>")
+	if urOptionBool(options, "--default") && !urOptionBool(options, "--gateway") {
+		return errors.New("--default makes the gateway the harness's own default: name --gateway with it")
+	}
 	agent, _ := options.String("--agent")
 	project, _ := options.Bool("--project")
 	cloudKeyFile, _ := options.String("--cloud-key-file")
 	// the fail-closed form's local flag, which a personal network keeps (plan-MCP-record-required)
 	recordRequired, _ := options.Bool("--record-required")
+	gateway := urOptionBool(options, "--gateway")
+	makeDefault := urOptionBool(options, "--default")
+	network := urOptionString(options, "--network")
 	urPath, err := urHarnessExecutable()
 	if err != nil {
 		return fmt.Errorf("ur's own path: %w", err)
@@ -166,8 +179,17 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 			exporterNote = reason + "\n"
 		}
 	}
+	// the gateway's part (cmd_gateway_install.go): its inputs, the grant, the disclosures and the unit, before the plan
+	var gatewayInstall *urGatewayInstall
+	if gateway {
+		args.Gateway, gatewayInstall, err = urInstallHarnessGateway(ctx, cli, args, network, makeDefault)
+		if err != nil {
+			return err
+		}
+	}
 	plan, err := mcp.PlanHarnessInstall(args)
 	if err != nil {
+		gatewayInstall.undo(ctx, cli)
 		return err
 	}
 	cli.printf("%s", requiredNote)
@@ -178,6 +200,7 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if !changed {
 		cli.printf("ur's entries are installed in %s as they are: nothing to change\n", harness)
 		cli.printf("%s", exporterNote)
+		urInstallHarnessGatewayDone(cli, harness, gatewayInstall, plan)
 		urInstallHarnessReload(ctx, cli, plan.Telemetry())
 		return nil
 	}
@@ -186,19 +209,34 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	confirmed, err := confirmOnTty(cli, fmt.Sprintf("write these changes to %s's files and seal them?", harness))
 	if err != nil {
+		gatewayInstall.undo(ctx, cli)
 		return err
 	}
 	if !confirmed {
+		gatewayInstall.undo(ctx, cli)
 		cli.printf("nothing written\n")
 		return nil
 	}
 	if err := plan.Write(); err != nil {
+		gatewayInstall.undo(ctx, cli)
 		return err
 	}
 	cli.printf("installed in %s; its config is sealed as %s\n", harness, plan.Seal.ConfigSha256)
 	cli.printf("%s", exporterNote)
+	urInstallHarnessGatewayDone(cli, harness, gatewayInstall, plan)
 	urInstallHarnessReload(ctx, cli, plan.Telemetry())
 	return nil
+}
+
+// The gateway's lines once an install stands: nothing for an install without the gateway.
+func urInstallHarnessGatewayDone(cli *urCli, harness string, install *urGatewayInstall, plan *mcp.HarnessInstallPlan) {
+	gateway := plan.Gateway()
+	if install == nil || gateway == nil {
+		return
+	}
+	for _, line := range install.doneLines(harness, gateway) {
+		cli.printf("%s\n", line)
+	}
 }
 
 // Whether a network the instance's running daemon hosts sets record_required, read without starting a daemon, and the

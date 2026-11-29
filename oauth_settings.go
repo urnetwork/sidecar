@@ -108,6 +108,10 @@ type OauthSettings struct {
 
 	// The one exit a connection's calls leave by, and a calendar link's (§25.8, §23.7).
 	Egress *ServiceEgressSettings
+
+	// Every credential sealed again to the devices that use it, and the keeper that answers their asks (§25.6;
+	// CONN-M13-01, oauth_seal.go).
+	Seal *DeviceSealSettings
 }
 
 // The service egress's rule (§25.8's One exit, §23.7), which a connection and a calendar link keep alike.
@@ -188,6 +192,8 @@ func DefaultOauthSettings() *OauthSettings {
 		RunRequestDayWindow:            24 * time.Hour,
 
 		Egress: DefaultServiceEgressSettings(),
+
+		Seal: DefaultDeviceSealSettings(),
 	}
 }
 

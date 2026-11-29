@@ -153,6 +153,46 @@ type GatewaySettings struct {
 	// How long a planned restart (an upgrade, ur daemon restart) waits for calls in flight before the gateway stops: 10
 	// min. New calls are refused 503 meanwhile, with BusyRetryAfter. Non-positive waits for none.
 	PlannedRestartWait time.Duration
+
+	// §8.8's one config (GW-M12-07): how long a harness the install sets to the gateway waits on a silent stream before
+	// it calls it dead, Codex's stream_idle_timeout_ms: 5 min, Codex's own default, well past KeepaliveInterval.
+	HarnessStreamIdleTimeout time.Duration
+	// The harness releases this release's gateway conformance run tested (§8.13, §18's gateway row), by harness, each
+	// a version as the harness's --version prints it: Codex's current and previous releases, the transcripts
+	// sidecartest/conformance pins (a test holds the two lists equal). `ur status` names an installed harness whose
+	// version is on none of them.
+	TestedHarnessVersions map[string][]string
+	// How long `ur status` waits for an installed harness's --version: 5 s. Past it the version is not read, and
+	// nothing is said of it.
+	HarnessVersionTimeout time.Duration
+	// The most bytes of a harness's --version output read: 4 KiB.
+	HarnessVersionByteCount int
+	// How often the daemon renders each harness's gateway settings again from the models key and the catalog, at its
+	// config check and on its own (§8.8's "keeps them in step"): at most once a minute a harness, so a change the
+	// person made on any of their devices reaches the harness's files within a minute, and a burst of hooks reads the
+	// key once.
+	HarnessRefreshInterval time.Duration
+
+	// §8.8's `ur gateway run` (Q-GW-6; GW-M12-08): the random bytes of the session key the runner gives its harness in
+	// the harness's environment alone: 32, as a token's.
+	RunnerSessionKeyByteCount int
+	// How long before its token's hour ends the runner asks for the next one, proving the listener again: 5 min, so a
+	// call in flight never carries a token about to lapse.
+	RunnerTokenRenewBefore time.Duration
+	// How long the runner waits for the harness it started to exit after its own context ends, before it kills it: 10 s.
+	RunnerStopWait time.Duration
+	// How long the runner waits before it asks again for a token a mint did not give: 10 s, so a daemon that is down
+	// is asked at a bounded rate while the current token stands.
+	RunnerMintRetryInterval time.Duration
+	// How long a call waits for a token while the runner holds none in force (its first, or the next once one lapsed)
+	// before it is answered 503: 30 s, so a harness whose daemon is down sees an error rather than a hung call.
+	RunnerTokenWait time.Duration
+	// How many processes above a connection's far end the runner reads looking for its harness, and above the harness
+	// the daemon names as the run handle's: 64, as a hook's ancestry walk (Ingest.AncestorDepthCount).
+	RunnerAncestorDepthCount int
+	// The bytes the relay reads of an answer before it writes them on and flushes: 32 KiB, so a stream's event leaves
+	// as it arrives and no answer is held whole.
+	RunnerRelayBufferByteCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -215,5 +255,21 @@ func DefaultGatewaySettings() *GatewaySettings {
 		KeptCallCount:         256,
 		KeptFileByteCount:     24 * 1024 * 1024,
 		PlannedRestartWait:    10 * time.Minute,
+
+		HarnessStreamIdleTimeout: 5 * time.Minute,
+		TestedHarnessVersions: map[string][]string{
+			"codex": {"0.168.0", "0.171.0"},
+		},
+		HarnessVersionTimeout:   5 * time.Second,
+		HarnessVersionByteCount: 4 * 1024,
+		HarnessRefreshInterval:  1 * time.Minute,
+
+		RunnerSessionKeyByteCount:  32,
+		RunnerTokenRenewBefore:     5 * time.Minute,
+		RunnerStopWait:             10 * time.Second,
+		RunnerMintRetryInterval:    10 * time.Second,
+		RunnerTokenWait:            30 * time.Second,
+		RunnerAncestorDepthCount:   64,
+		RunnerRelayBufferByteCount: 32 * 1024,
 	}
 }

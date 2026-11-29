@@ -20,6 +20,7 @@
 //	         such a push with no taint to call is refused, failing closed. A member's own untainted push taints nothing
 //	refs     each fetched branch's tip lands in refs/remotes/origin/<branch>, by compare-and-swap; the local branches are
 //	         the porcelain's (clone, merge, pull)
+//	journal  what a push left journaled is resolved first, before anything is replayed (git_journal.go, GIT-M13-03)
 //
 // The remote is ur:// alone (Q-GIT-2): any other answers "not supported by ur git" before anything is read or written.
 // Which branches a bare `fetch` follows: the worktree's upstreams and remote-tracking refs; discovering a branch the
@@ -106,6 +107,8 @@ type GitFetchResult struct {
 	Refs []*GitFetchedRef
 	// The run was tainted: a push the fetch took objects from was untrusted.
 	Tainted bool
+	// What the push journal's resolution found before the fetch (git_journal.go), nil for nothing.
+	Resolved []*GitJournalResolution
 }
 
 // One branch a fetch read.
@@ -219,6 +222,11 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 	if err != nil {
 		return nil, err
 	}
+	// what a push left journaled is resolved first, against the history this fetch then replays (git_journal.go)
+	resolved, err := self.resolveJournal(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if branches == nil {
 		if branches, err = self.followedBranches(); err != nil {
 			return nil, err
@@ -246,7 +254,7 @@ func (self *GitRepository) Fetch(ctx context.Context, branches []string) (*GitFe
 	replayer := newEvsGitReplayerWith(repo, self.objects, options)
 	defer replayer.release()
 	client := evsArgs.Evs
-	result := &GitFetchResult{}
+	result := &GitFetchResult{Resolved: resolved}
 	for _, branch := range branches {
 		refName := []byte(branch)
 		refId, err := repo.RefIdOf(ctx, refName)

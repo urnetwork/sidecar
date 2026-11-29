@@ -7,14 +7,19 @@
 // DefaultSidecarSettings sets it from DefaultGitSettings.
 //
 // GIT-M13-01 fills the worktree's limits (§13.4's workspace, modes and collisions rows, §13.7's limits) and the
-// format limits its readers hold git's files to; GIT-M13-02 the fetch's state and promisor limits. Later GIT tasks add
-// their own (diff, rename, output).
+// format limits its readers hold git's files to; GIT-M13-02 the fetch's state and promisor limits; GIT-M13-03 the
+// push journal's; GIT-M13-04 the diff's and the renames'. Later GIT tasks add their own (the porcelain's clock, merge,
+// output).
 //
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
 // an empty stand-in instead (sidecar_compute_leg.go).
 
 package sidecar
+
+import (
+	"time"
+)
 
 // DESIGN-COMPUTE §13, the bundled git on EVS: its porcelain, merge, stash, tag and grep.
 type GitSettings struct {
@@ -54,6 +59,39 @@ type GitSettings struct {
 	// The largest of this git's own small files under .git/ur read back: the habits, the state and a promisor locator
 	// (.git/ur/promised/): 64 KiB, far past any of them.
 	StateFileByteCount int64
+
+	// GIT-M13-03's push journal (.git/ur/journal). The largest journal read back: 1 MiB, room for every attempt of
+	// many pushes, each a few hundred bytes.
+	JournalByteCount int64
+	// §11.8's statement time bounds, which evs holds a push to (evsservice's PushTimeBound and SealTimeBound): a
+	// push posts within 10 minutes of its time_ms, and one in parts seals within 30. A journaled attempt still at its
+	// base past its bound and the client's JournalResolveMargin is dead. Format values: changing one is a protocol
+	// change.
+	PushPostBound time.Duration
+	PushSealBound time.Duration
+
+	// GIT-M13-04's diff and renames (§13.4's renames row, §13.5's diff row). A file whose first 8,000 bytes hold a NUL
+	// is binary, as git reads one.
+	BinarySniffByteCount int
+	// A pair is a rename where it is at least 50% similar by git's score, git's default; a pair of one basename at
+	// this plus 50% of the rest of the way to 100, 75% by default.
+	RenameSimilarityPercent     int
+	RenameBasenameFactorPercent int
+	// Past destinations times sources of 1,000 squared in diff, status and log (diff.renameLimit's default), and
+	// 7,000 squared in merge (merge.renameLimit's), similar renames are not searched, as git warns; non-positive is
+	// unlimited.
+	RenameDiffLimit  int
+	RenameMergeLimit int
+	// Each destination's 4 best sources kept for the similar pass, and 100 sources holding its blob looked at for an
+	// identical rename before one is picked, git's counts.
+	RenameCandidateCount int
+	RenameIdenticalCount int
+	// The similarity score's spans and buckets: a span ends at an LF or after 64 bytes, and its hash picks one of
+	// 107,927 buckets (a prime between 2^16 and 2^17). Format values of git's score: parity holds at these alone.
+	RenameSpanByteCount int
+	RenameSpanBuckets   int
+	// The line diff's weights and the diff's text (git_diff_myers.go, git_diff_format.go).
+	Diff *GitDiffSettings
 }
 
 // The component's defaults, the only place one is set.
@@ -72,5 +110,19 @@ func DefaultGitSettings() *GitSettings {
 		SymlinkHopCount:       40,
 		ReplayStateByteCount:  64 * 1024 * 1024,
 		StateFileByteCount:    64 * 1024,
+		JournalByteCount:      1024 * 1024,
+		PushPostBound:         10 * time.Minute,
+		PushSealBound:         30 * time.Minute,
+
+		BinarySniffByteCount:        8000,
+		RenameSimilarityPercent:     50,
+		RenameBasenameFactorPercent: 50,
+		RenameDiffLimit:             1000,
+		RenameMergeLimit:            7000,
+		RenameCandidateCount:        4,
+		RenameIdenticalCount:        100,
+		RenameSpanByteCount:         64,
+		RenameSpanBuckets:           107927,
+		Diff:                        DefaultGitDiffSettings(),
 	}
 }
