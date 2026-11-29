@@ -21,7 +21,8 @@ import (
 func hostedRecordNote(t *testing.T, format2 bool) (*testUrFollowWorld, *sidecar.Sidecar, *sidecar.EvsClient, *sidecar.SidecarRecord, sidecar.Id, *sidecar.RecordEntryRef) {
 	t.Helper()
 	world := newTestUrFollowWorld(t, 1)
-	settings := enginenet.DefaultEnginesSettings()
+	// the vault's readers wait for the gate, not for the Net's clock, while it is created (testUrHostedEnginesSettings)
+	settings := testUrHostedEnginesSettings()
 	if format2 {
 		settings.EvsInstanceFormat = sidecar.EvsRepoFormat2
 	}
