@@ -13,10 +13,16 @@
 package sidecar
 
 // DESIGN-COMPUTE §25, connected services: definitions, sign-in, the connection store and rotation, and service calls.
-// Empty until CONN's tasks add their fields.
-type OauthSettings struct{}
+// CONN's tasks add their fields.
+type OauthSettings struct {
+	// Every credential sealed again to the devices that use it, and the keeper that answers their asks (§25.6;
+	// CONN-M13-01, oauth_seal.go).
+	Seal *DeviceSealSettings
+}
 
 // The component's defaults, the only place one is set.
 func DefaultOauthSettings() *OauthSettings {
-	return &OauthSettings{}
+	return &OauthSettings{
+		Seal: DefaultDeviceSealSettings(),
+	}
 }
