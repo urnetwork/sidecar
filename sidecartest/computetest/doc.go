@@ -59,6 +59,14 @@
 //     and a name for each class of §22.4's address corpus, redirects into private space, robots.txt variants,
 //     compression bombs, fuzzed and huge HTML, charset variations, stalled bodies and the project's own saved pages
 //     (testdata/web); its resolver and dialer are the pair FETCH's client takes, recording every lookup and dial.
+//   - oauth.go, oauth_google.go and oauth_microsoft.go, FakeOauthIssuer: OAuth 2.1 and OpenID Connect issuers over TLS
+//     under a test authority (§25.3 to §25.7, R2-13), Google-like (per-platform clients, refresh tokens never rotated,
+//     RFC 9207's iss, AuthorizationClient's tokens for Android), Microsoft-like (the tenant template in iss, rotating
+//     refresh tokens each valid 90 days, Entra's refusals) and a strict rotator, a person's own issuer, that consumes
+//     each refresh token and ends the grant when a consumed one comes back past its grace; an authorization endpoint
+//     the test drives as the person (consent, granular scopes, refusals, a hostile issuer for mix-up), PKCE S256 and
+//     single-use codes, ES256 ID tokens, revocation, refused clients, stops that drop an applied answer, and every token
+//     presented logged; its access tokens are what FakeCalendarServer's TokenCheck takes (CheckAccessToken).
 //   - privacy.go, ComputePrivacy: DESIGN §22.7's guard extended to compute-1 to compute-11 (§18's Privacy row,
 //     D-CSRV-2): canaries in every compute field no server may see, and the ciphertext, hashes and addresses a request
 //     carries forbidden in what the servers keep and log; CC1 on the broker's handler, a hijacked tunnel captured at
