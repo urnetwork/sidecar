@@ -175,6 +175,44 @@ func TestDeviceSealHoldKeepsReaderKeyWhileSealed(t *testing.T) {
 	}
 }
 
+// The hold reaches a Sidecar's gkm upkeep through Sidecar.GkmUpkeepArgs, by the device seal's registration: Held
+// answers from the seal's record in the network's keychain, false before any record, true for a key it names and false
+// for another, and an error, which upkeep answers by keeping the key, for a record that does not read.
+func TestDeviceSealHoldThroughSidecarUpkeepArgs(t *testing.T) {
+	networkId := NewId()
+	instance, _ := newIdentityTestSecrets(t, networkId)
+	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings()}
+	sidecar.networkId = &networkId
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, 32)}
+	args, err := sidecar.GkmUpkeepArgs(&gkmTestUpkeepApi{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args.Held == nil {
+		t.Fatal("the Sidecar's upkeep takes no hold")
+	}
+	held, other := testDeviceSealVectorBytes("held key", 32), testDeviceSealVectorBytes("other key", 32)
+	if kept, err := args.Held(held); err != nil || kept {
+		t.Fatalf("before any hold record: %v %v", kept, err)
+	}
+	sealSecrets := instance.secrets(networkId, deviceSealSecretsNamespace)
+	if err := writeDeviceSealHolds(sealSecrets, [][]byte{held}); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := args.Held(held); err != nil || !kept {
+		t.Errorf("the held key: %v %v", kept, err)
+	}
+	if kept, err := args.Held(other); err != nil || kept {
+		t.Errorf("a key the record does not name: %v %v", kept, err)
+	}
+	if err := sealSecrets.Put(deviceSealHoldRecordName, []byte("not a hold record")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := args.Held(other); !errors.Is(err, errDeviceSealFormat) {
+		t.Errorf("a record that does not read: %v", err)
+	}
+}
+
 // A hold that cannot answer keeps the key, as the record's loss would leave no one able to say which entries need it.
 func TestDeviceSealHoldErrorKeepsReaderKey(t *testing.T) {
 	ctx := context.Background()

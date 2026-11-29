@@ -9,6 +9,11 @@
 //	                                      asked_at_ms}, one file a device, versionless where the network's format 2
 //	                                      admits it, written by the asker and removed once answered
 //
+// An ask is its device's own word only where the push that wrote it is that device's: the verified head names the
+// sidecar that signed it, and an ask another device wrote in its name is never answered but removed, the device it
+// names writing its own over it where it still needs an entry. So no device asks for another, and only a device the
+// owner consented to can claim a platform, its own.
+//
 // DeviceSealKeeper runs on every member device, at each sync (DeviceSealSettings.SyncInterval) and when poked. For each
 // of the member's own secret repos that holds a record of a registered kind (registerDeviceSealRecordKind: a
 // connection's connection.json, a calendar link's link.json), for each DeviceSealedSecret the record holds:
@@ -21,7 +26,8 @@
 //     seals one for each consented asker of a platform the value serves, to the ReaderKey gkm serves for the asker,
 //     checked against its admitted identity key, never to a device the owner has not consented, a Team's audit reader,
 //     a tagged sidecar or a device of another platform;
-//   - removes the asks it answered, those of devices no longer consented, and those no value of the record serves;
+//   - removes the asks it answered, those of devices no longer consented, those no value of the record serves, and
+//     those another device wrote in an asker's name;
 //   - where this device holds no entry that opens of a value its platform uses, writes its own ask, naming its newest
 //     ReaderKey, and removes it once answered.
 //
@@ -208,13 +214,21 @@ type deviceSealWrite struct {
 	Versionless bool
 }
 
+// One file of a repo as a keeper read it.
+type deviceSealFile struct {
+	Content []byte
+	// The path version that stands.
+	Version uint64
+	// The sidecar that signed the push that wrote that version, as the verified head names it.
+	SignerSidecarId Id
+}
+
 // What the keeper reads and writes of the member's repos in evs. A test fakes it. Safe for concurrent use.
 type deviceSealStore interface {
 	// memberId's own secret repos in the verified state, deleted ones left out, sorted by id.
 	secretRepos(memberId Id) ([]Id, error)
-	// A file of repoId and its path version, nil and 0 where none stands; errDeviceSealFormat for one longer than
-	// maxByteCount.
-	readFile(ctx context.Context, repoId Id, path string, maxByteCount int) ([]byte, uint64, error)
+	// A file of repoId as it stands, nil where none does; errDeviceSealFormat for one longer than maxByteCount.
+	readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error)
 	// The file names of a directory, sorted; none where it does not stand.
 	listFiles(ctx context.Context, repoId Id, directory string) ([]string, error)
 	// One push of writes, each held to its IfVersion: errDeviceSealConflict where another write landed between.
@@ -231,7 +245,8 @@ type DeviceSealRepoSync struct {
 	Resealed int
 	// Entries dropped: of devices no longer consented, and this device's own of another platform or on a key it erased.
 	Dropped int
-	// Asks removed: answered, of a device no longer consented, or that no value of the record serves.
+	// Asks removed: answered, of a device no longer consented, that no value of the record serves, written by another
+	// device than the one each names, or this device's own once it needs none.
 	AsksRemoved int
 	// Whether this device wrote its own ask.
 	Asked bool
@@ -434,25 +449,31 @@ func (self *DeviceSealKeeper) syncRepoWithLock(ctx context.Context, repoId Id) (
 	}
 }
 
-// The record of a registered kind repoId holds, with its kind and path version; nil where none stands.
-func (self *DeviceSealKeeper) readRecord(ctx context.Context, repoId Id) (*DeviceSealRecordKind, []byte, uint64, error) {
+// The record of a registered kind repoId holds, with its kind; nil where none stands.
+func (self *DeviceSealKeeper) readRecord(ctx context.Context, repoId Id) (*DeviceSealRecordKind, *deviceSealFile, error) {
 	for _, kind := range self.kinds {
-		content, version, err := self.store.readFile(ctx, repoId, kind.FileName, self.settings.RecordMaxByteCount)
+		file, err := self.store.readFile(ctx, repoId, kind.FileName, self.settings.RecordMaxByteCount)
 		if err != nil {
-			return nil, nil, 0, err
+			return nil, nil, err
 		}
-		if content != nil {
-			return kind, content, version, nil
+		if file != nil {
+			return kind, file, nil
 		}
 	}
-	return nil, nil, 0, nil
+	return nil, nil, nil
 }
 
-// One ask as read, with its path version.
+// One ask as read, with its path version and the sidecar whose push wrote it.
 type deviceSealAskRead struct {
 	ask     *DeviceSealAsk
 	path    string
 	version uint64
+	signer  Id
+}
+
+// Whether the ask is its device's own word: the push that wrote it is the device's.
+func (self *deviceSealAskRead) own() bool {
+	return self.signer == self.ask.SidecarId
 }
 
 // The asks repoId holds that read, at most AskMaxCount files in name order. One that does not hold to the format, or
@@ -466,24 +487,24 @@ func (self *DeviceSealKeeper) readAsks(ctx context.Context, repoId Id) ([]*devic
 	asks := []*deviceSealAskRead{}
 	for _, name := range names {
 		path := deviceSealAskDirectory + "/" + name
-		content, version, err := self.store.readFile(ctx, repoId, path, self.settings.AskMaxByteCount)
+		file, err := self.store.readFile(ctx, repoId, path, self.settings.AskMaxByteCount)
 		if errors.Is(err, errDeviceSealFormat) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if content == nil {
+		if file == nil {
 			continue
 		}
-		ask, err := parseDeviceSealAsk(content, name)
+		ask, err := parseDeviceSealAsk(file.Content, name)
 		if err != nil {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[seal]an ask in %s is left alone: %v", repoId, err)
 			}
 			continue
 		}
-		asks = append(asks, &deviceSealAskRead{ask: ask, path: path, version: version})
+		asks = append(asks, &deviceSealAskRead{ask: ask, path: path, version: file.Version, signer: file.SignerSidecarId})
 	}
 	return asks, nil
 }
@@ -497,7 +518,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	if err != nil {
 		return result, err
 	}
-	kind, content, version, err := self.readRecord(ctx, repoId)
+	kind, file, err := self.readRecord(ctx, repoId)
 	if err != nil {
 		return result, err
 	}
@@ -508,7 +529,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		return result, nil
 	}
 	result.FileName = kind.FileName
-	record, err := kind.Parse(content)
+	record, err := kind.Parse(file.Content)
 	if err != nil {
 		return result, fmt.Errorf("%w: %s does not parse", errDeviceSealFormat, kind.FileName)
 	}
@@ -582,15 +603,21 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 	}
 
-	// the asks this keeper may answer: of consented devices, each with a value its platform takes that holds no entry
-	// for it sealed to the key it named
+	// the asks this keeper may answer: each its device's own word, of a consented device, with a value its platform
+	// takes that holds no entry for it sealed to the key it named; this device's own file, whoever wrote it, apart
+	var ownAsk *deviceSealAskRead
 	asksBySidecar := map[Id]*deviceSealAskRead{}
 	askerIds := []Id{}
 	for _, read := range asks {
-		asksBySidecar[read.ask.SidecarId] = read
 		if read.ask.SidecarId == me.SidecarId {
+			ownAsk = read
 			continue
 		}
+		if !read.own() {
+			// another device's push in this one's name: removed below, never answered
+			continue
+		}
+		asksBySidecar[read.ask.SidecarId] = read
 		held, err := consented(read.ask.SidecarId)
 		if err != nil {
 			return result, err
@@ -683,14 +710,16 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		return secret.Platform.Serves(me.Platform) && (entry == nil || !deviceSealKeeps(keys, entry.ReaderKeySha256))
 	})
 
-	// the asks to remove: answered, of a device no longer consented, or that no value of the record serves
+	// the asks of other devices to remove: written by another device than the one each names, answered, of a device
+	// no longer consented, or that no value of the record serves
 	writes := []*deviceSealWrite{}
 	for _, read := range asks {
 		ask := read.ask
-		remove := false
 		if ask.SidecarId == me.SidecarId {
-			remove = !needsEntry
-		} else {
+			continue
+		}
+		remove := !read.own()
+		if !remove {
 			held, err := consented(ask.SidecarId)
 			if err != nil {
 				return result, err
@@ -715,10 +744,11 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 	}
 
-	// this device's own ask, where it lacks an entry and its standing ask does not name its newest key and platform
-	if needsEntry && ownKey != nil {
-		standing := asksBySidecar[me.SidecarId]
-		if standing == nil || standing.ask.ReaderKeySha256 != ownKeyHex || standing.ask.Platform != me.Platform {
+	// this device's own ask: written where it lacks an entry and no ask of its own push names its newest key and
+	// platform, over whatever stands at its path; removed where it needs no entry, or another device wrote it
+	switch {
+	case needsEntry && ownKey != nil:
+		if ownAsk == nil || !ownAsk.own() || ownAsk.ask.ReaderKeySha256 != ownKeyHex || ownAsk.ask.Platform != me.Platform {
 			ask, err := json.Marshal(&DeviceSealAsk{
 				Format:          deviceSealAskFormat,
 				SidecarId:       me.SidecarId,
@@ -730,12 +760,15 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 				return result, err
 			}
 			ifVersion := uint64(0)
-			if standing != nil {
-				ifVersion = standing.version
+			if ownAsk != nil {
+				ifVersion = ownAsk.version
 			}
 			writes = append(writes, &deviceSealWrite{Path: DeviceSealAskPath(me.SidecarId), Content: ask, IfVersion: ifVersion, Versionless: true})
 			result.Asked = true
 		}
+	case ownAsk != nil && (!needsEntry || !ownAsk.own()):
+		writes = append(writes, &deviceSealWrite{Path: ownAsk.path, Remove: true, IfVersion: ownAsk.version})
+		result.AsksRemoved += 1
 	}
 	// the record goes where it changed for itself, or rides on the asks' push with what was dropped
 	if changed || (0 < dropped && 0 < len(writes)) {
@@ -746,7 +779,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		if self.settings.RecordMaxByteCount < len(marshaled) {
 			return result, fmt.Errorf("%w: %s would pass %d bytes", errDeviceSealFormat, kind.FileName, self.settings.RecordMaxByteCount)
 		}
-		writes = append([]*deviceSealWrite{{Path: kind.FileName, Content: marshaled, IfVersion: version}}, writes...)
+		writes = append([]*deviceSealWrite{{Path: kind.FileName, Content: marshaled, IfVersion: file.Version}}, writes...)
 		result.Dropped = dropped
 	}
 	if len(writes) == 0 || me.ReadOnly {
@@ -878,23 +911,23 @@ func (self *deviceSealSidecarStore) secretRepos(memberId Id) ([]Id, error) {
 	return repoIds, nil
 }
 
-// See deviceSealStore.
-func (self *deviceSealSidecarStore) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) ([]byte, uint64, error) {
+// See deviceSealStore: the newest version, verified, with the signer its push's statement names.
+func (self *deviceSealSidecarStore) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	client, err := self.evs()
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	out := &deviceSealBoundedBuffer{maxByteCount: maxByteCount}
 	info, err := client.Repo(repoId).ReadHead(ctx, &EvsReadArgs{Path: path}, out)
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
-		return nil, 0, nil
+		return nil, nil
 	case out.over:
-		return nil, 0, fmt.Errorf("%w: %s is longer than %d bytes", errDeviceSealFormat, path, maxByteCount)
+		return nil, fmt.Errorf("%w: %s is longer than %d bytes", errDeviceSealFormat, path, maxByteCount)
 	case err != nil:
-		return nil, 0, err
+		return nil, err
 	}
-	return out.buffer.Bytes(), info.Version, nil
+	return &deviceSealFile{Content: out.buffer.Bytes(), Version: info.Version, SignerSidecarId: info.SignerSidecarId}, nil
 }
 
 // See deviceSealStore.

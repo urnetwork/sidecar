@@ -115,6 +115,53 @@ func TestDeviceSealUnconsentedAskRefused(t *testing.T) {
 	}
 }
 
+// An ask is its device's own word only where its push is the device's: one another consented device wrote in its name
+// seals nothing and is removed; the device it names, finding such an ask at its path, writes its own over it, which a
+// holder answers; and once it needs no entry it removes one written in its name.
+func TestDeviceSealAskOfAnotherWriterRemoved(t *testing.T) {
+	world := newTestDeviceSealWorld(t)
+	member := NewId()
+	desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	laptop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	phone := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformIos})
+	repoId := world.newRepo(member)
+	value := []byte("a refresh token of the desktop client")
+	desktop.save(repoId, "desktop-client.apps.example", DeviceSealPlatformDesktop, value)
+
+	// the phone writes a whole ask in the laptop's name, its platform and newest key: the desktop seals nothing for it
+	world.plantAskAs(repoId, laptop, phone.id)
+	if result := desktop.sync(repoId); len(result.Sealed) != 0 || result.AsksRemoved != 1 {
+		t.Fatalf("an ask another device wrote: %+v", result)
+	}
+	if world.record(repoId).Secrets[0].Entry(laptop.id) != nil || world.ask(repoId, laptop.id) != nil {
+		t.Fatal("an entry sealed for an ask the laptop never wrote, or the ask left")
+	}
+
+	// the laptop writes its own over one in its name, and the desktop answers that
+	world.plantAskAs(repoId, laptop, phone.id)
+	if result := laptop.sync(repoId); !result.Asked || !result.Wrote {
+		t.Fatalf("the laptop's sync over an ask it did not write: %+v", result)
+	}
+	if signer := world.signer(repoId, DeviceSealAskPath(laptop.id)); signer != laptop.id {
+		t.Fatalf("the laptop's ask was written by %s", signer)
+	}
+	if result := desktop.sync(repoId); !slices.Equal(result.Sealed, []Id{laptop.id}) || result.AsksRemoved != 1 {
+		t.Fatalf("the desktop's answer: %+v", result)
+	}
+	if opened, err := laptop.open(repoId, 0); err != nil || !bytes.Equal(opened, value) {
+		t.Fatalf("the laptop opened %q: %v", opened, err)
+	}
+
+	// once sealed, the laptop removes an ask another device writes in its name, and asks nothing
+	world.plantAskAs(repoId, laptop, phone.id)
+	if result := laptop.sync(repoId); result.Asked || result.AsksRemoved != 1 {
+		t.Errorf("the laptop's sync once sealed, over an ask it did not write: %+v", result)
+	}
+	if world.ask(repoId, laptop.id) != nil {
+		t.Error("an ask another device wrote is left")
+	}
+}
+
 // Two devices re-sealing their own entries at once, each held between its read and its write: the second's write
 // loses, it reads the first's and re-seals onto it, so neither entry is lost.
 func TestDeviceSealConcurrentResealsKeepBoth(t *testing.T) {

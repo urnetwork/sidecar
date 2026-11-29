@@ -39,6 +39,8 @@ var updateDeviceSealVectors = flag.Bool("update-device-seal-vectors", false, "re
 type testDeviceSealFile struct {
 	content []byte
 	version uint64
+	// the sidecar whose push put it there; none for a test's own put
+	signer Id
 }
 
 // One secret repo of a test's world.
@@ -213,11 +215,27 @@ func (self *testDeviceSealWorld) newRepo(memberId Id) Id {
 
 // Puts content at path, as another writer's push would.
 func (self *testDeviceSealWorld) put(repoId Id, path string, content []byte) {
+	self.putAs(repoId, path, content, Id{})
+}
+
+// Puts content at path as signer's push would.
+func (self *testDeviceSealWorld) putAs(repoId Id, path string, content []byte, signer Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	repo := self.repos[repoId]
 	repo.version += 1
-	repo.files[path] = &testDeviceSealFile{content: bytes.Clone(content), version: repo.version}
+	repo.files[path] = &testDeviceSealFile{content: bytes.Clone(content), version: repo.version, signer: signer}
+}
+
+// The sidecar whose push put the file at path there; none for no file.
+func (self *testDeviceSealWorld) signer(repoId Id, path string) Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	file := self.repos[repoId].files[path]
+	if file == nil {
+		return Id{}
+	}
+	return file.signer
 }
 
 // Puts record as the repo's record.
@@ -268,6 +286,11 @@ func (self *testDeviceSealWorld) ask(repoId Id, sidecarId Id) *DeviceSealAsk {
 
 // Plants device's ask in the repo, as its own write would have put it there.
 func (self *testDeviceSealWorld) plantAsk(repoId Id, device *testDeviceSealDevice) {
+	self.plantAskAs(repoId, device, device.id)
+}
+
+// Plants an ask naming device, its platform and its newest key, as signer's push would put it there.
+func (self *testDeviceSealWorld) plantAskAs(repoId Id, device *testDeviceSealDevice, signer Id) {
 	key := device.newestKey()
 	content, err := json.Marshal(&DeviceSealAsk{
 		Format:          deviceSealAskFormat,
@@ -279,7 +302,7 @@ func (self *testDeviceSealWorld) plantAsk(repoId Id, device *testDeviceSealDevic
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	self.put(repoId, DeviceSealAskPath(device.id), content)
+	self.putAs(repoId, DeviceSealAskPath(device.id), content, signer)
 }
 
 // How many writes the world took.
@@ -490,17 +513,17 @@ func (self *testDeviceSealDevice) secretRepos(memberId Id) ([]Id, error) {
 	return repoIds, nil
 }
 
-func (self *testDeviceSealDevice) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) ([]byte, uint64, error) {
+func (self *testDeviceSealDevice) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	file := self.world.repos[repoId].files[path]
 	if file == nil {
-		return nil, 0, nil
+		return nil, nil
 	}
 	if maxByteCount < len(file.content) {
-		return nil, 0, errDeviceSealFormat
+		return nil, errDeviceSealFormat
 	}
-	return bytes.Clone(file.content), file.version, nil
+	return &deviceSealFile{Content: bytes.Clone(file.content), Version: file.version, SignerSidecarId: file.signer}, nil
 }
 
 func (self *testDeviceSealDevice) listFiles(ctx context.Context, repoId Id, directory string) ([]string, error) {
@@ -546,7 +569,7 @@ func (self *testDeviceSealDevice) write(ctx context.Context, repoId Id, writes [
 			delete(repo.files, write.Path)
 			continue
 		}
-		repo.files[write.Path] = &testDeviceSealFile{content: bytes.Clone(write.Content), version: repo.version}
+		repo.files[write.Path] = &testDeviceSealFile{content: bytes.Clone(write.Content), version: repo.version, signer: self.id}
 	}
 	self.world.writeCount += 1
 	return nil
