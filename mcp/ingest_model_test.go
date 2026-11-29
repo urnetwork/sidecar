@@ -348,3 +348,88 @@ func TestCodexRecordedPostModelRequestRecordsItsCall(t *testing.T) {
 		}
 	}
 }
+
+// A run's calls through the local gateway (DESIGN-COMPUTE §8.9; GW-M12-06): a hook's or telemetry's model_call whose
+// request id the gateway answered merges with the gateway's, keeping the gateway's counts, so no second entry is written
+// and the call counts once, its report naming its source in the run's coverage; one the gateway never saw is written as
+// before, its run's gap context_partial; and the merge goes by request id alone, never by time.
+func TestHookModelCallMergesKeepingGatewayCounts(t *testing.T) {
+	env, _, listener, token := newModelCallEnv(t)
+	env.network.setGatewayAnswered("resp_gateway_codex")
+	env.network.setGatewayAnswered("resp_gateway_claude")
+	codex := env.harnessIn(sidecartest.FakeHarnessCodex)
+	// the gateway's call, as Codex's hook reports it with its own counts
+	if err := codex.Hook(codex.Payload("c1", "PostModelRequest", map[string]any{
+		"model":       "chutes-kimi-k3-tee-high",
+		"provider":    "ur",
+		"request_id":  "resp_gateway_codex",
+		"duration_ms": 900,
+		"usage":       map[string]any{"input_tokens": 999, "output_tokens": 99},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	codexRun := env.runOf("codex", "c1")
+	if calls := env.writer.of(sidecar.RecordKindModelCall); len(calls) != 0 {
+		t.Fatalf("a hook's call the gateway recorded wrote %d entries of its own", len(calls))
+	}
+	if env.hasGap(codexRun, sidecar.RecordCoverageGapContextPartial) {
+		t.Error("a call the gateway saw counted context_partial")
+	}
+	// a call the gateway never saw, a moment later, merges with nothing
+	for _, requestId := range []string{"req-own-provider", ""} {
+		if err := codex.Hook(codex.Payload("c1", "PostModelRequest", map[string]any{
+			"model":      "codex-own-model",
+			"provider":   "openai",
+			"request_id": requestId,
+			"usage":      map[string]any{"input_tokens": 10, "output_tokens": 2},
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := env.writer.of(sidecar.RecordKindModelCall)
+	if len(calls) != 2 || calls[0].Body.(*protocol.ModelCallBody).RequestId != "req-own-provider" {
+		t.Fatalf("the calls the gateway never saw: %d entries", len(calls))
+	}
+	if !env.hasGap(codexRun, sidecar.RecordCoverageGapContextPartial) {
+		t.Error("a call the gateway never saw counted no context_partial")
+	}
+	// Claude Code's telemetry for a gateway call merges the same way, by the record's request id
+	claude := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	if err := claude.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	export := testOtlpRecords("claude-code", map[string]string{
+		"event.name": "api_request", "session.id": "s1", "model": "chutes-kimi-k3-tee-high", "request_id": "resp_gateway_claude",
+		"input_tokens": "500", "output_tokens": "50",
+	})
+	if status := testTelemetryPost(t, listener, "Bearer "+token, export); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if after := env.writer.of(sidecar.RecordKindModelCall); len(after) != 2 {
+		t.Errorf("telemetry for a gateway call wrote an entry: %d entries", len(after))
+	}
+	claudeRun := env.runOf("claude-code", "s1")
+	if env.hasGap(claudeRun, sidecar.RecordCoverageGapContextPartial) {
+		t.Error("telemetry for a call the gateway saw counted context_partial")
+	}
+	// the merged reports still name their sources in the runs' coverage
+	if err := codex.SessionEnd("c1", "exit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := claude.SessionEnd("s1", "exit"); err != nil {
+		t.Fatal(err)
+	}
+	for _, draft := range env.writer.of(sidecar.RecordKindCoverage) {
+		coverage := draft.Body.(*protocol.Coverage)
+		switch {
+		case bytes.Equal(coverage.RunId, codexRun[:]):
+			if !slices.Contains(coverage.Sources, sidecar.RecordCoverageSourceHooks) || !slices.Contains(coverage.Gaps, sidecar.RecordCoverageGapContextPartial+":2") {
+				t.Errorf("codex's coverage: %v, gaps %v", coverage.Sources, coverage.Gaps)
+			}
+		case bytes.Equal(coverage.RunId, claudeRun[:]):
+			if !slices.Contains(coverage.Sources, sidecar.RecordCoverageSourceTelemetry) {
+				t.Errorf("claude code's coverage: %v", coverage.Sources)
+			}
+		}
+	}
+}

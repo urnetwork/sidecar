@@ -73,6 +73,9 @@ type GatewayRecordBegin struct {
 	ResponseId string
 	// The model the request names, a canonical name or an alias (§6.3).
 	Model string
+	// The request's effort, which an alias runs at (InferRequest.Reasoning), so the record names the canonical name the
+	// router ran.
+	Reasoning string
 }
 
 // How a call ended.
@@ -94,7 +97,8 @@ type GatewayRecordEnd struct {
 	Attestations []*protocol.AttestationResult
 	// The failure, for a failed call.
 	Error *InferError
-	// The provider's request id the call's model_call names, empty where the router gave none.
+	// The id the call's model_call names, by which a hook's model_call for it merges with the gateway's (§8.9): empty
+	// names the call's response id, the one id its harness, and so its hooks and telemetry, know it by.
 	RequestId string
 }
 
@@ -106,6 +110,8 @@ type GatewayRecordCut struct {
 	Api        SessionGatewayApi
 	ResponseId string
 	Model      string
+	// The request's effort, which an alias runs at.
+	Reasoning string
 	// The response items journaled before the crash, each its node, in order.
 	NodeIds []Id
 	// When the call began, in Unix milliseconds by the daemon's clock.
