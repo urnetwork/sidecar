@@ -19,10 +19,22 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
+// The engine world a hosted daemon's test creates repos in, its exchange catching the gate up to api's tip before it
+// judges (FollowBeforeExchange), as the stock daemon's other worlds here have it. Without that, a reader that reacts to
+// a RepoCreate the follower applied before the gate loaded it, as the key client's sync of a repo it reads and the
+// record writer's tend do, asks the exchange for its scope on the new repo, meets invalid_scope and rides it out
+// (QD-1230) on the Net's clock, which these tests never move, holding the repo's gkm flow lock, and the creator's KF1
+// waits on that lock until the clock moves: beside a CPU burner, hostedRecordNote's CreateRepo hung 18 minutes.
+func testUrHostedEnginesSettings() *enginenet.EnginesSettings {
+	settings := enginenet.DefaultEnginesSettings()
+	settings.FollowBeforeExchange = true
+	return settings
+}
+
 // A local search can name an observed file only on the network and ref that actually verified it.
 func TestDaemonSearchReadsVerifiedFilesOnlyInTheirHostedNetwork(t *testing.T) {
 	world := newTestUrFollowWorld(t, 2)
-	engines := enginenet.NewEngines(t, world.net, nil)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	// each opening keeps evs and gkm open to the networks opened before it, so both hosted networks stay admitted
 	for _, network := range world.networks {
 		engines.OpenNetwork(network.NetworkId())
@@ -289,9 +301,8 @@ func TestDaemonSearchFollowsSignedRecordCompanionAndScansItsRun(t *testing.T) {
 // A normal format-2 write creates a real encrypted index. An unscoped cached query cannot use the named-repo scan.
 func TestDaemonSearchSyncsTheRealEncryptedIndex(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
-	cfg := enginenet.DefaultEnginesSettings()
+	cfg := testUrHostedEnginesSettings()
 	cfg.EvsInstanceFormat = sidecar.EvsRepoFormat2
-	cfg.FollowBeforeExchange = true
 	engines := enginenet.NewEngines(t, world.net, cfg)
 	network := world.networks[0]
 	engines.OpenNetwork(network.NetworkId())
