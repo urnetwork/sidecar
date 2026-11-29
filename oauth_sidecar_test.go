@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // Connected services' component on a Sidecar (oauth_sidecar.go): until FETCH-M13-01's egress lands, the Sidecar's
 // egress opens no window, so no public host is reached in any mode; a private name is reached only through the overlay
