@@ -1,0 +1,18 @@
+# ur's gateway profile (DESIGN-COMPUTE §8.8), written by ur install-harness codex --gateway: run codex --profile ur
+model_provider = "ur"
+model = "chutes-kimi-k3-tee-high"
+model_catalog_json = "/home/synthetic/.codex/ur-models.json"
+web_search = "disabled"
+
+[model_providers.ur]
+name = "URnetwork compute"
+base_url = "http://127.0.0.1:30123/v1"
+wire_api = "responses"
+stream_idle_timeout_ms = 300000
+
+[model_providers.ur.capabilities]
+external_web_access = false
+
+[model_providers.ur.auth]
+command = "/opt/ur/bin/ur"
+args = ["gateway", "token", "--harness", "codex", "--network", "0b5e110d-212c-4e70-8f01-6a3d529c7e44"]

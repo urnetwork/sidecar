@@ -78,6 +78,8 @@ type HarnessSeal struct {
 	// The recurd skill's installed-enclave rendering was installed, and support's skill beside it (SKILL-M11-06).
 	SkillEnclave bool `json:"skill_enclave,omitempty"`
 	SupportSkill bool `json:"support_skill,omitempty"`
+	// The gateway's settings the install wrote beside ur's entries, nil for none (DESIGN-COMPUTE §8.8; GW-M12-07).
+	Gateway *HarnessGateway `json:"gateway,omitempty"`
 	// In the install's order.
 	Files []*HarnessSealFile `json:"files"`
 	// SHA-256 over the files' hashes in order, hex: RECORD.md's config_sha256.
@@ -104,6 +106,7 @@ func newHarnessSeal(args *HarnessInstallArgs, template *harnessTemplate, adapter
 		RecordRequired:   template.recordRequired,
 		SkillEnclave:     template.skillEnclave,
 		SupportSkill:     template.supportSkill,
+		Gateway:          template.gateway.clone(),
 	}
 	if template.telemetry != nil {
 		seal.TelemetryPort = template.telemetry.Port
@@ -371,6 +374,7 @@ func (self *HarnessConfigHashes) templateOf(seal *HarnessSeal) (*harnessTemplate
 	template.recordRequired = seal.RecordRequired
 	template.skillEnclave = seal.SkillEnclave
 	template.supportSkill = seal.SupportSkill
+	template.gateway = seal.Gateway.clone()
 	if seal.TelemetryPort != 0 {
 		telemetry, err := ReadHarnessTelemetry(self.args.StateDirectory, self.args.Ingest.HarnessConfigByteCount)
 		if err != nil {

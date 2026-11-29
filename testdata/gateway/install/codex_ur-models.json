@@ -1,0 +1,42 @@
+{
+  "models": [
+    {
+      "slug": "chutes-kimi-k3-tee-high",
+      "display_name": "chutes-kimi-k3-tee-high",
+      "default_reasoning_level": "high",
+      "supported_reasoning_levels": [
+        {
+          "effort": "high",
+          "description": "the effort chutes-kimi-k3-tee-high names"
+        }
+      ],
+      "supports_reasoning_summary_parameter": true,
+      "shell_type": "default",
+      "apply_patch_tool_type": null,
+      "supports_search_tool": false,
+      "experimental_supported_tools": [],
+      "context_window": 131072,
+      "max_context_window": 131072,
+      "input_modalities": [
+        "text"
+      ]
+    },
+    {
+      "slug": "local-gemma-4-e4b-off",
+      "display_name": "local-gemma-4-e4b-off",
+      "default_reasoning_level": null,
+      "supported_reasoning_levels": [],
+      "supports_reasoning_summary_parameter": false,
+      "shell_type": "default",
+      "apply_patch_tool_type": null,
+      "supports_search_tool": false,
+      "experimental_supported_tools": [],
+      "context_window": 32768,
+      "max_context_window": 32768,
+      "input_modalities": [
+        "text",
+        "image"
+      ]
+    }
+  ]
+}
