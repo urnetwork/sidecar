@@ -1,8 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // Connected services' component on a Sidecar (oauth_sidecar.go): until FETCH-M13-01's egress lands, the Sidecar's
-// egress opens no window, so no public host is reached in any mode; and a private name is reached only through the
-// overlay the host installed.
+// egress opens no window, so no public host is reached in any mode; a private name is reached only through the overlay
+// the host installed; and the Sidecar's definitions are the newest verified policy's, so a build from this tree, which
+// verifies none, lists no service.
 
 package sidecar
 
@@ -41,6 +42,42 @@ func TestServiceEgressUnlandedRefusesEveryHost(t *testing.T) {
 			t.Errorf("%s: %v, want unreachable for want of an egress", policy.Egress, err)
 		}
 		session.Close()
+	}
+}
+
+// A Sidecar's definitions read attestation's store at each call: with no attestation component the source answers
+// its error and lists nothing; with one, a build that verifies no policy lists no service, so nothing is connectable.
+func TestSidecarServiceDefinitionsListNoneWithoutPolicy(t *testing.T) {
+	sidecar := testComputeSidecar()
+	if _, err := sidecar.ServiceDefinitions(); !errors.Is(err, ErrComputeComponentUnavailable) {
+		t.Errorf("before the components: %v", err)
+	}
+	sidecar.compute.Store(newSidecarComputeComponents(sidecar, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(oauthComponentName, newOauthComponent, nil),
+	}))
+	source, err := sidecar.ServiceDefinitions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if definitions, err := source.ServiceDefinitions(); !errors.Is(err, ErrComputeComponentUnavailable) || definitions != nil {
+		t.Errorf("with no attestation component: %v, %v", definitions, err)
+	}
+
+	if computePolicyReleaseKeys != "" {
+		t.Skip("this build pins a release key, whose copy may carry services")
+	}
+	withAttest := testComputeSidecar()
+	withAttest.compute.Store(newSidecarComputeComponents(withAttest, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(oauthComponentName, newOauthComponent, nil),
+		newSidecarComputeRegistration(computeAttestComponentName, newComputeAttest, nil),
+	}))
+	source, err = withAttest.ServiceDefinitions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitions, err := source.ServiceDefinitions()
+	if err != nil || definitions == nil || len(definitions.List()) != 0 || definitions.Get("google") != nil || definitions.Get("microsoft") != nil {
+		t.Errorf("a build with no verified policy: %v, %v", definitions, err)
 	}
 }
 

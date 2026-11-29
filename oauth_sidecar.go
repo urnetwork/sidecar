@@ -11,6 +11,10 @@
 //	             which the root cannot build since it may import no device/ (D-SDK-20): the host installs it with
 //	             Sidecar.InstallServiceEgressOverlay; until one does, no name is private, so every private name a
 //	             connection or link lists is refused
+//	definitions  Sidecar.ServiceDefinitions, the services a connection may be made to: the newest verified compute
+//	             policy's services line, read from attestation's store at each call (oauth_definition.go); no policy
+//	             verified, or one with no services line, lists none, so nothing is connectable (Q-CONN-1), as in every
+//	             build until a gate's definition enters the signed policy
 //
 // The forwarding leg and the page Worker's sidecar_http leg build none of it (their compute stand-ins).
 
@@ -38,8 +42,9 @@ func init() {
 
 // Connected services' parts on one Sidecar.
 type oauthComponent struct {
-	egress  *ServiceEgress
-	overlay *serviceEgressOverlayHolder
+	egress      *ServiceEgress
+	overlay     *serviceEgressOverlayHolder
+	definitions *ServicePolicyDefinitionSource
 }
 
 // The parts over sidecar's settings, clock and log.
@@ -59,7 +64,16 @@ func newOauthComponent(sidecar *Sidecar) (*oauthComponent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &oauthComponent{egress: egress, overlay: overlay}, nil
+	// attestation's store, reached at each call: it may construct after this component, and a Sidecar without it
+	// lists no service
+	definitions := NewServicePolicyDefinitionSource(func() (*ComputePolicy, error) {
+		store, err := sidecar.ComputePolicyStore()
+		if err != nil {
+			return nil, err
+		}
+		return store.Newest(), nil
+	}, settings)
+	return &oauthComponent{egress: egress, overlay: overlay, definitions: definitions}, nil
 }
 
 // This Sidecar's service egress, or an error wrapping ErrComputeComponentUnavailable that says why there is none.
@@ -80,6 +94,16 @@ func (self *Sidecar) InstallServiceEgressOverlay(overlay ServiceEgressOverlay) (
 		return nil, err
 	}
 	return component.overlay.install(overlay), nil
+}
+
+// The services this Sidecar may connect (see the file header), or an error wrapping ErrComputeComponentUnavailable
+// that says why there is no source.
+func (self *Sidecar) ServiceDefinitions() (ServiceDefinitionSource, error) {
+	component, err := sidecarComputeComponent[oauthComponent](self, oauthComponentName)
+	if err != nil {
+		return nil, err
+	}
+	return component.definitions, nil
 }
 
 // FETCH-M13-01's egress, which has not landed: no window opens, so no public host is reached, checked or not.

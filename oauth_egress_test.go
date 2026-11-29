@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -149,6 +150,13 @@ type testServiceRequest struct {
 	path          string
 	authorization string
 	cookie        string
+	userAgent     string
+}
+
+// What a server answers for one path, ahead of any redirect: a discovery document, or a status alone.
+type testServiceAnswer struct {
+	status int
+	body   string
 }
 
 // A server for the tests' hosts: HTTPS under the authority by SNI, and plain http on a listener of its own.
@@ -161,6 +169,8 @@ type testServiceServer struct {
 	requests  []*testServiceRequest
 	// host to the status and Location it answers, 200 with no Location by default
 	hostRedirects map[string]string
+	// path to what it answers on every host, ahead of a redirect
+	pathAnswers map[string]*testServiceAnswer
 }
 
 func newTestServiceServer(t *testing.T, authority *testServiceAuthority) *testServiceServer {
@@ -170,6 +180,7 @@ func newTestServiceServer(t *testing.T, authority *testServiceAuthority) *testSe
 		tlsPipe:       newTestServiceListener(t),
 		plainPipe:     newTestServiceListener(t),
 		hostRedirects: map[string]string{},
+		pathAnswers:   map[string]*testServiceAnswer{},
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.Host)
@@ -177,6 +188,7 @@ func newTestServiceServer(t *testing.T, authority *testServiceAuthority) *testSe
 			host = r.Host
 		}
 		var redirect string
+		var answer *testServiceAnswer
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -185,9 +197,17 @@ func newTestServiceServer(t *testing.T, authority *testServiceAuthority) *testSe
 				path:          r.URL.EscapedPath(),
 				authorization: r.Header.Get("Authorization"),
 				cookie:        r.Header.Get("Cookie"),
+				userAgent:     r.Header.Get("User-Agent"),
 			})
 			redirect = self.hostRedirects[host]
+			answer = self.pathAnswers[r.URL.EscapedPath()]
 		}()
+		if answer != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(answer.status)
+			io.WriteString(w, answer.body)
+			return
+		}
 		if redirect != "" {
 			w.Header().Set("Location", redirect)
 			w.WriteHeader(http.StatusFound)
@@ -195,12 +215,14 @@ func newTestServiceServer(t *testing.T, authority *testServiceAuthority) *testSe
 		}
 		io.WriteString(w, "ok "+host)
 	})
-	tlsServer := &http.Server{Handler: handler, TLSConfig: &tls.Config{
+	// a refused handshake is what several tests mean to cause, so the servers log none
+	quiet := log.New(io.Discard, "", 0)
+	tlsServer := &http.Server{Handler: handler, ErrorLog: quiet, TLSConfig: &tls.Config{
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			return authority.leaf(hello.ServerName)
 		},
 	}}
-	plainServer := &http.Server{Handler: handler}
+	plainServer := &http.Server{Handler: handler, ErrorLog: quiet}
 	go tlsServer.Serve(tls.NewListener(self.tlsPipe, tlsServer.TLSConfig))
 	go plainServer.Serve(self.plainPipe)
 	t.Cleanup(func() {
@@ -223,6 +245,13 @@ func (self *testServiceServer) redirect(host string, location string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.hostRedirects[host] = location
+}
+
+// Answers path on every host with status and body.
+func (self *testServiceServer) answer(path string, status int, body string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pathAnswers[path] = &testServiceAnswer{status: status, body: body}
 }
 
 // An ordered log of what the dialer, the overlay and the record did, shared by a test's fakes.
