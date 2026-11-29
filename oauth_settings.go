@@ -9,7 +9,7 @@
 //
 // The egress's rule is one a calendar link keeps too (§23.7, "as a connection's is"), so its fields are a struct of
 // their own, ServiceEgressSettings, with its one default here, which a link's settings carry rather than a second copy
-// of the numbers.
+// of the numbers; the seal's are DeviceSealSettings, oauth_seal.go's, for the same reason.
 //
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
@@ -95,8 +95,6 @@ type OauthSettings struct {
 	CallPathMaxByteCount int
 	// What the model reads of a result's body (§25.9): at most 32,000 characters, with the total.
 	ModelBodyMaxCharacterCount int
-	// The User-Agent's product before its version (§25.8): ur-connect/<version>.
-	UserAgent string
 
 	// connection_request (§25.9): its reason at most 300 characters (the schema's); while a person is attached it
 	// waits up to 10 minutes for the answer, else answers pending; one pending request a run, and three a run a day.
@@ -137,6 +135,9 @@ type ServiceEgressSettings struct {
 	// How long a session keeps an idle connection to a host for its next call: 90 s, a reading, after which the next
 	// call dials again through the same exit.
 	IdleConnectionTimeout time.Duration
+	// A private name's key read at save (ServiceEgress.PrivateKeyPin): the dial and handshake within 20 s, a reading,
+	// as an exit's answer is bounded. Must be positive: NewServiceEgress refuses settings without a bound.
+	PrivateKeyPinTimeout time.Duration
 }
 
 // The component's defaults, the only place one is set.
@@ -183,7 +184,6 @@ func DefaultOauthSettings() *OauthSettings {
 		TaintedRunReadMaxCount:         50,
 		CallPathMaxByteCount:           2048,
 		ModelBodyMaxCharacterCount:     32000,
-		UserAgent:                      "ur-connect",
 
 		RequestReasonMaxCharacterCount: 300,
 		RequestWait:                    10 * time.Minute,
@@ -207,5 +207,6 @@ func DefaultServiceEgressSettings() *ServiceEgressSettings {
 		ExitReplaceMaxCount:        3,
 		ResponseHeaderMaxByteCount: 64 * 1024,
 		IdleConnectionTimeout:      90 * time.Second,
+		PrivateKeyPinTimeout:       20 * time.Second,
 	}
 }

@@ -1090,12 +1090,15 @@ func TestServiceEgressNoCredentialAcrossRedirect(t *testing.T) {
 	refused := []struct {
 		url    string
 		header string
+		// set straight into the header map, its spelling kept
+		raw bool
 	}{
 		{url: "https://unlisted.service.example/"},
 		{url: "https://" + testServiceApiHost + ":8443/"},
 		{url: "http://" + testServiceApiHost + "/"},
 		{url: "https://user:secret@" + testServiceApiHost + "/"},
 		{url: "https://" + testServiceApiHost + "/", header: "Cookie"},
+		{url: "https://" + testServiceApiHost + "/", header: "cookie", raw: true},
 	}
 	for _, c := range refused {
 		request, err := http.NewRequest(http.MethodGet, c.url, nil)
@@ -1103,7 +1106,9 @@ func TestServiceEgressNoCredentialAcrossRedirect(t *testing.T) {
 			t.Fatal(err)
 		}
 		request.Header.Set("Authorization", "Bearer test-token-not-a-credential")
-		if c.header != "" {
+		if c.raw {
+			request.Header[c.header] = []string{"session=agent"}
+		} else if c.header != "" {
 			request.Header.Set(c.header, "session=agent")
 		}
 		if _, err := session.Do(request); err == nil {
@@ -1118,6 +1123,91 @@ func TestServiceEgressNoCredentialAcrossRedirect(t *testing.T) {
 	}
 }
 
+// A host a caller lists on an open session, as a calendar's discovery lists a partition host it judged, is reached
+// through the session's one window and exit; a host listed twice, or one that fails Session's checks, is refused.
+func TestServiceEgressAddHostKeepsExit(t *testing.T) {
+	world := newTestServiceWorld(t)
+	exitA := &testServiceExit{clientId: sidecar.NewId()}
+	exitB := &testServiceExit{clientId: sidecar.NewId()}
+	dialer := newTestServiceDialer("device", world.server, world.events, exitA, exitB)
+	record := &testServiceRecord{events: world.events}
+	session, err := world.egress(t, dialer, nil, "", nil).Session(&sidecar.ServiceEgressSessionArgs{
+		Policy:   testServiceAutoPolicy(),
+		Route:    &sidecar.ServiceRoute{},
+		Hosts:    testServiceApiHosts(),
+		KeepExit: record.keep,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if _, _, err := testServiceGet(session, "https://"+testServiceOtherHost+"/"); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeHostRefused {
+		t.Fatalf("a host not yet listed: %v", err)
+	}
+	if status, _, err := testServiceGet(session, "https://"+testServiceApiHost+"/"); err != nil || status != http.StatusOK {
+		t.Fatalf("%d %v", status, err)
+	}
+	if err := session.AddHost(&sidecar.ServiceEgressHost{Name: testServiceOtherHost, Port: 443}); err != nil {
+		t.Fatal(err)
+	}
+	if status, body, err := testServiceGet(session, "https://"+testServiceOtherHost+"/"); err != nil || status != http.StatusOK || body != "ok "+testServiceOtherHost {
+		t.Fatalf("the added host: %d %q %v", status, body, err)
+	}
+	if args := dialer.sessions(); len(args) != 1 {
+		t.Errorf("the dialer opened %d windows, want the session's one", len(args))
+	}
+	if world.events.index("device dial A "+testServiceOtherHost) < 0 {
+		t.Errorf("the added host did not leave by the session's exit A: %q", world.events.list())
+	}
+	if _, writes := record.kept(); writes != 1 {
+		t.Errorf("%d writes of the exit, want the first choice's alone", writes)
+	}
+	for _, host := range []*sidecar.ServiceEgressHost{
+		{Name: testServiceOtherHost, Port: 8443},
+		{Name: "Upper.service.example", Port: 443},
+		{Name: "plain.service.example", Port: 443, PlainHttp: true},
+	} {
+		if err := session.AddHost(host); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeHostRefused {
+			t.Errorf("host %+v was listed: %v", host, err)
+		}
+	}
+	session.Close()
+	if err := session.AddHost(&sidecar.ServiceEgressHost{Name: "late.service.example", Port: 443}); err == nil {
+		t.Error("a host was listed on an ended session")
+	}
+}
+
+// A private name's key is read at save over the overlay, by a handshake that sends no request: the pin a save keeps
+// is its leaf's SPKI SHA-256; a name that is no private name of the network, and a device with no overlay, refused.
+func TestServiceEgressPrivateKeyPin(t *testing.T) {
+	world := newTestServiceWorld(t)
+	dialer := newTestServiceDialer("device", world.server, world.events)
+	overlay := &testServiceOverlay{server: world.server, events: world.events}
+	egress := world.egress(t, dialer, overlay, "", nil)
+	pin, err := egress.PrivateKeyPin(context.Background(), testServicePrivateHost, 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := world.authority.pin(t, testServicePrivateHost); string(pin) != string(want) {
+		t.Errorf("the pin %x, want the leaf's %x", pin, want)
+	}
+	if world.events.index("overlay dial 100.64.0.5:443") < 0 || len(dialer.sessions()) != 0 {
+		t.Errorf("the key was not read over the overlay alone: %q", world.events.list())
+	}
+	if taken := world.server.taken(); len(taken) != 0 {
+		t.Errorf("reading the key sent a request: %+v", taken)
+	}
+	if _, err := egress.PrivateKeyPin(context.Background(), testServiceApiHost, 443); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeAddressRefused {
+		t.Errorf("a public name: %v", err)
+	}
+	if _, err := world.egress(t, dialer, nil, "", nil).PrivateKeyPin(context.Background(), testServicePrivateHost, 443); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeAddressRefused {
+		t.Errorf("no overlay: %v", err)
+	}
+	if _, err := egress.PrivateKeyPin(context.Background(), "Calendar.home.net.example", 443); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeHostRefused {
+		t.Errorf("a name that is not lowercase labels: %v", err)
+	}
+}
+
 // The egress refuses settings with no answer bound, and a record's exit with no way to write its replacement.
 func TestServiceEgressRefusesUnboundSessions(t *testing.T) {
 	world := newTestServiceWorld(t)
@@ -1126,6 +1216,11 @@ func TestServiceEgressRefusesUnboundSessions(t *testing.T) {
 	unbound.ExitAnswerTimeout = 0
 	if _, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Settings: unbound, Dialer: dialer}); err == nil {
 		t.Error("an egress with no answer bound was made")
+	}
+	unpinned := sidecar.DefaultServiceEgressSettings()
+	unpinned.PrivateKeyPinTimeout = 0
+	if _, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Settings: unpinned, Dialer: dialer}); err == nil {
+		t.Error("an egress with no bound on a key's read was made")
 	}
 	if _, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{}); err == nil {
 		t.Error("an egress with no dialer was made")

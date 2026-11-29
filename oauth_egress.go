@@ -33,7 +33,15 @@
 //	          what the save showed for a link's, §23.7), https, plain http only as above; never with userinfo or a
 //	          cookie; no redirect is followed, a 3xx going back to the caller, whose redirected answer names the
 //	          target's host alone (ServiceRedirectHost), so a credential never crosses one; no proxy from the
-//	          environment, and no header the caller did not set but Host and the body's framing
+//	          environment, and no header the caller did not set but Host and the body's framing. A caller that
+//	          judges a redirect's target as one it may follow (a calendar's discovery within the registrable domain
+//	          the person gave, §23.7) lists that host on the same session (AddHost), so discovery keeps one exit
+//	pins      a private name's key is read once, at save, over the overlay (PrivateKeyPin), by a handshake that sends
+//	          no request, for the save screen to show and the record to keep
+//
+// The route's enabled switch (§16.4's connect.enabled and calendar.enabled) turns the network's agents' tools on or
+// off, which those tools check (CONN-M13-08, MAILCAL's); the egress does not, since a person's own steps, a sign-in's
+// exchange, a disconnect's revocation, a leaving member's, go out whatever the agents may do.
 //
 // What leaves is TLS from the device to the provider: neither the exit nor URnetwork's servers read a token, a request
 // or a result. A sign-in's browser runs outside this egress, from the person's own address (Q-CONN-10); everything
@@ -42,8 +50,8 @@
 // Logs name no host, path or address, only the mode and what happened (I-13).
 //
 // Safe for concurrent use: an egress is fixed once made. A session serializes the opening and replacement of its
-// exit under openLock, held across the dialer's and the record's I/O, and keeps what readers see under stateLock,
-// never across I/O; openLock is always taken first.
+// exit under openLock, held across the dialer's and the record's I/O, and keeps what readers see, its hosts among
+// them, under stateLock, never across I/O; openLock is always taken first.
 
 package sidecar
 
@@ -107,6 +115,10 @@ const (
 	// ports, which the dialer refuses): the privileged range's end, a protocol fact.
 	serviceEgressUnprivilegedPort = 1024
 )
+
+// The product a connection's requests name in their User-Agent, ur-connect/<version> (§25.8's Request row), which the
+// callers set, the egress setting no header of its own: an identifier.
+const ServiceUserAgentProduct = "ur-connect"
 
 // The exit a connection or a calendar link keeps under auto (§25.6's exit, §23.6, §25.8's One exit), written in its
 // record and read by every device of the member. A change is a new ServiceExit, never an edit of one a record holds.
@@ -369,7 +381,8 @@ func NewServiceEgress(args *ServiceEgressArgs) (*ServiceEgress, error) {
 	if settings == nil {
 		settings = DefaultServiceEgressSettings()
 	}
-	if settings.ExitAnswerTimeout <= 0 || settings.ExitReplaceMaxCount < 0 || settings.ExitChangeKeptMaxCount < 0 {
+	if settings.ExitAnswerTimeout <= 0 || settings.PrivateKeyPinTimeout <= 0 || settings.ExitReplaceMaxCount < 0 ||
+		settings.ExitChangeKeptMaxCount < 0 {
 		return nil, errors.New("service egress: settings without an answer bound, or with a negative count")
 	}
 	clock := args.Clock
@@ -398,6 +411,70 @@ func NewServiceEgress(args *ServiceEgressArgs) (*ServiceEgress, error) {
 // The egress's settings, for the screen's count of changes.
 func (self *ServiceEgress) Settings() *ServiceEgressSettings {
 	return self.settings
+}
+
+// The SHA-256 of the SubjectPublicKeyInfo a private name of the network shows on port, read at save for the person to
+// see and the record to pin (§25.8's exception, §23.7's Scheme and ports): over the overlay to the address the local
+// zone answers, by a TLS handshake that judges no chain, since no public authority names a private name (DESIGN
+// §12.9), and sends no request, so nothing of a caller's crosses before the person has confirmed the key. A name that
+// is no private name of the network, or a device with no overlay seam, is refused as address_refused; the dial and
+// handshake are bounded by PrivateKeyPinTimeout.
+func (self *ServiceEgress) PrivateKeyPin(ctx context.Context, name string, port uint16) ([]byte, error) {
+	if !serviceEgressHostPattern.MatchString(name) || port == 0 {
+		return nil, serviceRefusal(ServiceCodeHostRefused, nil, "a host that is not lowercase DNS labels with a port")
+	}
+	if self.overlay == nil {
+		return nil, serviceRefusal(ServiceCodeAddressRefused, nil, "no overlay on this device reaches a private name")
+	}
+	if !self.overlay.PrivateName(name) {
+		return nil, serviceRefusal(ServiceCodeAddressRefused, nil, "a host that is no private name of the network")
+	}
+	pinCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var fired atomic.Bool
+	stop := self.clock.AfterFunc(self.settings.PrivateKeyPinTimeout, func() {
+		fired.Store(true)
+		cancel()
+	})
+	defer stop()
+	refusal := func(err error, message string) error {
+		if fired.Load() && ctx.Err() == nil {
+			return serviceRefusal(ServiceCodeTimeout, err, "the private name did not answer")
+		}
+		return serviceRefusal(ServiceCodeUnreachable, err, "%s", message)
+	}
+	addr, _, err := self.overlay.Resolve(pinCtx, name)
+	if err != nil {
+		return nil, refusal(err, "the local zone answered no address")
+	}
+	raw, err := self.overlay.Dial(pinCtx, netip.AddrPortFrom(addr, port))
+	if err != nil {
+		return nil, refusal(err, "the overlay did not reach the private name")
+	}
+	defer raw.Close()
+	var spkiSha256 []byte
+	connection := tls.Client(raw, &tls.Config{
+		ServerName: name,
+		MinVersion: tls.VersionTLS12,
+		// the key is what the person confirms, so no chain is judged here
+		InsecureSkipVerify: true,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 {
+				return serviceRefusal(ServiceCodeAddressRefused, nil, "a private name that showed no certificate")
+			}
+			sum := sha256.Sum256(state.PeerCertificates[0].RawSubjectPublicKeyInfo)
+			spkiSha256 = sum[:]
+			return nil
+		},
+	})
+	if err := connection.HandshakeContext(pinCtx); err != nil {
+		if refused := (*ServiceError)(nil); errors.As(err, &refused) {
+			return nil, refused
+		}
+		return nil, refusal(err, "the private name's TLS did not complete")
+	}
+	connection.Close()
+	return spkiSha256, nil
 }
 
 // What a session is opened with.
@@ -437,20 +514,18 @@ func (self *ServiceEgress) Session(args *ServiceEgressSessionArgs) (*ServiceEgre
 	if mode == AclComputeEgressExits {
 		session.exitSelector = args.Policy.Exit
 	}
-	for _, host := range args.Hosts {
-		if err := host.check(); err != nil {
-			return nil, serviceRefusal(ServiceCodeHostRefused, nil, "%v", err)
+	err = func() error {
+		session.stateLock.Lock()
+		defer session.stateLock.Unlock()
+		for _, host := range args.Hosts {
+			if err := session.addHostWithLock(host); err != nil {
+				return err
+			}
 		}
-		if _, listed := session.hosts[host.Name]; listed {
-			return nil, serviceRefusal(ServiceCodeHostRefused, nil, "a host listed twice")
-		}
-		session.hosts[host.Name] = &ServiceEgressHost{
-			Name:             host.Name,
-			Port:             host.Port,
-			Private:          host.Private,
-			PinnedSpkiSha256: bytes.Clone(host.PinnedSpkiSha256),
-			PlainHttp:        host.PlainHttp,
-		}
+		return nil
+	}()
+	if err != nil {
+		return nil, err
 	}
 	if args.Route != nil && args.Route.Exit != nil && mode == AclComputeEgressAuto {
 		if !args.Route.Exit.valid() {
@@ -490,7 +565,6 @@ type ServiceEgressSession struct {
 	egress       *ServiceEgress
 	mode         AclComputeEgress
 	exitSelector string
-	hosts        map[string]*ServiceEgressHost
 	keepExit     func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)
 	transport    *http.Transport
 	client       *http.Client
@@ -505,6 +579,8 @@ type ServiceEgressSession struct {
 	replacedCount int
 
 	stateLock sync.Mutex
+	// The hosts listed, by name: the session's own copies, never edited once listed.
+	hosts map[string]*ServiceEgressHost
 	// The dialer's session in use, nil before the first public request or after a failure.
 	dial ServiceEgressDialSession
 	// Under auto, the exit the record keeps and the session uses; nil before the first choice.
@@ -515,6 +591,43 @@ type ServiceEgressSession struct {
 // The way this session's calls leave.
 func (self *ServiceEgressSession) Mode() AclComputeEgress {
 	return self.mode
+}
+
+// Lists host on the session, checked as Session checks its hosts: for a caller that judged a redirect's target or a
+// discovery document's host as one it may reach (§23.7's registrable domain, §25.4's hosts), so later requests keep the
+// session's exit. A host already listed is refused, never widened.
+func (self *ServiceEgressSession) AddHost(host *ServiceEgressHost) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return serviceRefusal(ServiceCodeUnreachable, nil, "the session has ended")
+	}
+	return self.addHostWithLock(host)
+}
+
+// Lists a copy of host, checked; a host already listed is refused.
+func (self *ServiceEgressSession) addHostWithLock(host *ServiceEgressHost) error {
+	if err := host.check(); err != nil {
+		return serviceRefusal(ServiceCodeHostRefused, nil, "%v", err)
+	}
+	if _, listed := self.hosts[host.Name]; listed {
+		return serviceRefusal(ServiceCodeHostRefused, nil, "a host listed twice")
+	}
+	self.hosts[host.Name] = &ServiceEgressHost{
+		Name:             host.Name,
+		Port:             host.Port,
+		Private:          host.Private,
+		PinnedSpkiSha256: bytes.Clone(host.PinnedSpkiSha256),
+		PlainHttp:        host.PlainHttp,
+	}
+	return nil
+}
+
+// The listed host by name, nil for none.
+func (self *ServiceEgressSession) listed(name string) *ServiceEgressHost {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.hosts[name]
 }
 
 // Under auto, the exit the session uses and its record keeps, a copy; nil before its first public request, and under
@@ -535,8 +648,11 @@ func (self *ServiceEgressSession) Do(request *http.Request) (*http.Response, err
 	if _, err := self.allowed(request.URL); err != nil {
 		return nil, err
 	}
-	if _, carried := request.Header["Cookie"]; carried {
-		return nil, serviceRefusal(ServiceCodeRefused, nil, "a request carrying a cookie")
+	// whatever the key's spelling: a header set straight into the map skips canonicalization, and is sent as written
+	for key := range request.Header {
+		if strings.EqualFold(key, "Cookie") {
+			return nil, serviceRefusal(ServiceCodeRefused, nil, "a request carrying a cookie")
+		}
 	}
 	response, err := self.client.Do(request)
 	if err != nil {
@@ -572,8 +688,8 @@ func (self *ServiceEgressSession) allowed(target *url.URL) (*ServiceEgressHost, 
 	if target.User != nil || target.Opaque != "" {
 		return nil, serviceRefusal(ServiceCodeHostRefused, nil, "a URL carrying userinfo or no host")
 	}
-	host, listed := self.hosts[target.Hostname()]
-	if !listed {
+	host := self.listed(target.Hostname())
+	if host == nil {
 		return nil, serviceRefusal(ServiceCodeHostRefused, nil, "a host the caller did not list")
 	}
 	scheme := "https"
@@ -604,8 +720,8 @@ func (self *ServiceEgressSession) dialHost(address string) (*ServiceEgressHost, 
 	if err != nil {
 		return nil, serviceRefusal(ServiceCodeHostRefused, nil, "a dial address that does not read")
 	}
-	host, listed := self.hosts[name]
-	if !listed || portText != strconv.Itoa(int(host.Port)) {
+	host := self.listed(name)
+	if host == nil || portText != strconv.Itoa(int(host.Port)) {
 		return nil, serviceRefusal(ServiceCodeHostRefused, nil, "a dial to a host the caller did not list")
 	}
 	return host, nil

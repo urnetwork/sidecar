@@ -31,6 +31,7 @@ func TestOauthSettingsDefaults(t *testing.T) {
 		{name: "an access token held", got: settings.AccessTokenMaxAge, want: time.Hour},
 		{name: "an exit's answer", got: settings.Egress.ExitAnswerTimeout, want: 20 * time.Second},
 		{name: "the changes counted", got: settings.Egress.ExitChangeWindow, want: 30 * 24 * time.Hour},
+		{name: "a private name's key read at save", got: settings.Egress.PrivateKeyPinTimeout, want: 20 * time.Second},
 	}
 	for _, c := range durations {
 		if c.got != c.want {
@@ -68,8 +69,11 @@ func TestOauthSettingsDefaults(t *testing.T) {
 			t.Errorf("%s: %d, want %d", c.name, c.got, c.want)
 		}
 	}
-	if settings.UserAgent != "ur-connect" {
-		t.Errorf("the User-Agent's product %q", settings.UserAgent)
+	if ServiceUserAgentProduct != "ur-connect" {
+		t.Errorf("the User-Agent's product %q", ServiceUserAgentProduct)
+	}
+	if settings.Seal == nil {
+		t.Error("no seal settings")
 	}
 	if DefaultOauthSettings().Egress == settings.Egress {
 		t.Error("two defaults share one egress settings")
