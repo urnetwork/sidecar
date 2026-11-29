@@ -1,0 +1,9 @@
+# ignore rules leave out logs and a build directory
+write .gitignore "*.log\nbuild/\n"
+write keep.txt "kept\n"
+git add -A
+git commit -q -m first
+write debug.log "ignored\n"
+write build/out.bin "ignored\n"
+write src/main.go "package main\n"
+write src/trace.log "ignored\n"

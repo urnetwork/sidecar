@@ -4,7 +4,8 @@
 //   - ReaderKey: a fresh X-Wing pair once the current one is 6 days old, its not_after at most 7 days after signing,
 //     never an old pair signed again. The private key and the Signed are kept in the network's keychain.ur (§5.9)
 //     before the upload, so a kill between the two uploads the same bytes after the restart, and a replaced or
-//     lapsed private key stays until 30 days past its not_after, for what was sealed to it; then it is erased.
+//     lapsed private key stays until 30 days past its not_after, for what was sealed to it; then it is erased, unless
+//     a hold keeps it longer for a value still sealed to it (GkmUpkeepArgs.Held; DESIGN-COMPUTE §25.6).
 //   - Self-check (g0-recheck-0-readerkey-forgery #2, decided): once a day this sidecar reads its own ReaderKey back
 //     from gkm and compares the key's digest with those it signed; an unexpired key it never signed raises
 //     key_changed naming the foreign digest, an active clone's mark (§10.5), and a key of its own that is not its
@@ -132,6 +133,10 @@ type GkmUpkeepArgs struct {
 	AckGroups func() []*GkmAckGroup
 	// The hint intake, whose key-packages-low and resyncs upkeep takes. nil takes no hint.
 	Hints *GkmHints
+	// Whether a value sealed to one of this sidecar's ReaderKeys still needs its private half, by the key's digest:
+	// upkeep keeps such a key past ReaderKeyKeepAfterNotAfter while it answers true, or answers an error, since a
+	// device "keeps a ReaderKey's private half while an entry is sealed to it" (DESIGN-COMPUTE §25.6). nil holds none.
+	Held func(keySha256 []byte) (bool, error)
 	// key_changed. nil drops it.
 	Emit SidecarEventFunction
 	// nil takes the defaults.
@@ -521,8 +526,8 @@ func (self *GkmUpkeep) putReaderKeyRecord(record *gkmReaderKeyRecord) error {
 	return self.args.Secrets.Put(gkmReaderKeyRecordName(record.keySha256), encoded)
 }
 
-// The ReaderKey steps: erase what is 30 days past its not_after, sign a fresh pair when the current one is 6 days
-// old or there is none, and upload the current one until gkm has it.
+// The ReaderKey steps: erase what is 30 days past its not_after and not held (GkmUpkeepArgs.Held), sign a fresh pair
+// when the current one is 6 days old or there is none, and upload the current one until gkm has it.
 func (self *GkmUpkeep) keepReaderKey(ctx context.Context, now time.Time) error {
 	records, err := self.readerKeyRecords()
 	if err != nil {
@@ -531,7 +536,7 @@ func (self *GkmUpkeep) keepReaderKey(ctx context.Context, now time.Time) error {
 	defer clearGkmReaderKeySeeds(records)
 	kept := []*gkmReaderKeyRecord{}
 	for _, record := range records {
-		if !now.Before(record.notAfter.Add(self.settings.ReaderKeyKeepAfterNotAfter)) {
+		if !now.Before(record.notAfter.Add(self.settings.ReaderKeyKeepAfterNotAfter)) && !self.held(record.keySha256) {
 			if err := self.args.Secrets.Delete(gkmReaderKeyRecordName(record.keySha256)); err != nil {
 				return err
 			}
@@ -573,6 +578,21 @@ func (self *GkmUpkeep) keepReaderKey(ctx context.Context, now time.Time) error {
 		self.args.Hints.Resync()
 	}
 	return nil
+}
+
+// Whether args.Held keeps a ReaderKey past its time: where it says so, and where it cannot say.
+func (self *GkmUpkeep) held(keySha256 []byte) bool {
+	if self.args.Held == nil {
+		return false
+	}
+	held, err := self.args.Held(keySha256)
+	if err != nil {
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[gkm] a ReaderKey's hold did not answer, so the key is kept: %v", err)
+		}
+		return true
+	}
+	return held
 }
 
 // A fresh X-Wing pair signed now, valid ReaderKeyLifetime, its private key in the keychain before anything sends it
@@ -857,9 +877,9 @@ func (self *Sidecar) GkmApiArgs() (*GkmApiArgs, error) {
 }
 
 // The args GkmUpkeep takes from this Sidecar: its sidecar_id, Sign, its network's keychain under gkm's namespace,
-// events, the clock, the log and settings.Gkm, with api and hints. What only MLS and the verified state know, a
-// KeyPackage's making, the device's role and the groups to ack, the caller sets: KEYS-M2-22 and KEYS-M2-23 as they
-// land, and until then no KeyPackage goes up and no group is acked.
+// the registered holds, events, the clock, the log and settings.Gkm, with api and hints. What only MLS and the
+// verified state know, a KeyPackage's making, the device's role and the groups to ack, the caller sets: KEYS-M2-22 and
+// KEYS-M2-23 as they land, and until then no KeyPackage goes up and no group is acked.
 func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkeepArgs, error) {
 	networkId := self.enrolledNetworkId()
 	identity := self.currentIdentity()
@@ -872,9 +892,40 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 		Sign:      self.Sign,
 		Secrets:   self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
 		Hints:     hints,
+		Held:      self.gkmReaderKeyHeld,
 		Emit:      self.emitEvent,
 		Settings:  self.settings.Gkm,
 		Clock:     self.clock,
 		Log:       self.log,
 	}, nil
+}
+
+// The holds on a sidecar's ReaderKeys that the files whose values are sealed to them register from their init
+// functions (registerGkmReaderKeyHold): CONN's device seal (oauth_seal_ask.go). Written only during the package's
+// init, so read without a lock after it.
+var gkmReaderKeyHolds = []func(sidecar *Sidecar, keySha256 []byte) (bool, error){}
+
+// Registers a hold. A nil one is a build error, which panics.
+func registerGkmReaderKeyHold(hold func(sidecar *Sidecar, keySha256 []byte) (bool, error)) {
+	if hold == nil {
+		panic("a ReaderKey hold registered without a function")
+	}
+	gkmReaderKeyHolds = append(gkmReaderKeyHolds, hold)
+}
+
+// GkmUpkeepArgs.Held over every registered hold: true where one holds the key, an error where none does and one
+// could not say.
+func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
+	errs := []error{}
+	for _, hold := range gkmReaderKeyHolds {
+		held, err := hold(self, keySha256)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if held {
+			return true, nil
+		}
+	}
+	return false, errors.Join(errs...)
 }

@@ -1,0 +1,4 @@
+# no commit yet: one file staged, one untracked
+write a.txt "one\n"
+git add a.txt
+write b.txt "two\n"

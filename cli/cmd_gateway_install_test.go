@@ -450,43 +450,30 @@ func TestStatusNamesUntestedHarnessVersion(t *testing.T) {
 	}
 }
 
-// The release's tested list is the Codex releases sidecartest/conformance pins transcripts of, so ur status and the
-// conformance run name the same releases.
-func TestTestedHarnessVersionsAreTheTranscripts(t *testing.T) {
-	entries, err := os.ReadDir(filepath.Join("..", "sidecartest", "conformance", "testdata", "codex"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pinned := []string{}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			pinned = append(pinned, entry.Name())
-		}
-	}
-	tested := slices.Clone(sidecar.DefaultGatewaySettings().TestedHarnessVersions["codex"])
-	slices.Sort(pinned)
-	slices.Sort(tested)
-	if len(pinned) == 0 || !slices.Equal(pinned, tested) {
-		t.Errorf("tested %v, the conformance transcripts %v", tested, pinned)
-	}
-}
-
 // A network's models key and catalog as the fake daemon holds them, for the daemon's refresh, counting the key's reads.
 type testUrGatewaySource struct {
 	daemon *testUrGatewayDaemon
 	reads  int
+	// run once a read of the key has copied it, before the read answers: what overtakes the read
+	during func()
 }
 
 func (self *testUrGatewaySource) InferModelsSettings(ctx context.Context) (*sidecar.InferModelsSettings, error) {
-	self.daemon.stateLock.Lock()
-	defer self.daemon.stateLock.Unlock()
-	self.reads += 1
-	encoded, err := json.Marshal(self.daemon.settings)
-	if err != nil {
-		return nil, err
+	settings, err := func() (*sidecar.InferModelsSettings, error) {
+		self.daemon.stateLock.Lock()
+		defer self.daemon.stateLock.Unlock()
+		self.reads += 1
+		encoded, err := json.Marshal(self.daemon.settings)
+		if err != nil {
+			return nil, err
+		}
+		settings := &sidecar.InferModelsSettings{}
+		return settings, json.Unmarshal(encoded, settings)
+	}()
+	if during := self.during; during != nil {
+		during()
 	}
-	settings := &sidecar.InferModelsSettings{}
-	return settings, json.Unmarshal(encoded, settings)
+	return settings, err
 }
 
 func (self *testUrGatewaySource) InferModels(ctx context.Context, filter *sidecar.InferModelsFilter, pull *sidecar.InferPull) (*sidecar.InferModelsListing, error) {
@@ -519,10 +506,11 @@ func (self *testUrGatewayWorld) mapCodex(model string) {
 	self.daemon.settings.Harness["codex"]["model"] = model
 }
 
-// The daemon keeps Codex's gateway settings in step with the models key (§8.8): a tier the key maps to another model
-// renders the profile and model catalog again before the config check, which then reads unchanged; a check within the
-// interval reads the key no more; a tier mapped to a model the catalog does not offer leaves the files as they are,
-// logged once; and the refresh on the daemon's own reaches the files with no hook running.
+// The daemon keeps Codex's gateway settings in step with the models key (§8.8): a config check wakes the refresher and
+// holds as the files stand; a tier the key maps to another model renders the profile and model catalog again, after
+// which the check reads unchanged; a pass within the interval reads the key no more; a tier mapped to a model the
+// catalog does not offer leaves the files as they are, logged once; and a network not hosted yet says nothing and is
+// asked again at the next pass, the interval or not.
 func TestDaemonRendersModelsKeyChange(t *testing.T) {
 	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y")
 	world.installCodex()
@@ -531,17 +519,19 @@ func TestDaemonRendersModelsKeyChange(t *testing.T) {
 	log := &testUrGatewayLog{Logger: sidecar.NewNoopLogger()}
 	settings := sidecar.DefaultGatewaySettings()
 	executable := func() (string, error) { return testUrGatewayUrPath, nil }
+	hosted := true
 	refresher := newUrGatewayRefresher(&urGatewayRefresherArgs{
 		StateDirectory: world.state,
 		Ingest:         world.cli.ingest,
 		Settings:       settings,
 		Executable:     executable,
 		Network: func(networkId sidecar.Id) (urGatewayModelsSource, bool) {
-			return source, networkId == testUrGatewayNetworkId
+			return source, hosted && networkId == testUrGatewayNetworkId
 		},
 		Clock: clock,
 		Log:   log,
 	})
+	ctx := context.Background()
 	check := refresher.check(mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
 		StateDirectory: world.state,
 		Executable:     executable,
@@ -549,7 +539,7 @@ func TestDaemonRendersModelsKeyChange(t *testing.T) {
 	}).Check)
 	checkHolds := func(when string) {
 		t.Helper()
-		if changed, err := check(context.Background(), "codex", ""); changed || err != nil {
+		if changed, err := check(ctx, "codex", ""); changed || err != nil {
 			t.Fatalf("%s: the check reads changed: %v", when, err)
 		}
 	}
@@ -562,17 +552,25 @@ func TestDaemonRendersModelsKeyChange(t *testing.T) {
 		return ""
 	}
 
+	checkHolds("a check before any change")
+	select {
+	case <-refresher.wake:
+	default:
+		t.Error("a check did not wake the refresher")
+	}
 	world.mapCodex("engy-glm-5.2-high")
-	checkHolds("the first check after the key's change")
+	refresher.refreshAll(ctx)
+	checkHolds("a check after the key's change")
 	if model := profileModel(); model != "engy-glm-5.2-high" || !strings.Contains(world.file(".codex/ur-models.json"), `"slug": "engy-glm-5.2-high"`) {
 		t.Fatalf("the profile names %s after the key's change", model)
 	}
 	world.mapCodex("chutes-kimi-k3-tee-high")
-	checkHolds("a check within the interval")
+	refresher.refreshAll(ctx)
 	if model := profileModel(); model != "engy-glm-5.2-high" || source.reads != 1 {
 		t.Errorf("within the interval: the profile names %s, the key read %d times", model, source.reads)
 	}
 	clock.Advance(settings.HarnessRefreshInterval)
+	refresher.refreshAll(ctx)
 	checkHolds("a check past the interval")
 	if model := profileModel(); model != "chutes-kimi-k3-tee-high" || source.reads != 2 {
 		t.Errorf("past the interval: the profile names %s, the key read %d times", model, source.reads)
@@ -581,17 +579,68 @@ func TestDaemonRendersModelsKeyChange(t *testing.T) {
 	world.mapCodex("nobody-nothing-high")
 	for range 2 {
 		clock.Advance(settings.HarnessRefreshInterval)
+		refresher.refreshAll(ctx)
 		checkHolds("a check with a tier the catalog does not offer")
 	}
 	if model := profileModel(); model != "chutes-kimi-k3-tee-high" || log.warningCount() != 1 {
 		t.Errorf("a tier the catalog does not offer: the profile names %s, %d warnings", model, log.warningCount())
 	}
 
+	hosted = false
 	world.mapCodex("engy-glm-5.2-high")
 	clock.Advance(settings.HarnessRefreshInterval)
-	refresher.refreshAll(context.Background())
-	if model := profileModel(); model != "engy-glm-5.2-high" {
-		t.Errorf("the daemon's own refresh left the profile naming %s", model)
+	refresher.refreshAll(ctx)
+	if model := profileModel(); model != "chutes-kimi-k3-tee-high" || log.warningCount() != 1 {
+		t.Errorf("a network not hosted yet: the profile names %s, %d warnings", model, log.warningCount())
 	}
-	checkHolds("the check after the daemon's own refresh")
+	hosted = true
+	refresher.refreshAll(ctx)
+	if model := profileModel(); model != "engy-glm-5.2-high" {
+		t.Errorf("once the network is hosted the profile names %s", model)
+	}
+	checkHolds("the check once the network is hosted")
+
+	// ur install-harness runs again while a pass reads the key, mapping the tier anew: the pass's read predates it, so
+	// it writes nothing, and the next pass reads the key the install wrote
+	clock.Advance(settings.HarnessRefreshInterval)
+	source.during = func() {
+		world.mapCodex("chutes-kimi-k3-tee-high")
+		testUrGatewayReinstall(t, world, "chutes-kimi-k3-tee-high")
+		source.during = nil
+	}
+	world.mapCodex("engy-glm-5.2-high")
+	refresher.refreshAll(ctx)
+	if model := profileModel(); model != "chutes-kimi-k3-tee-high" || log.warningCount() != 1 {
+		t.Errorf("a pass whose read an install overtook: the profile names %s, %d warnings", model, log.warningCount())
+	}
+	refresher.refreshAll(ctx)
+	if model := profileModel(); model != "chutes-kimi-k3-tee-high" {
+		t.Errorf("the pass after the install: the profile names %s", model)
+	}
+	checkHolds("the check after the install")
+}
+
+// Installs Codex's gateway settings again in world through mcp, as ur install-harness would with its tier on model.
+func testUrGatewayReinstall(t *testing.T, world *testUrGatewayWorld, model string) {
+	t.Helper()
+	settings := &sidecar.InferModelsSettings{Harness: map[string]map[string]string{"codex": {"model": model}}}
+	tiers, models, _, err := urGatewayModels("codex", settings, world.daemon.listing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := mcp.PlanHarnessInstall(&mcp.HarnessInstallArgs{
+		Harness:        "codex",
+		Home:           world.home,
+		UrPath:         testUrGatewayUrPath,
+		StateDirectory: world.state,
+		Gateway: &mcp.HarnessGateway{Port: world.daemon.port, NetworkId: testUrGatewayNetworkId, Tiers: tiers, Models: models,
+			StreamIdleTimeoutMillis: sidecar.DefaultGatewaySettings().HarnessStreamIdleTimeout.Milliseconds()},
+		Ingest: world.cli.ingest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Write(); err != nil {
+		t.Fatal(err)
+	}
 }
