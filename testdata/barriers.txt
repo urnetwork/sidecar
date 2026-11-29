@@ -699,6 +699,8 @@ barrier mxedge.starttls.before mxedgeservice/service.go
 barrier mxedge.wake_hint.after mxedgeservice/wake_hold.go
 barrier mxedge.wake_hint.before mxedgeservice/wake_hold.go
 barrier mxedge.wake_hold.begin mxedgeservice/wake_hold.go
+barrier oauth_egress.keep_exit.after oauth_egress.go
+barrier oauth_egress.keep_exit.before oauth_egress.go
 barrier posture.commit.after device/posture_apply.go
 barrier posture.commit.before device/posture_apply.go
 barrier posture.floor.after device/posture_apply.go
