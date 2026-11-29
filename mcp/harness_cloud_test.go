@@ -41,6 +41,9 @@ const testCloudKey = harnessCloudKeyPrefix + "aaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbb
 // the module. A new reader is added here by the change that adds it, which is when someone looks at what it reads.
 var testCloudEnvironmentReaders = []string{
 	"cli/cmd_connect_cloud.go",
+	// ur gateway run's runner, which passes its whole environment on to the harness it starts, less the names it sets
+	// to its own base URL and session key, reading no variable (DESIGN-COMPUTE §8.8, Q-GW-6; GW-M12-08)
+	"cli/cmd_gateway_run.go",
 	"cli/commands.go",
 	"cli/keychain_linux.go",
 	"cli/unit_linux.go",

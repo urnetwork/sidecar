@@ -38,6 +38,8 @@ func startUrDaemonGateway(daemon *sidecar.Daemon, gateway *sidecar.GatewayServer
 	fronts := gateway.MountFronts(&sidecar.GatewayFrontsArgs{})
 	fronts.SetRecorder(sidecar.NewGatewayCallRecorder(&sidecar.GatewayCallRecorderArgs{Hosts: hosts, Clock: settings.Clock, Log: log}))
 	methods := append(gateway.DaemonMethods(), fronts.DaemonMethods()...)
+	// ur gateway run's tokens for the harness it starts (GW-M12-08)
+	methods = append(methods, gateway.RunnerDaemonMethods()...)
 	for _, method := range methods {
 		if err := daemon.RegisterMethod(method); err != nil {
 			return err
