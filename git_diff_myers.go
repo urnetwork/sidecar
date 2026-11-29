@@ -66,16 +66,17 @@ type GitDiffSettings struct {
 	BlankMax       int
 	TabWidth       int
 	IndentSlideMax int
-	// The indent rule's weights, as git tuned them on a corpus of human-judged diffs: a split with nothing above
-	// it 1, at the end of the file 21, each blank line around it -30, each blank line after it 6 more; a line
-	// indented more than the one above it -4 (10 with blank lines around), indented less than the line above but
-	// less than the line after it 24 (17 with blanks), otherwise indented less 23 (17 with blanks); and a place's
-	// summed indent weighs 60 against its penalty.
+	// The indent rule's weights, as git tuned them on a corpus of human-judged diffs, each positive as every
+	// settings number is, the two that lower a penalty named bonuses: a split with nothing above it adds 1, at the
+	// end of the file 21; each blank line around it takes off 30 and each blank line after it adds 6; a line
+	// indented more than the one above it takes off 4 (adds 10 with blank lines around), indented less than the
+	// line above but less than the line after it adds 24 (17 with blanks), otherwise indented less 23 (17 with
+	// blanks); and a place's summed indent weighs 60 against its penalty.
 	StartOfFilePenalty              int
 	EndOfFilePenalty                int
-	TotalBlankWeight                int
+	TotalBlankBonus                 int
 	PostBlankWeight                 int
-	RelativeIndentPenalty           int
+	RelativeIndentBonus             int
 	RelativeIndentWithBlankPenalty  int
 	RelativeOutdentPenalty          int
 	RelativeOutdentWithBlankPenalty int
@@ -120,9 +121,9 @@ func DefaultGitDiffSettings() *GitDiffSettings {
 		IndentSlideMax:                  100,
 		StartOfFilePenalty:              1,
 		EndOfFilePenalty:                21,
-		TotalBlankWeight:                -30,
+		TotalBlankBonus:                 30,
 		PostBlankWeight:                 6,
-		RelativeIndentPenalty:           -4,
+		RelativeIndentBonus:             4,
 		RelativeIndentWithBlankPenalty:  10,
 		RelativeOutdentPenalty:          24,
 		RelativeOutdentWithBlankPenalty: 17,
@@ -777,7 +778,7 @@ func (self *gitLineTexts) splitScore(side int, at int) gitSplitScore {
 		blanksAfter = 1 + blanksBelow
 	}
 	blanks := blanksAbove + blanksAfter
-	penalty += settings.TotalBlankWeight*blanks + settings.PostBlankWeight*blanksAfter
+	penalty += settings.PostBlankWeight*blanksAfter - settings.TotalBlankBonus*blanks
 	effective := indent
 	if indent == -1 {
 		effective = indentBelow
@@ -791,7 +792,7 @@ func (self *gitLineTexts) splitScore(side int, at int) gitSplitScore {
 	switch {
 	case effective == -1 || indentAbove == -1 || effective == indentAbove:
 	case indentAbove < effective:
-		penalty += withBlanks(settings.RelativeIndentPenalty, settings.RelativeIndentWithBlankPenalty)
+		penalty += withBlanks(-settings.RelativeIndentBonus, settings.RelativeIndentWithBlankPenalty)
 	case indentBelow != -1 && effective < indentBelow:
 		penalty += withBlanks(settings.RelativeOutdentPenalty, settings.RelativeOutdentWithBlankPenalty)
 	default:
