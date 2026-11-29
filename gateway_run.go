@@ -222,6 +222,7 @@ func NewGatewayRunner(args *GatewayRunnerArgs) (*GatewayRunner, error) {
 		tokenChanged: make(chan struct{}),
 	}
 	clear(raw)
+	testHookSecret("gateway_run_session_key", []byte(runner.key))
 	runner.server = &http.Server{
 		Handler:           newGatewayGuard(settings, port, http.HandlerFunc(runner.serveRelay)),
 		ReadHeaderTimeout: settings.ReadHeaderTimeout,
