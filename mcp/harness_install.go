@@ -145,7 +145,10 @@ type HarnessInstallArgs struct {
 	// The release's support switch is on (SupportSettings.ServiceEnabled, off until G-SUP-service passes, §28.21), so
 	// support's SKILL.md goes beside recurd's. False writes recurd's alone.
 	SupportSkill bool
-	Ingest       *sidecar.SidecarIngestSettings
+	// The gateway's settings beside ur's entries (DESIGN-COMPUTE §8.8; harness_install_gateway.go): nil writes none. A
+	// user install's alone, of a harness HarnessGatewayRefusal does not refuse.
+	Gateway *HarnessGateway
+	Ingest  *sidecar.SidecarIngestSettings
 }
 
 // `ur hook`'s flag on the fail-closed form's commands: exit 2 when the daemon cannot take the event.
@@ -174,6 +177,8 @@ type harnessTemplate struct {
 	// (HarnessInstallArgs.SupportSkill).
 	skillEnclave bool
 	supportSkill bool
+	// The gateway's settings, nil for none (HarnessInstallArgs.Gateway).
+	gateway *HarnessGateway
 }
 
 // The template of args, its outward tools the catalog's.
@@ -358,10 +363,12 @@ var harnessInstallAdapters = map[string]harnessInstallAdapter{
 	cursorHookHarness: &cursorInstallAdapter{},
 }
 
-// Every file an install writes and seals, in order: the adapter's, then the skills' (harness_install_skill.go).
+// Every file an install writes and seals, in order: the adapter's, then the skills' (harness_install_skill.go), then
+// the gateway's own where the template holds the gateway (harness_install_gateway.go).
 func harnessInstallFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate) []*harnessFile {
 	files := adapter.files(home, projectDirectory)
-	return append(files, harnessSkillFiles(adapter.skillDirectory(home, projectDirectory), projectDirectory, template)...)
+	files = append(files, harnessSkillFiles(adapter.skillDirectory(home, projectDirectory), projectDirectory, template)...)
+	return append(files, harnessGatewayFiles(adapter, home, template)...)
 }
 
 // The mode a new file of a scope gets: the person's own files 0600, a project's committed ones 0644.
@@ -464,6 +471,13 @@ type HarnessInstallPlan struct {
 	template *harnessTemplate
 	Files    []*HarnessFilePlan
 	Seal     *HarnessSeal
+	// What a first --default replaces, written before any file; nil where none is new (harness_install_gateway.go).
+	replaced *harnessGatewayReplaced
+}
+
+// The gateway's settings the plan writes, nil for none: the ones asked, or those an earlier install sealed, carried.
+func (self *HarnessInstallPlan) Gateway() *HarnessGateway {
+	return self.template.gateway.clone()
 }
 
 // Plans an install: each file read, the template's entries brought into it by exact edits, and the seal of the
@@ -499,7 +513,12 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	template.telemetry = telemetry
 	template.skillEnclave = args.Enclave
 	template.supportSkill = args.SupportSkill
-	plan := &HarnessInstallPlan{args: args, template: template}
+	gateway, replaced, err := checkHarnessInstallGateway(args, adapter, template)
+	if err != nil {
+		return nil, err
+	}
+	template.gateway = gateway
+	plan := &HarnessInstallPlan{args: args, template: template, replaced: replaced}
 	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template) {
 		filePlan, err := planHarnessFile(file, template, args.Ingest)
 		if err != nil {
@@ -629,6 +648,12 @@ func (self *HarnessInstallPlan) Write() error {
 			return fmt.Errorf("the telemetry pair: %w", err)
 		case !telemetry.equal(sealed):
 			return errors.New("another install sealed a telemetry pair since this one was planned: run ur install-harness again")
+		}
+	}
+	if self.replaced != nil {
+		// what the gateway's default replaces is kept before anything is replaced
+		if err := writeHarnessGatewayReplaced(self.args.StateDirectory, self.replaced); err != nil {
+			return fmt.Errorf("the values the gateway's default replaces: %w", err)
 		}
 	}
 	for _, file := range self.Files {

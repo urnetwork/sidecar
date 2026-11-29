@@ -3,19 +3,31 @@
 // a token goes only to a port the daemon is shown to hold (`ur gateway token` refuses otherwise); and each grant with
 // unbound tokens, with the command that binds a token to its harness (§8.9). Nothing is printed for an instance with no
 // gateway port. The daemon's replies name no key and no token.
+//
+// And each harness ur install-harness set to the gateway whose installed release is not on this release's tested list
+// (§8.13; GW-M12-07): the harness's binary on the person's PATH asked for its --version within
+// GatewaySettings.HarnessVersionTimeout, its version held to GatewaySettings.TestedHarnessVersions, which the release's
+// conformance run pins. A harness whose binary is not on the PATH says nothing; one whose version does not read says
+// so.
 
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 func init() {
-	urStatusSections = append(urStatusSections, printUrGatewayStatus)
+	urStatusSections = append(urStatusSections, printUrGatewayStatus, printUrGatewayHarnessVersions)
 }
 
 // The gateway's lines, after status's own; nothing for a daemon that does not answer or an instance with no port.
@@ -112,4 +124,101 @@ func urGatewayStatusLines(status *sidecar.GatewayServerStatus) []string {
 			status.RefusedInherited))
 	}
 	return lines
+}
+
+// The binary each harness ur sets to the gateway runs as, asked for its --version.
+var urGatewayHarnessBinaries = map[string]string{sidecar.HarnessModelsCodex: "codex"}
+
+// A version in a harness's --version output: the first of its words that reads as one, a leading v left out.
+var urGatewayHarnessVersionPattern = regexp.MustCompile(`\bv?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b`)
+
+// A --version output past its bound.
+var errUrGatewayHarnessVersionSize = errors.New("a harness's --version output past its bound")
+
+// A buffer that refuses past limit bytes.
+type urGatewayBoundedBuffer struct {
+	bytes.Buffer
+	limit int
+}
+
+func (self *urGatewayBoundedBuffer) Write(data []byte) (int, error) {
+	if self.limit < self.Len()+len(data) {
+		return 0, errUrGatewayHarnessVersionSize
+	}
+	return self.Buffer.Write(data)
+}
+
+// What binary --version prints, run from the person's PATH within settings' bounds; exec.ErrNotFound where it is on
+// none. A test replaces it.
+var urGatewayHarnessVersionOutput = func(ctx context.Context, binary string, settings *sidecar.GatewaySettings) ([]byte, error) {
+	path, err := exec.LookPath(binary)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.HarnessVersionTimeout)
+	defer cancel()
+	output := &urGatewayBoundedBuffer{limit: settings.HarnessVersionByteCount}
+	command := exec.CommandContext(ctx, path, "--version")
+	command.Stdout = output
+	if err := command.Run(); err != nil {
+		return nil, err
+	}
+	return output.Bytes(), nil
+}
+
+// The version in a harness's --version output, "" for none.
+func urGatewayHarnessVersionOf(output []byte) string {
+	match := urGatewayHarnessVersionPattern.FindSubmatch(output)
+	if match == nil {
+		return ""
+	}
+	return string(match[1])
+}
+
+// What status says of harness's installed release against settings' tested list: nothing where it is tested or its
+// binary is not on the PATH.
+func urGatewayHarnessVersionLines(ctx context.Context, harness string, settings *sidecar.GatewaySettings) []string {
+	binary, ok := urGatewayHarnessBinaries[harness]
+	if !ok {
+		return nil
+	}
+	tested := settings.TestedHarnessVersions[harness]
+	output, err := urGatewayHarnessVersionOutput(ctx, binary, settings)
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil
+	}
+	version := ""
+	if err == nil {
+		version = urGatewayHarnessVersionOf(output)
+	}
+	switch {
+	case version == "":
+		return []string{fmt.Sprintf("  warning:  %s's version did not read, so whether this release's gateway was tested with it is not known (tested: %s)",
+			harness, strings.Join(tested, ", "))}
+	case slices.Contains(tested, version):
+		return nil
+	}
+	return []string{fmt.Sprintf("  warning:  %s %s is not a release this release's gateway was tested with (%s): its calls through the gateway may fail until a release tests it",
+		harness, version, strings.Join(tested, ", "))}
+}
+
+// Each harness set to the gateway whose installed release is not on the tested list (see the file header).
+func printUrGatewayHarnessVersions(ctx context.Context, cli *urCli) {
+	stateDirectory, err := cli.stateDirectory(cli.instance)
+	if err != nil {
+		return
+	}
+	seals, _, err := mcp.ReadHarnessSeals(stateDirectory, cli.ingest.HarnessConfigByteCount)
+	if err != nil {
+		return
+	}
+	settings := sidecar.DefaultGatewaySettings()
+	for _, seal := range seals {
+		if seal.Gateway == nil || seal.ProjectDirectory != "" {
+			continue
+		}
+		for _, line := range urGatewayHarnessVersionLines(ctx, seal.Harness, settings) {
+			fmt.Fprintf(cli.stdout, "%s\n", line)
+		}
+	}
 }

@@ -39,6 +39,9 @@ type fakeMcpNetwork struct {
 	labelAgentIds map[string]sidecar.Id
 	// the runs the network's gateway recorded calls in (DESIGN-COMPUTE §24.8), as Sidecar.SessionGatewayRecorded reads
 	gatewayRunIds map[sidecar.Id]bool
+	// the request ids the network's gateway answered (DESIGN-COMPUTE §8.9), as Sidecar.SessionGatewayHookModelCall
+	// reads them; nil while the gateway records nothing
+	gatewayRequestIds map[string]bool
 	// the served set of web_search hashes (DESIGN-COMPUTE §24.9), over the store, built at its first use
 	served *sidecar.SessionServedHashes
 }
@@ -67,6 +70,38 @@ func (self *fakeMcpNetwork) SessionGatewayRecorded(runId sidecar.Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.gatewayRunIds[runId]
+}
+
+// Whether the network's gateway answered requestId (DESIGN-COMPUTE §8.9's merge), as Sidecar.SessionGatewayHookModelCall
+// reads it: an error while no test set the gateway's calls, so a hook's call stands as reported; else seen where a
+// call of the gateway's answered requestId, and where none did the run's context_partial gap, as CTXH's recorder counts
+// it.
+func (self *fakeMcpNetwork) SessionGatewayHookModelCall(ctx context.Context, harness string, runId sidecar.Id, requestId string) (bool, error) {
+	seen, recording := func() (bool, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.gatewayRequestIds[requestId], self.gatewayRequestIds != nil
+	}()
+	if !recording {
+		return false, errors.New("the fake network's gateway records nothing")
+	}
+	if seen {
+		return true, nil
+	}
+	if runs, err := self.Runs(); err == nil {
+		runs.AddGap(ctx, runId, sidecar.RecordCoverageGapContextPartial)
+	}
+	return false, nil
+}
+
+// Notes that the network's gateway answered requestId, which a hook's model_call merges with.
+func (self *fakeMcpNetwork) setGatewayAnswered(requestId string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.gatewayRequestIds == nil {
+		self.gatewayRequestIds = map[string]bool{}
+	}
+	self.gatewayRequestIds[requestId] = true
 }
 
 // Notes that the network's gateway recorded a call in the run.
