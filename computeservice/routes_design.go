@@ -92,7 +92,6 @@ var computeRouteUnbuilt = []string{
 	ComputeRouteInferPrepare,
 	ComputeRouteInfer,
 	ComputeRouteInferDispute,
-	ComputeRouteInferAuthorize,
 	ComputeRouteSearchOutcomes,
 	ComputeRouteCollateral,
 	ComputeRouteEnclaveCreate,

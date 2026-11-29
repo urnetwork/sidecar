@@ -604,6 +604,22 @@ message InferCatalogModel {
 }
 message InferCatalogTarget { string method = 1; string path = 2; }
 message InferCatalogSection { string name = 1; bytes body = 2; }
+// DESIGN-COMPUTE.md §6.6's direct path, step 2: POST compute/v1/infer/authorize's request, the fields its diagram lists
+// ({catalog_version, model, request_id, agent_id, max tokens, body hash, nonce}), and its answer, btauth/1's six headers,
+// the target they sign, the operation key and the settlement tag with the broker's clock, which the design writes
+// without fences: deterministic protobuf by compute-plan-infer-wire-format's answer (QD-1246), numbered in the order
+// written (INFER-M12-04).
+message InferAuthorizeRequest {
+  uint64 catalog_version = 1; string model = 2; bytes request_id = 3; bytes agent_id = 4; uint32 max_input_tokens = 5;
+  uint32 max_output_tokens = 6; bytes body_sha256 = 7; int64 nonce = 8;
+}
+message InferBtauthHeaders {
+  string version = 1; string hotkey = 2; string receiver = 3; int64 nonce = 4; string crypto = 5; string signature = 6;
+}
+message InferAuthorizeAnswer {
+  InferBtauthHeaders headers = 1; string method = 2; string target = 3; bytes op_key = 4; bytes settlement_tag = 5;
+  uint64 settlement_epoch = 6; int64 broker_time_ms = 7;
+}
 
 // sidecar/protocol/websearch.proto
 // DESIGN-COMPUTE.md §21.5's, §21.8's and §6.3's search messages that it names without fields: the broker's answer to

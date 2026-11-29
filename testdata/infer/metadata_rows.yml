@@ -36,3 +36,30 @@ InferCatalogTarget.path: {number: 2, type: string, row: compute-7, sees: "a dire
 
 InferCatalogSection.name: {number: 1, type: string, row: compute-7, sees: "the areas' sections"}
 InferCatalogSection.body: {number: 2, type: bytes, row: compute-7, sees: "the areas' sections"}
+
+# DESIGN-COMPUTE.md §6.6's direct path (INFER-M12-04): POST compute/v1/infer/authorize's request, which the broker reads,
+# and its answer, which it builds, under compute-1: the call's clear fields, its nonce and hash only until it settles (in
+# {cmpd_<k_p>}, never in a log), the operation row's key, and the provider it signs for; never the body.
+InferAuthorizeRequest.catalog_version: {number: 1, type: uint64, row: compute-1, sees: "catalog version"}
+InferAuthorizeRequest.model: {number: 2, type: string, row: compute-1, sees: "model id"}
+InferAuthorizeRequest.request_id: {number: 3, type: bytes, row: compute-1, sees: "request id"}
+InferAuthorizeRequest.agent_id: {number: 4, type: bytes, row: compute-1, sees: "opaque agent id"}
+InferAuthorizeRequest.max_input_tokens: {number: 5, type: uint32, row: compute-1, sees: "declared token maxima"}
+InferAuthorizeRequest.max_output_tokens: {number: 6, type: uint32, row: compute-1, sees: "declared token maxima"}
+InferAuthorizeRequest.body_sha256: {number: 7, type: bytes, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferAuthorizeRequest.nonce: {number: 8, type: int64, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+
+InferBtauthHeaders.version: {number: 1, type: string, row: compute-1, sees: "provider"}
+InferBtauthHeaders.hotkey: {number: 2, type: string, row: compute-1, sees: "provider"}
+InferBtauthHeaders.receiver: {number: 3, type: string, row: compute-1, sees: "provider"}
+InferBtauthHeaders.nonce: {number: 4, type: int64, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferBtauthHeaders.crypto: {number: 5, type: string, row: compute-1, sees: "provider"}
+InferBtauthHeaders.signature: {number: 6, type: string, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+
+InferAuthorizeAnswer.headers: {number: 1, type: InferBtauthHeaders, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferAuthorizeAnswer.method: {number: 2, type: string, row: compute-1, sees: "provider"}
+InferAuthorizeAnswer.target: {number: 3, type: string, row: compute-1, sees: "provider"}
+InferAuthorizeAnswer.op_key: {number: 4, type: bytes, row: compute-1, sees: "its operation row until it is booked"}
+InferAuthorizeAnswer.settlement_tag: {number: 5, type: bytes, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferAuthorizeAnswer.settlement_epoch: {number: 6, type: uint64, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferAuthorizeAnswer.broker_time_ms: {number: 7, type: int64, row: compute-1, sees: "start and end times"}

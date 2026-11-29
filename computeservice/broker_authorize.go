@@ -1,0 +1,811 @@
+// POST compute/v1/infer/authorize (DESIGN-COMPUTE §6.6's step 2, IC-17, R-PROV-7, D-INFER-5, D-PROV-5, compute-1;
+// INFER-M12-04): a direct call's btauth/1 headers, signed by the spending hotkey K_P for a body the broker never sees,
+// only its hash. The device proposes a nonce from the broker's clock; the broker holds the declared model's worst case
+// and signs once every check passes, in this order, so a refusal holds nothing and signs nothing:
+//
+//  1. the request whole: a canonical name of a remote provider, a 16-byte request id, an agent id of 16 bytes or none, a
+//     32-byte body hash and a nonce (invalid, reason request);
+//  2. the newest verified compute policy the broker holds (ComputeEngineDeps.Policy, ATTEST's fetcher on the block):
+//     none is unavailable, since no direct line means no target to sign for;
+//  3. the catalog version the request names, current or the previous within its grace (computeCatalogAt:
+//     catalog_stale), and a direct model of that version at the name's effort (model_refused, reason catalog);
+//  4. the provider's adapter, enabled and gated (capacity, reason provider), and the target, host and receiver the
+//     policy's direct line pins for the model, which the adapter makes from the policy alone (model_refused, reason
+//     policy): the broker signs for nothing else;
+//  5. the network's assurance_floor and providers from the caller's verified projection, which a model labeled none
+//     must meet (model_refused naming the rule, floor or provider);
+//  6. K_P's signer and hotkey (capacity, reason signer), and the provider's lookups: one that failed within
+//     DirectLookupFailingHold gets no new call (capacity, reason lookup);
+//  7. the nonce: within DirectNonceMaxSkew of the broker's clock (invalid, reason nonce), then unused under K_P in the
+//     last DirectNonceReuseWindow, taken here once (invalid, reason nonce_reused);
+//  8. a retry of the request, the same network's same request id: its earlier nonce's window must have passed (held,
+//     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress or
+//     finished is invalid, reason served, and a lookup that fails capacity, reason lookup (§6.6's retries);
+//  9. the settlement key (unavailable where the vault's file does not read);
+//  10. BAL's direct hold (ComputeDirectLedger): the declared model's worst case against the balance, a budget reservation
+//     up to the provider's costliest worst case in every applicable budget, the exposure rule, and the operation row
+//     committed (§9.7), refusals answered insufficient_quota (balance, budget, held) or capacity; until BAL-M12-21's
+//     script lands the ledger refuses the path and every authorization answers capacity, reason ledger;
+//  11. the call's record in {cmpd_<k_p>} before anything is signed: its hash by nonce for DirectHashTtl, its operation
+//     key, network, sidecar and request id by nonce, and the request's newest nonce, for DirectCallTtl, so a broker
+//     stopped after signing leaves every liability findable by nonce;
+//  12. the signature over btauth/1's eight lines, and the settlement tag under the epoch's key; a signer that fails
+//     releases the hold and forgets the record.
+//
+// The answer carries the six headers, the method and target they sign, the operation key, the settlement tag and its
+// epoch, and the broker's clock. The hash and the nonce live only in {cmpd_<k_p>}: never in a log line, a metric, an
+// error or the operation row (compute-1). Q-BAL-16 is recorded as (b) (QD-1260): a costlier model served past the
+// reservation is URnetwork's to absorb, at most $5 across a network's open direct calls, which BAL's script holds.
+//
+// Safe for concurrent use: the per-request work runs on the request's goroutine, the settlement keys are read under
+// their source's lock, and every shared step is one Redis call or the ledger's script.
+
+package computeservice
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
+	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The slug of this device's own models, which no remote path serves: the root's computeLocalProvider.
+const computeLocalProviderSlug = "local"
+
+// The reasons the route's refusals name, from closed sets: identifiers.
+const (
+	// invalid: the request is not whole.
+	ComputeDirectInvalidRequest = "request"
+	// invalid: the nonce is further from the broker's clock than DirectNonceMaxSkew.
+	ComputeDirectInvalidNonce = "nonce"
+	// invalid: K_P signed the nonce within DirectNonceReuseWindow.
+	ComputeDirectInvalidNonceReused = "nonce_reused"
+	// invalid: a retry of a request the provider is serving or served under its earlier nonce.
+	ComputeDirectInvalidServed = "served"
+	// model_refused: the catalog version names no direct model of that name and effort.
+	ComputeDirectRefusedCatalog = "catalog"
+	// model_refused: the policy's direct line pins no target, host or receiver for the model.
+	ComputeDirectRefusedPolicy = "policy"
+	// capacity: the provider's adapter is not enabled or gated here.
+	ComputeDirectCapacityProvider = "provider"
+	// capacity: K_P's signer is not installed, holds no hotkey for the provider, or did not sign.
+	ComputeDirectCapacitySigner = "signer"
+	// capacity: the provider's usage lookups are failing.
+	ComputeDirectCapacityLookup = "lookup"
+	// capacity: BAL's direct hold path has not landed (BAL-M12-21), or the provider's costliest worst case is not known.
+	ComputeDirectCapacityLedger = "ledger"
+	// held: the request's earlier nonce is still within the provider's window.
+	ComputeDirectHeldWindow = "window"
+)
+
+// What BAL's ledger holds for one direct call (§9.7's direct row).
+type ComputeDirectHoldRequest struct {
+	NetworkId sidecar.Id
+	// The device's request id, the operation's subject.
+	RequestId sidecar.Id
+	SidecarId sidecar.Id
+	AgentId   *sidecar.Id
+	// The member it counts to: an untagged sidecar's; nil for a tagged one.
+	MemberId *sidecar.Id
+	Tagged   bool
+	// The network's policy names budgets of its own, which only CACL's resolver reads (C§16.4).
+	PolicyNamesBudgets bool
+	// The model, <provider>-<model>, and the catalog version that priced it.
+	CatalogId      string
+	CatalogVersion int64
+	Provider       ComputeProviderCode
+	// When the provider's prices and aliases the hold read were read, Unix milliseconds: the catalog version's hourly
+	// exposure read, which the row records so a later read counts only for later calls (§9.7).
+	PriceRead int64
+	// The balance hold: the declared model's worst case at the version's prices.
+	HoldNanoUsd int64
+	// The provider's costliest worst case over its whole list: the most a budget reservation takes, and what the
+	// exposure rule charges each open direct call of the network at (§9.7).
+	CostliestNanoUsd int64
+}
+
+// What the ledger answered.
+type ComputeDirectHoldAnswer struct {
+	// Held, its row committed and the hold confirmed: the headers may be signed now.
+	Admitted bool
+	// The call's operation key.
+	OpKey sidecar.Id
+	// Why not.
+	Refusal *ComputeRefusal
+}
+
+// BAL's direct calls (§9.7, D-BAL-15, Q-BAL-16's (b); BAL-M12-21): the hold, its reservation and the exposure rule in
+// the network's one script, the operation row before the headers, and the release a retry's unknown lookup makes. A
+// refusal is an answer, never an error; an error means the ledger could not say, and nothing is signed. Safe for
+// concurrent use.
+type ComputeDirectLedger interface {
+	Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error)
+	Release(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id) (controller.ComputeReleaseState, error)
+}
+
+// BAL's ledger over an Env.
+type envComputeDirectLedger struct {
+	env      operator.Env
+	settings *model.ComputeLedgerSettings
+}
+
+// The real ledger over env, under the ledger's settings.
+func NewComputeDirectLedger(env operator.Env, settings *model.ComputeLedgerSettings) ComputeDirectLedger {
+	if settings == nil {
+		settings = model.DefaultComputeLedgerSettings()
+	}
+	return &envComputeDirectLedger{env: env, settings: settings}
+}
+
+// See ComputeDirectLedger: controller.ComputeHold on the direct path, which BAL-M12-21's script takes; until it lands
+// the ledger refuses the path (model.ErrComputeHoldPathUnbuilt), never holds it some other way.
+func (self *envComputeDirectLedger) Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error) {
+	budgets := func(ctx context.Context, subjects *controller.ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error) {
+		return model.ComputeDefaultBudgetLines(self.settings, &model.ComputeBudgetCaller{
+			SidecarId:          subjects.SidecarId,
+			AgentId:            subjects.AgentId,
+			Tagged:             request.Tagged,
+			PolicyNamesBudgets: request.PolicyNamesBudgets,
+		})
+	}
+	lines, err := budgets(ctx, &controller.ComputeBudgetSubjects{
+		NetworkId: request.NetworkId, Kind: model.ComputeChargeKindInference, SidecarId: request.SidecarId,
+		AgentId: request.AgentId, MemberId: request.MemberId,
+	})
+	if errors.Is(err, model.ErrComputeBudgetsUnread) {
+		// a policy's own budgets the ledger cannot read yet: refused budget, as every call is (C§16.4)
+		return &ComputeDirectHoldAnswer{Refusal: &ComputeRefusal{Code: ComputeRefusalInsufficientQuota, Reason: string(controller.ComputeRefusalBudget)}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	catalogId := request.CatalogId
+	catalogVersion := request.CatalogVersion
+	priceRead := request.PriceRead
+	answer, err := controller.ComputeHold(self.env, ctx, self.settings, &controller.ComputeHoldRequest{
+		NetworkId:      request.NetworkId,
+		Kind:           model.ComputeChargeKindInference,
+		Path:           model.ComputeHoldPathDirect,
+		SubjectRef:     request.RequestId,
+		SidecarId:      request.SidecarId,
+		AgentId:        request.AgentId,
+		MemberId:       request.MemberId,
+		CatalogId:      &catalogId,
+		CatalogVersion: &catalogVersion,
+		Provider:       int16(request.Provider),
+		PriceRead:      &priceRead,
+		HoldNanoUsd:    request.HoldNanoUsd,
+		ReserveNanoUsd: request.CostliestNanoUsd,
+		Lines:          lines,
+		Budgets:        budgets,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := &ComputeDirectHoldAnswer{Admitted: answer.Admitted, OpKey: answer.OpKey}
+	if answer.Refusal != nil {
+		reply := controller.ComputeRefusalAnswer(answer.Refusal)
+		result.Refusal = &ComputeRefusal{Code: ComputeRefusalCode(reply.Code), Reason: reply.Reason, RetryAfter: reply.RetryAfter}
+	}
+	return result, nil
+}
+
+// See ComputeDirectLedger.
+func (self *envComputeDirectLedger) Release(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id) (controller.ComputeReleaseState, error) {
+	return controller.ComputeRelease(self.env, ctx, self.settings, networkId, opKey)
+}
+
+// Where the route reaches a provider's adapter: the engine's registry, or a test's.
+type computeDirectProviders interface {
+	Enabled(ctx context.Context, id ComputeProviderId) (ComputeProvider, error)
+}
+
+// A test's seams for the direct authorization, set on ComputeEngineDeps.testDirect.
+type computeDirectTestDeps struct {
+	// The providers' adapters in place of the registry's.
+	providers computeDirectProviders
+	// The caller's compute rows in place of its snapshot's; nil reads the snapshot.
+	rows func(caller *ComputeCaller) (*protocol.AclComputeRows, bool)
+	// The settlement key file in place of the vault's.
+	settlementKeyFile []byte
+}
+
+// The direct authorization on one engine.
+type computeDirectAuthorize struct {
+	engine *ComputeEngine
+	keys   *computeSettlementKeySource
+}
+
+// The engine's direct authorization.
+func newComputeDirectAuthorize(engine *ComputeEngine) *computeDirectAuthorize {
+	return &computeDirectAuthorize{engine: engine, keys: &computeSettlementKeySource{engine: engine}}
+}
+
+// The ledger: the deps', else BAL's over the engine's Env, read at use since the Env may be the process's global one.
+func (self *computeDirectAuthorize) ledger() ComputeDirectLedger {
+	if self.engine.deps.DirectLedger != nil {
+		return self.engine.deps.DirectLedger
+	}
+	return NewComputeDirectLedger(self.engine.Env(), self.engine.brokerSettings().ledger())
+}
+
+// The adapters: a test's, else the engine's registry.
+func (self *computeDirectAuthorize) providers() computeDirectProviders {
+	if test := self.engine.deps.testDirect; test != nil && test.providers != nil {
+		return test.providers
+	}
+	return self.engine.providers
+}
+
+// The caller's compute block rows as its verified projection holds them (nil before the network's compute_policy feature
+// or without a block: §16.5's defaults), and false where the caller carries no projection to read.
+func (self *computeDirectAuthorize) rows(caller *ComputeCaller) (*protocol.AclComputeRows, bool) {
+	if test := self.engine.deps.testDirect; test != nil && test.rows != nil {
+		return test.rows(caller)
+	}
+	if caller == nil || caller.Snapshot == nil || caller.Snapshot.Acl == nil {
+		return nil, false
+	}
+	return caller.Snapshot.Acl.ComputeRows(), true
+}
+
+// The network's floor and providers for the model gate, §16.5's defaults where rows set none (CO-18).
+func computeDirectNetworkModels(rows *protocol.AclComputeRows) *sidecar.ComputeNetworkModels {
+	network := sidecar.DefaultComputeNetworkModels()
+	if rows == nil {
+		return network
+	}
+	switch rows.GetAssuranceFloor() {
+	case protocol.ComputeAssurance_COMPUTE_ASSURANCE_NONE:
+		network.Floor = sidecar.ComputeLabelNone
+	case protocol.ComputeAssurance_COMPUTE_ASSURANCE_AP:
+		network.Floor = sidecar.ComputeLabelAp
+	case protocol.ComputeAssurance_COMPUTE_ASSURANCE_A1:
+		network.Floor = sidecar.ComputeLabelA1
+	case protocol.ComputeAssurance_COMPUTE_ASSURANCE_A2:
+		network.Floor = sidecar.ComputeLabelA2
+	}
+	if rows.Providers != nil {
+		network.Providers = slices.Clone(rows.GetProviders())
+	}
+	return network
+}
+
+// One authorization's request as checked.
+type computeDirectCall struct {
+	name       *sidecar.InferModelName
+	requestId  sidecar.Id
+	agentId    *sidecar.Id
+	bodySha256 []byte
+	nonce      int64
+}
+
+// The request whole, or invalid naming request.
+func computeDirectParse(parsed *protocol.InferAuthorizeRequest, inferSettings *sidecar.InferSettings) (*computeDirectCall, *ComputeRefusal) {
+	invalid := &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidRequest}
+	name, err := sidecar.InferParseModelName(parsed.GetModel(), inferSettings)
+	if err != nil || name.IsAlias() || name.Provider == computeLocalProviderSlug {
+		return nil, invalid
+	}
+	requestId, err := sidecar.IdFromBytes(parsed.GetRequestId())
+	if err != nil {
+		return nil, invalid
+	}
+	var agentId *sidecar.Id
+	if 0 < len(parsed.GetAgentId()) {
+		id, err := sidecar.IdFromBytes(parsed.GetAgentId())
+		if err != nil {
+			return nil, invalid
+		}
+		agentId = &id
+	}
+	if len(parsed.GetBodySha256()) != sha256.Size || parsed.GetNonce() <= 0 {
+		return nil, invalid
+	}
+	return &computeDirectCall{
+		name:       name,
+		requestId:  requestId,
+		agentId:    agentId,
+		bodySha256: slices.Clone(parsed.GetBodySha256()),
+		nonce:      parsed.GetNonce(),
+	}, nil
+}
+
+// The version's direct model of name at its effort, or nil.
+func computeDirectCatalogModel(version *ComputeCatalogVersion, name *sidecar.InferModelName) *protocol.InferCatalogModel {
+	for _, catalogModel := range version.Answer.GetModels() {
+		if catalogModel.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT ||
+			catalogModel.GetProvider() != name.Provider || catalogModel.GetModel() != name.Model {
+			continue
+		}
+		if !slices.Contains(catalogModel.GetEfforts(), string(name.Effort)) {
+			return nil
+		}
+		return catalogModel
+	}
+	return nil
+}
+
+// The provider's costliest worst case: the newest version's hourly read where it names the provider, else the named
+// version's, never below the declared model's; false where neither names it.
+func (self *computeDirectAuthorize) costliest(ctx context.Context, named *ComputeCatalogVersion, provider ComputeProviderId, declared int64) (int64, int64, bool) {
+	exposure, exposureTime := named.Exposure(provider), named.ExposureTime
+	if versions, err := self.engine.catalog.newest(ctx, named.Version); err == nil && 0 < len(versions) {
+		if newest := versions[0].Exposure(provider); newest != nil {
+			exposure, exposureTime = newest, versions[0].ExposureTime
+		}
+	}
+	if exposure == nil {
+		return 0, 0, false
+	}
+	return max(exposure.WorstCaseNanoUsd, declared), exposureTime.UnixMilli(), true
+}
+
+// Registers the route.
+func init() {
+	registerComputeRoutes(map[string]ComputeHandler{
+		ComputeRouteInferAuthorize: serveComputeInferAuthorize,
+	})
+}
+
+// POST /v1/infer/authorize. See the file header.
+func serveComputeInferAuthorize(request *ComputeRequest) {
+	request.Engine().direct.serve(request)
+}
+
+// See the file header.
+func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
+	engine := self.engine
+	settings := engine.brokerSettings()
+	caller := request.Caller
+	if caller == nil {
+		request.Unavailable()
+		return
+	}
+	parsed := &protocol.InferAuthorizeRequest{}
+	if !request.ReadMessage(parsed) {
+		return
+	}
+	call, refusal := computeDirectParse(parsed, settings.infer())
+	if refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
+	// 2: the policy
+	if engine.deps.Policy == nil || engine.deps.Policy() == nil {
+		request.Unavailable()
+		return
+	}
+	// 3: the catalog version and its direct model
+	version, refusal := engine.computeCatalogAt(request.Ctx, parsed.GetCatalogVersion())
+	if refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
+	catalogModel := computeDirectCatalogModel(version, call.name)
+	if catalogModel == nil {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog})
+		return
+	}
+	providerId := ComputeProviderId(call.name.Provider)
+	providerCode, known := ComputeProviderCodeOf(providerId)
+	if !known {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog})
+		return
+	}
+	// 4: the adapter and the policy's target
+	adapter, err := self.providers().Enabled(request.Ctx, providerId)
+	if err != nil {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityProvider, RetryAfter: settings.DirectCapacityRetryAfter})
+		return
+	}
+	adapterTarget, err := adapter.DirectTarget(call.name.Model)
+	if err != nil || adapterTarget == nil {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPolicy})
+		return
+	}
+	// what is signed is the policy's: an adapter's method and path the policy does not list, or a host or receiver
+	// other than the policy's, is signed for by no one
+	target, err := computeDirectTargetFromPolicy(engine.deps.Policy(), providerId, call.name.Model, adapterTarget.Method, adapterTarget.Path)
+	if err != nil || adapterTarget.Provider != providerId || adapterTarget.Host != target.Host ||
+		adapterTarget.ReceiverHotkey != target.ReceiverHotkey {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPolicy})
+		return
+	}
+	// 5: the network's floor and providers
+	rows, ok := self.rows(caller)
+	if !ok {
+		request.Unavailable()
+		return
+	}
+	gate := sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, settings.infer())
+	if err := gate.Allows(parsed.GetModel(), sidecar.ComputeLabelNone); err != nil {
+		reason := string(sidecar.ComputeModelRuleFloor)
+		var refused *sidecar.ComputeModelRefusedError
+		if errors.As(err, &refused) {
+			reason = string(refused.Rule)
+		}
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: reason})
+		return
+	}
+	// 6: K_P and the provider's lookups
+	signer := engine.deps.HotkeySigner
+	if signer == nil {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter})
+		return
+	}
+	hotkey, err := signer.Hotkey(providerId)
+	if err != nil || hotkey == nil || len(hotkey.PublicKey) == 0 || !slices.Contains(computeBtauthSchemes, hotkey.Scheme) ||
+		!computeBtauthLineText(hotkey.Ss58) {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter})
+		return
+	}
+	flights := &computeDirectFlights{engine: engine, hotkey: hotkey.PublicKey, settings: settings}
+	failing, err := flights.lookupFailing(request.Ctx)
+	if err != nil {
+		request.Unavailable()
+		return
+	}
+	if failing {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLookup, RetryAfter: settings.DirectLookupFailingHold})
+		return
+	}
+	// 7: the nonce, within its skew, then once
+	now := request.Now()
+	skew := time.Unix(0, call.nonce).Sub(now)
+	if settings.DirectNonceMaxSkew < skew || skew < -settings.DirectNonceMaxSkew {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidNonce})
+		return
+	}
+	taken, err := flights.takeNonce(request.Ctx, call.nonce)
+	if err != nil {
+		request.Unavailable()
+		return
+	}
+	if !taken {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidNonceReused})
+		return
+	}
+	// 8: a retry of the request
+	if refusal := self.retire(request, flights, adapter, caller.NetworkId, call, now); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
+	// 9: the settlement key
+	keys, err := self.keys.current()
+	if err != nil {
+		engine.alarm("settlement_key", "the settlement key does not read, so no direct call is authorized")
+		request.Unavailable()
+		return
+	}
+	// 10: the hold
+	declared, err := model.ComputeWorstCase(catalogModel.GetContextWindow(), catalogModel.GetMaxOutput(),
+		catalogModel.GetInputNanoUsdPerMillion(), catalogModel.GetOutputNanoUsdPerMillion())
+	if err != nil {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog})
+		return
+	}
+	costliest, priceRead, ok := self.costliest(request.Ctx, version, providerId, declared)
+	if !ok {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter})
+		return
+	}
+	var memberId *sidecar.Id
+	if !caller.Tagged() && caller.MemberId != (sidecar.Id{}) {
+		id := caller.MemberId
+		memberId = &id
+	}
+	held, err := self.ledger().Hold(request.Ctx, &ComputeDirectHoldRequest{
+		NetworkId:          caller.NetworkId,
+		RequestId:          call.requestId,
+		SidecarId:          caller.SidecarId,
+		AgentId:            call.agentId,
+		MemberId:           memberId,
+		Tagged:             caller.Tagged(),
+		PolicyNamesBudgets: rows != nil && 0 < len(rows.GetBudgets()),
+		CatalogId:          call.name.Provider + "-" + call.name.Model,
+		CatalogVersion:     int64(version.Version),
+		Provider:           providerCode,
+		PriceRead:          priceRead,
+		HoldNanoUsd:        declared,
+		CostliestNanoUsd:   costliest,
+	})
+	switch {
+	case errors.Is(err, model.ErrComputeHoldPathUnbuilt):
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter})
+		return
+	case err != nil:
+		request.Unavailable()
+		return
+	case held.Refusal != nil:
+		request.Refuse(held.Refusal)
+		return
+	case !held.Admitted:
+		request.Unavailable()
+		return
+	}
+	opKey := held.OpKey
+	request.NoteRowIds(opKey)
+	release := func() {
+		// a failed release leaves the row open, which compute_op_recover releases at no charge
+		self.ledger().Release(context.WithoutCancel(request.Ctx), caller.NetworkId, opKey)
+	}
+	// 11: the record, before anything is signed
+	record := &computeDirectRecord{
+		OpKey:     opKey.String(),
+		NetworkId: caller.NetworkId.String(),
+		SidecarId: caller.SidecarId.String(),
+		RequestId: call.requestId.String(),
+		Provider:  string(providerId),
+	}
+	barrierKey := sidecar.EvsKeyId(opKey)
+	testHookBarrier(BarrierComputeDirectRecordBefore, barrierKey)
+	err = flights.record(request.Ctx, call.nonce, call.bodySha256, record, caller.NetworkId, call.requestId)
+	testHookBarrier(BarrierComputeDirectRecordAfter, barrierKey)
+	if err != nil {
+		release()
+		request.Unavailable()
+		return
+	}
+	// 12: the signature and the tag
+	message, err := computeBtauthMessage(hotkey.Scheme, target.Method, target.Path, call.bodySha256, call.nonce, hotkey.Ss58, target.ReceiverHotkey)
+	var signature []byte
+	if err == nil {
+		testHookBarrier(BarrierComputeDirectSignBefore, barrierKey)
+		signature, err = signer.SignBtauth(request.Ctx, providerId, message)
+		testHookBarrier(BarrierComputeDirectSignAfter, barrierKey)
+	}
+	var signed *computeBtauthSigned
+	if err == nil {
+		signed, err = computeBtauthHeaders(hotkey, target.ReceiverHotkey, call.nonce, signature)
+	}
+	epoch := keys.epoch(now)
+	var tag []byte
+	if err == nil {
+		tag, err = keys.tag(epoch, opKey[:], call.bodySha256, call.nonce, hotkey.PublicKey)
+	}
+	if err != nil {
+		release()
+		flights.forget(context.WithoutCancel(request.Ctx), call.nonce, caller.NetworkId, call.requestId)
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter})
+		return
+	}
+	request.Reply(&protocol.InferAuthorizeAnswer{
+		Headers: &protocol.InferBtauthHeaders{
+			Version:   signed.version,
+			Hotkey:    signed.hotkey,
+			Receiver:  signed.receiver,
+			Nonce:     signed.nonce,
+			Crypto:    signed.crypto,
+			Signature: signed.signature,
+		},
+		Method:          target.Method,
+		Target:          target.Path,
+		OpKey:           opKey.Bytes(),
+		SettlementTag:   tag,
+		SettlementEpoch: epoch,
+		BrokerTimeMs:    request.Now().UnixMilli(),
+	})
+}
+
+// Step 8 (see the file header): nil where no earlier authorization of the request stands or its hold was released;
+// else the refusal.
+func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *computeDirectFlights, adapter ComputeProvider, networkId sidecar.Id, call *computeDirectCall, now time.Time) *ComputeRefusal {
+	settings := flights.settings
+	earlierNonce, found, err := flights.requestNonce(request.Ctx, networkId, call.requestId)
+	if err != nil {
+		return NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	if !found || earlierNonce == call.nonce {
+		return nil
+	}
+	record, found, err := flights.call(request.Ctx, earlierNonce)
+	if err != nil {
+		return NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	if !found {
+		// gone past its life: compute_op_recover and compute_direct_settle hold its row
+		return nil
+	}
+	windowEnd := time.Unix(0, earlierNonce).Add(settings.DirectProviderWindow)
+	if now.Before(windowEnd) {
+		return &ComputeRefusal{Code: ComputeRefusalHeld, Reason: ComputeDirectHeldWindow, RetryAfter: windowEnd.Sub(now)}
+	}
+	bodySha256, _, err := flights.hash(request.Ctx, earlierNonce)
+	if err != nil {
+		return NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	lookupCtx, cancel := context.WithTimeout(request.Ctx, settings.DirectLookupTimeout)
+	usage, err := adapter.DirectUsage(lookupCtx, []byte(strconv.FormatInt(earlierNonce, 10)), bodySha256)
+	cancel()
+	if err != nil || usage == nil {
+		flights.markLookupFailing(request.Ctx)
+		return &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLookup, RetryAfter: settings.DirectLookupFailingHold}
+	}
+	switch usage.State {
+	case ComputeUsageUnknown:
+		opKey, err := sidecar.ParseId(record.OpKey)
+		if err != nil {
+			return NewComputeRefusal(ComputeRefusalUnavailable)
+		}
+		if _, err := self.ledger().Release(request.Ctx, networkId, opKey); err != nil {
+			return NewComputeRefusal(ComputeRefusalUnavailable)
+		}
+		flights.forget(request.Ctx, earlierNonce, networkId, call.requestId)
+		return nil
+	case ComputeUsageInProgress, ComputeUsageFinished:
+		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}
+	}
+	flights.markLookupFailing(request.Ctx)
+	return &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLookup, RetryAfter: settings.DirectLookupFailingHold}
+}
+
+// One direct call's record in {cmpd_<k_p>} by nonce: ids alone, never the hash, which has its own key and life.
+type computeDirectRecord struct {
+	OpKey     string `json:"op_key"`
+	NetworkId string `json:"network_id"`
+	SidecarId string `json:"sidecar_id"`
+	RequestId string `json:"request_id"`
+	Provider  string `json:"provider"`
+}
+
+// One K_P's {cmpd_<k_p>} and its {cmpp_<k_p>} flag, each key under its family's one tag:
+//
+//	{cmpd_<k_p>}:n:<nonce>                   the nonce, taken once for DirectNonceReuseWindow
+//	{cmpd_<k_p>}:h:<nonce>                   the body's hash, for DirectHashTtl
+//	{cmpd_<k_p>}:c:<nonce>                   the call's record, for DirectCallTtl
+//	{cmpd_<k_p>}:r:<network_id>:<request_id> the request's newest nonce, for DirectCallTtl
+//	{cmpp_<k_p>}:f                           the provider's lookups failing, for DirectLookupFailingHold
+type computeDirectFlights struct {
+	engine   *ComputeEngine
+	hotkey   []byte
+	settings *ComputeBrokerSettings
+}
+
+// The nonce's key: {cmpd_<k_p>}:n:<nonce>.
+func computeDirectNonceKey(hotkey []byte, nonce int64) string {
+	return ComputeDirectInFlightRedisKey(hotkey) + ":n:" + strconv.FormatInt(nonce, 10)
+}
+
+// The hash's key: {cmpd_<k_p>}:h:<nonce>.
+func computeDirectHashKey(hotkey []byte, nonce int64) string {
+	return ComputeDirectInFlightRedisKey(hotkey) + ":h:" + strconv.FormatInt(nonce, 10)
+}
+
+// The call record's key: {cmpd_<k_p>}:c:<nonce>.
+func computeDirectCallKey(hotkey []byte, nonce int64) string {
+	return ComputeDirectInFlightRedisKey(hotkey) + ":c:" + strconv.FormatInt(nonce, 10)
+}
+
+// A network's request's key: {cmpd_<k_p>}:r:<network_id>:<request_id>.
+func computeDirectRequestKey(hotkey []byte, networkId sidecar.Id, requestId sidecar.Id) string {
+	return ComputeDirectInFlightRedisKey(hotkey) + ":r:" + sidecar.EvsKeyId(networkId) + ":" + sidecar.EvsKeyId(requestId)
+}
+
+// The provider's lookups-failing flag: {cmpp_<k_p>}:f.
+func computeDirectFailingKey(hotkey []byte) string {
+	return ComputeDirectPendingRedisKey(hotkey) + ":f"
+}
+
+// Takes nonce under K_P: false where it was taken within DirectNonceReuseWindow.
+func (self *computeDirectFlights) takeNonce(ctx context.Context, nonce int64) (bool, error) {
+	nonceKey := computeDirectNonceKey(self.hotkey, nonce)
+	redis, err := self.engine.MainRedis(nonceKey)
+	if err != nil {
+		return false, err
+	}
+	return redis.SetIfAbsent(ctx, nonceKey, []byte{1}, self.settings.DirectNonceReuseWindow)
+}
+
+// Records the call by nonce, its hash beside it, and the request's newest nonce.
+func (self *computeDirectFlights) record(ctx context.Context, nonce int64, bodySha256 []byte, record *computeDirectRecord, networkId sidecar.Id, requestId sidecar.Id) error {
+	hashKey := computeDirectHashKey(self.hotkey, nonce)
+	callKey := computeDirectCallKey(self.hotkey, nonce)
+	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
+	redis, err := self.engine.MainRedis(hashKey, callKey, requestKey)
+	if err != nil {
+		return err
+	}
+	recordJson, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if err := redis.Set(ctx, hashKey, bodySha256, self.settings.DirectHashTtl); err != nil {
+		return err
+	}
+	if err := redis.Set(ctx, callKey, recordJson, self.settings.DirectCallTtl); err != nil {
+		return err
+	}
+	return redis.Set(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)), self.settings.DirectCallTtl)
+}
+
+// Forgets the call of nonce and the request's pointer at it. A failure leaves keys that expire on their own.
+func (self *computeDirectFlights) forget(ctx context.Context, nonce int64, networkId sidecar.Id, requestId sidecar.Id) {
+	hashKey := computeDirectHashKey(self.hotkey, nonce)
+	callKey := computeDirectCallKey(self.hotkey, nonce)
+	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
+	redis, err := self.engine.MainRedis(hashKey, callKey, requestKey)
+	if err != nil {
+		return
+	}
+	redis.Delete(ctx, []string{hashKey, callKey})
+	redis.CompareAndDelete(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)))
+}
+
+// The request's newest nonce, false for none.
+func (self *computeDirectFlights) requestNonce(ctx context.Context, networkId sidecar.Id, requestId sidecar.Id) (int64, bool, error) {
+	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
+	redis, err := self.engine.MainRedis(requestKey)
+	if err != nil {
+		return 0, false, err
+	}
+	value, found, err := redis.Get(ctx, requestKey)
+	if err != nil || !found {
+		return 0, false, err
+	}
+	nonce, err := strconv.ParseInt(string(value), 10, 64)
+	if err != nil {
+		return 0, false, fmt.Errorf("compute direct: a request's nonce that is no number")
+	}
+	return nonce, true, nil
+}
+
+// The call of nonce, false for none.
+func (self *computeDirectFlights) call(ctx context.Context, nonce int64) (*computeDirectRecord, bool, error) {
+	callKey := computeDirectCallKey(self.hotkey, nonce)
+	redis, err := self.engine.MainRedis(callKey)
+	if err != nil {
+		return nil, false, err
+	}
+	value, found, err := redis.Get(ctx, callKey)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	record := &computeDirectRecord{}
+	if err := json.Unmarshal(value, record); err != nil {
+		return nil, false, fmt.Errorf("compute direct: a call record that does not read")
+	}
+	return record, true, nil
+}
+
+// The hash of nonce's call, false once gone.
+func (self *computeDirectFlights) hash(ctx context.Context, nonce int64) ([]byte, bool, error) {
+	hashKey := computeDirectHashKey(self.hotkey, nonce)
+	redis, err := self.engine.MainRedis(hashKey)
+	if err != nil {
+		return nil, false, err
+	}
+	return redis.Get(ctx, hashKey)
+}
+
+// Whether the provider's lookups failed within DirectLookupFailingHold.
+func (self *computeDirectFlights) lookupFailing(ctx context.Context) (bool, error) {
+	failingKey := computeDirectFailingKey(self.hotkey)
+	redis, err := self.engine.MainRedis(failingKey)
+	if err != nil {
+		return false, err
+	}
+	_, found, err := redis.Get(ctx, failingKey)
+	return found, err
+}
+
+// Marks the provider's lookups failing for DirectLookupFailingHold. A failure to mark leaves the next retry to find it.
+func (self *computeDirectFlights) markLookupFailing(ctx context.Context) {
+	failingKey := computeDirectFailingKey(self.hotkey)
+	redis, err := self.engine.MainRedis(failingKey)
+	if err != nil {
+		return
+	}
+	redis.Set(ctx, failingKey, []byte{1}, self.settings.DirectLookupFailingHold)
+}
