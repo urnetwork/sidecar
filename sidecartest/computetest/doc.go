@@ -54,6 +54,11 @@
 //     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
 //     model the script names, streaming, signing engy-like receipts over the request's hash under its own key,
 //     answering usage lookups by nonce or body hash in three states, and refusing a call its account cannot cover.
+//   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test
+//     authority on two loopback listeners, a resolver map with an answer sequence per name (DNS rebinding among them)
+//     and a name for each class of §22.4's address corpus, redirects into private space, robots.txt variants,
+//     compression bombs, fuzzed and huge HTML, charset variations, stalled bodies and the project's own saved pages
+//     (testdata/web); its resolver and dialer are the pair FETCH's client takes, recording every lookup and dial.
 //   - privacy.go, ComputePrivacy: DESIGN §22.7's guard extended to compute-1 to compute-11 (§18's Privacy row,
 //     D-CSRV-2): canaries in every compute field no server may see, and the ciphertext, hashes and addresses a request
 //     carries forbidden in what the servers keep and log; CC1 on the broker's handler, a hijacked tunnel captured at
