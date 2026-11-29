@@ -1,6 +1,7 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// What a git ref update carries (DESIGN-DETAILS 8.2.3), read from a mount's bare repository:
+// What a git ref update carries (DESIGN-DETAILS 8.2.3), read from a mount's bare repository: the local tier's half of
+// gitPublishSource's carried and reachedBy, by the system git's rev-list:
 //
 //	excl      old, when the ref has a tip, and an overlay's base tip at its base version
 //	carried   C: what peel(new) reaches that excl and every refs/ur/evs/ tip do not, parents first, by
@@ -11,17 +12,11 @@
 //	          tip. At most 16: past that C is taken again against excl and the sixteen's tips alone, and what it
 //	          gains is carried, and must then be this sidecar's own
 //	blobs     B: every blob git rev-list --objects peel(new) --not excl tips(S) lists, which the readers do not hold
-//	proof     under a general repo's prefix rules, a held device's tag names its proof first among S (8.2.4, QD-801):
-//	          of the tip index's rows for peel(new) whose ref is a shared branch, a ref whose applied tip it is now
-//	          first, then the lower ref id, then the highest version. It is a source like the others, counted among
-//	          the 16, and changes nothing else: a past tip a forced update dropped is carried again by C
+//	proof     under a general repo's prefix rules, a held device's tag names its proof first among S (8.2.4, QD-801;
+//	          evsGitTagProof), counted among the 16
 //
-// Every commit of C that no EvsImport covers is new, and held to 8.2.3's rule before anything is sent: its object
-// canonical (EvsGitCommitDecode), its committer a strict ident whose email is a client of this sidecar
-// (<client_id>@ur.invalid), and every tree it brings canonical, so it carries no raw tree. A refusal names the commit
-// and never its bytes (I-13).
-//
-// Replay's state, which the sync engine keeps (EVS1-M2-35's EvsGitRef and tips log), comes through EvsGitSourceState.
+// Each commit of C is sealed and held to 8.2.3's rule by the publish's core (evs_git_publish_carried.go). Replay's
+// state, which the sync engine keeps (EVS1-M2-35's EvsGitRef and tips log), comes through EvsGitSourceState.
 //
 // Desktop legs only. Safe for concurrent use as the mount and the state are.
 
@@ -31,7 +26,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -39,47 +33,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// An update whose carried history breaks 8.2.3's rule, or more than a push can name: refused before any evs write.
-var ErrEvsGitUpdateInvalid = errors.New("evs: a git update its push cannot carry")
-
 // The ref prefix in a mount's bare repository at which the daemon keeps each ref's tip as evs holds it (8.2.2).
 const evsLocalEvsRefPrefix = evsLocalDaemonRefPrefix + "/evs/"
-
-// One ref a push may name as a source, or an overlay take as its base, as replay holds it.
-type EvsGitSourceRef struct {
-	RefId Id
-	Kind  protocol.EvsRefKind
-	// The version replay's tips log gives the ref's refs/ur/evs/ tip, and that tip.
-	Version uint64
-	Tip     EvsGitOid
-	// When replay applied that version, in the order it applied versions: the higher, the more recent.
-	AppliedOrder uint64
-	// A tag ref, which is never a base (DESIGN-DETAILS 8.2.4).
-	Tag bool
-}
-
-// What publish reads of replay's state (EVS1-M2-35's EvsGitRef, tips log and tip index).
-type EvsGitSourceState interface {
-	// The ref whose refs/ur/evs/ tip it is, at the version its tips log gives: ok false for a ref replay holds no tip
-	// of, which is no source.
-	SourceRef(ctx context.Context, refId Id) (*EvsGitSourceRef, bool, error)
-	// Every git-mode ref replay holds a tip of, at the version it applied: the base search's other branches.
-	Refs(ctx context.Context) ([]*EvsGitSourceRef, error)
-	// Every ref version whose tip was oid, from the tip index: none for a commit no applied version had as its tip.
-	TipsOf(ctx context.Context, oid EvsGitOid) ([]*EvsGitSourceRef, error)
-	// The ref's tip at version, from its tips log: false for a version replay has not applied or that left no tip.
-	TipAt(ctx context.Context, refId Id, version uint64) (EvsGitOid, bool, error)
-}
-
-// What an update carries.
-type evsGitCarried struct {
-	// C, parents first.
-	commits []EvsGitOid
-	// S, at most EvsGitMaxSourceCount.
-	sources []*EvsGitSourceRef
-	// B.
-	blobs map[EvsGitOid]bool
-}
 
 // The hex of oids, for git's arguments.
 func evsGitOidHexes(oids []EvsGitOid) []string {
@@ -154,36 +109,6 @@ func (self *EvsLocalRepo) carried(ctx context.Context, refId Id, peeled EvsGitOi
 	}
 	carried.blobs = blobs
 	return carried, nil
-}
-
-// A held device's tag's proof (see the file header's proof row): nil where the commit is no shared branch's tip, now
-// or before, as far as this device has replayed, and the tag is then measured from nothing.
-func evsGitTagProof(ctx context.Context, state EvsGitSourceState, peeled EvsGitOid) (*EvsGitSourceRef, error) {
-	rows, err := state.TipsOf(ctx, peeled)
-	if err != nil {
-		return nil, err
-	}
-	var chosen *EvsGitSourceRef
-	chosenNow := false
-	for _, row := range rows {
-		if !evsGitSourceSharedBranch(row) || row.Version == 0 {
-			continue
-		}
-		current, held, err := state.SourceRef(ctx, row.RefId)
-		if err != nil {
-			return nil, err
-		}
-		now := held && current.Tip == peeled
-		better := chosen == nil || (now && !chosenNow)
-		if !better && now == chosenNow {
-			order := bytes.Compare(row.RefId[:], chosen.RefId[:])
-			better = order < 0 || (order == 0 && chosen.Version < row.Version)
-		}
-		if better {
-			chosen, chosenNow = row, now
-		}
-	}
-	return chosen, nil
 }
 
 // rev-list --topo-order --reverse of peeled --not excl, and every refs/ur/evs/ tip when glob: the commits, and the
@@ -298,59 +223,4 @@ func (self *EvsLocalRepo) revListBlobs(ctx context.Context, peeled EvsGitOid, ex
 		blobs[oid] = true
 	}
 	return blobs, nil
-}
-
-// A carried commit sealed (8.2.2's commits, changes and trees rows): its object, its changes against its first
-// parent's tree by the tree reader, and the trees of it that do not rebuild from names, modes and oids.
-func evsGitSealCommit(ctx context.Context, objects EvsGitObjectSource, oid EvsGitOid) (*protocol.EvsSealedCommit, []EvsGitOid, error) {
-	kind, object, err := objects.ReadGitObject(ctx, oid)
-	if err != nil {
-		return nil, nil, err
-	}
-	if kind != evsGitCommitKind {
-		return nil, nil, fmt.Errorf("%w: object %x is a %s, not a commit", ErrEvsGitUpdateInvalid, oid[:], kind)
-	}
-	treeOid, parentOids, err := EvsGitCommitGraph(object)
-	if err != nil {
-		return nil, nil, fmt.Errorf("commit %x: %w", oid[:], err)
-	}
-	var parentTree *EvsGitOid
-	if 0 < len(parentOids) {
-		_, parentObject, err := objects.ReadGitObject(ctx, parentOids[0])
-		if err != nil {
-			return nil, nil, err
-		}
-		parentTreeOid, _, err := EvsGitCommitGraph(parentObject)
-		if err != nil {
-			return nil, nil, fmt.Errorf("commit %x: %w", parentOids[0][:], err)
-		}
-		parentTree = &parentTreeOid
-	}
-	changes, raw, err := EvsGitCommitChanges(ctx, objects, parentTree, treeOid)
-	if err != nil {
-		return nil, nil, err
-	}
-	return &protocol.EvsSealedCommit{Object: object, Changes: changes, Trees: raw}, parentOids, nil
-}
-
-// 8.2.3's rule for a new commit, one no EvsImport covers: its object canonical, its committer a strict ident whose
-// email is <client_id>@ur.invalid for a client own takes, a client of this sidecar, and every tree it brings canonical,
-// so it carries no raw tree.
-func evsGitCheckNewCommit(oid EvsGitOid, sealed *protocol.EvsSealedCommit, own func(clientId Id) bool) error {
-	decoded, err := EvsGitCommitDecode(sealed.GetObject())
-	if err != nil {
-		return fmt.Errorf("%w: new commit %x is not canonical", ErrEvsGitUpdateInvalid, oid[:])
-	}
-	committer, err := EvsGitIdentDecode(decoded.Committer)
-	if err != nil {
-		return fmt.Errorf("%w: new commit %x's committer is not a strict ident", ErrEvsGitUpdateInvalid, oid[:])
-	}
-	clientId, err := ParseSidecarCommitterEmail(string(committer.Email))
-	if err != nil || !own(clientId) {
-		return fmt.Errorf("%w: new commit %x's committer is no client of this sidecar", ErrEvsGitUpdateInvalid, oid[:])
-	}
-	if 0 < len(sealed.GetTrees()) {
-		return fmt.Errorf("%w: new commit %x brings a tree that is not canonical", ErrEvsGitUpdateInvalid, oid[:])
-	}
-	return nil
 }

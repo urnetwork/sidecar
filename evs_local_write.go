@@ -24,8 +24,9 @@
 //
 // Only a shared branch is written so: an owned ref's update is answered by the local queue before evs takes it, so no
 // version would stand for Lookup to find, and a tag takes no update past its creation (both refused, incomplete for
-// owned refs). A client with no mount registry answers EVS_GIT_REF, as §16.2 says a daemon with no local tier does.
-// A refusal names no path or content (I-13).
+// owned refs). A client with no mount registry, a daemon with no system git, commits through the bundled git instead
+// (evs_git_write_at_tip.go; Appendix D's §11.11 row, GIT-M13-03), where §16.2 had it answer EVS_GIT_REF. A refusal
+// names no path or content (I-13).
 //
 // Desktop legs only; head mode's is evs_local_none.go's. Safe for concurrent use: the receive path's locks order
 // tries against every other publisher of the ref.
@@ -36,18 +37,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 )
 
-// A git-mode write whose commit would change nothing: the path holds that content already, or a removal names a
-// path the tip's tree lacks.
-var ErrEvsGitWriteUnchanged = errors.New("evs: a git-mode write that changes nothing")
-
-// Commits a path's write or removal on a shared git-mode ref's tip through the local tier: see the file header.
+// Commits a path's write or removal on a shared git-mode ref's tip through the local tier, or the bundled git where
+// this client has none: see the file header.
 func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
 	mounts := func() *EvsMounts {
 		self.client.stateLock.Lock()
@@ -56,40 +53,13 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 		return mounts
 	}()
 	if mounts == nil {
-		return nil, fmt.Errorf("%w: this client has no local tier", ErrEvsGitRef)
+		return self.writeAtTipBundled(ctx, args)
 	}
-	if args == nil {
-		return nil, fmt.Errorf("%w: no write", ErrEvsWriteInvalid)
-	}
-	if _, err := evsPathNames(args.Path); err != nil {
+	refName, err := evsCheckWriteAtTip(self.client.settings, args)
+	if err != nil {
 		return nil, err
 	}
-	switch {
-	case args.Remove && args.Content != nil:
-		return nil, fmt.Errorf("%w: a removal with content", ErrEvsWriteInvalid)
-	case !args.Remove && args.Content == nil:
-		return nil, fmt.Errorf("%w: a write with no content", ErrEvsWriteInvalid)
-	case self.client.settings.ReceiveBlobMaxByteCount < int64(len(args.Content)):
-		return nil, fmt.Errorf("%w: content past §11.19's file bound", ErrEvsWriteInvalid)
-	case args.Mode != 0 && !evsFileModeValid(args.Mode):
-		return nil, fmt.Errorf("%w: mode %o is no file's", ErrEvsWriteInvalid, args.Mode)
-	}
-	refName := args.RefName
-	if refName == nil {
-		refName = EvsMainRefName
-	}
-	for _, reserved := range evsLocalReservedBranchNames {
-		if bytes.Equal(refName, reserved) {
-			return nil, fmt.Errorf("%w: a ref only the daemon names", ErrEvsWriteInvalid)
-		}
-	}
-	if _, owned := EvsOwnedRefOwner(refName); owned || bytes.HasPrefix(refName, []byte(evsOwnedRefPrefix)) {
-		return nil, fmt.Errorf("%w: an owned ref answers from its queue before evs", ErrEvsWriteNotBuilt)
-	}
 	gitRef := EvsGitRefOfName(refName)
-	if strings.HasPrefix(gitRef, evsGitTagPrefix) {
-		return nil, fmt.Errorf("%w: a tag takes no write", ErrEvsWriteInvalid)
-	}
 	mount, ok := mounts.Get(self.repoId)
 	if !ok {
 		var err error
@@ -104,7 +74,7 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 	if label == "" {
 		label = mount.AgentLabel
 	}
-	if label == "" || strings.ContainsAny(label, "<>\n\x00") || strings.TrimSpace(label) != label {
+	if !evsGitCommitterNameValid(label) {
 		return nil, fmt.Errorf("%w: an agent label git takes as no committer name", ErrEvsWriteInvalid)
 	}
 	refId, err := self.resolveRefId(ctx, refName, nil)
@@ -174,22 +144,6 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 		}
 	}
 	return nil, fmt.Errorf("%w: %w on each of %d tries", ErrEvsGitWriteRefused, ErrEvsGitTipMoved, tries)
-}
-
-// The path's newest version on the ref, a standing file's or its removal's, 0 for a path never written: what a try
-// holds to its base version.
-func (self *EvsRepo) pathNewestVersion(ctx context.Context, refName []byte, path string) (uint64, error) {
-	history, err := self.History(ctx, &EvsReadArgs{RefName: refName, Path: path, Fresh: true})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	if len(history.Versions) == 0 {
-		return 0, nil
-	}
-	return history.Versions[0].Version, nil
 }
 
 // One commit WriteAtTip makes.

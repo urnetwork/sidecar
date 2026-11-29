@@ -30,18 +30,18 @@
 // without it, and a file changed in a directory it never holds needs no directory (evs_plan.go's overlay rows). A
 // tag ref holds no path state and takes no base (QD-606).
 //
+// The local tier's half of gitPublishSource's overlayBase, by the system git's rev-list; the tie order and what a
+// shared branch is are every publisher's (evs_git_publish_carried.go).
+//
 // Desktop legs only. Safe for concurrent use as the mount and the state are.
 
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"strconv"
 	"strings"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The base a new branch whose tip is tip is created over, for refId, nil for none: see the file header.
@@ -106,11 +106,6 @@ func (self *EvsLocalRepo) overlayBase(ctx context.Context, refId Id, tip EvsGitO
 		}
 	}
 	return self.fewestLeft(ctx, tip, candidates)
-}
-
-// Whether a source row is a shared branch: a ref of kind shared that is no tag ref (8.2.4).
-func evsGitSourceSharedBranch(source *EvsGitSourceRef) bool {
-	return source.Kind == protocol.EvsRefKind_EVS_REF_SHARED && !source.Tag
 }
 
 // The base a held device's new branch whose tip is tip is created over, for refId, nil for none: shared branches only,
@@ -213,17 +208,4 @@ func (self *EvsLocalRepo) fewestLeft(ctx context.Context, tip EvsGitOid, candida
 		}
 	}
 	return chosen, nil
-}
-
-// The tie order of two candidates leaving as many commits: a shared ref before an owned one, then the lower ref id,
-// then the lower version.
-func evsOverlayBaseBefore(a *EvsGitSourceRef, b *EvsGitSourceRef) bool {
-	aShared, bShared := a.Kind == protocol.EvsRefKind_EVS_REF_SHARED, b.Kind == protocol.EvsRefKind_EVS_REF_SHARED
-	if aShared != bShared {
-		return aShared
-	}
-	if order := bytes.Compare(a.RefId[:], b.RefId[:]); order != 0 {
-		return order < 0
-	}
-	return a.Version < b.Version
 }

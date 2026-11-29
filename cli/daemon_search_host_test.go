@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,25 +137,63 @@ func readHostedSearchPage(ctx context.Context, running *sidecar.Sidecar, r *side
 	}
 }
 
-// Startup ingestion can advance the signed reader's revision between opening a scan and consuming its page.
+// Startup ingestion and each ingest a commit cues sync the signed reader beside a search. A sync that starts once the
+// search has opened its scan expires the page, and one still reading leaves the log incomplete, so the search finds
+// neither an index nor a scan and reports the log unbuilt. Under load such a sync outlasts any count of tries, so a try
+// that ends either way waits for the next completed sync of a log the request names, as the record's WatchSyncs reports
+// it, and searches again. Real time bounds only the failure, which reports the last try.
 func hostedRecordSearchPage(t *testing.T, ctx context.Context, running *sidecar.Sidecar, r *sidecar.SearchRequest) ([]sidecar.SearchHit, sidecar.SearchProgress) {
 	t.Helper()
-	for range 8 {
-		runtime.Gosched()
-		hits, progress, err := readHostedSearchPage(ctx, running, r)
-		if errors.Is(err, sidecar.ErrSearchCursorExpired) {
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(progress.Coverage) == 0 && slices.ContainsFunc(progress.Excluded, func(row sidecar.SearchExclusion) bool { return row.Reason == sidecar.SearchExcludedUnbuilt }) {
-			continue
-		}
-		return hits, progress
+	return hostedRecordSearchPageAcrossSyncs(t, ctx, running, r, nil)
+}
+
+// As hostedRecordSearchPage, calling interrupted, when not nil, with each try a sync interrupted, before the wait for
+// the next completed sync.
+func hostedRecordSearchPageAcrossSyncs(t *testing.T, ctx context.Context, running *sidecar.Sidecar, r *sidecar.SearchRequest,
+	interrupted func(err error, progress sidecar.SearchProgress)) ([]sidecar.SearchHit, sidecar.SearchProgress) {
+	t.Helper()
+	record, err := running.Record()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("signed reader did not hold one revision through the search")
-	return nil, sidecar.SearchProgress{}
+	// completed syncs of the logs the request names, or of every log for a request that names none
+	syncCount := sidecar.NewMonitorValue(0)
+	stop := record.WatchSyncs(func(logId sidecar.Id) {
+		if len(r.Repos) == 0 || slices.Contains(r.Repos, logId) {
+			syncCount.Update(func(count int) int { return count + 1 })
+		}
+	})
+	defer stop()
+	waitCtx, cancel := context.WithTimeout(ctx, urTestTimeout)
+	defer cancel()
+	for {
+		// armed before the try, so a sync that ends during the try needs no wait
+		_, synced := syncCount.Get()
+		hits, progress, err := readHostedSearchPage(ctx, running, r)
+		unbuilt := len(progress.Coverage) == 0 && slices.ContainsFunc(progress.Excluded, func(row sidecar.SearchExclusion) bool { return row.Reason == sidecar.SearchExcludedUnbuilt })
+		switch {
+		case errors.Is(err, sidecar.ErrSearchCursorExpired), err == nil && unbuilt:
+		case err != nil:
+			t.Fatal(err)
+		default:
+			return hits, progress
+		}
+		if interrupted != nil {
+			interrupted(err, progress)
+		}
+		select {
+		case <-synced:
+		case <-waitCtx.Done():
+			// whether each named log's last sync read it whole: a sync that failed or stopped short leaves it unread
+			wholeReads := []bool{}
+			for _, repoId := range r.Repos {
+				_, whole := record.Reader().Streams(repoId)
+				wholeReads = append(wholeReads, whole)
+			}
+			t.Fatalf("signed reader did not hold one revision through the search: %v after %d syncs, logs read whole %v; the last try: %v, coverage %+v, excluded %+v",
+				waitCtx.Err(), syncCount.Value(), wholeReads, err, progress.Coverage, progress.Excluded)
+		}
+	}
 }
 
 // The actual signed record reader and its governing class policy drive the fallback view.
@@ -182,7 +220,21 @@ func TestDaemonSearchOpensSignedVaultDocumentsOnTheirWriterRef(t *testing.T) {
 	if d := record.Retention().SearchableDays(vault, sidecar.RecordClassCoordination); d != 1 {
 		t.Fatalf("signed retention policy: %d days", d)
 	}
-	world.net.Clock().Advance(24*time.Hour + time.Second)
+	// The day passes inside a completed sync of the vault, which holds the vault's sync lock, so no sync of it straddles
+	// the move. One that did, an ingest the policy's commit cued, had an evs read in flight across the move and then
+	// waited out a retry on this clock, which nothing moves again, so the vault stayed half read for every later search
+	// (beside a CPU burner). Whichever sync ends first takes the move, and this one returns only once it is done.
+	var moveOnce sync.Once
+	stop := record.WatchSyncs(func(logId sidecar.Id) {
+		if logId == vault {
+			moveOnce.Do(func() { world.net.Clock().Advance(24*time.Hour + time.Second) })
+		}
+	})
+	err = record.Reader().Sync(world.ctx, vault)
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if hits, _ := hostedRecordSearchPage(t, world.ctx, running, request); len(hits) != 0 {
 		t.Fatalf("signed searchable age still exposed: %+v", hits)
 	}

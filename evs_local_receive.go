@@ -64,9 +64,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The refs only the local tier names, never a client (plan-EVS1-ref-name-bytes#3(2)).
-var evsLocalReservedBranchNames = [][]byte{[]byte("erasure"), []byte("ur/index"), []byte("ur/lfs")}
-
 // The zero oid git names none by.
 const evsGitZeroOidText = "0000000000000000000000000000000000000000"
 
@@ -224,7 +221,7 @@ func (self *EvsLocalRepo) objectsWith(ctx context.Context, env []string) (*evsLo
 		return nil, err
 	}
 	return &evsLocalHookObjects{
-		EvsLocalObjects: &EvsLocalObjects{process: process, reader: bufio.NewReaderSize(process.Stdout, 64*1024)},
+		EvsLocalObjects: newEvsLocalObjects(process, self.git.settings),
 		check:           check, checked: bufio.NewReader(check.Stdout),
 	}, nil
 }
@@ -379,7 +376,7 @@ func (self *EvsGitReceiver) receive(ctx context.Context, session *EvsGitReceiveS
 	if err != nil {
 		return ng("only branches and tags reach evs, and no branch named refs/...")
 	}
-	for _, reserved := range evsLocalReservedBranchNames {
+	for _, reserved := range evsGitReservedBranchNames {
 		if bytes.Equal(refName, reserved) {
 			return ng("a ref only the daemon names")
 		}
