@@ -1,6 +1,7 @@
-// urnetwork_dnsedge_* (§19.8): what an edge counts, declared once from ServiceHost.Metrics. Labels
-// carry only an rcode, a reason, a source or a transport, each from the closed sets here and never
-// from a request, so no name, address or network reaches a metric (I-13, dns-2).
+// urnetwork_dnsedge_* (§19.8): what an edge counts, declared once from ServiceHost.Metrics, and
+// urnetwork_dnssigner_*, what a host's signer counts (owner decision 809). Labels carry only an rcode,
+// a reason, a source, a purpose, a result or a transport, each from the closed sets here and never from
+// a request, so no name, address or network reaches a metric (I-13, dns-2).
 
 package dnsservice
 
@@ -20,11 +21,28 @@ const (
 	dnsFeedRefusedOther     = "other"
 )
 
-// Where a signature on an answer came from, the values of signatures' source label.
+// Where a signature on an answer came from, the values of signatures' source label: the cache, a
+// fresh one, or the cache under the RRset's TTL alone while the signer was unavailable.
 const (
-	dnsSignatureSourceCache = "cache"
-	dnsSignatureSourceFresh = "fresh"
+	dnsSignatureSourceCache     = "cache"
+	dnsSignatureSourceFresh     = "fresh"
+	dnsSignatureSourceCacheDown = "cache_down"
 )
+
+// What one call to a host's signer came to, the values of the signer_calls metric's result label and of
+// the signer's own sign_requests result label.
+const (
+	dnsSignerResultSigned      = "signed"
+	dnsSignerResultCapped      = "capped"
+	dnsSignerResultUnavailable = "unavailable"
+	dnsSignerResultOtherKey    = "other_key"
+	dnsSignerResultRefused     = "refused"
+	dnsSignerResultMalformed   = "malformed"
+	dnsSignerResultFailed      = "failed"
+)
+
+// The purpose label of a request that named none this signer knows.
+const dnsSignerPurposeUnknown = "unknown"
 
 // The label for EDNS's BADVERS.
 const dnsRcodeBadVersLabel = "BADVERS"
@@ -73,6 +91,15 @@ type dnsMetrics struct {
 	routeProbes sidecar.MetricsCounter
 	// Rounds' route-probe reports, by result: posted, or failed and to be probed again.
 	routeReports sidecar.MetricsCounter
+	// Answers SERVFAIL'd with the signer unavailable and a fresh RRset's signature not cached for its
+	// TTL, by transport (QD-1458's third answer).
+	signerUnavailable sidecar.MetricsCounter
+	// Calls to the host's signer, by result.
+	signerCalls sidecar.MetricsCounter
+	// Whether the host's signer answers this edge's client: 1 or 0.
+	signerUp sidecar.MetricsGauge
+	// Changes of the signer's key the client read, its first reading included.
+	signerKeyChanges sidecar.MetricsCounter
 }
 
 // Declares the families. Two edges in one process share them, as Metrics allows.
@@ -103,7 +130,56 @@ func newDnsMetrics(metrics sidecar.Metrics) *dnsMetrics {
 		routeProbes:    metrics.Counter("urnetwork_dnsedge_route_probes_total", "Route probes of the custom-host map, by result.", "result"),
 		routeReports: metrics.Counter("urnetwork_dnsedge_route_reports_total",
 			"Rounds' route-probe reports, by result.", "result"),
+		signerUnavailable: metrics.Counter("urnetwork_dnsedge_signer_unavailable_total",
+			"Answers refused with the signer unavailable and no signature cached for the TTL, by transport.", "transport"),
+		signerCalls: metrics.Counter("urnetwork_dnsedge_signer_calls_total", "Calls to the host's signer, by result.", "result"),
+		signerUp:    metrics.Gauge("urnetwork_dnsedge_signer_up", "Whether the host's signer answers."),
+		signerKeyChanges: metrics.Counter("urnetwork_dnsedge_signer_key_changes_total",
+			"Changes of the signer's key the edge read, the first included."),
 	}
+}
+
+// The closed label of what a call to the host's signer came to.
+func dnsSignerCallLabel(err error) string {
+	switch {
+	case err == nil:
+		return dnsSignerResultSigned
+	case errors.Is(err, ErrDnsSignerCapped):
+		return dnsSignerResultCapped
+	case errors.Is(err, errDnsSignerOtherKey):
+		return dnsSignerResultOtherKey
+	case errors.Is(err, ErrDnsSignerUnavailable):
+		return dnsSignerResultUnavailable
+	case errors.Is(err, ErrDnsSignerRefused):
+		return dnsSignerResultRefused
+	}
+	return dnsSignerResultFailed
+}
+
+// A host signer's counters (owner decision 809), in its own process.
+type dnsSignerMetrics struct {
+	// Sign requests, by purpose and result.
+	signRequests sidecar.MetricsCounter
+	// Signatures made, by purpose.
+	signatures sidecar.MetricsCounter
+}
+
+// Declares the signer's families.
+func newDnsSignerMetrics(metrics sidecar.Metrics) *dnsSignerMetrics {
+	return &dnsSignerMetrics{
+		signRequests: metrics.Counter("urnetwork_dnssigner_sign_requests_total", "Sign requests, by purpose and result.",
+			"purpose", "result"),
+		signatures: metrics.Counter("urnetwork_dnssigner_signatures_total", "Signatures made, by purpose.", "purpose"),
+	}
+}
+
+// The closed label of a request's purpose.
+func dnsSignerPurposeLabel(purpose DnsSignPurpose) string {
+	switch purpose {
+	case DnsSignPurposeAnswer, DnsSignPurposeCheck:
+		return string(purpose)
+	}
+	return dnsSignerPurposeUnknown
 }
 
 // The closed label of an rcode.

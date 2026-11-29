@@ -15,6 +15,12 @@
 //
 // An edge reaches the block only through DnsFeed, so it has no way to reach Postgres (I-12). Each root's
 // loop takes the context, rate-limits itself and backs off a failing block on the clock.
+//
+// With the ZSK on the host's signer (owner decision 809), each check signs through the signer, and a
+// check that fails while the signer is down keeps the previous view serving. When the signer's key
+// changes, its first reading included, each root's loop gives up its poll or wait and checks what it
+// serves again with the new key, swapping in the keys that pass; keys that fail leave the old ones
+// serving from their cached signatures.
 
 package dnsservice
 
@@ -108,8 +114,13 @@ type FeedLoopDeps struct {
 	Feed DnsFeed
 	// Where each checked view is served. Required.
 	Edge *DnsEdge
-	// The current ZSK, from LoadZsk. Required.
+	// The current ZSK, from LoadZsk, signing in this process, as harnesses and local runs do. Exactly one
+	// of Zsk and ZskSigner is required.
 	Zsk crypto.Signer
+	// What signs when the ZSK is not in this process: the host's signer, through NewDnsSignerClient
+	// (owner decision 809), or a DnsZskLocal. The loop checks each view through it with purpose check,
+	// and checks what serves again whenever its key changes.
+	ZskSigner DnsZskSigner
 	// Each root's KSK DNSKEYs, the trust anchors SelfCheck holds a window to (ParseDnsTrustAnchors).
 	// Every root needs at least one.
 	Anchors map[string][]*dns.DNSKEY
@@ -145,8 +156,11 @@ func NewFeedLoop(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSe
 	if host == nil || host.Metrics == nil {
 		return nil, errors.New("feed loop needs a host with Metrics")
 	}
-	if deps == nil || deps.Feed == nil || deps.Edge == nil || deps.Zsk == nil || deps.SnapshotDirectory == "" {
-		return nil, errors.New("feed loop needs a feed, an edge, a zsk and a snapshot directory")
+	if deps == nil || deps.Feed == nil || deps.Edge == nil || deps.SnapshotDirectory == "" {
+		return nil, errors.New("feed loop needs a feed, an edge and a snapshot directory")
+	}
+	if (deps.Zsk == nil) == (deps.ZskSigner == nil) {
+		return nil, errors.New("feed loop needs one of a zsk and a zsk signer")
 	}
 	if err := settings.Validate(); err != nil {
 		return nil, err
@@ -241,6 +255,12 @@ type dnsFeedRoot struct {
 	backoff time.Duration
 	// Where the loop is parked: in a poll, or in a wait on the clock until a time.
 	park *sidecar.MonitorValue[dnsFeedPark]
+	// The signer's key this loop last checked what it serves with, by dnsPublicKeyIdentity: empty
+	// before it read one, and always with the ZSK in this process.
+	keyIdentity string
+	// Closes at the signer's next key change after keyIdentity was read, cutting a poll or a wait short.
+	// nil, which never closes, with the ZSK in this process.
+	keyChanged <-chan struct{}
 }
 
 // Where one of a root's goroutines is parked, with nothing of its own in hand: what a test reads
@@ -267,7 +287,8 @@ func (self *dnsFeedRoot) waitUntil(at time.Time) bool {
 	return self.parkUntil(sidecar.ClockAfterAt(self.loop.clock, at), at)
 }
 
-// Parks on timer, which fires at until, reading parked meanwhile. False once the loop has ended.
+// Parks on timer, which fires at until, reading parked meanwhile, or until the signer's key changes,
+// which the next turn checks at once. False once the loop has ended.
 func (self *dnsFeedRoot) parkUntil(timer <-chan time.Time, until time.Time) bool {
 	self.park.Set(dnsFeedPark{parked: true, until: until})
 	defer self.park.Set(dnsFeedPark{})
@@ -277,7 +298,69 @@ func (self *dnsFeedRoot) parkUntil(timer <-chan time.Time, until time.Time) bool
 		return false
 	case <-timer:
 		return true
+	case <-self.keyChanged:
+		return true
 	}
+}
+
+// Subscribes to the signer's key, then reads it, and checks what serves again when it is not the key
+// last checked with. Nothing with the ZSK in this process, whose key never changes.
+func (self *dnsFeedRoot) watchKey() {
+	signer := self.loop.deps.ZskSigner
+	if signer == nil {
+		return
+	}
+	self.keyChanged = signer.Changed()
+	identity := dnsPublicKeyIdentity(signer.Public())
+	if identity == self.keyIdentity {
+		return
+	}
+	self.keyIdentity = identity
+	self.recheck()
+}
+
+// Checks what serves, or the view a start read and could not check, with the signer's current key,
+// and swaps in the keys that pass where they differ from those serving. Keys that fail leave what
+// serves as it is: its cached signatures still answer (owner decision 809).
+func (self *dnsFeedRoot) recheck() {
+	testHookBarrier("dnsservice.feed_recheck", "")
+	if self.requireReload || self.view.soa == nil {
+		return
+	}
+	keys, err := self.check(self.view)
+	if err != nil {
+		return
+	}
+	if self.keys == nil || keys.zskId != self.keys.zskId || !dnsKeyWindowsEqual(keys.Window(), self.keysWindow()) {
+		self.swap(self.view, keys)
+	}
+}
+
+// One long poll of the block, given up when the signer's key changes first, so a new key is checked
+// at once rather than at the end of a 25 s hold. interrupted reports a poll given up so.
+func (self *dnsFeedRoot) poll(after uint64) (answer *DnsFeedAnswer, interrupted bool, err error) {
+	pollCtx, cancel := context.WithCancel(self.loop.ctx)
+	defer cancel()
+	if keyChanged := self.keyChanged; keyChanged != nil {
+		done := make(chan struct{})
+		defer close(done)
+		self.loop.group.Add(1)
+		go func() {
+			defer self.loop.group.Done()
+			select {
+			case <-keyChanged:
+				cancel()
+			case <-done:
+			}
+		}()
+	}
+	self.park.Set(dnsFeedPark{parked: true})
+	answer, err = self.loop.deps.Feed.Journal(pollCtx, self.root, after)
+	self.park.Set(dnsFeedPark{})
+	if err != nil && self.loop.ctx.Err() == nil && pollCtx.Err() != nil {
+		return nil, true, err
+	}
+	return answer, false, err
 }
 
 // The next backoff after a failure: feed.retry_min_s, doubling to feed.retry_max_s.
@@ -292,6 +375,7 @@ func (self *dnsFeedRoot) run() {
 	self.start()
 	metrics := self.loop.metrics
 	for self.loop.ctx.Err() == nil {
+		self.watchKey()
 		self.postReplaced()
 		pollStart := self.loop.clock.Now()
 		after := self.view.serial
@@ -299,9 +383,11 @@ func (self *dnsFeedRoot) run() {
 			// a reload comes next whatever the journal holds, so nothing need hold
 			after = 0
 		}
-		self.park.Set(dnsFeedPark{parked: true})
-		answer, err := self.loop.deps.Feed.Journal(self.loop.ctx, self.root, after)
-		self.park.Set(dnsFeedPark{})
+		answer, interrupted, err := self.poll(after)
+		if interrupted {
+			// the key changed: the next turn checks what serves with it, and polls again
+			continue
+		}
 		if err == nil {
 			err = self.checkAnswer(answer)
 		}
@@ -372,6 +458,11 @@ func (self *dnsFeedRoot) checkAnswer(answer *DnsFeedAnswer) error {
 func (self *dnsFeedRoot) start() {
 	if pending, err := self.file.Replaced(); err == nil {
 		self.pending = pending
+	}
+	// the check below reads the signer's key itself; a change after this reading is checked again by
+	// the loop's first turn
+	if signer := self.loop.deps.ZskSigner; signer != nil {
+		self.keyIdentity = dnsPublicKeyIdentity(signer.Public())
 	}
 	saved, err := self.file.Load(self.loop.settings)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -444,7 +535,11 @@ func (self *dnsFeedRoot) check(view *ZoneView) (*DnsSigningKeys, error) {
 	err := fmt.Errorf("%w: no key window", ErrDnsSelfCheck)
 	for _, window := range windows {
 		var keys *DnsSigningKeys
-		keys, err = SelfCheck(view, &DnsKeySet{Window: window, Zsk: self.loop.deps.Zsk}, self.anchors, self.loop.clock.Now())
+		if signer := self.loop.deps.ZskSigner; signer != nil {
+			keys, err = SelfCheckSigner(self.loop.ctx, view, window, signer, self.anchors, self.loop.clock.Now())
+		} else {
+			keys, err = SelfCheck(view, &DnsKeySet{Window: window, Zsk: self.loop.deps.Zsk}, self.anchors, self.loop.clock.Now())
+		}
 		if err == nil {
 			self.loop.metrics.selfChecks.Add(1, dnsSelfCheckPass)
 			return keys, nil

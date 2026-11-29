@@ -1,6 +1,7 @@
 package dnsservice
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -515,5 +516,245 @@ func TestRrsetDigestCoversTypeTtlAndRdata(t *testing.T) {
 	}
 	if digest("a.zone.example. 60 IN A 192.0.2.1", "a.zone.example. 60 IN A 192.0.2.2") == base {
 		t.Error("a second record changed nothing")
+	}
+}
+
+// One call a testZskSigner took: its purpose and how many RRsets it carried.
+type testZskCall struct {
+	purpose DnsSignPurpose
+	count   int
+}
+
+// A DnsZskSigner a test drives: a DnsZskLocal behind a switch that answers with an error instead, and
+// a record of every call. Safe for concurrent use.
+type testZskSigner struct {
+	local *DnsZskLocal
+
+	stateLock sync.Mutex
+	fail      error
+	calls     []testZskCall
+}
+
+func newTestZskSigner(t testing.TB, zsk crypto.Signer, settings *DnsSettings, clock *testClock) *testZskSigner {
+	t.Helper()
+	local, err := NewDnsZskLocal(zsk, settings, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testZskSigner{local: local}
+}
+
+func (self *testZskSigner) Public() crypto.PublicKey {
+	return self.local.Public()
+}
+
+func (self *testZskSigner) Changed() <-chan struct{} {
+	return self.local.Changed()
+}
+
+func (self *testZskSigner) SignRrsets(ctx context.Context, purpose DnsSignPurpose, root string, zsk *dns.DNSKEY, notAfter time.Time, rrsets [][]dns.RR) ([]*dns.RRSIG, error) {
+	fail := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.calls = append(self.calls, testZskCall{purpose: purpose, count: len(rrsets)})
+		return self.fail
+	}()
+	if fail != nil {
+		return nil, fail
+	}
+	return self.local.SignRrsets(ctx, purpose, root, zsk, notAfter, rrsets)
+}
+
+// From the next call on, answers err instead of signing; nil signs again.
+func (self *testZskSigner) setFail(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.fail = err
+}
+
+// Every call so far, which it forgets.
+func (self *testZskSigner) takeCalls() []testZskCall {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	calls := self.calls
+	self.calls = nil
+	return calls
+}
+
+// Keys checked through signer for view, and the calls the check made forgotten.
+func signerTestKeys(t testing.TB, signing *testSigning, view *ZoneView, signer *testZskSigner) *DnsSigningKeys {
+	t.Helper()
+	keys, err := SelfCheckSigner(context.Background(), view, signing.window, signer, signing.anchors, testSigningNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer.takeCalls()
+	return keys
+}
+
+// Through a signer, a cached signature makes no call, and every fresh RRset of one answer goes in one
+// call: a first denial's SOA and NSEC together, a second's NSEC alone once the SOA is cached.
+func TestSignerThroughASignerAsksOnlyOnAMissInOneCall(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	clock := newTestClock(testSigningNow)
+	zskSigner := newTestZskSigner(t, signing.zsk, settings, clock)
+	view := newTestView(t, 100, signingTestRows()...)
+	keys := signerTestKeys(t, signing, view, zskSigner)
+	signer := NewSigner(settings, clock, nil)
+	query := signedQuery("www.net1."+testRoot, dns.TypeA, false)
+	for range 2 {
+		reply := signer.Answer(query, view, keys, nil)
+		if err := verifyDnsSignedReply(reply, query.Message.Question[0], true, false, keys, signing.anchors, clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls := zskSigner.takeCalls(); len(calls) != 1 || calls[0] != (testZskCall{purpose: DnsSignPurposeAnswer, count: 1}) {
+		t.Errorf("calls for one name asked twice %v", calls)
+	}
+	for _, c := range []struct {
+		name string
+		want testZskCall
+	}{
+		{name: "nosuch1." + testRoot, want: testZskCall{purpose: DnsSignPurposeAnswer, count: 2}},
+		{name: "nosuch2." + testRoot, want: testZskCall{purpose: DnsSignPurposeAnswer, count: 1}},
+	} {
+		denial := signedQuery(c.name, dns.TypeA, false)
+		reply := signer.Answer(denial, view, keys, nil)
+		if err := verifyDnsSignedReply(reply, denial.Message.Question[0], true, false, keys, signing.anchors, clock.Now()); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if calls := zskSigner.takeCalls(); len(calls) != 1 || calls[0] != c.want {
+			t.Errorf("%s: calls %v", c.name, calls)
+		}
+	}
+}
+
+// A signer at its cap: an answer needing a fresh signature goes out empty with TC over UDP and is
+// SERVFAIL over TCP, as at signatures_per_second today, and a cached answer still answers.
+func TestSignerThroughASignerAtItsCap(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	clock := newTestClock(testSigningNow)
+	zskSigner := newTestZskSigner(t, signing.zsk, settings, clock)
+	view := newTestView(t, 100, signingTestRows()...)
+	keys := signerTestKeys(t, signing, view, zskSigner)
+	signer := NewSigner(settings, clock, nil)
+	cached := signedQuery("www.net1."+testRoot, dns.TypeA, false)
+	signer.Answer(cached, view, keys, nil)
+	zskSigner.setFail(ErrDnsSignerCapped)
+	udp := signer.Answer(signedQuery("nosuch."+testRoot, dns.TypeA, false), view, keys, nil)
+	if !udp.Truncated || udp.Rcode != dns.RcodeSuccess || len(udp.Answer) != 0 || len(udp.Ns) != 0 {
+		t.Errorf("past the cap over UDP %v", udp)
+	}
+	tcp := signer.Answer(signedQuery("nosuch."+testRoot, dns.TypeA, true), view, keys, nil)
+	if tcp.Rcode != dns.RcodeServerFailure || len(tcp.Answer) != 0 || len(tcp.Ns) != 0 {
+		t.Errorf("past the cap over TCP %v", tcp)
+	}
+	again := signer.Answer(cached, view, keys, nil)
+	if err := verifyDnsSignedReply(again, cached.Message.Question[0], true, false, keys, signing.anchors, clock.Now()); err != nil {
+		t.Errorf("a cached answer past the cap: %v", err)
+	}
+}
+
+// With the signer down, a cached signature serves for as long as it stays valid through its RRset's
+// TTL, past refresh_s, and then the answer is SERVFAIL on both transports; an answer whose signature
+// was never cached is SERVFAIL at once, never TC and never half-signed (QD-1458's third answer).
+func TestSignerWithTheSignerDownServesCachedSignaturesUntilTheirTtl(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	clock := newTestClock(testSigningNow)
+	zskSigner := newTestZskSigner(t, signing.zsk, settings, clock)
+	view := newTestView(t, 100, signingTestRows()...)
+	keys := signerTestKeys(t, signing, view, zskSigner)
+	signer := NewSigner(settings, clock, nil)
+	query := signedQuery("www.net1."+testRoot, dns.TypeA, false)
+	first := signer.Answer(query, view, keys, nil).Answer[1].(*dns.RRSIG)
+	zskSigner.setFail(fmt.Errorf("%w: down", ErrDnsSignerUnavailable))
+
+	// past refresh_s, the cached signature would be made again with the signer up
+	clock.advance(dnsSeconds(settings.Signing.RefreshSeconds) + time.Second)
+	reply := signer.Answer(query, view, keys, nil)
+	if err := verifyDnsSignedReply(reply, query.Message.Question[0], true, false, keys, signing.anchors, clock.Now()); err != nil {
+		t.Fatalf("a cached signature with the signer down: %v", err)
+	}
+	if reply.Answer[1].(*dns.RRSIG).Signature != first.Signature {
+		t.Error("a signature other than the cached one")
+	}
+	for _, tcp := range []bool{false, true} {
+		uncached := signer.Answer(signedQuery("nosuch."+testRoot, dns.TypeA, tcp), view, keys, nil)
+		if uncached.Rcode != dns.RcodeServerFailure || uncached.Truncated || len(uncached.Answer) != 0 || len(uncached.Ns) != 0 {
+			t.Errorf("tcp %v: an answer never cached %v", tcp, uncached)
+		}
+	}
+
+	// the signature has 299 s left, under www's TTL of 300
+	clock.advance(time.Duration(int64(first.Expiration)-clock.Now().Unix()-299) * time.Second)
+	for _, tcp := range []bool{false, true} {
+		late := signer.Answer(signedQuery("www.net1."+testRoot, dns.TypeA, tcp), view, keys, nil)
+		if late.Rcode != dns.RcodeServerFailure || late.Truncated || len(late.Answer) != 0 {
+			t.Errorf("tcp %v: a signature valid for less than its TTL served %v", tcp, late)
+		}
+	}
+	// the signer back: a fresh signature
+	zskSigner.setFail(nil)
+	reply = signer.Answer(query, view, keys, nil)
+	if err := verifyDnsSignedReply(reply, query.Message.Question[0], true, false, keys, signing.anchors, clock.Now()); err != nil {
+		t.Errorf("the signer back: %v", err)
+	}
+}
+
+// A flood of random names' compact denials fills only the denial cache: a real name's signature stays
+// cached in a main cache holding just two, and the denial cache keeps its newest alone.
+func TestSignerKeepsDenialSignaturesApart(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	settings.Signing.CacheEntryCount = 2
+	settings.Signing.DenialCacheEntryCount = 1
+	clock := newTestClock(testSigningNow)
+	zskSigner := newTestZskSigner(t, signing.zsk, settings, clock)
+	view := newTestView(t, 100, signingTestRows()...)
+	keys := signerTestKeys(t, signing, view, zskSigner)
+	signer := NewSigner(settings, clock, nil)
+	real := signedQuery("www.net1."+testRoot, dns.TypeA, false)
+	signer.Answer(real, view, keys, nil)
+	for index := range 5 {
+		signer.Answer(signedQuery(fmt.Sprintf("random%d.%s", index, testRoot), dns.TypeA, false), view, keys, nil)
+	}
+	zskSigner.takeCalls()
+	zskSigner.setFail(fmt.Errorf("%w: down", ErrDnsSignerUnavailable))
+	reply := signer.Answer(real, view, keys, nil)
+	if err := verifyDnsSignedReply(reply, real.Message.Question[0], true, false, keys, signing.anchors, clock.Now()); err != nil {
+		t.Errorf("a real name after the flood: %v", err)
+	}
+	newest := signedQuery("random4."+testRoot, dns.TypeA, false)
+	reply = signer.Answer(newest, view, keys, nil)
+	if err := verifyDnsSignedReply(reply, newest.Message.Question[0], true, false, keys, signing.anchors, clock.Now()); err != nil {
+		t.Errorf("the newest denial: %v", err)
+	}
+	if calls := zskSigner.takeCalls(); len(calls) != 0 {
+		t.Errorf("cached answers called the signer %v", calls)
+	}
+	if oldest := signer.Answer(signedQuery("random0."+testRoot, dns.TypeA, false), view, keys, nil); oldest.Rcode != dns.RcodeServerFailure {
+		t.Errorf("a denial the denial cache dropped %v", oldest)
+	}
+}
+
+// A signer that refuses what it is asked gives SERVFAIL, never an unsigned answer, and an answer whose
+// signatures do not match what was asked is refused too.
+func TestSignerAnswersServfailWhenTheSignerRefuses(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	clock := newTestClock(testSigningNow)
+	zskSigner := newTestZskSigner(t, signing.zsk, settings, clock)
+	view := newTestView(t, 100, signingTestRows()...)
+	keys := signerTestKeys(t, signing, view, zskSigner)
+	signer := NewSigner(settings, clock, nil)
+	zskSigner.setFail(fmt.Errorf("%w: no", ErrDnsSignerRefused))
+	for _, tcp := range []bool{false, true} {
+		reply := signer.Answer(signedQuery(testRoot, dns.TypeSOA, tcp), view, keys, nil)
+		if reply.Rcode != dns.RcodeServerFailure || len(reply.Answer) != 0 || reply.Truncated {
+			t.Errorf("tcp %v: %v", tcp, reply)
+		}
 	}
 }

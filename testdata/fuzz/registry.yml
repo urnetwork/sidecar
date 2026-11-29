@@ -196,6 +196,7 @@ rows:
       - {name: FuzzAnswer, package: dnsservice, seeds: [../testdata/fuzz/FuzzAnswer]}
       - {name: FuzzFeedAnswer, package: dnsservice, owner: DNS-M5-06, seeds: [../testdata/fuzz/FuzzFeedAnswer]}
       - {name: FuzzValidateUserRecordSet, package: dnsservice, owner: DNS-M5-02, seeds: [../testdata/fuzz/FuzzValidateUserRecordSet]}
+      - {name: FuzzDnsSignerWire, package: dnsservice, owner: DNS-M5-04}
       - {name: FuzzValidateDnsName, package: ".", owner: DNS-M0-01, milestone: M0, seeds: [testdata/fuzz/FuzzValidateDnsName]}
       - {name: FuzzSmtpDnssecChain, package: ".", owner: SMTP-M9-05, milestone: M9, seeds: [testdata/fuzz/FuzzSmtpDnssecChain]}
 

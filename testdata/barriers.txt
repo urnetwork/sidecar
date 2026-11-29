@@ -255,6 +255,7 @@ barrier dnsservice.edge_publish.before dnsservice/edge.go
 barrier dnsservice.feed_apply dnsservice/feed.go
 barrier dnsservice.feed_apply.after dnsservice/feed.go
 barrier dnsservice.feed_apply.before dnsservice/feed.go
+barrier dnsservice.feed_recheck dnsservice/feed.go
 barrier dnsservice.feed_swap dnsservice/feed.go
 barrier dnsservice.feed_swap.after dnsservice/feed.go
 barrier dnsservice.feed_swap.before dnsservice/feed.go
@@ -276,6 +277,12 @@ barrier dnsservice.restore_soa_read.after dnsservice/restore.go
 barrier dnsservice.restore_soa_read.before dnsservice/restore.go
 barrier dnsservice.route_report.after dnsservice/probe_route.go
 barrier dnsservice.route_report.before dnsservice/probe_route.go
+barrier dnsservice.signer_client_key.after dnsservice/signer_client.go
+barrier dnsservice.signer_client_key.before dnsservice/signer_client.go
+barrier dnsservice.signer_client_wait dnsservice/signer_client.go
+barrier dnsservice.signer_serving dnsservice/signer_service.go
+barrier dnsservice.signer_unlink.after dnsservice/signer_service.go
+barrier dnsservice.signer_unlink.before dnsservice/signer_service.go
 barrier dnsservice.snapshot_write dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write.after dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write.before dnsservice/snapshot_file.go
