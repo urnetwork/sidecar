@@ -980,6 +980,7 @@ func TestServiceEgressPrivateNamePinned(t *testing.T) {
 		{Name: testServiceApiHost, Port: 443, PlainHttp: true},
 		{Name: testServiceApiHost, Port: 80},
 		{Name: "API.service.example", Port: 443},
+		{Name: "192.0.2.10", Port: 443},
 	} {
 		if _, err := egress.Session(&sidecar.ServiceEgressSessionArgs{Policy: testServiceAutoPolicy(), Hosts: []*sidecar.ServiceEgressHost{host}}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeHostRefused {
 			t.Errorf("host %+v was listed: %v", host, err)
@@ -1092,6 +1093,8 @@ func TestServiceEgressNoCredentialAcrossRedirect(t *testing.T) {
 		header string
 		// set straight into the header map, its spelling kept
 		raw bool
+		// the request's Host, in place of its URL's
+		host string
 	}{
 		{url: "https://unlisted.service.example/"},
 		{url: "https://" + testServiceApiHost + ":8443/"},
@@ -1099,6 +1102,7 @@ func TestServiceEgressNoCredentialAcrossRedirect(t *testing.T) {
 		{url: "https://user:secret@" + testServiceApiHost + "/"},
 		{url: "https://" + testServiceApiHost + "/", header: "Cookie"},
 		{url: "https://" + testServiceApiHost + "/", header: "cookie", raw: true},
+		{url: "https://" + testServiceApiHost + "/", host: testServiceOtherHost},
 	}
 	for _, c := range refused {
 		request, err := http.NewRequest(http.MethodGet, c.url, nil)
@@ -1111,6 +1115,7 @@ func TestServiceEgressNoCredentialAcrossRedirect(t *testing.T) {
 		} else if c.header != "" {
 			request.Header.Set(c.header, "session=agent")
 		}
+		request.Host = c.host
 		if _, err := session.Do(request); err == nil {
 			t.Errorf("%s with %q was sent", c.url, c.header)
 		}

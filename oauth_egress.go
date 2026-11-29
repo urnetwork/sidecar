@@ -278,6 +278,10 @@ func (self *ServiceEgressHost) check() error {
 	if self == nil || !serviceEgressHostPattern.MatchString(self.Name) {
 		return fmt.Errorf("a host that is not lowercase DNS labels")
 	}
+	// a name, never an address: an address skips every lookup's checks, and no certificate a provider holds names one
+	if _, err := netip.ParseAddr(self.Name); err == nil {
+		return fmt.Errorf("a host that is an address, not a name")
+	}
 	if self.Port == 0 {
 		return fmt.Errorf("a host without its port")
 	}
@@ -647,6 +651,10 @@ func (self *ServiceEgressSession) Do(request *http.Request) (*http.Response, err
 	}
 	if _, err := self.allowed(request.URL); err != nil {
 		return nil, err
+	}
+	// the Host header names the host dialed, or is left to the URL
+	if request.Host != "" && request.Host != request.URL.Host {
+		return nil, serviceRefusal(ServiceCodeHostRefused, nil, "a Host header naming another host")
 	}
 	// whatever the key's spelling: a header set straight into the map skips canonicalization, and is sent as written
 	for key := range request.Header {
