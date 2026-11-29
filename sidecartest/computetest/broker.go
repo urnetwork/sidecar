@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -143,6 +144,9 @@ type BrokerArgs struct {
 	Regions computeservice.ComputeRegionLookup
 	// Lifecycle and alarm lines. Nil discards.
 	Log sidecar.Logger
+	// Wraps the engine's handler before the server serves it, given the engine for its routes: ComputePrivacy's CC1
+	// capture (privacy.go). Nil serves the engine's handler as it is.
+	WrapHandler func(engine *computeservice.ComputeEngine, handler http.Handler) http.Handler
 }
 
 // See the file header.
@@ -310,7 +314,11 @@ func NewBroker(args *BrokerArgs) (*Broker, error) {
 		return nil, err
 	}
 	self.engine = engine
-	server := httptest.NewUnstartedServer(engine.Handler())
+	handler := engine.Handler()
+	if args.WrapHandler != nil {
+		handler = args.WrapHandler(engine, handler)
+	}
+	server := httptest.NewUnstartedServer(handler)
 	server.Config.ErrorLog = log.New(io.Discard, "", 0)
 	server.Start()
 	self.server = server
@@ -516,6 +524,28 @@ func (self *Broker) AddNetwork(label string, features computeservice.ComputeAuth
 	self.gates.AddServiceNetworks(sidecar.ServiceGateCompute, connect.Id(network.NetworkId))
 	self.abuse.Set(connect.Id(network.NetworkId), sidecar.AbuseStandingStandard, true)
 	return network, nil
+}
+
+// The networks added, by label.
+func (self *Broker) Networks() []*BrokerNetwork {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	networks := make([]*BrokerNetwork, 0, len(self.labelNetworks))
+	for _, label := range slices.Sorted(maps.Keys(self.labelNetworks)) {
+		networks = append(networks, self.labelNetworks[label])
+	}
+	return networks
+}
+
+// The test sidecars added, the unadmitted ones included, by label.
+func (self *Broker) Sidecars() []*BrokerSidecar {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	sidecars := make([]*BrokerSidecar, 0, len(self.labelSidecars))
+	for _, label := range slices.Sorted(maps.Keys(self.labelSidecars)) {
+		sidecars = append(sidecars, self.labelSidecars[label])
+	}
+	return sidecars
 }
 
 // One test network of a broker.

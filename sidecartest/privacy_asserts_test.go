@@ -55,7 +55,12 @@ func designPrivacyAssertClauses(t *testing.T) []string {
 // the design's order: a clause added to the design, dropped from it, or reworded at its start fails.
 func TestEveryPrivacyAssertClauseIsARow(t *testing.T) {
 	clauses := designPrivacyAssertClauses(t)
-	rows := NewPrivacyAsserts().Rows()
+	rows := []*PrivacyAssert{}
+	for _, row := range NewPrivacyAsserts().Rows() {
+		if row.Design == "" {
+			rows = append(rows, row)
+		}
+	}
 	if len(clauses) != len(rows) {
 		t.Errorf("§22.7's assert block holds %d clauses and the registry %d rows", len(clauses), len(rows))
 	}
@@ -88,12 +93,77 @@ func TestPrivacyAssertRowsAreWellFormed(t *testing.T) {
 		if len(row.Gates) == 0 || len(row.Owners) == 0 {
 			t.Errorf("%s: no gate or no owner", row.Id)
 		}
+		// DESIGN-COMPUTE's milestones follow M10's, M12 and M13 in two parts with exits of their own (§19.1)
+		milestones := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
+		switch row.Design {
+		case "":
+		case PrivacyAssertDesignCompute:
+			milestones = []string{"11", "12a", "12b", "13a", "13b", "14", "15", "16"}
+		default:
+			t.Errorf("%s: written in %q, which no test reads", row.Id, row.Design)
+		}
 		for _, gate := range row.Gates {
 			number, found := strings.CutPrefix(gate, "M")
 			number, outGate := strings.CutSuffix(number, "-out")
-			if !found || !outGate || !slices.Contains([]string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}, number) {
-				t.Errorf("%s: gate %q is no Mn-out", row.Id, gate)
+			if !found || !outGate || !slices.Contains(milestones, number) {
+				t.Errorf("%s: gate %q is no Mn-out of its design", row.Id, gate)
 			}
+		}
+	}
+}
+
+// DESIGN-COMPUTE.md §18's Privacy row, above the working directory: its cell's clauses, split at "; ", which CA-96's
+// fold moves into §22.
+func designComputePrivacyClauses(t *testing.T) []string {
+	t.Helper()
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document []byte
+	for directory := workingDirectory; ; directory = filepath.Dir(directory) {
+		document, err = os.ReadFile(filepath.Join(directory, "DESIGN-COMPUTE.md"))
+		if err == nil {
+			break
+		}
+		if directory == filepath.Dir(directory) {
+			t.Fatalf("no DESIGN-COMPUTE.md above %s", workingDirectory)
+		}
+	}
+	_, section, found := strings.Cut(string(document), "\n## 18. Testing and verification\n")
+	if !found {
+		t.Fatal("DESIGN-COMPUTE.md holds no §18")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, line := range strings.Split(section, "\n") {
+		cell, found := strings.CutPrefix(line, "| Privacy | ")
+		if !found {
+			continue
+		}
+		cell = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(cell), "|"))
+		return strings.Split(cell, "; ")
+	}
+	t.Fatal("DESIGN-COMPUTE.md §18 has no Privacy row")
+	return nil
+}
+
+// Every clause of DESIGN-COMPUTE §18's Privacy row is one compute row, by its opening words, and every compute row
+// opens one clause, in the row's order: a clause the design adds, drops or rewords at its start fails until a row
+// follows it.
+func TestEveryComputePrivacyClauseIsARow(t *testing.T) {
+	clauses := designComputePrivacyClauses(t)
+	rows := []*PrivacyAssert{}
+	for _, row := range NewPrivacyAsserts().Rows() {
+		if row.Design == PrivacyAssertDesignCompute {
+			rows = append(rows, row)
+		}
+	}
+	if len(clauses) != len(rows) {
+		t.Errorf("§18's Privacy row holds %d clauses and the registry %d compute rows", len(clauses), len(rows))
+	}
+	for index, clause := range clauses {
+		if len(rows) <= index || !strings.HasPrefix(clause, rows[index].Opening) {
+			t.Errorf("clause %d (%q) is not the compute row at its place", index+1, clause)
 		}
 	}
 }

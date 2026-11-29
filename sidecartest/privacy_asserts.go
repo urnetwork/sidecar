@@ -2,7 +2,9 @@
 // the gates it must pass at and the tasks that own it. Gn-out's "§22's privacy assertions pass" reads
 // Missing at its gate, so a clause that fell between planners shows as missing rather than passing
 // unseen. privacy_asserts_test.go holds the rows to the design's own text: a clause §22.7 adds, or one
-// it drops, fails there until a row follows it.
+// it drops, fails there until a row follows it. Compute's clauses, DESIGN-COMPUTE §18's Privacy row
+// (CTEST-M12-04), are rows of their own held to that row's text until CA-96's fold moves it into §22,
+// each passing at the compute exits (M12a-out to M15-out, each part's exit its own).
 //
 // A registration ties one test to a row, by its repository, package and name, so the test may live
 // anywhere, the root and server included, and the gate tool (server/local/sidecar-gate) runs it by name.
@@ -20,11 +22,20 @@ import (
 	"sync"
 )
 
-// One clause of §22.7's assert block.
+// Where a clause is written, when not in §22.7's assert block.
+const (
+	// DESIGN-COMPUTE.md §18's Privacy row, its clauses split at "; ", which CA-96's design-records fold moves into
+	// §22 (CTEST-M12-04).
+	PrivacyAssertDesignCompute = "DESIGN-COMPUTE §18"
+)
+
+// One clause of §22.7's assert block, or of a design that extends it.
 type PrivacyAssert struct {
 	// A short name for the clause, used to register against it.
 	Id string
-	// The clause's opening words, verbatim from §22.7, which identify it in the design's text.
+	// Where the clause is written: empty for §22.7's assert block, PrivacyAssertDesignCompute for compute's.
+	Design string
+	// The clause's opening words, verbatim from where it is written, which identify it in the design's text.
 	Opening string
 	// Where the clause must pass: Mn-out at milestone n's exit review, every gate listed.
 	Gates []string
@@ -53,7 +64,7 @@ func (self *PrivacyAssertTest) String() string {
 	return name
 }
 
-// §22.7's assert block, clause by clause, in the design's order.
+// §22.7's assert block, clause by clause, in the design's order, then compute's clauses in theirs.
 func privacyAssertRows() []*PrivacyAssert {
 	return []*PrivacyAssert{
 		{
@@ -176,8 +187,35 @@ func privacyAssertRows() []*PrivacyAssert {
 			Gates:   []string{"M10-out"},
 			Owners:  []string{"TEST-M10-02"},
 		},
+		// DESIGN-COMPUTE §18's Privacy row, at every compute exit from M12a's on, each part's exit its own (§19.1)
+		{
+			Id:      "compute-guard",
+			Design:  PrivacyAssertDesignCompute,
+			Opening: "DESIGN §22.7's guard extended to compute-1 to compute-11",
+			Gates:   []string{"M12a-out", "M12b-out", "M13a-out", "M13b-out", "M14-out", "M15-out"},
+			Owners:  []string{"CTEST-M12-04", "CTEST-M12-05"},
+		},
+		{
+			Id:      "compute-log-scan",
+			Design:  PrivacyAssertDesignCompute,
+			Opening: "a log scan for envelope or body bytes",
+			Gates:   []string{"M12a-out", "M12b-out", "M13a-out", "M13b-out", "M14-out", "M15-out"},
+			Owners:  []string{"CTEST-M12-04"},
+		},
 	}
 }
+
+// The tests that show compute's clauses (CTEST-M12-04's harness, computetest/privacy.go), registered here as every
+// row's are, so a gate's sweep sees them without linking computetest. T3's scan over the block's tables, Redis and
+// logs is CTEST-M12-05's, registered once it lands.
+var (
+	_ = RegisterPrivacyAssert("compute-guard", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest/computetest", Name: "TestComputeServersSeeOnlyTheirRows"})
+	_ = RegisterPrivacyAssert("compute-guard", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest/computetest", Name: "TestComputeSchemaGuardCoversTheFamilies"})
+	_ = RegisterPrivacyAssert("compute-guard", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest/computetest", Name: "TestComputeOutcomeCountsCarryNoNetwork"})
+	_ = RegisterPrivacyAssert("compute-log-scan", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest/computetest", Name: "TestComputeEnvelopeBytesAreInNoLog", Tags: "sidecar_testhooks"})
+	_ = RegisterPrivacyAssert("compute-log-scan", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest/computetest", Name: "TestComputeTunnelIsCapturedAtTheRelay", Tags: "sidecar_testhooks"})
+	_ = RegisterPrivacyAssert("compute-log-scan", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest/computetest", Name: "TestComputePrivacyScanCatchesAPlantedLeak", Tags: "sidecar_leaktest"})
+)
 
 // The rows and what is registered against them.
 type PrivacyAsserts struct {

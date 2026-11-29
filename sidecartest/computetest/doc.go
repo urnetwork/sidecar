@@ -49,6 +49,13 @@
 //     under a test root chain with Apple's policy extensions) and stores_play.go's FakePlay (the Android Publisher
 //     API's purchases, subscriptionsv2, voided purchases and order refunds, RTDN pushes under an id token its tokeninfo
 //     answers); each market's notifications wait until the test delivers them, once, twice, out of order or never.
+//   - privacy.go, ComputePrivacy: DESIGN §22.7's guard extended to compute-1 to compute-11 (§18's Privacy row,
+//     D-CSRV-2): canaries in every compute field no server may see, and the ciphertext, hashes and addresses a request
+//     carries forbidden in what the servers keep and log; CC1 on the broker's handler, a hijacked tunnel captured at
+//     its relay, CC3 over both Redis instances and the stand-in tables, CC4 over the service log, the engine's logger
+//     and the metrics; the check that the broker's stores hold only compute rows' families, that compute-11's counts
+//     name no network and that a NoLog route leaves no line; and ComputePrivacyScenario, which an area's test runs its
+//     flow under (a call, a search, an enclave) as its handlers land.
 //
 // Its rules, as sidecartest's:
 //
