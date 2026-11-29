@@ -82,7 +82,7 @@ func testPrivacyEnvelope(t *testing.T, privacy *ComputePrivacy) ([]byte, []byte)
 }
 
 // plaintext under AES-256-GCM with a fresh key: the nonce, then the ciphertext.
-func testPrivacySeal(t *testing.T, plaintext []byte) []byte {
+func testPrivacySeal(t testing.TB, plaintext []byte) []byte {
 	t.Helper()
 	key := make([]byte, 32)
 	rand.Read(key)
@@ -340,6 +340,75 @@ func TestComputeOutcomeCountsCarryNoNetwork(t *testing.T) {
 	for _, needle := range []string{"network a", "sidecar laptop", "member of laptop", "network b"} {
 		if !needles[needle] {
 			t.Errorf("no finding of %s: %v", needle, needles)
+		}
+	}
+}
+
+// A testing.TB that records what a harness reports rather than failing, for a test that holds the harness to failing.
+type testPrivacyRecorder struct {
+	testing.TB
+	failures []string
+}
+
+func (self *testPrivacyRecorder) Errorf(format string, args ...any) {
+	self.failures = append(self.failures, fmt.Sprintf(format, args...))
+}
+
+func (self *testPrivacyRecorder) Helper() {
+}
+
+// An area's flow under RunComputePrivacyScenario: a clean one, which sends a call whose content rides only sealed,
+// passes; one whose flow keeps its ciphertext in the broker's Redis, writes a key of another row's family and leaves a
+// line for the search route fails on each, naming the scenario.
+func TestComputePrivacyScenarioHoldsAnAreasFlow(t *testing.T) {
+	sealedBody := []byte{}
+	clean := &ComputePrivacyScenario{
+		Name: "a clean flow",
+		Run: func(t testing.TB, privacy *ComputePrivacy, broker *Broker) {
+			network, err := broker.AddNetwork("a", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			laptop, err := network.AddSidecar(&BrokerSidecarArgs{Label: "laptop", TagLabels: []string{"ci"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealedBody = testPrivacySeal(t, []byte(privacy.CanaryText(ComputeCanaryPrompt)))
+			privacy.ForbidKept("call body", sealedBody)
+			if _, err := laptop.Do(context.Background(), http.MethodPost, "/v1/infer/dispute", sealedBody, nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	RunComputePrivacyScenario(t, clean)
+
+	recorder := &testPrivacyRecorder{TB: t}
+	leaky := &ComputePrivacyScenario{
+		Name: "a leaky flow",
+		Run: func(tb testing.TB, privacy *ComputePrivacy, broker *Broker) {
+			clean.Run(t, privacy, broker)
+			ctx := context.Background()
+			networkId := broker.Networks()[0].NetworkId
+			if err := broker.Redis().Set(ctx, computeservice.ComputeNetworkRedisKey(networkId), sealedBody, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := broker.Redis().Set(ctx, "{evsq_"+sidecar.EvsKeyId(networkId)+"}", []byte("v"), 0); err != nil {
+				t.Fatal(err)
+			}
+			broker.ServiceLog().Write(&computeservice.ComputeServiceLogEntry{Time: broker.Clock().Now(), RequestId: sidecar.NewId(), Route: computeservice.ComputeRouteSearchAuthorize, Status: http.StatusOK})
+		},
+	}
+	RunComputePrivacyScenario(recorder, leaky)
+	want := []string{"value call body in CC3/redis", "D-CSRV-2", "which leaves none"}
+	for _, fragment := range want {
+		found := false
+		for _, failure := range recorder.failures {
+			if strings.HasPrefix(failure, "a leaky flow: ") && strings.Contains(failure, fragment) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no failure names %q: %q", fragment, recorder.failures)
 		}
 	}
 }
