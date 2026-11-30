@@ -193,6 +193,9 @@ type FetchClient struct {
 	robots    *FetchRobots
 	rate      *fetchRate
 
+	// the settings' Accept-Language, canonical
+	acceptLanguageDefault string
+
 	stateLock sync.Mutex
 	// the Accept-Language sent: the settings', or the host's locale
 	acceptLanguage string
@@ -218,15 +221,20 @@ func NewFetchClient(args *FetchClientArgs) (*FetchClient, error) {
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	acceptLanguage, ok := FetchLanguageTag(settings.AcceptLanguage)
+	if !ok {
+		return nil, fmt.Errorf("fetch settings: an Accept-Language that is not a language tag: %q", settings.AcceptLanguage)
+	}
 	return &FetchClient{
-		settings:       settings,
-		userAgent:      FetchUserAgent(args.Version),
-		rootCAs:        args.RootCAs,
-		clock:          clock,
-		log:            log,
-		robots:         NewFetchRobots(settings, clock),
-		rate:           &fetchRate{},
-		acceptLanguage: settings.AcceptLanguage,
+		settings:              settings,
+		userAgent:             FetchUserAgent(args.Version),
+		rootCAs:               args.RootCAs,
+		clock:                 clock,
+		log:                   log,
+		robots:                NewFetchRobots(settings, clock),
+		rate:                  &fetchRate{},
+		acceptLanguageDefault: acceptLanguage,
+		acceptLanguage:        acceptLanguage,
 	}, nil
 }
 
@@ -244,16 +252,28 @@ func (self *FetchClient) Settings() *FetchSettings {
 	return self.settings
 }
 
+// tag as an Accept-Language may carry it: one BCP 47 tag, canonical (de-DE, say), and whether it read as one.
+func FetchLanguageTag(tag string) (string, bool) {
+	if tag == "" {
+		return "", false
+	}
+	parsed, err := language.Parse(tag)
+	if err != nil {
+		return "", false
+	}
+	return parsed.String(), true
+}
+
 // Sets the Accept-Language later fetches send to tag, the host's locale as one BCP 47 tag (de-DE, say), refusing one
 // that does not read as a tag; an empty tag puts the settings' back.
 func (self *FetchClient) SetAcceptLanguage(tag string) error {
-	value := self.settings.AcceptLanguage
+	value := self.acceptLanguageDefault
 	if tag != "" {
-		parsed, err := language.Parse(tag)
-		if err != nil {
-			return fmt.Errorf("fetch: %q is not a language tag: %w", tag, err)
+		canonical, ok := FetchLanguageTag(tag)
+		if !ok {
+			return fmt.Errorf("fetch: %q is not a language tag", tag)
 		}
-		value = parsed.String()
+		value = canonical
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

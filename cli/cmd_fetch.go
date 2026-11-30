@@ -13,8 +13,8 @@
 //	output   the header and the text, or with --json the whole FetchedPage; the daemon makes the exact bytes, every
 //	         line printable, and ur prints them as they are
 //
-// The daemon sends its fetches' Accept-Language from the host's locale, which it reads from its own environment as it
-// starts each network's Sidecar (installUrFetch). A URL is never logged (I-13).
+// The daemon sends its fetches' Accept-Language from the host's locale, read from its environment as it starts
+// (runUrDaemon's settings, every network's Sidecar taking them; urFetchHostLanguage). A URL is never logged (I-13).
 
 package main
 
@@ -88,14 +88,10 @@ func urFetchHostLanguage(getenv func(name string) string) string {
 	return ""
 }
 
-// Sets running's fetches' Accept-Language to the host's locale, read from the daemon's environment; one that does not
-// read as a language tag leaves en, said once.
-func installUrFetch(running *sidecar.Sidecar, getenv func(name string) string, log sidecar.Logger) {
-	tag := urFetchHostLanguage(getenv)
-	if tag == "" {
-		return
-	}
-	if err := running.SetFetchAcceptLanguage(tag); err != nil && log.V(1).Enabled() {
-		log.Infof("[ur]a network's fetches send the default language: %s", err)
+// Sets settings' fetches' Accept-Language to the host's locale as getenv reads it; one that does not read as a
+// language tag, or none, leaves the default.
+func urFetchSetHostLanguage(settings *sidecar.SidecarSettings, getenv func(name string) string) {
+	if tag, ok := sidecar.FetchLanguageTag(urFetchHostLanguage(getenv)); ok && settings.Fetch != nil {
+		settings.Fetch.AcceptLanguage = tag
 	}
 }

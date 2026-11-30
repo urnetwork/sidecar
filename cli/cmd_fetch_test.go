@@ -150,4 +150,18 @@ func TestUrFetchHostLanguage(t *testing.T) {
 			t.Errorf("%v: %q", c.env, got)
 		}
 	}
+
+	// the daemon's settings take the locale as a canonical tag, and keep the default for none or one that is no tag
+	for env, want := range map[string]string{"de_DE.UTF-8": "de-DE", "": "en", "C": "en", "not a locale": "en"} {
+		settings := sidecar.DefaultSidecarSettings()
+		urFetchSetHostLanguage(settings, func(name string) string {
+			if name == "LANG" {
+				return env
+			}
+			return ""
+		})
+		if settings.Fetch.AcceptLanguage != want {
+			t.Errorf("LANG %q: %q", env, settings.Fetch.AcceptLanguage)
+		}
+	}
 }
