@@ -1,0 +1,2 @@
+Plain text notes.
+Second line, with a URL https://plain.example/page that stays text.

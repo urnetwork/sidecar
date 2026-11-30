@@ -448,3 +448,10 @@ rows:
     milestone: M13
     targets:
       - {name: FuzzServiceCanonicalPath, package: "."}
+
+  - id: fetch-extract
+    spec: "FETCH-M13-02's Tests line (DESIGN-COMPUTE §22.3, §22.6, §22.12): FuzzFetchExtract, the extractor total, bounded and deterministic on hostile HTML and any declared type, its seeds the saved pages"
+    owner: FETCH-M13-02
+    milestone: M13
+    targets:
+      - {name: FuzzFetchExtract, package: ".", seeds: [testdata/fetch/pages]}

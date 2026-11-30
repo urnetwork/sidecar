@@ -1,0 +1,8 @@
+{
+  "final_url": "https://plain.example/notes.txt",
+  "content_type": "text/plain",
+  "sniffed_type": "text/plain",
+  "text": "Plain text notes.\nSecond line, with a URL https://plain.example/page that stays text.\n",
+  "total_chars": 86,
+  "render": "static"
+}

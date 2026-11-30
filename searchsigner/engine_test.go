@@ -253,16 +253,16 @@ func TestSearchSignerMigrationsAreMgS1(t *testing.T) {
 	}
 }
 
-// The jobs CSRV-M13-01's runner schedules, by §14.5's names, at their cadences.
+// SRCH-M13-04's two jobs are registered in the engine's runner by §14.5's names, each running its pass.
 func TestSearchSignerJobs(t *testing.T) {
 	world := newTestSearchSignerWorld(t, nil)
-	jobs := world.signer.Jobs()
-	if len(jobs) != 2 || jobs[0].Name != SearchSignerJobSettle || jobs[1].Name != SearchSignerJobWatch ||
-		jobs[0].Interval != world.settings.SettleInterval || jobs[1].Interval != world.settings.WatchInterval {
-		t.Fatalf("jobs %+v %+v", jobs[0], jobs[1])
+	for _, name := range []string{SearchSignerJobSettle, SearchSignerJobWatch} {
+		if searchSignerJobRuns[name] == nil {
+			t.Fatalf("%s is not registered", name)
+		}
 	}
 	// with no Base source no block is final: the pass fails closed
-	if err := jobs[0].Run(world.ctx); !errors.Is(err, ErrSearchBaseSources) {
+	if err := searchSignerJobRuns[SearchSignerJobSettle](world.ctx, world.signer); !errors.Is(err, ErrSearchBaseSources) {
 		t.Fatalf("a settle pass with no source answered %v", err)
 	}
 }

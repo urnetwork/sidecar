@@ -1,0 +1,77 @@
+{
+  "final_url": "https://docs.widgets.example/docs/config",
+  "content_type": "text/html",
+  "sniffed_type": "text/html",
+  "title": "Configuring the widget server - Widget Docs",
+  "description": "Reference for the widget server's configuration file.",
+  "language": "en",
+  "outline": [
+    {
+      "level": 1,
+      "text": "Configuring the widget server",
+      "offset": 0
+    },
+    {
+      "level": 2,
+      "text": "Settings",
+      "offset": 217
+    },
+    {
+      "level": 2,
+      "text": "Example",
+      "offset": 463
+    }
+  ],
+  "text": "# Configuring the widget server\n\nThe widget server reads its configuration from `widget.toml` at start. Every setting has a default, so an empty file is a valid configuration, and the server logs each value it read.\n\n## Settings\n\nServer settings\n| Name | Default | Meaning |\n| --- | --- | --- |\n| port | 8080 | The port the server listens on. |\n| workers | 4 | Worker threads, one per core is typical. |\n| log_level | info | One of debug, info, warn \\| error. |\n\n## Example\n\n```\nport = 9090\nworkers = 8\nlog_level = \"debug\"\n```\n\nRestart the server after changing the file. See [reloading](https://docs.widgets.example/docs/reload) for a way to apply changes without a restart, and the [API reference](https://api.widgets.example/reference) for the admin endpoints.\n\n3. Edit the file.\n4. Run `widget check`.\n5. Restart.",
+  "total_chars": 817,
+  "links": [
+    {
+      "text": "Install",
+      "url": "https://docs.widgets.example/docs/install"
+    },
+    {
+      "text": "Configure",
+      "url": "https://docs.widgets.example/docs/config"
+    },
+    {
+      "text": "API",
+      "url": "https://docs.widgets.example/docs/api"
+    },
+    {
+      "text": "reloading",
+      "url": "https://docs.widgets.example/docs/reload"
+    },
+    {
+      "text": "API reference",
+      "url": "https://api.widgets.example/reference"
+    }
+  ],
+  "tables": [
+    {
+      "caption": "Server settings",
+      "header": [
+        "Name",
+        "Default",
+        "Meaning"
+      ],
+      "rows": [
+        [
+          "port",
+          "8080",
+          "The port the server listens on."
+        ],
+        [
+          "workers",
+          "4",
+          "Worker threads, one per core is typical."
+        ],
+        [
+          "log_level",
+          "info",
+          "One of debug, info, warn | error."
+        ]
+      ]
+    }
+  ],
+  "render": "static"
+}
