@@ -15,21 +15,23 @@
 //	                         shortfalls
 //	compute_direct_mismatch  one row a direct call whose provider served a model other than the declared entry, beyond
 //	                         its aliases, as the broker judged its receipt (§6.6): the network flagged, its direct calls
-//	                         refused after a review that finds it the network's, or at a second mismatch within
-//	                         DirectMismatchWindow, never its enclaves or TEE calls (§9.11)
+//	                         refused while a review finds a mismatch the network's, or while two mismatches no review
+//	                         dismissed fall within DirectMismatchWindow of each other, never its enclaves or TEE calls
+//	                         (§9.11)
 //
-// The mismatch record waits on question bal-m12-21-direct-mismatch-row: no row of §2.8's list names the table yet
-// (I-18), so ComputeDirectMismatchMigrations is declared and not registered, and no database built from the registered
-// groups holds it. Until then the record fails closed where it matters: ComputeDirectMismatchStoreReady answers false,
-// the direct path's shortfall bound is zero, so a call is admitted only where every applicable budget can take its
-// provider's costliest worst case and nothing a lie serves is absorbed (the refusal the record would bring has nothing
-// left to bound), and a mismatch reported meanwhile is refused with ErrComputeDirectMismatchUnkept for its caller to
-// alarm on. A database that holds the table (the private stack's tests apply the declared steps) reads it as the
-// answer's build will.
+// The mismatch record is the last steps of BAL's part of MG-C1 (ComputeLedgerMigrations appends
+// ComputeDirectMismatchMigrations), under compute-1 by the owner's answer QD-1476 (bal-m12-21-direct-mismatch-row). A
+// row is kept DirectMismatchRetention, 400 days as disputes are, and deleted with its network: by the network's compute
+// closure (ComputeDirectMismatchDeleteNetworkInTx, in controller's ComputeCloseNetwork), and by compute_rollup_day,
+// which deletes a closed account's rows, one a late settlement recorded after the closure among them, beside those past
+// their retention (ComputeDirectMismatchPruneInTx). The refusal the record brings is what bounds a lying device's cost
+// to URnetwork over time (§9.7: at most DirectExposureNanoUsd at once, and twice that in the window a second mismatch
+// takes), so the direct hold's shortfall bound is D-BAL-15's DirectExposureNanoUsd.
 //
 // No row here names content (R-BAL-6): ids, a provider code, the declared catalog id and the provider's id of the
-// model it served, each a printable token within the settings' bound, and minutes. Each function takes the Env first
-// (owner decision 594).
+// model it served, each a printable token within the settings' bound, and minutes. The network is named in the row,
+// which a review reads, and in no alarm (IC-13): the broker's alarm for a mismatch names its provider alone. Each
+// function takes the Env first (owner decision 594).
 
 package model
 
@@ -283,21 +285,15 @@ func ComputeDirectExposureRead(env operator.Env, ctx context.Context, networkId 
 	return exposure, nil
 }
 
-var (
-	// A mismatch the ledger cannot keep: compute_direct_mismatch is not in this database (question
-	// bal-m12-21-direct-mismatch-row). Nothing is recorded; the caller alarms.
-	ErrComputeDirectMismatchUnkept = errors.New("compute direct: no mismatch record in this database")
-	// A mismatch or review the record cannot take: an id missing, a model id or reference that is no token.
-	ErrComputeDirectMismatchArgs = errors.New("compute direct: mismatch arguments refused")
-)
+// A mismatch or review the record cannot take: an id missing, a model id or reference that is no token.
+var ErrComputeDirectMismatchArgs = errors.New("compute direct: mismatch arguments refused")
 
 // The mismatch record's table.
 const computeDirectMismatchTable = "compute_direct_mismatch"
 
-// The mismatch record's steps (see the file header): declared for BAL's part of MG-C1 and not registered until
-// question bal-m12-21-direct-mismatch-row's answer gives compute-1's row its words. With the answer, one change appends
-// them to ComputeLedgerMigrations, maps the table's columns under compute-1 in server's local/sidecar-columns.yml and
-// adds the row's words through check's metadataListAdditions.
+// The mismatch record's steps (see the file header), the last of BAL's part of MG-C1: ComputeLedgerMigrations appends
+// them, its table's columns are mapped under compute-1 in server's local/sidecar-columns.yml, and compute-1's words
+// name it (QD-1476).
 func ComputeDirectMismatchMigrations() []*operator.Migration {
 	return []*operator.Migration{
 		{
@@ -327,37 +323,6 @@ func ComputeDirectMismatchMigrations() []*operator.Migration {
 			`,
 		},
 	}
-}
-
-// Whether the mismatch record is in this database: registered in BAL's part, or, while it is not, a table this
-// database holds anyway, as the private stack's tests make it. A false answer is the record's fail-closed state (see the
-// file header).
-func ComputeDirectMismatchStoreReady(env operator.Env, ctx context.Context) (bool, error) {
-	for _, migration := range ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal) {
-		if migration.Id == computeDirectMismatchTable {
-			return true, nil
-		}
-	}
-	db, err := env.Db()
-	if err != nil {
-		return false, err
-	}
-	present := false
-	err = db.Db(ctx, func(conn operator.DbConn) error {
-		present = false
-		rows, err := conn.Query(ctx, `SELECT to_regclass($1) IS NOT NULL`, computeDirectMismatchTable)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		if rows.Next() {
-			if err := rows.Scan(&present); err != nil {
-				return err
-			}
-		}
-		return rows.Err()
-	})
-	return present, err
 }
 
 // An operator's review of a mismatch (§9.11), as compute_direct_mismatch.review holds it. Identifiers.
@@ -431,7 +396,7 @@ func computeDirectMismatchQuery(ctx context.Context, querier operator.DbQuerier,
 }
 
 // Records mismatch, its time kept to the settings' minute: false where its call's row stands already, as a receipt
-// delivered twice, so a call counts once. ErrComputeDirectMismatchUnkept where the record is not in this database.
+// delivered twice, so a call counts once.
 func ComputeDirectMismatchInsert(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, mismatch *ComputeDirectMismatchRow) (bool, error) {
 	var zero operator.Id
 	if mismatch.OpKey == zero || mismatch.NetworkId == zero || mismatch.Provider <= 0 || mismatch.MismatchTime.IsZero() {
@@ -442,13 +407,6 @@ func ComputeDirectMismatchInsert(env operator.Env, ctx context.Context, settings
 	}
 	if mismatch.Review != nil || mismatch.ReviewTime != nil || mismatch.ReviewRef != nil {
 		return false, fmt.Errorf("%w: a mismatch is recorded unreviewed", ErrComputeDirectMismatchArgs)
-	}
-	ready, err := ComputeDirectMismatchStoreReady(env, ctx)
-	if err != nil {
-		return false, err
-	}
-	if !ready {
-		return false, ErrComputeDirectMismatchUnkept
 	}
 	db, err := env.Db()
 	if err != nil {
@@ -473,15 +431,11 @@ func ComputeDirectMismatchInsert(env operator.Env, ctx context.Context, settings
 }
 
 // Whether networkId's direct calls are refused (§9.11): a mismatch an operator's review found the network's, or two
-// mismatches no review dismissed within window of each other. ErrComputeDirectMismatchUnkept where the record is not
-// in this database.
+// mismatches no review dismissed within window of each other, so a mismatch more than window after every other one
+// that stands counts afresh. A row past its retention is gone, and counts nowhere.
 func ComputeDirectRefused(env operator.Env, ctx context.Context, networkId operator.Id, window time.Duration) (bool, error) {
-	ready, err := ComputeDirectMismatchStoreReady(env, ctx)
-	if err != nil {
-		return false, err
-	}
-	if !ready {
-		return false, ErrComputeDirectMismatchUnkept
+	if window <= 0 {
+		return false, fmt.Errorf("%w: the mismatch window is positive", ErrComputeDirectMismatchArgs)
 	}
 	db, err := env.Db()
 	if err != nil {
@@ -516,21 +470,13 @@ func ComputeDirectRefused(env operator.Env, ctx context.Context, networkId opera
 
 // Sets an operator's review of opKey's mismatch at now, with the review's reference (a ticket's id): the row as it
 // stands after, ErrComputeOpNotFound where the call has no mismatch row. A later review replaces an earlier one, so a
-// review that dismisses lifts a refusal the mismatch brought. ErrComputeDirectMismatchUnkept where the record is not in
-// this database.
+// review that dismisses lifts a refusal the mismatch brought.
 func ComputeDirectMismatchReviewSet(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, opKey operator.Id, review ComputeDirectMismatchReview, ref string, now time.Time) (*ComputeDirectMismatchRow, error) {
 	if review != ComputeDirectMismatchReviewNetwork && review != ComputeDirectMismatchReviewDismissed {
 		return nil, fmt.Errorf("%w: no review %s", ErrComputeDirectMismatchArgs, review)
 	}
 	if !computeOpTokenValid(ref, settings.DirectMismatchReviewRefMaxByteCount) {
 		return nil, fmt.Errorf("%w: a review's reference is a token within %d bytes", ErrComputeDirectMismatchArgs, settings.DirectMismatchReviewRefMaxByteCount)
-	}
-	ready, err := ComputeDirectMismatchStoreReady(env, ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !ready {
-		return nil, ErrComputeDirectMismatchUnkept
 	}
 	db, err := env.Db()
 	if err != nil {
@@ -555,16 +501,8 @@ func ComputeDirectMismatchReviewSet(env operator.Env, ctx context.Context, setti
 	return reviewed[0], nil
 }
 
-// networkId's mismatches, oldest first: what a review reads. ErrComputeDirectMismatchUnkept where the record is not in
-// this database.
+// networkId's mismatches, oldest first: what a review reads.
 func ComputeDirectMismatchesOf(env operator.Env, ctx context.Context, networkId operator.Id) ([]*ComputeDirectMismatchRow, error) {
-	ready, err := ComputeDirectMismatchStoreReady(env, ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !ready {
-		return nil, ErrComputeDirectMismatchUnkept
-	}
 	db, err := env.Db()
 	if err != nil {
 		return nil, err

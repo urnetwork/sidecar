@@ -3,9 +3,9 @@
 package model
 
 // The direct path's stores as far as the sidecar repo sees them (BAL-M12-21): the hold's keys on the network's slot and
-// its ARGV, its replies read as the script gives them, its sources keeping the scripts' rules, and the mismatch record
-// declared and not registered until its row's question is answered, every column of it classified. The script's
-// behavior runs on the private stack's Redis, real Lua, in server/computet3/compute_direct_t3_test.go.
+// its ARGV, its replies read as the script gives them, its sources keeping the scripts' rules, the mismatch record the
+// last steps of BAL's registered part (QD-1476), and what the record refuses before any store. The script's behavior,
+// and the record's on PostgreSQL, run on the private stack in server/computet3/compute_direct_t3_test.go.
 
 import (
 	"context"
@@ -184,53 +184,48 @@ func TestComputeDirectScriptsReadOnlyDeclaredKeys(t *testing.T) {
 	}
 }
 
-// The mismatch record is declared and not registered (question bal-m12-21-direct-mismatch-row): BAL's registered part
-// holds no step of it, so a database built from the registered groups has no table, and every column it would hold is
-// one the ledger's classes name, none content.
-func TestComputeDirectMismatchRecordWaitsForItsRow(t *testing.T) {
+// The mismatch record is registered (QD-1476): BAL's part of MG-C1 ends with its steps, in their order, so every
+// database built from the registered groups holds compute_direct_mismatch and the index its refusal reads; its table
+// holds the nine columns compute-1's words name, each classified with the ledger's (TestComputeSchemaHoldsNoContentColumn
+// reads them with the rest).
+func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 	declared := ComputeDirectMismatchMigrations()
-	for _, migration := range ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal) {
-		for _, step := range declared {
-			if migration.Id == step.Id {
-				t.Errorf("BAL's registered part holds %s before its row's answer", step.Id)
-			}
-		}
+	part := ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal)
+	if len(declared) == 0 || len(part) < len(declared) {
+		t.Fatalf("BAL's part holds %d steps, the record %d", len(part), len(declared))
 	}
-	classOf := map[string]bool{}
-	for _, columns := range testComputeLedgerColumnClasses {
-		for _, column := range columns {
-			classOf[column] = true
+	last := part[len(part)-len(declared):]
+	for i, step := range declared {
+		if last[i].Id != step.Id || last[i].Sql != step.Sql {
+			t.Errorf("BAL's part does not end with the record's step %s", step.Id)
 		}
-	}
-	// the record's own columns, which join the ledger's classes with its registration: the model served a reference,
-	// as the declared catalog id is, the review a code, its ticket a reference, the minutes times
-	for _, column := range []string{"served_model", "mismatch_time", "review", "review_time", "review_ref"} {
-		classOf[column] = true
 	}
 	match := testCreateTablePattern.FindStringSubmatch(declared[0].Sql)
-	if match == nil || match[1] != declared[0].Id {
-		t.Fatalf("the first step creates no table of its id: %s", declared[0].Sql)
+	if match == nil || match[1] != computeDirectMismatchTable {
+		t.Fatalf("the first step creates no %s: %s", computeDirectMismatchTable, declared[0].Sql)
 	}
+	columns := []string{}
 	for _, line := range strings.Split(match[2], "\n") {
 		line = strings.TrimSuffix(strings.TrimSpace(line), ",")
 		if line == "" || testConstraintPattern.MatchString(line) {
 			continue
 		}
-		column := strings.Fields(line)[0]
-		if !classOf[column] {
-			t.Errorf("compute_direct_mismatch.%s holds nothing the ledger's classes name", column)
-		}
-		for _, word := range []string{"prompt", "query", "file", "body", "content", "message", "text"} {
-			if strings.Contains(column, word) {
-				t.Errorf("compute_direct_mismatch.%s names %s", column, word)
-			}
-		}
+		columns = append(columns, strings.Fields(line)[0])
+	}
+	want := []string{"op_key", "network_id", "provider", "catalog_id", "served_model", "mismatch_time", "review", "review_time", "review_ref"}
+	if !slices.Equal(columns, want) {
+		t.Errorf("compute_direct_mismatch holds %v, want %v", columns, want)
+	}
+	if !strings.Contains(declared[1].Sql, "ON compute_direct_mismatch (network_id, mismatch_time)") {
+		t.Errorf("the record's index is %s", declared[1].Sql)
 	}
 }
 
 // What the mismatch record refuses before any store: an id missing, a model id that is no token, a review set at
-// recording, no time, a review that is neither of the two, a reference past its bound. The Env answers no store, so a
-// refusal that reached one would answer something other than the argument error.
+// recording, no time, a review that is neither of the two, a reference past its bound, a window that is not positive.
+// The Env answers no store, so a refusal that reached one would answer something other
+// than the argument error (a nil Db panics), and the record's errors name no network or model (IC-13), since the
+// broker's flag alarm prints them.
 func TestComputeDirectMismatchRefusesBeforeAnyStore(t *testing.T) {
 	settings := DefaultComputeLedgerSettings()
 	env := newTestDirectEnv(nil)
@@ -256,8 +251,15 @@ func TestComputeDirectMismatchRefusesBeforeAnyStore(t *testing.T) {
 	} {
 		mismatch := row()
 		change(mismatch)
-		if _, err := ComputeDirectMismatchInsert(env, ctx, settings, mismatch); !errors.Is(err, ErrComputeDirectMismatchArgs) {
+		_, err := ComputeDirectMismatchInsert(env, ctx, settings, mismatch)
+		if !errors.Is(err, ErrComputeDirectMismatchArgs) {
 			t.Errorf("%s: %v", label, err)
+			continue
+		}
+		for _, named := range []string{mismatch.NetworkId.String(), mismatch.OpKey.String(), mismatch.ServedModel, mismatch.CatalogId} {
+			if named != "" && strings.Contains(err.Error(), named) {
+				t.Errorf("%s: the refusal names %q: %v", label, named, err)
+			}
 		}
 	}
 	if _, err := ComputeDirectMismatchReviewSet(env, ctx, settings, operator.Id(sidecar.NewId()), ComputeDirectMismatchReview(3), "case-1", at); !errors.Is(err, ErrComputeDirectMismatchArgs) {
@@ -266,6 +268,10 @@ func TestComputeDirectMismatchRefusesBeforeAnyStore(t *testing.T) {
 	if _, err := ComputeDirectMismatchReviewSet(env, ctx, settings, operator.Id(sidecar.NewId()), ComputeDirectMismatchReviewDismissed,
 		strings.Repeat("r", settings.DirectMismatchReviewRefMaxByteCount+1), at); !errors.Is(err, ErrComputeDirectMismatchArgs) {
 		t.Errorf("a reference past its bound: %v", err)
+	}
+	// a refusal's window that is not positive
+	if _, err := ComputeDirectRefused(env, ctx, operator.Id(sidecar.NewId()), 0); !errors.Is(err, ErrComputeDirectMismatchArgs) {
+		t.Errorf("a window of zero: %v", err)
 	}
 	if len(env.redis.calls) != 0 {
 		t.Errorf("a refusal reached Redis: %d calls", len(env.redis.calls))

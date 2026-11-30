@@ -252,22 +252,14 @@ func computeHoldScript(env operator.Env, ctx context.Context, settings *model.Co
 	return result, err
 }
 
-// A direct call's shortfall bound (§9.7's exposure rule): the settings' DirectExposureNanoUsd where the network's
-// mismatches can be kept, which bound what a lying device costs URnetwork over time (§9.11), and zero until then, so a
-// direct call is admitted only where every budget can take its provider's costliest worst case and nothing is absorbed
-// (model.ComputeDirectMismatchStoreReady). Zero for every other path.
-func computeHoldShortfallMax(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest) (int64, error) {
+// A direct call's shortfall bound (§9.7's exposure rule, D-BAL-15): the settings' DirectExposureNanoUsd, which the
+// mismatch record's refusal bounds over time, a lying device's network refused at its second mismatch in the window
+// (§9.11, QD-1476). Zero for every other path, whose reservation is its hold.
+func computeHoldShortfallMax(settings *model.ComputeLedgerSettings, request *ComputeHoldRequest) int64 {
 	if request.Path != model.ComputeHoldPathDirect {
-		return 0, nil
+		return 0
 	}
-	ready, err := model.ComputeDirectMismatchStoreReady(env, ctx)
-	if err != nil {
-		return 0, err
-	}
-	if !ready {
-		return 0, nil
-	}
-	return settings.DirectExposureNanoUsd, nil
+	return settings.DirectExposureNanoUsd
 }
 
 // Takes request's hold, commits its row and confirms it (see the file header). A refusal is an answer, never an
@@ -285,10 +277,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 			return nil, err
 		}
 	}
-	shortfallMax, err := computeHoldShortfallMax(env, ctx, settings, request)
-	if err != nil {
-		return nil, err
-	}
+	shortfallMax := computeHoldShortfallMax(settings, request)
 	result, err := computeHoldScript(env, ctx, settings, request, opKey, shortfallMax)
 	if err != nil {
 		return nil, err
