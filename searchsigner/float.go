@@ -320,7 +320,12 @@ func (self *SearchSigner) Refill(ctx context.Context) (*SearchRefillResult, erro
 			continue
 		}
 		amount := min(explained.settledValue, room)
-		if amount == 0 || result.Stopped {
+		if amount == 0 {
+			continue
+		}
+		// read again before each withdrawal, so a stop compute_search_watch raises mid-pass holds back what is left
+		if result.Stopped || self.Stopped() {
+			result.Stopped = true
 			continue
 		}
 		state, err := float.funder.Withdraw(ctx, &SearchFloatWithdrawal{
