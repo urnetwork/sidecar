@@ -189,6 +189,12 @@ func testDaemonGitReader(t *testing.T, world *testUrFollowWorld, engines *engine
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, pin.GetVersion()); err != nil {
 		t.Fatal(err)
 	}
+	return testDaemonGkmRepoReader(t, world, writer, reader, repoId)
+}
+
+// Delivers the repo key through native GKM once the reader's signed access is standing.
+func testDaemonGkmRepoReader(t *testing.T, world *testUrFollowWorld, writer, reader *sidecar.Sidecar, repoId sidecar.Id) *sidecar.EvsClient {
+	t.Helper()
 	clients := testUrClientsOf(reader)
 	readerGroup, err := clients.groupClient()
 	if err != nil {

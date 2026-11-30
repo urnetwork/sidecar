@@ -8,6 +8,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -226,6 +228,48 @@ func TestScenarioRowsFollowTheFlowMap(t *testing.T) {
 		}
 		if t6 := slices.Contains(row.Tiers, ScenarioTierT6); t6 != slices.Contains([]string{"S5", "S6", "S7", "S8", "S10"}, row.Id) {
 			t.Errorf("%s runs on T6: %t", row.Id, t6)
+		}
+	}
+}
+
+func TestEveryDesignEndToEndFlowHasAScenarioRow(t *testing.T) {
+	design, err := os.ReadFile("../DESIGN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	designText := strings.ReplaceAll(string(design), "\r\n", "\n")
+	_, flowsSection, found := strings.Cut(designText, "### 3.7 End-to-end flows\n")
+	if !found {
+		t.Fatal("DESIGN.md must contain the end-to-end flows section")
+	}
+	flowsSection, _, found = strings.Cut(flowsSection, "\n### ")
+	if !found {
+		t.Fatal("could not find the end of the end-to-end flows section")
+	}
+	flowHeading := regexp.MustCompile(`(?m)^\*\*(F[0-9]+)\. [^\n]+?\*\*`)
+	headings := flowHeading.FindAllStringSubmatch(flowsSection, -1)
+	if len(headings) == 0 {
+		t.Fatal("no end-to-end flow headings found in DESIGN.md")
+	}
+
+	designFlows := make(map[string]bool, len(headings))
+	for _, heading := range headings {
+		flow := heading[1]
+		if designFlows[flow] {
+			t.Errorf("DESIGN.md repeats flow %s", flow)
+		}
+		designFlows[flow] = true
+	}
+	registeredFlows := make(map[string]bool)
+	for _, row := range NewScenarioRegistry().Rows() {
+		if !designFlows[row.Flow] {
+			t.Errorf("scenario %s names undocumented flow %s", row.Id, row.Flow)
+		}
+		registeredFlows[row.Flow] = true
+	}
+	for _, heading := range headings {
+		if !registeredFlows[heading[1]] {
+			t.Errorf("DESIGN.md flow %s has no scenario row", heading[1])
 		}
 	}
 }
