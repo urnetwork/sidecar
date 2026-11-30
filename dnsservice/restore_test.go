@@ -532,6 +532,7 @@ type restoreTestBlocks struct {
 	reloaded map[string]bool
 }
 
+// Blocks over a fake report store of their own, on test's store, clock and settings.
 func newRestoreTestBlocks(test *restoreTest) *restoreTestBlocks {
 	reports := sidecartest.NewFakeDnsEdgeReportStore(nil)
 	return &restoreTestBlocks{
@@ -561,6 +562,8 @@ func (self *restoreTestBlocks) follow(host string, block string, ns ...string) {
 	self.follows[host+"/"+block] = ns
 }
 
+// ns's served serial through the reported reader, once each followed block has reloaded if the restore
+// transaction has run.
 func (self *restoreTestBlocks) ReadSoa(ctx context.Context, root string, ns string) (uint32, error) {
 	state, err := self.store.RootState(ctx, root)
 	if err != nil {

@@ -22,6 +22,7 @@ type DnsEdgeReportStoreSubject struct {
 	NewRoot func(ctx context.Context) (string, error)
 }
 
+// One case, run on a fresh root.
 type dnsEdgeReportSuiteCase struct {
 	name string
 	run  func(ctx context.Context, store dnsservice.DnsEdgeReportStore, root string) error

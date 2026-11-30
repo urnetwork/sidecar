@@ -185,6 +185,7 @@ type dnsEdgeMarkCache struct {
 	roots     map[string]*dnsEdgeMarks
 }
 
+// An empty cache: the first answer for each root works its marks out.
 func newDnsEdgeMarkCache() *dnsEdgeMarkCache {
 	return &dnsEdgeMarkCache{roots: map[string]*dnsEdgeMarks{}}
 }
@@ -287,6 +288,7 @@ type DnsEdgeListing struct {
 	Fresh bool `json:"fresh"`
 }
 
+// The edges' listing route.
 func (self *DnsApi) edgeRoutes() []*dnsApiRoute {
 	return []*dnsApiRoute{
 		{method: http.MethodGet, path: DnsEdgesPath, class: DnsCallerMonitor, serve: self.serveEdges},

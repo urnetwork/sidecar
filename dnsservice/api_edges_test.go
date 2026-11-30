@@ -37,6 +37,7 @@ type testEdgesApi struct {
 	reports *sidecartest.FakeDnsEdgeReportStore
 }
 
+// A block over the fakes, the edges' inventory its interfaces.
 func newTestEdgesApi(t testing.TB) *testEdgesApi {
 	t.Helper()
 	reports := sidecartest.NewFakeDnsEdgeReportStore(nil)
@@ -281,6 +282,7 @@ type edgesLateSoaReader struct {
 	reader *dnsservice.DnsReportedSoaReader
 }
 
+// The set reader's read.
 func (self *edgesLateSoaReader) ReadSoa(ctx context.Context, root string, ns string) (uint32, error) {
 	return self.reader.ReadSoa(ctx, root, ns)
 }
