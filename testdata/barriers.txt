@@ -186,6 +186,8 @@ barrier compute_search.purge.after controller/compute_search.go
 barrier compute_search.purge.before controller/compute_search.go
 barrier compute_state.set.after controller/compute_state.go
 barrier compute_state.set.before controller/compute_state.go
+barrier compute_terms.projection.after controller/compute_terms.go
+barrier compute_terms.projection.before controller/compute_terms.go
 barrier config.apply config_apply.go
 barrier config.apply.after config_apply.go
 barrier config.apply.before config_apply.go
@@ -1150,6 +1152,8 @@ secret recovery_xwing_seed keys_recovery.go
 secret searchsigner_client_key computeservice/search_signer_client.go
 secret searchsigner_hpke_key searchsigner/engine.go
 secret searchsigner_payer_key searchsigner/engine.go
+secret searchsigner_refill_passphrase searchsigner/float_coinbase.go
+secret searchsigner_refill_signing_key searchsigner/float_coinbase.go
 secret searchsigner_server_key searchsigner/engine_serve.go
 secret service_token api_routes_core.go
 secret share_secret socket_share.go
