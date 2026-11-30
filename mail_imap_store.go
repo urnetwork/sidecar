@@ -1,21 +1,32 @@
 //go:build !ios_extension
 
 // What IMAP sees of a member's mailbox (R-MAIL-1, R-MAIL-13, D-MAIL-5, D-MAIL-11, §2.18; MAIL-M8-06): the folders
-// INBOX, Sent, Trash, Spam and one a label, each a snapshot of MailView's list with local UIDs (mail_imap_uid.go),
-// each message's flags, size and date, its raw bytes on FETCH, and STORE as f/ ops through MailFlagWriter, so a
-// client's \Seen reaches every device. It decides nothing: every flag and label is what f/ holds and every entry
-// what ingest sealed.
+// INBOX, Sent, Trash, Spam, Archive and one a label, each a snapshot of MailView's list with local UIDs
+// (mail_imap_uid.go), each message's flags, size and date, its raw bytes on FETCH, and STORE, MOVE and COPY as f/ ops
+// through MailFlagWriter, so a client's \Seen reaches every device. It decides nothing: every flag and label is what f/
+// holds and every entry what ingest sealed.
 //
-//	INBOX    MailFolderInbox: not spam, not sent, not in trash
+//	INBOX    MailFolderInbox: not spam, not sent, not archived, not in trash
 //	Sent     MailFolderSent, \Sent
 //	Trash    MailFolderTrash, \Trash
 //	Spam     MailFolderSpam, \Junk
-//	<label>  MailFolderLabel for each label a message carries, under its own name; one that would read as one of
-//	         the four above, or that holds the hierarchy delimiter or a control character, is not shown
+//	Archive  MailFolderArchive, \Archive (RFC 6154): the archive label, not spam and not in trash (QD-1477)
+//	<label>  MailFolderLabel for each of the person's own labels a message carries, under its own name; one of
+//	         MAIL-FORMAT.md's labels with a meaning of its own, which its folder above shows, one that would read as
+//	         one of the five above, and one that holds the hierarchy delimiter or a control character are not shown
 //	flags    \Seen is MAIL_FLAG_SEEN and \Flagged MAIL_FLAG_FLAGGED; \Deleted is MAIL_FLAG_TRASH outside Trash, so
 //	         deleting a message moves it to Trash, where §15.7's 30-day shred applies, and inside Trash clearing it
 //	         restores the message. Nothing here erases: ERASE is erasure's own (§15.7), and its hint reaches the
 //	         store through MailLocalPurge
+//	move     MOVE and COPY as the f/ ops that put a message in the destination (Transfer), one push for them all:
+//	         into Archive the archive label set, into Trash trash set, into INBOX the archive label cleared; a MOVE
+//	         then clears what still holds the message where it was, the archive label out of Archive or trash out of
+//	         Trash, so a message moved out of Archive loses the label and one moved there from Trash leaves trash. A
+//	         message is in its folders by its flags, so a COPY makes no second message: COPY is into Archive alone,
+//	         and archives. A move into Sent, Spam or a label's folder, a COPY anywhere else, and one whose ops would
+//	         leave a message out of the destination, or for a MOVE still where it was, refuse, and nothing is
+//	         written: no move makes a sent copy or a verdict, so nothing leaves Sent or Spam but into Trash. A message
+//	         no longer where the client saw it is passed over, as the next poll expunges it
 //
 // Erasure (MailLocalPurge): PurgeMail tombstones each message in the UID store, so no folder shows it or gives it a
 // UID again, and wakes every selected session to expunge it. A read of a purged message's bytes refuses, as the
@@ -49,14 +60,17 @@ var (
 	ErrMailImapMessagePurged = errors.New("mail imap: the message was erased")
 	// A flag change the store does not make.
 	ErrMailImapFlagRefused = errors.New("mail imap: that flag is not stored")
+	// A MOVE or COPY the store does not make: see the file header's move row.
+	ErrMailImapMoveRefused = errors.New("mail imap: that move is not made here")
 )
 
-// The four folders every mailbox has.
+// The five folders every mailbox has.
 const (
-	MailImapFolderInbox = "INBOX"
-	MailImapFolderSent  = "Sent"
-	MailImapFolderTrash = "Trash"
-	MailImapFolderSpam  = "Spam"
+	MailImapFolderInbox   = "INBOX"
+	MailImapFolderSent    = "Sent"
+	MailImapFolderTrash   = "Trash"
+	MailImapFolderSpam    = "Spam"
+	MailImapFolderArchive = "Archive"
 	// The hierarchy delimiter IMAP's LIST names; no folder here nests.
 	MailImapDelimiter = '/'
 )
@@ -97,7 +111,7 @@ func DefaultMailImapSettings() *MailImapSettings {
 // One folder as LIST shows it.
 type MailImapFolder struct {
 	Name string
-	// \Sent, \Trash or \Junk, or "" for INBOX and a label.
+	// \Sent, \Trash, \Junk or \Archive, or "" for INBOX and a label.
 	SpecialUse string
 }
 
@@ -229,17 +243,20 @@ func (self *MailImapStore) folderArgs(name string) (*MailListArgs, bool) {
 		return &MailListArgs{Folder: MailFolderTrash}, true
 	case name == MailImapFolderSpam:
 		return &MailListArgs{Folder: MailFolderSpam}, true
+	case name == MailImapFolderArchive:
+		return &MailListArgs{Folder: MailFolderArchive}, true
 	case mailImapLabelFolderValid(name):
 		return &MailListArgs{Folder: MailFolderLabel, Label: name}, true
 	}
 	return nil, false
 }
 
-// Whether a label may be a folder: not one of the four, nor INBOX in any case, with no delimiter or control
-// character.
+// Whether a label may be a folder: a person's own, not one of the five, nor INBOX in any case, with no delimiter or
+// control character.
 func mailImapLabelFolderValid(label string) bool {
-	if label == "" || strings.EqualFold(label, MailImapFolderInbox) || label == MailImapFolderSent ||
-		label == MailImapFolderTrash || label == MailImapFolderSpam || strings.ContainsRune(label, MailImapDelimiter) {
+	if label == "" || mailLabelHasMeaning(label) || strings.EqualFold(label, MailImapFolderInbox) || label == MailImapFolderSent ||
+		label == MailImapFolderTrash || label == MailImapFolderSpam || label == MailImapFolderArchive ||
+		strings.ContainsRune(label, MailImapDelimiter) {
 		return false
 	}
 	for _, r := range label {
@@ -270,13 +287,14 @@ func (self *MailImapStore) listAll(ctx context.Context, args *MailListArgs) ([]*
 	}
 }
 
-// The folders LIST shows: the four, then every label a message carries, sorted.
+// The folders LIST shows: the five, then every one of the person's own labels a message carries, sorted.
 func (self *MailImapStore) Folders(ctx context.Context) ([]*MailImapFolder, error) {
 	folders := []*MailImapFolder{
 		{Name: MailImapFolderInbox},
 		{Name: MailImapFolderSent, SpecialUse: `\Sent`},
 		{Name: MailImapFolderTrash, SpecialUse: `\Trash`},
 		{Name: MailImapFolderSpam, SpecialUse: `\Junk`},
+		{Name: MailImapFolderArchive, SpecialUse: `\Archive`},
 	}
 	self.view.Invalidate()
 	entries, err := self.listAll(ctx, &MailListArgs{Folder: MailFolderAll})
@@ -400,6 +418,113 @@ func (self *MailImapStore) SetFlags(ctx context.Context, folder string, messages
 	}
 	self.revision.Update(func(revision uint64) uint64 { return revision + 1 })
 	return nil
+}
+
+// Moves messages of folder from into folder to, or with move false copies them there (the file header's move row), in
+// one push of the ops that change them, each message's flags read afresh, and answers to's snapshot after, where the
+// messages took their UIDs: nil for no messages, and when to could not be listed, the move made all the same.
+// ErrMailImapFolderAbsent for a name no folder has, and ErrMailImapMoveRefused for a move the header refuses, with
+// nothing written.
+func (self *MailImapStore) Transfer(ctx context.Context, from string, to string, messages []*MailImapMessage, move bool) (*MailImapSnapshot, error) {
+	fromArgs, ok := self.folderArgs(from)
+	if !ok {
+		return nil, ErrMailImapFolderAbsent
+	}
+	toArgs, ok := self.folderArgs(to)
+	if !ok {
+		return nil, ErrMailImapFolderAbsent
+	}
+	if fromArgs.Folder == toArgs.Folder && fromArgs.Label == toArgs.Label {
+		return nil, fmt.Errorf("%w: a message is in a folder once", ErrMailImapMoveRefused)
+	}
+	// what puts a message in to, and for a MOVE what takes it out of from where to's change leaves it there
+	var into func(flags *MailFlags)
+	switch toArgs.Folder {
+	case MailFolderArchive:
+		into = func(flags *MailFlags) { mailFlagsSetLabel(flags, MailLabelArchive, true) }
+	case MailFolderTrash:
+		into = func(flags *MailFlags) { flags.Trash = true }
+	case MailFolderInbox:
+		into = func(flags *MailFlags) { mailFlagsSetLabel(flags, MailLabelArchive, false) }
+	}
+	if into == nil || (!move && toArgs.Folder != MailFolderArchive) {
+		return nil, fmt.Errorf("%w: a message moves into INBOX, Archive or Trash, and is copied into Archive alone", ErrMailImapMoveRefused)
+	}
+	var out func(flags *MailFlags)
+	switch fromArgs.Folder {
+	case MailFolderArchive:
+		out = func(flags *MailFlags) { mailFlagsSetLabel(flags, MailLabelArchive, false) }
+	case MailFolderTrash:
+		out = func(flags *MailFlags) { flags.Trash = false }
+	}
+	if len(messages) == 0 {
+		return nil, nil
+	}
+	self.view.Invalidate()
+	changes := []*MailFlagChange{}
+	for _, message := range messages {
+		tombstoned, err := self.uids.Tombstoned(message.Key)
+		if err != nil {
+			return nil, err
+		}
+		if tombstoned {
+			continue
+		}
+		current, err := self.view.Entry(ctx, message.Key.Month, message.Key.Id)
+		if errors.Is(err, ErrMailViewEntryAbsent) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if current.RepoId != message.Key.RepoId || !mailFolderHolds(fromArgs, current.Flags, current.Spam) {
+			// no longer where the client saw it
+			continue
+		}
+		after := *current.Flags
+		after.Labels = slices.Clone(current.Flags.Labels)
+		into(&after)
+		if move && out != nil && mailFolderHolds(fromArgs, &after, current.Spam) {
+			out(&after)
+		}
+		if !mailFolderHolds(toArgs, &after, current.Spam) || (move && mailFolderHolds(fromArgs, &after, current.Spam)) {
+			// the error names no folder, which may be a person's label (I-13)
+			return nil, fmt.Errorf("%w: no op this store writes takes the message there from where it is", ErrMailImapMoveRefused)
+		}
+		if after.Trash != current.Flags.Trash {
+			changes = append(changes, &MailFlagChange{
+				Month: message.Key.Month, MessageId: message.Key.Id, Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: after.Trash,
+			})
+		}
+		if archived := after.HasLabel(MailLabelArchive); archived != current.Flags.HasLabel(MailLabelArchive) {
+			changes = append(changes, &MailFlagChange{
+				Month: message.Key.Month, MessageId: message.Key.Id, Kind: protocol.MailFlagKind_MAIL_FLAG_LABEL, Set: archived, Label: MailLabelArchive,
+			})
+		}
+	}
+	if 0 < len(changes) {
+		if _, err := self.flags.Apply(ctx, changes); err != nil {
+			return nil, err
+		}
+		self.revision.Update(func(revision uint64) uint64 { return revision + 1 })
+	}
+	// the move stands whether or not to lists now: a folder that does not only leaves the UIDs it took unnamed
+	snapshot, selectErr := self.Select(ctx, to)
+	if selectErr != nil {
+		snapshot = nil
+	}
+	return snapshot, nil
+}
+
+// Sets or clears label among flags' sorted labels.
+func mailFlagsSetLabel(flags *MailFlags, label string, set bool) {
+	index, found := slices.BinarySearch(flags.Labels, label)
+	switch {
+	case set && !found:
+		flags.Labels = slices.Insert(flags.Labels, index, label)
+	case !set && found:
+		flags.Labels = slices.Delete(flags.Labels, index, index+1)
+	}
 }
 
 // See MailLocalPurge: tombstones the messages, so no folder shows them or gives them a UID again, and wakes every
