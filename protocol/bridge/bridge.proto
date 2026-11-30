@@ -126,6 +126,19 @@ message BridgeRules {
                                            //   sealed subject no row binds; unset, such a subject holds no rows
                                            //   (bridge-m4-09-other-client-rows, DESIGN-DETAILS 12.2.2)
   repeated BridgeRuleShare shares = 11;    // the shares this host serves, X's side (§17.9; DESIGN-DETAILS 12.2.2)
+  repeated BridgeRuleComputeExit compute_exits = 12;  // the exits the network's compute block names, which this
+                                           //   host's own egress leaves by under exits (DESIGN-COMPUTE §16.4, §22.4;
+                                           //   QD-1478), by exit; none in a VPN component, which runs no egress
+}
+
+// The exits one exit selector of the network's compute block resolves to (DESIGN-COMPUTE §16.4's fetch, connect and
+// calendar under exits; QD-1478), as egress resolves a spec's exits: each standing sidecar the selector names, other
+// than this host, that advertises an exit route in force and not draining, one link each. Its targets join the links
+// the sidecar role signs a WindowDelegation for (DESIGN-DETAILS 12.2.6), and this host's egress opens a window to one
+// of them for a tool's session; the router never routes by them.
+message BridgeRuleComputeExit {
+  string exit = 1;                         // the selector as the block writes it: tag:<name> or sidecar:<id>
+  repeated BridgeRuleLink links = 2;       // by target, each once, rule_id the exit's lowest such route
 }
 
 enum BridgeRuleEntryKind {
