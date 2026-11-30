@@ -11,7 +11,7 @@
 //	3-6 ledger OpenBridgeLedger over the head's ledger files, read once each through the view, and the unfolded
 //	           statements with the keys held; past UnfoldedBodyMaxByteCount it refuses with ledger_over_budget
 //	7 build    S's addresses; the sender's entries, links and egress; S's maps and served routes in force; the
-//	           subjects with their rows
+//	           subjects with their rows; and where the host asks, the compute block's exits as links (QD-1478)
 //	8 state    BridgeState at the pin, its names, identities and listeners, and the key its newest base verified under
 //	9 digest   SHA-256 of the state's deterministic marshal
 //
@@ -131,8 +131,8 @@ type BridgeCompiled struct {
 	Block *bridge.BridgeBlock
 	// The Signed record Block came from, the next compile's PreviousBlockRecord; nil for none.
 	BlockRecord []byte
-	// Every sidecar the state names in a link of this network, an entry's or an exit's, ascending: the targets
-	// Sidecar.SignWindowDelegation signs for.
+	// Every sidecar the state names in a link of this network, an entry's or an exit's, the compute block's exits among
+	// them (QD-1478), ascending: the targets Sidecar.SignWindowDelegation signs for.
 	LinkTargets []Id
 	// Every share link the state names, by share then target, each once: the targets Sidecar.SignWindowDelegation
 	// signs a share's delegation for (DESIGN-DETAILS 12.2.6).
@@ -741,7 +741,8 @@ func bridgeCompileBaseSignerKey(state *ConfigState) []byte {
 	return bytes.Clone(key)
 }
 
-// Every sidecar the rules link to over a link of this network, ascending, each once.
+// Every sidecar the rules link to over a link of this network, an entry's, the egress's exits or the compute block's
+// (QD-1478), ascending, each once, however many lists name it.
 func bridgeCompileLinkTargets(rules *bridge.BridgeRules) []Id {
 	targets := []Id{}
 	add := func(link *bridge.BridgeRuleLink) {
@@ -761,6 +762,11 @@ func bridgeCompileLinkTargets(rules *bridge.BridgeRules) []Id {
 	}
 	for _, link := range rules.GetEgress().GetExits() {
 		add(link)
+	}
+	for _, computeExit := range rules.GetComputeExits() {
+		for _, link := range computeExit.GetLinks() {
+			add(link)
+		}
 	}
 	slices.SortFunc(targets, Id.Cmp)
 	return targets

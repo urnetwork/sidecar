@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "label": "phone",
+  "service": {
+    "id": "google",
+    "policy_version": 8
+  },
+  "issuer": {
+    "iss": "https://accounts.google.com",
+    "endpoints": {
+      "authorization": "",
+      "token": "",
+      "userinfo": "https://openidconnect.googleapis.com/v1/userinfo"
+    }
+  },
+  "account": {
+    "name": "person@example.com"
+  },
+  "subject": "109876543210987654321",
+  "features": [
+    {
+      "name": "calendar",
+      "on": true
+    }
+  ],
+  "scopes": [
+    "openid",
+    "email",
+    "https://www.googleapis.com/auth/calendar.events.owned",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+  ],
+  "api_hosts": [
+    "www.googleapis.com"
+  ],
+  "tokens": [],
+  "egress": "auto",
+  "generic": true,
+  "state": "active",
+  "saved": {
+    "connected_by": "728d56e5-af57-cec4-cbbc-caec06851904",
+    "connected_at_ms": 1780000000000,
+    "written_by": "728d56e5-af57-cec4-cbbc-caec06851904",
+    "written_at_ms": 1780000000000
+  }
+}

@@ -129,6 +129,7 @@ var (
 	errHarnessEvsGitRefused  = errors.New("the repo's ref refused the commit")
 	errHarnessEvsUnchanged   = errors.New("the write changes nothing: the path holds that content already, or a removal names a path the ref lacks")
 	errHarnessEvsInvalid     = errors.New("the repo takes no such write: content past its file bound, or a name or label it cannot carry")
+	errHarnessEvsLimitedUse  = errors.New("this run carries a connected service's limited_use mark, which a commit through the local tier does not carry yet: write the file to a file-mode ref")
 	errHarnessEvsPrefixRule  = errors.New("EVS_PREFIX_RULE: the repo's prefix rules hold this path")
 	errHarnessEvsVersionArg  = errors.New("versioning is on or off, or omitted for the path's own")
 )
@@ -699,6 +700,13 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		out.Encoding = "base64"
 		text = base64.StdEncoding.EncodeToString(content.buffer.Bytes())
 	}
+	if info.Provenance.MarksLimitedUse() {
+		// a version a marked run wrote: this run takes the mark, write-ahead, before these bytes are in the result, so the
+		// router holds its calls to the models the rule admits (DESIGN-COMPUTE §25.10; CONN-M13-07)
+		if err := call.Run().Mark(ctx, HarnessMarkLimitedUse); err != nil {
+			return nil, err
+		}
+	}
 	switch harnessEvsTrust(info, identity.SidecarId) {
 	case harnessDesignTrustOwn:
 	case harnessDesignTrustMember:
@@ -836,7 +844,7 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 	agentId := call.AgentId()
 	effect := &EvsWriteEffect{
 		Path: plan.path, BaseVersion: plan.base, Remove: plan.remove, Message: plan.message, AgentLabel: call.AgentName(),
-		AgentId: &agentId, Tainted: call.Run().Tainted(), Versioning: plan.versioning,
+		AgentId: &agentId, Tainted: call.Run().Tainted(), LimitedUse: call.Run().LimitedUse(), Versioning: plan.versioning,
 	}
 	if !plan.remove {
 		effect.Content = plan.content
@@ -887,12 +895,14 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	agentId := call.AgentId()
 	// the run's taint as this call finds it, before anything is written: what the push's provenance seals (QD-042)
 	tainted := call.Run().Tainted()
+	// and its limited_use mark, sealed beside the bit (DESIGN-COMPUTE §25.10)
+	limitedUse := call.Run().LimitedUse()
 	write := &EvsPathWrite{Path: plan.path, Remove: plan.remove, IfBaseVersion: &plan.base}
 	if !plan.remove {
 		write.Content = bytes.NewReader(plan.content)
 		write.Options = &EvsWriteOptions{Versioning: plan.versioning}
 	}
-	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: &agentId, Tainted: tainted})
+	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: &agentId, Tainted: tainted, LimitedUse: limitedUse})
 	if err == nil {
 		result.Meter(int64(len(plan.content)))
 		return result.toolResult(network, &harnessEvsWriteOut{Status: "written", Version: written.PathVersions[0], PushId: written.PushId.String()}, nil)
@@ -902,6 +912,10 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	}
 	if plan.versioning == EvsVersioningOff {
 		return nil, errHarnessEvsVersioning
+	}
+	if limitedUse {
+		// a commit through the local tier carries no limited_use bit yet: nothing is written there
+		return nil, errHarnessEvsLimitedUse
 	}
 	committed, err := repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{
 		Path: plan.path, BaseVersion: plan.base, Content: plan.content, Remove: plan.remove, Message: plan.message,

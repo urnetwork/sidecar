@@ -156,7 +156,11 @@ message BridgeRules {
   repeated fixed32 addresses = 4; repeated BridgeRuleEntry entries = 5; repeated BridgeRuleMap maps = 6;
   repeated BridgeRuleServed served = 7; repeated BridgeRuleSubject subjects = 8; BridgeRuleEgress egress = 9;
   BridgeRuleSubject untagged = 10; repeated BridgeRuleShare shares = 11;
+  // QD-1478 (question exit-own-addresses-egress-exit-link-delegation): the compute block's exits as links, by the
+  // selector each tool's exits names, in-process as the rest; design-records folds it into §17.9's link targets.
+  repeated BridgeRuleComputeExit compute_exits = 12;
 }
+message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
   BridgeIpv4Prefix prefix = 1; BridgeRuleEntryKind kind = 2; repeated BridgeRuleLink links = 3;
 }
@@ -405,6 +409,8 @@ message EvsSealedBlob {
 message EvsHistoryLocator { uint32 segment = 1; uint32 offset = 2; uint32 length = 3; }
 message EvsProvenance {
   bytes agent_id = 1; bool tainted = 2; bytes agent_cert = 3; bytes agent_key_id = 4; bytes agent_signature = 5;
+  // DESIGN-COMPUTE.md §25.10's limited_use bit beside tainted, which Appendix D's §11.6 row adds (CONN-M13-07).
+  bool limited_use = 6;
 }
 // DESIGN-DETAILS 8.2.2 adds trees: a commit's trees that do not rebuild from names, modes and oids.
 message EvsSealedCommit { bytes object = 1; repeated EvsSealedChange changes = 2; repeated EvsSealedTree trees = 3; }

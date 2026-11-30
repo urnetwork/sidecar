@@ -47,6 +47,13 @@
 //	secrets    a shared repo's write whose content Redactor.Scan matches is refused (R-MCP-5); owner-bound vault
 //	           writes keep their bytes, as the vault's own redaction is the record's
 //
+// marks      a version whose push carries DESIGN-COMPUTE §25.10's limited_use bit (EvsPushProvenance.MarksLimitedUse)
+//            is read only into a session whose harness process holds a run handle at the gateway, its run marked
+//            first, write-ahead (McpResult.MarkLimitedUse), any other session getting service_model; a marked run's
+//            writes seal the bit in their push (EvsWritePathsArgs.LimitedUse, EvsWriteEffect.LimitedUse), and a
+//            git-mode ref, whose commit through the local tier does not carry it yet, takes none of them
+//            (CONN-M13-07)
+//
 // evs_read's hit, a file's search hit in place of repo, path and version, resolves through the session's cursors and
 // then reads as those named would (tools_hit.go).
 
@@ -170,6 +177,7 @@ var (
 	errMcpEvsGitRefused  = NewMcpError(McpCodeFailed, "the repo's ref refused the commit: run ur evs in your own terminal to see why", false)
 	errMcpEvsUnchanged   = NewMcpError(McpCodeFailedPrecondition, "the write changes nothing: the path holds that content already, or a removal names a path the ref lacks", false)
 	errMcpEvsInvalid     = NewMcpError(McpCodeInvalidArguments, "the repo takes no such write: content past its file bound, or a name or label it cannot carry", false)
+	errMcpEvsLimitedUse  = NewMcpError(McpCodeFailedPrecondition, "this run carries a connected service's limited_use mark, which a commit through the local tier does not carry yet: write the file to a file-mode ref", false)
 )
 
 // The repo a call names, its id parsed.
@@ -630,6 +638,13 @@ func mcpEvsRead(ctx context.Context, call *McpCall, repo McpEvsRepo, ref *sideca
 		out.Encoding = "base64"
 		text = base64.StdEncoding.EncodeToString(content.buffer.Bytes())
 	}
+	if info.Provenance.MarksLimitedUse() {
+		// a version a marked run wrote: the run takes the mark, write-ahead, before these bytes leave the daemon, and only a
+		// session whose model calls the router checks gets them (DESIGN-COMPUTE §25.10)
+		if err := result.MarkLimitedUse(ctx); err != nil {
+			return nil, err
+		}
+	}
 	switch mcpEvsTrust(info, identity.SidecarId) {
 	case McpTrustOwn:
 	case McpTrustMember:
@@ -718,6 +733,8 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 	// the run's taint as this call finds it, before anything is written: what the push's provenance seals, so a
 	// tainted run's words read back untrusted in every run (QD-042). An unbound session's placeholder reads tainted
 	tainted := call.Tainted()
+	// and its limited_use mark (DESIGN-COMPUTE §25.10), sealed beside the bit; an unbound session's reads marked
+	limitedUse := call.LimitedUse()
 	shared := mcpEvsShared(network.RepoKind(repoId))
 	if shared && !remove {
 		scanner, err := sidecar.NewRedactor(rand.Reader)
@@ -729,7 +746,7 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 		}
 	}
 	if shared && McpAgentConfigPath(call.Session.server.settings.Ingest, path) {
-		return mcpEvsWriteOutward(ctx, call, network, repoId, path, base, content, remove, message, versioning, agentLabel, agentId, tainted)
+		return mcpEvsWriteOutward(ctx, call, network, repoId, path, base, content, remove, message, versioning, agentLabel, agentId, tainted, limitedUse)
 	}
 	write := &sidecar.EvsPathWrite{Path: path, Remove: remove, IfBaseVersion: &base}
 	if !remove {
@@ -737,7 +754,9 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 		// the plan takes the version's setting from this one on its own read of the path (§11.7's choose row)
 		write.Options = &sidecar.EvsWriteOptions{Versioning: versioning}
 	}
-	written, err := repo.WritePaths(ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{write}, AgentId: agentId, Tainted: tainted})
+	written, err := repo.WritePaths(ctx, &sidecar.EvsWritePathsArgs{
+		Writes: []*sidecar.EvsPathWrite{write}, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse,
+	})
 	if err == nil {
 		McpMeter(ctx, int64(len(content)))
 		return &mcpEvsWriteOut{Status: "written", Version: written.PathVersions[0], PushId: written.PushId.String()}, nil
@@ -748,6 +767,10 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 	if versioning == sidecar.EvsVersioningOff {
 		// git-mode refs refuse versioning off (§11.7's refused row)
 		return nil, errMcpEvsVersioning
+	}
+	if limitedUse {
+		// a commit through the local tier carries no limited_use bit yet: nothing is written there (CONN-M13-07)
+		return nil, errMcpEvsLimitedUse
 	}
 	// a git-mode ref: a commit through the local tier on the current tip, while the path is unchanged
 	committed, err := repo.WriteAtTip(ctx, &sidecar.EvsWriteAtTipArgs{
@@ -766,7 +789,8 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 // at version 2, 0 on and 1 off, so an approver that does not know format 2 refuses it (§16.8); one that names none
 // keeps the path's own setting and stays at version 1.
 func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwork, repoId sidecar.Id, path string, base uint64,
-	content []byte, remove bool, message string, versioning string, agentLabel string, agentId *sidecar.Id, tainted bool) (*mcpEvsWriteOut, error) {
+	content []byte, remove bool, message string, versioning string, agentLabel string, agentId *sidecar.Id, tainted bool,
+	limitedUse bool) (*mcpEvsWriteOut, error) {
 	authorizer, ok := call.Network.(mcpAuthorizer)
 	if !ok {
 		return nil, errMcpEvsOutward
@@ -797,7 +821,7 @@ func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwor
 	}
 	effect := &sidecar.EvsWriteEffect{
 		Path: path, BaseVersion: base, Remove: remove, Message: message, AgentLabel: agentLabel, AgentId: agentId,
-		Tainted: tainted, Versioning: versioning,
+		Tainted: tainted, LimitedUse: limitedUse, Versioning: versioning,
 	}
 	if !remove {
 		effect.Content = content
