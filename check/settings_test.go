@@ -250,7 +250,7 @@ func defaultCheckSettings() *checkSettings {
 		iosMinimumVersion:             "16.0",
 
 		// ur.io's page Worker's leg (§18.10; owner decision 794), from HARN-M13-01's size spike
-		sidecarPageMaxByteCount:         100323622,
+		sidecarPageMaxByteCount:         100347536,
 		sidecarPageGateMarginPercent:    10,
 		sidecarPageLinkerFlags:          "-s -w",
 		sidecarPageSpikePath:            "check/testdata/page_leg_spike.json",
