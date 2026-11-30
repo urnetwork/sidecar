@@ -14,7 +14,12 @@
 //	forked           what the caller knows: its log stopped at a fork or HeadCheck found one (AD3); a reader judging an
 //	                 entry passes false, since a fork stops its log before any entry applies
 //	approval capable §16.6's approval_capable(d, M) as the log can tell it: consented for M, untagged, not ephemeral,
-//	                 read_only or suspended (AclState.ApprovalCapable); whether d's host renders and signs is no log's
+//	                 read_only or suspended, no agents' enclave (AclState.ApprovalCapable); whether d's host renders and
+//	                 signs is no log's
+//	auto capable     DESIGN-COMPUTE §16.6's auto_capable(d, M) at S(n)'s time, for channel 4 (AclState.AutoCapable); a
+//	                 ConfigSpendState alone answers no evidence list for auto, so it spends no channel-4 decision, as a
+//	                 gate's and a reader's must not: the daemon's ConfigApprovalStates adds the list
+//	                 (approval_compute_auto.go)
 //	presence key     a KeyRow of purpose presence registered to M, not revoked, not void and before its not_after at
 //	                 S(n)'s time (§7.9's presence row, config_keys.go)
 //	governing rule   a grant action, one naming rule_id (QD-064's fields 8, 10, 11, 28 and 29): the requests rule
@@ -68,7 +73,8 @@ type SpendState interface {
 	// The identity key P admits for a sidecar, a revoked one's included, nil for none.
 	IdentityKey(sidecarId Id) []byte
 	// Whether the sidecar is an approval-capable device of the member at P: consented for it, untagged, not
-	// ephemeral, read_only or suspended (§16.6's approval_capable, D-MCP-14).
+	// ephemeral, read_only or suspended, and no agents' enclave (§16.6's approval_capable, D-MCP-14; DESIGN-COMPUTE
+	// §16.6). Channel 4's signer is SpendAutoState's, which a state answers beside this or not at all.
 	ApprovalCapable(sidecarId Id, memberId Id) bool
 	// The presence key registered to the member under key_id, live at P, else nil. The caller must not change it.
 	PresenceKey(keyId []byte, memberId Id) *bridge.KeyRow
@@ -174,6 +180,11 @@ func (self *ConfigSpendState) IdentityKey(sidecarId Id) []byte {
 // AclState's approval-capable device, consented for this member.
 func (self *ConfigSpendState) ApprovalCapable(sidecarId Id, memberId Id) bool {
 	return self.acl.ApprovalCapable(sidecarId) && self.acl.ConsentedFor(sidecarId, memberId)
+}
+
+// AclState's auto_capable for this member at the state's time, as PresenceKey judges a key's not_after (SpendAutoState).
+func (self *ConfigSpendState) AutoCapable(sidecarId Id, memberId Id) bool {
+	return self.acl.AutoCapable(sidecarId, memberId, self.config.timeMs)
 }
 
 // The row of key_id when it is a presence key of the member, not revoked, not void and before its not_after at the
