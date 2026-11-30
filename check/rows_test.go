@@ -233,6 +233,26 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
+		row: "legs", item: "from M13a, the sidecar_page js leg linking a server engine's host (host_*.go) or anything else that cannot run in a page, and its closure without the full connect client (§18.10; owner decision 794)",
+		rule: (*repository).pageLegHostFindings,
+		plantedTests: []string{
+			"TestLegsFailsOnAHostFileOnThePageLeg", "TestLegsFailsOnAnEngineOnThePageLeg", "TestLegsFailsOnAPageLegWithoutConnect",
+		},
+	},
+	{
+		row: "legs", item: "a root or protocol file naming sidecar_page that links on the sidecar_http leg or a forwarding leg, which the page tag never moves (§18.10; owner decision 794)",
+		rule:         (*repository).pageTagLegFindings,
+		plantedTests: []string{"TestLegsFailsOnAPageTagFileOnTheOtherLegs"},
+	},
+	{
+		row: "legs", item: "DESIGN-COMPUTE §7.5's page leg: a root compute family's file the apps' js leg compiles left off the sidecar_page leg, or one on the sidecar_http leg (owner decision 794)",
+		rule:         (*repository).pageLegComputeFindings,
+		checkoutTest: "TestComputeOnThePageLeg",
+		plantedTests: []string{
+			"TestComputeOnThePageLegFailsOnAComputeFileOffTheLeg", "TestComputeOnThePageLegFailsOnAComputeFileOnTheHttpLeg",
+		},
+	},
+	{
 		row: "legs", item: "from M10, the ios_extension legs compiling an index or search file, or evsindex.proto's or search.proto's descriptors (§18.10, §22.5's §18 row; QD-988)",
 		rule: func(self *repository, t testing.TB) []string {
 			return rowOff(self.report, self.settings.switches.iosExtensionLinksNoIndex, "iosExtensionLinksNoIndex", self.iosExtensionIndexFindings(t))
@@ -575,6 +595,11 @@ var failsOnRows = []failsOnRow{
 		row: "size", item: "the sidecar_http js leg past §18.10's goal and miss rule",
 		checkoutTest: "TestSizeVerdictsHoldTheirLimits",
 		plantedTests: []string{"TestSizeFailsOnSidecarHttpOverItsGoal", "TestSizeFailsOnSidecarHttpOverItsMissGate"},
+	},
+	{
+		row: "size", item: "from M13a, the sidecar_page js leg past its gate, the size spike's measured stripped size plus 10% (§18.10; owner decision 794)",
+		checkoutTest: "TestPageLegGateIsTheSpikePlusItsMargin",
+		plantedTests: []string{"TestSizeFailsOnSidecarPageOverItsGate"},
 	},
 }
 

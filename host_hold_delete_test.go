@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !sidecar_page
 
 // HoldSet.CoveringAtDelete, the bound held at a DELETE (owner decision 629), on FakeBlobs and a fake clock: a cover
 // carries the time its read began, a fresh one is acted on with no read, an aged one is read again once through the

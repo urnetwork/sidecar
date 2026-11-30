@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // EdgeClientPool on a platform a test answers: K clients opened Required, relay-only, on id 21842 alone and providing
 // Service only, each with an edge dispatcher; ready only while all K are connected; a client the pool does not hold
