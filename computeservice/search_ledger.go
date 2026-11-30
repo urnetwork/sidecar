@@ -8,18 +8,17 @@
 //	SearchCap       §9.11's search cap (controller.ComputeSearchCap), which no day_max passes
 //	SearchCount     the network's search rows since a time, which rebuilds {cmpr_<network_id>}'s day after a loss
 //	                (§9.7's lost cache)
-//	Hold            one search's price held by the search path's script on {cmp_<network_id>}, under D-BAL-14's key, the
-//	                UUIDv5 of the network, request id and attempt timed to the authorization's minute, its row committed
-//	                before the answer admits (controller.ComputeHold, §9.7's handoff). BAL-M13-02 lands the search
-//	                path's script; until then the ledger refuses the path (model.ErrComputeHoldPathUnbuilt) and every
-//	                search answers capacity, never held some other way
+//	Hold            one search's price held by the search path's script on {cmp_<network_id>} (BAL-M13-02's
+//	                computeHoldSearchScript), under D-BAL-14's key, the UUIDv5 of the network, request id and attempt
+//	                timed to the authorization's minute, its row committed before the answer admits
+//	                (controller.ComputeHold, §9.7's handoff)
 //	Settle          a settled authorization's outcome committed to its row, then its hold turned into an unsettled
 //	                kind-6 charge (controller.ComputeSettle)
 //	Release         a lapsed or refused authorization's row voided and its hold dropped (controller.ComputeRelease)
 //	OpenBefore      the open search rows past a time, for compute_search_tickets
 //	DeleteBefore    every web search's charge, its lot draws and its row, a search refund's with them, from before a
-//	                time, for compute_search_purge: BAL-M13-02's ComputeDeleteSearchRows, which has not landed, so the
-//	                purge answers ErrComputeSearchLedgerUnbuilt and alarms until it does
+//	                time, for compute_search_purge: BAL-M13-02's controller.ComputeDeleteSearchRows, which leaves a
+//	                search whose refund is not yet booked for a later run
 //
 // A refusal is an answer, never an error; an error means the ledger could not say, and the caller forwards nothing.
 // The key and every row name the network, request id, attempt and minute alone: never a ticket, a nonce, a payee or a
@@ -38,9 +37,6 @@ import (
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 )
-
-// A ledger call whose part BAL has not landed: the purge's deletion (BAL-M13-02's ComputeDeleteSearchRows).
-var ErrComputeSearchLedgerUnbuilt = errors.New("compute search: this part of the ledger is not built")
 
 // One search's hold, as the admission asks for it.
 type ComputeSearchHoldRequest struct {
@@ -226,7 +222,11 @@ func (self *envComputeSearchLedger) OpenBefore(ctx context.Context, before time.
 	return model.ComputeSearchOpListOpen(self.env, ctx, before, limit)
 }
 
-// See ComputeSearchLedger: BAL-M13-02's ComputeDeleteSearchRows, which has not landed.
+// See ComputeSearchLedger: BAL-M13-02's ComputeDeleteSearchRows.
 func (self *envComputeSearchLedger) DeleteBefore(ctx context.Context, before time.Time, limit int) (*ComputeSearchPurged, error) {
-	return nil, ErrComputeSearchLedgerUnbuilt
+	deleted, err := controller.ComputeDeleteSearchRows(self.env, ctx, self.settings, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	return &ComputeSearchPurged{DeletedCount: deleted.DeletedCount, OldestTime: deleted.OldestTime}, nil
 }

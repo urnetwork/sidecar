@@ -1,0 +1,49 @@
+{
+  "events": [
+    {
+      "uid": "birthday@calendar.example",
+      "title": "A leap day birthday",
+      "start": "2000-02-29T00:00:00+01:00",
+      "end": "2000-03-01T00:00:00+01:00",
+      "zone": "Europe/Berlin",
+      "all_day": true,
+      "recurrence": "FREQ=YEARLY",
+      "recurrence_words": "every year",
+      "instances": [
+        "2028-02-29T00:00:00+01:00/2028-03-01T00:00:00+01:00"
+      ]
+    },
+    {
+      "uid": "monthly-last@calendar.example",
+      "title": "Last day of each month",
+      "start": "2026-01-31T00:00:00+01:00",
+      "end": "2026-02-01T00:00:00+01:00",
+      "zone": "Europe/Berlin",
+      "all_day": true,
+      "recurrence": "FREQ=MONTHLY;BYMONTHDAY=-1;UNTIL=20260430",
+      "recurrence_words": "every month on the last day, until 30 April 2026",
+      "instances": [
+        "2026-01-31T00:00:00+01:00/2026-02-01T00:00:00+01:00",
+        "2026-02-28T00:00:00+01:00/2026-03-01T00:00:00+01:00",
+        "2026-03-31T00:00:00+02:00/2026-04-01T00:00:00+02:00",
+        "2026-04-30T00:00:00+02:00/2026-05-01T00:00:00+02:00"
+      ]
+    },
+    {
+      "uid": "trip@calendar.example",
+      "title": "Three days away",
+      "start": "2026-07-10T00:00:00+02:00",
+      "end": "2026-07-13T00:00:00+02:00",
+      "zone": "Europe/Berlin",
+      "all_day": true
+    },
+    {
+      "uid": "holiday@calendar.example",
+      "title": "A day off",
+      "start": "2026-12-25T00:00:00+01:00",
+      "end": "2026-12-26T00:00:00+01:00",
+      "zone": "Europe/Berlin",
+      "all_day": true
+    }
+  ]
+}
