@@ -529,7 +529,12 @@ func (self *GitStatus) LongLines(store *GitObjectStore, settings *GitSettings) [
 		case bothDeleted:
 			hint = `  (use "git rm <file>..." to mark resolution)`
 		}
-		lines = append(append(lines, "Unmerged paths:", hint), unmerged...)
+		lines = append(lines, "Unmerged paths:")
+		if !self.Merging && self.Head != nil {
+			// outside a merge, a stash's pop among them, git names the unstaging too
+			lines = append(lines, `  (use "git restore --staged <file>..." to unstage)`)
+		}
+		lines = append(append(lines, hint), unmerged...)
 		lines = append(lines, "")
 	}
 	if 0 < len(unstaged) {
@@ -550,7 +555,8 @@ func (self *GitStatus) LongLines(store *GitObjectStore, settings *GitSettings) [
 	}
 	switch {
 	case 0 < len(staged):
-	case 0 < len(unstaged):
+	case 0 < len(unstaged), 0 < len(unmerged):
+		// an unmerged path is a change of the worktree's to git's closing line
 		lines = append(lines, `no changes added to commit (use "git add" and/or "git commit -a")`)
 	case 0 < len(self.Untracked):
 		lines = append(lines, `nothing added to commit but untracked files present (use "git add" to track)`)

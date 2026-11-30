@@ -147,8 +147,8 @@ func gitMergeBundled(t *testing.T, fileSystem sidecar.GitFileSystem, dir string,
 // Every scenario: stock git's merge of feature into main beside the bundled git's.
 func TestMergeParityCorpus(t *testing.T) {
 	scenarios, err := filepath.Glob(filepath.Join("testdata", "git", "merge", "*.txt"))
-	if err != nil || len(scenarios) < 20 {
-		t.Fatalf("the corpus holds %d scenarios, not the 20 it was written with: %v", len(scenarios), err)
+	if err != nil || len(scenarios) < 30 {
+		t.Fatalf("the corpus holds %d scenarios, not the 30 it was written with: %v", len(scenarios), err)
 	}
 	for _, scenario := range scenarios {
 		name := filepath.Base(scenario)

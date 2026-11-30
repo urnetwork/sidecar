@@ -1,0 +1,12 @@
+# each side adds files in new nested directories
+write top.txt "t\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write x/y/z/deep.txt "theirs deep\n"
+git add -A
+git commit -q -m theirs
+git switch -q main
+write x/y/other.txt "ours\n"
+git add -A
+git commit -q -m ours

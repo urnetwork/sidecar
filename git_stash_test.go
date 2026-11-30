@@ -8,6 +8,8 @@
 package sidecar_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -85,5 +87,44 @@ func TestStashParity(t *testing.T) {
 	}
 	if none := porcelain.try("stash", "drop"); none.ExitCode != 1 || none.Stderr != "No stash entries found.\n" {
 		t.Fatalf("a drop with nothing stashed: %d %q", none.ExitCode, none.Stderr)
+	}
+}
+
+// A pop that conflicts with what HEAD took since answers as stock git's does, its markers labeled as git's stash labels
+// them, the stash kept, and the worktree and index alike.
+func TestStashPopConflictMatchesStock(t *testing.T) {
+	stockDir := filepath.Join(t.TempDir(), "stock")
+	if err := os.MkdirAll(stockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bundledDir, fileSystem := gitWorldWorktree(t)
+	for _, dir := range []string{stockDir, bundledDir} {
+		gitMergeStock(t, dir, gitMergeCorpusTime, "init", "-q")
+		gitMergePlay(t, dir, "write a.txt \"1\\n2\\n3\\n\"\ngit add -A\ngit commit -q -m base\nwrite a.txt \"1\\nstashed\\n3\\n\"")
+	}
+	gitMergeStock(t, stockDir, gitMergeCorpusTime, "stash")
+	if pushed := gitMergeBundled(t, fileSystem, bundledDir, gitMergeCorpusTime, "stash"); pushed.ExitCode != 0 {
+		t.Fatalf("the bundled git's stash: %s", pushed.Stderr)
+	}
+	for _, dir := range []string{stockDir, bundledDir} {
+		gitMergePlay(t, dir, "write a.txt \"1\\nupstream\\n3\\n\"\ngit commit -q -a -m upstream")
+	}
+	stdout, _, exit := gitMergeStock(t, stockDir, gitMergeCorpusTime, "-c", "merge.conflictStyle=diff3", "stash", "pop")
+	result := gitMergeBundled(t, fileSystem, bundledDir, gitMergeCorpusTime, "stash", "pop")
+	if result.Stdout != stdout || result.ExitCode != exit {
+		t.Fatalf("a conflicting pop:\n--- stock git (%d)\n%s--- bundled git (%d)\n%s%s", exit, stdout, result.ExitCode, result.Stdout, result.Stderr)
+	}
+	stockText, err := os.ReadFile(filepath.Join(stockDir, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundledText, err := os.ReadFile(filepath.Join(bundledDir, "a.txt")); err != nil || string(bundledText) != string(stockText) {
+		t.Fatalf("a.txt reads %q, stock git's %q: %v", bundledText, stockText, err)
+	}
+	if !strings.Contains(string(stockText), "<<<<<<< Updated upstream\n") || !strings.Contains(string(stockText), ">>>>>>> Stashed changes\n") {
+		t.Fatalf("the conflict's labels: %q", stockText)
+	}
+	if list := gitMergeBundled(t, fileSystem, bundledDir, gitMergeCorpusTime, "stash", "list"); !strings.HasPrefix(list.Stdout, "stash@{0}: WIP on main: ") {
+		t.Fatalf("the conflicting pop dropped its stash: %q", list.Stdout)
 	}
 }
