@@ -19,6 +19,9 @@
 //	              the account
 //	  account     caldav: the principal URL its discovery found (current-user-principal); otherwise empty, the OAuth
 //	              forms' account being their connection's issuer and subject (§25.6)
+//	  pin         a caldav or ics link to a private name of the network reached over TLS: the SHA-256 of the server
+//	              certificate's SubjectPublicKeyInfo, 64 lowercase hex, which the save showed the person and pinned
+//	              (§23.7's Scheme and ports; QD-1468); otherwise absent
 //	  salt        16 random bytes made at the first save and kept, so the target names its account and calendar to no
 //	              one who cannot read the link (calendar_target.go)
 //	  writable    false for ics, and for a collection whose privileges lack write (RFC 3744)
@@ -43,16 +46,20 @@
 // record to its format and fields, refusing a field it does not know, so a keeper on an older build never writes back a
 // record without a newer one's fields. The store reads every record against its settings (CalendarLink.check).
 //
-// Only https URLs are taken here: an http link is refused (§23.6's Checked at save), and the one exception, plain http
-// to a sidecar of the network over the overlay, waits for the transport's private-name path (MAILCAL-M13-03, -04),
-// along with the certificate pin a private name takes at save, which §23.6's field list does not hold: an optional
-// pin field joins CalendarLink v1 with that path (mailcal-m13-01-private-name-pin, QD-1468), so until then every link
-// reaches its provider by https alone.
+// A link's URLs are https, with the one exception §23.7 makes for a private name of the network the person typed
+// (mailcal-m13-01-private-name-pin, QD-1468): reached over TLS, the link keeps the key's pin; reached as a sidecar of the
+// network, its url (and a caldav link's account) is plain http, its overlay flow encrypted end to end by Required mode
+// (DESIGN I-3). Which of the two a host is the save decides through the egress's overlay seam (MAILCAL-M13-04), and the
+// transport passes both to the egress (ServiceEgressHost's Private, PinnedSpkiSha256 and PlainHttp), which refuses
+// plain http to any host that is not a sidecar of the network; the record's checks hold the shape: a pin only with
+// https, http only without a pin, and with either, a caldav link's url and account on the one host the person typed,
+// since discovery never moves off it. §23.6's field list needs pin at the next design-records fold.
 
 package sidecar
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,6 +86,10 @@ const (
 	// The scheme every link's URL takes, and the one an ics address may be given in and is kept as.
 	calendarLinkHttpsScheme  = "https"
 	calendarLinkWebcalScheme = "webcal"
+	// The scheme of a link to a private name of the network that is a sidecar of it (QD-1468).
+	calendarLinkHttpScheme = "http"
+	// A pin's form: the hex of a SHA-256, lowercase (QD-1468).
+	calendarLinkPinHexByteCount = 64
 )
 
 var (
@@ -156,6 +167,7 @@ type CalendarLink struct {
 	Connection *Id                   `json:"connection,omitempty"`
 	Calendar   *CalendarLinkCalendar `json:"calendar"`
 	Account    string                `json:"account,omitempty"`
+	Pin        string                `json:"pin,omitempty"`
 	Salt       []byte                `json:"salt"`
 	Writable   bool                  `json:"writable"`
 	TimeZone   string                `json:"time_zone,omitempty"`
@@ -272,14 +284,14 @@ func CalendarLinkLabelValid(label string, settings *CalendarSettings) bool {
 	return true
 }
 
-// A link's URL as the record keeps it: an absolute https URL with a host, no user information or fragment, within the
-// settings' length. With hostOnly, also no path but /, and no query: an ics link's clear part.
-func calendarLinkUrlValid(rawUrl string, hostOnly bool, settings *CalendarSettings) bool {
+// A link's URL as the record keeps it: an absolute URL of scheme with a host, no user information or fragment, within
+// the settings' length. With hostOnly, also no path but /, and no query: an ics link's clear part.
+func calendarLinkUrlValid(rawUrl string, scheme string, hostOnly bool, settings *CalendarSettings) bool {
 	if rawUrl == "" || settings.LinkUrlMaxByteCount < len(rawUrl) || !utf8.ValidString(rawUrl) {
 		return false
 	}
 	parsed, err := url.Parse(rawUrl)
-	if err != nil || parsed.Scheme != calendarLinkHttpsScheme || parsed.Hostname() == "" || parsed.User != nil ||
+	if err != nil || parsed.Scheme != scheme || parsed.Hostname() == "" || parsed.User != nil ||
 		parsed.Fragment != "" || parsed.Opaque != "" {
 		return false
 	}
@@ -287,6 +299,59 @@ func calendarLinkUrlValid(rawUrl string, hostOnly bool, settings *CalendarSettin
 		return false
 	}
 	return true
+}
+
+// A URL's scheme, lowercase, empty for one that does not parse.
+func calendarLinkUrlScheme(rawUrl string) string {
+	parsed, err := url.Parse(rawUrl)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(parsed.Scheme)
+}
+
+// A URL's host, lowercase, empty for one that does not parse.
+func calendarLinkUrlHost(rawUrl string) string {
+	parsed, err := url.Parse(rawUrl)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(parsed.Hostname())
+}
+
+// Whether pin is a SHA-256's hex, lowercase (QD-1468).
+func calendarLinkPinValid(pin string) bool {
+	if len(pin) != calendarLinkPinHexByteCount {
+		return false
+	}
+	for _, c := range []byte(pin) {
+		if !('0' <= c && c <= '9') && !('a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// The pin's 32 bytes, nil for none or one that does not read.
+func (self *CalendarLink) PinSha256() []byte {
+	if !calendarLinkPinValid(self.Pin) {
+		return nil
+	}
+	pin, err := hex.DecodeString(self.Pin)
+	if err != nil {
+		return nil
+	}
+	return pin
+}
+
+// Whether the link reaches a private name of the network (QD-1468): pinned over TLS, or plain http to a sidecar.
+func (self *CalendarLink) Private() bool {
+	return self.Pin != "" || self.PlainHttp()
+}
+
+// Whether the link is plain http to a sidecar of the network (QD-1468).
+func (self *CalendarLink) PlainHttp() bool {
+	return calendarLinkUrlScheme(self.Url) == calendarLinkHttpScheme
 }
 
 // Whether text is within the settings' field length and valid UTF-8 without control characters.
@@ -352,13 +417,26 @@ func (self *CalendarLink) check(settings *CalendarSettings, sealSettings *Device
 			return refuse("a secret that does not hold to the seal's format")
 		}
 	}
+	// https, but for a private name of the network (QD-1468): a pin with https, or plain http without one
+	scheme := calendarLinkHttpsScheme
+	if self.Form.sealed() && calendarLinkUrlScheme(self.Url) == calendarLinkHttpScheme {
+		scheme = calendarLinkHttpScheme
+	}
+	switch {
+	case self.Pin != "" && (!self.Form.sealed() || !calendarLinkPinValid(self.Pin)):
+		return refuse("a pin that is no SHA-256's lowercase hex, or one on an OAuth link")
+	case self.Pin != "" && scheme == calendarLinkHttpScheme:
+		return refuse("a pin on a plain http link")
+	}
 	switch self.Form {
 	case CalendarLinkFormCaldav:
 		switch {
-		case !calendarLinkUrlValid(self.Url, false, settings):
+		case !calendarLinkUrlValid(self.Url, scheme, false, settings):
 			return refuse("a collection URL that is not an https URL with a host")
-		case !calendarLinkUrlValid(self.Account, false, settings):
-			return refuse("a principal URL that is not an https URL with a host")
+		case !calendarLinkUrlValid(self.Account, scheme, false, settings):
+			return refuse("a principal URL that is not a URL with a host of the collection's scheme")
+		case self.Private() && calendarLinkUrlHost(self.Url) != calendarLinkUrlHost(self.Account):
+			return refuse("a private name's collection and principal on two hosts")
 		case self.Username == "":
 			return refuse("no user name")
 		case self.Connection != nil || self.Calendar.Id != "" || self.Calendar.Account != "":
@@ -366,7 +444,7 @@ func (self *CalendarLink) check(settings *CalendarSettings, sealSettings *Device
 		}
 	case CalendarLinkFormIcs:
 		switch {
-		case !calendarLinkUrlValid(self.Url, true, settings):
+		case !calendarLinkUrlValid(self.Url, scheme, true, settings):
 			return refuse("an ics link whose clear URL is more than an https scheme and host")
 		case self.Username != "" || self.Account != "" || self.Connection != nil || self.Calendar.Id != "" || self.Calendar.Account != "":
 			return refuse("a user name, principal, connection or calendar id on an ics link")
@@ -390,8 +468,9 @@ func (self *CalendarLink) check(settings *CalendarSettings, sealSettings *Device
 
 // An ics address as the person gave it, webcal:// read as https:// (§23.6): the whole address the link seals, and the
 // clear part the record keeps, its scheme and host. An address that is not an absolute https or webcal URL with a host,
+// or with plainHttp (a private name of the network that is a sidecar of it, as the save decided, QD-1468) an http one,
 // or carries user information or a fragment, is refused; the error names no part of it.
-func calendarLinkIcsAddress(address []byte, settings *CalendarSettings) ([]byte, string, error) {
+func calendarLinkIcsAddress(address []byte, plainHttp bool, settings *CalendarSettings) ([]byte, string, error) {
 	refuse := fmt.Errorf("%w: an ics address that is not an https or webcal URL with a host", ErrCalendarLinkInvalid)
 	if len(address) == 0 || settings.LinkUrlMaxByteCount < len(address) || !utf8.Valid(address) {
 		return nil, "", refuse
@@ -400,17 +479,26 @@ func calendarLinkIcsAddress(address []byte, settings *CalendarSettings) ([]byte,
 	if err != nil {
 		return nil, "", refuse
 	}
+	scheme := calendarLinkHttpsScheme
 	switch strings.ToLower(parsed.Scheme) {
 	case calendarLinkHttpsScheme, calendarLinkWebcalScheme:
+		if plainHttp {
+			return nil, "", refuse
+		}
+	case calendarLinkHttpScheme:
+		if !plainHttp {
+			return nil, "", refuse
+		}
+		scheme = calendarLinkHttpScheme
 	default:
 		return nil, "", refuse
 	}
 	if parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" || parsed.Opaque != "" {
 		return nil, "", refuse
 	}
-	parsed.Scheme = calendarLinkHttpsScheme
+	parsed.Scheme = scheme
 	parsed.Host = strings.ToLower(parsed.Host)
-	clearUrl := &url.URL{Scheme: calendarLinkHttpsScheme, Host: parsed.Host}
+	clearUrl := &url.URL{Scheme: scheme, Host: parsed.Host}
 	return []byte(parsed.String()), clearUrl.String(), nil
 }
 
