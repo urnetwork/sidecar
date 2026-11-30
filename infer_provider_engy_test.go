@@ -78,7 +78,7 @@ type testEngyBody struct {
 // policy requires zero retention of, and no provider object on the one without zero-retention workers; puts the caller
 // value in user, as hex, new each call; starts the system text with the salt line; holds the declared maximum; and
 // refuses an entry the policy gives upstreams.
-func TestEngyHalfBodyCarriesZdrAndRandomUser(t *testing.T) {
+func TestEngyBodyCarriesZdrAndRandomUser(t *testing.T) {
 	half := testEngyHalf(t)
 	salt := "[ur:00112233445566778899aabbccddeeff]"
 	build := func(model string, zeroRetention bool, caller []byte) (*sidecar.InferProviderRequest, *testEngyBody) {
@@ -149,7 +149,7 @@ func TestEngyHalfBodyCarriesZdrAndRandomUser(t *testing.T) {
 }
 
 // The table maps each of §6.3's efforts onto engy's level, off as none; the path sends only an effort the entry lists.
-func TestEngyHalfEffortTable(t *testing.T) {
+func TestEngyEffortTable(t *testing.T) {
 	half := testEngyHalf(t)
 	want := map[sidecar.InferEffort]string{
 		sidecar.InferEffortOff: "none", sidecar.InferEffortMinimal: "minimal", sidecar.InferEffortLow: "low",
