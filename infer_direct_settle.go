@@ -10,7 +10,8 @@
 //     URnetwork covered (§9.7); an attempt that served nothing waits for none;
 //   - again every DirectSettleRetryInterval while the broker answers pending or does not answer, at the broker's own
 //     retry time where it names a later one, until DirectSettleKeepMaxAge from the call's start, past which the broker
-//     has released the call at no charge and the material settles nothing;
+//     has released the call at no charge and the material settles nothing; with nothing kept, the loop waits for a call
+//     and arms no timer, so an idle keeper wakes no phone;
 //   - dropped at the broker's settled or released, and at its invalid, a refusal that the material is no call it
 //     admitted, which no retry changes.
 //
@@ -93,6 +94,9 @@ type InferDirectSettlementKeeper struct {
 	clock    Clock
 	log      Logger
 
+	// how many calls are kept, which the loop waits on while it is zero
+	keptCount *MonitorValue[int]
+
 	stateLock sync.Mutex
 	// by operation key, and in the order kept, oldest first
 	opKeyCalls map[Id]*inferDirectKept
@@ -123,6 +127,7 @@ func NewInferDirectSettlementKeeper(ctx context.Context, args *InferDirectSettle
 		charges:    args.Charges,
 		clock:      clock,
 		log:        log,
+		keptCount:  NewMonitorValue(0),
 		opKeyCalls: map[Id]*inferDirectKept{},
 	}
 	go keeper.run(ctx)
@@ -156,6 +161,7 @@ func (self *InferDirectSettlementKeeper) Keep(ctx context.Context, call *InferDi
 			delete(self.opKeyCalls, self.opKeys[0])
 			self.opKeys = self.opKeys[1:]
 		}
+		self.keptCount.Set(len(self.opKeys))
 		return kept
 	}()
 	if kept == nil || !served {
@@ -213,6 +219,7 @@ func (self *InferDirectSettlementKeeper) forgetWithLock(opKey Id) {
 	self.opKeys = slices.DeleteFunc(self.opKeys, func(kept Id) bool {
 		return kept == opKey
 	})
+	self.keptCount.Set(len(self.opKeys))
 }
 
 // The calls kept, by operation key, oldest first.
@@ -222,10 +229,37 @@ func (self *InferDirectSettlementKeeper) Kept() []Id {
 	return slices.Clone(self.opKeys)
 }
 
-// Sends every kept call that is due, every DirectSettleRetryInterval, until ctx ends; a call past
-// DirectSettleKeepMaxAge from its start is dropped unsent.
+// Returns once count calls are kept, or ctx ends: how a host waits for what it kept to settle, and a test for the
+// loop's sends to have been answered.
+func (self *InferDirectSettlementKeeper) AwaitKept(ctx context.Context, count int) error {
+	for {
+		kept, changed := self.keptCount.Get()
+		if kept == count {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
+// Sends every kept call that is due, every DirectSettleRetryInterval while any is kept, until ctx ends; a call past
+// DirectSettleKeepMaxAge from its start is dropped unsent. With none kept it waits for one, arming no timer.
 func (self *InferDirectSettlementKeeper) run(ctx context.Context) {
 	for {
+		for {
+			kept, changed := self.keptCount.Get()
+			if 0 < kept {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-changed:
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return

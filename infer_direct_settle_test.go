@@ -108,20 +108,28 @@ func newTestSettleKeeper(t *testing.T, clock *sidecartest.FakeClock, broker side
 	return keeper, ctx
 }
 
-// Moves the clock one retry interval once the keeper's loop waits on it, and waits for the loop to wait again.
-func testSettleTick(t *testing.T, ctx context.Context, clock *sidecartest.FakeClock) {
+// Moves the clock one retry interval once the keeper's loop waits on it.
+func testSettleAdvance(t *testing.T, ctx context.Context, clock *sidecartest.FakeClock) {
 	t.Helper()
 	if err := clock.AwaitTimers(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
 	clock.Advance(sidecar.DefaultInferSettings().DirectSettleRetryInterval)
-	if err := clock.AwaitTimers(ctx, 1); err != nil {
+}
+
+// Waits until keeper keeps count calls, and then, with none kept, that its loop arms no timer.
+func testSettleAwaitKept(t *testing.T, ctx context.Context, keeper *sidecar.InferDirectSettlementKeeper, clock *sidecartest.FakeClock, count int) {
+	t.Helper()
+	if err := keeper.AwaitKept(ctx, count); err != nil {
 		t.Fatal(err)
+	}
+	if count == 0 && 0 < len(clock.PendingTimers()) {
+		t.Fatalf("an idle keeper arms %d timers", len(clock.PendingTimers()))
 	}
 }
 
 // The device keeps a call's nonce, hash, receipt and tag, sends them at once and again at each interval while the
-// broker answers pending or does not answer, and drops them once it answers settled, sending nothing more.
+// broker answers pending or does not answer, and drops them once it answers settled, its loop then arming no timer.
 func TestDeviceKeepsSettlementUntilAnswered(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	broker := newTestSettleBroker(testSettlePending, testSettleUnanswered, testSettleSettled)
@@ -140,19 +148,20 @@ func TestDeviceKeepsSettlementUntilAnswered(t *testing.T) {
 	if kept := keeper.Kept(); !slices.Equal(kept, []sidecar.Id{call.OpKey}) {
 		t.Fatalf("kept %v", kept)
 	}
-	testSettleTick(t, ctx, clock)
+	testSettleAdvance(t, ctx, clock)
 	<-broker.sent
+	// the loop arms its next send while the call is kept
+	if err := clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
 	if len(keeper.Kept()) != 1 {
 		t.Fatal("an unanswered send dropped the call")
 	}
-	testSettleTick(t, ctx, clock)
+	testSettleAdvance(t, ctx, clock)
 	<-broker.sent
-	if len(keeper.Kept()) != 0 {
-		t.Fatal("a settled call is still kept")
-	}
-	testSettleTick(t, ctx, clock)
+	testSettleAwaitKept(t, ctx, keeper, clock, 0)
 	if count := broker.count(); count != 3 {
-		t.Fatalf("%d sends after the call settled", count)
+		t.Fatalf("%d sends", count)
 	}
 }
 
@@ -176,19 +185,16 @@ func TestDeviceDropsSettlementTheBrokerRefusesOrOutlives(t *testing.T) {
 	keeper.Keep(ctx, call)
 	<-pending.sent
 	settings := sidecar.DefaultInferSettings()
-	// every retry, then the keep's end
+	// every retry, then the keep's end, where it is dropped unsent
 	for clock.Now().Add(settings.DirectSettleRetryInterval).Before(call.StartedAt.Add(settings.DirectSettleKeepMaxAge)) {
-		testSettleTick(t, ctx, clock)
+		testSettleAdvance(t, ctx, clock)
 		<-pending.sent
 	}
-	testSettleTick(t, ctx, clock)
-	if len(keeper.Kept()) != 0 {
-		t.Fatal("a call is kept past its keep's end")
-	}
 	sends := pending.count()
-	testSettleTick(t, ctx, clock)
+	testSettleAdvance(t, ctx, clock)
+	testSettleAwaitKept(t, ctx, keeper, clock, 0)
 	if pending.count() != sends {
-		t.Fatal("a dropped call was sent")
+		t.Fatal("a call past its keep's end was sent")
 	}
 }
 
@@ -202,11 +208,9 @@ func TestDeviceSettlementOfAnAttemptThatServedNothingWaitsForNone(t *testing.T) 
 	if charge := keeper.Keep(ctx, call); charge != nil || broker.count() != 0 {
 		t.Fatalf("an unserved attempt was sent at once: %+v, %d", charge, broker.count())
 	}
-	testSettleTick(t, ctx, clock)
+	testSettleAdvance(t, ctx, clock)
 	<-broker.sent
-	if len(keeper.Kept()) != 0 {
-		t.Fatal("the settled attempt is still kept")
-	}
+	testSettleAwaitKept(t, ctx, keeper, clock, 0)
 }
 
 // The direct call's usage event carries the charge the broker's first answer gave: the whole charge, the part charged
