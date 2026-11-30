@@ -2,7 +2,8 @@ package computeservice
 
 // SRCH-M13-08: compute_search_tickets, compute_search_purge and compute_op_recover's web search source (search_jobs.go)
 // on the search fixture's fake ledger and clock. The purge's deletion itself is BAL-M13-02's ComputeDeleteSearchRows,
-// which has not landed: the fake ledger deletes as it will, and the real one answers ErrComputeSearchLedgerUnbuilt.
+// which runs on the private stack (server/computet3): the fake ledger deletes as it will, and the real one over stores
+// that refuse fails the run.
 
 import (
 	"context"
@@ -18,13 +19,25 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// An Env whose services a test does not give: the jobs here read their stores from the test, and its metrics refuse.
+// An Env whose services a test does not give: the jobs here read their stores from the test, and its metrics,
+// PostgreSQL and Redis refuse, as a ledger's stores that cannot answer do.
 type refusingSearchEnv struct {
 	operator.Env
 }
 
+// What each of refusingSearchEnv's services answers.
+var errRefusingSearchEnv = errors.New("a test env holds no such service")
+
 func (self *refusingSearchEnv) Metrics() (operator.Metrics, error) {
-	return nil, errors.New("a test env holds no metrics")
+	return nil, errRefusingSearchEnv
+}
+
+func (self *refusingSearchEnv) Db() (operator.Db, error) {
+	return nil, errRefusingSearchEnv
+}
+
+func (self *refusingSearchEnv) Redis() (operator.Redis, error) {
+	return nil, errRefusingSearchEnv
 }
 
 // The retention as a test sets it: each prune's cutoff, and what it answers.
@@ -227,20 +240,20 @@ func TestSearchPurgeRecordsRetention(t *testing.T) {
 	}
 }
 
-// Over BAL's real ledger, whose deletion has not landed, the purge's run fails with ErrComputeSearchLedgerUnbuilt after
-// keeping the records to their ttls, so taskworker retries it on its backoff.
-func TestSearchPurgeUnbuiltLedger(t *testing.T) {
+// Over BAL's real ledger whose PostgreSQL refuses, the purge's run fails with the store's refusal after keeping the
+// records to their ttls, so taskworker retries it on its backoff.
+func TestSearchPurgeLedgerUnreachable(t *testing.T) {
 	retention := &fakeComputeSearchRetention{}
 	job, err := NewComputeSearchPurgeJob(&ComputeSearchJobArgs{
 		Env:           &refusingSearchEnv{},
-		Ledger:        NewComputeSearchLedger(nil, nil),
+		Ledger:        NewComputeSearchLedger(&refusingSearchEnv{}, nil),
 		Clock:         sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
 		testRetention: retention,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := job.Run(context.Background()); !errors.Is(err, ErrComputeSearchLedgerUnbuilt) {
+	if _, err := job.Run(context.Background()); !errors.Is(err, errRefusingSearchEnv) {
 		t.Fatalf("the purge answered %v", err)
 	}
 	if len(retention.flagBefores) != 1 || len(retention.outcomeBefores) != 1 {

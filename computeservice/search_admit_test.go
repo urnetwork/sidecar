@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -607,16 +608,17 @@ func TestSearchAdmitRefusesPersistentRedis(t *testing.T) {
 	requireComputeSearchRefusal(t, recorder, ComputeRefusalCapacity, ComputeSearchCapacityReasonAdmissions)
 }
 
-// The real ledger refuses the search path until BAL-M13-02 lands its script, and the clause reads not accepted until
-// BAL-M13-03: each search is refused, never held some other way.
+// The real ledger over stores that refuse fails closed: the clause reads not accepted until BAL-M13-03, the purge's
+// deletion answers the store's refusal, and an admission whose clause reads accepted answers capacity at the hold,
+// never held some other way.
 func TestSearchAdmitRealLedgerFailsClosed(t *testing.T) {
-	ledger := NewComputeSearchLedger(nil, nil)
+	ledger := NewComputeSearchLedger(&refusingSearchEnv{}, nil)
 	accepted, err := ledger.ClauseAccepted(context.Background(), testComputeId("network-a"))
 	if err != nil || accepted {
 		t.Fatalf("the clause read %v %v before BAL-M13-03", accepted, err)
 	}
-	if _, err := ledger.DeleteBefore(context.Background(), time.Now(), 1); err != ErrComputeSearchLedgerUnbuilt {
-		t.Fatalf("the purge's deletion answered %v before BAL-M13-02", err)
+	if _, err := ledger.DeleteBefore(context.Background(), time.Now(), 1); !errors.Is(err, errRefusingSearchEnv) {
+		t.Fatalf("the purge's deletion answered %v over a refusing PostgreSQL", err)
 	}
 	fixture := newComputeSearchFixture(t, nil)
 	real := newComputeFixture(t, &computeFixtureOptions{
@@ -626,9 +628,9 @@ func TestSearchAdmitRealLedgerFailsClosed(t *testing.T) {
 		editDeps: func(deps *ComputeEngineDeps) {
 			deps.Policy = func() *sidecar.ComputePolicy { return fixture.policy }
 			deps.SearchSigner = fixture.signer
-			// BAL's ledger, which the hold path refuses before it reaches any store; its clause as BAL-M13-03's would read
-			// an accepting network's
-			deps.SearchLedger = &clauseAcceptingLedger{ComputeSearchLedger: NewComputeSearchLedger(nil, nil)}
+			// BAL's ledger over stores that refuse, so the hold cannot be taken; its clause as BAL-M13-03's would read an
+			// accepting network's
+			deps.SearchLedger = &clauseAcceptingLedger{ComputeSearchLedger: NewComputeSearchLedger(&refusingSearchEnv{}, nil)}
 			deps.AdmissionsPersistence = func(ctx context.Context) (*ComputeRedisPersistence, error) { return &ComputeRedisPersistence{}, nil }
 			deps.testSearch.acl = func(caller *ComputeCaller) computeSearchAcl { return &fakeComputeSearchAcl{allowed: true} }
 		},
