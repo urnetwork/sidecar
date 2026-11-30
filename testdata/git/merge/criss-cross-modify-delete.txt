@@ -1,0 +1,31 @@
+# a criss-cross whose bases conflict as modify/delete: the virtual base takes the base's side, and the merge's own
+# modify/delete names it
+date 1767225600
+write f.txt "1\n2\n3\n"
+write keep.txt "k\n"
+git add -A
+git commit -q -m base
+date 1767225660
+git switch -q -c b1
+write f.txt "1\n2\nthree-b1\n"
+git commit -q -a -m b1
+date 1767225720
+git switch -q main
+git switch -q -c b2
+git rm -q f.txt
+git commit -q -m b2
+date 1767225780
+git switch -q b1
+git switch -q -c feature
+git-ok merge -q --no-edit b2
+git-ok rm -q f.txt
+write keep.txt "x\n"
+git add -A
+git commit -q -m x
+date 1767225840
+git switch -q b2
+git switch -q -C main
+git-ok merge -q --no-edit b1
+write f.txt "1\n2\nthree-y\n"
+git add -A
+git commit -q -m y

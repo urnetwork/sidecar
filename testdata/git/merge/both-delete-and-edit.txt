@@ -1,0 +1,15 @@
+# both sides delete one file and change another apart
+write a.txt "a\n"
+write b.txt "1\n2\n3\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+git rm -q a.txt
+write b.txt "1\n2\nthree\n"
+git add -A
+git commit -q -m theirs
+git switch -q main
+git rm -q a.txt
+write b.txt "one\n2\n3\n"
+git add -A
+git commit -q -m ours

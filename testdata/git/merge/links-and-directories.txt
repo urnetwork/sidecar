@@ -1,0 +1,19 @@
+# a link both sides changed keeps ours in conflict; a link one side changed takes that side; a directory theirs
+# removed goes, but for the file ours added in it
+link link base-target
+link link2 keep-target
+write d/e/f.txt "x\n"
+write d/g.txt "y\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+link link theirs-target
+link link2 theirs2
+git rm -rq d
+git add -A
+git commit -q -m theirs
+git switch -q main
+link link ours-target
+write d/new.txt "z\n"
+git add -A
+git commit -q -m ours

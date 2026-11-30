@@ -181,6 +181,9 @@ type gitLineTexts struct {
 	counts [2][]int
 	// whether each line changed, read and written through marked and mark
 	changed [2][]bool
+	// a run that lines up with nothing stays at its lowest place, as a merge's line matching leaves it (git's merges
+	// run no indent heuristic, GIT-M13-06); false, the diff's, scores its places by the indent rule
+	noIndentRule bool
 }
 
 // Whether line i of side is changed; any i outside the text answers false.
@@ -680,6 +683,8 @@ func (self *gitLineTexts) place(side int, run *gitSlidingRun, otherChanged []boo
 		for run.end != alignedEnd {
 			self.slideUp(side, run)
 		}
+	case self.noIndentRule:
+		// it stays at its lowest place
 	default:
 		lowestEnd := max(highestEnd, run.end-length-1, run.end-self.settings.IndentSlideMax)
 		bestEnd, best := -1, gitSplitScore{}

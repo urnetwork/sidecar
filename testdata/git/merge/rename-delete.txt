@@ -1,0 +1,11 @@
+# ours renames a file theirs deletes
+write r.txt "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"
+write s.txt "s\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+git rm -q r.txt
+git commit -q -m theirs
+git switch -q main
+git mv r.txt renamed.txt
+git commit -q -m ours

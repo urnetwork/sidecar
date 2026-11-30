@@ -1,0 +1,14 @@
+# both sides add one path, differently, and one path alike
+write base.txt "base\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write new.txt "theirs\nshared\n"
+write same.txt "alike\n"
+git add -A
+git commit -q -m theirs
+git switch -q main
+write new.txt "ours\nshared\n"
+write same.txt "alike\n"
+git add -A
+git commit -q -m ours
