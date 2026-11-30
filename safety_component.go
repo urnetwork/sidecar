@@ -15,6 +15,10 @@
 //   - The model is loaded into the runtime at the first scoring, once its file is this device's verified one, and again
 //     whenever the runtime or the verified file changes, the one before unloaded.
 //   - The inputs (SafetyInputs) score off the turn's path through Scoring, and the decision reads them (SAFE-M13-06).
+//   - The restart rule (safety_restore.go; SAFE-M13-12): a run tainted before this process saw it has its inputs read
+//     again from the member's vault and scored again, at its first decision here (AutoOk) or when HARN and CTXH call
+//     Restore as a run is reopened, continued or forked; the vault's record names a run's inputs only as its newest
+//     verdict did, so such a run asks, inputs_unknown, until a source naming every input is set (SetRestoreRecord).
 //   - AutoOk decides a taint-driven request over the component's sources (safety_auto_ok.go): its inputs, its limits
 //     over the network's run files and sealed state, its classifier, the network's compute block and evidence lists
 //     through the verified config head, this sidecar's auto_capable through its verified state (CACL-M13-01's
@@ -53,6 +57,9 @@ type SafetyComponent struct {
 	inputs   *SafetyInputs
 	limits   *SafetyLimits
 	known    *SafetyKnownDestinations
+	// the restart rule, over the member's vault unless SetRestoreRecord sets another record
+	restoreLock sync.Mutex
+	restore     *SafetyRestore
 
 	// one check and load at a time
 	loadLock sync.Mutex
@@ -120,7 +127,42 @@ func newSafetyComponent(sidecar *Sidecar) (*SafetyComponent, error) {
 		return nil, err
 	}
 	component.known = known
+	record, err := NewSafetyVaultRecord(&SafetyVaultRecordArgs{Record: sidecar.Record, Settings: settings})
+	if err != nil {
+		inputs.Close()
+		return nil, err
+	}
+	if err := component.SetRestoreRecord(record); err != nil {
+		inputs.Close()
+		return nil, err
+	}
 	return component, nil
+}
+
+// Sets the record the restart rule reads a run's inputs from (SafetyRestoreRecord): the member's vault by default, or
+// a source HARN and CTXH give that names every untrusted item of a run.
+func (self *SafetyComponent) SetRestoreRecord(record SafetyRestoreRecord) error {
+	restore, err := NewSafetyRestore(&SafetyRestoreArgs{Record: record, Inputs: self.inputs, Runs: self.sidecar.Runs, Log: self.log})
+	if err != nil {
+		return err
+	}
+	self.restoreLock.Lock()
+	defer self.restoreLock.Unlock()
+	self.restore = restore
+	return nil
+}
+
+// The restart rule now.
+func (self *SafetyComponent) restorer() *SafetyRestore {
+	self.restoreLock.Lock()
+	defer self.restoreLock.Unlock()
+	return self.restore
+}
+
+// Classifies runId's inputs again from fromRunId's record (SafetyRestore.Restore): what reopening a run after a
+// restart, with fromRunId the run itself, and continuing or forking one, with fromRunId the run it came from, calls.
+func (self *SafetyComponent) Restore(ctx context.Context, runId Id, fromRunId Id) (*SafetyRestored, error) {
+	return self.restorer().Restore(ctx, runId, fromRunId)
 }
 
 // The member's vault as this Sidecar's record reads it: its author's vault, a tagged sidecar's its sponsor's, so an
@@ -174,7 +216,13 @@ func (self *SafetyComponent) AutoSources() *SafetyAutoSources {
 }
 
 // §27.9's auto_ok on args over the component's sources: the verdict the gate's automatic decision takes (SAFE-M13-09).
+// A tainted request's run, tainted before this process saw it, is restored from the record first, once (SAFE-M13-12).
 func (self *SafetyComponent) AutoOk(ctx context.Context, args *SafetyAutoArgs) *SafetyVerdict {
+	if args != nil && args.Tainted {
+		if _, err := self.restorer().restoreIfUnseen(ctx, args.RunId); err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[safety]run %s was not restored: %s", args.RunId, err)
+		}
+	}
 	return SafetyAutoOk(ctx, args, self.AutoSources())
 }
 

@@ -12,6 +12,10 @@
 //	           device's admin-approved non-grant action stays pending until the ApprovalDelivery delta exists; read by
 //	           the requester by hint, and by Decision, the poll behind ur://approval/{id}
 //	use        approval_use, after §16.6's Outcome, never instead of it
+//	auto       from M13, an automatic decision (DESIGN-COMPUTE §27.9, channel 4; SAFE-M13-09): the requester's own
+//	           classifier's decision and the request it decides, filed together by FileAutoDecided into the
+//	           requester's route of its author's vault, the decision first, beside the auto_verdict entry FileVerdict
+//	           journaled before it was signed, so no approver's device ever lists the request pending
 //	notice     from M11, a request filed in its author's vault by its own writer, and a decision or cancel filed
 //	           there, owe the request's a/<approval_id> notice its write, rewrite or removal once the entry lands
 //	           (record_approval_notice.go; CTXH-M11-07), so an approver's phone leases a/ and never the whole vault
@@ -34,6 +38,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -257,6 +262,95 @@ func (self *RecordApprovals) fileAnswer(ctx context.Context, logId Id, approvalI
 	if holder := self.notices.Load(); holder != nil && !inTeam && !ref.Spooled && ref.LogId == logId {
 		holder.noter.noteAnswer(ref, approvalId, kind)
 	}
+	return ref, nil
+}
+
+// Files an automatic decision and the request it decides in the requester's route of its author's vault (the file
+// header's auto row; DESIGN-COMPUTE §27.9, SAFE-M13-09): the decision, its Signed as stored, then the request, as the
+// ledger stores it, each durable in the writer's journal when this returns, and answers where the request went. The
+// auto_verdict entry the decision's evidence_sha256 names is FileVerdict's, journaled before the decision was signed,
+// and its body as stored is held to the decision here: its SHA-256 is evidence_sha256, it allows, and it names the
+// request's approval and action.
+//
+// The decision goes first, so whether the two leave in one push or the request in the next, an approver's device
+// reading the log finds the request answered when it finds it, and Pending never lists it: the property §27.9's one
+// push gives. Both are written by the classifying daemon with source observed, never approver (RECORD.md's kind 20 row
+// for channel auto), bound to the request's run, and no a/ notice is owed, since the request is never pending. A
+// request whose route is the team record alone, or whose decision is not this route's channel-4 approval of it, is
+// refused, nothing written. A retry after a kill between the journal and the ledger's filed row files the same bytes
+// again, which every reader takes as one request and one decision, the first of each.
+func (self *RecordApprovals) FileAutoDecided(request *StoredApprovalRequest, verdict []byte, storedDecision []byte) (*RecordEntryRef, error) {
+	if request == nil || request.Request == nil || request.Action == nil {
+		return nil, fmt.Errorf("%w: no request", ErrRecordDraftInvalid)
+	}
+	decision, err := ParseStoredApprovalDecision(storedDecision)
+	if err != nil {
+		return nil, err
+	}
+	body := decision.Decision
+	switch {
+	case protocol.ApprovalChannel(body.GetChannel()) != protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO || !body.GetAuto():
+		return nil, fmt.Errorf("%w: a decision on channel %d filed as automatic", ErrRecordDraftInvalid, body.GetChannel())
+	case protocol.ApprovalVerdict(body.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE:
+		return nil, fmt.Errorf("%w: an automatic decision that does not approve", ErrRecordDraftInvalid)
+	case !decision.Binds(request):
+		return nil, fmt.Errorf("%w: a decision that does not name its request's stored bytes", ErrRecordDraftInvalid)
+	}
+	// the verdict entry it rests on, as FileVerdict journaled it
+	verdictSha256 := sha256.Sum256(verdict)
+	verdictBody := &protocol.AutoVerdictBody{}
+	if err := proto.Unmarshal(verdict, verdictBody); err != nil || !bytes.Equal(verdictSha256[:], body.GetEvidenceSha256()) {
+		return nil, fmt.Errorf("%w: a decision whose evidence is not its verdict entry", ErrRecordDraftInvalid)
+	}
+	if !bytes.Equal(verdictBody.GetApprovalId(), request.Request.GetApprovalId()) ||
+		!bytes.Equal(verdictBody.GetActionId(), request.Request.GetActionId()) || verdictBody.GetVerdict() != approvalAutoVerdictAllow {
+		return nil, fmt.Errorf("%w: a verdict entry that is not this request's allow", ErrRecordDraftInvalid)
+	}
+	auth := self.writer.auth()
+	authorId, ok := auth.Member(self.writer.sidecarId)
+	if !ok {
+		authorId, ok = auth.Sponsor(self.writer.sidecarId)
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: no author", ErrRecordApprovalTeamRoute)
+	}
+	for _, approver := range request.Request.GetApprovers() {
+		if !bytes.Equal(approver, authorId[:]) {
+			// the team record's alone, which no automatic decision answers
+			return nil, fmt.Errorf("%w: an approver who is not the author", ErrRecordApprovalTeamRoute)
+		}
+	}
+	var runId *Id
+	if run := request.Request.GetRunId(); len(run) != 0 {
+		id := recordIdOf(run)
+		runId = &id
+	}
+	var agentId *Id
+	if agent := request.Request.GetAgentId(); len(agent) != 0 {
+		id := recordIdOf(agent)
+		agentId = &id
+	}
+	draft := func(kind RecordKind, stored []byte) *RecordDraft {
+		return &RecordDraft{
+			Kind:       kind,
+			Source:     RecordSourceObserved,
+			RunId:      runId,
+			NoSession:  runId == nil && !request.Request.GetTainted(),
+			AgentId:    agentId,
+			ActionId:   bytes.Clone(request.Request.GetActionId()),
+			StoredBody: stored,
+		}
+	}
+	approvalId := request.ApprovalId().String()
+	if _, err := self.appendOne(draft(RecordKindApprovalDecision, storedDecision)); err != nil {
+		return nil, err
+	}
+	testHookBarrier("safety.decision.journaled", approvalId)
+	ref, err := self.appendOne(draft(RecordKindApproval, request.Bytes))
+	if err != nil {
+		return nil, err
+	}
+	testHookBarrier("safety.request.journaled", approvalId)
 	return ref, nil
 }
 

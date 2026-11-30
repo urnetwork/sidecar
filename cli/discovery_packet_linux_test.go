@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -268,22 +269,22 @@ func linuxMdnsLinks(t *testing.T, names ...string) map[string]net.Interface {
 	return got
 }
 
+// Waits for the private resolved to report mode on iface. Each read is a request to resolved over the system bus, as
+// tls_acme_pebble_test.go's polls are, and the context's deadline fails a run that never gets there: no timer paces it.
 func waitLinuxMdnsResolver(t *testing.T, parent context.Context, iface net.Interface, mode string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	want := fmt.Sprintf("Link %d (%s): %s", iface.Index, iface.Name, mode)
-	for {
-		output, err := exec.CommandContext(ctx, "/usr/bin/resolvectl", "mdns", iface.Name).CombinedOutput()
+	var output []byte
+	var err error
+	for ctx.Err() == nil {
+		output, err = exec.CommandContext(ctx, "/usr/bin/resolvectl", "mdns", iface.Name).CombinedOutput()
 		if err == nil && strings.TrimSpace(string(output)) == want {
 			return
 		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("private resolved did not report mDNS=%s on %s: %s (%v)", mode, iface.Name, output, err)
-		case <-time.After(30 * time.Millisecond):
-		}
 	}
+	t.Fatalf("private resolved did not report mDNS=%s on %s: %s (%v)", mode, iface.Name, output, err)
 }
 
 func packLinuxMdnsControl(t *testing.T, id uint16, question string) []byte {
@@ -401,12 +402,15 @@ func awaitLinuxMdnsPackets(t *testing.T, parent context.Context, captures []*lin
 	awaitLinuxMdnsPacketsFor(t, parent, captures, 8*time.Second, what, done)
 }
 
+// Drains the captures until done holds, and fails the test at limit if it never does. No timer paces the loop: each
+// pass drains every capture and asks done again, as each read is a request in tls_acme_pebble_test.go's polls, and
+// yields before the next, so a packet, a window done measures by the clock or a daemon status it reads ends the wait
+// as soon as it holds, and the context's deadline fails a run that never gets there. A quiet wait costs a core while it
+// lasts, within its limit.
 func awaitLinuxMdnsPacketsFor(t *testing.T, parent context.Context, captures []*linuxMdnsCapture, limit time.Duration, what string, done func() bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
 	packet := make([]byte, 65535)
 	for {
 		for _, capture := range captures {
@@ -415,8 +419,7 @@ func awaitLinuxMdnsPacketsFor(t *testing.T, parent context.Context, captures []*
 		if done() {
 			return
 		}
-		select {
-		case <-ctx.Done():
+		if err := ctx.Err(); err != nil {
 			for _, capture := range captures {
 				t.Logf("%s: %d IP packets, controls %v, announcements %x, goodbyes %x",
 					capture.name, capture.ipPackets, capture.queries, capture.announcements, capture.goodbyes)
@@ -431,9 +434,9 @@ func awaitLinuxMdnsPacketsFor(t *testing.T, parent context.Context, captures []*
 					}
 				}
 			}
-			t.Fatalf("timed out waiting for %s: %v", what, ctx.Err())
-		case <-ticker.C:
+			t.Fatalf("timed out waiting for %s: %v", what, err)
 		}
+		runtime.Gosched()
 	}
 }
 
@@ -659,16 +662,14 @@ func TestLinuxMdnsCaptureUsesUdpLength(t *testing.T) {
 		{name: "truncated-capture", data: packet[:len(packet)-1]},
 		{name: "inconsistent-udp-length", data: badLength},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			capture := linuxMdnsCapture{
-				name:               linuxMdnsLan,
-				controlDestination: linuxMdnsGroup,
-				queries:            map[uint16]bool{},
-			}
-			capture.observe(test.data, unix.PACKET_OUTGOING)
-			if observed := capture.queries[linuxMdnsBefore]; observed != test.want {
-				t.Fatalf("capture recorded the fixture question: %v, expected %v", observed, test.want)
-			}
-		})
+		capture := linuxMdnsCapture{
+			name:               linuxMdnsLan,
+			controlDestination: linuxMdnsGroup,
+			queries:            map[uint16]bool{},
+		}
+		capture.observe(test.data, unix.PACKET_OUTGOING)
+		if observed := capture.queries[linuxMdnsBefore]; observed != test.want {
+			t.Errorf("%s: capture recorded the fixture question: %v, expected %v", test.name, observed, test.want)
+		}
 	}
 }
