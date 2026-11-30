@@ -58,6 +58,9 @@ type ComputeEngineSettings struct {
 	// The evidence tunnel's (tunnel_settings.go, ATTEST-M14-03): its evidence hosts, its rate and its bounds. nil:
 	// DefaultComputeTunnelSettings.
 	Tunnel *ComputeTunnelSettings
+	// The collateral cache's (collateral_settings.go, ATTEST-M14-04): the vendors' fetches and an item's lifetime. nil:
+	// DefaultComputeCollateralSettings.
+	Collateral *ComputeCollateralSettings
 }
 
 // The defaults.
@@ -84,6 +87,7 @@ func DefaultComputeEngineSettings() *ComputeEngineSettings {
 		Abuse:                   DefaultComputeAbuseSettings(),
 		Search:                  DefaultComputeSearchSettings(),
 		Tunnel:                  DefaultComputeTunnelSettings(),
+		Collateral:              DefaultComputeCollateralSettings(),
 	}
 }
 
@@ -96,8 +100,8 @@ func (self *ComputeEngineSettings) bodyMaxByteCount(route string) int64 {
 }
 
 // An error for settings no engine could serve under: a body bound that is not positive, one naming no route of the
-// design, or providers', the broker's, the abuse controls', web search's or the tunnel's settings that do not
-// validate.
+// design, or providers', the broker's, the abuse controls', web search's, the tunnel's or the collateral cache's
+// settings that do not validate.
 func (self *ComputeEngineSettings) Validate() error {
 	if self.RequestBodyMaxByteCount <= 0 {
 		return fmt.Errorf("compute engine: the request body bound %d is not positive", self.RequestBodyMaxByteCount)
@@ -143,6 +147,11 @@ func (self *ComputeEngineSettings) Validate() error {
 	}
 	if self.Tunnel != nil {
 		if err := self.Tunnel.Validate(); err != nil {
+			return fmt.Errorf("compute engine: %w", err)
+		}
+	}
+	if self.Collateral != nil {
+		if err := self.Collateral.Validate(); err != nil {
 			return fmt.Errorf("compute engine: %w", err)
 		}
 	}

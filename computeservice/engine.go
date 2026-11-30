@@ -116,6 +116,9 @@ type ComputeEngineDeps struct {
 	// its far end with, nil the system's resolver and a plain dialer.
 	TunnelAllowlist ComputeTunnelAllowlist
 	TunnelDialer    ComputeTunnelDialer
+	// What the collateral cache reaches the vendors with (ATTEST-M14-04, collateral_fetch.go): a test's pointed at a fake
+	// vendor. nil: a client of the standard transport, with no proxy, that follows no redirect.
+	CollateralHttpClient *http.Client
 	// The service log. nil writes it through Log.
 	ServiceLog ComputeServiceLog
 	// Lifecycle, alarms and, when ServiceLog is nil, the service log. nil discards.
@@ -163,8 +166,9 @@ type ComputeEngine struct {
 	search *ComputeSearchAdmission
 	// the direct path's authorization (broker_authorize.go)
 	direct *computeDirectAuthorize
-	// the evidence tunnel (tunnel.go)
-	tunnel *computeTunnel
+	// the evidence tunnel (tunnel.go) and the collateral cache (collateral.go)
+	tunnel     *computeTunnel
+	collateral *computeCollateralCache
 
 	// requests in flight, hijacked tunnels and streams among them
 	inFlightCount *sidecar.MonitorValue[int]
@@ -238,6 +242,7 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	self.search = newComputeSearchAdmission(self)
 	self.direct = newComputeDirectAuthorize(self)
 	self.tunnel = newComputeTunnel(self)
+	self.collateral = newComputeCollateralCache(self)
 	mux := http.NewServeMux()
 	for _, route := range self.routes {
 		mux.HandleFunc(route.Method+" "+route.Pattern, self.guard(route))

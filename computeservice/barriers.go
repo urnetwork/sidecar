@@ -90,3 +90,12 @@ const (
 	BarrierComputeTunnelUpgradeBefore = "compute.tunnel.upgrade.before"
 	BarrierComputeTunnelUpgradeAfter  = "compute.tunnel.upgrade.after"
 )
+
+// The collateral cache's steps (ATTEST-M14-04), keyed by the item's {cmpc_} key, which names no requester
+// (collateral.go).
+const (
+	// Around an item's store in {cmpc_<sha256>} after its vendor fetch: of two brokers that fetched one item, the one
+	// that stores second replaces the first's copy with its own, each until its own next update.
+	BarrierComputeCollateralStoreBefore = "compute.collateral.store.before"
+	BarrierComputeCollateralStoreAfter  = "compute.collateral.store.after"
+)
