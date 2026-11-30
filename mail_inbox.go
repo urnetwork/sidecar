@@ -648,6 +648,14 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	if len(refs) == 0 || settings.FlagMessageMaxCount < len(refs) || (flags.Verdict != "" && settings.VerdictMessageMaxCount < len(refs)) {
 		return nil, fmt.Errorf("%w: a change names 1 to %d messages, %d with a verdict", ErrMailClientInvalid, settings.FlagMessageMaxCount, settings.VerdictMessageMaxCount)
 	}
+	// a message named twice changes, and teaches, once
+	unique := make([]MailMessageRef, 0, len(refs))
+	for _, ref := range refs {
+		if !slices.Contains(unique, ref) {
+			unique = append(unique, ref)
+		}
+	}
+	refs = unique
 	// one clock for the act, past every op the view reads of the months it names, and the writer's tails after it
 	hlc := NewMailHlc(self.clock)
 	view, mailboxId, parts, err := self.inboxView(hlc)

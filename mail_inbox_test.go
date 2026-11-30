@@ -266,8 +266,9 @@ func TestMailInboxFlagsGoToTheMailboxAndWinOverOpsAhead(t *testing.T) {
 	}
 }
 
-// A verdict sets one label and clears the other, is taught to s/model once, and the same verdict again teaches
-// nothing; Not spam brings a filtered message back to the Inbox folder; none clears both labels.
+// A verdict sets one label and clears the other, is taught to s/model once, a message named twice included, and the
+// same verdict again teaches nothing; Not spam brings a filtered message back to the Inbox folder; none clears both
+// labels.
 func TestMailInboxVerdictTeachesTheFilterOnce(t *testing.T) {
 	filtered := testMailInboxEntry(1, testMailIngestRecipient, 10)
 	filtered.SpamScore = 700
@@ -277,7 +278,8 @@ func TestMailInboxVerdictTeachesTheFilterOnce(t *testing.T) {
 	world.ingest.store.put(MailMessagePath(month, testMailId(1)), testMailIngestMessage("Prize", "You have been selected for a synthetic prize."))
 	refs := []MailMessageRef{{Month: month, Id: testMailId(1)}}
 
-	result, err := world.client.SetMessageFlags(ctx, refs, &MailInboxFlags{Verdict: MailInboxVerdictNotSpam})
+	// the message named twice is taught once
+	result, err := world.client.SetMessageFlags(ctx, append(refs, refs[0]), &MailInboxFlags{Verdict: MailInboxVerdictNotSpam})
 	if err != nil || result.Taught != 1 || result.TeachFailed != 0 {
 		t.Fatalf("not spam %+v, %v", result, err)
 	}
