@@ -382,8 +382,12 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Refuse(refusal)
 		return
 	}
-	// 2: the policy
-	if engine.deps.Policy == nil || engine.deps.Policy() == nil {
+	// 2: the policy, read once for the request
+	var policy *sidecar.ComputePolicy
+	if engine.deps.Policy != nil {
+		policy = engine.deps.Policy()
+	}
+	if policy == nil {
 		request.Unavailable()
 		return
 	}
@@ -417,7 +421,7 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 	}
 	// what is signed is the policy's: an adapter's method and path the policy does not list, or a host or receiver
 	// other than the policy's, is signed for by no one
-	target, err := computeDirectTargetFromPolicy(engine.deps.Policy(), providerId, call.name.Model, adapterTarget.Method, adapterTarget.Path)
+	target, err := computeDirectTargetFromPolicy(policy, providerId, call.name.Model, adapterTarget.Method, adapterTarget.Path)
 	if err != nil || adapterTarget.Provider != providerId || adapterTarget.Host != target.Host ||
 		adapterTarget.ReceiverHotkey != target.ReceiverHotkey {
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPolicy})
