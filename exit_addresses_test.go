@@ -238,6 +238,40 @@ func TestExitAddressesRefusedWhereTheHookWouldRefuse(t *testing.T) {
 	}
 }
 
+// An exit whose IPv4 interface addresses are none of them public sends IPv4 through a translation, so where GET /hello
+// answered an IPv6 address it cannot say its public IPv4 one and answers nothing, UNAVAILABLE; it answers where /hello
+// gave its IPv4 address, where it holds a public IPv4 address of its own, and where it holds no IPv4 address at all.
+func TestExitAddressesTranslatedIpv4NeedsItsPublicIpv4(t *testing.T) {
+	pair := newTestRpcPair(t)
+	device := pair.add(nil, nil)
+	host := newTestExitAddressesHost(t, pair, device, nil)
+	cases := []struct {
+		name       string
+		interfaces []string
+		public     string
+		code       protocol.ErrorCode
+	}{
+		{name: "a translated IPv4 and an IPv6 answer", interfaces: []string{"192.168.1.20", "2001:db8::20"}, public: "2001:db8::20", code: protocol.ErrorCode_ERR_UNAVAILABLE},
+		{name: "a translated IPv4 and its IPv4 answer", interfaces: []string{"192.168.1.20", "2001:db8::20"}, public: "203.0.113.7", code: protocol.ErrorCode_ERR_OK},
+		{name: "a public IPv4 of its own", interfaces: []string{"198.51.100.23", "192.168.1.20", "2001:db8::20"}, public: "2001:db8::20", code: protocol.ErrorCode_ERR_OK},
+		{name: "no IPv4 at all", interfaces: []string{"127.0.0.1", "2001:db8::20"}, public: "2001:db8::20", code: protocol.ErrorCode_ERR_OK},
+	}
+	for _, c := range cases {
+		// past the kept address's age, so this case's /hello answers
+		host.clock.Advance(DefaultExitAddressesSettings().PublicAddressMaxAge)
+		host.set(func(host *testExitAddressesHost) {
+			host.interfaces = nil
+			for _, text := range c.interfaces {
+				host.interfaces = append(host.interfaces, netip.MustParseAddr(text))
+			}
+			host.public = netip.MustParseAddr(c.public)
+		})
+		if _, err := testAskExitAddresses(device, host); testExitAddressesCode(err) != c.code {
+			t.Errorf("%s: %v, want %v", c.name, err, c.code)
+		}
+	}
+}
+
 // The enumeration stops at the wire's bound: more answerable interface addresses than it carries answer none,
 // RESOURCE_EXHAUSTED, while the ones left out never count; a list that does not read is UNAVAILABLE.
 func TestExitAddressesEnumerationBounded(t *testing.T) {

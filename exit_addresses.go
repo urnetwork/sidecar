@@ -20,12 +20,15 @@
 //	        unspecified ones, which no build of connect's check judges public, and the public address it is reached by,
 //	        the address api's GET /hello saw this host's own request come from, kept PublicAddressMaxAge and asked again
 //	        after, one ask at a time. More interface addresses than the wire carries answer none rather than a list that
-//	        leaves some open (RESOURCE_EXHAUSTED), and a public address not known answers nothing (UNAVAILABLE)
+//	        leaves some open (RESOURCE_EXHAUSTED), and a public address not known, or not of the family it must be (below),
+//	        answers nothing (UNAVAILABLE)
 //
 // GET /hello carries no token, as connect's client strategy already asks it beside its requests, so api learns nothing
 // it did not see: the address of a request of this host's own, never stored or logged in the clear (I-13). It is the
-// address of whichever family api was reached over, so a dual-stack exit whose request left by IPv6 answers its IPv6
-// address, and its NAT's IPv4 address goes unasked.
+// address of whichever family api was reached over. An exit whose IPv4 interface addresses are none of them public
+// sends its IPv4 traffic through a translation whose address only an outside party sees, so where /hello answered an
+// IPv6 address it cannot say its public IPv4 one and answers nothing (UNAVAILABLE), closed, rather than leave that
+// address open to a hairpin; IPv6 is taken untranslated, its public address an interface address.
 //
 // Logs name no address (I-13), only codes.
 //
@@ -45,6 +48,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -266,11 +271,30 @@ func (self *ExitAddressesComponent) handle(ctx context.Context, request *Subprot
 		}
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Message: "the exit's public address is not known"}
 	}
+	if exitAddressesTranslatedIpv4(interfaces) && !public.Is4() {
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Message: "the exit's public IPv4 address is not known"}
+	}
 	result := &protocol.ExitAddressesResult{PublicAddresses: [][]byte{protocol.ExitAddressBytes(public)}}
 	for _, addr := range interfaces {
 		result.InterfaceAddresses = append(result.InterfaceAddresses, protocol.ExitAddressBytes(addr))
 	}
 	return proto.Marshal(result)
+}
+
+// Whether the host's IPv4 traffic leaves through a translation (the file header): it holds IPv4 interface addresses and
+// none of them is public, as connect's check, which the device's egress runs, judges it.
+func exitAddressesTranslatedIpv4(interfaces []netip.Addr) bool {
+	held := false
+	for _, addr := range interfaces {
+		if !addr.Is4() {
+			continue
+		}
+		if connect.SidecarEgressPublic(addr) {
+			return false
+		}
+		held = true
+	}
+	return held
 }
 
 // Whether rules serve an exit in force: an exit route's served row that is not draining (§17.6's rule 7). A draining
