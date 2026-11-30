@@ -16,15 +16,21 @@
 //	redis     its own instance, persistence off and outside every backup: the signer does not start unless the host
 //	          reports CONFIG GET save empty and appendonly no, the check the broker's {cmpa} instance also takes
 //	db        MG-S1 in its own database (schema.go, store.go)
+//	screen    the payee screen (SearchScreen, screen.go; SRCH-M13-05) over its lists (lists.go), which Sign runs before
+//	          it signs; a host may give its own (SearchSignerHost.Screen), as a test does
+//	float     the payer's float, refilled from the treasury through a SearchFloatFunder (float.go; SRCH-M13-06)
+//	egress    the host's HTTPS client, through which the lists and the funder are reached: with Base's sources, the
+//	          signer's only outbound calls. With none, no list fetches and no refill is made, both failing closed
 //	jobs      compute_search_settle and compute_search_watch (SRCH-M13-04), registered below as passes the engine's
-//	          runner schedules on the one host that holds the jobs' lock (engine_jobs.go); the screen's and the
-//	          float's are SRCH-M13-05's and -06's, which register from their own files
+//	          runner schedules on the one host that holds the jobs' lock (engine_jobs.go); compute_sanctions_list and
+//	          compute_search_float, SRCH-M13-05's and -06's, register from lists.go and float.go
 //	api       SearchSigner.Handler, POST /v1/sign, /v1/reports, /v1/reports/answers and /v1/day (api.go), registered
 //	          below on the engine's routes (engine_routes.go)
 //
 // D-CPHASE-9 keeps signing off in production until G-SRCH-parallel passes (SearchSignerSettings.Enabled), every sign
-// answering stopped; this is a draft against fakes and Base's documented JSON-RPC, unverified against the live
-// gateway and Base (compute-plan-adapters-before-commitment, QD-1233).
+// answering stopped; this is a draft against fakes, Base's documented JSON-RPC, OFAC's published SDN XML and Coinbase
+// Prime's documented withdrawal API, unverified against the live gateway, Base, OFAC and Coinbase
+// (compute-plan-adapters-before-commitment, QD-1233).
 //
 // Metrics, none naming a network, a nonce or a payee (§14.7): urnetwork_compute_signer_signs_total{outcome},
 // urnetwork_compute_signer_final_total{kind}, urnetwork_compute_signer_answers_total{answer},
@@ -94,7 +100,7 @@ func (self *SearchSignerRedisPersistence) Off() bool {
 	return !self.Snapshots && !self.AppendOnly
 }
 
-// The payee screen (SRCH-M13-05), which Sign runs before signing. nil refuses every sign lists_stale.
+// The payee screen, which Sign runs before signing: the signer's own SearchScreen (SRCH-M13-05), or a host's.
 type SearchSignerScreen interface {
 	// Whether payee is refused (listed, or, with fresh, not fresh), or lists_stale where the screen cannot say.
 	Check(ctx context.Context, payee sidecar.WebSearchAddress, fresh bool) (SearchSignerScreenAnswer, error)
@@ -114,8 +120,9 @@ const (
 
 // What a hosting process gives the signer. A nil seam fails closed.
 type SearchSignerHost struct {
-	// One of the block's own vault files, by name: the keys' file. nil, or a file that does not read, and the signer
-	// does not start.
+	// One of the block's own vault files, by name: the keys' file, and the float's credentials (float_coinbase.go).
+	// nil, or a keys' file that does not read, and the signer does not start; a credentials' file that does not read
+	// and no refill is made.
 	SecretFile func(name string) ([]byte, error)
 	// The newest verified compute policy (§5.4): ATTEST's fetcher on the block. nil, or one with no search line, and
 	// every sign answers stopped.
@@ -130,8 +137,19 @@ type SearchSignerHost struct {
 	// The Base sources the signer reads, Coinbase's CDP Node and Alchemy in production (SRCH-M13-04), each its own
 	// infrastructure. Fewer than the settings' AgreeingSourceCount and no block is ever final.
 	BaseSources []SearchBaseSource
-	// The payee screen (SRCH-M13-05). nil refuses every sign lists_stale.
+	// The payee screen Sign runs. nil: the signer's own, SearchScreen over its lists (SRCH-M13-05), which answers
+	// lists_stale until each list has fetched; a test gives its own.
 	Screen SearchSignerScreen
+	// The screen's lists (SRCH-M13-05). nil: the settings' ListSources, each fetched through Egress.
+	ListSources []SearchListSource
+	// The float's funder (SRCH-M13-06). nil: Coinbase's (float_coinbase.go), its credentials from the block's vault
+	// file searchsigner-refill.yml, reached through Egress; with no Egress, or a file that does not read, none, and
+	// every refill fails closed.
+	FloatFunder SearchFloatFunder
+	// The host's HTTPS client for the lists and the funder, which with Base's sources are the signer's only outbound
+	// calls (§21.5). nil: none, so no list fetches, every sign answering lists_stale once the lists age past their
+	// stop, and no refill is made.
+	Egress *http.Client
 	// nil: real time.
 	Clock sidecar.Clock
 	// nil: none.
@@ -159,11 +177,17 @@ type SearchSigner struct {
 	policy   func() *sidecar.ComputePolicy
 	store    searchSignerStore
 	tickets  *searchSignerTickets
-	screen   SearchSignerScreen
-	base     *SearchBaseReader
-	halt     *searchSignerHalt
-	rate     *searchSignerRate
-	watch    searchSignerWatchPositions
+	// the screen Sign runs: the host's, else searchScreen
+	screen SearchSignerScreen
+	// the signer's own screen over its lists, which compute_sanctions_list fetches (SRCH-M13-05)
+	searchScreen *SearchScreen
+	lists        []SearchListSource
+	// the float's refills and the day's check (SRCH-M13-06)
+	float *searchSignerFloat
+	base  *SearchBaseReader
+	halt  *searchSignerHalt
+	rate  *searchSignerRate
+	watch searchSignerWatchPositions
 	// Whether the finality cursor stands: no authorization is signed before it does, so none can settle in a block the
 	// cursor started past (settle.go).
 	cursorReady atomic.Bool
@@ -266,6 +290,10 @@ func NewSearchSigner(ctx context.Context, host *SearchSignerHost, settings *Sear
 	if err != nil {
 		return nil, err
 	}
+	lists, err := searchSignerListSources(host, settings)
+	if err != nil {
+		return nil, err
+	}
 
 	signerCtx, cancel := context.WithCancel(ctx)
 	self := &SearchSigner{
@@ -278,6 +306,7 @@ func NewSearchSigner(ctx context.Context, host *SearchSignerHost, settings *Sear
 		store:        store,
 		tickets:      &searchSignerTickets{redis: host.Redis, settings: settings},
 		screen:       host.Screen,
+		lists:        lists,
 		base:         base,
 		halt:         &searchSignerHalt{},
 		rate:         &searchSignerRate{window: settings.RateWindow, count: settings.RateWindowCount},
@@ -292,6 +321,11 @@ func NewSearchSigner(ctx context.Context, host *SearchSignerHost, settings *Sear
 	}
 	maxUnsettled := metrics.Gauge("urnetwork_compute_signer_max_unsettled_nano_usd", "the search signer's max_unsettled, in nano-USD")
 	maxUnsettled.Set(float64(settings.MaxUnsettledValue) * float64(settings.webSearch().AssetUnitNanoUsd))
+	self.searchScreen = newSearchScreen(self, metrics)
+	if self.screen == nil {
+		self.screen = self.searchScreen
+	}
+	self.float = newSearchSignerFloat(self, host, metrics)
 
 	stop, err := store.position(ctx, searchSignerCursorStop)
 	if err != nil {
@@ -310,6 +344,9 @@ func NewSearchSigner(ctx context.Context, host *SearchSignerHost, settings *Sear
 	if unsettled, err := store.unsettledValue(ctx); err == nil {
 		self.setUnsettled(unsettled)
 	}
+	// the screen starts from the lists the database holds; one that does not load answers lists_stale until a later
+	// check or fetch loads it
+	_ = self.searchScreen.reload(ctx)
 	return self, nil
 }
 

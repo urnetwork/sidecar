@@ -49,6 +49,12 @@ func testSettleSources(t testing.TB, base *computetest.FakeBase, settings *searc
 // first pass at the genesis block.
 func newTestSettleWorld(t testing.TB, start time.Time) *testSettleWorld {
 	t.Helper()
+	return newTestSettleWorldWith(t, start, nil)
+}
+
+// newTestSettleWorld's world with the world's options adjusted first, where adjust is given.
+func newTestSettleWorldWith(t testing.TB, start time.Time, adjust func(options *searchsigner.TestWorldOptions)) *testSettleWorld {
+	t.Helper()
 	self := &testSettleWorld{t: t, ctx: context.Background(), clock: sidecartest.NewFakeClock(start)}
 	base, err := computetest.NewFakeBase(&computetest.FakeBaseArgs{Clock: self.clock, Seed: "settle"})
 	if err != nil {
@@ -58,7 +64,7 @@ func newTestSettleWorld(t testing.TB, start time.Time) *testSettleWorld {
 	self.base = base
 	settings := searchsigner.DefaultSearchSignerSettings()
 	settings.Enabled = true
-	self.world = searchsigner.NewTestWorld(t, &searchsigner.TestWorldOptions{
+	options := &searchsigner.TestWorldOptions{
 		Settings: settings,
 		Asset:    sidecar.WebSearchAddress(base.Usdc()),
 		Network:  base.Network(),
@@ -66,7 +72,11 @@ func newTestSettleWorld(t testing.TB, start time.Time) *testSettleWorld {
 		Sources:  testSettleSources(t, base, settings),
 		Clock:    self.clock,
 		NoCursor: true,
-	})
+	}
+	if adjust != nil {
+		adjust(options)
+	}
+	self.world = searchsigner.NewTestWorld(t, options)
 	base.Fund(computetest.FakeEvmAddress(self.world.Payer()), big.NewInt(1_000_000_000))
 	self.facilitator = computetest.NewFakeEvmKey("settle", "facilitator")
 	self.stranger = computetest.NewFakeEvmKey("settle", "stranger")
