@@ -452,3 +452,27 @@ func TestDnsSignerServiceSignsNothingOnceItsContextEnds(t *testing.T) {
 		t.Errorf("signatures %v", signatures)
 	}
 }
+
+// A signer that drains reads not ready, takes no new connection, and its Close still unlinks its
+// socket.
+func TestDnsSignerServiceDrainsAndCloses(t *testing.T) {
+	socket := signerTestSocket(t)
+	settings := signerTestSettings(t, socket)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	keys := newEdgeTestKeys(t, edgeTestRoot, clock.Now())
+	service, _ := newSignerTestService(t, settings, clock, keys.zsk)
+	if status, _ := signerTestKey(t, signerTestHttp(t, socket)); status != http.StatusOK {
+		t.Fatalf("key %d", status)
+	}
+	service.Drain()
+	if service.Ready() {
+		t.Error("ready once drained")
+	}
+	if _, err := signerTestHttp(t, socket).Get("http://dnssigner/key"); err == nil {
+		t.Error("a drained signer took a new connection")
+	}
+	service.Close()
+	if _, err := os.Lstat(socket); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the socket after Close: %v", err)
+	}
+}

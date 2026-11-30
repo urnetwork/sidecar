@@ -73,6 +73,8 @@ type DnsSignerService struct {
 
 	stateLock sync.Mutex
 	closed    bool
+	// Set by Drain, and when the serve loop ends, which only a listener failing or a close ends.
+	stopped bool
 }
 
 // A signer for settings' roots, serving until ctx ends or Close. host needs Metrics; its Clock times
@@ -146,6 +148,7 @@ func NewDnsSignerService(ctx context.Context, host *sidecar.ServiceHost, setting
 	go func() {
 		defer self.serving.Done()
 		self.server.Serve(listener)
+		self.stop()
 	}()
 	context.AfterFunc(cancelCtx, func() {
 		self.server.Close()
@@ -266,16 +269,24 @@ func (self *DnsSignerService) serveSign(writer http.ResponseWriter, request *htt
 	writer.Write(body)
 }
 
-// Whether it has a key, holds its socket and has not been closed.
+// Whether it has a key and serves its socket: not once it drains, closes or its serve loop ends.
 func (self *DnsSignerService) Ready() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.local != nil && !self.closed && self.ctx.Err() == nil
+	return self.local != nil && !self.closed && !self.stopped && self.ctx.Err() == nil
+}
+
+// Marks it no longer serving.
+func (self *DnsSignerService) stop() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stopped = true
 }
 
 // Takes no new connection and returns once the requests in flight have answered, or signer.timeout_ms
 // has passed, past which none would still be waited for.
 func (self *DnsSignerService) Drain() {
+	self.stop()
 	shutdownCtx, cancel := context.WithCancel(self.ctx)
 	defer cancel()
 	stop := self.clock.AfterFunc(time.Duration(self.settings.Signer.TimeoutMilliseconds)*time.Millisecond, cancel)

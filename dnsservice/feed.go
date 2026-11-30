@@ -259,8 +259,9 @@ type dnsFeedRoot struct {
 	// The signer's key this loop last checked what it serves with, by dnsPublicKeyIdentity: empty
 	// before it read one, and always with the ZSK in this process.
 	keyIdentity string
-	// Closes at the signer's next key change after keyIdentity was read, cutting a poll or a wait short.
-	// nil, which never closes, with the ZSK in this process.
+	// Closes at the signer's next change after keyIdentity was read, a new key or the signer answering
+	// again after it was down, cutting a poll or a wait short. nil, which never closes, with the ZSK in
+	// this process.
 	keyChanged <-chan struct{}
 }
 
@@ -288,8 +289,8 @@ func (self *dnsFeedRoot) waitUntil(at time.Time) bool {
 	return self.parkUntil(sidecar.ClockAfterAt(self.loop.clock, at), at)
 }
 
-// Parks on timer, which fires at until, reading parked meanwhile, or until the signer's key changes,
-// which the next turn checks at once. False once the loop has ended.
+// Parks on timer, which fires at until, reading parked meanwhile, or until the signer reports a change,
+// which the next turn takes at once. False once the loop has ended.
 func (self *dnsFeedRoot) parkUntil(timer <-chan time.Time, until time.Time) bool {
 	self.park.Set(dnsFeedPark{parked: true, until: until})
 	defer self.park.Set(dnsFeedPark{})
@@ -337,7 +338,7 @@ func (self *dnsFeedRoot) recheck() {
 	}
 }
 
-// One long poll of the block, given up when the signer's key changes first, so a new key is checked
+// One long poll of the block, given up when the signer reports a change first, so a new key is checked
 // at once rather than at the end of a 25 s hold. interrupted reports a poll given up so.
 func (self *dnsFeedRoot) poll(after uint64) (answer *DnsFeedAnswer, interrupted bool, err error) {
 	pollCtx, cancel := context.WithCancel(self.loop.ctx)
@@ -386,7 +387,7 @@ func (self *dnsFeedRoot) run() {
 		}
 		answer, interrupted, err := self.poll(after)
 		if interrupted {
-			// the key changed: the next turn checks what serves with it, and polls again
+			// the signer changed: the next turn checks what serves with a new key, and polls again
 			continue
 		}
 		if err == nil {
