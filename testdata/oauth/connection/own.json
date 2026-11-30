@@ -1,0 +1,167 @@
+{
+  "format": 1,
+  "label": "notes",
+  "service": {
+    "id": "custom",
+    "definition": {
+      "id": "custom",
+      "name": "issuer.own.example",
+      "issuer": {
+        "url": "https://issuer.own.example",
+        "discovery": "explicit",
+        "endpoints": {
+          "authorization": "https://issuer.own.example/authorize",
+          "token": "https://issuer.own.example/token",
+          "revocation": "https://issuer.own.example/revoke",
+          "userinfo": "https://issuer.own.example/userinfo"
+        }
+      },
+      "hosts": [
+        "issuer.own.example"
+      ],
+      "clients": [
+        {
+          "platform": "desktop",
+          "client_id": "own-client",
+          "redirect": {
+            "kind": "loopback",
+            "path": "/cb/custom"
+          }
+        }
+      ],
+      "binding": "per_client",
+      "offline": {
+        "kind": "scope",
+        "scope": "offline_access"
+      },
+      "identity": {
+        "scopes": [
+          "openid"
+        ],
+        "claim": "sub"
+      },
+      "features": [
+        {
+          "name": "access",
+          "scopes": [
+            "notes.read",
+            "notes.write"
+          ],
+          "tools": [],
+          "words": [
+            {
+              "locale": "en",
+              "text": "Call notes.own.example as you, with the scopes notes.read notes.write"
+            }
+          ]
+        }
+      ],
+      "api_hosts": {
+        "hosts": [
+          "notes.own.example"
+        ],
+        "default": "notes.own.example"
+      },
+      "rules": [],
+      "mask": [],
+      "rotation": {
+        "kind": "strict"
+      },
+      "revocation": {
+        "kind": "rfc7009"
+      },
+      "model_rule": "any",
+      "egress": "auto",
+      "disclosure": "connect:custom"
+    }
+  },
+  "issuer": {
+    "iss": "https://issuer.own.example",
+    "endpoints": {
+      "authorization": "https://issuer.own.example/authorize",
+      "token": "https://issuer.own.example/token",
+      "revocation": "https://issuer.own.example/revoke",
+      "userinfo": "https://issuer.own.example/userinfo"
+    }
+  },
+  "account": {
+    "name": "person"
+  },
+  "subject": "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b",
+  "features": [
+    {
+      "name": "access",
+      "on": true
+    }
+  ],
+  "scopes": [
+    "notes.read",
+    "notes.write"
+  ],
+  "api_hosts": [
+    "notes.own.example"
+  ],
+  "tokens": [
+    {
+      "platform": "any",
+      "client_id": "own-client",
+      "refresh_token": {
+        "purpose": "connection/refresh_token/own-client",
+        "platform": "any",
+        "entries": [
+          {
+            "sidecar_id": "a3c432a3-f9ed-1642-9c53-4a0abd359c00",
+            "reader_key_sha256": "ababababababababababababababababcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "reader_key_not_after_ms": 1800000000000,
+            "sealed": "SzJDC4AZwfOvF+uD2WFWWI5PVjW8AY2a+QkrFHNgc0E56iINRpFmhHWBKcd1XP0jBp0H5B2qW9ptxQua31VM8jY61bdhiaU1Q7c7EwikIHoXARdxsd+OsJGkZdZrZrWMCnBf3C5DmbY+TsAk6QxYDrUjUbEjW4fWpgU2XiZ4kri+fu4WZUOUsbv/IrMgB3az128ZRRwf1J6L7egE7HDT7oGvWPRHflOuK0oNsOW6Utx2pwSBVhCcyx2ajtFxUSFLvOw0PlBnbvd2uun9gS9/2nnC7S3CxB3OA1eigEci0SBPy6XgQ157dIO21iX7NS1jL8y3VtjGO/ay2GGEiNeOIHd2+EwnxkIDbmKIRBKjLTgcqXj7y4vrd6xvVxwO2IKm561IlKU3F3+Fx0fZxrSNCOkdTMFPpGv+gHRrJxCh7SVbLhLGLmu4yGTmESed8Vk8R+vIU2bnvCkWK7XHrziJpyADJROl5R5kr/mFSnPJdA3I+DZ6RaBaWnyHNP+JYc6RM09E5V2rUHQotrDgox4UjCzFNto1OjmqOU4awkKzoA4BHlBfT/MC9wNau5x0HK1cICWq2ZS+gWvF7GQJXGO4fy7nbJGc5jcK0u9kgLUMdRwD9RDn8UGu3tTmSjSPxdvV+kCDJCZlwww/RnL9PEqmXo5GjdQqbXVEG3F77Pp0PU+fjFt1T9Z0sXFGqlBI1Yndz8DjCDP66kZpop1IMPbQyYf95XM4nWKtbjxoXj3exd7SaGJM8ZWFTEfBNJg7I1qg7gTgGcoUp9RXDA4qgXC9WeU152CI7Z6avo2ah3FK0xH/fDUebC1fotCM6gykzqlfq8wl3WJgaLTgxCvzODlwzNJTC8ncSf3NYMM/Noz/3v0Lbw7xCrz18S0uSr77A8SlEitrsey987uNcJnrD27X+UkmqMU/TgsxtttrrBchvuMGq3WdSI9zTsJOjfZnJuL+29G2vLPv+NFLy2LtismmIj1b4ISt/ZSSQ6lx6C4Y881hpnsWM/zPnmsfjm9U64q6qXu8WZ4UmN3LSdTFePC+iPuUB8aYaQGbj39TG3glACOrFjHZgplhdL6Tg5b2TGyBmyYDhxAWY8D49HCNI0EzVYK5OiyERUesZHJ3kYw7VnjBB0LOv/gxrGnBaKAdUwz+7qpIXWUE0PEUntAFmzmVtO3mTfZGlEmesmNdlVEz/tOnxUQ7Ciel/SrbZGgJyncck1nBwPDFe/bBpkmQW5q4HJU9yo3l51AB7uvy+nTpPQeqbVY9k5dKBv9MWKyDaFCIeLckA4Eq7UjHDBKD+/rplrKMGmlxxEH2Wy0rVytUtm9ehQbM38jHx8H7do+zhwF54dyBi1CIJLb7JCBvMiNYK3VhpvgQ+Dn8RlaIyCCZmXRXKgoD0PSLefhPwhKDAcxTybDTysf4FO1lssOB/+TyYityaqUswVanzdOhWfqddSGxDBRWuVklNjtU9BkdlPcuoYQR7m1KWdiC2SSZG7Yl3qe1jxLEU5+zzKr+8df2EqKZCDMynuRdm2D8QBqFDWJuCh5HUFzo5r03zi+Gwvys8wxuc9m0uJIiZrK+jGVqJEEqQ/I+BUPue14l8qVy36v3"
+          }
+        ]
+      },
+      "issued_ms": 1790000000000,
+      "generation": 12,
+      "scopes": [
+        "notes.read",
+        "notes.write"
+      ]
+    }
+  ],
+  "client_secret": {
+    "purpose": "connection/client_secret/own-client",
+    "platform": "any",
+    "entries": [
+      {
+        "sidecar_id": "a3c432a3-f9ed-1642-9c53-4a0abd359c00",
+        "reader_key_sha256": "ababababababababababababababababcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "reader_key_not_after_ms": 1800000000000,
+        "sealed": "HCN5rj1vOPiucE+8uZhK5gZF6HdCJdqBU8tdje5/ZB73ZS5PQrUKnO7JQQaiHWcfEfB8lu/VtiJcHWlNuF2U0LOQx/Cpt9OMqW0cCZiR/ymrHVzyajw3Qoj7Ngl/8pJlqx4vPRiTepEW7w8xNUX/BDOshw1xRGN/Zw+oMwYsT9qHwhwVP3yQQlSxT2JsrRPRnwOL5Qep988TILB3P4/pO+bO93WnBExKmwDYy2xOMwxE8LYZq2OCIu3zUMG5XF8gOST3D2wtG2s9+eHDbXo1Y/iyBq8snF05QdoF78TWHOX/0OMLEIocmQfMHledkT90pxH/RQte7Fylt5fqCq+TFJnebgTFAhbGwjeIMgLV/tgdecUVnQQmjmd0ZhHkJ/7+x1yfMAPV/J/CWABC8DA23rjCm9X5Aszfw5+DYysZDwSSD3CFkID+FmqaD1WgNy2069O0zVvvKD7ZiwEm5T1hV1EgWyk9BxY8fhLcvUkRLwgM37vbNbo1lE83xgrDR74wEC1ibOw3q5bCAVNJQBAFAxSldQ4FtFths6E8c8G4+3f3ItZvq1hBBXFQ0CdqjH6jwpktjKMDNzDiJDtXrHmpIMVXqvVmhWEku/ZMFWg7nHv17FaSo93CZGM2sPPvFbCj6fPfxrCsuWgSaBNe2TbODxZ5O+4p9aXL8svqSqDmrNEiWdXERJdXVGpHm+8WYxpKS//pez1lPpQthH0Lw6YIoyk97hcexdis8Z0ZtXI8ng6xUuyww95SyDaZyDe3ayqR8r86/10AXb8W8JbscM9LWpJYucSXKJBCKZnYLsJnFK1rgDhGcnDmrQWuTHYGE63I7FzrXakz79gm7DA49jMDga1dQgrrqdXUrNjObKzqGng1RwPW7MCRFhLn/UEmlSsKdXUtjzRbqQ2r+d66Z92WdMMZdYb7yl1gyhc7Wla13fluLuwVeCzDfzxZ19QIgjFEH2RvdX3GBptFNdT0yT6y8HbszerkfR8OH9Pa+WuOg1XvTRPN9Fu3g31kOQsx37olK+toGthZp4ev0fXqZMzGaZl1IzAkjwnp7rRuX661y2Le5b3uKTTQCB6YRe9ic8hULcwcOFkAMSu8bfaF6IYlzPmDELYzOcApOtf/1TvvID9P11Qs0F+c0qvKgdczchpvVeU3bb1p0Qgn3fgI/VRiXaynYrwPH1sv7fzvqRd1jOGFYCxsoAIU42Ln1m/PjVsTi74RrrqxNWL+WmrPmbgoT3MCJBFEfA7PPicG/aY8RTe9y7+kNLINfmMOqNK2jQoMDjNHBilmpOfsfoF14pX1C1OhPcpGDtv3kddlZhpuBrtUOXn0DopHmEXBh/V46MOuoVWK2yfgFRmdfxj/WnmclDRsxi6j5qRiQgZXu18ES7vuje8fGZ6AStiHwudim9TsATRi0pGrCQR+nuBdin8aOxZWEYdfXldZuV8QsafW0SSuGAma4qd2eoewqH5TRI4Tu56xzrrkdJH8decGempweXJHR0gL96YhRqd2boIl4xzogcyP2z62MXwvZBLw00uZI/z0rBKAhJ54Ll4gdTrGg/IXuH3lu3jQ"
+      }
+    ]
+  },
+  "egress": "auto",
+  "exit": {
+    "client_id": "81b5e708-4d9a-df2a-97a9-8d6f2f0ed3dc",
+    "country": "NZ",
+    "chosen_ms": 1790000000000,
+    "changes": [
+      {
+        "at_ms": 1790000000000,
+        "reason": "unanswered"
+      }
+    ]
+  },
+  "generic": true,
+  "state": "active",
+  "refresh": {
+    "attempt_id": "lFllyEPXwua7rQPIqtkHPQ==",
+    "sidecar_id": "a3c432a3-f9ed-1642-9c53-4a0abd359c00",
+    "client_id": "own-client",
+    "generation": 12,
+    "at_ms": 1790000100000
+  },
+  "saved": {
+    "connected_by": "a3c432a3-f9ed-1642-9c53-4a0abd359c00",
+    "connected_at_ms": 1780000000000,
+    "written_by": "9e1e2bd2-2b94-d955-9eef-64cf5fdb8406",
+    "written_at_ms": 1790000000000
+  }
+}

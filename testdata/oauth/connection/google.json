@@ -1,0 +1,110 @@
+{
+  "format": 1,
+  "label": "personal",
+  "service": {
+    "id": "google",
+    "policy_version": 7
+  },
+  "issuer": {
+    "iss": "https://accounts.google.com",
+    "endpoints": {
+      "authorization": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token": "https://oauth2.googleapis.com/token",
+      "revocation": "https://oauth2.googleapis.com/revoke",
+      "userinfo": "https://openidconnect.googleapis.com/v1/userinfo"
+    }
+  },
+  "account": {
+    "name": "person@example.com"
+  },
+  "subject": "109876543210987654321",
+  "features": [
+    {
+      "name": "calendar",
+      "on": true
+    }
+  ],
+  "scopes": [
+    "openid",
+    "email",
+    "https://www.googleapis.com/auth/calendar.events.owned",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+  ],
+  "api_hosts": [
+    "www.googleapis.com"
+  ],
+  "tokens": [
+    {
+      "platform": "desktop",
+      "client_id": "000000000000-staging-desktop.apps.googleusercontent.com",
+      "refresh_token": {
+        "purpose": "connection/refresh_token/000000000000-staging-desktop.apps.googleusercontent.com",
+        "platform": "desktop",
+        "entries": [
+          {
+            "sidecar_id": "9e1e2bd2-2b94-d955-9eef-64cf5fdb8406",
+            "reader_key_sha256": "ababababababababababababababababcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "reader_key_not_after_ms": 1800000000000,
+            "sealed": "rARsKUctjcgdEeD4tsp889N98P+e+xSQYUodcYorWUbwcuj6uzvIbviUBIsH3j6XHRVTb9gXQfGENBHlaqWEHIaeycFu2GukbW9180qHeSt/E8ozXBATxerk9cq6MkxzodiGhZtDYS70DKVRCCGp07zLLYKxesKuxQLI9WxjSnX5SzXHahOkhI0XzNKBWmMstY1PJXYBCQ24JsaHmg3rZ07u8VCbvacFbZoPXOFXrtk55lTORkuElL+yl015TNiO1DY5KwLy5K6+D01qMzOD34tMRdT7ZKTpBrxUXRsrvAUnKW99faGD74iYcAAH15Hw/RCJMJ9B8UNdu1sY2nkdfmQz8+WEfVEe6DcZXUnLv1gCIcRrtD6eJY62B6U6ivdxwGPEr55FZAKe9d9FPZZCa+llA8UZTBvEXHxGAkvixf7gbpQLKX4VinJjFqqhxKmRZl3N75AxcrxEFevDOHX1Ve3RRmlniqGUaLgZIRVZrR5RNdAWDNochstlspggMZs61+w5cB+wu7jsUelP20aJEkWs/xEflhg5gILLZK278UtaqQsaV4eY3Rw05oKFgR91HWNkChXUB79bdlpq8Jd8H6m3wIYhzQP73N+RCuUYWjW55gNBrnrUh3D5TWqbhIFAwb88l3ccj4CFzjoK5mok4HFrcJqEErBOuDBC9SZAcNY15ucEtYkHM8nT/d8/1LEfGnmbvgJm3o6ZQ42krxIcl+Sl/eXhhKYAqy2GlWJzvryEYlO4Ebi1rd+RVLdL9ejt8EDdjVchJYpX2JurFvllkVgoqcHIXosAs8zNBeGIHWQHJ70+mb5Jt24XFjXQS00/ipm40Hy6iP3sJ9CMzvOCToQk/u/q95bPeUYtPfIpC82479/67pD2lwmTuW/I5GMlgFiLCbSYG1g+wlXX61bDQuY/XviByOsrlQSYpWgOC1evGyGqxm1JpuBikPQ9mqTIUN+rOpEDYf1bfDlZ2gSEM84jUP41m1HeX5yejs+gMbEjZ58OUqQiCgbHcw+HzXRtSyb2WCn6AsxvJiHg2DQ/v4mNZGLr3g0l19NYfccB222YAqOzNRFbSDWAxFwWiZ6yTO0ubOH7sFCV55SW1CVvFWuCGcddPVKbxbm1jidpwMZPYV7vtPQWeMysNdeyjysTjeMWlV2zU65RFXPxiF/9Io8gzgK3auOy23quIT1H1IMIuwvGUh9LjyIn58FiPDE9ek4G0769WS+H+ZVu1PudtM49LhfP4JCjwyDvsS47cJyuRDhCXSjjORe3ZQD6YnS4KSvB3VMG4NJeUUeCl9gwlI4/lqim1uEPDIYIWFKHTKGEmjxWYELdC1N+xaD6xUjw6g+wtxdh3TVFxFAA4BuuT07/3Kyf7aoQuxErUhvcSkx0Y5d516DH+MPhSgiBrmX9POce31ZAhlUgRaayuZ8UhHkrtiR83mVLokoyWppdqHIDhniFmo3SiHWoJceyn6nFVI6U8JRQQVIgQYCUmpl9Xbf4jT3oUl8MnZ+M0oTwsuEkBGP9fB1os5VdnVbhkU4ugyCdg6s8Uy+5hPvhxjEuazKbVp+D/7cctjhaKc6dAHOHkAs3SG2XbGHTRntbn45KK1F/igCkLVqBNUNaTozcpjZqNG5ufrjCuqYLWGcIw+u3jWwbTl9Z"
+          },
+          {
+            "sidecar_id": "a3c432a3-f9ed-1642-9c53-4a0abd359c00",
+            "reader_key_sha256": "ababababababababababababababababcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "reader_key_not_after_ms": 1800000000000,
+            "sealed": "hxEt7MlepmXBRFUUgvEpvOD8+KWzhoOH2E7jwtb1LGIzEvG3o934pFGbPa9WLIXe1MeKuHLPI7iI4E57Ykjjd5G/0Yr66KVv3A6hh/8Wi13Sn7H3oVqZrQZo1kc6IX8ZESMuow1Nuh0c7GIMOLLIe8Iz9THnSeJ0Ly77J5i+C8MOO0ZrBMR5XBp9Jbs8uOsDW7whhS/hVpdnmprs4whCAmCZCxMXNguoXE6jEzgndGST3Lp3ss0V5jjF4/RPQuszmItiCzxGR3RJ6ilKCkln668wWxW14m55MCbpi3+03QFj9ZyJ5GPCa4PrxF7Vs5PYF+6/avpq7z7UGPWVO3U9PXCXwVwmp9zG+h9wru9sMMStSuMaDdIo+KMa0mELBEj+qRkey1H1lQ6RGPyncg+qjGJgJQn9BQbXi5SQMbJsBPbhmUxaHxJBwnMjBrs8mlGCHwegtbmqjJEyVuPhEOgqkibfch75qB9O0VVRAdyQT9a7HUcAKNGD4m5c4iDMazW8dyu5w0z/xGWpSDQt2L/DnsyJff/Sq1Ic08iOzAsZqA2g6x9vzg5Z4D/zk+miYNTWbbRiJmBgHLKgyspoPikY1ha96K41jLgxd4LhLvT5cIwZd9BSTUIj4SGvkqYCmjyZkA530MkJ3iKtUhbE6Vr006PBeUDTUPl8oenPB/ZoWmROljbQozorcXSx4VzVqcc0BqUlf0fDE/oaZPa92O1cOL4DFiTgJfkD8+P7Y99GXgZqEc+9jzkfIz3y1IW85vlrX8U65TKokjALDtJYdSiEEpnDr2QQNaC+t9FLiGeNvGA52RAzjGYP0ZGLpGcc1Na/2GJ0vllhRGzxpVkNvFEst44Lgt/A263Xm5Az014yLzOb4RcdKvJCvg3O9OvVpPPBkFBerTeTs62YttASD8BYGmPQgTw5Hg4rR1zwz3hNzD3Ti+EZ0ruAZFLsLspt1acgNZwJou5ntrlVanCQTC3DenCQFVpDSnzzb3xCwOeYo9MafhnPt9T9VZzmYnrjhvP2QjY7LRmUrCI30CneRa+2GJ3dcLVBHOgQRWj+x7iODeC7lTJyZuCFCc3dOwAZt5vcXqohtW6d0kS0moj5XZSnx+7L7GimFQIj1QoKpRYzIeQQWdRTGnTW6L52vtvufqRORgRVeE/sgbRygOPAhfU+os8zEJBvYMUNgdjIKvm0K0mQbRZOfTAiCpUlPy4rzfpbqJ8rRzhO0j9VAYtOsOK2OGF+sYShHSgTMYiJwSpGTAgHQFhDxHXX5Y6ZLdDOxcvymTgc3jR5br+FV/sZgF6U9QNqz3osQDy40ZO/IWEUL5Xn0xWuYb2VNErSALyOoos9toTFO33ey7pN89n9AMwqqwob1UwKmY24aGh3+/KlkLp5yIE3+pBpaqXkLq0DVXRf+ZZJ0AwOAwdQBujbjVkXPQAahoWfTC/mifELUsjHFO7dCN2tnjGmFg+WpPDESOFwTB634I6NyCVLO+2f/3IBC9DCGpSArvP9tQLkkrtB2uY9iNEa5MKQs+ulN32KRApNe7MfUNLOJhRDZBgn3WPSf/aJEggPN6gpa/ZTGivEGMc0gBNV8Mp3oxK9UCIZ7tPxROS4PvxwxXSwdlwP05BrHJHPIVMFY/AYgrvP8It7KZ+XyeSwzRgu"
+          }
+        ]
+      },
+      "issued_ms": 1780000000000,
+      "generation": 2,
+      "scopes": [
+        "openid",
+        "email",
+        "https://www.googleapis.com/auth/calendar.events.owned",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+      ]
+    },
+    {
+      "platform": "ios",
+      "client_id": "000000000000-staging-ios.apps.googleusercontent.com",
+      "refresh_token": {
+        "purpose": "connection/refresh_token/000000000000-staging-ios.apps.googleusercontent.com",
+        "platform": "ios",
+        "entries": [
+          {
+            "sidecar_id": "87b122d1-76a5-4ddf-7b0d-de5832abbb3a",
+            "reader_key_sha256": "ababababababababababababababababcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "reader_key_not_after_ms": 1800000000000,
+            "sealed": "ig8lCNWkoT4TJ/iiNbUVGju82qVorg9KlHd1rY3WiypT7G7iA3t1C1fsNxQsL46CLQHpjNkI28e0Xj1LnJp/Rv71NR+KVGkHrVklFd2/BWAI87tBPYvOXJlx8qdSG/bzbdt2pqrNPajlsSJZTuCU9moYPk6gMX+6mdxb6Mn1JTdQGovX/Z0oZ10SFr+1JVenvsCfHOTPwpJSvWv7Y5wJb1pVWYu1qWIuaA21rbUSzYSV3+DYjfpIhmX33bEhQbOHxlDNTfTpIYuDC3Ld2C6f9GxVVB+bEzxRKC3WSXqx4AFuvNFICi01ytoDL5CkECAWp1Sn6q2Sj4FIxsk5nzi/WwH4OfdirbZSsb2bcMNTMzEgrqgkOHAM9C6+d4LLQ84TlAVB/K4ifiikNbER8kiArQxn9v4SIJKSmZiorwIk4oAhR8gZfnnTcCXTrFVZB7D7+KEI1Z9mySudnrsG5IkC1CGmeRlVOySqi3NTP2zu7OoeIpP3RmDndCSo2nmimchAn4vEBmDQqzxJ/PXLoAMgGX9GnhiANK+Dwu1RScM6T7eRAY9/Gga0ZqcQN9UC/2Mn+8VVjRrysa61o9UTKZK92AHjSPdH6fsV0FPa0SL6hb4AXQbTkZ9fHeqkwYAb8DcvORNRrNC3nuKOCfK6TVE3iK5IREkxoInds/05uqRA/qI+4q0764re7tOOXp7duoVcqI1k2igckYSmft4iH2mKBLPpcpgIa7udrSOBnmpgJsxCpBQxd94MU+VJmVaqimtCKpCsFO799WOWk3eJ58LCIAR8rvCZHi1kqj2VgsPpbe6xkoMI/ggrwierMc2H9Q/RU9f4L7ZskyUt/TQJKCz0WrunnfubRFRlMsZ1jHMa2ifm5db0f38I3R1PBcBRFQI7Y70u0SpsxxUtBNIly46WSL1TO0j9uo5H1RJIRuL6QDir3VqP95sUAzlo1/yuOwGILgBy0XXK2+eqQa6TSzgN+krg5PzydyK1CPqDkUFxCR7ZISaNXjLlx7zdIk0ymUTkOvynl8wk27cgSjFVbsuZ363LxGUIZ7Vk3x8QGrkzKcJ/DnJL9fq5DOr/U5kvc59Np7bJb1MeMH0QwijV75ZUwlFdJU7KtCnruspFFQok1XjZQwP5CFR6TRmlt7vM7ZAieiimP66rrP5maKHLGp/vn6iNcqb8sD0zT8y59VthF+9jehv2NJSyIw4iNKAa+/ToFjtkPGyTXHXN6T+rEDbuHGc3PHQcBF96yePdB8HiaeaQtKoOVFWMwg5DVSUE0nuzbtltXUeci7CkqfFar8xLHF3H1lKbUidFgiYmqApnB5dtdeH4GGJKTP8zgxdGLkHwX5wsecG/yVGPB4Gr+yfMhSAsyQYdvaLZXQ6b0qqu8qhRjNiTkF5a6fK1zL3UweaGDp3KpTu+sYuc3lrS0VJckxdP2uyutsvPe9tmfxI7okWUWZgq7YtD5cvzCTVpefs50rNXA76p2QOrEkXObOkQzvzPNNT9tM5xKuy288esRTsKIQgGaMP0qKK2AbuY3lXeEWnywrlK1L/bnrA0yb1TSGMs43N1gzhXUj6DqpJpDE48HWnkAqV5mZACzmt0bATG0n8kIANBIXgqn/8wi+O5QAqqfNWCsdtCxhH8KJdlcF0GqjpuXGcR"
+          }
+        ]
+      },
+      "issued_ms": 1785000000000,
+      "generation": 1,
+      "scopes": [
+        "openid",
+        "email"
+      ]
+    }
+  ],
+  "egress": "auto",
+  "exit": {
+    "client_id": "81b5e708-4d9a-df2a-97a9-8d6f2f0ed3dc",
+    "country": "NZ",
+    "chosen_ms": 1790000000000,
+    "changes": [
+      {
+        "at_ms": 1790000000000,
+        "reason": "unanswered"
+      }
+    ]
+  },
+  "generic": true,
+  "state": "active",
+  "saved": {
+    "connected_by": "a3c432a3-f9ed-1642-9c53-4a0abd359c00",
+    "connected_at_ms": 1780000000000,
+    "written_by": "9e1e2bd2-2b94-d955-9eef-64cf5fdb8406",
+    "written_at_ms": 1790000000000
+  }
+}
