@@ -410,8 +410,8 @@ func calendarLinkIcsAddress(address []byte, settings *CalendarSettings) ([]byte,
 	}
 	parsed.Scheme = calendarLinkHttpsScheme
 	parsed.Host = strings.ToLower(parsed.Host)
-	clear := &url.URL{Scheme: calendarLinkHttpsScheme, Host: parsed.Host}
-	return []byte(parsed.String()), clear.String(), nil
+	clearUrl := &url.URL{Scheme: calendarLinkHttpsScheme, Host: parsed.Host}
+	return []byte(parsed.String()), clearUrl.String(), nil
 }
 
 // Registers link.json as a record the keeper keeps the sealed entries of (oauth_seal_ask.go).

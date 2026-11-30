@@ -24,9 +24,12 @@
 // LinkWriteRetryCount times. No Harness tool, MCP tool or agent reaches Save, SetDefault or Remove: they take the
 // person's confirmation, which only ur's /dev/tty prompt and the apps' UI give (MAILCAL-M13-04).
 //
-// A secret reaches no error, log line or event here, and testHookSecret sees it at each seal and open. Barriers:
-// calendar_link.write.before and .after around each conditional write, keyed by the repo's id. Safe for concurrent
-// use: writeLock makes one change of links at a time on this device, held across its I/O; reads take no lock.
+// A secret reaches no error, log line or event here, and testHookSecret sees it at each seal and open. While a call
+// holds a link opened, from Open until its Clear, the secret is in the daemon's secret matcher (ComputeCustodySource,
+// §2.5, CONTRACTS C-41), so no tool result of the call carries it; once cleared it is no longer held anywhere, as
+// §23.6's In use row asks. Barriers: calendar_link.write.before and .after around each conditional write, keyed by the
+// repo's id. Safe for concurrent use: writeLock makes one change of links at a time on this device, held across its
+// I/O; openedLock guards the opened links, never across I/O; reads take no lock. Order: writeLock, then openedLock.
 
 package sidecar
 
@@ -102,6 +105,12 @@ type CalendarLinkStore struct {
 
 	// one change of links at a time on this device, held across its I/O
 	writeLock sync.Mutex
+
+	// the links opened and not yet cleared, whose secrets the matcher holds
+	openedLock sync.Mutex
+	opened     map[*CalendarLinkOpened]bool
+	// removes the store's registration with its Sidecar's matcher; nil for none
+	unregisterCustody func()
 }
 
 // A store over args.
@@ -133,7 +142,28 @@ func newCalendarLinkStore(args *calendarLinkStoreArgs) (*CalendarLinkStore, erro
 		log:      log,
 		poke:     poke,
 		random:   random,
+		opened:   map[*CalendarLinkOpened]bool{},
 	}, nil
+}
+
+// See ComputeCustodySource: a copy of each secret a call holds opened now, none where none is.
+func (self *CalendarLinkStore) CustodyCredentials(ctx context.Context) ([][]byte, error) {
+	self.openedLock.Lock()
+	defer self.openedLock.Unlock()
+	credentials := [][]byte{}
+	for opened := range self.opened {
+		if 0 < len(opened.secret) {
+			credentials = append(credentials, slices.Clone(opened.secret))
+		}
+	}
+	return credentials, nil
+}
+
+// Ends the store's registration with its Sidecar's matcher, as the Sidecar ends.
+func (self *CalendarLinkStore) close() {
+	if self.unregisterCustody != nil {
+		self.unregisterCustody()
+	}
 }
 
 // One link as the store found it: its repo id, which names it for good (§23.6's Its identity), the record and the path
@@ -332,11 +362,11 @@ func (self *CalendarLinkStore) draft(args *CalendarLinkSaveArgs) (*CalendarLink,
 		if args.Url != "" {
 			return nil, nil, refuse("an ics address goes in the secret, never the URL")
 		}
-		address, clear, err := calendarLinkIcsAddress(args.Secret, self.settings)
+		address, clearUrl, err := calendarLinkIcsAddress(args.Secret, self.settings)
 		if err != nil {
 			return nil, nil, err
 		}
-		link.Url = clear
+		link.Url = clearUrl
 		value = address
 	case CalendarLinkFormGoogle, CalendarLinkFormMicrosoft:
 		if len(args.Secret) != 0 {
@@ -606,6 +636,8 @@ type CalendarLinkOpened struct {
 	RepoId Id
 	Link   *CalendarLink
 	secret []byte
+	// the store whose matcher source holds the secret until Clear; nil once cleared or for a link with no secret
+	store *CalendarLinkStore
 }
 
 // caldav's app password, or ics's whole address; nil for the OAuth forms, whose tokens are their connection's.
@@ -613,8 +645,16 @@ func (self *CalendarLinkOpened) Secret() []byte {
 	return self.secret
 }
 
-// Zeroes the secret; the opened link holds none after.
+// Zeroes the secret and takes it out of the matcher; the opened link holds none after.
 func (self *CalendarLinkOpened) Clear() {
+	if store := self.store; store != nil {
+		func() {
+			store.openedLock.Lock()
+			defer store.openedLock.Unlock()
+			delete(store.opened, self)
+		}()
+		self.store = nil
+	}
 	clear(self.secret)
 	self.secret = nil
 }
@@ -654,12 +694,18 @@ func (self *CalendarLinkStore) Open(ctx context.Context, repoId Id) (*CalendarLi
 	}
 	opened.Link = link
 	opened.secret = value
+	opened.store = self
+	func() {
+		self.openedLock.Lock()
+		defer self.openedLock.Unlock()
+		self.opened[opened] = true
+	}()
 	return opened, nil
 }
 
 // Registers the store, which every Sidecar on a compute leg then constructs.
 func init() {
-	registerComputeComponent(calendarLinkComponentName, newSidecarCalendarLinkStore, nil)
+	registerComputeComponent(calendarLinkComponentName, newSidecarCalendarLinkStore, (*CalendarLinkStore).close)
 }
 
 // The store over sidecar's own DeviceSealer, with the keeper's seal settings, and its evs. Reads nothing of the network
@@ -673,7 +719,7 @@ func newSidecarCalendarLinkStore(sidecar *Sidecar) (*CalendarLinkStore, error) {
 	if sidecar.settings != nil {
 		settings = sidecar.settings.Calendar
 	}
-	return newCalendarLinkStore(&calendarLinkStoreArgs{
+	store, err := newCalendarLinkStore(&calendarLinkStoreArgs{
 		Sealer:   sealer,
 		Repos:    &calendarLinkSidecarRepos{deviceSealSidecarStore: deviceSealSidecarStore{sidecar: sidecar}},
 		Settings: settings,
@@ -685,6 +731,16 @@ func newSidecarCalendarLinkStore(sidecar *Sidecar) (*CalendarLinkStore, error) {
 			}
 		},
 	})
+	if err != nil {
+		return nil, err
+	}
+	// with no place in the matcher a link's secret could reach a tool result, so the store does not construct
+	unregister, err := sidecar.RegisterComputeCustody(ComputeCustodyKindCalendarLinkSecret, store)
+	if err != nil {
+		return nil, err
+	}
+	store.unregisterCustody = unregister
+	return store, nil
 }
 
 // This Sidecar's calendar links (§23.6), or an error wrapping ErrComputeComponentUnavailable that says why there are

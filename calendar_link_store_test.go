@@ -716,3 +716,74 @@ func TestCalendarLinkStoreRefusals(t *testing.T) {
 		t.Fatal("a refused save made a repo")
 	}
 }
+
+// A link's secret is in the matcher's source while a call holds it opened, and out of it once the call clears it: two
+// opened at once are both held, and a link with no secret of its own adds none.
+func TestCalendarLinkOpenedSecretsInCustody(t *testing.T) {
+	world := newTestDeviceSealWorld(t)
+	ctx := context.Background()
+	member := NewId()
+	desktop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	held := func() []string {
+		t.Helper()
+		credentials, err := desktop.store.CustodyCredentials(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts := []string{}
+		for _, credential := range credentials {
+			texts = append(texts, string(credential))
+		}
+		slices.Sort(texts)
+		return texts
+	}
+	personal, err := desktop.store.Save(ctx, testCalendarLinkCaldavArgs("personal", "custody app password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	holidays, err := desktop.store.Save(ctx, testCalendarLinkIcsArgs("holidays", "https://feeds.calendar.example/custody-feed/basic.ics"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := held(); len(got) != 0 {
+		t.Fatalf("held %q before any open", got)
+	}
+	first, err := desktop.store.Open(ctx, personal.RepoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := desktop.store.Open(ctx, holidays.RepoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := held(); !slices.Equal(got, []string{"custody app password", "https://feeds.calendar.example/custody-feed/basic.ics"}) {
+		t.Fatalf("held %q while two calls hold their links", got)
+	}
+	// the source answers copies: clearing one does not blank what the matcher was handed
+	credentials, _ := desktop.store.CustodyCredentials(ctx)
+	first.Clear()
+	if got := held(); !slices.Equal(got, []string{"https://feeds.calendar.example/custody-feed/basic.ics"}) {
+		t.Fatalf("held %q after the first call cleared its link", got)
+	}
+	for _, credential := range credentials {
+		if len(credential) == 0 || credential[0] == 0 {
+			t.Fatal("a credential handed to the matcher was cleared under it")
+		}
+	}
+	second.Clear()
+	second.Clear()
+	connection := NewId()
+	work, err := desktop.store.Save(ctx, &CalendarLinkSaveArgs{
+		Confirmed: true, Label: "work", Form: CalendarLinkFormGoogle, Connection: &connection,
+		Calendar: &CalendarLinkCalendar{Id: "primary", Name: "Work", Account: "person@work.example"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := desktop.store.Open(ctx, work.RepoId); err != nil {
+		t.Fatal(err)
+	}
+	if got := held(); len(got) != 0 {
+		t.Fatalf("held %q after every call cleared its link", got)
+	}
+}
