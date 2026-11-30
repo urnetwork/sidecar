@@ -200,9 +200,8 @@ message TlsEdgeLogin {           // SIGNED_TLS_EDGE_LOGIN 0x1502, purpose edge-l
 
 **Charge binds (owner decisions 812, 813).** The front keeps a consenting visitor's `TlsChargeGrant` (§7.8) in the session. On a connection's first request carrying that session, it sends `TlsChargeBind` to the tlsedge client that opened the connection, naming `TlsEdgeOpen`'s connection id, on the pair's Service contract. tlsedge, which keys the connection by the visitor's source address and port, checks api's signature against the `chg-` key set, that the grant's host and port are the connection's SNI and port and its endpoint network the listener's, that the visitor's source address lies in the grant's /64 or /32, and that `{tcr_<grant_id>}` is absent. It then moves the connection's spends to a lease of the visitor's network, both directions, and answers `bound`, or why not, so the front shows the top-up page under `required`. A connection has one payer: a request from another session on a bound connection gets 421, so the browser opens a new connection. There is no cap per grant (owner decision 813): the edge charges only bytes carried, and a visitor stops charges by closing the page or revoking the grant in Account › Connected apps. The address prefix is the design's addition: the front, which the site's owner runs, sends the bind, and without the prefix a dishonest site could bind connections it opened itself to a visitor's grant. A visitor whose address leaves the prefix is signed in again without a prompt, which renews it.
 
-```text
-// sidecar/protocol/tls.proto: the front's charge bind, an RPC to the tlsedge client that opened the connection,
-// text until tls.proto declares it, when it becomes a proto fence (DESIGN-AMENDMENTS.md's Later decisions)
+```proto
+// sidecar/protocol/tls.proto: the front's charge bind, an RPC to the tlsedge client that opened the connection
 message TlsChargeBind {           // TLS_CHARGE_BIND 0x1503, listener -> tlsedge (owner decision 812)
   bytes connection_id = 1;        // TlsEdgeOpen's connection id
   string grant = 2;               // api's TlsChargeGrant, a compact JWS under the chg- key set (§7.8)
