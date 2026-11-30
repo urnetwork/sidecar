@@ -1997,3 +1997,16 @@ The owner answered eleven more questions the build raised implementing DESIGN-CO
 - **Superseded options.** A fresh grep finds 322 hits, none on a line this piece changed, every reading carried to its line; none live.
 - **Text.** No bare placeholders or HTML tags; the one research-sheet id stands; 13,038 section references, with the one unresolved as before. `v7/words.json` was regenerated, and `v7/text_checks.json` regenerated unchanged.
 - **DESIGN-DEFER.md.** 106 entries and 172 pointers, unchanged.
+
+### Kind 56 joins RECORD.md's tables
+
+- **Kind 56 `auto_verdict` (owner decisions 772, 802), as declared.** SAFE-M13-08 declared it in record.proto and record_kind.go (sidecar 70b5857b), `AutoVerdictBody` and `AutoInput` as DESIGN-COMPUTE.md §27.9's fence writes them, through record_kind_test.go's additions list as QD-1366 allows. RECORD.md section 6.3 takes its row, class action, in V and on the approval route, written by the classifying daemon or sdk, source observed, M13; section 6.4 names its body in DESIGN-COMPUTE.md 27.9's fence; section 7.2 its text row, which section 7.1 indexes nowhere; section 8 its class; and section 21 says so, its copy to the team record coming with SAFE-M13-09. record_kind_test.go's one addition leaves, its list empty, a line outside this track's placed files that the fold needs, as the sixteenth fold's did for kind 57; §16.8's compute paragraph says RECORD.md gives the kind. record_kind.go's header, the record's stream A tasks' file (.stack/plan/CONTRACTS.md C-26), still says the kind waits for this fold.
+- **Not folded.** DESIGN-AMENDMENTS.md's QD-024 and QD-1086 stay, each with a line saying why, as before.
+
+`build.sh` on this folder reproduces DESIGN.md (SHA-256 `f54d09f1cb5eef1c512b10f440dc8efa86dca21d4cad78810582467fbd8031eb`) and DESIGN-DEFER.md (SHA-256 `3af6b10c35e06eaa2230e6232dc953d77f4539fe4065623950425ebab41895a6`, unchanged), and the validation shows:
+
+- **Ids.** None duplicated, undefined, or outside its own section; no new R-, D-, Q- or FS- item and no §2.8 row, so no guard line.
+- **Owner decisions.** All 819 rows are present and cited; APPLY.md's section pairs hold. One open owner question, Q-REPO-6.
+- **Superseded options.** A fresh grep finds 322 hits, none on a line this piece changed, every reading carried to its line; none live.
+- **Text.** No bare placeholders or HTML tags; the one research-sheet id stands; 13,039 section references, with the one unresolved as before. `v7/words.json` was regenerated, and `v7/text_checks.json` regenerated unchanged.
+- **DESIGN-DEFER.md.** 106 entries and 172 pointers, unchanged.

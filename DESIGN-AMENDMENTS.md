@@ -76,6 +76,8 @@ Not folded (2026-11-26, track dr24-late-fold): sidecar/design/UI.md is still abs
 
 Not folded (2026-11-27, track dr25-fold): sidecar/design/UI.md is still absent; the copy is the owner's step.
 
+Not folded (2026-11-30, track dr26-fold): sidecar/design/UI.md is still absent; the copy is the owner's step, and DESIGN-UI.md, the app UI phase's design, is not this copy.
+
 ### QD-1086: How should M2's gate show FS-15, FS-20, FS-24 and FS-104, whose MLS legs owner decision 610 took off the gates?
 *Decided by the owner on 2026-11-18, asked one question at a time; owner decision 627. Folds into §22 Testing and verification.*
 
@@ -106,3 +108,5 @@ Not folded (2026-11-26, track dr23-late-fold): KEYS's review-phase rework has no
 Not folded (2026-11-26, track dr24-late-fold): KEYS's review-phase rework has still not landed, and sidecartest/fault's catalog.yml keeps the four rows at M2-out as drafted.
 
 Not folded (2026-11-27, track dr25-fold): KEYS's review-phase rework has not landed, and sidecartest/fault's catalog.yml keeps FS-15, FS-20, FS-24 and FS-104 at M2-out as drafted.
+
+Not folded (2026-11-30, track dr26-fold): KEYS's review-phase rework has still not landed, and sidecartest/fault's catalog.yml keeps the four rows at M2-out as drafted.
