@@ -382,6 +382,26 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "routable, one /24 past 203.0.113.0/24: MAIL's owner moves it into 203.0.113.0/24",
 			},
+			"oauth_definition_test.go accounts.google.com": {
+				since: "2026-11-29",
+				why:   "DESIGN-COMPUTE §25.4's table fixes Google's issuer and endpoint hosts, which the test holds the staging definition's fixture to",
+			},
+			"oauth_definition_test.go login.microsoftonline.com": {
+				since: "2026-11-29",
+				why:   "DESIGN-COMPUTE §25.4's table fixes Microsoft's issuer, its tenant template and its discovery, which the test holds the staging definition's fixture to",
+			},
+			"oauth_definition_test.go oauth2.googleapis.com": {
+				since: "2026-11-29",
+				why:   "DESIGN-COMPUTE §25.4's table fixes Google's endpoint hosts, which the test holds the staging definition's fixture to",
+			},
+			"oauth_definition_test.go openidconnect.googleapis.com": {
+				since: "2026-11-29",
+				why:   "DESIGN-COMPUTE §25.4's table fixes Google's endpoint hosts, which the test holds the staging definition's fixture to",
+			},
+			"oauth_definition_test.go www.googleapis.com": {
+				since: "2026-11-29",
+				why:   "DESIGN-COMPUTE §25.4's table fixes Google's API host and its calendar scopes, which name it, which the test holds the staging definition's fixture to",
+			},
 			"record_presence_attest_test.go ur.io": {
 				since: "2026-11-09",
 				why:   "§16.6's presence profile fixes ur.io as the WebAuthn relying party id, a format constant",

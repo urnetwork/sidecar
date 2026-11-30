@@ -1088,6 +1088,7 @@ secret measure_master_secret smtpproof/prover_measure.go
 secret measure_server_iv smtpproof/prover_measure.go
 secret measure_server_key smtpproof/prover_measure.go
 secret member_invite config_invite.go
+secret oauth_client_secret oauth_definition.go
 secret object_key evs_slot.go
 secret path_secret mls_welcome.go
 secret pushservice.apns_key pushservice/wake_vendor_apns.go
