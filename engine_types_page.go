@@ -9,8 +9,9 @@
 // (directory_private.go). Those halves compile on this leg and nothing on it reaches them: no host, Redis, file
 // cluster or push service exists in a page, and the main constructs none, so the linker leaves them out. This file
 // declares the names they need for this leg alone, each exactly what host_*.go declares on every other leg, operator-
-// core's types and sentinels (owner decision 251) and one tier name. Splitting those halves into files of their own is
-// their areas' to decide; this leg needs no more of the hosts than these names.
+// core's types and sentinels (owner decision 251) and one tier name. QD-1499 has the review phase split those halves
+// into files of their own that carry !sidecar_page beside their originals' constraints, and drop this file then; until
+// it does, this leg needs no more of the hosts than these names.
 
 package sidecar
 

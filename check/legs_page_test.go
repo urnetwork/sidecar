@@ -7,7 +7,7 @@
 //
 //   - The leg's root compiles no host_*.go, the server engines' host (§4.4). The few host names that files shared with
 //     the apps keep in their engines' halves are the root's engine_types_page.go's on this leg, which nothing in a page
-//     reaches.
+//     reaches, until the review phase splits those halves off the leg (QD-1499).
 //   - Its closure holds no <svc>service engine package, and holds connect: the full client is what the page Worker's
 //     tools reach URnetwork's network through, so a leg whose closure lost it has lost its client.
 //   - A root or protocol file whose constraint names sidecar_page links on neither the sidecar_http leg nor a forwarding
