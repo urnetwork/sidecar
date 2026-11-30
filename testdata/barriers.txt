@@ -852,6 +852,7 @@ barrier search.trust.taint.before search_trust.go
 barrier searchsigner.jobs.lead.after searchsigner/engine_jobs.go
 barrier searchsigner.jobs.lead.before searchsigner/engine_jobs.go
 barrier searchsigner.jobs.lead.end searchsigner/engine_jobs.go
+barrier searchsigner.jobs.lock.tried searchsigner/engine_jobs.go
 barrier searchsigner.jobs.pass.after searchsigner/engine_jobs.go
 barrier searchsigner.jobs.pass.before searchsigner/engine_jobs.go
 barrier searchsigner.report.answer.after searchsigner/reports.go

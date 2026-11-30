@@ -51,8 +51,13 @@ const (
 	SearchSignerJobFloat         = "compute_search_float"
 )
 
-// The jobs' lock, by name, which the Postgres lock hashes to its advisory key: an identifier.
-const searchSignerJobLockName = "searchsigner.jobs"
+// The jobs' lock, by name, which the Postgres lock hashes to its advisory key, and a try's outcomes as its barrier
+// keys them: identifiers.
+const (
+	searchSignerJobLockName  = "searchsigner.jobs"
+	searchSignerJobLockTaken = "taken"
+	searchSignerJobLockHeld  = "held"
+)
 
 // The outcomes urnetwork_compute_signer_job_passes_total counts: a closed set, so the label carries nothing else.
 const (
@@ -152,9 +157,14 @@ func (self *pgSearchSignerJobLock) Hold(ctx context.Context, lead func(leadCtx c
 			return value, rows.Err()
 		}
 		taken, err := querySingle(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, searchSignerJobLockName)
-		if err != nil || !taken {
+		if err != nil {
 			return err
 		}
+		if !taken {
+			testHookBarrier(BarrierSearchSignerJobLockTried, searchSignerJobLockHeld)
+			return nil
+		}
+		testHookBarrier(BarrierSearchSignerJobLockTried, searchSignerJobLockTaken)
 		held = true
 		leadCtx, leadCancel := context.WithCancel(ctx)
 		defer leadCancel()
