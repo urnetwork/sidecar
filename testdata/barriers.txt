@@ -263,6 +263,9 @@ barrier disclosure.network.save.before disclosure_network.go
 barrier discovery_proxy.refused.after cli/discovery_proxy_darwin.go
 barrier dns.label_refresh.after dns_label_refresh.go
 barrier dns.label_refresh.before dns_label_refresh.go
+barrier dnsservice.edge_admission_answer dnsservice/edge_admission.go
+barrier dnsservice.edge_admission_answer.after dnsservice/edge_admission.go
+barrier dnsservice.edge_admission_answer.before dnsservice/edge_admission.go
 barrier dnsservice.edge_publish dnsservice/edge.go
 barrier dnsservice.edge_publish.after dnsservice/edge.go
 barrier dnsservice.edge_publish.before dnsservice/edge.go
@@ -297,6 +300,7 @@ barrier dnsservice.signer_client_wait dnsservice/signer_client.go
 barrier dnsservice.signer_serving dnsservice/signer_service.go
 barrier dnsservice.signer_unlink.after dnsservice/signer_service.go
 barrier dnsservice.signer_unlink.before dnsservice/signer_service.go
+barrier dnsservice.snapshot_lock dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write.after dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write.before dnsservice/snapshot_file.go

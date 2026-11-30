@@ -7,12 +7,21 @@
 //   - replaced-<replaced serial>-<serial>.ndjson, a snapshot a reload across a restore replaced, with
 //     its diff and the reload's time in the first line, kept only until POST /dns/reload-diff takes the
 //     diff and at most feed.replaced_keep_s (§2.8 dns-1's 24 h);
-//   - *.tmp, a write in progress, which a crash may leave and opening removes.
+//   - *.tmp, a write in progress, the directory's holder's alone;
+//   - lock, whose exclusive lock (snapshot_lock_*.go) makes its holder the one process that writes here.
 //
 // Every write goes to a temporary file, is fsynced, renamed over its place and the directory fsynced,
 // so a crash at any point leaves the old file or the new one whole, and a reader sees a consistent
 // serial. A file that does not read whole is refused, and the edge discards it and stays not ready.
-// Safe for concurrent use: one lock serializes every change to the directory.
+//
+// Two processes may open one directory (QD-1458's ninth answer): connect's blocks keep their snapshots in
+// the data volume every block of the service shares on a host, one directory a block, and a redeploy runs
+// a block's successor beside it until the old one stops. The first to take the directory's lock holds it,
+// removing what a crash or a holder before it left half written; the other serves what it reads there,
+// read-only, never removing the holder's writes in progress, and each write it tries takes the lock once
+// the holder lets it go, so it takes over without a restart. A write while another holds the directory
+// answers ErrDnsSnapshotHeld and writes nothing. The kernel drops a dead holder's lock, and Close drops a
+// live one's. Safe for concurrent use: one lock serializes every change to the directory.
 
 package dnsservice
 
@@ -39,7 +48,15 @@ const (
 	dnsReplacedFilePrefix      = "replaced-"
 	dnsSnapshotFileSuffix      = ".ndjson"
 	dnsSnapshotTemporarySuffix = ".tmp"
+	dnsSnapshotLockFileName    = "lock"
 )
+
+// A write to a local snapshot's directory while another process holds it (see the file header): nothing is
+// written, and the file reads as the holder wrote.
+var ErrDnsSnapshotHeld = errors.New("dns snapshot directory is held by another process")
+
+// A write to a local snapshot file after its Close.
+var ErrDnsSnapshotClosed = errors.New("dns snapshot file is closed")
 
 // Owner-only, for the directory and its files: the zone is public, but the files are the edge's.
 const (
@@ -80,9 +97,15 @@ type SnapshotFile struct {
 	root      string
 
 	stateLock sync.Mutex
+	// The directory's lock while this file holds it: nil while another process does, once released, and
+	// after Close.
+	lock   io.Closer
+	closed bool
 }
 
-// The files of root under directory, made when missing. A write a crash left half done is removed.
+// The files of root under directory, made when missing. The file takes the directory's lock when no other
+// process holds it, removing what a crash or a holder before it left half written; while another holds it,
+// the file reads what that holder wrote and writes only once it takes the lock (see the file header).
 func NewSnapshotFile(directory string, root string) (*SnapshotFile, error) {
 	if err := validateDnsRoot(root); err != nil {
 		return nil, err
@@ -90,16 +113,80 @@ func NewSnapshotFile(directory string, root string) (*SnapshotFile, error) {
 	if err := os.MkdirAll(directory, dnsSnapshotDirectoryMode); err != nil {
 		return nil, err
 	}
-	temporaries, err := filepath.Glob(filepath.Join(directory, "*"+dnsSnapshotTemporarySuffix))
-	if err != nil {
+	self := &SnapshotFile{directory: directory, root: root}
+	if err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.holdWithLock()
+	}(); err != nil && !errors.Is(err, ErrDnsSnapshotHeld) {
 		return nil, err
 	}
+	return self, nil
+}
+
+// Takes the directory's lock unless this file holds it already, removing the temporary files the holder
+// before it left, since every write in progress is the holder's alone. ErrDnsSnapshotHeld while another
+// process holds it, ErrDnsSnapshotClosed after Close.
+func (self *SnapshotFile) holdWithLock() error {
+	if self.closed {
+		return ErrDnsSnapshotClosed
+	}
+	if self.lock != nil {
+		return nil
+	}
+	lock, err := lockDnsSnapshotDirectory(filepath.Join(self.directory, dnsSnapshotLockFileName))
+	if err != nil {
+		return err
+	}
+	testHookBarrier("dnsservice.snapshot_lock", "")
+	temporaries, err := filepath.Glob(filepath.Join(self.directory, "*"+dnsSnapshotTemporarySuffix))
 	for _, temporary := range temporaries {
-		if err := os.Remove(temporary); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
+		if err != nil {
+			break
+		}
+		if removeErr := os.Remove(temporary); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+			err = removeErr
 		}
 	}
-	return &SnapshotFile{directory: directory, root: root}, nil
+	if err != nil {
+		lock.Close()
+		return err
+	}
+	self.lock = lock
+	return nil
+}
+
+// Whether this file holds the directory's lock, taking it first when no other process holds it.
+func (self *SnapshotFile) Held() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.holdWithLock() == nil
+}
+
+// Lets the directory's lock go, so another process's file takes it at its next write, while this file's
+// next write takes it again if it is still free: what a block's end does before its last write, as a dead
+// process's lock goes.
+func (self *SnapshotFile) release() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.releaseWithLock()
+}
+
+func (self *SnapshotFile) releaseWithLock() error {
+	if self.lock == nil {
+		return nil
+	}
+	err := self.lock.Close()
+	self.lock = nil
+	return err
+}
+
+// Lets the directory's lock go and refuses every write after. Safe more than once.
+func (self *SnapshotFile) Close() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.closed = true
+	return self.releaseWithLock()
 }
 
 // The current snapshot as a view under settings, or an error wrapping fs.ErrNotExist when there is
@@ -239,13 +326,16 @@ func (self *SnapshotFile) syncDirectoryWithLock() error {
 }
 
 // Writes view as the current snapshot, beside restoreSerial, the window and the interfaces, replacing
-// what was there whole.
+// what was there whole. ErrDnsSnapshotHeld, writing nothing, while another process holds the directory.
 func (self *SnapshotFile) Save(view *ZoneView, restoreSerial uint64, keyWindow *DnsKeyWindow, interfaces []DnsLbInterface) error {
 	if view.root != self.root {
 		return fmt.Errorf("%w: a view of %s in %s's place", ErrDnsRowMalformed, view.root, self.root)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.holdWithLock(); err != nil {
+		return err
+	}
 	header := &dnsSnapshotFileHeader{
 		DnsSnapshot: DnsSnapshot{Format: DnsFormat, Root: self.root, Serial: view.serial, RestoreSerial: restoreSerial},
 		KeyWindow:   keyWindow,
@@ -254,10 +344,14 @@ func (self *SnapshotFile) Save(view *ZoneView, restoreSerial uint64, keyWindow *
 	return self.writeWithLock(filepath.Join(self.directory, dnsSnapshotFileName), header, view)
 }
 
-// Removes the current snapshot, as an edge does with one that did not read whole.
+// Removes the current snapshot, as an edge does with one that did not read whole. ErrDnsSnapshotHeld,
+// removing nothing, while another process holds the directory.
 func (self *SnapshotFile) Discard() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.holdWithLock(); err != nil {
+		return err
+	}
 	if err := os.Remove(filepath.Join(self.directory, dnsSnapshotFileName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -265,13 +359,17 @@ func (self *SnapshotFile) Discard() error {
 }
 
 // Keeps replaced, the view a reload across a restore replaced, with its diff and the reload's time,
-// until DeleteReplaced: dns-1's replaced snapshot.
+// until DeleteReplaced: dns-1's replaced snapshot. ErrDnsSnapshotHeld while another process holds the
+// directory.
 func (self *SnapshotFile) KeepReplaced(replaced *ZoneView, diff *DnsReloadDiff, reloadTime time.Time) (*DnsReplacedSnapshot, error) {
 	if replaced.root != self.root || diff.Root != self.root {
 		return nil, fmt.Errorf("%w: a replaced view of another root", ErrDnsRowMalformed)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.holdWithLock(); err != nil {
+		return nil, err
+	}
 	name := dnsReplacedFilePrefix + strconv.FormatUint(diff.ReplacedSerial, 10) + "-" + strconv.FormatUint(diff.Serial, 10) + dnsSnapshotFileSuffix
 	path := filepath.Join(self.directory, name)
 	header := &dnsSnapshotFileHeader{
@@ -286,10 +384,12 @@ func (self *SnapshotFile) KeepReplaced(replaced *ZoneView, diff *DnsReloadDiff, 
 }
 
 // Every replaced snapshot kept, by the diff it waits on, oldest reload first. One whose first line does
-// not read is removed, since its diff cannot be posted.
+// not read is removed, since its diff cannot be posted, unless another process holds the directory, whose
+// write it may be.
 func (self *SnapshotFile) Replaced() ([]*DnsReplacedSnapshot, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	held := self.holdWithLock() == nil
 	paths, err := filepath.Glob(filepath.Join(self.directory, dnsReplacedFilePrefix+"*"+dnsSnapshotFileSuffix))
 	if err != nil {
 		return nil, err
@@ -298,6 +398,9 @@ func (self *SnapshotFile) Replaced() ([]*DnsReplacedSnapshot, error) {
 	for _, path := range paths {
 		header, _, err := self.readWithLock(path, nil)
 		if err != nil || header.Diff == nil || header.Diff.Root != self.root || header.ReloadTime.IsZero() {
+			if !held {
+				continue
+			}
 			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
@@ -311,10 +414,14 @@ func (self *SnapshotFile) Replaced() ([]*DnsReplacedSnapshot, error) {
 	return replaced, nil
 }
 
-// Removes a replaced snapshot once its diff is taken or its time is up.
+// Removes a replaced snapshot once its diff is taken or its time is up. ErrDnsSnapshotHeld, removing
+// nothing, while another process holds the directory, which removes it in its turn.
 func (self *SnapshotFile) DeleteReplaced(replaced *DnsReplacedSnapshot) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.holdWithLock(); err != nil {
+		return err
+	}
 	if !strings.HasPrefix(filepath.Base(replaced.path), dnsReplacedFilePrefix) {
 		return fmt.Errorf("%w: not a replaced snapshot", ErrDnsRowMalformed)
 	}
