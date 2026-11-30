@@ -1,0 +1,46 @@
+{
+  "events": [
+    {
+      "uid": "windows-zone-winter@calendar.example",
+      "title": "Read by its own VTIMEZONE in winter",
+      "start": "2026-01-15T14:00:00-08:00",
+      "end": "2026-01-15T15:00:00-08:00"
+    },
+    {
+      "uid": "floating@calendar.example",
+      "title": "Floating, in the calendar's zone",
+      "start": "2026-03-01T09:00:00+01:00",
+      "end": "2026-03-01T09:30:00+01:00",
+      "zone": "Europe/Berlin",
+      "location": "Café ; upstairs",
+      "description": "Two lines\nof description"
+    },
+    {
+      "uid": "unknown-zone@calendar.example",
+      "title": "A TZID with no zone takes the calendar's",
+      "start": "2026-03-01T09:00:00+01:00",
+      "end": "2026-03-01T10:00:00+01:00",
+      "zone": "Europe/Berlin"
+    },
+    {
+      "uid": "utc@calendar.example",
+      "title": "UTC",
+      "start": "2026-03-01T12:00:00Z",
+      "end": "2026-03-01T13:00:00Z",
+      "zone": "UTC"
+    },
+    {
+      "uid": "iana-zone@calendar.example",
+      "title": "A sender's VTIMEZONE for an IANA name is not read",
+      "start": "2026-06-15T09:00:00+02:00",
+      "end": "2026-06-15T10:00:00+02:00",
+      "zone": "Europe/Amsterdam"
+    },
+    {
+      "uid": "windows-zone-summer@calendar.example",
+      "title": "Read by its own VTIMEZONE in summer",
+      "start": "2026-07-15T14:00:00-07:00",
+      "end": "2026-07-15T15:00:00-07:00"
+    }
+  ]
+}
