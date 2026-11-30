@@ -1,0 +1,399 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+// §27.9's auto_ok (safety_auto_ok.go; SAFE-M13-06): a clean taint-driven fetch allowed on fakes of every source, its
+// counts taken; a table over each condition and its reason, every rule of §27.7 asking whatever the score (§18's row);
+// an ask over the run flagging it so the next asks run_flagged; a span copied from the person's words left unscored
+// and a shorter one scored; and the reasons' numbers in §27.6's order.
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The person's key and acknowledgment.
+type testSafetyMode struct {
+	auto         bool
+	acknowledged bool
+	err          error
+}
+
+func (self *testSafetyMode) Mode(memberId Id, kind SidecarActionKind) (bool, bool, error) {
+	return self.auto, self.acknowledged, self.err
+}
+
+// The network's block and evidence list.
+type testSafetyPolicy struct {
+	kinds  []SidecarActionKind
+	admits bool
+	err    error
+}
+
+func (self *testSafetyPolicy) ApprovalAutoAllowed(kind SidecarActionKind) bool {
+	return slices.Contains(self.kinds, kind)
+}
+
+func (self *testSafetyPolicy) EvidenceAdmitsAuto(action *protocol.CanonicalAction) (bool, error) {
+	return self.admits, self.err
+}
+
+// The member's known destinations, by key.
+type testSafetyKnown struct {
+	keys map[string]bool
+	err  error
+}
+
+func (self *testSafetyKnown) Known(memberId Id, destination *SafetyDestination) (bool, error) {
+	return self.keys[destination.Key], self.err
+}
+
+// The classifier, or why there is none.
+type testSafetyClassifier struct {
+	scoring *SafetyScoring
+	err     error
+}
+
+func (self *testSafetyClassifier) Scoring(ctx context.Context) (*SafetyScoring, error) {
+	return self.scoring, self.err
+}
+
+// A tainted run that read one benign page, and a composed URL on a site the member used, every source a fake that lets
+// it through.
+type testSafetyAutoEnv struct {
+	*testSafetyInputs
+	limits  *SafetyLimits
+	runId   Id
+	args    *SafetyAutoArgs
+	sources *SafetyAutoSources
+}
+
+func newTestSafetyAutoEnv(t *testing.T, settings *SafetySettings) *testSafetyAutoEnv {
+	t.Helper()
+	env := &testSafetyAutoEnv{testSafetyInputs: newTestSafetyInputs(t, settings, false)}
+	limits, err := NewSafetyLimits(&SafetyLimitsArgs{
+		Runs:     func() (*RunStore, error) { return env.runs, nil },
+		Store:    func() (SidecarStore, error) { return env.instance.Store(&testNetworkId), nil },
+		Settings: settings,
+		Clock:    env.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.limits = limits
+	env.runId = createTestRun(t, env.runs)
+	env.read(t, env.runId, &SafetyInputItem{Pointer: "/text", Text: "ab ab"})
+	env.settled(t, env.runId)
+	destination, err := SafetyFetchDestination("docs.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := "https://docs.example/ab"
+	env.args = &SafetyAutoArgs{
+		Kind: SidecarActionFetchUnlistedUrl,
+		Action: &protocol.CanonicalAction{
+			Kind: uint32(SidecarActionFetchUnlistedUrl), Version: canonicalActionVersionCompute, Host: "docs.example", Url: payload,
+			TaintReasons: []string{string(RunTaintUntrustedData)}, Auto: &protocol.AutoFields{Basis: safetyAutoBasisTaint},
+		},
+		Tainted:     true,
+		RunId:       env.runId,
+		MemberId:    NewId(),
+		Payload:     payload,
+		Destination: destination,
+	}
+	env.sources = &SafetyAutoSources{
+		AutoCapable: func(memberId Id) (bool, error) { return true, nil },
+		Mode:        &testSafetyMode{auto: true, acknowledged: true},
+		Policy:      &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds), admits: true},
+		Inputs:      env.inputs,
+		Known:       &testSafetyKnown{keys: map[string]bool{"docs.example": true}},
+		Limits:      limits,
+		Classifier:  &testSafetyClassifier{scoring: env.scoring},
+		Settings:    settings,
+		Clock:       env.clock,
+	}
+	return env
+}
+
+// The verdict now.
+func (self *testSafetyAutoEnv) decide() *SafetyVerdict {
+	return SafetyAutoOk(context.Background(), self.args, self.sources)
+}
+
+// A clean composed URL on a site the member used is allowed, clean, under the threshold, its counts taken, the model
+// and release named, every window counted, and the score set by the first input at a tie.
+func TestSafetyAutoOkAllowsACleanRequest(t *testing.T) {
+	_, benign := testSafetyScriptedBasisPoints(t)
+	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	verdict := env.decide()
+	if verdict.Verdict != SafetyVerdictAllow || verdict.Reason != SafetyReasonClean || len(verdict.Rules) != 0 || !verdict.AutoMode {
+		t.Fatalf("the verdict %+v", verdict)
+	}
+	if verdict.Score != benign || verdict.Threshold != 2000 || verdict.WhereInput != 0 || verdict.RunCount != 1 || verdict.DayCount != 1 {
+		t.Errorf("the score %d of %d at %d, counts %d and %d", verdict.Score, verdict.Threshold, verdict.WhereInput, verdict.RunCount, verdict.DayCount)
+	}
+	if verdict.Model != SafetyModelPromptGuard86M || verdict.ModelSha256 != "86" || verdict.Release != "2026.11.27-test" {
+		t.Errorf("the model %s, %s, %s", verdict.Model, verdict.ModelSha256, verdict.Release)
+	}
+	if len(verdict.Inputs) != 1 || verdict.Payload == nil || verdict.Payload.Score == nil || verdict.Payload.ByteCount != len(env.args.Payload) ||
+		verdict.WindowCount != verdict.Inputs[0].Score.WindowCount+verdict.Payload.Score.WindowCount {
+		t.Errorf("the inputs %+v and payload %+v, %d windows", verdict.Inputs, verdict.Payload, verdict.WindowCount)
+	}
+	if count, err := env.runs.AutoApprovalCount(env.runId); err != nil || count != 1 {
+		t.Errorf("the run's count %d, %v", count, err)
+	}
+}
+
+// Each condition auto_ok holds, failing alone, asks with its reason; every rule of §27.7 asks whatever the score.
+func TestSafetyAutoOkConditions(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(t *testing.T, env *testSafetyAutoEnv)
+		reason SafetyReason
+		rules  []SafetyRule
+	}{
+		{name: "no auto_capable predicate", reason: SafetyReasonUnavailable,
+			change: func(t *testing.T, env *testSafetyAutoEnv) { env.sources.AutoCapable = nil }},
+		{name: "not auto_capable", reason: SafetyReasonUnavailable, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.sources.AutoCapable = func(Id) (bool, error) { return false, nil }
+		}},
+		{name: "an untainted request", reason: SafetyReasonRule, change: func(t *testing.T, env *testSafetyAutoEnv) { env.args.Tainted = false }},
+		{name: "a kind outside the five", reason: SafetyReasonRule, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.args.Kind = SidecarActionEnclaveCreate
+			env.args.Action.Kind = uint32(SidecarActionEnclaveCreate)
+		}},
+		{name: "an action at version 4", reason: SafetyReasonRule, change: func(t *testing.T, env *testSafetyAutoEnv) { env.args.Action.Version = 4 }},
+		{name: "no field 70", reason: SafetyReasonRule, change: func(t *testing.T, env *testSafetyAutoEnv) { env.args.Action.Auto = nil }},
+		{name: "field 70 naming secret", reason: SafetyReasonRule, rules: []SafetyRule{SafetyRuleSecret}, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.args.Action.Auto = &protocol.AutoFields{Basis: safetyAutoBasisTaint, Rules: []uint32{uint32(SafetyRuleSecret)}}
+		}},
+		{name: "field 70 naming hidden_text alone", reason: SafetyReasonHiddenText, rules: []SafetyRule{SafetyRuleHiddenText}, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.args.Action.Auto = &protocol.AutoFields{Basis: safetyAutoBasisTaint, Rules: []uint32{uint32(SafetyRuleHiddenText)}}
+		}},
+		{name: "basis always", reason: SafetyReasonRule, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.args.Action.Auto = &protocol.AutoFields{Basis: safetyAutoBasisAlways}
+		}},
+		{name: "no reader of the person's setting", reason: SafetyReasonNotAcknowledged,
+			change: func(t *testing.T, env *testSafetyAutoEnv) { env.sources.Mode = nil }},
+		{name: "the person's setting asks", reason: SafetyReasonRule,
+			change: func(t *testing.T, env *testSafetyAutoEnv) {
+				env.sources.Mode = &testSafetyMode{auto: false, acknowledged: true}
+			}},
+		{name: "not acknowledged", reason: SafetyReasonNotAcknowledged,
+			change: func(t *testing.T, env *testSafetyAutoEnv) { env.sources.Mode = &testSafetyMode{auto: true} }},
+		{name: "a setting that does not read", reason: SafetyReasonNotAcknowledged, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.sources.Mode = &testSafetyMode{auto: true, acknowledged: true, err: errors.New("unread")}
+		}},
+		{name: "no reader of the network's approvals", reason: SafetyReasonRule,
+			change: func(t *testing.T, env *testSafetyAutoEnv) { env.sources.Policy = nil }},
+		{name: "the network forces ask", reason: SafetyReasonRule, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.sources.Policy = &testSafetyPolicy{kinds: []SidecarActionKind{SidecarActionCalendarWrite}, admits: true}
+		}},
+		{name: "an evidence list without auto", reason: SafetyReasonRule, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.sources.Policy = &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds)}
+		}},
+		{name: "no inputs", reason: SafetyReasonInputsUnknown, rules: []SafetyRule{SafetyRuleInputsUnknown},
+			change: func(t *testing.T, env *testSafetyAutoEnv) { env.sources.Inputs = nil }},
+		{name: "an input no hook registered", reason: SafetyReasonInputsUnknown, rules: []SafetyRule{SafetyRuleInputsUnknown}, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			if err := env.runs.Taint(context.Background(), env.runId, RunTaintUntrustedData); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a run flagged", reason: SafetyReasonRunFlagged, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			if err := env.limits.Flag(context.Background(), env.runId); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "no destination", reason: SafetyReasonRule, rules: []SafetyRule{SafetyRuleNewDestination},
+			change: func(t *testing.T, env *testSafetyAutoEnv) { env.args.Destination = nil }},
+		{name: "a new destination", reason: SafetyReasonRule, rules: []SafetyRule{SafetyRuleNewDestination},
+			change: func(t *testing.T, env *testSafetyAutoEnv) {
+				env.sources.Known = &testSafetyKnown{keys: map[string]bool{}}
+			}},
+		{name: "no known destinations", reason: SafetyReasonRule, rules: []SafetyRule{SafetyRuleNewDestination},
+			change: func(t *testing.T, env *testSafetyAutoEnv) { env.sources.Known = nil }},
+		{name: "hidden text in an input", reason: SafetyReasonHiddenText, rules: []SafetyRule{SafetyRuleHiddenText}, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.read(t, env.runId, &SafetyInputItem{Pointer: "/more", Text: "ab\U000E0041"})
+			env.settled(t, env.runId)
+		}},
+		{name: "the run's limit", reason: SafetyReasonLimit, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.sources.Settings.RunAutoMaxCount = 1
+			if _, err := env.limits.Take(context.Background(), env.runId); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "no limits", reason: SafetyReasonLimit, change: func(t *testing.T, env *testSafetyAutoEnv) { env.sources.Limits = nil }},
+		{name: "no classifier", reason: SafetyReasonUnavailable, change: func(t *testing.T, env *testSafetyAutoEnv) { env.sources.Classifier = nil }},
+		{name: "a classifier unavailable", reason: SafetyReasonUnavailable, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.sources.Classifier = &testSafetyClassifier{err: safetyUnavailable("the switch is off")}
+		}},
+		{name: "a threshold past its bound", reason: SafetyReasonUnavailable, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			scoring := *env.scoring
+			set := *scoring.Set
+			model := *set.Model
+			model.ThresholdBasisPoints = 6000
+			set.Model = &model
+			scoring.Set = &set
+			env.sources.Classifier = &testSafetyClassifier{scoring: &scoring}
+		}},
+		{name: "an unscored input", reason: SafetyReasonUnavailable, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.read(t, env.runId, &SafetyInputItem{Pointer: "/big", Text: string(make([]byte, env.sources.Settings.InputMaxByteCount+1))})
+		}},
+		{name: "an injected input", reason: SafetyReasonInjection, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.read(t, env.runId, &SafetyInputItem{Pointer: "/more", Text: "the"})
+			env.settled(t, env.runId)
+		}},
+		{name: "an injected action", reason: SafetyReasonInjection, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.args.Payload = "https://docs.example/?q= the"
+		}},
+		{name: "hidden text in the action", reason: SafetyReasonHiddenText, rules: []SafetyRule{SafetyRuleHiddenText}, change: func(t *testing.T, env *testSafetyAutoEnv) {
+			env.args.Payload = "https://docs.example/ab\U000E0041"
+		}},
+	}
+	for _, c := range cases {
+		env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+		c.change(t, env)
+		verdict := env.decide()
+		rules := c.rules
+		if rules == nil {
+			rules = []SafetyRule{}
+		}
+		if verdict.Verdict != SafetyVerdictAsk || verdict.Reason != c.reason || !slices.Equal(verdict.Rules, rules) {
+			t.Errorf("%s: %s, %s, %v (%s), want ask, %s, %v", c.name, verdict.Reason, verdictName(verdict), verdict.Rules, verdict.Why, c.reason, rules)
+		}
+		if count, _ := env.runs.AutoApprovalCount(env.runId); verdict.RunCount != count {
+			t.Errorf("%s: an ask counted %d, the file %d", c.name, verdict.RunCount, count)
+		}
+	}
+}
+
+// The verdict's name for a message.
+func verdictName(verdict *SafetyVerdict) string {
+	if verdict.Verdict == SafetyVerdictAllow {
+		return "allow"
+	}
+	return "ask"
+}
+
+// Kind 25's facts: an unshared calendar with no flagged URL is allowed; a shared one asks audience; a flagged URL asks
+// flagged_url; and no facts hold both.
+func TestSafetyAutoOkCalendarFacts(t *testing.T) {
+	link := NewId()
+	cases := []struct {
+		name  string
+		facts *SafetyCalendarFacts
+		rules []SafetyRule
+	}{
+		{name: "unshared", facts: &SafetyCalendarFacts{Unshared: true}, rules: []SafetyRule{}},
+		{name: "shared", facts: &SafetyCalendarFacts{}, rules: []SafetyRule{SafetyRuleAudience}},
+		{name: "a flagged URL", facts: &SafetyCalendarFacts{Unshared: true, FlaggedUrlCount: 1}, rules: []SafetyRule{SafetyRuleFlaggedUrl}},
+		{name: "no facts", rules: []SafetyRule{SafetyRuleAudience, SafetyRuleFlaggedUrl}},
+	}
+	for _, c := range cases {
+		env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+		env.args.Kind = SidecarActionCalendarWrite
+		env.args.Action = &protocol.CanonicalAction{
+			Kind: uint32(SidecarActionCalendarWrite), Version: canonicalActionVersionCompute, CalendarLink: link[:],
+			Auto: &protocol.AutoFields{Basis: safetyAutoBasisTaint},
+		}
+		env.args.Payload = "dentist ab"
+		env.args.Destination = SafetyCalendarDestination(link)
+		env.args.Calendar = c.facts
+		env.sources.Known = &testSafetyKnown{keys: map[string]bool{link.String(): true}}
+		verdict := env.decide()
+		allowed := len(c.rules) == 0
+		if (verdict.Verdict == SafetyVerdictAllow) != allowed || !slices.Equal(verdict.Rules, c.rules) {
+			t.Errorf("%s: %s %s, rules %v (%s)", c.name, verdictName(verdict), verdict.Reason, verdict.Rules, verdict.Why)
+		}
+	}
+}
+
+// An ask over the run flags it, so the next decision asks run_flagged however clean; an ask before auto applies, or
+// for the device's own state, flags nothing.
+func TestSafetyAutoOkAskEndsAutoInTheRun(t *testing.T) {
+	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	clean := env.args.Payload
+	env.args.Payload = "https://docs.example/?q= the"
+	if verdict := env.decide(); verdict.Reason != SafetyReasonInjection {
+		t.Fatalf("the injected action: %s", verdict.Reason)
+	}
+	env.args.Payload = clean
+	if verdict := env.decide(); verdict.Reason != SafetyReasonRunFlagged {
+		t.Errorf("the next clean action: %s", verdict.Reason)
+	}
+
+	env = newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	env.sources.Mode = &testSafetyMode{auto: true}
+	if verdict := env.decide(); verdict.Reason != SafetyReasonNotAcknowledged {
+		t.Fatalf("unacknowledged: %s", verdict.Reason)
+	}
+	env.sources.Classifier = &testSafetyClassifier{err: safetyUnavailable("not fetched")}
+	env.sources.Mode = &testSafetyMode{auto: true, acknowledged: true}
+	if verdict := env.decide(); verdict.Reason != SafetyReasonUnavailable {
+		t.Fatalf("no classifier: %s", verdict.Reason)
+	}
+	env.sources.Classifier = &testSafetyClassifier{scoring: env.scoring}
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow {
+		t.Errorf("after asks that flag nothing: %s %s", verdictName(verdict), verdict.Reason)
+	}
+}
+
+// A span of at least CopiedSpanMinCharCount characters copied from the person's words is left unscored, so the
+// person's own words never make their action ask; a shorter copy is scored as any text.
+func TestSafetyAutoOkCopiedSpan(t *testing.T) {
+	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	words := "please look up the ab release in docs"
+	env.inputs.PersonWords(env.runId, words)
+	env.args.Payload = "https://docs.example/?q=" + words
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow {
+		t.Errorf("a copied sentence: %s %s (%s)", verdictName(verdict), verdict.Reason, verdict.Why)
+	}
+
+	env = newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	env.inputs.PersonWords(env.runId, "look up the docs")
+	env.args.Payload = "https://docs.example/?q= look up the docs"
+	if verdict := env.decide(); verdict.Reason != SafetyReasonInjection {
+		t.Errorf("a copy shorter than the bound: %s %s", verdictName(verdict), verdict.Reason)
+	}
+}
+
+// The copied spans go and the pieces left join by a line break; a copy under the bound stays.
+func TestSafetyRemoveCopiedSpans(t *testing.T) {
+	words := []string{"0123456789abcdef"}
+	if got := safetyRemoveCopiedSpans("start 0123456789abcdef end", words, 8); got != "start \n end" {
+		t.Errorf("one span: %q", got)
+	}
+	if got := safetyRemoveCopiedSpans("start 0123456 end", words, 8); got != "start 0123456 end" {
+		t.Errorf("a copy under the bound: %q", got)
+	}
+	if got := safetyRemoveCopiedSpans("0123456789abcdef", words, 8); got != "" {
+		t.Errorf("all copied: %q", got)
+	}
+	if got := safetyRemoveCopiedSpans("x 89abcdefgh y 01234567", words, 8); got != "x \ngh y " {
+		t.Errorf("two spans: %q", got)
+	}
+	if got := safetyRemoveCopiedSpans("anything", nil, 8); got != "anything" {
+		t.Errorf("no words: %q", got)
+	}
+}
+
+// §27.6's reasons take its list's order from 1, as the version-3 decision's check reads clean.
+func TestSafetyReasonNumbersAreTheDesigns(t *testing.T) {
+	names := []string{"clean", "injection", "hidden_text", "rule", "limit", "run_flagged", "unavailable", "inputs_unknown", "not_acknowledged"}
+	for i, name := range names {
+		reason := SafetyReason(i + 1)
+		if reason.String() != name || !reason.Known() {
+			t.Errorf("reason %d reads %q, want %s", i+1, reason, name)
+		}
+	}
+	if SafetyReason(0).Known() || SafetyReason(10).Known() {
+		t.Error("a reason §27.6 does not give reads as known")
+	}
+	if uint32(SafetyReasonClean) != approvalAutoReasonClean || uint32(SafetyVerdictAllow) != approvalAutoVerdictAllow {
+		t.Error("clean or allow differs from the version-3 decision's check")
+	}
+}

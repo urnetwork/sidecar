@@ -26,6 +26,7 @@ type testSafetyInputs struct {
 	runs     *RunStore
 	instance *SidecarInstance
 	scorer   *testSafetyScriptedScorer
+	scoring  *SafetyScoring
 	clock    *recordTestClock
 }
 
@@ -48,7 +49,7 @@ func newTestSafetyInputs(t *testing.T, settings *SafetySettings, unavailable boo
 		t.Fatal(err)
 	}
 	t.Cleanup(inputs.Close)
-	return &testSafetyInputs{inputs: inputs, runs: runs, instance: instance, scorer: scorer, clock: clock}
+	return &testSafetyInputs{inputs: inputs, runs: runs, instance: instance, scorer: scorer, scoring: scoring, clock: clock}
 }
 
 // Taints runId with untrusted data through the run store, as a hook's read does, and covers it.

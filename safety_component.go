@@ -15,6 +15,11 @@
 //   - The model is loaded into the runtime at the first scoring, once its file is this device's verified one, and again
 //     whenever the runtime or the verified file changes, the one before unloaded.
 //   - The inputs (SafetyInputs) score off the turn's path through Scoring, and the decision reads them (SAFE-M13-06).
+//   - AutoOk decides a taint-driven request over the component's sources (safety_auto_ok.go): its inputs, its limits
+//     over the network's run files and sealed state, its classifier, and the network's compute block through the
+//     verified config head; the sources not built yet stay unset and ask, auto_capable and the evidence list
+//     (CACL-M13-01, the policy source answering no), the person's key and acknowledgment (SAFE-M13-10), the known
+//     destinations (SAFE-M13-07) and the calendar's facts (MAILCAL).
 //
 // Safe for concurrent use. loadLock orders the check and the load of the model; stateLock is never held across one.
 
@@ -24,6 +29,8 @@ import (
 	"context"
 	"errors"
 	"sync"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The name the component registers under.
@@ -43,6 +50,7 @@ type SafetyComponent struct {
 	clock    Clock
 	log      Logger
 	inputs   *SafetyInputs
+	limits   *SafetyLimits
 
 	// one check and load at a time
 	loadLock sync.Mutex
@@ -89,8 +97,61 @@ func newSafetyComponent(sidecar *Sidecar) (*SafetyComponent, error) {
 		return nil, err
 	}
 	component.inputs = inputs
+	limits, err := NewSafetyLimits(&SafetyLimitsArgs{
+		Runs:     sidecar.Runs,
+		Store:    func() (SidecarStore, error) { return sidecar.LocalStore(), nil },
+		Settings: settings,
+		Clock:    component.clock,
+	})
+	if err != nil {
+		inputs.Close()
+		return nil, err
+	}
+	component.limits = limits
 	return component, nil
 }
+
+// §27.8's limits on this device.
+func (self *SafetyComponent) Limits() *SafetyLimits {
+	return self.limits
+}
+
+// What AutoOk decides over (see the file comment), each source not built yet left unset, which asks.
+func (self *SafetyComponent) AutoSources() *SafetyAutoSources {
+	return &SafetyAutoSources{
+		Policy:     &sidecarSafetyPolicy{sidecar: self.sidecar},
+		Inputs:     self.inputs,
+		Limits:     self.limits,
+		Classifier: self,
+		Settings:   self.settings,
+		Clock:      self.clock,
+	}
+}
+
+// §27.9's auto_ok on args over the component's sources: the verdict the gate's automatic decision takes (SAFE-M13-09).
+func (self *SafetyComponent) AutoOk(ctx context.Context, args *SafetyAutoArgs) *SafetyVerdict {
+	return SafetyAutoOk(ctx, args, self.AutoSources())
+}
+
+// The network's say over a Sidecar's verified config head: its compute block's approvals, and no evidence list
+// admitting auto until CACL-M13-01's check lands, so every decision asks, rule.
+type sidecarSafetyPolicy struct {
+	sidecar *Sidecar
+}
+
+// See SafetyPolicySource: the block's kinds, none while the head does not read.
+func (self *sidecarSafetyPolicy) ApprovalAutoAllowed(kind SidecarActionKind) bool {
+	view, err := self.sidecar.ComputePolicy()
+	return err == nil && view.ApprovalAutoAllowed(kind)
+}
+
+// See SafetyPolicySource: auto in the evidence lists is CACL-M13-01's (§16.6, DESIGN §8.5), not built, so none admits it.
+func (self *sidecarSafetyPolicy) EvidenceAdmitsAuto(action *protocol.CanonicalAction) (bool, error) {
+	return false, errSafetyEvidenceUnbuilt
+}
+
+// No check yet reads whether an evidence list admits auto (CACL-M13-01).
+var errSafetyEvidenceUnbuilt = errors.New("no check yet reads whether the evidence list admits auto")
 
 // This Sidecar's automatic approvals, or an error wrapping ErrComputeComponentUnavailable that says why there are none.
 func (self *Sidecar) Safety() (*SafetyComponent, error) {
