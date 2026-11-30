@@ -4,8 +4,8 @@
 // tool result journaled whole read again from its session entry at its pointer, on the device that ran it and on the
 // member's other device, and a verdict over it reproducible, opening exactly what was read; a stub, a result kept by
 // hash and size, a redaction and a mail reference no reader opens each unavailable, named with why; a pointer naming no
-// string and an entry of another run unavailable; and the run's inputs named by its newest verdict entry, never all of
-// them. External, on that world.
+// string and an entry the vault holds no session entry of unavailable; a continuation's verdict opening its parent's
+// entry; and the run's inputs named by its newest verdict entry, never all of them. External, on that world.
 
 package sidecar_test
 
@@ -72,9 +72,9 @@ func TestSafetyVaultRecordReadsSessionEntries(t *testing.T) {
 			t.Errorf("%s: %q, %v", why, text, err)
 		}
 	}
-	// another run's entry is no input of this one
-	if _, err := vault.ReadInput(t.Context(), sidecar.NewId(), whole); !errors.Is(err, sidecar.ErrSafetyNotHeld) {
-		t.Errorf("another run's entry: %v", err)
+	// a continuation's verdict names its parent's entry, which reads from the run that holds it
+	if text, err := vault.ReadInput(t.Context(), sidecar.NewId(), whole); err != nil || text != page {
+		t.Errorf("the parent's entry from a continuation: %q, %v", text, err)
 	}
 
 	// the run's inputs: none named until a verdict names them, then the newest's, never all of them

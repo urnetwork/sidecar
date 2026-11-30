@@ -370,7 +370,8 @@ func (self *SafetyVaultRecord) RunInputs(ctx context.Context, runId Id) (*Safety
 	return recorded, nil
 }
 
-// See SafetyRestoreRecord: input read again by the form the record holds it in.
+// See SafetyRestoreRecord: input read again by the form the record holds it in, from the session entry it names in the
+// vault, runId's own or that of the run runId continues or forks.
 func (self *SafetyVaultRecord) ReadInput(ctx context.Context, runId Id, input *SafetyRecordedInput) (string, error) {
 	notHeld := func(why string) (string, error) {
 		return "", fmt.Errorf("%w: %s %s", ErrSafetyNotHeld, input.name(), why)
@@ -402,7 +403,24 @@ func (self *SafetyVaultRecord) ReadInput(ctx context.Context, runId Id, input *S
 	if err != nil {
 		return "", err
 	}
-	view, err := record.SessionReader().Open(ctx, logId, runId)
+	reader := record.Reader()
+	if reader == nil {
+		return "", errors.New("this sidecar's record reads no vault")
+	}
+	if err := reader.Sync(ctx, logId); err != nil {
+		return "", err
+	}
+	// the run whose session entry holds it: runId's own, or, for a continuation's or a fork's verdict, the run it came
+	// from (§24.7), whose node it read
+	holder := runId
+	entries, _ := reader.EntriesOfKinds(logId, 0, RecordKindSessionEntry)
+	for _, entry := range entries {
+		if entry.EntryId == *input.EntryId && entry.Header != nil {
+			holder = recordIdOf(entry.Header.Header.GetRunId())
+			break
+		}
+	}
+	view, err := record.SessionReader().Open(ctx, logId, holder)
 	if errors.Is(err, ErrSessionRunUnknown) {
 		return notHeld("is in a run this device reads no session entry of")
 	}
