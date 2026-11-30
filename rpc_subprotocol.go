@@ -144,6 +144,9 @@ type Subprotocol struct {
 	responseDispatch      *subprotocolDispatch
 	// one Hello in flight a peer, which every EnsureHello to it joins (rpc_hello.go)
 	helloFlights map[connect.Id]*helloFlight
+	// HelloResults waiting for connect to take them, how many each peer has, held to HelloResultPeerWaitCount
+	// (rpc_hello.go)
+	helloResultWaitCounts map[connect.Id]int
 	// requests this side waits on, Hellos and calls (rpc_call.go)
 	pendingRequests map[rpcPendingKey]*rpcPending
 	// handler runs, for Cancel, and how many each peer has (rpc_handle.go)
@@ -257,6 +260,10 @@ type subprotocolStats struct {
 	// fresh Hellos started on a HelloResult no Hello of this side's awaited, from a sidecar it held no Hello with and
 	// had none in flight to (QD-1197): one a Hello, however many such HelloResults came while it was in flight
 	helloUnaskedCount atomic.Uint64
+	// HelloResults that waited for connect to take them, each on a goroutine of its own, and those past a peer's
+	// HelloResultPeerWaitCount that went with zero wait (QD-1464); either kind connect did not take is a reply failed
+	helloResultWaitCount     atomic.Uint64
+	helloResultUnwaitedCount atomic.Uint64
 	// call sends connect refused before the deadline, sent again
 	callSendRetryCount atomic.Uint64
 	// Cancels connect would not take at once
@@ -293,6 +300,7 @@ func (self *Subprotocol) Stats() SidecarSubprotocolStats {
 		PanicCount:              stats.panicCount.Load(),
 		ReplyDroppedCount:       stats.replyDroppedCount.Load(),
 		ReplySentCount:          stats.replySentCount.Load(),
+		ReplyFailedCount:        stats.replyFailedCount.Load(),
 	}
 }
 
@@ -415,6 +423,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		sourceIdIdentities:    map[connect.Id]subprotocolPeerIdentity{},
 		messageTypeDispatches: map[uint32]*subprotocolDispatch{},
 		helloFlights:          map[connect.Id]*helloFlight{},
+		helloResultWaitCounts: map[connect.Id]int{},
 		pendingRequests:       map[rpcPendingKey]*rpcPending{},
 		runningCalls:          map[rpcCallKey]context.CancelCauseFunc{},
 		sourceIdRunCounts:     map[connect.Id]int{},

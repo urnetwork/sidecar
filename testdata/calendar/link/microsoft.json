@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "label": "team",
+  "form": "microsoft",
+  "connection": "bb0aa6fd-1c6e-0173-988b-9d3c55ab3271",
+  "calendar": {
+    "id": "AAMkAGI2TG93AAA=",
+    "name": "Calendar"
+  },
+  "salt": "WlpaWlpaWlpaWlpaWlpaWg==",
+  "writable": true,
+  "default": false,
+  "egress": "auto",
+  "exit": {
+    "client_id": "5d600f1c-ae10-ab96-0d4a-b572d3d22c3a",
+    "country": "NL",
+    "chosen_ms": 1767225660000
+  },
+  "saved": {
+    "sidecar_id": "65449e0c-d5bd-376c-e718-f5ae26026bc7",
+    "at_ms": 1767225600000
+  }
+}
