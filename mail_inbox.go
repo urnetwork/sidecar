@@ -21,11 +21,12 @@
 //	         f/ ops in the member's own mailbox, where §15.7 keeps a member's flags on a group message too, clocked
 //	         past every op this device holds of their months, so the act wins over each it saw. A verdict that changes
 //	         is then taught to the mailbox's s/model once, by this device that wrote it (MailSpamScorer.Teach); a
-//	         teach that fails leaves the verdict standing and is counted, the filter missing that one
+//	         teach that fails leaves the verdict standing and is counted, the filter missing that one. This device's
+//	         running ingestor scores with the s/model it read until it is made again, as after another device's teach
 //
-// An agent never reaches the flags: ur daemon's method for them is a Confirm one, and no MCP tool flags mail
-// (Q-MAILCAL-4). Nothing here logs an address, a subject or a code (I-13), and no credential leaves (I-7). On the legs
-// that run the mail component.
+// No MCP tool or hook flags mail (Q-MAILCAL-4): ur daemon's method for the flags is a Confirm one, whose confirmation
+// a same-user process can still forge, owner decision 47's disclosed residual. Nothing here logs an address, a subject
+// or a code (I-13), and no credential leaves (I-7). On the legs that run the mail component.
 
 package sidecar
 
@@ -424,27 +425,6 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 	return message
 }
 
-// Whether a list message's address is one a selection takes.
-func mailInboxSelects(selection *MailInboxSelect, root string, addresses map[string]bool, labels map[string]bool, entry *protocol.IndexEntry) bool {
-	if selection.Inboxes {
-		label, _ := mailInboxBurnerOf(root, entry.GetAddress())
-		return label == ""
-	}
-	if len(addresses) == 0 && len(labels) == 0 {
-		return true
-	}
-	address := strings.ToLower(entry.GetAddress())
-	if addresses[address] {
-		return true
-	}
-	if 0 < len(labels) {
-		if label, _ := mailInboxBurnerOf(root, address); label != "" && labels[label] {
-			return true
-		}
-	}
-	return false
-}
-
 // One page of a folder of the messages selection takes (the file header's select row): args' folder, label, cursor
 // and limit, the page's next cursor resuming where the scan stopped.
 func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSelect, args *MailListArgs) (*MailInboxPage, error) {
@@ -484,6 +464,25 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		}
 	}
 	limit = max(1, limit)
+	// whether a list message's address is one the selection takes
+	selects := func(entry *protocol.IndexEntry) bool {
+		if selection.Inboxes {
+			label, _ := mailInboxBurnerOf(root, entry.GetAddress())
+			return label == ""
+		}
+		if len(addresses) == 0 && len(labels) == 0 {
+			return true
+		}
+		address := strings.ToLower(entry.GetAddress())
+		if addresses[address] {
+			return true
+		}
+		if len(labels) == 0 {
+			return false
+		}
+		label, _ := mailInboxBurnerOf(root, address)
+		return label != "" && labels[label]
+	}
 	page := &MailInboxPage{Messages: []*MailInboxMessage{}}
 	scanned := 0
 	for {
@@ -494,7 +493,7 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		page.Unreadable += listed.Unreadable
 		for index, entry := range listed.Entries {
 			scanned += 1
-			if mailInboxSelects(selection, root, addresses, labels, entry.Entry) {
+			if selects(entry.Entry) {
 				page.Messages = append(page.Messages, mailInboxMessageOf(entry, root, kinds))
 			}
 			if limit <= len(page.Messages) || settings.SelectScanMaxCount <= scanned {
@@ -628,19 +627,6 @@ func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
 	return result, nil
 }
 
-// The spam class a verdict word sets, and whether the word is one: "" sets none and keeps the verdict.
-func mailInboxVerdictClass(verdict string) (MailSpamClass, bool) {
-	switch verdict {
-	case "", MailInboxVerdictNone:
-		return MailSpamClassNone, true
-	case MailInboxVerdictSpam:
-		return MailSpamClassSpam, true
-	case MailInboxVerdictNotSpam:
-		return MailSpamClassNotSpam, true
-	}
-	return MailSpamClassNone, false
-}
-
 // A person's changes to messages' flags (the file header's flags row): every message named must stand in this
 // device's view of the member's mail, or nothing is written.
 func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageRef, flags *MailInboxFlags) (*MailInboxFlagsResult, error) {
@@ -648,8 +634,15 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	if flags == nil || (flags.Seen == nil && flags.Flagged == nil && flags.Trash == nil && flags.Verdict == "") {
 		return nil, fmt.Errorf("%w: no flag to change", ErrMailClientInvalid)
 	}
-	after, ok := mailInboxVerdictClass(flags.Verdict)
-	if !ok {
+	// the spam class the verdict sets: none for none, and for "", which keeps the verdict
+	after := MailSpamClassNone
+	switch flags.Verdict {
+	case "", MailInboxVerdictNone:
+	case MailInboxVerdictSpam:
+		after = MailSpamClassSpam
+	case MailInboxVerdictNotSpam:
+		after = MailSpamClassNotSpam
+	default:
 		return nil, fmt.Errorf("%w: a verdict is spam, not_spam or none", ErrMailClientInvalid)
 	}
 	if len(refs) == 0 || settings.FlagMessageMaxCount < len(refs) || (flags.Verdict != "" && settings.VerdictMessageMaxCount < len(refs)) {
@@ -712,12 +705,24 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 		spamSettings = DefaultMailSpamSettings()
 	}
 	scorer := NewMailSpamScorer(parts.store(mailboxId), spamSettings)
+	// one message's verdict change, the message read from the repo it is in
+	teach := func(ref MailMessageRef, repoId Id, before MailSpamClass) error {
+		raw, _, err := parts.store(repoId).Read(ctx, MailMessagePath(ref.Month, ref.Id), self.settings.ReadMaxByteCount)
+		if err != nil {
+			return err
+		}
+		parsed, err := MailParseMessage(bytes.NewReader(raw), self.settings.Ingest.Parse)
+		if err != nil {
+			return err
+		}
+		return scorer.Teach(ctx, parsed, before, after)
+	}
 	for index, entry := range entries {
 		before := MailSpamClassOf(entry.Flags)
 		if before == after {
 			continue
 		}
-		if err := self.teachVerdict(ctx, parts, scorer, refs[index], entry.RepoId, before, after); err != nil {
+		if err := teach(refs[index], entry.RepoId, before); err != nil {
 			// a store's or a parse's error, which names no address, subject or byte of the message (I-13)
 			self.log.Warningf("[mail]a verdict was not taught to the filter: %v", err)
 			result.TeachFailed += 1
@@ -726,17 +731,4 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 		result.Taught += 1
 	}
 	return result, nil
-}
-
-// Teaches s/model one message's verdict change, the message read from the repo it is in.
-func (self *MailClient) teachVerdict(ctx context.Context, parts mailClientParts, scorer *MailSpamScorer, ref MailMessageRef, repoId Id, before MailSpamClass, after MailSpamClass) error {
-	raw, _, err := parts.store(repoId).Read(ctx, MailMessagePath(ref.Month, ref.Id), self.settings.ReadMaxByteCount)
-	if err != nil {
-		return err
-	}
-	parsed, err := MailParseMessage(bytes.NewReader(raw), self.settings.Ingest.Parse)
-	if err != nil {
-		return err
-	}
-	return scorer.Teach(ctx, parsed, before, after)
 }
