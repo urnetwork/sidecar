@@ -265,6 +265,41 @@ type InferSettings struct {
 	// remote models a reachable broker answers, while a call on a device that cannot reach it waits that long once and
 	// lists the local models, the fetch going on in the background. Non-positive waits for none.
 	RemoteCatalogFirstFetchWait time.Duration
+
+	// §6.6's direct path (INFER-M12-03; infer_direct.go, infer_direct_send.go). The largest request body the path sends,
+	// in bytes: 32 MiB, the gateway's bound on a request (§8.7). A larger one is refused context_length before anything
+	// leaves the device.
+	DirectBodyMaxByteCount int
+	// How long a body may take to upload at the measured rate: 8 s (§6.6), so it arrives inside btauth/1's 10 s with the
+	// authorization's round trip. A body the rate cannot deliver within it is not sent: context_length.
+	DirectUploadMaxDuration time.Duration
+	// btauth/1's window at the provider: a nonce at most 10 s old when the body has arrived, the guide's max age and
+	// engy's, to which the request's write is held on the broker's clock. A write past it, or the provider's 401, is a
+	// missed window, asked again with a new nonce.
+	DirectNonceMaxAge time.Duration
+	// How long a call may run from its nonce: 9 minutes (§6.6), inside the broker's 10 minutes of the hash, so every
+	// receipt is checked against it. The path ends the stream then, and the provider bills what it served by its own
+	// rule.
+	DirectCallMaxDuration time.Duration
+	// How many more times a call whose window was missed asks again with a new nonce, each on a new connection: 2.
+	DirectWindowRetryCount int
+	// The longest the broker's held, the earlier nonce's window still open, is waited out in all on a call's retries:
+	// 30 s, past the window's 10. Past it the call answers held to its caller.
+	DirectRetryAfterMaxDuration time.Duration
+	// How long opening a connection may take, the egress's window, the DoH answer, the dial and the TLS handshake
+	// together: 15 s. Past it the call answers capacity.
+	DirectConnectTimeout time.Duration
+	// The largest response header a provider's answer may carry, in bytes: 64 KiB.
+	DirectAnswerHeaderMaxByteCount int
+	// The fewest bytes a send must write to measure the upload rate: 64 KiB, below which the kernel's and the egress's
+	// buffers, not the link, set the time.
+	DirectUploadMeasureMinByteCount int
+	// The weight each new measurement takes in the running upload rate, from 0 to 1: 0.5, so the rate follows a link
+	// that changes within a few calls.
+	DirectUploadRateWeight float64
+	// The most runs whose use of a model a failed receipt ended that the path remembers: 1024, the oldest forgotten past
+	// it.
+	DirectRefusedModelMaxCount int
 }
 
 // One of §6.5's defaults by memory: the local model a device of its classes gets with at least its memory.
@@ -355,6 +390,18 @@ func DefaultInferSettings() *InferSettings {
 		RemoteCatalogMaxAge:                   10 * time.Minute,
 		RemoteCatalogFailureRetryInterval:     1 * time.Minute,
 		RemoteCatalogFirstFetchWait:           5 * time.Second,
+		DirectBodyMaxByteCount:                32 * 1024 * 1024,
+		DirectUploadMaxDuration:               8 * time.Second,
+		DirectNonceMaxAge:                     10 * time.Second,
+		DirectCallMaxDuration:                 9 * time.Minute,
+		DirectWindowRetryCount:                2,
+		DirectRetryAfterMaxDuration:           30 * time.Second,
+		DirectConnectTimeout:                  15 * time.Second,
+		DirectAnswerHeaderMaxByteCount:        64 * 1024,
+		DirectUploadMeasureMinByteCount:       64 * 1024,
+		// half
+		DirectUploadRateWeight:     0.5,
+		DirectRefusedModelMaxCount: 1024,
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

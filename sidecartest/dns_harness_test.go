@@ -473,3 +473,89 @@ func TestDnsHarnessKeyWindowFaultNeverServes(t *testing.T) {
 		}
 	}
 }
+
+// Every RRSIG in reply's answer and authority verifies with zsk over the RRset it covers, and every
+// RRset there has one.
+func dnsHarnessTestSigned(t *testing.T, reply *dns.Msg, zsk *dns.DNSKEY) {
+	t.Helper()
+	for _, section := range [][]dns.RR{reply.Answer, reply.Ns} {
+		rrsets := map[string][]dns.RR{}
+		for _, record := range section {
+			if _, ok := record.(*dns.RRSIG); !ok {
+				key := dns.CanonicalName(record.Header().Name) + " " + dns.TypeToString[record.Header().Rrtype]
+				rrsets[key] = append(rrsets[key], record)
+			}
+		}
+		for _, record := range section {
+			rrsig, ok := record.(*dns.RRSIG)
+			if !ok {
+				continue
+			}
+			key := dns.CanonicalName(rrsig.Hdr.Name) + " " + dns.TypeToString[rrsig.TypeCovered]
+			if err := rrsig.Verify(zsk, rrsets[key]); err != nil {
+				t.Errorf("%s: %v", key, err)
+			}
+			delete(rrsets, key)
+		}
+		if len(rrsets) != 0 {
+			t.Errorf("unsigned %v in %v", rrsets, reply)
+		}
+	}
+}
+
+// With the ZSK in a signer process of its own, as on an edge host (owner decision 809): both edges
+// serve answers it signed, and with the signer killed an answer whose signatures they cached still
+// answers while one needing a fresh signature is SERVFAIL.
+func TestDnsHarnessRemoteSignerServesSignedAnswers(t *testing.T) {
+	net := newTestNet(t)
+	settings := DefaultDnsHarnessSettings()
+	settings.Name = "dns"
+	settings.Directory = t.TempDir()
+	settings.RemoteSigner = true
+	harness, err := NewDnsHarness(t.Context(), net, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(harness.Close)
+	if _, err := harness.WriteServed(t.Context(), &dnsservice.DnsZoneWrite{
+		Upserts: []dnsservice.DnsRecordSet{dnsHarnessTestTxt(harness, "signed", "by the signer")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	zsk := harness.keys.rootDnskeys[harness.Root()][1]
+	ask := func(ns string, name string) *dns.Msg {
+		t.Helper()
+		query := &dns.Msg{}
+		query.SetQuestion(name, dns.TypeTXT)
+		query.SetEdns0(1232, true)
+		reply, err := harness.Query(t.Context(), ns, query)
+		if err != nil {
+			t.Fatalf("%s at %s: %v", name, ns, err)
+		}
+		return reply
+	}
+	name := "signed.net1." + harness.Root()
+	for _, ns := range harness.Settings().Ns {
+		reply := ask(ns, name)
+		if reply.Rcode != dns.RcodeSuccess || len(reply.Answer) != 2 {
+			t.Fatalf("%s answers %v", ns, reply)
+		}
+		dnsHarnessTestSigned(t, reply, zsk)
+	}
+	if signatures := harness.SignerMetrics().Value("urnetwork_dnssigner_signatures_total", "answer"); signatures == 0 {
+		t.Error("the signer counted no answer's signature")
+	}
+	if err := net.Kill(harness.SignerProcess()); err != nil {
+		t.Fatal(err)
+	}
+	for _, ns := range harness.Settings().Ns {
+		cached := ask(ns, name)
+		if cached.Rcode != dns.RcodeSuccess || len(cached.Answer) != 2 {
+			t.Errorf("%s with the signer killed answers %v", ns, cached)
+		}
+		dnsHarnessTestSigned(t, cached, zsk)
+		if fresh := ask(ns, "fresh.net1."+harness.Root()); fresh.Rcode != dns.RcodeServerFailure || len(fresh.Answer) != 0 || len(fresh.Ns) != 0 {
+			t.Errorf("%s answers a name needing a fresh signature with the signer killed: %v", ns, fresh)
+		}
+	}
+}

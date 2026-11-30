@@ -87,3 +87,42 @@ func TestDnsFeedRefusedLabels(t *testing.T) {
 		}
 	}
 }
+
+// The host signer's families are named for it, apart from the edge's.
+func TestDnsSignerMetricsAreNamedForTheSigner(t *testing.T) {
+	metrics := &declaredMetrics{}
+	newDnsSignerMetrics(metrics)
+	if len(metrics.names) == 0 {
+		t.Fatal("no metric declared")
+	}
+	for _, name := range metrics.names {
+		if !strings.HasPrefix(name, "urnetwork_dnssigner_") {
+			t.Errorf("metric %s", name)
+		}
+	}
+}
+
+// What a signer call came to, and a request's purpose, reach a label only through closed sets.
+func TestDnsSignerLabelsAreClosed(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{err: nil, want: dnsSignerResultSigned},
+		{err: ErrDnsSignerCapped, want: dnsSignerResultCapped},
+		{err: errDnsSignerOtherKey, want: dnsSignerResultOtherKey},
+		{err: fmt.Errorf("wrapped: %w", ErrDnsSignerUnavailable), want: dnsSignerResultUnavailable},
+		{err: fmt.Errorf("wrapped: %w", ErrDnsSignerRefused), want: dnsSignerResultRefused},
+		{err: errors.New("anything else"), want: dnsSignerResultFailed},
+	}
+	for _, c := range cases {
+		if label := dnsSignerCallLabel(c.err); label != c.want {
+			t.Errorf("%v: %s", c.err, label)
+		}
+	}
+	for purpose, want := range map[DnsSignPurpose]string{DnsSignPurposeAnswer: "answer", DnsSignPurposeCheck: "check", "a.zone.example.": dnsSignerPurposeUnknown} {
+		if label := dnsSignerPurposeLabel(purpose); label != want {
+			t.Errorf("%q: %s", purpose, label)
+		}
+	}
+}

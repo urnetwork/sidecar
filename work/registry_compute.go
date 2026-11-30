@@ -227,7 +227,6 @@ var computeJobUnbuilt = []string{
 	ComputeJobGammaWatch,
 	ComputeJobReconcile,
 	ComputeJobDirectSettle,
-	ComputeJobSearchOutcomes,
 }
 
 // The design jobs listed unbuilt, a copy.

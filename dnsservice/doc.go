@@ -1,7 +1,8 @@
 // The dns engine (§12): one zone per root, signed online and served from memory by the dns edges,
 // with every record write one Postgres transaction that takes a serial and a journal row, which the
-// edges follow. server hosts it as server/cli/dns, in two roles: API blocks serve §12.8's routes and
-// the feed, and dnsedge answers UDP and TCP 53.
+// edges follow. server hosts it: API blocks serve §12.8's routes and the feed, dnsedge answers UDP and
+// TCP 53 in connect's blocks on every edge (owner decision 808), and each edge host's dnssigner alone
+// holds the current ZSK and signs for its host's blocks (owner decision 809).
 //
 // Only server imports this package, so no client leg links miekg/dns. What lives where:
 //
@@ -14,8 +15,12 @@
 //     address or CNAME of its own, empty non-terminals among them.
 //   - zone.go, zone_trie.go and answer.go, a root held at one serial and the unsigned answers it gives.
 //   - keyset.go, sign.go, denial.go and selfcheck.go, online signing under DO: the ZSK and the released
-//     DNSKEY window, signatures with their cache and cap, compact denial, and the check every zone
+//     DNSKEY window, signatures with their caches and cap, compact denial, and the check every zone
 //     build and key set passes before it serves.
+//   - zsk_local.go, signer_wire.go, signer_service.go and signer_client.go, the host's signer: the
+//     DnsZskSigner an edge signs through, the ZSK in a process with its two buckets, the socket's
+//     messages, dnssigner's service, and the client in connect's blocks, which answers from cached
+//     signatures while the signer is down.
 //   - edge.go and rrl.go, dnsedge: UDP and TCP 53 answered from the view FeedLoop publishes, with
 //     response-rate limiting and no query log.
 //   - probe.go and probe_tls.go, the lb interface probes and the healthy set edge rows answer from;
