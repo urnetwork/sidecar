@@ -130,6 +130,10 @@ barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go
 barrier compute.catalog.publish.before computeservice/broker_catalog.go
+barrier compute.direct.record.after computeservice/broker_authorize.go
+barrier compute.direct.record.before computeservice/broker_authorize.go
+barrier compute.direct.sign.after computeservice/broker_authorize.go
+barrier compute.direct.sign.before computeservice/broker_authorize.go
 barrier compute.drain.end.after computeservice/engine.go
 barrier compute.drain.end.before computeservice/engine.go
 barrier compute.provider.status.after computeservice/provider_store.go
@@ -1037,6 +1041,8 @@ secret commit_secret mls_treekem.go
 secret compute_payer_hash_key controller/compute_payer.go
 secret compute_promo_hash_key controller/compute_payer.go
 secret computeservice.provider_credentials computeservice/provider_registry.go
+secret computeservice.settlement_epoch_key computeservice/broker_btauth.go
+secret computeservice.settlement_key computeservice/broker_btauth.go
 secret connect_identity_seed identity_connect.go
 secret connect_identity_seed sidecar_new_connect.go
 secret connect_sequence_tls_key sidecar_new_connect.go
