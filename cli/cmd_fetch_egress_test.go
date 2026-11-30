@@ -154,6 +154,8 @@ type testUrExitClient struct {
 	sent      []testUrExitSend
 	closed    chan struct{}
 	closeOnce sync.Once
+	// told of each send, never blocking; nil for none
+	sends chan struct{}
 }
 
 type testUrExitSend struct {
@@ -162,11 +164,28 @@ type testUrExitSend struct {
 	packet      []byte
 }
 
+// Takes the packet, as a link does: a copy kept, the buffer returned to the pool, and a send noted on sends.
 func (self *testUrExitClient) SendPacket(source connect.TransferPath, provideMode connectprotocol.ProvideMode, packet []byte, timeout time.Duration) bool {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.sent = append(self.sent, testUrExitSend{source: source, provideMode: provideMode, packet: bytes.Clone(packet)})
+	}()
+	connect.MessagePoolReturn(packet)
+	if self.sends != nil {
+		select {
+		case self.sends <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
+// The packets sent so far, oldest first.
+func (self *testUrExitClient) sentPackets() []testUrExitSend {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.sent = append(self.sent, testUrExitSend{source: source, provideMode: provideMode, packet: bytes.Clone(packet)})
-	return true
+	return append([]testUrExitSend{}, self.sent...)
 }
 
 func (self *testUrExitClient) Close() {
@@ -204,7 +223,7 @@ func (self *testUrExitHost) NewBridgeLink(ctx context.Context, target connect.Id
 	sign func(windowClientId connect.Id, windowClientPublicKey []byte, notAfter time.Time) ([]byte, error),
 ) (connect.UserNatClient, error) {
 	build := &testUrExitBuild{target: target, subject: subject, shareAliases: shareAliases, receive: self.receive,
-		client: &testUrExitClient{closed: make(chan struct{})}}
+		client: &testUrExitClient{closed: make(chan struct{}), sends: make(chan struct{}, 1)}}
 	build.signed, build.signErr = sign(self.windowClientId, self.windowKey, time.Now().Add(time.Hour))
 	self.builds <- build
 	return build.client, nil

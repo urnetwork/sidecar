@@ -6,7 +6,9 @@
 // pinned key first, a window client signed for as this sidecar of this network with the exit as target; the window's
 // packets leave by that link's client from the sidecar's own client in ProvideMode_Network and its replies come back to
 // the window; once the rules no longer resolve the selector to that exit, the link names no exit, takes no packet and
-// closes its client. The link's build is waited on at device's publish barrier.
+// closes its client. A session of the sidecar's egress under exits, as web fetch, calendars and connected services open
+// one, leaves by that link, its exit's own addresses refused, and refuses closed once the exit's route ends. The link's
+// build is waited on at device's publish barrier.
 
 package main
 
@@ -14,6 +16,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"errors"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -164,9 +168,7 @@ func TestUrFetchExitLinkOpensToTheComputeExit(t *testing.T) {
 	if !opened.SendPacket(opened.Source(), opened.ProvideMode(), packet, time.Second) {
 		t.Fatal("the link took no packet once built")
 	}
-	build.client.stateLock.Lock()
-	sent := append([]testUrExitSend{}, build.client.sent...)
-	build.client.stateLock.Unlock()
+	sent := build.client.sentPackets()
 	if len(sent) != 1 || sent[0].source != connect.SourceId(connect.Id(sourceClientId)) ||
 		sent[0].provideMode != connectprotocol.ProvideMode_Network || !bytes.Equal(sent[0].packet, packet) {
 		t.Fatalf("the link's client was sent %+v", sent)
@@ -194,5 +196,166 @@ func TestUrFetchExitLinkOpensToTheComputeExit(t *testing.T) {
 	}
 	if opened.SendPacket(opened.Source(), opened.ProvideMode(), packet, time.Second) {
 		t.Fatal("the link took a packet with its route ended")
+	}
+}
+
+// The auto links an exits session never takes: each open refused.
+type testUrRefusingLinks struct{}
+
+func (testUrRefusingLinks) OpenLink(ctx context.Context, args *sidecar.SidecarEgressLinkArgs, receive connect.ReceivePacketFunction) (sidecar.SidecarEgressLink, error) {
+	return nil, errors.New("an exits session opens no auto link")
+}
+
+// The network's overlay block and private suffix, known.
+type testUrEgressNetwork struct{}
+
+func (testUrEgressNetwork) Prefixes(ctx context.Context) ([]netip.Prefix, error) {
+	return []netip.Prefix{netip.MustParsePrefix("100.80.0.0/16")}, nil
+}
+
+func (testUrEgressNetwork) PrivateSuffixes(ctx context.Context) ([]string, error) {
+	return []string{"net.ur.example"}, nil
+}
+
+// The bridge's exit dialer, the exit answering its own addresses as given.
+type testUrExitSessionDialer struct {
+	*urFetchExitDialer
+	exitAddrs []netip.Addr
+}
+
+func (self *testUrExitSessionDialer) ExitAddresses(ctx context.Context, link sidecar.SidecarEgressLink) ([]netip.Addr, bool) {
+	if clientId, _, known, _ := link.Exit(); !known || clientId == (sidecar.Id{}) {
+		return nil, false
+	}
+	return self.exitAddrs, true
+}
+
+// A session of the sidecar's egress under exits, as web fetch, calendars and connected services open one with the
+// policy's selector (web search leaves by auto alone, R-SRCH-4), leaves by the bridge's link to the compute exit: its
+// window names the exit, its exit's own addresses are refused, and a dial's first segment leaves by the link's client
+// from the sidecar's own client in ProvideMode_Network. Once the exit's route ends, the session refuses what it is asked
+// next, closed, and a new session finds no exit, egress_unavailable.
+func TestUrFetchExitSessionsLeaveByTheComputeExit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	published := make(chan struct{}, 8)
+	remove, err := sidecartest.InstallTestHooks(nil, func(name string, key string) {
+		if name == "bridge_link.publish.after" {
+			published <- struct{}{}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+
+	networkId, subjectId, sourceClientId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	exitId, exitClientId := sidecar.NewId(), sidecar.NewId()
+	exitIdentityKey, exitClientKey := testUrExitKey("session exit"), testUrExitKey("session exit client")
+	selector := "tag:exit"
+	source := &testUrExitLinkSource{
+		links: map[string][]*bridge.BridgeRuleLink{selector: {{
+			TargetClientId: exitClientId.Bytes(), TargetSidecarId: exitId.Bytes(),
+			TargetIdentityPublicKey: exitIdentityKey.Public().(ed25519.PublicKey), RuleId: bytes.Repeat([]byte{9}, 32), Weight: 1,
+		}}},
+		decision: device.PostureDecision{State: device.PostureEnforcingNoDocument, NetworkId: networkId.Bytes(), SidecarId: subjectId.Bytes()},
+	}
+	settings := device.DefaultBridgeSettings()
+	settings.LinkSign = func(ctx context.Context, delegation *bridge.WindowDelegation) ([]byte, error) {
+		return proto.Marshal(delegation)
+	}
+	settings.LinkTargetKey = func(ctx context.Context, targetSidecarId connect.Id, targetClientId connect.Id) ([]byte, error) {
+		return testUrExitBinding(t, networkId, sidecar.Id(targetSidecarId), sidecar.Id(targetClientId), exitIdentityKey, exitClientKey), nil
+	}
+	host := newUrBridgeHost(ctx, settings)
+	host.setGeneration(&urBridgeGeneration{sourceClientId: connect.Id(sourceClientId)})
+	standIn := &testUrExitHost{windowClientId: connect.NewId(), windowKey: testUrExitKey("session window client").Public().(ed25519.PublicKey),
+		builds: make(chan *testUrExitBuild, 8)}
+	links := &urFetchExitLinks{ctx: ctx, source: source, host: host, settings: settings, log: sidecar.NewNoopLogger(),
+		newHost: func(receive connect.ReceivePacketFunction) device.BridgeHost {
+			standIn.receive = receive
+			return standIn
+		}}
+	exitAddr := netip.MustParseAddr("203.0.113.9")
+	dialer := &testUrExitSessionDialer{urFetchExitDialer: &urFetchExitDialer{links: links}, exitAddrs: []netip.Addr{exitAddr}}
+	egress, err := sidecar.NewSidecarEgress(&sidecar.SidecarEgressArgs{
+		Ctx: ctx, Links: testUrRefusingLinks{}, Network: testUrEgressNetwork{},
+		ExitDialer: func() sidecar.SidecarEgressExitDialer { return dialer },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer egress.Close()
+
+	session, err := egress.Session(ctx, &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressExits, Exit: selector})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if clientId, _ := session.Exit(); clientId != exitClientId || session.Mode() != sidecar.AclComputeEgressExits {
+		t.Fatalf("the session leaves by %s under %s", clientId, session.Mode())
+	}
+	if _, err := session.Check().CheckAll([]netip.Addr{exitAddr}); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeAddressRefused {
+		t.Errorf("the exit's own address: %v", err)
+	}
+	guard := time.After(urTestTimeout)
+	var build *testUrExitBuild
+	select {
+	case build = <-standIn.builds:
+	case <-guard:
+		t.Fatal("the session's link was never built")
+	}
+	select {
+	case <-published:
+	case <-guard:
+		t.Fatal("the session's link was never published")
+	}
+
+	// a dial's first segment leaves by the link's client
+	site := netip.MustParseAddr("192.0.2.80")
+	dialCtx, dialCancel := context.WithCancel(ctx)
+	dialed := make(chan error, 1)
+	go func() {
+		connection, err := session.DialPinned(dialCtx, "page.example", 443, []netip.Addr{site})
+		if connection != nil {
+			connection.Close()
+		}
+		dialed <- err
+	}()
+	var syn testUrExitSend
+	for syn.packet == nil {
+		select {
+		case <-build.client.sends:
+		case <-guard:
+			t.Fatal("no segment of the dial left by the link")
+		}
+		for _, sent := range build.client.sentPackets() {
+			if len(sent.packet) >= 20 && sent.packet[0]>>4 == 4 && sent.packet[9] == 6 && netip.AddrFrom4([4]byte(sent.packet[16:20])) == site {
+				syn = sent
+			}
+		}
+	}
+	if syn.source != connect.SourceId(connect.Id(sourceClientId)) || syn.provideMode != connectprotocol.ProvideMode_Network {
+		t.Fatalf("the dial's segment left from %v in %v", syn.source, syn.provideMode)
+	}
+	dialCancel()
+	<-dialed
+
+	// the exit's route ends: the link closes its client, the session refuses what it is asked next, and a new one
+	// finds no exit
+	source.set(selector, nil)
+	select {
+	case <-build.client.closed:
+	case <-guard:
+		t.Fatal("the link's client stayed open with its route ended")
+	}
+	if _, err := session.Resolve(ctx, "page.example"); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeUnreachable {
+		t.Errorf("a lookup with the exit's route ended: %v", err)
+	}
+	if _, err := session.DialPinned(ctx, "page.example", 443, []netip.Addr{site}); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeUnreachable {
+		t.Errorf("a dial with the exit's route ended: %v", err)
+	}
+	if _, err := egress.Session(ctx, &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressExits, Exit: selector}); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeUnavailable {
+		t.Errorf("a session with no exit in force: %v", err)
 	}
 }
