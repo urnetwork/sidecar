@@ -20,19 +20,23 @@ import (
 	operator "github.com/urnetwork/operator-core"
 )
 
-// host_blobs.go's: the clusters of one deployment, one cluster's bucket, and the sentinels a gate source answers.
+// host_blobs.go's: the clusters of one deployment.
 type BlobStore = operator.BlobStore
 
+// host_blobs.go's: one cluster's bucket.
 type BlobCluster = operator.BlobCluster
 
+// host_blobs.go's: the sentinels a gate source answers for an object a store does not hold, or a cluster it has no
+// credentials for.
 var (
 	ErrBlobNotFound       = operator.ErrBlobNotFound
 	ErrBlobClusterUnknown = operator.ErrBlobClusterUnknown
 )
 
-// host_redis.go's: the host's Redis and one keyspace event of its shared subscriber.
+// host_redis.go's: the host's Redis.
 type Redis = operator.Redis
 
+// host_redis.go's: one keyspace event of the host's shared subscriber.
 type RedisKeyEvent = operator.RedisKeyEvent
 
 // host_abuse.go's: a network's standing and verification, and the gate of a host that set none.
