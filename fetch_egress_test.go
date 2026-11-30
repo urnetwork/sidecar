@@ -866,5 +866,16 @@ func TestEgressWindowBound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a session after a refused one: %v", err)
 	}
+	// the egress's end ends the sessions it holds, each with its window
+	egress.Close()
+	if _, err := third.Resolve(context.Background(), "page.example"); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeUnavailable {
+		t.Errorf("a session of a closed egress: %v", err)
+	}
+	world.links.stateLock.Lock()
+	opened := slices.Clone(world.links.opened)
+	world.links.stateLock.Unlock()
+	if last := opened[len(opened)-1]; !last.isClosed() {
+		t.Errorf("the closed egress's window was left open")
+	}
 	third.Close()
 }

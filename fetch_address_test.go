@@ -126,17 +126,17 @@ func TestEgressPortRule(t *testing.T) {
 		port uint16
 		why  string
 	}{
-		{0, "no port"},
-		{1719, "a Fetch bad port"}, {1720, "a Fetch bad port"}, {1723, "a Fetch bad port"}, {2049, "a Fetch bad port"},
-		{3659, "a Fetch bad port"}, {4045, "a Fetch bad port"}, {4190, "a Fetch bad port"}, {5060, "a Fetch bad port"},
-		{5061, "a Fetch bad port"}, {6000, "a Fetch bad port"}, {6566, "a Fetch bad port"}, {6665, "a Fetch bad port"},
-		{6669, "a Fetch bad port"}, {6679, "a Fetch bad port"}, {6697, "a Fetch bad port"}, {10080, "a Fetch bad port"},
-		{6881, "a bittorrent port public exits drop"}, {6889, "a bittorrent port public exits drop"},
-		{6969, "a bittorrent port public exits drop"}, {1337, "a bittorrent port public exits drop"},
-		{9337, "a bittorrent port public exits drop"}, {2710, "a bittorrent port public exits drop"},
-		{21, "privileged"}, {22, "privileged"}, {25, "privileged"}, {53, "privileged"}, {110, "privileged"},
-		{465, "privileged, though exits pass it"}, {587, "privileged, though exits pass it"}, {853, "privileged, though exits pass it"},
-		{993, "privileged, though exits pass it"}, {995, "privileged, though exits pass it"}, {1023, "privileged"},
+		{port: 0, why: "no port"},
+		{port: 1719, why: "a Fetch bad port"}, {port: 1720, why: "a Fetch bad port"}, {port: 1723, why: "a Fetch bad port"}, {port: 2049, why: "a Fetch bad port"},
+		{port: 3659, why: "a Fetch bad port"}, {port: 4045, why: "a Fetch bad port"}, {port: 4190, why: "a Fetch bad port"}, {port: 5060, why: "a Fetch bad port"},
+		{port: 5061, why: "a Fetch bad port"}, {port: 6000, why: "a Fetch bad port"}, {port: 6566, why: "a Fetch bad port"}, {port: 6665, why: "a Fetch bad port"},
+		{port: 6669, why: "a Fetch bad port"}, {port: 6679, why: "a Fetch bad port"}, {port: 6697, why: "a Fetch bad port"}, {port: 10080, why: "a Fetch bad port"},
+		{port: 6881, why: "a bittorrent port public exits drop"}, {port: 6889, why: "a bittorrent port public exits drop"},
+		{port: 6969, why: "a bittorrent port public exits drop"}, {port: 1337, why: "a bittorrent port public exits drop"},
+		{port: 9337, why: "a bittorrent port public exits drop"}, {port: 2710, why: "a bittorrent port public exits drop"},
+		{port: 21, why: "privileged"}, {port: 22, why: "privileged"}, {port: 25, why: "privileged"}, {port: 53, why: "privileged"}, {port: 110, why: "privileged"},
+		{port: 465, why: "privileged, though exits pass it"}, {port: 587, why: "privileged, though exits pass it"}, {port: 853, why: "privileged, though exits pass it"},
+		{port: 993, why: "privileged, though exits pass it"}, {port: 995, why: "privileged, though exits pass it"}, {port: 1023, why: "privileged"},
 	} {
 		if sidecar.EgressPortAllowed(c.port, settings) {
 			t.Errorf("port %d (%s) allowed", c.port, c.why)

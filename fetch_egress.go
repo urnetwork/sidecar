@@ -34,8 +34,9 @@
 //
 // Logs name no host, path or address, only the mode and what happened (I-13).
 //
-// Safe for concurrent use: an egress is fixed once made but for its session count and last exit under stateLock, and a
-// session is fixed once open but for closed, under its own stateLock, never held across I/O.
+// Safe for concurrent use: an egress is fixed once made but for its sessions and last exit under stateLock, and a
+// session is fixed once open but for closed, under its own stateLock, never held across I/O; an egress's stateLock is
+// never taken under a session's.
 
 package sidecar
 
@@ -142,8 +143,8 @@ type SidecarEgress struct {
 	log                 Logger
 
 	stateLock sync.Mutex
-	// the sessions open, each holding one window
-	sessionCount int
+	// the sessions open, each holding one window, which Close ends
+	sessions map[*SidecarEgressSession]bool
 	// the exit the last session that chose one left by, which Fresh avoids; nil before one
 	lastExit *Id
 }
@@ -188,6 +189,7 @@ func NewSidecarEgress(args *SidecarEgressArgs) (*SidecarEgress, error) {
 		tunSettings:         args.TunSettings,
 		clock:               clock,
 		log:                 log,
+		sessions:            map[*SidecarEgressSession]bool{},
 	}, nil
 }
 
@@ -196,9 +198,24 @@ func (self *SidecarEgress) Settings() *FetchSettings {
 	return self.settings
 }
 
-// Ends the egress: every window, and every later session is refused.
+// Ends the egress: every session open, each with its window, and every later session is refused.
 func (self *SidecarEgress) Close() {
 	self.cancel()
+	sessions := func() []*SidecarEgressSession {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		sessions := make([]*SidecarEgressSession, 0, len(self.sessions))
+		for session := range self.sessions {
+			// a slot whose window is still opening ends as its open sees the egress closed
+			if session.window != nil {
+				sessions = append(sessions, session)
+			}
+		}
+		return sessions
+	}()
+	for _, session := range sessions {
+		session.Close()
+	}
 }
 
 // What a session is opened with.
@@ -236,39 +253,54 @@ func (self *SidecarEgress) Session(ctx context.Context, args *SidecarEgressSessi
 	default:
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "an egress mode this build does not take")
 	}
-	if self.ctx.Err() != nil {
-		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the egress has closed")
-	}
-	release, err := self.take()
-	if err != nil {
+	// a slot held while the window opens, so the bound counts sessions opening too
+	slot := &SidecarEgressSession{}
+	if err := self.take(slot); err != nil {
 		return nil, err
 	}
 	session, err := self.open(ctx, mode, args)
 	if err != nil {
-		release()
+		self.release(slot)
 		self.log.Infof("[fetch]egress %s session refused (%s)", mode, SidecarEgressCodeOf(err))
 		return nil, err
 	}
-	session.release = release
+	// the opened session takes the slot's place, unless the egress closed meanwhile
+	held := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.sessions, slot)
+		if self.ctx.Err() != nil {
+			return false
+		}
+		self.sessions[session] = true
+		return true
+	}()
+	if !held {
+		session.window.close()
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the egress has closed")
+	}
 	return session, nil
 }
 
-// One of the egress's window slots, and its release, which runs once.
-func (self *SidecarEgress) take() (func(), error) {
+// Holds one of the egress's window slots for session, or refuses as busy, or as closed once the egress has.
+func (self *SidecarEgress) take(session *SidecarEgressSession) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.settings.EgressWindowMaxCount <= self.sessionCount {
-		return nil, sidecarEgressRefusal(SidecarEgressCodeBusy, nil, "the egress holds %d sessions", self.sessionCount)
+	if self.ctx.Err() != nil {
+		return sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the egress has closed")
 	}
-	self.sessionCount += 1
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.sessionCount -= 1
-		})
-	}, nil
+	if self.settings.EgressWindowMaxCount <= len(self.sessions) {
+		return sidecarEgressRefusal(SidecarEgressCodeBusy, nil, "the egress holds %d sessions", len(self.sessions))
+	}
+	self.sessions[session] = true
+	return nil
+}
+
+// Gives session's slot back.
+func (self *SidecarEgress) release(session *SidecarEgressSession) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.sessions, session)
 }
 
 // The exit the last choosing session left by, nil for none.
@@ -500,7 +532,6 @@ type SidecarEgressSession struct {
 	check    *EgressAddressCheck
 	suffixes []string
 	window   *sidecarEgressWindow
-	release  func()
 
 	stateLock sync.Mutex
 	closed    bool
@@ -535,9 +566,7 @@ func (self *SidecarEgressSession) Close() error {
 	}()
 	if first {
 		self.window.close()
-		if self.release != nil {
-			self.release()
-		}
+		self.egress.release(self)
 	}
 	return nil
 }

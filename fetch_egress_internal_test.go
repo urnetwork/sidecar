@@ -119,10 +119,10 @@ func TestEgressCredentialsRequireTheMark(t *testing.T) {
 		reply string
 		kept  bool
 	}{
-		{`{"by_client_jwt":"synthetic-window-jwt","admin_refused":true,"strict_exp":true,"egress_window":true}`, true},
-		{`{"by_client_jwt":"synthetic-window-jwt","admin_refused":true,"strict_exp":true}`, false},
-		{`{"by_client_jwt":"synthetic-window-jwt","admin_refused":true,"strict_exp":true,"egress_window":true,"declares_no_egress":true}`, false},
-		{`{"by_client_jwt":"synthetic-window-jwt","strict_exp":true,"egress_window":true}`, false},
+		{reply: `{"by_client_jwt":"synthetic-window-jwt","admin_refused":true,"strict_exp":true,"egress_window":true}`, kept: true},
+		{reply: `{"by_client_jwt":"synthetic-window-jwt","admin_refused":true,"strict_exp":true}`, kept: false},
+		{reply: `{"by_client_jwt":"synthetic-window-jwt","admin_refused":true,"strict_exp":true,"egress_window":true,"declares_no_egress":true}`, kept: false},
+		{reply: `{"by_client_jwt":"synthetic-window-jwt","strict_exp":true,"egress_window":true}`, kept: false},
 	} {
 		transport := answerWith(200, c.reply)
 		api := newTestSidecarApi(t, transport)
