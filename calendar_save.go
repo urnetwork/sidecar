@@ -592,6 +592,7 @@ type DaemonCalendarRefusalReply struct {
 	Check *CalendarLinkCheck `json:"check,omitempty"`
 }
 
+// A refusal's code: a CalendarError's or the store's (CalendarLinkRefusalCode).
 type DaemonCalendarRefusal struct {
 	Code string `json:"code"`
 }

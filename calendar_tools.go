@@ -1,0 +1,410 @@
+//go:build !ios_extension && !sidecar_http
+
+// The calendar tools (DESIGN-COMPUTE §23.8, §23.9; R-MAILCAL-2, R-MAILCAL-5, R-MAILCAL-6, D-MAILCAL-6, IC-18, I-7, I-8,
+// I-9; MAILCAL-M13-05): CalendarTools, the core the Harness's four tools run over in the local profile, and MCP's
+// (MAILCAL-M13-11) after it, the calendar's compute component on a Sidecar:
+//
+//	calendar_list    R: the linked calendars, then each event's model fields between the untrusted-data markers
+//	                 (calendar_tool_list.go); its run tainted, write-ahead, before any calendar is read (Q-MAILCAL-6)
+//	calendar_add     the writes (calendar_tool_write.go): W in an untainted run, recorded and held to
+//	calendar_update  AgentWriteMaxCount an AgentWriteWindow per agent; kind 25 through the run's gate in a tainted
+//	calendar_delete  run, and for any event with attendees before or after the write in any run (Q-MAILCAL-7)
+//
+// Every call is refused while the network's calendar route is off (§23.8's Policy row), and admitted once by the
+// transport's rates. A link is read from the member's own secret repo at each call, its secret held for that call
+// alone and cleared after; no result, record, approval, error or log names a link's address, user name or secret
+// (IC-18): results and cards name a link by its label and provider host.
+//
+// What a run read for an event's source is MAILCAL-M13-08's (HarnessMailRunReads): until it lands every source is
+// refused as invalid_source. §22.5's listed-URL rule is FETCH's: until a run's list is given, every URL in a tainted
+// run's text is flagged. The tainted flag is the caller's: a Harness run's own taint, and for MCP every session
+// (Q-CONN-14, MAILCAL-M13-11). Safe for concurrent use.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+// The four tools' names (§23.8).
+const (
+	CalendarToolList   = "calendar_list"
+	CalendarToolAdd    = "calendar_add"
+	CalendarToolUpdate = "calendar_update"
+	CalendarToolDelete = "calendar_delete"
+)
+
+// The name the tools' core registers its compute component under.
+const calendarToolsComponentName = "calendar-tools"
+
+var (
+	// The network's policy turns the calendar tools off (§23.8's Policy row).
+	errCalendarToolsOff = errors.New("calendar: the network's policy turns the calendar tools off")
+	// Arguments that do not hold to the tool's schema; the text names none of them.
+	errCalendarToolArgs = errors.New("calendar: the arguments do not hold to the tool's schema")
+	// A tool reached outside a run, which no taint or approval could follow.
+	errCalendarToolNoRun = errors.New("calendar: the tool runs only in a run")
+	// An outward write with no gate to file it through.
+	errCalendarToolNoGate = errors.New("calendar: an outward write has no approval to wait on here")
+)
+
+// The member's links as the tools read them: CalendarLinkStore, or a test's.
+type CalendarToolLinks interface {
+	List(ctx context.Context) ([]*CalendarLinkEntry, error)
+	Open(ctx context.Context, repoId Id) (*CalendarLinkOpened, error)
+}
+
+// One message a run read, as an event's source names it (MAILCAL-M13-08's HarnessMailRunReads): what the card shows
+// of it and the text an event's title and location are checked against.
+type CalendarSourceMessage struct {
+	Sender  string
+	Subject string
+	Snippet string
+	Text    string
+}
+
+// The messages a run read (MAILCAL-M13-08): nil, until it lands, refuses every source.
+type CalendarMailRunReads interface {
+	// The message runId read under messageId, as mail_list names it; false where the run read none of that id.
+	RunRead(ctx context.Context, runId Id, messageId string) (*CalendarSourceMessage, bool, error)
+}
+
+// What the core is built on, each read at use.
+type CalendarToolsArgs struct {
+	// Nil takes DefaultCalendarSettings.
+	Settings *CalendarSettings
+	// The member's links. Required.
+	Links func() (CalendarToolLinks, error)
+	// The transport every call leaves through. Required.
+	Transport func() (*CalendarTransport, error)
+	// The network's calendar route; an error refuses every call. Required.
+	Policy func() (*ComputeRoutePolicy, error)
+	// Nil refuses every source.
+	MailReads CalendarMailRunReads
+	// Nil flags every URL a tainted run's text carries.
+	RunUrls CalendarRunUrls
+	// The daemon's credentials, for field 70's secret rule; nil holds the rule.
+	Secrets func() (SafetySecretMatcher, error)
+	// Nil reads the defaults.
+	Safety *SafetySettings
+	// Nil reads real time.
+	Clock Clock
+}
+
+// See the file header.
+type CalendarTools struct {
+	settings  *CalendarSettings
+	links     func() (CalendarToolLinks, error)
+	transport func() (*CalendarTransport, error)
+	policy    func() (*ComputeRoutePolicy, error)
+	mailReads CalendarMailRunReads
+	runUrls   CalendarRunUrls
+	secrets   func() (SafetySecretMatcher, error)
+	safety    *SafetySettings
+	clock     Clock
+
+	stateLock sync.Mutex
+	// each agent's W writes within AgentWriteWindow, oldest first, one per event written
+	agentIdWrites map[Id][]time.Time
+}
+
+// The core over args.
+func NewCalendarTools(args *CalendarToolsArgs) (*CalendarTools, error) {
+	if args == nil || args.Links == nil || args.Transport == nil || args.Policy == nil {
+		return nil, errors.New("calendar tools: links, a transport and a policy")
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultCalendarSettings()
+	}
+	secrets := args.Secrets
+	if secrets == nil {
+		secrets = func() (SafetySecretMatcher, error) { return nil, errors.New("calendar tools: no credentials to match") }
+	}
+	return &CalendarTools{
+		settings:      settings,
+		links:         args.Links,
+		transport:     args.Transport,
+		policy:        args.Policy,
+		mailReads:     args.MailReads,
+		runUrls:       args.RunUrls,
+		secrets:       secrets,
+		safety:        args.Safety,
+		clock:         clockOrReal(args.Clock),
+		agentIdWrites: map[Id][]time.Time{},
+	}, nil
+}
+
+// One call as the core sees it: who makes it, its run's taint, and the run's gate.
+type CalendarToolEnv struct {
+	AgentId Id
+	RunId   Id
+	// The tool call's id, which keys an addition's UIDs (CalendarWriteKey).
+	ToolCallId string
+	// Whether the run reads tainted now: a Harness run's own; for MCP, every session (Q-CONN-14).
+	Tainted bool
+	// Taints the run, write-ahead: fsynced before it returns. Required.
+	Taint func(ctx context.Context) error
+	// Files an outward action and answers its outcome: the run's HarnessRun.Authorize. Nil refuses an outward write.
+	Authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)
+}
+
+// Whether the network's calendar route is on, refused otherwise.
+func (self *CalendarTools) enabled() error {
+	policy, err := self.policy()
+	if err != nil {
+		return calendarRefusal(CalendarCodeUnreachable, err)
+	}
+	if policy == nil || !policy.Enabled {
+		return errCalendarToolsOff
+	}
+	return nil
+}
+
+// The links a call reads: each label's newest, sorted by label, and the default.
+func (self *CalendarTools) entries(ctx context.Context) ([]*CalendarLinkEntry, *CalendarLinkEntry, CalendarToolLinks, error) {
+	links, err := self.links()
+	if err != nil {
+		return nil, nil, nil, calendarRefusal(CalendarCodeNoLink, err)
+	}
+	all, err := links.List(ctx)
+	if err != nil {
+		return nil, nil, nil, calendarRefusal(CalendarCodeNoLink, err)
+	}
+	entries := []*CalendarLinkEntry{}
+	for _, entry := range all {
+		if CalendarLinkByLabel(all, entry.Link.Label) == entry {
+			entries = append(entries, entry)
+		}
+	}
+	return entries, CalendarLinkDefault(all), links, nil
+}
+
+// One link opened for a call: its record and secret, its path and its client; close clears the secret and ends the
+// path.
+type calendarToolCall struct {
+	entry  *CalendarLinkEntry
+	opened *CalendarLinkOpened
+	http   *CalendarHttp
+	client CalendarClient
+}
+
+// Ends the call's path and clears the link's secret.
+func (self *calendarToolCall) close() {
+	if self.http != nil {
+		self.http.Close()
+	}
+	if self.opened != nil {
+		self.opened.Clear()
+	}
+}
+
+// entry opened for one call through transport.
+func calendarToolOpen(ctx context.Context, links CalendarToolLinks, transport *CalendarTransport, entry *CalendarLinkEntry) (*calendarToolCall, error) {
+	opened, err := links.Open(ctx, entry.RepoId)
+	if err != nil {
+		return nil, calendarRefusal(CalendarCodeNoLink, err)
+	}
+	call := &calendarToolCall{entry: entry, opened: opened}
+	call.http, err = transport.Open(ctx, opened)
+	if err != nil {
+		call.close()
+		return nil, err
+	}
+	call.client, err = NewCalendarClient(call.http, opened)
+	if err != nil {
+		call.close()
+		return nil, err
+	}
+	return call, nil
+}
+
+// Takes count writes from the agent's hourly allowance (§23.8's Limits), or refuses rate_limited with when one frees.
+func (self *CalendarTools) takeWrites(agentId Id, count int) error {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	writes := self.agentIdWrites[agentId]
+	cut := 0
+	for cut < len(writes) && !now.Before(writes[cut].Add(self.settings.AgentWriteWindow)) {
+		cut += 1
+	}
+	writes = writes[cut:]
+	if max(0, self.settings.AgentWriteMaxCount) < len(writes)+count {
+		retry := self.settings.AgentWriteWindow
+		if 0 < len(writes) {
+			retry = writes[0].Add(self.settings.AgentWriteWindow).Sub(now)
+		}
+		self.agentIdWrites[agentId] = writes
+		return &CalendarError{Code: CalendarCodeRateLimited, RetryAfter: retry}
+	}
+	for range count {
+		writes = append(writes, now)
+	}
+	self.agentIdWrites[agentId] = writes
+	return nil
+}
+
+// Registers the core, which every Sidecar on a compute leg then constructs, and the four Harness tools.
+func init() {
+	registerComputeComponent(calendarToolsComponentName, newSidecarCalendarTools, nil)
+	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolList, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarListHarnessTool})
+	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolAdd, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarAddHarnessTool})
+	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolUpdate, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarUpdateHarnessTool})
+	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolDelete, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarDeleteHarnessTool})
+}
+
+// The core over sidecar's link store, transport, policy, credentials and settings, each read at use.
+func newSidecarCalendarTools(sidecar *Sidecar) (*CalendarTools, error) {
+	var settings *CalendarSettings
+	var safety *SafetySettings
+	if sidecar.settings != nil {
+		settings = sidecar.settings.Calendar
+		safety = sidecar.settings.Safety
+	}
+	return NewCalendarTools(&CalendarToolsArgs{
+		Settings: settings,
+		Links: func() (CalendarToolLinks, error) {
+			return sidecar.CalendarLinkStore()
+		},
+		Transport: sidecar.CalendarTransport,
+		Policy: func() (*ComputeRoutePolicy, error) {
+			view, err := sidecar.ComputePolicy()
+			if err != nil {
+				return nil, err
+			}
+			return view.Calendar(), nil
+		},
+		Secrets: func() (SafetySecretMatcher, error) {
+			return sidecar.SecretMatcher()
+		},
+		Safety: safety,
+		Clock:  sidecar.clock,
+	})
+}
+
+// This Sidecar's calendar tools' core (§23.8), or an error wrapping ErrComputeComponentUnavailable that says why there
+// is none.
+func (self *Sidecar) CalendarTools() (*CalendarTools, error) {
+	return sidecarComputeComponent[CalendarTools](self, calendarToolsComponentName)
+}
+
+// One of the four tools as the Harness runs it, over its Sidecar's core.
+type calendarHarnessTool struct {
+	name        string
+	description string
+	schema      []byte
+	tier        string
+	core        func() (*CalendarTools, error)
+}
+
+// The core of the Sidecar harness runs on; off on a Harness no Sidecar hosts.
+func calendarHarnessCore(harness *Harness) (func() (*CalendarTools, error), error) {
+	if harness == nil {
+		return nil, ErrHarnessToolOff
+	}
+	network, ok := harness.network.(*harnessSidecarNetwork)
+	if !ok || network == nil || network.sidecar == nil {
+		return nil, ErrHarnessToolOff
+	}
+	return network.sidecar.CalendarTools, nil
+}
+
+// calendar_list for harness.
+func newCalendarListHarnessTool(harness *Harness) (HarnessTool, error) {
+	core, err := calendarHarnessCore(harness)
+	if err != nil {
+		return nil, err
+	}
+	return &calendarHarnessTool{name: CalendarToolList, description: calendarListDescription, schema: calendarListSchema,
+		tier: HarnessToolTierRead, core: core}, nil
+}
+
+// calendar_add for harness.
+func newCalendarAddHarnessTool(harness *Harness) (HarnessTool, error) {
+	core, err := calendarHarnessCore(harness)
+	if err != nil {
+		return nil, err
+	}
+	return &calendarHarnessTool{name: CalendarToolAdd, description: calendarAddDescription, schema: calendarAddSchema,
+		tier: HarnessToolTierWrite, core: core}, nil
+}
+
+// calendar_update for harness.
+func newCalendarUpdateHarnessTool(harness *Harness) (HarnessTool, error) {
+	core, err := calendarHarnessCore(harness)
+	if err != nil {
+		return nil, err
+	}
+	return &calendarHarnessTool{name: CalendarToolUpdate, description: calendarUpdateDescription, schema: calendarUpdateSchema,
+		tier: HarnessToolTierWrite, core: core}, nil
+}
+
+// calendar_delete for harness.
+func newCalendarDeleteHarnessTool(harness *Harness) (HarnessTool, error) {
+	core, err := calendarHarnessCore(harness)
+	if err != nil {
+		return nil, err
+	}
+	return &calendarHarnessTool{name: CalendarToolDelete, description: calendarDeleteDescription, schema: calendarDeleteSchema,
+		tier: HarnessToolTierWrite, core: core}, nil
+}
+
+// See HarnessTool.
+func (self *calendarHarnessTool) Name() string {
+	return self.name
+}
+
+// See HarnessTool.
+func (self *calendarHarnessTool) Description() string {
+	return self.description
+}
+
+// See HarnessTool.
+func (self *calendarHarnessTool) Schema() []byte {
+	return self.schema
+}
+
+// See HarnessTool: the writes run in order.
+func (self *calendarHarnessTool) Mode() string {
+	if self.tier == HarnessToolTierRead {
+		return HarnessToolParallel
+	}
+	return HarnessToolSequential
+}
+
+// See HarnessTool: calendar_list R; the writes W, each filing kind 25 through the run's gate where §23.9 makes it
+// outward, before anything is written, so a call whose events all answer exists or a refusal names no action.
+func (self *calendarHarnessTool) Tier() string {
+	return self.tier
+}
+
+// See HarnessTool.
+func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok || call.Run() == nil {
+		return nil, errCalendarToolNoRun
+	}
+	core, err := self.core()
+	if err != nil {
+		return nil, err
+	}
+	run := call.Run()
+	env := &CalendarToolEnv{
+		AgentId:    call.AgentId(),
+		RunId:      run.Id(),
+		ToolCallId: call.ToolCallId(),
+		Tainted:    run.Tainted(),
+		Taint: func(ctx context.Context) error {
+			return run.Taint(ctx, RunTaintUntrustedData)
+		},
+		Authorize: run.Authorize,
+	}
+	if self.name == CalendarToolList {
+		return core.List(ctx, env, args)
+	}
+	return core.Write(ctx, env, self.name, args)
+}
