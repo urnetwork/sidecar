@@ -273,6 +273,7 @@ type attestCollateralKind struct {
 // Every kind, by vendor/item; built at init, since its checks reach the client that reads it.
 var attestCollateralKinds map[string]*attestCollateralKind
 
+// Builds the kinds, each item of the file header's table with its parameters, vendor request, own end and checks.
 func init() {
 	kinds := []*attestCollateralKind{
 		{

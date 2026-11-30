@@ -704,11 +704,11 @@ func TestCollateralRefsAreCanonical(t *testing.T) {
 		method string
 		url    string
 	}{
-		{ComputePolicyVendorIntel, AttestCollateralIntelTdxQeIdentity, nil, http.MethodGet, "https://pcs.intel.example/tdx/certification/v4/qe/identity"},
-		{ComputePolicyVendorIntel, AttestCollateralIntelPckCrl, map[string]string{AttestCollateralParamCa: AttestCollateralIntelCaProcessor}, http.MethodGet, "https://pcs.intel.example/sgx/certification/v4/pckcrl?ca=processor&encoding=der"},
-		{ComputePolicyVendorIntel, AttestCollateralIntelRootCaCrl, nil, http.MethodGet, "https://certificates.intel.example/IntelSGXRootCA.der"},
-		{ComputePolicyVendorAmd, AttestCollateralAmdVlekCrl, map[string]string{AttestCollateralParamProduct: ComputePolicyAmdGenoa}, http.MethodGet, "https://kds.amd.example/vlek/v1/Genoa/crl"},
-		{ComputePolicyVendorNvidia, AttestCollateralNvidiaRim, map[string]string{AttestCollateralParamId: "NV_GPU_VBIOS_1010_0200_882_96005E0001"}, http.MethodGet, "https://rim.nvidia.example/v1/rim/NV_GPU_VBIOS_1010_0200_882_96005E0001"},
+		{vendor: ComputePolicyVendorIntel, name: AttestCollateralIntelTdxQeIdentity, params: nil, method: http.MethodGet, url: "https://pcs.intel.example/tdx/certification/v4/qe/identity"},
+		{vendor: ComputePolicyVendorIntel, name: AttestCollateralIntelPckCrl, params: map[string]string{AttestCollateralParamCa: AttestCollateralIntelCaProcessor}, method: http.MethodGet, url: "https://pcs.intel.example/sgx/certification/v4/pckcrl?ca=processor&encoding=der"},
+		{vendor: ComputePolicyVendorIntel, name: AttestCollateralIntelRootCaCrl, params: nil, method: http.MethodGet, url: "https://certificates.intel.example/IntelSGXRootCA.der"},
+		{vendor: ComputePolicyVendorAmd, name: AttestCollateralAmdVlekCrl, params: map[string]string{AttestCollateralParamProduct: ComputePolicyAmdGenoa}, method: http.MethodGet, url: "https://kds.amd.example/vlek/v1/Genoa/crl"},
+		{vendor: ComputePolicyVendorNvidia, name: AttestCollateralNvidiaRim, params: map[string]string{AttestCollateralParamId: "NV_GPU_VBIOS_1010_0200_882_96005E0001"}, method: http.MethodGet, url: "https://rim.nvidia.example/v1/rim/NV_GPU_VBIOS_1010_0200_882_96005E0001"},
 	} {
 		ref, err := NewAttestCollateralRef(item.vendor, item.name, item.params, settings)
 		if err != nil {
