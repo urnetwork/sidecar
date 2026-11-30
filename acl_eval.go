@@ -424,9 +424,10 @@ func (self *AclState) nextSubjectRule(source *aclResolved, destination *aclResol
 }
 
 // reach(a, b) for §8.10's contract rule: an active dial grant from a to b, a socket dial expanding to the
-// subjects that listen on it, or a route grant whose via subjects name b: its via, or with none the
-// advertisers of the approved routes that name it (QD-764). Ports are not read: the contract gate is who
-// talks to whom, and the endpoints check ports.
+// subjects that listen on it, a route grant whose via subjects name b: its via, or with none the
+// advertisers of the approved routes that name it (QD-764), or a listener grant whose selector names b
+// (DESIGN-COMPUTE §26.7; listeners_acl.go). Ports are not read: the contract gate is who talks to whom, and
+// the endpoints check ports, b's hook a listener grant's against its listed set.
 func (self *AclState) Reach(source AclSubject, destination AclSubject, now time.Time) AclDecision {
 	nowMs := now.UnixMilli()
 	sourceResolved := self.resolve(&source, nowMs)
@@ -438,6 +439,9 @@ func (self *AclState) Reach(source AclSubject, destination AclSubject, now time.
 		return aclDeny(destinationResolved.deny)
 	}
 	if rule := self.findSubjectRule(&sourceResolved, &destinationResolved, nowMs, aclReachActions, nil, true); rule != nil {
+		return aclAllowRule(rule)
+	}
+	if rule := self.listenerRuleReaching(&sourceResolved, &destinationResolved, nowMs); rule != nil {
 		return aclAllowRule(rule)
 	}
 	return aclDeny(AclReasonNoGrant)
