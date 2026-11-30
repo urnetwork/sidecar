@@ -312,8 +312,9 @@ func TestSafetyAutoOkCalendarFacts(t *testing.T) {
 	}
 }
 
-// An ask over the run flags it, so the next decision asks run_flagged however clean; an ask before auto applies, or
-// for the device's own state, flags nothing.
+// An ask in auto mode flags the run, so the next decision asks run_flagged however clean: one over the action, and,
+// until question safe-m13-04-which-asks-end-auto is answered, one for the device's own state too; an ask before auto
+// applies, the person's own ask setting or field 70's rule, flags nothing.
 func TestSafetyAutoOkAskEndsAutoInTheRun(t *testing.T) {
 	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
 	clean := env.args.Payload
@@ -326,19 +327,36 @@ func TestSafetyAutoOkAskEndsAutoInTheRun(t *testing.T) {
 		t.Errorf("the next clean action: %s", verdict.Reason)
 	}
 
-	env = newTestSafetyAutoEnv(t, DefaultSafetySettings())
-	env.sources.Mode = &testSafetyMode{auto: true}
-	if verdict := env.decide(); verdict.Reason != SafetyReasonNotAcknowledged {
-		t.Fatalf("unacknowledged: %s", verdict.Reason)
+	for name, change := range map[string]func(env *testSafetyAutoEnv){
+		"unacknowledged": func(env *testSafetyAutoEnv) { env.sources.Mode = &testSafetyMode{auto: true} },
+		"no classifier": func(env *testSafetyAutoEnv) {
+			env.sources.Classifier = &testSafetyClassifier{err: safetyUnavailable("not fetched")}
+		},
+	} {
+		env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+		change(env)
+		if verdict := env.decide(); verdict.Verdict != SafetyVerdictAsk || !verdict.AutoMode {
+			t.Fatalf("%s: %s, auto mode %v", name, verdict.Reason, verdict.AutoMode)
+		}
+		if flagged, err := env.limits.Flagged(env.runId); err != nil || !flagged {
+			t.Errorf("%s: flagged %v, %v", name, flagged, err)
+		}
 	}
-	env.sources.Classifier = &testSafetyClassifier{err: safetyUnavailable("not fetched")}
-	env.sources.Mode = &testSafetyMode{auto: true, acknowledged: true}
-	if verdict := env.decide(); verdict.Reason != SafetyReasonUnavailable {
-		t.Fatalf("no classifier: %s", verdict.Reason)
-	}
-	env.sources.Classifier = &testSafetyClassifier{scoring: env.scoring}
-	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow {
-		t.Errorf("after asks that flag nothing: %s %s", verdictName(verdict), verdict.Reason)
+
+	for name, change := range map[string]func(env *testSafetyAutoEnv){
+		"the person's setting asks": func(env *testSafetyAutoEnv) { env.sources.Mode = &testSafetyMode{acknowledged: true} },
+		"field 70 names a rule": func(env *testSafetyAutoEnv) {
+			env.args.Action.Auto = &protocol.AutoFields{Basis: safetyAutoBasisTaint, Rules: []uint32{uint32(SafetyRuleSecret)}}
+		},
+	} {
+		env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+		change(env)
+		if verdict := env.decide(); verdict.Verdict != SafetyVerdictAsk {
+			t.Fatalf("%s: %s", name, verdict.Reason)
+		}
+		if flagged, err := env.limits.Flagged(env.runId); err != nil || flagged {
+			t.Errorf("%s: flagged %v, %v", name, flagged, err)
+		}
 	}
 }
 

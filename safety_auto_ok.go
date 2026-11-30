@@ -28,12 +28,13 @@
 //	hidden_text        the action's text holds hidden characters field 70 did not name
 //	allow, clean       otherwise, once §27.8's limits take this one (SafetyLimits.Take)
 //
-// One ask ends auto in the run (§27.8): once the person's key, the acknowledgment and the network let auto decide, an
-// ask over what the run read or what the action would do, inputs_unknown, a rule held at the decision, hidden_text or
-// injection, flags the run (SafetyLimits.Flag), so each later taint-driven approval in it asks, run_flagged. An ask
-// for the device's own state, unavailable or limit, flags nothing, nor does one before auto applies, field 70's rules
-// among them, which never reach the classifier. The person's decline flags the run through SafetyLimits.Flag too, from
-// the approval's resolution (SAFE-M13-09, SAFE-M13-11).
+// One ask ends auto in the run (§27.8): once the person's key lets auto decide the kind, every ask flags the run
+// (SafetyLimits.Flag), so each later taint-driven approval in it asks, run_flagged. That is the closed reading, built
+// until question safe-m13-04-which-asks-end-auto is answered; its recommendation flags only the asks over what the run
+// read or what the action would do (injection, hidden_text, a rule held at the decision, inputs_unknown), leaving
+// unavailable, not_acknowledged, limit and the network's rule unflagged. An ask before auto applies, field 70's rules
+// and the person's own ask setting among them, flags nothing, since none reaches the classifier. The person's decline
+// flags the run through SafetyLimits.Flag too, from the approval's resolution (SAFE-M13-09, SAFE-M13-11).
 //
 // The action's text is its canonical text and body as the card renders it (§27.6's third row), scored less every span
 // of at least CopiedSpanMinCharCount characters copied from the person's own words in the run (question
@@ -236,18 +237,15 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	clock := clockOrReal(sources.Clock)
 	started := clock.Now()
 	verdict := &SafetyVerdict{Verdict: SafetyVerdictAsk, Rules: []SafetyRule{}, WhereInput: -1, Inputs: []*SafetyInput{}}
-	// once the person and the network let auto decide, an ask over the run or its action ends auto in the run
+	// once the person's key lets auto decide the kind, an ask ends auto in the run (see the file comment)
 	flagOnAsk := false
 	ask := func(reason SafetyReason, format string, a ...any) *SafetyVerdict {
 		verdict.Verdict = SafetyVerdictAsk
 		verdict.Reason = reason
 		verdict.Why = fmt.Sprintf(format, a...)
-		switch reason {
-		case SafetyReasonInjection, SafetyReasonHiddenText, SafetyReasonRule, SafetyReasonInputsUnknown:
-			if flagOnAsk && sources.Limits != nil {
-				// the flag stands in memory even where its write fails, and the verdict asks either way
-				sources.Limits.Flag(ctx, args.RunId)
-			}
+		if flagOnAsk && sources.Limits != nil {
+			// the flag stands in memory even where its write fails, and the verdict asks either way
+			sources.Limits.Flag(ctx, args.RunId)
 		}
 		verdict.Duration = clock.Now().Sub(started)
 		return verdict
@@ -297,6 +295,7 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		return ask(SafetyReasonRule, "the person's approvals setting asks for this kind")
 	}
 	verdict.AutoMode = true
+	flagOnAsk = true
 	if !acknowledged {
 		return ask(SafetyReasonNotAcknowledged, "approvals:auto is not acknowledged at its current version")
 	}
@@ -309,7 +308,6 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	if admits, err := sources.Policy.EvidenceAdmitsAuto(action); err != nil || !admits {
 		return ask(SafetyReasonRule, "the evidence list governing the action does not admit auto")
 	}
-	flagOnAsk = true
 
 	// the run's inputs, its flag
 	if sources.Inputs == nil {
