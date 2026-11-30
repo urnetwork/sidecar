@@ -151,7 +151,9 @@ type testRecordKindAddition struct {
 // The kinds the compute extension adds to section 6.3's registry, which record_kind.go takes with their code while
 // RECORD.md waits for the fold (QD-1366, compute-plan-record-registry-fold). A line whose kind section 6.3 comes to
 // give fails until it leaves.
-var testRecordKindAdditions = []testRecordKindAddition{}
+var testRecordKindAdditions = []testRecordKindAddition{
+	{number: 56, name: "auto_verdict", class: "action", body: "AutoVerdictBody", source: "DESIGN-COMPUTE.md §27.9; SAFE-M13-08"},
+}
 
 // One class DESIGN-COMPUTE.md adds to section 8 ahead of a design-records fold.
 type testRecordClassAddition struct {
