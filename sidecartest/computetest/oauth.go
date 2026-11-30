@@ -18,7 +18,8 @@
 //	           the token presented; a consumed token presented again while its grace lasts (StrictGrace: none by
 //	           default, as Keycloak's; Okta's is 30 s) answers the same successor again, and presented at or past the
 //	           grace's end ends the grant, its successor and access tokens with it (RFC 9700 §4.14.2), so the strict
-//	           cases rest on that boundary exactly
+//	           cases rest on that boundary exactly; OauthOnly makes it an OAuth 2.0 server that is no OpenID provider,
+//	           RFC 8414's metadata in place of discovery, the fallback §25.4's ur connect --issuer reads
 //
 // What every mode serves (a hostile issuer the same, below):
 //
@@ -197,8 +198,11 @@ const (
 // The cookie SignIn's browser carries, naming the person's answer (identifier).
 const fakeOauthPersonCookie = "computetest_oauth_person"
 
-// OIDC Discovery's path below an issuer (identifier).
-const fakeOauthDiscoveryPath = "/.well-known/openid-configuration"
+// OIDC Discovery's path below an issuer, and RFC 8414's well-known suffix (identifiers).
+const (
+	fakeOauthDiscoveryPath = "/.well-known/openid-configuration"
+	fakeOauthMetadataPath  = "/.well-known/oauth-authorization-server"
+)
 
 var (
 	// Args the fake cannot serve: a mode it does not have, a name outside its pattern, a host that is not .example,
@@ -295,6 +299,10 @@ type FakeOauthIssuerArgs struct {
 	Discovery map[string]any
 	// The scopes the issuer knows, past which an authorization answers invalid_scope; nil knows every scope.
 	Scopes []string
+	// strict: an OAuth 2.0 server that is no OpenID provider, for a person's own definition read by §25.4's fallback:
+	// RFC 8414's metadata at https://<host>/.well-known/oauth-authorization-server/realms/<realm> (MetadataUrl) in place
+	// of OIDC discovery, which answers 404, as userinfo does; no ID token, openid being a scope like any other.
+	OauthOnly bool
 }
 
 // One user (AddUser).
@@ -427,7 +435,8 @@ type FakeOauthPresentation struct {
 	// issued, and for a code its exchange did not make a grant of.
 	GrantId    string
 	Generation int
-	// Whether the fake took it, and the error it answered otherwise.
+	// Accepted: the fake took it (a code spent into a grant, a refresh token consumed or rotated, an access token
+	// honored). Error: the error the fake answered, set beside Accepted where a failure answered AfterApplying.
 	Accepted     bool
 	Error        string
 	ConnectionId uint64
@@ -663,6 +672,7 @@ type FakeOauthIssuer struct {
 	realm           string
 	discovery       map[string]any
 	supportedScopes []string
+	oauthOnly       bool
 	https           *fakeHttpsServer
 	ownsHttps       bool
 	signingKey      *ecdsa.PrivateKey
@@ -705,6 +715,10 @@ func NewFakeOauthIssuer(args *FakeOauthIssuerArgs) (*FakeOauthIssuer, error) {
 	if settings == nil {
 		settings = DefaultFakeOauthIssuerSettings()
 	}
+	if settings.TokenByteCount <= 0 || settings.BodyMaxByteCount <= 0 || settings.PkceVerifierMinLength <= 0 ||
+		settings.PkceVerifierMaxLength < settings.PkceVerifierMinLength || settings.IdTokenLife <= 0 {
+		return nil, fmt.Errorf("%w: settings without a token size, a body bound, PKCE's bounds or an ID token's life", ErrFakeOauthArgs)
+	}
 	clock := args.Clock
 	if clock == nil {
 		clock = sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
@@ -721,6 +735,7 @@ func NewFakeOauthIssuer(args *FakeOauthIssuerArgs) (*FakeOauthIssuer, error) {
 		hostile:         args.Hostile,
 		discovery:       maps.Clone(args.Discovery),
 		supportedScopes: slices.Clone(args.Scopes),
+		oauthOnly:       args.OauthOnly,
 		users:           map[string]*fakeOauthUser{},
 		clients:         map[string]*fakeOauthClient{},
 		persons:         map[string]*FakeOauthConsent{},
@@ -760,8 +775,8 @@ func NewFakeOauthIssuer(args *FakeOauthIssuerArgs) (*FakeOauthIssuer, error) {
 	default:
 		return nil, fmt.Errorf("%w: mode %q", ErrFakeOauthArgs, args.Mode)
 	}
-	if args.Host != "" && args.Mode != FakeOauthIssuerStrict {
-		return nil, fmt.Errorf("%w: only a strict-mode issuer takes a host", ErrFakeOauthArgs)
+	if (args.Host != "" || args.OauthOnly) && args.Mode != FakeOauthIssuerStrict {
+		return nil, fmt.Errorf("%w: only a strict-mode issuer takes a host or is no OpenID provider", ErrFakeOauthArgs)
 	}
 	switch args.Rotation {
 	case "":
@@ -915,6 +930,15 @@ func (self *FakeOauthIssuer) DiscoveryUrl() string {
 	return self.Issuer() + fakeOauthDiscoveryPath
 }
 
+// strict: RFC 8414's metadata URL, its well-known suffix between the host and the issuer's path (RFC 8414 §3), which an
+// OauthOnly issuer serves in place of discovery; empty for the other modes.
+func (self *FakeOauthIssuer) MetadataUrl() string {
+	if self.mode != FakeOauthIssuerStrict {
+		return ""
+	}
+	return "https://" + self.host + fakeOauthMetadataPath + "/realms/" + self.realm
+}
+
 // The endpoints, as discovery names them (microsoft's under the common tenant); RevocationEndpoint is empty for
 // microsoft, which has none.
 func (self *FakeOauthIssuer) AuthorizationEndpoint() string {
@@ -966,12 +990,24 @@ func (self *FakeOauthIssuer) route(host string, path string) (FakeOauthEndpoint,
 	case FakeOauthIssuerMicrosoft:
 		return fakeMicrosoftRoute(host, path)
 	}
+	if host != self.host {
+		return FakeOauthEndpointUnserved, ""
+	}
+	if path == fakeOauthMetadataPath+"/realms/"+self.realm {
+		if self.oauthOnly {
+			return FakeOauthEndpointDiscovery, ""
+		}
+		return FakeOauthEndpointUnserved, ""
+	}
 	rest, ok := strings.CutPrefix(path, "/realms/"+self.realm)
-	if !ok || host != self.host {
+	if !ok {
 		return FakeOauthEndpointUnserved, ""
 	}
 	switch rest {
 	case fakeOauthDiscoveryPath:
+		if self.oauthOnly {
+			return FakeOauthEndpointUnserved, ""
+		}
 		return FakeOauthEndpointDiscovery, ""
 	case "/protocol/openid-connect/auth":
 		return FakeOauthEndpointAuthorization, ""
@@ -980,6 +1016,9 @@ func (self *FakeOauthIssuer) route(host string, path string) (FakeOauthEndpoint,
 	case "/protocol/openid-connect/revoke":
 		return FakeOauthEndpointRevocation, ""
 	case "/protocol/openid-connect/userinfo":
+		if self.oauthOnly {
+			return FakeOauthEndpointUnserved, ""
+		}
 		return FakeOauthEndpointUserinfo, ""
 	case "/protocol/openid-connect/certs":
 		return FakeOauthEndpointJwks, ""
@@ -1854,6 +1893,13 @@ func (self *FakeOauthIssuer) discoveryDocument(tenant string) map[string]any {
 			"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post", "none"},
 			"authorization_response_iss_parameter_supported": true,
 		}
+		if self.oauthOnly {
+			// RFC 8414's members alone: no OpenID provider's
+			for _, name := range []string{"userinfo_endpoint", "subject_types_supported", "id_token_signing_alg_values_supported"} {
+				delete(document, name)
+			}
+			document["scopes_supported"] = []string{"profile", "email", "offline_access"}
+		}
 	}
 	for name, value := range self.discovery {
 		if value == nil {
@@ -2315,7 +2361,7 @@ func (self *FakeOauthIssuer) tokenAnswerWithLock(grant *fakeOauthGrant, refreshT
 	if refreshToken != nil {
 		body["refresh_token"] = refreshToken.token
 	}
-	if slices.Contains(grant.scopes, "openid") {
+	if slices.Contains(grant.scopes, "openid") && !self.oauthOnly {
 		idToken, err := self.idTokenWithLock(grant, accessToken.token, nonce, claims)
 		if err != nil {
 			return nil, &fakeOauthError{status: http.StatusInternalServerError, code: FakeOauthServerError, description: "computetest: " + err.Error()}
