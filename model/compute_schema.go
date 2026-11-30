@@ -26,6 +26,9 @@
 //	compute_payer             a payer's keyed hash and first purchase day, no network column (compute-2)
 //	compute_payer_day         a payer's day's purchases, no network column (compute-2)
 //	compute_terms             the compute terms' clauses a network accepted, by whom and when (compute-2; QD-1252)
+//	compute_direct_mismatch   each direct call whose provider served another model than the declared entry, and its
+//	                          review (compute-1; QD-1476), the last steps, compute_hold_direct.go's
+//	                          ComputeDirectMismatchMigrations (BAL-M12-21)
 //
 // Traps the statements keep: money is bigint nano-USD, never a float or numeric; times are timestamptz, and a day is
 // a date counted in UTC, so a partition's bounds are written at +00 and today is (now() AT TIME ZONE 'UTC')::date,
@@ -71,9 +74,10 @@ func ComputeChargePartitionStatement(day time.Time) string {
 	)
 }
 
-// MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30).
+// MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
+// record's steps close it (QD-1476).
 func ComputeLedgerMigrations() []*operator.Migration {
-	return []*operator.Migration{
+	return append([]*operator.Migration{
 		{
 			Id: "compute_account",
 			Sql: `
@@ -510,5 +514,5 @@ func ComputeLedgerMigrations() []*operator.Migration {
 				ALTER TABLE compute_op ADD COLUMN costliest_nano_usd bigint
 			`,
 		},
-	}
+	}, ComputeDirectMismatchMigrations()...)
 }

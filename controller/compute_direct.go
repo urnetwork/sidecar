@@ -8,11 +8,12 @@
 //	                       where that still covers the declared worst case, and admits only under the exposure rule,
 //	                       all in the network's one script (model.computeHoldDirectScript), then commits the row
 //	                       before anything is signed. One hold per authorization: a retry is a new admission
-//	ComputeDirectAllowed   whether a network's direct calls may be admitted: refused after a review finds a mismatch
-//	                       the network's, or at a second mismatch within the settings' 30 days, never its enclaves or
-//	                       TEE calls, which never ask (§9.11)
+//	ComputeDirectAllowed   whether a network's direct calls may be admitted: refused while a review finds a mismatch
+//	                       the network's, or while two mismatches no review dismissed fall within the settings' 30 days
+//	                       of each other, never its enclaves or TEE calls, which never ask (§9.11)
 //	ComputeDirectMismatch  the network flagged for a served model other than the declared entry, beyond its aliases
-//	                       (§6.6): recorded once a call, answering whether its direct calls are now refused
+//	                       (§6.6): recorded once a call in compute_direct_mismatch, answering whether its direct calls
+//	                       are now refused
 //	ComputeDirectReview    an operator's review of a mismatch: the network's, which refuses its direct calls, or
 //	                       dismissed, the provider's substitution, which counts nowhere
 //	ComputeDirectJudge     how a receipt's served model reads against the declared entry: declared (its id, an alias
@@ -35,10 +36,12 @@
 // version and price read its row records, which a later read never changes, and a receipt naming an id the provider
 // listed after the call's admission is the provider's substitution (ComputeDirectJudge), never the network's.
 //
-// The mismatch record waits on question bal-m12-21-direct-mismatch-row (model/compute_hold_direct.go): until a database
-// holds it, ComputeDirectAllowed admits, since nothing can have been recorded, the direct hold's shortfall bound is
-// zero, so no direct call is admitted that a lie could cost URnetwork for, and ComputeDirectMismatch answers
-// model.ErrComputeDirectMismatchUnkept.
+// The mismatch record is compute_direct_mismatch, under compute-1 by the owner's answer QD-1476
+// (model/compute_hold_direct.go): its refusal is what bounds a lying device over time, so the direct hold's shortfall
+// bound is the settings' DirectExposureNanoUsd (computeHoldShortfallMax), URnetwork absorbing at most that across a
+// network's open direct calls and, the second mismatch within the window refusing the network, at most twice that for
+// a device's lies in the window (§9.7). The row names the network for a review; no alarm does (IC-13). A row is kept
+// the settings' DirectMismatchRetention and deleted with its network (ComputeCloseNetwork, compute_rollup_day).
 //
 // Each function takes the Env first (owner decision 594). Safe for concurrent use: the network's script, the rows'
 // conditional moves and the mismatch record's key are the serialization.
@@ -47,7 +50,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -129,20 +131,16 @@ func ComputeDirectHold(env operator.Env, ctx context.Context, settings *model.Co
 	return ComputeHold(env, ctx, settings, holdRequest)
 }
 
-// Whether networkId's direct calls may be admitted (§9.11): false after a review found a mismatch the network's, or
-// at a second mismatch within the settings' DirectMismatchWindow that no review dismissed. Where this database holds no
-// mismatch record yet (question bal-m12-21-direct-mismatch-row), nothing can have been recorded and it admits; the
-// direct hold's shortfall bound is zero meanwhile (computeHoldShortfallMax). The broker asks this for direct calls
-// alone, so a refusal never touches a network's enclaves or TEE calls.
+// Whether networkId's direct calls may be admitted (§9.11): false while a review finds a mismatch the network's, or
+// while two mismatches no review dismissed fall within the settings' DirectMismatchWindow of each other. The broker asks
+// this for direct calls alone, so a refusal never touches a network's enclaves or TEE calls. An error means the record
+// could not say, and the caller admits nothing.
 func ComputeDirectAllowed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id) (bool, error) {
 	var zero operator.Id
 	if networkId == zero {
 		return false, fmt.Errorf("%w: no network", ErrComputeLedgerArgs)
 	}
 	refused, err := model.ComputeDirectRefused(env, ctx, networkId, settings.DirectMismatchWindow)
-	if errors.Is(err, model.ErrComputeDirectMismatchUnkept) {
-		return true, nil
-	}
 	if err != nil {
 		return false, err
 	}
@@ -173,8 +171,8 @@ type ComputeDirectMismatchAnswer struct {
 }
 
 // Flags report's network for a mismatch (§6.6, §9.11), once a call, and answers whether its direct calls are refused
-// now. The broker alarms on every mismatch it reports; where this database holds no mismatch record yet, nothing is
-// kept and the answer is model.ErrComputeDirectMismatchUnkept, which the broker alarms on too.
+// now. The broker alarms on every mismatch it reports, naming its provider and no network (IC-13): the row this keeps
+// is where a review finds the network, the call and both models.
 func ComputeDirectMismatch(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, report *ComputeDirectMismatchReport) (*ComputeDirectMismatchAnswer, error) {
 	recorded, err := model.ComputeDirectMismatchInsert(env, ctx, settings, &model.ComputeDirectMismatchRow{
 		OpKey:        report.OpKey,
@@ -272,8 +270,7 @@ type ComputeDirectSettleAnswer struct {
 	// The served model's judgment.
 	Served ComputeDirectServed
 	// For a mismatch: whether this call's mismatch is recorded (now or by an earlier delivery), and whether the
-	// network's direct calls are refused now. Unrecorded while the database holds no mismatch record, which the caller
-	// alarms on with the rest.
+	// network's direct calls are refused now.
 	MismatchRecorded bool
 	Refused          bool
 }
@@ -313,9 +310,6 @@ func ComputeDirectSettle(env operator.Env, ctx context.Context, settings *model.
 		ServedModelId: request.ServedModelId,
 		Time:          request.Outcome.EndTime,
 	})
-	if errors.Is(err, model.ErrComputeDirectMismatchUnkept) {
-		return answer, nil
-	}
 	if err != nil {
 		return nil, err
 	}
