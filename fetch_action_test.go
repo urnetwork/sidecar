@@ -25,22 +25,18 @@ func (self *testFetchSecrets) Matches(text []byte) bool {
 }
 
 // The action carries the whole URL as composed, its host in punycode, the run's taint reasons and field 70 at basis
-// taint; it builds byte for byte again; its card shows the whole URL with hidden characters escaped, the host in
-// punycode and that the URL appeared in nothing the run may fetch from; field 70 names the secret and hidden_text
-// rules where the URL holds them; a URL whose host no approver can show is refused.
+// taint; it builds byte for byte again; field 70 names the secret and hidden_text rules where the URL holds them, the
+// secret rule too where no credentials can be read; a URL whose host no approver can show is refused. Its card is
+// TestFetchUnlistedUrlActionCard's (fetch_action_render_test.go).
 func TestFetchUnlistedUrlAction(t *testing.T) {
-	args := &FetchUnlistedUrlActionArgs{
-		Url:          "https://Bücher.example/a?b=1",
-		TaintReasons: []RunTaintReason{RunTaintUntrustedData, RunTaintWebTool},
-		Secrets:      &testFetchSecrets{},
-	}
+	args := testFetchUnlistedUrlArgs()
 	stored, err := FetchUnlistedUrlAction(args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	action := stored.Action
 	if SidecarActionKind(action.GetKind()) != SidecarActionFetchUnlistedUrl || action.GetVersion() != canonicalActionVersionCompute ||
-		action.GetUrl() != "https://Bücher.example/a?b=1" || action.GetHost() != "xn--bcher-kva.example" ||
+		action.GetUrl() != "https://B\u00fccher.example/a?b=1" || action.GetHost() != "xn--bcher-kva.example" ||
 		!slices.Equal(action.GetTaintReasons(), []string{"untrusted_data", "web_tool"}) ||
 		action.GetAuto().GetBasis() != approvalComputeAutoBasisTaint || len(action.GetAuto().GetRules()) != 0 {
 		t.Fatalf("the action %v", action)
@@ -49,30 +45,15 @@ func TestFetchUnlistedUrlAction(t *testing.T) {
 	if err != nil || !bytes.Equal(again.Bytes, stored.Bytes) {
 		t.Errorf("a retry's action differs: %v", err)
 	}
-	render := testComputeRender(t, stored, nil)
-	if !render.Whole() || !strings.Contains(render.Text(), "url.host: xn--bcher-kva.example") ||
-		!strings.Contains(render.Meaning, "appeared in nothing the run may fetch from") ||
-		!strings.Contains(render.Meaning, "https://Bücher.example/a?b=1") {
-		t.Errorf("the card:\n%s\n%s", render.Text(), render.Meaning)
-	}
 
-	// hidden characters and a secret in the URL: escaped on the card, and both rules in field 70
-	hidden := &FetchUnlistedUrlActionArgs{
-		Url:          "https://site.example/a‮b?token=synthetic-credential-7",
-		TaintReasons: []RunTaintReason{RunTaintUntrustedData},
-		Secrets:      &testFetchSecrets{secret: "synthetic-credential-7"},
-	}
-	stored, err = FetchUnlistedUrlAction(hidden)
+	// hidden characters and a secret in the URL: both rules in field 70
+	stored, err = FetchUnlistedUrlAction(testFetchHiddenUrlArgs())
 	if err != nil {
 		t.Fatal(err)
 	}
 	rules := stored.Action.GetAuto().GetRules()
 	if !slices.Contains(rules, uint32(SafetyRuleSecret)) || !slices.Contains(rules, uint32(SafetyRuleHiddenText)) {
 		t.Errorf("field 70's rules %v", rules)
-	}
-	render = testComputeRender(t, stored, nil)
-	if strings.Contains(render.Text()+render.Meaning, "‮") || !strings.Contains(render.Text()+render.Meaning, `\u{202E}`) {
-		t.Errorf("the hidden character on the card:\n%s\n%s", render.Text(), render.Meaning)
 	}
 	// with no matcher the secret rule holds, since the credentials could not be checked
 	stored, err = FetchUnlistedUrlAction(&FetchUnlistedUrlActionArgs{Url: "https://site.example/plain", TaintReasons: []RunTaintReason{RunTaintUntrustedData}})
@@ -84,10 +65,28 @@ func TestFetchUnlistedUrlAction(t *testing.T) {
 	if err != nil || !slices.Equal(stored.Action.GetTaintReasons(), []string{string(RunTaintFileMissing)}) {
 		t.Errorf("no reasons: %v", err)
 	}
-	for _, refused := range []string{"", "https://a‮b.example/c", "mailto:someone@site.example", "/relative"} {
+	for _, refused := range []string{"", "https://a\u202eb.example/c", "mailto:someone@site.example", "/relative"} {
 		if _, err := FetchUnlistedUrlAction(&FetchUnlistedUrlActionArgs{Url: refused, Secrets: &testFetchSecrets{}}); !errors.Is(err, ErrCanonicalActionInvalid) {
 			t.Errorf("%q: %v", refused, err)
 		}
+	}
+}
+
+// A composed URL with a host in Unicode, from a run tainted twice over.
+func testFetchUnlistedUrlArgs() *FetchUnlistedUrlActionArgs {
+	return &FetchUnlistedUrlActionArgs{
+		Url:          "https://B\u00fccher.example/a?b=1",
+		TaintReasons: []RunTaintReason{RunTaintUntrustedData, RunTaintWebTool},
+		Secrets:      &testFetchSecrets{},
+	}
+}
+
+// A composed URL holding a right-to-left override and a credential the daemon holds.
+func testFetchHiddenUrlArgs() *FetchUnlistedUrlActionArgs {
+	return &FetchUnlistedUrlActionArgs{
+		Url:          "https://site.example/a\u202eb?token=synthetic-credential-7",
+		TaintReasons: []RunTaintReason{RunTaintUntrustedData},
+		Secrets:      &testFetchSecrets{secret: "synthetic-credential-7"},
 	}
 }
 

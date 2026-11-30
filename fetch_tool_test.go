@@ -228,8 +228,9 @@ func TestWebFetchTaints(t *testing.T) {
 	}
 }
 
-// A tainted run's composed URL is O: kind 23, its card with the whole URL, the host in punycode and hidden characters
-// escaped; the agent waits on approval_pending and nothing is fetched until a device decides; then the GET goes once.
+// A tainted run's composed URL is O: kind 23 with the whole URL and the host in punycode (its card is
+// TestWebFetchKind23Card's, fetch_action_render_test.go); the agent waits on approval_pending and nothing is fetched
+// until a device decides; then the GET goes once.
 func TestWebFetchTaintedComposedIsKind23(t *testing.T) {
 	world := newTestWebFetchWorld(t, nil)
 	composed := "https://Bücher.example/a\u202eb?d=1"
@@ -248,12 +249,6 @@ func TestWebFetchTaintedComposedIsKind23(t *testing.T) {
 	if request.Kind != SidecarActionFetchUnlistedUrl || request.Action.Action.GetUrl() != composed ||
 		request.Action.Action.GetHost() != "xn--bcher-kva.example" {
 		t.Fatalf("the request %+v", request.Action.Action)
-	}
-	render := testComputeRender(t, request.Action, nil)
-	shown := render.Text() + "\n" + render.Meaning
-	if !strings.Contains(shown, "xn--bcher-kva.example") || strings.Contains(shown, "\u202e") || !strings.Contains(shown, `\u{202E}`) ||
-		!strings.Contains(shown, "appeared in nothing the run may fetch from") {
-		t.Errorf("the card:\n%s", shown)
 	}
 
 	done := make(chan error, 1)
