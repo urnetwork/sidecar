@@ -53,13 +53,14 @@ var (
 	ErrMailViewArgsInvalid = errors.New("mail view: invalid list")
 )
 
-// Which messages a list shows. Every folder but trash leaves out what is in trash.
+// Which messages a list shows. Every folder but trash leaves out what is in trash, and Inbox and Archive leave out
+// spam: trash, then spam, take precedence over the archive label, as over Inbox (QD-1477).
 type MailFolder int
 
 const (
 	// Every message not in trash.
 	MailFolderAll MailFolder = iota
-	// Not spam and not sent.
+	// Not spam, not sent and not archived.
 	MailFolderInbox
 	// Labeled sent.
 	MailFolderSent
@@ -69,6 +70,8 @@ const (
 	MailFolderTrash
 	// Carrying MailListArgs.Label.
 	MailFolderLabel
+	// Labeled archive and not spam (MailLabelArchive): what a person archived out of Inbox, kept.
+	MailFolderArchive
 )
 
 // A place in the list: the last entry a page showed.
@@ -201,7 +204,7 @@ func (self *MailView) InvalidateMonth(month MailYearMonth) {
 
 // One page of a folder, newest first. See the file header.
 func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPage, error) {
-	if args.Folder < MailFolderAll || MailFolderLabel < args.Folder || (args.Folder == MailFolderLabel) != (args.Label != "") {
+	if args.Folder < MailFolderAll || MailFolderArchive < args.Folder || (args.Folder == MailFolderLabel) != (args.Label != "") {
 		return nil, ErrMailViewArgsInvalid
 	}
 	limit := args.Limit
@@ -334,6 +337,13 @@ func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*ma
 
 // Whether a message is in the list's folder.
 func (self *MailView) inFolder(args *MailListArgs, key mailViewKey, flags *MailFlags) bool {
+	return mailFolderHolds(args, flags, self.spam(key, flags))
+}
+
+// Whether a message with flags, spam or not as MailView.spam decides, is in the list's folder: the folders' one rule,
+// which IMAP's MOVE and COPY read as well (mail_imap_store.go). Trash first, then spam, take precedence over the
+// archive label, as over Inbox.
+func mailFolderHolds(args *MailListArgs, flags *MailFlags, spam bool) bool {
 	if args.Folder == MailFolderTrash {
 		return flags.Trash
 	}
@@ -342,13 +352,15 @@ func (self *MailView) inFolder(args *MailListArgs, key mailViewKey, flags *MailF
 	}
 	switch args.Folder {
 	case MailFolderInbox:
-		return !self.spam(key, flags) && !flags.HasLabel(MailLabelSent)
+		return !spam && !flags.HasLabel(MailLabelSent) && !flags.HasLabel(MailLabelArchive)
 	case MailFolderSent:
 		return flags.HasLabel(MailLabelSent)
 	case MailFolderSpam:
-		return self.spam(key, flags)
+		return spam
 	case MailFolderLabel:
 		return flags.HasLabel(args.Label)
+	case MailFolderArchive:
+		return !spam && flags.HasLabel(MailLabelArchive)
 	}
 	return true
 }
