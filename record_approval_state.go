@@ -720,6 +720,13 @@ func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState,
 	if err != nil {
 		return spendRefuse(SpendRefusalSigner, err)
 	}
+	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO {
+		// the spender itself, auto_capable for the approver (DESIGN-COMPUTE §27.9; approval_compute_auto.go)
+		if refusal := spendAutoSigner(states, signerId, spender, approver); refusal != nil {
+			return refusal
+		}
+		return nil
+	}
 	switch {
 	case channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE && signerId == spender:
 		return spendRefuse(SpendRefusalSigner, errors.New("a device decision the requester signed itself"))
