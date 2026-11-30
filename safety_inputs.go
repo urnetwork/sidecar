@@ -14,9 +14,11 @@
 //
 //   - the run was tainted for a reason other than untrusted data read through ur: a hook's web tool, lapsed coverage, a
 //     changed config, an inherited taint, a missing file (§27.4; RunTaintReason), since the daemon never saw what
-//     tainted it;
+//     tainted it; an inherited taint stands once the restore rule has read every input of the run it came from
+//     (Restored; SAFE-M13-12's safety_restore.go);
 //   - the run was tainted before this process saw it untainted, after a restart or for a run whose file was missing
-//     (RunStore.UntrustedReads), so reads may have gone by that nothing here counted;
+//     (RunStore.UntrustedReads), so reads may have gone by that nothing here counted, unless the restore rule read
+//     every one of them again from the record (Restored);
 //   - the run store counts more taints with untrusted data than the hooks covered with registrations (Cover), so a
 //     read went in front of the model that no hook registered;
 //   - an input was evicted, past RunInputMaxCount, or the run's memory was let go, past RunMaxCount runs.
@@ -178,6 +180,9 @@ type safetyRunState struct {
 	personWords          []string
 	personWordsByteCount int
 	pendingCount         int
+	// the restore rule read again every input the record names as having tainted the run before this process saw it
+	// (Restored)
+	restored bool
 	// closed, and replaced, each time pendingCount comes to 0
 	settled chan struct{}
 }
@@ -422,19 +427,33 @@ func (self *SafetyInputs) PersonWords(runId Id, text string) {
 	}
 }
 
+// Notes that the restore rule read again, from the record, every input that tainted runId before this process saw
+// it, and registered each (SAFE-M13-12): its inherited taint and the reads this process did not see stand known from
+// now on. A run let go stays unknown.
+func (self *SafetyInputs) Restored(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return
+	}
+	if state := self.stateWithLock(runId); state != nil {
+		state.restored = true
+	}
+}
+
 // What a decision reads of runId's inputs now (see the file comment): copies, never waiting.
 func (self *SafetyInputs) RunInputs(runId Id) *SafetyRunInputs {
 	snapshot := &SafetyRunInputs{RunId: runId, Inputs: []*SafetyInput{}, Unknown: []string{}, PersonWords: []string{}}
-	coveredReadCount := func() int {
+	coveredReadCount, restored := func() (int, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.letGoRunIds[runId] {
 			snapshot.Unknown = safetyAddReason(snapshot.Unknown, "the run's inputs were let go from memory")
-			return 0
+			return 0, false
 		}
 		state, ok := self.runIdStates[runId]
 		if !ok {
-			return 0
+			return 0, false
 		}
 		for _, input := range state.inputs {
 			snapshot.Inputs = append(snapshot.Inputs, input.clone())
@@ -442,7 +461,7 @@ func (self *SafetyInputs) RunInputs(runId Id) *SafetyRunInputs {
 		snapshot.PendingCount = state.pendingCount
 		snapshot.Unknown = append(snapshot.Unknown, state.unknown...)
 		snapshot.PersonWords = append(snapshot.PersonWords, state.personWords...)
-		return state.coveredReadCount
+		return state.coveredReadCount, state.restored
 	}()
 	runs, err := self.runs()
 	if err != nil {
@@ -456,12 +475,13 @@ func (self *SafetyInputs) RunInputs(runId Id) *SafetyRunInputs {
 		return snapshot
 	}
 	for _, reason := range runs.TaintReasons(runId) {
-		if reason != RunTaintUntrustedData {
-			snapshot.Unknown = safetyAddReason(snapshot.Unknown, "the run was tainted by "+string(reason)+", which the daemon never saw")
+		if reason == RunTaintUntrustedData || (restored && reason == RunTaintInherited) {
+			continue
 		}
+		snapshot.Unknown = safetyAddReason(snapshot.Unknown, "the run was tainted by "+string(reason)+", which the daemon never saw")
 	}
 	witnessed, untrustedCount := runs.UntrustedReads(runId)
-	if !witnessed {
+	if !witnessed && !restored {
 		snapshot.Unknown = safetyAddReason(snapshot.Unknown, "the run was tainted before this device saw it untainted")
 	}
 	if coveredReadCount < untrustedCount {

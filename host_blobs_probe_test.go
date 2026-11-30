@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // WithBlobProbe (owner decision 790): the mark rides its ctx and every ctx derived from it, and no other, and it is a
 // mark of its own, apart from WithBlobClientPaced's.

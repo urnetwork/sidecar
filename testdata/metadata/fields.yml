@@ -69,6 +69,8 @@ roots:
   SignedSocketTicket: "sockets signs it, and it rides StreamOpen.ticket (§9.6)"
   # protocol/tls.proto
   TlsEdgeOpen: "tlsedge builds it from what it holds (§13.5)"
+  TlsChargeBind: "tlsedge decodes the front's charge bind and checks its grant (§13.7)"
+  TlsChargeBindResult: "tlsedge answers a charge bind with it (§13.7)"
   # protocol/smtp.proto
   SmtpPreamble: "smtpedge reads or answers it (§14.5)"
   SmtpPreambleResult: "smtpedge reads or answers it (§14.5)"
@@ -311,6 +313,9 @@ fields:
   TlsEdgeOpen.client_hello_byte_count: tls-1
   TlsEdgeOpen.connection_id: tls-3
   TlsEdgeOpen.expire_time_millis: sock-2
+  TlsChargeBind.connection_id: tls-3
+  TlsChargeBind.grant: tls-5
+  TlsChargeBindResult.status: tls-5
   # protocol/smtp.proto
   SmtpPreamble.recipient_domain: smtp-1
   SmtpPreamble.recipient_count: smtp-1

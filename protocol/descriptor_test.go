@@ -253,6 +253,7 @@ func TestEnumNumbersStable(t *testing.T) {
 				"EVS_HEAD_CHANGED": 0x1401, "SEARCH": 0x1404, "SEARCH_RESULT": 0x1405,
 				"EVIDENCE": 0x1406, "EVIDENCE_RESULT": 0x1407, // DESIGN-COMPUTE §11.6 (CARCH-M11-05)
 				"TLS_EDGE_OPEN": 0x1501, "TLS_HINT": 0x1502,
+				"TLS_CHARGE_BIND": 0x1503, "TLS_CHARGE_BIND_RESULT": 0x1504, // §13.7 (owner decision 812)
 				"SMTP_PREAMBLE": 0x1601, "SMTP_PREAMBLE_RESULT": 0x1602, "SMTP_OUTCOME": 0x1603, "SMTP_STATUS": 0x1604,
 				"SMTP_PROOF": 0x1605, "SMTP_PROOF_RESULT": 0x1606, "SMTP_HANDSHAKE": 0x1607, "SMTP_HANDSHAKE_RESULT": 0x1608,
 				"MAIL_INGRESS": 0x1701, "MAIL_HINT": 0x1702,
@@ -290,6 +291,17 @@ func TestServiceEnumNumbersStable(t *testing.T) {
 			got:  TlsHintKind_value,
 			want: map[string]int32{
 				"TLS_HINT_KIND_UNSPECIFIED": 0, "TLS_HINT_ORDER": 1, "TLS_HINT_ISSUED": 2, "TLS_HINT_REVOKED": 3,
+			},
+		},
+		{
+			// §13.7's values, the names tls-signin-plan-wire-numbers' (QD-1510)
+			name: "TlsChargeBindStatus",
+			got:  TlsChargeBindStatus_value,
+			want: map[string]int32{
+				"TLS_CHARGE_BIND_STATUS_UNSPECIFIED": 0, "TLS_CHARGE_BIND_STATUS_BOUND": 1,
+				"TLS_CHARGE_BIND_STATUS_BAD_GRANT": 2, "TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT": 3,
+				"TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX": 4, "TLS_CHARGE_BIND_STATUS_REVOKED": 5,
+				"TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY": 6,
 			},
 		},
 		{

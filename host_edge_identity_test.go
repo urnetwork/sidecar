@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // An edge client's derived connect identity (host_edge_identity.go): the same seed derives the same client key, sequence
 // certificate and Service provide key, byte for byte, another seed others, and a seed that is not one nothing; the pool

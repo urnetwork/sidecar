@@ -51,6 +51,10 @@ import (
 	"time"
 )
 
+// The run file's name of DESIGN-COMPUTE §25.10's mark, which a read under a limited_use definition gives a run for
+// good (MarkServiceRead, CONN-M13-07): what INFER's router, GW's union and the Harness's session entries (bit 0) read.
+const RunMarkLimitedUse = "limited_use"
+
 // §5.9's tree and file class for run files.
 const (
 	runDirectoryName = "runs"

@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "required": [
+    "start",
+    "end"
+  ],
+  "properties": {
+    "start": {
+      "type": "string",
+      "description": "an RFC 3339 time or a date"
+    },
+    "end": {
+      "type": "string",
+      "description": "at most 92 days after start"
+    },
+    "calendar": {
+      "type": "string",
+      "description": "a link's label; omitted, every linked calendar"
+    },
+    "query": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "keep events whose title, location or description contain it"
+    }
+  }
+}

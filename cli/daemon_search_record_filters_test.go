@@ -180,44 +180,42 @@ func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
 		{name: "other device", flags: []string{"--sidecar=" + other.String()}},
 		{name: "intersection", flags: []string{"--kind=run", "--agent=reviewer", writerFlag}, want: []int{3}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			result, exit, stderr := fixture.search(t, append(slices.Clone(scopeFlags), test.flags...)...)
-			if exit != urSearchExitPartial || !result.Status.Complete || result.Status.Tainted || len(result.Hits) != len(test.want) ||
-				!slices.ContainsFunc(result.Coverage, func(row *sidecar.SearchToolCoverage) bool {
-					return row.RepoId == fixture.vault.String() && row.RefId == fixture.stream.String() && row.State == sidecar.SearchExcludedUnbuilt
-				}) {
-				t.Fatalf("expected a completed scan of the unbuilt stream with %d hits: exit=%d, stderr=%q, result=%+v",
-					len(test.want), exit, stderr, result)
+		result, exit, stderr := fixture.search(t, append(slices.Clone(scopeFlags), test.flags...)...)
+		if exit != urSearchExitPartial || !result.Status.Complete || result.Status.Tainted || len(result.Hits) != len(test.want) ||
+			!slices.ContainsFunc(result.Coverage, func(row *sidecar.SearchToolCoverage) bool {
+				return row.RepoId == fixture.vault.String() && row.RefId == fixture.stream.String() && row.State == sidecar.SearchExcludedUnbuilt
+			}) {
+			t.Fatalf("%s: expected a completed scan of the unbuilt stream with %d hits: exit=%d, stderr=%q, result=%+v",
+				test.name, len(test.want), exit, stderr, result)
+		}
+		hits := make(map[string]*sidecar.SearchToolHit, len(result.Hits))
+		for _, hit := range result.Hits {
+			hits[hit.Fields["title"]] = hit
+		}
+		for _, i := range test.want {
+			doc := fixture.documents[i]
+			hit := hits[doc.title]
+			if hit == nil || hit.Network != fixture.running.Identity().NetworkId.String() || hit.RepoId != fixture.vault.String() ||
+				hit.Ref != fixture.stream.String() || hit.Doc.Type != doc.docType || hit.Doc.Key == "" ||
+				hit.Kind != doc.kind || hit.Fields["writer"] != fixture.writer.String() || hit.Stub ||
+				hit.Trust != string(sidecar.SearchTrustOwn) || hit.Source != "content" || hit.Match != "confirmed" {
+				t.Fatalf("%s: unexpected signed %s hit for %q: %+v", test.name, doc.kind, doc.title, hit)
 			}
-			hits := make(map[string]*sidecar.SearchToolHit, len(result.Hits))
-			for _, hit := range result.Hits {
-				hits[hit.Fields["title"]] = hit
+			version := hit.Version
+			if doc.docType == "run" {
+				// The lower 32 bits of a run card's version name the newest signed source in its stream.
+				version = uint64(uint32(version))
+				if hit.Fields["agent"] != doc.agent || hit.Fields["run_id"] != doc.runId {
+					t.Fatalf("%s: run card did not carry its signed context: %+v", test.name, hit)
+				}
 			}
-			for _, i := range test.want {
-				doc := fixture.documents[i]
-				hit := hits[doc.title]
-				if hit == nil || hit.Network != fixture.running.Identity().NetworkId.String() || hit.RepoId != fixture.vault.String() ||
-					hit.Ref != fixture.stream.String() || hit.Doc.Type != doc.docType || hit.Doc.Key == "" ||
-					hit.Kind != doc.kind || hit.Fields["writer"] != fixture.writer.String() || hit.Stub ||
-					hit.Trust != string(sidecar.SearchTrustOwn) || hit.Source != "content" || hit.Match != "confirmed" {
-					t.Fatalf("unexpected signed %s hit for %q: %+v", doc.kind, doc.title, hit)
-				}
-				version := hit.Version
-				if doc.docType == "run" {
-					// The lower 32 bits of a run card's version name the newest signed source in its stream.
-					version = uint64(uint32(version))
-					if hit.Fields["agent"] != doc.agent || hit.Fields["run_id"] != doc.runId {
-						t.Fatalf("run card did not carry its signed context: %+v", hit)
-					}
-				}
-				if version != doc.streamVersion {
-					t.Fatalf("hit version %d, want signed stream version %d for %q", version, doc.streamVersion, doc.title)
-				}
-				if key := keys[doc.title]; key != "" && key != hit.Doc.Key {
-					t.Fatalf("the hit for %q changed document identity", doc.title)
-				}
-				keys[doc.title] = hit.Doc.Key
+			if version != doc.streamVersion {
+				t.Fatalf("%s: hit version %d, want signed stream version %d for %q", test.name, version, doc.streamVersion, doc.title)
 			}
-		})
+			if key := keys[doc.title]; key != "" && key != hit.Doc.Key {
+				t.Fatalf("%s: the hit for %q changed document identity", test.name, doc.title)
+			}
+			keys[doc.title] = hit.Doc.Key
+		}
 	}
 }

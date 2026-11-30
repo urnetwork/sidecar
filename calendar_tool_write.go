@@ -1,0 +1,786 @@
+//go:build !ios_extension && !sidecar_http
+
+// calendar_add, calendar_update and calendar_delete (DESIGN-COMPUTE §23.8, §23.9, §23.11; D-MAILCAL-6, D-MAILCAL-9,
+// I-8, I-9, Q-MAILCAL-7, Q-CONN-14; MAILCAL-M13-05): up to WriteEventMaxCount events a call to one writable link, the
+// calendar a call names or the default, each answered on its own: added with its uid, exists, updated, deleted,
+// declined, pending, uncertain, or failed with §23.11's code.
+//
+//	link      none: no_link; only an ics link, or a collection the person may only read: read_only_link; either way an
+//	          addition's events come back as proposals the person can add by hand
+//	checks    field lengths; a tainted run's title, location or description within what the approval card shows
+//	          whole (TaintedTextMaxCharacterCount), else invalid_event; §23.8's RRULE subset; reminders; attendees as
+//	          addresses; a source refused as invalid_source unless the run read it (CalendarMailRunReads, until it
+//	          lands every source), and flagged where the event's title or a location URL is not in that message's
+//	          text, nothing copied from it
+//	defaults  no end: an hour, or a day for a date (EventDefaultDuration, EventDefaultAllDayCount); no zone: the
+//	          calendar's; no reminders: the calendar's own, none written
+//	add       each event's UID from the call's key and its index (CalendarEventUid); a duplicate, the same title case
+//	          folded at the same start already there, answers exists and is not written
+//	change    each event read first, its revision kept as the write's precondition; a recurring event's write names
+//	          its occurrence (a RECURRENCE-ID override, an EXDATE for a removal) or series: true, else scope_required
+//	tiers     in an untainted run with no attendee before or after the write: W, written at once through the link's
+//	          client, each event one of the agent's AgentWriteMaxCount an AgentWriteWindow; in a tainted run, and for
+//	          any event with attendees in any run: kind 25, its CanonicalAction built at version 5 (CalendarWriteAction)
+//	          and filed through the run's gate before anything is written, a URL its text carries that §22.5's rule does
+//	          not admit kept and flagged. Its effect is the calendar component's (MAILCAL-M13-07): until that registers
+//	          kind 25's Lookup, an approved use is refused before its Reserve (DESIGN §5.4), and the effect here
+//	          refuses too, so nothing is written unreceipted
+//
+// The model learns each event's state and code, never untrusted text: the result is trusted. The details for the UI are
+// kind calendar_write, each event and its state, with the proposals and flags. Errors name no address or secret.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// The writes' descriptions, §23.8's text for calendar_add and its prose for the other two.
+const (
+	calendarAddDescription    = "Add events to the person's calendar. Name the mail message each event came from. Once you have read mail or calendar events, the whole batch waits for approval before anything is written; an event with attendees always waits for approval, since the calendar sends them invitations."
+	calendarUpdateDescription = "Change events in the person's calendar, each by its uid as calendar_list names it. For a recurring event name the occurrence (its start) or series: true for the whole series. Once you have read mail or calendar events, the whole batch waits for approval; a change to an event with attendees always waits, since the calendar mails them."
+	calendarDeleteDescription = "Remove events from the person's calendar, each by its uid as calendar_list names it. For a recurring event name the occurrence (its start) or series: true for the whole series. Once you have read mail or calendar events, the whole batch waits for approval; removing an event with attendees always waits, since the calendar mails them."
+)
+
+// An event's fields in calendar_add's schema, §23.8's, which calendar_update's fields take too.
+const calendarEventFieldsSchema = `"title":{"type":"string","maxLength":200},` +
+	`"start":{"type":"string","description":"an RFC 3339 time with its offset, or a date for an all-day event"},` +
+	`"end":{"type":"string","description":"as start; omitted, an hour later, or the next day for a date"},` +
+	`"time_zone":{"type":"string","description":"an IANA zone; omitted, the calendar's"},` +
+	`"location":{"type":"string","maxLength":500},` +
+	`"description":{"type":"string","maxLength":4000},` +
+	`"recurrence":{"type":"string","description":"an RRULE of FREQ, INTERVAL, COUNT or UNTIL, BYDAY and BYMONTHDAY"},` +
+	`"reminders":{"type":"array","maxItems":3,"items":{"type":"integer","minimum":0,"maximum":40320},"description":"minutes before start"},` +
+	`"attendees":{"type":"array","maxItems":20,"items":{"type":"string","description":"an email address"}},` +
+	`"source":{"type":"string","description":"the id of a message you read in this run that the event came from, as mail_list names it"}`
+
+// The writes' schemas: calendar_add's §23.8's, the other two its prose's.
+var (
+	calendarAddSchema = []byte(`{"type":"object","required":["events"],"properties":{` +
+		`"calendar":{"type":"string","description":"a writable link's label; omitted, the default"},` +
+		`"events":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","required":["title","start"],"properties":{` +
+		calendarEventFieldsSchema + `}}}}}`)
+	calendarUpdateSchema = []byte(`{"type":"object","required":["changes"],"properties":{` +
+		`"calendar":{"type":"string","description":"a writable link's label; omitted, the default"},` +
+		`"changes":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","required":["uid","fields"],"properties":{` +
+		`"uid":{"type":"string"},` +
+		`"occurrence":{"type":"string","description":"an occurrence's start, to change that one alone"},` +
+		`"series":{"type":"boolean","description":"true to change the whole series of a recurring event"},` +
+		`"fields":{"type":"object","properties":{` + calendarEventFieldsSchema + `}}}}}}}`)
+	calendarDeleteSchema = []byte(`{"type":"object","required":["items"],"properties":{` +
+		`"calendar":{"type":"string","description":"a writable link's label; omitted, the default"},` +
+		`"items":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","required":["uid"],"properties":{` +
+		`"uid":{"type":"string"},` +
+		`"occurrence":{"type":"string","description":"an occurrence's start, to remove that one alone"},` +
+		`"series":{"type":"boolean","description":"true to remove the whole series of a recurring event"}}}}}}`)
+)
+
+// Each write's answer for one event: identifiers.
+const (
+	CalendarStateAdded     = "added"
+	CalendarStateExists    = "exists"
+	CalendarStateUpdated   = "updated"
+	CalendarStateDeleted   = "deleted"
+	CalendarStateDeclined  = "declined"
+	CalendarStatePending   = "pending"
+	CalendarStateUncertain = "uncertain"
+	CalendarStateFailed    = "failed"
+)
+
+// Why an event is flagged on its card: identifiers.
+const (
+	// Its title is not in the text of the message it cites.
+	CalendarFlagTitleNotInSource = "title_not_in_source"
+	// A URL of its location is not in the text of the message it cites.
+	CalendarFlagUrlNotInSource = "url_not_in_source"
+	// A URL its text carries that §22.5's listed-URL rule does not admit, in a tainted run.
+	CalendarFlagUnlistedUrl = "unlisted_url"
+)
+
+// An event's fields as a write takes them; nil for a field a change leaves as it was.
+type calendarEventArgs struct {
+	Title       *string  `json:"title,omitempty"`
+	Start       *string  `json:"start,omitempty"`
+	End         *string  `json:"end,omitempty"`
+	TimeZone    *string  `json:"time_zone,omitempty"`
+	Location    *string  `json:"location,omitempty"`
+	Description *string  `json:"description,omitempty"`
+	Recurrence  *string  `json:"recurrence,omitempty"`
+	Reminders   *[]int   `json:"reminders,omitempty"`
+	Attendees   []string `json:"attendees,omitempty"`
+	Source      string   `json:"source,omitempty"`
+}
+
+// calendar_add's arguments.
+type calendarAddArgs struct {
+	Calendar string               `json:"calendar,omitempty"`
+	Events   []*calendarEventArgs `json:"events"`
+}
+
+// One change or removal.
+type calendarChangeArgs struct {
+	Uid        string             `json:"uid"`
+	Occurrence string             `json:"occurrence,omitempty"`
+	Series     bool               `json:"series,omitempty"`
+	Fields     *calendarEventArgs `json:"fields,omitempty"`
+}
+
+// calendar_update's arguments.
+type calendarUpdateArgs struct {
+	Calendar string                `json:"calendar,omitempty"`
+	Changes  []*calendarChangeArgs `json:"changes"`
+}
+
+// calendar_delete's arguments.
+type calendarDeleteArgs struct {
+	Calendar string                `json:"calendar,omitempty"`
+	Items    []*calendarChangeArgs `json:"items"`
+}
+
+// One event's answer.
+type CalendarEventAnswer struct {
+	Index int               `json:"index"`
+	State string            `json:"state"`
+	Uid   string            `json:"uid,omitempty"`
+	Code  CalendarErrorCode `json:"code,omitempty"`
+	// Why its card flags it.
+	Flags []string `json:"flags,omitempty"`
+	// The URLs a tainted run's text carries that the card shows whole, flagged.
+	FlaggedUrls []string `json:"flagged_urls,omitempty"`
+}
+
+// An event the person can add by hand, where no link writes (§23.11's proposals).
+type CalendarProposal struct {
+	Index       int      `json:"index"`
+	Title       string   `json:"title"`
+	Start       string   `json:"start"`
+	End         string   `json:"end"`
+	Zone        string   `json:"zone,omitempty"`
+	AllDay      bool     `json:"all_day,omitempty"`
+	Location    string   `json:"location,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Recurrence  string   `json:"recurrence,omitempty"`
+	Reminders   []int    `json:"reminders,omitempty"`
+	Attendees   []string `json:"attendees,omitempty"`
+}
+
+// What a write answers.
+type CalendarWriteResult struct {
+	Kind      string                 `json:"kind"`
+	Tool      string                 `json:"tool"`
+	Calendar  string                 `json:"calendar,omitempty"`
+	Events    []*CalendarEventAnswer `json:"events"`
+	Proposals []*CalendarProposal    `json:"proposals,omitempty"`
+	// Kind 25's request was filed; the batch waits on, or came through, its approval.
+	Outward bool `json:"outward,omitempty"`
+}
+
+// One event of the call as the write plans it.
+type calendarWriteItem struct {
+	index     int
+	operation uint32
+	args      *calendarEventArgs
+	change    *calendarChangeArgs
+	// what the write leaves, and a change's event as read
+	event  *CalendarEvent
+	before *CalendarEvent
+	// the instance an occurrence write names
+	occurrence time.Time
+	expected   string
+	source     string
+	answer     *CalendarEventAnswer
+}
+
+// The answer an item takes where it is refused with code.
+func (self *calendarWriteItem) fail(code CalendarErrorCode) {
+	self.answer.State = CalendarStateFailed
+	self.answer.Code = code
+}
+
+// Whether the item still goes to the provider.
+func (self *calendarWriteItem) live() bool {
+	return self.answer.State == ""
+}
+
+// The fields of a write's event held to §23.8's limits, in a tainted run to the card's whole-text limit.
+func (self *CalendarTools) fieldsValid(args *calendarEventArgs, tainted bool) bool {
+	length := func(text *string, limit int) bool {
+		if text == nil {
+			return true
+		}
+		count := utf8.RuneCountInString(*text)
+		return utf8.ValidString(*text) && count <= limit && (!tainted || count <= self.settings.TaintedTextMaxCharacterCount)
+	}
+	if !length(args.Title, self.settings.EventTitleMaxCharacterCount) ||
+		!length(args.Location, self.settings.EventLocationMaxCharacterCount) ||
+		!length(args.Description, self.settings.EventDescriptionMaxCharacterCount) {
+		return false
+	}
+	if args.Reminders != nil {
+		if self.settings.EventReminderMaxCount < len(*args.Reminders) {
+			return false
+		}
+		for _, minutes := range *args.Reminders {
+			if minutes < 0 || self.settings.EventReminderMaxMinutes < minutes {
+				return false
+			}
+		}
+	}
+	if self.settings.EventAttendeeMaxCount < len(args.Attendees) {
+		return false
+	}
+	for _, attendee := range args.Attendees {
+		if _, ok := calendarActionAddress(attendee); !ok {
+			return false
+		}
+	}
+	if args.Recurrence != nil && *args.Recurrence != "" {
+		if err := CalendarRecurrenceWriteCheck(*args.Recurrence, self.settings); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// args applied to event, a new one or a copy of one read: its times read in the named or the event's or the calendar's
+// zone, an end defaulted, the attendees as addresses. False for times that do not read or an end before the start.
+func (self *CalendarTools) applyFields(event *CalendarEvent, args *calendarEventArgs, calendarZone *time.Location) bool {
+	zone := calendarZone
+	if event.Zone != "" {
+		if loaded, err := time.LoadLocation(event.Zone); err == nil {
+			zone = loaded
+		}
+	}
+	if args.TimeZone != nil && *args.TimeZone != "" {
+		loaded, err := time.LoadLocation(*args.TimeZone)
+		if err != nil || strings.EqualFold(*args.TimeZone, "local") {
+			return false
+		}
+		zone = loaded
+	}
+	if args.Title != nil {
+		event.Title = strings.TrimSpace(*args.Title)
+	}
+	if args.Location != nil {
+		event.Location = *args.Location
+	}
+	if args.Description != nil {
+		event.Description = *args.Description
+	}
+	if args.Recurrence != nil {
+		event.Recurrence = *args.Recurrence
+	}
+	if args.Reminders != nil {
+		event.Reminders = slices.Clone(*args.Reminders)
+	}
+	if args.Attendees != nil {
+		event.Attendees = []*CalendarAttendee{}
+		for _, attendee := range args.Attendees {
+			address, _ := calendarActionAddress(attendee)
+			event.Attendees = append(event.Attendees, &CalendarAttendee{Address: address})
+		}
+	}
+	duration := event.End.Sub(event.Start)
+	if args.Start != nil {
+		start, allDay, err := calendarToolTime(*args.Start, zone)
+		if err != nil {
+			return false
+		}
+		event.Start, event.AllDay = start.In(zone), allDay
+		if args.End == nil {
+			switch {
+			case allDay:
+				event.End = event.Start.AddDate(0, 0, max(1, self.settings.EventDefaultAllDayCount))
+			case 0 < duration && event.Uid != "" && event.Ref != "":
+				// a change that moves an event keeps its length
+				event.End = event.Start.Add(duration)
+			default:
+				event.End = event.Start.Add(self.settings.EventDefaultDuration)
+			}
+		}
+	}
+	if args.End != nil {
+		end, allDay, err := calendarToolTime(*args.End, zone)
+		if err != nil || allDay != event.AllDay {
+			return false
+		}
+		event.End = end.In(zone)
+	}
+	if event.AllDay {
+		event.Zone = ""
+	} else {
+		event.Zone = zone.String()
+	}
+	return event.Title != "" && !event.Start.IsZero() && !event.End.Before(event.Start)
+}
+
+// The source an item cites, checked: invalid_source where the run read no such message (every one until
+// MAILCAL-M13-08's reads land), else its flags where the event's title or a location URL is not in the message.
+func (self *CalendarTools) checkSource(ctx context.Context, env *CalendarToolEnv, item *calendarWriteItem) {
+	if item.source == "" {
+		return
+	}
+	if self.mailReads == nil {
+		item.fail(CalendarCodeInvalidSource)
+		return
+	}
+	message, ok, err := self.mailReads.RunRead(ctx, env.RunId, item.source)
+	if err != nil || !ok || message == nil {
+		item.fail(CalendarCodeInvalidSource)
+		return
+	}
+	text := strings.ToLower(message.Subject + "\n" + message.Text)
+	if item.event.Title != "" && !strings.Contains(text, strings.ToLower(item.event.Title)) {
+		item.answer.Flags = append(item.answer.Flags, CalendarFlagTitleNotInSource)
+	}
+	for _, found := range calendarTextUrls(item.event.Location) {
+		if !strings.Contains(text, strings.ToLower(found)) {
+			item.answer.Flags = append(item.answer.Flags, CalendarFlagUrlNotInSource)
+			break
+		}
+	}
+}
+
+// The calendar's zone, the link's own, else UTC.
+func calendarToolZone(link *CalendarLink) *time.Location {
+	if link.TimeZone != "" {
+		if zone, err := time.LoadLocation(link.TimeZone); err == nil {
+			return zone
+		}
+	}
+	return time.UTC
+}
+
+// An addition as the person's proposal.
+func calendarToolProposal(item *calendarWriteItem) *CalendarProposal {
+	event := item.event
+	proposal := &CalendarProposal{Index: item.index, Title: event.Title, Start: calendarActionTime(event.Start, event.AllDay),
+		End: calendarActionTime(event.End, event.AllDay), Zone: event.Zone, AllDay: event.AllDay, Location: event.Location,
+		Description: event.Description, Recurrence: event.Recurrence, Reminders: slices.Clone(event.Reminders)}
+	proposal.Attendees = calendarActionAttendees(event)
+	return proposal
+}
+
+// Reads a write's arguments into its items, refusing what does not hold to the schema.
+func (self *CalendarTools) writeItems(tool string, raw []byte) (string, []*calendarWriteItem, error) {
+	items := []*calendarWriteItem{}
+	calendar := ""
+	switch tool {
+	case CalendarToolAdd:
+		args := &calendarAddArgs{}
+		if err := harnessToolArgs(raw, args); err != nil {
+			return "", nil, errCalendarToolArgs
+		}
+		calendar = args.Calendar
+		for i, event := range args.Events {
+			if event == nil || event.Title == nil || event.Start == nil {
+				return "", nil, errCalendarToolArgs
+			}
+			items = append(items, &calendarWriteItem{index: i, operation: approvalComputeEventOperationAdd, args: event,
+				source: event.Source, answer: &CalendarEventAnswer{Index: i}})
+		}
+	case CalendarToolUpdate, CalendarToolDelete:
+		changes := []*calendarChangeArgs{}
+		if tool == CalendarToolUpdate {
+			args := &calendarUpdateArgs{}
+			if err := harnessToolArgs(raw, args); err != nil {
+				return "", nil, errCalendarToolArgs
+			}
+			calendar, changes = args.Calendar, args.Changes
+		} else {
+			args := &calendarDeleteArgs{}
+			if err := harnessToolArgs(raw, args); err != nil {
+				return "", nil, errCalendarToolArgs
+			}
+			calendar, changes = args.Calendar, args.Items
+		}
+		for i, change := range changes {
+			if change == nil || change.Uid == "" || (tool == CalendarToolUpdate && change.Fields == nil) ||
+				(change.Occurrence != "" && change.Series) {
+				return "", nil, errCalendarToolArgs
+			}
+			item := &calendarWriteItem{index: i, change: change, answer: &CalendarEventAnswer{Index: i, Uid: change.Uid}}
+			if tool == CalendarToolUpdate {
+				item.operation, item.args, item.source = approvalComputeEventOperationChange, change.Fields, change.Fields.Source
+			} else {
+				item.operation, item.args = approvalComputeEventOperationRemove, &calendarEventArgs{}
+			}
+			items = append(items, item)
+		}
+	default:
+		return "", nil, errCalendarToolArgs
+	}
+	if len(items) == 0 || max(0, self.settings.WriteEventMaxCount) < len(items) {
+		return "", nil, errCalendarToolArgs
+	}
+	return calendar, items, nil
+}
+
+// The instance of series an occurrence names: its RECURRENCE-ID by the series' expansion around it; false where none
+// starts there.
+func (self *CalendarTools) occurrenceOf(series *CalendarEvent, text string, zone *time.Location) (time.Time, bool) {
+	at, _, err := calendarToolTime(text, zone)
+	if err != nil {
+		return time.Time{}, false
+	}
+	expansion, err := CalendarExpand(series, &CalendarExpandArgs{Start: at.Add(-time.Second), End: at.Add(time.Second),
+		Caps: NewCalendarIcsCaps(self.settings, 0, 0)})
+	if err != nil {
+		return time.Time{}, false
+	}
+	for _, instance := range expansion.Instances {
+		if instance.Start.Equal(at) || instance.RecurrenceId.Equal(at) {
+			return instance.RecurrenceId, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// A change or removal read and planned: the event read, its revision kept, the occurrence or the series it names, the
+// event as the write leaves it.
+func (self *CalendarTools) planChange(ctx context.Context, client CalendarClient, item *calendarWriteItem, zone *time.Location, tainted bool) {
+	read, err := client.Get(ctx, item.change.Uid)
+	if err != nil {
+		item.fail(calendarErrorOf(err).Code)
+		return
+	}
+	recurring := read.Recurrence != "" || 0 < len(read.RecurrenceDates) || 0 < len(read.Overrides)
+	if recurring && item.change.Occurrence == "" && !item.change.Series {
+		item.fail(CalendarCodeScopeRequired)
+		return
+	}
+	item.expected = read.Revision
+	item.before = read
+	written := *read
+	written.Overrides = slices.Clone(read.Overrides)
+	if item.change.Occurrence != "" {
+		occurrence, ok := self.occurrenceOf(read, item.change.Occurrence, zone)
+		if !ok {
+			item.fail(CalendarCodeNotFound)
+			return
+		}
+		item.occurrence = occurrence
+		if item.operation == approvalComputeEventOperationRemove {
+			written.ExceptionDates = append(slices.Clone(read.ExceptionDates), occurrence)
+			item.event = &written
+			return
+		}
+		// a RECURRENCE-ID override of that one instance
+		override := read
+		for _, existing := range read.Overrides {
+			if existing.RecurrenceId.Equal(occurrence) {
+				override = existing
+			}
+		}
+		copied := *override
+		copied.Overrides, copied.Recurrence, copied.RecurrenceDates, copied.ExceptionDates = nil, "", nil, nil
+		copied.RecurrenceId = occurrence
+		if override == read {
+			copied.End = occurrence.Add(read.End.Sub(read.Start))
+			copied.Start = occurrence
+		}
+		if !self.fieldsValid(item.args, tainted) || !self.applyFields(&copied, item.args, zone) {
+			item.fail(CalendarCodeInvalidEvent)
+			return
+		}
+		written.Overrides = slices.DeleteFunc(written.Overrides, func(existing *CalendarEvent) bool {
+			return existing.RecurrenceId.Equal(occurrence)
+		})
+		written.Overrides = append(written.Overrides, &copied)
+		item.event = &written
+		return
+	}
+	if item.operation == approvalComputeEventOperationChange {
+		if !self.fieldsValid(item.args, tainted) || !self.applyFields(&written, item.args, zone) {
+			item.fail(CalendarCodeInvalidEvent)
+			return
+		}
+	}
+	item.event = &written
+}
+
+// Whether an addition repeats an event already there: the same title, case folded, at the same start (§23.8's
+// Duplicates row).
+func calendarToolDuplicate(ctx context.Context, client CalendarClient, event *CalendarEvent) (bool, error) {
+	listing, err := client.List(ctx, &CalendarListArgs{Start: event.Start.Add(-time.Second), End: event.Start.Add(time.Second)})
+	if err != nil {
+		return false, err
+	}
+	for _, standing := range listing.Events {
+		if standing.Start.Equal(event.Start) && strings.EqualFold(strings.TrimSpace(standing.Title), event.Title) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// The calendar component's effect for kind 25 (MAILCAL-M13-07's): until it lands, a use that reached it writes
+// nothing, so no event is sent without its receipt.
+type calendarWriteEffect struct{}
+
+// See SidecarEffect.
+func (self *calendarWriteEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	return nil, errors.Join(ErrSidecarEffectNotDone, errors.New("calendar: kind 25's receipts are not built yet (MAILCAL-M13-07)"))
+}
+
+// One write call (see the file header).
+func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool string, raw []byte) (*HarnessToolResult, error) {
+	if env == nil || env.Taint == nil {
+		return nil, errCalendarToolNoRun
+	}
+	if err := self.enabled(); err != nil {
+		return nil, err
+	}
+	calendar, items, err := self.writeItems(tool, raw)
+	if err != nil {
+		return nil, err
+	}
+	result := &CalendarWriteResult{Kind: "calendar_write", Tool: tool, Calendar: calendar}
+	for _, item := range items {
+		result.Events = append(result.Events, item.answer)
+	}
+	entries, chosen, links, err := self.entries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var entry *CalendarLinkEntry
+	if calendar != "" {
+		entry = CalendarLinkByLabel(entries, calendar)
+	} else {
+		entry = chosen
+		if entry == nil && len(entries) == 1 {
+			entry = entries[0]
+		}
+	}
+	// no link that writes: an addition's events become proposals
+	refusal := CalendarErrorCode("")
+	switch {
+	case entry == nil && (calendar != "" || len(entries) == 0):
+		refusal = CalendarCodeNoLink
+	case entry == nil:
+		refusal = CalendarCodeNoLink
+	case entry.Link.Form == CalendarLinkFormIcs || !entry.Link.Writable:
+		refusal = CalendarCodeReadOnlyLink
+	}
+	if refusal != "" {
+		for _, item := range items {
+			item.fail(refusal)
+			if item.operation == approvalComputeEventOperationAdd {
+				event := &CalendarEvent{}
+				if self.fieldsValid(item.args, env.Tainted) && self.applyFields(event, item.args, time.UTC) {
+					item.event = event
+					result.Proposals = append(result.Proposals, calendarToolProposal(item))
+				}
+			}
+		}
+		return calendarToolWriteResult(result)
+	}
+	result.Calendar = entry.Link.Label
+	transport, err := self.transport()
+	if err != nil {
+		return nil, calendarRefusal(CalendarCodeUnreachable, err)
+	}
+	if err := transport.Admit(&env.AgentId); err != nil {
+		return nil, err
+	}
+	call, err := calendarToolOpen(ctx, links, transport, entry)
+	if err != nil {
+		return nil, err
+	}
+	defer call.close()
+	zone := calendarToolZone(entry.Link)
+	key, err := CalendarWriteKey(env.RunId, env.ToolCallId)
+	if err != nil {
+		return nil, errCalendarToolArgs
+	}
+	for _, item := range items {
+		switch item.operation {
+		case approvalComputeEventOperationAdd:
+			event := &CalendarEvent{}
+			if !self.fieldsValid(item.args, env.Tainted) || !self.applyFields(event, item.args, zone) {
+				item.fail(CalendarCodeInvalidEvent)
+				continue
+			}
+			uid, err := NewCalendarEventUid(key, item.index)
+			if err != nil {
+				item.fail(CalendarCodeInvalidEvent)
+				continue
+			}
+			event.Uid = uid.Uid()
+			item.event = event
+			item.answer.Uid = event.Uid
+		default:
+			self.planChange(ctx, call.client, item, zone, env.Tainted)
+		}
+		if !item.live() {
+			continue
+		}
+		self.checkSource(ctx, env, item)
+		if !item.live() {
+			continue
+		}
+		if item.operation == approvalComputeEventOperationAdd {
+			duplicate, err := calendarToolDuplicate(ctx, call.client, item.event)
+			if err != nil {
+				item.fail(calendarErrorOf(err).Code)
+				continue
+			}
+			if duplicate {
+				item.answer.State = CalendarStateExists
+			}
+		}
+	}
+	live := []*calendarWriteItem{}
+	for _, item := range items {
+		if item.live() {
+			live = append(live, item)
+		}
+	}
+	if len(live) == 0 {
+		return calendarToolWriteResult(result)
+	}
+	actionEvents := []*CalendarActionEvent{}
+	ownAddresses := []string{}
+	if caldav, ok := call.client.(*CalendarCaldavClient); ok {
+		if addresses, err := caldav.ownAddresses(ctx); err == nil {
+			ownAddresses = addresses
+		}
+	}
+	for _, item := range live {
+		actionEvents = append(actionEvents, &CalendarActionEvent{Operation: item.operation, Event: item.event, Before: item.before,
+			Occurrence: item.occurrence, Expected: item.expected, OwnAddresses: ownAddresses, Source: item.source})
+	}
+	if env.Tainted || calendarActionReachesPeople(actionEvents) {
+		return self.writeOutward(ctx, env, call, live, actionEvents, result)
+	}
+	if err := self.takeWrites(env.AgentId, len(live)); err != nil {
+		for _, item := range live {
+			item.fail(CalendarCodeRateLimited)
+		}
+		return calendarToolWriteResult(result)
+	}
+	for _, item := range live {
+		self.writeNow(ctx, call.client, item)
+	}
+	return calendarToolWriteResult(result)
+}
+
+// One W write through the link's client.
+func (self *CalendarTools) writeNow(ctx context.Context, client CalendarClient, item *calendarWriteItem) {
+	switch item.operation {
+	case approvalComputeEventOperationAdd:
+		if _, err := client.Add(ctx, item.event, nil); err != nil {
+			item.fail(calendarErrorOf(err).Code)
+			return
+		}
+		item.answer.State = CalendarStateAdded
+	case approvalComputeEventOperationChange:
+		if _, err := client.Update(ctx, item.event, item.expected, nil); err != nil {
+			item.fail(calendarErrorOf(err).Code)
+			return
+		}
+		item.answer.State = CalendarStateUpdated
+	case approvalComputeEventOperationRemove:
+		var err error
+		if !item.occurrence.IsZero() {
+			// an occurrence's removal is an EXDATE written into its series
+			_, err = client.Update(ctx, item.event, item.expected, nil)
+		} else {
+			err = client.Delete(ctx, item.event, item.expected, nil)
+		}
+		if err != nil {
+			item.fail(calendarErrorOf(err).Code)
+			return
+		}
+		item.answer.State = CalendarStateDeleted
+	}
+}
+
+// Kind 25: the action built and filed through the run's gate before anything is written; each event answered by the
+// outcome the gate came to.
+func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEnv, call *calendarToolCall, live []*calendarWriteItem, actionEvents []*CalendarActionEvent, result *CalendarWriteResult) (*HarnessToolResult, error) {
+	if env.Authorize == nil {
+		return nil, errCalendarToolNoGate
+	}
+	if env.Tainted {
+		for _, item := range live {
+			item.answer.FlaggedUrls = CalendarFlaggedUrls(self.runUrls, env.RunId, item.event.Title, item.event.Location, item.event.Description)
+			if 0 < len(item.answer.FlaggedUrls) {
+				item.answer.Flags = append(item.answer.Flags, CalendarFlagUnlistedUrl)
+			}
+		}
+	}
+	audience, err := call.client.Audience(ctx)
+	if err != nil {
+		return nil, err
+	}
+	calendarName := ""
+	if info, err := call.client.Calendar(ctx); err == nil {
+		calendarName = info.Name
+	}
+	secrets, _ := self.secrets()
+	stored, err := CalendarWriteAction(&CalendarWriteActionArgs{
+		Link:     call.entry.Link,
+		RepoId:   call.entry.RepoId,
+		Calendar: calendarName,
+		Audience: audience,
+		Events:   actionEvents,
+		Secrets:  secrets,
+		Safety:   self.safety,
+	})
+	if err != nil {
+		return nil, err
+	}
+	risk := SidecarRiskNormal
+	if calendarActionReachesPeople(actionEvents) {
+		risk = SidecarRiskHigh
+	}
+	result.Outward = true
+	for _, item := range live {
+		item.answer.State = CalendarStatePending
+	}
+	outcome, err := env.Authorize(ctx, &HarnessAuthorizeRequest{
+		Kind:           SidecarActionCalendarWrite,
+		Action:         stored,
+		PolicyRisk:     risk,
+		AgentAskedRisk: risk,
+		Effect:         &calendarWriteEffect{},
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range live {
+		switch {
+		case outcome == nil || outcome.State == ApprovalOutcomeUncertain:
+			item.answer.State = CalendarStateUncertain
+		case outcome.State == ApprovalOutcomeNotDone:
+			item.fail(CalendarCodeUnreachable)
+		default:
+			switch item.operation {
+			case approvalComputeEventOperationAdd:
+				item.answer.State = CalendarStateAdded
+			case approvalComputeEventOperationChange:
+				item.answer.State = CalendarStateUpdated
+			default:
+				item.answer.State = CalendarStateDeleted
+			}
+		}
+	}
+	return calendarToolWriteResult(result)
+}
+
+// The result as the model and the UI read it: each event's state and code, the proposals and the flags; trusted,
+// since it holds no text a calendar or a message gave.
+func calendarToolWriteResult(result *CalendarWriteResult) (*HarnessToolResult, error) {
+	data, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	return &HarnessToolResult{Text: string(data), Details: data, Trust: HarnessToolTrusted}, nil
+}

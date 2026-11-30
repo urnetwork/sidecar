@@ -222,6 +222,8 @@ func TestEvsSealedValuesKeepTheirNumbers(t *testing.T) {
 		},
 		"EvsProvenance": {
 			"1 agent_id bytes", "2 tainted bool", "3 agent_cert bytes", "4 agent_key_id bytes", "5 agent_signature bytes",
+			// DESIGN-COMPUTE §25.10's limited_use bit (Appendix D's §11.6 row; CONN-M13-07)
+			"6 limited_use bool",
 		},
 		"EvsSealedCommit": {
 			"1 object bytes", "2 changes repeated EvsSealedChange", "3 trees repeated EvsSealedTree",
