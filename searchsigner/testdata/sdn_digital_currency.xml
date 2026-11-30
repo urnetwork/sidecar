@@ -1,0 +1,103 @@
+<?xml version="1.0" standalone="yes"?>
+<!-- A synthetic SDN list in the shape of OFAC's classic SDN.XML (sdnList, sdnEntry, idList, id, idType, idNumber), for
+     the payee screen's parser (SRCH-M13-05). Every name, number and address here is made up; the namespace is a
+     placeholder, since the parser reads local names alone. Expected: four addresses (the ETH one listed twice), three
+     malformed entries and two in another chain's form. -->
+<sdnList xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="urn:example:sdn-list">
+  <publshInformation>
+    <Publish_Date>11/27/2026</Publish_Date>
+    <Record_Count>3</Record_Count>
+  </publshInformation>
+  <sdnEntry>
+    <uid>90001</uid>
+    <lastName>EXAMPLE TRADING ONE</lastName>
+    <sdnType>Entity</sdnType>
+    <programList>
+      <program>EXAMPLE1</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>91001</uid>
+        <idType>Digital Currency Address - ETH</idType>
+        <idNumber>0x00000000000000000000000000000000000000a1</idNumber>
+      </id>
+      <id>
+        <uid>91002</uid>
+        <idType>Digital Currency Address - USDT</idType>
+        <idNumber>0xABCDEF00000000000000000000000000000000B2</idNumber>
+      </id>
+      <id>
+        <uid>91003</uid>
+        <idType>Digital Currency Address - XBT</idType>
+        <idNumber>bc1qexampleexampleexampleexampleexample00</idNumber>
+      </id>
+      <id>
+        <uid>91004</uid>
+        <idType>Passport</idType>
+        <idNumber>0x00000000000000000000000000000000000000f0</idNumber>
+        <idCountry>Exampleland</idCountry>
+      </id>
+    </idList>
+    <addressList>
+      <address>
+        <uid>92001</uid>
+        <city>Example City</city>
+        <country>Exampleland</country>
+      </address>
+    </addressList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>90002</uid>
+    <lastName>EXAMPLE</lastName>
+    <firstName>PERSON</firstName>
+    <sdnType>Individual</sdnType>
+    <programList>
+      <program>EXAMPLE2</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>91010</uid>
+        <idType>Digital Currency Address - TRX</idType>
+        <idNumber>TLysKgDJoKXEESyFmcVip3wYGLx3JkbPFh</idNumber>
+      </id>
+      <id>
+        <uid>91011</uid>
+        <idType>Digital Currency Address - ARB</idType>
+        <idNumber> 0x00000000000000000000000000000000000000c3 </idNumber>
+      </id>
+      <id>
+        <uid>91012</uid>
+        <idType>Digital Currency Address - ETH</idType>
+        <idNumber>0x00000000000000000000000000000000000000a1</idNumber>
+      </id>
+      <id>
+        <uid>91013</uid>
+        <idType>Digital Currency Address - ETH</idType>
+        <idNumber>0x123</idNumber>
+      </id>
+      <id>
+        <uid>91014</uid>
+        <idType>Digital Currency Address - TRX</idType>
+        <idNumber>TLysKgDJoKXEESyFmcVip3wYGLx3JkbPFa</idNumber>
+      </id>
+      <id>
+        <uid>91015</uid>
+        <idType>Digital Currency Address - XMR</idType>
+        <idNumber>4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</idNumber>
+      </id>
+      <id>
+        <uid>91016</uid>
+        <idType>Digital Currency Address - BSC</idType>
+        <idNumber>0xZZ00000000000000000000000000000000000000</idNumber>
+      </id>
+    </idList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>90003</uid>
+    <lastName>EXAMPLE VESSEL</lastName>
+    <sdnType>Vessel</sdnType>
+    <programList>
+      <program>EXAMPLE3</program>
+    </programList>
+  </sdnEntry>
+</sdnList>

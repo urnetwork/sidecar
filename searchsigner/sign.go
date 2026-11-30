@@ -15,8 +15,8 @@
 //  5. rate_limited: the signer's own rate on this host
 //  6. nonce_reused: the nonce issued under another ticket, or this ticket bound to another nonce. The same ticket with
 //     the same payee, value and minute is a retry, and re-signs to the same bytes without counting again
-//  7. the screen (SRCH-M13-05): payee_refused, the payee returned for the broker's sanctions record; lists_stale where
-//     the screen cannot say, and always until SRCH-M13-05 installs one
+//  7. the screen (screen.go; SRCH-M13-05): payee_refused, the payee returned for the broker's sanctions record;
+//     lists_stale where the screen cannot say, as until each of its lists has fetched
 //  8. day_cap and unsettled_cap: the day's issued count and value by the minute against the daily cap, and the value
 //     issued and not yet final against max_unsettled, in the issue's one transaction (store.go)
 //

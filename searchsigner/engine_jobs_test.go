@@ -17,8 +17,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// Every design job is registered or listed unbuilt, never both, and the unbuilt list names only design jobs:
-// SRCH-M13-05's compute_sanctions_list and SRCH-M13-06's compute_search_float until they land.
+// Every design job is registered or listed unbuilt, never both, and the unbuilt list names only design jobs: none
+// since SRCH-M13-05's compute_sanctions_list and SRCH-M13-06's compute_search_float landed.
 func TestSearchSignerJobsAreRegisteredOrUnbuilt(t *testing.T) {
 	for _, design := range searchSignerJobDesigns {
 		registered := searchSignerJobRuns[design.name] != nil
@@ -217,8 +217,9 @@ func TestSearchSignerLostLeadEndsPassesBeforeTheLockIsReleased(t *testing.T) {
 	}
 }
 
-// With the registry's passes, the two jobs SRCH-M13-05 and -06 have not built fail every pass not_built, counted and
-// said once each, while settle and watch run SRCH-M13-04's passes, which fail closed with no Base source.
+// With the registry's passes, any job no area has built fails every pass not_built (none since SRCH-M13-05 and -06
+// registered theirs), counted and said once each, while settle and watch run SRCH-M13-04's passes, which fail closed
+// with no Base source.
 func TestSearchSignerUnbuiltJobFailsClosed(t *testing.T) {
 	world := newTestSearchSignerWorld(t, nil)
 	pki := newTestSearchSignerPki(t, world.clock.Now())

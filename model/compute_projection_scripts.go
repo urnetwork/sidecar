@@ -6,7 +6,8 @@
 //
 //	KEYS[1]  {cmp_<network_id>}, a hash: settled, unsettled (the open charges' sum), holds (the open holds' sum),
 //	         promo, floor, accrued (the running enclaves' time in their current interval, BAL-M14-01's), state,
-//	         version (a decimal string), rebuild (the mark: present while a rebuild is due); per operation key,
+//	         version (a decimal string), rebuild (the mark: present while a rebuild is due), search_clause (the web
+//	         search clause's version the network accepted, BAL-M13-03's, compute_terms.go); per operation key,
 //	         h:<op> a hold, c:<op> an unsettled charge and x:<op> a finished operation's memo (v voided, s swept
 //	         unconfirmed, d dropped once booked), which expires after ProjectionMemoTtl; ur:<subject>:<budget>:<period>
 //	         the reservations of holds not yet confirmed; s:<subject> each subject with counters
@@ -637,7 +638,7 @@ return {'dropped', cmp_str(dropped), applied}
 	// kind, amount, reserve, time ms and line count, then per line its subject, budget and period letter; the charge
 	// count, then per charge its key, kind and amount; the counter count, then per counter its subject, budget,
 	// period (d:YYYYMMDD or m:YYYYMM) and charged amount; the raise count, then per raise in force its subject, period
-	// and raised cap (BAL-M12-16).
+	// and raised cap (BAL-M12-16); then the web search clause's version accepted, 0 for none (BAL-M13-03).
 	// Reply: {rebuilt}.
 	computeProjectionRebuildScript = &operator.RedisScript{
 		Name: "compute-projection-rebuild",
@@ -711,6 +712,10 @@ for _ = 1, count do
 	end
 	redis.call('HSET', KEYS[1], 's:' .. ARGV[at], '1')
 	at = at + 3
+end
+local clause = cmp_int(ARGV[at], 'the clause version')
+if 0 < clause then
+	redis.call('HSET', KEYS[1], 'search_clause', cmp_str(clause))
 end
 for i = 3, #KEYS do
 	if redis.call('EXISTS', KEYS[i]) == 1 then
