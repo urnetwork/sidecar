@@ -58,6 +58,9 @@ type urCommand struct {
 	summary string
 	// Runs it with what docopt parsed. An error is printed to stderr, and ur exits 1.
 	run func(ctx context.Context, cli *urCli, options docopt.Opts) error
+	// Runs it with argv as given past its name, docopt's parse and ur's -h left out, answering the exit status: a
+	// command that passes another program's argv on, as ur git does. Set, run is not called.
+	raw func(ctx context.Context, cli *urCli, args []string) int
 }
 
 // Every command, by name. Written only by registerUrCommand, at init.
@@ -68,7 +71,7 @@ var urGitRemoteEntry func(ctx context.Context, cli *urCli, args []string) int
 
 // Adds a command. A second command of one name is a programming error, found at start.
 func registerUrCommand(command *urCommand) {
-	if command == nil || command.name == "" || command.run == nil || urCommands[command.name] != nil {
+	if command == nil || command.name == "" || (command.run == nil && command.raw == nil) || urCommands[command.name] != nil {
 		panic(fmt.Sprintf("ur command %q registered twice or without a run", command.name))
 	}
 	urCommands[command.name] = command
@@ -310,6 +313,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	if command == nil {
 		fmt.Fprintln(self.stderr, "ur: that command is not built yet")
 		return urExitFailed
+	}
+	if command.raw != nil {
+		return command.raw(ctx, self, args[1:])
 	}
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
 		fmt.Fprintf(self.stdout, "Usage:\n%s\n", command.usage)

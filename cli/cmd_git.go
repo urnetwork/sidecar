@@ -1,0 +1,81 @@
+// ur git (DESIGN-COMPUTE §13.8, §13.6; GIT-M13-07): the bundled git's porcelain for people, on a host with no system git,
+// an image being built or a locked-down machine. On desktops with a system git, ur mount and the local tier stay the
+// normal path (DESIGN §11.11).
+//
+//	ur git [--network=<net>] <git argument>...
+//
+// The arguments are git's, passed on as given, docopt's parse left out (a raw command), so git's flags reach git: ur git
+// sends them with its absolute working directory to the daemon's git.run (the root's git_daemon.go), which answers
+// git's text and exit status; ur git prints them and exits with that status. --network, first if given, names the
+// network a command no remote names takes (a commit with no remote, the unsupported counts); a worktree's remote names
+// its own. The daemon runs the command under its request bound, so a long clone can pass it (incomplete).
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/urnetwork/sidecar"
+)
+
+func init() {
+	registerUrCommand(&urCommand{
+		name:    "git",
+		usage:   "  ur git [--network=<net>] <git-argument>...",
+		summary: "the bundled git on EVS, for a host with no system git",
+		raw:     runUrGit,
+	})
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urGitMethods)
+}
+
+// The git methods over target, where it hosts Sidecars: a remote's <net> resolved by the daemon's own rule, §5.8's for
+// a command no remote names.
+func urGitMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	network, ok := target.(*urDaemonNetwork)
+	if !ok || network.daemon == nil {
+		return nil
+	}
+	daemon := network.daemon
+	return sidecar.DaemonGitMethods(&sidecar.DaemonGitBackends{
+		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) {
+			networkId, err := daemon.ResolveNetwork(call.Hello, name)
+			if err != nil {
+				return nil, err
+			}
+			hosted, ok := daemon.SidecarForNetwork(networkId)
+			if !ok || hosted == nil {
+				return nil, fmt.Errorf("network %s is not hosted by this daemon", networkId)
+			}
+			return hosted, nil
+		},
+	})
+}
+
+// ur git: see the file header. Answers git's exit status.
+func runUrGit(ctx context.Context, cli *urCli, args []string) int {
+	network := ""
+	if 0 < len(args) {
+		if value, found := strings.CutPrefix(args[0], "--network="); found {
+			network, args = value, args[1:]
+		} else if args[0] == "--network" && 1 < len(args) {
+			network, args = args[1], args[2:]
+		}
+	}
+	dir, err := cli.cwd()
+	if err != nil {
+		fmt.Fprintf(cli.stderr, "ur git: the working directory does not read: %s\n", err)
+		return urExitFailed
+	}
+	reply := &sidecar.DaemonGitRunResult{}
+	params := &sidecar.DaemonGitRunParams{Args: append([]string{}, args...), Dir: dir, Network: network}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGitRun, params, false, reply); err != nil {
+		fmt.Fprintf(cli.stderr, "ur git: %s\n", sidecar.RedactAuthKey(err.Error()))
+		return urExitFailed
+	}
+	io.WriteString(cli.stdout, reply.Stdout)
+	io.WriteString(cli.stderr, reply.Stderr)
+	return reply.ExitCode
+}

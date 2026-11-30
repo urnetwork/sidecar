@@ -1,0 +1,7 @@
+# feature is behind main: nothing to merge
+write a.txt "1\n"
+git add -A
+git commit -q -m base
+git branch feature
+write a.txt "2\n"
+git commit -q -a -m ours

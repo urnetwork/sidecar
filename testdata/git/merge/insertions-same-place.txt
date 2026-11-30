@@ -1,0 +1,10 @@
+# both sides insert at one place, one inserting more: a conflict over the insertions
+write f.txt "a\nb\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write f.txt "a\nX\nY\nb\n"
+git commit -q -a -m theirs
+git switch -q main
+write f.txt "a\nX\nb\n"
+git commit -q -a -m ours

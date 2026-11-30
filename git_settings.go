@@ -8,8 +8,9 @@
 //
 // GIT-M13-01 fills the worktree's limits (§13.4's workspace, modes and collisions rows, §13.7's limits) and the
 // format limits its readers hold git's files to; GIT-M13-02 the fetch's state and promisor limits; GIT-M13-03 the
-// push journal's; GIT-M13-04 the diff's and the renames'; GIT-M13-05 the porcelain's clock and dates. Later GIT tasks
-// add their own (merge, output).
+// push journal's; GIT-M13-04 the diff's and the renames'; GIT-M13-05 the porcelain's clock and dates; GIT-M13-06 the
+// merge's markers and bounds; GIT-M13-07 the tool's output cap and the unsupported counts; GIT-M14-01 the reflog's
+// read limit.
 //
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
@@ -100,6 +101,31 @@ type GitSettings struct {
 	RelativeDate *GitRelativeDateSettings
 	// The tab stops log's and show's medium format expands a message's tabs to: every 8 columns, git's default.
 	MessageTabWidth int
+
+	// GIT-M13-06's merge (§13.5's merge row). A conflict marker's length, git's conflict-marker-size: 7, a format
+	// value; each level of a virtual base's merge lengthens its markers by 2, as git's do, so the outer merge reads the
+	// inner one's as text.
+	MergeMarkerLength     int
+	MergeMarkerLengthStep int
+	// The histogram line matcher's bound, git's: a line occurring more than 64 times in a region is never matched
+	// there, and a region whose only common lines are such lines is matched by Myers's search instead. Parity holds at
+	// 64 alone.
+	MergeHistogramCount int
+	// The most merge bases one merge folds into a virtual base: 64. git folds any number; a history with more is
+	// refused rather than merged at unbounded cost.
+	MergeBaseCount int
+
+	// GIT-M13-07's tool and ur git (§13.6). The most of a command's text, stdout and stderr together, the git tool and
+	// git.run return: 256 KiB, the cut said at its end.
+	OutputByteCount int
+	// The most distinct command names the daemon counts as unsupported: 256. A name past them is not counted, so the
+	// counts stay a small local file whatever an agent types.
+	UnsupportedNameCount int
+	// The longest command name counted: 64 bytes; a longer one is counted under one name standing for all of them.
+	UnsupportedNameByteCount int
+
+	// GIT-M14-01's stash, tag and grep. The largest reflog read back, refs/stash's: 16 MiB.
+	ReflogByteCount int64
 }
 
 // The component's defaults, the only place one is set.
@@ -134,5 +160,16 @@ func DefaultGitSettings() *GitSettings {
 		Diff:                        DefaultGitDiffSettings(),
 		RelativeDate:                DefaultGitRelativeDateSettings(),
 		MessageTabWidth:             8,
+
+		MergeMarkerLength:     7,
+		MergeMarkerLengthStep: 2,
+		MergeHistogramCount:   64,
+		MergeBaseCount:        64,
+
+		OutputByteCount:          256 * 1024,
+		UnsupportedNameCount:     256,
+		UnsupportedNameByteCount: 64,
+
+		ReflogByteCount: 16 * 1024 * 1024,
 	}
 }
