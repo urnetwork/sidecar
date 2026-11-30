@@ -38,7 +38,7 @@ func testCalendarIcsGets(stand *testCalendarStand) []*computetest.FakeCalendarRe
 func TestCalendarIcsConditionalGetAndCache(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	_, writer := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	if _, err := writer.Add(context.Background(), testCalendarEvent(stand, "6666666666666666ffffffffffffffff@ur.io", "Dentist", 15), nil); err != nil {
+	if _, err := writer.Add(context.Background(), testCalendarEvent(stand, "6666666666666666ffffffffffffffff@uid.calendar.example", "Dentist", 15), nil); err != nil {
 		t.Fatal(err)
 	}
 	feed, link := testCalendarIcsLink(t, stand)
@@ -72,7 +72,7 @@ func TestCalendarIcsConditionalGetAndCache(t *testing.T) {
 		t.Errorf("the 304 did not keep the file: %d GETs", len(gets))
 	}
 	stand.clock.Advance(2 * time.Minute)
-	if _, err := writer.Add(context.Background(), testCalendarEvent(stand, "7777777777777777aaaaaaaaaaaaaaaa@ur.io", "Gym", 18), nil); err != nil {
+	if _, err := writer.Add(context.Background(), testCalendarEvent(stand, "7777777777777777aaaaaaaaaaaaaaaa@uid.calendar.example", "Gym", 18), nil); err != nil {
 		t.Fatal(err)
 	}
 	if listing := read(); len(listing.Events) != 2 {
@@ -99,7 +99,7 @@ func TestCalendarIcsReadsOnly(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	feed, link := testCalendarIcsLink(t, stand)
 	_, client := stand.client(stand.transport, stand.open(link, feed.Url()))
-	event := testCalendarEvent(stand, "8888888888888888bbbbbbbbbbbbbbbb@ur.io", "x", 8)
+	event := testCalendarEvent(stand, "8888888888888888bbbbbbbbbbbbbbbb@uid.calendar.example", "x", 8)
 	if _, err := client.Add(context.Background(), event, nil); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeReadOnlyLink {
 		t.Errorf("add: %v", err)
 	}

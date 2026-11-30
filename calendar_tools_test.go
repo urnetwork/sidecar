@@ -150,14 +150,14 @@ func TestCalendarListModelFields(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	tools, _ := stand.tools(nil)
 	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	event := testCalendarEvent(stand, "9999999999999999aaaaaaaaaaaaaaaa@ur.io", "Board review", 11)
+	event := testCalendarEvent(stand, "9999999999999999aaaaaaaaaaaaaaaa@uid.calendar.example", "Board review", 11)
 	event.Description = strings.Repeat("d", 1500)
 	event.Location = "Room 4"
 	event.Attendees = []*sidecar.CalendarAttendee{{Address: "secret-attendee@calendar.example"}, {Address: "another@calendar.example"}}
 	if _, err := client.Add(context.Background(), event, nil); err != nil {
 		t.Fatal(err)
 	}
-	other := testCalendarEvent(stand, "8888888888888888cccccccccccccccc@ur.io", "Gym", 18)
+	other := testCalendarEvent(stand, "8888888888888888cccccccccccccccc@uid.calendar.example", "Gym", 18)
 	if _, err := client.Add(context.Background(), other, nil); err != nil {
 		t.Fatal(err)
 	}

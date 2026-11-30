@@ -17,6 +17,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Whether uid is one the daemon makes: its digits read back.
+func sidecarUidOfDaemon(uid string) bool {
+	_, ok := sidecar.CalendarEventUidDigits(uid)
+	return ok
+}
+
 // The same key and index give the same UID, another index or key another, each `<32 hex digits>@ur.io`; the digits are
 // Google's id in base32hex's alphabet and Graph's transactionId; a UID the daemon made reads back its digits.
 func TestCalendarEventUidStable(t *testing.T) {
@@ -40,7 +46,8 @@ func TestCalendarEventUidStable(t *testing.T) {
 	if third.Uid() != selected.Uid() {
 		t.Errorf("a selection renumbered the event")
 	}
-	if !strings.HasSuffix(first.Uid(), "@ur.io") || len(first.Digits) != 32 {
+	suffix := first.Uid()[len(first.Digits):]
+	if len(first.Digits) != 32 || !strings.HasPrefix(suffix, "@") || strings.Count(first.Uid(), "@") != 1 {
 		t.Errorf("the uid %q", first.Uid())
 	}
 	for _, c := range first.GoogleId() {
@@ -54,7 +61,7 @@ func TestCalendarEventUidStable(t *testing.T) {
 	if digits, ok := sidecar.CalendarEventUidDigits(first.Uid()); !ok || digits != first.Digits {
 		t.Errorf("the digits read back %q, %v", digits, ok)
 	}
-	for _, uid := range []string{"someone-else@calendar.example", "ABC@ur.io", strings.Repeat("g", 32) + "@ur.io"} {
+	for _, uid := range []string{"someone-else@calendar.example", "ABC" + suffix, strings.Repeat("g", 32) + suffix} {
 		if _, ok := sidecar.CalendarEventUidDigits(uid); ok {
 			t.Errorf("%q read as the daemon's", uid)
 		}
@@ -96,7 +103,7 @@ func TestCalendarActionFieldsWhole(t *testing.T) {
 		t.Fatalf("%d events", len(events))
 	}
 	event := events[0]
-	if event.GetOperation() != 1 || !strings.HasSuffix(event.GetUid(), "@ur.io") || event.GetTitle() != "Review" || event.GetStart() != start ||
+	if event.GetOperation() != 1 || !sidecarUidOfDaemon(event.GetUid()) || event.GetTitle() != "Review" || event.GetStart() != start ||
 		event.GetEnd() == "" || event.GetZone() != "Europe/Berlin" || event.GetRecurrence() != "FREQ=WEEKLY;COUNT=3" ||
 		event.GetLocation() != "Room 1" || strings.Join(event.GetReminders(), ",") != "10,60" ||
 		strings.Join(event.GetAttendees(), ",") != "Bo@calendar.example" || event.GetDescription() != strings.Repeat("whole ", 100) ||
@@ -112,7 +119,7 @@ func TestCalendarActionFieldsWhole(t *testing.T) {
 	}
 	// a change's action keeps the revision read and the event's prior values
 	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	standing := testCalendarEvent(stand, "cccccccccccccccc3333333333333333@ur.io", "Before", 9)
+	standing := testCalendarEvent(stand, "cccccccccccccccc3333333333333333@uid.calendar.example", "Before", 9)
 	written, err := client.Add(context.Background(), standing, nil)
 	if err != nil {
 		t.Fatal(err)

@@ -107,7 +107,7 @@ func TestCalendarUpdateReadsRevisionFirst(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	tools, _ := stand.tools(nil)
 	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	event := testCalendarEvent(stand, "aaaaaaaaaaaaaaaa1111111111111111@ur.io", "Dentist", 9)
+	event := testCalendarEvent(stand, "aaaaaaaaaaaaaaaa1111111111111111@uid.calendar.example", "Dentist", 9)
 	written, err := client.Add(context.Background(), event, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestCalendarScopeRequired(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	tools, _ := stand.tools(nil)
 	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	series := testCalendarEvent(stand, "bbbbbbbbbbbbbbbb2222222222222222@ur.io", "Standup", 9)
+	series := testCalendarEvent(stand, "bbbbbbbbbbbbbbbb2222222222222222@uid.calendar.example", "Standup", 9)
 	series.Recurrence = "FREQ=DAILY;COUNT=10"
 	if _, err := client.Add(context.Background(), series, nil); err != nil {
 		t.Fatal(err)

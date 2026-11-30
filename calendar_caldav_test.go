@@ -112,12 +112,12 @@ func TestCalendarCaldavDiscovery(t *testing.T) {
 func TestCalendarCaldavCreateOnly(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	event := testCalendarEvent(stand, "0123456789abcdef0123456789abcdef@ur.io", "Lunch with Bo", 12)
+	event := testCalendarEvent(stand, "0123456789abcdef0123456789abcdef@uid.calendar.example", "Lunch with Bo", 12)
 	written, err := client.Add(context.Background(), event, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if written.Ref != "0123456789abcdef0123456789abcdef@ur.io.ics" || written.Revision == "" {
+	if written.Ref != "0123456789abcdef0123456789abcdef@uid.calendar.example.ics" || written.Revision == "" {
 		t.Fatalf("written %+v", written)
 	}
 	if _, err := client.Add(context.Background(), event, nil); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeConflict {
@@ -145,7 +145,7 @@ func TestCalendarCaldavCreateOnly(t *testing.T) {
 func TestCalendarCaldavIfMatchConflict(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	event := testCalendarEvent(stand, "1111111111111111aaaaaaaaaaaaaaaa@ur.io", "Standup", 9)
+	event := testCalendarEvent(stand, "1111111111111111aaaaaaaaaaaaaaaa@uid.calendar.example", "Standup", 9)
 	if _, err := client.Add(context.Background(), event, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestCalendarCaldavExpandServerAndDevice(t *testing.T) {
 		TimeZone: "Europe/Berlin", NoExpand: true}); err != nil {
 		t.Fatal(err)
 	}
-	series := testCalendarEvent(stand, "2222222222222222bbbbbbbbbbbbbbbb@ur.io", "Daily review", 17)
+	series := testCalendarEvent(stand, "2222222222222222bbbbbbbbbbbbbbbb@uid.calendar.example", "Daily review", 17)
 	series.Recurrence = "FREQ=DAILY;COUNT=5"
 	instancesOf := func(calendarId string) []time.Time {
 		link := stand.caldavLink(calendarId)
@@ -219,7 +219,7 @@ func TestCalendarCaldavExpandServerAndDevice(t *testing.T) {
 func TestCalendarCaldavScheduling(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	event := testCalendarEvent(stand, "3333333333333333cccccccccccccccc@ur.io", "Planning", 10)
+	event := testCalendarEvent(stand, "3333333333333333cccccccccccccccc@uid.calendar.example", "Planning", 10)
 	event.Attendees = []*sidecar.CalendarAttendee{{Address: "bo@calendar.example"}}
 	if _, err := client.Add(context.Background(), event, nil); err != nil {
 		t.Fatal(err)
@@ -270,14 +270,14 @@ func TestCalendarCaldavErrorCodes(t *testing.T) {
 	// a record that claims it writes: the server still refuses
 	shared.Writable = true
 	_, readOnly := stand.client(stand.transport, stand.open(shared, testCalendarPassword))
-	if _, err := readOnly.Add(context.Background(), testCalendarEvent(stand, "4444444444444444dddddddddddddddd@ur.io", "x", 8), nil); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeReadOnlyLink {
+	if _, err := readOnly.Add(context.Background(), testCalendarEvent(stand, "4444444444444444dddddddddddddddd@uid.calendar.example", "x", 8), nil); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeReadOnlyLink {
 		t.Errorf("403 need-privileges: %v", err)
 	}
 	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	if _, err := client.Get(context.Background(), "nothing-here@ur.io"); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeNotFound {
+	if _, err := client.Get(context.Background(), "nothing-here@uid.calendar.example"); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeNotFound {
 		t.Errorf("404: %v", err)
 	}
-	event := testCalendarEvent(stand, "5555555555555555eeeeeeeeeeeeeeee@ur.io", "Review", 14)
+	event := testCalendarEvent(stand, "5555555555555555eeeeeeeeeeeeeeee@uid.calendar.example", "Review", 14)
 	written, err := client.Add(context.Background(), event, nil)
 	if err != nil {
 		t.Fatal(err)
