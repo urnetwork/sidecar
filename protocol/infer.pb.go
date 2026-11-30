@@ -485,6 +485,307 @@ func (x *InferCatalogSection) GetBody() []byte {
 	return nil
 }
 
+// POST compute/v1/infer/authorize's request (§6.6's step 2; INFER-M12-04): what the broker reads of one direct call, its
+// clear fields and the hash of its body, never the body, which goes from the device to the provider alone (R-INFER-5).
+// compute-1's row holds each field.
+type InferAuthorizeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The catalog version the call's entry came from, whose prices the hold and the charge read (§6.3, §9.6).
+	CatalogVersion uint64 `protobuf:"varint,1,opt,name=catalog_version,json=catalogVersion,proto3" json:"catalog_version,omitempty"`
+	// The canonical name the call runs under (§6.3).
+	Model string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	// 16 random bytes, the device's for this call; the request a missed window asks again for carries it again (§6.6).
+	RequestId []byte `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// DESIGN §5.5's opaque agent id, for budgets; empty without an agent.
+	AgentId []byte `protobuf:"bytes,4,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	// Informational, as ComputeInferHeader's: the hold is the declared model's worst case (§9.7).
+	MaxInputTokens  uint32 `protobuf:"varint,5,opt,name=max_input_tokens,json=maxInputTokens,proto3" json:"max_input_tokens,omitempty"`
+	MaxOutputTokens uint32 `protobuf:"varint,6,opt,name=max_output_tokens,json=maxOutputTokens,proto3" json:"max_output_tokens,omitempty"`
+	// SHA-256 of the very bytes the device sends the provider, once: btauth/1's body hash.
+	BodySha256 []byte `protobuf:"bytes,7,opt,name=body_sha256,json=bodySha256,proto3" json:"body_sha256,omitempty"`
+	// btauth/1's nonce in Unix nanoseconds, proposed from the broker's clock: within its bound of that clock, and used
+	// once under K_P (§6.6).
+	Nonce         int64 `protobuf:"varint,8,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InferAuthorizeRequest) Reset() {
+	*x = InferAuthorizeRequest{}
+	mi := &file_protocol_infer_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InferAuthorizeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InferAuthorizeRequest) ProtoMessage() {}
+
+func (x *InferAuthorizeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_infer_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InferAuthorizeRequest.ProtoReflect.Descriptor instead.
+func (*InferAuthorizeRequest) Descriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *InferAuthorizeRequest) GetCatalogVersion() uint64 {
+	if x != nil {
+		return x.CatalogVersion
+	}
+	return 0
+}
+
+func (x *InferAuthorizeRequest) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *InferAuthorizeRequest) GetRequestId() []byte {
+	if x != nil {
+		return x.RequestId
+	}
+	return nil
+}
+
+func (x *InferAuthorizeRequest) GetAgentId() []byte {
+	if x != nil {
+		return x.AgentId
+	}
+	return nil
+}
+
+func (x *InferAuthorizeRequest) GetMaxInputTokens() uint32 {
+	if x != nil {
+		return x.MaxInputTokens
+	}
+	return 0
+}
+
+func (x *InferAuthorizeRequest) GetMaxOutputTokens() uint32 {
+	if x != nil {
+		return x.MaxOutputTokens
+	}
+	return 0
+}
+
+func (x *InferAuthorizeRequest) GetBodySha256() []byte {
+	if x != nil {
+		return x.BodySha256
+	}
+	return nil
+}
+
+func (x *InferAuthorizeRequest) GetNonce() int64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+// btauth/1's six headers as the broker signed them (§6.6), which the device sends unchanged.
+type InferBtauthHeaders struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// X-Bittensor-Version.
+	Version string `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
+	// X-Bittensor-Hotkey: the spending hotkey K_P, SS58.
+	Hotkey string `protobuf:"bytes,2,opt,name=hotkey,proto3" json:"hotkey,omitempty"`
+	// X-Bittensor-Receiver: the provider's service hotkey, as the policy's direct line pins it.
+	Receiver string `protobuf:"bytes,3,opt,name=receiver,proto3" json:"receiver,omitempty"`
+	// X-Bittensor-Nonce, Unix nanoseconds: the request's nonce.
+	Nonce int64 `protobuf:"varint,4,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	// X-Bittensor-Crypto: the scheme's word, empty for sr25519, whose header is then left out.
+	Crypto string `protobuf:"bytes,5,opt,name=crypto,proto3" json:"crypto,omitempty"`
+	// X-Bittensor-Signature: 0x and lowercase hex.
+	Signature     string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InferBtauthHeaders) Reset() {
+	*x = InferBtauthHeaders{}
+	mi := &file_protocol_infer_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InferBtauthHeaders) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InferBtauthHeaders) ProtoMessage() {}
+
+func (x *InferBtauthHeaders) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_infer_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InferBtauthHeaders.ProtoReflect.Descriptor instead.
+func (*InferBtauthHeaders) Descriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *InferBtauthHeaders) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *InferBtauthHeaders) GetHotkey() string {
+	if x != nil {
+		return x.Hotkey
+	}
+	return ""
+}
+
+func (x *InferBtauthHeaders) GetReceiver() string {
+	if x != nil {
+		return x.Receiver
+	}
+	return ""
+}
+
+func (x *InferBtauthHeaders) GetNonce() int64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *InferBtauthHeaders) GetCrypto() string {
+	if x != nil {
+		return x.Crypto
+	}
+	return ""
+}
+
+func (x *InferBtauthHeaders) GetSignature() string {
+	if x != nil {
+		return x.Signature
+	}
+	return ""
+}
+
+// POST compute/v1/infer/authorize's answer (§6.6's step 2).
+type InferAuthorizeAnswer struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Headers *InferBtauthHeaders    `protobuf:"bytes,1,opt,name=headers,proto3" json:"headers,omitempty"`
+	// The method and the target, the path and query as sent, the headers sign: a target the policy lists, which the
+	// device's request takes.
+	Method string `protobuf:"bytes,2,opt,name=method,proto3" json:"method,omitempty"`
+	Target string `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
+	// The call's operation key (§9.7), its charge's charge_id, which settlement names.
+	OpKey []byte `protobuf:"bytes,4,opt,name=op_key,json=opKey,proto3" json:"op_key,omitempty"`
+	// The settlement tag: HMAC-SHA256 under the broker's settlement key of settlement_epoch, over the operation key, the
+	// body hash, the nonce and K_P, which the device returns with its settlement (§6.6).
+	SettlementTag   []byte `protobuf:"bytes,5,opt,name=settlement_tag,json=settlementTag,proto3" json:"settlement_tag,omitempty"`
+	SettlementEpoch uint64 `protobuf:"varint,6,opt,name=settlement_epoch,json=settlementEpoch,proto3" json:"settlement_epoch,omitempty"`
+	// The broker's clock when it answered, Unix milliseconds.
+	BrokerTimeMs  int64 `protobuf:"varint,7,opt,name=broker_time_ms,json=brokerTimeMs,proto3" json:"broker_time_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InferAuthorizeAnswer) Reset() {
+	*x = InferAuthorizeAnswer{}
+	mi := &file_protocol_infer_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InferAuthorizeAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InferAuthorizeAnswer) ProtoMessage() {}
+
+func (x *InferAuthorizeAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_infer_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InferAuthorizeAnswer.ProtoReflect.Descriptor instead.
+func (*InferAuthorizeAnswer) Descriptor() ([]byte, []int) {
+	return file_protocol_infer_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *InferAuthorizeAnswer) GetHeaders() *InferBtauthHeaders {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
+func (x *InferAuthorizeAnswer) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *InferAuthorizeAnswer) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *InferAuthorizeAnswer) GetOpKey() []byte {
+	if x != nil {
+		return x.OpKey
+	}
+	return nil
+}
+
+func (x *InferAuthorizeAnswer) GetSettlementTag() []byte {
+	if x != nil {
+		return x.SettlementTag
+	}
+	return nil
+}
+
+func (x *InferAuthorizeAnswer) GetSettlementEpoch() uint64 {
+	if x != nil {
+		return x.SettlementEpoch
+	}
+	return 0
+}
+
+func (x *InferAuthorizeAnswer) GetBrokerTimeMs() int64 {
+	if x != nil {
+		return x.BrokerTimeMs
+	}
+	return 0
+}
+
 var File_protocol_infer_proto protoreflect.FileDescriptor
 
 const file_protocol_infer_proto_rawDesc = "" +
@@ -527,7 +828,33 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"=\n" +
 	"\x13InferCatalogSection\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\fR\x04body*\x88\x01\n" +
+	"\x04body\x18\x02 \x01(\fR\x04body\"\x9d\x02\n" +
+	"\x15InferAuthorizeRequest\x12'\n" +
+	"\x0fcatalog_version\x18\x01 \x01(\x04R\x0ecatalogVersion\x12\x14\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\fR\trequestId\x12\x19\n" +
+	"\bagent_id\x18\x04 \x01(\fR\aagentId\x12(\n" +
+	"\x10max_input_tokens\x18\x05 \x01(\rR\x0emaxInputTokens\x12*\n" +
+	"\x11max_output_tokens\x18\x06 \x01(\rR\x0fmaxOutputTokens\x12\x1f\n" +
+	"\vbody_sha256\x18\a \x01(\fR\n" +
+	"bodySha256\x12\x14\n" +
+	"\x05nonce\x18\b \x01(\x03R\x05nonce\"\xae\x01\n" +
+	"\x12InferBtauthHeaders\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\tR\aversion\x12\x16\n" +
+	"\x06hotkey\x18\x02 \x01(\tR\x06hotkey\x12\x1a\n" +
+	"\breceiver\x18\x03 \x01(\tR\breceiver\x12\x14\n" +
+	"\x05nonce\x18\x04 \x01(\x03R\x05nonce\x12\x16\n" +
+	"\x06crypto\x18\x05 \x01(\tR\x06crypto\x12\x1c\n" +
+	"\tsignature\x18\x06 \x01(\tR\tsignature\"\x96\x02\n" +
+	"\x14InferAuthorizeAnswer\x12?\n" +
+	"\aheaders\x18\x01 \x01(\v2%.urnetwork.sidecar.InferBtauthHeadersR\aheaders\x12\x16\n" +
+	"\x06method\x18\x02 \x01(\tR\x06method\x12\x16\n" +
+	"\x06target\x18\x03 \x01(\tR\x06target\x12\x15\n" +
+	"\x06op_key\x18\x04 \x01(\fR\x05opKey\x12%\n" +
+	"\x0esettlement_tag\x18\x05 \x01(\fR\rsettlementTag\x12)\n" +
+	"\x10settlement_epoch\x18\x06 \x01(\x04R\x0fsettlementEpoch\x12$\n" +
+	"\x0ebroker_time_ms\x18\a \x01(\x03R\fbrokerTimeMs*\x88\x01\n" +
 	"\x15InferCatalogModelKind\x12(\n" +
 	"$INFER_CATALOG_MODEL_KIND_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cINFER_CATALOG_MODEL_KIND_TEE\x10\x01\x12#\n" +
@@ -546,24 +873,28 @@ func file_protocol_infer_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_infer_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_protocol_infer_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_protocol_infer_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_protocol_infer_proto_goTypes = []any{
-	(InferCatalogModelKind)(0),  // 0: urnetwork.sidecar.InferCatalogModelKind
-	(*InferCatalogAnswer)(nil),  // 1: urnetwork.sidecar.InferCatalogAnswer
-	(*InferCatalogModel)(nil),   // 2: urnetwork.sidecar.InferCatalogModel
-	(*InferCatalogTarget)(nil),  // 3: urnetwork.sidecar.InferCatalogTarget
-	(*InferCatalogSection)(nil), // 4: urnetwork.sidecar.InferCatalogSection
+	(InferCatalogModelKind)(0),    // 0: urnetwork.sidecar.InferCatalogModelKind
+	(*InferCatalogAnswer)(nil),    // 1: urnetwork.sidecar.InferCatalogAnswer
+	(*InferCatalogModel)(nil),     // 2: urnetwork.sidecar.InferCatalogModel
+	(*InferCatalogTarget)(nil),    // 3: urnetwork.sidecar.InferCatalogTarget
+	(*InferCatalogSection)(nil),   // 4: urnetwork.sidecar.InferCatalogSection
+	(*InferAuthorizeRequest)(nil), // 5: urnetwork.sidecar.InferAuthorizeRequest
+	(*InferBtauthHeaders)(nil),    // 6: urnetwork.sidecar.InferBtauthHeaders
+	(*InferAuthorizeAnswer)(nil),  // 7: urnetwork.sidecar.InferAuthorizeAnswer
 }
 var file_protocol_infer_proto_depIdxs = []int32{
 	2, // 0: urnetwork.sidecar.InferCatalogAnswer.models:type_name -> urnetwork.sidecar.InferCatalogModel
 	4, // 1: urnetwork.sidecar.InferCatalogAnswer.sections:type_name -> urnetwork.sidecar.InferCatalogSection
 	0, // 2: urnetwork.sidecar.InferCatalogModel.kind:type_name -> urnetwork.sidecar.InferCatalogModelKind
 	3, // 3: urnetwork.sidecar.InferCatalogModel.targets:type_name -> urnetwork.sidecar.InferCatalogTarget
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	6, // 4: urnetwork.sidecar.InferAuthorizeAnswer.headers:type_name -> urnetwork.sidecar.InferBtauthHeaders
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_protocol_infer_proto_init() }
@@ -577,7 +908,7 @@ func file_protocol_infer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_infer_proto_rawDesc), len(file_protocol_infer_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   4,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -1,0 +1,345 @@
+package searchsigner
+
+// MG-S1 in memory, standing in for the signer's own database in the sidecar repository's tests, which reach no
+// PostgreSQL (pgx stays out of this module, DESIGN §4.5): each call does what pgSearchSignerStore's statements do, one
+// lock standing for each transaction and the issue's advisory lock. A stand-in is only as true as its author made it,
+// so the review phase runs pgSearchSignerStore on the private test stack (T3) beside it.
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// One test's MG-S1. Safe for concurrent use.
+type memorySearchSignerStore struct {
+	stateLock        sync.Mutex
+	nonces           map[string]*searchSignerNonce
+	days             map[string]*searchSignerDayTotals
+	cursors          map[string]*searchSignerPosition
+	facilitatorTimes map[sidecar.WebSearchAddress]time.Time
+	// a fault every call answers while set
+	failing error
+	// calls by name, for a test that holds a store to how often it is asked
+	calls map[string]int
+}
+
+func newMemorySearchSignerStore() *memorySearchSignerStore {
+	return &memorySearchSignerStore{
+		nonces:           map[string]*searchSignerNonce{},
+		days:             map[string]*searchSignerDayTotals{},
+		cursors:          map[string]*searchSignerPosition{},
+		facilitatorTimes: map[sidecar.WebSearchAddress]time.Time{},
+		calls:            map[string]int{},
+	}
+}
+
+// Notes a call, answering the fault that stands.
+func (self *memorySearchSignerStore) callWithLock(name string) error {
+	self.calls[name] += 1
+	return self.failing
+}
+
+func copySearchSignerNonce(row *searchSignerNonce) *searchSignerNonce {
+	copied := *row
+	copied.nonce = bytes.Clone(row.nonce)
+	return &copied
+}
+
+func (self *memorySearchSignerStore) nonce(ctx context.Context, nonce []byte) (*searchSignerNonce, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("nonce"); err != nil {
+		return nil, err
+	}
+	row, ok := self.nonces[hex.EncodeToString(nonce)]
+	if !ok {
+		return nil, nil
+	}
+	return copySearchSignerNonce(row), nil
+}
+
+func (self *memorySearchSignerStore) dayWithLock(day time.Time) *searchSignerDayTotals {
+	key := searchSignerDayText(day)
+	totals, ok := self.days[key]
+	if !ok {
+		totals = &searchSignerDayTotals{}
+		self.days[key] = totals
+	}
+	return totals
+}
+
+func (self *memorySearchSignerStore) openValueWithLock() uint64 {
+	open := uint64(0)
+	for _, row := range self.nonces {
+		if row.outcome == searchSignerOutcomeOpen {
+			open += row.value
+		}
+	}
+	return open
+}
+
+func (self *memorySearchSignerStore) issue(ctx context.Context, issue *searchSignerIssue, caps *searchSignerCaps) (*searchSignerIssueAnswer, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("issue"); err != nil {
+		return nil, err
+	}
+	if len(issue.nonce) != 32 || issue.value == 0 || !issue.validAfter.Before(issue.validBefore) {
+		return nil, errors.New("memory store: a check refuses the row")
+	}
+	key := hex.EncodeToString(issue.nonce)
+	if _, ok := self.nonces[key]; ok {
+		return &searchSignerIssueAnswer{refusal: searchSignerIssueAlready}, nil
+	}
+	totals := self.days[searchSignerDayText(issue.minute)]
+	if totals == nil {
+		totals = &searchSignerDayTotals{}
+	}
+	if caps.dayMaxCount < int64(totals.issuedCount)+1 || caps.dayMaxValue < totals.issuedValue+issue.value {
+		return &searchSignerIssueAnswer{refusal: searchSignerIssueDayCap}, nil
+	}
+	open := self.openValueWithLock()
+	if caps.maxUnsettledValue < open+issue.value {
+		return &searchSignerIssueAnswer{refusal: searchSignerIssueUnsettledCap, unsettledValue: open}, nil
+	}
+	self.nonces[key] = &searchSignerNonce{
+		nonce:       bytes.Clone(issue.nonce),
+		value:       issue.value,
+		minute:      issue.minute.UTC(),
+		validAfter:  issue.validAfter.UTC(),
+		validBefore: issue.validBefore.UTC(),
+	}
+	day := self.dayWithLock(issue.minute)
+	day.issuedCount += 1
+	day.issuedValue += issue.value
+	return &searchSignerIssueAnswer{unsettledValue: open + issue.value}, nil
+}
+
+func (self *memorySearchSignerStore) unsettledValue(ctx context.Context) (uint64, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("unsettledValue"); err != nil {
+		return 0, err
+	}
+	return self.openValueWithLock(), nil
+}
+
+func (self *memorySearchSignerStore) day(ctx context.Context, day time.Time) (*searchSignerDayTotals, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("day"); err != nil {
+		return nil, err
+	}
+	totals, ok := self.days[searchSignerDayText(day)]
+	if !ok {
+		return &searchSignerDayTotals{}, nil
+	}
+	copied := *totals
+	return &copied, nil
+}
+
+func (self *memorySearchSignerStore) position(ctx context.Context, name string) (*searchSignerPosition, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("position"); err != nil {
+		return nil, err
+	}
+	position, ok := self.cursors[name]
+	if !ok {
+		return nil, nil
+	}
+	copied := *position
+	return &copied, nil
+}
+
+func (self *memorySearchSignerStore) applyBlock(ctx context.Context, block *searchSignerBlockApply) (*searchSignerBlockApplied, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("applyBlock"); err != nil {
+		return nil, err
+	}
+	cursor, stands := self.cursors[searchSignerCursorFinalized]
+	if block.first {
+		if stands {
+			return &searchSignerBlockApplied{}, nil
+		}
+	} else if !stands || cursor.blockNumber+1 != block.number || cursor.blockHash != block.parentHash {
+		return &searchSignerBlockApplied{}, nil
+	}
+	applied := &searchSignerBlockApplied{moved: true}
+	for _, used := range block.used {
+		row, ok := self.nonces[hex.EncodeToString(used.nonce)]
+		if !ok || row.outcome != searchSignerOutcomeOpen {
+			continue
+		}
+		row.outcome, row.finalBlock = used.outcome, block.number
+		switch used.outcome {
+		case searchSignerOutcomeSettled:
+			applied.settled += 1
+		case searchSignerOutcomeOutOfBand:
+			applied.outOfBand += 1
+		}
+	}
+	for _, row := range self.nonces {
+		if row.outcome == searchSignerOutcomeOpen && !block.time.Before(row.validBefore) {
+			row.outcome, row.finalBlock = searchSignerOutcomeLapsed, block.number
+			applied.lapsedCount += 1
+		}
+	}
+	self.cursors[searchSignerCursorFinalized] = &searchSignerPosition{blockNumber: block.number, blockHash: block.hash, blockTime: block.time.UTC()}
+	return applied, nil
+}
+
+func (self *memorySearchSignerStore) recordStop(ctx context.Context, stop *searchSignerPosition, now time.Time) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("recordStop"); err != nil {
+		return err
+	}
+	if _, ok := self.cursors[searchSignerCursorStop]; !ok {
+		copied := *stop
+		self.cursors[searchSignerCursorStop] = &copied
+	}
+	return nil
+}
+
+func (self *memorySearchSignerStore) clearStop(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("clearStop"); err != nil {
+		return err
+	}
+	delete(self.cursors, searchSignerCursorStop)
+	return nil
+}
+
+func (self *memorySearchSignerStore) facilitators(ctx context.Context) ([]sidecar.WebSearchAddress, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("facilitators"); err != nil {
+		return nil, err
+	}
+	addresses := []sidecar.WebSearchAddress{}
+	for address := range self.facilitatorTimes {
+		addresses = append(addresses, address)
+	}
+	sort.Slice(addresses, func(i int, j int) bool { return bytes.Compare(addresses[i][:], addresses[j][:]) < 0 })
+	return addresses, nil
+}
+
+func (self *memorySearchSignerStore) addFacilitator(ctx context.Context, address sidecar.WebSearchAddress, now time.Time) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("addFacilitator"); err != nil {
+		return err
+	}
+	if _, ok := self.facilitatorTimes[address]; !ok {
+		self.facilitatorTimes[address] = now
+	}
+	return nil
+}
+
+func (self *memorySearchSignerStore) unanswered(ctx context.Context, limit int) ([]*searchSignerNonce, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("unanswered"); err != nil {
+		return nil, err
+	}
+	rows := []*searchSignerNonce{}
+	for _, row := range self.nonces {
+		if row.outcome != searchSignerOutcomeOpen && row.answer == searchSignerAnswerNone {
+			rows = append(rows, copySearchSignerNonce(row))
+		}
+	}
+	slices.SortFunc(rows, func(a *searchSignerNonce, b *searchSignerNonce) int {
+		if a.finalBlock != b.finalBlock {
+			if a.finalBlock < b.finalBlock {
+				return -1
+			}
+			return 1
+		}
+		return bytes.Compare(a.nonce, b.nonce)
+	})
+	if limit < len(rows) {
+		rows = rows[:limit]
+	}
+	return rows, nil
+}
+
+func (self *memorySearchSignerStore) answer(ctx context.Context, nonce []byte, choose searchSignerAnswerChoice) (*searchSignerAnswered, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("answer"); err != nil {
+		return nil, err
+	}
+	row, ok := self.nonces[hex.EncodeToString(nonce)]
+	if !ok {
+		return &searchSignerAnswered{}, nil
+	}
+	if row.outcome == searchSignerOutcomeOpen || row.answer != searchSignerAnswerNone {
+		return &searchSignerAnswered{answer: row.answer, outcome: row.outcome, value: row.value, minute: row.minute}, nil
+	}
+	answer := choose(row.outcome)
+	row.answer = answer
+	attributed, unattributed := answer.dayCounts(row.outcome)
+	if attributed || unattributed {
+		day := self.dayWithLock(row.minute)
+		day.settledCount += 1
+		day.settledValue += row.value
+		if attributed {
+			day.attributedCount += 1
+			day.attributedValue += row.value
+		} else {
+			day.unattributedCount += 1
+			day.unattributedValue += row.value
+		}
+	}
+	return &searchSignerAnswered{applied: true, answer: answer, outcome: row.outcome, value: row.value, minute: row.minute}, nil
+}
+
+func (self *memorySearchSignerStore) prune(ctx context.Context, nonceBefore time.Time, dayBefore time.Time, limit int) (int64, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("prune"); err != nil {
+		return 0, err
+	}
+	deleted := int64(0)
+	keys := []string{}
+	for key, row := range self.nonces {
+		if row.validBefore.Before(nonceBefore) && row.outcome != searchSignerOutcomeOpen && row.answer != searchSignerAnswerNone {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	for i, key := range keys {
+		if limit <= i {
+			break
+		}
+		delete(self.nonces, key)
+		deleted += 1
+	}
+	dayCutoff := searchSignerDayText(dayBefore)
+	days := []string{}
+	for day := range self.days {
+		if day < dayCutoff {
+			days = append(days, day)
+		}
+	}
+	sort.Strings(days)
+	for i, day := range days {
+		if limit <= i {
+			break
+		}
+		delete(self.days, day)
+		deleted += 1
+	}
+	return deleted, nil
+}

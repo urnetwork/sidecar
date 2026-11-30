@@ -130,6 +130,10 @@ barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go
 barrier compute.catalog.publish.before computeservice/broker_catalog.go
+barrier compute.direct.record.after computeservice/broker_authorize.go
+barrier compute.direct.record.before computeservice/broker_authorize.go
+barrier compute.direct.sign.after computeservice/broker_authorize.go
+barrier compute.direct.sign.before computeservice/broker_authorize.go
 barrier compute.drain.end.after computeservice/engine.go
 barrier compute.drain.end.before computeservice/engine.go
 barrier compute.provider.status.after computeservice/provider_store.go
@@ -255,6 +259,7 @@ barrier dnsservice.edge_publish.before dnsservice/edge.go
 barrier dnsservice.feed_apply dnsservice/feed.go
 barrier dnsservice.feed_apply.after dnsservice/feed.go
 barrier dnsservice.feed_apply.before dnsservice/feed.go
+barrier dnsservice.feed_recheck dnsservice/feed.go
 barrier dnsservice.feed_swap dnsservice/feed.go
 barrier dnsservice.feed_swap.after dnsservice/feed.go
 barrier dnsservice.feed_swap.before dnsservice/feed.go
@@ -276,6 +281,12 @@ barrier dnsservice.restore_soa_read.after dnsservice/restore.go
 barrier dnsservice.restore_soa_read.before dnsservice/restore.go
 barrier dnsservice.route_report.after dnsservice/probe_route.go
 barrier dnsservice.route_report.before dnsservice/probe_route.go
+barrier dnsservice.signer_client_key.after dnsservice/signer_client.go
+barrier dnsservice.signer_client_key.before dnsservice/signer_client.go
+barrier dnsservice.signer_client_wait dnsservice/signer_client.go
+barrier dnsservice.signer_serving dnsservice/signer_service.go
+barrier dnsservice.signer_unlink.after dnsservice/signer_service.go
+barrier dnsservice.signer_unlink.before dnsservice/signer_service.go
 barrier dnsservice.snapshot_write dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write.after dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write.before dnsservice/snapshot_file.go
@@ -850,6 +861,12 @@ barrier search.sync.swapped search_retained.go
 barrier search.sync.tables search_retained.go
 barrier search.trust.taint.after search_trust.go
 barrier search.trust.taint.before search_trust.go
+barrier searchsigner.report.answer.after searchsigner/reports.go
+barrier searchsigner.report.answer.before searchsigner/reports.go
+barrier searchsigner.settle.block.after searchsigner/settle.go
+barrier searchsigner.settle.block.before searchsigner/settle.go
+barrier searchsigner.sign.issue.after searchsigner/sign.go
+barrier searchsigner.sign.issue.before searchsigner/sign.go
 barrier setup_cache.rename.after smtpproof/setup_cache.go
 barrier setup_cache.rename.before smtpproof/setup_cache.go
 barrier setup_keys.shape_state.after smtpproof/setup_keys.go
@@ -1042,6 +1059,8 @@ secret commit_secret mls_treekem.go
 secret compute_payer_hash_key controller/compute_payer.go
 secret compute_promo_hash_key controller/compute_payer.go
 secret computeservice.provider_credentials computeservice/provider_registry.go
+secret computeservice.settlement_epoch_key computeservice/broker_btauth.go
+secret computeservice.settlement_key computeservice/broker_btauth.go
 secret connect_identity_seed identity_connect.go
 secret connect_identity_seed sidecar_new_connect.go
 secret connect_sequence_tls_key sidecar_new_connect.go
@@ -1087,6 +1106,7 @@ secret measure_master_secret smtpproof/prover_measure.go
 secret measure_server_iv smtpproof/prover_measure.go
 secret measure_server_key smtpproof/prover_measure.go
 secret member_invite config_invite.go
+secret oauth_client_secret oauth_definition.go
 secret object_key evs_slot.go
 secret path_secret mls_welcome.go
 secret pushservice.apns_key pushservice/wake_vendor_apns.go
@@ -1111,6 +1131,8 @@ secret recovery_code keys_recovery.go
 secret recovery_ed25519_seed keys_recovery.go
 secret recovery_xwing_seed keys_recovery.go
 secret searchsigner_client_key computeservice/search_signer_client.go
+secret searchsigner_hpke_key searchsigner/engine.go
+secret searchsigner_payer_key searchsigner/engine.go
 secret service_token api_routes_core.go
 secret share_secret socket_share.go
 secret smtp_x_ur_ref_key smtpedgeservice/attribution.go

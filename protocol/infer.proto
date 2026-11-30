@@ -79,3 +79,58 @@ message InferCatalogSection {
   string name = 1;
   bytes body = 2;
 }
+
+// POST compute/v1/infer/authorize's request (§6.6's step 2; INFER-M12-04): what the broker reads of one direct call, its
+// clear fields and the hash of its body, never the body, which goes from the device to the provider alone (R-INFER-5).
+// compute-1's row holds each field.
+message InferAuthorizeRequest {
+  // The catalog version the call's entry came from, whose prices the hold and the charge read (§6.3, §9.6).
+  uint64 catalog_version = 1;
+  // The canonical name the call runs under (§6.3).
+  string model = 2;
+  // 16 random bytes, the device's for this call; the request a missed window asks again for carries it again (§6.6).
+  bytes request_id = 3;
+  // DESIGN §5.5's opaque agent id, for budgets; empty without an agent.
+  bytes agent_id = 4;
+  // Informational, as ComputeInferHeader's: the hold is the declared model's worst case (§9.7).
+  uint32 max_input_tokens = 5;
+  uint32 max_output_tokens = 6;
+  // SHA-256 of the very bytes the device sends the provider, once: btauth/1's body hash.
+  bytes body_sha256 = 7;
+  // btauth/1's nonce in Unix nanoseconds, proposed from the broker's clock: within its bound of that clock, and used
+  // once under K_P (§6.6).
+  int64 nonce = 8;
+}
+
+// btauth/1's six headers as the broker signed them (§6.6), which the device sends unchanged.
+message InferBtauthHeaders {
+  // X-Bittensor-Version.
+  string version = 1;
+  // X-Bittensor-Hotkey: the spending hotkey K_P, SS58.
+  string hotkey = 2;
+  // X-Bittensor-Receiver: the provider's service hotkey, as the policy's direct line pins it.
+  string receiver = 3;
+  // X-Bittensor-Nonce, Unix nanoseconds: the request's nonce.
+  int64 nonce = 4;
+  // X-Bittensor-Crypto: the scheme's word, empty for sr25519, whose header is then left out.
+  string crypto = 5;
+  // X-Bittensor-Signature: 0x and lowercase hex.
+  string signature = 6;
+}
+
+// POST compute/v1/infer/authorize's answer (§6.6's step 2).
+message InferAuthorizeAnswer {
+  InferBtauthHeaders headers = 1;
+  // The method and the target, the path and query as sent, the headers sign: a target the policy lists, which the
+  // device's request takes.
+  string method = 2;
+  string target = 3;
+  // The call's operation key (§9.7), its charge's charge_id, which settlement names.
+  bytes op_key = 4;
+  // The settlement tag: HMAC-SHA256 under the broker's settlement key of settlement_epoch, over the operation key, the
+  // body hash, the nonce and K_P, which the device returns with its settlement (§6.6).
+  bytes settlement_tag = 5;
+  uint64 settlement_epoch = 6;
+  // The broker's clock when it answered, Unix milliseconds.
+  int64 broker_time_ms = 7;
+}

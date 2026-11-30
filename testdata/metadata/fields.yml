@@ -883,6 +883,7 @@ not_keys:
   "state/<>/<>": "a compute billing notice's key, state/<network>/<version>, which the account message outbox keeps only as the SHA-256 of it and its template's name (DESIGN-COMPUTE §9.9; BAL-M12-12): no stored key"
   "monthly/<>/<>": "a compute billing notice's key, monthly/<network>/<invoice>, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.8; BAL-M12-11): no stored key"
   "closed/<>": "a compute billing notice's key, closed/<network>, a deleted network's closure notice, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.12; BAL-M12-14): no stored key"
+  "btauth/1": "btauth/1's protocol line, the first of the eight lines K_P signs for a direct call (DESIGN-COMPUTE §6.6; INFER-M12-04's computeBtauthMessage): no stored key"
 
 rows:
   connect-1: {server: [transfer_contract, contract_close, contract_close_report]}

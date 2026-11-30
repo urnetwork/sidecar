@@ -2,6 +2,7 @@ package dnsservice_test
 
 import (
 	"context"
+	"crypto"
 	"errors"
 	"os"
 	"path/filepath"
@@ -726,4 +727,185 @@ func (self *scriptedFeed) Snapshot(ctx context.Context, root string) (dnsservice
 
 func (self *scriptedFeed) ReloadDiff(ctx context.Context, diff *dnsservice.DnsReloadDiff) error {
 	return errScriptedFeedDown
+}
+
+// A DnsZskSigner the feed tests drive: one in-process signer per key, the current one swapped in by a
+// test, which Changed reports, and a switch that makes it unavailable. Safe for concurrent use.
+type feedTestSigner struct {
+	generation *sidecar.MonitorValue[int]
+
+	stateLock sync.Mutex
+	// nil while the key is unknown
+	current *dnsservice.DnsZskLocal
+	down    bool
+}
+
+func newFeedTestSigner() *feedTestSigner {
+	return &feedTestSigner{generation: sidecar.NewMonitorValue(0)}
+}
+
+// An in-process signer of key for edge, on its clock.
+func feedTestLocal(t testing.TB, edge *testEdge, key crypto.Signer) *dnsservice.DnsZskLocal {
+	t.Helper()
+	local, err := dnsservice.NewDnsZskLocal(key, edge.settings, edge.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return local
+}
+
+func (self *feedTestSigner) Public() crypto.PublicKey {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.current == nil {
+		return nil
+	}
+	return self.current.Public()
+}
+
+func (self *feedTestSigner) Changed() <-chan struct{} {
+	_, changed := self.generation.Get()
+	return changed
+}
+
+func (self *feedTestSigner) SignRrsets(ctx context.Context, purpose dnsservice.DnsSignPurpose, root string, zsk *dns.DNSKEY, notAfter time.Time, rrsets [][]dns.RR) ([]*dns.RRSIG, error) {
+	current, down := func() (*dnsservice.DnsZskLocal, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.current, self.down
+	}()
+	if down || current == nil {
+		return nil, dnsservice.ErrDnsSignerUnavailable
+	}
+	return current.SignRrsets(ctx, purpose, root, zsk, notAfter, rrsets)
+}
+
+// Holds local's key from now on, as a signer restarted with another key does, and reports it.
+func (self *feedTestSigner) setKey(local *dnsservice.DnsZskLocal) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.current = local
+	}()
+	self.generation.Update(func(generation int) int { return generation + 1 })
+}
+
+func (self *feedTestSigner) setDown(down bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.down = down
+}
+
+// The deps of a loop that signs through signer rather than with the edge's ZSK.
+func (self *testFeed) signerDeps(edge *testEdge, signer dnsservice.DnsZskSigner) *dnsservice.FeedLoopDeps {
+	deps := self.deps(self.feed, edge)
+	deps.Zsk = nil
+	deps.ZskSigner = signer
+	return deps
+}
+
+// The key tag of the signature on www's A as edge answers it now, or 0 with none.
+func feedTestKeyTag(t testing.TB, edge *testEdge) uint16 {
+	t.Helper()
+	conn := edge.serveUdp(t)
+	conn.send(t, edgeTestQuery("www.net1."+edgeTestRoot, dns.TypeA, true), "198.51.100.1")
+	reply, _ := conn.receive(t)
+	for _, record := range reply.Answer {
+		if rrsig, ok := record.(*dns.RRSIG); ok {
+			return rrsig.KeyTag
+		}
+	}
+	return 0
+}
+
+// A loop given both a ZSK and a signer, or neither, does not start.
+func TestFeedLoopNeedsOneOfAZskAndASigner(t *testing.T) {
+	feed := newTestFeed(t)
+	both := feed.deps(feed.feed, feed.edge)
+	both.ZskSigner = newFeedTestSigner()
+	neither := feed.deps(feed.feed, feed.edge)
+	neither.Zsk = nil
+	for _, deps := range []*dnsservice.FeedLoopDeps{both, neither} {
+		if loop, err := dnsservice.NewFeedLoop(t.Context(), feed.edge.host.ServiceHost(), feed.edge.settings, deps); err == nil {
+			loop.Close()
+			t.Error("a loop started")
+		}
+	}
+}
+
+// Through the host's signer: a write whose self-check fails with the signer down never serves, the view
+// before it keeps serving, and the write serves once the signer is back.
+func TestFeedLoopThroughASignerKeepsThePreviousViewWhileItIsDown(t *testing.T) {
+	feed := newTestFeed(t)
+	signer := newFeedTestSigner()
+	signer.setKey(feedTestLocal(t, feed.edge, feed.edge.keys.zsk))
+	loop := feed.start(t, feed.signerDeps(feed.edge, signer), feed.edge)
+	awaitServed(t, feed.edge, 1)
+	signer.setDown(true)
+	written := feed.write(t, []dnsservice.DnsRecordSet{feedTestTxt("a", "while down")}, nil)
+	advanceUntil(t, feed.edge.clock, loop, "a failed self-check", func() bool {
+		return feed.edge.host.Metrics.Value("urnetwork_dnsedge_self_checks_total", "fail") != 0
+	})
+	if serial, _ := feed.edge.edge.ServedSerial(edgeTestRoot); serial != 1 || !feed.edge.edge.Ready() {
+		t.Errorf("served %d with the signer down", serial)
+	}
+	signer.setDown(false)
+	advanceUntil(t, feed.edge.clock, loop, "the write served", func() bool {
+		serial, _ := feed.edge.edge.ServedSerial(edgeTestRoot)
+		return serial == written
+	})
+	if texts := edgeTxt(t, feed.edge, "a"); !slices.Equal(texts, []string{"while down"}) {
+		t.Errorf("a %v", texts)
+	}
+}
+
+// A new key on the signer, published in the window ahead of its use: the loop gives up its poll,
+// checks what serves with the new key, and swaps in keys that sign with it.
+func TestFeedLoopChecksAgainWhenTheSignerKeyChanges(t *testing.T) {
+	feed := newTestFeed(t)
+	keys := feed.edge.keys
+	next := edgeTestKey(t, edgeTestOtherHex)
+	nextRecord := edgeTestDnskey(t, edgeTestRoot, dns.ZONE, next)
+	start := sidecartest.DefaultClockStart()
+	window := edgeTestWindow(t, edgeTestRoot, start.Add(-time.Hour), start.Add(13*24*time.Hour), keys.ksk, keys.kskRecord, keys.zskRecord, nextRecord)
+	feed.feed.SetKeyWindow(window)
+	signer := newFeedTestSigner()
+	signer.setKey(feedTestLocal(t, feed.edge, keys.zsk))
+	loop := feed.start(t, feed.signerDeps(feed.edge, signer), feed.edge)
+	awaitServed(t, feed.edge, 1)
+	if tag := feedTestKeyTag(t, feed.edge); tag != keys.zskRecord.KeyTag() {
+		t.Fatalf("signed by key tag %d", tag)
+	}
+	signer.setKey(feedTestLocal(t, feed.edge, next))
+	advanceUntil(t, feed.edge.clock, loop, "answers signed by the new key", func() bool {
+		return feedTestKeyTag(t, feed.edge) == nextRecord.KeyTag()
+	})
+	conn := feed.edge.serveUdp(t)
+	conn.send(t, edgeTestQuery("www.net1."+edgeTestRoot, dns.TypeA, true), "198.51.100.1")
+	reply, _ := conn.receive(t)
+	if len(reply.Answer) != 2 {
+		t.Fatalf("answer %v", reply)
+	}
+	if err := reply.Answer[1].(*dns.RRSIG).Verify(nextRecord, reply.Answer[:1]); err != nil {
+		t.Error(err)
+	}
+}
+
+// A signer that has not read its key yet: nothing serves, and once it reads one the loop checks the
+// feed's rows with it and serves them.
+func TestFeedLoopServesOnceTheSignerReadsItsKey(t *testing.T) {
+	feed := newTestFeed(t)
+	signer := newFeedTestSigner()
+	loop := feed.start(t, feed.signerDeps(feed.edge, signer), feed.edge)
+	advanceUntil(t, feed.edge.clock, loop, "a self-check with no key", func() bool {
+		return feed.edge.host.Metrics.Value("urnetwork_dnsedge_self_checks_total", "fail") != 0
+	})
+	if feed.edge.edge.Ready() {
+		t.Fatal("ready with no key")
+	}
+	signer.setKey(feedTestLocal(t, feed.edge, feed.edge.keys.zsk))
+	advanceUntil(t, feed.edge.clock, loop, "the rows served", feed.edge.edge.Ready)
+	if tag := feedTestKeyTag(t, feed.edge); tag != feed.edge.keys.zskRecord.KeyTag() {
+		t.Errorf("signed by key tag %d", tag)
+	}
 }

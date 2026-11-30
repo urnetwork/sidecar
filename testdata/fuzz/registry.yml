@@ -196,6 +196,7 @@ rows:
       - {name: FuzzAnswer, package: dnsservice, seeds: [../testdata/fuzz/FuzzAnswer]}
       - {name: FuzzFeedAnswer, package: dnsservice, owner: DNS-M5-06, seeds: [../testdata/fuzz/FuzzFeedAnswer]}
       - {name: FuzzValidateUserRecordSet, package: dnsservice, owner: DNS-M5-02, seeds: [../testdata/fuzz/FuzzValidateUserRecordSet]}
+      - {name: FuzzDnsSignerWire, package: dnsservice, owner: DNS-M5-04}
       - {name: FuzzValidateDnsName, package: ".", owner: DNS-M0-01, milestone: M0, seeds: [testdata/fuzz/FuzzValidateDnsName]}
       - {name: FuzzSmtpDnssecChain, package: ".", owner: SMTP-M9-05, milestone: M9, seeds: [testdata/fuzz/FuzzSmtpDnssecChain]}
 
@@ -440,3 +441,10 @@ rows:
     targets:
       - {name: FuzzSafetyTokenizer, package: "."}
       - {name: FuzzSafetyNormalize, package: ".", owner: SAFE-M13-02}
+
+  - id: service-canonical-path
+    spec: "CONN-M13-03's Tests line (DESIGN-COMPUTE §25.9): FuzzServiceCanonicalPath, service_call's canonical path total and idempotent, holding nothing §25.9 refuses, and sent byte for byte as the rules matched it"
+    owner: CONN-M13-03
+    milestone: M13
+    targets:
+      - {name: FuzzServiceCanonicalPath, package: "."}
