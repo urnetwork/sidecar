@@ -849,6 +849,11 @@ barrier search.sync.swapped search_retained.go
 barrier search.sync.tables search_retained.go
 barrier search.trust.taint.after search_trust.go
 barrier search.trust.taint.before search_trust.go
+barrier searchsigner.jobs.lead.after searchsigner/engine_jobs.go
+barrier searchsigner.jobs.lead.before searchsigner/engine_jobs.go
+barrier searchsigner.jobs.lead.end searchsigner/engine_jobs.go
+barrier searchsigner.jobs.pass.after searchsigner/engine_jobs.go
+barrier searchsigner.jobs.pass.before searchsigner/engine_jobs.go
 barrier searchsigner.report.answer.after searchsigner/reports.go
 barrier searchsigner.report.answer.before searchsigner/reports.go
 barrier searchsigner.settle.block.after searchsigner/settle.go
@@ -1121,6 +1126,7 @@ secret recovery_xwing_seed keys_recovery.go
 secret searchsigner_client_key computeservice/search_signer_client.go
 secret searchsigner_hpke_key searchsigner/engine.go
 secret searchsigner_payer_key searchsigner/engine.go
+secret searchsigner_server_key searchsigner/engine_serve.go
 secret service_token api_routes_core.go
 secret share_secret socket_share.go
 secret smtp_x_ur_ref_key smtpedgeservice/attribution.go
