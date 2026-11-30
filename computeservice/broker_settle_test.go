@@ -23,8 +23,9 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	operator "github.com/urnetwork/operator-core"
+
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -483,29 +484,39 @@ func TestSettleLogsNoHashOrReceipt(t *testing.T) {
 	}
 }
 
-// The real ledger over an Env refuses the direct path's settlement, its flags and its admission until BAL-M12-21
-// lands, and a settlement then answers pending, charging nothing.
-func TestSettleRealLedgerRefusesTheUnbuiltDirectPath(t *testing.T) {
-	ledger := NewComputeDirectLedger(&refusingSearchEnv{}, nil)
-	if _, err := ledger.DirectAllowed(context.Background(), testComputeId("network-a")); !errors.Is(err, model.ErrComputeHoldPathUnbuilt) {
-		t.Errorf("allowed: %v", err)
+// An Env whose stores and clock refuse, as a ledger's that cannot answer.
+type refusingSettleEnv struct {
+	refusingSearchEnv
+}
+
+func (self *refusingSettleEnv) Clock() (operator.Clock, error) {
+	return nil, errors.New("a test env holds no clock")
+}
+
+// The real ledger over an Env asks BAL's calls (BAL-M12-21): stores that cannot answer are an error from each, never a
+// charge, an admission or a flag; and a settlement the ledger cannot answer is 503, its hold kept, the device asking
+// again.
+func TestSettleRealLedgerAsksBalsCalls(t *testing.T) {
+	ledger := NewComputeDirectLedger(&refusingSettleEnv{}, nil)
+	if allowed, err := ledger.DirectAllowed(context.Background(), testComputeId("network-a")); err == nil || allowed {
+		t.Errorf("allowed: %t %v", allowed, err)
 	}
-	if err := ledger.FlagMismatch(context.Background(), &ComputeDirectMismatch{}); !errors.Is(err, model.ErrComputeHoldPathUnbuilt) {
-		t.Errorf("flag: %v", err)
+	if err := ledger.FlagMismatch(context.Background(), &ComputeDirectMismatch{NetworkId: testComputeId("network-a"), OpKey: testComputeId("op-1")}); err == nil {
+		t.Error("a flag with no store answered")
 	}
 	_, err := ledger.SettleDirect(context.Background(), &ComputeDirectSettleRequest{NetworkId: testComputeId("network-a"), OpKey: testComputeId("op-1")})
-	if !errors.Is(err, model.ErrComputeHoldPathUnbuilt) {
-		t.Errorf("settle: %v", err)
+	if err == nil {
+		t.Error("a settlement with no store answered")
 	}
 
-	world := newTestSettleWorld(t, func(world *testDirectWorld) { world.ledger.settleErr = model.ErrComputeHoldPathUnbuilt })
+	world := newTestSettleWorld(t, func(world *testDirectWorld) { world.ledger.settleErr = errors.New("the ledger did not answer") })
 	request, authorized := world.admit(testComputeId("request-1"), `{}`, 1)
 	receipt := world.adapter.issue(request.GetBodySha256(), &ComputeUsage{ModelId: testDirectModel, InputTokens: 1, OutputTokens: 1})
-	answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
-	if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_PENDING || answer.GetRetryAfterMs() <= 0 {
-		t.Fatalf("answer %v", answer)
-	}
+	requireComputeRefusal(t, world.settle(testSettleRequestOf(request, authorized, receipt)), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
 	if !world.open(authorized.GetOpKey()) {
 		t.Fatal("the hold went with no settlement")
+	}
+	if _, inFlight, _ := world.flights().call(context.Background(), request.GetNonce()); !inFlight {
+		t.Fatal("a settlement the ledger did not answer forgot its call")
 	}
 }
