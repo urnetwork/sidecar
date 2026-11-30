@@ -917,7 +917,7 @@ func (self *gitTreeMerger) renameRename(ctx context.Context, identity gitMergeId
 	for _, place := range []struct {
 		path    string
 		outcome *gitMergePath
-	}{{identity.base, baseOutcome}, {identity.ours, oursOutcome}, {identity.theirs, theirsOutcome}} {
+	}{{path: identity.base, outcome: baseOutcome}, {path: identity.ours, outcome: oursOutcome}, {path: identity.theirs, outcome: theirsOutcome}} {
 		if err := self.place(ctx, place.path, place.outcome); err != nil {
 			return err
 		}
