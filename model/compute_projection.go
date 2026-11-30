@@ -315,7 +315,7 @@ type ComputeHoldRequest struct {
 	ReserveNanoUsd int64
 	Lines          []*ComputeBudgetLine
 	// A direct call's alone: the most its shortfall and the network's open shortfalls may come to, the settings'
-	// DirectExposureNanoUsd where the network's mismatches can be kept, zero until then (compute_hold_direct.go).
+	// DirectExposureNanoUsd, which the mismatch record's refusal bounds over time (compute_hold_direct.go).
 	ShortfallMaxNanoUsd int64
 }
 

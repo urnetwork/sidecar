@@ -1,0 +1,10 @@
+// The listeners feature's implicit fragment (DESIGN-COMPUTE §26.7, Q-LSTN-2, Q-LSTN-8; LSTN-M13-06): in a network with
+// no document, untagged sources already reach every entry by DESIGN's allow-all (rule 4), so the listeners rule names
+// tagged sources alone. It compiles into rows once the listeners feature is on, as every reader compiles it alike
+// (CONTRACTS C-33), and the host's hook admits a flow by it only while the network's acknowledgment of
+// listeners:publish stands (bridge_compile_listeners.go), so no release opens reach by itself.
+{
+  "grants": [
+    { "src": ["autogroup:tagged"], "dst": ["listener:*"], "allow": ["dial"] },
+  ],
+}

@@ -61,8 +61,8 @@ func EvsRepoObjectKey(repoId Id) string {
 	return EvsRepoObjectKeyPrefix + EvsKeyId(repoId)
 }
 
-// Whether kind is one this build's readers take (aclRepoKindKnown): §11.12's nine and the agent_repos feature's agents
-// and agent, not a kind acl.proto declares under an authorization feature whose readers have not landed (listeners).
+// Whether kind is one this build's readers take (aclRepoKindKnown): §11.12's nine, the agent_repos feature's agents and
+// agent, and the listeners feature's listeners.
 func EvsRepoKindKnown(kind protocol.RepoKind) bool {
 	return aclRepoKindKnown(kind)
 }

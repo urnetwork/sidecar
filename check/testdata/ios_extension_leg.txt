@@ -17,6 +17,7 @@ acl_compute_block.go
 acl_compute_block_compile.go
 acl_compute_eval.go
 acl_compute_features.go
+acl_compute_listeners.go
 acl_compute_predicates.go
 acl_compute_resources.go
 acl_consent.go
@@ -55,6 +56,7 @@ approval_compute_kinds.go
 approval_compute_support.go
 bridge_compile.go
 bridge_compile_grants.go
+bridge_compile_listeners.go
 bridge_compile_local.go
 bridge_compile_rows.go
 bridge_compile_share.go

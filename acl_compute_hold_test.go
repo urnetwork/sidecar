@@ -151,6 +151,8 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 }
 
 func TestAuthFeatureHoldFromLaterBase(t *testing.T) {
+	// a release that implements no feature, listeners among those it lacks (this build implements it, LSTN-M13-06)
+	WithAuthFeaturesImplementedForTest(t, 0, nil)
 	net := newTestConfigNet(t)
 	net.log.authFeatures = AuthFeatureListeners
 	_, first := net.consentedMember("m")

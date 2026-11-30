@@ -11,7 +11,10 @@
 //	                         day rows plus compute_charge_pruned, which holds in every snapshot since the booking writes
 //	                         a charge to both rollups in one transaction and the prune below moves each day row in one
 //	              the prune  the day rows past the settings' 400 days moved into compute_charge_pruned, summed per
-//	                         network and kind, in the one statement that deletes them
+//	                         network and kind, in the one statement that deletes them; and in the same transaction the
+//	                         batch's direct-call mismatches past the settings' 400 days, and every one of a closed
+//	                         account's, which go with the network (compute-1, QD-1476): the closure deletes them, and
+//	                         this takes one a late settlement recorded after it
 //	drops       each charge partition whose whole day ended past the settings' 90 days, in a transaction of its own
 //	            with a short lock wait: the operation rows kept once booked that name its charges (a search's, a
 //	            refund's, an adjustment's), its charges' lot draws, then the partition, detached and dropped; then
@@ -142,6 +145,8 @@ type ComputeRollupResult struct {
 	SkippedKinds []model.ComputeChargeKind
 	// Day rows moved into compute_charge_pruned.
 	PrunedRowCount int64
+	// Direct-call mismatches deleted, past their retention or of a closed account.
+	PrunedDirectMismatchCount int64
 	// Charge partitions dropped, with what went with them.
 	Dropped []*model.ComputeChargePartitionDropped
 	// Payer day sums and payers deleted past their retention.
@@ -188,6 +193,10 @@ func ComputeRollupDay(env operator.Env, ctx context.Context, settings *model.Com
 	if settings.RollupNetworkBatchCount <= 0 || settings.RollupDropLockTimeout <= 0 {
 		return nil, fmt.Errorf("%w: the rollup's batch and lock wait are positive", ErrComputeLedgerArgs)
 	}
+	if settings.DirectMismatchWindow <= 0 || settings.DirectMismatchRetention <= settings.DirectMismatchWindow {
+		// a mismatch purged inside its window would lift a refusal the window still holds
+		return nil, fmt.Errorf("%w: a direct-call mismatch is kept past its window", ErrComputeLedgerArgs)
+	}
 	clock, err := env.Clock()
 	if err != nil {
 		return nil, err
@@ -226,11 +235,12 @@ func ComputeRollupDay(env operator.Env, ctx context.Context, settings *model.Com
 			alarm(mismatch)
 		}
 		result.Mismatches = append(result.Mismatches, mismatches...)
-		pruned, err := computeRollupPrune(env, ctx, settings, networkIds, now)
+		pruned, prunedMismatches, err := computeRollupPrune(env, ctx, settings, networkIds, now)
 		if err != nil {
 			return result, err
 		}
 		result.PrunedRowCount += pruned
+		result.PrunedDirectMismatchCount += prunedMismatches
 		result.NetworkCount += len(networkIds)
 		last := networkIds[len(networkIds)-1]
 		position.After = &last
@@ -336,20 +346,25 @@ func computeRollupCheck(env operator.Env, ctx context.Context, networkIds []oper
 	return mismatches, err
 }
 
-// One batch's prune: its day rows past the settings' retention, moved into compute_charge_pruned.
-func computeRollupPrune(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkIds []operator.Id, now time.Time) (int64, error) {
+// One batch's prune, in one transaction: its day rows past the settings' retention, moved into compute_charge_pruned,
+// and its direct-call mismatches past theirs or of a closed account: how many of each went.
+func computeRollupPrune(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkIds []operator.Id, now time.Time) (int64, int64, error) {
 	db, err := env.Db()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	before := model.ComputeUtcDay(now).Add(-settings.DayRowRetention)
-	moved := int64(0)
+	mismatchBefore := now.Add(-settings.DirectMismatchRetention)
+	moved, mismatches := int64(0), int64(0)
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		var err error
-		moved, err = model.ComputeRollupPruneInTx(env, ctx, tx, networkIds, before)
+		if moved, err = model.ComputeRollupPruneInTx(env, ctx, tx, networkIds, before); err != nil {
+			return err
+		}
+		mismatches, err = model.ComputeDirectMismatchPruneInTx(env, ctx, tx, networkIds, mismatchBefore)
 		return err
 	}, operator.DbIsolationReadCommitted)
-	return moved, err
+	return moved, mismatches, err
 }
 
 // The drops phase: each charge partition whose day ended the settings' retention ago, oldest first, each in its own

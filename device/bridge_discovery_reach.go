@@ -28,8 +28,9 @@ func (self *Bridge) DiscoveryReach(viewer connect.Id, address netip.AddrPort, ip
 	return self.policy.DiscoveryReach(viewer, address, ipProtocol)
 }
 
-// Whether ResolveEgress would pass, or map, a flow of protocol (TCP or UDP) from viewer's verified principal over a
-// sealed data contract in Network mode to address, at now. False on every profile but a sidecar-owned host's, before a
+// Whether ResolveEgress would pass, map or deliver a flow of protocol (TCP or UDP) from viewer's verified principal over
+// a sealed data contract in Network mode to address, at now, the listeners rule's listed set and delivery among what it
+// reads. False on every profile but a sidecar-owned host's, before a
 // state, for a viewer the state does not admit, and for any other protocol. Reports no reach event.
 func (self *BridgeEgressPolicy) DiscoveryReach(viewer connect.Id, address netip.AddrPort, ipProtocol connect.IpProtocol) bool {
 	if self.profile != BridgePolicyProfileHost || (ipProtocol != connect.IpProtocolTcp && ipProtocol != connect.IpProtocolUdp) {
@@ -53,8 +54,10 @@ func (self *BridgeEgressPolicy) DiscoveryReach(viewer connect.Id, address netip.
 		Protocol: ipProtocol,
 		To:       netip.AddrPortFrom(address.Addr().Unmap(), address.Port()),
 	}
-	decision := state.resolve(self.profile, self.settings, flow, nil, now, nil)
-	return decision.Verdict == connect.EgressVerdictPass || decision.Verdict == connect.EgressVerdictMap
+	decision := state.resolve(self.profile, self.settings, flow, nil, now, nil, self.listed.Load(), self.delivers.Load())
+	// the listeners rule's flows to a listed port are delivered through ur tun where it runs (bridge_listeners.go)
+	return decision.Verdict == connect.EgressVerdictPass || decision.Verdict == connect.EgressVerdictMap ||
+		decision.Verdict == connect.EgressVerdictDeliver
 }
 
 // The sidecars this device's router sends address to now: the advertisers of the table's entry that holds it, revoked

@@ -9,6 +9,13 @@
 //	         route
 //	write    each packet the bridge answers, a link's reply, a reject or the resolver's answer, written into the device
 //	         at once on the caller's goroutine, the packet the caller's again after the call
+//	deliver  the listeners rule's delivered flows (DESIGN-COMPUTE §26.7's Delivery; LSTN-M13-09): the tun installs its
+//	         writer as the bridge's deliverer as it comes up, so each provider NAT writes such a flow's packets into the
+//	         device as sent, its interface holding the host's overlay address, so the host's firewall filters them as it
+//	         filters that interface and the service sees a client of the network; the read loop hands each batch to the
+//	         bridge's NATs before the router (Bridge.TakeDeliveredReplies), so the host's replies to a delivered flow go
+//	         back onto it, never onto a link, the rest routed unchanged in their order; and the close takes the
+//	         deliverer off first, which ends the delivered flows, so none outlives the path its replies need
 //	sync     on each change the bridge reports, coalesced: the device's addresses are this host's overlay addresses,
 //	         its routes Bridge.Routes(), the default route too where the plan for default traffic takes it
 //	         (tun_default.go; QD-1052), beside the bridge's carve passed back to the host's own route where the
@@ -341,6 +348,9 @@ type urTunBridge interface {
 	AddChangeCallback(callback func()) func()
 	Status() device.BridgeStatus
 	Decision() device.PostureDecision
+	// the listeners rule's delivery (the file's comment): the tun's writer, nil removing it, and each batch's replies
+	SetDeliverer(deliverer connect.EgressDeliverer)
+	TakeDeliveredReplies(packets [][]byte) [][]byte
 }
 
 var _ urTunBridge = (*device.Bridge)(nil)
@@ -609,6 +619,8 @@ func startUrTun(ctx context.Context, args *urTunArgs) (*urTun, error) {
 	self.startTranslator(args.Translator)
 	self.bridge.SetReceivePacket(self.write)
 	self.links.setReceive(self.write)
+	// the listeners rule's delivered flows are written into the device from here on (the file's comment)
+	self.bridge.SetDeliverer(&urTunDeliverer{tun: self})
 	self.removeChange = self.bridge.AddChangeCallback(self.wantSync)
 	// a destination that appears or goes plans default traffic again
 	if self.destination != nil {
@@ -705,6 +717,10 @@ func (self *urTun) runRead() {
 			}
 			if receive := self.mdnsReceiver.Load(); receive != nil {
 				packets = self.handMdns(packets, *receive)
+			}
+			// a delivered flow's replies go back onto it before the router, which never sees them
+			if 0 < len(packets) {
+				packets = self.bridge.TakeDeliveredReplies(packets)
 			}
 			// takes every packet: each run's send owns its packets as the route it reaches says
 			if 0 < len(packets) {
@@ -861,14 +877,31 @@ func (self *urTun) sendRun(client connect.UserNatClient, packets [][]byte) {
 // link's reply reaches here on that link's own receive goroutine, the write's synchronous handoff is the flow control
 // back to it, and the device takes a write without waiting on any peer, so no unrelated flow waits behind it.
 func (self *urTun) write(source connect.TransferPath, provideMode protocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
+	self.writeDevice(packet)
+}
+
+// ur tun's writer for the flows the listeners rule delivers (DESIGN-COMPUTE §26.7; device.Bridge.SetDeliverer): each
+// packet written into the device as a reply is, the error the NAT's to count. Safe for concurrent use.
+type urTunDeliverer struct {
+	tun *urTun
+}
+
+// connect.EgressDeliverer: borrows the packet, as write does.
+func (self *urTunDeliverer) WritePacket(packet []byte) error {
+	return self.tun.writeDevice(packet)
+}
+
+// write's body, answering what refused the packet: errUrTunClosed once the tun has closed, the device's error, or nil
+// for a packet written, an empty one and a reply the translator dropped.
+func (self *urTun) writeDevice(packet []byte) error {
 	if len(packet) == 0 {
-		return
+		return nil
 	}
 	headroom := self.settings.WriteHeadroomByteCount
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	if self.writeClosed {
-		return
+		return errUrTunClosed
 	}
 	// room for a reply to the translator's address, which grows by IPv6's larger header, and a fragment's, on its way
 	// back
@@ -883,7 +916,7 @@ func (self *urTun) write(source connect.TransferPath, provideMode protocol.Provi
 		// a reply that does not translate is dropped, and the bridge counts it
 		translatedByteCount, isReply := self.translator.TranslateReply(buffer[headroom:], packet)
 		if isReply && translatedByteCount == 0 {
-			return
+			return nil
 		}
 		if isReply {
 			packetByteCount, translated = translatedByteCount, true
@@ -895,9 +928,10 @@ func (self *urTun) write(source connect.TransferPath, provideMode protocol.Provi
 	self.writeBufs[0] = buffer[:headroom+packetByteCount]
 	if _, err := self.iface.Write(self.writeBufs, headroom); err != nil {
 		self.writeErrorCount.Add(1)
-		return
+		return err
 	}
 	self.writtenCount.Add(1)
+	return nil
 }
 
 // Syncs on each wake, after SyncDelay's coalescing, and again SyncRetryInterval after one that failed, until the tun
@@ -1307,6 +1341,8 @@ func (self *urTun) closeAt(reason error, started bool) {
 			self.removeDestinationChange()
 		}
 		if started {
+			// the deliverer first, which ends the delivered flows, so none outlives the device its replies need
+			self.bridge.SetDeliverer(nil)
 			self.bridge.SetReceivePacket(nil)
 			self.links.setReceive(nil)
 		}
