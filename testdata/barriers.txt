@@ -754,6 +754,8 @@ barrier mxedge.starttls.before mxedgeservice/service.go
 barrier mxedge.wake_hint.after mxedgeservice/wake_hold.go
 barrier mxedge.wake_hint.before mxedgeservice/wake_hold.go
 barrier mxedge.wake_hold.begin mxedgeservice/wake_hold.go
+barrier oauth_connection.write.after oauth_store.go
+barrier oauth_connection.write.before oauth_store.go
 barrier oauth_egress.keep_exit.after oauth_egress.go
 barrier oauth_egress.keep_exit.before oauth_egress.go
 barrier oauth_egress_direct.dial.after oauth_egress_direct.go
@@ -1117,6 +1119,7 @@ secret computeservice.settlement_key computeservice/broker_btauth.go
 secret connect_identity_seed identity_connect.go
 secret connect_identity_seed sidecar_new_connect.go
 secret connect_sequence_tls_key sidecar_new_connect.go
+secret connection_credential oauth_store.go
 secret delegation_reader_seed config_authkey.go
 secret delegation_reader_seed identity_admission.go
 secret delegation_reader_seed record_secret_match.go
