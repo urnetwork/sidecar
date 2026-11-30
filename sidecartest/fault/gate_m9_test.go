@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -295,18 +296,16 @@ func TestGateM9WitnessesListedReadsEachDifference(t *testing.T) {
 	}
 }
 
-// S6 and S10 at M9's exit, part by part and tier by tier as the default registry ties tests to them: every part of
-// S10 runs a test on T2 and on T3, its server ones on the private stores; S6, whose tests run outside RunScenario, runs
-// none on either, so both read missing; and each part's T6 reads open.
+// The default registry ties every part of S6 and S10 to tests on T2 and T3.
+// Each part's T6 reads open.
 func TestGateM9ReadsS6AndS10PartByPart(t *testing.T) {
 	items := []*GateRow{}
 	for _, row := range GateRows(DefaultCatalog(), "M9") {
-		if strings.HasPrefix(row.Item, "§22.7's S6 on ") || strings.HasPrefix(row.Item, "§22.7's S10's ") {
+		if strings.HasPrefix(row.Item, "§22.7's S6's ") || strings.HasPrefix(row.Item, "§22.7's S10's ") {
 			items = append(items, row)
 		}
 	}
-	// S6, one part, on T2, T3 and T6, and S10's four parts on each
-	if len(items) != 3+4*3 {
+	if len(items) != 2*4*3 {
 		t.Errorf("M9 reads %d scenario parts", len(items))
 	}
 	byName := map[string]*GateRow{}
@@ -314,9 +313,30 @@ func TestGateM9ReadsS6AndS10PartByPart(t *testing.T) {
 		name, _, _ := strings.Cut(item.Item, " (")
 		byName[name] = item
 	}
-	for _, tier := range []string{"T2", "T3"} {
-		if item := byName["§22.7's S6 on "+tier]; item == nil || 0 < len(item.Tests) || item.External != "" {
-			t.Errorf("S6 on %s, whose tests run outside RunScenario: %+v", tier, item)
+	s6Tests := []struct{ clause, name string }{
+		{clause: "no-record-forwarded-before-its-proof-verifies", name: "TestScenarioS6ProofGatedRelease"},
+		{clause: "no-unauthenticated-mx", name: "TestScenarioS6UnauthenticatedMx"},
+		{clause: "forwarding-rules", name: "TestScenarioS6Forwarding"},
+		{clause: "too-large-for-the-non-chunking-domain-alone", name: "TestScenarioS6DataCeiling"},
+	}
+	for _, test := range s6Tests {
+		clause := test.clause
+		for _, tier := range []string{"T2", "T3"} {
+			item := byName["§22.7's S6's "+clause+" on "+tier]
+			if item == nil || item.External != "" {
+				t.Errorf("S6's %s on %s: %+v", clause, tier, item)
+				continue
+			}
+			want := &GateTest{Repo: "sidecar", Package: "./sidecartest", Tags: "sidecar_testhooks", Names: []string{test.name}}
+			if tier == "T3" {
+				want = &GateTest{Repo: "server", Package: "./smtpedgehost", Tags: gateT3Tags, Stores: true, Names: []string{test.name + "OnT3"}}
+			}
+			if len(item.Tests) != 1 || !reflect.DeepEqual(item.Tests[0], want) {
+				t.Errorf("S6's %s on %s runs %s", clause, tier, gateTestsStringForTest(item.Tests))
+			}
+		}
+		if item := byName["§22.7's S6's "+clause+" on T6"]; item == nil || !strings.HasPrefix(item.External, "T6:") || 0 < len(item.Tests) {
+			t.Errorf("S6's %s on T6: %+v", clause, item)
 		}
 	}
 	for _, clause := range sidecartest.DefaultScenarioRegistry().Row("S10").Parts() {
@@ -336,16 +356,9 @@ func TestGateM9ReadsS6AndS10PartByPart(t *testing.T) {
 			t.Errorf("S10's %s on T6: %+v", clause, item)
 		}
 	}
-	if item := byName["§22.7's S6 on T6"]; item == nil || !strings.HasPrefix(item.External, "T6:") {
-		t.Errorf("S6 on T6: %+v", item)
-	}
 	for _, tier := range []string{sidecartest.ScenarioTierT2, sidecartest.ScenarioTierT3} {
-		missing := []string{}
-		for _, part := range sidecartest.DefaultScenarioRegistry().Missing(gateM9OutGate, tier) {
-			missing = append(missing, part.String())
-		}
-		if !slices.Equal(missing, []string{"S6"}) {
-			t.Errorf("the registry reads %v missing on %s at M9, S6 alone until SMTP-M9-31 registers it", missing, tier)
+		if missing := sidecartest.DefaultScenarioRegistry().Missing(gateM9OutGate, tier); len(missing) != 0 {
+			t.Errorf("the registry reads %v missing on %s at M9", missing, tier)
 		}
 	}
 }
@@ -359,7 +372,6 @@ func TestGateM9ItemsSayWhatTheWorldOwes(t *testing.T) {
 	find("every FI the rows check")
 	missing := []string{
 		"FS-31's FI-11 and FS-42's M9 step's FI-12 through their oracles",
-		"S6's §15.10 forwarding rows on T3",
 		"§14's report canary rows on T3",
 		"the preamble gate on server's host through InlinePath",
 	}

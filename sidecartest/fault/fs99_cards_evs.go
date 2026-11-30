@@ -25,6 +25,8 @@
 //	after     no key a version naming P was stored under remains in any slot object, B's and X's cards keep theirs
 //	          in slots never rewritten, R reads the erasure done by D, and F, with an empty cache, syncs with no alarm
 //	          and holds no P name, with A's other run, B's and X's shown
+//	oracle    FI-25's erasure authority through verified ERASE and CLOSURE logs after every step, and through
+//	          the original slot objects once their keys are noted
 //
 // Fs99CardsOnEvsOf's mutant mints X what its client asks for, as an exchange without §7.8's directory rule would,
 // and must fail at X's first ERASE.
@@ -91,8 +93,9 @@ type fs99Cards struct {
 	runOfB   *DirEvsRun
 	runOfX   *DirEvsRun
 
-	noted      *DirEvsNoted
-	revocation *sidecar.DirectoryRevocation
+	noted              *DirEvsNoted
+	revocation         *sidecar.DirectoryRevocation
+	firstPassCompleted bool
 }
 
 func (self *fs99Cards) repoPath() string {
@@ -156,7 +159,7 @@ func (self *fs99Cards) refused(what string, attempt func(ctx context.Context, er
 	}
 }
 
-// The ERASEs and the cards ref's CLOSUREs after the noted ones, as reader reads them, are the request's, by D, and
+// The committed ERASEs and cards ref CLOSUREs, as reader reads them, are the request's, by D, and
 // each ERASE's note that carries a body names the request as a revocation.
 func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) error {
 	requestId := self.revocation.RequestId
@@ -165,7 +168,10 @@ func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) e
 	if err != nil {
 		return err
 	}
-	for _, erasure := range erasures[self.noted.EraseCount:] {
+	if len(erasures) == 0 {
+		return errors.New("the reader found no committed ERASE after the admin's pass")
+	}
+	for _, erasure := range erasures {
 		if erasure.ErasureId != requestId || erasure.EraserSidecarId != eraserId {
 			return fmt.Errorf("an ERASE of %s by %s: not the request's by its runner", erasure.ErasureId, erasure.EraserSidecarId)
 		}
@@ -184,12 +190,86 @@ func (self *fs99Cards) erasuresNameRequest(ctx context.Context, reader string) e
 	if err != nil {
 		return err
 	}
-	for _, closure := range closures[self.noted.ClosureCount:] {
+	if len(closures) == 0 {
+		return errors.New("the reader found no committed CLOSURE after the admin's pass")
+	}
+	for _, closure := range closures {
 		if closure.ErasureId != requestId || closure.EraserSidecarId != eraserId {
 			return fmt.Errorf("a CLOSURE of %s by %s: not the request's by its runner", closure.ErasureId, closure.EraserSidecarId)
 		}
 	}
 	return nil
+}
+
+// Neither unrelated card loses a key or has any of its original slots rewritten.
+func (self *fs99Cards) unrelatedCardsKept(ctx context.Context, net *Net) error {
+	for _, device := range []string{fs99CardsWriterB, fs99CardsAgentX} {
+		path := self.cardPath(device)
+		for _, key := range self.noted.Keys[path] {
+			if held, err := self.world.KeyHeld(ctx, net, key); err != nil || !held {
+				return fmt.Errorf("%s's card lost a key to P's erasure: %v", device, err)
+			}
+			if etag, err := self.world.SlotEtag(ctx, net, key.SlotId); err != nil || etag != self.noted.Etags[key.SlotId] {
+				return fmt.Errorf("%s's card's slot was rewritten: %v", device, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (self *fs99Cards) noCommittedErasure(ctx context.Context, reader string) error {
+	erasures, err := self.world.Erasures(ctx, reader)
+	if err != nil {
+		return err
+	}
+	closures, err := self.world.CardClosures(ctx, reader)
+	if err != nil {
+		return err
+	}
+	if len(erasures) != 0 || len(closures) != 0 {
+		return fmt.Errorf("%d ERASEs and %d CLOSUREs before the first admin pass", len(erasures), len(closures))
+	}
+	return nil
+}
+
+// The erasure-authority clause of FI-25 for this directory. An independent
+// reader checks the committed logs even while D is held or killed.
+func (self *fs99Cards) checkErasureAuthority(ctx context.Context, oracle *Oracle) error {
+	if self.noted == nil {
+		if oracle.Final {
+			return errors.New("the schedule never observed a baseline for erasure")
+		}
+		return self.noCommittedErasure(ctx, fs99CardsSecond)
+	}
+	if self.noted.EraseCount != 0 || self.noted.ClosureCount != 0 {
+		return errors.New("a directory erasure committed before the revocation")
+	}
+	if self.revocation == nil {
+		if oracle.Final {
+			return errors.New("the schedule never observed a revocation")
+		}
+		return self.world.Unchanged(ctx, oracle.Net, fs99CardsSecond, self.noted)
+	}
+	if !self.firstPassCompleted {
+		if oracle.Final {
+			return errors.New("the schedule never ran the admin's first pass")
+		}
+		// Publishing the revocation marker advances the cards ref, but
+		// cannot erase an original key or commit an erasure.
+		if err := self.noCommittedErasure(ctx, fs99CardsSecond); err != nil {
+			return err
+		}
+		for path, keys := range self.noted.Keys {
+			if held, err := self.world.KeysHeld(ctx, oracle.Net, self.noted, path); err != nil || held != len(keys) {
+				return fmt.Errorf("a key of %s went before the first admin pass: %v", path, err)
+			}
+		}
+		return nil
+	}
+	if err := self.erasuresNameRequest(ctx, fs99CardsSecond); err != nil {
+		return err
+	}
+	return self.unrelatedCardsKept(ctx, oracle.Net)
 }
 
 // How many of the documents naming P the cards ref's index holds live at the versions that named it, as device reads
@@ -241,6 +321,11 @@ func Fs99CardsOnEvs(net *Net) *Schedule {
 
 // FS-99's cards case under settings, nil for the defaults.
 func Fs99CardsOnEvsOf(net *Net, settings *Fs99CardsSettings) *Schedule {
+	schedule, _ := newFs99CardsSchedule(net, settings)
+	return schedule
+}
+
+func newFs99CardsSchedule(net *Net, settings *Fs99CardsSettings) (*Schedule, *fs99Cards) {
 	if settings == nil {
 		settings = DefaultFs99CardsSettings()
 	}
@@ -406,6 +491,7 @@ func Fs99CardsOnEvsOf(net *Net, settings *Fs99CardsSettings) *Schedule {
 			if live, err := state.liveNamingP(ctx, fs99CardsAdmin); err != nil || live != 0 {
 				return fmt.Errorf("the cards ref's index holds %d documents naming P after the CUT: %v", live, err)
 			}
+			state.firstPassCompleted = true
 			return nil
 		}},
 
@@ -483,16 +569,8 @@ func Fs99CardsOnEvsOf(net *Net, settings *Fs99CardsSettings) *Schedule {
 					return fmt.Errorf("%d keys of versions naming P remain: %v", held, err)
 				}
 			}
-			for _, device := range []string{fs99CardsWriterB, fs99CardsAgentX} {
-				path := state.cardPath(device)
-				for _, key := range state.noted.Keys[path] {
-					if held, err := world.KeyHeld(ctx, net, key); err != nil || !held {
-						return fmt.Errorf("%s's card lost a key to P's erasure: %v", device, err)
-					}
-					if etag, err := world.SlotEtag(ctx, net, key.SlotId); err != nil || etag != state.noted.Etags[key.SlotId] {
-						return fmt.Errorf("%s's card's slot was rewritten: %v", device, err)
-					}
-				}
+			if err := state.unrelatedCardsKept(ctx, net); err != nil {
+				return err
 			}
 			if err := state.erasuresNameRequest(ctx, fs99CardsSecond); err != nil {
 				return err
@@ -555,5 +633,10 @@ func Fs99CardsOnEvsOf(net *Net, settings *Fs99CardsSettings) *Schedule {
 			return nil
 		}},
 	}
-	return &Schedule{Id: "FS-99", Steps: steps, Tiers: []Tier{TierT2, TierT3}}
+	return &Schedule{
+		Id:    "FS-99",
+		Steps: steps,
+		Check: []Invariant{NewInvariant("FI-25/erasers", state.checkErasureAuthority)},
+		Tiers: []Tier{TierT2, TierT3},
+	}, state
 }

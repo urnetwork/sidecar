@@ -191,28 +191,31 @@ func m9WorldStanding(ctx context.Context) (*sidecar.AbuseStatus, error) {
 // Installs the tip's acl state and its config head's local policy in engine, as M8World.Install does for its own.
 func (self *M9World) install(engine *sidecar.AclEngine) {
 	self.t.Helper()
-	admission := self.M8.Admission
+	if err := installM9Acl(self.ctx, self.M8.Admission, engine); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+func installM9Acl(ctx context.Context, admission *sidecartest.AdmissionNet, engine *sidecar.AclEngine) error {
 	state := admission.State()
 	acl, err := state.Acl()
 	if err != nil {
-		self.t.Fatal(err)
+		return err
 	}
 	base := state.Base()
-	head, err := admission.Heads().ReadConfigHead(self.ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+	head, err := admission.Heads().ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
 	if err != nil {
-		self.t.Fatal(err)
+		return err
 	}
 	input, err := sidecar.NewAclCompileInput(head, sidecar.ConfigCompileRowsOf(state))
 	if err != nil {
-		self.t.Fatal(err)
+		return err
 	}
 	local, err := sidecar.CompileAclLocal(input)
 	if err != nil {
-		self.t.Fatal(err)
+		return err
 	}
-	if err := engine.Install(acl, local); err != nil {
-		self.t.Fatal(err)
-	}
+	return engine.Install(acl, local)
 }
 
 // The file header's pins row: any pin reads at the admission log's newest state.
@@ -304,25 +307,29 @@ func (self *M9World) buildProver(settings *M9WorldSettings) {
 func (self *M9World) attach() {
 	self.t.Helper()
 	owner := self.M8.Owner
-	barriers := self.M8.Net.Barriers()
-	if err := barriers.Arm(m9WorldSendWatchAfterSite, "", 0); err != nil {
-		self.t.Fatal(err)
-	}
-	err := self.Owner.Attach(&sidecar.SidecarEnv{
+	env := &sidecar.SidecarEnv{
 		Ctx:      self.ctx,
 		Identity: &sidecar.SidecarIdentity{NetworkId: self.M8.Admission.NetworkId(), SidecarId: owner.SidecarId},
 		Store:    sidecartest.NewFakeStore().Root(),
 		Log:      sidecar.NewNoopLogger(),
-	})
-	if err != nil {
+	}
+	if err := attachM9Client(self.M8.Net, self.Owner, env); err != nil {
 		self.t.Fatal(err)
 	}
-	if err := barriers.AwaitHeld(self.ctx, m9WorldSendWatchAfterSite, ""); err != nil {
-		self.t.Fatal(err)
+}
+
+func attachM9Client(net *sidecartest.Net, client *sidecar.MailClient, env *sidecar.SidecarEnv) error {
+	barriers := net.Barriers()
+	if err := barriers.Arm(m9WorldSendWatchAfterSite, "", 0); err != nil {
+		return err
 	}
-	if err := barriers.Release(m9WorldSendWatchAfterSite); err != nil {
-		self.t.Fatal(err)
+	if err := client.Attach(env); err != nil {
+		return err
 	}
+	if err := barriers.AwaitHeld(env.Ctx, m9WorldSendWatchAfterSite, ""); err != nil {
+		return err
+	}
+	return barriers.Release(m9WorldSendWatchAfterSite)
 }
 
 // The barriers around one read of the client's send watch (mail_send_result.go).
@@ -386,18 +393,27 @@ const m9WorldIngestedSite = "mail.ingest.consume.after"
 // pass that a hint starts takes it too. Only with the component, and only for a step that leaves a deposit standing.
 func (self *M9World) Ingest(step func()) {
 	self.t.Helper()
-	barriers := self.M8.Net.Barriers()
+	if err := ingestM9Mail(self.ctx, self.M8.Net, self.Owner, func() error {
+		step()
+		return nil
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+func ingestM9Mail(ctx context.Context, net *sidecartest.Net, client *sidecar.MailClient, receive func() error) error {
+	barriers := net.Barriers()
 	if err := barriers.Arm(m9WorldIngestedSite, "", 0); err != nil {
-		self.t.Fatal(err)
+		return err
 	}
-	step()
-	self.Owner.Resync()
-	if err := barriers.AwaitHeld(self.ctx, m9WorldIngestedSite, ""); err != nil {
-		self.t.Fatal(err)
+	if err := receive(); err != nil {
+		return err
 	}
-	if err := barriers.Release(m9WorldIngestedSite); err != nil {
-		self.t.Fatal(err)
+	client.Resync()
+	if err := barriers.AwaitHeld(ctx, m9WorldIngestedSite, ""); err != nil {
+		return err
 	}
+	return barriers.Release(m9WorldIngestedSite)
 }
 
 // Files device's IndexerSet as M8World.Designate does, and keeps the laptop's engine at the tip with M8's.
