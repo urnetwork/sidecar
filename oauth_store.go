@@ -771,6 +771,11 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 		standingGeneration = standing.Generation
 	}
 	if standingGeneration != args.Generation {
+		if args.Source == ConnectionTokenRefreshed && definition.Rotation.Kind == ServiceRotationStrict {
+			// the entry moved past the generation the attempt presented: the person connected again, and the answer is
+			// late (§25.7)
+			return nil, ConnectionTokenLate, nil
+		}
 		// another device wrote a newer generation since the caller read: the caller keeps that one
 		return nil, ConnectionTokenNewer, nil
 	}
