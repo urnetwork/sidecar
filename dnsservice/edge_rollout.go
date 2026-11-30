@@ -69,7 +69,8 @@ func (self *DnsEdge) CachedRolloutProof(root string, nonce *DnsRolloutNonce) (st
 	}
 	key := dnsSignatureKey{zskId: serving.keys.zskId, owner: record.Header().Name, rrType: record.Header().Rrtype, digest: digest}
 	now := self.clock.Now()
-	if sig := self.signer.cache.get(key, now, 0); sig != nil && verifyDnsSignedSection([]dns.RR{record, sig}, serving.keys, nil, now) == nil {
+	// a challenge's denial is a compact NXDOMAIN, whose signature sits in the denial cache
+	if sig := self.signer.cacheFor([]dns.RR{record}).get(key, now, 0); sig != nil && verifyDnsSignedSection([]dns.RR{record, sig}, serving.keys, nil, now) == nil {
 		return DnsRolloutRecordProof(record, sig), soa.Serial
 	}
 	return "", 0

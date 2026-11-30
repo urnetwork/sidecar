@@ -683,7 +683,7 @@ func newComputeSearchFixture(t testing.TB, options *computeSearchFixtureOptions)
 	fixtureOptions := &computeFixtureOptions{
 		settings:     settings,
 		log:          options.log,
-		handlers:     map[string]ComputeHandler{ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler},
+		handlers:     map[string]ComputeHandler{ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler, ComputeRouteSearchOutcomes: computeSearchOutcomesHandler},
 		catalogStore: self.catalog,
 		editDeps: func(deps *ComputeEngineDeps) {
 			deps.Policy = func() *sidecar.ComputePolicy {

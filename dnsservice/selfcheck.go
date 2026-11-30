@@ -5,10 +5,17 @@
 // and on a small view of the same root built here for the shapes a zone may not hold yet: a wildcard,
 // a copy, an edge row, a CNAME chain and an empty non-terminal. So the check costs the same whatever
 // the zone's size, and runs at every applied row.
+//
+// With the ZSK on the host's signer, SelfCheckSigner finds the signer's key in the window and signs
+// the probes through the signer with purpose check, under the signer's own cap for checks (QD-1458's
+// fourteenth answer): a signer that is down or capped fails the check, and the edge keeps what it
+// served.
 
 package dnsservice
 
 import (
+	"context"
+	"crypto"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -49,11 +56,42 @@ func (self *dnsProbe) query() *DnsQuery {
 	return &DnsQuery{Message: message, Tcp: true}
 }
 
-// Checks keySet against view and anchors at now, and returns the keys an edge may then publish beside
-// view. anchors are the root's KSK DNSKEYs as configured (ParseDnsTrustAnchors). Every failure wraps
-// ErrDnsSelfCheck, and one for a set that does not parse wraps ErrDnsKeyRefused too; an edge then keeps
-// what it served.
+// Checks keySet, whose ZSK signs in this process, against view and anchors at now, and returns the keys
+// an edge may then publish beside view. anchors are the root's KSK DNSKEYs as configured
+// (ParseDnsTrustAnchors). Every failure wraps ErrDnsSelfCheck, and one for a set that does not parse
+// wraps ErrDnsKeyRefused too; an edge then keeps what it served.
 func SelfCheck(view *ZoneView, keySet *DnsKeySet, anchors []*dns.DNSKEY, now time.Time) (*DnsSigningKeys, error) {
+	var window *DnsKeyWindow
+	var zsk crypto.Signer
+	if keySet != nil {
+		window, zsk = keySet.Window, keySet.Zsk
+	}
+	var public crypto.PublicKey
+	if zsk != nil {
+		public = zsk.Public()
+	}
+	return selfCheck(context.Background(), view, window, public, func(keys *DnsSigningKeys) {
+		keys.zsk = zsk
+	}, anchors, now)
+}
+
+// SelfCheck for keys that sign through signer, the host's signer (owner decision 809): window must
+// publish signer's key, and the probes sign through it with purpose check, so a signer that is down,
+// capped or holding another key fails the check. ctx bounds the probes' calls. now is read against the
+// signer's clock, which on an edge host is the same host's.
+func SelfCheckSigner(ctx context.Context, view *ZoneView, window *DnsKeyWindow, signer DnsZskSigner, anchors []*dns.DNSKEY, now time.Time) (*DnsSigningKeys, error) {
+	var public crypto.PublicKey
+	if signer != nil {
+		public = signer.Public()
+	}
+	return selfCheck(ctx, view, window, public, func(keys *DnsSigningKeys) {
+		keys.zskSigner = signer
+	}, anchors, now)
+}
+
+// The check both entry points run: keys for window and the ZSK whose public key is public, given what
+// signs by setSigner, then the window and every probe.
+func selfCheck(ctx context.Context, view *ZoneView, window *DnsKeyWindow, public crypto.PublicKey, setSigner func(keys *DnsSigningKeys), anchors []*dns.DNSKEY, now time.Time) (*DnsSigningKeys, error) {
 	fail := func(format string, arguments ...any) error {
 		return fmt.Errorf("%w: %s", ErrDnsSelfCheck, fmt.Sprintf(format, arguments...))
 	}
@@ -63,10 +101,11 @@ func SelfCheck(view *ZoneView, keySet *DnsKeySet, anchors []*dns.DNSKEY, now tim
 	if view.soa == nil {
 		return nil, fail("the view has no SOA at its apex")
 	}
-	keys, err := newDnsSigningKeys(view.root, keySet)
+	keys, err := newDnsSigningKeys(view.root, window, public)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDnsSelfCheck, err)
 	}
+	setSigner(keys)
 	if err := keys.checkWindow(anchors, now); err != nil {
 		return nil, fail("%v", err)
 	}
@@ -74,13 +113,14 @@ func SelfCheck(view *ZoneView, keySet *DnsKeySet, anchors []*dns.DNSKEY, now tim
 	if err != nil {
 		return nil, fail("the probe view: %v", err)
 	}
-	// probes sign fresh, uncached and outside the cap
-	signer := &Signer{settings: view.settings}
+	// probes sign fresh and uncached, outside an edge's cap, and through a signer under its cap for
+	// checks
+	signer := &Signer{settings: view.settings, purpose: DnsSignPurposeCheck}
 	run := func(probeView *ZoneView, healthy *HealthySet, probes []dnsProbe) error {
 		for index := range probes {
 			probe := &probes[index]
 			query := probe.query()
-			reply := signer.answerAt(query, probeView, keys, healthy, now)
+			reply := signer.answerAt(ctx, query, probeView, keys, healthy, now)
 			if err := verifyDnsSignedReply(reply, query.Message.Question[0], probe.signed, probe.compactAnswers, keys, anchors, now); err != nil {
 				return fmt.Errorf("%s %s: %w", probe.name, dnsTypeText(probe.qtype), err)
 			}

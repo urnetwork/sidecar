@@ -1,7 +1,9 @@
-// compute_search_tickets' and compute_search_purge's runs (DESIGN-COMPUTE §14.5, §21.5; SRCH-M13-08): every minute,
-// the holds of the search admissions no report reached an hour past their window released; every 5 minutes, each web
-// search's rows deleted once their minute is 71 h 55 min old, and a row past 72 hours paged. The logic is
-// computeservice's ComputeSearchTicketsJob and ComputeSearchPurgeJob, which sidecar/work may not import, an engine
+// compute_search_tickets', compute_search_purge's and compute_search_outcomes' runs (DESIGN-COMPUTE §14.5, §21.5,
+// §21.8; SRCH-M13-08, SRCH-M13-09): every minute, the holds of the search admissions no report reached an hour past
+// their window released; every 5 minutes, each web search's rows deleted once their minute is 71 h 55 min old, and a
+// row past 72 hours paged; hourly, each closed hour of {cmpo} moved into compute_search_outcome_hour with its failure
+// rate. The logic is computeservice's ComputeSearchTicketsJob, ComputeSearchPurgeJob and ComputeSearchOutcomesJob,
+// which sidecar/work may not import, an engine
 // being no client package's to import (§4.4): the process that runs taskworker builds them over its Env and installs
 // their runs here (InstallComputeSearchJobs), as compute_provider_prices' is, registering computeservice's
 // ComputeSearchRecoverSource for kind web_search beside them (controller.RegisterComputeRecoverSource), so
@@ -25,6 +27,8 @@ type ComputeSearchJobRuns struct {
 	Tickets func(ctx context.Context) error
 	// One compute_search_purge run: ComputeSearchPurgeJob.Run.
 	Purge func(ctx context.Context) error
+	// One compute_search_outcomes run: ComputeSearchOutcomesJob.Run.
+	Outcomes func(ctx context.Context) error
 }
 
 // What the newest install gave.
@@ -57,5 +61,12 @@ func init() {
 			return nil, fmt.Errorf("%w: no search purge run", ErrComputeJobDepsNotInstalled)
 		}
 		return nil, runs.Purge(ctx)
+	}})
+	RegisterJob(&Job{Name: ComputeJobSearchOutcomes, Run: func(ctx context.Context, args []byte) ([]byte, error) {
+		runs := computeSearchJobRuns.Load()
+		if runs == nil || runs.Outcomes == nil {
+			return nil, fmt.Errorf("%w: no search outcomes run", ErrComputeJobDepsNotInstalled)
+		}
+		return nil, runs.Outcomes(ctx)
 	}})
 }
