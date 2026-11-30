@@ -383,3 +383,21 @@ func TestUrBurnerCreateNamesItsLabelAndEntry(t *testing.T) {
 		t.Errorf("burner.create answered %+v", reply)
 	}
 }
+
+// id.group_create names the group by the display name an app gives, and by its own name where none is given, as ur id
+// group-create gives none.
+func TestUrIdGroupCreateTakesADisplayName(t *testing.T) {
+	target := &testUrMailTarget{client: &testUrMailClient{}}
+	daemon := startTestControlDaemon(t, target, nil)
+	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
+	ctx := context.Background()
+	if err := control.Call(ctx, urMethodIdGroupCreate, map[string]any{"name": "cabin", "display_name": "Cabin trip"}, true, &json.RawMessage{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.Call(ctx, urMethodIdGroupCreate, map[string]any{"name": "family"}, true, &json.RawMessage{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(target.client.groups, ",") != "cabin,family" || strings.Join(target.client.displayNames, ",") != "Cabin trip,family" {
+		t.Errorf("groups %v named %v", target.client.groups, target.client.displayNames)
+	}
+}

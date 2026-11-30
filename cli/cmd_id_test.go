@@ -23,8 +23,10 @@ type testUrMailClient struct {
 	created   []string
 	removed   []string
 	groups    []string
-	members   []string
-	enables   int
+	// each group's display name, in creation order
+	displayNames []string
+	members      []string
+	enables      int
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
 	status  *sidecar.MailClientStatus
@@ -82,6 +84,7 @@ func (self *testUrMailClient) CreateGroup(ctx context.Context, args *sidecar.Mai
 		return nil, errors.New("an unconfirmed group")
 	}
 	self.groups = append(self.groups, args.LocalPart)
+	self.displayNames = append(self.displayNames, args.DisplayName)
 	return nil, nil
 }
 

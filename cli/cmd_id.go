@@ -62,10 +62,13 @@ func init() {
 
 // An id method's params.
 type urIdParams struct {
-	Network  string      `json:"network,omitempty"`
-	Name     string      `json:"name,omitempty"`
-	Private  bool        `json:"private,omitempty"`
-	MemberId *sidecar.Id `json:"member_id,omitempty"`
+	Network string `json:"network,omitempty"`
+	Name    string `json:"name,omitempty"`
+	// group_create's: the name a team network's directory announces the group's repo under, which an app's Burner
+	// names it by; the group's name where none is given, as ur id group-create gives none.
+	DisplayName string      `json:"display_name,omitempty"`
+	Private     bool        `json:"private,omitempty"`
+	MemberId    *sidecar.Id `json:"member_id,omitempty"`
 }
 
 // An address as id.ls lists it, and as id.create answers it.
@@ -190,8 +193,12 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				displayName := params.DisplayName
+				if displayName == "" {
+					displayName = params.Name
+				}
 				_, err = client.CreateGroup(ctx, &sidecar.MailCreateGroupArgs{
-					LocalPart: params.Name, DisplayName: params.Name, Private: params.Private, Confirmed: true,
+					LocalPart: params.Name, DisplayName: displayName, Private: params.Private, Confirmed: true,
 				})
 				if err != nil {
 					return urIdPending(err)
