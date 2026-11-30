@@ -85,6 +85,14 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "a sanctions record for a payee the screen refused or an authorization settled by a sender other than the facilitator: network, sidecar, payee, transaction and time (§21.5);",
 		list:     "a sanctions record for a payee the screen refused or an authorization settled by a sender other than the facilitator: network, sidecar, payee, transaction and time (§21.5), and, once an operator reviews it, the review's time and reference (QD-1374);",
 	},
+	{
+		// srch-m13-03-signer-redis-families (QD-1461): the search signer's own Redis families by name, so the schema
+		// guard and the privacy harness hold every signer key to compute-10 (SRCH-M13-03); the line quoted, since the
+		// families' colons would end a plain scalar
+		question: "srch-m13-03-signer-redis-families",
+		block:    "store: compute_op, compute_charge and compute_search_flag (MG-C1, MG-C2); Redis {cmpr_<network_id>} (a network's search rate and its searches today), {cmps} (the global search limiter, no network) and {cmpa} (open search admissions, on an instance of its own); the signer's search_signer_nonce, search_signer_day, search_signer_cursor, search_signer_facilitator and search_signer_screen (MG-S1, in its own database) and its own Redis",
+		list:     "store: \"compute_op, compute_charge and compute_search_flag (MG-C1, MG-C2); Redis {cmpr_<network_id>} (a network's search rate and its searches today), {cmps} (the global search limiter, no network) and {cmpa} (open search admissions, on an instance of its own); the signer's search_signer_nonce, search_signer_day, search_signer_cursor, search_signer_facilitator and search_signer_screen (MG-S1, in its own database) and its own Redis {ssg}n:, {ssg}t: and {ssg}x: (ticket to nonce, payee, value and minute; ticket to nonce; an out-of-band settlement's transaction; each until the broker answers its report)\"",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

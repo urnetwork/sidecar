@@ -1,7 +1,9 @@
 // The keys an edge signs with (§12.6's Keys, D-DNS-5): a released DNSKEY window, which is all an edge
-// holds of the KSK, and the current ZSK from secret_files, which never leaves the edge. A DnsKeySet is
-// what the feed and secret_files hand over. A DnsSigningKeys is one SelfCheck parsed and passed, and
-// only that reaches Signer, so a set that failed the check cannot sign an answer.
+// holds of the KSK, and the current ZSK, which on an edge host only the host's signer holds (owner
+// decision 809). A DnsKeySet is what the feed and secret_files hand over when the ZSK is in this
+// process, as harnesses and local runs have it; a DnsZskSigner stands in for the ZSK otherwise. A
+// DnsSigningKeys is one SelfCheck parsed and passed, and only that reaches Signer, so a set that failed
+// the check cannot sign an answer.
 //
 // ECDSA P-256 is the only algorithm (§12.6): one key shape keeps the parse small, and a window naming
 // another algorithm is refused rather than half-served.
@@ -112,6 +114,19 @@ func dnsP256PublicKeyText(public crypto.PublicKey) (string, bool) {
 	return base64.StdEncoding.EncodeToString(point[1:]), true
 }
 
+// A public key's DNSKEY field as an identity to compare: empty for nil, as a signer that has not read
+// its key gives, and for anything not a P-256 key.
+func dnsPublicKeyIdentity(public crypto.PublicKey) string {
+	if public == nil {
+		return ""
+	}
+	text, ok := dnsP256PublicKeyText(public)
+	if !ok {
+		return ""
+	}
+	return text
+}
+
 // Whether two DNSKEYs carry the same key: protocol, algorithm and public key, flags aside, since
 // one key may be published with the SEP bit or without.
 func dnsSameKey(a *dns.DNSKEY, b *dns.DNSKEY) bool {
@@ -134,7 +149,10 @@ func dnsUsableZoneKey(key *dns.DNSKEY) bool {
 type DnsSigningKeys struct {
 	root   string
 	window *DnsKeyWindow
-	zsk    crypto.Signer
+	// The ZSK in this process, or nil when zskSigner signs.
+	zsk crypto.Signer
+	// What signs when the ZSK is not in this process: the host's signer. nil when zsk signs.
+	zskSigner DnsZskSigner
 	// The window's record of the ZSK, which signatures name by key tag.
 	zskRecord *dns.DNSKEY
 	zskTag    uint16
@@ -154,7 +172,7 @@ func (self *DnsSigningKeys) Window() *DnsKeyWindow {
 	return self.window
 }
 
-// The ZSK these keys sign with.
+// The ZSK these keys sign with, or nil when they sign through a DnsZskSigner.
 func (self *DnsSigningKeys) Zsk() crypto.Signer {
 	return self.zsk
 }
@@ -186,19 +204,19 @@ func (self *DnsSigningKeys) dnskeyRrsigRecords(owner string) []dns.RR {
 	return records
 }
 
-// Parses a key set for root: the window's records, and the ZSK's place among them. Checks nothing a
-// signature or the clock decides; SelfCheck does that.
-func newDnsSigningKeys(root string, keySet *DnsKeySet) (*DnsSigningKeys, error) {
+// Parses a key set for root: the window's records, and the place among them of the ZSK whose public key
+// is public. Checks nothing a signature or the clock decides; SelfCheck does that. The caller sets what
+// signs: the ZSK or a signer.
+func newDnsSigningKeys(root string, window *DnsKeyWindow, public crypto.PublicKey) (*DnsSigningKeys, error) {
 	refuse := func(format string, arguments ...any) error {
 		return fmt.Errorf("%w: %s", ErrDnsKeyRefused, fmt.Sprintf(format, arguments...))
 	}
-	if keySet == nil || keySet.Window == nil {
+	if window == nil {
 		return nil, refuse("no key window")
 	}
-	if keySet.Zsk == nil {
+	if public == nil {
 		return nil, refuse("no zsk")
 	}
-	window := keySet.Window
 	if dns.CanonicalName(window.Root) != root {
 		return nil, refuse("a window for another root")
 	}
@@ -213,7 +231,6 @@ func newDnsSigningKeys(root string, keySet *DnsKeySet) (*DnsSigningKeys, error) 
 	self := &DnsSigningKeys{
 		root:      root,
 		window:    window,
-		zsk:       keySet.Zsk,
 		notBefore: window.NotBefore,
 		notAfter:  window.NotAfter,
 	}
@@ -235,7 +252,7 @@ func newDnsSigningKeys(root string, keySet *DnsKeySet) (*DnsSigningKeys, error) 
 	if err != nil || len(keyRecords) == 0 {
 		return nil, refuse("the window's DNSKEYs do not parse")
 	}
-	publicText, ok := dnsP256PublicKeyText(keySet.Zsk.Public())
+	publicText, ok := dnsP256PublicKeyText(public)
 	if !ok {
 		return nil, refuse("the zsk is not a P-256 key")
 	}
@@ -287,10 +304,15 @@ func ParseDnsTrustAnchors(root string, rdatas []string) ([]*dns.DNSKEY, error) {
 
 // Whether a DNSKEY's public key is a point on P-256, X and Y in base64 (RFC 6605 §4).
 func dnsP256PublicKeyValid(publicText string) bool {
+	_, err := dnsP256PublicKeyFromText(publicText)
+	return err == nil
+}
+
+// The P-256 key a DNSKEY's public key field holds, X and Y in base64 (RFC 6605 §4).
+func dnsP256PublicKeyFromText(publicText string) (*ecdsa.PublicKey, error) {
 	coordinates, err := base64.StdEncoding.DecodeString(publicText)
 	if err != nil || len(coordinates) != 2*dnsP256ByteCount {
-		return false
+		return nil, fmt.Errorf("%w: not a P-256 point", ErrDnsKeyRefused)
 	}
-	_, err = ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append([]byte{4}, coordinates...))
-	return err == nil
+	return ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append([]byte{4}, coordinates...))
 }

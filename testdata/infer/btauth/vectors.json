@@ -1,0 +1,74 @@
+{
+  "comment": [
+    "DESIGN-COMPUTE §6.6's btauth/1 (INFER-M12-04): the Subtensor signed-requests guide's eight lines joined by a",
+    "newline with no trailing one: btauth/1, the scheme, the method upper-cased, the target as sent, the body's SHA-256",
+    "in lowercase hex, the nonce in decimal Unix nanoseconds, the sender and the receiver, - for none. Computed apart",
+    "from computeservice, in Python, with RFC 8032 Ed25519 written out and Substrate's ed25519 hard derivation of",
+    "//Alice and //Bob from the dev phrase's seed. guide-golden is the guide's golden vector: //Alice's ed25519 hotkey",
+    "to //Bob's sr25519 one, whose signature the guide pins as 0x1a6b6319...12f704 and this one matches. checks holds",
+    "the derived keys, which Substrate's dev accounts list. Every key here is a public test key."
+  ],
+  "checks": {
+    "alice_seed": "abf8e5bdbe30c65656c0a3cbd181ff8a56294a69dfedd27982aace4a76909115",
+    "alice_public": "88dc3417d5058ec4b4503e0c12ea1a0a89be200fe98922423d4334014fa6b0ee",
+    "alice_ss58": "5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu",
+    "bob_public": "d17c2d7823ebf260fd138f2d7e27d114c0145d968b5ff5006125f2414fadae69",
+    "bob_ss58": "5GoNkf6WdbxCFnPdAnYYQyCjAKPJgLNxXwPjwTh6DGg6gN3E"
+  },
+  "vectors": [
+    {
+      "name": "guide-golden",
+      "scheme": "ed25519",
+      "method": "POST",
+      "target": "/generate?stream=false",
+      "body_hex": "7b2270726f6d7074223a202268656c6c6f227d",
+      "body_sha256": "341c57448e531310fbbe83f44cea2a5e838bd9e8a6b82b269f01d0dbbc23c3cc",
+      "nonce": 1752076800000000000,
+      "sender": "5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu",
+      "receiver": "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty",
+      "message": "btauth/1\ned25519\nPOST\n/generate?stream=false\n341c57448e531310fbbe83f44cea2a5e838bd9e8a6b82b269f01d0dbbc23c3cc\n1752076800000000000\n5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu\n5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty",
+      "sender_seed": "abf8e5bdbe30c65656c0a3cbd181ff8a56294a69dfedd27982aace4a76909115",
+      "signature": "0x1a6b631988bf1f7ea093ab9d5acf61f05c316d0b0e428b24b487b75a5f6ee0e1a56a26918fdf871b6cf09437e6588023a4ce423cf622621b2a7feee17612f704"
+    },
+    {
+      "name": "empty-get",
+      "scheme": "ed25519",
+      "method": "get",
+      "target": "/a%20b?q=1",
+      "body_hex": "",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nonce": 1752076800000000001,
+      "sender": "5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu",
+      "receiver": "5GoNkf6WdbxCFnPdAnYYQyCjAKPJgLNxXwPjwTh6DGg6gN3E",
+      "message": "btauth/1\ned25519\nGET\n/a%20b?q=1\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n1752076800000000001\n5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu\n5GoNkf6WdbxCFnPdAnYYQyCjAKPJgLNxXwPjwTh6DGg6gN3E",
+      "sender_seed": "abf8e5bdbe30c65656c0a3cbd181ff8a56294a69dfedd27982aace4a76909115",
+      "signature": "0x851a4a237c8979887af2a5a4815a60c84ead7de9766305c6cfd094c3b690802c1a229915b10c8e0ed4cbc63d98dc7d2a282ce16740d9ea1c9ab9406898bb140c"
+    },
+    {
+      "name": "unbound",
+      "scheme": "ed25519",
+      "method": "POST",
+      "target": "/v1/chat/completions",
+      "body_hex": "7b226d6f64656c223a226d227d",
+      "body_sha256": "548f58d1c36c715b44f0863472074a97c448d5b8d18164b92adf55592b127f86",
+      "nonce": 1752076800123456789,
+      "sender": "5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu",
+      "receiver": "",
+      "message": "btauth/1\ned25519\nPOST\n/v1/chat/completions\n548f58d1c36c715b44f0863472074a97c448d5b8d18164b92adf55592b127f86\n1752076800123456789\n5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu\n-",
+      "sender_seed": "abf8e5bdbe30c65656c0a3cbd181ff8a56294a69dfedd27982aace4a76909115",
+      "signature": "0x628b467f9b5bc119bc2aa0becf314c2b9e2af2ec3938556a639d4d76275435e8d446822ab6c38d274e02968182a6a3fba5713ed16feb7eef7217c253fe0c6e06"
+    },
+    {
+      "name": "sr25519-line",
+      "scheme": "sr25519",
+      "method": "POST",
+      "target": "/v1/chat/completions",
+      "body_hex": "7b226d6f64656c223a226d222c2273747265616d223a747275657d",
+      "body_sha256": "cd10288a9dd408330853d37a21922e2e0ba4e48a9ca78d8094c91dc9208454c8",
+      "nonce": 1764460800000000000,
+      "sender": "5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu",
+      "receiver": "5GoNkf6WdbxCFnPdAnYYQyCjAKPJgLNxXwPjwTh6DGg6gN3E",
+      "message": "btauth/1\nsr25519\nPOST\n/v1/chat/completions\ncd10288a9dd408330853d37a21922e2e0ba4e48a9ca78d8094c91dc9208454c8\n1764460800000000000\n5FA9nQDVg267DEd8m1ZypXLBnvN7SFxYwV7ndqSYGiN9TTpu\n5GoNkf6WdbxCFnPdAnYYQyCjAKPJgLNxXwPjwTh6DGg6gN3E"
+    }
+  ]
+}

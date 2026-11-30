@@ -1,21 +1,33 @@
-// Online signing (§12.6's Signing, D-DNS-5; owner decisions 69 and 109). Signer wraps Answer: under DO
-// it makes denials compact (denial.go) and adds an RRSIG to every RRset, made now by the current ZSK,
-// ECDSA P-256. An RRSIG's owner and labels are the name as answered, so a wildcard's answer is signed
-// as the queried name and shows neither that a wildcard covered it nor which names exist (RFC 4035
-// §5.3.4 needs no proof of a closer name for it). DNSKEY answers come only from the released window's
-// pre-signed RRset and signatures, since an edge holds no KSK.
+// Online signing (§12.6's Signing, D-DNS-5; owner decisions 69, 109 and 809). Signer wraps Answer:
+// under DO it makes denials compact (denial.go) and adds an RRSIG to every RRset, made by the current
+// ZSK, ECDSA P-256. An RRSIG's owner and labels are the name as answered, so a wildcard's answer is
+// signed as the queried name and shows neither that a wildcard covered it nor which names exist (RFC
+// 4035 §5.3.4 needs no proof of a closer name for it). DNSKEY answers come only from the released
+// window's pre-signed RRset and signatures, since an edge holds no KSK.
 //
-// A cache keyed by the ZSK, owner, type and a digest of the RRset as answered serves first, and
-// signatures_per_second caps only fresh signatures. Past the cap an answer needing a fresh one is never
-// sent unsigned (reading 13): over UDP it goes out empty with TC set, so a resolver retries over TCP,
-// and over TCP it is SERVFAIL. Without DO nothing is signed, and nothing is drawn from the cap.
+// A cache keyed by the ZSK, owner, type and a digest of the RRset as answered serves first, and only a
+// miss asks for a fresh signature: every fresh RRset of one answer in one call. Keys checked with a
+// DnsZskSigner sign through it, the host's signer in production (owner decision 809), whose bucket is
+// the cap; keys holding the ZSK itself sign here, under this signer's own bucket at
+// signatures_per_second, as an edge did before the signer. Past the cap an answer needing a fresh
+// signature is never sent unsigned (reading 13): over UDP it goes out empty with TC set, so a resolver
+// retries over TCP, and over TCP it is SERVFAIL. With the signer unavailable, the cache is asked again,
+// each signature now needing to stay valid only for its RRset's TTL, and an answer still missing one is
+// SERVFAIL on both transports (QD-1458's third answer): never half-signed. Signatures over compact
+// NXDOMAIN-style denials' NSECs sit in a small cache of their own, so a flood of random names never
+// evicts a real name's. Without DO nothing is signed, and nothing is drawn from the cap.
 
 package dnsservice
 
 import (
 	"container/list"
+	"context"
+	"crypto"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -155,16 +167,21 @@ func (self *dnsSignatureBudget) take(count int, now time.Time) bool {
 	return true
 }
 
-// Signs answers online. Safe for concurrent use: the cache and the cap are the only state, and both
-// lock briefly. One signer serves every root an edge holds.
+// Signs answers online. Safe for concurrent use: the caches and the cap are the only state, and each
+// locks briefly. One signer serves every root an edge holds.
 type Signer struct {
 	settings *DnsSettings
 	clock    sidecar.Clock
+	// What its fresh signatures are for: answers for an edge, checks for SelfCheck's probes.
+	purpose DnsSignPurpose
 	// nil for SelfCheck's probes, which count nothing
 	metrics *dnsMetrics
 	// nil for SelfCheck's probes, which sign every RRset fresh
 	cache *dnsSignatureCache
-	// nil for SelfCheck's probes, which take nothing from the cap
+	// Compact NXDOMAIN-style denials' NSECs, apart from cache. nil for SelfCheck's probes.
+	denials *dnsSignatureCache
+	// The cap on keys holding the ZSK in this process; a DnsZskSigner caps itself. nil for SelfCheck's
+	// probes, which take nothing from it.
 	budget *dnsSignatureBudget
 }
 
@@ -173,14 +190,13 @@ func NewSigner(settings *DnsSettings, clock sidecar.Clock, metrics sidecar.Metri
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
-	// the most RRsets one signed answer holds: a CNAME chain to its bound and its target, then the SOA
-	// and NSEC of a denial
-	answerMaxCount := settings.CnameChainMaxCount + 3
 	self := &Signer{
 		settings: settings,
 		clock:    clock,
+		purpose:  DnsSignPurposeAnswer,
 		cache:    newDnsSignatureCache(settings.Signing.CacheEntryCount),
-		budget:   newDnsSignatureBudget(settings.SignaturesPerSecond, answerMaxCount, clock.Now()),
+		denials:  newDnsSignatureCache(settings.Signing.DenialCacheEntryCount),
+		budget:   newDnsSignatureBudget(settings.SignaturesPerSecond, dnsAnswerRrsetMaxCount(settings), clock.Now()),
 	}
 	if metrics != nil {
 		self.metrics = newDnsMetrics(metrics)
@@ -190,9 +206,10 @@ func NewSigner(settings *DnsSettings, clock sidecar.Clock, metrics sidecar.Metri
 
 // The answer to query from view under keys, at this moment's healthy set: Answer's, made compact and
 // signed under DO. keys must be the set SelfCheck passed for view. With no keys, or keys of another
-// root, a DO query gets SERVFAIL rather than an unsigned answer, and any other gets Answer's.
+// root, a DO query gets SERVFAIL rather than an unsigned answer, and any other gets Answer's. A call to
+// the host's signer is bounded by its client's timeout.
 func (self *Signer) Answer(query *DnsQuery, view *ZoneView, keys *DnsSigningKeys, healthy *HealthySet) *dns.Msg {
-	return self.answerAt(query, view, keys, healthy, self.clock.Now())
+	return self.answerAt(context.Background(), query, view, keys, healthy, self.clock.Now())
 }
 
 // How a reply's signing went.
@@ -202,18 +219,21 @@ const (
 	dnsSigned dnsSignResult = iota
 	// a fresh signature was needed and the cap had none
 	dnsSignCapped
-	// the ZSK refused, or a denial could not be made compact
+	// the signer could not sign now, and the cache held no signature valid for some fresh RRset's TTL
+	dnsSignUnavailable
+	// the ZSK or the signer refused, or a denial could not be made compact
 	dnsSignFailed
 )
 
 // Answer at now, for a caller that holds the time: SelfCheck's probes.
-func (self *Signer) answerAt(query *DnsQuery, view *ZoneView, keys *DnsSigningKeys, healthy *HealthySet, now time.Time) *dns.Msg {
-	return self.signReply(query, Answer(query, view, healthy), view, keys, healthy, now)
+func (self *Signer) answerAt(ctx context.Context, query *DnsQuery, view *ZoneView, keys *DnsSigningKeys, healthy *HealthySet, now time.Time) *dns.Msg {
+	return self.signReply(ctx, query, Answer(query, view, healthy), view, keys, healthy, now)
 }
 
 // Signs reply, which is Answer's for query from view at healthy, in place, and returns it: the edge
-// asks Answer first, so RRL can drop a response before anything is signed for it.
-func (self *Signer) signReply(query *DnsQuery, reply *dns.Msg, view *ZoneView, keys *DnsSigningKeys, healthy *HealthySet, now time.Time) *dns.Msg {
+// asks Answer first, so RRL can drop a response before anything is signed for it. ctx bounds a call to
+// the host's signer.
+func (self *Signer) signReply(ctx context.Context, query *DnsQuery, reply *dns.Msg, view *ZoneView, keys *DnsSigningKeys, healthy *HealthySet, now time.Time) *dns.Msg {
 	if reply == nil || (reply.Rcode != dns.RcodeSuccess && reply.Rcode != dns.RcodeNameError) {
 		return reply
 	}
@@ -253,7 +273,7 @@ func (self *Signer) signReply(query *DnsQuery, reply *dns.Msg, view *ZoneView, k
 	if !self.makeDenialCompact(reply, question, view, healthy, compactAnswers) {
 		return dnsEmptyReply(reply, dns.RcodeServerFailure)
 	}
-	switch self.signSections(reply, keys, now) {
+	switch self.signSections(ctx, reply, keys, now) {
 	case dnsSignCapped:
 		if self.metrics != nil {
 			self.metrics.signatureCapped.Add(1, dnsTransportLabel(query.Tcp))
@@ -265,6 +285,12 @@ func (self *Signer) signReply(query *DnsQuery, reply *dns.Msg, view *ZoneView, k
 		capped.Authoritative = true
 		capped.Truncated = true
 		return capped
+	case dnsSignUnavailable:
+		// TC would only move the resolver to TCP, where the signer is down as well
+		if self.metrics != nil {
+			self.metrics.signerUnavailable.Add(1, dnsTransportLabel(query.Tcp))
+		}
+		return dnsEmptyReply(reply, dns.RcodeServerFailure)
 	case dnsSignFailed:
 		return dnsEmptyReply(reply, dns.RcodeServerFailure)
 	}
@@ -351,15 +377,27 @@ func dnsRrsets(records []dns.RR) [][]dns.RR {
 	return rrsets
 }
 
+// The cache an RRset's signature lives in: a compact NXDOMAIN-style denial's NSEC, whose types name
+// NXNAME, in the denial cache, anything else in the main one. nil for SelfCheck's probes.
+func (self *Signer) cacheFor(rrset []dns.RR) *dnsSignatureCache {
+	if nsec, ok := rrset[0].(*dns.NSEC); ok && slices.Contains(nsec.TypeBitMap, dns.TypeNXNAME) {
+		return self.denials
+	}
+	return self.cache
+}
+
 // Puts an RRSIG behind every RRset in reply's answer and authority sections: the cache's when it holds
-// one with enough time left, else a fresh one from the cap. Nothing changes unless every RRset can be
-// signed, so a reply is never half-signed.
-func (self *Signer) signSections(reply *dns.Msg, keys *DnsSigningKeys, now time.Time) dnsSignResult {
+// one with enough time left, else a fresh one, every fresh RRset of the reply in one call. With the
+// signer unavailable, the cache's for each fresh RRset still valid for that RRset's TTL. Nothing
+// changes unless every RRset can be signed, so a reply is never half-signed.
+func (self *Signer) signSections(ctx context.Context, reply *dns.Msg, keys *DnsSigningKeys, now time.Time) dnsSignResult {
 	type pendingRrset struct {
-		rrset  []dns.RR
-		key    dnsSignatureKey
-		keyed  bool
+		rrset []dns.RR
+		key   dnsSignatureKey
+		// where its signature is cached; nil when it is not
+		cache  *dnsSignatureCache
 		rrsig  *dns.RRSIG
+		source string
 		answer bool
 	}
 	// a cached signature serves while it has refresh_s left, or all the window has left when that is
@@ -369,51 +407,68 @@ func (self *Signer) signSections(reply *dns.Msg, keys *DnsSigningKeys, now time.
 		need = windowLeft
 	}
 	pendings := []*pendingRrset{}
-	freshCount := 0
+	freshes := []*pendingRrset{}
 	for sectionIndex, section := range [][]dns.RR{reply.Answer, reply.Ns} {
 		for _, rrset := range dnsRrsets(section) {
-			pending := &pendingRrset{rrset: rrset, answer: sectionIndex == 0}
-			if digest, ok := dnsRrsetDigest(rrset); ok && self.cache != nil {
-				pending.key = dnsSignatureKey{
-					zskId:  keys.zskId,
-					owner:  strings.ToLower(rrset[0].Header().Name),
-					rrType: rrset[0].Header().Rrtype,
-					digest: digest,
+			pending := &pendingRrset{rrset: rrset, source: dnsSignatureSourceCache, answer: sectionIndex == 0}
+			if cache := self.cacheFor(rrset); cache != nil {
+				if digest, ok := dnsRrsetDigest(rrset); ok {
+					pending.key = dnsSignatureKey{
+						zskId:  keys.zskId,
+						owner:  strings.ToLower(rrset[0].Header().Name),
+						rrType: rrset[0].Header().Rrtype,
+						digest: digest,
+					}
+					pending.cache = cache
+					pending.rrsig = cache.get(pending.key, now, need)
 				}
-				pending.keyed = true
-				pending.rrsig = self.cache.get(pending.key, now, need)
 			}
 			if pending.rrsig == nil {
-				freshCount += 1
+				freshes = append(freshes, pending)
 			}
 			pendings = append(pendings, pending)
 		}
 	}
-	if 0 < freshCount && self.budget != nil && !self.budget.take(freshCount, now) {
-		return dnsSignCapped
-	}
-	for _, pending := range pendings {
-		if pending.rrsig != nil {
-			if self.metrics != nil {
-				self.metrics.signatures.Add(1, dnsSignatureSourceCache)
+	if 0 < len(freshes) {
+		rrsets := make([][]dns.RR, 0, len(freshes))
+		for _, fresh := range freshes {
+			rrsets = append(rrsets, fresh.rrset)
+		}
+		rrsigs, err := self.signFresh(ctx, keys, rrsets, now)
+		switch {
+		case err == nil:
+			for index, fresh := range freshes {
+				fresh.rrsig = rrsigs[index]
+				fresh.source = dnsSignatureSourceFresh
+				if fresh.cache != nil {
+					fresh.cache.put(fresh.key, fresh.rrsig)
+				}
 			}
-			continue
-		}
-		rrsig, err := self.sign(pending.rrset, keys, now)
-		if err != nil {
+		case errors.Is(err, ErrDnsSignerCapped):
+			return dnsSignCapped
+		case errors.Is(err, ErrDnsSignerUnavailable):
+			// a resolver keeps an answer and its signature for the RRset's TTL, so a signature valid
+			// that long still serves it whole
+			for _, fresh := range freshes {
+				if fresh.cache == nil {
+					return dnsSignUnavailable
+				}
+				fresh.rrsig = fresh.cache.get(fresh.key, now, time.Duration(fresh.rrset[0].Header().Ttl)*time.Second)
+				if fresh.rrsig == nil {
+					return dnsSignUnavailable
+				}
+				fresh.source = dnsSignatureSourceCacheDown
+			}
+		default:
 			return dnsSignFailed
-		}
-		if self.metrics != nil {
-			self.metrics.signatures.Add(1, dnsSignatureSourceFresh)
-		}
-		pending.rrsig = rrsig
-		if pending.keyed {
-			self.cache.put(pending.key, rrsig)
 		}
 	}
 	answer := []dns.RR{}
 	authority := []dns.RR{}
 	for _, pending := range pendings {
+		if self.metrics != nil {
+			self.metrics.signatures.Add(1, pending.source)
+		}
 		rrsig := dns.Copy(pending.rrsig).(*dns.RRSIG)
 		rrsig.Hdr.Name = pending.rrset[0].Header().Name
 		if pending.answer {
@@ -429,30 +484,63 @@ func (self *Signer) signSections(reply *dns.Msg, keys *DnsSigningKeys, now time.
 	return dnsSigned
 }
 
-// A fresh RRSIG over rrset by keys' ZSK: its inception the setting's offset before now, and its
-// expiration a jittered lifetime after, cut to the window's end while the window has not ended.
-func (self *Signer) sign(rrset []dns.RR, keys *DnsSigningKeys, now time.Time) (*dns.RRSIG, error) {
-	signing := &self.settings.Signing
+// Fresh signatures over rrsets, in order, all or none: through the keys' signer when they were checked
+// with one, else by their ZSK here under this signer's own bucket.
+func (self *Signer) signFresh(ctx context.Context, keys *DnsSigningKeys, rrsets [][]dns.RR, now time.Time) ([]*dns.RRSIG, error) {
+	if keys.zskSigner != nil {
+		rrsigs, err := keys.zskSigner.SignRrsets(ctx, self.purpose, keys.root, keys.zskRecord, keys.notAfter, rrsets)
+		if self.metrics != nil {
+			self.metrics.signerCalls.Add(1, dnsSignerCallLabel(err))
+		}
+		if err == nil && len(rrsigs) != len(rrsets) {
+			return nil, fmt.Errorf("%w: %d signatures for %d RRsets", ErrDnsSignerRefused, len(rrsigs), len(rrsets))
+		}
+		return rrsigs, err
+	}
+	if self.budget != nil && !self.budget.take(len(rrsets), now) {
+		return nil, ErrDnsSignerCapped
+	}
+	return dnsSignRrsets(keys.zsk, &self.settings.Signing, keys.root, keys.zskTag, keys.notAfter, now, rrsets)
+}
+
+// A fresh RRSIG over each RRset of rrsets, in order, by zsk under root, or none when one fails.
+func dnsSignRrsets(zsk crypto.Signer, signing *DnsSigningSettings, root string, keyTag uint16, notAfter time.Time, now time.Time, rrsets [][]dns.RR) ([]*dns.RRSIG, error) {
+	rrsigs := make([]*dns.RRSIG, 0, len(rrsets))
+	for _, rrset := range rrsets {
+		rrsig, err := dnsSignRrset(zsk, signing, root, keyTag, notAfter, now, rrset)
+		if err != nil {
+			return nil, err
+		}
+		rrsigs = append(rrsigs, rrsig)
+	}
+	return rrsigs, nil
+}
+
+// A fresh RRSIG over rrset by zsk, named by keyTag under root: its inception the setting's offset
+// before now, and its expiration a jittered lifetime after, cut to notAfter, the window's end, while the
+// window has not ended. Past the end nothing cuts it, as before the signer: a window no newer one
+// replaced keeps answering, and the monitor pages a week before (§12.6).
+func dnsSignRrset(zsk crypto.Signer, signing *DnsSigningSettings, root string, keyTag uint16, notAfter time.Time, now time.Time, rrset []dns.RR) (*dns.RRSIG, error) {
 	lifetime := dnsSeconds(signing.LifetimeSeconds)
 	if 0 < signing.JitterSeconds {
 		lifetime -= time.Duration(rand.Int64N(int64(dnsSeconds(signing.JitterSeconds)) + 1))
 	}
 	expiration := now.Add(lifetime)
-	if keys.notAfter.Before(expiration) && now.Before(keys.notAfter) {
-		expiration = keys.notAfter
+	if notAfter.Before(expiration) && now.Before(notAfter) {
+		expiration = notAfter
 	}
 	header := rrset[0].Header()
 	rrsig := &dns.RRSIG{
 		Hdr:        dns.RR_Header{Name: header.Name, Rrtype: dns.TypeRRSIG, Class: header.Class, Ttl: header.Ttl},
 		Algorithm:  dnsSigningAlgorithm,
-		KeyTag:     keys.zskTag,
-		SignerName: keys.root,
+		KeyTag:     keyTag,
+		SignerName: root,
 		Inception:  uint32(now.Add(-dnsSeconds(signing.InceptionOffsetSeconds)).Unix()),
 		Expiration: uint32(expiration.Unix()),
 	}
 	// miekg sets the labels from the owner, which is the name as answered, and the original TTL from
 	// the RRset's
-	if err := rrsig.Sign(keys.zsk, rrset); err != nil {
+	if err := rrsig.Sign(zsk, rrset); err != nil {
 		return nil, err
 	}
 	return rrsig, nil

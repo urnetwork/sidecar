@@ -66,3 +66,15 @@ const (
 	BarrierComputeSearchAnswerBefore = "compute.search.answer.before"
 	BarrierComputeSearchAnswerAfter  = "compute.search.answer.after"
 )
+
+// The direct path's authorization steps (INFER-M12-04), keyed by the call's operation key in sidecar.EvsKeyId's form,
+// which names no nonce or hash (broker_authorize.go).
+const (
+	// Around the call's record in {cmpd_<k_p>}, which precedes the signature: a broker stopped after it leaves the hold
+	// and the hash findable by nonce.
+	BarrierComputeDirectRecordBefore = "compute.direct.record.before"
+	BarrierComputeDirectRecordAfter  = "compute.direct.record.after"
+	// Around K_P's signature, after which the headers may leave.
+	BarrierComputeDirectSignBefore = "compute.direct.sign.before"
+	BarrierComputeDirectSignAfter  = "compute.direct.sign.after"
+)
