@@ -1,0 +1,17 @@
+{
+  "final_url": "https://niwa.example/fuyu",
+  "content_type": "text/html",
+  "sniffed_type": "text/html",
+  "title": "庭の手入れ",
+  "language": "ja",
+  "outline": [
+    {
+      "level": 1,
+      "text": "冬の庭",
+      "offset": 0
+    }
+  ],
+  "text": "# 冬の庭\n\n冬の庭は忍耐を求めます。小さな畑でも、秋に準備をすれば、寒い季節に葉物や根菜を育て続けることができます。",
+  "total_chars": 59,
+  "render": "static"
+}

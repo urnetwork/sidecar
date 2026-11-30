@@ -1,0 +1,24 @@
+{
+  "final_url": "https://api.widgets.example/v1/widget",
+  "content_type": "application/json",
+  "sniffed_type": "text/plain",
+  "text": "{\n  \"deprecated\": false,\n  \"limits\": {\n    \"ratio\": 0.75,\n    \"workers\": 4\n  },\n  \"name\": \"widget\",\n  \"notes\": null,\n  \"tags\": [\n    \"server\",\n    \"config\"\n  ],\n  \"version\": \"2.1.0\"\n}",
+  "total_chars": 183,
+  "data": {
+    "json": {
+      "deprecated": false,
+      "limits": {
+        "ratio": 0.75,
+        "workers": 4
+      },
+      "name": "widget",
+      "notes": null,
+      "tags": [
+        "server",
+        "config"
+      ],
+      "version": "2.1.0"
+    }
+  },
+  "render": "static"
+}

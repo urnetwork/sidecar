@@ -1,0 +1,105 @@
+{
+  "final_url": "https://shop.example/lanterne",
+  "content_type": "text/html",
+  "sniffed_type": "text/html",
+  "title": "Lanterne de jardin solaire",
+  "language": "fr",
+  "outline": [
+    {
+      "level": 1,
+      "text": "Lanterne de jardin solaire",
+      "offset": 0
+    }
+  ],
+  "text": "# Lanterne de jardin solaire\n\n[image: Une lanterne]\n\nUne lanterne qui se recharge le jour et éclaire le jardin toute la nuit, sans câble ni pile, résistante à la pluie et au gel.\n\n24,90 €\n\nClaire Très pratique.",
+  "total_chars": 210,
+  "data": {
+    "json_ld": [
+      {
+        "@type": "Product",
+        "name": "Lanterne solaire",
+        "offers": {
+          "@type": "Offer",
+          "price": 24.90,
+          "priceCurrency": "EUR"
+        },
+        "sku": "LS-100"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "name": "Jardin",
+            "position": 1
+          }
+        ]
+      }
+    ],
+    "microdata": [
+      {
+        "type": [
+          "https://schema.org/Product"
+        ],
+        "id": "urn:example:ls-100",
+        "properties": {
+          "description": [
+            "Une lanterne qui se recharge le jour et éclaire le jardin toute la nuit, sans câble ni pile, résistante à la pluie et au gel."
+          ],
+          "image": [
+            "https://shop.example/img/lantern-small.jpg"
+          ],
+          "name": [
+            "Lanterne de jardin solaire"
+          ],
+          "offers": [
+            {
+              "type": [
+                "https://schema.org/Offer"
+              ],
+              "properties": {
+                "availability": [
+                  "https://schema.org/InStock"
+                ],
+                "price": [
+                  "24,90"
+                ],
+                "priceCurrency": [
+                  "EUR"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": [
+          "https://schema.org/Review"
+        ],
+        "properties": {
+          "author": [
+            "Claire"
+          ],
+          "reviewBody": [
+            "Très pratique."
+          ]
+        }
+      }
+    ],
+    "open_graph": {
+      "og:image": "https://shop.example/img/lantern.jpg",
+      "og:type": "product"
+    },
+    "twitter": {
+      "twitter:card": "summary_large_image"
+    }
+  },
+  "media": [
+    {
+      "kind": "image",
+      "alt": "Une lanterne",
+      "url": "https://shop.example/img/lantern-small.jpg"
+    }
+  ],
+  "render": "static"
+}

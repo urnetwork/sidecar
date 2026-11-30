@@ -1,0 +1,17 @@
+# The extractor's corpus (TestFetchExtractGoldens; FETCH-M13-02): the project's own fixtures, every host a .example
+# one. One page a line: its file, the Content-Type it is served with ("-" for none, so the type is sniffed), and the
+# URL after redirects it resolves against. Each page's golden is <file>.golden.json, or <file>.refused for a page the
+# extractor refuses, holding the refusal's code and type. Regenerate with SIDECAR_REGENERATE_FETCH_GOLDENS=1.
+article.html        text/html;charset=utf-8          https://notes.example/garden/winter?utm=1#top
+docs.html           text/html                        https://docs.widgets.example/docs/config
+script.html         text/html                        https://dashboard.example/
+tables.html         text/html                        https://rain.example/tables
+structured.html     text/html                        https://shop.example/lanterne
+feed.rss            application/rss+xml              https://notes.example/feed.rss
+feed.atom           application/atom+xml             https://widgets.example/releases.atom
+data.json           application/json                 https://api.widgets.example/v1/widget
+plain.txt           text/plain                       https://plain.example/notes.txt
+notes.md            text/markdown;charset=utf-8      https://widgets.example/notes.md
+shift_jis.html      text/html                        https://niwa.example/fuyu
+windows-1252.html   -                                https://cafe.example/menu
+paper.pdf           application/pdf                  https://papers.example/paper.pdf

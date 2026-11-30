@@ -1,0 +1,24 @@
+{
+  "final_url": "https://widgets.example/releases.atom",
+  "content_type": "application/atom+xml",
+  "sniffed_type": "text/xml",
+  "title": "Widget releases",
+  "description": "Every release of the widget server.",
+  "language": "en",
+  "canonical": "https://widgets.example/releases",
+  "text": "# Widget releases\n\n- [Widget 2.1](https://widgets.example/releases/2.1) (2026-02-01T12:00:00Z)\n- [Widget 2.0](https://widgets.example/releases/2.0) (2025-11-20T08:00:00+01:00)",
+  "total_chars": 175,
+  "links": [
+    {
+      "text": "Widget 2.1",
+      "url": "https://widgets.example/releases/2.1",
+      "date": "2026-02-01T12:00:00Z"
+    },
+    {
+      "text": "Widget 2.0",
+      "url": "https://widgets.example/releases/2.0",
+      "date": "2025-11-20T08:00:00+01:00"
+    }
+  ],
+  "render": "static"
+}

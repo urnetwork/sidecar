@@ -1,0 +1,112 @@
+{
+  "final_url": "https://notes.example/garden/winter?utm=1#top",
+  "content_type": "text/html",
+  "sniffed_type": "text/html",
+  "title": "Tending a Winter Garden | Field Notes",
+  "description": "How to keep a small garden productive through the cold months.",
+  "site_name": "Field Notes",
+  "byline": "Ada Gardener",
+  "published": "2026-01-15T09:00:00Z",
+  "modified": "2026-01-20T10:30:00Z",
+  "language": "en-GB",
+  "canonical": "https://notes.example/garden/winter-garden",
+  "outline": [
+    {
+      "level": 1,
+      "text": "Tending a Winter Garden",
+      "offset": 0
+    },
+    {
+      "level": 2,
+      "text": "Preparing the beds",
+      "offset": 306
+    },
+    {
+      "level": 3,
+      "text": "What to plant",
+      "offset": 834
+    },
+    {
+      "level": 2,
+      "text": "Watering and pests",
+      "offset": 1072
+    }
+  ],
+  "text": "# Tending a Winter Garden\n\nBy Ada Gardener, January 2026\n\nA winter garden asks for patience, a little planning, and a willingness to work with the weather rather than against it. Even a small plot can keep producing greens, roots, and herbs through the coldest months, if the beds are prepared in autumn.\n\n## Preparing the beds\n\nStart by clearing spent summer crops, then spread a thick layer of compost over each bed. The compost feeds the soil life, which keeps working slowly all winter, and it protects the roots of anything you leave in the ground.\n\nCover tender crops with fleece on frosty nights. A simple [cloche](https://tools.example/cloche) made from recycled bottles works well for single plants, and a **cold frame** extends the season by several weeks.\n\n[image: A cold frame covered in frost]\n\nA cold frame in January.\n\n### What to plant\n\n- Winter lettuce and lamb's lettuce, sown in late summer.\n- Garlic and broad beans, planted in *October*.\n- Kale, chard, and leeks, which stand through frost.\n\n\u003e The best time to plant for winter is the end of summer.\n\n## Watering and pests\n\nWater sparingly, in the morning, so leaves dry before nightfall. Slugs stay active in mild spells; check under boards and pots, and remove them by hand, which keeps the garden free of chemicals.\n\n```\nsoil: compost 5cm\ncover: fleece below -2C\n```\n\nRead more in our [spring guide](https://notes.example/garden/spring) or the [composting primer](https://other.example/composting).",
+  "total_chars": 1472,
+  "links": [
+    {
+      "text": "Field Notes",
+      "url": "https://notes.example/"
+    },
+    {
+      "text": "Garden",
+      "url": "https://notes.example/garden"
+    },
+    {
+      "text": "Kitchen",
+      "url": "https://notes.example/kitchen"
+    },
+    {
+      "text": "About",
+      "url": "https://notes.example/about"
+    },
+    {
+      "text": "cloche",
+      "url": "https://tools.example/cloche"
+    },
+    {
+      "text": "spring guide",
+      "url": "https://notes.example/garden/spring"
+    },
+    {
+      "text": "composting primer",
+      "url": "https://other.example/composting"
+    },
+    {
+      "text": "Summer garden",
+      "url": "https://notes.example/garden/summer"
+    },
+    {
+      "text": "Privacy",
+      "url": "https://notes.example/privacy"
+    }
+  ],
+  "data": {
+    "json_ld": [
+      {
+        "@context": "https://schema.org",
+        "@type": "NewsArticle",
+        "author": {
+          "@type": "Person",
+          "name": "JSON-LD Author"
+        },
+        "dateModified": "2026-01-20T10:30:00Z",
+        "headline": "JSON-LD headline",
+        "publisher": {
+          "@type": "Organization",
+          "name": "Field Notes Press"
+        }
+      }
+    ],
+    "open_graph": {
+      "article:published_time": "2026-01-15T09:00:00Z",
+      "og:description": "The OpenGraph description, which the meta description outranks.",
+      "og:site_name": "Field Notes",
+      "og:title": "A Winter Garden (OpenGraph title)",
+      "og:url": "https://notes.example/garden/winter"
+    },
+    "twitter": {
+      "twitter:card": "summary",
+      "twitter:creator": "@ada_example"
+    }
+  },
+  "media": [
+    {
+      "kind": "image",
+      "alt": "A cold frame covered in frost",
+      "url": "https://notes.example/images/frame.jpg"
+    }
+  ],
+  "render": "static"
+}
