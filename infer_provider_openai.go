@@ -216,6 +216,11 @@ func inferOpenAiRequestBody(args *InferProviderRequestArgs) (*inferOpenAiBody, e
 		// the direct path's caller value is what keeps the body's hash from confirming a guess (§6.6)
 		return nil, newInferError(InferErrorEngineFailed, "the direct path gave no caller value")
 	}
+	if args.CacheSaltLine == "" || strings.ContainsAny(args.CacheSaltLine, "\r\n") {
+		// without its salt line the body would share the provider's cache with every other caller of URnetwork's
+		// account (§6.6)
+		return nil, newInferError(InferErrorEngineFailed, "the direct path gave no cache salt line")
+	}
 	request := args.Call.Request
 	// the salt is the system text's first line, never appended (§6.6)
 	systemLines := []string{args.CacheSaltLine}

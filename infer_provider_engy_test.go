@@ -137,7 +137,10 @@ func TestEngyHalfBodyCarriesZdrAndRandomUser(t *testing.T) {
 	for label, args := range map[string]*sidecar.InferProviderRequestArgs{
 		"no provider id": {Call: testEngyHalfCall("glm-5.2", sidecar.InferEffortHigh, []sidecar.InferEffort{sidecar.InferEffortHigh}), CacheSaltLine: salt, CallerValue: callerA},
 		"no caller":      {Call: testEngyHalfCall("glm-5.2", sidecar.InferEffortHigh, []sidecar.InferEffort{sidecar.InferEffortHigh}), ProviderModelId: "glm-5.2", CacheSaltLine: salt},
-		"no call":        {ProviderModelId: "glm-5.2", CallerValue: callerA},
+		"no salt":        {Call: testEngyHalfCall("glm-5.2", sidecar.InferEffortHigh, []sidecar.InferEffort{sidecar.InferEffortHigh}), ProviderModelId: "glm-5.2", CallerValue: callerA},
+		"a salt of two lines": {Call: testEngyHalfCall("glm-5.2", sidecar.InferEffortHigh, []sidecar.InferEffort{sidecar.InferEffortHigh}), ProviderModelId: "glm-5.2",
+			CacheSaltLine: salt + "\nmore", CallerValue: callerA},
+		"no call": {ProviderModelId: "glm-5.2", CallerValue: callerA},
 	} {
 		if request, err := half.BuildRequest(args); err == nil || request != nil {
 			t.Errorf("%s: %v", label, request)
