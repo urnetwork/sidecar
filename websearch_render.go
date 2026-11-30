@@ -188,24 +188,32 @@ type WebSearchStubCall struct {
 	Mode      string   `json:"mode"`
 }
 
-// One payment a search made, as its record keeps it: its attempt's request id and attempt, its nonce and its
-// authorization minute, which the device's check of kind-6 charges counts by agent and minute (§21.8's Check,
-// SRCH-M13-12). Ids and a minute only, never a payee.
+// One payment a search made, as its record keeps it: its attempt's request id and attempt, its nonce, its
+// authorization minute and the agent it is charged to, which the device's check of kind-6 charges counts by agent and
+// minute (§21.8's Check, SRCH-M13-12), since an MCP call's entry names no agent of its own. Ids and a minute only,
+// never a payee.
 type WebSearchStubPayment struct {
 	RequestId string `json:"request_id"`
 	Attempt   uint32 `json:"attempt"`
 	Nonce     string `json:"nonce"`
 	MinuteS   int64  `json:"minute_s"`
+	// The agent charged, absent for a search naming none.
+	AgentId *Id `json:"agent_id,omitempty"`
 }
 
-// The record's form of payment.
-func NewWebSearchStubPayment(payment *WebSearchPayment) *WebSearchStubPayment {
-	return &WebSearchStubPayment{
+// The record's form of payment, charged to agentId (nil for none).
+func NewWebSearchStubPayment(payment *WebSearchPayment, agentId *Id) *WebSearchStubPayment {
+	stub := &WebSearchStubPayment{
 		RequestId: hex.EncodeToString(payment.RequestId),
 		Attempt:   payment.Attempt,
 		Nonce:     hex.EncodeToString(payment.Nonce),
 		MinuteS:   payment.MinuteS,
 	}
+	if agentId != nil {
+		charged := *agentId
+		stub.AgentId = &charged
+	}
+	return stub
 }
 
 // What the record keeps of a search (see the file header's stub row).
@@ -238,16 +246,16 @@ func NewWebSearchStub(objective string, queries []string, answer *WebSearchAnswe
 	return stub
 }
 
-// The stub of a search of objective, queries and mode whose payments left and whose answer did not come: no result,
-// no answer's hash, the last payment's nonce, and every payment (§21.8: a search that ran and failed is recorded, so
-// its charge is no surplus).
-func NewWebSearchPaymentStub(objective string, queries []string, mode string, payments []*WebSearchPayment) *WebSearchStub {
+// The stub of a search of objective, queries and mode, charged to agentId (nil for none), whose payments left and whose
+// answer did not come: no result, no answer's hash, the last payment's nonce, and every payment (§21.8: a search that
+// ran and failed is recorded, so its charge is no surplus).
+func NewWebSearchPaymentStub(objective string, queries []string, mode string, agentId *Id, payments []*WebSearchPayment) *WebSearchStub {
 	stub := &WebSearchStub{
 		Call: &WebSearchStubCall{Objective: objective, Queries: append([]string{}, queries...), Mode: mode},
 		Text: WebSearchStubText(0),
 	}
 	for _, payment := range payments {
-		stub.Payments = append(stub.Payments, NewWebSearchStubPayment(payment))
+		stub.Payments = append(stub.Payments, NewWebSearchStubPayment(payment, agentId))
 	}
 	if 0 < len(payments) {
 		stub.Nonce = hex.EncodeToString(payments[len(payments)-1].Nonce)

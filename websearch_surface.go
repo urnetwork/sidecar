@@ -214,7 +214,7 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 	}
 	stub := NewWebSearchStub(arguments.Objective, arguments.Queries, answer)
 	for _, payment := range payments {
-		stub.Payments = append(stub.Payments, NewWebSearchStubPayment(payment))
+		stub.Payments = append(stub.Payments, NewWebSearchStubPayment(payment, args.AgentId))
 	}
 	return &WebSearchSurfaceAnswer{
 		Body:         WebSearchRenderBody(answer, self.settings),

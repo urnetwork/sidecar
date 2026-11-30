@@ -221,19 +221,20 @@ func mcpWebSearch(ctx context.Context, call *McpCall, in *mcpWebSearchIn, result
 	if mode == "" {
 		mode = sidecar.WebSearchModeFast
 	}
+	agentId := mcpCallAgentId(call)
 	payments := []*sidecar.WebSearchPayment{}
 	answer, err := tool.SearchSurface(ctx, &sidecar.WebSearchSurfaceArgs{
 		Surface:   sidecar.WebSearchSurfaceMcp,
 		Objective: in.Objective,
 		Queries:   in.Queries,
 		Mode:      in.Mode,
-		AgentId:   mcpCallAgentId(call),
+		AgentId:   agentId,
 		RunId:     &runId,
 		Tainted:   call.Tainted(),
 		BeforePay: func(payment *sidecar.WebSearchPayment) error {
 			// the record names each payment before it leaves, so a lost answer's charge is no surplus (§21.8)
 			payments = append(payments, payment)
-			stub, err := sidecar.NewWebSearchPaymentStub(in.Objective, in.Queries, mode, payments).Json()
+			stub, err := sidecar.NewWebSearchPaymentStub(in.Objective, in.Queries, mode, agentId, payments).Json()
 			if err != nil {
 				return err
 			}

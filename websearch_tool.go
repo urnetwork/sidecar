@@ -500,7 +500,7 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 	}
 	recorded := NewWebSearchStub(arguments.Objective, arguments.Queries, answer)
 	for _, payment := range payments {
-		recorded.Payments = append(recorded.Payments, NewWebSearchStubPayment(payment))
+		recorded.Payments = append(recorded.Payments, NewWebSearchStubPayment(payment, &agentId))
 	}
 	stub, err := recorded.Json()
 	if err != nil {

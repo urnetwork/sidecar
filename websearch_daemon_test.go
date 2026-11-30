@@ -293,7 +293,8 @@ func TestUrWebSearchTaintsAncestors(t *testing.T) {
 		for _, text := range []string{reply.Output, strings.TrimRight(reply.Output, "\n")} {
 			stub, ok, err := world.served.stubOf([]Id{run.RunId}, []byte(text))
 			// the served set keeps the stub's canonical form, its members sorted
-			if err != nil || !ok || !strings.Contains(string(stub), `"payments":[{"attempt":1,`) || !strings.Contains(string(stub), `"results":2`) {
+			if err != nil || !ok || !strings.Contains(string(stub), `"payments":[{"agent_id":"`+agentId.String()+`","attempt":1,`) ||
+				!strings.Contains(string(stub), `"results":2`) {
 				t.Errorf("the printed text is not served under %s: %s %v %v", run.RunId, stub, ok, err)
 			}
 		}
