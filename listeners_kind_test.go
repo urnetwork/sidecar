@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -274,8 +275,12 @@ func TestListenersKindPredicates(t *testing.T) {
 	}
 }
 
-// §26.11: the kind adds no metadata row; api-7's and evs-1's kind lists name it (§14.6, CARCH's rows).
+// §26.11: the kind adds no metadata row; api-7's and evs-1's kind lists name it (§14.6, CARCH's rows). The native legs
+// read the list; a Worker has no file system.
 func TestListenersKindMetadataRows(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("a Worker has no file system: the native legs read metadata_list.yml")
+	}
 	listBytes, err := os.ReadFile("metadata_list.yml")
 	if err != nil {
 		t.Fatal(err)
