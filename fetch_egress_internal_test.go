@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The egress's parts on a Sidecar (fetch_egress_connect.go, fetch_egress_sidecar.go; DESIGN-COMPUTE §22.4, QD-1421):
 // an auto link's window of one takes no local route and no direct mode, mints only windows api marks as egress windows,

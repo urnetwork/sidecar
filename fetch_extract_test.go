@@ -328,7 +328,7 @@ func TestFetchExtractUnsupportedPdf(t *testing.T) {
 		contentType string
 	}{
 		{body: "GIF89a", contentType: "image/gif"},
-		{body: "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", contentType: "image/svg+xml"},
+		{body: "<?xml version=\"1.0\"?><svg xmlns=\"urn:example:svg\"></svg>", contentType: "image/svg+xml"},
 		{body: "<?xml version=\"1.0\"?><config><a>1</a></config>", contentType: "application/xml"},
 	} {
 		_, err := sidecar.FetchExtract([]byte(c.body), c.contentType, "https://types.example/", nil)
