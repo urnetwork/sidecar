@@ -502,6 +502,8 @@ barrier evs.sweep.delete.after evsservice/sweep.go
 barrier evs.sweep.delete.before evsservice/sweep.go
 barrier exit_addresses.public.after exit_addresses.go
 barrier exit_addresses.public.before exit_addresses.go
+barrier fetch_action.effect.after fetch_action.go
+barrier fetch_action.effect.before fetch_action.go
 barrier fetch_egress.dial.after fetch_egress.go
 barrier fetch_egress.dial.before fetch_egress.go
 barrier fetch_egress.exit_addresses.after fetch_egress.go

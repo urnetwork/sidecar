@@ -138,6 +138,17 @@ type FetchSettings struct {
 	TaintedTurnFetchMaxCount int
 	// The links of the page the run fetched last that stay listed: the first 16.
 	TaintedPageLinkMaxCount int
+	// The runs whose lists are kept at once, the one used longest ago going first, a run seen again while tainted
+	// starting with its turn spent; and the URLs one source of a run's list keeps, its oldest going first: 256 and
+	// 4,096. Positive.
+	ListedRunMaxCount int
+	ListedUrlMaxCount int
+	// The runs whose lists went that are remembered, each starting again with its turn spent, the oldest forgotten
+	// first: 4,096, sixteen bytes each. Positive.
+	ListedDroppedRunMaxCount int
+	// The effect keys kind 23's fetches are remembered by in this process (fetch_action.go), the oldest going first:
+	// 4,096. Positive.
+	EffectEntryMaxCount int
 
 	// The tool's max_chars (§22.3's schema): at least 1,000, at most 100,000, 20,000 by default.
 	MaxCharsMin     int
@@ -199,6 +210,10 @@ func DefaultFetchSettings() *FetchSettings {
 
 		TaintedTurnFetchMaxCount: 10,
 		TaintedPageLinkMaxCount:  16,
+		ListedRunMaxCount:        256,
+		ListedUrlMaxCount:        4096,
+		ListedDroppedRunMaxCount: 4096,
+		EffectEntryMaxCount:      4096,
 
 		MaxCharsMin:     1000,
 		MaxCharsMax:     100000,

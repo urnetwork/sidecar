@@ -109,6 +109,8 @@ type FetchError struct {
 	Message string
 	// For rate_limited: how long until a fetch would pass; zero otherwise.
 	RetryAfter time.Duration
+	// The page's request may have left before the refusal: kind 23's effect is uncertain then, never not_done.
+	Sent bool
 	// What caused it, nil for none: an egress refusal, whose code Code repeats, among them.
 	Err error
 }
@@ -136,6 +138,22 @@ func (self *FetchError) Unwrap() error {
 // A refusal of code.
 func fetchRefusal(code string, err error, format string, args ...any) *FetchError {
 	return &FetchError{Code: code, Message: fmt.Sprintf(format, args...), Err: err}
+}
+
+// Whether err is a fetch's refusal that came after its page's request may have left (FetchError.Sent).
+func FetchSent(err error) bool {
+	refusal := (*FetchError)(nil)
+	return errors.As(err, &refusal) && refusal.Sent
+}
+
+// err marked as coming after the page's request may have left, its code kept.
+func fetchSentRefusal(err error) error {
+	refusal := (*FetchError)(nil)
+	if errors.As(err, &refusal) && refusal == err {
+		refusal.Sent = true
+		return refusal
+	}
+	return &FetchError{Code: FetchCodeOf(err), Message: "after the page's request left", Sent: true, Err: err}
 }
 
 // The code a fetch's refusal names: the fetcher's, else the egress's, else the extractor's; empty for an error that is
@@ -333,6 +351,8 @@ type fetchState struct {
 	timedOut func() bool
 	// whether any hop of the page went over plain http
 	insecure bool
+	// whether the page's first request may have left: a refusal past it is Sent
+	sent bool
 }
 
 // The fetch, its session from open, closed at its end where owned.
@@ -369,6 +389,9 @@ func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessi
 	state := &fetchState{session: session, language: self.AcceptLanguage(), timedOut: timedOut.Load}
 	page, err := self.fetchPage(fetchCtx, ctx, target, state)
 	if err != nil {
+		if state.sent {
+			err = fetchSentRefusal(err)
+		}
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[fetch]refused: %s", FetchCodeOf(err))
 		}
@@ -394,6 +417,8 @@ func (self *FetchClient) fetchPage(ctx context.Context, callerCtx context.Contex
 		}); err != nil {
 			return nil, self.timedOutOr(callerCtx, state, err)
 		}
+		// from here the page's request may leave
+		state.sent = true
 		response, err := self.hop(ctx, current, addrs, fetchAccept, state, true)
 		if err != nil {
 			return nil, self.timedOutOr(callerCtx, state, err)

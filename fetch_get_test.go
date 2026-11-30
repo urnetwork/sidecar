@@ -672,3 +672,29 @@ func TestFetchUrlForms(t *testing.T) {
 		}
 	}
 }
+
+// A refusal before the page's request left is not marked sent: the URL, the port, an address, robots.txt; one after it
+// is, its code kept: a redirect into private space, headers past their cap. Kind 23's effect reads it, not_done before
+// and uncertain after.
+func TestFetchSentMarksTheRequest(t *testing.T) {
+	world := newTestFetchWorld(t, nil)
+	cases := []struct {
+		url  string
+		code string
+		sent bool
+	}{
+		{url: "ftp://site.example/", code: sidecar.FetchCodeUrlRefused},
+		{url: "https://site.example:22/", code: string(sidecar.SidecarEgressCodePortRefused)},
+		{url: "https://internal.example/", code: string(sidecar.SidecarEgressCodeAddressRefused)},
+		{url: "https://robots-urfetch.example/private", code: sidecar.FetchCodeRobotsDisallowed},
+		{url: "https://robots-500.example/", code: sidecar.FetchCodeRobotsUnavailable},
+		{url: "https://site.example/redirect/private", code: string(sidecar.SidecarEgressCodeAddressRefused), sent: true},
+		{url: "https://site.example/huge-headers", code: sidecar.FetchCodeTooLarge, sent: true},
+	}
+	for _, c := range cases {
+		_, err := world.get(c.url)
+		if sidecar.FetchCodeOf(err) != c.code || sidecar.FetchSent(err) != c.sent {
+			t.Errorf("%s: %v, sent %t", c.url, err, sidecar.FetchSent(err))
+		}
+	}
+}
