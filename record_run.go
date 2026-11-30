@@ -20,6 +20,13 @@
 // whose file is missing or unreadable, which its readers take as every mark (the router refuses the call, a container
 // tool refuses), so a restart cannot lose one. One store holds them for INFER's router, GW's run handle, CONN's
 // limited_use and the Harness's private mark. record.mark.before and record.mark.after sit around a mark's fsync.
+//
+// The safety classifier decides only for a run whose every untrusted input it saw (DESIGN-COMPUTE §27.4; SAFE-M13-04),
+// so the store counts, in this process's memory alone, each time Taint is asked to taint a run with untrusted data,
+// and notes each run it saw untainted, created so or read so from its file, after which every taint of it passes
+// through Taint here. UntrustedReads answers both; the classifier's inputs (safety_inputs.go) count the reads their
+// hooks registered against them, and a run tainted before this process saw it, after a restart above all, is one whose
+// inputs it cannot know.
 
 package sidecar
 
@@ -143,6 +150,11 @@ type RunStore struct {
 	markedRunIdMarks map[Id][]string
 	// one rewrite of a run's file at a time
 	runIdLocks map[Id]*sync.Mutex
+	// runs this process saw untainted, created so or read so from their file: every later taint of theirs passes
+	// through Taint here. Never cleared.
+	witnessedRunIds map[Id]bool
+	// how many times Taint was asked to taint each run with untrusted data in this process
+	untrustedTaintRunIdCounts map[Id]int
 }
 
 // A run store over the network's local store (Sidecar.LocalStore).
@@ -152,13 +164,55 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		return nil, err
 	}
 	return &RunStore{
-		store:               store,
-		settings:            settings,
-		clock:               clockOrReal(clock),
-		taintedRunIdReasons: map[Id][]RunTaintReason{},
-		markedRunIdMarks:    map[Id][]string{},
-		runIdLocks:          map[Id]*sync.Mutex{},
+		store:                     store,
+		settings:                  settings,
+		clock:                     clockOrReal(clock),
+		taintedRunIdReasons:       map[Id][]RunTaintReason{},
+		markedRunIdMarks:          map[Id][]string{},
+		runIdLocks:                map[Id]*sync.Mutex{},
+		witnessedRunIds:           map[Id]bool{},
+		untrustedTaintRunIdCounts: map[Id]int{},
 	}, nil
+}
+
+// Notes that this process saw runId untainted.
+func (self *RunStore) witness(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.witnessedRunIds[runId] = true
+}
+
+// Before runId's first taint in this process: a run neither tainted here nor seen untainted yet is seen so now if its
+// file says it is untainted, so the taint that follows counts toward a run whose reads this process knows.
+func (self *RunStore) witnessBeforeTaint(runId Id) {
+	known := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		_, tainted := self.taintedRunIdReasons[runId]
+		return tainted || self.witnessedRunIds[runId]
+	}()
+	if known {
+		return
+	}
+	if run, err := self.Get(runId); err == nil && !run.Tainted {
+		self.witness(runId)
+	}
+}
+
+// Counts one more taint of runId with untrusted data.
+func (self *RunStore) countUntrusted(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.untrustedTaintRunIdCounts[runId] += 1
+}
+
+// How many times this process's Taint was asked to taint runId with untrusted data, and whether this process saw the
+// run untainted, after which every taint of it passed through Taint here (see the file comment). A run tainted before
+// this process saw it, a missing file's above all, answers false whatever its count.
+func (self *RunStore) UntrustedReads(runId Id) (witnessed bool, count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.witnessedRunIds[runId], self.untrustedTaintRunIdCounts[runId]
 }
 
 // The file's name: the run id, as §5.9's tree names ids.
@@ -317,7 +371,13 @@ func (self *RunStore) Create(ctx context.Context, run *RunFile) error {
 	if 0 < len(created.Marks) {
 		self.markInMemory(run.RunId, created.Marks...)
 	}
-	return self.write(created)
+	if err := self.write(created); err != nil {
+		return err
+	}
+	if !created.Tainted {
+		self.witness(run.RunId)
+	}
+	return nil
 }
 
 // Rewrites runId's file by edit, which must keep its taint, and writes in any taint memory holds that the file
@@ -388,6 +448,10 @@ func (self *RunStore) Taint(ctx context.Context, runId Id, reason RunTaintReason
 	if runId == (Id{}) {
 		return errors.New("a run needs an id")
 	}
+	self.witnessBeforeTaint(runId)
+	if reason == RunTaintUntrustedData {
+		self.countUntrusted(runId)
+	}
 	self.markTainted(runId, reason)
 	key := runId.String()
 	testHookBarrier("record.taint.before", key)
@@ -427,6 +491,7 @@ func (self *RunStore) Tainted(runId Id) bool {
 		self.markTainted(runId, run.TaintReasons...)
 		return true
 	}
+	self.witness(runId)
 	return false
 }
 

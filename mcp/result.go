@@ -31,6 +31,14 @@
 //
 // A result whose data the record must not keep, a web search's (DESIGN-COMPUTE §24.9), carries its stub
 // (RecordStub), which the call sink records in place of the result (C-31).
+//
+// What an untrusted result puts in front of the model is the run's input for the safety classifier (DESIGN-COMPUTE
+// §27.6; SAFE-M13-04), on a network whose sidecar keeps them (McpSafetyNetwork, *sidecar.Sidecar's SafetyInputs):
+// Untrusted covers its read as soon as its taint stands, and the envelope registers each string of the data that holds
+// a fence, whole, markers and all, as the model reads it, at its RFC 6901 pointer into the data, or the whole data
+// where an untrusted result fences none. Each is held by hash and size, a web search's stub as a stub, since what the
+// call sink records of a result is its own business. On a network that keeps none, the read goes uncovered, and each
+// later taint-driven approval of the run asks, inputs_unknown.
 
 package mcp
 
@@ -38,6 +46,9 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -145,11 +156,97 @@ func (self *McpResult) Untrusted(ctx context.Context) error {
 	if err := self.call.Taint(ctx, sidecar.RunTaintUntrustedData); err != nil {
 		return errMcpTaintFailed
 	}
+	// the read the taint stands for, covered now: the envelope registers what it put in front of the model, and a
+	// call that fails from here put nothing there
+	if inputs := self.safetyInputs(); inputs != nil {
+		inputs.Cover(self.call.RunId, 1)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.trust = McpTrustUntrusted
 	self.tainted = true
 	return nil
+}
+
+// A network whose sidecar keeps its runs' untrusted inputs for the safety classifier (DESIGN-COMPUTE §27.6):
+// *sidecar.Sidecar is one. A network that is none registers nothing, so its runs' taint-driven approvals go to a
+// person, inputs_unknown.
+type McpSafetyNetwork interface {
+	SafetyInputs() (*sidecar.SafetyInputs, error)
+}
+
+// The call's network's safety inputs, nil where it keeps none.
+func (self *McpResult) safetyInputs() *sidecar.SafetyInputs {
+	if self.call == nil {
+		return nil
+	}
+	network, ok := self.call.Network.(McpSafetyNetwork)
+	if !ok {
+		return nil
+	}
+	inputs, err := network.SafetyInputs()
+	if err != nil {
+		return nil
+	}
+	return inputs
+}
+
+// Registers what an untrusted result's data puts in front of the model as the call's run's inputs (see the file
+// comment).
+func (self *McpResult) registerSafetyInputs(data json.RawMessage, stubbed bool) {
+	inputs := self.safetyInputs()
+	if inputs == nil {
+		return
+	}
+	held := sidecar.SafetyInputHeldHash
+	if stubbed {
+		held = sidecar.SafetyInputHeldStub
+	}
+	inputs.Register(self.call.RunId, mcpUntrustedItems(data, held)...)
+}
+
+// The untrusted items of a result's data: each string holding a fence's begin marker, whole, at its RFC 6901 pointer,
+// in the order a walk of the data with its keys sorted meets them; or the whole data, at the empty pointer, where none
+// does.
+func mcpUntrustedItems(data json.RawMessage, held sidecar.SafetyInputHeld) []*sidecar.SafetyInputItem {
+	items := []*sidecar.SafetyInputItem{}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err == nil {
+		var walk func(pointer string, value any)
+		walk = func(pointer string, value any) {
+			switch typed := value.(type) {
+			case string:
+				if strings.Contains(typed, McpUntrustedBegin) {
+					items = append(items, &sidecar.SafetyInputItem{Pointer: pointer, Text: typed, Held: held})
+				}
+			case []any:
+				for i, element := range typed {
+					walk(pointer+"/"+strconv.Itoa(i), element)
+				}
+			case map[string]any:
+				keys := make([]string, 0, len(typed))
+				for key := range typed {
+					keys = append(keys, key)
+				}
+				slices.Sort(keys)
+				for _, key := range keys {
+					walk(pointer+"/"+mcpPointerToken(key), typed[key])
+				}
+			}
+		}
+		walk("", value)
+	}
+	if len(items) == 0 {
+		items = append(items, &sidecar.SafetyInputItem{Text: string(data), Held: held})
+	}
+	return items
+}
+
+// key as an RFC 6901 reference token: "~" as "~0", "/" as "~1".
+func mcpPointerToken(key string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
 }
 
 // text between the fixed markers, each run of a marker's words inside it broken, for an untrusted string field.
@@ -178,23 +275,33 @@ type mcpResultEnvelope struct {
 	Resource  string `json:"resource,omitempty"`
 }
 
-// The envelope of data under the result's tags, refusing fenced text that is not untrusted from a tainted run.
+// The envelope of data under the result's tags, refusing fenced text that is not untrusted from a tainted run. An
+// untrusted result's data is registered as its run's inputs before the envelope goes out.
 func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpResultEnvelope, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.fenced && (self.trust != McpTrustUntrusted || !self.tainted) {
-		return nil, errMcpUntaintedUntrust
+	envelope, untrusted, stubbed, err := func() (*mcpResultEnvelope, bool, bool, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.fenced && (self.trust != McpTrustUntrusted || !self.tainted) {
+			return nil, false, false, errMcpUntaintedUntrust
+		}
+		if self.trust == McpTrustUntrusted && (self.call == nil || !self.call.Tainted()) {
+			return nil, false, false, errMcpUntaintedUntrust
+		}
+		return &mcpResultEnvelope{
+			Trust:        self.trust,
+			Source:       self.source,
+			MeteredBytes: meteredBytes,
+			MarkerBroken: self.markerBroken,
+			Data:         data,
+		}, self.trust == McpTrustUntrusted, self.stubbed, nil
+	}()
+	if err != nil {
+		return nil, err
 	}
-	if self.trust == McpTrustUntrusted && (self.call == nil || !self.call.Tainted()) {
-		return nil, errMcpUntaintedUntrust
+	if untrusted {
+		self.registerSafetyInputs(data, stubbed)
 	}
-	return &mcpResultEnvelope{
-		Trust:        self.trust,
-		Source:       self.source,
-		MeteredBytes: meteredBytes,
-		MarkerBroken: self.markerBroken,
-		Data:         data,
-	}, nil
+	return envelope, nil
 }
 
 // The resource an over-limit result names.
