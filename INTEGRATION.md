@@ -337,6 +337,8 @@ real races showed only there.
 
 ## 6. The integration test plan
 
+The [design use-case coverage inventory](DESIGN-E2E-COVERAGE.md) maps the named flows to test entry points and records which parts still need end-to-end evidence.
+
 ### 6.1 The order the build suggests
 
 1. **Make the suite run regularly.** This is the e2e plan's step 5:
