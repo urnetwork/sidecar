@@ -11,6 +11,8 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Whether message n of a test world's mailbox carries the archive label, as another device's view reads f/.
@@ -136,5 +138,33 @@ func TestMailImapMoveIntoArchiveAndBack(t *testing.T) {
 	}
 	if testMailImapWorldArchived(t, network, 1) {
 		t.Error("a MOVE under EXAMINE archived")
+	}
+}
+
+// SEARCH inside Archive (QD-1477) asks the engine without spam and without trash, as INBOX does, since the folder
+// leaves both out, and its text terms find the archived message the engine verified, never one of INBOX's; inside
+// INBOX the same hits find the other.
+func TestMailImapSearchInArchiveAsksWithoutSpam(t *testing.T) {
+	month := MailYearMonth(202611)
+	engine := &mailSearchTestEngine{}
+	world := newTestMailImapSearchWorld(t, testMailMailboxId, nil, engine.search)
+	world.deliver(1, "message 1", "", "a body")
+	world.deliver(2, "message 2", "", "a body")
+	testMailFlag(t, world.mailbox, 9, &MailFlagChange{Month: month, MessageId: testMailId(1), Kind: protocol.MailFlagKind_MAIL_FLAG_LABEL, Set: true, Label: MailLabelArchive})
+	engine.pages = [][]SearchHit{{
+		{Repo: testMailMailboxId, Path: MailMessagePath(month, testMailId(1)), DocKind: int(IndexDocMail), State: SearchVerified},
+		{Repo: testMailMailboxId, Path: MailMessagePath(month, testMailId(2)), DocKind: int(IndexDocMail), State: SearchVerified},
+	}}
+	criteria := &imap.SearchCriteria{Body: []string{"body"}}
+	got, err := world.search(MailImapFolderArchive, criteria)
+	if err != nil || !slices.Equal(got, []uint64{1}) {
+		t.Fatalf("SEARCH in Archive: %v, %v", got, err)
+	}
+	if request := engine.last(); request.IncludeSpam || request.IncludeTrash || !slices.Equal(request.Repos, []Id{testMailMailboxId}) {
+		t.Errorf("Archive's request %+v", request)
+	}
+	got, err = world.search(MailImapFolderInbox, criteria)
+	if err != nil || !slices.Equal(got, []uint64{2}) {
+		t.Fatalf("SEARCH in INBOX: %v, %v", got, err)
 	}
 }
