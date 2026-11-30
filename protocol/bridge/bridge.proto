@@ -195,6 +195,10 @@ message BridgeRuleSubject {
   repeated BridgeRuleReach dial = 5;       // this host's addresses and maps (rules 1 and 3)
   repeated BridgeRuleReach route = 6;      // the prefixes it serves (rule 6)
   repeated BridgeRuleReach exit = 7;       // public destinations through this host (rule 7)
+  repeated BridgeRuleReach listener = 8;   // the listeners rule's rows (DESIGN-COMPUTE §26.7; rules 1 and 3): a flow to a
+                                           //   port of this host's listed set, by protocol and port
+  repeated fixed32 addresses = 9;          // its own overlay /32s by the config, beside listener rows: a delivered flow
+                                           //   keeps a source among them, any other taking <block>.0.1 (§26.7)
 }
 
 // One row of a subject's reach. Protocol 0 reaches every protocol and port, and takes no ports; 6 or 17 with no

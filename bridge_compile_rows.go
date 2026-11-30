@@ -11,7 +11,8 @@
 //	maps       S's maps in force, their match read into the block by host bits; one onto a block address or a daemon
 //	           listener, or one the device role would refuse, is void here and alarms map_refused
 //	served     S's routes in force, an exposed prefix read into the block, a withdrawn one until its drain's end
-//	subjects   each sidecar that reaches S, its member, tag, client ids and dial, route and exit rows, one a rule and
+//	subjects   each sidecar that reaches S, its member, tag, client ids and dial, route, exit and listener rows (the
+//	           listeners rule's, listeners_compile.go, with its own overlay addresses beside them), one a rule and
 //	           port range, ports and prefixes from AclLocalPolicy or an activated grant's sealed detail (a dial
 //	           grant's ports at S, a route grant's prefixes and ports: bridge_compile_grants.go, whose detail that
 //	           does not open here waits or alarms alike for both); a port-limited rule whose ports the device cannot
@@ -59,6 +60,8 @@ type bridgeCompileReach struct {
 	// via[X]: the rules by which S routes or exits through X
 	viaRoute []AclReachRule
 	viaExit  []AclReachRule
+	// the listeners rule's rules by which X reaches S's listed entries (listeners_compile.go)
+	listener []AclReachRule
 }
 
 // One route of S's in force.
@@ -98,7 +101,8 @@ func (self *bridgeCompiler) reachPass() {
 		reach.dial = self.acl.DialRules(subject, self.selfSubject, self.now)
 		reach.route = self.acl.RouteRules(subject, self.selfSubject, self.now)
 		reach.exit = self.exitRules(self.acl.ExitRules(subject, self.selfSubject, self.now))
-		reach.in = 0 < len(reach.dial)+len(reach.route)+len(reach.exit) || (!self.hasDocument && !reach.tagged)
+		reach.listener = self.listenerRules(subject)
+		reach.in = 0 < len(reach.dial)+len(reach.route)+len(reach.exit)+len(reach.listener) || (!self.hasDocument && !reach.tagged)
 		if !self.selfDenied {
 			reach.out = 0 < len(self.acl.DialRules(self.selfSubject, subject, self.now)) || (!self.hasDocument && !self.selfTagged)
 			reach.viaRoute = self.acl.RouteRules(self.selfSubject, subject, self.now)
@@ -111,7 +115,8 @@ func (self *bridgeCompiler) reachPass() {
 	untagged.Dial = self.reachRows(self.acl.DialRules(other, self.selfSubject, self.now), bridgeCompileRowDial)
 	untagged.Route = self.reachRows(self.acl.RouteRules(other, self.selfSubject, self.now), bridgeCompileRowRoute)
 	untagged.Exit = self.reachRows(self.exitRules(self.acl.ExitRules(other, self.selfSubject, self.now)), bridgeCompileRowExit)
-	if 0 < len(untagged.Dial)+len(untagged.Route)+len(untagged.Exit) {
+	untagged.Listener = self.reachRows(self.listenerRules(other), bridgeCompileRowDial)
+	if 0 < len(untagged.Dial)+len(untagged.Route)+len(untagged.Exit)+len(untagged.Listener) {
 		self.untagged = untagged
 	}
 }
@@ -682,6 +687,10 @@ func (self *bridgeCompiler) subjects() []*bridge.BridgeRuleSubject {
 		subject.Dial = self.reachRows(reach.dial, bridgeCompileRowDial)
 		subject.Route = self.reachRows(reach.route, bridgeCompileRowRoute)
 		subject.Exit = self.reachRows(reach.exit, bridgeCompileRowExit)
+		subject.Listener = self.reachRows(reach.listener, bridgeCompileRowDial)
+		if 0 < len(subject.Listener) {
+			subject.Addresses = self.addressesOf(reach.sidecarId)
+		}
 		subjects = append(subjects, subject)
 	}
 	return subjects

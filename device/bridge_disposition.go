@@ -19,6 +19,9 @@
 //	(subject, 7)              the subject's exit rows, and at a host that it serves an exit
 //	(share, 0x53, index)      the share, its grant and the target; and every map, hosted address, served route and remap
 //	                          the target leads through (bridge_share.go)
+//	(subject, 0x4C, port)     the subject's listener rows that admit the listed port, and the maps on that port and the
+//	                          hosted addresses its flows may lead through (bridge_listeners.go); the listed set itself
+//	                          changes only through SetListedPorts, which closes a removed port's flows on its own
 //
 // So a revocation or an expiry resets at once, an edit drains: a removed route or address keeps admitting until
 // max(drain_seconds, 600 s), a retargeted map keeps only the flows it opened, and then their tags end. Rule 3's tag
@@ -90,8 +93,9 @@ func (self *bridgePolicyState) mapKept(policyMap *bridgePolicyMap, at time.Time)
 	return !policyMap.draining || policyMap.drainEnd.IsZero() || at.Before(policyMap.drainEnd)
 }
 
-// The tags this state admits under at a time, and their atoms (the file's comment).
-func (self *bridgePolicyState) admission(profile BridgePolicyProfile, at time.Time) bridgeAdmission {
+// The tags this state admits under at a time, with listed the listeners rule's set in force, and their atoms (the
+// file's comment).
+func (self *bridgePolicyState) admission(profile BridgePolicyProfile, at time.Time, listed *bridgeListedSet) bridgeAdmission {
 	admission := bridgeAdmission{}
 	if !self.posture.Enforcing() || self.rulesRefused {
 		return admission
@@ -181,12 +185,46 @@ func (self *bridgePolicyState) admission(profile BridgePolicyProfile, at time.Ti
 			}
 			add(served.routeId, atoms...)
 		}
+		// the listeners rule's flows, a tag a listed port the subject's listener rows admit
+		if listed != nil {
+			for _, listedPort := range listed.ports {
+				atoms := bridgeReachAtoms("listener", subject.listener, at, func(row *bridgePolicyReach) bool {
+					return row.admits(listedPort.Protocol, listedPort.Port, at)
+				})
+				if len(atoms) == 0 {
+					continue
+				}
+				for _, policyMap := range self.maps {
+					if policyMap.protocol == listedPort.Protocol && self.mapKept(policyMap, at) && bridgeMapTakesPort(policyMap, listedPort.Port) {
+						atoms = append(atoms, bridgeMapAtom(policyMap))
+					}
+				}
+				for _, addr := range hostedAddrs {
+					atoms = append(atoms, "hosted:"+addr.String())
+				}
+				ruleId := bridgeListenerRuleId(listedPort.Protocol, listedPort.Port)
+				add(ruleId[:], atoms...)
+			}
+		}
 	}
 	// a share's flows at a host, by their own tags (bridge_share.go); an sdk host serves no share
 	if profile == BridgePolicyProfileHost {
 		self.shareAdmission(admission, at)
 	}
 	return admission
+}
+
+// Whether a map takes a port: every port where it names none, else one of its ranges.
+func bridgeMapTakesPort(policyMap *bridgePolicyMap, port uint16) bool {
+	if len(policyMap.ports) == 0 {
+		return true
+	}
+	for _, portRange := range policyMap.ports {
+		if portRange.first <= port && port <= portRange.last {
+			return true
+		}
+	}
+	return false
 }
 
 // A map's atom: what it matches and where it leads.
@@ -220,12 +258,13 @@ func bridgeDispositionTags(
 	next *bridgePolicyState,
 	now time.Time,
 	profile BridgePolicyProfile,
+	listed *bridgeListedSet,
 ) []uint64 {
 	if profile == BridgePolicyProfileSdkProvider && next.posture == PostureLegacy {
 		return nil
 	}
-	before := previous.admission(profile, previousAt)
-	after := next.admission(profile, now)
+	before := previous.admission(profile, previousAt, listed)
+	after := next.admission(profile, now, listed)
 	tags := []uint64{}
 	for tag, atoms := range before {
 		kept := after[tag]

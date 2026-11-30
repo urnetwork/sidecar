@@ -176,6 +176,9 @@ message BridgeRuleServed {
 message BridgeRuleSubject {
   bytes sidecar_id = 1; bytes member_id = 2; repeated bytes client_ids = 3; bool tagged = 4;
   repeated BridgeRuleReach dial = 5; repeated BridgeRuleReach route = 6; repeated BridgeRuleReach exit = 7;
+  // DESIGN-COMPUTE §26.7's listeners rule, which it names without numbers: its rows (LSTN-M13-07), and the subject's
+  // own overlay addresses, which a delivered flow's source keeps only to be (LSTN-M13-09), in-process as the rest
+  repeated BridgeRuleReach listener = 8; repeated fixed32 addresses = 9;
 }
 message BridgeRuleReach {
   bytes grant_id = 1; BridgeIpv4Prefix prefix = 2; uint32 protocol = 3; repeated BridgePortRange ports = 4;
