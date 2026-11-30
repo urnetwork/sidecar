@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 
@@ -510,5 +512,170 @@ func TestRestoreStepLeavesEveryEarlierChallengeStale(t *testing.T) {
 	api.soa.set("ns2", uint32(after))
 	if answer := api.awaitAnswer(t, api.askReady(t, after)); answer.Answer != dnsservice.DnsReadyReady {
 		t.Errorf("a challenge after the step: %+v", answer)
+	}
+}
+
+// Blocks reporting as a restore test makes them (owner decision 808; QD-1458's sixth answer): each kept in the
+// fake report store at the clock's now, read through the reported reader, as a host gives the step; once the
+// restore transaction has run, each block set to follow reloads at restore_serial at the next read, reporting
+// it and posting its diff, as a block does at its next poll. Safe for concurrent use.
+type restoreTestBlocks struct {
+	store   *sidecartest.FakeDnsStore
+	reports *sidecartest.FakeDnsEdgeReportStore
+	reader  *dnsservice.DnsReportedSoaReader
+	clock   *sidecartest.FakeClock
+	keep    time.Duration
+
+	stateLock sync.Mutex
+	// by <host>/<block>: the NS it reloads behind
+	follows  map[string][]string
+	reloaded map[string]bool
+}
+
+// Blocks over a fake report store of their own, on test's store, clock and settings.
+func newRestoreTestBlocks(test *restoreTest) *restoreTestBlocks {
+	reports := sidecartest.NewFakeDnsEdgeReportStore(nil)
+	return &restoreTestBlocks{
+		store:    test.store,
+		reports:  reports,
+		reader:   dnsservice.NewDnsReportedSoaReader(reports, test.settings, test.clock),
+		clock:    test.clock,
+		keep:     time.Duration(test.settings.Api.EdgeReportKeepSeconds) * time.Second,
+		follows:  map[string][]string{},
+		reloaded: map[string]bool{},
+	}
+}
+
+// host's block reports serial behind ns now.
+func (self *restoreTestBlocks) report(t testing.TB, host string, block string, serial uint64, ns ...string) {
+	t.Helper()
+	report := &dnsservice.DnsEdgeReport{Format: dnsservice.DnsFormat, Host: host, Block: block, Ns: ns, ServedSerial: serial, ReportTime: self.clock.Now()}
+	if err := self.reports.RecordEdgeReport(t.Context(), edgeTestRoot, report, self.keep); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// host's block reloads at restore_serial behind ns once the transaction has run.
+func (self *restoreTestBlocks) follow(host string, block string, ns ...string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.follows[host+"/"+block] = ns
+}
+
+// ns's served serial through the reported reader, once each followed block has reloaded if the restore
+// transaction has run.
+func (self *restoreTestBlocks) ReadSoa(ctx context.Context, root string, ns string) (uint32, error) {
+	state, err := self.store.RootState(ctx, root)
+	if err != nil {
+		return 0, err
+	}
+	if state.RestoreIncidentId != nil {
+		reloads := map[string][]string{}
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			for key, followNs := range self.follows {
+				if !self.reloaded[key] {
+					self.reloaded[key] = true
+					reloads[key] = followNs
+				}
+			}
+		}()
+		for key, followNs := range reloads {
+			host, block, _ := strings.Cut(key, "/")
+			report := &dnsservice.DnsEdgeReport{Format: dnsservice.DnsFormat, Host: host, Block: block, Ns: followNs, ServedSerial: state.RestoreSerial, ReportTime: self.clock.Now()}
+			if err := self.reports.RecordEdgeReport(ctx, root, report, self.keep); err != nil {
+				return 0, err
+			}
+			if err := self.store.RecordReloadDiff(ctx, &dnsservice.DnsReloadDiff{Root: root, ReplacedSerial: 1, Serial: state.RestoreSerial}); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return self.reader.ReadSoa(ctx, root, ns)
+}
+
+// A step over the test's stores reading the blocks.
+func (self *restoreTest) newBlocksStep(t testing.TB, blocks *restoreTestBlocks, edgeReports dnsservice.DnsEdgeReportStore) *dnsservice.RestoreStep {
+	t.Helper()
+	step, err := dnsservice.NewRestoreStep(self.settings, &dnsservice.RestoreStepDeps{
+		Store:       self.store,
+		Restore:     self.restore,
+		SoaReader:   blocks,
+		EdgeReports: edgeReports,
+		Clock:       self.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return step
+}
+
+// restore_serial lands above every block's served serial, one behind no NS and one silent included; an NS
+// with a silent block behind it is stopped though its other blocks answer, and once every block behind it
+// serves restore_serial a rerun starts it.
+func TestRestoreLandsAboveEveryBlockAndStopsAnNsWithASilentOne(t *testing.T) {
+	test := newRestoreTest(t)
+	dumped := test.writeMany(t, 3)
+	test.takeDump(t)
+	test.loseAndLoad(t)
+	blocks := newRestoreTestBlocks(test)
+	// edge-a's g2 last reported a while ago and is silent now
+	blocks.report(t, "edge-a", "g2", dumped+5, "ns1")
+	test.clock.Advance(time.Duration(test.settings.Api.EdgeReportFreshSeconds+1) * time.Second)
+	blocks.report(t, "edge-a", "g1", dumped+5, "ns1")
+	blocks.report(t, "edge-b", "g1", dumped+4, "ns2")
+	// a block behind no NS, the furthest ahead
+	blocks.report(t, "edge-c", "g1", dumped+9)
+	blocks.follow("edge-a", "g1", "ns1")
+	blocks.follow("edge-b", "g1", "ns2")
+	test.step = test.newBlocksStep(t, blocks, blocks.reports)
+	incidentId := sidecar.NewId()
+	progress := test.run(t, incidentId)
+	if want := dumped + 9 + dnsservice.DnsRestoreSerialJump; progress.RestoreSerial != want || !progress.Done {
+		t.Fatalf("progress %+v, want serial %d", progress, want)
+	}
+	if !slices.Equal(progress.StoppedNs, []string{"ns1"}) {
+		t.Fatalf("stopped %v, want ns1 for its silent block", progress.StoppedNs)
+	}
+	// g2 reloads too: every block behind ns1 serves restore_serial, and a rerun starts it
+	blocks.report(t, "edge-a", "g2", progress.RestoreSerial, "ns1")
+	again := test.run(t, incidentId)
+	if len(again.StoppedNs) != 0 {
+		t.Errorf("still stopped %v", again.StoppedNs)
+	}
+	if stopped, _ := test.restore.StoppedNs(t.Context(), edgeTestRoot); len(stopped) != 0 {
+		t.Errorf("dns_ns still holds %v", stopped)
+	}
+}
+
+// A restore whose blocks' reports do not read ends before its transaction, which a rerun then takes, since a
+// block left above restore_serial would never reload.
+func TestRestoreEndsBeforeItsTransactionWhenTheReportsDoNotRead(t *testing.T) {
+	test := newRestoreTest(t)
+	dumped := test.writeMany(t, 2)
+	test.takeDump(t)
+	test.loseAndLoad(t)
+	blocks := newRestoreTestBlocks(test)
+	blocks.report(t, "edge-a", "g1", dumped+2, "ns1")
+	blocks.report(t, "edge-b", "g1", dumped+2, "ns2")
+	blocks.follow("edge-a", "g1", "ns1")
+	blocks.follow("edge-b", "g1", "ns2")
+	faults := sidecartest.NewFaultQueue()
+	failing := sidecartest.NewFakeDnsEdgeReportStore(faults)
+	if _, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHost, KeyPrefix: sidecartest.FaultDnsEdgeReports, Result: sidecartest.FailBeforeApply}); err != nil {
+		t.Fatal(err)
+	}
+	test.step = test.newBlocksStep(t, blocks, failing)
+	if _, err := test.step.Run(t.Context(), edgeTestRoot, sidecar.NewId()); err == nil {
+		t.Fatal("a step whose reports did not read ran on")
+	}
+	if state := test.state(t); state.RestoreIncidentId != nil || !state.Restoring {
+		t.Fatalf("the transaction ran: %+v", state)
+	}
+	test.step = test.newBlocksStep(t, blocks, blocks.reports)
+	progress := test.run(t, sidecar.NewId())
+	if want := dumped + 2 + dnsservice.DnsRestoreSerialJump; progress.RestoreSerial != want || !progress.Done {
+		t.Errorf("the rerun %+v, want serial %d", progress, want)
 	}
 }

@@ -95,19 +95,24 @@ func TestDirectPathOnASidecarFailsClosed(t *testing.T) {
 	if refused, ok := err.(*InferError); !ok || refused.Code != InferErrorModelRefused || refused.Reason != InferRefusedRulePolicy {
 		t.Fatalf("with the gate lapsed: %v", err)
 	}
-	// with the gate open, no provider's half has landed in this build
+	// with the gate open, a provider no half serves is refused
 	path.gate = testDirectOpenGate{}
 	path.salts = testDirectFixedSalts{}
+	SetInferDirectPathHalvesForTest(path, map[string]InferProviderHalfConstructor{})
 	err = path.Infer(context.Background(), call, emit)
 	if InferErrorCodeOf(err) != InferErrorModelRefused || !strings.Contains(err.Error(), "reaches no provider") {
 		t.Fatalf("with no half: %v", err)
 	}
-	// with a half, FETCH's egress has not landed: no window opens, so nothing reaches the broker or the provider
-	SetInferDirectPathHalvesForTest(path, map[string]InferProviderHalfConstructor{
-		"engy": func(settings *InferSettings) (InferProviderHalf, error) { return testDirectBareHalf{}, nil },
-	})
-	err = path.Infer(context.Background(), call, emit)
-	if InferErrorCodeOf(err) != InferErrorCapacity || !strings.Contains(err.Error(), "no egress") {
-		t.Fatalf("with no egress: %v", err)
+	// with a half, the bare one and this build's own engy half (PROV-M12-02) alike, FETCH's egress has not landed: no
+	// window opens, so nothing reaches the broker or the provider
+	for _, halves := range []map[string]InferProviderHalfConstructor{
+		{"engy": func(settings *InferSettings) (InferProviderHalf, error) { return testDirectBareHalf{}, nil }},
+		inferProviderHalfRegistrations,
+	} {
+		SetInferDirectPathHalvesForTest(path, halves)
+		err = path.Infer(context.Background(), call, emit)
+		if InferErrorCodeOf(err) != InferErrorCapacity || !strings.Contains(err.Error(), "no egress") {
+			t.Fatalf("with no egress: %v", err)
+		}
 	}
 }

@@ -66,8 +66,12 @@ type ComputeProviderArgs struct {
 	Credentials func() ([]byte, error)
 	// What reaches the provider's API: the deployment's, or a test's pointed at a fake provider.
 	HttpClient *http.Client
-	Clock      sidecar.Clock
-	Log        sidecar.Logger
+	// K_P's signer, GAMMA's, for the btauth/1 requests an adapter makes of its provider under URnetwork's account
+	// (engy's usage lookups, SayGM's balance): the engine's HotkeySigner, nil where it has none, which refuses each such
+	// request.
+	HotkeySigner ComputeHotkeySigner
+	Clock        sidecar.Clock
+	Log          sidecar.Logger
 }
 
 // Builds one provider's adapter for one registry.
@@ -114,6 +118,8 @@ type ComputeProviderRegistryArgs struct {
 	// What adapters reach their providers with. nil: a client of the standard transport, each call bounded by its
 	// context alone.
 	HttpClient *http.Client
+	// K_P's signer, which each adapter's own btauth/1 requests go through. nil gives every adapter none.
+	HotkeySigner ComputeHotkeySigner
 	// nil: the wall clock.
 	Clock sidecar.Clock
 	// nil discards.
@@ -208,9 +214,10 @@ func NewComputeProviderRegistry(args *ComputeProviderRegistryArgs) (*ComputeProv
 			Credentials: func() ([]byte, error) {
 				return computeProviderCredentials(args.SecretFile, settings, id)
 			},
-			HttpClient: httpClient,
-			Clock:      clock,
-			Log:        log,
+			HttpClient:   httpClient,
+			HotkeySigner: args.HotkeySigner,
+			Clock:        clock,
+			Log:          log,
 		})
 		switch {
 		case err != nil:
@@ -395,11 +402,12 @@ func newComputeEngineProviderRegistry(engine *ComputeEngine) (*ComputeProviderRe
 		Db: func() (operator.Db, error) {
 			return engine.Env().Db()
 		},
-		Policy:     engine.deps.Policy,
-		SecretFile: engine.deps.SecretFile,
-		HttpClient: engine.deps.ProviderHttpClient,
-		Clock:      engine.clock,
-		Log:        engine.log,
+		Policy:       engine.deps.Policy,
+		SecretFile:   engine.deps.SecretFile,
+		HttpClient:   engine.deps.ProviderHttpClient,
+		HotkeySigner: engine.deps.HotkeySigner,
+		Clock:        engine.clock,
+		Log:          engine.log,
 	})
 }
 

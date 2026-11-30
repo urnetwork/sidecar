@@ -1,0 +1,33 @@
+{
+  "about": "SayGM's GET /v1/models as PROV-M12-03's adapter reads it (DESIGN-COMPUTE §4.4): an OpenAI-style list whose entries carry SayGM's tier, the price now (the cheapest eligible offer) and its range, whose ceiling is the list price no request passes, in integer nano-dollars per million tokens, and the reasoning levels where a model declares them. Frontier, open and confidential (-tee) models of SayGM's catalog of 2026-11-23 as the research notes record it (all_inference_providers.md §3); the list prices and the field names are the adapter's reading of that documented API, unverified against SayGM's live gateway (QD-1233). gpt-oss-20b has no price range, so its price is unbounded and the catalog leaves it out.",
+  "object": "list",
+  "data": [
+    {"id": "claude-sonnet-5-5", "object": "model", "tier": "frontier", "confidential": false, "gateway_provider": "anthropic", "context_length": 1000000, "max_output_tokens": 128000,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 1030000000, "output_ndollars_per_million": 5150000000},
+     "price_range": {"ceiling": {"input_ndollars_per_million": 2000000000, "output_ndollars_per_million": 10000000000}}, "supports_tools": true, "input_modalities": ["text", "image"]},
+    {"id": "gpt-5.5", "object": "model", "tier": "frontier", "confidential": false, "gateway_provider": "openai", "context_length": 400000, "max_output_tokens": 128000,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 2580000000, "output_ndollars_per_million": 15450000000},
+     "price_range": {"ceiling": {"input_ndollars_per_million": 5000000000, "output_ndollars_per_million": 30000000000}}, "supports_tools": true, "input_modalities": ["text", "image"]},
+    {"id": "gemini-4-neon", "object": "model", "tier": "frontier", "confidential": false, "gateway_provider": "gemini", "context_length": 1048576, "max_output_tokens": 65536,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 2470000000, "output_ndollars_per_million": 12360000000},
+     "price_range": {"ceiling": {"input_ndollars_per_million": 3000000000, "output_ndollars_per_million": 15000000000}}, "supports_tools": true, "input_modalities": ["text", "image"]},
+    {"id": "kimi-k3", "object": "model", "tier": "open", "confidential": false, "gateway_provider": "moonshot", "context_length": 262144, "max_output_tokens": 65536,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 1850000000, "output_ndollars_per_million": 9270000000},
+     "price_range": {"ceiling": {"input_ndollars_per_million": 2400000000, "output_ndollars_per_million": 12000000000}}, "supports_tools": true, "input_modalities": ["text"]},
+    {"id": "glm-5.3", "object": "model", "tier": "open", "confidential": false, "gateway_provider": "zai", "context_length": 327680, "max_output_tokens": 131072,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 970000000, "output_ndollars_per_million": 3040000000},
+     "price_range": {"ceiling": {"input_ndollars_per_million": 1200000000, "output_ndollars_per_million": 4000000000, "cached_input_ndollars_per_million": 200000000}}, "supports_tools": true, "input_modalities": ["text"]},
+    {"id": "gpt-oss-20b", "object": "model", "tier": "open", "confidential": false, "gateway_provider": "openai", "context_length": 131072,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 30000000, "output_ndollars_per_million": 150000000}, "input_modalities": ["text"]},
+    {"id": "kimi-k3-tee", "object": "model", "tier": "confidential", "confidential": true, "gateway_provider": "moonshot", "context_length": 262144, "max_output_tokens": 65536,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 2530000000, "output_ndollars_per_million": 12670000000},
+     "price_range": {"ceiling": {"input_ndollars_per_million": 3000000000, "output_ndollars_per_million": 15000000000}}, "supports_tools": true, "input_modalities": ["text"]},
+    {"id": "glm-5.2-tee", "object": "model", "tier": "confidential", "confidential": true, "gateway_provider": "zai", "context_length": 202752, "max_output_tokens": 131072,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 1370000000, "output_ndollars_per_million": 4310000000},
+     "price_range": {"ceiling": {"input_ndollars_per_million": 1600000000, "output_ndollars_per_million": 5000000000}}, "supports_tools": true, "supports_structured_output": true, "input_modalities": ["text"]},
+    {"id": "glm-5.3-flash-tee", "object": "model", "tier": "confidential", "confidential": true, "gateway_provider": "zai", "context_length": 327680, "max_output_tokens": 131072,
+     "pricing": {"basis": "cheapest_eligible_offer", "input_ndollars_per_million": 160000000, "output_ndollars_per_million": 540000000},
+     "price_range": {"ceiling": {"input_ndollars_per_million": 200000000, "output_ndollars_per_million": 700000000}},
+     "reasoning_efforts": ["low", "high", "max"], "reasoning_effort_aliases": {"medium": "low", "minimal": "low", "xhigh": "max"}, "supports_tools": true, "input_modalities": ["text"]}
+  ]
+}

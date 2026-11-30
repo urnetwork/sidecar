@@ -14,7 +14,8 @@
 //     failure, which §12.14's report and §2.8 dns-1 do not name.
 //   - POST /dns/internal/route-probes (dnsedge): a round's route probes from one edge (probe_route.go), each
 //     result taken only for the version the interface reported, by that version's probe name, and each host
-//     only among the hosts that version added.
+//     only among the hosts that version added; and, from a block that names itself, the block's own entry,
+//     kept first through DnsApiDeps.EdgeReports where the block has that store (api_edges.go).
 //
 // Judgments, each a pure function of the store's state and the block's clock (DnsMapSettings):
 //
@@ -564,7 +565,7 @@ func (self *DnsApi) validateMapReport(report *DnsCustomHostMapReport, state *Dns
 		return refuse("more than %d hosts", hostLimit)
 	}
 	for _, host := range slices.Concat(report.Added, report.Dropped) {
-		if !isDnsRouteReportName(host) {
+		if !isDnsRouteReportName(host, self.settings.Probe.NameMaxByteCount) {
 			return refuse("a host that is empty or too long")
 		}
 	}
@@ -639,13 +640,19 @@ func (self *DnsApi) serveRouteProbes(writer http.ResponseWriter, request *http.R
 		http.Error(writer, "bad request", http.StatusBadRequest)
 		return
 	}
-	report, err := DecodeDnsRouteProbeReport(body)
+	report, err := DecodeDnsRouteProbeReport(body, self.settings)
 	if err != nil {
 		self.metrics.maps.Add(1, dnsMapResultRefused)
 		http.Error(writer, "bad request", http.StatusBadRequest)
 		return
 	}
 	now := self.clock.Now()
+	// the block's own entry first (api_edges.go), so a report the map store refuses still says the block serves
+	if err := self.recordEdgeReport(request.Context(), root, report, now); err != nil {
+		self.metrics.maps.Add(1, dnsMapResultFailed)
+		dnsStoreUnavailable(writer)
+		return
+	}
 	if err := store.RecordRouteProbes(request.Context(), root, report, now); err != nil {
 		self.metrics.maps.Add(1, dnsMapResultFailed)
 		dnsStoreUnavailable(writer)

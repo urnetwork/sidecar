@@ -1,0 +1,32 @@
+{
+  "about": "engy's GET /v1/models as PROV-M12-02's adapter reads it (DESIGN-COMPUTE §4.4): an OpenAI-style list whose entries carry engy's prices in dollars per million tokens (input, cached input, output), the context window, the reasoning levels where a model lists them, tools, structured output and input modalities. The models, windows and prices are engy's catalog of 2026-11-23 as the research notes record it (all_inference_providers.md §2); the field names are the adapter's reading of that documented API, unverified against engy's live service (QD-1233). minimax-h3, priced by the second, is no chat model and is left out of the catalog.",
+  "object": "list",
+  "data": [
+    {"id": "deepseek-v4.1-flash", "object": "model", "owned_by": "engy", "context_length": 1048576, "max_output_tokens": 65536, "zdr": true,
+     "pricing": {"input": "0.06", "cached_input": "0.006", "output": "0.24"},
+     "reasoning_efforts": ["none", "low", "medium", "high", "xhigh", "max"], "supports_tools": true, "supports_structured_output": true, "input_modalities": ["text"]},
+    {"id": "deepseek-v4.1-flash-1017", "object": "model", "owned_by": "engy", "context_length": 1048576, "max_output_tokens": 65536, "zdr": true,
+     "pricing": {"input": "0.06", "cached_input": "0.006", "output": "0.24"},
+     "reasoning_efforts": ["none", "low", "medium", "high", "xhigh", "max"], "supports_tools": true, "supports_structured_output": true, "input_modalities": ["text"]},
+    {"id": "deepseek-v4-flash-0731", "object": "model", "owned_by": "engy", "context_length": 1048576, "zdr": true,
+     "pricing": {"input": 0.045, "cached_input": 0.009, "output": 0.09}, "supports_tools": true, "input_modalities": ["text"]},
+    {"id": "glm-5.2", "object": "model", "owned_by": "engy", "context_length": 262144, "max_output_tokens": 131072, "zdr": true,
+     "pricing": {"input": "0.68", "cached_input": "0.18", "output": "1.50"}, "supports_tools": true, "supports_structured_output": true, "input_modalities": ["text"], "license": "MIT"},
+    {"id": "glm-5.3", "object": "model", "owned_by": "engy", "context_length": 327680, "max_output_tokens": 131072, "zdr": true,
+     "pricing": {"input": "0.98", "cached_input": "0.18", "output": "3.08"},
+     "reasoning_efforts": ["low", "high", "xhigh", "max"], "supports_tools": true, "input_modalities": ["text", "image"]},
+    {"id": "glm-5.3-flash", "object": "model", "owned_by": "engy", "context_length": 327680, "max_output_tokens": 131072, "zdr": true,
+     "pricing": {"input": "0.135", "cached_input": "0.027", "output": "0.45"},
+     "reasoning_efforts": ["low", "high", "xhigh", "max"], "supports_tools": true, "input_modalities": ["text"]},
+    {"id": "kimi-k3", "object": "model", "owned_by": "engy", "context_length": 1113088, "max_output_tokens": 262144, "zdr": true,
+     "pricing": {"input": "1.95", "cached_input": "0.195", "output": "9.75"}, "supports_tools": true, "input_modalities": ["text", "image"]},
+    {"id": "kimi-k3.1-pro", "object": "model", "owned_by": "engy", "context_length": 1113088, "max_output_tokens": 262144, "zdr": true,
+     "pricing": {"input": "1.40", "cached_input": "0.14", "output": "7.00"}, "supports_tools": true, "input_modalities": ["text"]},
+    {"id": "qwen3.6-35b-a3b", "object": "model", "owned_by": "engy", "context_length": 208192, "max_output_tokens": 32768, "zdr": false,
+     "pricing": {"input": "0.045", "cached_input": "0.015", "output": "0.30"}, "supports_tools": true, "input_modalities": ["text"]},
+    {"id": "qwen3.8-27b", "object": "model", "owned_by": "engy", "context_length": 1001536, "max_output_tokens": 65536, "zdr": true,
+     "pricing": {"input": "0.045", "cached_input": "0.015", "output": "0.32"},
+     "reasoning_efforts": ["none", "minimal", "low", "medium", "high", "xhigh"], "supports_tools": true, "input_modalities": ["text"]},
+    {"id": "minimax-h3", "object": "model", "owned_by": "engy", "pricing": {"per_second": "0.03"}, "input_modalities": ["text", "image"]}
+  ]
+}
