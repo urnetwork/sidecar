@@ -215,7 +215,11 @@ func checkBridgeRules(rules *bridge.BridgeRules) error {
 	if err != nil {
 		return err
 	}
-	return checkBridgeRulesShares(rules)
+	err = checkBridgeRulesShares(rules)
+	if err != nil {
+		return err
+	}
+	return checkBridgeRulesComputeExits(rules)
 }
 
 // A malformed-rules error at a row.

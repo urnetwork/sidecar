@@ -156,7 +156,11 @@ message BridgeRules {
   repeated fixed32 addresses = 4; repeated BridgeRuleEntry entries = 5; repeated BridgeRuleMap maps = 6;
   repeated BridgeRuleServed served = 7; repeated BridgeRuleSubject subjects = 8; BridgeRuleEgress egress = 9;
   BridgeRuleSubject untagged = 10; repeated BridgeRuleShare shares = 11;
+  // QD-1478 (question exit-own-addresses-egress-exit-link-delegation): the compute block's exits as links, by the
+  // selector each tool's exits names, in-process as the rest; design-records folds it into §17.9's link targets.
+  repeated BridgeRuleComputeExit compute_exits = 12;
 }
+message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
   BridgeIpv4Prefix prefix = 1; BridgeRuleEntryKind kind = 2; repeated BridgeRuleLink links = 3;
 }
