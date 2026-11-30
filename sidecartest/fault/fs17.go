@@ -205,10 +205,11 @@ func fs17FetchTimesOut(actor string) *Step {
 }
 
 // A step: a call's wait for its answer, armed at the clock's now, ends unanswered: the clock moves past
-// HeadCheckTimeout once that wait is set. That instant is the call's alone, since the step before moved
-// the clock here only once the halfway try had started (fs17FetchTimesOut), so no try of HeadCheck's is
-// timed from here; the call times its wait, its Hello's first while no Hello stands, from its own reading
-// of the clock.
+// HeadCheckTimeout once that wait is set. That instant is the call's alone. The step before moved the
+// clock here only once the halfway try had started (fs17FetchTimesOut), so no try of HeadCheck's is timed
+// from here, and each sidecar's seal keeper waits only on its 5-minute grid, never 5 minutes past the
+// try's own timeout, which a keeper slow to finish a sync would once have set as the move fired it. The
+// call times its wait, its Hello's first while no Hello stands, from its own reading of the clock.
 func fs17CallTimesOut(actor string) *Step {
 	return &Step{Actor: actor, Action: func(ctx context.Context, net *Net) error {
 		at := net.Clock().Now().Add(fs17Settings.HeadCheckTimeout)
