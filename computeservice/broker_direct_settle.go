@@ -25,10 +25,12 @@
 //	             ledger charges it never past the call's budget reservation and books the excess absorbed (§9.7,
 //	             Q-BAL-16's (b), QD-1260), and the answer carries the whole charge, the part charged and what
 //	             URnetwork covered, which the device's usage event shows
-//	mismatch     a served model the policy does not map to the declared entry: one the provider lists in a newer
-//	             catalog version and not in the call's is its substitution, never the network's; any other alarms
-//	             and flags the network through BAL, which refuses its direct calls after a review or a second in 30
-//	             days (§9.11), never its enclaves or TEE calls
+//	mismatch     BAL's ComputeDirectJudge reads the served model against the ids the policy maps to the declared
+//	             entry (its provider id and the aliases its gate recorded) and the provider's list as the call's
+//	             catalog version holds it: an id that list does not hold, one the provider listed after the call
+//	             was admitted, is its substitution, alarmed and never the network's; one it holds alarms and flags
+//	             the network through BAL (ComputeDirectMismatch), which refuses its direct calls after a review or a
+//	             second in 30 days (§9.11), never its enclaves or TEE calls
 //	receipts     a settled call whose provider's account (its receipt, or its usage record) fails the policy's rule,
 //	             a served model the entry does not map to or zero retention not shown where the map requires it,
 //	             alarms, and counts against the provider's UTC day, each network's at most
@@ -41,9 +43,10 @@
 // Nothing here logs or meters a hash, a nonce, a tag or a receipt's content beyond the served model and its counts
 // (compute-1, IC-13): a log line names the provider, a metric its slug.
 //
-// BAL's direct settlement, mismatch flags and refusal of a flagged network (BAL-M12-21) have not landed: the ledger
-// over an Env answers model.ErrComputeHoldPathUnbuilt for each, so every call stays pending, uncharged, and is released
-// at no charge after 24 hours by compute_op_recover, as no call is admitted before then either (broker_authorize.go).
+// BAL's ledger (BAL-M12-21) settles, caps and flags: ComputeSettle on the direct path, ComputeDirectMismatch and
+// ComputeDirectAllowed. Its mismatch record waits on question bal-m12-21-direct-mismatch-row: until a database holds
+// it, a flag is not kept (model.ErrComputeDirectMismatchUnkept, which alarms here), nothing refuses a network, and BAL's
+// hold admits no direct call whose lie URnetwork could absorb.
 //
 // Safe for concurrent use: a settlement's state is its own call's, every shared step is one Redis call or the ledger's
 // conditional move, and two settlements of one call meet the ledger's state, so it is charged once and its flags and
@@ -119,9 +122,8 @@ type ComputeDirectSettleLedger interface {
 	DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error)
 }
 
-// See ComputeDirectSettleLedger: controller.ComputeSettle on the direct path, whose cap at the reservation and absorbed
-// excess are BAL-M12-21's rules; until they land the ledger refuses the path (model.ErrComputeHoldPathUnbuilt), never
-// settles it some other way.
+// See ComputeDirectSettleLedger: controller.ComputeSettle on the direct path, which cuts the whole charge to the call's
+// budget reservation and keeps the rest as absorbed (BAL-M12-21).
 func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *ComputeDirectSettleRequest) (*ComputeDirectSettleAnswer, error) {
 	answer, err := controller.ComputeSettle(self.env, ctx, self.settings, &controller.ComputeSettleRequest{
 		NetworkId: request.NetworkId,
@@ -146,14 +148,23 @@ func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *C
 	return result, nil
 }
 
-// See ComputeDirectSettleLedger: BAL-M12-21's ComputeDirectMismatch, not landed.
+// See ComputeDirectSettleLedger: controller.ComputeDirectMismatch, once a call. Where the database holds no mismatch
+// record yet, model.ErrComputeDirectMismatchUnkept, which the settlement alarms on.
 func (self *envComputeDirectLedger) FlagMismatch(ctx context.Context, mismatch *ComputeDirectMismatch) error {
-	return model.ErrComputeHoldPathUnbuilt
+	_, err := controller.ComputeDirectMismatch(self.env, ctx, self.settings, &controller.ComputeDirectMismatchReport{
+		NetworkId:     mismatch.NetworkId,
+		OpKey:         mismatch.OpKey,
+		Provider:      int16(mismatch.Provider),
+		CatalogId:     mismatch.CatalogId,
+		ServedModelId: mismatch.ServedModelId,
+		Time:          mismatch.Time,
+	})
+	return err
 }
 
-// See ComputeDirectSettleLedger: BAL-M12-21's ComputeDirectAllowed, not landed, so no direct call is admitted.
+// See ComputeDirectSettleLedger: controller.ComputeDirectAllowed.
 func (self *envComputeDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error) {
-	return false, model.ErrComputeHoldPathUnbuilt
+	return controller.ComputeDirectAllowed(self.env, ctx, self.settings, networkId)
 }
 
 // Where a settlement reaches a provider's adapter for work under way: the registry's Reachable, which serves a
@@ -302,12 +313,13 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 	// the declared entry's ids and aliases, as the newest verified policy pins them: none where it pins none, so every
 	// served model is then no alias of the declared one
 	target, _ := adapter.DirectTarget(name.Model)
-	declared := target != nil && computeDirectServedIsDeclared(target, usage.ModelId)
 	versions, err := self.versions(ctx)
 	if err != nil {
 		return self.pendingResult(), nil
 	}
 	callVersion := computeDirectVersion(versions, record.CatalogVersion)
+	served := controller.ComputeDirectJudge(usage.ModelId, computeDirectDeclaredIds(target), computeDirectListedIds(callVersion, call.provider))
+	declared := served == controller.ComputeDirectServedDeclared
 	entry := (*protocol.InferCatalogModel)(nil)
 	if callVersion != nil {
 		if declared {
@@ -376,23 +388,18 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 	self.forget(ctx, flights, call, networkId, requestId)
 	if answer.State == controller.ComputeSettleSettled {
 		// once, by the delivery that settled it
-		self.judge(ctx, flights, call, usage, target, declared, versions, callVersion, networkId, opKey, now)
+		self.judge(ctx, flights, call, usage, target, served, networkId, opKey, now)
 	}
 	return result, nil
 }
 
 // The mismatch and the receipt rule of a call just settled (see the file header).
 func (self *computeDirectSettler) judge(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, usage *ComputeUsage,
-	target *ComputeDirectTarget, declared bool, versions []*ComputeCatalogVersion, callVersion *ComputeCatalogVersion,
-	networkId sidecar.Id, opKey sidecar.Id, now time.Time) {
+	target *ComputeDirectTarget, served controller.ComputeDirectServed, networkId sidecar.Id, opKey sidecar.Id, now time.Time) {
 	failed := false
-	if !declared {
+	if served != controller.ComputeDirectServedDeclared {
 		failed = true
-		substituted := callVersion != nil && computeDirectVersionEntryById(callVersion, call.provider, usage.ModelId) == nil &&
-			slices.ContainsFunc(versions, func(version *ComputeCatalogVersion) bool {
-				return callVersion.Version < version.Version && computeDirectVersionEntryById(version, call.provider, usage.ModelId) != nil
-			})
-		if substituted {
+		if served == controller.ComputeDirectServedSubstitution {
 			// an id the provider listed after the call was admitted: its substitution, never the network's (§9.7)
 			self.alarm("direct_substitution", "%s served a model it listed after a direct call was admitted", call.provider)
 		} else {
@@ -627,10 +634,29 @@ func (self *computeDirectFlights) listCalls(ctx context.Context, key string, max
 	return nonces, nonceRecords, nil
 }
 
-// Whether servedId is one the policy maps to the declared entry: the provider's own id for it, or an alias its gate
-// recorded, prefixed forms among them (§6.6).
-func computeDirectServedIsDeclared(target *ComputeDirectTarget, servedId string) bool {
-	return servedId != "" && (servedId == target.ProviderModelId || slices.Contains(target.Aliases, servedId))
+// The ids the policy maps to the declared entry: the provider's own id for it and the aliases its gate recorded,
+// prefixed forms among them (§6.6); none for no target.
+func computeDirectDeclaredIds(target *ComputeDirectTarget) []string {
+	if target == nil || target.ProviderModelId == "" {
+		return nil
+	}
+	return append([]string{target.ProviderModelId}, target.Aliases...)
+}
+
+// The provider's direct models as version lists them, by the provider's own ids: its list as of the call's admission,
+// as far as the catalog holds it; none for no version.
+func computeDirectListedIds(version *ComputeCatalogVersion, provider ComputeProviderId) []string {
+	if version == nil {
+		return nil
+	}
+	ids := []string{}
+	for _, entry := range version.Answer.GetModels() {
+		if entry.GetKind() == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && entry.GetProvider() == string(provider) &&
+			entry.GetProviderModelId() != "" {
+			ids = append(ids, entry.GetProviderModelId())
+		}
+	}
+	return ids
 }
 
 // The version of number among versions, nil for none.
