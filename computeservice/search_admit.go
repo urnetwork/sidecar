@@ -40,10 +40,10 @@
 // pass through as bytes. No line is written per authorization (the route is NoLog): urnetwork_compute_search_
 // authorizations_total{outcome} and the guard's per-route counters count them (§14.2's Logs, IC-13).
 //
-// Until their parts land, each seam fails closed: the ledger's search hold path (BAL-M13-02) refuses, so every search
-// answers capacity; the clause's projection flag (BAL-M13-03) reads not accepted, so every search answers search_off;
-// with no signer client (SRCH-M13-03's signer and the block's vault file) or no {cmpa} instance and its persistence
-// reader (CSRV's host), every search answers capacity.
+// Until their parts land, each seam fails closed: the clause's projection flag (BAL-M13-03) reads not accepted, so
+// every search answers search_off; with no signer client (SRCH-M13-03's signer and the block's vault file) or no {cmpa}
+// instance and its persistence reader (CSRV's host), every search answers capacity. A ledger that cannot reach its
+// stores answers capacity too.
 
 package computeservice
 
