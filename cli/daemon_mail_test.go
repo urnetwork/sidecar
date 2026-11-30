@@ -1,7 +1,10 @@
 // The Burner methods against a fake daemon (daemon_mail.go, cmd_id.go's groups): coverage and people answer any
 // control call; every vault method and mail.codes refuse an unconfirmed call or a hook session and reach nothing, and
 // answer a confirmed one with the person's fields and never a TOTP secret; vault.put changes only what it names; and
-// id.group_rm is a Confirm method that ur id group-rm reaches only after a yes on the terminal.
+// id.group_rm is a Confirm method that ur id group-rm reaches only after a yes on the terminal. The inbox methods:
+// mail.list and mail.read taint the caller's runs, by the pid the system reports, before outside mail goes out, and
+// answer none to a caller whose process is not known or whose taint fails; mail.unread is a plain read; and mail.flags
+// is a Confirm method that names each message by its id and reaches the core with what changes.
 
 package main
 
@@ -10,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -399,5 +403,231 @@ func TestUrIdGroupCreateTakesADisplayName(t *testing.T) {
 	}
 	if strings.Join(target.client.groups, ",") != "cabin,family" || strings.Join(target.client.displayNames, ",") != "Cabin trip,family" {
 		t.Errorf("groups %v named %v", target.client.groups, target.client.displayNames)
+	}
+}
+
+// A MailClient with the inbox calls, as a test sets it: what each answers, and what it was asked.
+type testUrMailInboxClient struct {
+	testUrMailClient
+	inboxLock  sync.Mutex
+	page       *sidecar.MailInboxPage
+	read       *sidecar.MailInboxRead
+	unread     *sidecar.MailInboxUnread
+	selections []*sidecar.MailInboxSelect
+	lists      []*sidecar.MailListArgs
+	reads      []sidecar.MailMessageRef
+	flagRefs   [][]sidecar.MailMessageRef
+	flags      []*sidecar.MailInboxFlags
+}
+
+func (self *testUrMailInboxClient) ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.selections = append(self.selections, selection)
+	self.lists = append(self.lists, args)
+	return self.page, nil
+}
+
+func (self *testUrMailInboxClient) ReadMessage(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailInboxRead, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	return self.read, nil
+}
+
+func (self *testUrMailInboxClient) Unread(ctx context.Context) (*sidecar.MailInboxUnread, error) {
+	return self.unread, nil
+}
+
+func (self *testUrMailInboxClient) SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.flagRefs = append(self.flagRefs, refs)
+	self.flags = append(self.flags, flags)
+	return &sidecar.MailInboxFlagsResult{Taught: 1}, nil
+}
+
+// A daemon target whose network's mail has the inbox calls, and which records each taint it is asked.
+type testUrMailInboxTarget struct {
+	testUrDaemonTarget
+	client   *testUrMailInboxClient
+	taintErr error
+	taints   []string
+	pids     []int
+}
+
+func (self *testUrMailInboxTarget) mailClient(network string) (urMailClient, error) {
+	return self.client, nil
+}
+
+func (self *testUrMailInboxTarget) taintMailCaller(ctx context.Context, network string, pid int) error {
+	self.taints = append(self.taints, network)
+	self.pids = append(self.pids, pid)
+	return self.taintErr
+}
+
+// A message of the test month as a list names it, from outside or a member's.
+func testUrMailInboxMessage(n byte, trust sidecar.MailTrust) *sidecar.MailInboxMessage {
+	ref := sidecar.MailMessageRef{Month: 202611, Id: sidecar.Id{0x4d, n}}
+	return &sidecar.MailInboxMessage{
+		Id: ref.String(), RepoId: sidecar.Id{0x51}, Address: "bo@acme.root.example", AddressKind: "id", From: "Ada <ada@sender.example>",
+		Subject: "a synthetic subject", Labels: []string{}, Trust: string(trust), TlsLabel: "opportunistic", Code: "482913",
+	}
+}
+
+// mail.list and mail.read taint the caller's runs by the pid the system reports before outside mail goes out, and a
+// member's mail alone taints nothing; a failed taint answers nothing of the mail; the list's folder, selection, cursor
+// and limit reach the core as sent, and a folder or cursor out of shape is refused before it.
+func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
+	outside := testUrMailInboxMessage(1, sidecar.MailTrustUntrusted)
+	member := testUrMailInboxMessage(2, sidecar.MailTrustMember)
+	client := &testUrMailInboxClient{
+		page: &sidecar.MailInboxPage{Messages: []*sidecar.MailInboxMessage{member}},
+		read: &sidecar.MailInboxRead{MailInboxMessage: *outside, Text: "a synthetic text", TlsStatement: "Opportunistic: a synthetic statement"},
+	}
+	target := &testUrMailInboxTarget{client: client}
+	daemon := startTestControlDaemon(t, target, nil)
+	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
+	ctx := context.Background()
+
+	page := &sidecar.MailInboxPage{}
+	cursor := sidecar.MailListCursorText(&sidecar.MailListCursor{Time: 1794312000010, Id: sidecar.Id{0x4d, 9}})
+	params := map[string]any{"network": "acme", "folder": "spam", "burner_labels": []string{"otter-4821"}, "cursor": cursor, "limit": 20}
+	if err := control.Call(ctx, urMethodMailList, params, false, page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].Id != member.Id || len(target.taints) != 0 {
+		t.Fatalf("a member's page %+v, taints %v", page, target.taints)
+	}
+	args, selection := client.lists[0], client.selections[0]
+	if args.Folder != sidecar.MailFolderSpam || args.Limit != 20 || args.After == nil || args.After.Id != (sidecar.Id{0x4d, 9}) ||
+		len(selection.BurnerLabels) != 1 || selection.BurnerLabels[0] != "otter-4821" || selection.Inboxes || len(selection.Addresses) != 0 {
+		t.Errorf("the list asked %+v of %+v", args, selection)
+	}
+
+	client.page = &sidecar.MailInboxPage{Messages: []*sidecar.MailInboxMessage{member, outside}}
+	if err := control.Call(ctx, urMethodMailList, map[string]any{"network": "acme", "inboxes": true}, false, page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 2 || len(target.taints) != 1 || target.taints[0] != "acme" || target.pids[0] != os.Getpid() {
+		t.Fatalf("an outside page %d messages, taints %v by %v", len(page.Messages), target.taints, target.pids)
+	}
+	read := &urMailReadReply{}
+	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": outside.Id}, false, read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Message == nil || read.Message.Text != "a synthetic text" || read.Message.Code != "482913" || len(target.taints) != 2 ||
+		len(client.reads) != 1 || client.reads[0].String() != outside.Id {
+		t.Fatalf("the read %+v, taints %v, reads %v", read.Message, target.taints, client.reads)
+	}
+
+	// a taint that fails answers nothing of the mail
+	target.taintErr = errors.New("the run store is away")
+	for _, call := range []struct {
+		method string
+		params map[string]any
+	}{{method: urMethodMailList}, {method: urMethodMailRead, params: map[string]any{"id": outside.Id}}} {
+		raw := json.RawMessage{}
+		if err := control.Call(ctx, call.method, call.params, false, &raw); err == nil || strings.Contains(string(raw), "a synthetic") {
+			t.Errorf("%s with its taint failing answered %s, %v", call.method, raw, err)
+		}
+	}
+	for _, params := range []map[string]any{
+		{"folder": "archive"}, {"folder": "label"}, {"cursor": "not a cursor"}, {"limit": -1}, {"shadow": true},
+	} {
+		if err := control.Call(ctx, urMethodMailList, params, false, &json.RawMessage{}); err == nil {
+			t.Errorf("a list of %v answered", params)
+		}
+	}
+	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 2 {
+		t.Errorf("a read of no id: %v, %d reads", err, len(client.reads))
+	}
+}
+
+// A caller whose process the system did not report gets no outside mail, from a list or a read.
+func TestUrMailInboxAnswersNoOutsideMailToAnUnknownCaller(t *testing.T) {
+	outside := testUrMailInboxMessage(1, sidecar.MailTrustUntrusted)
+	client := &testUrMailInboxClient{
+		page: &sidecar.MailInboxPage{Messages: []*sidecar.MailInboxMessage{outside}},
+		read: &sidecar.MailInboxRead{MailInboxMessage: *outside},
+	}
+	target := &testUrMailInboxTarget{client: client}
+	methods := map[string]*sidecar.DaemonMethod{}
+	for _, method := range urMailInboxMethods(target) {
+		methods[method.Name] = method
+	}
+	for _, call := range []*sidecar.DaemonCall{
+		{Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}},
+		{},
+	} {
+		if _, err := methods[urMethodMailList].Handler(context.Background(), call); !errors.Is(err, errUrMailCallerUnread) {
+			t.Errorf("a list to an unknown caller: %v", err)
+		}
+		readCall := *call
+		readCall.Params = json.RawMessage(`{"id":"` + outside.Id + `"}`)
+		if _, err := methods[urMethodMailRead].Handler(context.Background(), &readCall); !errors.Is(err, errUrMailCallerUnread) {
+			t.Errorf("a read to an unknown caller: %v", err)
+		}
+	}
+	if len(target.taints) != 0 {
+		t.Errorf("an unknown caller was tainted by %v", target.pids)
+	}
+}
+
+// mail.flags refuses an unconfirmed call and a hook session, reaching nothing; a confirmed one names each message by
+// its id and reaches the core with exactly what changes; an id out of shape is refused before the core. mail.unread
+// answers any control call.
+func TestUrMailFlagsTakeOnlyAConfirmedCall(t *testing.T) {
+	client := &testUrMailInboxClient{unread: &sidecar.MailInboxUnread{Inboxes: 3, Complete: true, Addresses: []*sidecar.MailInboxUnreadAddress{{Address: "bo@acme.root.example", Kind: "id", Unread: 3}}}}
+	target := &testUrMailInboxTarget{client: client}
+	daemon := startTestControlDaemon(t, target, nil)
+	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
+	hook := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeHook)
+	ctx := context.Background()
+	first, second := testUrMailInboxMessage(1, sidecar.MailTrustUntrusted).Id, testUrMailInboxMessage(2, sidecar.MailTrustUntrusted).Id
+	params := map[string]any{"ids": []string{first, second}, "seen": true, "verdict": sidecar.MailInboxVerdictNotSpam}
+	for name, session := range map[string]*sidecar.DaemonClient{"unconfirmed": control, "hook": hook} {
+		var refusal *sidecar.DaemonRpcError
+		if err := session.Call(ctx, urMethodMailFlags, params, name == "hook", &json.RawMessage{}); !errors.As(err, &refusal) ||
+			refusal.Code != sidecar.DaemonRpcConfirmationRequired {
+			t.Errorf("%s mail.flags answered %v", name, err)
+		}
+	}
+	if len(client.flags) != 0 {
+		t.Fatalf("a refused mail.flags reached the core %d times", len(client.flags))
+	}
+	result := &sidecar.MailInboxFlagsResult{}
+	if err := control.Call(ctx, urMethodMailFlags, params, true, result); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.flags) != 1 || result.Taught != 1 {
+		t.Fatalf("the confirmed mail.flags reached %d, answered %+v", len(client.flags), result)
+	}
+	flags, refs := client.flags[0], client.flagRefs[0]
+	if flags.Seen == nil || !*flags.Seen || flags.Flagged != nil || flags.Trash != nil || flags.Verdict != sidecar.MailInboxVerdictNotSpam ||
+		len(refs) != 2 || refs[0].String() != first || refs[1].String() != second {
+		t.Errorf("the change %+v of %v", flags, refs)
+	}
+	if err := control.Call(ctx, urMethodMailFlags, map[string]any{"ids": []string{"202611"}, "seen": true}, true, &json.RawMessage{}); err == nil || len(client.flags) != 1 {
+		t.Errorf("an id out of shape: %v", err)
+	}
+	unread := &sidecar.MailInboxUnread{}
+	if err := control.Call(ctx, urMethodMailUnread, nil, false, unread); err != nil {
+		t.Fatal(err)
+	}
+	if unread.Inboxes != 3 || !unread.Complete || len(unread.Addresses) != 1 || len(target.taints) != 0 {
+		t.Errorf("unread %+v, taints %v", unread, target.taints)
+	}
+	for _, method := range urMailInboxMethods(target) {
+		if method.Confirm != (method.Name == urMethodMailFlags) {
+			t.Errorf("%s Confirm %v", method.Name, method.Confirm)
+		}
+	}
+	// a daemon whose mail predates the calls says so
+	plain := &testUrMailTarget{client: &testUrMailClient{}}
+	plainDaemon := startTestControlDaemon(t, plain, nil)
+	if err := dialTestUrMailDaemon(t, plainDaemon, sidecar.DaemonModeControl).Call(ctx, urMethodMailUnread, nil, false, &json.RawMessage{}); err == nil ||
+		!strings.Contains(err.Error(), errUrMailInboxUnsupported.Error()) {
+		t.Errorf("a mail with no inbox calls: %v", err)
 	}
 }
