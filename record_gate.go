@@ -16,9 +16,13 @@
 //	   where this run is tainted
 //	4  none: the request found or filed (ApprovalRouter), the template's in the action's place where the action asks
 //	   one (SidecarAction.Template; owner decision 613), then ApprovalHarnessEvidence asked for a harness decision on
-//	   it (MCP-M3-10); none answers *ApprovalPendingError with the request's id
+//	   it (MCP-M3-10); none answers *ApprovalPendingError with the request's id. Before a taint-driven request whose
+//	   action asks auto is filed, ApprovalAutoEvidence decides it (DESIGN-COMPUTE §27.9; SAFE-M13-09,
+//	   record_gate_auto.go): an allow keeps the channel-4 decision and files request and decision together, which the
+//	   spend then takes; an ask files the request for the person as before
 //	5  §16.6's spend steps (record_gate_spend.go): the approval's mutex, spendable, the step 3 refusals, the Reserve's
-//	   fsync, the effect under effect_key, the Outcome, the use's approval_use entry
+//	   fsync, the effect under effect_key, the Outcome, the use's approval_use entry; for kinds 23 to 27 a channel-4
+//	   decision the ledger keeps spends only once the log holds it and its request (IC-22's record before the effect)
 //
 // A request whose newest decision for this action denies, or that an approver cancelled, refuses rather than filing
 // again, so a person's no stops the agent instead of asking again, and so does one for the template an action asks.
@@ -81,6 +85,9 @@ type ApprovalGateArgs struct {
 	Grants ApprovalStandingGrants
 	// nil: no harness evidence, so a member with no other device or presence key waits for one
 	Harness ApprovalHarnessEvidence
+	// nil: no automatic decision, so every taint-driven request is filed for the person, as before DESIGN-COMPUTE's
+	// CO-40 (SAFE-M13-09)
+	Auto ApprovalAutoEvidence
 	// Each kind's registered Lookup (Sidecar.RegisterEffectLookup); nil, or nil for a kind, refuses it before its
 	// Reserve.
 	Lookups func(kind SidecarActionKind) SidecarEffectLookup
@@ -93,9 +100,12 @@ type ApprovalGate struct {
 	router  *ApprovalRouter
 	grants  ApprovalStandingGrants
 	harness ApprovalHarnessEvidence
+	auto    ApprovalAutoEvidence
 	lookups func(kind SidecarActionKind) SidecarEffectLookup
 	log     Logger
 	flights *approvalFlights
+	// one automatic decision per request at a time (record_gate_auto.go)
+	autoFlights *approvalAutoFlights
 }
 
 var _ SidecarGate = (*ApprovalGate)(nil)
@@ -111,16 +121,23 @@ func NewApprovalGate(args *ApprovalArgs, inbox *ApprovalInbox, router *ApprovalR
 	if gateArgs == nil {
 		gateArgs = &ApprovalGateArgs{}
 	}
-	return &ApprovalGate{
-		args:    args,
-		inbox:   inbox,
-		router:  router,
-		grants:  gateArgs.Grants,
-		harness: gateArgs.Harness,
-		lookups: gateArgs.Lookups,
-		log:     loggerOrDefault(args.Log),
-		flights: newApprovalFlights(),
-	}, nil
+	gate := &ApprovalGate{
+		args:        args,
+		inbox:       inbox,
+		router:      router,
+		grants:      gateArgs.Grants,
+		harness:     gateArgs.Harness,
+		auto:        gateArgs.Auto,
+		lookups:     gateArgs.Lookups,
+		log:         loggerOrDefault(args.Log),
+		flights:     newApprovalFlights(),
+		autoFlights: newApprovalAutoFlights(),
+	}
+	if gate.auto != nil {
+		// a person's decline ends auto in its run (§27.8); the inbox is the gate's own, so the callback lives as long
+		inbox.AddUpdateCallback(gate.autoNoteDecline)
+	}
+	return gate, nil
 }
 
 // The gate's inbox, whose Receive and ReceiveCancel take what the record's hints deliver.
@@ -209,6 +226,12 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		// its uses are the actions that fall inside it: spent here, it would take a use for no action
 		return fmt.Errorf("%w: approval %s", ErrApprovalTemplateUse, approvalId)
 	}
+	if approvalAutoKind(action.Kind) {
+		// a channel-4 decision spends only once the log holds it and its request (record_gate_auto.go)
+		if err := self.fileAutoOwed(approvalId); err != nil {
+			return err
+		}
+	}
 
 	// 5: the spend
 	return self.spend(ctx, action, stored, approvalId, tainted)
@@ -262,6 +285,16 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 			return Id{}, err
 		}
 		if found {
+			return approvalId, nil
+		}
+	}
+	if self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
+		// DESIGN-COMPUTE §27.9: the device's classifier decides first; an ask files below for the person
+		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted)
+		if err != nil {
+			return Id{}, err
+		}
+		if decided {
 			return approvalId, nil
 		}
 	}
@@ -380,6 +413,8 @@ type ApprovalGateSources struct {
 	Grants ApprovalStandingGrants
 	// MCP-M3-10's harness evidence; nil for none.
 	Harness ApprovalHarnessEvidence
+	// SAFE-M13-09's automatic decision (SafetyAutoApprover); nil files every taint-driven request for the person.
+	Auto ApprovalAutoEvidence
 }
 
 // The requester's approval arguments over this sidecar's own state: its identity, its network's ledger and record, its
@@ -457,6 +492,7 @@ func (self *Sidecar) installApprovalGate(sources *ApprovalGateSources, onlyIfAbs
 	gate, err := NewApprovalGate(args, inbox, router, &ApprovalGateArgs{
 		Grants:  sources.Grants,
 		Harness: sources.Harness,
+		Auto:    sources.Auto,
 		Lookups: self.effectLookup,
 	})
 	if err != nil {

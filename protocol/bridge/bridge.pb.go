@@ -961,7 +961,8 @@ type BridgeRules struct {
 	//   member_id or client_ids: what an sdk provider before C16 gives a
 	//   sealed subject no row binds; unset, such a subject holds no rows
 	//   (bridge-m4-09-other-client-rows, DESIGN-DETAILS 12.2.2)
-	Shares        []*BridgeRuleShare `protobuf:"bytes,11,rep,name=shares,proto3" json:"shares,omitempty"` // the shares this host serves, X's side (§17.9; DESIGN-DETAILS 12.2.2)
+	Shares        []*BridgeRuleShare       `protobuf:"bytes,11,rep,name=shares,proto3" json:"shares,omitempty"`                                 // the shares this host serves, X's side (§17.9; DESIGN-DETAILS 12.2.2)
+	ComputeExits  []*BridgeRuleComputeExit `protobuf:"bytes,12,rep,name=compute_exits,json=computeExits,proto3" json:"compute_exits,omitempty"` // the exits the network's compute block names, which this
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1073,6 +1074,70 @@ func (x *BridgeRules) GetShares() []*BridgeRuleShare {
 	return nil
 }
 
+func (x *BridgeRules) GetComputeExits() []*BridgeRuleComputeExit {
+	if x != nil {
+		return x.ComputeExits
+	}
+	return nil
+}
+
+// The exits one exit selector of the network's compute block resolves to (DESIGN-COMPUTE §16.4's fetch, connect and
+// calendar under exits; QD-1478), as egress resolves a spec's exits: each standing sidecar the selector names, other
+// than this host, that advertises an exit route in force and not draining, one link each. Its targets join the links
+// the sidecar role signs a WindowDelegation for (DESIGN-DETAILS 12.2.6), and this host's egress opens a window to one
+// of them for a tool's session; the router never routes by them.
+type BridgeRuleComputeExit struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Exit          string                 `protobuf:"bytes,1,opt,name=exit,proto3" json:"exit,omitempty"`   // the selector as the block writes it: tag:<name> or sidecar:<id>
+	Links         []*BridgeRuleLink      `protobuf:"bytes,2,rep,name=links,proto3" json:"links,omitempty"` // by target, each once, rule_id the exit's lowest such route
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BridgeRuleComputeExit) Reset() {
+	*x = BridgeRuleComputeExit{}
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BridgeRuleComputeExit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BridgeRuleComputeExit) ProtoMessage() {}
+
+func (x *BridgeRuleComputeExit) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BridgeRuleComputeExit.ProtoReflect.Descriptor instead.
+func (*BridgeRuleComputeExit) Descriptor() ([]byte, []int) {
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *BridgeRuleComputeExit) GetExit() string {
+	if x != nil {
+		return x.Exit
+	}
+	return ""
+}
+
+func (x *BridgeRuleComputeExit) GetLinks() []*BridgeRuleLink {
+	if x != nil {
+		return x.Links
+	}
+	return nil
+}
+
 // One prefix of the sender's table. An entry owns its range outright: with every advertiser down it answers
 // unreachable, never a broader prefix or the default route (§17.7).
 type BridgeRuleEntry struct {
@@ -1086,7 +1151,7 @@ type BridgeRuleEntry struct {
 
 func (x *BridgeRuleEntry) Reset() {
 	*x = BridgeRuleEntry{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[10]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1098,7 +1163,7 @@ func (x *BridgeRuleEntry) String() string {
 func (*BridgeRuleEntry) ProtoMessage() {}
 
 func (x *BridgeRuleEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[10]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1111,7 +1176,7 @@ func (x *BridgeRuleEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleEntry.ProtoReflect.Descriptor instead.
 func (*BridgeRuleEntry) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{10}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *BridgeRuleEntry) GetPrefix() *BridgeIpv4Prefix {
@@ -1156,7 +1221,7 @@ type BridgeRuleLink struct {
 
 func (x *BridgeRuleLink) Reset() {
 	*x = BridgeRuleLink{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[11]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1168,7 +1233,7 @@ func (x *BridgeRuleLink) String() string {
 func (*BridgeRuleLink) ProtoMessage() {}
 
 func (x *BridgeRuleLink) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[11]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1181,7 +1246,7 @@ func (x *BridgeRuleLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleLink.ProtoReflect.Descriptor instead.
 func (*BridgeRuleLink) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{11}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *BridgeRuleLink) GetTargetClientId() []byte {
@@ -1286,7 +1351,7 @@ type BridgeRuleMap struct {
 
 func (x *BridgeRuleMap) Reset() {
 	*x = BridgeRuleMap{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[12]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1298,7 +1363,7 @@ func (x *BridgeRuleMap) String() string {
 func (*BridgeRuleMap) ProtoMessage() {}
 
 func (x *BridgeRuleMap) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[12]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1311,7 +1376,7 @@ func (x *BridgeRuleMap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleMap.ProtoReflect.Descriptor instead.
 func (*BridgeRuleMap) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{12}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *BridgeRuleMap) GetMapId() []byte {
@@ -1392,7 +1457,7 @@ type BridgeRuleServed struct {
 
 func (x *BridgeRuleServed) Reset() {
 	*x = BridgeRuleServed{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[13]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1404,7 +1469,7 @@ func (x *BridgeRuleServed) String() string {
 func (*BridgeRuleServed) ProtoMessage() {}
 
 func (x *BridgeRuleServed) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[13]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1417,7 +1482,7 @@ func (x *BridgeRuleServed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleServed.ProtoReflect.Descriptor instead.
 func (*BridgeRuleServed) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{13}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *BridgeRuleServed) GetRouteId() []byte {
@@ -1483,7 +1548,7 @@ type BridgeRuleSubject struct {
 
 func (x *BridgeRuleSubject) Reset() {
 	*x = BridgeRuleSubject{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[14]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1495,7 +1560,7 @@ func (x *BridgeRuleSubject) String() string {
 func (*BridgeRuleSubject) ProtoMessage() {}
 
 func (x *BridgeRuleSubject) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[14]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1508,7 +1573,7 @@ func (x *BridgeRuleSubject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleSubject.ProtoReflect.Descriptor instead.
 func (*BridgeRuleSubject) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{14}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *BridgeRuleSubject) GetSidecarId() []byte {
@@ -1589,7 +1654,7 @@ type BridgeRuleReach struct {
 
 func (x *BridgeRuleReach) Reset() {
 	*x = BridgeRuleReach{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[15]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1601,7 +1666,7 @@ func (x *BridgeRuleReach) String() string {
 func (*BridgeRuleReach) ProtoMessage() {}
 
 func (x *BridgeRuleReach) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[15]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1614,7 +1679,7 @@ func (x *BridgeRuleReach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleReach.ProtoReflect.Descriptor instead.
 func (*BridgeRuleReach) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{15}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *BridgeRuleReach) GetGrantId() []byte {
@@ -1668,7 +1733,7 @@ type BridgeRuleShare struct {
 
 func (x *BridgeRuleShare) Reset() {
 	*x = BridgeRuleShare{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[16]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1680,7 +1745,7 @@ func (x *BridgeRuleShare) String() string {
 func (*BridgeRuleShare) ProtoMessage() {}
 
 func (x *BridgeRuleShare) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[16]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1693,7 +1758,7 @@ func (x *BridgeRuleShare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleShare.ProtoReflect.Descriptor instead.
 func (*BridgeRuleShare) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{16}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *BridgeRuleShare) GetShareId() []byte {
@@ -1754,7 +1819,7 @@ type BridgeRuleShareTarget struct {
 
 func (x *BridgeRuleShareTarget) Reset() {
 	*x = BridgeRuleShareTarget{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[17]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1766,7 +1831,7 @@ func (x *BridgeRuleShareTarget) String() string {
 func (*BridgeRuleShareTarget) ProtoMessage() {}
 
 func (x *BridgeRuleShareTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[17]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1779,7 +1844,7 @@ func (x *BridgeRuleShareTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleShareTarget.ProtoReflect.Descriptor instead.
 func (*BridgeRuleShareTarget) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{17}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *BridgeRuleShareTarget) GetIndex() uint32 {
@@ -1836,7 +1901,7 @@ type BridgeRuleEgress struct {
 
 func (x *BridgeRuleEgress) Reset() {
 	*x = BridgeRuleEgress{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[18]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1848,7 +1913,7 @@ func (x *BridgeRuleEgress) String() string {
 func (*BridgeRuleEgress) ProtoMessage() {}
 
 func (x *BridgeRuleEgress) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[18]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1861,7 +1926,7 @@ func (x *BridgeRuleEgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRuleEgress.ProtoReflect.Descriptor instead.
 func (*BridgeRuleEgress) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{18}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *BridgeRuleEgress) GetMode() BridgeEgressMode {
@@ -1903,7 +1968,7 @@ type WindowDelegation struct {
 
 func (x *WindowDelegation) Reset() {
 	*x = WindowDelegation{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[19]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1915,7 +1980,7 @@ func (x *WindowDelegation) String() string {
 func (*WindowDelegation) ProtoMessage() {}
 
 func (x *WindowDelegation) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[19]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1928,7 +1993,7 @@ func (x *WindowDelegation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowDelegation.ProtoReflect.Descriptor instead.
 func (*WindowDelegation) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{19}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *WindowDelegation) GetNetworkId() []byte {
@@ -1999,7 +2064,7 @@ type ShareCert struct {
 
 func (x *ShareCert) Reset() {
 	*x = ShareCert{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[20]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2011,7 +2076,7 @@ func (x *ShareCert) String() string {
 func (*ShareCert) ProtoMessage() {}
 
 func (x *ShareCert) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[20]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2024,7 +2089,7 @@ func (x *ShareCert) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareCert.ProtoReflect.Descriptor instead.
 func (*ShareCert) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{20}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ShareCert) GetShareId() []byte {
@@ -2067,7 +2132,7 @@ type BridgeShareSigner struct {
 
 func (x *BridgeShareSigner) Reset() {
 	*x = BridgeShareSigner{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[21]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2079,7 +2144,7 @@ func (x *BridgeShareSigner) String() string {
 func (*BridgeShareSigner) ProtoMessage() {}
 
 func (x *BridgeShareSigner) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[21]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2092,7 +2157,7 @@ func (x *BridgeShareSigner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareSigner.ProtoReflect.Descriptor instead.
 func (*BridgeShareSigner) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{21}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *BridgeShareSigner) GetShareId() []byte {
@@ -2133,7 +2198,7 @@ type BridgeIpv4Prefix struct {
 
 func (x *BridgeIpv4Prefix) Reset() {
 	*x = BridgeIpv4Prefix{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[22]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2145,7 +2210,7 @@ func (x *BridgeIpv4Prefix) String() string {
 func (*BridgeIpv4Prefix) ProtoMessage() {}
 
 func (x *BridgeIpv4Prefix) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[22]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2158,7 +2223,7 @@ func (x *BridgeIpv4Prefix) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeIpv4Prefix.ProtoReflect.Descriptor instead.
 func (*BridgeIpv4Prefix) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{22}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *BridgeIpv4Prefix) GetAddress() uint32 {
@@ -2185,7 +2250,7 @@ type BridgePortRange struct {
 
 func (x *BridgePortRange) Reset() {
 	*x = BridgePortRange{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[23]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2197,7 +2262,7 @@ func (x *BridgePortRange) String() string {
 func (*BridgePortRange) ProtoMessage() {}
 
 func (x *BridgePortRange) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[23]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2210,7 +2275,7 @@ func (x *BridgePortRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgePortRange.ProtoReflect.Descriptor instead.
 func (*BridgePortRange) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{23}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *BridgePortRange) GetFirst() uint32 {
@@ -2243,7 +2308,7 @@ type BridgeApproval struct {
 
 func (x *BridgeApproval) Reset() {
 	*x = BridgeApproval{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[24]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2255,7 +2320,7 @@ func (x *BridgeApproval) String() string {
 func (*BridgeApproval) ProtoMessage() {}
 
 func (x *BridgeApproval) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[24]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2268,7 +2333,7 @@ func (x *BridgeApproval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeApproval.ProtoReflect.Descriptor instead.
 func (*BridgeApproval) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{24}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *BridgeApproval) GetCanonicalAction() []byte {
@@ -2305,7 +2370,7 @@ type BridgeBlock struct {
 
 func (x *BridgeBlock) Reset() {
 	*x = BridgeBlock{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[25]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2317,7 +2382,7 @@ func (x *BridgeBlock) String() string {
 func (*BridgeBlock) ProtoMessage() {}
 
 func (x *BridgeBlock) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[25]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2330,7 +2395,7 @@ func (x *BridgeBlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeBlock.ProtoReflect.Descriptor instead.
 func (*BridgeBlock) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{25}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *BridgeBlock) GetIpv4Prefix() *BridgeIpv4Prefix {
@@ -2365,7 +2430,7 @@ type BridgeAddress struct {
 
 func (x *BridgeAddress) Reset() {
 	*x = BridgeAddress{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[26]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2377,7 +2442,7 @@ func (x *BridgeAddress) String() string {
 func (*BridgeAddress) ProtoMessage() {}
 
 func (x *BridgeAddress) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[26]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2390,7 +2455,7 @@ func (x *BridgeAddress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeAddress.ProtoReflect.Descriptor instead.
 func (*BridgeAddress) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{26}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *BridgeAddress) GetHeader() *StatementHeader {
@@ -2423,7 +2488,7 @@ type BridgeAddressBody struct {
 
 func (x *BridgeAddressBody) Reset() {
 	*x = BridgeAddressBody{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[27]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2435,7 +2500,7 @@ func (x *BridgeAddressBody) String() string {
 func (*BridgeAddressBody) ProtoMessage() {}
 
 func (x *BridgeAddressBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[27]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2448,7 +2513,7 @@ func (x *BridgeAddressBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeAddressBody.ProtoReflect.Descriptor instead.
 func (*BridgeAddressBody) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{27}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *BridgeAddressBody) GetIpv4() uint32 {
@@ -2471,7 +2536,7 @@ type BridgeRoute struct {
 
 func (x *BridgeRoute) Reset() {
 	*x = BridgeRoute{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[28]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2483,7 +2548,7 @@ func (x *BridgeRoute) String() string {
 func (*BridgeRoute) ProtoMessage() {}
 
 func (x *BridgeRoute) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[28]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2496,7 +2561,7 @@ func (x *BridgeRoute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRoute.ProtoReflect.Descriptor instead.
 func (*BridgeRoute) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{28}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *BridgeRoute) GetHeader() *StatementHeader {
@@ -2549,7 +2614,7 @@ type BridgeRouteBody struct {
 
 func (x *BridgeRouteBody) Reset() {
 	*x = BridgeRouteBody{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[29]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2561,7 +2626,7 @@ func (x *BridgeRouteBody) String() string {
 func (*BridgeRouteBody) ProtoMessage() {}
 
 func (x *BridgeRouteBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[29]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2574,7 +2639,7 @@ func (x *BridgeRouteBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeRouteBody.ProtoReflect.Descriptor instead.
 func (*BridgeRouteBody) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{29}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *BridgeRouteBody) GetPrefixes() []*BridgeIpv4Prefix {
@@ -2639,7 +2704,7 @@ type BridgeMap struct {
 
 func (x *BridgeMap) Reset() {
 	*x = BridgeMap{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[30]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2651,7 +2716,7 @@ func (x *BridgeMap) String() string {
 func (*BridgeMap) ProtoMessage() {}
 
 func (x *BridgeMap) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[30]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2664,7 +2729,7 @@ func (x *BridgeMap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeMap.ProtoReflect.Descriptor instead.
 func (*BridgeMap) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{30}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *BridgeMap) GetHeader() *StatementHeader {
@@ -2717,7 +2782,7 @@ type BridgeMapBody struct {
 
 func (x *BridgeMapBody) Reset() {
 	*x = BridgeMapBody{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[31]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2729,7 +2794,7 @@ func (x *BridgeMapBody) String() string {
 func (*BridgeMapBody) ProtoMessage() {}
 
 func (x *BridgeMapBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[31]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2742,7 +2807,7 @@ func (x *BridgeMapBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeMapBody.ProtoReflect.Descriptor instead.
 func (*BridgeMapBody) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{31}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *BridgeMapBody) GetMatchPrefix() *BridgeIpv4Prefix {
@@ -2809,7 +2874,7 @@ type BridgeEgress struct {
 
 func (x *BridgeEgress) Reset() {
 	*x = BridgeEgress{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[32]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2821,7 +2886,7 @@ func (x *BridgeEgress) String() string {
 func (*BridgeEgress) ProtoMessage() {}
 
 func (x *BridgeEgress) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[32]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2834,7 +2899,7 @@ func (x *BridgeEgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeEgress.ProtoReflect.Descriptor instead.
 func (*BridgeEgress) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{32}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *BridgeEgress) GetHeader() *StatementHeader {
@@ -2876,7 +2941,7 @@ type BridgeEgressBody struct {
 
 func (x *BridgeEgressBody) Reset() {
 	*x = BridgeEgressBody{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[33]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2888,7 +2953,7 @@ func (x *BridgeEgressBody) String() string {
 func (*BridgeEgressBody) ProtoMessage() {}
 
 func (x *BridgeEgressBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[33]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2901,7 +2966,7 @@ func (x *BridgeEgressBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeEgressBody.ProtoReflect.Descriptor instead.
 func (*BridgeEgressBody) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{33}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *BridgeEgressBody) GetExitSidecarIds() [][]byte {
@@ -2938,7 +3003,7 @@ type BridgeAlias struct {
 
 func (x *BridgeAlias) Reset() {
 	*x = BridgeAlias{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[34]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2950,7 +3015,7 @@ func (x *BridgeAlias) String() string {
 func (*BridgeAlias) ProtoMessage() {}
 
 func (x *BridgeAlias) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[34]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2963,7 +3028,7 @@ func (x *BridgeAlias) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeAlias.ProtoReflect.Descriptor instead.
 func (*BridgeAlias) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{34}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *BridgeAlias) GetHeader() *StatementHeader {
@@ -2996,7 +3061,7 @@ type BridgeAliasBody struct {
 
 func (x *BridgeAliasBody) Reset() {
 	*x = BridgeAliasBody{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[35]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3008,7 +3073,7 @@ func (x *BridgeAliasBody) String() string {
 func (*BridgeAliasBody) ProtoMessage() {}
 
 func (x *BridgeAliasBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[35]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3021,7 +3086,7 @@ func (x *BridgeAliasBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeAliasBody.ProtoReflect.Descriptor instead.
 func (*BridgeAliasBody) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{35}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *BridgeAliasBody) GetShareId() []byte {
@@ -3100,7 +3165,7 @@ type BridgeShareGrant struct {
 
 func (x *BridgeShareGrant) Reset() {
 	*x = BridgeShareGrant{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[36]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3112,7 +3177,7 @@ func (x *BridgeShareGrant) String() string {
 func (*BridgeShareGrant) ProtoMessage() {}
 
 func (x *BridgeShareGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[36]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3125,7 +3190,7 @@ func (x *BridgeShareGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareGrant.ProtoReflect.Descriptor instead.
 func (*BridgeShareGrant) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{36}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *BridgeShareGrant) GetShareId() []byte {
@@ -3202,7 +3267,7 @@ type BridgeShareTargets struct {
 
 func (x *BridgeShareTargets) Reset() {
 	*x = BridgeShareTargets{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[37]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3214,7 +3279,7 @@ func (x *BridgeShareTargets) String() string {
 func (*BridgeShareTargets) ProtoMessage() {}
 
 func (x *BridgeShareTargets) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[37]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3227,7 +3292,7 @@ func (x *BridgeShareTargets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareTargets.ProtoReflect.Descriptor instead.
 func (*BridgeShareTargets) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{37}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *BridgeShareTargets) GetTargets() []*BridgeShareTarget {
@@ -3258,7 +3323,7 @@ type BridgeShareTarget struct {
 
 func (x *BridgeShareTarget) Reset() {
 	*x = BridgeShareTarget{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[38]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3270,7 +3335,7 @@ func (x *BridgeShareTarget) String() string {
 func (*BridgeShareTarget) ProtoMessage() {}
 
 func (x *BridgeShareTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[38]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3283,7 +3348,7 @@ func (x *BridgeShareTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareTarget.ProtoReflect.Descriptor instead.
 func (*BridgeShareTarget) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{38}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *BridgeShareTarget) GetIndex() uint32 {
@@ -3338,7 +3403,7 @@ type BridgeShareAliases struct {
 
 func (x *BridgeShareAliases) Reset() {
 	*x = BridgeShareAliases{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[39]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3350,7 +3415,7 @@ func (x *BridgeShareAliases) String() string {
 func (*BridgeShareAliases) ProtoMessage() {}
 
 func (x *BridgeShareAliases) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[39]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3363,7 +3428,7 @@ func (x *BridgeShareAliases) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareAliases.ProtoReflect.Descriptor instead.
 func (*BridgeShareAliases) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{39}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *BridgeShareAliases) GetAliases() []*BridgeShareAlias {
@@ -3391,7 +3456,7 @@ type BridgeShareAlias struct {
 
 func (x *BridgeShareAlias) Reset() {
 	*x = BridgeShareAlias{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[40]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3403,7 +3468,7 @@ func (x *BridgeShareAlias) String() string {
 func (*BridgeShareAlias) ProtoMessage() {}
 
 func (x *BridgeShareAlias) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[40]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3416,7 +3481,7 @@ func (x *BridgeShareAlias) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareAlias.ProtoReflect.Descriptor instead.
 func (*BridgeShareAlias) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{40}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *BridgeShareAlias) GetIndex() uint32 {
@@ -3450,7 +3515,7 @@ type BridgeShareKeyBody struct {
 
 func (x *BridgeShareKeyBody) Reset() {
 	*x = BridgeShareKeyBody{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[41]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3462,7 +3527,7 @@ func (x *BridgeShareKeyBody) String() string {
 func (*BridgeShareKeyBody) ProtoMessage() {}
 
 func (x *BridgeShareKeyBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[41]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3475,7 +3540,7 @@ func (x *BridgeShareKeyBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareKeyBody.ProtoReflect.Descriptor instead.
 func (*BridgeShareKeyBody) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{41}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *BridgeShareKeyBody) GetSharePublicKey() []byte {
@@ -3505,7 +3570,7 @@ type BridgeShareShortfall struct {
 
 func (x *BridgeShareShortfall) Reset() {
 	*x = BridgeShareShortfall{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[42]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3517,7 +3582,7 @@ func (x *BridgeShareShortfall) String() string {
 func (*BridgeShareShortfall) ProtoMessage() {}
 
 func (x *BridgeShareShortfall) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[42]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3530,7 +3595,7 @@ func (x *BridgeShareShortfall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareShortfall.ProtoReflect.Descriptor instead.
 func (*BridgeShareShortfall) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{42}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *BridgeShareShortfall) GetIndex() uint32 {
@@ -3583,7 +3648,7 @@ type BridgeShareAccept struct {
 
 func (x *BridgeShareAccept) Reset() {
 	*x = BridgeShareAccept{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[43]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3595,7 +3660,7 @@ func (x *BridgeShareAccept) String() string {
 func (*BridgeShareAccept) ProtoMessage() {}
 
 func (x *BridgeShareAccept) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[43]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3608,7 +3673,7 @@ func (x *BridgeShareAccept) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeShareAccept.ProtoReflect.Descriptor instead.
 func (*BridgeShareAccept) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{43}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *BridgeShareAccept) GetAliases() []byte {
@@ -3643,7 +3708,7 @@ type BridgeWithdraw struct {
 
 func (x *BridgeWithdraw) Reset() {
 	*x = BridgeWithdraw{}
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[44]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3655,7 +3720,7 @@ func (x *BridgeWithdraw) String() string {
 func (*BridgeWithdraw) ProtoMessage() {}
 
 func (x *BridgeWithdraw) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_bridge_proto_msgTypes[44]
+	mi := &file_protocol_bridge_bridge_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3668,7 +3733,7 @@ func (x *BridgeWithdraw) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeWithdraw.ProtoReflect.Descriptor instead.
 func (*BridgeWithdraw) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{44}
+	return file_protocol_bridge_bridge_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *BridgeWithdraw) GetHeader() *StatementHeader {
@@ -3770,7 +3835,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x0econfig_repo_id\x18\x06 \x01(\fR\fconfigRepoId\x12&\n" +
 	"\x0fconfig_group_id\x18\a \x01(\fR\rconfigGroupId\x12+\n" +
 	"\x11signed_delegation\x18\b \x01(\fR\x10signedDelegation\x12?\n" +
-	"\rdelegation_at\x18\t \x01(\v2\x1a.urnetwork.sidecar.AuthPinR\fdelegationAt\"\x9d\x05\n" +
+	"\rdelegation_at\x18\t \x01(\v2\x1a.urnetwork.sidecar.AuthPinR\fdelegationAt\"\xec\x05\n" +
 	"\vBridgeRules\x129\n" +
 	"\x05block\x18\x01 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\x05block\x12J\n" +
 	"\x0eprevious_block\x18\x02 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\rpreviousBlock\x12;\n" +
@@ -3783,7 +3848,11 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x06egress\x18\t \x01(\v2#.urnetwork.sidecar.BridgeRuleEgressR\x06egress\x12@\n" +
 	"\buntagged\x18\n" +
 	" \x01(\v2$.urnetwork.sidecar.BridgeRuleSubjectR\buntagged\x12:\n" +
-	"\x06shares\x18\v \x03(\v2\".urnetwork.sidecar.BridgeRuleShareR\x06shares\"\xc3\x01\n" +
+	"\x06shares\x18\v \x03(\v2\".urnetwork.sidecar.BridgeRuleShareR\x06shares\x12M\n" +
+	"\rcompute_exits\x18\f \x03(\v2(.urnetwork.sidecar.BridgeRuleComputeExitR\fcomputeExits\"d\n" +
+	"\x15BridgeRuleComputeExit\x12\x12\n" +
+	"\x04exit\x18\x01 \x01(\tR\x04exit\x127\n" +
+	"\x05links\x18\x02 \x03(\v2!.urnetwork.sidecar.BridgeRuleLinkR\x05links\"\xc3\x01\n" +
 	"\x0fBridgeRuleEntry\x12;\n" +
 	"\x06prefix\x18\x01 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\x06prefix\x12:\n" +
 	"\x04kind\x18\x02 \x01(\x0e2&.urnetwork.sidecar.BridgeRuleEntryKindR\x04kind\x127\n" +
@@ -4041,7 +4110,7 @@ func file_protocol_bridge_bridge_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_bridge_bridge_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_protocol_bridge_bridge_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
+var file_protocol_bridge_bridge_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
 var file_protocol_bridge_bridge_proto_goTypes = []any{
 	(BridgeRuleEntryKind)(0),      // 0: urnetwork.sidecar.BridgeRuleEntryKind
 	(BridgeRouteKind)(0),          // 1: urnetwork.sidecar.BridgeRouteKind
@@ -4057,112 +4126,115 @@ var file_protocol_bridge_bridge_proto_goTypes = []any{
 	(*ForwardingKeys)(nil),        // 11: urnetwork.sidecar.ForwardingKeys
 	(*ForwardingHandOff)(nil),     // 12: urnetwork.sidecar.ForwardingHandOff
 	(*BridgeRules)(nil),           // 13: urnetwork.sidecar.BridgeRules
-	(*BridgeRuleEntry)(nil),       // 14: urnetwork.sidecar.BridgeRuleEntry
-	(*BridgeRuleLink)(nil),        // 15: urnetwork.sidecar.BridgeRuleLink
-	(*BridgeRuleMap)(nil),         // 16: urnetwork.sidecar.BridgeRuleMap
-	(*BridgeRuleServed)(nil),      // 17: urnetwork.sidecar.BridgeRuleServed
-	(*BridgeRuleSubject)(nil),     // 18: urnetwork.sidecar.BridgeRuleSubject
-	(*BridgeRuleReach)(nil),       // 19: urnetwork.sidecar.BridgeRuleReach
-	(*BridgeRuleShare)(nil),       // 20: urnetwork.sidecar.BridgeRuleShare
-	(*BridgeRuleShareTarget)(nil), // 21: urnetwork.sidecar.BridgeRuleShareTarget
-	(*BridgeRuleEgress)(nil),      // 22: urnetwork.sidecar.BridgeRuleEgress
-	(*WindowDelegation)(nil),      // 23: urnetwork.sidecar.WindowDelegation
-	(*ShareCert)(nil),             // 24: urnetwork.sidecar.ShareCert
-	(*BridgeShareSigner)(nil),     // 25: urnetwork.sidecar.BridgeShareSigner
-	(*BridgeIpv4Prefix)(nil),      // 26: urnetwork.sidecar.BridgeIpv4Prefix
-	(*BridgePortRange)(nil),       // 27: urnetwork.sidecar.BridgePortRange
-	(*BridgeApproval)(nil),        // 28: urnetwork.sidecar.BridgeApproval
-	(*BridgeBlock)(nil),           // 29: urnetwork.sidecar.BridgeBlock
-	(*BridgeAddress)(nil),         // 30: urnetwork.sidecar.BridgeAddress
-	(*BridgeAddressBody)(nil),     // 31: urnetwork.sidecar.BridgeAddressBody
-	(*BridgeRoute)(nil),           // 32: urnetwork.sidecar.BridgeRoute
-	(*BridgeRouteBody)(nil),       // 33: urnetwork.sidecar.BridgeRouteBody
-	(*BridgeMap)(nil),             // 34: urnetwork.sidecar.BridgeMap
-	(*BridgeMapBody)(nil),         // 35: urnetwork.sidecar.BridgeMapBody
-	(*BridgeEgress)(nil),          // 36: urnetwork.sidecar.BridgeEgress
-	(*BridgeEgressBody)(nil),      // 37: urnetwork.sidecar.BridgeEgressBody
-	(*BridgeAlias)(nil),           // 38: urnetwork.sidecar.BridgeAlias
-	(*BridgeAliasBody)(nil),       // 39: urnetwork.sidecar.BridgeAliasBody
-	(*BridgeShareGrant)(nil),      // 40: urnetwork.sidecar.BridgeShareGrant
-	(*BridgeShareTargets)(nil),    // 41: urnetwork.sidecar.BridgeShareTargets
-	(*BridgeShareTarget)(nil),     // 42: urnetwork.sidecar.BridgeShareTarget
-	(*BridgeShareAliases)(nil),    // 43: urnetwork.sidecar.BridgeShareAliases
-	(*BridgeShareAlias)(nil),      // 44: urnetwork.sidecar.BridgeShareAlias
-	(*BridgeShareKeyBody)(nil),    // 45: urnetwork.sidecar.BridgeShareKeyBody
-	(*BridgeShareShortfall)(nil),  // 46: urnetwork.sidecar.BridgeShareShortfall
-	(*BridgeShareAccept)(nil),     // 47: urnetwork.sidecar.BridgeShareAccept
-	(*BridgeWithdraw)(nil),        // 48: urnetwork.sidecar.BridgeWithdraw
-	nil,                           // 49: urnetwork.sidecar.BridgeState.NamesEntry
-	(*AuthPin)(nil),               // 50: urnetwork.sidecar.AuthPin
-	(*Signed)(nil),                // 51: urnetwork.sidecar.Signed
-	(*StatementHeader)(nil),       // 52: urnetwork.sidecar.StatementHeader
+	(*BridgeRuleComputeExit)(nil), // 14: urnetwork.sidecar.BridgeRuleComputeExit
+	(*BridgeRuleEntry)(nil),       // 15: urnetwork.sidecar.BridgeRuleEntry
+	(*BridgeRuleLink)(nil),        // 16: urnetwork.sidecar.BridgeRuleLink
+	(*BridgeRuleMap)(nil),         // 17: urnetwork.sidecar.BridgeRuleMap
+	(*BridgeRuleServed)(nil),      // 18: urnetwork.sidecar.BridgeRuleServed
+	(*BridgeRuleSubject)(nil),     // 19: urnetwork.sidecar.BridgeRuleSubject
+	(*BridgeRuleReach)(nil),       // 20: urnetwork.sidecar.BridgeRuleReach
+	(*BridgeRuleShare)(nil),       // 21: urnetwork.sidecar.BridgeRuleShare
+	(*BridgeRuleShareTarget)(nil), // 22: urnetwork.sidecar.BridgeRuleShareTarget
+	(*BridgeRuleEgress)(nil),      // 23: urnetwork.sidecar.BridgeRuleEgress
+	(*WindowDelegation)(nil),      // 24: urnetwork.sidecar.WindowDelegation
+	(*ShareCert)(nil),             // 25: urnetwork.sidecar.ShareCert
+	(*BridgeShareSigner)(nil),     // 26: urnetwork.sidecar.BridgeShareSigner
+	(*BridgeIpv4Prefix)(nil),      // 27: urnetwork.sidecar.BridgeIpv4Prefix
+	(*BridgePortRange)(nil),       // 28: urnetwork.sidecar.BridgePortRange
+	(*BridgeApproval)(nil),        // 29: urnetwork.sidecar.BridgeApproval
+	(*BridgeBlock)(nil),           // 30: urnetwork.sidecar.BridgeBlock
+	(*BridgeAddress)(nil),         // 31: urnetwork.sidecar.BridgeAddress
+	(*BridgeAddressBody)(nil),     // 32: urnetwork.sidecar.BridgeAddressBody
+	(*BridgeRoute)(nil),           // 33: urnetwork.sidecar.BridgeRoute
+	(*BridgeRouteBody)(nil),       // 34: urnetwork.sidecar.BridgeRouteBody
+	(*BridgeMap)(nil),             // 35: urnetwork.sidecar.BridgeMap
+	(*BridgeMapBody)(nil),         // 36: urnetwork.sidecar.BridgeMapBody
+	(*BridgeEgress)(nil),          // 37: urnetwork.sidecar.BridgeEgress
+	(*BridgeEgressBody)(nil),      // 38: urnetwork.sidecar.BridgeEgressBody
+	(*BridgeAlias)(nil),           // 39: urnetwork.sidecar.BridgeAlias
+	(*BridgeAliasBody)(nil),       // 40: urnetwork.sidecar.BridgeAliasBody
+	(*BridgeShareGrant)(nil),      // 41: urnetwork.sidecar.BridgeShareGrant
+	(*BridgeShareTargets)(nil),    // 42: urnetwork.sidecar.BridgeShareTargets
+	(*BridgeShareTarget)(nil),     // 43: urnetwork.sidecar.BridgeShareTarget
+	(*BridgeShareAliases)(nil),    // 44: urnetwork.sidecar.BridgeShareAliases
+	(*BridgeShareAlias)(nil),      // 45: urnetwork.sidecar.BridgeShareAlias
+	(*BridgeShareKeyBody)(nil),    // 46: urnetwork.sidecar.BridgeShareKeyBody
+	(*BridgeShareShortfall)(nil),  // 47: urnetwork.sidecar.BridgeShareShortfall
+	(*BridgeShareAccept)(nil),     // 48: urnetwork.sidecar.BridgeShareAccept
+	(*BridgeWithdraw)(nil),        // 49: urnetwork.sidecar.BridgeWithdraw
+	nil,                           // 50: urnetwork.sidecar.BridgeState.NamesEntry
+	(*AuthPin)(nil),               // 51: urnetwork.sidecar.AuthPin
+	(*Signed)(nil),                // 52: urnetwork.sidecar.Signed
+	(*StatementHeader)(nil),       // 53: urnetwork.sidecar.StatementHeader
 }
 var file_protocol_bridge_bridge_proto_depIdxs = []int32{
 	5,  // 0: urnetwork.sidecar.BridgeRows.egress:type_name -> urnetwork.sidecar.BridgeEgressRow
 	6,  // 1: urnetwork.sidecar.BridgeRows.routes:type_name -> urnetwork.sidecar.BridgeRouteRow
 	2,  // 2: urnetwork.sidecar.BridgeEgressRow.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
-	50, // 3: urnetwork.sidecar.BridgeState.auth:type_name -> urnetwork.sidecar.AuthPin
-	49, // 4: urnetwork.sidecar.BridgeState.names:type_name -> urnetwork.sidecar.BridgeState.NamesEntry
+	51, // 3: urnetwork.sidecar.BridgeState.auth:type_name -> urnetwork.sidecar.AuthPin
+	50, // 4: urnetwork.sidecar.BridgeState.names:type_name -> urnetwork.sidecar.BridgeState.NamesEntry
 	8,  // 5: urnetwork.sidecar.BridgeState.identities:type_name -> urnetwork.sidecar.BridgeIdentity
 	9,  // 6: urnetwork.sidecar.BridgeState.share_keys:type_name -> urnetwork.sidecar.BridgeShareKey
 	10, // 7: urnetwork.sidecar.ForwardingHandOff.pending:type_name -> urnetwork.sidecar.Pending
-	50, // 8: urnetwork.sidecar.ForwardingHandOff.delegation_at:type_name -> urnetwork.sidecar.AuthPin
-	26, // 9: urnetwork.sidecar.BridgeRules.block:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	26, // 10: urnetwork.sidecar.BridgeRules.previous_block:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	14, // 11: urnetwork.sidecar.BridgeRules.entries:type_name -> urnetwork.sidecar.BridgeRuleEntry
-	16, // 12: urnetwork.sidecar.BridgeRules.maps:type_name -> urnetwork.sidecar.BridgeRuleMap
-	17, // 13: urnetwork.sidecar.BridgeRules.served:type_name -> urnetwork.sidecar.BridgeRuleServed
-	18, // 14: urnetwork.sidecar.BridgeRules.subjects:type_name -> urnetwork.sidecar.BridgeRuleSubject
-	22, // 15: urnetwork.sidecar.BridgeRules.egress:type_name -> urnetwork.sidecar.BridgeRuleEgress
-	18, // 16: urnetwork.sidecar.BridgeRules.untagged:type_name -> urnetwork.sidecar.BridgeRuleSubject
-	20, // 17: urnetwork.sidecar.BridgeRules.shares:type_name -> urnetwork.sidecar.BridgeRuleShare
-	26, // 18: urnetwork.sidecar.BridgeRuleEntry.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	0,  // 19: urnetwork.sidecar.BridgeRuleEntry.kind:type_name -> urnetwork.sidecar.BridgeRuleEntryKind
-	15, // 20: urnetwork.sidecar.BridgeRuleEntry.links:type_name -> urnetwork.sidecar.BridgeRuleLink
-	26, // 21: urnetwork.sidecar.BridgeRuleMap.match_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 22: urnetwork.sidecar.BridgeRuleMap.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	1,  // 23: urnetwork.sidecar.BridgeRuleServed.kind:type_name -> urnetwork.sidecar.BridgeRouteKind
-	26, // 24: urnetwork.sidecar.BridgeRuleServed.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	26, // 25: urnetwork.sidecar.BridgeRuleServed.exposed_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	19, // 26: urnetwork.sidecar.BridgeRuleSubject.dial:type_name -> urnetwork.sidecar.BridgeRuleReach
-	19, // 27: urnetwork.sidecar.BridgeRuleSubject.route:type_name -> urnetwork.sidecar.BridgeRuleReach
-	19, // 28: urnetwork.sidecar.BridgeRuleSubject.exit:type_name -> urnetwork.sidecar.BridgeRuleReach
-	19, // 29: urnetwork.sidecar.BridgeRuleSubject.listener:type_name -> urnetwork.sidecar.BridgeRuleReach
-	26, // 30: urnetwork.sidecar.BridgeRuleReach.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 31: urnetwork.sidecar.BridgeRuleReach.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	21, // 32: urnetwork.sidecar.BridgeRuleShare.targets:type_name -> urnetwork.sidecar.BridgeRuleShareTarget
-	26, // 33: urnetwork.sidecar.BridgeRuleShareTarget.target:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 34: urnetwork.sidecar.BridgeRuleShareTarget.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	2,  // 35: urnetwork.sidecar.BridgeRuleEgress.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
-	15, // 36: urnetwork.sidecar.BridgeRuleEgress.exits:type_name -> urnetwork.sidecar.BridgeRuleLink
-	51, // 37: urnetwork.sidecar.BridgeApproval.decisions:type_name -> urnetwork.sidecar.Signed
-	26, // 38: urnetwork.sidecar.BridgeBlock.ipv4_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	26, // 39: urnetwork.sidecar.BridgeBlock.previous_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	52, // 40: urnetwork.sidecar.BridgeAddress.header:type_name -> urnetwork.sidecar.StatementHeader
-	52, // 41: urnetwork.sidecar.BridgeRoute.header:type_name -> urnetwork.sidecar.StatementHeader
-	26, // 42: urnetwork.sidecar.BridgeRouteBody.prefixes:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	26, // 43: urnetwork.sidecar.BridgeRouteBody.exposed_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	1,  // 44: urnetwork.sidecar.BridgeRouteBody.kind:type_name -> urnetwork.sidecar.BridgeRouteKind
-	28, // 45: urnetwork.sidecar.BridgeRouteBody.approval:type_name -> urnetwork.sidecar.BridgeApproval
-	52, // 46: urnetwork.sidecar.BridgeMap.header:type_name -> urnetwork.sidecar.StatementHeader
-	26, // 47: urnetwork.sidecar.BridgeMapBody.match_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 48: urnetwork.sidecar.BridgeMapBody.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	28, // 49: urnetwork.sidecar.BridgeMapBody.approval:type_name -> urnetwork.sidecar.BridgeApproval
-	52, // 50: urnetwork.sidecar.BridgeEgress.header:type_name -> urnetwork.sidecar.StatementHeader
-	2,  // 51: urnetwork.sidecar.BridgeEgress.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
-	52, // 52: urnetwork.sidecar.BridgeAlias.header:type_name -> urnetwork.sidecar.StatementHeader
-	26, // 53: urnetwork.sidecar.BridgeAliasBody.alias_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	42, // 54: urnetwork.sidecar.BridgeShareTargets.targets:type_name -> urnetwork.sidecar.BridgeShareTarget
-	26, // 55: urnetwork.sidecar.BridgeShareTarget.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 56: urnetwork.sidecar.BridgeShareTarget.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	44, // 57: urnetwork.sidecar.BridgeShareAliases.aliases:type_name -> urnetwork.sidecar.BridgeShareAlias
-	52, // 58: urnetwork.sidecar.BridgeWithdraw.header:type_name -> urnetwork.sidecar.StatementHeader
-	3,  // 59: urnetwork.sidecar.BridgeWithdraw.mode:type_name -> urnetwork.sidecar.BridgeWithdrawMode
-	60, // [60:60] is the sub-list for method output_type
-	60, // [60:60] is the sub-list for method input_type
-	60, // [60:60] is the sub-list for extension type_name
-	60, // [60:60] is the sub-list for extension extendee
-	0,  // [0:60] is the sub-list for field type_name
+	51, // 8: urnetwork.sidecar.ForwardingHandOff.delegation_at:type_name -> urnetwork.sidecar.AuthPin
+	27, // 9: urnetwork.sidecar.BridgeRules.block:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	27, // 10: urnetwork.sidecar.BridgeRules.previous_block:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	15, // 11: urnetwork.sidecar.BridgeRules.entries:type_name -> urnetwork.sidecar.BridgeRuleEntry
+	17, // 12: urnetwork.sidecar.BridgeRules.maps:type_name -> urnetwork.sidecar.BridgeRuleMap
+	18, // 13: urnetwork.sidecar.BridgeRules.served:type_name -> urnetwork.sidecar.BridgeRuleServed
+	19, // 14: urnetwork.sidecar.BridgeRules.subjects:type_name -> urnetwork.sidecar.BridgeRuleSubject
+	23, // 15: urnetwork.sidecar.BridgeRules.egress:type_name -> urnetwork.sidecar.BridgeRuleEgress
+	19, // 16: urnetwork.sidecar.BridgeRules.untagged:type_name -> urnetwork.sidecar.BridgeRuleSubject
+	21, // 17: urnetwork.sidecar.BridgeRules.shares:type_name -> urnetwork.sidecar.BridgeRuleShare
+	14, // 18: urnetwork.sidecar.BridgeRules.compute_exits:type_name -> urnetwork.sidecar.BridgeRuleComputeExit
+	16, // 19: urnetwork.sidecar.BridgeRuleComputeExit.links:type_name -> urnetwork.sidecar.BridgeRuleLink
+	27, // 20: urnetwork.sidecar.BridgeRuleEntry.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	0,  // 21: urnetwork.sidecar.BridgeRuleEntry.kind:type_name -> urnetwork.sidecar.BridgeRuleEntryKind
+	16, // 22: urnetwork.sidecar.BridgeRuleEntry.links:type_name -> urnetwork.sidecar.BridgeRuleLink
+	27, // 23: urnetwork.sidecar.BridgeRuleMap.match_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	28, // 24: urnetwork.sidecar.BridgeRuleMap.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	1,  // 25: urnetwork.sidecar.BridgeRuleServed.kind:type_name -> urnetwork.sidecar.BridgeRouteKind
+	27, // 26: urnetwork.sidecar.BridgeRuleServed.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	27, // 27: urnetwork.sidecar.BridgeRuleServed.exposed_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	20, // 28: urnetwork.sidecar.BridgeRuleSubject.dial:type_name -> urnetwork.sidecar.BridgeRuleReach
+	20, // 29: urnetwork.sidecar.BridgeRuleSubject.route:type_name -> urnetwork.sidecar.BridgeRuleReach
+	20, // 30: urnetwork.sidecar.BridgeRuleSubject.exit:type_name -> urnetwork.sidecar.BridgeRuleReach
+	20, // 31: urnetwork.sidecar.BridgeRuleSubject.listener:type_name -> urnetwork.sidecar.BridgeRuleReach
+	27, // 32: urnetwork.sidecar.BridgeRuleReach.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	28, // 33: urnetwork.sidecar.BridgeRuleReach.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	22, // 34: urnetwork.sidecar.BridgeRuleShare.targets:type_name -> urnetwork.sidecar.BridgeRuleShareTarget
+	27, // 35: urnetwork.sidecar.BridgeRuleShareTarget.target:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	28, // 36: urnetwork.sidecar.BridgeRuleShareTarget.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	2,  // 37: urnetwork.sidecar.BridgeRuleEgress.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
+	16, // 38: urnetwork.sidecar.BridgeRuleEgress.exits:type_name -> urnetwork.sidecar.BridgeRuleLink
+	52, // 39: urnetwork.sidecar.BridgeApproval.decisions:type_name -> urnetwork.sidecar.Signed
+	27, // 40: urnetwork.sidecar.BridgeBlock.ipv4_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	27, // 41: urnetwork.sidecar.BridgeBlock.previous_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	53, // 42: urnetwork.sidecar.BridgeAddress.header:type_name -> urnetwork.sidecar.StatementHeader
+	53, // 43: urnetwork.sidecar.BridgeRoute.header:type_name -> urnetwork.sidecar.StatementHeader
+	27, // 44: urnetwork.sidecar.BridgeRouteBody.prefixes:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	27, // 45: urnetwork.sidecar.BridgeRouteBody.exposed_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	1,  // 46: urnetwork.sidecar.BridgeRouteBody.kind:type_name -> urnetwork.sidecar.BridgeRouteKind
+	29, // 47: urnetwork.sidecar.BridgeRouteBody.approval:type_name -> urnetwork.sidecar.BridgeApproval
+	53, // 48: urnetwork.sidecar.BridgeMap.header:type_name -> urnetwork.sidecar.StatementHeader
+	27, // 49: urnetwork.sidecar.BridgeMapBody.match_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	28, // 50: urnetwork.sidecar.BridgeMapBody.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	29, // 51: urnetwork.sidecar.BridgeMapBody.approval:type_name -> urnetwork.sidecar.BridgeApproval
+	53, // 52: urnetwork.sidecar.BridgeEgress.header:type_name -> urnetwork.sidecar.StatementHeader
+	2,  // 53: urnetwork.sidecar.BridgeEgress.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
+	53, // 54: urnetwork.sidecar.BridgeAlias.header:type_name -> urnetwork.sidecar.StatementHeader
+	27, // 55: urnetwork.sidecar.BridgeAliasBody.alias_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	43, // 56: urnetwork.sidecar.BridgeShareTargets.targets:type_name -> urnetwork.sidecar.BridgeShareTarget
+	27, // 57: urnetwork.sidecar.BridgeShareTarget.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	28, // 58: urnetwork.sidecar.BridgeShareTarget.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	45, // 59: urnetwork.sidecar.BridgeShareAliases.aliases:type_name -> urnetwork.sidecar.BridgeShareAlias
+	53, // 60: urnetwork.sidecar.BridgeWithdraw.header:type_name -> urnetwork.sidecar.StatementHeader
+	3,  // 61: urnetwork.sidecar.BridgeWithdraw.mode:type_name -> urnetwork.sidecar.BridgeWithdrawMode
+	62, // [62:62] is the sub-list for method output_type
+	62, // [62:62] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_protocol_bridge_bridge_proto_init() }
@@ -4178,7 +4250,7 @@ func file_protocol_bridge_bridge_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_bridge_bridge_proto_rawDesc), len(file_protocol_bridge_bridge_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   46,
+			NumMessages:   47,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

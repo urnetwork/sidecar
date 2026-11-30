@@ -32,6 +32,17 @@ func urBridgeFilerArgs(running *sidecar.Sidecar, follower *sidecar.SidecarConfig
 	}
 }
 
+// The network's automatic decisions for its gate (DESIGN-COMPUTE §27.9; SAFE-M13-09): the running sidecar's
+// SafetyAutoApprover over its safety component, record and identity key, or nil where the sidecar runs no safety
+// component, so its gate files every taint-driven request for the person.
+func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence {
+	approver, err := running.SafetyAutoApprover()
+	if err != nil {
+		return nil
+	}
+	return approver
+}
+
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
 func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
 	identity := running.Identity()
@@ -82,6 +93,8 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 			}
 			return sidecar.NewConfigApprovalStates(client.State(), false, follower.AclLocal())
 		},
+		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
+		Auto: urBridgeAutoApprover(running),
 	})
 	if err == nil && gate != nil {
 		_, err = gate.Reconcile(wire.host.ctx)

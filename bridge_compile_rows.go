@@ -20,6 +20,9 @@
 //	egress     S's mode from the rows' BridgeRows, and under exits the exits of S's own spec, else of the first atom S
 //	           holds that has one, each a link, and whether that spec requires default egress on (QD-1053)
 //	untagged   autogroup:untagged's rows at S, what an sdk provider gives a sealed subject no row binds (QD-733)
+//	compute    where the host asks (BridgeCompileLocal.LinkComputeExits), the exits of the compute block's fetch,
+//	           connect and calendar under exits, by selector, each resolved as egress resolves a spec's exits but to
+//	           those advertising an exit route in force and not draining, each a link (QD-1478)
 //
 // Route rows name what a flow is sent to: a served prefix's part a rule's CIDR covers, and for a remapped route the
 // same part of its exposed prefix, so a CIDR that happens to cover the block reaches no remap it was not granted. A
@@ -257,6 +260,7 @@ func (self *bridgeCompiler) build() *bridge.BridgeRules {
 	rules.Egress = self.egress()
 	rules.Untagged = self.untagged
 	rules.Shares, self.shareKeys = self.hostedShares()
+	rules.ComputeExits = self.computeExits()
 	return rules
 }
 
@@ -939,6 +943,86 @@ func (self *bridgeCompiler) egressSpec() *BridgeLedgerEgress {
 		}
 	}
 	return nil
+}
+
+// The compute block's exits (DESIGN-COMPUTE §16.4, §22.4's Path row; QD-1478): each exit selector of fetch, connect
+// and calendar under exits, a tool the block turns off left out, each selector once and by its text, resolved as
+// egress resolves a spec's exits, tag: to every sidecar carrying the tag the policy's tags file names and sidecar: to
+// its own, and each standing sidecar of those other than S, with no hard deny at t, as the reach pass leaves a
+// suspended one out, that advertises an exit route in force and not draining a link, its rule that route's
+// (exitRuleId). A selector that resolves to no such exit is left out, so the egress finds none for it and refuses,
+// closed, as it does for a target with no binding yet, which waits. None unless the host asks, under no block, or for
+// a denied S.
+func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
+	computeExits := []*bridge.BridgeRuleComputeExit{}
+	if !self.local.LinkComputeExits || self.selfDenied || self.aclLocal == nil || self.aclLocal.Compute == nil {
+		return computeExits
+	}
+	block := self.aclLocal.Compute
+	routes := []*AclComputeRoute{block.Fetch, block.Calendar}
+	if block.Connect != nil {
+		routes = append(routes, &block.Connect.AclComputeRoute)
+	}
+	selectors := []AclSelector{}
+	for _, route := range routes {
+		if route == nil || route.Egress != AclComputeEgressExits || route.Exit == nil || (route.Enabled != nil && !*route.Enabled) {
+			continue
+		}
+		if !slices.Contains(selectors, *route.Exit) {
+			selectors = append(selectors, *route.Exit)
+		}
+	}
+	slices.SortFunc(selectors, func(a AclSelector, b AclSelector) int { return cmp.Compare(a.String(), b.String()) })
+	for _, selector := range selectors {
+		exitIds := []Id{}
+		switch selector.Kind {
+		case AclSelectorSidecar:
+			exitIds = append(exitIds, selector.Id)
+		case AclSelectorTag:
+			tagIndex := slices.IndexFunc(self.aclLocal.Names, func(name AclLocalName) bool { return name.Text == selector.String() })
+			if tagIndex < 0 {
+				// a tag the tags file does not hold names no sidecar
+				continue
+			}
+			tagId := self.aclLocal.Names[tagIndex].Id
+			for _, sidecarId := range self.state.SidecarIds() {
+				if sidecar := self.state.Sidecar(sidecarId); sidecar != nil && slices.Contains(sidecar.TagIds, tagId) {
+					exitIds = append(exitIds, sidecarId)
+				}
+			}
+		}
+		slices.SortFunc(exitIds, Id.Cmp)
+		computeExit := &bridge.BridgeRuleComputeExit{Exit: selector.String()}
+		for _, exitId := range slices.Compact(exitIds) {
+			if exitId == self.self {
+				continue
+			}
+			if _, standing := self.state.standingSidecar(exitId, self.t); !standing {
+				continue
+			}
+			if exitState := self.acl.sidecarState(exitId); exitState == nil || exitState.hardDeny(self.t) != 0 {
+				continue
+			}
+			ruleId := self.exitRuleId(exitId)
+			if ruleId == nil {
+				continue
+			}
+			link := self.link(exitId)
+			if link == nil {
+				continue
+			}
+			link.RuleId = ruleId
+			if !slices.ContainsFunc(computeExit.Links, func(held *bridge.BridgeRuleLink) bool {
+				return bytes.Equal(held.GetTargetClientId(), link.GetTargetClientId())
+			}) {
+				computeExit.Links = append(computeExit.Links, link)
+			}
+		}
+		if 0 < len(computeExit.Links) {
+			computeExits = append(computeExits, computeExit)
+		}
+	}
+	return computeExits
 }
 
 // The id of the lowest exit route in force an exit advertises, nil for none.

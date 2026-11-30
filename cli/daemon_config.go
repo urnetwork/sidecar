@@ -1,8 +1,10 @@
 // The daemon's config followers (QD-796): each hosted network's Sidecar runs one, the device's one judge of the
 // network's §7.9 log (sidecar.SidecarConfigFollower). The daemon starts it with the Sidecar (startUrConfigFollower), so
 // every network sidecar.json records at a start and the Sidecar a further enrollment takes have one, and builds the
-// network's bridge over it when ur tun or ur tun ip first asks (newUrBridgeBuild over bridge_wire.go's
-// newUrBridgeWire): the bridge follows no log of its own.
+// network's bridge over it (newUrBridgeBuild over bridge_wire.go's newUrBridgeWire) once it stands
+// (urBridgeDaemon.follow; QD-1478), or when ur tun or ur tun ip asks first: the bridge follows no log of its own, and
+// every followed network has one, so its host serves its routes and exits and its egress links to the compute block's
+// exits whether or not ur tun ever runs.
 //
 // A follower takes what the daemon's composition gives it (daemon_clients.go): the config repo's head reader over evs
 // (urDaemonConfigHeads), on the network's EvsClient over its key client (cmd_keys.go's urDaemonGkmClient); with either

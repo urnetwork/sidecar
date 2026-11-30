@@ -91,6 +91,17 @@ type CalendarSettings struct {
 	// A kind-25 receipt still sending is settled by a read no sooner than 20 s after it was sent (§23.9), so a write in
 	// flight is not read as lost.
 	SendingReceiptReadAfter time.Duration
+	// The transport's own bounds (MAILCAL-M13-03), each a reading §23.7 leaves open. The redirects one request follows,
+	// each checked again against the registrable domain the person gave: 5, as fetch's FetchRedirectMaxCount; past them
+	// the call answers unreachable. Negative follows none.
+	RedirectMaxCount int
+	// The collections a home set's listing reads at save: 64, past any person's calendars; the rest are left out.
+	HomeCollectionMaxCount int
+	// The addresses a principal's calendar-user-address-set is read for: 16, past any account's aliases.
+	AddressSetMaxCount int
+	// The ics files a device keeps in memory at once, each for IcsCacheDuration: 8, one per link a member keeps; the
+	// oldest goes first.
+	IcsCacheMaxCount int
 
 	// The iCalendar parser's caps (§23.7, MAILCAL-M13-02), which every caller passes from here. A recurring series
 	// expands to at most 10,000 instances (§23.7: rrule-go "run under a cap of 10,000 instances a series").
@@ -175,6 +186,10 @@ func DefaultCalendarSettings() *CalendarSettings {
 		AgentWriteMaxCount:      60,
 		AgentWriteWindow:        time.Hour,
 		SendingReceiptReadAfter: 20 * time.Second,
+		RedirectMaxCount:        5,
+		HomeCollectionMaxCount:  64,
+		AddressSetMaxCount:      16,
+		IcsCacheMaxCount:        8,
 
 		SeriesInstanceMaxCount:    10000,
 		IcsComponentMaxDepth:      3,
