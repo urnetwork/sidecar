@@ -30,6 +30,7 @@ type fetchMarkdown struct {
 	paragraph strings.Builder
 }
 
+// A rendering over doc, empty.
 func newFetchMarkdown(doc *fetchHtmlDoc) *fetchMarkdown {
 	return &fetchMarkdown{doc: doc}
 }

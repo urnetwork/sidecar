@@ -47,6 +47,7 @@ type fetchFeedXml struct {
 	Language string            `xml:"http://www.w3.org/XML/1998/namespace lang,attr"`
 }
 
+// An RSS channel: its title, links, description, language and, in RSS 2.0, its items.
 type fetchFeedChannel struct {
 	Title       string            `xml:"title"`
 	Links       []*fetchFeedLink  `xml:"link"`
@@ -55,6 +56,7 @@ type fetchFeedChannel struct {
 	Items       []*fetchFeedEntry `xml:"item"`
 }
 
+// One RSS item or Atom entry: its title, links, id and dates, each form's.
 type fetchFeedEntry struct {
 	Title     string           `xml:"title"`
 	Links     []*fetchFeedLink `xml:"link"`
