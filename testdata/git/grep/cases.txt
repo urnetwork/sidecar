@@ -1,0 +1,20 @@
+# each line one grep's argv after git grep, its arguments separated by tabs; stock git's -E reads the RE2
+# patterns alike, and -F's fixed strings are fixed in both
+TODO
+-n	TODO
+-i	-n	todo
+-l	TODO
+-e	alpha	-e	beta
+-F	a.b
+-E	al(p|q)ha
+-n	-E	^func [A-Z]
+-n	-E	[0-9]+ items
+TODO	--	src
+-l	-i	error	--	docs
+zzz
+-E	x{2,3}
+-F	-i	Hello World
+-n	-E	TODO$
+-F	TODO: write
+-in	hello
+-nl	TODO

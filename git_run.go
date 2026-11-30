@@ -5,11 +5,12 @@
 // UI the details §13.6 names (a file list for status, a structured diff for diff and show).
 //
 //	commands  init, clone, status, add, rm, mv, commit, log, show, branch, switch, checkout, restore and reset
-//	          (GIT-M13-05), diff (GIT-M13-04), fetch and push (GIT-M13-02, GIT-M13-03), merge and pull (GIT-M13-06);
-//	          each takes §13.5's flags alone
+//	          (GIT-M13-05), diff (GIT-M13-04), fetch and push (GIT-M13-02, GIT-M13-03), merge and pull (GIT-M13-06),
+//	          stash, tag and grep (GIT-M14-01); each takes §13.5's flags alone
 //	parsing   each command reads its own flags, `--` ending them; a flag it does not take answers git's
 //	          `error: unknown option` and exit 129 before anything is read or written, never passing through to a
 //	          default. The git tool's whitelist and its `not supported by ur git` answers are GIT-M13-07's, over this
+//	          (gitParseArgs)
 //	answers   stdout and stderr as stock git splits them, no color and no pager ever; a refusal is git's `fatal:` (exit
 //	          128) or `error:` (exit 1) line, naming paths and refs the worktree holds and never content (I-13)
 //	evs       a repository with a remote is connected through the caller's Connect, which resolves the remote's
@@ -162,6 +163,7 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 		"mv": gitRunMv, "commit": gitRunCommit, "log": gitRunLog, "show": gitRunShow, "branch": gitRunBranch,
 		"switch": gitRunSwitch, "checkout": gitRunCheckout, "restore": gitRunRestore, "reset": gitRunReset,
 		"diff": gitRunDiff, "fetch": gitRunFetch, "push": gitRunPush, "merge": gitRunMerge, "pull": gitRunPull,
+		"stash": gitRunStash, "tag": gitRunTag, "grep": gitRunGrep,
 	}[command]
 	if run == nil {
 		out.err(fmt.Sprintf("git: '%s' is not a git command. See 'git --help'.", command))
@@ -1030,7 +1032,7 @@ func gitRunFetch(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 }
 
 // push [-u] [origin] [<branch>[:<remote branch>]]: GIT-M13-03's push, a refusal at a stale tip as git's `rejected
-// (fetch first)`.
+// (fetch first)`; or push [origin] <tag>, a tag's push as its tag ref's creation (GIT-M14-01).
 func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	pushArgs := &GitPushArgs{RunTainted: args.RunTainted, AgentId: args.AgentId}
 	names, err := gitRunPaths(rest, func(arg string) (bool, error) {
@@ -1065,6 +1067,24 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	repository, err := gitRunOpen(ctx, args, settings)
 	if err != nil {
 		return err
+	}
+	if len(names) == 1 && !pushArgs.SetUpstream && !strings.Contains(names[0], ":") {
+		// a tag: refs/tags/<name> named outright, or a name only a tag holds
+		tag, outright := strings.CutPrefix(names[0], GitTagPrefix)
+		if outright || (repository.refExists(GitTagPrefix+tag) && !repository.refExists(GitBranchPrefix+tag)) {
+			result, err := repository.PushTag(ctx, tag, args.RunTainted, args.AgentId)
+			rejected := (*GitPushRejectedError)(nil)
+			switch {
+			case errors.As(err, &rejected):
+				out.err(gitPushTagLines(repository.Remote(), nil, err)...)
+				out.exitCode = 1
+				return nil
+			case err != nil:
+				return err
+			}
+			out.err(gitPushTagLines(repository.Remote(), result, nil)...)
+			return nil
+		}
 	}
 	result, err := repository.Push(ctx, pushArgs)
 	rejected := (*GitPushRejectedError)(nil)
