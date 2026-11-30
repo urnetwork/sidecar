@@ -494,6 +494,7 @@ enum MessageType {
   EVIDENCE = 0x1406; EVIDENCE_RESULT = 0x1407; // DESIGN-COMPUTE.md §11.6, §11.10; peer RPC, a member's device
                                               // asking the indexer enclave for its evidence (owner decision 752)
   TLS_EDGE_OPEN = 0x1501; TLS_HINT = 0x1502;  // §13; StreamOpen metadata; push tls
+  TLS_CHARGE_BIND = 0x1503; TLS_CHARGE_BIND_RESULT = 0x1504; // §13.7; RPC listener to tlsedge (owner decision 812)
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge, the
                                               // outcome a NO_REPLY envelope to the ticket's listener
   SMTP_STATUS = 0x1604;                       // §14; push mail
