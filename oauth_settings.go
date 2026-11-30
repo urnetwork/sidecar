@@ -138,6 +138,21 @@ type ServiceEgressSettings struct {
 	// A private name's key read at save (ServiceEgress.PrivateKeyPin): the dial and handshake within 20 s, a reading,
 	// as an exit's answer is bounded. Must be positive: NewServiceEgress refuses settings without a bound.
 	PrivateKeyPinTimeout time.Duration
+
+	// The direct route (oauth_egress_direct.go; §25.8's and §23.7's Path rows, Q-CONN-16, QD-1466), whose names, ports
+	// and answer bound are §22.4's, FetchSettings' own. Each must be positive: NewServiceEgressDirect refuses settings
+	// without one.
+
+	// The direct sessions held at once, each with its own resolver: 16, as many as the egress holds windows, a reading;
+	// a session past them is refused unavailable, never queued.
+	DirectSessionMaxCount int
+	// One lookup by DoH from the device, both families together: within 10 s, as a lookup through the egress, a reading.
+	DirectResolveTimeout time.Duration
+	// One pinned dial from the device, its checked addresses raced: within 10 s, as a dial through the egress, a reading.
+	DirectDialTimeout time.Duration
+	// How long a pinned dial waits on one address before it starts the next: 250 ms, RFC 8305's Connection Attempt
+	// Delay (section 5), as connect's own dial race takes it.
+	DirectDialFallbackDelay time.Duration
 }
 
 // The component's defaults, the only place one is set.
@@ -208,5 +223,10 @@ func DefaultServiceEgressSettings() *ServiceEgressSettings {
 		ResponseHeaderMaxByteCount: 64 * 1024,
 		IdleConnectionTimeout:      90 * time.Second,
 		PrivateKeyPinTimeout:       20 * time.Second,
+
+		DirectSessionMaxCount:   16,
+		DirectResolveTimeout:    10 * time.Second,
+		DirectDialTimeout:       10 * time.Second,
+		DirectDialFallbackDelay: 250 * time.Millisecond,
 	}
 }
