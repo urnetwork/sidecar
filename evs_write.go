@@ -45,7 +45,8 @@
 // A write made in a run names the run's tainted bit, and one made for an agent names it (EvsWritePathsArgs.Tainted,
 // AgentId): every push of the write seals both in its provenance, on format 1 too (§11.6's Records, from M3; QD-042,
 // QD-851), where a reader's EvsFileInfo.Provenance finds them. A write bound to no run seals tainted false and no
-// agent. Neither is anything evs reads (§11.5, I-18).
+// agent. A run carrying DESIGN-COMPUTE §25.10's limited_use mark names it the same way (EvsWritePathsArgs.LimitedUse),
+// sealed beside the tainted bit (Appendix D's §11.6 row; CONN-M13-07). None is anything evs reads (§11.5, I-18).
 //
 // On every leg. Safe for concurrent use, each call its own push.
 
@@ -72,6 +73,10 @@ type EvsWritePathsArgs struct {
 	// each push's sealed provenance carries: a version so marked reads untrusted (§11.6's Records). False for a write
 	// bound to no run.
 	Tainted bool
+	// The writing run's limited_use mark as the caller read it when the write was asked (Sidecar.RunLimitedUse,
+	// DESIGN-COMPUTE §25.10), which each push's sealed provenance carries beside the tainted bit, so a reader that takes
+	// the version into its run takes the mark. False for a write bound to no run.
+	LimitedUse bool
 }
 
 // What a committed WritePaths did.
@@ -116,6 +121,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	result, err := self.WritePaths(ctx, &EvsWritePathsArgs{
 		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
+		LimitedUse: args.LimitedUse,
 	})
 	if err != nil {
 		return nil, err
@@ -257,7 +263,7 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	}
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
-		Tainted: args.Tainted, AgentId: args.AgentId,
+		Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId,
 	}
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)
