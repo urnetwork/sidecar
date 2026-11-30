@@ -81,7 +81,9 @@ type gatewayError struct {
 	Param string
 	// Anthropic's error type (Messages).
 	MessagesType string
-	Message      string
+	// Messages' status where it is not Status: 402 for insufficient_quota (D-GW-4). Zero answers Status.
+	MessagesStatus int
+	Message        string
 	// Retry-After, rounded up to whole seconds; zero sends none.
 	RetryAfter time.Duration
 }
@@ -89,6 +91,14 @@ type gatewayError struct {
 // The error in the gateway's own words.
 func (self *gatewayError) Error() string {
 	return fmt.Sprintf("%s: %s", self.Code, self.Message)
+}
+
+// The error's HTTP status in api.
+func (self *gatewayError) status(api SessionGatewayApi) int {
+	if api == SessionGatewayApiMessages && self.MessagesStatus != 0 {
+		return self.MessagesStatus
+	}
+	return self.Status
 }
 
 // A 400 for a request a front does not take, naming param where one is at fault.
@@ -159,11 +169,12 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 	switch inferError.Code {
 	case InferErrorInsufficientQuota:
 		quota := &gatewayError{
-			Status:       http.StatusTooManyRequests,
-			Type:         gatewayErrorTypeInsufficientQuota,
-			Code:         GatewayErrorCodeInsufficientQuota,
-			MessagesType: gatewayErrorTypeBilling,
-			Message:      message,
+			Status:         http.StatusTooManyRequests,
+			Type:           gatewayErrorTypeInsufficientQuota,
+			Code:           GatewayErrorCodeInsufficientQuota,
+			MessagesType:   gatewayErrorTypeBilling,
+			MessagesStatus: http.StatusPaymentRequired,
+			Message:        message,
 		}
 		if inferError.Reason == InferQuotaReasonBalance {
 			// Messages' word for an empty balance (D-GW-4)
@@ -297,7 +308,7 @@ func (self *gatewayError) write(writer http.ResponseWriter, api SessionGatewayAp
 	if 0 < self.RetryAfter {
 		header.Set("Retry-After", strconv.FormatInt(int64((self.RetryAfter+time.Second-1)/time.Second), 10))
 	}
-	writer.WriteHeader(self.Status)
+	writer.WriteHeader(self.status(api))
 	writer.Write(self.body(api))
 }
 
