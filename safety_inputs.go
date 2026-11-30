@@ -123,6 +123,8 @@ type SafetyRunInputs struct {
 	Unknown []string
 	// The person's own words in the run, oldest first, as their input path delivered them: never scored.
 	PersonWords []string
+	// The run file's harness, HarnessRunHarnessName for the Harness's own runs; empty where it does not read.
+	Harness string
 }
 
 // What NewSafetyInputs builds on.
@@ -446,6 +448,9 @@ func (self *SafetyInputs) RunInputs(runId Id) *SafetyRunInputs {
 	if err != nil {
 		snapshot.Unknown = safetyAddReason(snapshot.Unknown, "the run store does not answer")
 		return snapshot
+	}
+	if run, err := runs.Get(runId); err == nil {
+		snapshot.Harness = run.Harness
 	}
 	if !runs.Tainted(runId) {
 		return snapshot

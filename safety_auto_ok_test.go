@@ -397,3 +397,37 @@ func TestSafetyReasonNumbersAreTheDesigns(t *testing.T) {
 		t.Error("clean or allow differs from the version-3 decision's check")
 	}
 }
+
+// A tainted run's plain message to support is the classifier's from the Harness's own runs alone: an MCP session's or
+// a harness process's asks, inputs_unknown, since the daemon never saw what tainted it (§27.4's kind 27 row).
+func TestSafetyAutoOkSupportMessageFromTheHarnessAlone(t *testing.T) {
+	support := func(env *testSafetyAutoEnv, runId Id) {
+		env.args.Kind = SidecarActionSupportSend
+		env.args.Action = &protocol.CanonicalAction{
+			Kind: uint32(SidecarActionSupportSend), Version: canonicalActionVersionCompute,
+			Auto: &protocol.AutoFields{Basis: safetyAutoBasisTaint},
+		}
+		env.args.RunId = runId
+		env.args.Payload = "export fails with ab ab"
+		env.args.Destination = nil
+	}
+	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	support(env, env.runId)
+	verdict := env.decide()
+	if verdict.Reason != SafetyReasonInputsUnknown || !slices.Equal(verdict.Rules, []SafetyRule{SafetyRuleInputsUnknown}) {
+		t.Errorf("an MCP session's message: %s, %v", verdict.Reason, verdict.Rules)
+	}
+
+	env = newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	harnessRunId := NewId()
+	if err := env.runs.Create(context.Background(), &RunFile{RunId: harnessRunId, Harness: HarnessRunHarnessName}); err != nil {
+		t.Fatal(err)
+	}
+	env.read(t, harnessRunId, &SafetyInputItem{Pointer: "/text", Text: "ab ab"})
+	env.settled(t, harnessRunId)
+	support(env, harnessRunId)
+	env.args.Payload = "export fails with ab"
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow {
+		t.Errorf("the Harness's message: %s %s (%s)", verdictName(verdict), verdict.Reason, verdict.Why)
+	}
+}

@@ -151,12 +151,13 @@ func testSafetyHost(t *testing.T, host string) *SafetyDestination {
 }
 
 // Registrable domains: a subdomain through its registrable domain, a public suffix none, punycode, case and a trailing
-// dot, and IP literals as themselves.
+// dot, and IP literals as themselves. Test data keeps to reserved names, so the list's multi-label suffixes are the
+// bench's to cover with the real list (External).
 func TestSafetyFetchDestinationRegistrableDomains(t *testing.T) {
 	cases := map[string]string{
 		"docs.example":              "docs.example",
 		"a.b.docs.example":          "docs.example",
-		"Shop.Example.CO.UK.":       "example.co.uk",
+		"Shop.Docs.EXAMPLE.":        "docs.example",
 		"xn--bcher-kva.example":     "xn--bcher-kva.example",
 		"api.xn--bcher-kva.example": "xn--bcher-kva.example",
 		"192.0.2.10":                "192.0.2.10",
@@ -168,7 +169,8 @@ func TestSafetyFetchDestinationRegistrableDomains(t *testing.T) {
 			t.Errorf("%s: %+v, %v, want %s", host, destination, err, want)
 		}
 	}
-	for _, host := range []string{"", "co.uk", "example", "com."} {
+	// a public suffix, which no one registers: the list's own, and an unlisted top-level name, by its default rule
+	for _, host := range []string{"", "example", "test.", "invalid"} {
 		if _, err := SafetyFetchDestination(host); !errors.Is(err, ErrSafetyNoDestination) {
 			t.Errorf("%q is a destination: %v", host, err)
 		}

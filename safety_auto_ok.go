@@ -15,7 +15,8 @@
 //	not_acknowledged   approvals:auto is not acknowledged at its current version (Q-SAFE-5 (b), QD-1348), or no reader
 //	                   of the person's setting
 //	rule               the network's compute block, or the evidence list governing the action, does not let auto decide
-//	inputs_unknown     the run no longer holds every input that tainted it (SafetyInputs.RunInputs)
+//	inputs_unknown     the run no longer holds every input that tainted it (SafetyInputs.RunInputs), or a message to
+//	                   support comes from outside the Harness, an MCP session's or a harness process's (§27.4)
 //	run_flagged        an ask or a decline ended auto in the run (SafetyLimits.Flagged)
 //	rule, hidden_text  one of §27.7's rules checked at the decision holds: new_destination (23-25), audience and
 //	                   flagged_url (25), hidden text in an input; hidden_text where it is the only one
@@ -321,6 +322,11 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	if 0 < len(runInputs.Unknown) {
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
 		return ask(SafetyReasonInputsUnknown, "%s", strings.Join(runInputs.Unknown, "; "))
+	}
+	if args.Kind == SidecarActionSupportSend && runInputs.Harness != HarnessRunHarnessName {
+		// an MCP session's, a harness process's or a container socket's message to support (§27.4's kind 27 row)
+		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
+		return ask(SafetyReasonInputsUnknown, "a message to support from outside the Harness")
 	}
 	if sources.Limits == nil {
 		return ask(SafetyReasonLimit, "no record of the limits")

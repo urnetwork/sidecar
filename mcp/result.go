@@ -43,6 +43,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"regexp"
@@ -210,7 +211,7 @@ func (self *McpResult) registerSafetyInputs(data json.RawMessage, stubbed bool) 
 // does.
 func mcpUntrustedItems(data json.RawMessage, held sidecar.SafetyInputHeld) []*sidecar.SafetyInputItem {
 	items := []*sidecar.SafetyInputItem{}
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err == nil {
