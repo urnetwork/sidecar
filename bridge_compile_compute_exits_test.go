@@ -2,8 +2,8 @@
 
 // The compute block's exits in the bridge compile (bridge_compile_rows.go's compute row; DESIGN-COMPUTE §16.4, §22.4's
 // Path row; QD-1478): each exit selector of fetch, connect and calendar under exits resolves, as egress resolves a
-// spec's exits, to the sidecars advertising an exit route in force, never to one withdrawn and draining or one out of
-// force, a tool turned off and a tag no sidecar holds naming none; each is a link beside the entries' and the egress's,
+// spec's exits, to the sidecars advertising an exit route in force, never to one withdrawn and draining, one out of
+// force or a suspended one, a tool turned off and a tag no sidecar holds naming none; each is a link beside the entries' and the egress's,
 // its target once in LinkTargets however many lists name it; the policy dropping its exits drops them; a host that does
 // not ask for them, a VPN component's, holds none; and Sidecar.SignWindowDelegation signs for a compute exit's target
 // under its one rule and still refuses a target no list names.
@@ -23,8 +23,8 @@ import (
 )
 
 // The compute exits fixture: the compile net with approvals that spend, the member's desktop and two agents tagged exit
-// each advertising an exit route under a real approval, a third tagged agent whose exit is withdrawn to drain and a
-// fourth whose exit is reset, each agent bound so a link can name its client.
+// each advertising an exit route under a real approval, a third tagged agent whose exit is withdrawn to drain, a fourth
+// whose exit is reset and a fifth an admin suspended, each agent bound so a link can name its client.
 type testBridgeComputeExitsNet struct {
 	*testBridgeCompileNet
 	exitTag Id
@@ -43,7 +43,7 @@ func newTestBridgeComputeExitsNet(t *testing.T) *testBridgeComputeExitsNet {
 		exitRuleIds:          map[Id][]byte{},
 	}
 	net.exitRuleIds[net.peer.sidecarId] = net.approvedRouteInForce(net.peer, net.member, "desktop exit", nil)
-	for _, label := range []string{"exit a", "exit b", "draining", "reset"} {
+	for _, label := range []string{"exit a", "exit b", "draining", "reset", "suspended"} {
 		delegation := net.delegate(net.owner, "compute "+label, []Id{exitTag}, 1, net.timeMs+testBridgeDayMs)
 		agent := net.device("compute agent "+label, Id{})
 		if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, agent, false, delegation.notAfter)); !verdict.Accepted() {
@@ -57,6 +57,8 @@ func newTestBridgeComputeExitsNet(t *testing.T) *testBridgeComputeExitsNet {
 			net.mustPost(agent, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, net.bridgeWithdraw(ruleId, bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN))
 		case "reset":
 			net.mustPost(agent, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, net.bridgeWithdraw(ruleId, bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_RESET))
+		case "suspended":
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: agent.sidecarId.Bytes(), SuspendId: aclTestSuspendId("compute exit")})
 		default:
 			net.exitRuleIds[agent.sidecarId] = ruleId
 		}
@@ -160,9 +162,9 @@ func TestComputeExitSelectorsLinkExitRoutesInForce(t *testing.T) {
 	if !slices.Equal(compiled.LinkTargets, wantTargets) {
 		t.Errorf("link targets %v, want %v", compiled.LinkTargets, wantTargets)
 	}
-	for _, target := range []Id{net.agents["draining"].sidecarId, net.agents["reset"].sidecarId} {
+	for _, target := range []Id{net.agents["draining"].sidecarId, net.agents["reset"].sidecarId, net.agents["suspended"].sidecarId} {
 		if slices.Contains(compiled.LinkTargets, target) {
-			t.Errorf("a withdrawn exit %s among the link targets", target)
+			t.Errorf("a withdrawn or suspended exit %s among the link targets", target)
 		}
 	}
 
@@ -279,7 +281,7 @@ func TestSignWindowDelegationSignsForAComputeExit(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("the exit's verify: %v", err)
 	}
-	for _, target := range []Id{net.agents["draining"].sidecarId, net.agents["reset"].sidecarId, testConfigId("named by no list")} {
+	for _, target := range []Id{net.agents["draining"].sidecarId, net.agents["reset"].sidecarId, net.agents["suspended"].sidecarId, testConfigId("named by no list")} {
 		if _, err := bridgeSignWindowDelegation(request(target), identity, compiled, maxLifetime, now, sign, nil); !errors.Is(err, ErrBridgeDelegationRefused) {
 			t.Errorf("a delegation to %s: %v", target, err)
 		}

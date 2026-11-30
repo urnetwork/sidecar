@@ -948,10 +948,11 @@ func (self *bridgeCompiler) egressSpec() *BridgeLedgerEgress {
 // The compute block's exits (DESIGN-COMPUTE §16.4, §22.4's Path row; QD-1478): each exit selector of fetch, connect
 // and calendar under exits, a tool the block turns off left out, each selector once and by its text, resolved as
 // egress resolves a spec's exits, tag: to every sidecar carrying the tag the policy's tags file names and sidecar: to
-// its own, and each standing sidecar of those other than S that advertises an exit route in force and not draining a
-// link, its rule that route's (exitRuleId). A selector that resolves to no such exit is left out, so the egress finds
-// none for it and refuses, closed, as it does for a target with no binding yet, which waits. None unless the host
-// asks, under no block, or for a denied S.
+// its own, and each standing sidecar of those other than S, with no hard deny at t, as the reach pass leaves a
+// suspended one out, that advertises an exit route in force and not draining a link, its rule that route's
+// (exitRuleId). A selector that resolves to no such exit is left out, so the egress finds none for it and refuses,
+// closed, as it does for a target with no binding yet, which waits. None unless the host asks, under no block, or for
+// a denied S.
 func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 	computeExits := []*bridge.BridgeRuleComputeExit{}
 	if !self.local.LinkComputeExits || self.selfDenied || self.aclLocal == nil || self.aclLocal.Compute == nil {
@@ -997,6 +998,9 @@ func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 				continue
 			}
 			if _, standing := self.state.standingSidecar(exitId, self.t); !standing {
+				continue
+			}
+			if exitState := self.acl.sidecarState(exitId); exitState == nil || exitState.hardDeny(self.t) != 0 {
 				continue
 			}
 			ruleId := self.exitRuleId(exitId)
