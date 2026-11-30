@@ -522,6 +522,16 @@ message SocketRegistrationClaim {
   string app_mode = 6;
 }
 
+// sidecar/protocol/tls.proto
+// §13.7's TlsChargeBindResult statuses, which its fence writes as a comment with their numbers and no names: the
+// values as written, the names tls-signin-plan-wire-numbers' (QD-1510; tls-signin-wire), until design-records writes
+// the enum into §13.7's fence.
+enum TlsChargeBindStatus {
+  TLS_CHARGE_BIND_STATUS_UNSPECIFIED = 0; TLS_CHARGE_BIND_STATUS_BOUND = 1; TLS_CHARGE_BIND_STATUS_BAD_GRANT = 2;
+  TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT = 3; TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX = 4;
+  TLS_CHARGE_BIND_STATUS_REVOKED = 5; TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY = 6;
+}
+
 // sidecar/protocol/core.proto
 // plan-CORE-core-hint-body #1's CoreHint and its kinds, PushHint.hint's body on topic core, and QD-159's agent subkey
 // certificate, its fields in the order the owner's answer lists them.
