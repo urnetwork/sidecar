@@ -74,6 +74,13 @@ func webSearchCut(text string, count int) string {
 
 // The text the model reads of answer, fenced (see the file header's model row).
 func WebSearchRenderText(answer *WebSearchAnswer, settings *WebSearchSettings) string {
+	return HarnessUntrustedText(webSearchUntrustedSender, WebSearchRenderBody(answer, settings))
+}
+
+// The text the model reads of answer before any fence: the whitelist, cut and cleaned (see the file header's model
+// row). A surface that fences in its own markers, MCP's Fence, takes it once the run is tainted; it is never shown to a
+// model unfenced.
+func WebSearchRenderBody(answer *WebSearchAnswer, settings *WebSearchSettings) string {
 	builder := strings.Builder{}
 	left := settings.ExcerptTotalMaxCharacterCount
 	take := func(text string) {
@@ -110,7 +117,7 @@ func WebSearchRenderText(answer *WebSearchAnswer, settings *WebSearchSettings) s
 		}
 		take("Warnings: " + strings.Join(warnings, "; ") + "\n")
 	}
-	return HarnessUntrustedText(webSearchUntrustedSender, strings.TrimRight(builder.String(), "\n"))
+	return strings.TrimRight(builder.String(), "\n")
 }
 
 // One result as the UI shows it.
@@ -181,6 +188,26 @@ type WebSearchStubCall struct {
 	Mode      string   `json:"mode"`
 }
 
+// One payment a search made, as its record keeps it: its attempt's request id and attempt, its nonce and its
+// authorization minute, which the device's check of kind-6 charges counts by agent and minute (§21.8's Check,
+// SRCH-M13-12). Ids and a minute only, never a payee.
+type WebSearchStubPayment struct {
+	RequestId string `json:"request_id"`
+	Attempt   uint32 `json:"attempt"`
+	Nonce     string `json:"nonce"`
+	MinuteS   int64  `json:"minute_s"`
+}
+
+// The record's form of payment.
+func NewWebSearchStubPayment(payment *WebSearchPayment) *WebSearchStubPayment {
+	return &WebSearchStubPayment{
+		RequestId: hex.EncodeToString(payment.RequestId),
+		Attempt:   payment.Attempt,
+		Nonce:     hex.EncodeToString(payment.Nonce),
+		MinuteS:   payment.MinuteS,
+	}
+}
+
 // What the record keeps of a search (see the file header's stub row).
 type WebSearchStub struct {
 	Call         *WebSearchStubCall `json:"call"`
@@ -190,6 +217,9 @@ type WebSearchStub struct {
 	Transaction  string             `json:"transaction,omitempty"`
 	PriceNanoUsd int64              `json:"price_nano_usd"`
 	Text         string             `json:"text"`
+	// Every payment the search made, each attempt's before its paid retry left, so a search whose answer was lost
+	// still names what it paid; empty where the surface told none.
+	Payments []*WebSearchStubPayment `json:"payments,omitempty"`
 }
 
 // The stub of a search of objective, queries and mode that answered answer.
@@ -205,6 +235,23 @@ func NewWebSearchStub(objective string, queries []string, answer *WebSearchAnswe
 		stub.Transaction = hex.EncodeToString(answer.Transaction)
 	}
 	stub.Text = WebSearchStubText(stub.Results)
+	return stub
+}
+
+// The stub of a search of objective, queries and mode whose payments left and whose answer did not come: no result,
+// no answer's hash, the last payment's nonce, and every payment (§21.8: a search that ran and failed is recorded, so
+// its charge is no surplus).
+func NewWebSearchPaymentStub(objective string, queries []string, mode string, payments []*WebSearchPayment) *WebSearchStub {
+	stub := &WebSearchStub{
+		Call: &WebSearchStubCall{Objective: objective, Queries: append([]string{}, queries...), Mode: mode},
+		Text: WebSearchStubText(0),
+	}
+	for _, payment := range payments {
+		stub.Payments = append(stub.Payments, NewWebSearchStubPayment(payment))
+	}
+	if 0 < len(payments) {
+		stub.Nonce = hex.EncodeToString(payments[len(payments)-1].Nonce)
+	}
 	return stub
 }
 

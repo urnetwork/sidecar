@@ -175,14 +175,14 @@ func NewWebSearchTool(args *WebSearchToolArgs) (*WebSearchTool, error) {
 	}, nil
 }
 
-// Registers web_search on the local profile, built into sidecar.
+// Registers web_search on the local profile, built into sidecar, and on the enclave's (websearch_enclave.go).
 func init() {
-	RegisterHarnessTool(&HarnessToolSpec{
+	RegisterHarnessTool(RegisterWebSearchEnclaveTools(&HarnessToolSpec{
 		Name:     WebSearchToolName,
 		Profiles: []HarnessProfile{HarnessProfileLocal},
 		BuiltIn:  true,
 		New:      newWebSearchHarnessTool,
-	})
+	}))
 }
 
 // web_search for harness, over its Sidecar's seams, each read at use. A function of its own, not a literal in init, as
@@ -205,7 +205,7 @@ func newWebSearchHarnessTool(harness *Harness) (HarnessTool, error) {
 		Searcher:    &webSearchSidecarSearcher{sidecar: sidecar},
 		Policy:      &webSearchSidecarPolicy{sidecar: sidecar, settings: settings},
 		Network:     &webSearchSidecarNetworkPolicy{sidecar: sidecar},
-		Disclosures: &webSearchSidecarDisclosures{sidecar: sidecar},
+		Disclosures: newWebSearchSidecarDisclosures(sidecar),
 		Clock:       harness.clock,
 		Log:         harness.log,
 	})
@@ -453,12 +453,15 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 	if err := self.take(call.Run().Id(), agentId); err != nil {
 		return nil, err
 	}
+	// every payment the search makes, which its stub names (SRCH-M13-12's check)
+	payments := []*WebSearchPayment{}
 	answer, err := self.searcher.Search(ctx, &WebSearchQuery{
 		Objective: arguments.Objective,
 		Queries:   arguments.Queries,
 		Mode:      arguments.Mode,
 		AgentId:   &agentId,
 		BeforePay: func(payment *WebSearchPayment) error {
+			payments = append(payments, payment)
 			details, err := json.Marshal(map[string]any{
 				"kind":       webSearchPaymentKind,
 				"request_id": hex.EncodeToString(payment.RequestId),
@@ -495,7 +498,11 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 	if err != nil {
 		return nil, err
 	}
-	stub, err := NewWebSearchStub(arguments.Objective, arguments.Queries, answer).Json()
+	recorded := NewWebSearchStub(arguments.Objective, arguments.Queries, answer)
+	for _, payment := range payments {
+		recorded.Payments = append(recorded.Payments, NewWebSearchStubPayment(payment))
+	}
+	stub, err := recorded.Json()
 	if err != nil {
 		return nil, err
 	}
