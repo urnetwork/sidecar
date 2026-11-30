@@ -516,7 +516,7 @@ func (self *evsTestGitHistory) commit(tree EvsGitOid, email string, parents ...E
 // The repository at dir holding every object, by git hash-object --literally, with refs.
 func (self *evsTestGitHistory) writeRepository(dir string, refs map[string]EvsGitOid) {
 	self.t.Helper()
-	evsTestGit(self.t, filepath.Dir(dir), "init", "-q", "--bare", dir)
+	evsTestGit(self.t, filepath.Dir(dir), "init", "-q", "--bare", "--initial-branch=main", dir)
 	for oid, object := range self.store.objects {
 		gitPath, _ := exec.LookPath("git")
 		command := exec.Command(gitPath, "-C", dir, "hash-object", "-w", "--literally", "-t", object.kind, "--stdin")
