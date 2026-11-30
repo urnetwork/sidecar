@@ -1,11 +1,12 @@
 // The listeners rule's half in the device role (DESIGN-COMPUTE §26.7, D-LSTN-5, D-LSTN-6, D-LSTN-10, IC-21; Q-LSTN-4,
 // Q-LSTN-5, Q-LSTN-11; LSTN-M13-07, LSTN-M13-09):
 //
-//	listed   the (protocol, port) of each socket and map entry the host last published, neither shared nor hidden, the
-//	         root's ListenersListedSet, which the daemon and the apps adapt to SetListedPorts: BridgeEgressPolicy holds
-//	         it by its own atomic pointer beside the published state, so a set change republishes no rules and the hook
-//	         reads it with one load a flow. A set of an older generation than the one in force is dropped; none, or an
-//	         empty one, admits nothing by the listeners rule
+//	listed   the (protocol, port) of each socket and map entry the host last published but hidden ones, the root's
+//	         ListenersListedSet, which the daemon and the apps adapt to SetListedPorts: BridgeEgressPolicy holds it by
+//	         its own atomic pointer beside the published state, so a set change republishes no rules and the hook reads
+//	         it with one load a flow. A port an entry marks shared, a second socket binding it on a narrower address, is
+//	         never held, whatever other entry names it, so the rule admits no flow to it. A set of an older generation
+//	         than the one in force is dropped; none, or an empty one, admits nothing by the listeners rule
 //	remove   a removal swaps the smaller set in first, then closes each removed port's listener flows by their tags,
 //	         enumerated per subject of the state in force without tracking flows (§17.8's order); an addition only
 //	         adds, so the hook never opens more than the host lists
@@ -55,11 +56,15 @@ const bridgeListenersDeliverHost = 1
 // older than the set in force.
 var ErrBridgeListedRefused = errors.New("bridge listed ports refused")
 
-// One port of the listed set.
+// One port of the listed set, as the host's file lists it.
 type BridgeListedPort struct {
 	// The IP protocol number: 6 for TCP, 17 for UDP.
 	Protocol uint32
 	Port     uint16
+	// The entry's shared mark (§26.7's Delivery): a second socket binds the port on a narrower address, loopback or one
+	// interface, so the listeners rule admits no flow to it, since a delivery could reach the narrower socket. The set
+	// never holds such a port, and a badge reads it as BridgeListenerReachShared.
+	Shared bool
 }
 
 // Two ports' order: protocol, then port.
@@ -73,21 +78,34 @@ func bridgeListedPortCompare(a BridgeListedPort, b BridgeListedPort) int {
 	return int(a.Port) - int(b.Port)
 }
 
-// A listed set as the policy holds it: sorted, each port once, never changed once stored.
+// A listed set as the policy holds it: sorted, each port once, never changed once stored; and apart, sorted, the ports
+// shared entries mark, which it never holds.
 type bridgeListedSet struct {
 	generation uint64
 	ports      []BridgeListedPort
+	shared     []BridgeListedPort
 }
 
-// A set of ports under generation, checked: TCP and UDP ports 1 to 65535 alone.
+// A set of ports under generation, checked: TCP and UDP ports 1 to 65535 alone. A port a shared entry marks is kept
+// among the shared alone, whatever other entry names it.
 func newBridgeListedSet(ports []BridgeListedPort, generation uint64) (*bridgeListedSet, error) {
-	set := &bridgeListedSet{generation: generation, ports: make([]BridgeListedPort, 0, len(ports))}
+	set := &bridgeListedSet{generation: generation, ports: make([]BridgeListedPort, 0, len(ports)), shared: []BridgeListedPort{}}
 	for _, port := range ports {
 		if (port.Protocol != bridgeProtocolTcp && port.Protocol != bridgeProtocolUdp) || port.Port == 0 {
 			return nil, fmt.Errorf("%w: protocol %d port %d", ErrBridgeListedRefused, port.Protocol, port.Port)
 		}
-		set.ports = append(set.ports, port)
+		key := BridgeListedPort{Protocol: port.Protocol, Port: port.Port}
+		if port.Shared {
+			set.shared = append(set.shared, key)
+		} else {
+			set.ports = append(set.ports, key)
+		}
 	}
+	slices.SortFunc(set.shared, bridgeListedPortCompare)
+	set.shared = slices.Compact(set.shared)
+	set.ports = slices.DeleteFunc(set.ports, func(port BridgeListedPort) bool {
+		return set.shares(port.Protocol, port.Port)
+	})
 	slices.SortFunc(set.ports, bridgeListedPortCompare)
 	set.ports = slices.Compact(set.ports)
 	return set, nil
@@ -99,6 +117,15 @@ func (self *bridgeListedSet) holds(protocolNumber uint32, port uint16) bool {
 		return false
 	}
 	_, found := slices.BinarySearchFunc(self.ports, BridgeListedPort{Protocol: protocolNumber, Port: port}, bridgeListedPortCompare)
+	return found
+}
+
+// Whether a shared entry marks the protocol and port; nothing for a nil set or port 0. Allocates nothing.
+func (self *bridgeListedSet) shares(protocolNumber uint32, port uint16) bool {
+	if self == nil || port == 0 {
+		return false
+	}
+	_, found := slices.BinarySearchFunc(self.shared, BridgeListedPort{Protocol: protocolNumber, Port: port}, bridgeListedPortCompare)
 	return found
 }
 
@@ -162,7 +189,7 @@ func (self *Bridge) RemoveListedPorts(ports []BridgeListedPort) error {
 		if previous == nil {
 			return
 		}
-		next := &bridgeListedSet{generation: previous.generation, ports: slices.DeleteFunc(slices.Clone(previous.ports), func(port BridgeListedPort) bool {
+		next := &bridgeListedSet{generation: previous.generation, shared: previous.shared, ports: slices.DeleteFunc(slices.Clone(previous.ports), func(port BridgeListedPort) bool {
 			return slices.ContainsFunc(ports, func(gone BridgeListedPort) bool { return bridgeListedPortCompare(port, gone) == 0 })
 		})}
 		if len(next.ports) == len(previous.ports) {
@@ -291,6 +318,9 @@ const (
 	BridgeListenerReachListenersRule
 	// a rule of the document naming the host and port, or a requested grant: GrantId names the grant
 	BridgeListenerReachRule
+	// the listeners rule's rows cover the viewer, but the host's file marks the entry shared, a second socket binding
+	// its port on a narrower address, so the rule admits no flow to it: the badge's shared port
+	BridgeListenerReachShared
 )
 
 // A badge's evaluation.
@@ -309,9 +339,10 @@ var bridgeListenerReachNetworkId = connect.Id{0x4C}
 // it for the host and the host's listed set from its file, for a synthetic flow from the viewer's verified principal over
 // a sealed data contract in Network mode to the host's first overlay address at the entry's port. ur tun is taken to
 // run there, since no badge sees the host's firewall (§26.7), and the host's own addresses are taken as unknown, so a
-// map onto a daemon listener's port reads blocked. A shared entry's badge is the caller's: the hook admits no flow to a
-// port the listed set does not hold, which a shared port never is. Blocked for a state whose rules do not parse, a host
-// with no address and any protocol but TCP and UDP.
+// map onto a daemon listener's port reads blocked. A port listed shared reads BridgeListenerReachShared where the
+// listeners rule would admit the viewer were the port held, and blocked where it would not, as the hook admits no flow
+// by the rule to it. Blocked for a state whose rules do not parse, a host with no address and any protocol but TCP and
+// UDP.
 func BridgeListenerReach(state *bridge.BridgeState, listed []BridgeListedPort, viewer connect.Id, protocolNumber uint32, port uint16, now time.Time, settings *BridgeSettings) BridgeListenerReachResult {
 	blocked := BridgeListenerReachResult{Verdict: BridgeListenerReachBlocked}
 	if state == nil || (protocolNumber != bridgeProtocolTcp && protocolNumber != bridgeProtocolUdp) || port == 0 {
@@ -356,10 +387,18 @@ func BridgeListenerReach(state *bridge.BridgeState, listed []BridgeListedPort, v
 		To:       netip.AddrPortFrom(bridgeRuleAddr(rules.GetAddresses()[0]), port),
 	}
 	decision := policyState.resolve(BridgePolicyProfileHost, settings, flow, nil, now, nil, listedSet, true)
+	listenerId := bridgeListenerRuleId(protocolNumber, port)
 	if decision.Verdict == connect.EgressVerdictDeny {
+		// a shared port: what the listeners rule would admit were the port held reads shared, the rest blocked
+		if listedSet.shares(protocolNumber, port) {
+			held := &bridgeListedSet{ports: []BridgeListedPort{{Protocol: protocolNumber, Port: port}}}
+			again := policyState.resolve(BridgePolicyProfileHost, settings, flow, nil, now, nil, held, true)
+			if again.Verdict != connect.EgressVerdictDeny && again.RuleTag == BridgeRuleTag(viewer, listenerId[:]) {
+				return BridgeListenerReachResult{Verdict: BridgeListenerReachShared}
+			}
+		}
 		return blocked
 	}
-	listenerId := bridgeListenerRuleId(protocolNumber, port)
 	if decision.RuleTag == BridgeRuleTag(viewer, listenerId[:]) {
 		return BridgeListenerReachResult{Verdict: BridgeListenerReachListenersRule}
 	}

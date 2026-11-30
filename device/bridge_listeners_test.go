@@ -334,3 +334,59 @@ func TestBridgeListenerReachAgreesWithTheHook(t *testing.T) {
 		t.Errorf("no state: %v", badge)
 	}
 }
+
+// A port an entry marks shared, a second socket binding it on a narrower address, admits no listeners flow whatever other
+// entry names it, while DESIGN's allow-all keeps its 127.0.0.1; a set that turns a held port shared closes its listener
+// flows, as a removal does; and the badge reads shared where the listeners rule would admit the viewer, blocked where it
+// would not, and the allow-all's where that admits.
+func TestBridgeListenersSharedPortAdmitsNoListenerFlow(t *testing.T) {
+	listed := []device.BridgeListedPort{{Protocol: 6, Port: 3000, Shared: true}, {Protocol: 6, Port: 3000}, {Protocol: 17, Port: 3001}}
+	test := newListenersEgressTest(t, device.PostureEnforcingDocument, listenersTestRules(t, nil), listed)
+	tcp := connect.IpProtocolTcp
+	test.expectDeny("a shared port", egressTestFlow(egressTestUntagged, tcp, "100.80.1.2:3000"))
+	test.expectMap("a listed port beside it", egressTestFlow(egressTestUntagged, connect.IpProtocolUdp, "100.80.1.2:3001"),
+		"192.168.77.10:3001", listenersTestTag(egressTestUntagged, 17, 3001))
+	noDocument := newListenersEgressTest(t, device.PostureEnforcingNoDocument, listenersTestRules(t, nil), listed)
+	noDocument.expectMap("the allow-all", egressTestFlow(egressTestUntagged, tcp, "100.80.1.2:3000"), "127.0.0.1:3000",
+		egressTestHostedTag(egressTestUntagged, "100.80.1.2"))
+	noDocument.expectDeny("a tagged subject by the listeners rule", egressTestFlow(egressTestTagged, tcp, "100.80.1.2:3000"))
+
+	state := newListenersStateTest(t, true)
+	if err := state.bridge.SetListedPorts([]device.BridgeListedPort{{Protocol: 6, Port: 3000}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	state.closer.take()
+	if err := state.bridge.SetListedPorts([]device.BridgeListedPort{{Protocol: 6, Port: 3000}, {Protocol: 6, Port: 3000, Shared: true}}, 2); err != nil {
+		t.Fatal(err)
+	}
+	want := []uint64{listenersTestTag(egressTestUntagged, 6, 3000), listenersTestTag(egressTestTagged, 6, 3000)}
+	slices.Sort(want)
+	if tags, _ := state.closer.take(); !slices.Equal(tags, want) {
+		t.Errorf("a port turned shared closed %v, want %v", tags, want)
+	}
+	if ports, generation := state.bridge.ListedPorts(); len(ports) != 0 || generation != 2 {
+		t.Errorf("the set holds %v at %d", ports, generation)
+	}
+
+	bridgeState := proto.Clone(test.input.BridgeState).(*bridge.BridgeState)
+	bridgeState.Rules = listenersTestRules(t, nil)
+	bridgeState.HasDocument = true
+	at := time.UnixMilli(egressTestTimeMs)
+	tagged := connect.Id(sidecartest.BridgeFixtureSidecarId(egressTestTagged))
+	if badge := device.BridgeListenerReach(bridgeState, listed, tagged, 6, 3000, at, nil); badge.Verdict != device.BridgeListenerReachShared {
+		t.Errorf("a shared port the listeners rule covers: %v", badge.Verdict)
+	}
+	if badge := device.BridgeListenerReach(bridgeState, listed, tagged, 17, 3001, at, nil); badge.Verdict != device.BridgeListenerReachBlocked {
+		t.Errorf("a listed port the tagged row does not cover: %v", badge.Verdict)
+	}
+	sharedUdp := []device.BridgeListedPort{{Protocol: 17, Port: 3001, Shared: true}}
+	if badge := device.BridgeListenerReach(bridgeState, sharedUdp, tagged, 17, 3001, at, nil); badge.Verdict != device.BridgeListenerReachBlocked {
+		t.Errorf("a shared port no row covers: %v", badge.Verdict)
+	}
+	noDocumentState := proto.Clone(bridgeState).(*bridge.BridgeState)
+	noDocumentState.HasDocument = false
+	untagged := connect.Id(sidecartest.BridgeFixtureSidecarId(egressTestUntagged))
+	if badge := device.BridgeListenerReach(noDocumentState, listed, untagged, 6, 3000, at, nil); badge.Verdict != device.BridgeListenerReachAllowAll {
+		t.Errorf("the allow-all on a shared port: %v", badge.Verdict)
+	}
+}
