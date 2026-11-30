@@ -180,6 +180,8 @@ barrier compute_lot.projection.after controller/compute_lot.go
 barrier compute_lot.projection.before controller/compute_lot.go
 barrier compute_rebuild.script.after controller/compute_rebuild.go
 barrier compute_rebuild.script.before controller/compute_rebuild.go
+barrier compute_search.purge.after controller/compute_search.go
+barrier compute_search.purge.before controller/compute_search.go
 barrier compute_state.set.after controller/compute_state.go
 barrier compute_state.set.before controller/compute_state.go
 barrier config.apply config_apply.go

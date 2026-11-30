@@ -235,17 +235,17 @@ func TestComputeProjectionRefusesBeforeRedis(t *testing.T) {
 		tooMany = append(tooMany, line("agent", ComputeBudgetPeriodDay, 1)...)
 	}
 	for label, err := range map[string]error{
-		"a direct hold":    hold(ComputeHoldPathDirect, ComputeChargeKindInference, 1, nil),
-		"a search hold":    hold(ComputeHoldPathSearch, ComputeChargeKindWebSearch, 1, nil),
-		"an interval hold": hold(ComputeHoldPathInterval, ComputeChargeKindEnclaveRun, 1, nil),
-		"a TEE search":     hold(ComputeHoldPathTee, ComputeChargeKindWebSearch, 1, nil),
-		"past 2^53":        hold(ComputeHoldPathTee, ComputeChargeKindInference, 1<<53, nil),
-		"a negative hold":  hold(ComputeHoldPathTee, ComputeChargeKindInference, -1, nil),
-		"a budget's name":  hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line("Agent:1", ComputeBudgetPeriodDay, 1)),
-		"a long name":      hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line(strings.Repeat("a", settings.ProjectionBudgetNameMaxByteCount+1), ComputeBudgetPeriodDay, 1)),
-		"a run's budget":   hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line("agent", ComputeBudgetPeriodRun, 1)),
-		"a cap past 2^53":  hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line("agent", ComputeBudgetPeriodDay, 1<<53)),
-		"too many lines":   hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, tooMany),
+		"a direct hold":              hold(ComputeHoldPathDirect, ComputeChargeKindInference, 1, nil),
+		"a search held as inference": hold(ComputeHoldPathSearch, ComputeChargeKindInference, 1, nil),
+		"an interval hold":           hold(ComputeHoldPathInterval, ComputeChargeKindEnclaveRun, 1, nil),
+		"a TEE search":               hold(ComputeHoldPathTee, ComputeChargeKindWebSearch, 1, nil),
+		"past 2^53":                  hold(ComputeHoldPathTee, ComputeChargeKindInference, 1<<53, nil),
+		"a negative hold":            hold(ComputeHoldPathTee, ComputeChargeKindInference, -1, nil),
+		"a budget's name":            hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line("Agent:1", ComputeBudgetPeriodDay, 1)),
+		"a long name":                hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line(strings.Repeat("a", settings.ProjectionBudgetNameMaxByteCount+1), ComputeBudgetPeriodDay, 1)),
+		"a run's budget":             hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line("agent", ComputeBudgetPeriodRun, 1)),
+		"a cap past 2^53":            hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line("agent", ComputeBudgetPeriodDay, 1<<53)),
+		"too many lines":             hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, tooMany),
 		"a direct settle": func() error {
 			_, err := ComputeProjectionSettle(env, ctx, settings, &ComputeSettleRequest{NetworkId: networkId, Kind: ComputeChargeKindInference, Path: ComputeHoldPathDirect})
 			return err
@@ -270,8 +270,8 @@ func TestComputeProjectionRefusesBeforeRedis(t *testing.T) {
 		t.Errorf("a refused call reached Redis: %d calls", len(env.redis.calls))
 	}
 	// the unbuilt paths are their own refusal
-	if err := hold(ComputeHoldPathSearch, ComputeChargeKindWebSearch, 1, nil); !errors.Is(err, ErrComputeHoldPathUnbuilt) {
-		t.Errorf("a search hold: %v", err)
+	if err := hold(ComputeHoldPathInterval, ComputeChargeKindEnclaveRun, 1, nil); !errors.Is(err, ErrComputeHoldPathUnbuilt) {
+		t.Errorf("an interval hold: %v", err)
 	}
 }
 
