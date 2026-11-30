@@ -35,6 +35,8 @@ barrier api.set_by_jwt.after api_client.go
 barrier api.set_by_jwt.before api_client.go
 barrier approval.notice.after record_approval_notice.go
 barrier approval.notice.before record_approval_notice.go
+barrier attest_collateral.keep.after attest_collateral.go
+barrier attest_collateral.keep.before attest_collateral.go
 barrier attest_policy_store.commit.after attest_policy_store.go
 barrier attest_policy_store.commit.before attest_policy_store.go
 barrier attest_policy_store.seen.after attest_policy_store.go
@@ -132,6 +134,8 @@ barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go
 barrier compute.catalog.publish.before computeservice/broker_catalog.go
+barrier compute.collateral.store.after computeservice/collateral.go
+barrier compute.collateral.store.before computeservice/collateral.go
 barrier compute.direct.record.after computeservice/broker_authorize.go
 barrier compute.direct.record.before computeservice/broker_authorize.go
 barrier compute.direct.release.after computeservice/broker_direct_settle.go
@@ -156,6 +160,10 @@ barrier compute.search.sign.after computeservice/search_admit.go
 barrier compute.search.sign.before computeservice/search_admit.go
 barrier compute.stream.comment.after computeservice/engine_stream.go
 barrier compute.stream.comment.before computeservice/engine_stream.go
+barrier compute.tunnel.admit.after computeservice/tunnel.go
+barrier compute.tunnel.admit.before computeservice/tunnel.go
+barrier compute.tunnel.upgrade.after computeservice/tunnel.go
+barrier compute.tunnel.upgrade.before computeservice/tunnel.go
 barrier compute_abuse_hold.commit.after controller/compute_abuse_hold.go
 barrier compute_abuse_hold.commit.before controller/compute_abuse_hold.go
 barrier compute_auto_renew.charge.after controller/compute_auto_renew.go

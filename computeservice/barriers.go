@@ -90,3 +90,24 @@ const (
 	BarrierComputeDirectReleaseBefore = "compute.direct.release.before"
 	BarrierComputeDirectReleaseAfter  = "compute.direct.release.after"
 )
+
+// The evidence tunnel's steps (ATTEST-M14-03), keyed by the request's engine id in sidecar.EvsKeyId's form, which names
+// no host, address or sidecar (tunnel.go).
+const (
+	// Around the open's count against the sidecar's rate, its linearization point: of two opens past the twentieth in a
+	// minute, the one that counts second is refused there.
+	BarrierComputeTunnelAdmitBefore = "compute.tunnel.admit.before"
+	BarrierComputeTunnelAdmitAfter  = "compute.tunnel.admit.after"
+	// Around the upgrade, the request's one answer, after which bytes may pass.
+	BarrierComputeTunnelUpgradeBefore = "compute.tunnel.upgrade.before"
+	BarrierComputeTunnelUpgradeAfter  = "compute.tunnel.upgrade.after"
+)
+
+// The collateral cache's steps (ATTEST-M14-04), keyed by the item's SHA-256 in hex, its {cmpc_} key's, which names no
+// requester (collateral.go).
+const (
+	// Around an item's store in {cmpc_<sha256>} after its vendor fetch: of two brokers that fetched one item, the one
+	// that stores second replaces the first's copy with its own, each until its own next update.
+	BarrierComputeCollateralStoreBefore = "compute.collateral.store.before"
+	BarrierComputeCollateralStoreAfter  = "compute.collateral.store.after"
+)
