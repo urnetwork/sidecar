@@ -930,7 +930,6 @@ rows:
   gkm-10: {planned: M2}
   tls-3: {server: [tls_connection_record, tls_connection_day]}
   tls-4: {server: [network_tls_suspension]}
-  tls-5: {planned: M6}
   cert-1: {server: [network_tls_cert]}
   dns-2: {planned: M5}
   smtp-3: {server: [smtp_send]}

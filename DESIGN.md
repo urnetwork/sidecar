@@ -1658,8 +1658,8 @@ Feedback (sidecar/FEEDBACK-SYSTEM.md:11) is out of scope but for that conversati
 # time and reference. Seven Redis families are named: {dns}edges:, {cmpa}t:, {cmpa}r:, {cmpa}lease:, {ssg}n:,
 # {ssg}t: and {ssg}x:; dns-1's and compute-1's ttls change. It also carries tls-5, the visitors' accept-charge
 # grants (owner decisions 812, 813), which the owner wrote into the block on 2026-11-30 with no version of its
-# own: a new row, network_tls_charge_grant and Redis {tcr_<grant_id>}, served from M6 (§13.17), whose planned
-# line testdata/metadata/fields.yml takes with this version.
+# own: a new row, network_tls_charge_grant and Redis {tcr_<grant_id>}, served from M6 (§13.17), which
+# tls-signin-wire backs in testdata/metadata/fields.yml with the charge bind's fields.
 # v77, updated 2026-11-30 for owner decision 819 (the owner's own words, QD-1479) and the owner's answer QD-1491
 # (compute-plan-payout-metadata-row), the compute plan's row CA-106, adds no row: compute-7 takes compute_payout,
 # MG-C2's, and its job, URnetwork's payouts to the providers that take no gamma, each with its provider, rail, asset,
