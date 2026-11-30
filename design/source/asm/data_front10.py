@@ -3181,3 +3181,42 @@ assert OPEN_INTRO.count(_O213) == 1, 'open-questions lead moved'
 OPEN_INTRO = OPEN_INTRO.replace(
     _O213, _O213 + "Q-DNS-8 (where the online signing key lives, now that dns runs in connect-alt), which owner "
     "decision 808's design raised, is decided (owner decision 809). ")
+
+# Owner decisions 811-813 (2026-11-30): the owner's statement on sign-in at the TLS edge, unasked, and its two answers.
+# The sidecar's front signs visitors in with URnetwork, open to outside accounts (UI-20), and passes each signed-in
+# request to the service as plain HTTP with a bearer JWT it signs, each path prefix required, optional or public (811);
+# a published name's owner chooses whether visitors pay for their own data, Off, Ask or Required, an "accept charge"
+# grant binding a connection's bytes in both directions to the visitor's network at tlsedge (812); and no cap on such a
+# grant, since the edge charges only bytes carried and a visitor stops them by closing the connection (813). The
+# statement's second use case, programs in the Harness, is DESIGN-COMPUTE.md's CO-50 and CO-51.
+INDEX += [
+    (811, 'sign-in at the TLS edge',
+     "One switch signs visitors in with URnetwork at the sidecar's front, which passes each request to the service "
+     "as plain HTTP with a bearer JWT naming the visitor's network and client; routes are required, optional or "
+     "public."),
+    (812, 'visitors paying for their data',
+     "A published name's owner chooses Off, Ask or Required; a visitor's accept-charge grant moves a connection's "
+     "bytes, both ways, to the visitor's balance at tlsedge."),
+    (813, "a visitor's grant has no cap",
+     "The edge charges only bytes carried, and a visitor stops charges by closing the connection."),
+]
+for _n, _note in [
+        (42, ' Extended by @@OD:811@@: Sign in with URnetwork for outside accounts, route modes and the bearer JWT.'),
+        (811, ' Extended by @@OD:812@@, visitors paying, and @@OD:813@@, with no cap.'),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+assert [r[0] for r in INDEX] == list(range(1, 814))
+DATES.update({811: '2026-11-30', 812: '2026-11-30', 813: '2026-11-30'})
+_D810 = "one edge bearer, the rollout and every edge answering the zone (810). "
+assert DECISIONS_INTRO.count(_D810) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D810, _D810 + "The owner's statement of 2026-11-30 makes sign-in at the TLS edge one switch: the sidecar's front "
+    "signs visitors in with URnetwork, outside accounts included, and passes each request to the service as plain HTTP "
+    "with a bearer JWT, each route required, optional or public (811); a published name's owner may have visitors pay "
+    "for their own data, Off, Ask or Required (812), with no cap on a visitor's grant (813). ")
+_S810 = "owner decisions 809 and 810. "
+assert STATUS.count(_S810) == 1, 'status moved'
+STATUS = STATUS.replace(_S810, "owner decisions 809 and 810, and on 2026-11-30 with owner decisions 811 to 813, "
+                        "sign-in at the TLS edge and visitors paying for their data. ")

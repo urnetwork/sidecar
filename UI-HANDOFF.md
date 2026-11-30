@@ -252,9 +252,17 @@ another track lands later than its window says. A pause or a usage limit moves e
 | Connected services | Settings › Connected services | conn-m13-10 | Dec 2 to 4 |
 | ur.io's local models on the page | ur.io/app | fetch-m13-05 | Dec 2 to 4 |
 | Remote harnesses (`RemoteHarnesses()`), Join (`Attach`), switching to an enclave | T2, T9, T10 | csurf-m14-01, harn-m14-03, harn-m14-08, harn-m14-10, ctxh-m14-01 | Dec 4 to 5 |
+| Programs: `Programs()`, `ur program`, export, import, schedules, sharing (added 2026-11-30, DESIGN-COMPUTE.md §29) | T13 to T18, ur.io's shared program page | prog-m13-01 to prog-m13-19, after tls-signin-grants | Dec 6 to 9, rough |
+| Connected apps (`ConnectedApps()`) and a public name's sign-in (`TlsSignIn()`) (added 2026-11-30, owner decisions 811 to 813) | A5, BR5 | tls-signin-sdk, after the sign-in tracks and server's main merge | Dec 3 to 6, rough |
 
 The three sdk tracks of section 5.4 go first in the next free lanes as fix work, beside two design-records folds. Expect
 them in the first days of December.
+
+The owner's design changes of 2026-11-30 (DESIGN-UI.md UI-23, DESIGN-COMPUTE.md §29, owner decisions 811 to 813) add the two
+rows above. The sidecar serves two pages of its own: the shared program page at programs-<h>.<net>.<root>, and
+sign-in's top-up page, which links to ur.io's top-up. Both start as plain pages, and their look is yours. Ask through
+UI-REQUESTS.md for the markup you want the sidecar to serve. ur.io's consent page (OauthConsent.jsx) reads the api's
+new consent fields, accept_charge and the charge grant's terms, which tls-signin-issuer adds.
 
 ## 7. How to start
 

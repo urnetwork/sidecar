@@ -105,7 +105,10 @@ func scenarioRows() []*ScenarioRow {
 			"member-revoke-statements", "every-right-dropped", "directory-removes-and-rotation", "revocation-suite-member-form",
 		}},
 		{Id: "S5", Flow: "F4", Tiers: t2t3t6, Gates: []string{"M5-out"}, Owners: []string{"TLS-M5-25"}},
-		{Id: "S6", Flow: "F5", Tiers: t2t3t6, Gates: []string{"M9-out"}, Owners: []string{"SMTP-M9-31"}},
+		{Id: "S6", Flow: "F5", Tiers: t2t3t6, Gates: []string{"M9-out"}, Owners: []string{"SMTP-M9-31"}, Clauses: []string{
+			"no-record-forwarded-before-its-proof-verifies", "no-unauthenticated-mx", "forwarding-rules",
+			"too-large-for-the-non-chunking-domain-alone",
+		}},
 		{Id: "S7", Flow: "F6", Tiers: t2t3t6, Gates: []string{"M7-out"}, Owners: []string{"MAIL-M7-27"}, Clauses: []string{
 			"plaintext-530", "unroutable-temporary-failure", "sni-less-abuse-reaches-the-platform-listener",
 			"reception-time-dns-kept", "tampered-evidence-fails", "bound-cut-labeled-from-what-was-verified",
@@ -267,6 +270,14 @@ var (
 	_ = registerScenarioParts("S4b", []string{"member-revoke-statements", "every-right-dropped", "directory-removes-and-rotation"}, "TestScenarioS4b")
 	_ = RegisterScenario("S4b", "revocation-suite-member-form", ScenarioTierT2, &ScenarioTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest/fault", Name: "TestRevocationSuiteMemberForm", Tags: "sidecar_testhooks"})
 	_ = RegisterScenario("S4b", "revocation-suite-member-form", ScenarioTierT3, &ScenarioTest{Repo: "server", Package: "github.com/urnetwork/server/api", Name: "TestRevocationSuiteMemberFormOnServersSequencer", Tags: "sidecar_testhooks,sidecar_pending"})
+	_ = RegisterScenario("S6", "no-record-forwarded-before-its-proof-verifies", ScenarioTierT2, &ScenarioTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestScenarioS6ProofGatedRelease", Tags: "sidecar_testhooks"})
+	_ = RegisterScenario("S6", "no-record-forwarded-before-its-proof-verifies", ScenarioTierT3, &ScenarioTest{Repo: "server", Package: "github.com/urnetwork/server/smtpedgehost", Name: "TestScenarioS6ProofGatedReleaseOnT3", Tags: "sidecar_testhooks,sidecar_pending,sidecar_localstack"})
+	_ = RegisterScenario("S6", "no-unauthenticated-mx", ScenarioTierT2, &ScenarioTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestScenarioS6UnauthenticatedMx", Tags: "sidecar_testhooks"})
+	_ = RegisterScenario("S6", "no-unauthenticated-mx", ScenarioTierT3, &ScenarioTest{Repo: "server", Package: "github.com/urnetwork/server/smtpedgehost", Name: "TestScenarioS6UnauthenticatedMxOnT3", Tags: "sidecar_testhooks,sidecar_pending,sidecar_localstack"})
+	_ = RegisterScenario("S6", "forwarding-rules", ScenarioTierT2, &ScenarioTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestScenarioS6Forwarding", Tags: "sidecar_testhooks"})
+	_ = RegisterScenario("S6", "forwarding-rules", ScenarioTierT3, &ScenarioTest{Repo: "server", Package: "github.com/urnetwork/server/smtpedgehost", Name: "TestScenarioS6ForwardingOnT3", Tags: "sidecar_testhooks,sidecar_pending,sidecar_localstack"})
+	_ = RegisterScenario("S6", "too-large-for-the-non-chunking-domain-alone", ScenarioTierT2, &ScenarioTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestScenarioS6DataCeiling", Tags: "sidecar_testhooks"})
+	_ = RegisterScenario("S6", "too-large-for-the-non-chunking-domain-alone", ScenarioTierT3, &ScenarioTest{Repo: "server", Package: "github.com/urnetwork/server/smtpedgehost", Name: "TestScenarioS6DataCeilingOnT3", Tags: "sidecar_testhooks,sidecar_pending,sidecar_localstack"})
 )
 
 // Registers clause of scenarioId on T3 alone, to name in server's sidecart3.
