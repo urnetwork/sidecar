@@ -51,6 +51,8 @@ type SmtpSendWorldSettings struct {
 	Verifier *FakeSmtpProofScript
 	// Changes to DefaultSmtpSenderSettings that every host takes.
 	Sender func(settings *sidecar.SmtpSenderSettings)
+	// Observes the MX leg of the stub edge. Nil dials the fixture's MXs directly.
+	MxDialer func(world *MxWorld, verifier *FakeSmtpProofVerifier) sidecar.SmtpMxDialer
 
 	// The rest name a real edge, T3's; each left empty is the stub's.
 
@@ -178,7 +180,11 @@ func NewSmtpSendWorld(t testing.TB, settings *SmtpSendWorldSettings) *SmtpSendWo
 	self.rootCert, self.rootKey = self.certificate("Synthetic Send World Root", true, nil, nil)
 	self.Roots = x509.NewCertPool()
 	self.Roots.AddCert(self.rootCert)
-	self.Edge = NewStubSmtpEdge(world, world, self.Verifier, edgeSettings)
+	var mxDialer sidecar.SmtpMxDialer = world
+	if settings.MxDialer != nil {
+		mxDialer = settings.MxDialer(world, self.Verifier)
+	}
+	self.Edge = NewStubSmtpEdge(world, mxDialer, self.Verifier, edgeSettings)
 	self.StubDialer = self.Edge.Dialer()
 	if settings.Capture != nil && settings.Dialer == nil {
 		settings.Capture.AddSource(func() []*PrivacyItem {

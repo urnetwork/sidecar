@@ -85,8 +85,9 @@ type privacyMatcher struct {
 	exact  *privacyPrefilter
 	folded *privacyPrefilter
 	// the longest pattern, which a stream keeps that many bytes back for
-	maxByteCount int
-	decode       *privacyDecodeSettings
+	maxByteCount     int
+	decode           *privacyDecodeSettings
+	mailForwardCodes []*privacyNeedle
 }
 
 // A matcher for needles, leaving out the patterns of withoutForms, which only a mutant sets.
@@ -97,6 +98,11 @@ func newPrivacyMatcher(needles []*privacyNeedle, withoutForms []string) *privacy
 		decode: defaultPrivacyDecodeSettings(),
 	}
 	for _, needle := range needles {
+		if needle.kind == privacyNeedleMailForwardCode {
+			matcher.mailForwardCodes = append(matcher.mailForwardCodes, needle)
+			matcher.maxByteCount = max(matcher.maxByteCount, privacyMailCodeFieldBound)
+			continue
+		}
 		for _, pattern := range needlePatterns(needle) {
 			if slices.Contains(withoutForms, pattern.form) {
 				continue
@@ -115,6 +121,9 @@ func newPrivacyMatcher(needles []*privacyNeedle, withoutForms []string) *privacy
 // Each pattern found in view at a start offset in [from, to), with view's offset in its source.
 func (self *privacyMatcher) scanRange(view []byte, from int, to int, emit func(pattern *privacyPattern, offset int)) {
 	to = min(to, len(view)-privacyValueMinByteCount+1)
+	for _, needle := range self.mailForwardCodes {
+		scanMailForwardCodeFields(view, from, to, needle, emit)
+	}
 	for offset := from; offset < to; offset += 1 {
 		key := binary.LittleEndian.Uint64(view[offset:])
 		if self.exact.mayHold(key) {

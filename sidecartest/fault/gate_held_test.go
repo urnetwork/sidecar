@@ -24,7 +24,6 @@ var gateHeldWrittenFlagValue = flag.Bool(GateHeldWrittenFlag, false, "report the
 var gateHeldKnownFailing = map[string]string{
 	"FS-87's index":    "RECORD-M10-06",
 	"FS-88's searches": "RECORD-M10-06",
-	"FS-99's cards":    "RECORD-M10-06",
 }
 
 // §23.6's later-of cases as TEST-M10-06's Build line lists them, written out so a catalog that drops or adds one fails
