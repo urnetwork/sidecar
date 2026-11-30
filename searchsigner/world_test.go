@@ -104,8 +104,12 @@ type testSearchSignerWorldOptions struct {
 	clock   *sidecartest.FakeClock
 	// leave the finality cursor unset (else it stands at block 0)
 	noCursor bool
-	// no screen at all
+	// none of the world's settable screen: the signer's own, SearchScreen, over listSources (SRCH-M13-05)
 	noScreen bool
+	// the screen's lists; nil: the settings' over no egress, which never fetch
+	listSources []SearchListSource
+	// the float's funder (SRCH-M13-06); nil: none
+	funder SearchFloatFunder
 	// the Redis's persistence as the host reports it; nil: off
 	persistence *SearchSignerRedisPersistence
 	// a second host on this world's database, Redis and keys
@@ -235,6 +239,8 @@ func newTestSearchSignerWorld(t testing.TB, options *testSearchSignerWorldOption
 			return &copied, nil
 		},
 		BaseSources: options.sources,
+		ListSources: options.listSources,
+		FloatFunder: options.funder,
 		Clock:       self.clock,
 		Metrics:     self.metrics,
 		Log:         self.log,

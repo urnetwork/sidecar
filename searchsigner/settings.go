@@ -107,6 +107,20 @@ type SearchSignerSettings struct {
 	ListsFetchInterval time.Duration
 	ListsPageAfter     time.Duration
 	ListsStopAfter     time.Duration
+	// The lists the screen reads (lists.go): OFAC's SDN list first, then each list counsel names (G-SRCH-parallel),
+	// each its name, URL and parser. At least one, each name its own; a list no fetch has yet brought holds the screen
+	// stale, so a list added here stops signing until its first fetch succeeds.
+	ListSources []*SearchListSourceSettings
+	// One list's fetch through the host's egress: within ListFetchTimeout, 2 minutes, under the jobs' pass bound; its
+	// body at most ListMaxByteCount, 256 MiB, OFAC's SDN XML running to tens of MB; at most ListAddressMaxCount
+	// addresses, 1,000,000, a list past it refused whole. Each must be positive.
+	ListFetchTimeout    time.Duration
+	ListMaxByteCount    int64
+	ListAddressMaxCount int
+	// A host that does not run compute_sanctions_list (one not holding the jobs' lock) reloads its screen from
+	// search_signer_screen at its next check once its copy is ListsReloadInterval old, 5 minutes, so every host
+	// screens by the leader's fetch. Must be positive.
+	ListsReloadInterval time.Duration
 
 	// The float (§21.5's payer key, §21.8's Paying Parallel, §14.5's compute_search_float; SRCH-M13-06): refilled
 	// every FloatInterval, an hour, to at most FloatReach of searches at the current daily rate, two days; a payer
@@ -116,6 +130,37 @@ type SearchSignerSettings struct {
 	FloatReach        time.Duration
 	FloatPageReach    time.Duration
 	CheckDayTimeOfDay time.Duration
+	// The current daily rate those reaches are measured in (float.go): the value of the authorizations whose minutes
+	// fell in the last FloatRateWindow, 24 hours, that settled or still may, scaled to a day. Must be positive.
+	FloatRateWindow time.Duration
+	// Each refill window, a FloatInterval of the clock, explains the authorizations whose minutes fell in the window
+	// FloatSettleLag before it, an hour, by when Base has made each final (about 30 minutes past its window), so each
+	// settlement is explained by one window alone; a window with an authorization not yet final waits. A pass looks
+	// back FloatCatchUpCount windows, 12, for one no pass reached, within the day search_signer_nonce keeps a nonce.
+	// The lag must be positive and the catch-up's reach within NonceRetention.
+	FloatSettleLag    time.Duration
+	FloatCatchUpCount int
+	// The treasury's withdrawal API (float_coinbase.go), Coinbase Prime's REST API at FloatFunderUrl: a withdrawal of
+	// USDC on FloatFunderNetworkId's FloatFunderNetworkType network ("base", "mainnet"), only for a policy whose asset is
+	// on FloatFunderChain, the CAIP-2 network those name (eip155:8453), so a test chain's policy withdraws nothing;
+	// each call within FloatFunderCallTimeout, 30 s, its answer at most FloatFunderAnswerMaxByteCount, 1 MiB; a
+	// listing at most FloatFunderPageMaxCount pages, 20, of FloatFunderPageLimit withdrawals, 100; the credentials'
+	// vault file at most FloatFunderFileMaxByteCount, 16 KiB. Each bound must be positive.
+	FloatFunderUrl                string
+	FloatFunderNetworkId          string
+	FloatFunderNetworkType        string
+	FloatFunderChain              string
+	FloatFunderCallTimeout        time.Duration
+	FloatFunderAnswerMaxByteCount int64
+	FloatFunderPageLimit          int
+	FloatFunderPageMaxCount       int
+	FloatFunderFileMaxByteCount   int
+	// CheckDay's read of a day's settlements on Base (float.go): each eth_getLogs spans at most
+	// CheckDayLogsBlockRangeMaxCount blocks, 100, so the payer's logs at the draft global rate stay within
+	// BaseLogMaxCount; the day's bounds are found by bisection within CheckDayBisectMaxCount reads each, 64. Each must
+	// be positive.
+	CheckDayLogsBlockRangeMaxCount int
+	CheckDayBisectMaxCount         int
 }
 
 // The defaults, the only place one is set.
@@ -162,11 +207,40 @@ func DefaultSearchSignerSettings() *SearchSignerSettings {
 		ListsFetchInterval: 1 * time.Hour,
 		ListsPageAfter:     24 * time.Hour,
 		ListsStopAfter:     72 * time.Hour,
+		ListSources: []*SearchListSourceSettings{
+			{
+				// OFAC's SDN list as its Sanctions List Service publishes it, the classic XML (unverified against the
+				// live service in this draft: compute-plan-adapters-before-commitment)
+				Name:   SearchListOfacSdn,
+				Url:    "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
+				Format: SearchListFormatOfacSdnXml,
+			},
+		},
+		ListFetchTimeout:    2 * time.Minute,
+		ListMaxByteCount:    256 * 1024 * 1024,
+		ListAddressMaxCount: 1_000_000,
+		ListsReloadInterval: 5 * time.Minute,
 
 		FloatInterval:     1 * time.Hour,
 		FloatReach:        48 * time.Hour,
 		FloatPageReach:    24 * time.Hour,
 		CheckDayTimeOfDay: 4 * time.Hour,
+		FloatRateWindow:   24 * time.Hour,
+		FloatSettleLag:    1 * time.Hour,
+		FloatCatchUpCount: 12,
+
+		FloatFunderUrl:                "https://api.prime.coinbase.com",
+		FloatFunderNetworkId:          "base",
+		FloatFunderNetworkType:        "mainnet",
+		FloatFunderChain:              "eip155:8453",
+		FloatFunderCallTimeout:        30 * time.Second,
+		FloatFunderAnswerMaxByteCount: 1024 * 1024,
+		FloatFunderPageLimit:          100,
+		FloatFunderPageMaxCount:       20,
+		FloatFunderFileMaxByteCount:   16 * 1024,
+
+		CheckDayLogsBlockRangeMaxCount: 100,
+		CheckDayBisectMaxCount:         64,
 	}
 }
 
@@ -210,6 +284,26 @@ func (self *SearchSignerSettings) Validate() error {
 	case self.BaseCallTimeout <= 0 || self.BaseAnswerMaxByteCount <= 0 || self.BaseLogMaxCount <= 0 || self.BaseLogTopicMaxCount < 3 ||
 		self.BaseLogDataMaxByteCount < 32:
 		return fmt.Errorf("searchsigner: a Base call's bounds are positive")
+	case self.ListsFetchInterval <= 0 || self.ListsPageAfter <= 0 || self.ListsStopAfter < self.ListsPageAfter:
+		return fmt.Errorf("searchsigner: the lists' cadence and page are positive, and their stop comes at or after the page")
+	case self.ListFetchTimeout <= 0 || self.ListMaxByteCount <= 0 || self.ListAddressMaxCount <= 0 || self.ListsReloadInterval <= 0:
+		return fmt.Errorf("searchsigner: a list's fetch bounds are positive")
+	case self.FloatInterval <= 0 || self.FloatReach <= 0 || self.FloatPageReach <= 0 || self.FloatRateWindow <= 0 ||
+		self.FloatSettleLag <= 0 || self.FloatCatchUpCount < 0:
+		return fmt.Errorf("searchsigner: the float's cadence, reaches, rate window and lag are positive")
+	case self.NonceRetention <= time.Duration(self.FloatCatchUpCount+1)*self.FloatInterval+self.FloatSettleLag:
+		return fmt.Errorf("searchsigner: the float looks back past the nonces' retention")
+	case self.CheckDayTimeOfDay < 0 || searchSignerUtcDay <= self.CheckDayTimeOfDay:
+		return fmt.Errorf("searchsigner: the day's check runs within a day")
+	case self.FloatFunderNetworkId == "" || self.FloatFunderNetworkType == "" || self.FloatFunderChain == "" ||
+		self.FloatFunderCallTimeout <= 0 || self.FloatFunderAnswerMaxByteCount <= 0 || self.FloatFunderPageLimit <= 0 ||
+		self.FloatFunderPageMaxCount <= 0 || self.FloatFunderFileMaxByteCount <= 0:
+		return fmt.Errorf("searchsigner: the funder's network is named and its bounds are positive")
+	case self.CheckDayLogsBlockRangeMaxCount <= 0 || self.CheckDayBisectMaxCount <= 0:
+		return fmt.Errorf("searchsigner: the day's check's bounds are positive")
 	}
-	return nil
+	if err := validateSearchFloatFunderUrl(self.FloatFunderUrl); err != nil {
+		return err
+	}
+	return validateSearchListSources(self.ListSources)
 }

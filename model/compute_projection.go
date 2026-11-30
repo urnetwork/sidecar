@@ -5,8 +5,9 @@
 //
 //	{cmp_<network_id>}                 settled, the unsettled charges' sum, the open holds' sum, promo, the floor,
 //	                                   the running enclaves' accrued time, the state, the account version as a
-//	                                   decimal string and a rebuild mark; each hold and each unsettled charge
-//	                                   under its operation key (compute_projection_scripts.go has the fields)
+//	                                   decimal string, a rebuild mark and the web search clause's version accepted
+//	                                   (compute_terms.go); each hold and each unsettled charge under its operation key
+//	                                   (compute_projection_scripts.go has the fields)
 //	{cmp_<network_id>}:u               the unconfirmed holds by the Redis TIME each was taken
 //	{cmp_<network_id>}:b:<subject_id>  a subject's budget counters for the UTC day and month
 //
@@ -705,6 +706,9 @@ type ComputeProjectionSnapshot struct {
 	Charges        []*ComputeProjectionChargeRow
 	Counters       []*ComputeProjectionCounter
 	Raises         []*ComputeProjectionRaisedCap
+	// The compute terms' web search clause's version the network accepted (compute_terms, §21.9), which the broker
+	// admits a search under; zero for none (BAL-M13-03).
+	SearchClauseVersion int64
 }
 
 // Writes snapshot's projection whole and clears the mark (§9.7): every counter the projection listed is deleted with
@@ -779,6 +783,10 @@ func ComputeProjectionRebuild(env operator.Env, ctx context.Context, settings *C
 		args = append(args, hex.EncodeToString(raise.SubjectId[:]), field, strconv.FormatInt(raise.CapNanoUsd, 10))
 		subjectIds = append(subjectIds, raise.SubjectId)
 	}
+	if err := computeProjectionAmount("the web search clause's version", snapshot.SearchClauseVersion); err != nil {
+		return err
+	}
+	args = append(args, strconv.FormatInt(snapshot.SearchClauseVersion, 10))
 	// the subjects the projection listed, whose counters go with it
 	key := ComputeProjectionKey(snapshot.NetworkId)
 	fieldValues, err := redis.HashGetAll(ctx, key)
