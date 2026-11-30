@@ -222,8 +222,8 @@ func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 }
 
 // What the mismatch record refuses before any store: an id missing, a model id that is no token, a review set at
-// recording, no time, a review that is neither of the two, a reference past its bound, a window that is not positive.
-// The Env answers no store, so a refusal that reached one would answer something other
+// recording, no time, a review that is neither of the two, a reference past its bound, a window that is not positive,
+// a deletion naming no network. The Env answers no store, so a refusal that reached one would answer something other
 // than the argument error (a nil Db panics), and the record's errors name no network or model (IC-13), since the
 // broker's flag alarm prints them.
 func TestComputeDirectMismatchRefusesBeforeAnyStore(t *testing.T) {
@@ -269,9 +269,16 @@ func TestComputeDirectMismatchRefusesBeforeAnyStore(t *testing.T) {
 		strings.Repeat("r", settings.DirectMismatchReviewRefMaxByteCount+1), at); !errors.Is(err, ErrComputeDirectMismatchArgs) {
 		t.Errorf("a reference past its bound: %v", err)
 	}
-	// a refusal's window that is not positive
+	// a refusal's window that is not positive, and a deletion that names no network
 	if _, err := ComputeDirectRefused(env, ctx, operator.Id(sidecar.NewId()), 0); !errors.Is(err, ErrComputeDirectMismatchArgs) {
 		t.Errorf("a window of zero: %v", err)
+	}
+	if _, err := ComputeDirectMismatchDeleteNetworkInTx(env, ctx, nil, operator.Id{}); !errors.Is(err, ErrComputeDirectMismatchArgs) {
+		t.Errorf("a deletion of no network: %v", err)
+	}
+	// a purge of no networks deletes nothing and asks no store
+	if pruned, err := ComputeDirectMismatchPruneInTx(env, ctx, nil, nil, at); pruned != 0 || err != nil {
+		t.Errorf("a purge of no networks: %d, %v", pruned, err)
 	}
 	if len(env.redis.calls) != 0 {
 		t.Errorf("a refusal reached Redis: %d calls", len(env.redis.calls))

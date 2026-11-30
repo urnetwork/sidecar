@@ -7,7 +7,9 @@
 // unreversed, within the settings' 90 days of its purchase, refunded its unspent whole cents (the lot keeping the
 // amount, as a self-serve refund does); every other unspent credit forfeited, a store's whose refunds are the store's, an
 // older lot's, a promotion's and the parts of a cent, which stay in their lots, unspendable; both auto-renew modes off;
-// and the closure's notice owed to the billing contacts with what went back and what was forfeited. After the commit:
+// the network's direct-call mismatches deleted, which go with the network (compute-1, QD-1476; one a late settlement
+// records after the closure goes at compute_rollup_day's next pass); and the closure's notice owed to the billing
+// contacts with what went back and what was forfeited. After the commit:
 // the projection, the host's refunds, each once a lot, and the plan's subscription cancelled and the saved card
 // detached, as Pro's subscriptions are cancelled at deletion. A closed account closes again as a retry: the same
 // refunds and cancellations asked again, each once, and no second notice.
@@ -211,6 +213,10 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 			return ErrComputeCloseStoresChanged
 		}
 		answer.Closed = true
+		// a closed account admits no direct call, so nothing is left for the network's mismatches to refuse
+		if _, err := model.ComputeDirectMismatchDeleteNetworkInTx(env, ctx, tx, networkId); err != nil {
+			return err
+		}
 		if account.State == model.ComputeAccountStateClosed {
 			// a retry: the refunds its closure kept are asked of the host again below, once a lot
 			for _, lot := range lots {

@@ -519,3 +519,38 @@ func ComputeDirectMismatchesOf(env operator.Env, ctx context.Context, networkId 
 	})
 	return mismatches, err
 }
+
+// Deletes, in tx, networkIds' mismatches whose minute is before before, compute-1's 400 days, and every mismatch of
+// those networks whose account is closed, the network deleted with its compute (§9.12), so none outlives its network
+// by more than compute_rollup_day's day: how many went. compute_rollup_day passes each batch of the networks it walks,
+// so the work stays within the batch's rows of the record's (network_id, mismatch_time) index.
+func ComputeDirectMismatchPruneInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkIds []operator.Id, before time.Time) (int64, error) {
+	if len(networkIds) == 0 {
+		return 0, nil
+	}
+	result, err := tx.Exec(ctx, `
+		DELETE FROM compute_direct_mismatch m
+		WHERE m.network_id = ANY($1::uuid[]) AND (
+			m.mismatch_time < $2
+			OR EXISTS (SELECT 1 FROM compute_account a WHERE a.network_id = m.network_id AND a.state = $3)
+		)
+	`, computeIdTexts(networkIds), before.UTC(), int16(ComputeAccountStateClosed))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected, nil
+}
+
+// Deletes, in tx, every mismatch of networkId: its compute closure's, as the network is deleted (compute-1's "deleted
+// with the network"), reviewed or not, since a closed account admits no direct call for one to refuse. How many went.
+func ComputeDirectMismatchDeleteNetworkInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (int64, error) {
+	var zero operator.Id
+	if networkId == zero {
+		return 0, fmt.Errorf("%w: a deletion names its network", ErrComputeDirectMismatchArgs)
+	}
+	result, err := tx.Exec(ctx, `DELETE FROM compute_direct_mismatch WHERE network_id = $1`, networkId)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected, nil
+}
