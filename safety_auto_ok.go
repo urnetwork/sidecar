@@ -128,10 +128,11 @@ type SafetyPolicySource interface {
 	EvidenceAdmitsAuto(action *protocol.CanonicalAction) (bool, error)
 }
 
-// The member's known destinations (SAFE-M13-07).
+// The member's known destinations (SAFE-M13-07; SafetyKnownDestinations is one).
 type SafetyKnownSource interface {
-	// Whether destination is known to memberId (§27.7). An error asks, new_destination.
-	Known(memberId Id, destination *SafetyDestination) (bool, error)
+	// Whether destination is known to memberId (§27.7), personWords, the run's own, counting as the person's naming it.
+	// An error asks, new_destination.
+	Known(memberId Id, destination *SafetyDestination, personWords []string) (bool, error)
 }
 
 // The classifier at a decision (SafetyComponent is one).
@@ -332,7 +333,7 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	if args.Kind == SidecarActionFetchUnlistedUrl || args.Kind == SidecarActionTaintedSend || args.Kind == SidecarActionCalendarWrite {
 		known := false
 		if args.Destination != nil && sources.Known != nil {
-			known, err = sources.Known.Known(args.MemberId, args.Destination)
+			known, err = sources.Known.Known(args.MemberId, args.Destination, runInputs.PersonWords)
 			known = known && err == nil
 		}
 		if !known {

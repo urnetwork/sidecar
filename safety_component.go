@@ -17,9 +17,9 @@
 //   - The inputs (SafetyInputs) score off the turn's path through Scoring, and the decision reads them (SAFE-M13-06).
 //   - AutoOk decides a taint-driven request over the component's sources (safety_auto_ok.go): its inputs, its limits
 //     over the network's run files and sealed state, its classifier, and the network's compute block through the
-//     verified config head; the sources not built yet stay unset and ask, auto_capable and the evidence list
-//     (CACL-M13-01, the policy source answering no), the person's key and acknowledgment (SAFE-M13-10), the known
-//     destinations (SAFE-M13-07) and the calendar's facts (MAILCAL).
+//     verified config head, and the member's known destinations over its record's vault; the sources not built yet
+//     stay unset and ask, auto_capable and the evidence list (CACL-M13-01, the policy source answering no), the
+//     person's key and acknowledgment (SAFE-M13-10) and the calendar's facts (MAILCAL).
 //
 // Safe for concurrent use. loadLock orders the check and the load of the model; stateLock is never held across one.
 
@@ -51,6 +51,7 @@ type SafetyComponent struct {
 	log      Logger
 	inputs   *SafetyInputs
 	limits   *SafetyLimits
+	known    *SafetyKnownDestinations
 
 	// one check and load at a time
 	loadLock sync.Mutex
@@ -108,7 +109,48 @@ func newSafetyComponent(sidecar *Sidecar) (*SafetyComponent, error) {
 		return nil, err
 	}
 	component.limits = limits
+	known, err := NewSafetyKnownDestinations(&SafetyKnownDestinationsArgs{
+		Vault:    component.vault,
+		Settings: settings,
+		Clock:    component.clock,
+	})
+	if err != nil {
+		inputs.Close()
+		return nil, err
+	}
+	component.known = known
 	return component, nil
+}
+
+// The member's vault as this Sidecar's record reads it: its author's vault, a tagged sidecar's its sponsor's, so an
+// agents' enclave's daemon reads its member's as their other devices do (CO-43).
+func (self *SafetyComponent) vault() (*SafetyVault, error) {
+	record, err := self.sidecar.Record()
+	if err != nil {
+		return nil, err
+	}
+	approvals := record.Approvals()
+	if approvals == nil || record.Reader() == nil {
+		return nil, errors.New("this sidecar's record reads no vault")
+	}
+	route, err := approvals.route()
+	if err != nil {
+		return nil, err
+	}
+	auth := approvals.writer.auth()
+	memberId, ok := auth.Member(approvals.writer.sidecarId)
+	if !ok {
+		memberId, ok = auth.Sponsor(approvals.writer.sidecarId)
+	}
+	if !ok {
+		return nil, errors.New("this sidecar has no member whose vault it reads")
+	}
+	return &SafetyVault{Reader: record.Reader(), LogId: route.logId, MemberId: memberId}, nil
+}
+
+// The member's known destinations.
+func (self *SafetyComponent) Known() *SafetyKnownDestinations {
+	return self.known
 }
 
 // §27.8's limits on this device.
@@ -121,6 +163,7 @@ func (self *SafetyComponent) AutoSources() *SafetyAutoSources {
 	return &SafetyAutoSources{
 		Policy:     &sidecarSafetyPolicy{sidecar: self.sidecar},
 		Inputs:     self.inputs,
+		Known:      self.known,
 		Limits:     self.limits,
 		Classifier: self,
 		Settings:   self.settings,

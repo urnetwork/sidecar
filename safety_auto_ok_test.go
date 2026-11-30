@@ -48,7 +48,7 @@ type testSafetyKnown struct {
 	err  error
 }
 
-func (self *testSafetyKnown) Known(memberId Id, destination *SafetyDestination) (bool, error) {
+func (self *testSafetyKnown) Known(memberId Id, destination *SafetyDestination, personWords []string) (bool, error) {
 	return self.keys[destination.Key], self.err
 }
 
