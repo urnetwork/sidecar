@@ -26,7 +26,7 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 
 - **The work.** Build DESIGN-UI.md: the apps' five tabs (Connect, Burner, Bot, Support, Account, with Account's Team
   and Bridge), drawn as 53 screens in `design/mocks/ui-app.html`, and ur.io's pages and web app, drawn in
-  `design/mocks/ui-site.html`. All 49 of its questions (Q-UI-1 to Q-UI-49) are decided.
+  `design/mocks/ui-site.html` (the site's rows are the site's owner's unless the owner gives them to you). All 49 of its questions (Q-UI-1 to Q-UI-49) are decided.
 - **The state.** DESIGN.md's milestones M0 to M10 are drafted and reviewed. The compute draft (DESIGN-COMPUTE.md) is
   about half landed on six lanes and should finish around December 3 to 5. Integration tests are with another developer
   (sidecar/INTEGRATION.md). Nothing of the UI is built: the app repos (apple, android, linux, extension) have no
@@ -47,10 +47,11 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 |---|---|---|
 | DESIGN-UI.md (growing it into the design), a UI plan, UI decisions | You | On the sidecar repo's `sidecar-ui` branch. The build does not edit DESIGN-UI.md. |
 | The apps: apple (iOS, iPadOS, macOS), android, linux, extension | You | Each repo's `sidecar` branch, created by you. The build has never touched these repos. |
-| ur.io's pages, header, footer and the web app (mmm/ur.io: react, SITEMAP.md, docs) and mmm/DESIGNSTYLE.md's UI rows | You | On mmm's `sidecar-ui` branch. DESIGN-UI.md's "What this changes" table lists the mmm rows. |
+| ur.io's pages, header, footer and the web app (mmm/ur.io: react, SITEMAP.md, docs) and mmm/DESIGNSTYLE.md's UI rows | The site's owner, or you if the owner gives them to you | The designer's handoff (Appendix B) gives the mmm rows to "the site's owner". If they are yours, work on mmm's `sidecar-ui` branch. |
 | The sdk (Go, bound by gomobile for the apps) | The build | The compute lanes change it daily. You bind it and ask for changes (section 8). |
 | sidecar, server, connect, warp, sn, minio and the rest | The build | Unchanged by the UI work. |
-| DESIGN.md's and DESIGN-COMPUTE.md's rows of DESIGN-UI.md's "What this changes" table | The build | Folded by the build's design-records lane, then planned and built there. Until they land, use fakes. |
+| DESIGN.md's rows of DESIGN-UI.md's "What this changes" table | The build | Through DESIGN.md's own track (the build's design-records lane, `dr27-design-ui-fold`; never edited by hand), then planned and built there. Until they land, use fakes. |
+| DESIGN-COMPUTE.md's rows of that table | The design owner | The designer's handoff says "The design owner, next". Until DESIGN-COMPUTE.md carries them, DESIGN-UI.md governs the screens, and the sdk surfaces follow DESIGN-COMPUTE.md as it reads. |
 | windows | Neither | It belongs to other people. Do not touch it unless the owner says so. |
 | server/sidecare2e, the end-to-end suite | The integration developer | See INTEGRATION.md. |
 | DESIGN-NAMES.md | The build, after compute | A draft awaiting the owner's answers. It is identity work in server and sidecar, not UI. |
@@ -76,7 +77,7 @@ by relative path. Every repo is `github.com/urnetwork/<name>`.
 |---|---|---|---|
 | apple, android, linux, extension | `sidecar` | You | Nobody: it is yours, until the owner's merge to `main` |
 | sidecar (DESIGN-UI.md, the plan, UI-REQUESTS.md, UI-DECISIONS.md) | `sidecar-ui` | You | The build, at its checkpoints |
-| mmm (ur.io) | `sidecar-ui` | You | The build, at its checkpoints |
+| mmm (ur.io), if the site is yours | `sidecar-ui` | You | The build, at its checkpoints |
 | sdk, server, connect and the rest | none | The build alone | Not applicable |
 
 - **Keep up with the build** by merging `origin/sidecar` into your `sidecar-ui` branches as often as you like: merge,
@@ -109,8 +110,9 @@ DESIGN-UI.md "Next" item 2 is yours: each screen's states (loading, empty, error
 windows and foldables, accessibility, copy, and the sdk view controller behind each screen. Section 5 and Appendix A
 give you the sdk side of that last column as it stands today.
 
-Item 1, applying the "What this changes in other documents" rows, is split: the mmm rows are yours; the DESIGN.md and
-DESIGN-COMPUTE.md rows are the build's (section 2). Several of those rows are backend work that is not planned yet:
+Item 1, applying the "What this changes in other documents" rows, is split three ways, as the designer's handoff
+(Appendix B) says: the DESIGN.md rows go through DESIGN.md's own track (the build), the DESIGN-COMPUTE.md rows are the
+design owner's, and the mmm rows are the site's owner's (section 2). Several of those rows are backend work that is not planned yet:
 the Community, Pro and Team plans and Team billing, RBAC roles and each role's address range, per-site vault entries
 with passkeys, the mail tools, the exports, "Sign in with URnetwork" as the TLS edge's default, and the guided team
 setup. Design their screens against fakes and ask the build for the surfaces (section 8).
@@ -200,9 +202,9 @@ are missing and 3 are UI-only.** By tab:
 | Mail's burner calls stubbed; the remote backend lacks daemon methods; no address, group or vault writes | B1, B2, B6, B8, B9, B15 to B17 | Queued in the build on 2026-11-30: `sdk-mail-wiring` |
 | No way to read mail: lists, a message, unread counts, flags, Not spam | B1, B3, B4, B12, B14, B20 | Queued: `sdk-mail-read`, after `sdk-mail-wiring` |
 | No team calls over the server's existing team routes; the account lacks team and role | A3, A4, TM1 to TM4, TM8, TM9, B17 | Queued: `sdk-team-surface` |
-| Roles as RBAC with address ranges; the access-rule editor | TM5 to TM7 | Not in DESIGN.md yet: the build's `dr27-design-ui-fold` folds them, then the build plans the backend. Ask through section 8 if you need a shape sooner. |
-| Per-site cards and passkeys, address rotation, a password generator and Rotate's notes line, the mail tools | B6, B7, B13, B14, B18 to B20 | Same: folded by `dr27-design-ui-fold`, then planned |
-| The spend view's 30 days (Q-UI-13), automatic compaction at 90% (Q-UI-37), the web-search row in the model catalog, version 2 of `support:urnetwork` (Q-OB-21), an agent's IP, email and TLS names, session search | T7, T11, T4, S3, T8, T9 | Small sdk and core changes after the fold; ask for each through section 8 when you reach the screen |
+| Roles as RBAC with address ranges; the access-rule editor | TM5 to TM7 | Not in DESIGN.md yet: the build's `dr27-design-ui-fold` folds them (DESIGN.md §7.5, §8, §17.4), then the build plans the backend. Ask through section 8 if you need a shape sooner. |
+| Per-site cards and passkeys, address rotation, a password generator and Rotate's notes line, the mail tools | B6, B7, B13, B14, B18 to B20 | The DESIGN.md side (§15.8, §15.9, §21.8) is folded by `dr27-design-ui-fold`, then planned; the mail tools' indexer side (DESIGN-COMPUTE.md §11.10, §23) waits for the design owner |
+| The spend view's 30 days (Q-UI-13), automatic compaction at 90% (Q-UI-37), the web-search row in the model catalog, version 2 of `support:urnetwork` (Q-OB-21), an agent's IP, email and TLS names, session search | T7, T11, T4, S3, T8, T9 | Small sdk and core changes once the design carries them (the spend window and the session and agent screens are DESIGN-COMPUTE.md rows, the design owner's); ask for each through section 8 when you reach the screen |
 | The network map: other devices' addresses, names, roles, TLS names, forwards and subnets | BR1 to BR3 | Needs a design decision first: I-13 keeps other devices' addresses out of `BridgeStatus`. Raise it as a request; the build takes it to the owner. |
 | An iOS AutoFill data path | B8 | Needs a design: the extension framework has no Sidecar surface. Raise it as a request. |
 | ur.io's page leg: mail and vault views, the agents' feed, the balance | ur.io/app | Partly in the compute plan (section 6); the rest by request |
@@ -243,8 +245,8 @@ them in the first days of December.
    controller each binds, and the fakes it uses until the real surface lands. Keep tracks that share files serial.
 4. **Build the shells:** the five tabs on each platform, Connect unchanged (C1), then Account, Support and Burner,
    whose sdk surfaces are the furthest along, then Bot, whose compute surfaces are still landing.
-5. **Build ur.io** in mmm: the header and footer, the Products, Services, CLI, Burner and Bot pages, the web app's
-   sections and the phone views (DESIGN-UI.md's "ur.io").
+5. **Build ur.io** in mmm if the owner gives you the site: the header and footer, the Products, Services, CLI, Burner
+   and Bot pages, the web app's sections and the phone views (DESIGN-UI.md's "ur.io").
 6. **Swap fakes for real surfaces** as the build's tracks land; watch section 6's list and the answers in
    `UI-REQUESTS.md`.
 
