@@ -134,7 +134,7 @@ func (self *routeTestSink) RouteProbes(ctx context.Context, report *dnsservice.D
 	if err != nil {
 		return err
 	}
-	decoded, err := dnsservice.DecodeDnsRouteProbeReport(data)
+	decoded, err := dnsservice.DecodeDnsRouteProbeReport(data, dnsservice.DefaultDnsSettings())
 	if err != nil {
 		return err
 	}
@@ -488,7 +488,7 @@ func TestRouteProbeSinkPostsOverHttp(t *testing.T) {
 	if err := sink.RouteProbes(t.Context(), report); err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := dnsservice.DecodeDnsRouteProbeReport(<-bodies)
+	decoded, err := dnsservice.DecodeDnsRouteProbeReport(<-bodies, settings)
 	if err != nil || decoded.Interfaces[0].Hosts[0].Host != "shop.customer.example" || !decoded.Interfaces[0].ProbePassed {
 		t.Errorf("the block read %+v %v", decoded, err)
 	}
@@ -508,18 +508,18 @@ func TestRouteProbeSinkPostsOverHttp(t *testing.T) {
 // stops at its format.
 func TestDnsRouteProbeReportRefusals(t *testing.T) {
 	good := `{"format":1,"interfaces":[{"name":"lb-1","version":7,"probe_name":"0123456789ab.map.probe.invalid","probe_passed":true,"hosts":[{"host":"a.customer.example","passed":true}]}]}`
-	if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(good)); err != nil {
+	if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(good), dnsservice.DefaultDnsSettings()); err != nil {
 		t.Fatalf("a good report: %v", err)
 	}
 	for name, data := range map[string]string{
 		"a host with its final dot": strings.Replace(good, `a.customer.example"`, `a.customer.example."`, 1),
 		"a host no hello asks for":  strings.Replace(good, `a.customer.example`, `a..customer.example`, 1),
 	} {
-		if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(data)); err != nil {
+		if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(data), dnsservice.DefaultDnsSettings()); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(strings.Replace(good, `"format":1`, `"format":2`, 1))); !errors.Is(err, dnsservice.ErrDnsFormatTooNew) {
+	if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(strings.Replace(good, `"format":1`, `"format":2`, 1)), dnsservice.DefaultDnsSettings()); !errors.Is(err, dnsservice.ErrDnsFormatTooNew) {
 		t.Errorf("format 2: %v", err)
 	}
 	refused := map[string]string{
@@ -534,7 +534,7 @@ func TestDnsRouteProbeReportRefusals(t *testing.T) {
 		"interface twice": strings.Replace(good, `"interfaces":[{`, `"interfaces":[{"name":"lb-1","version":7,"probe_name":"0123456789ab.map.probe.invalid"},{`, 1),
 	}
 	for name, data := range refused {
-		if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(data)); err == nil {
+		if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(data), dnsservice.DefaultDnsSettings()); err == nil {
 			t.Errorf("%s was taken", name)
 		}
 	}
@@ -584,5 +584,174 @@ func TestRouteProbesFailANameNoHelloCanAskFor(t *testing.T) {
 	want := []dnsservice.DnsRouteProbeHost{{Host: "bad..customer.example", Passed: false}, {Host: "good.customer.example", Passed: true}}
 	if result := reports[0].Interfaces[0]; !result.ProbePassed || !slices.Equal(result.Hosts, want) {
 		t.Errorf("reported %+v", result)
+	}
+}
+
+// A prober on edge-a, block g1, posting to sink, whose status serves the test root at serial 42 with ns1 at
+// lb-1's IPv4 address and ns2 at lb-2's IPv6 one, its signer down.
+func newOwnReportTestProber(t *testing.T, sink dnsservice.DnsRouteProbeSink) *testProber {
+	t.Helper()
+	return newTestProberWith(t, probeTestSettings(t), nil, func(deps *dnsservice.ProberDeps) {
+		deps.RouteProbes = sink
+		deps.Host = "edge-a"
+		deps.Block = "g1"
+		deps.Status = func() *dnsservice.DnsProberStatus {
+			return &dnsservice.DnsProberStatus{
+				Served: []dnsservice.DnsProberServed{{
+					Root:   edgeTestRoot,
+					Serial: 42,
+					NsAddresses: map[string][]netip.Addr{
+						"ns1": {netip.MustParseAddr("192.0.2.1")},
+						"ns2": {netip.MustParseAddr("2001:db8::2")},
+					},
+				}},
+				SignerUp: false,
+			}
+		}
+	})
+}
+
+// A block that knows its host posts its own report every round, with nothing to probe as with something:
+// its host and block, each root's served serial with the NS whose address is its own host's interface's,
+// its signer's state, and its own verdict on each kind and family of every interface it probed, its own
+// host's included, failed at probe.failures.
+func TestProberPostsItsOwnReportEveryRound(t *testing.T) {
+	sink := &routeTestSink{}
+	prober := newOwnReportTestProber(t, sink)
+	reports := sink.take()
+	if len(reports) != 1 {
+		t.Fatalf("the first round posted %d", len(reports))
+	}
+	first := reports[0]
+	if first.Host != "edge-a" || first.Block != "g1" || first.SignerUp || len(first.Verdicts) != 0 || len(first.Interfaces) != 0 {
+		t.Fatalf("the first report %+v", first)
+	}
+	if len(first.Served) != 1 || first.Served[0].Root != edgeTestRoot || first.Served[0].Serial != 42 || len(first.Served[0].Ns) != 0 {
+		t.Fatalf("with no interface known, served %+v", first.Served)
+	}
+	prober.prober.SetInterfaces(probeHostTestInterfaces())
+	prober.dialer.set("192.0.2.2", 443, probeHttp)
+	for range 3 {
+		prober.round(t)
+	}
+	reports = sink.take()
+	if len(reports) != 3 {
+		t.Fatalf("three rounds posted %d", len(reports))
+	}
+	last := reports[2]
+	if !slices.Equal(last.Served[0].Ns, []string{"ns1"}) {
+		t.Errorf("behind %v, want ns1 alone", last.Served[0].Ns)
+	}
+	failed := func(report *dnsservice.DnsRouteProbeReport) []string {
+		names := []string{}
+		for _, verdict := range report.Verdicts {
+			if verdict.Failed {
+				names = append(names, verdict.Name+" "+verdict.Kind+" "+verdict.Family)
+			}
+		}
+		return names
+	}
+	if len(last.Verdicts) != 8 {
+		t.Errorf("verdicts %+v", last.Verdicts)
+	}
+	if got := failed(reports[1]); len(got) != 0 {
+		t.Errorf("after two failures: %v", got)
+	}
+	if got := failed(last); !slices.Equal(got, []string{"lb-2 edge ipv4"}) {
+		t.Errorf("after three failures: %v", got)
+	}
+}
+
+// A prober that knows no host posts nothing on a round with no route probe, as before owner decision 810.
+func TestProberWithNoHostPostsOnlyItsRouteProbes(t *testing.T) {
+	sink := &routeTestSink{}
+	prober := newTestProberWith(t, probeTestSettings(t), nil, func(deps *dnsservice.ProberDeps) { deps.RouteProbes = sink })
+	prober.prober.SetInterfaces(probeHostTestInterfaces())
+	prober.round(t)
+	if reports := sink.take(); len(reports) != 0 {
+		t.Fatalf("posted %+v", reports)
+	}
+}
+
+// A block at N reads a report from a block at N+1: the fields N+1 adds are ignored, and N's own read and
+// rules hold; N+1 reads it whole.
+func TestAnOldApiReadsANewReport(t *testing.T) {
+	report := &dnsservice.DnsRouteProbeReport{
+		Format: dnsservice.DnsFormat,
+		Interfaces: []dnsservice.DnsRouteProbeResult{{
+			Name: "lb-1", Version: 7, ProbeName: routeTestProbeName, ProbePassed: true,
+			Hosts: []dnsservice.DnsRouteProbeHost{{Host: "shop.customer.example", Passed: true}},
+		}},
+		Host:     "edge-a",
+		Block:    "g1",
+		Served:   []dnsservice.DnsEdgeServed{{Root: edgeTestRoot, Serial: 42, Ns: []string{"ns1"}}},
+		SignerUp: true,
+		Verdicts: []dnsservice.DnsProbeVerdict{{Name: "lb-1", Kind: dnsservice.DnsProbeKindEdge, Family: dnsservice.DnsProbeFamilyIpv4, Failed: true}},
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// N's report holds the format and the interfaces alone
+	var old struct {
+		Format     int                              `json:"format"`
+		Interfaces []dnsservice.DnsRouteProbeResult `json:"interfaces"`
+	}
+	if err := json.Unmarshal(data, &old); err != nil {
+		t.Fatalf("N's read: %v", err)
+	}
+	if old.Format != dnsservice.DnsFormat || len(old.Interfaces) != 1 || old.Interfaces[0].Name != "lb-1" || old.Interfaces[0].Hosts[0].Host != "shop.customer.example" {
+		t.Fatalf("N read %+v", old)
+	}
+	decoded, err := dnsservice.DecodeDnsRouteProbeReport(data, dnsservice.DefaultDnsSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Host != "edge-a" || decoded.Block != "g1" || !decoded.SignerUp || decoded.Served[0].Serial != 42 ||
+		!slices.Equal(decoded.Served[0].Ns, []string{"ns1"}) || !slices.Equal(decoded.Verdicts, report.Verdicts) {
+		t.Fatalf("N+1 read %+v", decoded)
+	}
+}
+
+// A block's own fields that cannot be kept refuse the report whole; a report with none of them is today's.
+func TestDnsRouteProbeReportRefusesMalformedOwnFields(t *testing.T) {
+	good := `{"format":1,"interfaces":[],"host":"edge-a","block":"g1","served":[{"root":"zone.example.","serial":42,"ns":["ns1","ns2"]}],"signer_up":true,"verdicts":[{"name":"lb-1","kind":"edge","family":"ipv4","failed":true},{"name":"lb-1","kind":"edge","family":"ipv6"},{"name":"lb-1","kind":"router","family":"ipv4"}]}`
+	settings := dnsservice.DefaultDnsSettings()
+	if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(good), settings); err != nil {
+		t.Fatalf("a good report: %v", err)
+	}
+	for name, data := range map[string]string{
+		"no NS":           strings.Replace(good, `,"ns":["ns1","ns2"]`, ``, 1),
+		"no served":       strings.Replace(good, `"served":[{"root":"zone.example.","serial":42,"ns":["ns1","ns2"]}],`, ``, 1),
+		"a dotted host":   strings.Replace(good, `"host":"edge-a"`, `"host":"edge-a.site.example"`, 1),
+		"no verdict":      strings.Replace(good, `,"verdicts":[{"name":"lb-1","kind":"edge","family":"ipv4","failed":true},{"name":"lb-1","kind":"edge","family":"ipv6"},{"name":"lb-1","kind":"router","family":"ipv4"}]`, ``, 1),
+		"today's, routes": `{"format":1,"interfaces":[{"name":"lb-1","version":7,"probe_name":"0123456789ab.map.probe.invalid","probe_passed":true}]}`,
+	} {
+		if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(data), settings); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	refused := map[string]string{
+		"a host without a block": strings.Replace(good, `"block":"g1",`, ``, 1),
+		"a block without a host": strings.Replace(good, `"host":"edge-a",`, ``, 1),
+		"a slash in a block":     strings.Replace(good, `"block":"g1"`, `"block":"g/1"`, 1),
+		"a host too long":        strings.Replace(good, `"host":"edge-a"`, `"host":"`+strings.Repeat("a", 254)+`"`, 1),
+		"a root not canonical":   strings.Replace(good, `"root":"zone.example."`, `"root":"Zone.example."`, 1),
+		"a root with no dot":     strings.Replace(good, `"root":"zone.example."`, `"root":"zone.example"`, 1),
+		"a root served twice":    strings.Replace(good, `"served":[{`, `"served":[{"root":"zone.example.","serial":1},{`, 1),
+		"an NS that is no label": strings.Replace(good, `"ns":["ns1","ns2"]`, `"ns":["ns_1"]`, 1),
+		"an NS twice":            strings.Replace(good, `"ns":["ns1","ns2"]`, `"ns":["ns1","ns1"]`, 1),
+		"a verdict of no kind":   strings.Replace(good, `"kind":"router"`, `"kind":"tls"`, 1),
+		"a verdict of no family": strings.Replace(good, `"family":"ipv6"`, `"family":"ipv5"`, 1),
+		"a verdict twice":        strings.Replace(good, `{"name":"lb-1","kind":"edge","family":"ipv6"}`, `{"name":"lb-1","kind":"edge","family":"ipv4"}`, 1),
+		"a verdict on no name":   strings.Replace(good, `{"name":"lb-1","kind":"edge","family":"ipv6"}`, `{"name":"","kind":"edge","family":"ipv6"}`, 1),
+		"served with no block":   `{"format":1,"interfaces":[],"served":[{"root":"zone.example.","serial":42}]}`,
+		"a signer with no block": `{"format":1,"interfaces":[],"signer_up":true}`,
+		"verdicts with no block": `{"format":1,"interfaces":[],"verdicts":[{"name":"lb-1","kind":"edge","family":"ipv4"}]}`,
+	}
+	for name, data := range refused {
+		if _, err := dnsservice.DecodeDnsRouteProbeReport([]byte(data), settings); !errors.Is(err, dnsservice.ErrDnsRouteProbeReportMalformed) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
