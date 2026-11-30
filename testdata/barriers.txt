@@ -889,8 +889,11 @@ barrier rpc.seal_stop rpc_headcheck_stop.go
 barrier rpc.send_edge.after rpc_send.go
 barrier rpc.send_edge.before rpc_send.go
 barrier rpc.witness_refresh rpc_headcheck_witness.go
+barrier safety.decision.journaled record_approval_log.go
+barrier safety.decision.signed safety_decision.go
 barrier safety.limits.take.after safety_limits.go
 barrier safety.limits.take.before safety_limits.go
+barrier safety.request.journaled record_approval_log.go
 barrier safety.verdict.journaled safety_verdict_entry.go
 barrier search.cache.cut.applied state_search_delete.go
 barrier search.cache.erase.applied state_search_delete.go
