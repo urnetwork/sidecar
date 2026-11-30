@@ -31,9 +31,11 @@
 //	             days (§9.11), never its enclaves or TEE calls
 //	receipts     a settled call whose provider's account (its receipt, or its usage record) fails the policy's rule,
 //	             a served model the entry does not map to or zero retention not shown where the map requires it,
-//	             counts against the provider's UTC day; past DirectReceiptFailureBasisPoints of the day's settled
-//	             calls the provider is suspended, out of the catalog until a person reviews it, and the page's
-//	             signal raised
+//	             alarms, and counts against the provider's UTC day, each network's at most
+//	             DirectReceiptFailureNetworkDayMaxCount a day; past DirectReceiptFailureBasisPoints of the day's
+//	             settled calls, from at least DirectReceiptFailureNetworkMinCount networks, the provider is suspended,
+//	             out of the catalog until a person reviews it, and the page's signal raised (QD-1475's guard, as §6.7
+//	             guards disputes: a few modified clients cannot take the only provider out)
 //
 // A settled or released call is forgotten: its hash, its index field, its request's pointer and its pending field.
 // Nothing here logs or meters a hash, a nonce, a tag or a receipt's content beyond the served model and its counts
@@ -414,17 +416,21 @@ func (self *computeDirectSettler) judge(ctx context.Context, flights *computeDir
 		failed = true
 		self.alarm("direct_zero_retention", "%s did not show zero retention on a direct call the policy requires it of", call.provider)
 	}
-	self.countReceipt(ctx, flights, call.provider, failed, now)
+	self.countReceipt(ctx, flights, call.provider, networkId, failed, now)
 }
 
-// Counts a settled call toward its provider's UTC day, a failed receipt among them, and suspends the provider once its
-// failures pass DirectReceiptFailureBasisPoints of the day's calls. A count Redis did not take is lost, never guessed.
-func (self *computeDirectSettler) countReceipt(ctx context.Context, flights *computeDirectFlights, provider ComputeProviderId, failed bool, now time.Time) {
+// Counts a settled call toward its provider's UTC day, a failed receipt among them, at most
+// DirectReceiptFailureNetworkDayMaxCount of one network's, and suspends the provider once its counted failures pass
+// DirectReceiptFailureBasisPoints of the day's calls and come from DirectReceiptFailureNetworkMinCount networks. A count
+// Redis did not take is lost, never guessed.
+func (self *computeDirectSettler) countReceipt(ctx context.Context, flights *computeDirectFlights, provider ComputeProviderId, networkId sidecar.Id, failed bool, now time.Time) {
 	day := now.UTC().Format("20060102")
 	callsKey := computeDirectDayKey(flights.hotkey, day, "c")
 	failedKey := computeDirectDayKey(flights.hotkey, day, "r")
+	networksKey := computeDirectDayKey(flights.hotkey, day, "w")
+	networkKey := computeDirectDayKey(flights.hotkey, day, "n:"+sidecar.EvsKeyId(networkId))
 	outKey := computeDirectDayKey(flights.hotkey, day, "o")
-	redis, err := flights.mainRedis(callsKey, failedKey, outKey)
+	redis, err := flights.mainRedis(callsKey, failedKey, networksKey, networkKey, outKey)
 	if err != nil {
 		return
 	}
@@ -432,11 +438,37 @@ func (self *computeDirectSettler) countReceipt(ctx context.Context, flights *com
 	if err != nil || !failed {
 		return
 	}
-	failures, err := redis.Increment(ctx, failedKey, self.settings.DirectReceiptCountTtl)
+	networkFailures, err := redis.Increment(ctx, networkKey, self.settings.DirectReceiptCountTtl)
 	if err != nil {
 		return
 	}
-	if !computeDirectReceiptsPastShare(failures, calls, self.settings.DirectReceiptFailureBasisPoints) {
+	read := func(key string) (int64, error) {
+		value, found, err := redis.Get(ctx, key)
+		if err != nil || !found {
+			return 0, err
+		}
+		return strconv.ParseInt(string(value), 10, 64)
+	}
+	var networks, failures int64
+	if networkFailures == 1 {
+		networks, err = redis.Increment(ctx, networksKey, self.settings.DirectReceiptCountTtl)
+	} else {
+		networks, err = read(networksKey)
+	}
+	if err != nil {
+		return
+	}
+	if networkFailures <= self.settings.DirectReceiptFailureNetworkDayMaxCount {
+		failures, err = redis.Increment(ctx, failedKey, self.settings.DirectReceiptCountTtl)
+	} else {
+		// past the network's day: alarmed, and counted no further toward its provider
+		failures, err = read(failedKey)
+	}
+	if err != nil {
+		return
+	}
+	if networks < max(self.settings.DirectReceiptFailureNetworkMinCount, 1) ||
+		!computeDirectReceiptsPastShare(failures, calls, self.settings.DirectReceiptFailureBasisPoints) {
 		return
 	}
 	first, err := redis.SetIfAbsent(ctx, outKey, []byte{1}, self.settings.DirectReceiptCountTtl)

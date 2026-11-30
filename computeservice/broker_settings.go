@@ -98,11 +98,19 @@ type ComputeBrokerSettings struct {
 	// of a provider's calls, so one run's work is bounded however many are open; the rest wait for the next run.
 	// Positive.
 	DirectSettleBatchMaxCount int
-	// §6.6's receipt rule: a provider whose receipts fail the policy's check (a served model the entry does not map to,
-	// zero retention not shown where the map requires it) in more than this share of a UTC day's settled calls, in
-	// basis points, leaves the catalog until a person reviews it: 50, the design's 0.5%. Non-positive takes a provider
-	// out at its first failed receipt.
+	// §6.6's receipt rule, with QD-1475's guard (infer-m12-05-receipt-failure-counts): a provider whose receipts fail the
+	// policy's check (a served model the entry does not map to, zero retention not shown where the map requires it) in
+	// more than this share of a UTC day's settled calls, in basis points, from at least DirectReceiptFailureNetworkMinCount
+	// networks, leaves the catalog until a person reviews it: 50, the design's 0.5%. Non-positive takes a provider out at
+	// its first failed receipt that the networks' minimum lets count.
 	DirectReceiptFailureBasisPoints int64
+	// The most failed receipts one network counts toward its provider's day: 10 a UTC day, as §6.7 caps a network's
+	// disputes, so a modified client cannot take a provider out alone (QD-1475). Each failed receipt still alarms.
+	// Positive.
+	DirectReceiptFailureNetworkDayMaxCount int64
+	// The fewest networks whose failed receipts the day's count must hold before the provider is taken out: 3, as §6.7's
+	// page asks of disputes (QD-1475). Below 1 counts as 1.
+	DirectReceiptFailureNetworkMinCount int64
 	// How long a UTC day's receipt counts of a K_P are kept: 48 hours, past the day they count. Positive.
 	DirectReceiptCountTtl time.Duration
 	// The operator a provider's suspension for failed receipts is recorded by in compute_provider's history (§14.10):
@@ -134,14 +142,16 @@ func DefaultComputeBrokerSettings() *ComputeBrokerSettings {
 		SettlementKeyReadInterval:     5 * time.Minute,
 		SettlementKeyFileMaxByteCount: 64 * 1024,
 
-		DirectUnknownGrace:                 1 * time.Minute,
-		DirectPendingMaxAge:                24 * time.Hour,
-		DirectSettleRetryAfter:             1 * time.Minute,
-		DirectSettleCatalogVersionMaxCount: 48,
-		DirectSettleBatchMaxCount:          10_000,
-		DirectReceiptFailureBasisPoints:    50,
-		DirectReceiptCountTtl:              48 * time.Hour,
-		DirectReceiptSuspendBy:             "compute_direct_settle",
+		DirectUnknownGrace:                     1 * time.Minute,
+		DirectPendingMaxAge:                    24 * time.Hour,
+		DirectSettleRetryAfter:                 1 * time.Minute,
+		DirectSettleCatalogVersionMaxCount:     48,
+		DirectSettleBatchMaxCount:              10_000,
+		DirectReceiptFailureBasisPoints:        50,
+		DirectReceiptFailureNetworkDayMaxCount: 10,
+		DirectReceiptFailureNetworkMinCount:    3,
+		DirectReceiptCountTtl:                  48 * time.Hour,
+		DirectReceiptSuspendBy:                 "compute_direct_settle",
 	}
 }
 
@@ -206,8 +216,8 @@ func (self *ComputeBrokerSettings) Validate() error {
 		return fmt.Errorf("compute broker: the nonce reuse window %s is shorter than the provider's %s", self.DirectNonceReuseWindow, self.DirectProviderWindow)
 	case self.DirectHashTtl < self.DirectProviderWindow:
 		return fmt.Errorf("compute broker: the hash's life %s is shorter than the provider's window %s", self.DirectHashTtl, self.DirectProviderWindow)
-	case self.DirectSettleCatalogVersionMaxCount <= 0 || self.DirectSettleBatchMaxCount <= 0:
-		return fmt.Errorf("compute broker: the settlement's version and batch bounds are positive")
+	case self.DirectSettleCatalogVersionMaxCount <= 0 || self.DirectSettleBatchMaxCount <= 0 || self.DirectReceiptFailureNetworkDayMaxCount <= 0:
+		return fmt.Errorf("compute broker: the settlement's version, batch and receipt bounds are positive")
 	case self.DirectReceiptSuspendBy == "":
 		return fmt.Errorf("compute broker: a receipt suspension names its operator")
 	}

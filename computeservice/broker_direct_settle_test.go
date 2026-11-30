@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
@@ -305,9 +308,10 @@ func TestSecondMismatchRefusesDirectCalls(t *testing.T) {
 	}
 }
 
-// Receipts failing the policy's rule in more than the settings' share of a UTC day's settled calls take the provider
-// out once, until a person reviews it; within the share, nothing changes. Here the policy requires zero retention, and
-// a failing receipt does not show it, which counts against the provider and flags no network.
+// Receipts failing the policy's rule in more than the settings' share of a UTC day's settled calls, from at least 3
+// networks, take the provider out once, until a person reviews it (QD-1475); within the share, or from fewer networks,
+// nothing changes, and one network's failures past its 10 a day count no further. Here the policy requires zero
+// retention, and a failing receipt does not show it, which counts against the provider and flags no network.
 func TestReceiptFailureRateTakesProviderOut(t *testing.T) {
 	world := newTestSettleWorld(t, func(world *testDirectWorld) {
 		// a fifth of the day's calls, so the share is reached in a handful
@@ -315,26 +319,63 @@ func TestReceiptFailureRateTakesProviderOut(t *testing.T) {
 		world.policy.Direct.Providers[0].Models[0].ZeroRetention = true
 	})
 	world.publishModels(2)
-	settle := func(label string, zeroRetention bool) {
-		request, authorized := world.admit(testComputeId(label), `{"`+label+`":1}`, 2)
+	settle := func(token string, label string, zeroRetention bool) {
+		request := world.request(testComputeId(label), `{"`+label+`":1}`)
+		request.CatalogVersion = 2
+		recorder := world.fixture.serve(http.MethodPost, "/v1/infer/authorize", token, string(testSettleMarshal(t, request)), map[string]string{
+			"Content-Type": computeContentTypeProtobuf,
+		})
+		authorized := world.answer(recorder)
+		world.fixture.clock.Advance(time.Millisecond)
 		receipt := world.adapter.issue(request.GetBodySha256(), &ComputeUsage{ModelId: testDirectModel, InputTokens: 1, OutputTokens: 1, ZeroRetention: zeroRetention})
-		world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
+		body := testSettleMarshal(t, testSettleRequestOf(request, authorized, receipt))
+		world.settleAnswer(world.fixture.serve(http.MethodPost, "/v1/infer/settle", token, string(body), map[string]string{
+			"Content-Type": computeContentTypeProtobuf,
+		}))
 	}
-	for _, label := range []string{"request-1", "request-2", "request-3", "request-4"} {
-		settle(label, true)
+	first := world.fixture.token()
+	second, third := world.networkToken("b"), world.networkToken("c")
+	for i := range 40 {
+		settle(first, "request-good-"+strconv.Itoa(i), true)
 	}
-	settle("request-5", false)
+	// one network's failures, past the share and past its own day's 10: never alone, and its eleventh and twelfth
+	// count no further toward its provider
+	counted := func() string {
+		day := world.fixture.clock.Now().UTC().Format("20060102")
+		value, _, err := world.fixture.redis.Get(context.Background(), computeDirectDayKey(world.signer.publicKey(), day, "r"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(value)
+	}
+	for i := range 12 {
+		settle(first, "request-a-"+strconv.Itoa(i), false)
+		if i == 9 && counted() != "10" {
+			t.Fatalf("the tenth failure counted %q", counted())
+		}
+	}
+	if counted() != "10" {
+		t.Fatalf("one network's 12 failures counted %q, at most 10", counted())
+	}
 	if suspended := world.suspensions(); len(suspended) != 0 {
-		t.Fatalf("one failure in five, at the share and not past it, suspended %v", suspended)
+		t.Fatalf("one network's failures suspended %v", suspended)
 	}
-	settle("request-6", false)
+	settle(second, "request-b-0", false)
+	if suspended := world.suspensions(); len(suspended) != 0 {
+		t.Fatalf("two networks' failures suspended %v", suspended)
+	}
+	// the third network: 12 counted failures (10, 1 and 1) in 54 calls is past a fifth
+	settle(third, "request-c-0", false)
 	suspended := world.suspensions()
 	if len(suspended) != 1 || !strings.HasPrefix(suspended[0], string(testDirectProvider)+": ") {
 		t.Fatalf("suspended %v", suspended)
 	}
-	settle("request-7", false)
+	settle(third, "request-c-1", false)
 	if len(world.suspensions()) != 1 {
 		t.Fatal("suspended twice in one day")
+	}
+	if alarms := strings.Count(world.logger.text(), "did not show zero retention"); alarms != 15 {
+		t.Errorf("%d zero-retention alarms for 15 failed receipts", alarms)
 	}
 	if !strings.Contains(world.logger.text(), "leaves the catalog until reviewed") {
 		t.Error("the suspension raised no alarm")
@@ -349,6 +390,39 @@ func TestReceiptFailureRateTakesProviderOut(t *testing.T) {
 	if computeDirectReceiptsPastShare(1, 200, 50) || !computeDirectReceiptsPastShare(2, 201, 50) || computeDirectReceiptsPastShare(0, 0, 50) {
 		t.Error("the share at 50 basis points")
 	}
+}
+
+// A message's deterministic bytes.
+func testSettleMarshal(t *testing.T, message proto.Message) []byte {
+	t.Helper()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// A token of a member device in the network of label, admitted, its gate open and its standing standard, beside the
+// fixture's own.
+func (self *testSettleWorld) networkToken(label string) string {
+	fixture := self.fixture
+	networkId, sidecarId := testComputeId("network-"+label), testComputeId("sidecar-"+label)
+	clientId, memberId := testComputeId("client-"+label), testComputeId("member-"+label)
+	fixture.authState.load(networkId, 0)
+	fixture.authState.admit(&ComputeCaller{NetworkId: networkId, ClientId: clientId, SidecarId: sidecarId, MemberId: memberId, Consented: true})
+	fixture.gates.AddServiceNetworks(sidecar.ServiceGateCompute, connect.Id(networkId))
+	fixture.abuse.Set(connect.Id(networkId), sidecar.AbuseStandingStandard, true)
+	connectSidecarId, connectMemberId := connect.Id(sidecarId), connect.Id(memberId)
+	return fixture.authenticator.Issue(&sidecar.Principal{
+		NetworkId:   connect.Id(networkId),
+		ClientId:    connect.Id(clientId),
+		SidecarId:   &connectSidecarId,
+		MemberId:    &connectMemberId,
+		Audience:    ComputeAudience,
+		ProjVersion: 1,
+		IssuedAt:    fixture.clock.Now(),
+		ExpiresAt:   fixture.clock.Now().Add(15 * time.Minute),
+	})
 }
 
 // The charge's arithmetic: cached input at its own price, the rest of the input and the output at theirs, rounded up to
