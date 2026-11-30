@@ -26,8 +26,10 @@
 //  6. the receipt, checked on the device: its model one the policy's map gives the entry, its alias or its id, and zero
 //     retention shown where the map requires it, else model_refused naming the receipt, the run's use of the model ended,
 //     and a report filed with the request id (§6.6, §6.7);
-//  7. the call's usage on the stream, and its settlement material, InferDirectCall, to the settlement keeper
-//     (INFER-M12-05's), which sends it to the broker until it answers that the call settled.
+//  7. the call's settlement material, InferDirectCall, to the settlement keeper (INFER-M12-05's), which sends it to the
+//     broker until it answers that the call settled, the call's end waiting at most InferSettings.DirectSettleAnswerWait
+//     for the first answer; then the usage event, with the charge, the part charged and what URnetwork covered where
+//     that answer gave them (§9.7).
 //
 // Errors map onto §6.6's: model_refused naming a floor's or list's rule, capacity and held with their retry times,
 // insufficient_quota with its reason, context_length for a body the window cannot carry; nothing moves to another
@@ -35,9 +37,10 @@
 // conversation, URnetwork's hotkey, an exit's address, a random caller value and the run's salt, and no field naming the
 // person, the device or the network (§2.8).
 //
-// The halves, the egress (FETCH-M13-01's), the settlement keeper (INFER-M12-05) and the reporter (INFER-M12-06) are
-// seams their owners fill: with none, a provider has no half and its calls are refused model_refused, no public host is
-// reached, nothing is kept for settlement past the broker's own lookups, and a refused receipt is logged and not filed.
+// The halves, the egress (FETCH-M13-01's), the settlement keeper (INFER-M12-05, infer_direct_settle.go) and the reporter
+// (INFER-M12-06, infer_charge.go) are seams their owners fill: with none, a provider has no half and its calls are
+// refused model_refused, no public host is reached, nothing is kept for settlement past the broker's own lookups, and a
+// refused receipt is logged and not filed.
 //
 // Safe for concurrent use: a call's state is its own; the path keeps under stateLock only the last exit used, the
 // measured upload rate's owner holds its own, and the runs' refused models.
@@ -135,9 +138,12 @@ func (self *InferDirectCall) ModelCall(call *InferCall) (*protocol.ModelCallBody
 }
 
 // Keeps each direct call's settlement material until the broker answers that it settled (INFER-M12-05's
-// inferDirectSettlement). Safe for concurrent use.
+// InferDirectSettlementKeeper). Safe for concurrent use.
 type InferDirectSettlement interface {
-	Keep(ctx context.Context, call *InferDirectCall)
+	// Keeps call, sending it at once where the provider served something and again until the broker answers: the
+	// charge of the broker's first answer within ctx, nil where none came, it settled no charge to show, or nothing was
+	// served.
+	Keep(ctx context.Context, call *InferDirectCall) *InferDirectCharge
 }
 
 // A receipt the device refused (§6.6): what it reports with the request id, for the broker's review (§6.7).
@@ -420,10 +426,16 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 			usage = receipt.Usage
 		}
 	}
+	charge := self.keep(ctx, call, plan, result, usage, startedAt)
 	if usage != nil {
-		emit(&InferEvent{Kind: InferEventUsage, Usage: usage})
+		shown := *usage
+		if charge != nil && charge.Usage != nil {
+			shown.ChargeNanoUsd = charge.Usage.ChargeNanoUsd
+			shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd
+			shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
+		}
+		emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
 	}
-	self.keep(ctx, call, plan, result, usage, startedAt)
 	switch {
 	case result.bounded:
 		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s from its nonce", self.settings.DirectCallMaxDuration)
@@ -476,10 +488,11 @@ func (self *InferDirectPath) report(ctx context.Context, call *InferCall, plan *
 	self.reporter.ReportReceipt(ctx, report)
 }
 
-// Hands the call's settlement material to the keeper, where one is registered.
-func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *inferDirectPlan, result *inferDirectResult, usage *InferUsage, startedAt time.Time) {
+// Hands the call's settlement material to the keeper, where one is registered: the charge of the broker's first answer
+// within DirectSettleAnswerWait, nil for none.
+func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *inferDirectPlan, result *inferDirectResult, usage *InferUsage, startedAt time.Time) *InferDirectCharge {
 	if self.settlement == nil {
-		return
+		return nil
 	}
 	directCall := &InferDirectCall{
 		Name:            call.Name,
@@ -502,7 +515,7 @@ func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *in
 		copied := *usage
 		directCall.Usage = &copied
 	}
-	self.settlement.Keep(ctx, directCall)
+	return self.settlement.Keep(ctx, directCall)
 }
 
 // A model_refused rule beside the router's: the run's earlier receipt for the model failed the device's check.

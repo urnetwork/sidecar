@@ -474,15 +474,15 @@ func (self *ConfigState) standingSidecar(sidecarId Id, timeMs int64) (*bridge.Si
 	return row, true
 }
 
-// Whether the sidecar writes config heads: an AdminSet member's member device that is not read_only, standing
-// (§7.9's Repo paragraph, §8.8). Before base 1 the genesis owner's device alone, which signs base 1 (§7.9's
-// bootstrap).
+// Whether the sidecar writes config heads: an AdminSet member's member device that is not read_only and no agents'
+// enclave (configRowSigner, DESIGN-COMPUTE §16.6), standing (§7.9's Repo paragraph, §8.8). Before base 1 the genesis
+// owner's device alone, which signs base 1 (§7.9's bootstrap).
 func (self *ConfigState) IsConfigWriter(sidecarId Id) bool {
 	if self.base == nil {
 		return self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes())
 	}
 	row, standing := self.standingSidecar(sidecarId, self.timeMs)
-	if !standing || !configRowMemberDevice(row) || configRowReadOnly(row) {
+	if !standing || !configRowSigner(row) {
 		return false
 	}
 	memberId, _ := configRowMember(row)

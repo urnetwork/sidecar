@@ -61,7 +61,9 @@
 //
 // Harness evidence in a tainted run needs the rule itself to name harness, which only the signing daemon's harness_ok
 // checks from AclLocalPolicy (owner decision 142); rows hold the effective evidence list, and gates check the channel
-// against it.
+// against it. A channel-4 decision, the requesting device's classifier's, activates no grant (DESIGN-COMPUTE §27.9,
+// IC-22): CheckGrantActivate refuses a GrantActivate embedding one whole, as a reader that predates decision version 3
+// refuses it at its parse. A base's re-application judges nothing again, so it reads none of this.
 //
 // On every leg, the sidecar_http page Worker's included: root Id, no connect type.
 
@@ -183,6 +185,13 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	body, err := aclParseGrantActivate(activate)
 	if err != nil {
 		return nil, err
+	}
+	// no grant ever takes a channel-4 decision (DESIGN-COMPUTE §27.9, IC-22): refused whole, as a reader built before
+	// decision version 3 refuses it whole at its parse, so the two agree on the entry
+	for _, decision := range body.decisions {
+		if protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO {
+			return nil, fmt.Errorf("%w: a GrantActivate embedding a channel-4 decision", ErrConfigRule)
+		}
 	}
 
 	// grant_id, then refuse

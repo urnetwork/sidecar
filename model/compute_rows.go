@@ -174,6 +174,10 @@ type ComputeOp struct {
 	HoldNanoUsd int64
 	// The budget reservation: the hold, or a direct call's (§9.7).
 	ReserveNanoUsd int64
+	// A direct call's alone: its provider's costliest worst case as the broker read it at the call's admission, which
+	// the exposure rule counts the open call at and a lost projection's rebuild takes back (§9.7; BAL-M12-21); nil for
+	// every other row, which is how a row reads as a direct call's.
+	CostliestNanoUsd *int64
 	// Its charge's start time, fixed here: a direct call's and a search's to the minute.
 	StartTime time.Time
 	// Once settled; nil before.

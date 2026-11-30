@@ -79,6 +79,18 @@ const (
 	BarrierComputeDirectSignAfter  = "compute.direct.sign.after"
 )
 
+// The direct path's settlement steps (INFER-M12-05), keyed by the call's operation key in sidecar.EvsKeyId's form
+// (broker_direct_settle.go).
+const (
+	// Around the ledger's settlement of a finished call, whose row's move is the charge's linearization point: of two
+	// deliveries of one call, the device's and compute_direct_settle's, the one that moves second meets a repeat.
+	BarrierComputeDirectSettleBefore = "compute.direct.settle.before"
+	BarrierComputeDirectSettleAfter  = "compute.direct.settle.after"
+	// Around the ledger's release of a call never served, or pending past its day.
+	BarrierComputeDirectReleaseBefore = "compute.direct.release.before"
+	BarrierComputeDirectReleaseAfter  = "compute.direct.release.after"
+)
+
 // The evidence tunnel's steps (ATTEST-M14-03), keyed by the request's engine id in sidecar.EvsKeyId's form, which names
 // no host, address or sidecar (tunnel.go).
 const (
@@ -91,8 +103,8 @@ const (
 	BarrierComputeTunnelUpgradeAfter  = "compute.tunnel.upgrade.after"
 )
 
-// The collateral cache's steps (ATTEST-M14-04), keyed by the item's {cmpc_} key, which names no requester
-// (collateral.go).
+// The collateral cache's steps (ATTEST-M14-04), keyed by the item's SHA-256 in hex, its {cmpc_} key's, which names no
+// requester (collateral.go).
 const (
 	// Around an item's store in {cmpc_<sha256>} after its vendor fetch: of two brokers that fetched one item, the one
 	// that stores second replaces the first's copy with its own, each until its own next update.

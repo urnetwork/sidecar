@@ -419,8 +419,11 @@ func TestParseAclPolicyDefaults(t *testing.T) {
 }
 
 // A default written out reads as the same value as one left out, so writing it changes nothing a
-// compile could see. A rule's own evidence is the one exception, kept apart on purpose: harness counts
-// in a tainted run only where the rule itself names it (owner decision 142).
+// compile could see. A rule's own evidence is one exception, kept apart on purpose: harness counts
+// in a tainted run only where the rule itself names it (owner decision 142). evidenceDefault written
+// out with the three persons' channels is the other: it reads the same three channels, which is all
+// rows and rule ids see, but no longer admits auto (DESIGN-COMPUTE §27.10), which stays on devices
+// (TestEvidenceDefaultRowsUnchanged), so the two differ in EvidenceDefaultWritten alone.
 func TestParseAclPolicyWrittenDefaultsReadAsLeftOut(t *testing.T) {
 	grant := `"src": ["tag:a"], "dst": ["dns:blog"], "allow": ["publish"]`
 	request := `"src": ["tag:a"], "dst": ["sock:db"], "allow": ["dial"]`
@@ -434,12 +437,19 @@ func TestParseAclPolicyWrittenDefaultsReadAsLeftOut(t *testing.T) {
 		{written: `{"requests": [{` + request + `, "approvers": 1}]}`, leftOut: `{"requests": [{` + request + `}]}`},
 		{written: `{"requests": [{` + request + `, "maxExpiry": "30d"}]}`, leftOut: `{"requests": [{` + request + `}]}`},
 		{written: `{"expiresDefault": "1h"}`, leftOut: `{}`},
-		{written: `{"evidenceDefault": ["device", "presence", "harness"]}`, leftOut: `{}`},
 	}
 	for _, c := range cases {
 		if written, leftOut := testParseAclPolicy(t, []byte(c.written)), testParseAclPolicy(t, []byte(c.leftOut)); !reflect.DeepEqual(written, leftOut) {
 			t.Errorf("%s reads as %+v, and %s as %+v", c.written, written, c.leftOut, leftOut)
 		}
+	}
+	writtenDefault := testParseAclPolicy(t, []byte(`{"evidenceDefault": ["device", "presence", "harness"]}`))
+	if !writtenDefault.EvidenceDefaultWritten {
+		t.Error("a written evidenceDefault reads as left out")
+	}
+	writtenDefault.EvidenceDefaultWritten = false
+	if leftOut := testParseAclPolicy(t, []byte(`{}`)); !reflect.DeepEqual(writtenDefault, leftOut) {
+		t.Errorf("evidenceDefault written out reads as %+v beside whether it was written, and left out as %+v", writtenDefault, leftOut)
 	}
 	named := testParseAclPolicy(t, []byte(`{"requests": [{`+request+`, "evidence": ["device", "presence", "harness"]}]}`))
 	if leftOut := testParseAclPolicy(t, []byte(`{"requests": [{`+request+`}]}`)); reflect.DeepEqual(named, leftOut) {
