@@ -449,6 +449,13 @@ rows:
     targets:
       - {name: FuzzServiceCanonicalPath, package: "."}
 
+  - id: fetch-extract
+    spec: "FETCH-M13-02's Tests line (DESIGN-COMPUTE §22.3, §22.6, §22.12): FuzzFetchExtract, the extractor total, bounded and deterministic on hostile HTML and any declared type, its seeds the saved pages"
+    owner: FETCH-M13-02
+    milestone: M13
+    targets:
+      - {name: FuzzFetchExtract, package: ".", seeds: [testdata/fetch/pages]}
+
   - id: calendar-ics
     spec: "MAILCAL-M13-02's Tests line (DESIGN-COMPUTE §23.7, §23.4): FuzzCalendarParseIcs, FuzzCalendarExpand and FuzzCalendarInvitation, the iCalendar reader, the capped recurrence expansion through rrule-go and the invitation parser total and bounded on anyone's data, what reads writing back and reading again"
     owner: MAILCAL-M13-02

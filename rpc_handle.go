@@ -165,11 +165,7 @@ func (self *Subprotocol) dispatchRequest(handler SubprotocolHandler, options *Ha
 		return
 	}
 	key := rpcCallKey{sourceId: message.sourceId, requestId: envelope.RequestId}
-	timeout := time.Duration(envelope.TimeoutMs) * time.Millisecond
-	if timeout <= 0 || MaxCallTimeout < timeout {
-		timeout = min(max(timeout, self.settings.DefaultCallTimeout), MaxCallTimeout)
-	}
-	deadline := message.arrivalTime.Add(timeout)
+	deadline := message.arrivalTime.Add(self.requestTimeout(envelope))
 	reply := &rpcReplyTarget{
 		destinationId: message.sourceId,
 		transferKey:   message.transferKey,
@@ -248,6 +244,17 @@ func (self *Subprotocol) dispatchRequest(handler SubprotocolHandler, options *Ha
 		}
 		self.sendOutcome(reply, outcome, false)
 	}()
+}
+
+// The time a request's timeout_ms gives it from its arrival, on this side's clock (§6.6): DefaultCallTimeout when it
+// carries none, and never past MaxCallTimeout. A handler's ctx ends there, and so does a HelloResult's wait
+// (rpc_hello.go).
+func (self *Subprotocol) requestTimeout(envelope *protocol.Envelope) time.Duration {
+	timeout := time.Duration(envelope.TimeoutMs) * time.Millisecond
+	if timeout <= 0 || MaxCallTimeout < timeout {
+		timeout = min(max(timeout, self.settings.DefaultCallTimeout), MaxCallTimeout)
+	}
+	return timeout
 }
 
 // Calls handler, keeping its panic to this request, which then answers UNAVAILABLE.

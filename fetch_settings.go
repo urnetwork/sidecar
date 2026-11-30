@@ -6,17 +6,163 @@
 // compute skeleton (CARCH-M11-01, CONTRACTS C-38), so no later task edits settings.go: SidecarSettings holds it, and
 // DefaultSidecarSettings sets it from DefaultFetchSettings.
 //
+// FETCH-M13-01 filled it with every limit §22.4 and §22.5 name, so the fetcher (FETCH-M13-03) and the tool
+// (FETCH-M13-04) only read it: the egress's (fetch_egress.go), which web search, calendars, connected services and the
+// direct inference path dial through too, and the fetch's own. The extractor's limits are FetchExtractSettings'
+// (fetch_extract.go, FETCH-M13-02), which FETCH-M13-03 adds here as a field.
+//
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
 // an empty stand-in instead (sidecar_compute_leg.go).
 
 package sidecar
 
-// DESIGN-COMPUTE §22, web fetch: the egress and address checks, the extractor and the fetcher. Empty until FETCH's
-// tasks add their fields.
-type FetchSettings struct{}
+import (
+	"errors"
+	"time"
+)
+
+// DESIGN-COMPUTE §22, web fetch: the egress and address checks, the extractor and the fetcher.
+type FetchSettings struct {
+	// The egress (§22.4's Path row; fetch_egress.go).
+
+	// How long a session waits for its window to open and name the exit it leaves by: the window client minted, an exit
+	// found and its contract made. 20 s, §22.4's whole fetch. Positive.
+	EgressWindowOpenTimeout time.Duration
+	// How long one lookup through a window's DoH may take, both families together. 10 s. Positive.
+	EgressResolveTimeout time.Duration
+	// How long one pinned dial through a window may take, every checked address raced. 10 s. Positive.
+	EgressDialTimeout time.Duration
+	// How long a window's userspace stack waits for its link to take a packet before it drops it and its TCP sends
+	// again (connect's IpMux send timeout). 5 s, the bridge links'. Positive.
+	EgressSendTimeout time.Duration
+	// The sessions, each one window, one egress holds at once; a session past them is refused egress_busy, never
+	// queued. 16, past §22.4's 5 fetches a second with the other callers beside them. Positive.
+	EgressWindowMaxCount int
+	// The addresses one lookup may answer before the whole answer is refused: 64, far past any site's. Positive.
+	EgressResolveMaxAddressCount int
+	// A name's bytes at most, and one label's: 253 and 63, RFC 1035's (2.3.4) in text form. Positive.
+	EgressNameMaxByteCount  int
+	EgressLabelMaxByteCount int
+
+	// The ports (§22.4's Ports row), in every mode, as public exits allow (connect's SidecarEgressPortAllowed beneath).
+
+	// The ports below EgressPortMin a dial may take: http's 80 and https's 443.
+	EgressLowPorts []uint16
+	// The least port a dial may take beyond EgressLowPorts: 1024, the privileged range's end. Positive.
+	EgressPortMin uint16
+	// The ports at or above EgressPortMin a dial may not take: the Fetch standard's bad ports (fetch.spec.whatwg.org,
+	// "port blocking"), the whole list, its privileged ports included though EgressPortMin already refuses them.
+	EgressBadPorts []uint16
+
+	// The fetch (§22.4's Redirects and Caps rows; the fetcher, FETCH-M13-03).
+
+	// Redirects followed at most: 5, to http or https only, each checked again.
+	FetchRedirectMaxCount int
+	// Bytes taken over the wire at most, past which the page is cut and truncated: 10 MiB. Positive.
+	FetchWireMaxByteCount int64
+	// Bytes taken after decompression at most, which stops a compression bomb: 20 MiB. Positive.
+	FetchDecodedMaxByteCount int64
+	// A whole fetch, its redirects and its robots.txt read included: 20 s. Positive.
+	FetchTimeout time.Duration
+	// Response header bytes at most: 64 KiB. Positive.
+	FetchHeaderMaxByteCount int
+
+	// robots.txt (§22.4's robots.txt row, Q-FETCH-3).
+
+	// How long a site's robots.txt is kept once read: a day.
+	RobotsKeepTimeout time.Duration
+	// The bytes of a robots.txt read at most, past which the rest is ignored: 500 KiB, RFC 9309 2.5's least a parser
+	// must take.
+	RobotsMaxByteCount int64
+
+	// The run cache (§22.4's Cache row): a URL fetched in the same run within this answers from memory, so reading on
+	// with start fetches nothing. 5 min.
+	RunCacheTimeout time.Duration
+
+	// The rates (§22.4's Rates row), per agent unless the policy sets its own.
+
+	// Fetches one run may make: 60.
+	RunFetchMaxCount int
+	// Fetches one agent may make in a minute: 20.
+	AgentFetchMinuteMaxCount int
+	// Fetches one device may make in a second, since no server sees a fetch to count it per network: 5.
+	DeviceFetchSecondMaxCount int
+
+	// The listed-URL rule once a run is tainted (§22.5).
+
+	// Unapproved fetches of URLs not from the person's own input in a turn the person drives: 10.
+	TaintedTurnFetchMaxCount int
+	// The links of the page the run fetched last that stay listed: the first 16.
+	TaintedPageLinkMaxCount int
+
+	// The tool's max_chars (§22.3's schema): at least 1,000, at most 100,000, 20,000 by default.
+	MaxCharsMin     int
+	MaxCharsMax     int
+	MaxCharsDefault int
+}
 
 // The component's defaults, the only place one is set.
 func DefaultFetchSettings() *FetchSettings {
-	return &FetchSettings{}
+	return &FetchSettings{
+		EgressWindowOpenTimeout:      20 * time.Second,
+		EgressResolveTimeout:         10 * time.Second,
+		EgressDialTimeout:            10 * time.Second,
+		EgressSendTimeout:            5 * time.Second,
+		EgressWindowMaxCount:         16,
+		EgressResolveMaxAddressCount: 64,
+		EgressNameMaxByteCount:       253,
+		EgressLabelMaxByteCount:      63,
+
+		EgressLowPorts: []uint16{80, 443},
+		EgressPortMin:  1024,
+		// fetch.spec.whatwg.org's bad ports, in its order
+		EgressBadPorts: []uint16{
+			0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104,
+			109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526,
+			530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659,
+			4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+		},
+
+		FetchRedirectMaxCount:    5,
+		FetchWireMaxByteCount:    10 * 1024 * 1024,
+		FetchDecodedMaxByteCount: 20 * 1024 * 1024,
+		FetchTimeout:             20 * time.Second,
+		FetchHeaderMaxByteCount:  64 * 1024,
+
+		RobotsKeepTimeout:  24 * time.Hour,
+		RobotsMaxByteCount: 500 * 1024,
+
+		RunCacheTimeout: 5 * time.Minute,
+
+		RunFetchMaxCount:          60,
+		AgentFetchMinuteMaxCount:  20,
+		DeviceFetchSecondMaxCount: 5,
+
+		TaintedTurnFetchMaxCount: 10,
+		TaintedPageLinkMaxCount:  16,
+
+		MaxCharsMin:     1000,
+		MaxCharsMax:     100000,
+		MaxCharsDefault: 20000,
+	}
+}
+
+// Whether the egress's fields can run: every bound positive and a least port set.
+func (self *FetchSettings) validateEgress() error {
+	if self == nil {
+		return errors.New("fetch settings: none")
+	}
+	if self.EgressWindowOpenTimeout <= 0 || self.EgressResolveTimeout <= 0 || self.EgressDialTimeout <= 0 ||
+		self.EgressSendTimeout <= 0 {
+		return errors.New("fetch settings: an egress timeout that is not positive")
+	}
+	if self.EgressWindowMaxCount <= 0 || self.EgressResolveMaxAddressCount <= 0 || self.EgressNameMaxByteCount <= 0 ||
+		self.EgressLabelMaxByteCount <= 0 {
+		return errors.New("fetch settings: an egress count that is not positive")
+	}
+	if self.EgressPortMin == 0 {
+		return errors.New("fetch settings: no least port")
+	}
+	return nil
 }

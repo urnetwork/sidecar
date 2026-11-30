@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Configuring the widget server - Widget Docs</title>
+<meta name="description" content="Reference for the widget server's configuration file.">
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar-nav" role="navigation">
+  <h3>Contents</h3>
+  <ul><li><a href="/docs/install">Install</a></li><li><a href="/docs/config">Configure</a></li><li><a href="/docs/api">API</a></li></ul>
+</nav>
+<div class="content main-content">
+  <h1>Configuring the widget server</h1>
+  <p>The widget server reads its configuration from <code>widget.toml</code> at start. Every setting has a default, so an empty file is a valid configuration, and the server logs each value it read.</p>
+  <h2>Settings</h2>
+  <table>
+    <caption>Server settings</caption>
+    <thead><tr><th>Name</th><th>Default</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>port</td><td>8080</td><td>The port the server listens on.</td></tr>
+      <tr><td>workers</td><td>4</td><td>Worker threads, one per core is typical.</td></tr>
+      <tr><td>log_level</td><td>info</td><td>One of debug, info, warn | error.</td></tr>
+    </tbody>
+  </table>
+  <h2>Example</h2>
+  <pre>port = 9090
+workers = 8
+log_level = "debug"</pre>
+  <p>Restart the server after changing the file. See <a href="/docs/reload">reloading</a> for a way to apply changes without a restart, and the <a href="https://api.widgets.example/reference">API reference</a> for the admin endpoints.</p>
+  <ol start="3"><li>Edit the file.</li><li>Run <code>widget check</code>.</li><li>Restart.</li></ol>
+</div>
+</div>
+<footer>Widget Docs, version 2.1</footer>
+</body>
+</html>

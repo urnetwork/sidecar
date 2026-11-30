@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
+  <title>Widget releases</title>
+  <subtitle>Every release of the widget server.</subtitle>
+  <link href="https://widgets.example/releases" rel="alternate"/>
+  <link href="https://widgets.example/releases.atom" rel="self"/>
+  <updated>2026-02-01T12:00:00Z</updated>
+  <entry><title>Widget 2.1</title><link href="https://widgets.example/releases/2.1"/><updated>2026-02-01T12:00:00Z</updated></entry>
+  <entry><title>Widget 2.0</title><link rel="alternate" href="/releases/2.0"/><published>2025-11-20T08:00:00+01:00</published></entry>
+</feed>
