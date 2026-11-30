@@ -1183,6 +1183,33 @@ func TestFakeOauthIssuerArgs(t *testing.T) {
 	if claims := testOauthClaims(t, plain, tokens["id_token"]); claims["preferred_username"] != testOauthUser || claims["typ"] != "ID" || claims["azp"] != plainClient.Id {
 		t.Fatalf("a person's own issuer's claims are %v", claims)
 	}
+	// an issuer that is no OpenID provider: RFC 8414's metadata in place of discovery, no userinfo, no ID token
+	oauthOnly := newTestOauthIssuer(t, &FakeOauthIssuerArgs{Mode: FakeOauthIssuerStrict, Host: "forge.oauth.example", OauthOnly: true})
+	if status, metadata := testOauthGetJson(t, oauthOnly, oauthOnly.MetadataUrl(), ""); status != http.StatusOK || metadata["issuer"] != oauthOnly.Issuer() || metadata["userinfo_endpoint"] != nil || metadata["token_endpoint"] != oauthOnly.TokenEndpoint() {
+		t.Fatalf("RFC 8414's metadata answered %d: %v", status, metadata)
+	}
+	if status, _ := testOauthGetJson(t, oauthOnly, oauthOnly.DiscoveryUrl(), ""); status != http.StatusNotFound {
+		t.Fatalf("an OAuth-only issuer's discovery answered %d", status)
+	}
+	if status, _ := testOauthGetJson(t, plain, plain.MetadataUrl(), ""); status != http.StatusNotFound {
+		t.Fatalf("an OpenID provider's RFC 8414 metadata answered %d", status)
+	}
+	oauthOnlyClient, _ := oauthOnly.Client(FakeOauthPlatformAny)
+	_, tokens = testOauthConnect(t, oauthOnly, oauthOnlyClient.Id, "http://127.0.0.1:50200/cb/own", []string{"openid", "profile"}, &FakeOauthConsent{User: testOauthUser})
+	if tokens["id_token"] != nil || tokens["access_token"] == nil {
+		t.Fatalf("an OAuth-only issuer's exchange answered %v", tokens)
+	}
+	if status, _ := testOauthGetJson(t, oauthOnly, oauthOnly.UserinfoEndpoint(), tokens["access_token"].(string)); status != http.StatusNotFound {
+		t.Fatalf("an OAuth-only issuer's userinfo answered %d", status)
+	}
+	if _, err := NewFakeOauthIssuer(&FakeOauthIssuerArgs{Mode: FakeOauthIssuerGoogle, OauthOnly: true}); !errors.Is(err, ErrFakeOauthArgs) {
+		t.Fatalf("a google issuer that is no OpenID provider answered %v", err)
+	}
+	degenerate := DefaultFakeOauthIssuerSettings()
+	degenerate.TokenByteCount = 0
+	if _, err := NewFakeOauthIssuer(&FakeOauthIssuerArgs{Mode: FakeOauthIssuerStrict, Settings: degenerate}); !errors.Is(err, ErrFakeOauthArgs) {
+		t.Fatalf("settings drawing empty tokens answered %v", err)
+	}
 	// the JWKS publishes the key ID tokens verify under
 	status, jwks := testOauthGetJson(t, plain, plain.JwksUri(), "")
 	keys, _ := jwks["keys"].([]any)
