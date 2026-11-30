@@ -174,7 +174,9 @@ type urBridgeWire struct {
 	host        *urBridgeHost
 	component   *sidecar.BridgeComponent
 	remove      func()
-	cancel      context.CancelFunc
+	// removes the dialer the Sidecar's egress opens its exit links by (cmd_fetch_egress.go), nil for none
+	removeExitDialer func()
+	cancel           context.CancelFunc
 }
 
 // Builds a network's bridge and adds its component to the Sidecar: the posture restored first, so the device role is
@@ -237,6 +239,8 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		self.close()
 		return nil, err
 	}
+	// the egress's links to the compute block's exits open over this bridge (cmd_fetch_egress.go; QD-1478)
+	self.removeExitDialer = installUrFetchExitLinks(args.Sidecar, newUrFetchExitLinks(self), args.Log)
 	return self, nil
 }
 
@@ -353,13 +357,16 @@ func (self *urBridgeWire) routed(address netip.Addr) bool {
 	})
 }
 
-// Takes the network's bridge out of the Sidecar and ends it: the component, joined, then the device role and its
-// links. The Sidecar's remove returns at once where the Sidecar's own close took the component
+// Takes the network's bridge out of the Sidecar and ends it: the egress's exit dialer, then the component, joined, then
+// the device role and its links. The Sidecar's remove returns at once where the Sidecar's own close took the component
 // off its list first, its Close running on the Sidecar's goroutine and the component's last write to the posture maybe
 // still in flight, so the component is closed here too, which joins it (BridgeComponent.Close is safe to repeat and to
 // run beside another): nothing of the component's writes to the posture's store after this returns. The store stays for
 // the next start.
 func (self *urBridgeWire) close() {
+	if self.removeExitDialer != nil {
+		self.removeExitDialer()
+	}
 	if self.remove != nil {
 		self.remove()
 	}
