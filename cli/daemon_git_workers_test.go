@@ -42,10 +42,18 @@ func TestDaemonPublishesOwnedGitRefsAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	network.AdmitSidecar(network.Owner(), reader.Identity(), network.Owner().MemberId, 0)
+	// The gate holds the reader's admission before the reader's first exchange. An exchange for a network the gate holds
+	// no state of is answered 503 while the gate loads, and gkm's client waits ReadRetryWait on the Net's clock before it
+	// asks again, holding the reader's upkeep loop. Before the reader's key is delivered only the writer's admission moves
+	// that clock, so a wait set after that move held the pass testDaemonGkmRepoReader asks for until the test's deadline.
+	if err := engines.Sync(world.ctx, networkId); err != nil {
+		t.Fatal(err)
+	}
 	if startUrConfigFollower(reader, sidecar.NewNoopLogger()) == nil {
 		t.Fatal("the reader's config follower did not start")
 	}
 	world.standing(reader, network)
+	testDaemonReaderKeyUp(t, world, reader)
 	git := newTestUrGit(t, world.ctx)
 	running := world.host(network, nil)
 	world.standing(running, network)
@@ -173,6 +181,39 @@ func TestDaemonPublishesOwnedGitRefsAcrossRestart(t *testing.T) {
 		info, err := readerClient.Repo(repoId).ReadHead(world.ctx, args, out)
 		if err != nil || info == nil || info.RefId != refId || info.HeadVersion != 1 || out.String() != content {
 			t.Fatalf("the other device read %q from the %s ref: %+v, %v", out, branch, info, err)
+		}
+	}
+}
+
+// Waits, within the world's deadline, until the reader's upkeep has published its ReaderKey, which on a gate holding the
+// reader's admission needs no move of the Net's clock: an upload that waited on that clock here would hold the upkeep's
+// loop through every later step that does not move it.
+func testDaemonReaderKeyUp(t *testing.T, world *testUrFollowWorld, reader *sidecar.Sidecar) {
+	t.Helper()
+	clients := testUrClientsOf(reader)
+	if clients == nil {
+		t.Fatal("the reader has no clients")
+	}
+	if _, _, err := clients.intake(); err != nil {
+		t.Fatal(err)
+	}
+	upkeep := func() *sidecar.GkmUpkeep {
+		clients.stateLock.Lock()
+		defer clients.stateLock.Unlock()
+		return clients.upkeep
+	}()
+	for {
+		// armed before the read, so an upload between the two wakes the wait
+		_, passed := upkeep.Passes()
+		_, tried := upkeep.ReaderKeyRetries()
+		if upkeep.CurrentReaderKeySha256() != nil {
+			return
+		}
+		select {
+		case <-passed:
+		case <-tried:
+		case <-world.ctx.Done():
+			t.Fatal("the reader's ReaderKey did not go up while nothing moved the clock")
 		}
 	}
 }
