@@ -108,6 +108,8 @@ barrier bridge_state.close.after device/bridge_state.go
 barrier bridge_state.close.before device/bridge_state.go
 barrier bridge_state.route_swap.after device/bridge_state.go
 barrier bridge_state.route_swap.before device/bridge_state.go
+barrier calendar_link.write.after calendar_link_store.go
+barrier calendar_link.write.before calendar_link_store.go
 barrier certs.accept.write certsservice/order.go
 barrier certs.acme_order.after certsservice/acme.go
 barrier certs.acme_order.before certsservice/acme.go
@@ -1055,6 +1057,7 @@ secret by_jwt api_token_source.go
 secret cache_salt_direct infer_cache_salt.go
 secret cache_salt_tee infer_cache_salt.go
 secret cache_secret_own infer_cache_secret.go
+secret calendar_link_secret calendar_link_store.go
 secret close api_routes_core.go
 secret commit_secret mls_treekem.go
 secret compute_payer_hash_key controller/compute_payer.go

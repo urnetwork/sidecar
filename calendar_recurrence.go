@@ -373,7 +373,8 @@ func calendarRecurrenceAdvance(option *rrule.ROption, target time.Time) {
 		}
 		moved = time.Date(start.Year(), start.Month()+time.Month(periods*interval), 1, 0, 0, 0, 0, location)
 	case rrule.WEEKLY:
-		days := int(target.Sub(start).Hours() / 24)
+		// by Unix seconds, which a span of centuries does not saturate as a Duration does
+		days := int((target.Unix() - start.Unix()) / (24 * 3600))
 		periods := days/(7*interval) - 1
 		if periods <= 0 {
 			return
@@ -381,7 +382,7 @@ func calendarRecurrenceAdvance(option *rrule.ROption, target time.Time) {
 		day := start.AddDate(0, 0, periods*interval*7)
 		moved = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, location)
 	case rrule.DAILY:
-		days := int(target.Sub(start).Hours() / 24)
+		days := int((target.Unix() - start.Unix()) / (24 * 3600))
 		periods := days/interval - 1
 		if periods <= 0 {
 			return

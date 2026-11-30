@@ -298,7 +298,7 @@ func TestCalendarWriteIcsRoundTrip(t *testing.T) {
 	}
 	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	series := &CalendarEvent{
-		Uid:             "0123456789abcdef0123456789abcdef@ur.io",
+		Uid:             "0123456789abcdef0123456789abcdef@calendar.example",
 		Title:           "Review, planning; and a long title that runs past seventy-five octets to be folded — twice over",
 		Start:           time.Date(2026, time.March, 2, 9, 30, 0, 0, amsterdam),
 		End:             time.Date(2026, time.March, 2, 10, 30, 0, 0, amsterdam),
@@ -362,7 +362,7 @@ func TestCalendarWriteIcsRoundTrip(t *testing.T) {
 
 	// an all-day event stays dates, and a UTC one ends in Z with no VTIMEZONE
 	berlin := testCalendarIcsZone(t)
-	day := &CalendarEvent{Uid: "day@ur.io", Title: "A day", Start: time.Date(2026, time.May, 1, 0, 0, 0, 0, berlin), End: time.Date(2026, time.May, 3, 0, 0, 0, 0, berlin), AllDay: true}
+	day := &CalendarEvent{Uid: "day@calendar.example", Title: "A day", Start: time.Date(2026, time.May, 1, 0, 0, 0, 0, berlin), End: time.Date(2026, time.May, 3, 0, 0, 0, 0, berlin), AllDay: true}
 	written, err = CalendarWriteIcs(day, &CalendarWriteArgs{Now: now, Settings: settings})
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +374,7 @@ func TestCalendarWriteIcsRoundTrip(t *testing.T) {
 	if err != nil || !ics.Events[0].AllDay || !ics.Events[0].Start.Equal(day.Start) || !ics.Events[0].End.Equal(day.End) {
 		t.Fatalf("the all-day event read %+v: %v", ics.Events, err)
 	}
-	instant := &CalendarEvent{Uid: "utc@ur.io", Start: time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC), End: time.Date(2026, time.May, 1, 13, 0, 0, 0, time.UTC)}
+	instant := &CalendarEvent{Uid: "utc@calendar.example", Start: time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC), End: time.Date(2026, time.May, 1, 13, 0, 0, 0, time.UTC)}
 	written, err = CalendarWriteIcs(instant, &CalendarWriteArgs{Now: now, Settings: settings, Method: "publish"})
 	if err != nil || !bytes.Contains(written, []byte("DTSTART:20260501T120000Z")) || bytes.Contains(written, []byte("VTIMEZONE")) || !bytes.Contains(written, []byte("METHOD:PUBLISH")) {
 		t.Fatalf("the UTC event wrote %s: %v", written, err)
@@ -383,9 +383,9 @@ func TestCalendarWriteIcsRoundTrip(t *testing.T) {
 	// what no write takes: no uid, an end before the start, a zone that is no IANA zone, a rule that does not expand
 	refused := map[string]*CalendarEvent{
 		"no uid":            {Start: instant.Start, End: instant.End},
-		"an end before":     {Uid: "x@ur.io", Start: instant.End, End: instant.Start},
-		"no IANA zone":      {Uid: "x@ur.io", Start: instant.Start, End: instant.End, Zone: "Pacific Standard Time"},
-		"a rule that hangs": {Uid: "x@ur.io", Start: instant.Start, End: instant.End, Recurrence: "FREQ=HOURLY;INTERVAL=24;BYHOUR=1;COUNT=3"},
+		"an end before":     {Uid: "x@calendar.example", Start: instant.End, End: instant.Start},
+		"no IANA zone":      {Uid: "x@calendar.example", Start: instant.Start, End: instant.End, Zone: "Pacific Standard Time"},
+		"a rule that hangs": {Uid: "x@calendar.example", Start: instant.Start, End: instant.End, Recurrence: "FREQ=HOURLY;INTERVAL=24;BYHOUR=1;COUNT=3"},
 	}
 	for name, event := range refused {
 		if _, err := CalendarWriteIcs(event, &CalendarWriteArgs{Now: now, Settings: settings}); !errors.Is(err, ErrCalendarEventInvalid) {
@@ -408,7 +408,7 @@ func TestCalendarWriteIcsVtimezoneFromTzdata(t *testing.T) {
 			t.Fatal(err)
 		}
 		event := &CalendarEvent{
-			Uid: "zone@ur.io", Start: time.Date(2026, time.June, 1, 9, 0, 0, 0, location), End: time.Date(2026, time.June, 1, 10, 0, 0, 0, location),
+			Uid: "zone@calendar.example", Start: time.Date(2026, time.June, 1, 9, 0, 0, 0, location), End: time.Date(2026, time.June, 1, 10, 0, 0, 0, location),
 			Zone: zoneName, Recurrence: recurrence,
 		}
 		written, err := CalendarWriteIcs(event, &CalendarWriteArgs{Now: now, Settings: settings})
@@ -435,7 +435,7 @@ func TestCalendarWriteIcsVtimezoneFromTzdata(t *testing.T) {
 	// a series from 1995: New York's 1987 rules end in 2006 by UNTIL, its 2007 rules carry on
 	newYorkLocation, _ := time.LoadLocation("America/New_York")
 	history := &CalendarEvent{
-		Uid: "history@ur.io", Start: time.Date(1995, time.June, 5, 9, 0, 0, 0, newYorkLocation), End: time.Date(1995, time.June, 5, 10, 0, 0, 0, newYorkLocation),
+		Uid: "history@calendar.example", Start: time.Date(1995, time.June, 5, 9, 0, 0, 0, newYorkLocation), End: time.Date(1995, time.June, 5, 10, 0, 0, 0, newYorkLocation),
 		Zone: "America/New_York", Recurrence: "FREQ=YEARLY;UNTIL=20300605T130000Z",
 	}
 	historic, err := CalendarWriteIcs(history, &CalendarWriteArgs{Now: now, Settings: settings})
@@ -456,7 +456,7 @@ func TestCalendarWriteIcsVtimezoneFromTzdata(t *testing.T) {
 	}
 	// a series to the calendar's last year stays a handful of observances, and reads back
 	forever := &CalendarEvent{
-		Uid: "forever@ur.io", Start: time.Date(2026, time.June, 1, 9, 0, 0, 0, newYorkLocation), End: time.Date(2026, time.June, 1, 10, 0, 0, 0, newYorkLocation),
+		Uid: "forever@calendar.example", Start: time.Date(2026, time.June, 1, 9, 0, 0, 0, newYorkLocation), End: time.Date(2026, time.June, 1, 10, 0, 0, 0, newYorkLocation),
 		Zone: "America/New_York", Recurrence: "FREQ=YEARLY;UNTIL=99991231T000000Z",
 	}
 	lasting, err := CalendarWriteIcs(forever, &CalendarWriteArgs{Now: now, Settings: settings})
@@ -470,7 +470,7 @@ func TestCalendarWriteIcsVtimezoneFromTzdata(t *testing.T) {
 		t.Errorf("a series to 9999 read back as %+v: %v", read, err)
 	}
 	// a time whose year has no four digits is never written
-	far := &CalendarEvent{Uid: "far@ur.io", Start: time.Date(9999, time.December, 31, 23, 0, 0, 0, time.UTC), End: time.Date(10000, time.January, 1, 1, 0, 0, 0, time.UTC)}
+	far := &CalendarEvent{Uid: "far@calendar.example", Start: time.Date(9999, time.December, 31, 23, 0, 0, 0, time.UTC), End: time.Date(10000, time.January, 1, 1, 0, 0, 0, time.UTC)}
 	if _, err := CalendarWriteIcs(far, &CalendarWriteArgs{Now: now, Settings: settings}); !errors.Is(err, ErrCalendarEventInvalid) {
 		t.Errorf("a time in the year 10000: %v", err)
 	}
@@ -507,8 +507,8 @@ func TestCalendarWriteIcsVtimezoneFromTzdata(t *testing.T) {
 	// window and years past it
 	renamed := strings.ReplaceAll(amsterdam, "Europe/Amsterdam", "Written Standard Time")
 	renamed = strings.Replace(renamed, "END:VCALENDAR", strings.Join([]string{
-		"BEGIN:VEVENT", "UID:probe-summer@ur.io", "DTSTAMP:20260101T000000Z", "DTSTART;TZID=Written Standard Time:20350710T120000", "END:VEVENT",
-		"BEGIN:VEVENT", "UID:probe-winter@ur.io", "DTSTAMP:20260101T000000Z", "DTSTART;TZID=Written Standard Time:20351210T120000", "END:VEVENT",
+		"BEGIN:VEVENT", "UID:probe-summer@calendar.example", "DTSTAMP:20260101T000000Z", "DTSTART;TZID=Written Standard Time:20350710T120000", "END:VEVENT",
+		"BEGIN:VEVENT", "UID:probe-winter@calendar.example", "DTSTAMP:20260101T000000Z", "DTSTART;TZID=Written Standard Time:20351210T120000", "END:VEVENT",
 		"END:VCALENDAR",
 	}, "\r\n"), 1)
 	probed, err := CalendarParseIcs([]byte(renamed), &CalendarParseArgs{Caps: testCalendarIcsCaps(), Zone: time.UTC})

@@ -266,3 +266,21 @@ func TestCalendarRecurrenceWords(t *testing.T) {
 		t.Errorf("a weekday code reached the words: %q", words)
 	}
 }
+
+// A daily series begun four centuries before its window, past the span a Duration holds, still reaches the window
+// without spending the cap on the years before it.
+func TestCalendarExpandCenturiesBefore(t *testing.T) {
+	start := time.Date(1650, time.March, 3, 7, 0, 0, 0, time.UTC)
+	event := &CalendarEvent{Uid: "old@calendar.example", Start: start, End: start.Add(time.Hour), Recurrence: "FREQ=DAILY;INTERVAL=2"}
+	window := &CalendarExpandArgs{Start: time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC), End: time.Date(2026, time.March, 31, 0, 0, 0, 0, time.UTC), Caps: testCalendarIcsCaps()}
+	expansion, err := CalendarExpand(event, window)
+	if err != nil || expansion.Capped || len(expansion.Instances) < 14 {
+		t.Fatalf("%v instances, capped %v: %v", expansion, expansion != nil && expansion.Capped, err)
+	}
+	for _, instance := range expansion.Instances {
+		days := (instance.Start.Unix() - start.Unix()) / (24 * 3600)
+		if days%2 != 0 || instance.Start.Hour() != 7 {
+			t.Errorf("an instance at %v, %d days from the start", instance.Start, days)
+		}
+	}
+}
