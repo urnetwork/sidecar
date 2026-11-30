@@ -7,7 +7,7 @@
 | Path | What it is |
 |---|---|
 | `sections/01-CTX.md` … `sections/23-PHASE.md` | DESIGN.md §1-§23, one file per section. The build copies them verbatim, adding only links. |
-| `owner/DECISIONS.md` | The owner's record, entries 1-810. Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
+| `owner/DECISIONS.md` | The owner's record, entries 1-819. Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
 | `owner/APPLY.md` | The rules for applying the owner's decisions: precedence (§1), supersession, where two decisions disagree (§2), notation (§3), editing rules (§4), and the follow-up decisions 112-136 with the sections each binds (§6-§8). |
 | `CONVENTIONS.md` | The writing conventions every section follows: the owner directive (§0), the owner rules (§1), the section template (§2) and the X registry (§7), which DESIGN.md's X1-X20 table replaced. |
 | `OUTLINE.md` | The original outline: section codes, scope boundaries, and the word budgets that G0's density rule replaced on 2026-11-04. |
@@ -44,7 +44,7 @@ It needs only `python3`; it was built and checked with Python 3.13. The steps, a
 
 The data files are layered. Each `data_*N.py` loads its predecessor with `runpy` and patches it: `data_front10.py` loads `data_front9.py`, back to `data_front3.py`, and the registers, glossary and appendices go the same way. Change the top layer (the `*10` files), or add an `*11` layer that loads them. Comments in the scripts cite working files from the design sessions (the reconcilers' orders, `peer/`, `review/`, `snap/`), which were not imported; they are history.
 
-## Adding owner decision N (811 onward)
+## Adding owner decision N (820 onward)
 
 1. Add entry N to `owner/DECISIONS.md`: the question, the answer, its cost, the options not taken, and what raised it.
 2. In `asm/data_front10.py`, append `(N, "<what it settles>", "<one line>")` to `INDEX`, add `DATES[N]`, and raise the `assert` to `list(range(1, N + 1))`. Update `STATUS` and `DECISIONS_INTRO` where they name a range. `@@OD:k@@` writes a link to decision k.
@@ -1938,3 +1938,30 @@ Each writes words into §2.8's block and takes no number: QD-1474's are dns-1's,
 - **Superseded options.** A fresh grep finds 322 hits; the one new, the v76 note's count of the Redis families it names, which the evs and gkm state family matched, was read on 2026-11-30 (none of them evs or gkm state), and every other reading carried to its line; none live.
 - **Text.** No bare placeholders or HTML tags; the one research-sheet id stands; 12,983 section references, with the one unresolved as before. `v7/words.json` was regenerated, and `v7/text_checks.json` regenerated unchanged.
 - **DESIGN-DEFER.md.** 106 entries and 172 pointers, unchanged.
+
+### Owner decisions 814 to 819: the build's answers since the seventeenth fold, and the owner's drop of the gamma requirement
+
+The owner's answers recorded since the seventeenth fold that change a behavior or a rule this design carries take numbers in ledger order, after the owner's 811 to 813, sign-in at the TLS edge, which the owner folded on main on 2026-11-30 and the orchestrator merged into the sidecar branch (sidecar 3c3c17da), the fold syncing them in first and giving their tls-5 row its version, v76, and its guard line, M6, which the merge had left out, each answered one at a time under the owner's standing acceptance of recommended options, and the owner's own words answering QD-1479 take the next, word for word, as the compute plan's row CA-107 asks:
+
+| Decision | Ledger id | What it settles | Built |
+|---|---|---|---|
+| 814 | QD-1455 | sdk's licenses check compares the text of every module a local directory replaces, so a changed LICENSE or NOTICE in a sibling fails until the catalog is regenerated (§4.7's consumers). | sdk-license-check-replaced-texts (sdk 89586f38) |
+| 815 | QD-1458 | The DNS plan's fourteen choices for owner decisions 808 to 810 (§12.6's block, keys, placement and runbook, §19.4, §19.5's W12 and dns edges, §19.11), correcting §12.6's premise that every edge host holds the whole vault: xops leaves the ZSK files out of an edge host's vault copy. | in part: dns-signer-engine, dns-edge-reports, dns-edge-hosting; dns-edge-deploy and dns-edge-lbalt to come |
+| 816 | QD-1459, QD-1462 | Main merged into the `sidecar` branches now: warp's and server's, and first connect's and sdk's, with quic-go a sibling checkout on a `sidecar` branch, joining the source-graph lock (§4.7's consumers, §4.8's branches and merges). | warp's half (warp 6a5bece); the rest ahead of its code (main-merge-connect-sdk, main-merge-server) |
+| 817 | QD-1464 | A responder's HelloResult waits for its session for what is left of its Hello's `timeout_ms`, one a peer, and `Stats()` counts every reply connect never took (§6.4, §6.6's failure rule and settings). | hello-result-bounded-wait (sidecar b98e5c41) |
+| 818 | QD-1477 | An `archive` label with a meaning of its own: Inbox leaves an archived message out, an Archive folder lists it, IMAP's `\Archive` mailbox with MOVE (§15.7's f/ and reads). | sidecar's half, mail-archive-label (sidecar 0316906a); the sdk's folder and flag to come |
+| 819 | QD-1479 | "We can drop the gamma requirement and pay these in usdc or whatever they need.": a provider that takes no gamma is paid in USDC or what it needs, not dropped from launch, superseding owner decision 764 (CO-32) and narrowing 742 (CO-10) (§2.8's compute-7, §23.4's compute milestones). | ahead of its code (GAMMA-M12-08 to GAMMA-M12-14, PROV-M12-05, PROV-M15-01) |
+
+- **Two instructions, no number.** QD-1457, building owner decisions 808 to 810 now beside the compute draft, and QD-1463, the landing allowance past the FS-17 stall, which QD-1464 widened until its fix landed, are owner instructions: owner/DECISIONS.md records them after the numbered entries, beside QD-1446's.
+- **What was built since it was decided.** Owner decision 797's egress windows are built (fetch-m13-01: server 36aaad9a1, connect 6387e814, sidecar 4606df10), its entry saying so where it said decided ahead of its code; owner decisions 808 to 810's entries name what dns-signer-engine, dns-edge-reports and dns-edge-hosting built and what dns-edge-deploy and dns-edge-lbalt still owe.
+- **QD-1479 and its plan.** DESIGN-COMPUTE-AMENDMENTS.md files QD-1479 under its §4, where CO-32, CO-10, Q-PROV-1, D-PROV-2 and G-PROV-chutes are governed, with the owner's words exactly and the planner's answers QD-1488 to QD-1491 summarized beside it, and QD-1491, the compute plan's CA-106, under §14; the compute plan's Appendix H row for CO-32 rides with owner decision 819's entry and 764's and 742's marks. The compute plan's CR-1 to CR-30, DESIGN-COMPUTE.md's own rows, stay compute-amendments-fold's (QD-1483).
+- **The list** moves to v77 with no new row: compute-7 takes `compute_payout`, MG-C2's, and its job, URnetwork's payouts to the providers that take no gamma, ahead of GAMMA-M12-08, which builds the table, so that task needs no `metadataListAdditions` entry for the words; `make metadata` copies the block.
+- **The tooling.** `data_front10.py` takes INDEX rows 814 to 819 after the owner's 811 to 813, notes on rows 196, 742, 764 and 808, their dates, and the lead and status lines after the owner's; `MAXD` is 819 in `assemble10.py` and `cites10.py`; `validate10.py`'s two range checks take 820, `LATE_DATES` dates 814 2026-11-27, 815 to 817 2026-11-29 and 818 and 819 2026-11-30, and `decision_rows`' date pattern takes 2026-11-29 beside the owner's 2026-11-30. This file's contents table and its heading on adding a decision name 819 as the last entry.
+
+`build.sh` on this folder reproduces DESIGN.md (SHA-256 `71a94c026615f739b5bc23f3d6ded2b2ab7d4d7f9d591b2ea924ddd4840814e9`) and DESIGN-DEFER.md (SHA-256 `3af6b10c35e06eaa2230e6232dc953d77f4539fe4065623950425ebab41895a6`, unchanged), and the validation shows:
+
+- **Ids.** None duplicated, undefined, or outside its own section; no new R-, D-, Q- or FS- item and no new §2.8 row, so no guard line.
+- **Owner decisions.** All 819 rows are present and cited; APPLY.md's section pairs hold. One open owner question, Q-REPO-6.
+- **Superseded options.** A fresh grep finds 322 hits; the five on lines this piece rewrote, §4.8's weekly merges, §12.6's worker pool and its DNSKEY windows, were read again on 2026-11-30 with their earlier readings, and every other reading carried to its line; none live.
+- **Text.** No bare placeholders or HTML tags; the one research-sheet id stands; 13,026 section references, with the one unresolved as before. `v7/words.json` was regenerated, and `v7/text_checks.json` regenerated unchanged.
+- **DESIGN-DEFER.md.** 106 entries and 172 pointers, unchanged: the decisions defer nothing a release names.
