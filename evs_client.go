@@ -403,10 +403,19 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if self.args.FileStatement == nil {
 		return nil, ErrEvsNoStatementPoster
 	}
-	if args.ResumeRepoId == nil && aclRepoCreateUsesAgentRepos(&protocol.RepoCreate{Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: args.LabelMac}) {
+	if args.ResumeRepoId == nil {
 		// §16.6's before row: a device files no entry that uses a feature its network has not turned on
-		if err := self.checkAgentReposOn(); err != nil {
-			return nil, err
+		feature := AuthFeature(0)
+		switch {
+		case aclRepoCreateUsesAgentRepos(&protocol.RepoCreate{Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: args.LabelMac}):
+			feature = AuthFeatureAgentRepos
+		case aclRepoKindListeners(args.Kind):
+			feature = AuthFeatureListeners
+		}
+		if feature != 0 {
+			if err := self.checkAuthFeatureOn(feature); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if args.ResumeRepoId == nil && args.Private {
@@ -455,10 +464,10 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	return repo, nil
 }
 
-// Nil where this sidecar's verified state has the agent_repos feature on (DESIGN-COMPUTE §16.6); else an error wrapping
-// ErrAuthFeatureOff, ErrEvsNoConfig before a verified state, so no RepoCreate of the feature's kinds or marker is filed
-// for every reader to refuse.
-func (self *EvsClient) checkAgentReposOn() error {
+// Nil where this sidecar's verified state has feature on (DESIGN-COMPUTE §16.6): agent_repos for its kinds and marker,
+// listeners for the listeners repo; else an error wrapping ErrAuthFeatureOff, ErrEvsNoConfig before a verified state, so
+// no RepoCreate that uses the feature is filed for every reader to refuse.
+func (self *EvsClient) checkAuthFeatureOn(feature AuthFeature) error {
 	if self.args.Config == nil {
 		return ErrEvsNoConfig
 	}
@@ -467,8 +476,8 @@ func (self *EvsClient) checkAgentReposOn() error {
 		return ErrEvsNoConfig
 	}
 	state, ok := view.(interface{ AuthFeatureOn(AuthFeature) bool })
-	if !ok || !state.AuthFeatureOn(AuthFeatureAgentRepos) {
-		return fmt.Errorf("evs: %w: %s is not on for this network", ErrAuthFeatureOff, AuthFeatureAgentRepos)
+	if !ok || !state.AuthFeatureOn(feature) {
+		return fmt.Errorf("evs: %w: %s is not on for this network", ErrAuthFeatureOff, feature)
 	}
 	return nil
 }

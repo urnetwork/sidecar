@@ -72,7 +72,9 @@ const (
 )
 
 // The folder a word names, "" taking the Inbox folder; ErrMailClientInvalid for a word none names, a label folder
-// with no label, or a label beside any other folder.
+// with no label, or a label beside any other folder. "archive", DESIGN-UI.md's Archive folder (B4, B14, B20), is
+// refused here as a word no folder has until QD-1477's archive label lands (the fix track mail-archive-label):
+// MAIL-FORMAT.md's archive, MailView's Archive folder, which the Inbox folder then leaves out, and this word.
 func ParseMailFolder(word string, label string) (MailFolder, error) {
 	folder := MailFolderInbox
 	switch word {
@@ -88,6 +90,7 @@ func ParseMailFolder(word string, label string) (MailFolder, error) {
 	case MailFolderWordLabel:
 		folder = MailFolderLabel
 	default:
+		// archive among them, until QD-1477's label (the comment above)
 		return 0, fmt.Errorf("%w: a folder is inbox, sent, spam, trash, all or label", ErrMailClientInvalid)
 	}
 	if (folder == MailFolderLabel) != (label != "") {

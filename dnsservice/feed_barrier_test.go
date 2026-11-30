@@ -3,6 +3,7 @@
 package dnsservice_test
 
 import (
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -12,9 +13,11 @@ import (
 )
 
 // The local snapshot at its hardest moment: the writer held between the new file's fsync and its
-// rename, where a crash would stop it. The edge already serves the newer view; a restart there reads the
-// older snapshot whole at its serial, and removes the write the crash left. Once the writer goes on,
-// its next write lands the newer view.
+// rename, where a crash would stop it. The edge already serves the newer view; a second block opening the
+// directory there, as a redeploy's successor does beside a live holder, reads the older snapshot whole at
+// its serial and leaves the holder's write in progress alone (QD-1458's ninth answer), so once the writer
+// goes on, its rename lands the newer view with no write failed. What a dead holder's crash leaves is
+// removed by the next open (TestSnapshotFileRemovesAWriteACrashLeft).
 func TestFeedLoopCrashBetweenFsyncAndRenameRecoversAConsistentSerial(t *testing.T) {
 	driver := sidecartest.NewBarrierDriver(nil)
 	t.Cleanup(driver.Close)
@@ -53,12 +56,19 @@ func TestFeedLoopCrashBetweenFsyncAndRenameRecoversAConsistentSerial(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer restarted.Close()
+	if restarted.Held() {
+		t.Error("a second block holds the directory a live writer holds")
+	}
 	saved, err := restarted.Load(feed.edge.settings)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if saved.View.Serial() != 1 {
-		t.Errorf("a restart mid-write reads serial %d", saved.View.Serial())
+		t.Errorf("a second block mid-write reads serial %d", saved.View.Serial())
+	}
+	if _, err := os.Stat(feed.dir + "/zone.example/snapshot.ndjson.tmp"); err != nil {
+		t.Errorf("the second block's open removed the holder's write in progress: %v", err)
 	}
 
 	if err := driver.Release(site); err != nil {
@@ -69,7 +79,7 @@ func TestFeedLoopCrashBetweenFsyncAndRenameRecoversAConsistentSerial(t *testing.
 	if err != nil || saved.View.Serial() != newer {
 		t.Errorf("after the writer went on %+v %v", saved, err)
 	}
-	if failed := feed.edge.host.Metrics.Value("urnetwork_dnsedge_snapshot_writes_total", "failed"); failed != 1 {
+	if failed := feed.edge.host.Metrics.Value("urnetwork_dnsedge_snapshot_writes_total", "failed"); failed != 0 {
 		t.Errorf("failed writes %v", failed)
 	}
 	if violations := driver.Violations(); len(violations) != 0 {

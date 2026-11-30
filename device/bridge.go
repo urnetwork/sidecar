@@ -79,6 +79,9 @@ type Bridge struct {
 	// when runReach returns
 	reach     *bridgeReach
 	reachDone chan struct{}
+	// ur tun's writer for the listeners rule's delivered flows, nil for none (bridge_listeners.go); swapped under
+	// operationLock
+	deliverer atomic.Pointer[bridgeDelivererBox]
 
 	// the next time a row's meaning changes, zero for none; run waits on it
 	deadline *connect.MonitorValue[time.Time]
@@ -430,7 +433,7 @@ func scanBridgeRulesTimes(rules *bridge.BridgeRules, now time.Time, settings *Br
 		drains(served.GetDrainingSince(), served.GetDrainUntil())
 	}
 	reachExpires := func(subject *bridge.BridgeRuleSubject) {
-		for _, rows := range [][]*bridge.BridgeRuleReach{subject.GetDial(), subject.GetRoute(), subject.GetExit()} {
+		for _, rows := range [][]*bridge.BridgeRuleReach{subject.GetDial(), subject.GetRoute(), subject.GetExit(), subject.GetListener()} {
 			for _, reach := range rows {
 				expires(reach.GetExpires())
 			}

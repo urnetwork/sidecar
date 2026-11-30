@@ -17,6 +17,12 @@
 //	                                                                                  only while it serves an exit
 //	8                                                                              -> Deny: LAN with no route rule
 //
+// Rules 1 and 3 also admit by the listeners rule (DESIGN-COMPUTE §26.7; bridge_listeners.go) where the subject's dial
+// rows and the allow-all do not: a flow whose source's listener rows cover its protocol and port, the port in the listed
+// set, maps under rule 1 to the map's target and under rule 3 is delivered through ur tun where a deliverer stands, else
+// mapped to the port at this device's first own IPv4 address neither loopback nor in a block, denied with none, never
+// 127.0.0.1; each such flow tagged (subject, 0x4C, protocol, port).
+//
 // Rule 0 also holds every map's target and rule 3's 127.0.0.1:port, so a map never reaches the daemon, and a map never
 // targets an address of a block but one of this host's exposed prefixes, which it dials at the prefix's served address,
 // host bits kept (§17.6's exposed prefixes; owner decision 778), so a map onto a shared device's exposed /32 reaches the
@@ -107,6 +113,10 @@ type bridgePolicySubject struct {
 	dial          []bridgePolicyReach
 	route         []bridgePolicyReach
 	exit          []bridgePolicyReach
+	// the listeners rule's rows (DESIGN-COMPUTE §26.7), and the subject's own overlay addresses by the config, which a
+	// delivered flow's source keeps only to be
+	listener  []bridgePolicyReach
+	addresses []netip.Addr
 }
 
 // A map, its withdrawal applied.
@@ -164,6 +174,10 @@ type bridgePolicyState struct {
 	// another client at an sdk provider: untagged, admitted, the zero id, holding BridgeRules.untagged's rows, none
 	// when the rules carry no such field
 	otherClient *bridgePolicySubject
+
+	// where the listeners rule maps a rule 3 flow with no deliverer: this device's first own IPv4 address neither
+	// loopback nor in a block, invalid for none, which denies (DESIGN-COMPUTE §26.7)
+	listenerTarget netip.Addr
 
 	// rule 0
 	daemonPorts []uint16
@@ -385,9 +399,13 @@ func newBridgePolicyState(input *BridgePolicyInput, generation uint64, settings 
 			identityKey: identity.key,
 			admitted: !identity.revoked && !identity.suspended &&
 				!overlay.narrows(ruleSubject.GetSidecarId(), ruleSubject.GetMemberId()),
-			dial:  reach(ruleSubject.GetDial()),
-			route: reach(ruleSubject.GetRoute()),
-			exit:  reach(ruleSubject.GetExit()),
+			dial:     reach(ruleSubject.GetDial()),
+			route:    reach(ruleSubject.GetRoute()),
+			exit:     reach(ruleSubject.GetExit()),
+			listener: reach(ruleSubject.GetListener()),
+		}
+		for _, address := range ruleSubject.GetAddresses() {
+			subject.addresses = append(subject.addresses, bridgeRuleAddr(address))
 		}
 		// a forwarding Delegation and its key come as a pair of the right lengths, or the subject has neither
 		if len(identity.forwardDelegationId) == sha256.Size && len(identity.forwardKey) == bridgeRuleIdentityByteCount {
@@ -413,6 +431,13 @@ func newBridgePolicyState(input *BridgePolicyInput, generation uint64, settings 
 		self.otherClient.dial = reach(untagged.GetDial())
 		self.otherClient.route = reach(untagged.GetRoute())
 		self.otherClient.exit = reach(untagged.GetExit())
+		self.otherClient.listener = reach(untagged.GetListener())
+	}
+	for _, addr := range self.localAddrs {
+		if addr.Is4() && !addr.IsLoopback() && !addr.IsUnspecified() && !self.inBlock(addr) {
+			self.listenerTarget = addr
+			break
+		}
 	}
 
 	for _, listener := range input.BridgeState.GetDaemonListeners() {
@@ -539,6 +564,30 @@ func bridgePolicyAdmittingRow(
 // AllowDial: the dial row that admits the flow to this host, nil for none.
 func (self *bridgePolicySubject) allowDial(protocolNumber uint32, port uint16, now time.Time) *bridgePolicyReach {
 	return bridgePolicyAdmittingRow(self.dial, netip.Addr{}, protocolNumber, port, now)
+}
+
+// The listeners rule's row that admits the flow to this host, nil for none; the port's place in the listed set is the
+// caller's to check.
+func (self *bridgePolicySubject) allowListener(protocolNumber uint32, port uint16, now time.Time) *bridgePolicyReach {
+	return bridgePolicyAdmittingRow(self.listener, netip.Addr{}, protocolNumber, port, now)
+}
+
+// The source a delivered flow takes in the host (DESIGN-COMPUTE §26.7's Delivery): its own, the zero address, where the
+// config gives the subject that address, else <block>.0.1 of the block the hosted address to lies in, so a flow whose
+// source is no principal's own, a translated client's <block>.0.46 among them, never meets another in one tuple there
+// and is never taken for another client. False with no block to name, which denies.
+func (self *bridgePolicyState) deliverSource(subject *bridgePolicySubject, from netip.Addr, to netip.Addr) (netip.Addr, bool) {
+	if from = from.Unmap(); from.Is4() && slices.Contains(subject.addresses, from) {
+		return netip.Addr{}, true
+	}
+	block := self.block
+	if self.previousBlock.IsValid() && self.previousBlock.Contains(to) {
+		block = self.previousBlock
+	}
+	if !block.IsValid() || !block.Addr().Is4() {
+		return netip.Addr{}, false
+	}
+	return bridgeAddrAdd(block.Masked().Addr(), bridgeListenersDeliverHost)
 }
 
 // AllowRoute: the route row covering the destination as sent that admits the flow, nil for none.
@@ -715,6 +764,8 @@ func (self *bridgePolicyState) resolve(
 	forwardDelegationId *[sha256.Size]byte,
 	now time.Time,
 	reach *BridgeReachEvent,
+	listed *bridgeListedSet,
+	delivers bool,
 ) connect.EgressDecision {
 	deny := connect.EgressDecision{Verdict: connect.EgressVerdictDeny, PolicyGeneration: self.generation}
 	// the sdk provider before C16, which skips the principal and Sealed rows and rules 1 to 3 and 6; an sdk host takes
@@ -813,6 +864,14 @@ func (self *bridgePolicyState) resolve(
 		}
 	}
 	allowAll := self.posture == PostureEnforcingNoDocument && !subject.tagged
+	// the listeners rule (bridge_listeners.go): the source's listener row admitting the flow's protocol and port, the
+	// port in the listed set, nil for none; never at an sdk provider before C16, which runs no rule 1 or 3
+	listener := func() *bridgePolicyReach {
+		if sdk || !listed.holds(protocolNumber, port) {
+			return nil
+		}
+		return subject.allowListener(protocolNumber, port, now)
+	}
 
 	// rule 0
 	if self.daemonListener(addr, port) {
@@ -821,9 +880,15 @@ func (self *bridgePolicyState) resolve(
 	if !sdk {
 		// rule 1
 		if policyMap := self.matchMap(addr, port, protocolNumber, now); policyMap != nil {
+			ruleId := policyMap.mapId
 			row := subject.allowDial(protocolNumber, port, now)
 			if row == nil {
-				return deny
+				// the listeners rule keeps the map's target, its person's choice, under its own tag
+				if row = listener(); row == nil {
+					return deny
+				}
+				listenerId := bridgeListenerRuleId(protocolNumber, port)
+				ruleId = listenerId[:]
 			}
 			target, ok := policyMap.mapTarget(addr, port)
 			if !ok || self.daemonListener(target.Addr(), target.Port()) {
@@ -837,7 +902,7 @@ func (self *bridgePolicyState) resolve(
 				}
 				target = netip.AddrPortFrom(remapped, target.Port())
 			}
-			return admit(connect.EgressVerdictMap, target, policyMap.mapId, row, BridgeReachKindForward)
+			return admit(connect.EgressVerdictMap, target, ruleId, row, BridgeReachKindForward)
 		}
 		// rule 6's remap, hosted here
 		if served, remapped := self.matchExposed(addr, now); served != nil {
@@ -864,7 +929,25 @@ func (self *bridgePolicyState) resolve(
 			if !allowAll {
 				row = subject.allowDial(protocolNumber, port, now)
 				if row == nil {
-					return deny
+					// the listeners rule: delivered through ur tun, else mapped to an own address that is no loopback,
+					// never 127.0.0.1, and never onto a daemon listener's port
+					if row = listener(); row == nil || self.daemonListener(bridgeHostedTarget, port) {
+						return deny
+					}
+					listenerId := bridgeListenerRuleId(protocolNumber, port)
+					if delivers {
+						source, ok := self.deliverSource(subject, flow.From.Addr(), addr)
+						if !ok {
+							return deny
+						}
+						decision := admit(connect.EgressVerdictDeliver, netip.AddrPort{}, listenerId[:], row, BridgeReachKindForward)
+						decision.DeliverSource = source
+						return decision
+					}
+					if !self.listenerTarget.IsValid() || self.daemonListener(self.listenerTarget, port) {
+						return deny
+					}
+					return admit(connect.EgressVerdictMap, netip.AddrPortFrom(self.listenerTarget, port), listenerId[:], row, BridgeReachKindForward)
 				}
 			}
 			if self.daemonListener(bridgeHostedTarget, port) {

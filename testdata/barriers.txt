@@ -82,6 +82,10 @@ barrier bridge_link.publish.after device/bridge_link.go
 barrier bridge_link.publish.before device/bridge_link.go
 barrier bridge_link_generator.retire.after device/bridge_link_generator.go
 barrier bridge_link_generator.retire.before device/bridge_link_generator.go
+barrier bridge_listeners.close.after device/bridge_listeners.go
+barrier bridge_listeners.close.before device/bridge_listeners.go
+barrier bridge_listeners.swap.after device/bridge_listeners.go
+barrier bridge_listeners.swap.before device/bridge_listeners.go
 barrier bridge_pin.write device/bridge_pin.go
 barrier bridge_pin_entry.mark_down.after device/bridge_pin_entry.go
 barrier bridge_pin_entry.mark_down.before device/bridge_pin_entry.go
@@ -271,6 +275,9 @@ barrier disclosure.network.save.before disclosure_network.go
 barrier discovery_proxy.refused.after cli/discovery_proxy_darwin.go
 barrier dns.label_refresh.after dns_label_refresh.go
 barrier dns.label_refresh.before dns_label_refresh.go
+barrier dnsservice.edge_admission_answer dnsservice/edge_admission.go
+barrier dnsservice.edge_admission_answer.after dnsservice/edge_admission.go
+barrier dnsservice.edge_admission_answer.before dnsservice/edge_admission.go
 barrier dnsservice.edge_publish dnsservice/edge.go
 barrier dnsservice.edge_publish.after dnsservice/edge.go
 barrier dnsservice.edge_publish.before dnsservice/edge.go
@@ -305,6 +312,7 @@ barrier dnsservice.signer_client_wait dnsservice/signer_client.go
 barrier dnsservice.signer_serving dnsservice/signer_service.go
 barrier dnsservice.signer_unlink.after dnsservice/signer_service.go
 barrier dnsservice.signer_unlink.before dnsservice/signer_service.go
+barrier dnsservice.snapshot_lock dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write.after dnsservice/snapshot_file.go
 barrier dnsservice.snapshot_write.before dnsservice/snapshot_file.go
@@ -631,6 +639,8 @@ barrier keys.rotate.after keys_rotate.go
 barrier keys.rotate.before keys_rotate.go
 barrier keys.unlock.after keys_unlock.go
 barrier keys.unlock.before keys_unlock.go
+barrier listeners_repo.file.after listeners_repo.go
+barrier listeners_repo.file.before listeners_repo.go
 barrier mail.approved.record.after mail_approved.go
 barrier mail.approved.record.before mail_approved.go
 barrier mail.approved.remove.after mail_approved.go

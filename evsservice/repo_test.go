@@ -97,10 +97,9 @@ func TestRepoActivateListsGkmsFormKeys(t *testing.T) {
 	}
 }
 
-// §11.12's kinds: each of the nine creates, the directory included, with an owner exactly for the owner-bound kinds;
-// a kind this build does not know, the kinds acl.proto declares under an authorization feature among them until their
-// readers land (DESIGN-COMPUTE.md §16.6; CACL-M11-05), or an owner on the wrong kind, is refused before anything is
-// placed.
+// §11.12's kinds: each of the nine creates, the directory included, and the feature kinds whose readers have landed,
+// agent_repos' two and listeners' (DESIGN-COMPUTE.md §16.6, §26.6), with an owner exactly for the owner-bound kinds; a
+// kind this build does not know, or an owner on the wrong kind, is refused before anything is placed.
 func TestRepoKindsKnownOrRefusedAtCreation(t *testing.T) {
 	fixture := newEvsFixture(t)
 	admin := testId("sidecar-a")
@@ -127,8 +126,8 @@ func TestRepoKindsKnownOrRefusedAtCreation(t *testing.T) {
 			t.Errorf("%s: repo/ %v", kind, object)
 		}
 	}
-	if createdCount != 11 {
-		t.Errorf("%d kinds created, and §11.12 has nine and agent_repos two", createdCount)
+	if createdCount != 12 {
+		t.Errorf("%d kinds created, and §11.12 has nine, agent_repos two and listeners one", createdCount)
 	}
 	refused := []*EvsRepoFacts{
 		{Kind: protocol.RepoKind(99), NetworkId: sidecar.Id(fixture.networkId)},
@@ -136,7 +135,8 @@ func TestRepoKindsKnownOrRefusedAtCreation(t *testing.T) {
 		{Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, OwnerMemberId: owner, NetworkId: sidecar.Id(fixture.networkId)},
 		{Kind: protocol.RepoKind_REPO_KIND_AGENTS, NetworkId: sidecar.Id(fixture.networkId)},
 		{Kind: protocol.RepoKind_REPO_KIND_AGENT, NetworkId: sidecar.Id(fixture.networkId)},
-		{Kind: protocol.RepoKind_REPO_KIND_LISTENERS, NetworkId: sidecar.Id(fixture.networkId)},
+		// the listeners repo names no owner (DESIGN-COMPUTE §26.6)
+		{Kind: protocol.RepoKind_REPO_KIND_LISTENERS, OwnerMemberId: owner, NetworkId: sidecar.Id(fixture.networkId)},
 	}
 	for i, facts := range refused {
 		repoId := testId("refused " + string(rune('a'+i)))

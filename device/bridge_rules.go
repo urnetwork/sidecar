@@ -621,8 +621,8 @@ func checkBridgeRulesSubjects(rules *bridge.BridgeRules) error {
 	return nil
 }
 
-// A subject's rows of reach: dial and exit rows with no prefix, route rows with one, each as checkBridgeRuleReach has
-// it.
+// A subject's rows of reach: dial, exit and listener rows with no prefix, route rows with one, each as
+// checkBridgeRuleReach has it.
 func checkBridgeRuleSubjectReach(row string, subject *bridge.BridgeRuleSubject) error {
 	reachRows := []struct {
 		name     string
@@ -632,6 +632,7 @@ func checkBridgeRuleSubjectReach(row string, subject *bridge.BridgeRuleSubject) 
 		{name: "dial", rows: subject.GetDial()},
 		{name: "route", rows: subject.GetRoute(), routeRow: true},
 		{name: "exit", rows: subject.GetExit()},
+		{name: "listener", rows: subject.GetListener()},
 	}
 	for _, reachRow := range reachRows {
 		for j, reach := range reachRow.rows {
@@ -659,6 +660,7 @@ func checkBridgeRulesUntagged(rules *bridge.BridgeRules) error {
 		{name: "sidecar_id", set: 0 < len(untagged.GetSidecarId())},
 		{name: "member_id", set: 0 < len(untagged.GetMemberId())},
 		{name: "client_ids", set: 0 < len(untagged.GetClientIds())},
+		{name: "addresses", set: 0 < len(untagged.GetAddresses())},
 	}
 	for _, id := range ids {
 		if id.set {

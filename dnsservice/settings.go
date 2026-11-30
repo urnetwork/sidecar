@@ -603,6 +603,11 @@ type DnsEdgeSettings struct {
 	// Queries admitted and waiting for a worker at most: one past it is dropped and counted, so the
 	// decoder never blocks (§12.6). Must be positive.
 	QueueCount int `yaml:"queue"`
+	// Bytes the queries waiting for a worker hold at most, together: one that would pass it is dropped and
+	// counted as one past edge.queue is, so the queue's memory has a bound of its own whatever size the
+	// decoder hands a query at (connect/CODESTYLE.md's bounded adapters). The default holds edge.queue
+	// queries of the 2048 bytes WhoDis's decoder reads a datagram into. Must be positive.
+	QueueByteCount int `yaml:"queue_bytes"`
 }
 
 // §12.6's values. Roots has no default, since that is a deployment's to say, and the three numbers
@@ -672,6 +677,7 @@ func DefaultDnsSettings() *DnsSettings {
 			DrainSeconds:      5,
 			WorkerCount:       64,
 			QueueCount:        1024,
+			QueueByteCount:    2 * 1024 * 1024,
 		},
 		Probe: DnsProbeSettings{
 			IntervalSeconds:        10,
@@ -876,6 +882,9 @@ func (self *DnsSettings) Validate() error {
 	}
 	if self.Edge.QueueCount <= 0 {
 		return refuse("edge.queue is not positive")
+	}
+	if self.Edge.QueueByteCount <= 0 {
+		return refuse("edge.queue_bytes is not positive")
 	}
 	if err := self.Signer.validate(); err != nil {
 		return refuse("signer: %v", err)
