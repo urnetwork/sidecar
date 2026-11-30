@@ -216,7 +216,7 @@ func (self *SearchSigner) settleLine() *sidecar.WebSearchPolicyLine {
 	}
 	self.lineLock.Lock()
 	defer self.lineLock.Unlock()
-	return self.line
+	return self.lastLine
 }
 
 // Pauses signing and settlement for a disagreement, paging once as it begins.

@@ -177,9 +177,13 @@ type SearchSigner struct {
 	unsettled sidecar.MetricsGauge
 
 	lineLock sync.Mutex
-	// the last search line read, and the raw bytes it was read from
-	lineRaw []byte
-	line    *sidecar.WebSearchPolicyLine
+	// the raw search line last read, and what it came to: the line where it read and named this signer's payer and
+	// key, nil where it did not, which alarmed once for those bytes
+	lineRaw  []byte
+	lineRead bool
+	line     *sidecar.WebSearchPolicyLine
+	// the last line that read and named this signer's keys, which settlement reads on across a policy that drops it
+	lastLine *sidecar.WebSearchPolicyLine
 }
 
 // A metrics host that keeps nothing, where the host gives none.
@@ -382,8 +386,8 @@ func (self *SearchSigner) Close() {
 	self.cancel()
 }
 
-// The newest policy's search line, held to this signer's keys: nil where there is none, or where it names another
-// payer or signer key, which alarms.
+// The newest policy's search line, held to this signer's keys: nil where there is none, or where it does not read or
+// names another payer or signer key, which alarms once for those bytes, never once a request.
 func (self *SearchSigner) policyLine() *sidecar.WebSearchPolicyLine {
 	if self.policy == nil {
 		return nil
@@ -395,29 +399,30 @@ func (self *SearchSigner) policyLine() *sidecar.WebSearchPolicyLine {
 	line, cached := func() (*sidecar.WebSearchPolicyLine, bool) {
 		self.lineLock.Lock()
 		defer self.lineLock.Unlock()
-		if self.line != nil && bytes.Equal(self.lineRaw, policy.Search) {
+		if self.lineRead && bytes.Equal(self.lineRaw, policy.Search) {
 			return self.line, true
 		}
 		return nil, false
 	}()
-	if !cached {
-		parsed, err := sidecar.ParseWebSearchPolicyLine(policy.Search, self.settings.webSearch())
-		if err != nil {
-			self.alarm(SearchSignerAlarmPolicy, "the policy's search line does not read")
-			return nil
-		}
-		if parsed.Payer != self.payerAddress || !bytes.Equal(parsed.SignerKey.Bytes(), self.signerKey.PublicKey().Bytes()) {
-			self.alarm(SearchSignerAlarmPolicy, "the policy's search line names another payer or signer key")
-			return nil
-		}
-		func() {
-			self.lineLock.Lock()
-			defer self.lineLock.Unlock()
-			self.lineRaw, self.line = bytes.Clone(policy.Search), parsed
-		}()
-		line = parsed
+	if cached {
+		return line
 	}
-	return line
+	parsed, err := sidecar.ParseWebSearchPolicyLine(policy.Search, self.settings.webSearch())
+	switch {
+	case err != nil:
+		self.alarm(SearchSignerAlarmPolicy, "the policy's search line does not read")
+		parsed = nil
+	case parsed.Payer != self.payerAddress || !bytes.Equal(parsed.SignerKey.Bytes(), self.signerKey.PublicKey().Bytes()):
+		self.alarm(SearchSignerAlarmPolicy, "the policy's search line names another payer or signer key")
+		parsed = nil
+	}
+	self.lineLock.Lock()
+	defer self.lineLock.Unlock()
+	self.lineRaw, self.lineRead, self.line = bytes.Clone(policy.Search), true, parsed
+	if parsed != nil {
+		self.lastLine = parsed
+	}
+	return parsed
 }
 
 // Raises kind's alarm, with a line naming no network, nonce, payee or ticket.

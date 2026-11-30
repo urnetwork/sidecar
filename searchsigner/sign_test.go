@@ -253,6 +253,10 @@ func TestSearchSignerDisabledInProduction(t *testing.T) {
 	requireSearchSignRefusal(t, response, err, protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED)
 
 	world = newTestSearchSignerWorld(t, nil)
+	// the signer has read the policy's good line once, as it does at its first sign or pass
+	if world.signer.policyLine() == nil {
+		t.Fatal("the world's own line does not read")
+	}
 	world.setLine(nil)
 	response, err = world.sign(testSearchSignerTicket("one"), 10_000, sealed)
 	requireSearchSignRefusal(t, response, err, protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED)
@@ -260,10 +264,16 @@ func TestSearchSignerDisabledInProduction(t *testing.T) {
 	other := *world.line
 	other.Payer = testSearchSignerAddress("another payer")
 	world.setLine(&other)
-	response, err = world.sign(testSearchSignerTicket("one"), 10_000, sealed)
-	requireSearchSignRefusal(t, response, err, protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED)
-	if world.metrics.Value("urnetwork_compute_alarms_total", SearchSignerAlarmPolicy) == 0 {
-		t.Fatal("a line naming another payer did not alarm")
+	for i := 0; i < 3; i++ {
+		response, err = world.sign(testSearchSignerTicket("one"), 10_000, sealed)
+		requireSearchSignRefusal(t, response, err, protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED)
+	}
+	if world.metrics.Value("urnetwork_compute_alarms_total", SearchSignerAlarmPolicy) != 1 || len(world.log.Lines()) != 1 {
+		t.Fatalf("a line naming another payer alarmed %v times with %d lines, want once for the policy", world.metrics.Value("urnetwork_compute_alarms_total", SearchSignerAlarmPolicy), len(world.log.Lines()))
+	}
+	// settlement reads on under the last line that named this signer, so authorizations in flight settle
+	if line := world.signer.settleLine(); line == nil || line.Payer != world.payer {
+		t.Fatalf("settlement lost the last good line: %v", line)
 	}
 	if world.store.NonceCount() != 0 {
 		t.Fatal("a stopped signer issued a nonce")
