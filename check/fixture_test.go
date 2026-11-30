@@ -95,6 +95,7 @@ var fixtureTokens = strings.NewReplacer(
 	"@module@", sidecarBasePath,
 	"@connect@", connectBasePath,
 	"@glog@", glogBasePath,
+	"@quic-go@", quicGoBasePath,
 	"@operator-core@", operatorCoreBasePath,
 	"@server@", serverBasePath,
 	"@sdk@", sdkBasePath,
@@ -113,6 +114,8 @@ replace github.com/pion/sctp => ../connect/sctp
 
 replace @glog@ => ../glog
 
+replace @quic-go@ => ../quic-go
+
 replace gvisor.dev/gvisor => ../gvisor
 `
 
@@ -125,6 +128,8 @@ replace @operator-core@ => ../../operator-core
 replace github.com/pion/sctp => ../../connect/sctp
 
 replace @glog@ => ../../glog
+
+replace @quic-go@ => ../../quic-go
 
 replace gvisor.dev/gvisor => ../../gvisor
 `
