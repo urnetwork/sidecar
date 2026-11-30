@@ -186,6 +186,8 @@ barrier compute_search.purge.after controller/compute_search.go
 barrier compute_search.purge.before controller/compute_search.go
 barrier compute_state.set.after controller/compute_state.go
 barrier compute_state.set.before controller/compute_state.go
+barrier compute_terms.projection.after controller/compute_terms.go
+barrier compute_terms.projection.before controller/compute_terms.go
 barrier config.apply config_apply.go
 barrier config.apply.after config_apply.go
 barrier config.apply.before config_apply.go
