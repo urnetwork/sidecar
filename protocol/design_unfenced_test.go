@@ -576,6 +576,15 @@ message ListenersFile {
 message ListenersRequest { bytes device_scope = 1; bool include_own_view = 2; }
 message ListenersResult { bytes file = 1; repeated ListenersEntry own_view_entries = 2; }
 
+// sidecar/protocol/exit_addresses.proto
+// fetch-m13-01-exit-own-addresses' answer (QD-1467): the exit answers its own addresses on the link, its interface
+// addresses and the public address it is reached by, in a small RPC on §6's subprotocol, which the owner's answer names
+// without fields; the request carries none, and the result's two lists are numbered in the order the answer writes them
+// (exit-own-addresses), open until design-records adds the message to §6 and the check's source to DESIGN-COMPUTE.md
+// §22.4.
+message ExitAddresses { }
+message ExitAddressesResult { repeated bytes interface_addresses = 1; repeated bytes public_addresses = 2; }
+
 // sidecar/protocol/compute.proto
 // DESIGN-COMPUTE.md §14.3's POST compute/v1/budget/raise, §16.3's kind 21, whose bodies the design gives no fence:
 // deterministic protobuf by compute-plan-infer-wire-format's answer (QD-1246), in compute.proto, which BAL holds
@@ -901,6 +910,10 @@ type testFenceValueAddition struct {
 // that holds its answer. Each joins the fence it extends, as testFenceAdditions' fields do, and one the design comes
 // to write fails until its line here leaves.
 var testFenceValueAdditions = []testFenceValueAddition{
+	// the exit's own addresses' RPC beside the listeners' live ask at §17's service byte (exit-own-addresses), until
+	// design-records adds it to §6.11's catalog
+	{enum: "MessageType", name: "EXIT_ADDRESSES", number: 0x1903, question: "QD-1467"},
+	{enum: "MessageType", name: "EXIT_ADDRESSES_RESULT", number: 0x1904, question: "QD-1467"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

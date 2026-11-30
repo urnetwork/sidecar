@@ -26,7 +26,7 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 
 - **The work.** Build DESIGN-UI.md: the apps' five tabs (Connect, Burner, Bot, Support, Account, with Account's Team
   and Bridge), drawn as 53 screens in `design/mocks/ui-app.html`, and ur.io's pages and web app, drawn in
-  `design/mocks/ui-site.html` (the site's rows are the site's owner's unless the owner gives them to you). All 49 of its questions (Q-UI-1 to Q-UI-49) are decided.
+  `design/mocks/ui-site.html` (the site is yours too: the owner gave you its rows on 2026-11-30, QD-1481). All 49 of its questions (Q-UI-1 to Q-UI-49) are decided.
 - **The state.** DESIGN.md's milestones M0 to M10 are drafted and reviewed. The compute draft (DESIGN-COMPUTE.md) is
   about half landed on six lanes and should finish around December 3 to 5. Integration tests are with another developer
   (sidecar/INTEGRATION.md). Nothing of the UI is built: the app repos (apple, android, linux, extension) have no
@@ -47,7 +47,7 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 |---|---|---|
 | DESIGN-UI.md (growing it into the design), a UI plan, UI decisions | You | On the sidecar repo's `sidecar-ui` branch. The build does not edit DESIGN-UI.md. |
 | The apps: apple (iOS, iPadOS, macOS), android, linux, extension | You | Each repo's `sidecar` branch, created by you. The build has never touched these repos. |
-| ur.io's pages, header, footer and the web app (mmm/ur.io: react, SITEMAP.md, docs) and mmm/DESIGNSTYLE.md's UI rows | The site's owner, or you if the owner gives them to you | The designer's handoff (Appendix B) gives the mmm rows to "the site's owner". If they are yours, work on mmm's `sidecar-ui` branch. |
+| ur.io's pages, header, footer and the web app (mmm/ur.io: react, SITEMAP.md, docs) and mmm/DESIGNSTYLE.md's UI rows | You (the owner, 2026-11-30, QD-1481) | The designer's handoff (Appendix B) gives the mmm rows to "the site's owner"; on 2026-11-30 the owner gave them to you. Work on mmm's `sidecar-ui` branch. |
 | The sdk (Go, bound by gomobile for the apps) | The build | The compute lanes change it daily. You bind it and ask for changes (section 8). |
 | sidecar, server, connect, warp, sn, minio and the rest | The build | Unchanged by the UI work. |
 | DESIGN.md's rows of DESIGN-UI.md's "What this changes" table | The build | Through DESIGN.md's own track (the build's design-records lane, `dr27-design-ui-fold`; never edited by hand), then planned and built there. Until they land, use fakes. |
@@ -77,7 +77,7 @@ by relative path. Every repo is `github.com/urnetwork/<name>`.
 |---|---|---|---|
 | apple, android, linux, extension | `sidecar` | You | Nobody: it is yours, until the owner's merge to `main` |
 | sidecar (DESIGN-UI.md, the plan, UI-REQUESTS.md, UI-DECISIONS.md) | `sidecar-ui` | You | The build, at its checkpoints |
-| mmm (ur.io), if the site is yours | `sidecar-ui` | You | The build, at its checkpoints |
+| mmm (ur.io) | `sidecar-ui` | You | The build, at its checkpoints |
 | sdk, server, connect and the rest | none | The build alone | Not applicable |
 
 - **Keep up with the build** by merging `origin/sidecar` into your `sidecar-ui` branches as often as you like: merge,
@@ -112,7 +112,7 @@ give you the sdk side of that last column as it stands today.
 
 Item 1, applying the "What this changes in other documents" rows, is split three ways, as the designer's handoff
 (Appendix B) says: the DESIGN.md rows go through DESIGN.md's own track (the build), the DESIGN-COMPUTE.md rows are the
-design owner's, and the mmm rows are the site's owner's (section 2). Several of those rows are backend work that is not planned yet:
+design owner's, and the mmm rows are yours, since the owner gave you the site on 2026-11-30 (section 2). Several of those rows are backend work that is not planned yet:
 the Community, Pro and Team plans and Team billing, RBAC roles and each role's address range, per-site vault entries
 with passkeys, the mail tools, the exports, "Sign in with URnetwork" as the TLS edge's default, and the guided team
 setup. Design their screens against fakes and ask the build for the surfaces (section 8).
@@ -366,7 +366,7 @@ Where a row says "no track found" for the mail stubs, reading mail, address, gro
 |---|---|---|---|---|
 | A1 Account | Today's card and list, plus Leaderboard, Compute balance, Team and Bridge rows | **partial**: today's `NetworkUserViewController`, `SubscriptionBalanceViewController` and `AccountPreferencesViewController`; `PointsLeaderboardViewController.GetMe` (whether it gives the projected rank is unverified); `Compute.Balance`. The Team row is missing (see A4 and TM) | Team: no track found | Fake team state |
 | A2 Leaderboard | Today's screen | **exists**: `PointsLeaderboardViewController`; api.go `GetLeaderboard`, `GetNetworkLeaderboardRanking` | — | none |
-| A4 Create a team | What stays, first Owner, three seats through the store, Upgrade | **missing**: no team-create or checkout call and no Team store product. `/network/team-create` and `/network/team-checkout` appear only in the route table | no track found | Fake upgrade flow |
+| A4 Create a team | What stays, first Owner, three seats through the store, Upgrade | **missing**: no team-create or checkout call and no Team store product. `/network/team-create` and `/network/team-checkout` appear only in the route table. sdk-team-surface (running) adds `Team().CreateTeam`, but the server's team-create today makes a new, empty team network beside the person's own. QD-1487 (2026-11-30) builds what Q-UI-45 decided instead: the person's own network converts in place, keeping its devices, addresses, mail and storage | sdk-team-surface, then the fix track team-create-in-place (server, sidecar, sdk) | Fake upgrade flow; build A4 as DESIGN-UI.md draws it (in place), since `CreateTeam` answers a new network until team-create-in-place lands |
 | A3 Account in a team network | Team name, role, network switcher | **missing**: `ByJwt` (local_state.go) carries no team or role. `/auth/network-switch` appears only in the route table | no track found | Fake team and role |
 
 Not numbered screens, under Account › Settings: the disclosures list (Disclosures exists), Rate URnetwork (`FeedbackViewController` exists), Connected services (conn-m13-10, not started) and Approvals (safe-m13-10, not started).
