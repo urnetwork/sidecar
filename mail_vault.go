@@ -6,8 +6,10 @@
 //
 //	readers   only the owner's consented devices (§8.5) read or write an entry or its Used at: every call first asks
 //	          the authority whether this sidecar is consented for the mailbox's owner (SidecarAuthority.Consented,
-//	          ACL's one predicate) and refuses otherwise, an absent authority included; no daemon method, ur command
-//	          or MCP tool reaches a MailVault, so agents reach entries by no path here; the narrower readership is a
+//	          ACL's one predicate) and refuses otherwise, an absent authority included; no ur command or MCP tool
+//	          reaches a MailVault, and the only daemon methods that do are Confirm methods for a remote-mode app
+//	          (cli's daemon_mail.go), which no MCP session, hook or unconfirmed control call reaches (D-CORE-13), so
+//	          agents reach entries by no path here; the narrower readership is a
 //	          rule, not a key (QD-673, question mail-m8-02-vault-readers): MCP's guard refuses every evs tool on a
 //	          mailbox's vault/, while the mailbox's EvsShare subjects and audit reader hold keys that open entries
 //	slots     the mailbox is record-class, so each chain of an entry's file keeps its key in a slot of its own
