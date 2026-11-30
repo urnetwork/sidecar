@@ -213,3 +213,9 @@ Q['Q-DNS-4'] = (Q['Q-DNS-4'][0], "None: dnsedge in connect-alt on every edge, si
 assert 'Q-DNS-8' not in Q, 'Q-DNS-8 row exists'
 Q['Q-DNS-8'] = ("Where does the online signing ZSK live, now that dnsedge runs inside connect-alt, which parses untrusted "
                 "transport traffic?", "(a), owner decision 809: a signer per edge host holds it, outside connect's process.")
+
+# Owner decisions 811-813 (2026-11-30): sign-in at the TLS edge and visitors paying for their data (§13.7).
+for _k in ('D-TLS-14', 'D-TLS-15'):
+    assert _k not in D, (_k, 'row exists')
+D['D-TLS-14'] = "One switch: the front signs visitors in, applies route modes and passes a bearer JWT (owner decision 811)."
+D['D-TLS-15'] = "An address-bound accept-charge grant moves a connection's bytes to the visitor, uncapped (owner decisions 812, 813)."

@@ -16,6 +16,8 @@
 //	                                starting again resumes the erasure from evs's state; the reader's view of the index
 //	                                holds D nowhere live and the new note live
 //
+// The schedule checks the parked push's exact outcome, the committed epoch and CLOSURE, and the current index.
+//
 // Not here, beside what fs111_test.go's header names: a slot-keyed repo's ERASEs and its keys (the world is a
 // general repo, whose CLOSUREs no ERASE follows, their keys riding segments) and the purge of the old ciphertext
 // (EVSB-M10-01's purge is not wired: nothing calls PurgeSink.Certain), so FI-19's stored-version clause is the search
@@ -26,9 +28,12 @@
 package fault
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -51,7 +56,20 @@ func fs111EvsWorldSettings() *EvsWorldSettings {
 
 // See the file header.
 func Fs111CutFencesAPausedPushOnEvs(net *Net) *Schedule {
+	schedule, _ := newFs111CutSchedule(net)
+	return schedule
+}
+
+type fs111EvsExpectation struct {
+	parked         sidecar.Id
+	rebuilt        sidecar.Id
+	rebuiltVersion uint64
+	finished       bool
+}
+
+func newFs111CutSchedule(net *Net) (*Schedule, *fs111EvsExpectation) {
 	world := NewEvsWorld(net, fs111EvsWorldSettings())
+	expected := &fs111EvsExpectation{}
 	digest := sha256.Sum256([]byte("fs111 evs erasure"))
 	erasureId := sidecar.Id(digest[:16])
 	notes := map[string][]byte{
@@ -86,14 +104,169 @@ func Fs111CutFencesAPausedPushOnEvs(net *Net) *Schedule {
 	eraser := func(ctx context.Context) (*sidecar.IndexEraser, error) {
 		return sidecar.NewSearchTestEvsEraser(ctx, world.Device("writerB").Repo, nil, isAdmin)
 	}
-	var cutVersion uint64
+	var originalVersion, cutVersion uint64
+	var initialAttempts int
+	var closureReached, resumed bool
+
+	checkFence := NewInvariant("FI-2/paused-push", func(ctx context.Context, oracle *Oracle) error {
+		if oracle.Final && (expected.parked == (sidecar.Id{}) || !expected.finished) {
+			return errors.New("the parked and rebuilt attempts were not both observed")
+		}
+		if expected.parked == (sidecar.Id{}) {
+			return nil
+		}
+		if version, committed := world.committedVersionOf(expected.parked); committed {
+			return fmt.Errorf("the parked attempt committed at %d", version)
+		}
+		if !expected.finished {
+			return nil
+		}
+		if version, committed := world.committedVersionOf(expected.rebuilt); !committed || version <= cutVersion {
+			return fmt.Errorf("the distinct rebuilt attempt was not committed after the CUT at %d", cutVersion)
+		}
+		for _, attempt := range world.Attempts() {
+			if attempt.PushId == expected.parked && attempt.Answer != nil &&
+				attempt.Answer.Status == http.StatusConflict && attempt.Answer.Code == protocol.EvsRefusalCode_EVS_REFUSAL_INDEX_EPOCH {
+				return nil
+			}
+		}
+		return errors.New("the parked attempt did not receive 409 INDEX_EPOCH")
+	})
+
+	// A new head ETag is a new committed state. Inspection uses the
+	// separate reader while the writer's CAS or the eraser is parked.
+	var index *sidecar.SearchTestEvsIndex
+	var verifiedCut *sidecar.SearchTestEvsCut
+	var epoch uint64
+	var closures []*sidecar.EvsClosure
+	var afterClosure []sidecar.SearchTestHeld
+	var checkedHead string
+	checkIndex := NewInvariant("FI-19/current-index", func(ctx context.Context, oracle *Oracle) error {
+		if oracle.Final && (!resumed || expected.rebuiltVersion == 0) {
+			return errors.New("the eraser's resume and rebuilt commit were not observed")
+		}
+		if originalVersion == 0 {
+			return nil
+		}
+		head, err := oracle.View.Head(ctx, world.RepoId, world.RefId())
+		if err != nil {
+			return err
+		}
+		if head == nil || head.Etag == "" {
+			return errors.New("the verified index has no committed head")
+		}
+		repo := world.Device("reader").Repo
+		erased, err := docKey(ctx, "notes/cormorant.md")
+		if err != nil {
+			return err
+		}
+		if head.Etag != checkedHead {
+			index, err = read(ctx)
+			if err != nil {
+				return err
+			}
+			verifiedCut, err = sidecar.ReadSearchTestEvsCut(ctx, repo, erased, originalVersion, isAdmin)
+			if err != nil {
+				return err
+			}
+			if verifiedCut.RefVersion != index.Version {
+				return fmt.Errorf("the CUT and the physical entries were read at different index heads: %d and %d",
+					verifiedCut.RefVersion, index.Version)
+			}
+			epoch, err = sidecar.SearchTestEvsIndexEpoch(ctx, repo, nil)
+			if err != nil {
+				return err
+			}
+			closures, err = repo.ReadClosures(ctx, nil, 0)
+			if err != nil {
+				return err
+			}
+			if len(closures) != 0 {
+				afterClosure, err = sidecar.SearchTestEvsFilesHolding(ctx, repo, nil, "notes/cormorant.md")
+				if err != nil {
+					return err
+				}
+			}
+			checkedHead = head.Etag
+		}
+		if cutVersion == 0 {
+			if index.Live[erased] != originalVersion || len(closures) != 0 || verifiedCut.Set != nil {
+				return fmt.Errorf("before the CUT, D is live at %d and there are %d CLOSUREs", index.Live[erased], len(closures))
+			}
+			return nil
+		}
+		cuts := verifiedCut.Set.GetErasures()
+		if epoch != cutVersion || verifiedCut.Commit != cutVersion || len(cuts) != 1 || !isAdmin(verifiedCut.Signer) {
+			return fmt.Errorf("at CUT %d the index epoch is %d and the verified set is at %d with %d requests",
+				cutVersion, epoch, verifiedCut.Commit, len(cuts))
+		}
+		cut := cuts[0]
+		adminId := world.Device("writerB").Signer.SidecarId
+		docs := cut.GetDocs()
+		if !bytes.Equal(cut.GetErasureId(), erasureId.Bytes()) || !bytes.Equal(cut.GetEraserSidecarId(), adminId.Bytes()) ||
+			len(docs) != 1 || !bytes.Equal(docs[0].GetDocKey(), erased[:]) || docs[0].GetVersion() != originalVersion {
+			return errors.New("the verified CUT set does not name D's committed version and the admin's erasure")
+		}
+		if closureReached && len(closures) == 0 {
+			return errors.New("the CLOSURE barrier was reached without a committed CLOSURE")
+		}
+		if !verifiedCut.Masks {
+			return errors.New("the native index view does not mask D's original version after the CUT")
+		}
+		if len(closures) == 0 && index.Live[erased] != originalVersion {
+			return fmt.Errorf("between CUT and CLOSURE, D's physical entry is at %d, expected %d",
+				index.Live[erased], originalVersion)
+		}
+		for _, closure := range closures {
+			if closure.ErasureId != erasureId || !isAdmin(closure.EraserSidecarId) || closure.Version <= cutVersion {
+				return fmt.Errorf("a CLOSURE at %d does not belong to the admin's CUT at %d", closure.Version, cutVersion)
+			}
+		}
+		if len(closures) != 0 && (index.Live[erased] != 0 || len(afterClosure) != 0) {
+			return fmt.Errorf("after the CLOSURE, D is live at %d with current index files %v", index.Live[erased], afterClosure)
+		}
+		if expected.rebuiltVersion != 0 {
+			kept, err := docKey(ctx, "notes/lighthouse.md")
+			if err != nil {
+				return err
+			}
+			if index.Version <= cutVersion || index.Live[kept] != expected.rebuiltVersion {
+				return fmt.Errorf("after the CUT the ref is at %d and the rebuilt note is live at %d, expected %d",
+					index.Version, index.Live[kept], expected.rebuiltVersion)
+			}
+		}
+		return nil
+	})
+
+	writeFirst := world.Write("writerA", "notes/cormorant.md", notes["notes/cormorant.md"])
 	steps := []*Step{
 		{Actor: "writerA", Action: world.Setup},
 		{Actor: "writerA", Action: install},
-		{Actor: "writerA", Action: world.Write("writerA", "notes/cormorant.md", notes["notes/cormorant.md"])},
+		{Actor: "writerA", Action: func(ctx context.Context, net *Net) error {
+			if err := writeFirst(ctx, net); err != nil {
+				return err
+			}
+			var err error
+			originalVersion, err = nativeIndexedPathVersion(ctx, world, "writerA", "notes/cormorant.md", false)
+			initialAttempts = len(world.DevicePushIds("writerA"))
+			return err
+		}},
 		// planned with D in writerA's head, and paused at its head CAS: the cormorant note's CAS passed first
 		{Actor: "writerA", Action: world.Write("writerA", "notes/lighthouse.md", notes["notes/lighthouse.md"]), Background: true},
 		{Actor: "evs1", Await: evsservice.BarrierHeadCasBefore, AwaitSkip: 1},
+		{Actor: "check", Action: func(ctx context.Context, net *Net) error {
+			ids := world.DevicePushIds("writerA")
+			if len(ids) != initialAttempts+1 {
+				return fmt.Errorf("the CAS held %d new writer push IDs, expected one", len(ids)-initialAttempts)
+			}
+			for _, attempt := range world.Attempts() {
+				if attempt.PushId == ids[initialAttempts] && attempt.Return == 0 {
+					expected.parked = attempt.PushId
+					return nil
+				}
+			}
+			return errors.New("no unanswered push attempt matches the writer parked at CAS")
+		}},
 		{Actor: "writerB", Action: func(ctx context.Context, net *Net) error {
 			key, err := docKey(ctx, "notes/cormorant.md")
 			if err != nil {
@@ -103,7 +276,9 @@ func Fs111CutFencesAPausedPushOnEvs(net *Net) *Schedule {
 			if err != nil {
 				return err
 			}
-			result, err := b.Cut(ctx, &sidecar.IndexCutArgs{ErasureId: erasureId, Documents: []*sidecar.IndexCutDocument{{Key: key, Version: 1}}})
+			result, err := b.Cut(ctx, &sidecar.IndexCutArgs{
+				ErasureId: erasureId, Documents: []*sidecar.IndexCutDocument{{Key: key, Version: originalVersion}},
+			})
 			if err != nil {
 				return fmt.Errorf("B's CUT: %w", err)
 			}
@@ -130,46 +305,28 @@ func Fs111CutFencesAPausedPushOnEvs(net *Net) *Schedule {
 			return err
 		}, Background: true},
 		{Actor: "writerB", Await: "evs.index.erase.closed"},
+		{Actor: "check", Action: func(ctx context.Context, net *Net) error {
+			closureReached = true
+			return nil
+		}},
 		{Actor: "writerB", Kill: true},
 		{Release: []string{evsservice.BarrierHeadCasBefore}},
 		{Actor: "writerA", Join: true},
-		{Actor: "check", Action: world.ExpectCommitted("writerA", "notes/lighthouse.md")},
-		// the paused attempt was refused 409 INDEX_EPOCH, and its push id never commits (FI-2)
+		// The independent content read ties the live index entry to the
+		// particular rebuilt push rather than to the parked attempt.
 		{Actor: "check", Action: func(ctx context.Context, net *Net) error {
-			refused := 0
-			for _, attempt := range world.Attempts() {
-				if attempt.Answer == nil || attempt.Answer.Code != protocol.EvsRefusalCode_EVS_REFUSAL_INDEX_EPOCH {
-					continue
-				}
-				refused += 1
-				if _, committed := world.committedVersionOf(attempt.PushId); committed {
-					return fmt.Errorf("a push refused 409 INDEX_EPOCH committed")
-				}
-			}
-			if refused == 0 {
-				return fmt.Errorf("no attempt was refused 409 INDEX_EPOCH: %v", world.Attempts())
-			}
-			return nil
-		}},
-		{Actor: "reader", Action: func(ctx context.Context, net *Net) error {
-			index, err := read(ctx)
+			_, rebuilt, err := world.CommittedVersion("writerA", "notes/lighthouse.md")
 			if err != nil {
 				return err
 			}
-			if index.Version <= cutVersion {
-				return fmt.Errorf("the paused push committed nothing after the CUT at %d: the ref at %d", cutVersion, index.Version)
+			if rebuilt == expected.parked {
+				return errors.New("the writer did not rebuild after the fenced attempt")
 			}
-			erased, err := docKey(ctx, "notes/cormorant.md")
+			expected.rebuiltVersion, err = nativeIndexedPathVersion(ctx, world, "writerA", "notes/lighthouse.md", false)
 			if err != nil {
 				return err
 			}
-			kept, err := docKey(ctx, "notes/lighthouse.md")
-			if err != nil {
-				return err
-			}
-			if index.Live[erased] != 0 || index.Live[kept] == 0 {
-				return fmt.Errorf("after the rebuilt push the index holds D at %d and the new note at %d", index.Live[erased], index.Live[kept])
-			}
+			expected.rebuilt, expected.finished = rebuilt, true
 			return nil
 		}},
 		// 20 min pass, and B's device starts again
@@ -179,12 +336,12 @@ func Fs111CutFencesAPausedPushOnEvs(net *Net) *Schedule {
 			if err != nil {
 				return err
 			}
-			resumed, err := restarted.Resume(ctx, &sidecar.IndexResumeArgs{ErasureId: erasureId, Role: sidecar.IndexResumeEraser})
+			resumeResult, err := restarted.Resume(ctx, &sidecar.IndexResumeArgs{ErasureId: erasureId, Role: sidecar.IndexResumeEraser})
 			if err != nil {
 				return fmt.Errorf("B's resume: %w", err)
 			}
-			if resumed.Rewrite == nil || resumed.Cut != nil {
-				return fmt.Errorf("B's resume: %+v", resumed)
+			if resumeResult.Rewrite == nil || resumeResult.Cut != nil {
+				return fmt.Errorf("B's resume: %+v", resumeResult)
 			}
 			closures, err := sidecar.SearchTestEvsClosureCount(ctx, world.Device("writerB").Repo, nil, erasureId)
 			if err != nil {
@@ -193,26 +350,13 @@ func Fs111CutFencesAPausedPushOnEvs(net *Net) *Schedule {
 			if closures == 0 {
 				return fmt.Errorf("evs holds no CLOSURE of the erasure")
 			}
-			return nil
-		}},
-		{Actor: "reader", Action: func(ctx context.Context, net *Net) error {
-			index, err := read(ctx)
-			if err != nil {
-				return err
-			}
-			erased, err := docKey(ctx, "notes/cormorant.md")
-			if err != nil {
-				return err
-			}
-			kept, err := docKey(ctx, "notes/lighthouse.md")
-			if err != nil {
-				return err
-			}
-			if index.Live[erased] != 0 || index.Live[kept] == 0 {
-				return fmt.Errorf("after the erasure's resume the index holds D at %d and the new note at %d", index.Live[erased], index.Live[kept])
-			}
+			resumed = true
 			return nil
 		}},
 	}
-	return &Schedule{Steps: steps, Tiers: []Tier{TierT2, TierT3}}
+	return &Schedule{
+		Steps: steps,
+		Check: []Invariant{world.Outcomes(), checkFence, checkIndex},
+		Tiers: []Tier{TierT2, TierT3},
+	}, expected
 }

@@ -31,6 +31,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strconv"
@@ -80,6 +81,10 @@ type FakeSmtpProverSettings struct {
 	// Decides per send whether the MX's replies to the envelope overflow every shape, which ends the
 	// send after MAIL, the RCPTs and their replies with EnvelopeRetry and no message record. Nil never.
 	EnvelopeRetry func(job *sidecar.SmtpProofJob) bool
+	// When set, the fixture writes MAIL before submitting its proof and waits for the test to observe the hold.
+	AwaitHeldEnvelope func(ctx context.Context) error
+	// After successful delivery, read the scripted MX's QUIT reply and let it close first.
+	AwaitMxClose bool
 }
 
 func DefaultFakeSmtpProverSettings() *FakeSmtpProverSettings {
@@ -461,6 +466,16 @@ func (self *fakeSmtpProverRun) run(ctx context.Context, conn net.Conn) (*sidecar
 	for _, command := range commands {
 		envelopeRecords += self.recordCountOf(command)
 	}
+	earlyCommands := 0
+	if awaitHeld := self.prover.settings.AwaitHeldEnvelope; awaitHeld != nil {
+		if err := self.command(commands[0]); err != nil {
+			return nil, err
+		}
+		if err := awaitHeld(ctx); err != nil {
+			return nil, err
+		}
+		earlyCommands = 1
+	}
 	// the EHLO reply's one reply
 	if err := self.submit(ctx, &fakeSmtpPart{mode: mode, recordCount: envelopeRecords, replyCount: 1}); err != nil {
 		return nil, err
@@ -478,7 +493,7 @@ func (self *fakeSmtpProverRun) run(ctx context.Context, conn net.Conn) (*sidecar
 	}
 	if pipelining {
 		// one command a record, as SPEC.md's client writes them, all before the first reply
-		for _, command := range commands {
+		for _, command := range commands[earlyCommands:] {
 			if err := self.command(command); err != nil {
 				return nil, err
 			}
@@ -498,8 +513,10 @@ func (self *fakeSmtpProverRun) run(ctx context.Context, conn net.Conn) (*sidecar
 		}
 	} else {
 		for i, command := range commands {
-			if err := self.command(command); err != nil {
-				return nil, err
+			if earlyCommands <= i {
+				if err := self.command(command); err != nil {
+					return nil, err
+				}
 			}
 			reply, err := self.reply()
 			if err != nil {
@@ -554,6 +571,20 @@ func (self *fakeSmtpProverRun) run(ctx context.Context, conn net.Conn) (*sidecar
 	accepted := &sidecar.SmtpProofResult{Mode: uint32(mode), Accepted: true}
 	if err := self.command("QUIT\r\n"); err != nil {
 		return accepted, fmt.Errorf("fake smtp prover: QUIT after message acceptance: %w", err)
+	}
+	if self.prover.settings.AwaitMxClose {
+		final, err := self.reply()
+		if err != nil {
+			return accepted, fmt.Errorf("fake smtp prover: read the QUIT reply: %w", err)
+		}
+		if final.code != "221" {
+			return accepted, fmt.Errorf("fake smtp prover: QUIT answered %s, expected 221", final.code)
+		}
+		if _, err := self.reader.ReadByte(); err == nil {
+			return accepted, errors.New("fake smtp prover: more SMTP data after the QUIT reply")
+		} else if !errors.Is(err, io.EOF) {
+			return accepted, fmt.Errorf("fake smtp prover: wait for the MX to close after QUIT: %w", err)
+		}
 	}
 	return accepted, nil
 }

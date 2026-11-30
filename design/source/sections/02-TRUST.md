@@ -918,17 +918,24 @@ tls-2:
 tls-3:
   service: tlsedge
   store: tls_connection_record (hourly partitions), tls_connection_day
-  sees: connection records (network_id, host from SNI, connection_id, start, duration, bytes, a /24 or /48 hash, HMAC-SHA256 under k_record from tls-2's fleet-shared daily key, I-13); daily counts per network and host
-  why: abuse joins by connection_id (§21.8), the keyed hash linking one visitor's connections within a day; per-host bytes (§13.6, §13.9)
+  sees: connection records (network_id, host from SNI, connection_id, start, duration, bytes, a /24 or /48 hash, HMAC-SHA256 under k_record from tls-2's fleet-shared daily key, I-13), and for a connection a visitor's charge grant binds, the grant's id, the visitor's network_id and the bytes from the bind on (owner decisions 812, 813); daily counts per network and host
+  why: abuse joins by connection_id (§21.8), the keyed hash linking one visitor's connections within a day; per-host bytes (§13.6, §13.9); a bound connection's payer (§13.6)
   ttl: records dropped at 24 h, after any §21.9 hold has copied out its network's rows (owner decision 133); daily counts 13 months; URnetwork can invert the hash until its key expires, 25 h after its date begins
   owner: §13.15
 tls-4:
   service: tlsedge, api, the abuse worker
   store: network_tls_suspension; Redis {tes_<network_id>} and its trigger {tes_<network_id>}n; lease spends (api-13); the published-names list, drawn from api-7
-  sees: payload bytes per network (meter tls lease spends); kill-switch entries (a host or all the network's hosts, reason, until); the published-names list, active publish grants (host, port, label or alias, audience, expiry), which §21.6 checks hourly against Web Risk
+  sees: payload bytes per network (meter tls lease spends); kill-switch entries (a host or all the network's hosts, reason, until); the published-names list, active publish grants (host, port, label or alias, audience, `open_routes`, `visitor_pays`, expiry), which §21.6 checks hourly against Web Risk
   why: billing (owner decision 10); takedown and abuse checks without inspection (owner decision 41; §13.9, §21.6)
   ttl: lease spends as api-13; a suspension until its case lifts it, a downgrade's renewal lifts it (§20.7), or its until time passes, then deleted with its keys, the case keeping the action (api-14); a name leaves the list when its grant expires or is revoked (Community publishes at most 7 d)
   owner: §13.9
+tls-5:
+  service: api, tlsedge
+  store: network_tls_charge_grant; Redis {tcr_<grant_id>}, a revoked grant's mark until the grant's expiry
+  sees: per accept-charge grant, its id, the visitor's user, network and signing-in client, the endpoint's network, host and port, the visitor's /64 or /32 at consent, and its issue, renewal, expiry and revocation times; at tlsedge, each grant a front binds (owner decisions 812, 813)
+  why: visitors paying for their own data on a published name, tlsedge checking each bind (§13.7, §7.8)
+  ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry
+  owner: §13.7
 cert-1:
   service: certs (taskworker), api
   store: network_tls_cert, network_tls_account, network_tls_custom_spend, network_tls_name_backoff, network_tls_custom_challenge; Redis {tcb_<ca>_<registered_domain>} (a sorted set of the last 7 days' new-set orders)

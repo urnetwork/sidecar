@@ -615,3 +615,17 @@ SERVICES = _replace(SERVICES, 'dns, dnsedge',
                      'decision 809); engine `sidecar/dnsservice`',
      'Record API and journal; authoritative, online-signed `<root>`; ZSKs in vault, KSK in two offline HSMs',
      '§12.14, §19.5'))
+
+# Owner decisions 811-813 (2026-11-30): the front's charge bind to tlsedge, the visitor's grants in api, and their rows.
+MESSAGES = _insert_after(MESSAGES, '`TlsHint`',
+    ('`TlsChargeBind`, `TlsChargeBindResult`', '0x1503, 0x1504', 'listener → tlsedge (RPC)',
+     "A visitor's accept-charge grant bound to one edge connection, whose bytes both ways then draw the visitor's "
+     "network's lease; the edge answers bound or why not (§13.7; owner decisions 812, 813)", '§13.7'))
+ROUTES = _insert_after(ROUTES, '`POST /oauth/device_authorization`; three new `/oauth/token` grants; `/oauth/authorize` for published origins',
+    ('`GET /oauth/charge-grants`; `POST /oauth/charge-grant-revoke`', "Network (the visitor's own)",
+     "A visitor's accept-charge grants with each name's bytes this month, and revoking one (owner decisions 812, 813)",
+     '§7.8'))
+TABLES = _insert_after(TABLES, '`network_tls_cert`, `network_tls_suspension`, `tls_connection_record` (hourly partitions, 24 h), `tls_connection_day` (13 months)',
+    ('`network_tls_charge_grant`', 'api, tlsedge',
+     "Visitors' accept-charge grants, each bound to one published name and the visitor's address prefix (tls-5; "
+     "owner decision 812)", 'MG6', '§13.15'))

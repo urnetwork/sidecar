@@ -172,6 +172,7 @@ Decided (Q-QUOTA-2, Q-QUOTA-5, Q-QUOTA-6).
 |---|---|---|
 | Sidecar↔sidecar, bridge, forwards and remote search (§11.14), one network | Network | the network: reserved at CreateContract, debited from close reports, while relayed, a requester-indexer pair as any peer's (owner decision 609) |
 | tlsedge→listener, mxedge→receiver | Service (C9) | listening network, by lease |
+| tlsedge→listener, a connection a visitor's charge grant binds (§13.7; owner decisions 812, 813) | Service (C9) | the visitor's network, by lease, both directions, from the bind on, with no cap; the listening network before the bind, and after it under `ask` when the visitor's lease is refused |
 | sidecar→smtpedge | Service (C9) | sending network, by lease |
 | evs transfer (HTTPS) | — | caller's network, by usage batches |
 | Cross-network share | FriendsAndFamily | dialer's network, escrowed as Public |
