@@ -21,7 +21,9 @@
 //
 // The budget counters come back from the booked days and the unbooked rows, each resolved to its lines by the caller's
 // ComputeBudgetLines, as the broker resolves a call's; a caller with none cannot rebuild, and the network stays held.
-// Holds are rewritten confirmed, since their rows committed; a hold whose row is void or applied is not rewritten.
+// Holds are rewritten confirmed, since their rows committed; a hold whose row is void or applied is not rewritten. An
+// open direct call's hold comes back with its row's costliest worst case and reservation, so the exposure rule's sums
+// are the open direct calls' again (BAL-M12-21).
 
 package controller
 
@@ -195,10 +197,15 @@ func computeRebuildSnapshot(ctx context.Context, networkId operator.Id, account 
 		}
 		switch op.State {
 		case model.ComputeOpStateOpen:
-			snapshot.Holds = append(snapshot.Holds, &model.ComputeProjectionHoldRow{
+			hold := &model.ComputeProjectionHoldRow{
 				OpKey: op.OpKey, Kind: op.Kind, HoldNanoUsd: op.HoldNanoUsd, ReserveNanoUsd: op.ReserveNanoUsd,
 				StartTime: op.StartTime, Lines: lines,
-			})
+			}
+			if op.CostliestNanoUsd != nil {
+				// a direct call's exposure, which the rule reads from the projection alone, comes back from its row
+				hold.CostliestNanoUsd = *op.CostliestNanoUsd
+			}
+			snapshot.Holds = append(snapshot.Holds, hold)
 		case model.ComputeOpStateSettled:
 			// a refund and a credit reach settled through their booking, never as an unsettled charge
 			if op.Outcome == nil || op.Outcome.AmountNanoUsd <= 0 {

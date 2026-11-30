@@ -104,6 +104,9 @@ type ComputeEngineDeps struct {
 	// direct authorization capacity; and BAL's direct calls, nil taking the ledger over Env (broker_authorize.go).
 	HotkeySigner ComputeHotkeySigner
 	DirectLedger ComputeDirectLedger
+	// The dispute route's (INFER-M12-06): BAL's disputes, nil taking controller.ComputeDispute over Env
+	// (broker_dispute.go).
+	DisputeLedger ComputeDisputeLedger
 	// Web search's (SRCH-M13-07, SRCH-M13-08): the signer's mTLS client, nil reading it from the block's vault file
 	// through SecretFile, none where that does not read, so every search answers capacity; the ledger's search calls,
 	// nil taking BAL's over Env; and {cmpa}'s instance's persistence as the host reads it (CONFIG GET save and
@@ -129,6 +132,8 @@ type ComputeEngineDeps struct {
 	testSearch *computeSearchTestDeps
 	// A test's direct authorization seams (broker_authorize.go).
 	testDirect *computeDirectTestDeps
+	// A test's direct settlement seams (broker_direct_settle.go).
+	testDirectSettle *computeDirectSettleTestDeps
 }
 
 // The engine. See the file header.

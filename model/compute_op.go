@@ -4,7 +4,8 @@
 // interval changes nothing and one whose row is gone books nothing:
 //
 //	ComputeOpInsertOpen     an admission's row, open, before anything binds URnetwork to a provider for it
-//	ComputeOpSettle         open to settled, with its outcome, a kind held at its worst case never past its hold
+//	ComputeOpSettle         open to settled, with its outcome, a kind held at its worst case never past its hold and a
+//	                        direct call never past its budget reservation, the rest absorbed (BAL-M12-21)
 //	ComputeOpVoid           open to void: released at no charge
 //	ComputeOpInsertSettled  a host egress hour's, a refund's or an adjustment's row, written already settled, its key
 //	                        claiming its subject once
@@ -41,7 +42,7 @@ var (
 // compute_op's columns, in the order computeOpScan reads them.
 const computeOpColumns = `op_key, network_id, shard, state, kind, subject_ref, attempt, sidecar_id, agent_id, member_id,
 	enclave_id, catalog_id, catalog_version, provider, price_read, provider_ref, hold_nano_usd, reserve_nano_usd,
-	start_time, outcome::text`
+	costliest_nano_usd, start_time, outcome::text`
 
 // One compute_op row from rows, in computeOpColumns' order.
 func computeOpScan(rows operator.DbRows) (*ComputeOp, error) {
@@ -51,7 +52,7 @@ func computeOpScan(rows operator.DbRows) (*ComputeOp, error) {
 	err := rows.Scan(
 		&op.OpKey, &op.NetworkId, &shard, &state, &kind, &op.SubjectRef, &op.Attempt, &op.SidecarId, &op.AgentId,
 		&op.MemberId, &op.EnclaveId, &op.CatalogId, &op.CatalogVersion, &provider, &op.PriceRead, &op.ProviderRef,
-		&op.HoldNanoUsd, &op.ReserveNanoUsd, &op.StartTime, &outcome,
+		&op.HoldNanoUsd, &op.ReserveNanoUsd, &op.CostliestNanoUsd, &op.StartTime, &outcome,
 	)
 	if err != nil {
 		return nil, err
@@ -127,6 +128,16 @@ func ComputeOpCheck(settings *ComputeLedgerSettings, op *ComputeOp) error {
 	if op.HoldNanoUsd < 0 || op.ReserveNanoUsd < 0 || computeLuaMaxExactInteger < op.HoldNanoUsd || computeLuaMaxExactInteger < op.ReserveNanoUsd {
 		return fmt.Errorf("%w: a hold or reservation out of range", ErrComputeOpArgs)
 	}
+	if costliest := op.CostliestNanoUsd; costliest != nil {
+		// a direct call's reservation covers its declared model's worst case and passes no costliest worst case
+		if op.Kind != ComputeChargeKindInference || computeLuaMaxExactInteger < *costliest || op.ReserveNanoUsd < op.HoldNanoUsd ||
+			*costliest < op.ReserveNanoUsd {
+			return fmt.Errorf("%w: a direct call's reservation lies between its hold and its costliest worst case", ErrComputeOpArgs)
+		}
+		if op.ProviderRef != nil {
+			return fmt.Errorf("%w: a direct call keeps no provider reference, its nonce and hash staying in Redis", ErrComputeOpArgs)
+		}
+	}
 	if op.CatalogId != nil && !computeOpTokenValid(*op.CatalogId, settings.CatalogIdMaxByteCount) {
 		return fmt.Errorf("%w: the catalog id is no id within %d bytes", ErrComputeOpArgs, settings.CatalogIdMaxByteCount)
 	}
@@ -143,8 +154,8 @@ func ComputeOpCheck(settings *ComputeLedgerSettings, op *ComputeOp) error {
 const computeOpInsertSql = `
 	INSERT INTO compute_op (op_key, network_id, shard, state, kind, subject_ref, attempt, sidecar_id, agent_id, member_id,
 		enclave_id, catalog_id, catalog_version, provider, price_read, provider_ref, hold_nano_usd, reserve_nano_usd,
-		start_time, outcome)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb)
+		costliest_nano_usd, start_time, outcome)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb)
 	ON CONFLICT (op_key) DO NOTHING
 `
 
@@ -162,7 +173,7 @@ func computeOpInsertArgs(settings *ComputeLedgerSettings, op *ComputeOp) ([]any,
 	return []any{
 		op.OpKey, op.NetworkId, ComputeOpShard(settings, op.NetworkId), int16(op.State), int16(op.Kind), op.SubjectRef,
 		op.Attempt, op.SidecarId, op.AgentId, op.MemberId, op.EnclaveId, op.CatalogId, op.CatalogVersion, op.Provider,
-		op.PriceRead, op.ProviderRef, op.HoldNanoUsd, op.ReserveNanoUsd, op.StartTime.UTC(), outcome,
+		op.PriceRead, op.ProviderRef, op.HoldNanoUsd, op.ReserveNanoUsd, op.CostliestNanoUsd, op.StartTime.UTC(), outcome,
 	}, nil
 }
 
@@ -264,8 +275,11 @@ type ComputeOpSettleResult struct {
 
 // Moves opKey's row from open to settled with outcome (§9.7, step 4): the outcome is committed to the row before the
 // hold becomes an unsettled charge. A kind held at its worst case (ComputeOpHeldAtWorstCase) is never charged past its
-// hold: an amount above it is cut to it and the rest kept as absorbed, URnetwork's. A row not open is left as it is
-// and answered; no row answers ErrComputeOpNotFound, and nothing is booked for it.
+// hold, and a direct call never past its budget reservation (D-BAL-15, Q-BAL-16's (b)): an amount above it is cut to
+// it and the rest kept as absorbed, URnetwork's. direct names the path the caller settles by, which must be the row's
+// (a direct call's row carries its costliest worst case): a settlement that names another path changes nothing and is
+// refused, so no direct call is cut at its hold and no TEE call at a reservation. A row not open is left as it is and
+// answered; no row answers ErrComputeOpNotFound, and nothing is booked for it.
 func ComputeOpSettle(env operator.Env, ctx context.Context, networkId operator.Id, opKey operator.Id, direct bool, outcome *ComputeOpOutcome) (*ComputeOpSettleResult, error) {
 	if !outcome.Units.Valid() || outcome.AmountNanoUsd < 0 || outcome.CostNanoUsd < 0 || outcome.AbsorbedNanoUsd < 0 {
 		return nil, fmt.Errorf("%w: a settlement's outcome is a charge, never a negative amount", ErrComputeOpArgs)
@@ -288,6 +302,9 @@ func ComputeOpSettle(env operator.Env, ctx context.Context, networkId operator.I
 			return err
 		}
 		result.Op = op
+		if direct != (op.CostliestNanoUsd != nil) {
+			return fmt.Errorf("%w: a settlement by a path that is not its row's", ErrComputeOpArgs)
+		}
 		if op.State != ComputeOpStateOpen {
 			return nil
 		}
@@ -297,6 +314,10 @@ func ComputeOpSettle(env operator.Env, ctx context.Context, networkId operator.I
 		if ComputeOpHeldAtWorstCase(op.Kind, direct) && op.HoldNanoUsd < committed.AmountNanoUsd {
 			committed.AbsorbedNanoUsd += committed.AmountNanoUsd - op.HoldNanoUsd
 			committed.AmountNanoUsd = op.HoldNanoUsd
+		}
+		if direct && op.ReserveNanoUsd < committed.AmountNanoUsd {
+			committed.AbsorbedNanoUsd += committed.AmountNanoUsd - op.ReserveNanoUsd
+			committed.AmountNanoUsd = op.ReserveNanoUsd
 		}
 		data, err := committed.Json()
 		if err != nil {

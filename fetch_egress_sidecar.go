@@ -16,9 +16,11 @@
 //	          in the desktop daemon; CSURF's sdk host in the apps): until one is installed, exits is refused
 //	          egress_unavailable
 //
-// It also gives connected services', calendars' and the direct path's ServiceEgressDialer (oauth_egress.go) over the
-// same egress, which takes auto and exits and refuses direct: direct leaves from the device's own address (§25.8),
-// which this egress never does, so until a dialer of the device's own lands a direct route answers
+// It also gives connected services', calendars' and the direct inference path's ServiceEgressDialer (oauth_egress.go)
+// over the same egress, which takes auto and exits through it. direct leaves from the device's own address (§25.8,
+// §23.7), which this egress never does (§22.4, IC-7), so the dialer takes direct to a route of its caller's beside the
+// egress: connected services and calendar links compose CONN's own (oauth_egress_direct.go, QD-1466; on js a stand-in
+// that refuses), and a caller that composes none, the direct inference path, has direct refused as
 // ErrServiceEgressUnavailable, closed.
 //
 // The forwarding leg and the page Worker's sidecar_http leg build none of it.
@@ -326,21 +328,28 @@ func sidecarEgressZoneSuffixes(zone *DnsZone) []string {
 }
 
 // FETCH-M13-01's egress as CONN's dialer (the file header): auto and exits through the Sidecar's SidecarEgress, direct
-// refused as unavailable.
+// through the caller's own direct route, refused as unavailable where the caller composed none.
 type sidecarServiceEgressDialer struct {
 	sidecar *Sidecar
+	// For direct alone: connected services' and calendar links' route from the device's own stack (oauth_sidecar.go's
+	// composition of oauth_egress_direct.go's); nil for a caller with no direct route, which is refused.
+	direct ServiceEgressDialer
 }
 
 var _ ServiceEgressDialer = (*sidecarServiceEgressDialer)(nil)
 
 // See ServiceEgressDialer. A pinned exit that does not answer is a timeout CONN's own bound reads as unanswered; the
-// device's country is no preference this egress takes yet, so the best available exit is chosen.
+// device's country is no preference this egress takes yet, so the best available exit is chosen. direct never reaches
+// the egress, nor auto or exits the direct route.
 func (self *sidecarServiceEgressDialer) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: a session without its arguments", ErrServiceEgressUnavailable)
 	}
 	if args.Egress == AclComputeEgressDirect {
-		return nil, fmt.Errorf("%w: direct leaves from the device's own address, which this egress never does", ErrServiceEgressUnavailable)
+		if self.direct == nil {
+			return nil, fmt.Errorf("%w: direct leaves from the device's own address, which this caller has no route for", ErrServiceEgressUnavailable)
+		}
+		return self.direct.Session(ctx, args)
 	}
 	egress, err := self.sidecar.SidecarEgress()
 	if err != nil {

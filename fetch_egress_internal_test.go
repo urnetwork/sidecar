@@ -3,7 +3,8 @@
 // The egress's parts on a Sidecar (fetch_egress_connect.go, fetch_egress_sidecar.go; DESIGN-COMPUTE §22.4, QD-1421):
 // an auto link's window of one takes no local route and no direct mode, mints only windows api marks as egress windows,
 // and a window's resolver has no host path whatever its caller asks; the Sidecar's network reads its bridge compile and
-// DNS zone, and refuses while either is missing; connected services' dialer refuses direct.
+// DNS zone, and refuses while either is missing; the Sidecar's ServiceEgressDialer, composed with no direct route,
+// refuses direct (oauth_egress_direct_internal_test.go holds the one connected services compose, QD-1466).
 
 package sidecar
 
@@ -160,8 +161,8 @@ func TestEgressCredentialsRequireTheMark(t *testing.T) {
 
 // The Sidecar's parts: the egress and its exit dialer from the component; an auto link refused with no client
 // generation; the network unknown with no bridge compile; a compile's block, draining block and link entries read as
-// the network's prefixes; a zone's apex, alias and retiring aliases as its private suffixes; and connected services'
-// dialer refusing direct, and any session where the egress opens no window.
+// the network's prefixes; a zone's apex, alias and retiring aliases as its private suffixes; and the Sidecar's
+// ServiceEgressDialer, composed with no direct route, refusing direct, and any session where the egress opens no window.
 func TestEgressSidecarParts(t *testing.T) {
 	sidecar := testComputeSidecar()
 	if _, err := sidecar.SidecarEgress(); !errors.Is(err, ErrComputeComponentUnavailable) {

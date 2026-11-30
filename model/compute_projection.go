@@ -13,11 +13,13 @@
 //
 // The calls, each acting once per operation key, a repeat answering its first outcome:
 //
-//	ComputeProjectionHold     a TEE call's or a search's hold and its budget reservations, unconfirmed; held while the
-//	                          projection is absent or marked, or while open holds or reservations stand in the way;
-//	                          balance or budget where the room is not there. Each branch is a script of its own over
-//	                          computeHoldPrelude: the search's is compute_hold_search.go's (BAL-M13-02), and the
-//	                          direct and interval branches' (BAL-M12-21, BAL-M14-01) are refused until they land
+//	ComputeProjectionHold     a TEE call's, a direct call's or a search's hold and its budget reservations,
+//	                          unconfirmed; held while the projection is absent or marked, or while open holds or
+//	                          reservations stand in the way; balance or budget where the room is not there. Each branch
+//	                          is a script of its own over computeHoldPrelude: the direct call's is
+//	                          compute_hold_direct.go's (BAL-M12-21), with the exposure rule, the search's
+//	                          compute_hold_search.go's (BAL-M13-02), and the interval branch's (BAL-M14-01) is refused
+//	                          until it lands
 //	ComputeProjectionConfirm  the hold confirmed once its operation row committed
 //	ComputeProjectionSettle   the hold turned into an unsettled charge of the outcome's amount
 //	ComputeProjectionVoid     the hold and its reservations released at no charge
@@ -54,8 +56,7 @@ const computeLuaMaxExactInteger int64 = 1<<53 - 1
 var (
 	// A call the projection cannot take: an amount out of range, a malformed line, a kind that is not written.
 	ErrComputeProjectionArgs = errors.New("compute projection: arguments refused")
-	// A hold path whose script has not landed: the direct call's (BAL-M12-21) and the enclave interval's (BAL-M14-01).
-	// Refused, never held some other way.
+	// A hold path whose script has not landed: the enclave interval's (BAL-M14-01). Refused, never held some other way.
 	ErrComputeHoldPathUnbuilt = errors.New("compute projection: this hold path is not built")
 	// The network's policy names budgets the ledger cannot read until CACL's resolver lands (C§16.4): the broker
 	// answers budget.
@@ -306,11 +307,16 @@ type ComputeHoldRequest struct {
 	OpKey operator.Id
 	Kind  ComputeChargeKind
 	Path  ComputeHoldPath
-	// The balance hold: a TEE call's worst case.
+	// The balance hold: a TEE call's worst case, a direct call's declared model's (CO-42).
 	HoldNanoUsd int64
-	// The budget reservation: a TEE call's is its hold.
+	// The budget reservation asked for: a TEE call's and a search's is its hold; a direct call asks its provider's
+	// costliest worst case, which its script cuts to the smallest room a budget has left where that still covers the
+	// hold (D-BAL-15), and counts the call at under the exposure rule.
 	ReserveNanoUsd int64
 	Lines          []*ComputeBudgetLine
+	// A direct call's alone: the most its shortfall and the network's open shortfalls may come to, the settings'
+	// DirectExposureNanoUsd where the network's mismatches can be kept, zero until then (compute_hold_direct.go).
+	ShortfallMaxNanoUsd int64
 }
 
 // What a hold came to.
@@ -323,11 +329,14 @@ type ComputeHoldResult struct {
 	Time time.Time
 	// For budget, the request's line that refused, so the refusal names its budget and period (§6.6); nil otherwise.
 	Line *ComputeBudgetLine
+	// For taken, the reservation the hold took in each line: the request's for a TEE call and a search, the script's
+	// for a direct call; zero for a refusal and for a repeat whose hold has settled.
+	ReserveNanoUsd int64
 }
 
-// Takes request's hold (see the file header): a TEE call's by the TEE script, a search's by the search path's
-// (computeHoldSearchScript). The direct and interval paths are refused with ErrComputeHoldPathUnbuilt until their
-// scripts land.
+// Takes request's hold (see the file header): a TEE call's by the TEE script, a direct call's by the direct path's
+// (computeHoldDirectScript), a search's by the search path's (computeHoldSearchScript). The interval path is refused
+// with ErrComputeHoldPathUnbuilt until its script lands.
 func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, request *ComputeHoldRequest) (*ComputeHoldResult, error) {
 	var script *operator.RedisScript
 	switch request.Path {
@@ -336,6 +345,8 @@ func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *Comp
 			return nil, fmt.Errorf("%w: a TEE call holds as inference, not %s", ErrComputeProjectionArgs, request.Kind)
 		}
 		script = computeProjectionHoldScript
+	case ComputeHoldPathDirect:
+		return computeProjectionHoldDirect(env, ctx, settings, request)
 	case ComputeHoldPathSearch:
 		if request.Kind != ComputeChargeKindWebSearch {
 			return nil, fmt.Errorf("%w: a search holds as web_search, not %s", ErrComputeProjectionArgs, request.Kind)
@@ -343,6 +354,9 @@ func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *Comp
 		script = computeHoldSearchScript
 	default:
 		return nil, ErrComputeHoldPathUnbuilt
+	}
+	if request.ShortfallMaxNanoUsd != 0 {
+		return nil, fmt.Errorf("%w: only a direct call has a shortfall", ErrComputeProjectionArgs)
 	}
 	if err := computeProjectionAmount("the hold", request.HoldNanoUsd); err != nil {
 		return nil, err
@@ -407,6 +421,9 @@ func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *Comp
 			return nil, fmt.Errorf("%w: a budget refusal's line %q", ErrComputeProjectionReply, values[3])
 		}
 		result.Line = request.Lines[index]
+	}
+	if outcome == ComputeHoldTaken && !result.Time.IsZero() {
+		result.ReserveNanoUsd = request.ReserveNanoUsd
 	}
 	return result, nil
 }
@@ -479,11 +496,19 @@ type ComputeSettleRequest struct {
 }
 
 // Turns request's hold into an unsettled charge of its amount (§9.7). A TEE call, a search and an interval are held at
-// their worst case, so the charge is never above the hold; the direct path's settlement is BAL-M12-21's and refused
-// here.
+// their worst case, so the charge is never above the hold; a direct call's is charged up to its reservation, to which
+// its row's settlement cut it (ComputeOpSettle), past its hold where the reservation is (BAL-M12-21), each counter
+// still taking no more than the reservation.
 func ComputeProjectionSettle(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, request *ComputeSettleRequest) (ComputeScriptOutcome, error) {
+	capAtHold := "1"
 	if request.Path == ComputeHoldPathDirect {
-		return "", ErrComputeHoldPathUnbuilt
+		if request.Kind != ComputeChargeKindInference {
+			return "", fmt.Errorf("%w: a direct call settles as inference, not %s", ErrComputeProjectionArgs, request.Kind)
+		}
+		if request.ReserveNanoUsd < request.AmountNanoUsd {
+			return "", fmt.Errorf("%w: a direct call is charged no more than its reservation", ErrComputeProjectionArgs)
+		}
+		capAtHold = "0"
 	}
 	if !request.Kind.Written() || request.Kind == ComputeChargeKindAdjustment {
 		return "", fmt.Errorf("%w: an operation of kind %s settles no hold", ErrComputeProjectionArgs, request.Kind)
@@ -515,7 +540,7 @@ func ComputeProjectionSettle(env operator.Env, ctx context.Context, settings *Co
 		hex.EncodeToString(request.OpKey[:]),
 		strconv.Itoa(int(request.Kind)),
 		strconv.FormatInt(request.AmountNanoUsd, 10),
-		"1",
+		capAtHold,
 		strconv.FormatInt(request.ReserveNanoUsd, 10),
 		strconv.FormatInt(startMs, 10),
 		computeMillis(settings.UnconfirmedHoldMaxAge),
@@ -665,8 +690,11 @@ type ComputeProjectionHoldRow struct {
 	Kind           ComputeChargeKind
 	HoldNanoUsd    int64
 	ReserveNanoUsd int64
-	StartTime      time.Time
-	Lines          []*ComputeBudgetLine
+	// A direct call's provider's costliest worst case as its row recorded it, which the exposure rule's sums take
+	// back (BAL-M12-21); zero for every other hold.
+	CostliestNanoUsd int64
+	StartTime        time.Time
+	Lines            []*ComputeBudgetLine
 }
 
 // One settled, unbooked operation's charge in a rebuild's snapshot.
@@ -734,12 +762,19 @@ func ComputeProjectionRebuild(env operator.Env, ctx context.Context, settings *C
 		if err := computeProjectionAmount("a reservation", hold.ReserveNanoUsd); err != nil {
 			return err
 		}
+		if err := computeProjectionAmount("a costliest worst case", hold.CostliestNanoUsd); err != nil {
+			return err
+		}
+		if 0 < hold.CostliestNanoUsd && (hold.CostliestNanoUsd < hold.HoldNanoUsd || hold.CostliestNanoUsd < hold.ReserveNanoUsd) {
+			return fmt.Errorf("%w: a direct call's costliest worst case below its hold or reservation", ErrComputeProjectionArgs)
+		}
 		startMs := hold.StartTime.UnixMilli()
 		if err := computeProjectionAmount("a hold's start", startMs); err != nil {
 			return err
 		}
 		args = append(args, hex.EncodeToString(hold.OpKey[:]), strconv.Itoa(int(hold.Kind)), strconv.FormatInt(hold.HoldNanoUsd, 10),
-			strconv.FormatInt(hold.ReserveNanoUsd, 10), strconv.FormatInt(startMs, 10), strconv.Itoa(len(hold.Lines)))
+			strconv.FormatInt(hold.ReserveNanoUsd, 10), strconv.FormatInt(hold.CostliestNanoUsd, 10), strconv.FormatInt(startMs, 10),
+			strconv.Itoa(len(hold.Lines)))
 		for _, line := range hold.Lines {
 			lineArgs, err := computeLineArgs(settings, line)
 			if err != nil {
