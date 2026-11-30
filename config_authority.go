@@ -3,7 +3,8 @@
 //
 // k is the AdminSet's threshold, 2 by default when n >= 3, and 1 whenever n <= 2, so no lone signer mints or removes
 // a config-signing key but where a network has two or fewer such members (7.18). A signer counts as its member: a
-// member's devices count once; read_only devices never count; neither the device a statement acts on nor a member an
+// member's devices count once; read_only devices never count, nor does an agents' enclave's incarnation, capability
+// bit 3 (DESIGN-COMPUTE §16.6's config_signer, configRowSigner); neither the device a statement acts on nor a member an
 // AdminSet change or MemberRevoke acts on counts; but an AdminSet member's existing device counts as one for its own
 // new device and for revoking another of its own devices (owner decision 112, §5.6).
 //
@@ -93,9 +94,10 @@ func (self *ConfigState) authorityAt(signers []ConfigSigner, targets ConfigTarge
 	return k <= len(self.countedAt(signers, targets, timeMs))
 }
 
-// The member one signer counts as, false when it counts for none: a standing member device, not read_only, or a
-// recovery key under its member's binding in effect (config_recovery.go), of an Owner or Admin, or of the
-// target device's own AdminSet member; never the target device or a target member. A Delegation never counts.
+// The member one signer counts as, false when it counts for none: a standing member device that passes config_signer's
+// row half (configRowSigner: not read_only, no bit 3), or a recovery key under its member's binding in effect
+// (config_recovery.go), of an Owner or Admin, or of the target device's own AdminSet member; never the target device or
+// a target member. A Delegation never counts, and neither does an agents' enclave (DESIGN-COMPUTE §16.6).
 func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTargets, timeMs int64) (Id, bool) {
 	var memberId Id
 	switch signer.Kind {
@@ -104,7 +106,7 @@ func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTarget
 			return Id{}, false
 		}
 		row, standing := self.standingSidecar(signer.SidecarId, timeMs)
-		if !standing || !configRowMemberDevice(row) || configRowReadOnly(row) {
+		if !standing || !configRowSigner(row) {
 			return Id{}, false
 		}
 		memberId, _ = configRowMember(row)
@@ -389,15 +391,17 @@ func configApplyCosign(next *configStateBuilder, statement *configStatement) err
 	return nil
 }
 
-// Whether any signer is a standing member device, not read_only, at timeMs, that also passes accept, which sees its
-// row, member and role. The first such signer comes back for the rows that keep one.
+// Whether any signer is a standing member device that passes config_signer's row half (configRowSigner: not read_only,
+// no bit 3), at timeMs, and also passes accept, which sees its row, member and role. The first such signer comes back
+// for the rows that keep one. Every admission signer and every other one-signature right of §7.9's reads it, so an
+// agents' enclave signs none of them (DESIGN-COMPUTE §16.6).
 func (self *ConfigState) anyMemberDevice(signers []ConfigSigner, timeMs int64, accept func(signerId Id, memberId Id, role bridge.MemberRole) bool) (ConfigSigner, bool) {
 	for _, signer := range signers {
 		if signer.Kind != ConfigSignerSidecar {
 			continue
 		}
 		row, standing := self.standingSidecar(signer.SidecarId, timeMs)
-		if !standing || !configRowMemberDevice(row) || configRowReadOnly(row) {
+		if !standing || !configRowSigner(row) {
 			continue
 		}
 		memberId, _ := configRowMember(row)
@@ -406,6 +410,13 @@ func (self *ConfigState) anyMemberDevice(signers []ConfigSigner, timeMs int64, a
 		}
 	}
 	return ConfigSigner{}, false
+}
+
+// DESIGN-COMPUTE §16.6's config_signer, the half §7.9's rows show: a member device (untagged, not ephemeral), not
+// read_only, and no agents' enclave's incarnation (bit 3). Consent, which these rows do not carry, the AclState's checks
+// read where they read it (acl_compute_predicates.go).
+func configRowSigner(row *bridge.SidecarRow) bool {
+	return configRowMemberDevice(row) && !configRowReadOnly(row) && !configRowEnclave(row)
 }
 
 // Whether a role may admit and revoke devices with one signature: an Owner's, Admin's or IT admin's (§7.5).
