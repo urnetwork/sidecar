@@ -62,6 +62,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -141,6 +142,10 @@ type MailWorldSettings struct {
 	// Told of each request a device's client sent evs and the answer it took, its status and body, on the device's
 	// goroutine, as M10's rows read a push's refusal (m10_rows.go); nil for none.
 	EvsAnswered func(request *http.Request, status int, body []byte)
+	// Captures both directions of the evs handler on a scenario's Net.
+	Capture *sidecartest.PrivacyCapture
+	// The supplemental mailbox test runs the real purge on this fixture's engine.
+	purge *mailboxPurge
 }
 
 // The services MailWorldSettings.Stores is asked for.
@@ -199,6 +204,7 @@ type MailWorld struct {
 	View        *sidecartest.FakeGkmAuthView
 	Gkm         *sidecartest.FakeGkm
 	Engine      *evsservice.EvsEngine
+	evsHandler  http.Handler
 
 	Zone    *sidecartest.FakeMailZone
 	Session *sidecar.MailSessionServer
@@ -215,9 +221,9 @@ type MailWorld struct {
 	authLog *sidecartest.FakeGkmAuthLog
 
 	stateLock sync.Mutex
-	// every reader device's id, the owner's first, and the signers of those admitted after it
-	readerIds     []sidecar.Id
-	readerSigners []*sidecartest.FakeGkmSigner
+	// Every reader's id, the owner's first, and the identity keys of the later readers.
+	readerIds  []sidecar.Id
+	readerKeys map[sidecar.Id][]byte
 	// every gkm client a device of the world holds, each advanced to every newer view
 	gkmClients []sidecar.GkmClient
 	// what each open carried and what each side of its stream moved, in order
@@ -576,6 +582,7 @@ func NewMailWorld(t testing.TB, host *sidecartest.FakeHost, clock *sidecartest.F
 		world.Receiver = sidecartest.NewFakeGkmSigner()
 	}
 	world.readerIds = []sidecar.Id{world.Owner.SidecarId}
+	world.readerKeys = map[sidecar.Id][]byte{}
 	world.buildEvs()
 	world.buildSession()
 	world.buildRouter()
@@ -631,15 +638,32 @@ func (self *MailWorld) buildEvs() {
 	evsSettings.BatchFlushDelay = 0
 	evsSettings.PushUnknownRereadInterval = 0
 	evsSettings.RepoCacheTtl = 0
-	self.Engine, err = evsservice.NewEvsEngine(self.ctx, evsHost, evsSettings, &evsservice.EvsEngineDeps{
+	deps := &evsservice.EvsEngineDeps{
 		AuthState: &mailWorldEvsAuth{world: self},
 		Uploads:   &evsservice.EvsUploadDeps{Keys: receiptKeys, Quota: quota, Usage: usage},
 		GateViews: &mailWorldGateViews{world: self},
-	})
+	}
+	if capture := self.settings.Capture; capture != nil {
+		deps.Log = capture.Logger("mail evs")
+	}
+	if purge := self.settings.purge; purge != nil {
+		purge.wire(evsHost, deps)
+	}
+	self.Engine, err = evsservice.NewEvsEngine(self.ctx, evsHost, evsSettings, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(self.Engine.Close)
+	self.evsHandler = self.Engine.Handler()
+	if capture := self.settings.Capture; capture != nil {
+		self.evsHandler = capture.WrapHandler("mail evs", self.evsHandler)
+	}
+	if purge := self.settings.purge; purge != nil {
+		if err := purge.start(self.ctx, self.Engine, evsSettings, usage); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(purge.purger.Close)
+	}
 	self.putRepo(self.RepoId, protocol.RepoKind_REPO_KIND_MAILBOX, self.MemberId.Bytes())
 	if self.MailConfigRepoId != (sidecar.Id{}) {
 		self.putRepo(self.MailConfigRepoId, protocol.RepoKind_REPO_KIND_MAILCFG, nil)
@@ -675,7 +699,7 @@ func (self *MailWorld) putRepo(repoId sidecar.Id, kind protocol.RepoKind, ownerM
 func (self *MailWorld) fixture() *sidecartest.FakeGkmAuthFixture {
 	self.stateLock.Lock()
 	readerIds := slices.Clone(self.readerIds)
-	readerSigners := slices.Clone(self.readerSigners)
+	identityKeys := maps.Clone(self.readerKeys)
 	self.stateLock.Unlock()
 	repos := []*protocol.AclRepo{{
 		RepoId: self.RepoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: self.MemberId.Bytes(),
@@ -692,10 +716,7 @@ func (self *MailWorld) fixture() *sidecartest.FakeGkmAuthFixture {
 	sidecarRows, member := sidecartest.FakeGkmAuthMemberDevices(self.MemberId, append(slices.Clone(readerIds), self.Receiver.SidecarId)...)
 	rows.Sidecars = sidecarRows
 	rows.Members = []*bridge.MemberRow{member}
-	identityKeys := map[sidecar.Id][]byte{self.Receiver.SidecarId: self.Receiver.PublicKey()}
-	for _, signer := range readerSigners {
-		identityKeys[signer.SidecarId] = signer.PublicKey()
-	}
+	identityKeys[self.Receiver.SidecarId] = self.Receiver.PublicKey()
 	identityKeys[self.Owner.SidecarId] = self.Owner.PublicKey()
 	return &sidecartest.FakeGkmAuthFixture{
 		Rows:         rows,
@@ -733,7 +754,7 @@ func (self *MailWorld) RoundTrip(request *http.Request) (*http.Response, error) 
 		}
 	}
 	recorder := httptest.NewRecorder()
-	self.Engine.Handler().ServeHTTP(recorder, request)
+	self.evsHandler.ServeHTTP(recorder, request)
 	if strings.HasSuffix(request.URL.Path, "/push") {
 		for {
 			started, finished, changed := self.Engine.StepEights()
@@ -761,13 +782,22 @@ func (self *MailWorld) Device(signer *sidecartest.FakeGkmSigner, depositOnly boo
 }
 
 // An evs client as Device makes one, for a device whose key the world does not hold: a running Sidecar of the test,
-// which sign is (Sidecar.Sign), its identity key's public half publicKey. The world's view names only its own devices,
-// so such a client's pushes and gkm calls are judged as a stranger's.
+// which sign is (Sidecar.Sign), its identity key's public half publicKey.
 func (self *MailWorld) DeviceOf(sidecarId sidecar.Id, publicKey []byte, sign sidecar.GkmSignFunction, depositOnly bool, store sidecar.SidecarStore, clock sidecar.Clock) *sidecar.EvsClient {
+	identity := &sidecar.SidecarIdentity{NetworkId: self.NetworkId, SidecarId: sidecarId, ClientId: self.ClientId, Generation: 1, IdentityPublicKey: publicKey}
+	return self.device(identity, sign, depositOnly, store, clock)
+}
+
+func (self *MailWorld) device(identity *sidecar.SidecarIdentity, sign sidecar.GkmSignFunction, depositOnly bool, store sidecar.SidecarStore, clock sidecar.Clock) *sidecar.EvsClient {
 	self.t.Helper()
+	log := sidecar.NewNoopLogger()
+	if capture := self.settings.Capture; capture != nil {
+		log = capture.Logger("mail evs client")
+	}
 	if clock == nil {
 		clock = self.Clock
 	}
+	sidecarId := identity.SidecarId
 	gkmClient := self.Gkm.Client(sidecarId, sign)
 	gkmClient.AuthAdvanced(self.view())
 	func() {
@@ -775,7 +805,6 @@ func (self *MailWorld) DeviceOf(sidecarId sidecar.Id, publicKey []byte, sign sid
 		defer self.stateLock.Unlock()
 		self.gkmClients = append(self.gkmClients, gkmClient)
 	}()
-	identity := &sidecar.SidecarIdentity{NetworkId: self.NetworkId, SidecarId: sidecarId, ClientId: self.ClientId, Generation: 1, IdentityPublicKey: publicKey}
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
 		NetworkId: self.NetworkId,
 		EvsUrl:    "https://evs.example",
@@ -786,7 +815,7 @@ func (self *MailWorld) DeviceOf(sidecarId sidecar.Id, publicKey []byte, sign sid
 			}
 			connectSidecarId := connect.Id(sidecarId)
 			return self.Host.Authenticator.Issue(&sidecar.Principal{
-				NetworkId: connect.Id(self.NetworkId), ClientId: connect.Id(self.ClientId), SidecarId: &connectSidecarId,
+				NetworkId: connect.Id(self.NetworkId), ClientId: connect.Id(identity.ClientId), SidecarId: &connectSidecarId,
 				Audience: evsservice.EvsAudience, Scopes: scopes, IssuedAt: self.Clock.Now(), ExpiresAt: self.Clock.Now().Add(15 * time.Minute),
 			}), nil
 		},
@@ -796,7 +825,7 @@ func (self *MailWorld) DeviceOf(sidecarId sidecar.Id, publicKey []byte, sign sid
 		Store:    store,
 		Config:   func() sidecar.GkmAuthView { return self.view() },
 		Clock:    clock,
-		Log:      sidecar.NewNoopLogger(),
+		Log:      log,
 		Settings: sidecar.DefaultEvsSettings(),
 	})
 	if err != nil {
@@ -1282,11 +1311,16 @@ func (self *MailWorld) Eraser(client *sidecar.EvsClient, sidecarId sidecar.Id) *
 // every client and the engine then read. Its signer.
 func (self *MailWorld) AdmitReader() *sidecartest.FakeGkmSigner {
 	signer := sidecartest.NewFakeGkmSigner()
+	self.admitReader(signer.SidecarId, signer.PublicKey())
+	return signer
+}
+
+func (self *MailWorld) admitReader(sidecarId sidecar.Id, publicKey []byte) {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.readerIds = append(self.readerIds, signer.SidecarId)
-		self.readerSigners = append(self.readerSigners, signer)
+		self.readerIds = append(self.readerIds, sidecarId)
+		self.readerKeys[sidecarId] = bytes.Clone(publicKey)
 	}()
 	view := self.authLog.Append(self.fixture())
 	clients := func() []sidecar.GkmClient {
@@ -1298,7 +1332,6 @@ func (self *MailWorld) AdmitReader() *sidecartest.FakeGkmSigner {
 	for _, client := range clients {
 		client.AuthAdvanced(view)
 	}
-	return signer
 }
 
 // An ingestor of the mailbox on client, a reader device's, on the world's clock: each message its push wrote to

@@ -23,8 +23,9 @@
 //	          pass ends the hold, and the next passes delete everything and write the tombstone. The twin,
 //	          Fs6NowShredNoHold, shreds to the tombstone at once
 //
-// FS-69's purges are the evacuation's sweep: no evs host constructs EVSB-M10-01's Purger yet, so its certainty-time
-// DELETEs, and a hold placed between them, wait for that wiring.
+// These cases exercise evacuation's sweep. On T3 the writers also run a
+// post-commit Purger, so the between-deletes case restarts them before it
+// advances to the sweep horizon.
 
 package fault
 
@@ -145,7 +146,8 @@ func Fs69NoHoldBetweenSweepDeletes(net *Net) *Schedule {
 }
 
 func fs69BetweenSchedule(net *Net, held bool) *Schedule {
-	world := NewEvsWorld(net, fsDropWorldSettings(protocol.RepoKind_REPO_KIND_GENERAL, false))
+	settings := fsDropWorldSettings(protocol.RepoKind_REPO_KIND_GENERAL, false)
+	world := NewEvsWorld(net, settings)
 	holds := NewEvsWorldHolds(world, nil)
 	steps := []*Step{{Actor: "admin", Action: world.Setup}}
 	for _, path := range []string{"p.bin", "q.bin"} {
@@ -154,7 +156,16 @@ func fs69BetweenSchedule(net *Net, held bool) *Schedule {
 			{Actor: "admin", Action: world.WriteVersioning("admin", path, fs72Kind5Content("fs69 "+path+" 2"), "")},
 		}...)
 	}
+	if evsTierOf(net) != nil {
+		// A real host's Purger holds pending candidates in memory. Restart
+		// each host the admin could have written through while both replaced
+		// segments still exist and the sweep can take them independently.
+		for _, instance := range settings.Devices[0].Instances {
+			steps = append(steps, &Step{Actor: instance, Kill: true}, &Step{Actor: instance, Restart: instance})
+		}
+	}
 	steps = append(steps, []*Step{
+		{Actor: "check", Action: holdCaseReplacedStored(world, 2)},
 		{Advance: 30 * time.Hour},
 		{Actor: "taskworker", Action: world.EvacuateAt(sidecar.EvsRepoFormat2, holdCaseNoAlarms), Background: true},
 	}...)

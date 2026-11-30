@@ -427,6 +427,16 @@ rows:
       - {name: FuzzParseBridgeRules, package: device, owner: BRIDGE-M4-06}
       - {name: FuzzBridgeResolver, package: device, owner: BRIDGE-M4-14}
 
+  - id: bridge-discovery
+    spec: "INTEGRATION.md §6.4 (owner decision 778): mDNS wire parsing, private DNS-SD answers, the translator and watch decoding"
+    owner: TEST-M1-10
+    milestone: M6
+    targets:
+      - {name: FuzzMdnsWire, package: cli}
+      - {name: FuzzBridgeDiscoveryAnswer, package: device}
+      - {name: FuzzBridgeTranslator, package: device}
+      - {name: FuzzBridgeDiscoveryWatch, package: "."}
+
   - id: listeners-file
     spec: "LSTN-M13-01's Tests line (DESIGN-COMPUTE §26.6): FuzzListenersFile, the listeners file's parser total and bounded, what it takes marshalling again to the same bytes"
     owner: LSTN-M13-01
