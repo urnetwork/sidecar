@@ -45,8 +45,9 @@
 //
 // Only https URLs are taken here: an http link is refused (§23.6's Checked at save), and the one exception, plain http
 // to a sidecar of the network over the overlay, waits for the transport's private-name path (MAILCAL-M13-03, -04),
-// along with the certificate pin a private name takes at save, which §23.6's field list does not yet hold
-// (mailcal-m13-01-private-name-pin), so until then every link reaches its provider by https alone.
+// along with the certificate pin a private name takes at save, which §23.6's field list does not hold: an optional
+// pin field joins CalendarLink v1 with that path (mailcal-m13-01-private-name-pin, QD-1468), so until then every link
+// reaches its provider by https alone.
 
 package sidecar
 

@@ -432,6 +432,49 @@ func TestCalendarWriteIcsVtimezoneFromTzdata(t *testing.T) {
 			t.Errorf("New York's VTIMEZONE lacks %s:\n%s", want, newYork)
 		}
 	}
+	// a series from 1995: New York's 1987 rules end in 2006 by UNTIL, its 2007 rules carry on
+	newYorkLocation, _ := time.LoadLocation("America/New_York")
+	history := &CalendarEvent{
+		Uid: "history@ur.io", Start: time.Date(1995, time.June, 5, 9, 0, 0, 0, newYorkLocation), End: time.Date(1995, time.June, 5, 10, 0, 0, 0, newYorkLocation),
+		Zone: "America/New_York", Recurrence: "FREQ=YEARLY;UNTIL=20300605T130000Z",
+	}
+	historic, err := CalendarWriteIcs(history, &CalendarWriteArgs{Now: now, Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	historicText := strings.ReplaceAll(string(historic), "\r\n ", "")
+	for _, want := range []string{
+		"RRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=1SU;UNTIL=20060402T070000Z", "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU;UNTIL=20061029T060000Z",
+		"RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\n", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r\n",
+	} {
+		if !strings.Contains(historicText, want) {
+			t.Errorf("New York's history lacks %q:\n%s", want, historicText)
+		}
+	}
+	if observances := strings.Count(historicText, "BEGIN:STANDARD") + strings.Count(historicText, "BEGIN:DAYLIGHT"); observances != 5 {
+		t.Errorf("New York's history in %d observances", observances)
+	}
+	// a series to the calendar's last year stays a handful of observances, and reads back
+	forever := &CalendarEvent{
+		Uid: "forever@ur.io", Start: time.Date(2026, time.June, 1, 9, 0, 0, 0, newYorkLocation), End: time.Date(2026, time.June, 1, 10, 0, 0, 0, newYorkLocation),
+		Zone: "America/New_York", Recurrence: "FREQ=YEARLY;UNTIL=99991231T000000Z",
+	}
+	lasting, err := CalendarWriteIcs(forever, &CalendarWriteArgs{Now: now, Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observances := strings.Count(string(lasting), "BEGIN:STANDARD") + strings.Count(string(lasting), "BEGIN:DAYLIGHT"); 5 < observances {
+		t.Errorf("a series to 9999 in %d observances", observances)
+	}
+	if read, err := CalendarParseIcs(lasting, &CalendarParseArgs{Caps: testCalendarIcsCaps(), Zone: time.UTC}); err != nil || len(read.Events) != 1 {
+		t.Errorf("a series to 9999 read back as %+v: %v", read, err)
+	}
+	// a time whose year has no four digits is never written
+	far := &CalendarEvent{Uid: "far@ur.io", Start: time.Date(9999, time.December, 31, 23, 0, 0, 0, time.UTC), End: time.Date(10000, time.January, 1, 1, 0, 0, 0, time.UTC)}
+	if _, err := CalendarWriteIcs(far, &CalendarWriteArgs{Now: now, Settings: settings}); !errors.Is(err, ErrCalendarEventInvalid) {
+		t.Errorf("a time in the year 10000: %v", err)
+	}
+
 	tokyo := write("Asia/Tokyo", "")
 	if !strings.Contains(tokyo, "TZOFFSETTO:+0900") || strings.Contains(tokyo, "BEGIN:DAYLIGHT") || strings.Count(tokyo, "BEGIN:STANDARD") != 1 {
 		t.Errorf("Tokyo's VTIMEZONE:\n%s", tokyo)
@@ -569,5 +612,23 @@ func TestCalendarIcsLineAndText(t *testing.T) {
 	}
 	if fmt.Sprint(calendarIcsOffsetText(-(3*3600+30*60))) != "-0330" || calendarIcsOffsetText(20*60+5) != "+002005" {
 		t.Error("the offsets wrote otherwise")
+	}
+}
+
+// A uid is TEXT (RFC 5545 §3.8.4.7): one with a comma, a semicolon or a backslash is written escaped and reads back
+// whole. FuzzCalendarParseIcs found one that read back with its escape.
+func TestCalendarIcsUidRoundTrip(t *testing.T) {
+	settings := DefaultCalendarSettings()
+	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	for _, uid := range []string{",", "a;b", `back\slash`, "plain@calendar.example"} {
+		event := &CalendarEvent{Uid: uid, Start: time.Date(2026, time.January, 10, 0, 0, 0, 0, time.UTC), End: time.Date(2026, time.January, 11, 0, 0, 0, 0, time.UTC), AllDay: true}
+		written, err := CalendarWriteIcs(event, &CalendarWriteArgs{Now: now, Settings: settings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := CalendarParseIcs(written, &CalendarParseArgs{Caps: testCalendarIcsCaps(), Zone: time.UTC})
+		if err != nil || len(read.Events) != 1 || read.Events[0].Uid != uid {
+			t.Errorf("%q read back as %+v: %v", uid, read, err)
+		}
 	}
 }

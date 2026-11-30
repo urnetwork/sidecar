@@ -58,7 +58,11 @@ func FuzzCalendarParseIcs(f *testing.F) {
 			if err != nil {
 				continue
 			}
-			again, err := CalendarParseIcs(written, &CalendarParseArgs{Caps: NewCalendarIcsCaps(settings, settings.IcsFileMaxByteCount, settings.ReadEventMaxCount), Zone: zone})
+			// the write's VTIMEZONEs are components the input did not hold: the read back has room for them
+			roomy := NewCalendarIcsCaps(settings, 4*settings.IcsFileMaxByteCount, settings.ReadEventMaxCount)
+			roomy.MaxComponentCount *= 2
+			roomy.MaxPropertyCount *= 2
+			again, err := CalendarParseIcs(written, &CalendarParseArgs{Caps: roomy, Zone: zone})
 			if err != nil {
 				t.Fatalf("a written event does not read: %v\n%s", err, written)
 			}

@@ -112,9 +112,10 @@ type CalendarSettings struct {
 	// A recurrence's INTERVAL: at most 100,000, a reading (RFC 5545 bounds none) far below any arithmetic overflow and
 	// past any calendar's use; a rule with a larger one is refused as invalid.
 	RecurrenceIntervalMax int
-	// The days a rule's day filters are tried over before it is expanded, to refuse one no day ever matches: 146,097,
-	// the Gregorian calendar's 400-year cycle, after which every date's weekday repeats, so a rule that matches no day
-	// of it matches none ever (rrule-go would otherwise iterate to the year 9999 looking).
+	// The days a daily or sub-daily rule's day filters are tried over before it is expanded, to refuse one no date ever
+	// matches (rrule-go would otherwise iterate to the year 9999 looking): 731, a leap year and a common year, which name
+	// every month, day of the month and day of the year a filter can; a weekday never decides it, since every date falls
+	// on every weekday within the Gregorian 400-year cycle.
 	RecurrenceDayCycleCount int
 	// Written iCalendar's content lines are folded at 75 octets (RFC 5545 §3.1).
 	IcsFoldOctetCount int
@@ -184,7 +185,7 @@ func DefaultCalendarSettings() *CalendarSettings {
 		InvitationEventMaxCount:   20,
 		InvitationMaxByteCount:    1024 * 1024,
 		RecurrenceIntervalMax:     100000,
-		RecurrenceDayCycleCount:   146097,
+		RecurrenceDayCycleCount:   731,
 		IcsFoldOctetCount:         75,
 		VtimezoneYearsBefore:      1,
 		VtimezoneYearsAfter:       2,

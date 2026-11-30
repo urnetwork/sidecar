@@ -10,9 +10,9 @@
 //     BYSETPOS only beside another BY part, a COUNT that is not negative (rrule-go reads one as no end), an INTERVAL
 //     within the caps, and each BY list without repeats. Two guards follow for what rrule-go cannot end on its own: a
 //     sub-daily rule whose BYHOUR, BYMINUTE or BYSECOND its INTERVAL can never reach from its start (rrule-go v1.8.2
-//     loops forever there), refused by the reach of the interval's step through the day; and a rule whose day filters
-//     no day of the Gregorian calendar's 400-year cycle matches (rrule-go would iterate to the year 9999), refused by
-//     trying them over that cycle.
+//     loops forever there), refused by the reach of the interval's step through the day; and a daily or sub-daily rule
+//     whose day filters no date matches (rrule-go would iterate to the year 9999), refused by trying them over a leap
+//     year and a common year.
 //   - calendarRecurrenceVisit pulls instances under the instance cap and turns a panic into invalid input.
 //   - CalendarExpand gives a series' instances in a window: the rule's, with EXDATEs taken out, RDATEs added and
 //     RECURRENCE-ID overrides in place of the instances they replace. A rule with no COUNT, yearly to daily, starts
@@ -33,9 +33,9 @@
 // start compares as the instant it names; a date UNTIL ends at that date's end (inclusive, as a date-valued series
 // reads it).
 //
-// third_party/rrule-go holds rrule-go v1.8.2's source, which no module replaces yet (mailcal-m13-01-rrule-go-vendoring):
-// until one does, every build links that release from the module proxy, the same bytes go.sum pins, and the guards
-// here are what keep it bounded.
+// third_party/rrule-go holds rrule-go v1.8.2's source, which no module replaces yet: the fix track rrule-go-replace lands
+// the replace in every module (mailcal-m13-01-rrule-go-vendoring, QD-1469). Until it does, every build links that release
+// from the module proxy, the same bytes go.sum pins, and the guards here are what keep it bounded.
 
 package sidecar
 
@@ -262,16 +262,14 @@ func calendarRecurrenceReachable(option *rrule.ROption) error {
 	return fmt.Errorf("%w: a sub-daily rule whose interval never reaches its BY times", ErrCalendarRecurrenceInvalid)
 }
 
-// Whether some day of the cycle matches a daily or sub-daily rule's day filters (BYMONTH, BYMONTHDAY, BYYEARDAY and an
-// unnumbered BYDAY): rrule-go iterates such a rule to the year 9999 when none does. Yearly, monthly and weekly rules
-// iterate a few thousand periods at most there, so they are left to it.
+// Whether some date matches a daily or sub-daily rule's day filters (BYMONTH, BYMONTHDAY and BYYEARDAY): rrule-go
+// iterates such a rule to the year 9999 when none does. The dates tried are a leap year's and a common year's, which name
+// every month, day of the month and day of the year; an unnumbered BYDAY never decides it, since every date falls on
+// every weekday within the 400-year cycle, and the iteration that finds the match stays within a few decades of days.
+// Yearly, monthly and weekly rules iterate a few thousand periods at most there, so they are left to rrule-go.
 func calendarRecurrenceDaysMatch(option *rrule.ROption, cycleCount int) error {
-	if option.Freq < rrule.DAILY || len(option.Bymonth)+len(option.Bymonthday)+len(option.Byyearday)+len(option.Byweekday) == 0 {
+	if option.Freq < rrule.DAILY || len(option.Bymonth)+len(option.Bymonthday)+len(option.Byyearday) == 0 {
 		return nil
-	}
-	weekdays := []time.Weekday{}
-	for _, weekday := range option.Byweekday {
-		weekdays = append(weekdays, calendarRecurrenceWeekdayOf(weekday))
 	}
 	day := time.Date(2000, time.January, 1, 12, 0, 0, 0, time.UTC)
 	for range max(0, cycleCount) {
@@ -281,14 +279,13 @@ func calendarRecurrenceDaysMatch(option *rrule.ROption, cycleCount int) error {
 		daysInYear := time.Date(year, time.December, 31, 12, 0, 0, 0, time.UTC).YearDay()
 		match := (len(option.Bymonth) == 0 || slices.Contains(option.Bymonth, int(month))) &&
 			(len(option.Bymonthday) == 0 || slices.Contains(option.Bymonthday, dayOfMonth) || slices.Contains(option.Bymonthday, dayOfMonth-daysInMonth-1)) &&
-			(len(option.Byyearday) == 0 || slices.Contains(option.Byyearday, yearDay) || slices.Contains(option.Byyearday, yearDay-daysInYear-1)) &&
-			(len(weekdays) == 0 || slices.Contains(weekdays, day.Weekday()))
+			(len(option.Byyearday) == 0 || slices.Contains(option.Byyearday, yearDay) || slices.Contains(option.Byyearday, yearDay-daysInYear-1))
 		if match {
 			return nil
 		}
 		day = day.AddDate(0, 0, 1)
 	}
-	return fmt.Errorf("%w: day filters no day of the calendar matches", ErrCalendarRecurrenceInvalid)
+	return fmt.Errorf("%w: day filters no date matches", ErrCalendarRecurrenceInvalid)
 }
 
 // Pulls option's instances in order, at most maxCount, each to visit until it answers false: whether the cap stopped

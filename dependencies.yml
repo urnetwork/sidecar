@@ -355,7 +355,7 @@ modules:
     leg: [test]
   - module: github.com/teambition/rrule-go
     spdx: MIT
-    reason: through go-ical, whose RecurrenceSet imports it, at v1.8.2 as go-ical requires it; calendars expand recurrences with it behind calendar_recurrence.go's guards, its copy in third_party/rrule-go becoming the build's once every module replaces it (mailcal-m13-01-rrule-go-vendoring) (DESIGN-COMPUTE §23.7, Appendix D); read from its LICENSE (CARCH-M11-02)
+    reason: through go-ical, whose RecurrenceSet imports it, at v1.8.2 as go-ical requires it; calendars expand recurrences with it behind calendar_recurrence.go's guards, its copy in third_party/rrule-go becoming the build's once every module replaces it (mailcal-m13-01-rrule-go-vendoring, QD-1469) (DESIGN-COMPUTE §23.7, Appendix D); read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
   - module: github.com/theodorsm/covert-dtls
     spdx: MIT

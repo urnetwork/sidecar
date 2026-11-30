@@ -41,6 +41,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/emersion/go-ical"
+	"github.com/teambition/rrule-go"
 )
 
 // iCalendar's names: identifiers of the format.
@@ -63,6 +64,9 @@ const (
 	calendarIcsByteOrderMark = "\xef\xbb\xbf"
 	// The year an observance with no transition starts at, as RFC 5545 generators write it.
 	calendarIcsEpochYear = 1970
+	// The years a DATE or DATE-TIME's four digits name (RFC 5545 §3.3.4).
+	calendarIcsFirstYear = 1
+	calendarIcsLastYear  = 9999
 )
 
 var (
@@ -557,13 +561,13 @@ type calendarIcsTimeReader struct {
 	customZones  map[string]*calendarIcsCustomZone
 }
 
-// One observance of a VTIMEZONE: its onset as wall-clock fields read in UTC, its offsets in seconds, and its rule and
-// dates of further onsets.
+// One observance of a VTIMEZONE: its onset as wall-clock fields read in UTC, its offsets in seconds, and its rule,
+// read once (nil for none, or one the guards refuse, which counts its onset alone), and dates of further onsets.
 type calendarIcsObservance struct {
 	onset      time.Time
 	offsetFrom int
 	offsetTo   int
-	rule       string
+	rule       *rrule.ROption
 	dates      []time.Time
 }
 
@@ -626,7 +630,9 @@ func (self *calendarIcsTimeReader) addVtimezone(component *ical.Component) {
 		}
 		observance := &calendarIcsObservance{onset: onset, offsetFrom: from, offsetTo: to}
 		if rule := child.Props.Get(ical.PropRecurrenceRule); rule != nil {
-			observance.rule = strings.TrimSpace(rule.Value)
+			if option, err := calendarRecurrenceOption(rule.Value, onset, false, self.caps); err == nil {
+				observance.rule = option
+			}
 		}
 		for _, prop := range child.Props.Values(ical.PropRecurrenceDates) {
 			for _, value := range strings.Split(prop.Value, ",") {
@@ -663,18 +669,17 @@ func (self *calendarIcsCustomZone) offsetAt(wall time.Time, caps *CalendarIcsCap
 		for _, date := range observance.dates {
 			consider(date)
 		}
-		if observance.rule != "" && !observance.onset.After(wall) {
-			if option, err := calendarRecurrenceOption(observance.rule, observance.onset, false, caps); err == nil {
-				// a yearly observance from 1601 starts a few years before the time read, not four centuries
-				calendarRecurrenceAdvance(option, wall.AddDate(-2, 0, 0))
-				calendarRecurrenceVisit(option, caps.MaxInstanceCount, func(candidate time.Time) bool {
-					if candidate.After(wall) {
-						return false
-					}
-					consider(candidate)
-					return true
-				})
-			}
+		if observance.rule != nil && !observance.onset.After(wall) {
+			option := *observance.rule
+			// a yearly observance from 1601 starts a few years before the time read, not four centuries
+			calendarRecurrenceAdvance(&option, wall.AddDate(-2, 0, 0))
+			calendarRecurrenceVisit(&option, caps.MaxInstanceCount, func(candidate time.Time) bool {
+				if candidate.After(wall) {
+					return false
+				}
+				consider(candidate)
+				return true
+			})
 		}
 		if !onset.IsZero() && (latest == nil || latestOnset.Before(onset)) {
 			latest = observance
@@ -757,7 +762,7 @@ func (self *calendarIcsTimeReader) readList(props []ical.Prop) ([]time.Time, err
 func (self *calendarIcsTimeReader) event(component *ical.Component, ownAddresses []string) (*CalendarEvent, error) {
 	props := component.Props
 	event := &CalendarEvent{
-		Uid:         strings.TrimSpace(calendarIcsPropValue(props.Get(ical.PropUID))),
+		Uid:         strings.TrimSpace(calendarIcsPropText(props.Get(ical.PropUID))),
 		Title:       calendarIcsPropText(props.Get(ical.PropSummary)),
 		Location:    calendarIcsPropText(props.Get(ical.PropLocation)),
 		Description: calendarIcsPropText(props.Get(ical.PropDescription)),
@@ -802,6 +807,9 @@ func (self *calendarIcsTimeReader) event(component *ical.Component, ownAddresses
 	}
 	if event.End.Before(event.Start) {
 		event.End = event.Start
+	}
+	if calendarIcsLastYear < event.End.UTC().Year() || calendarIcsLastYear < event.End.Year() {
+		return nil, fmt.Errorf("%w: an event that ends past the years iCalendar writes", ErrCalendarIcsInvalid)
 	}
 	if rule := props.Get(ical.PropRecurrenceRule); rule != nil {
 		event.Recurrence = strings.TrimSpace(rule.Value)
@@ -990,8 +998,14 @@ func (self *calendarIcsWriter) cover(location *time.Location, at time.Time) {
 	}
 }
 
-// A time property of the event: a date, a UTC time, or a time with its TZID, whose zone the write covers.
+// A time property of the event: a date, a UTC time, or a time with its TZID, whose zone the write covers. A time whose
+// year has no four digits, in any zone it is written in, is refused.
 func (self *calendarIcsWriter) timeProp(name string, event *CalendarEvent, at time.Time) (*ical.Prop, error) {
+	for _, year := range []int{at.Year(), at.UTC().Year()} {
+		if year < calendarIcsFirstYear || calendarIcsLastYear < year {
+			return nil, fmt.Errorf("%w: a time outside the years iCalendar writes", ErrCalendarEventInvalid)
+		}
+	}
 	prop := ical.NewProp(name)
 	if event.AllDay {
 		prop.SetDate(at)
@@ -1173,13 +1187,13 @@ func (self *calendarIcsWriter) spanSeries(event *CalendarEvent) error {
 	}
 	for _, span := range self.zones {
 		from := span.from.In(span.location)
-		span.from = time.Date(from.Year()-max(0, self.settings.VtimezoneYearsBefore), time.January, 1, 0, 0, 0, 0, span.location)
+		span.from = time.Date(max(calendarIcsFirstYear, from.Year()-max(0, self.settings.VtimezoneYearsBefore)), time.January, 1, 0, 0, 0, 0, span.location)
 		to := last
 		if to.Before(span.to) {
 			to = span.to
 		}
 		to = to.In(span.location)
-		span.to = time.Date(to.Year()+max(0, self.settings.VtimezoneYearsAfter), time.December, 31, 23, 59, 59, 0, span.location)
+		span.to = time.Date(min(calendarIcsLastYear, to.Year()+max(0, self.settings.VtimezoneYearsAfter)), time.December, 31, 23, 59, 59, 0, span.location)
 	}
 	return nil
 }
@@ -1193,7 +1207,11 @@ type calendarIcsTransition struct {
 	daylight   bool
 }
 
-// The transitions of location after from and up to to, from the release's tzdata, read by ZoneBounds.
+// The transitions of location after from and up to to, from the release's tzdata, read by ZoneBounds: each bound where
+// the offset, the name or daylight time changes. Past tzdata's last explicit transition Go's rule extension also bounds
+// each year's last zone at the year's start plus 365 days, which changes nothing, and in a leap year is the same bound
+// on the next read too (time/zoneinfo.go's tzset), so a bound that is no change is passed over and one that does not
+// move on is stepped past by a day.
 func calendarIcsTransitions(location *time.Location, from time.Time, to time.Time) []*calendarIcsTransition {
 	transitions := []*calendarIcsTransition{}
 	at := from.In(location)
@@ -1202,17 +1220,26 @@ func calendarIcsTransitions(location *time.Location, from time.Time, to time.Tim
 		if end.IsZero() || to.Before(end) {
 			return transitions
 		}
+		if !end.After(at) {
+			at = at.Add(24 * time.Hour)
+			if to.Before(at) {
+				return transitions
+			}
+			continue
+		}
 		before := end.Add(-time.Second).In(location)
 		after := end.In(location)
+		nameFrom, offsetFrom := before.Zone()
 		name, offsetTo := after.Zone()
-		_, offsetFrom := before.Zone()
-		transitions = append(transitions, &calendarIcsTransition{
-			at:         after,
-			offsetFrom: offsetFrom,
-			offsetTo:   offsetTo,
-			name:       name,
-			daylight:   after.IsDST(),
-		})
+		if offsetFrom != offsetTo || nameFrom != name || before.IsDST() != after.IsDST() {
+			transitions = append(transitions, &calendarIcsTransition{
+				at:         after,
+				offsetFrom: offsetFrom,
+				offsetTo:   offsetTo,
+				name:       name,
+				daylight:   after.IsDST(),
+			})
+		}
 		at = after
 	}
 }
@@ -1248,10 +1275,11 @@ func calendarIcsTransitionDay(transition *calendarIcsTransition) (time.Month, ti
 	return wall.Month(), wall.Weekday(), occurrence, seconds
 }
 
-// The VTIMEZONE of location from the release's tzdata, covering from to to: an observance of the offset at from, each
-// transition in between, and, where the last two transitions of each kind (standard, daylight) fall on the same weekday
-// rule of the same month at the same wall time, a yearly RRULE from the earlier of them, so readers past to keep the
-// zone's rule. A zone with no transition is one STANDARD observance.
+// The VTIMEZONE of location from the release's tzdata, covering from to to: an observance of the offset at from, then
+// each kind's transitions (standard, daylight) in runs: transitions of one kind in consecutive years on the same weekday
+// rule of the same month, at the same wall time and between the same offsets, are one observance with a yearly RRULE,
+// bounded by an UNTIL in UTC unless the run reaches the window's last year, where the zone's rule carries on past to; a
+// transition in no run is an observance of its own. A zone with no transition is one STANDARD observance.
 func calendarVtimezone(location *time.Location, from time.Time, to time.Time) *ical.Component {
 	component := ical.NewComponent(ical.CompTimezone)
 	component.Props.SetText(ical.PropTimezoneID, location.String())
@@ -1263,40 +1291,42 @@ func calendarVtimezone(location *time.Location, from time.Time, to time.Time) *i
 		base.at = time.Date(calendarIcsEpochYear, time.January, 1, 0, 0, 0, 0, time.UTC).Add(-time.Duration(startOffset) * time.Second)
 	}
 	observances := []*ical.Component{calendarIcsObservanceComponent(base, "")}
-	// a yearly rule for each kind whose last two transitions agree
-	ruled := map[bool]int{}
-	for _, daylight := range []bool{false, true} {
-		kind := []int{}
-		for index, transition := range transitions {
-			if transition.daylight == daylight {
-				kind = append(kind, index)
-			}
-		}
-		if len(kind) < 2 {
-			continue
-		}
-		earlier, later := transitions[kind[len(kind)-2]], transitions[kind[len(kind)-1]]
-		monthA, weekdayA, occurrenceA, secondsA := calendarIcsTransitionDay(earlier)
-		monthB, weekdayB, occurrenceB, secondsB := calendarIcsTransitionDay(later)
-		if later.at.Year() != earlier.at.Year()+1 || monthA != monthB || weekdayA != weekdayB || occurrenceA != occurrenceB ||
-			secondsA != secondsB || earlier.offsetFrom != later.offsetFrom || earlier.offsetTo != later.offsetTo || earlier.name != later.name {
-			continue
-		}
-		ruled[daylight] = kind[len(kind)-2]
+	// whether a carries b's rule on, the year after it
+	follows := func(a *calendarIcsTransition, b *calendarIcsTransition) bool {
+		monthA, weekdayA, occurrenceA, secondsA := calendarIcsTransitionDay(a)
+		monthB, weekdayB, occurrenceB, secondsB := calendarIcsTransitionDay(b)
+		return b.at.Year() == a.at.Year()+1 && monthA == monthB && weekdayA == weekdayB && occurrenceA == occurrenceB &&
+			secondsA == secondsB && a.offsetFrom == b.offsetFrom && a.offsetTo == b.offsetTo && a.name == b.name
 	}
-	for index, transition := range transitions {
-		rule := ""
-		if first, ok := ruled[transition.daylight]; ok {
-			if first < index {
-				// carried by the rule that starts at first
+	for _, daylight := range []bool{false, true} {
+		run := []*calendarIcsTransition{}
+		flush := func() {
+			if len(run) < 2 {
+				for _, transition := range run {
+					observances = append(observances, calendarIcsObservanceComponent(transition, ""))
+				}
+				return
+			}
+			first, last := run[0], run[len(run)-1]
+			month, weekday, occurrence, _ := calendarIcsTransitionDay(first)
+			rule := fmt.Sprintf("FREQ=YEARLY;BYMONTH=%d;BYDAY=%d%s", int(month), occurrence, calendarRecurrenceWeekdayCodes[weekday])
+			if last.at.Year() < to.In(location).Year()-1 {
+				// the rule ended inside the window: it stops at its last onset
+				rule += ";UNTIL=" + last.at.UTC().Format(calendarIcsUtcLayout)
+			}
+			observances = append(observances, calendarIcsObservanceComponent(first, rule))
+		}
+		for _, transition := range transitions {
+			if transition.daylight != daylight {
 				continue
 			}
-			if first == index {
-				month, weekday, occurrence, _ := calendarIcsTransitionDay(transition)
-				rule = fmt.Sprintf("FREQ=YEARLY;BYMONTH=%d;BYDAY=%d%s", int(month), occurrence, calendarRecurrenceWeekdayCodes[weekday])
+			if 0 < len(run) && !follows(run[len(run)-1], transition) {
+				flush()
+				run = []*calendarIcsTransition{}
 			}
+			run = append(run, transition)
 		}
-		observances = append(observances, calendarIcsObservanceComponent(transition, rule))
+		flush()
 	}
 	component.Children = observances
 	return component
