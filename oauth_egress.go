@@ -21,9 +21,9 @@
 //	names     a public host through the egress's dialer (FETCH-M13-01's SidecarEgress): its name by DoH through the
 //	          egress, each answer held to §22.4's address checks, the connection pinned to the checked addresses; and
 //	          beneath those, this file's floor (serviceEgressAddressFloorRefuses), which refuses a whole answer holding
-//	          a loopback, private, shared, link-local, multicast or unspecified address whatever a dialer says. Until
-//	          FETCH-M13-01 lands the Sidecar's dialer is a stand-in that opens no session (oauth_sidecar.go), so no
-//	          public host is reached at all, checked or not
+//	          a loopback, private, shared, link-local, multicast or unspecified address whatever a dialer says. The
+//	          Sidecar's dialer (fetch_egress_sidecar.go) takes auto and exits and opens no session under direct, so
+//	          until a dialer of the device's own lands no public host is reached under direct
 //	private   the one exception: a host the caller lists as a private name the person typed (a calendar at home, a
 //	          person's own issuer), which the host's overlay seam resolves by the device's local zone and reaches over
 //	          the overlay under the ACL, its certificate pinned at save by the SHA-256 of its SubjectPublicKeyInfo, or

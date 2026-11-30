@@ -1,0 +1,17 @@
+{
+  "final_url": "https://cafe.example/menu",
+  "content_type": "",
+  "sniffed_type": "text/html",
+  "title": "Café ’s menu",
+  "language": "fr",
+  "outline": [
+    {
+      "level": 1,
+      "text": "Le café du coin",
+      "offset": 0
+    }
+  ],
+  "text": "# Le café du coin\n\nUn café crème, une tarte aux pommes et l’addition, s’il vous plaît — avec un sourire, comme toujours.",
+  "total_chars": 120,
+  "render": "static"
+}

@@ -1,0 +1,73 @@
+{
+  "final_url": "https://rain.example/tables",
+  "content_type": "text/html",
+  "sniffed_type": "text/html",
+  "title": "Rainfall tables",
+  "outline": [
+    {
+      "level": 1,
+      "text": "Rainfall by month",
+      "offset": 0
+    }
+  ],
+  "text": "# Rainfall by month\n\nMonthly rainfall in millimetres at three synthetic stations, measured over one year, with the totals at the end of each table.\n\nStation A\n| Month | Rain (mm) |\n| --- | --- |\n| January | 78 |\n| February | 61 |\n| Total | 139 |\n\n| Month | Rain (mm) |\n| --- | --- |\n| January | 55 |\n| February | 48 |\n\n| Outer cell with a nested table: | Second outer cell |\n| --- | --- |",
+  "total_chars": 388,
+  "tables": [
+    {
+      "caption": "Station A",
+      "header": [
+        "Month",
+        "Rain (mm)"
+      ],
+      "rows": [
+        [
+          "January",
+          "78"
+        ],
+        [
+          "February",
+          "61"
+        ],
+        [
+          "Total",
+          "139"
+        ]
+      ]
+    },
+    {
+      "header": [
+        "Month",
+        "Rain (mm)"
+      ],
+      "rows": [
+        [
+          "January",
+          "55"
+        ],
+        [
+          "February",
+          "48"
+        ]
+      ]
+    },
+    {
+      "rows": [
+        [
+          "Outer cell with a nested table:",
+          "Second outer cell"
+        ]
+      ]
+    },
+    {
+      "header": [
+        "Inner"
+      ],
+      "rows": [
+        [
+          "nested value"
+        ]
+      ]
+    }
+  ],
+  "render": "static"
+}

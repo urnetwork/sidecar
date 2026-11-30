@@ -537,14 +537,14 @@ func init() {
 }
 
 // The direct path over sidecar's compute service client, remote catalog, policy gate and cache secret, each looked up at
-// use; its egress FETCH-M13-01's, which refuses until it lands.
+// use; its egress FETCH-M13-01's, the Sidecar's SidecarEgress on auto.
 func newSidecarInferDirectPath(sidecar *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 	args := &InferDirectPathArgs{
 		Settings: settings,
 		Broker:   &inferSidecarDirectBroker{sidecar: sidecar, settings: settings},
 		Gate:     &inferSidecarDirectGate{sidecar: sidecar},
 		Salts:    &inferSidecarDirectSalts{sidecar: sidecar},
-		Egress:   serviceEgressUnlandedDialer{},
+		Egress:   &sidecarServiceEgressDialer{sidecar: sidecar},
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,
 	}

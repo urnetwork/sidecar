@@ -472,6 +472,9 @@ barrier evs.subscribe.pin_held evs_subscribe_pin_wait.go
 barrier evs.subscribe.pin_released evs_subscribe_pin_wait.go
 barrier evs.sweep.delete.after evsservice/sweep.go
 barrier evs.sweep.delete.before evsservice/sweep.go
+barrier fetch_egress.dial.after fetch_egress.go
+barrier fetch_egress.dial.before fetch_egress.go
+barrier fetch_egress.window.open fetch_egress.go
 barrier gateway.call_table.lookup.after gateway_retry.go
 barrier gateway.call_table.lookup.before gateway_retry.go
 barrier gateway.kept.write.after gateway_kept.go

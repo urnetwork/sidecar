@@ -5,8 +5,9 @@
 // use, never at construction:
 //
 //	egress       Sidecar.ServiceEgress, the route every connection's and calendar link's calls take (oauth_egress.go),
-//	             over FETCH-M13-01's dialer, which has not landed: until it does the stand-in here opens no window, so
-//	             every public host is refused before a byte leaves, in every mode
+//	             over FETCH-M13-01's dialer, the Sidecar's SidecarEgress (fetch_egress_sidecar.go), which takes auto and
+//	             exits; direct, from the device's own address, is no part of that egress, so until a dialer of the
+//	             device's own lands every public host under direct is refused before a byte leaves
 //	overlay      the host's way to the network's private names (the daemon's bridge zone and overlay dial, an app's),
 //	             which the root cannot build since it may import no device/ (D-SDK-20): the host installs it with
 //	             Sidecar.InstallServiceEgressOverlay; until one does, no name is private, so every private name a
@@ -56,7 +57,7 @@ func newOauthComponent(sidecar *Sidecar) (*oauthComponent, error) {
 	overlay := &serviceEgressOverlayHolder{}
 	egress, err := NewServiceEgress(&ServiceEgressArgs{
 		Settings: settings.Egress,
-		Dialer:   serviceEgressUnlandedDialer{},
+		Dialer:   &sidecarServiceEgressDialer{sidecar: sidecar},
 		Overlay:  overlay,
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,
@@ -106,12 +107,13 @@ func (self *Sidecar) ServiceDefinitions() (ServiceDefinitionSource, error) {
 	return component.definitions, nil
 }
 
-// FETCH-M13-01's egress, which has not landed: no window opens, so no public host is reached, checked or not.
+// A dialer that opens no window, so no public host is reached, checked or not: what a test of a route with no egress
+// builds on.
 type serviceEgressUnlandedDialer struct{}
 
 // See ServiceEgressDialer.
 func (self serviceEgressUnlandedDialer) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
-	return nil, fmt.Errorf("%w: FETCH-M13-01's egress has not landed", ErrServiceEgressUnavailable)
+	return nil, fmt.Errorf("%w: no egress on this route", ErrServiceEgressUnavailable)
 }
 
 // The overlay the host installed, read at each use: with none, no name is private and nothing resolves or dials.
