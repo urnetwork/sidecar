@@ -1,0 +1,44 @@
+[
+  {
+    "name": "caldav personal",
+    "form": "caldav",
+    "salt_hex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "principal": "https://caldav.calendar.example/dav/principals/user/person@mail.example/",
+    "calendar": "https://caldav.calendar.example/dav/calendars/user/person@mail.example/personal/",
+    "target_hex": "e53e666edbe2a5bd14d631a96bb721ba9398620c23e15fea956477ac5cf3c984"
+  },
+  {
+    "name": "caldav work, same principal",
+    "form": "caldav",
+    "salt_hex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "principal": "https://caldav.calendar.example/dav/principals/user/person@mail.example/",
+    "calendar": "https://caldav.calendar.example/dav/calendars/user/person@mail.example/work/",
+    "target_hex": "2e7dc6e8c226cc5ecb54e04971efdbb02034709895c3da5447fe5f6bb7ea92c4"
+  },
+  {
+    "name": "caldav personal, another salt",
+    "form": "caldav",
+    "salt_hex": "000102030405060708090a0b0c0d0e0f",
+    "principal": "https://caldav.calendar.example/dav/principals/user/person@mail.example/",
+    "calendar": "https://caldav.calendar.example/dav/calendars/user/person@mail.example/personal/",
+    "target_hex": "0e3940fec857e30034c6fe623cdcaaf2102ef454aee9c6e63d37850a191bb5ad"
+  },
+  {
+    "name": "google primary",
+    "form": "google",
+    "salt_hex": "000102030405060708090a0b0c0d0e0f",
+    "issuer": "https://accounts.example",
+    "subject": "1234567890",
+    "calendar": "primary",
+    "target_hex": "69bf8ab1acbb6c440d8054941e0db2433b82e174ed259f05453df5529f1f2724"
+  },
+  {
+    "name": "microsoft calendar",
+    "form": "microsoft",
+    "salt_hex": "ffffffffffffffffffffffffffffffff",
+    "issuer": "https://login.example/00000000-0000-0000-0000-000000000000/v2.0",
+    "subject": "AAAAAAAAAAAAAAAAAAAAAPerson",
+    "calendar": "AAMkAGI2TG93AAA=",
+    "target_hex": "cae37150eda7128bebe1f0d1ff885fa18c3809d5deebb01d7bdb9037f0a0bfb6"
+  }
+]

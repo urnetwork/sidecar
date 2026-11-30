@@ -167,7 +167,6 @@ func TestComputeRefusalAnswers(t *testing.T) {
 func TestComputeHoldRefusesBeforeAnyStore(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	derivedKey := testOpKeyId(0x90)
-	attempt := int16(1)
 	prompt := "summarize my unread mail for me"
 	longRef := strings.Repeat("r", settings.ProviderRefMaxByteCount+1)
 	cases := []struct {
@@ -191,13 +190,6 @@ func TestComputeHoldRefusesBeforeAnyStore(t *testing.T) {
 				request.Kind, request.Path, request.OpKey, request.StartTime = model.ComputeChargeKindWebSearch, model.ComputeHoldPathSearch, &derivedKey, time.Unix(1764000000, 0)
 			},
 			want: ErrComputeLedgerArgs,
-		},
-		{
-			name: "the search path, unbuilt",
-			change: func(request *ComputeHoldRequest) {
-				request.Kind, request.Path, request.OpKey, request.StartTime, request.Attempt = model.ComputeChargeKindWebSearch, model.ComputeHoldPathSearch, &derivedKey, time.Unix(1764000000, 0), &attempt
-			},
-			want: model.ErrComputeHoldPathUnbuilt,
 		},
 		{
 			name: "the interval path, unbuilt",

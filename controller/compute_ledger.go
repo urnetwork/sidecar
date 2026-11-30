@@ -24,10 +24,11 @@
 // operation's room stays reserved in Redis and in its row, so stopping any party on either side of any step, or losing
 // Redis, leaves every liability counted and recoverable, and none booked twice.
 //
-// Built here: a remote TEE call's hold (path tee, kind inference). The direct call's (BAL-M12-21), the search's
-// (BAL-M13-02) and the enclave interval's (BAL-M14-01) hold paths are refused with model.ErrComputeHoldPathUnbuilt
-// until their scripts land, never held some other way. A kind with no remote path is refused: local inference never
-// reaches the ledger (R-BAL-5, IC-5), and budgets bound calls and searches, never an enclave's running time.
+// Built here: a remote TEE call's hold (path tee, kind inference) and a search's (path search, kind web_search, by
+// compute_search.go's ComputeSearchHold under its derived key, BAL-M13-02). The direct call's (BAL-M12-21) and the
+// enclave interval's (BAL-M14-01) hold paths are refused with model.ErrComputeHoldPathUnbuilt until their scripts land,
+// never held some other way. A kind with no remote path is refused: local inference never reaches the ledger (R-BAL-5,
+// IC-5), and budgets bound calls and searches, never an enclave's running time.
 //
 // No request, row, outcome or log line here names content (R-BAL-6): a request holds ids, amounts, codes and times,
 // and the two strings a row keeps, a catalog id and a TEE call's provider reference, are held to printable ASCII

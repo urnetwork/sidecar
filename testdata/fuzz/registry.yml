@@ -455,3 +455,12 @@ rows:
     milestone: M13
     targets:
       - {name: FuzzFetchExtract, package: ".", seeds: [testdata/fetch/pages]}
+
+  - id: calendar-ics
+    spec: "MAILCAL-M13-02's Tests line (DESIGN-COMPUTE §23.7, §23.4): FuzzCalendarParseIcs, FuzzCalendarExpand and FuzzCalendarInvitation, the iCalendar reader, the capped recurrence expansion through rrule-go and the invitation parser total and bounded on anyone's data, what reads writing back and reading again"
+    owner: MAILCAL-M13-02
+    milestone: M13
+    targets:
+      - {name: FuzzCalendarParseIcs, package: ".", seeds: [testdata/calendar/ics]}
+      - {name: FuzzCalendarExpand, package: ".", seeds: [testdata/calendar/ics]}
+      - {name: FuzzCalendarInvitation, package: ".", seeds: [testdata/calendar/ics]}

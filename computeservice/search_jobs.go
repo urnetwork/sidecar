@@ -272,7 +272,7 @@ type ComputeSearchPurgeResult struct {
 }
 
 // One compute_search_purge run (see the file header). The records' retention runs first, so a purge whose deletion
-// BAL has not landed (ErrComputeSearchLedgerUnbuilt) still keeps them to their ttls.
+// the ledger cannot run now still keeps them to their ttls.
 func (self *ComputeSearchPurgeJob) Run(ctx context.Context) (*ComputeSearchPurgeResult, error) {
 	now := self.clock.Now()
 	result := &ComputeSearchPurgeResult{}

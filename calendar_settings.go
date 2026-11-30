@@ -2,9 +2,17 @@
 
 // Calendars' settings, DESIGN-COMPUTE §23's, which MAILCAL's tasks fill. Every limit, size, count, time, interval,
 // threshold, retry or budget the component reads is a field here, its default set only in DefaultCalendarSettings,
-// protocol and format limits included; only identifiers stay constants (QD-702). The struct is created empty by the
-// compute skeleton (CARCH-M11-01, CONTRACTS C-38), so no later task edits settings.go: SidecarSettings holds it, and
-// DefaultSidecarSettings sets it from DefaultCalendarSettings.
+// protocol and format limits included; only identifiers stay constants (QD-702). The struct is created by the compute
+// skeleton (CARCH-M11-01, CONTRACTS C-38), so no later task edits settings.go: SidecarSettings holds it, and
+// DefaultSidecarSettings sets it from DefaultCalendarSettings. MAILCAL-M13-01 filled it once with every limit §23 names,
+// at its design default, so the later tasks only read it (MAILCAL-M13-02 to -13): the link store's, the transport's,
+// the tools', the mail tools' in the Harness and the iCalendar parser's, which takes each of its caps as a parameter
+// from here (MAILCAL-M13-02 has no settings of its own).
+//
+// A link keeps one exit as a connection does (§23.7, "as a connection's is"), so its egress rule is OauthSettings'
+// ServiceEgressSettings, carried here from its one default rather than as a second copy of the numbers. The seal of a
+// link's secret is the keeper's (OauthSettings.Seal), which the store seals and opens with, so the two never disagree
+// on a record's bounds.
 //
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
@@ -12,11 +20,182 @@
 
 package sidecar
 
-// DESIGN-COMPUTE §23, mail and calendar for agents: calendar links, CalDAV, ICS, Google and Microsoft. Empty until
-// MAILCAL's tasks add their fields.
-type CalendarSettings struct{}
+import (
+	"time"
+)
+
+// DESIGN-COMPUTE §23, mail and calendar for agents: calendar links, CalDAV, ICS, Google and Microsoft, the four
+// calendar tools and the Harness's mail tools.
+type CalendarSettings struct {
+	// The links a member keeps (§23.6): at most 8, each its own secret repo. A ninth is refused at save.
+	MemberLinkMaxCount int
+	// The most of the member's secret repos a listing of links reads, in id order: 64, past the 16 connections, 8 links,
+	// the cache's and the ACME key's repos a member holds at most (DeviceSealSettings.RepoScanMaxCount's reading).
+	// Non-positive reads none.
+	LinkRepoScanMaxCount int
+	// A link's label (§23.6), [a-z0-9][a-z0-9-]{0,31}: at most 32 bytes, a format limit.
+	LinkLabelMaxByteCount int
+	// link.json as the store reads and writes it: at most 4 MiB, room for a secret sealed to 256 devices, the keeper's
+	// own record bound (DeviceSealSettings.RecordMaxByteCount). A larger one is refused.
+	LinkRecordMaxByteCount int
+	// How many times a write that lost to another device's, each held to the version it read (EvsPathWrite.IfVersion),
+	// reads link.json again and reapplies: 3, the keeper's count. Past it the write answers its conflict. Negative counts
+	// as 0.
+	LinkWriteRetryCount int
+	// The longest URL a link keeps, its collection's or its principal's: 2,048 bytes, a reading (§23.6 bounds none),
+	// past what a CalDAV server's paths take.
+	LinkUrlMaxByteCount int
+	// The longest user name, calendar id, display name, account or time zone a link keeps: 1 KiB, a reading.
+	LinkFieldMaxByteCount int
+
+	// calendar_list's window (§23.8): its end at most 92 days after its start.
+	ListWindowMax time.Duration
+	// calendar_list's query (§23.8's schema): at most 200 characters.
+	QueryMaxCharacterCount int
+	// The events a write call takes (§23.8's schema, §23.7's caps): 20; and a read returns: 500.
+	WriteEventMaxCount int
+	ReadEventMaxCount  int
+	// An event as calendar_add takes it (§23.8's schema): a title at most 200 characters, a location 500 and a
+	// description 4,000; at most 3 reminders, each 0 to 40,320 minutes (four weeks) before its start; at most 20
+	// attendees.
+	EventTitleMaxCharacterCount       int
+	EventLocationMaxCharacterCount    int
+	EventDescriptionMaxCharacterCount int
+	EventReminderMaxCount             int
+	EventReminderMaxMinutes           int
+	EventAttendeeMaxCount             int
+	// An event written with no end (§23.8's Defaults): an hour later for a time, the next day for a date.
+	EventDefaultDuration    time.Duration
+	EventDefaultAllDayCount int
+	// In a tainted run a title, location or description longer than the approval card shows whole is refused as
+	// invalid_event (§23.8's Limits, §23.9): 1,000 characters.
+	TaintedTextMaxCharacterCount int
+	// What calendar_list gives the model of an event's description (§23.8's To the model): its first 1,000 characters.
+	ModelDescriptionMaxCharacterCount int
+
+	// A response, as the transport reads it (§23.7's caps): at most 4 MiB; an ICS file at most 10 MiB; each request
+	// within 20 s.
+	ResponseMaxByteCount int
+	IcsFileMaxByteCount  int
+	RequestTimeout       time.Duration
+	// How long an ics link's file is kept in memory for the next read (§23.7's ics row): 15 minutes.
+	IcsCacheDuration time.Duration
+	// The calendar tools' rates (§23.7): 20 calls a minute per agent and 5 a second per device, as fetch's.
+	AgentCallMaxCount  int
+	AgentCallWindow    time.Duration
+	DeviceCallMaxCount int
+	DeviceCallWindow   time.Duration
+	// Writes an agent makes in untainted runs (§23.8's Limits): 60 an hour, each event written counting one.
+	AgentWriteMaxCount int
+	AgentWriteWindow   time.Duration
+	// A kind-25 receipt still sending is settled by a read no sooner than 20 s after it was sent (§23.9), so a write in
+	// flight is not read as lost.
+	SendingReceiptReadAfter time.Duration
+
+	// The iCalendar parser's caps (§23.7, MAILCAL-M13-02), which every caller passes from here. A recurring series
+	// expands to at most 10,000 instances (§23.7: rrule-go "run under a cap of 10,000 instances a series").
+	SeriesInstanceMaxCount int
+	// The structure a parse admits before any value is read, each a reading: components nested at most 3 deep, RFC
+	// 5545's VCALENDAR, a component and its VALARM or observance; at most 4,096 components and 65,536 properties a
+	// parse; an unfolded content line at most 1 MiB; a property's name and parameters at most 4 KiB. Past any of them
+	// the input is refused whole.
+	IcsComponentMaxDepth      int
+	IcsComponentMaxCount      int
+	IcsPropertyMaxCount       int
+	IcsLineMaxByteCount       int
+	IcsParametersMaxByteCount int
+	// The events one invitation's text/calendar part is read for (§23.4's Attachments, Q-MAILCAL-14): at most 20, a
+	// write call's count, as the fields of each are what the model reads; and the part itself at most 1 MiB, a reading
+	// past any invitation a calendar sends.
+	InvitationEventMaxCount int
+	InvitationMaxByteCount  int
+	// A recurrence's INTERVAL: at most 100,000, a reading (RFC 5545 bounds none) far below any arithmetic overflow and
+	// past any calendar's use; a rule with a larger one is refused as invalid.
+	RecurrenceIntervalMax int
+	// The days a daily or sub-daily rule's day filters are tried over before it is expanded, to refuse one no date ever
+	// matches (rrule-go would otherwise iterate to the year 9999 looking): 731, a leap year and a common year, which name
+	// every month, day of the month and day of the year a filter can; a weekday never decides it, since every date falls
+	// on every weekday within the Gregorian 400-year cycle.
+	RecurrenceDayCycleCount int
+	// Written iCalendar's content lines are folded at 75 octets (RFC 5545 §3.1).
+	IcsFoldOctetCount int
+	// The window a written VTIMEZONE spans (§23.7: every written TZID carries one from the release's tzdata): from a
+	// year before the event's start to 2 years after its end or its series' last instance, a reading, so a reader
+	// that expands the series finds each transition it meets.
+	VtimezoneYearsBefore int
+	VtimezoneYearsAfter  int
+
+	// The Harness's mail tools (§23.4): mail_read gives 16,000 characters at a time, with the total and where to read
+	// on; a summary covers at most 50 messages, which skill.mail_summary_max sets between 10 and 200; and a run reads
+	// at most 200 messages.
+	MailReadChunkMaxCharacterCount int
+	MailSummaryMaxCount            int
+	MailSummaryMaxCountLow         int
+	MailSummaryMaxCountHigh        int
+	MailRunReadMaxCount            int
+
+	// The one exit a link's calls leave by (§23.7, as a connection's), from its one default.
+	Egress *ServiceEgressSettings
+}
 
 // The component's defaults, the only place one is set.
 func DefaultCalendarSettings() *CalendarSettings {
-	return &CalendarSettings{}
+	return &CalendarSettings{
+		MemberLinkMaxCount:     8,
+		LinkRepoScanMaxCount:   64,
+		LinkLabelMaxByteCount:  32,
+		LinkRecordMaxByteCount: 4 * 1024 * 1024,
+		LinkWriteRetryCount:    3,
+		LinkUrlMaxByteCount:    2048,
+		LinkFieldMaxByteCount:  1024,
+
+		ListWindowMax:                     92 * 24 * time.Hour,
+		QueryMaxCharacterCount:            200,
+		WriteEventMaxCount:                20,
+		ReadEventMaxCount:                 500,
+		EventTitleMaxCharacterCount:       200,
+		EventLocationMaxCharacterCount:    500,
+		EventDescriptionMaxCharacterCount: 4000,
+		EventReminderMaxCount:             3,
+		EventReminderMaxMinutes:           40320,
+		EventAttendeeMaxCount:             20,
+		EventDefaultDuration:              time.Hour,
+		EventDefaultAllDayCount:           1,
+		TaintedTextMaxCharacterCount:      1000,
+		ModelDescriptionMaxCharacterCount: 1000,
+
+		ResponseMaxByteCount:    4 * 1024 * 1024,
+		IcsFileMaxByteCount:     10 * 1024 * 1024,
+		RequestTimeout:          20 * time.Second,
+		IcsCacheDuration:        15 * time.Minute,
+		AgentCallMaxCount:       20,
+		AgentCallWindow:         time.Minute,
+		DeviceCallMaxCount:      5,
+		DeviceCallWindow:        time.Second,
+		AgentWriteMaxCount:      60,
+		AgentWriteWindow:        time.Hour,
+		SendingReceiptReadAfter: 20 * time.Second,
+
+		SeriesInstanceMaxCount:    10000,
+		IcsComponentMaxDepth:      3,
+		IcsComponentMaxCount:      4096,
+		IcsPropertyMaxCount:       65536,
+		IcsLineMaxByteCount:       1024 * 1024,
+		IcsParametersMaxByteCount: 4 * 1024,
+		InvitationEventMaxCount:   20,
+		InvitationMaxByteCount:    1024 * 1024,
+		RecurrenceIntervalMax:     100000,
+		RecurrenceDayCycleCount:   731,
+		IcsFoldOctetCount:         75,
+		VtimezoneYearsBefore:      1,
+		VtimezoneYearsAfter:       2,
+
+		MailReadChunkMaxCharacterCount: 16000,
+		MailSummaryMaxCount:            50,
+		MailSummaryMaxCountLow:         10,
+		MailSummaryMaxCountHigh:        200,
+		MailRunReadMaxCount:            200,
+
+		Egress: DefaultServiceEgressSettings(),
+	}
 }

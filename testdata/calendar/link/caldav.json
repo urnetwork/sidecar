@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "label": "personal",
+  "form": "caldav",
+  "url": "https://caldav.calendar.example/dav/calendars/user/person@mail.example/personal/",
+  "username": "person@mail.example",
+  "secret": {
+    "purpose": "calendar-link/caldav",
+    "platform": "any",
+    "entries": [
+      {
+        "sidecar_id": "65449e0c-d5bd-376c-e718-f5ae26026bc7",
+        "reader_key_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "reader_key_not_after_ms": 1798761600000,
+        "sealed": "/dqWWpzky/tQOG5a1B2swDtR87ZVd0dqALyksFTxNsc4NyPlDx2tRoeRLpgbn/ov3cFZqT3QLyN1cOcRU4ymuyMFNj7RyRg5DwfiFrR2BAqEpqDfbjqvaRuVFSNRMwka/STigPtV46yA4c2fgaYqxxB6MNFTQE9L72rEJ2jyn0Yo3H4CwoGOK9k9A9GGYEO54DPbM0MDlDzAUQf4F+gyhJVjvTnRjzYM6RxDA6yCSQgH9GXRoG6Lena6mL40/ZjI645F5nuTGlnLTT9B0tcH21KTKGdnkp40t8H21RPp8tMpaK9cJBul2uI7ATzeAEAPWa8b38dAIbTVxq/9DbuvOevokvWAA98KqvtVLE81s7m02wk6bKXTPl0FNF+dnyrMWADEpAs+BAm3I5Y/5keI9YCQ+3XRm2a/2BRGatbqhpHnrU/hq7R7P/4Kno/+Qwb/KGecGytKiCgIFIACCCVpPbzrfZjKqPsehUm9jg9L0tjwK6Z/aEUwIZuJ2njqZQzdEllmrAghKKpgm+W1zwj/3E1zg3tkEJUsfPVjVUnEEuQOsZdQo+lmxhsPNTElgZ6sDQpYMFPEBT3S0M9SrhpFambc7MYZRKSwBBwqHT2CC3kL32pCBLnUcHaXMH+wN4Kot6b/A0GxepOZr0Sx+qZ1EPsI5QRJBf0MZ5eHJKjsan5v2ht7GEnT6sJqtm21QZ0rYnHGhuEmJ9fBS17qtDrwx8ihdsBG/sjka+cjEsh5EGt5VeuSUQ9o83dWjnGYgARq/S4polfZzcFxvOm6ajFJlzIwwjTRor6np2oFEdY0+BKODHjXfgbFUG3/cNUft62UqPxXIUYbn9Hk00Ubw4jhJfvnsCEO4+/iX6lTtJo7M0bcA4XWZPYoX334uLtI8gtxYClEpAcFwYqV1p8+Mho22XEGrAa+BhbZ8lpZHxwBGNZHEvIWP22xTP2dA5evoPqi7M4RMnF2+mzBEajmT3o8zJeBmFCtzlgOmrFqvqyukSNs3X0iG67qQRwRC/OBYmbIwmFGAw+a9SVELs5+QZ00CkSqwxOKluBT1i7LmYjzXofiVE8C1A0aGt4E1pxd0FWk1sSpOXu5ltZJGvMAYhZVomzhevr4NVl+7Ad/cJftheOnX0sJRKmhxC+zajIIwnxNSaaY/sW86OMp7rxvR34WOO5G67RPp+8CNHfjuBSuLq70ju6KnWDo34c0+6ScojtqtM2GRVYWF/8MO1Wwifcvz2UBJf0tt/QxeJIP/6YMrK9y40F3hruF7FK3UPE0NOGV/Jt46G8FvSwVBdqCeWABH+zBs1vh4uzxOthxNegRJ9l3LI//iPm1boY/STNRHRYyGAn0yTzcgG2nUBJ8UwkMRJmS2I286QWYcALg+uHMfioDnqWWnttfG2FSrjmadp2TJeQv8Ekd4Er2sDCoMXHtuaOsMUOdsSxRzYQrgxQtib5aKx2LNqmDmHHA7yuJ/94srWx3iBmPxinfCbR1qs1LcuwCNEW0eRin3F2yc5ezMTJXTJy0L25qvwGW34OJwW/YXUki"
+      },
+      {
+        "sidecar_id": "aefd7ec6-c996-79cf-ddf3-bb85c8345bec",
+        "reader_key_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "reader_key_not_after_ms": 1798761600000,
+        "sealed": "W/aS74NfriyImr3YebRdM1MLhF0ZsD6TRKgXk5pVwki4gHEpiDsnEq0WGvXHoS0InLivmjqM4Z3/chBK51MKdohz0pBN+Lwad537EFvgOjqsqTFkxw+g7wQUuySI3MUAUKET+VrEZVY3WhHaBcjQCZOH5/4e7As4Ejc0yldOhWAmJJlQF5vJ3eYfB7nCXX3cMrlPypQepYKFrLYcXJ5OLIDGzKsC+LoMC+EXwGfajnDtcSd2JXundAxPd1gbHCb4H2eRBIdyFxKz/+puFpInfw3oeQgDWs+yR+hqB4XLI8LIi4LrhBquDmvibwyWRqDwjx5UyhydPM/vrx98Gc3Ny0MYKH2szw15hYSSSYp46jYfGQ43DIrb7voAhZSyA4WbDAdnvYrmTJjkdnCoiofAW9ePeE6M3zBRc51aR9hwX7oSOczE01/1Kfh8uEk4T0crC8Kuf+oC3ATcwJa29a9mzR+X//xwQlQ/OuUNnlChTxetCRHCR72HFTU6gTWW6THBgusugceJ0R8AuLcAL6hjkpZEQsKAGD4Tp968G+7bFOBeYVR+EXh2SkPQt83ROY6LuGEQjXDKlPALkS7vmaf6lsgbpHEiK9aCJ39BUFhmwJ7JpiAKUV/kkUihqNwPzLxUy2LhorVk2gwPKfgTX8rAh5znehOqErvcjiP5F375UAGlsuVozC5UYOA3C2vsOaJTJuPrJdA5KrMpYhBulMkCK14lzu92CbUhUeXna3LBjuC4DsRLOY9YJJXPpFl0ZJWMp33bF35WWGzOvUf42ZEy7oeithnE2R7u0FDCdacRKzoz4sE1LLASeAPdcW8r/hPBBr0Xf4JVWhsuMfKqxV4e7NWEtD09/BsD9C0wYsDfE90hohhAlbxDVndaEr7iTVdij2LTEcMLbrygpHKjNGiKOGzn1Z4gGPVx8W9t8TahUzmjXV/20QBuossxjUK34o6IzAYm3eHSRvjMvU5Yb/BkMBeD2Dy2aLB/bO/z5z34Cyk/XA2C4ch1i2UxtDrpKgtsgVc4PY0juJFABjPh2A8i/TIn/o8PRSmS7w2K0zJDwgMnoHDPyWYmxCb1uMj2ITqHVJoUE+vw3Iy82ZIqtyMgVLASzD+ZCD7yiM5Xsrn1snWWnAW1U5y8+YtZrI2KyrsHJdnfKbpzkicI7Spq/aPRZYxNiaevi2AWPwiiaR2d03QYS8rGN50bz8zWG9If1y0h5yPGhxfSG7Bd6O3xxYk6si6eaLJAnrY/FQ4g5Ee0HlA3Mot7c0zJBrRrQ6oQJT1cnbi68vDasED+oS7pRvXPFyPTv4xc6um4IONHHU2rIZWDtKd4h5XoegFWO4Zm/2xFi3yTnK10z8ZGU65AUIc2yx89Uge/4ofYYR8tFgQyc1hpGVZUECZJMkSxzFPl+qfYrPA/NGDhHF14kfh9wK0El0QD47xhgs1nrK3gTgj6TAa4kcIsVx3HtmaU/aaywGozfqkTfxH9vWIWgeKJRWHf/wrwE0hnkbJbjja3YQNzRN/5isZ3CUhnfNsYc1Z13wTn0Hsf"
+      }
+    ]
+  },
+  "calendar": {
+    "name": "Personal"
+  },
+  "account": "https://caldav.calendar.example/dav/principals/user/person@mail.example/",
+  "salt": "WlpaWlpaWlpaWlpaWlpaWg==",
+  "writable": true,
+  "time_zone": "Europe/Amsterdam",
+  "default": true,
+  "egress": "auto",
+  "exit": {
+    "client_id": "5d600f1c-ae10-ab96-0d4a-b572d3d22c3a",
+    "country": "NL",
+    "chosen_ms": 1767225660000
+  },
+  "saved": {
+    "sidecar_id": "65449e0c-d5bd-376c-e718-f5ae26026bc7",
+    "at_ms": 1767225600000
+  }
+}

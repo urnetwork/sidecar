@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "label": "holidays",
+  "form": "ics",
+  "url": "https://feeds.calendar.example",
+  "secret": {
+    "purpose": "calendar-link/ics",
+    "platform": "any",
+    "entries": [
+      {
+        "sidecar_id": "65449e0c-d5bd-376c-e718-f5ae26026bc7",
+        "reader_key_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "reader_key_not_after_ms": 1798761600000,
+        "sealed": "1ghHVZLgiNkEi2bDNln1RMhJQZH3byQyzh0HKo7omZAoekTmeAm3hyvUmXrmXEDh85J9YbxJVNYvj8Z8oIwW2OmYIfBFAJV4aNInvsOvdz0Rbnres6SCsOMKUy/p0o+PtTHA145Lph+OJAG1brv1OsY2A8YKm/ctV7sZVz7thGzDv0UPxotZ0MQXgBZLyk4Y0T7ARqwF+XwNl0sHZvYNyB1WmDPTUr8Ahe0w8qbSlxAMEQEMgkBZXYKlKUaWXaTqI/vHBiXYgybZr9aw8OVEHtKFBEaLih1VlFn4HwKsewAeoypFgaglmxLnJZtQf9QnYZVIsSF8bGiNa3M8SUNmvr+FnLRyWoe1Je0aJiGSaIgtukKMpLuwmRs3Du/Aazjdbgr3roVWwNbsHJA8aCUags+ilMa5EEvJ3xY0Xv6YAbw3IuleA+n0WMUvkNhR8Vwp4NPm2U5GAy0eUnQ6BSHR0/mmU5NFxOdu5FBPJC5NxycAnie3ctNWM4KVte5lI/zjzpfhK3X1wEZKIb/AzyTYR30Lbob19iQw6lwMezPXz0BA1gtEQpRqA86OtUZS8r4j62MguAOBgLz7/ikCwc9fLXrlREw6IHRbtwl/IwzyIcO0GXyjo9WYNP6YIBisVZWWykZ+9nFwnc75E0L1VBirGbPRHmMzNpIzIzxKJilxGxZGO8NDzk88l0hXkpGN3yCbCNlw6GtSTNhqdSNifiufRmGiUwFsRt3jTue5PF9KXGmAWvIGGvEyurRcTQOUAhSU5aqyoFDRtZpkk4HKbY4a9w/xwhvOMI1PbaiUkMHwJFWg6ZBO5pCv+hmgQnVqs7A3XG4PPlghfiI9rvhGmPtv1Jo/0kDaNvFDm1hTMQkoSFLk+oJquAn4knQR3A701+S1Ehlhw6AU/O5OYtOpUHdyPzIb/CCsz0y3MiYJDF34hGKkDOZ3C6Bbvzflp7+tuBhnmF6MWjcSc+SUzSVhEJXAL+EDArt07wihYQth2zPtOsYAdseGXoaq3J9AEmCYUWC1G/w6Rd+TdARtBedsg6PEB6FNUIZQmhjp9Oj//wKjVgRKD8woE03g7F2t1MIt726iGgqPIKNoPjHhMuIn4biTJ6sAGUvPT0jK8eHBHuzl0rehpHaH+HKFCQE/NgAtd5sp+cJem5JEbQqfAqtE0eH32lNoFsaSck90DgDwLRGGRPNNpL3/4TlqFYlaRVFddO7cc57Wi/cB5oP5+gwpa6LdnpJBBdtqIs2FU65fZYKdwHtPcrxgBsCvG0fSowg0Ft3M275ajliNWybXL36iY9WdYt0I67Z44IYw2SvxPiLG07r5VTQC1o8fb5dMgWt8+QaIvDuIYvW//0L7QLN0J7AVIfzUwjg1oIKvoYlrE5cTspxme7iJB1dKq7VpW/vsSO1Re1dYlNcK46NJAbSDk7ONbfXTF2IhRJWACLn99bL0HaAsvnmuLj63egDNlAwxkemXlo/jXDI0d8oqSUumTy29IOCF3aSAsyOh4LLcL4Kho8FYKlvtE7Ks3b138TaC/5NjHQUr7r9XfvvtjrQfrneRBrtLxHAQHbsZ3Jn0T7jiM9X3CsTEw+jya0BUqNRSSTWa"
+      },
+      {
+        "sidecar_id": "aefd7ec6-c996-79cf-ddf3-bb85c8345bec",
+        "reader_key_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "reader_key_not_after_ms": 1798761600000,
+        "sealed": "zNIUqPzqrtRKAfd2ZwOivZMi99prmN3n+4hMQGGPkXPm3ykV9MxZBP30Cuqqcp2zh6za4CrQ1vrxtBDkz/TKSShymhtZPhQuHkgeE47o2ABf1UpLKVKCJ4mxAGL3EX/FV377TGRSgHfQ1d+8SucjLLJGoia/0jFwIecLO/86lslxrmaST8i9OACP8r4GT7mPNh8V2zQA/72U/JKxjAZ+Rog3vRW39VbIQn061c6wWhFhbrVTqATvycOha47yiRGEWwtLtbu1qCD4nOKBnaSxigmmfEmLlF/RrEIlSxYcXePuP9GqgnDvThM4W7RUwwfKQflclUku1cdflrRQKvN+POXglHDw6FIOGNEY6Br/xaTLLlJATWlzXznvijxVJC3rERRDEqOSQaL2S3yhdyXiZSlO0B2Vb2fFiTfkupSo1rCHYAZpDAM4BNmkrA65ncO6yUBfKRiLNn0W0sCfg69GgUgwiwrlp1fm+z/Ydh8+geTWfpt9qdgcWGL0yhXMZPpE81XfQqjYNoVQRYU5WHlGufDkwvaRS9Ct4fplBNqCSi25pKfsE+1vVj8QqjjtQ/7QvZZrg2hVOGLcnqJOaa17iF/5eNQ3UbGYSn+CzUlj/MYigXJM72eukALGIf/P95ISsCKrNz8MVfd01ZD0X1TCGYJ+jvLqRohEs3t9DggGjkExrdy7zvpHRVhJkRck19/81kWRxHaXknDNJrb/a4jlTLnuS6ZjoML4yw5f2hc8QBDKznnJ9HvlMPgPDTmX2R4CQjBeqMzb9sIWkho8P2eAf+coAXbIU6LSzsgApXtFURYTj6SBLz8FmumiZ+NIxQmn5H1y8ZmGMU7Bkb+n484bAKaBTRA9jkk8L8VTpE0Px6TpT+q40nGgEoyAcewBtCltHh4CgDWpGoqFl9uUePO3K22YCpVz33KxHOqHRqS2DJWD6nOBkCD9+zMv3aFmPhArAOa8B4K7yQbKCa2XQTdw4o7631vTPGThy5gUvyHPsRDKec3lZvpavrB8/U621B/awMNz+NiLB9hOyotJ78q3lnqEbfOPuJihNoUCmf0UbOu8f7ABHCMnZ9ODTr8hvEP82+wcW5jTv0OlO1k86v4b0FhuHjY1SDn63HAjoMDFHOLuMEQydwuHKmuwEQaSMrNIbSfM7seJHyGbMD3shLR6v0yIKjMk5enFGG6ac2V7aSJC4P8hHlJ8nlJjiAMnet09J9JuINwe5wkyVp5M6rLmU9XM6iH9OlEGx13JAwFWKnBN2aJNeavXWe7/Ql5pxuhUtauWdImX98V+fUSOswYoXWwMhtKQBxtI9uveWFzgQBFjYsPJ+7i+xVVGVLUrfVTBfg42kYjT5RBpI9WXnni5JOQyCxyE8aCSGRo/lVZ0t0vfMr6h7LHXHJTk8CFhM0gIu2m6jK/BSJDvV/CtIgLEDNUQnlU4qjf5nZDUm/3dVCYe4GpqR+EqvqgT+WK0QcSfzrGGYp8OZPWP9YIqWjCd0yiKBdT0Ciy5ELndeMTsNW6ceXNEmxCPHPEvl/s233+8VmR6PIeQsNKF8jukkqxep6GXiHcAd/Z8u/757qjV97HsNDW5NQu48/bXcv4ruhJ7"
+      }
+    ]
+  },
+  "calendar": {
+    "name": "Holidays"
+  },
+  "salt": "WlpaWlpaWlpaWlpaWlpaWg==",
+  "writable": false,
+  "time_zone": "America/New_York",
+  "default": false,
+  "egress": "auto",
+  "saved": {
+    "sidecar_id": "65449e0c-d5bd-376c-e718-f5ae26026bc7",
+    "at_ms": 1767225600000
+  }
+}

@@ -489,5 +489,14 @@ func ComputeLedgerMigrations() []*operator.Migration {
 				ALTER TABLE compute_auto_renew ADD COLUMN store_ref text
 			`,
 		},
+		{
+			// web search's rows by their minute (BAL-M13-02): what compute_search_purge deletes from 71 h 55 min and
+			// pages on past 72 hours, and compute_search_tickets' open admissions, so neither walks the refunds and
+			// adjustments kept beside them for 90 days; partial, so no call's row pays for it
+			Id: "compute_op_search_start",
+			Sql: `
+				CREATE INDEX compute_op_search_start ON compute_op (start_time) WHERE kind = 6
+			`,
+		},
 	}
 }
