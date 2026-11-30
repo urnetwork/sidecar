@@ -20,7 +20,8 @@
 // check that fails while the signer is down keeps the previous view serving. When the signer's key
 // changes, its first reading included, each root's loop gives up its poll or wait and checks what it
 // serves again with the new key, swapping in the keys that pass; keys that fail leave the old ones
-// serving from their cached signatures.
+// serving from their cached signatures. A signer that answers again after it was down wakes the loop
+// from its backoff the same way, so rows that waited on it apply at once.
 
 package dnsservice
 

@@ -8,8 +8,13 @@
 // on the host's clock. So a dead signer costs an answer nothing but the cache lookup that serves it, and
 // a hung one at most one timeout. While the signer answers, the client reads its key every
 // signer.key_poll_s, and at once, though no sooner than retry_min_ms after its last reading, when the
-// signer answers that it holds another key than the one a call named. Each new key, the first included,
-// closes Changed's channel; a down signer keeps the last key read, since its key is no less known.
+// signer answers that it holds another key than the one a call named. A down signer keeps the last key
+// read, since its key is no less known.
+//
+// Changed's channel closes at each new key, the first included, and also when a signer that was down
+// answers again, so a caller whose check failed meanwhile, a feed loop waiting out its backoff, tries
+// again at once. Either closes only once the key is published and the signer marked up, so a caller
+// woken by it finds the signer usable.
 //
 // Nothing here logs a call or a name. Safe for concurrent use.
 
@@ -62,6 +67,8 @@ type DnsSignerClient struct {
 	key *sidecar.MonitorValue[*dnsSignerKey]
 	// Whether the signer answered the last call or reading.
 	up *sidecar.MonitorValue[bool]
+	// Bumped at a new key or a signer up again, each after both are published: what Changed watches.
+	changes *sidecar.MonitorValue[uint64]
 	// Bumped when a call finds the signer down or holding another key, so the run loop reads the key.
 	wake  *sidecar.MonitorValue[uint64]
 	group sync.WaitGroup
@@ -117,6 +124,7 @@ func NewDnsSignerClient(ctx context.Context, host *sidecar.ServiceHost, settings
 		client:    &http.Client{Transport: transport},
 		key:       sidecar.NewMonitorValue[*dnsSignerKey](nil),
 		up:        sidecar.NewMonitorValue(false),
+		changes:   sidecar.NewMonitorValue[uint64](0),
 		wake:      sidecar.NewMonitorValue[uint64](0),
 	}
 	self.metrics.signerUp.Set(0)
@@ -137,7 +145,7 @@ func (self *DnsSignerClient) Public() crypto.PublicKey {
 }
 
 func (self *DnsSignerClient) Changed() <-chan struct{} {
-	_, changed := self.key.Get()
+	_, changed := self.changes.Get()
 	return changed
 }
 
@@ -155,7 +163,7 @@ func (self *DnsSignerClient) run() {
 	for {
 		_, woken := self.wake.Get()
 		wait := dnsSeconds(self.settings.Signer.KeyPollSeconds)
-		if err := self.readKey(); err != nil {
+		if key, err := self.readKey(); err != nil {
 			if self.ctx.Err() != nil {
 				return
 			}
@@ -165,7 +173,7 @@ func (self *DnsSignerClient) run() {
 			// a signer that failed is tried again at the backoff's end, whatever calls find meanwhile
 			woken = nil
 		} else {
-			self.setUp(true)
+			self.publish(key)
 			backoff = 0
 		}
 		testHookBarrier("dnsservice.signer_client_wait", "")
@@ -184,14 +192,33 @@ func (self *DnsSignerClient) run() {
 	}
 }
 
-// Marks whether the signer answers.
-func (self *DnsSignerClient) setUp(up bool) {
-	if self.up.Set(up) {
-		value := 0.0
-		if up {
-			value = 1
-		}
-		self.metrics.signerUp.Set(value)
+// Marks whether the signer answers, reporting whether that changed.
+func (self *DnsSignerClient) setUp(up bool) bool {
+	if !self.up.Set(up) {
+		return false
+	}
+	value := 0.0
+	if up {
+		value = 1
+	}
+	self.metrics.signerUp.Set(value)
+	return true
+}
+
+// Publishes a reading of the key from a signer that answered: the key when it is new, then the signer
+// as up, and only then, when either changed, Changed's wake, so whoever it wakes finds both.
+func (self *DnsSignerClient) publish(key *dnsSignerKey) {
+	keyChanged := false
+	if current := self.key.Value(); current == nil || current.text != key.text {
+		testHookBarrier("dnsservice.signer_client_key.before", "")
+		self.key.Set(key)
+		self.metrics.signerKeyChanges.Add(1)
+		keyChanged = true
+		testHookBarrier("dnsservice.signer_client_key.after", "")
+	}
+	upChanged := self.setUp(true)
+	if keyChanged || upChanged {
+		self.changes.Update(func(generation uint64) uint64 { return generation + 1 })
 	}
 }
 
@@ -215,42 +242,35 @@ func (self *DnsSignerClient) callContext(ctx context.Context) (context.Context, 
 	}
 }
 
-// One GET /key, keeping the key it reads and closing Changed's channel when it is a new one.
-func (self *DnsSignerClient) readKey() error {
+// One GET /key: the key the signer holds.
+func (self *DnsSignerClient) readKey() (*dnsSignerKey, error) {
 	callCtx, done := self.callContext(self.ctx)
 	defer done()
 	request, err := http.NewRequestWithContext(callCtx, http.MethodGet, dnsSignerBaseUrl+dnsSignerKeyPath, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	response, err := self.client.Do(request)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrDnsSignerUnavailable, err)
+		return nil, fmt.Errorf("%w: %v", ErrDnsSignerUnavailable, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("%w: the key answered %d", ErrDnsSignerUnavailable, response.StatusCode)
+		return nil, fmt.Errorf("%w: the key answered %d", ErrDnsSignerUnavailable, response.StatusCode)
 	}
 	data, err := readDnsSignerBody(response.Body, self.settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	text, err := decodeDnsSignerKeyAnswer(data, self.settings)
 	if err != nil {
-		return err
-	}
-	if current := self.key.Value(); current != nil && current.text == text {
-		return nil
+		return nil, err
 	}
 	public, err := dnsP256PublicKeyFromText(text)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	testHookBarrier("dnsservice.signer_client_key.before", "")
-	self.key.Set(&dnsSignerKey{text: text, public: public})
-	self.metrics.signerKeyChanges.Add(1)
-	testHookBarrier("dnsservice.signer_client_key.after", "")
-	return nil
+	return &dnsSignerKey{text: text, public: public}, nil
 }
 
 // A body read whole under signer.message_max_bytes.

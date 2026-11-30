@@ -250,3 +250,26 @@ func TestDnsZskLocalRefusesWhatMiekgWouldNotSign(t *testing.T) {
 		t.Errorf("the same key under its own flags: %v", err)
 	}
 }
+
+// A call whose context has ended signs nothing and takes nothing from the bucket: a signer whose
+// process ends mid-connection answers no request after.
+func TestDnsZskLocalSignsNothingForAnEndedContext(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	settings.CnameChainMaxCount = 1
+	settings.SignaturesPerSecond = 1
+	local, err := NewDnsZskLocal(signing.zsk, settings, newTestClock(testSigningNow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notAfter := testSigningNow.Add(13 * 24 * time.Hour)
+	rrset := []dns.RR{zskTestRecord(t, "www.net1."+testRoot+" 300 IN A 192.0.2.7")}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if rrsigs, err := local.SignRrsets(ended, DnsSignPurposeAnswer, testRoot, signing.zskRecord, notAfter, [][]dns.RR{rrset}); !errors.Is(err, ErrDnsSignerUnavailable) || rrsigs != nil {
+		t.Errorf("an ended context: %v %v", rrsigs, err)
+	}
+	if _, err := local.SignRrsets(context.Background(), DnsSignPurposeAnswer, testRoot, signing.zskRecord, notAfter, [][]dns.RR{rrset, rrset, rrset, rrset}); err != nil {
+		t.Errorf("the full bucket after: %v", err)
+	}
+}

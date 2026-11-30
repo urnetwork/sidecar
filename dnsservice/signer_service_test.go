@@ -416,3 +416,39 @@ func TestDnsSignerServiceRefusesToRemoveWhatIsNoSocket(t *testing.T) {
 		t.Errorf("the file %q %v", data, err)
 	}
 }
+
+// A signer whose context ends signs nothing more, on a connection it already held as on any other:
+// as a killed signer's process, whose connections die with it.
+func TestDnsSignerServiceSignsNothingOnceItsContextEnds(t *testing.T) {
+	socket := signerTestSocket(t)
+	settings := signerTestSettings(t, socket)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	keys := newEdgeTestKeys(t, edgeTestRoot, clock.Now())
+	host := sidecartest.NewFakeHost(t.Context(), clock, nil, nil, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	service, err := dnsservice.NewDnsSignerService(ctx, host.ServiceHost(), settings, &dnsservice.DnsSignerServiceDeps{Zsk: keys.zsk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	client := signerTestHttp(t, socket)
+	// the connection this keeps open
+	if status, _ := signerTestKey(t, client); status != http.StatusOK {
+		t.Fatalf("key %d", status)
+	}
+	cancel()
+	if service.Ready() {
+		t.Error("ready once its context ended")
+	}
+	body := signerTestBody(t, "answer", keys.zskRecord, keys.window.NotAfter, []dns.RR{signerTestRecord(t, "www.net1."+edgeTestRoot+" 300 IN A 192.0.2.7")})
+	response, err := client.Post("http://dnssigner/sign", "application/json", bytes.NewReader(body))
+	if err == nil {
+		response.Body.Close()
+		if response.StatusCode == http.StatusOK {
+			t.Error("signed once its context ended")
+		}
+	}
+	if signatures := host.Metrics.Value("urnetwork_dnssigner_signatures_total", "answer"); signatures != 0 {
+		t.Errorf("signatures %v", signatures)
+	}
+}

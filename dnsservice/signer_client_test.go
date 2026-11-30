@@ -238,3 +238,36 @@ func TestDnsSignerClientMapsTheSignersAnswers(t *testing.T) {
 		t.Error("an answer of the signer's marked it down")
 	}
 }
+
+// A signer that answers again after it was down closes Changed's channel though its key is the same,
+// with the signer already marked up, so a feed loop waiting out its backoff tries again at once.
+func TestDnsSignerClientWakesChangedWhenTheSignerAnswersAgain(t *testing.T) {
+	socket := signerTestSocket(t)
+	settings := signerTestSettings(t, socket)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	keys := newEdgeTestKeys(t, edgeTestRoot, clock.Now())
+	service, _ := newSignerTestService(t, settings, clock, keys.zsk)
+	client, _, _ := newSignerTestClient(t, settings, clock)
+	awaitSignerUp(t, client, true)
+	service.Close()
+	if _, _, err := signerClientTestSign(t, client, keys, keys.zskRecord); !errors.Is(err, dnsservice.ErrDnsSignerUnavailable) {
+		t.Fatalf("a call to a signer gone: %v", err)
+	}
+	awaitSignerUp(t, client, false)
+	changed := client.Changed()
+	newSignerTestService(t, settings, clock, keys.zsk)
+	retry := clock.Now().Add(time.Duration(settings.Signer.RetryMinMilliseconds) * time.Millisecond)
+	awaitTimerAt(t, clock, retry)
+	clock.AdvanceTo(retry)
+	select {
+	case <-changed:
+	case <-t.Context().Done():
+		t.Fatal("no wake when the signer answered again")
+	}
+	if up, _ := client.Up(); !up {
+		t.Error("woken to a signer still down")
+	}
+	if !keys.zsk.PublicKey.Equal(client.Public()) {
+		t.Error("another key after the signer answered again")
+	}
+}

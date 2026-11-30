@@ -69,8 +69,9 @@ type DnsZskSigner interface {
 	// ErrDnsSignerCapped at its bucket for purpose, ErrDnsSignerUnavailable when it cannot sign with
 	// zsk now, ErrDnsSignerRefused for what it never signs.
 	SignRrsets(ctx context.Context, purpose DnsSignPurpose, root string, zsk *dns.DNSKEY, notAfter time.Time, rrsets [][]dns.RR) ([]*dns.RRSIG, error)
-	// A channel that closes at the next change of Public's key, its first reading included. Take it
-	// immediately before reading Public, as a monitor's subscribe goes.
+	// A channel that closes at the next change of Public's key, its first reading included, and, for a
+	// signer that can go down, when it answers again, so a caller whose check failed meanwhile tries
+	// again. Take it immediately before reading Public, as a monitor's subscribe goes.
 	Changed() <-chan struct{}
 }
 
@@ -138,6 +139,10 @@ func (self *DnsZskLocal) Changed() <-chan struct{} {
 }
 
 func (self *DnsZskLocal) SignRrsets(ctx context.Context, purpose DnsSignPurpose, root string, zsk *dns.DNSKEY, notAfter time.Time, rrsets [][]dns.RR) ([]*dns.RRSIG, error) {
+	// a call whose caller, or whose signer's process, has ended signs nothing
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDnsSignerUnavailable, err)
+	}
 	keyTag, err := self.admit(purpose, root, zsk, rrsets)
 	if err != nil {
 		return nil, err

@@ -198,9 +198,9 @@ func (self *DnsSignerService) handler() http.Handler {
 	return mux
 }
 
-// GET /key: the ZSK's public key, or 503 with none.
+// GET /key: the ZSK's public key, or 503 with none or once the signer has ended.
 func (self *DnsSignerService) serveKey(writer http.ResponseWriter, request *http.Request) {
-	if self.local == nil {
+	if self.local == nil || request.Context().Err() != nil {
 		http.Error(writer, "no key", http.StatusServiceUnavailable)
 		return
 	}
@@ -246,6 +246,10 @@ func (self *DnsSignerService) serveSign(writer http.ResponseWriter, request *htt
 		return
 	case errors.Is(err, ErrDnsSignerRefused):
 		answer(http.StatusForbidden, dnsSignerResultRefused, err.Error())
+		return
+	case errors.Is(err, ErrDnsSignerUnavailable):
+		// the signer has ended under the request
+		answer(http.StatusServiceUnavailable, dnsSignerResultUnavailable, "the signer has ended")
 		return
 	case err != nil:
 		answer(http.StatusInternalServerError, dnsSignerResultFailed, "the key did not sign")
