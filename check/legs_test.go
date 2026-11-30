@@ -162,10 +162,18 @@ func defaultBuildLegs() []*buildLeg {
 		deviceLeg("gomobile macos/amd64 extension binding step", "ios", "amd64", gomobileMacosTag),
 		deviceLeg("gomobile macos/amd64 extension compile", "darwin", "amd64"),
 
-		// §4.7's page Worker leg, over the root and protocol, which §18.10's main imports
+		// §4.7's page Worker leg, over the root and protocol, which §18.10's main imports; the extension's Worker keeps
+		// it from M13a
 		{
 			name: "sidecar_http js/wasm", moduleName: ".", goos: "js", goarch: "wasm",
 			tags:     []string{sidecarHttpTag},
+			patterns: []string{".", "./protocol", "./protocol/bridge"}, class: classClient, ships: true,
+		},
+		// from M13a, ur.io's page Worker's leg, over the same packages: the apps' leg of the root with its compute
+		// families and the full connect client, the server engines' hosts left out (§18.10; owner decision 794)
+		{
+			name: sidecarPageLegName, moduleName: ".", goos: "js", goarch: "wasm",
+			tags:     []string{sidecarPageTag},
 			patterns: []string{".", "./protocol", "./protocol/bridge"}, class: classClient, ships: true,
 		},
 

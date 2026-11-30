@@ -122,3 +122,7 @@ replace github.com/mjl-/mox => ../third_party/mox
 replace github.com/google/go-tdx-guest => ../third_party/go-tdx-guest
 
 replace github.com/google/go-sev-guest => ../third_party/go-sev-guest
+
+// The vendored copy of rrule-go v1.8.2, which sidecar's root expands calendars' recurrences with, repeated as the
+// forks above are (third_party/rrule-go/URNETWORK.md, QD-1469).
+replace github.com/teambition/rrule-go => ../third_party/rrule-go
