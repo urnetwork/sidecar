@@ -673,6 +673,8 @@ barrier mail.group.ref.write.before mail_ingest_group.go
 barrier mail.imap.uids.after mail_imap_uid.go
 barrier mail.imap.uids.before mail_imap_uid.go
 barrier mail.imap.validity mail_imap_uid.go
+barrier mail.inbox.flags.after mail_inbox.go
+barrier mail.inbox.flags.before mail_inbox.go
 barrier mail.index.write.after mail_index_segment.go
 barrier mail.index.write.before mail_index_segment.go
 barrier mail.ingest.consume.after mail_ingest.go
