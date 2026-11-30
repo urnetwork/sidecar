@@ -10,7 +10,9 @@
 //	        (egress_unavailable), closed, until it builds one as urBridgeHost.NewBridgeLink builds a route's: the exit
 //	        the selector resolves to, a fixed window of one window client to it, in ProvideMode_Network, its
 //	        WindowDelegation signed by the Sidecar, which signs only for a target its bridge compile links to, and the
-//	        compile links no compute policy's exit (question exit-own-addresses-egress-exit-link-delegation)
+//	        compile links no compute policy's exit yet. QD-1478 (question exit-own-addresses-egress-exit-link-delegation)
+//	        has the compile resolve the compute block's exit selectors into links of their own and the daemon build each
+//	        followed network's bridge when its follower stands; the fix track egress-exit-link builds that and this link
 //	exit    this host's side of the same ask: the Sidecar's exit component (sidecar.ExitAddressesComponent), which
 //	        answers a device its compile lets exit through this host with the addresses the OS lists for this host's
 //	        interfaces (urExitInterfaceAddresses) and the public address api saw it come from
@@ -28,7 +30,8 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// What OpenExit answers while no link to a policy's exit is built here.
+// What OpenExit answers while no link to a policy's exit is built here (QD-1478), which the egress refuses as
+// egress_unavailable.
 var errUrFetchExitLinkUnbuilt = errors.New("no link to the policy's exit is built on this device yet")
 
 // The daemon's sidecar.SidecarEgressExitDialer over one network's Sidecar (the file's dialer row). Safe for concurrent
@@ -39,7 +42,9 @@ type urFetchExitDialer struct {
 
 var _ sidecar.SidecarEgressExitDialer = (*urFetchExitDialer)(nil)
 
-// Refused, closed, while no link to a policy's exit is built (the file's dialer row).
+// Refused egress_unavailable, closed, until the fix track egress-exit-link builds the link QD-1478 decides: the bridge
+// compile's links to the compute block's exits, the daemon's bridge at each follower, and this window client to the
+// exit the selector resolves to (the file's dialer row).
 func (self *urFetchExitDialer) OpenExit(ctx context.Context, selector string, receive connect.ReceivePacketFunction) (sidecar.SidecarEgressLink, error) {
 	return nil, errUrFetchExitLinkUnbuilt
 }
