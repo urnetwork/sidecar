@@ -1,9 +1,9 @@
-// LSTN-M13-06: the listeners rule (DESIGN-COMPUTE §26.6, §26.7; listeners_acl.go): the implicit fragment compiled only
-// once the feature is on, the implicit document's golden unchanged; the document's listeners block parsed, narrowing
-// only, compiled under the feature and read by ListenersPublish; ListenerReach over a matrix of sources, hosts and
-// narrowed rules, the contract gate's reach counting it and MayDial not; and ListenerGrantsReach for an egress-none
-// enclave's tag. Pure, on every leg; Team's starting document's rule is listeners_team_start_test.go's, on the legs
-// Team's documents are tested on.
+// LSTN-M13-06: the listeners rule (DESIGN-COMPUTE §26.6, §26.7; acl_compute_listeners.go): the implicit fragment
+// compiled only once the feature is on, the implicit document's golden unchanged; the document's listeners block parsed,
+// narrowing only, compiled under the feature and read by ListenersPublish; ListenerReach over a matrix of sources, hosts
+// and narrowed rules, the contract gate's reach counting it and MayDial not; and ListenerGrantsReach for an egress-none
+// enclave's tag. Pure, on every leg; Team's starting document's rule is acl_team_start_listeners_test.go's, on the
+// legs Team's documents are tested on.
 
 package sidecar
 

@@ -370,8 +370,9 @@ type AclLocalPolicy struct {
 	// Whether the document's evidenceDefault admits channel auto (DESIGN-COMPUTE §27.10): true where the document wrote
 	// none, the implicit document's included, else only where it names auto. Rows' evidence_default never says it.
 	EvidenceDefaultAuto bool
-	// The document's listeners block as compiled under the listeners feature (DESIGN-COMPUTE §26.6; listeners_acl.go),
-	// nil with none or no document, every subject publishing: what AclState.ListenersPublish reads. It enters no row.
+	// The document's listeners block as compiled under the listeners feature (DESIGN-COMPUTE §26.6;
+	// acl_compute_listeners.go), nil with none or no document, every subject publishing: what
+	// AclState.ListenersPublish reads. It enters no row.
 	Listeners *AclListenersPolicy
 }
 

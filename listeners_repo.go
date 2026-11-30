@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The network's listeners repo and its creation (DESIGN-COMPUTE §26.6, D-LSTN-3, Q-LSTN-3; LSTN-M13-05), the team
 // directory's shape (config_directory.go, D-TEAM-28) in every network, personal or Team:
@@ -16,7 +16,8 @@
 //	          refuses
 //
 // Who reads and writes it is acl_evs.go's (its kind default), what its files hold is listeners_file.go's, and who
-// publishes and when is the publisher's (LSTN-M13-10), which calls FileListenersRepo before its first write.
+// publishes and when is the publisher's (LSTN-M13-10), which calls FileListenersRepo before its first write: a host's
+// compute component, so this file is off the page Worker (DESIGN-COMPUTE §15.4) and off the forwarding role's legs.
 //
 // Nothing here creates, derives or unwraps a key.
 

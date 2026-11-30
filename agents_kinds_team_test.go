@@ -56,7 +56,7 @@ func TestAclTeamStartFeatureBlocks(t *testing.T) {
 		t.Fatalf("agent_repos' rule: %+v", deposit)
 	}
 	// every feature but agent_repos, compute_policy and listeners, whose blocks acl_compute_resources_test.go and
-	// listeners_acl_test.go hold, adds nothing
+	// acl_compute_listeners_test.go hold, adds nothing
 	if !bytes.Equal(AclTeamStartDocumentFor(AuthFeatureEnclaves), off) {
 		t.Fatal("a feature with no block changed the document")
 	}

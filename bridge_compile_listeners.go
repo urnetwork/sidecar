@@ -11,7 +11,8 @@
 // rule gives no row while none stands (BridgeCompileLocal.ListenersNetworkAck nil), and where one stands only within a
 // new version's grace its rows expire at the grace's end, so no release opens reach by itself (Q-LSTN-8).
 //
-// On every leg, the ios_extension legs' included, as the compile is: no connect import, no clock.
+// On every leg, the ios_extension legs' and the page Worker's included, as the compile is, so its name is the compile's
+// rather than listeners_', which check/'s compute rule keeps off the page Worker: no connect import, no clock.
 
 package sidecar
 

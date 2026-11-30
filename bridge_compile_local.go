@@ -62,7 +62,7 @@ type BridgeCompileLocal struct {
 	// The share seal's limits a share's tables are opened to; nil is DefaultBridgeShareSettings.
 	ShareSettings *BridgeShareSettings
 	// The network's acknowledgment of listeners:publish (DESIGN-COMPUTE §26.6; ComputeNetworkDisclosures.Stands),
-	// which the implicit document's listeners rule admits under alone (listeners_compile.go): nil while none stands, so
+	// which the implicit document's listeners rule admits under alone (bridge_compile_listeners.go): nil while none stands, so
 	// that rule gives no row.
 	ListenersNetworkAck *BridgeListenersNetworkAck
 	// Whether the compile also answers every advertiser's subnet routes in force (BridgeCompiled.ServedRoutes), which

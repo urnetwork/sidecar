@@ -97,7 +97,7 @@ type AclPolicy struct {
 	// switch and cap and budgets compile into rows under the network's compute_policy feature, and a head naming it
 	// while that feature is off does not compile (acl_compute_block_compile.go); the rest stays on devices.
 	Compute *AclComputeBlock
-	// DESIGN-COMPUTE §26.6's listeners block (listeners_acl.go), nil without one, every subject publishing: the subjects
+	// DESIGN-COMPUTE §26.6's listeners block (acl_compute_listeners.go), nil without one, every subject publishing: the subjects
 	// whose devices publish their listeners, which compile under the network's listeners feature into the local policy
 	// alone, since every reader holds the sealed policy.
 	Listeners *AclListenersBlock

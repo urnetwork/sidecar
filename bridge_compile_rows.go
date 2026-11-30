@@ -12,7 +12,7 @@
 //	           listener, or one the device role would refuse, is void here and alarms map_refused
 //	served     S's routes in force, an exposed prefix read into the block, a withdrawn one until its drain's end
 //	subjects   each sidecar that reaches S, its member, tag, client ids and dial, route, exit and listener rows (the
-//	           listeners rule's, listeners_compile.go, with its own overlay addresses beside them), one a rule and
+//	           listeners rule's, bridge_compile_listeners.go, with its own overlay addresses beside them), one a rule and
 //	           port range, ports and prefixes from AclLocalPolicy or an activated grant's sealed detail (a dial
 //	           grant's ports at S, a route grant's prefixes and ports: bridge_compile_grants.go, whose detail that
 //	           does not open here waits or alarms alike for both); a port-limited rule whose ports the device cannot
@@ -60,7 +60,7 @@ type bridgeCompileReach struct {
 	// via[X]: the rules by which S routes or exits through X
 	viaRoute []AclReachRule
 	viaExit  []AclReachRule
-	// the listeners rule's rules by which X reaches S's listed entries (listeners_compile.go)
+	// the listeners rule's rules by which X reaches S's listed entries (bridge_compile_listeners.go)
 	listener []AclReachRule
 }
 

@@ -1,4 +1,4 @@
-// LSTN-M13-07's compile (listeners_compile.go): a document's listener grant fills each subject's listener rows, its ports
+// LSTN-M13-07's compile (bridge_compile_listeners.go): a document's listener grant fills each subject's listener rows, its ports
 // the device's, with the subject's own overlay addresses beside them, and a document without one fills none; and the
 // implicit document's rule gives rows only while the network's acknowledgment of listeners:publish stands, expiring at a
 // grace's end. On every leg, as the compile is.

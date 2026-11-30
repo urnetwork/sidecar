@@ -6,16 +6,16 @@
 //	          document, where untagged sources already reach every entry by DESIGN's allow-all (rule 4). It compiles
 //	          into rows once the feature is on, unconditionally, so every reader compiles the same rows from one head
 //	          (CONTRACTS C-33); the host's hook admits a flow by it only while the network's acknowledgment of
-//	          listeners:publish stands (listeners_compile.go), so no release opens reach by itself (Q-LSTN-8)
+//	          listeners:publish stands (bridge_compile_listeners.go), so no release opens reach by itself (Q-LSTN-8)
 //	start     Team's starting document, the template of every new document, gives every client the rule
 //	          (acl_team_start.hujson's listeners block); a saved document never gains it by a release
 //	block     the document's listeners block, {"publish": [<subjects>]}: every subject publishes where it is absent,
 //	          and it only narrows, refused before the feature's base (aclCompiler.compileListenersBlock). It enters no
 //	          row, since every reader holds the sealed policy: AclLocalPolicy.Listeners, which ListenersPublish reads
 //	reach     ListenerReach: the rules by which a source holds listener reach on a host, every port where a rule names
-//	          none, for the bridge compile (listeners_compile.go) and the badges; and the contract gate's reach counts
-//	          them (listenerRuleReaching), so a source the rule names holds the data-class contract to the host, whose
-//	          hook checks the port, as any rule with ports (§8.6, §8.10)
+//	          none, for the bridge compile (bridge_compile_listeners.go) and the badges; and the contract gate's
+//	          reach counts them (listenerRuleReaching), so a source the rule names holds the data-class contract to
+//	          the host, whose hook checks the port, as any rule with ports (§8.6, §8.10)
 //	enclave   ListenerGrantsReach: whether any listener grant lets a subject dial another device's services, HARN's
 //	          §7.8 reading that an egress-none enclave a listener grant lets dial reaches out
 //
@@ -23,7 +23,10 @@
 // listeners text state (LSTN-M13-13, CTRUST). Nothing here decides delivery: rule 0's listeners, forwards, shared ports
 // and a share's source are the hook's refusals (LSTN-M13-07).
 //
-// Pure, on every leg: root Id, no connect type, no clock. Nothing here creates, derives or unwraps a key.
+// Pure, on every leg: root Id, no connect type, no clock. It is the ACL engine's, in acl_compute_'s family rather than
+// listeners_', since every reader, the page Worker's sidecar_http leg among them, compiles the same rows from one head
+// (C-33) and implements the feature alike, where check/'s compute rule keeps listeners_ files off that leg. Nothing here
+// creates, derives or unwraps a key.
 
 package sidecar
 
@@ -42,7 +45,7 @@ import (
 var listenersImplicitFragment []byte
 
 // The implicit fragment's one rule's id, which the host's hook holds to the network's acknowledgment
-// (listeners_compile.go): its first grant, as aclImplicitFeatureRules numbers it.
+// (bridge_compile_listeners.go): its first grant, as aclImplicitFeatureRules numbers it.
 func ListenersImplicitRuleId() Id {
 	return aclImplicitFeatureRuleId(AuthFeatureListeners, 0)
 }
