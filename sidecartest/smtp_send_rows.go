@@ -33,8 +33,10 @@ package sidecartest
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -142,13 +144,11 @@ func RunS6NoUnauthenticatedMx(t testing.TB, newWorld SmtpSendWorldMaker) {
 	if outcome := result.Domains[0]; outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || outcome.TlsLevel != sidecar.SmtpTlsLevelUnreached {
 		t.Errorf("outcome %+v", outcome)
 	}
-	for _, event := range mx.Events() {
-		if event.Secure {
-			t.Errorf("the MX saw %q inside TLS", event.Command)
-		}
+	if err := CheckS6StoppedMx(mx, false); err != nil {
+		t.Error(err)
 	}
-	if len(mx.Transactions()) != 0 || len(world.Mailbox.Dsns()) != 1 {
-		t.Errorf("%d transactions, %d DSNs", len(mx.Transactions()), len(world.Mailbox.Dsns()))
+	if len(world.Mailbox.Dsns()) != 1 {
+		t.Errorf("%d DSNs, want one", len(world.Mailbox.Dsns()))
 	}
 }
 
@@ -168,14 +168,40 @@ func RunS6TooLargeForTheNonChunkingDomainAlone(t testing.TB, newWorld SmtpSendWo
 	if result.Domains[0].Outcome != sidecar.SmtpOutcomeSent || result.Domains[1].Outcome != sidecar.SmtpOutcomeTooLarge || result.Domains[1].CapByteCount != 2*1024 {
 		t.Errorf("outcomes %+v %+v", result.Domains[0], result.Domains[1])
 	}
-	if len(mx.Transactions()) != 1 || len(dataMx.Transactions()) != 0 {
-		t.Errorf("%d and %d transactions", len(mx.Transactions()), len(dataMx.Transactions()))
+	if len(mx.Transactions()) != 1 {
+		t.Errorf("the CHUNKING MX took %d transactions", len(mx.Transactions()))
 	}
-	for _, event := range dataMx.Events() {
-		if event.Secure && !strings.HasPrefix(event.Command, "EHLO") {
-			t.Errorf("the DATA MX saw %q", event.Command)
+	if err := CheckS6StoppedMx(dataMx, true); err != nil {
+		t.Error(err)
+	}
+}
+
+// Checks the MX's own command tape. A refused connection reached STARTTLS. The authenticated
+// DATA MX also reached its secure EHLO, where it advertised its capabilities.
+func CheckS6StoppedMx(mx *ScriptedMx, secureEhlo bool) error {
+	if mx.Connections() != 1 || len(mx.Transactions()) != 0 {
+		return fmt.Errorf("the MX saw %d connections and %d transactions, want one connection and no transaction", mx.Connections(), len(mx.Transactions()))
+	}
+	var plain, secure []string
+	for _, event := range mx.Events() {
+		if !event.Accepted {
+			return fmt.Errorf("the MX tape includes an unexpected rejected command")
+		}
+		verb, _, _ := strings.Cut(event.Command, " ")
+		if event.Secure {
+			secure = append(secure, verb)
+		} else {
+			plain = append(plain, verb)
 		}
 	}
+	var wantSecure []string
+	if secureEhlo {
+		wantSecure = []string{"EHLO"}
+	}
+	if !slices.Equal(plain, []string{"EHLO", "STARTTLS"}) || !slices.Equal(secure, wantSecure) {
+		return fmt.Errorf("the MX tape has plaintext commands %v and secure commands %v, want EHLO and STARTTLS then %v", plain, secure, wantSecure)
+	}
+	return nil
 }
 
 // FS-123 from a desktop: Check before any session knows no mode; the send delivers to the CHUNKING domain and is

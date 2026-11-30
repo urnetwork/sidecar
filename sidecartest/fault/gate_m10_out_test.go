@@ -36,10 +36,9 @@ var (
 // until its owner names the FI its row checks. The gate's command reads them fail; this list only keeps the merge's run
 // below to new failures. A case here that reads written is logged, to come off the list.
 var gateM10OutKnownFailing = map[string]string{
-	"FS-99's cards": "RECORD-M10-06",
-	"FS-107":        "SEARCH-M10-36",
-	"FS-108":        "SEARCH-M10-36",
-	"FS-111":        "SEARCH-M10-37",
+	"FS-107": "SEARCH-M10-36",
+	"FS-108": "SEARCH-M10-36",
+	"FS-111": "SEARCH-M10-37",
 }
 
 // M10's written item: its reason and outcome on the last two lines, failing the run only when a case fails. Without the

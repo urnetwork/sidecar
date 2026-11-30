@@ -211,6 +211,9 @@ func NewM10World(t testing.TB, net *sidecartest.Net, settings *M10WorldSettings)
 	mailSettings.NetworkId = sidecar.NewId()
 	mailSettings.Stores = settings.Stores
 	mailSettings.EvsAnswered = self.answered
+	if purge == "on" {
+		mailSettings.purge = &mailboxPurge{changed: make(chan struct{})}
+	}
 	// the format2 gate lists the network before any engine reads it; MailWorld then opens evs and mxedge beside it
 	gates := fmt.Sprintf("sidecar:\n  format2: {enabled: true, networks: [%q], percent: 0, purge: %q, drop: %q}\n", connect.Id(mailSettings.NetworkId).String(), purge, drop)
 	if err := host.Gates.Set(gates); err != nil {

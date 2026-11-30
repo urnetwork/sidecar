@@ -21,12 +21,16 @@ func repositoryTop(t *testing.T) string {
 	return top
 }
 
-// The fixture's legs: the table's own darwin/arm64, js/wasm and windows/amd64, narrowed to the fixture
-// package under its tag.
+// The table's runners narrowed to the fixture package. The native runner builds
+// for the host running this test.
 func fixtureLegs(names ...string) []*Leg {
 	legs := []*Leg{}
 	for _, leg := range LegsNamed(DefaultLegs(), names...) {
 		copied := *leg
+		if copied.Runner == RunnerNative {
+			copied.Goos, copied.Goarch = runtime.GOOS, runtime.GOARCH
+			copied.Name = "tests " + copied.Goos + "/" + copied.Goarch
+		}
 		copied.Packages = []string{"./sidecartest/legs/fixture"}
 		copied.Tags = append(slices.Clone(leg.Tags), "sidecar_legs_fixture")
 		legs = append(legs, &copied)
