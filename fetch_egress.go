@@ -14,14 +14,18 @@
 //	           Sidecar's api, its provider found by ProviderSpec{BestAvailable} or pinned by id, never more than one at
 //	           once (fetch_egress_connect.go); under exits, a bridge link to the policy's exit, which the host builds
 //	           (SidecarEgressExitDialer), since the root may import no device/. A window is ready once its link names
-//	           its exit, within EgressWindowOpenTimeout
+//	           its exit, within EgressWindowOpenTimeout, and under exits once that exit has answered its own addresses
+//	           on the link besides (exit_addresses.go's EXIT_ADDRESSES), within EgressExitAddressesTimeout
 //	names      Resolve looks a name up through the window's own DoH (the Tun's DohCache), its local paths and plain
 //	           DNS off, so neither the device's resolver nor its network learns the name; a name under the network's
 //	           private suffixes is refused before any lookup leaves
 //	addresses  every answer passes EgressAddressCheck or the whole answer is refused (fetch_address.go): connect's
 //	           public check as an auto egress enforces it, the network's overlay blocks and routed subnets, and under
-//	           exits the exit's own addresses; exits are refused egress_exit_unknown while those are unknown, and every
-//	           session egress_network_unknown while the network's addresses or private names are
+//	           exits the exit's own addresses, its interface addresses and the public address it is reached by, as the
+//	           exit answered them once its link opened, held for the session's life, so a public address of the exit's
+//	           that hairpins to its own services is refused like its LAN ones; an exits session the exit does not
+//	           answer is refused egress_exit_unknown and its window closed before anything leaves by it, and every
+//	           session egress_network_unknown while the network's addresses or private names are unknown
 //	dials      DialPinned dials only addresses that pass the check, on a port EgressPortAllowed passes, by the Tun's
 //	           DialResolvedContext, so no second lookup can rebind it; a redirect's hop is resolved and dialed again by
 //	           its caller through the same session, so it is checked again
@@ -90,11 +94,13 @@ type SidecarEgressLinks interface {
 // Under exits, the host's bridge links to the policy's exit (§22.4's Path row): cli/cmd_fetch_egress.go's in the
 // desktop daemon, CSURF's sdk host's in the apps. Implementations are safe for concurrent use.
 type SidecarEgressExitDialer interface {
-	// The exit's own addresses for selector, a tag: or sidecar: selector as the policy writes it, and whether they are
-	// known: a session under exits is refused while they are not.
-	ExitAddresses(selector string) ([]netip.Addr, bool)
-	// A link to the exit selector names, which must return promptly, as SidecarEgressLinks.OpenLink.
+	// A link to the exit selector names, a tag: or sidecar: selector as the policy writes it, which must return
+	// promptly, as SidecarEgressLinks.OpenLink.
 	OpenExit(ctx context.Context, selector string, receive connect.ReceivePacketFunction) (SidecarEgressLink, error)
+	// The own addresses of the exit link reached, as that exit answered them on the link (EXIT_ADDRESSES, which
+	// Sidecar.SidecarEgressExitAddresses asks), and whether it answered: asked once link names its exit, it returns
+	// once ctx ends at the latest. A session under exits is refused egress_exit_unknown while they are not known.
+	ExitAddresses(ctx context.Context, link SidecarEgressLink) ([]netip.Addr, bool)
 }
 
 // The network's addresses and names beyond connect's list (§22.4's Address checks row), read as each session opens.
@@ -343,17 +349,19 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 		if dialer == nil {
 			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "exits has no host dialer on this device")
 		}
-		exitAddrs, known := dialer.ExitAddresses(args.Exit)
-		if !known {
-			return nil, sidecarEgressRefusal(SidecarEgressCodeExitUnknown, nil, "the exit's own addresses are not known")
-		}
-		check.ExitAddresses = slices.Clone(exitAddrs)
 		window, err := self.openWindow(ctx, func(windowCtx context.Context, receive connect.ReceivePacketFunction) (SidecarEgressLink, error) {
 			return dialer.OpenExit(windowCtx, args.Exit, receive)
 		})
 		if err != nil {
 			return nil, err
 		}
+		exitAddrs, err := self.exitAddresses(ctx, dialer, window)
+		if err != nil {
+			// nothing has left by the window: no lookup or dial runs before the session is returned
+			window.close()
+			return nil, err
+		}
+		check.ExitAddresses = exitAddrs
 		session.window = window
 		return session, nil
 	}
@@ -446,6 +454,32 @@ func (self *SidecarEgress) openWindow(ctx context.Context, openLink func(windowC
 		return nil, err
 	}
 	return window, nil
+}
+
+// The own addresses of the exit window's link named, as the exit answered them through dialer (exit_addresses.go),
+// asked within EgressExitAddressesTimeout of the egress's clock, the caller's ctx and the window's life: refused
+// egress_exit_unknown where the exit did not answer them, so the check could not refuse them; a caller that ended first
+// is a timeout, and an egress that closed first unavailable, as waitExit's are.
+func (self *SidecarEgress) exitAddresses(ctx context.Context, dialer SidecarEgressExitDialer, window *sidecarEgressWindow) ([]netip.Addr, error) {
+	askCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.clock.AfterFunc(self.settings.EgressExitAddressesTimeout, cancel)
+	defer stop()
+	stopWindow := context.AfterFunc(window.ctx, cancel)
+	defer stopWindow()
+	testHookBarrier("fetch_egress.exit_addresses.before", "")
+	exitAddrs, known := dialer.ExitAddresses(askCtx, window.link)
+	testHookBarrier("fetch_egress.exit_addresses.after", "")
+	if !known {
+		switch {
+		case window.ctx.Err() != nil:
+			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the egress closed before the exit answered its own addresses")
+		case ctx.Err() != nil:
+			return nil, sidecarEgressRefusal(SidecarEgressCodeTimeout, ctx.Err(), "the caller ended before the exit answered its own addresses")
+		}
+		return nil, sidecarEgressRefusal(SidecarEgressCodeExitUnknown, nil, "the exit did not answer its own addresses")
+	}
+	return slices.Clone(exitAddrs), nil
 }
 
 // Waits for window's link to name its exit.

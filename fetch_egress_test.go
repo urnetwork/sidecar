@@ -703,96 +703,203 @@ func TestEgressNoDirectFallback(t *testing.T) {
 	}
 }
 
-// exits needs the host's dialer, and the exit's own addresses before anything opens: with no dialer it is unavailable,
-// with the addresses unknown it is egress_exit_unknown and the dialer opens nothing, and with them known the session
-// leaves by the dialer's link and refuses those addresses.
+// exits needs the host's dialer and a policy naming the exit: with no dialer, or no exit named, it is unavailable and
+// nothing opens.
 func TestEgressExitsUnavailableWithoutDialer(t *testing.T) {
 	world := newTestEgressWorld(t)
-	exitAddr := netip.MustParseAddr("203.0.113.200")
-	world.site("exit-host.example", exitAddr, "the exit's own page")
-	world.site("page.example", netip.MustParseAddr("192.0.2.80"), "a page")
 	args := &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressExits, Exit: "tag:exit"}
 	if _, err := world.egress(nil, nil).Session(context.Background(), args); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeUnavailable {
 		t.Errorf("exits with no dialer: %v", err)
 	}
-	dialer := &testEgressExitDialer{world: world, exitId: sidecar.NewId()}
+	dialer := newTestEgressExitDialer(world)
 	egress := world.egress(nil, dialer)
-	if _, err := egress.Session(context.Background(), args); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeExitUnknown {
-		t.Errorf("exits with the exit's addresses unknown: %v", err)
-	}
-	if dialer.openCount() != 0 {
-		t.Errorf("an exit unknown opened %d links", dialer.openCount())
-	}
 	if _, err := egress.Session(context.Background(), &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressExits}); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeUnavailable {
 		t.Errorf("exits naming no exit: %v", err)
 	}
-	dialer.setAddresses([]netip.Addr{exitAddr})
-	session, err := egress.Session(context.Background(), args)
+	if dialer.openCount() != 0 || len(world.links.askedArgs()) != 0 {
+		t.Errorf("a refused exits session opened %d exit links and %d auto links", dialer.openCount(), len(world.links.askedArgs()))
+	}
+}
+
+// The exit's own addresses come from the exit, on the link: where it has not answered them the session is
+// egress_exit_unknown, the link the dialer opened is closed, and nothing left by it; and where the answer does not come
+// within EgressExitAddressesTimeout on the egress's clock, the same.
+func TestEgressExitUnansweredIsExitUnknown(t *testing.T) {
+	world := newTestEgressWorld(t)
+	world.site("page.example", netip.MustParseAddr("192.0.2.80"), "a page")
+	args := &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressExits, Exit: "tag:exit"}
+	dialer := newTestEgressExitDialer(world)
+	egress := world.egress(nil, dialer)
+	if _, err := egress.Session(context.Background(), args); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeExitUnknown {
+		t.Errorf("an exit that did not answer: %v", err)
+	}
+	links := dialer.openedLinks()
+	if len(links) != 1 || !links[0].isClosed() || dialer.selector() != "tag:exit" {
+		t.Fatalf("the exit's link: %d opened for %q", len(links), dialer.selector())
+	}
+	if asked := dialer.askedLinks(); len(asked) != 1 || asked[0] != sidecar.SidecarEgressLink(links[0]) {
+		t.Errorf("the exit's addresses were asked of %v, not the link the dialer opened", asked)
+	}
+	if dials := world.exitDials(); len(dials) != 0 {
+		t.Errorf("an unanswered exit dialed %v", dials)
+	}
+
+	// an exit that never answers: the ask ends at the egress's bound, on its clock
+	waiting := newTestEgressExitDialer(world)
+	waiting.wait = make(chan struct{})
+	refused := make(chan error, 1)
+	go func() {
+		_, err := world.egress(nil, waiting).Session(context.Background(), args)
+		refused <- err
+	}()
+	select {
+	case <-waiting.wait:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the exit's addresses were never asked")
+	}
+	world.clock.Advance(sidecar.DefaultFetchSettings().EgressExitAddressesTimeout)
+	select {
+	case err := <-refused:
+		if sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeExitUnknown {
+			t.Errorf("an exit that answered nothing within the bound: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the session did not end at the bound")
+	}
+	if links := waiting.openedLinks(); len(links) != 1 || !links[0].isClosed() {
+		t.Errorf("the waiting exit's link was left open")
+	}
+}
+
+// An exits session refuses, for its life, every address the exit answered as its own: its interface addresses, IPv4 and
+// IPv6, and the public address it is reached by, which hairpins to the exit host's own service (the fake web's site at
+// that address stands for it) though connect's public check passes it; by name, as a literal and v4-mapped, and at the
+// pinned dial, with nothing dialed there. Every other address leaves by the exit's link.
+func TestEgressExitOwnAddressesRefused(t *testing.T) {
+	world := newTestEgressWorld(t)
+	hairpin := netip.MustParseAddr("203.0.113.7")
+	lan := netip.MustParseAddr("198.51.100.23")
+	lanIpv6 := netip.MustParseAddr("2001:db8::23")
+	world.site("exit-home.example", hairpin, "the exit host's own service")
+	world.site("exit-lan.example", lan, "the exit host's other address")
+	world.site("page.example", netip.MustParseAddr("192.0.2.80"), "a page")
+	dialer := newTestEgressExitDialer(world)
+	dialer.answer([]netip.Addr{lan, lanIpv6, hairpin})
+	session, err := world.egress(nil, dialer).Session(context.Background(), &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressExits, Exit: "sidecar:exit-host"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	if dialer.openCount() != 1 || dialer.selector() != "tag:exit" || session.Mode() != sidecar.AclComputeEgressExits {
-		t.Fatalf("the exit's link: %d opened for %q", dialer.openCount(), dialer.selector())
+	if session.Mode() != sidecar.AclComputeEgressExits || dialer.openCount() != 1 {
+		t.Fatalf("the session: %v over %d links", session.Mode(), dialer.openCount())
 	}
-	if _, err := session.Resolve(context.Background(), "exit-host.example"); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeAddressRefused {
-		t.Errorf("the exit's own address: %v", err)
+	if !slices.Equal(session.Check().ExitAddresses, []netip.Addr{lan, lanIpv6, hairpin}) {
+		t.Errorf("the session's check holds %v", session.Check().ExitAddresses)
+	}
+	for _, host := range []string{"exit-home.example", "exit-lan.example", hairpin.String(), "::ffff:" + hairpin.String(), lanIpv6.String()} {
+		if _, err := session.Resolve(context.Background(), host); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeAddressRefused {
+			t.Errorf("the exit's own %s: %v", host, err)
+		}
+	}
+	if _, err := session.DialPinned(context.Background(), "exit-home.example", 443, []netip.Addr{hairpin}); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeAddressRefused {
+		t.Errorf("a pinned dial to the exit's public address: %v", err)
+	}
+	if _, err := world.client(session).Get("https://exit-home.example/"); err == nil {
+		t.Errorf("a GET reached the exit's own service by its public address")
 	}
 	response, err := world.client(session).Get("https://page.example/")
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Errorf("a page through the exit: %d", response.StatusCode)
+	if response.StatusCode != http.StatusOK || string(body) != "a page" {
+		t.Errorf("a page through the exit: %d %q", response.StatusCode, body)
+	}
+	for _, dial := range world.exitDials() {
+		if strings.Contains(dial, hairpin.String()) || strings.Contains(dial, lan.String()) {
+			t.Errorf("the exit dialed its own address: %s", dial)
+		}
 	}
 	if asked := world.links.askedArgs(); len(asked) != 0 {
 		t.Errorf("exits opened an auto link")
 	}
 }
 
-// The host's exit dialer, over the world's in-process exit.
+// The host's exit dialer, over the world's in-process exit: each link it opens is an exit of the world, and the exit's
+// own addresses are what the test has it answer, or nothing.
 type testEgressExitDialer struct {
-	world  *testEgressWorld
-	exitId sidecar.Id
+	world *testEgressWorld
 
 	stateLock sync.Mutex
 	addresses []netip.Addr
-	known     bool
-	opened    int
-	asked     string
+	answered  bool
+	// set before use: closed at the first ask, which then waits for its ctx
+	wait     chan struct{}
+	waitOnce sync.Once
+	opened   []*testEgressLink
+	asked    []sidecar.SidecarEgressLink
+	selected string
 }
 
-func (self *testEgressExitDialer) setAddresses(addresses []netip.Addr) {
+func newTestEgressExitDialer(world *testEgressWorld) *testEgressExitDialer {
+	return &testEgressExitDialer{world: world}
+}
+
+// Has the exit answer addresses as its own.
+func (self *testEgressExitDialer) answer(addresses []netip.Addr) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.addresses, self.known = addresses, true
+	self.addresses, self.answered = slices.Clone(addresses), true
 }
 
 func (self *testEgressExitDialer) openCount() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.opened
+	return len(self.opened)
+}
+
+func (self *testEgressExitDialer) openedLinks() []*testEgressLink {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.opened)
+}
+
+func (self *testEgressExitDialer) askedLinks() []sidecar.SidecarEgressLink {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.asked)
 }
 
 func (self *testEgressExitDialer) selector() string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.asked
-}
-
-func (self *testEgressExitDialer) ExitAddresses(selector string) ([]netip.Addr, bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return slices.Clone(self.addresses), self.known
+	return self.selected
 }
 
 func (self *testEgressExitDialer) OpenExit(ctx context.Context, selector string, receive connect.ReceivePacketFunction) (sidecar.SidecarEgressLink, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.opened += 1
-	self.asked = selector
-	return newTestEgressLink(ctx, self.exitId, self.world.route(self.exitId), receive), nil
+	exitId := sidecar.NewId()
+	link := newTestEgressLink(ctx, exitId, self.world.route(exitId), receive)
+	self.opened = append(self.opened, link)
+	self.selected = selector
+	return link, nil
+}
+
+func (self *testEgressExitDialer) ExitAddresses(ctx context.Context, link sidecar.SidecarEgressLink) ([]netip.Addr, bool) {
+	addresses, answered, wait := func() ([]netip.Addr, bool, chan struct{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.asked = append(self.asked, link)
+		return slices.Clone(self.addresses), self.answered, self.wait
+	}()
+	if wait != nil {
+		self.waitOnce.Do(func() { close(wait) })
+		<-ctx.Done()
+		return nil, false
+	}
+	return addresses, answered
 }
 
 // The network's addresses and names must be known before a session opens: either unknown refuses it with nothing

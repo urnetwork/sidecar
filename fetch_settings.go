@@ -20,6 +20,8 @@ package sidecar
 import (
 	"errors"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // DESIGN-COMPUTE §22, web fetch: the egress and address checks, the extractor and the fetcher.
@@ -44,6 +46,13 @@ type FetchSettings struct {
 	// A name's bytes at most, and one label's: 253 and 63, RFC 1035's (2.3.4) in text form. Positive.
 	EgressNameMaxByteCount  int
 	EgressLabelMaxByteCount int
+	// How long a session under exits waits for the exit's own addresses once its link names the exit: one
+	// EXIT_ADDRESSES call to that exit, its Hello included (exit_addresses.go; QD-1467). 10 s, a lookup's bound. Past
+	// it the session is refused egress_exit_unknown. Positive.
+	EgressExitAddressesTimeout time.Duration
+	// The limits an exit's answer is held to, which the exit holds its own answer to as well (protocol's
+	// ExitAddressesWireSettings): an answer past them is no answer, and the session stays refused. Required.
+	EgressExitAddressesWire *protocol.ExitAddressesWireSettings
 
 	// The ports (§22.4's Ports row), in every mode, as public exits allow (connect's SidecarEgressPortAllowed beneath).
 
@@ -113,6 +122,8 @@ func DefaultFetchSettings() *FetchSettings {
 		EgressResolveMaxAddressCount: 64,
 		EgressNameMaxByteCount:       253,
 		EgressLabelMaxByteCount:      63,
+		EgressExitAddressesTimeout:   10 * time.Second,
+		EgressExitAddressesWire:      protocol.DefaultExitAddressesWireSettings(),
 
 		EgressLowPorts: []uint16{80, 443},
 		EgressPortMin:  1024,
@@ -154,8 +165,11 @@ func (self *FetchSettings) validateEgress() error {
 		return errors.New("fetch settings: none")
 	}
 	if self.EgressWindowOpenTimeout <= 0 || self.EgressResolveTimeout <= 0 || self.EgressDialTimeout <= 0 ||
-		self.EgressSendTimeout <= 0 {
+		self.EgressSendTimeout <= 0 || self.EgressExitAddressesTimeout <= 0 {
 		return errors.New("fetch settings: an egress timeout that is not positive")
+	}
+	if !self.EgressExitAddressesWire.Valid() {
+		return errors.New("fetch settings: no limits for an exit's own addresses")
 	}
 	if self.EgressWindowMaxCount <= 0 || self.EgressResolveMaxAddressCount <= 0 || self.EgressNameMaxByteCount <= 0 ||
 		self.EgressLabelMaxByteCount <= 0 {
