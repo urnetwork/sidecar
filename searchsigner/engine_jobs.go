@@ -92,11 +92,8 @@ var searchSignerJobDesigns = []*searchSignerJobDesign{
 }
 
 // The design jobs no area has registered yet, which TestSearchSignerJobsAreRegisteredOrUnbuilt holds to the
-// registry: an area removes its line when it registers its pass.
-var searchSignerJobUnbuilt = []string{
-	SearchSignerJobSanctionsList,
-	SearchSignerJobFloat,
-}
+// registry: an area removes its line when it registers its pass. None since SRCH-M13-05 and -06 registered theirs.
+var searchSignerJobUnbuilt = []string{}
 
 // The registered passes by job name. Written only from init, before any engine runs.
 var searchSignerJobRuns = map[string]SearchSignerJobRun{}

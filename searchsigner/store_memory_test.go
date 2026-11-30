@@ -25,6 +25,8 @@ type memorySearchSignerStore struct {
 	days             map[string]*searchSignerDayTotals
 	cursors          map[string]*searchSignerPosition
 	facilitatorTimes map[sidecar.WebSearchAddress]time.Time
+	// the screen's lists by name (SRCH-M13-05)
+	screens map[string]*searchSignerScreenList
 	// a fault every call answers while set
 	failing error
 	// calls by name, for a test that holds a store to how often it is asked
@@ -37,6 +39,7 @@ func newMemorySearchSignerStore() *memorySearchSignerStore {
 		days:             map[string]*searchSignerDayTotals{},
 		cursors:          map[string]*searchSignerPosition{},
 		facilitatorTimes: map[sidecar.WebSearchAddress]time.Time{},
+		screens:          map[string]*searchSignerScreenList{},
 		calls:            map[string]int{},
 	}
 }
@@ -342,4 +345,85 @@ func (self *memorySearchSignerStore) prune(ctx context.Context, nonceBefore time
 		deleted += 1
 	}
 	return deleted, nil
+}
+
+func (self *memorySearchSignerStore) screenLists(ctx context.Context) ([]*searchSignerScreenList, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("screenLists"); err != nil {
+		return nil, err
+	}
+	sources := []string{}
+	for source := range self.screens {
+		sources = append(sources, source)
+	}
+	sort.Strings(sources)
+	lists := []*searchSignerScreenList{}
+	for _, source := range sources {
+		list := self.screens[source]
+		addresses := slices.Clone(list.addresses)
+		slices.SortFunc(addresses, compareSearchScreenAddress)
+		lists = append(lists, &searchSignerScreenList{source: source, fetchTime: list.fetchTime, addresses: addresses})
+	}
+	return lists, nil
+}
+
+func (self *memorySearchSignerStore) replaceScreen(ctx context.Context, source string, addresses []sidecar.WebSearchAddress, fetchTime time.Time) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("replaceScreen"); err != nil {
+		return err
+	}
+	unique := slices.Clone(addresses)
+	slices.SortFunc(unique, compareSearchScreenAddress)
+	self.screens[source] = &searchSignerScreenList{source: source, fetchTime: fetchTime.UTC(), addresses: slices.Compact(unique)}
+	return nil
+}
+
+func (self *memorySearchSignerStore) keepScreenSources(ctx context.Context, sources []string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("keepScreenSources"); err != nil {
+		return err
+	}
+	for source := range self.screens {
+		if !slices.Contains(sources, source) {
+			delete(self.screens, source)
+		}
+	}
+	return nil
+}
+
+func (self *memorySearchSignerStore) minuteTotals(ctx context.Context, from time.Time, to time.Time, reach time.Duration) (*searchSignerMinuteTotals, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("minuteTotals"); err != nil {
+		return nil, err
+	}
+	totals := &searchSignerMinuteTotals{}
+	for _, row := range self.nonces {
+		// the statement's bounds: the window's end after from and within reach of to, the minute in [from, to)
+		if !row.validBefore.After(from) || row.validBefore.After(to.Add(reach)) || row.minute.Before(from) || !row.minute.Before(to) {
+			continue
+		}
+		switch row.outcome {
+		case searchSignerOutcomeSettled, searchSignerOutcomeOutOfBand:
+			totals.settledValue += row.value
+		case searchSignerOutcomeOpen:
+			totals.openValue += row.value
+			totals.openCount += 1
+		}
+	}
+	return totals, nil
+}
+
+// The rows a list holds as the screen's table keeps them, false where it holds none (SRCH-M13-05).
+func (self *memorySearchSignerStore) screenRows(source string) ([]sidecar.WebSearchAddress, time.Time, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	list, ok := self.screens[source]
+	if !ok {
+		return nil, time.Time{}, false
+	}
+	return slices.Clone(list.addresses), list.fetchTime, true
 }
