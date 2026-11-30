@@ -48,6 +48,7 @@ var testProtoFiles = []string{
 	"protocol/envelope.proto",
 	"protocol/evs.proto",
 	"protocol/evsindex.proto",
+	"protocol/exit_addresses.proto",
 	"protocol/gkm.proto",
 	"protocol/harness.proto",
 	"protocol/infer.proto",
@@ -257,6 +258,7 @@ func TestEnumNumbersStable(t *testing.T) {
 				"MAIL_INGRESS": 0x1701, "MAIL_HINT": 0x1702,
 				"SUPPORT_HINT": 0x1801,                             // DESIGN-COMPUTE §28.9 (support-push-topic-hint-bytes)
 				"LISTENERS":    0x1901, "LISTENERS_RESULT": 0x1902, // DESIGN-COMPUTE §26.8 (CARCH-M11-05)
+				"EXIT_ADDRESSES": 0x1903, "EXIT_ADDRESSES_RESULT": 0x1904, // DESIGN-COMPUTE §22.4 (QD-1467)
 				"CORE_HINT":        0x1A01,
 				"DNS_ZONE_CHANGED": 0x1B01, "DNS_SD_WATCH": 0x1B02, "DNS_SD_WATCH_RESULT": 0x1B03, // §12.9.1 (owner decision 778)
 			},
