@@ -92,6 +92,51 @@ type AttestSettings struct {
 	// versions, so a device back from a long absence catches up in one pass and a hostile source cannot hold it in
 	// one forever. Non-positive fetches no policy.
 	FetchMaxPolicySteps int
+
+	// §5.7's evidence tunnel (ATTEST-M14-03, attest_tunnel.go). The largest WebSocket message either end of a tunnel
+	// sends, in bytes: 64 KiB, a reading, a TLS record of 16 KiB with room four times over. It is a limit of the
+	// tunnel's wire, which the broker reads at this same default (computeservice's ComputeTunnelSettings carries these
+	// settings), so the broker refuses a longer message and the device writes none. Non-positive refuses every tunnel.
+	TunnelMessageMaxByteCount int
+	// How long opening a tunnel may take, the broker's WebSocket upgrade and, for DialTls, the device's own TLS
+	// handshake inside it: 30 s, a reading. Non-positive leaves only the caller's context.
+	TunnelOpenTimeout time.Duration
+
+	// §5.7's collateral (ATTEST-M14-04, attest_collateral.go). The vendors' services, each a base url with no path
+	// but its own: Intel PCS, the host of Intel's SGX root CA CRL, AMD's KDS, NVIDIA's RIM service and its OCSP
+	// responder. Vendor hosts are settings, not code; the broker's cache and a device's own fetch read these same
+	// fields (computeservice's ComputeCollateralSettings carries these settings), so both ask the vendor one url.
+	CollateralIntelPcsUrl          string
+	CollateralIntelCertificatesUrl string
+	CollateralAmdKdsUrl            string
+	CollateralNvidiaRimUrl         string
+	CollateralNvidiaOcspUrl        string
+	// The largest item either end takes, in bytes: 4 MiB, a reading, past the largest RIM and CRL the vendors serve.
+	// A larger one is refused whole, never cut, by the cache and by the device. A format limit both ends read.
+	CollateralItemMaxByteCount int
+	// The longest vendor header an item keeps, an issuer chain, in bytes: 32 KiB, a reading: Intel's chains are two
+	// certificates, about 3 KiB escaped. A format limit both ends read.
+	CollateralHeaderMaxByteCount int
+	// The longest OCSP request an item names, its DER, in bytes: 1 KiB, a reading: one certificate's id with no
+	// extension is under 100. A format limit both ends read.
+	CollateralOcspRequestMaxByteCount int
+	// The longest RIM id an item names, in bytes: 128, a reading, past NVIDIA's driver and VBIOS ids. A format limit
+	// both ends read.
+	CollateralRimIdMaxByteCount int
+	// The age past which the cache's copy of an item its vendor re-signs, TCB info, a QE identity, a CRL or an OCSP
+	// answer, sends the device to fetch the item itself through its egress, the vendor seeing an exit's address, and
+	// keep the newer: a day, §5.7's. The age is the item's own signed issue time against this device's clock, never
+	// the cache's word. Non-positive fetches every such item itself.
+	CollateralOwnFetchAge time.Duration
+	// How far past this device's clock an item's signed issue time may be and still count as issued: 5 minutes, a
+	// reading, for a clock a little slow against a vendor's; it widens neither an item's next update nor its age.
+	CollateralClockSkew time.Duration
+	// How long one fetch of one item may take, from the cache or through the egress: 30 s, a reading. Non-positive
+	// leaves only the caller's context.
+	CollateralFetchTimeout time.Duration
+	// The most verified items the device keeps in memory, the newest copy of each: 64, a reading, a few MiB at most;
+	// past it the one verified longest ago goes. Non-positive keeps none, so every item is asked for again.
+	CollateralKeptMaxCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -117,5 +162,22 @@ func DefaultAttestSettings() *AttestSettings {
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
 		FetchMaxPolicySteps:      16,
+
+		TunnelMessageMaxByteCount: 64 * 1024,
+		TunnelOpenTimeout:         30 * time.Second,
+
+		CollateralIntelPcsUrl:             "https://api.trustedservices.intel.com",
+		CollateralIntelCertificatesUrl:    "https://certificates.trustedservices.intel.com",
+		CollateralAmdKdsUrl:               "https://kdsintf.amd.com",
+		CollateralNvidiaRimUrl:            "https://rim.attestation.nvidia.com",
+		CollateralNvidiaOcspUrl:           "https://ocsp.ndis.nvidia.com",
+		CollateralItemMaxByteCount:        4 * 1024 * 1024,
+		CollateralHeaderMaxByteCount:      32 * 1024,
+		CollateralOcspRequestMaxByteCount: 1024,
+		CollateralRimIdMaxByteCount:       128,
+		CollateralOwnFetchAge:             24 * time.Hour,
+		CollateralClockSkew:               5 * time.Minute,
+		CollateralFetchTimeout:            30 * time.Second,
+		CollateralKeptMaxCount:            64,
 	}
 }

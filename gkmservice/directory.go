@@ -15,6 +15,10 @@
 //
 // A signer that is no sidecar, a recovery key's hash or a Delegation's id, is hinted nothing: no client holds its
 // topic.
+//
+// The listeners repo's group (DESIGN-COMPUTE §26.6; LSTN-M13-05) takes the same audience: every sidecar but a read_only
+// one writes it, its own file, so its hints go to the signer and the config writers as the directory's do
+// (sidecar.GkmSignerHintedGroup).
 
 package gkmservice
 
@@ -27,9 +31,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Whether a repo's group is a team directory's.
+// Whether a repo's group takes the directory group's hint audience: a team directory's, or the listeners repo's.
 func gkmDirectoryRepo(repo *protocol.AclRepo) bool {
-	return repo != nil && repo.GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY
+	return sidecar.GkmSignerHintedGroup(repo)
 }
 
 // Who a hint about the directory group goes to: the statement's signers in their order, then the config writers in

@@ -2,7 +2,7 @@
 // envelope.proto, stream.proto and push.proto (§6), config.proto (§7.9), acl.proto (§8.8),
 // socket.proto (§9), gkm.proto (§10), evs.proto, evsindex.proto and search.proto (§11), tls.proto
 // (§13), smtp.proto (§14), mail.proto (§15), record.proto (§16.8) and directory.proto (§16.11), and
-// DESIGN-COMPUTE's support.proto (§28.9's push hint).
+// DESIGN-COMPUTE's support.proto (§28.9's push hint) and exit_addresses.proto (§22.4's exit's own addresses).
 //
 // Imports only std, protobuf and protocol/bridge, never the reverse. A type both use is declared
 // only in protocol/bridge, because a message declared twice panics at init (§4.9).

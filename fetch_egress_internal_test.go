@@ -281,7 +281,7 @@ func (self testEgressNoNetwork) PrivateSuffixes(ctx context.Context) ([]string, 
 // An exit dialer that opens nothing.
 type testEgressRecordingExitDialer struct{}
 
-func (self *testEgressRecordingExitDialer) ExitAddresses(selector string) ([]netip.Addr, bool) {
+func (self *testEgressRecordingExitDialer) ExitAddresses(ctx context.Context, link SidecarEgressLink) ([]netip.Addr, bool) {
 	return nil, false
 }
 

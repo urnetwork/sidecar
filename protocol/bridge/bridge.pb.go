@@ -1466,14 +1466,17 @@ func (x *BridgeRuleServed) GetDrainUntil() int64 {
 // engine (plan-BRIDGE-small-readings #12). Its member and grant ids are here because a keyless device role applies
 // MemberRevoke and GrantRevoke between states, and parses nothing else.
 type BridgeRuleSubject struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SidecarId     []byte                 `protobuf:"bytes,1,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`
-	MemberId      []byte                 `protobuf:"bytes,2,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`    // the member whose device it is; empty if tagged
-	ClientIds     [][]byte               `protobuf:"bytes,3,rep,name=client_ids,json=clientIds,proto3" json:"client_ids,omitempty"` // its current client and any bound in the last 7 days (plan-BRIDGE-subject-resolution)
-	Tagged        bool                   `protobuf:"varint,4,opt,name=tagged,proto3" json:"tagged,omitempty"`
-	Dial          []*BridgeRuleReach     `protobuf:"bytes,5,rep,name=dial,proto3" json:"dial,omitempty"`   // this host's addresses and maps (rules 1 and 3)
-	Route         []*BridgeRuleReach     `protobuf:"bytes,6,rep,name=route,proto3" json:"route,omitempty"` // the prefixes it serves (rule 6)
-	Exit          []*BridgeRuleReach     `protobuf:"bytes,7,rep,name=exit,proto3" json:"exit,omitempty"`   // public destinations through this host (rule 7)
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SidecarId []byte                 `protobuf:"bytes,1,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`
+	MemberId  []byte                 `protobuf:"bytes,2,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`    // the member whose device it is; empty if tagged
+	ClientIds [][]byte               `protobuf:"bytes,3,rep,name=client_ids,json=clientIds,proto3" json:"client_ids,omitempty"` // its current client and any bound in the last 7 days (plan-BRIDGE-subject-resolution)
+	Tagged    bool                   `protobuf:"varint,4,opt,name=tagged,proto3" json:"tagged,omitempty"`
+	Dial      []*BridgeRuleReach     `protobuf:"bytes,5,rep,name=dial,proto3" json:"dial,omitempty"`         // this host's addresses and maps (rules 1 and 3)
+	Route     []*BridgeRuleReach     `protobuf:"bytes,6,rep,name=route,proto3" json:"route,omitempty"`       // the prefixes it serves (rule 6)
+	Exit      []*BridgeRuleReach     `protobuf:"bytes,7,rep,name=exit,proto3" json:"exit,omitempty"`         // public destinations through this host (rule 7)
+	Listener  []*BridgeRuleReach     `protobuf:"bytes,8,rep,name=listener,proto3" json:"listener,omitempty"` // the listeners rule's rows (DESIGN-COMPUTE §26.7; rules 1 and 3): a flow to a
+	//   port of this host's listed set, by protocol and port
+	Addresses     []uint32 `protobuf:"fixed32,9,rep,packed,name=addresses,proto3" json:"addresses,omitempty"` // its own overlay /32s by the config, beside listener rows: a delivered flow
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1553,6 +1556,20 @@ func (x *BridgeRuleSubject) GetRoute() []*BridgeRuleReach {
 func (x *BridgeRuleSubject) GetExit() []*BridgeRuleReach {
 	if x != nil {
 		return x.Exit
+	}
+	return nil
+}
+
+func (x *BridgeRuleSubject) GetListener() []*BridgeRuleReach {
+	if x != nil {
+		return x.Listener
+	}
+	return nil
+}
+
+func (x *BridgeRuleSubject) GetAddresses() []uint32 {
+	if x != nil {
+		return x.Addresses
 	}
 	return nil
 }
@@ -3805,7 +3822,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x0eexposed_prefix\x18\x04 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\rexposedPrefix\x12%\n" +
 	"\x0edraining_since\x18\x05 \x01(\x03R\rdrainingSince\x12\x1f\n" +
 	"\vdrain_until\x18\x06 \x01(\x03R\n" +
-	"drainUntil\"\xb0\x02\n" +
+	"drainUntil\"\x8e\x03\n" +
 	"\x11BridgeRuleSubject\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\x01 \x01(\fR\tsidecarId\x12\x1b\n" +
@@ -3815,7 +3832,9 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x06tagged\x18\x04 \x01(\bR\x06tagged\x126\n" +
 	"\x04dial\x18\x05 \x03(\v2\".urnetwork.sidecar.BridgeRuleReachR\x04dial\x128\n" +
 	"\x05route\x18\x06 \x03(\v2\".urnetwork.sidecar.BridgeRuleReachR\x05route\x126\n" +
-	"\x04exit\x18\a \x03(\v2\".urnetwork.sidecar.BridgeRuleReachR\x04exit\"\xd9\x01\n" +
+	"\x04exit\x18\a \x03(\v2\".urnetwork.sidecar.BridgeRuleReachR\x04exit\x12>\n" +
+	"\blistener\x18\b \x03(\v2\".urnetwork.sidecar.BridgeRuleReachR\blistener\x12\x1c\n" +
+	"\taddresses\x18\t \x03(\aR\taddresses\"\xd9\x01\n" +
 	"\x0fBridgeRuleReach\x12\x19\n" +
 	"\bgrant_id\x18\x01 \x01(\fR\agrantId\x12;\n" +
 	"\x06prefix\x18\x02 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\x06prefix\x12\x1a\n" +
@@ -4108,41 +4127,42 @@ var file_protocol_bridge_bridge_proto_depIdxs = []int32{
 	19, // 26: urnetwork.sidecar.BridgeRuleSubject.dial:type_name -> urnetwork.sidecar.BridgeRuleReach
 	19, // 27: urnetwork.sidecar.BridgeRuleSubject.route:type_name -> urnetwork.sidecar.BridgeRuleReach
 	19, // 28: urnetwork.sidecar.BridgeRuleSubject.exit:type_name -> urnetwork.sidecar.BridgeRuleReach
-	26, // 29: urnetwork.sidecar.BridgeRuleReach.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 30: urnetwork.sidecar.BridgeRuleReach.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	21, // 31: urnetwork.sidecar.BridgeRuleShare.targets:type_name -> urnetwork.sidecar.BridgeRuleShareTarget
-	26, // 32: urnetwork.sidecar.BridgeRuleShareTarget.target:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 33: urnetwork.sidecar.BridgeRuleShareTarget.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	2,  // 34: urnetwork.sidecar.BridgeRuleEgress.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
-	15, // 35: urnetwork.sidecar.BridgeRuleEgress.exits:type_name -> urnetwork.sidecar.BridgeRuleLink
-	51, // 36: urnetwork.sidecar.BridgeApproval.decisions:type_name -> urnetwork.sidecar.Signed
-	26, // 37: urnetwork.sidecar.BridgeBlock.ipv4_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	26, // 38: urnetwork.sidecar.BridgeBlock.previous_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	52, // 39: urnetwork.sidecar.BridgeAddress.header:type_name -> urnetwork.sidecar.StatementHeader
-	52, // 40: urnetwork.sidecar.BridgeRoute.header:type_name -> urnetwork.sidecar.StatementHeader
-	26, // 41: urnetwork.sidecar.BridgeRouteBody.prefixes:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	26, // 42: urnetwork.sidecar.BridgeRouteBody.exposed_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	1,  // 43: urnetwork.sidecar.BridgeRouteBody.kind:type_name -> urnetwork.sidecar.BridgeRouteKind
-	28, // 44: urnetwork.sidecar.BridgeRouteBody.approval:type_name -> urnetwork.sidecar.BridgeApproval
-	52, // 45: urnetwork.sidecar.BridgeMap.header:type_name -> urnetwork.sidecar.StatementHeader
-	26, // 46: urnetwork.sidecar.BridgeMapBody.match_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 47: urnetwork.sidecar.BridgeMapBody.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	28, // 48: urnetwork.sidecar.BridgeMapBody.approval:type_name -> urnetwork.sidecar.BridgeApproval
-	52, // 49: urnetwork.sidecar.BridgeEgress.header:type_name -> urnetwork.sidecar.StatementHeader
-	2,  // 50: urnetwork.sidecar.BridgeEgress.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
-	52, // 51: urnetwork.sidecar.BridgeAlias.header:type_name -> urnetwork.sidecar.StatementHeader
-	26, // 52: urnetwork.sidecar.BridgeAliasBody.alias_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	42, // 53: urnetwork.sidecar.BridgeShareTargets.targets:type_name -> urnetwork.sidecar.BridgeShareTarget
-	26, // 54: urnetwork.sidecar.BridgeShareTarget.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
-	27, // 55: urnetwork.sidecar.BridgeShareTarget.ports:type_name -> urnetwork.sidecar.BridgePortRange
-	44, // 56: urnetwork.sidecar.BridgeShareAliases.aliases:type_name -> urnetwork.sidecar.BridgeShareAlias
-	52, // 57: urnetwork.sidecar.BridgeWithdraw.header:type_name -> urnetwork.sidecar.StatementHeader
-	3,  // 58: urnetwork.sidecar.BridgeWithdraw.mode:type_name -> urnetwork.sidecar.BridgeWithdrawMode
-	59, // [59:59] is the sub-list for method output_type
-	59, // [59:59] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	19, // 29: urnetwork.sidecar.BridgeRuleSubject.listener:type_name -> urnetwork.sidecar.BridgeRuleReach
+	26, // 30: urnetwork.sidecar.BridgeRuleReach.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	27, // 31: urnetwork.sidecar.BridgeRuleReach.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	21, // 32: urnetwork.sidecar.BridgeRuleShare.targets:type_name -> urnetwork.sidecar.BridgeRuleShareTarget
+	26, // 33: urnetwork.sidecar.BridgeRuleShareTarget.target:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	27, // 34: urnetwork.sidecar.BridgeRuleShareTarget.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	2,  // 35: urnetwork.sidecar.BridgeRuleEgress.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
+	15, // 36: urnetwork.sidecar.BridgeRuleEgress.exits:type_name -> urnetwork.sidecar.BridgeRuleLink
+	51, // 37: urnetwork.sidecar.BridgeApproval.decisions:type_name -> urnetwork.sidecar.Signed
+	26, // 38: urnetwork.sidecar.BridgeBlock.ipv4_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	26, // 39: urnetwork.sidecar.BridgeBlock.previous_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	52, // 40: urnetwork.sidecar.BridgeAddress.header:type_name -> urnetwork.sidecar.StatementHeader
+	52, // 41: urnetwork.sidecar.BridgeRoute.header:type_name -> urnetwork.sidecar.StatementHeader
+	26, // 42: urnetwork.sidecar.BridgeRouteBody.prefixes:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	26, // 43: urnetwork.sidecar.BridgeRouteBody.exposed_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	1,  // 44: urnetwork.sidecar.BridgeRouteBody.kind:type_name -> urnetwork.sidecar.BridgeRouteKind
+	28, // 45: urnetwork.sidecar.BridgeRouteBody.approval:type_name -> urnetwork.sidecar.BridgeApproval
+	52, // 46: urnetwork.sidecar.BridgeMap.header:type_name -> urnetwork.sidecar.StatementHeader
+	26, // 47: urnetwork.sidecar.BridgeMapBody.match_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	27, // 48: urnetwork.sidecar.BridgeMapBody.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	28, // 49: urnetwork.sidecar.BridgeMapBody.approval:type_name -> urnetwork.sidecar.BridgeApproval
+	52, // 50: urnetwork.sidecar.BridgeEgress.header:type_name -> urnetwork.sidecar.StatementHeader
+	2,  // 51: urnetwork.sidecar.BridgeEgress.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
+	52, // 52: urnetwork.sidecar.BridgeAlias.header:type_name -> urnetwork.sidecar.StatementHeader
+	26, // 53: urnetwork.sidecar.BridgeAliasBody.alias_prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	42, // 54: urnetwork.sidecar.BridgeShareTargets.targets:type_name -> urnetwork.sidecar.BridgeShareTarget
+	26, // 55: urnetwork.sidecar.BridgeShareTarget.prefix:type_name -> urnetwork.sidecar.BridgeIpv4Prefix
+	27, // 56: urnetwork.sidecar.BridgeShareTarget.ports:type_name -> urnetwork.sidecar.BridgePortRange
+	44, // 57: urnetwork.sidecar.BridgeShareAliases.aliases:type_name -> urnetwork.sidecar.BridgeShareAlias
+	52, // 58: urnetwork.sidecar.BridgeWithdraw.header:type_name -> urnetwork.sidecar.StatementHeader
+	3,  // 59: urnetwork.sidecar.BridgeWithdraw.mode:type_name -> urnetwork.sidecar.BridgeWithdrawMode
+	60, // [60:60] is the sub-list for method output_type
+	60, // [60:60] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_protocol_bridge_bridge_proto_init() }

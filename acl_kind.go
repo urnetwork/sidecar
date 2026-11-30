@@ -60,9 +60,9 @@ type AclKindDefault struct {
 	// Whether * and evs:* reach it: general and record only (§8.4).
 	Wildcard bool
 	// What a rule naming a repo of the kind outright may add: everything for general and record, readers too for
-	// team_record and mailcfg, deposit alone for vault, mailbox and agent, nothing for config, directory, secret and
-	// agents. A mailcfg whose row names an owner, a Team scope's own, takes nothing whatever its kind's row says (QD-1107;
-	// acl_evs.go).
+	// team_record and mailcfg, deposit alone for vault, mailbox and agent, nothing for config, directory, secret,
+	// agents and listeners. A mailcfg whose row names an owner, a Team scope's own, takes nothing whatever its kind's
+	// row says (QD-1107; acl_evs.go).
 	DocumentRights AclEvsRights
 	// Whether only its owner's consent adds a reader (§8.5). A Team scope's own mailcfg is owner-bound by its row,
 	// not its kind (aclRepoState.ownerBound).
@@ -152,6 +152,14 @@ func AclKindDefaults() []AclKindDefault {
 			Deposit:        AclKindAudienceReceipts,
 			DocumentRights: AclEvsDeposit,
 			OwnerBound:     true,
+		},
+		// the listeners feature's (DESIGN-COMPUTE §26.6, D-LSTN-3): one a network, the directory's shape, read by every
+		// admitted sidecar and written by every one not read_only, each its own s/<sidecar_id> by its readers' check;
+		// its admins the config writers; nothing a document says widens or narrows it (D-ACL-24)
+		{
+			Kind:  protocol.RepoKind_REPO_KIND_LISTENERS,
+			Read:  AclKindAudienceAdmitted,
+			Write: AclKindAudienceNotReadOnly,
 		},
 	}
 }
