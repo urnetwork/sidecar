@@ -69,6 +69,11 @@ type BridgeCompileLocal struct {
 	// a host hands its AclEngine for ur bridge's previews (owner decision 575). No part of the state, so it changes no
 	// byte of it; a VPN component, which links no engine, leaves it false and holds none.
 	AnswerServedRoutes bool
+	// Whether the rules also link the exits the network's compute block names (BridgeRules.compute_exits; QD-1478),
+	// which this host's own egress opens windows to under exits (DESIGN-COMPUTE §22.4's Path row), so they join the
+	// targets Sidecar.SignWindowDelegation signs for. A daemon's component sets it; a VPN component runs no egress
+	// (owner decision 197), leaves it false, and so signs for none of them.
+	LinkComputeExits bool
 	// Nil is DefaultBridgeCompileSettings.
 	Settings *BridgeCompileSettings
 }

@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !sidecar_page
 
 // QuotaUsageBatcher on FakeQuota and a fake clock: FS-44's producer half. The batcher arms its next wait
 // only once a round has ended, so a test knows a round ended by the timer it waits on, never by a sleep.

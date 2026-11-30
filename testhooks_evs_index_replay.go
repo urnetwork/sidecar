@@ -15,7 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// SearchTestEvsReplayCommit holds one verified file-mode commit's index changes.
+// One verified file-mode commit's index changes.
 type SearchTestEvsReplayCommit struct {
 	Version    uint64
 	PushId     Id
@@ -27,6 +27,8 @@ type SearchTestEvsReplayCommit struct {
 	Removed    []string
 }
 
+// One index file a verified commit wrote: its path and version, its plaintext as the verifying client read it, and
+// its signed content hash.
 type SearchTestEvsReplayFile struct {
 	Path          string
 	Version       uint64
@@ -34,7 +36,7 @@ type SearchTestEvsReplayFile struct {
 	ContentSha256 []byte
 }
 
-// ReadSearchTestEvsReplayCommit reads the current signed main-ref commit and
+// Reads the current signed main-ref commit and
 // its raw index files through the ordinary verifying client. Callers must
 // observe each commit while it is current, before any versionless overwrite.
 // previousPaths holds the prior verified index tree, including directories.
@@ -158,6 +160,8 @@ func ReadSearchTestEvsReplayCommit(ctx context.Context, repo *EvsRepo, expectedV
 	return commit, nil
 }
 
+// Every path of the index tree under root at version, each with its kind, read breadth first through the
+// verifying client; a root that is not there yet is an empty tree.
 func searchTestIndexPathsAt(ctx context.Context, repo *EvsRepo, refId Id, root string, version uint64) (map[string]protocol.EvsEntryKind, error) {
 	paths := map[string]protocol.EvsEntryKind{}
 	directories := []string{root}
@@ -189,6 +193,7 @@ func searchTestIndexPathsAt(ctx context.Context, repo *EvsRepo, refId Id, root s
 	return paths, nil
 }
 
+// The plain paths by their token paths under key, so a tokened index path names the path it stands for.
 func searchTestIndexPathsByToken(key *EvsPathKey, paths map[string]protocol.EvsEntryKind) (map[string]string, error) {
 	tokens := make(map[string]string, len(paths))
 	for path := range paths {
@@ -205,6 +210,8 @@ func searchTestIndexPathsByToken(key *EvsPathKey, paths map[string]protocol.EvsE
 	return tokens, nil
 }
 
+// One index file of commit, opened from its signed entry and read at its exact verified commit, with its signed
+// content hash.
 func searchTestReadIndexReplayFile(ctx context.Context, repo *EvsRepo, refId Id, commit *SearchTestEvsReplayCommit, path string, entry *protocol.EvsEntryVersion, manifest *EvsManifestKey) (*SearchTestEvsReplayFile, error) {
 	var fields *protocol.EvsSealedFields
 	var err error

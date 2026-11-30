@@ -850,6 +850,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			if follower := startUrConfigFollower(running, log); follower != nil {
 				startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
+				network.bridges.follow(running, follower)
 			}
 			return running, nil
 		}

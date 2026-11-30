@@ -284,6 +284,8 @@
         {"number":5127,"name":"EVIDENCE_RESULT"},
         {"number":5377,"name":"TLS_EDGE_OPEN"},
         {"number":5378,"name":"TLS_HINT"},
+        {"number":5379,"name":"TLS_CHARGE_BIND"},
+        {"number":5380,"name":"TLS_CHARGE_BIND_RESULT"},
         {"number":5633,"name":"SMTP_PREAMBLE"},
         {"number":5634,"name":"SMTP_PREAMBLE_RESULT"},
         {"number":5635,"name":"SMTP_OUTCOME"},

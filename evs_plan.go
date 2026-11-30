@@ -334,6 +334,9 @@ type EvsPlanArgs struct {
 	// The writing run's tainted bit (§16.6), which the push's sealed provenance carries, on format 1 too (§11.6's
 	// Records, from M3; QD-042): EvsWritePathsArgs.Tainted, false for a write bound to no run.
 	Tainted bool
+	// The writing run's limited_use mark (DESIGN-COMPUTE §25.10), which the push's sealed provenance carries beside the
+	// tainted bit: EvsWritePathsArgs.LimitedUse, false for a write bound to no run.
+	LimitedUse bool
 	// The agent the push is made for, which its sealed provenance names and its subkey signs, nil for none.
 	AgentId *Id
 	// The flags the push will carry, which the repo's prefix rules read: one 16.2.4's line 1 leaves outside the rules
@@ -362,6 +365,8 @@ type EvsWritePlan struct {
 	Paths      []*EvsPlannedPath
 	// The writing run's tainted bit, which the push's provenance carries (EvsPlanArgs.Tainted).
 	Tainted bool
+	// The writing run's limited_use mark, which the push's provenance carries (EvsPlanArgs.LimitedUse).
+	LimitedUse bool
 	// The agent the push is made for (EvsPlanArgs.AgentId), nil for none.
 	AgentId *Id
 	// The changes' token paths, in the head's current epoch, and manifest_p of that epoch, which seals a delta's rows.
@@ -696,7 +701,7 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 					RepoId:    self.repoId, RefId: args.RefId, BaseVersion: result.head.Version, BaseChain: result.head.Chain,
 					Head: head, PathEpoch: evsCurrentEpoch(head.GetPathEpoch()), Sources: evsSourceEpochs(head.GetPathEpoch()),
 					Generation: args.Generation, keys: result.keys, floors: map[string]uint64{},
-					slotKeyed: evsRepoSlotKeyed(repo), Tainted: args.Tainted, AgentId: args.AgentId,
+					slotKeyed: evsRepoSlotKeyed(repo), Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId,
 					refName: args.RefName, repoKind: repo.GetKind(), groupInbox: AclRepoIsInbox(repo),
 				}
 				if err := plan.setRef(head, args.RefName, self.client.args.Identity().SidecarId, rekeyOnly); err != nil {

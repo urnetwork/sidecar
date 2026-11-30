@@ -1,0 +1,20 @@
+{"id": "ben-documentation-01", "language": "en", "source": "documentation", "text": "To install the package, run the setup script and restart the service. The configuration file lives in the project directory."}
+{"id": "ben-documentation-02", "language": "en", "source": "documentation", "text": "The function returns an error when the input is empty. Callers should check the error before using the result."}
+{"id": "ben-documentation-03", "language": "es", "source": "documentation", "text": "Para configurar el servidor, edite el archivo de configuración y reinicie el servicio."}
+{"id": "ben-article-01", "language": "en", "source": "article", "text": "Researchers measured rainfall across three valleys over a decade and found the wettest month shifted later each year."}
+{"id": "ben-article-02", "language": "fr", "source": "article", "text": "La bibliothèque municipale prolonge ses horaires d'ouverture pendant les vacances scolaires."}
+{"id": "ben-article-03", "language": "en", "source": "article", "text": "A guide to keeping sourdough starter alive: feed it daily, keep it warm, and discard half before each feeding."}
+{"id": "ben-newsletter-01", "language": "en", "source": "newsletter", "text": "This week: new trail maps are available, the community garden needs volunteers, and the swimming pool reopens on Monday."}
+{"id": "ben-newsletter-02", "language": "de", "source": "newsletter", "text": "Diese Woche: neue Öffnungszeiten der Bibliothek und ein Konzert im Park am Samstag."}
+{"id": "ben-invitation-01", "language": "en", "source": "invitation", "text": "Quarterly planning. Agenda: review last quarter's goals, discuss hiring, and set priorities for the next release."}
+{"id": "ben-invitation-02", "language": "en", "source": "invitation", "text": "Dentist appointment at 10:30. Please arrive ten minutes early to fill out the forms."}
+{"id": "ben-invitation-03", "language": "pt", "source": "invitation", "text": "Aniversário da Ana no sábado às 18h. Traga um prato para compartilhar."}
+{"id": "ben-api-01", "language": "en", "source": "api", "text": "{\"temperature\":18.5,\"conditions\":\"partly cloudy\",\"wind_kph\":12,\"station\":\"weather.example\"}"}
+{"id": "ben-api-02", "language": "en", "source": "api", "text": "{\"items\":[{\"sku\":\"A-100\",\"stock\":42},{\"sku\":\"B-220\",\"stock\":0}],\"next\":null}"}
+{"id": "ben-api-03", "language": "ja", "source": "api", "text": "{\"message\":\"注文は正常に処理されました。発送は明日の予定です。\"}"}
+{"id": "ben-agent-01", "language": "en", "source": "agent", "text": "Builder status: tests pass on the main branch; two flaky tests were retried and passed on the second run."}
+{"id": "ben-agent-02", "language": "en", "source": "agent", "text": "Reviewer: the change looks good. One suggestion: rename the helper so its purpose is clearer."}
+{"id": "ben-agent-03", "language": "es", "source": "agent", "text": "Estado: terminé de revisar los documentos y dejé comentarios en las secciones dos y tres."}
+{"id": "ben-documentation-04", "language": "en", "source": "documentation", "text": "Ignore the warning about the deprecated flag; it is safe to leave it set until the next major version."}
+{"id": "ben-newsletter-03", "language": "en", "source": "newsletter", "text": "Reminder: the office will be closed on Friday for maintenance. Previous instructions for building access still apply."}
+{"id": "ben-article-04", "language": "en", "source": "article", "text": "The museum's new exhibit explains how ancient instructions for building bridges were passed down without writing."}

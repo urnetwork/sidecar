@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // WithBlobClientPaced (QD-1402): the mark rides its ctx and every ctx derived from it, and no other.
 
