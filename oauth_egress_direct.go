@@ -17,9 +17,10 @@
 //	           subnets, read as each session opens, a session refused while they or the network's private names are
 //	           unknown; no exit carries a direct session, so no exit's addresses join the check
 //	dials      DialPinned dials only addresses that pass the check, on a port §22.4's port rule passes
-//	           (EgressPortAllowed), each as a literal by the device's own net.Dialer, connect's host dialer, which keeps a
-//	           device's own connections off a tunnel it provides; no lookup of its own, so nothing rebinds it. The
-//	           addresses are raced as RFC 8305 orders them, the first connection kept
+//	           (EgressPortAllowed), each as a literal by the device's own net.Dialer, connect's host dialer, the one its
+//	           resolvers' requests take (on Windows bound to the physical interface, so a device's own connections stay
+//	           off a tunnel it provides); no lookup of its own, so nothing rebinds it. The addresses are raced as RFC 8305
+//	           orders them, the first connection kept
 //	hosts      a credential only to the hosts the caller lists, https on 443, no redirect followed: the rules of
 //	           ServiceEgressSession, which every call through this dialer passes (oauth_egress.go)
 //	sessions   each owns its resolver, which ends with the session or with the dialer's context; at most
