@@ -9,7 +9,7 @@
 // insufficient_quota, tee_unverified, disclosure_required, catalog_stale, rate_limited and suspended, §17.2's
 // region_refused (451, CARCH-M12-01, which the design names no code for), kind 21's approval_refused and spent
 // (§16.6's gate: refused writing nothing, and 409 SPENT; BAL-M12-16), and web search's search_off and payee_refused
-// (§21.5, 403 each; SRCH-M13-07). The route bodies
+// (§21.5, 403 each; SRCH-M13-07), and the evidence tunnel's tunnel_refused (§5.7, 403; ATTEST-M14-03). The route bodies
 // are protobuf (QD-1246); a refusal is JSON, so a client reads it before it knows which message a route answers with.
 
 package computeservice
@@ -55,7 +55,8 @@ const (
 	ComputeRefusalDisclosureRequired ComputeRefusalCode = "disclosure_required"
 	// A catalog version older than the newest by more than §6.3 allows.
 	ComputeRefusalCatalogStale ComputeRefusalCode = "catalog_stale"
-	// A rate the broker holds the caller to: a network's searches, failed promotion codes.
+	// A rate the broker holds the caller to: a network's searches, failed promotion codes, a sidecar's evidence tunnels
+	// (§5.7).
 	ComputeRefusalRateLimited ComputeRefusalCode = "rate_limited"
 	// The network's compute is suspended (§9.9, §17.2): by §21's standing or an operator's hold (abuse_hold.go), the
 	// reason saying which.
@@ -77,6 +78,10 @@ const (
 	// direct line pins it no target, or the network's floor or providers refuse it, the reason naming which
 	// (INFER-M12-04); the device answers model_refused naming the rule.
 	ComputeRefusalModelRefused ComputeRefusalCode = "model_refused"
+	// The evidence tunnel's allowlist holds no such far end for the caller (§5.7, ATTEST-M14-03): a host no list names,
+	// another network's enclave setup address, or one whose incarnation is no longer creating or attesting, one answer
+	// for all three, so it says nothing of whose address it is.
+	ComputeRefusalTunnelRefused ComputeRefusalCode = "tunnel_refused"
 )
 
 // Each code's status.
@@ -103,6 +108,7 @@ var computeRefusalStatuses = map[ComputeRefusalCode]int{
 	ComputeRefusalSearchOff:              http.StatusForbidden,
 	ComputeRefusalPayeeRefused:           http.StatusForbidden,
 	ComputeRefusalModelRefused:           http.StatusForbidden,
+	ComputeRefusalTunnelRefused:          http.StatusForbidden,
 }
 
 // The status a code answers with, false for a code the table does not have.
