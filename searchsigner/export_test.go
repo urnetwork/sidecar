@@ -5,7 +5,9 @@ package searchsigner
 // production API.
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
@@ -35,6 +37,11 @@ type TestWorldOptions struct {
 	NoCursor bool
 	// A second host on this world's database, Redis and keys.
 	SharedWith *TestWorld
+	// The signer's own screen over ListSources in place of the world's settable one (SRCH-M13-05).
+	OwnScreen   bool
+	ListSources []SearchListSource
+	// The float's funder (SRCH-M13-06).
+	FloatFunder SearchFloatFunder
 }
 
 // A world (see world_test.go).
@@ -43,15 +50,33 @@ func NewTestWorld(t testing.TB, options *TestWorldOptions) *TestWorld {
 		options = &TestWorldOptions{}
 	}
 	return newTestSearchSignerWorld(t, &testSearchSignerWorldOptions{
-		settings:   options.Settings,
-		asset:      options.Asset,
-		network:    options.Network,
-		chainId:    options.ChainId,
-		sources:    options.Sources,
-		clock:      options.Clock,
-		noCursor:   options.NoCursor,
-		sharedWith: options.SharedWith,
+		settings:    options.Settings,
+		asset:       options.Asset,
+		network:     options.Network,
+		chainId:     options.ChainId,
+		sources:     options.Sources,
+		clock:       options.Clock,
+		noCursor:    options.NoCursor,
+		sharedWith:  options.SharedWith,
+		noScreen:    options.OwnScreen,
+		listSources: options.ListSources,
+		funder:      options.FloatFunder,
 	})
+}
+
+// One pass of compute_search_float as the engine's runner runs it: the refill, then the day's check where it is due.
+func (self *SearchSigner) TestFloatPass(ctx context.Context) error {
+	return searchSignerJobRuns[SearchSignerJobFloat](ctx, self)
+}
+
+// The rows a list holds in the screen's table, false where it holds none.
+func (self *memorySearchSignerStore) ScreenRows(source string) ([]sidecar.WebSearchAddress, time.Time, bool) {
+	return self.screenRows(source)
+}
+
+// A refill window's idempotency key.
+func FloatKeyForTest(payer sidecar.WebSearchAddress, window time.Time) string {
+	return searchFloatKey(payer, window)
 }
 
 // The world's parts.
@@ -66,6 +91,11 @@ func (self *testSearchSignerWorld) Payer() sidecar.WebSearchAddress   { return s
 func (self *testSearchSignerWorld) PayerKey() *secp256k1.PrivateKey   { return self.payerKey }
 func (self *testSearchSignerWorld) Line() *sidecar.WebSearchPolicyLine {
 	return self.line
+}
+
+// Sets the policy's search line, nil for none (see setLine).
+func (self *testSearchSignerWorld) SetLine(line *sidecar.WebSearchPolicyLine) {
+	self.setLine(line)
 }
 
 // The device's seal (see seal).

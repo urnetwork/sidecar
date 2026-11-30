@@ -1,0 +1,450 @@
+// The daemon's methods for a remote-mode app's Burner (§15.8, §15.9, §18.5; D-CORE-13, I-7, I-13; UI-HANDOFF.md
+// section 5.4's sdk-mail-wiring): what sdk's SidecarMail calls on ur daemon so the macOS app answers as a phone's app
+// does in its own core, beside ur id's (cmd_id.go), ur burner's (cmd_burner.go) and the send methods
+// (daemon_mail_send.go). Each acts on its call's network through that Sidecar's MailClient:
+//
+//	mail.coverage        GetReceiverCoverage: indexer, foreground-only or none (MailClient.ReceiverCoverage), with
+//	                     the copy shown beside it. A plain read
+//	mail.people          the network's members, each with its role, whether it is this device's, and the addresses
+//	                     delivering to its mailbox (MailClient.People), for a group's people (B15, B17). A plain read:
+//	                     ids, roles and addresses, which the network's every device reads in mailcfg and the config
+//	mail.vault.ls        every vault entry, each with its password and notes and never its TOTP secret, whose codes
+//	mail.vault.get       mail.codes computes; one entry by its id
+//	mail.vault.put       changes only the fields its params name, or makes an entry (MailClient.UpdateVaultEntry): a
+//	                     new TOTP secret goes in and never comes back out
+//	mail.vault.rm        shreds an entry's every version (owner decision 61)
+//	mail.vault.used_at   an entry's Used at
+//	mail.codes           the one-time codes since a time, the vault's TOTP and mail's, newest first
+//
+// The vault's readers are the mailbox owner's consented devices alone (§15.8), and none of its paths is an agent's
+// (QD-673): every vault method, and mail.codes, whose TOTP codes come from vault secrets, is a Confirm method, so only
+// a control call a person confirmed in an app's UI reaches it. No ur command sends one, an MCP session and a hook
+// reach none, and ur native-host, whose allow-list holds no Confirm method, relays none (D-CORE-13: the confirmation is
+// how the daemon tells a person's call from an agent's on the same-user socket). MailVault still refuses every device
+// that is not the owner's consented one, which answers the call's refusal.
+//
+// Params are read strictly. A reply carries ids, addresses, words, the person's own vault fields on a confirmed call,
+// and codes, never a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys and tokens. No
+// method logs an address, a password, a code or a secret, and no refusal names one.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The methods.
+const (
+	urMethodMailCoverage    = "mail.coverage"
+	urMethodMailPeople      = "mail.people"
+	urMethodMailVaultList   = "mail.vault.ls"
+	urMethodMailVaultGet    = "mail.vault.get"
+	urMethodMailVaultPut    = "mail.vault.put"
+	urMethodMailVaultRemove = "mail.vault.rm"
+	urMethodMailVaultUsedAt = "mail.vault.used_at"
+	urMethodMailCodes       = "mail.codes"
+)
+
+func init() {
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailAppMethods)
+}
+
+// The daemon's MailClient as these methods use it: *sidecar.MailClient is one, and a test stands a fake in.
+type urMailAppClient interface {
+	ReceiverCoverage(ctx context.Context) (sidecar.MailCoverage, error)
+	People(ctx context.Context) ([]*sidecar.MailPerson, error)
+	VaultEntries(ctx context.Context) ([]*protocol.VaultEntry, error)
+	VaultEntry(ctx context.Context, entryId sidecar.Id) (*protocol.VaultEntry, error)
+	UpdateVaultEntry(ctx context.Context, update *sidecar.MailVaultEntryUpdate) (*protocol.VaultEntry, error)
+	DeleteVaultEntry(ctx context.Context, entryId sidecar.Id) error
+	UsedAt(ctx context.Context, entryId sidecar.Id) ([]*protocol.VaultUsedAt, error)
+	OneTimeCodes(ctx context.Context, since time.Time) ([]*sidecar.MailOneTimeCode, error)
+}
+
+var _ urMailAppClient = (*sidecar.MailClient)(nil)
+
+// A method's params: the call's network, and what the method names.
+type urMailAppParams struct {
+	Network string      `json:"network,omitempty"`
+	EntryId *sidecar.Id `json:"entry_id,omitempty"`
+	// mail.codes': milliseconds since the epoch, 0 for every code the core keeps.
+	SinceMs int64 `json:"since_ms,omitempty"`
+}
+
+// mail.vault.put's params: each field left out keeps what the entry holds, and one given, empty included, replaces
+// it. entry_id left out makes a new entry.
+type urMailVaultPutParams struct {
+	Network   string           `json:"network,omitempty"`
+	EntryId   *sidecar.Id      `json:"entry_id,omitempty"`
+	Address   *string          `json:"address,omitempty"`
+	Title     *string          `json:"title,omitempty"`
+	Username  *string          `json:"username,omitempty"`
+	Password  *string          `json:"password,omitempty"`
+	Urls      *[]string        `json:"urls,omitempty"`
+	Notes     *string          `json:"notes,omitempty"`
+	Totp      *urMailVaultTotp `json:"totp,omitempty"`
+	ClearTotp bool             `json:"clear_totp,omitempty"`
+}
+
+// A new one-time auth, every field set (RFC 6238; the core refuses one with a field left out). The secret goes in
+// and never comes back out.
+type urMailVaultTotp struct {
+	Secret []byte `json:"secret"`
+	// sha1, sha256 or sha512.
+	Algorithm string `json:"algorithm"`
+	Digits    uint32 `json:"digits"`
+	// Seconds.
+	Period uint32 `json:"period"`
+}
+
+// mail.coverage's reply.
+type urMailCoverageReply struct {
+	Coverage string `json:"coverage"`
+	// The copy shown beside it (MailCoverageCopy): foreground-only's for foreground-only and none.
+	Copy string `json:"copy,omitempty"`
+}
+
+// One member as mail.people lists it.
+type urMailPerson struct {
+	MemberId  *sidecar.Id `json:"member_id"`
+	Role      string      `json:"role"`
+	Me        bool        `json:"me,omitempty"`
+	Addresses []string    `json:"addresses"`
+}
+
+// mail.people's reply.
+type urMailPeopleReply struct {
+	People []*urMailPerson `json:"people"`
+}
+
+// One vault entry as the vault methods answer it: its fields, its password and notes on the confirmed call, and
+// whether it holds a TOTP, never the secret.
+type urMailVaultEntry struct {
+	EntryId   *sidecar.Id `json:"entry_id"`
+	Address   string      `json:"address,omitempty"`
+	Title     string      `json:"title,omitempty"`
+	Username  string      `json:"username,omitempty"`
+	Password  string      `json:"password,omitempty"`
+	Urls      []string    `json:"urls,omitempty"`
+	Notes     string      `json:"notes,omitempty"`
+	HasTotp   bool        `json:"has_totp,omitempty"`
+	CreatedMs int64       `json:"created_ms,omitempty"`
+	UpdatedMs int64       `json:"updated_ms,omitempty"`
+	// live or burned.
+	State string `json:"state"`
+}
+
+// mail.vault.ls's reply.
+type urMailVaultListReply struct {
+	Entries []*urMailVaultEntry `json:"entries"`
+}
+
+// mail.vault.get's and mail.vault.put's reply.
+type urMailVaultEntryReply struct {
+	Entry *urMailVaultEntry `json:"entry"`
+}
+
+// One domain of mail.vault.used_at's reply.
+type urMailUsedAt struct {
+	RegistrableDomain string `json:"registrable_domain"`
+	FirstMs           int64  `json:"first_ms"`
+	LastMs            int64  `json:"last_ms"`
+}
+
+// mail.vault.used_at's reply.
+type urMailUsedAtReply struct {
+	UsedAt []*urMailUsedAt `json:"used_at"`
+}
+
+// One code of mail.codes' reply.
+type urMailCode struct {
+	Code string `json:"code"`
+	// totp or mail (sidecar.MailOneTimeCodeSource).
+	Source  string `json:"source"`
+	Address string `json:"address,omitempty"`
+	// The vault entry of a TOTP code; the message, and its month as yyyymm, of a mail code.
+	EntryId   *sidecar.Id `json:"entry_id,omitempty"`
+	MessageId *sidecar.Id `json:"message_id,omitempty"`
+	Month     uint32      `json:"month,omitempty"`
+	// A TOTP code's period start or a mail code's receive time, and when a TOTP code stops; 0 for none.
+	TimeMs  int64 `json:"time_ms,omitempty"`
+	UntilMs int64 `json:"until_ms,omitempty"`
+}
+
+// mail.codes' reply.
+type urMailCodesReply struct {
+	Codes []*urMailCode `json:"codes"`
+}
+
+// A reply that answers nothing but done.
+type urMailDoneReply struct{}
+
+// What the daemon's mail makes none of these methods with: a MailClient that predates them.
+var errUrMailAppUnsupported = errors.New("this daemon's mail has no Burner calls")
+
+// The methods over target, when it hosts Sidecars that run mail (the file's comment).
+func urMailAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	mail, ok := target.(urMailTarget)
+	if !ok {
+		return nil
+	}
+	client := func(call *sidecar.DaemonCall, params any, network func() string) (urMailAppClient, error) {
+		if err := decodeUrParams(call, params); err != nil {
+			return nil, err
+		}
+		mailClient, err := mail.mailClient(network())
+		if err != nil {
+			return nil, err
+		}
+		app, ok := mailClient.(urMailAppClient)
+		if !ok {
+			return nil, errUrMailAppUnsupported
+		}
+		return app, nil
+	}
+	method := func(name string, confirm bool, handle func(ctx context.Context, app urMailAppClient, params *urMailAppParams) (any, error)) *sidecar.DaemonMethod {
+		return &sidecar.DaemonMethod{
+			Name:    name,
+			Confirm: confirm,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailAppParams{}
+				app, err := client(call, params, func() string { return params.Network })
+				if err != nil {
+					return nil, err
+				}
+				return handle(ctx, app, params)
+			},
+		}
+	}
+	entryIdOf := func(params *urMailAppParams) (sidecar.Id, error) {
+		if params.EntryId == nil || *params.EntryId == (sidecar.Id{}) {
+			return sidecar.Id{}, errors.New("no entry id")
+		}
+		return *params.EntryId, nil
+	}
+	return []*sidecar.DaemonMethod{
+		method(urMethodMailCoverage, false, func(ctx context.Context, app urMailAppClient, params *urMailAppParams) (any, error) {
+			coverage, err := app.ReceiverCoverage(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return &urMailCoverageReply{Coverage: string(coverage), Copy: sidecar.MailCoverageCopy(coverage)}, nil
+		}),
+		method(urMethodMailPeople, false, func(ctx context.Context, app urMailAppClient, params *urMailAppParams) (any, error) {
+			people, err := app.People(ctx)
+			if err != nil {
+				return nil, err
+			}
+			reply := &urMailPeopleReply{People: []*urMailPerson{}}
+			for _, person := range people {
+				memberId := person.MemberId
+				addresses := append([]string{}, person.Addresses...)
+				reply.People = append(reply.People, &urMailPerson{MemberId: &memberId, Role: urMailRoleWord(person.Role), Me: person.Me, Addresses: addresses})
+			}
+			return reply, nil
+		}),
+		method(urMethodMailVaultList, true, func(ctx context.Context, app urMailAppClient, params *urMailAppParams) (any, error) {
+			entries, err := app.VaultEntries(ctx)
+			if err != nil {
+				return nil, err
+			}
+			reply := &urMailVaultListReply{Entries: []*urMailVaultEntry{}}
+			for _, entry := range entries {
+				reply.Entries = append(reply.Entries, urMailVaultEntryOf(entry))
+			}
+			return reply, nil
+		}),
+		method(urMethodMailVaultGet, true, func(ctx context.Context, app urMailAppClient, params *urMailAppParams) (any, error) {
+			entryId, err := entryIdOf(params)
+			if err != nil {
+				return nil, err
+			}
+			entry, err := app.VaultEntry(ctx, entryId)
+			if err != nil {
+				return nil, err
+			}
+			return &urMailVaultEntryReply{Entry: urMailVaultEntryOf(entry)}, nil
+		}),
+		{
+			Name:    urMethodMailVaultPut,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailVaultPutParams{}
+				app, err := client(call, params, func() string { return params.Network })
+				if err != nil {
+					return nil, err
+				}
+				update, err := params.update()
+				if err != nil {
+					return nil, err
+				}
+				entry, err := app.UpdateVaultEntry(ctx, update)
+				if err != nil {
+					return nil, err
+				}
+				return &urMailVaultEntryReply{Entry: urMailVaultEntryOf(entry)}, nil
+			},
+		},
+		method(urMethodMailVaultRemove, true, func(ctx context.Context, app urMailAppClient, params *urMailAppParams) (any, error) {
+			entryId, err := entryIdOf(params)
+			if err != nil {
+				return nil, err
+			}
+			if err := app.DeleteVaultEntry(ctx, entryId); err != nil {
+				return nil, err
+			}
+			return &urMailDoneReply{}, nil
+		}),
+		method(urMethodMailVaultUsedAt, true, func(ctx context.Context, app urMailAppClient, params *urMailAppParams) (any, error) {
+			entryId, err := entryIdOf(params)
+			if err != nil {
+				return nil, err
+			}
+			usedAts, err := app.UsedAt(ctx, entryId)
+			if err != nil {
+				return nil, err
+			}
+			reply := &urMailUsedAtReply{UsedAt: []*urMailUsedAt{}}
+			for _, usedAt := range usedAts {
+				reply.UsedAt = append(reply.UsedAt, &urMailUsedAt{
+					RegistrableDomain: usedAt.GetRegistrableDomain(), FirstMs: urMailMillisOf(usedAt.GetFirst()), LastMs: urMailMillisOf(usedAt.GetLast()),
+				})
+			}
+			return reply, nil
+		}),
+		method(urMethodMailCodes, true, func(ctx context.Context, app urMailAppClient, params *urMailAppParams) (any, error) {
+			var since time.Time
+			if 0 < params.SinceMs {
+				since = time.UnixMilli(params.SinceMs)
+			}
+			codes, err := app.OneTimeCodes(ctx, since)
+			if err != nil {
+				return nil, err
+			}
+			reply := &urMailCodesReply{Codes: []*urMailCode{}}
+			for _, code := range codes {
+				reply.Codes = append(reply.Codes, urMailCodeOf(code))
+			}
+			return reply, nil
+		}),
+	}
+}
+
+// The update the params name, refusing a one-time auth both set and cleared, or one with an algorithm no word names.
+func (self *urMailVaultPutParams) update() (*sidecar.MailVaultEntryUpdate, error) {
+	update := &sidecar.MailVaultEntryUpdate{
+		Address: self.Address, Title: self.Title, Username: self.Username, Password: self.Password, Notes: self.Notes,
+		Urls: self.Urls, ClearTotp: self.ClearTotp,
+	}
+	if self.EntryId != nil {
+		update.EntryId = *self.EntryId
+	}
+	if self.Totp != nil {
+		if self.ClearTotp {
+			return nil, errors.New("a one-time auth both set and cleared")
+		}
+		algorithm, ok := urMailTotpAlgorithmOf(self.Totp.Algorithm)
+		if !ok {
+			return nil, errors.New("a one-time auth's algorithm is sha1, sha256 or sha512")
+		}
+		update.Totp = &protocol.VaultTotp{Secret: self.Totp.Secret, Algorithm: algorithm, Digits: self.Totp.Digits, Period: self.Totp.Period}
+	}
+	return update, nil
+}
+
+// The algorithm a word names.
+func urMailTotpAlgorithmOf(word string) (protocol.VaultTotpAlgorithm, bool) {
+	switch word {
+	case "sha1":
+		return protocol.VaultTotpAlgorithm_VAULT_TOTP_SHA1, true
+	case "sha256":
+		return protocol.VaultTotpAlgorithm_VAULT_TOTP_SHA256, true
+	case "sha512":
+		return protocol.VaultTotpAlgorithm_VAULT_TOTP_SHA512, true
+	}
+	return protocol.VaultTotpAlgorithm_VAULT_TOTP_ALGORITHM_UNSPECIFIED, false
+}
+
+// An entry as the methods answer it: no TOTP secret, and no earlier password.
+func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
+	reply := &urMailVaultEntry{
+		Address:   entry.GetAddress(),
+		Title:     entry.GetTitle(),
+		Username:  entry.GetUsername(),
+		Password:  entry.GetPassword(),
+		Urls:      append([]string{}, entry.GetUrls()...),
+		Notes:     entry.GetNotes(),
+		HasTotp:   0 < len(entry.GetTotp().GetSecret()),
+		CreatedMs: urMailMillisOf(entry.GetCreated()),
+		UpdatedMs: urMailMillisOf(entry.GetUpdated()),
+		State:     urMailVaultStateWord(entry.GetState()),
+	}
+	if entryId, err := sidecar.IdFromBytes(entry.GetEntryId()); err == nil {
+		reply.EntryId = &entryId
+	}
+	return reply
+}
+
+// A code as mail.codes answers it.
+func urMailCodeOf(code *sidecar.MailOneTimeCode) *urMailCode {
+	reply := &urMailCode{Code: code.Code, Source: string(code.Source), Address: code.Address}
+	if code.EntryId != (sidecar.Id{}) {
+		entryId := code.EntryId
+		reply.EntryId = &entryId
+	}
+	if code.MessageId != (sidecar.Id{}) {
+		messageId := code.MessageId
+		reply.MessageId = &messageId
+		reply.Month = uint32(code.Month)
+	}
+	if !code.Time.IsZero() {
+		reply.TimeMs = code.Time.UnixMilli()
+	}
+	if !code.Until.IsZero() {
+		reply.UntilMs = code.Until.UnixMilli()
+	}
+	return reply
+}
+
+// A vault entry's state's word.
+func urMailVaultStateWord(state protocol.VaultEntryState) string {
+	switch state {
+	case protocol.VaultEntryState_VAULT_ENTRY_LIVE:
+		return "live"
+	case protocol.VaultEntryState_VAULT_ENTRY_BURNED:
+		return "burned"
+	}
+	return "unknown"
+}
+
+// A member role's word.
+func urMailRoleWord(role bridge.MemberRole) string {
+	switch role {
+	case bridge.MemberRole_MEMBER_ROLE_OWNER:
+		return "owner"
+	case bridge.MemberRole_MEMBER_ROLE_ADMIN:
+		return "admin"
+	case bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
+		return "network_admin"
+	case bridge.MemberRole_MEMBER_ROLE_IT_ADMIN:
+		return "it_admin"
+	case bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN:
+		return "billing_admin"
+	case bridge.MemberRole_MEMBER_ROLE_AUDITOR:
+		return "auditor"
+	case bridge.MemberRole_MEMBER_ROLE_MEMBER:
+		return "member"
+	}
+	return "unknown"
+}
+
+// Milliseconds since the epoch as an int64, the largest for one past it.
+func urMailMillisOf(millis uint64) int64 {
+	return int64(min(millis, uint64(1<<63-1)))
+}

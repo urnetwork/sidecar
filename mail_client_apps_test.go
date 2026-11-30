@@ -1,0 +1,262 @@
+//go:build !sidecar_http && !js && !ios_extension
+
+// mail_client_apps.go on the in-memory stand-ins MailRepos, MailConfig and MailVault test against: a member's removal
+// from a group, its record first and its RepoRevoke after, a call cut short finished by the same call again, and a
+// device that may not change the record removing nobody; the groups and people lists, and removal through MailClient;
+// and a vault update that changes only the fields it names, over a racing device's write, keeping the TOTP secret.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// group-rm takes the member out of the record, then files the RepoRevoke that ends its reader grant; a revocation
+// that failed after the record changed is filed by the same call again, with no second version of the record; a
+// member removed already changes and files nothing; and a device that may not change the record removes nobody.
+func TestMailReposGroupRemoveDropsTheRecordThenTheGrant(t *testing.T) {
+	world := newMailReposTestWorld(t)
+	_, adminDevice := world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	_, memberDevice := world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.rebuild()
+	ctx := context.Background()
+	groupId := evsTestId("the group a member leaves")
+	if err := world.file(adminDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: groupId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP}); err != nil {
+		t.Fatal(err)
+	}
+	mailcfg := newMailConfigTestRepo()
+	authority := newMailConfigTestAuthority()
+	authority.grant(adminDevice, "*")
+	authority.grant(memberDevice, "*")
+	authority.own(groupId, adminDevice)
+	admin := newMailConfigTestDevice(t, mailcfg, authority, adminDevice, nil)
+	member := newMailConfigTestDevice(t, mailcfg, authority, memberDevice, nil)
+	adminRepos := world.repos(adminDevice)
+	if _, err := admin.config.CreateAddress(ctx, &MailCreateAddressArgs{LocalPart: "team", Kind: protocol.MailAddressKind_MAIL_ADDRESS_GROUP, MailboxRepoId: groupId}); err != nil {
+		t.Fatal(err)
+	}
+	leaving := evsTestId("the member who leaves")
+	staying := evsTestId("the member who stays")
+	for _, memberId := range []Id{leaving, staying} {
+		if err := adminRepos.AddGroupMember(ctx, admin.config, "team", memberId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := testMailConfigAddressPath(t, "team@acme.root.example")
+	reads := func(memberId Id) bool {
+		return mailRepoGrantStands(world.state().Repo(groupId), memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	}
+	held := func() []Id {
+		t.Helper()
+		memberIds, _, err := admin.config.GroupMembers(ctx, "team")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return memberIds
+	}
+
+	// a device that may not change the group's record removes nobody and files nothing
+	versions := mailcfg.versionCount(path)
+	if err := world.repos(memberDevice).RemoveGroupMember(ctx, member.config, "team", leaving); !errors.Is(err, ErrMailConfigNotOwner) {
+		t.Fatalf("another member's group-rm: %v", err)
+	}
+	if mailcfg.versionCount(path) != versions || world.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 0 || !reads(leaving) || !slices.Contains(held(), leaving) {
+		t.Fatal("a refused group-rm changed something")
+	}
+
+	// the revocation fails after the record changed: the member is out of the record and still reads
+	world.failStatement = errors.New("the log is away")
+	if err := adminRepos.RemoveGroupMember(ctx, admin.config, "team", leaving); err == nil {
+		t.Fatal("a group-rm whose revocation failed answered done")
+	}
+	if slices.Contains(held(), leaving) || !slices.Contains(held(), staying) || !reads(leaving) {
+		t.Fatalf("after the cut: members %v, the leaver reads %v", held(), reads(leaving))
+	}
+	// the same call again files it, writing no second version of the record
+	versions = mailcfg.versionCount(path)
+	if err := adminRepos.RemoveGroupMember(ctx, admin.config, "team", leaving); err != nil {
+		t.Fatal(err)
+	}
+	if mailcfg.versionCount(path) != versions || reads(leaving) || !reads(staying) || world.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 1 {
+		t.Fatalf("the finished group-rm: %d versions, the leaver reads %v, the stayer %v", mailcfg.versionCount(path), reads(leaving), reads(staying))
+	}
+	// a member removed already: nothing written, nothing filed
+	if err := adminRepos.RemoveGroupMember(ctx, admin.config, "team", leaving); err != nil ||
+		mailcfg.versionCount(path) != versions || world.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 1 {
+		t.Fatalf("a member removed twice: %v", err)
+	}
+	// no such group, and no member named
+	if err := adminRepos.RemoveGroupMember(ctx, admin.config, "nobody", staying); !errors.Is(err, ErrMailConfigAddressAbsent) {
+		t.Fatalf("a group-rm of no group: %v", err)
+	}
+	if err := adminRepos.RemoveGroupMember(ctx, admin.config, "team", Id{}); !errors.Is(err, ErrMailReposInvalid) {
+		t.Fatalf("a group-rm naming no member: %v", err)
+	}
+}
+
+// Groups lists a group with its members, its repo and that this device manages it; People lists every member with
+// its role, the one this device is, and the addresses delivering to its mailbox; RemoveGroupMember through the client
+// takes the member out of the record and its grant away.
+func TestMailClientListsGroupsAndPeopleAndRemovesAMember(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	other, _ := world.repos.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.repos.rebuild()
+	world.client = world.newClient()
+	world.enable()
+	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bo"}); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := world.client.CreateGroup(ctx, &MailCreateGroupArgs{LocalPart: "team", Confirmed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupId := repo.RepoId()
+	world.configAuthority.own(groupId, world.device)
+	if err := world.client.AddGroupMember(ctx, "team", other); err != nil {
+		t.Fatal(err)
+	}
+
+	groups, err := world.client.Groups(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 {
+		t.Fatalf("%d groups", len(groups))
+	}
+	group := groups[0]
+	if group.Address != "team@acme.root.example" || group.LocalPart != "team" || group.RepoId != groupId ||
+		!slices.Equal(group.MemberIds, []Id{other}) || !group.Known || !group.Manages {
+		t.Fatalf("the group %+v", group)
+	}
+
+	people, err := world.client.People(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byMember := map[Id]*MailPerson{}
+	for _, person := range people {
+		byMember[person.MemberId] = person
+	}
+	me, them := byMember[world.member], byMember[other]
+	if len(people) != 2 || me == nil || them == nil {
+		t.Fatalf("people %+v", people)
+	}
+	if !me.Me || me.Role != bridge.MemberRole_MEMBER_ROLE_OWNER || !slices.Contains(me.Addresses, testMailIngestRecipient) {
+		t.Fatalf("this device's member %+v", me)
+	}
+	if them.Me || them.Role != bridge.MemberRole_MEMBER_ROLE_MEMBER || len(them.Addresses) != 0 {
+		t.Fatalf("the other member %+v", them)
+	}
+
+	if err := world.client.RemoveGroupMember(ctx, "team", other); err != nil {
+		t.Fatal(err)
+	}
+	groups, err = world.client.Groups(ctx)
+	if err != nil || len(groups) != 1 || len(groups[0].MemberIds) != 0 {
+		t.Fatalf("groups after the removal %+v, %v", groups, err)
+	}
+	if mailRepoGrantStands(world.repos.state().Repo(groupId), other, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+		t.Fatal("the removed member still reads the group's repo")
+	}
+
+	// a group this device does not manage reads so, and its removal refuses
+	world.configAuthority.own(groupId)
+	groups, err = world.client.Groups(ctx)
+	if err != nil || len(groups) != 1 || groups[0].Manages {
+		t.Fatalf("a group this device does not manage %+v, %v", groups, err)
+	}
+	if err := world.client.RemoveGroupMember(ctx, "team", world.member); !errors.Is(err, ErrMailConfigNotOwner) {
+		t.Fatalf("a removal by a device that does not manage the group: %v", err)
+	}
+}
+
+// An update changes only the fields it names: the password joins the history, the TOTP secret the caller never read
+// stays, and another device's change landing between the update's read and its write stands beside it. A cleared
+// TOTP goes, a new one replaces it, a zero id makes a new entry, and a device that is not consented changes nothing.
+func TestMailVaultUpdateChangesOnlyTheNamedFields(t *testing.T) {
+	ctx := context.Background()
+	store := newMailVaultTestStore()
+	phone := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	desktop := newMailVaultTestDevice(t, store, testMailVaultOtherId, nil)
+	original := testMailVaultEntry("shop@otter-4821.acme.root.example", "the first password")
+	entry, err := phone.vault.PutVaultEntry(ctx, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryId, _ := IdFromBytes(entry.GetEntryId())
+
+	store.beforeWrite = func() {
+		if _, err := desktop.vault.UpdateVaultEntry(ctx, entryId, func(current *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+			current.Title = "a title from the desktop"
+			return current, nil
+		}); err != nil {
+			t.Errorf("the desktop's update: %v", err)
+		}
+	}
+	written, err := phone.vault.UpdateVaultEntry(ctx, entryId, func(current *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+		current.Notes = "a note from the phone"
+		current.Password = "the second password"
+		return current, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written.GetNotes() != "a note from the phone" || written.GetTitle() != "a title from the desktop" ||
+		written.GetPassword() != "the second password" || !slices.Equal(written.GetPasswordHistory(), []string{"the first password"}) ||
+		!proto.Equal(written.GetTotp(), original.GetTotp()) || written.GetUsername() != original.GetUsername() {
+		t.Fatalf("the update over a racing write %v", written)
+	}
+
+	// cleared, then replaced
+	cleared, err := phone.vault.UpdateVaultEntry(ctx, entryId, func(current *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+		current.Totp = nil
+		return current, nil
+	})
+	if err != nil || cleared.GetTotp() != nil || cleared.GetPassword() != "the second password" {
+		t.Fatalf("a cleared one-time auth %v, %v", cleared, err)
+	}
+	totp := &protocol.VaultTotp{Secret: []byte("another synthetic secret"), Algorithm: protocol.VaultTotpAlgorithm_VAULT_TOTP_SHA256, Digits: 8, Period: 60}
+	replaced, err := phone.vault.UpdateVaultEntry(ctx, entryId, func(current *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+		current.Totp = totp
+		return current, nil
+	})
+	if err != nil || !proto.Equal(replaced.GetTotp(), totp) {
+		t.Fatalf("a new one-time auth %v, %v", replaced, err)
+	}
+	// a one-time auth out of shape is refused, naming nothing it held
+	if _, err := phone.vault.UpdateVaultEntry(ctx, entryId, func(current *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+		current.Totp = &protocol.VaultTotp{Secret: []byte("no digits")}
+		return current, nil
+	}); !errors.Is(err, ErrMailVaultEntryInvalid) {
+		t.Fatalf("a one-time auth out of shape: %v", err)
+	}
+
+	// a zero id makes a new entry
+	fresh, err := phone.vault.UpdateVaultEntry(ctx, Id{}, func(current *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+		if current != nil {
+			t.Error("a new entry's change saw an entry")
+		}
+		return &protocol.VaultEntry{Address: "news@heron-1207.acme.root.example", Title: "a newsletter"}, nil
+	})
+	if err != nil || len(fresh.GetEntryId()) != 16 || fresh.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || fresh.GetCreated() == 0 {
+		t.Fatalf("a new entry %v, %v", fresh, err)
+	}
+
+	// only the owner's consented devices change an entry
+	desktop.authority.set(testMailVaultOtherId, testMailVaultOwnerId, false)
+	if _, err := desktop.vault.UpdateVaultEntry(ctx, entryId, func(current *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+		t.Error("a device that is not consented read an entry")
+		return current, nil
+	}); !errors.Is(err, ErrMailVaultNotConsented) {
+		t.Fatalf("a device that is not consented: %v", err)
+	}
+}

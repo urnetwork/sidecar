@@ -11,8 +11,9 @@
 //	           twice changes nothing and two passes never both move it
 //	answer     the broker's answer to one final authorization, conditional on none before it: the row's answer and
 //	           the day's settled, attributed and unattributed counts by the authorization's minute
+//	screen     one list's rows replaced whole by a good fetch, with its fetch time (lists.go; SRCH-M13-05)
 //
-// Values are the asset's units (USDC's 6 decimals), which fit a bigint for any day the caps allow. A day is a UTC
+// The float's reads of search_signer_nonce are float.go's (SRCH-M13-06), and write nothing. Values are the asset's units (USDC's 6 decimals), which fit a bigint for any day the caps allow. A day is a UTC
 // date, passed as text and cast, as the ledger passes its days. Safe for concurrent use.
 
 package searchsigner
@@ -195,6 +196,16 @@ type searchSignerStore interface {
 	answer(ctx context.Context, nonce []byte, choose searchSignerAnswerChoice) (*searchSignerAnswered, error)
 
 	prune(ctx context.Context, nonceBefore time.Time, dayBefore time.Time, limit int) (int64, error)
+
+	// The screen's lists (lists.go; SRCH-M13-05): every list's rows; one list's replaced whole; the rows of lists no
+	// longer read deleted.
+	screenLists(ctx context.Context) ([]*searchSignerScreenList, error)
+	replaceScreen(ctx context.Context, source string, addresses []sidecar.WebSearchAddress, fetchTime time.Time) error
+	keepScreenSources(ctx context.Context, sources []string) error
+
+	// The float's read (float.go; SRCH-M13-06): the authorizations whose minutes fall in [from, to), each window
+	// ending within reach of its minute.
+	minuteTotals(ctx context.Context, from time.Time, to time.Time, reach time.Duration) (*searchSignerMinuteTotals, error)
 }
 
 // A value past what a bigint holds: refused before it reaches the database.
