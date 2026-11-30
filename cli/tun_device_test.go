@@ -254,9 +254,39 @@ type testTunBridge struct {
 	receive        connect.ReceivePacketFunction
 	callbacks      map[int]func()
 	nextCallbackId int
+	// every deliverer the tun installed, nil for a removal, in order; and which packets the NATs take back
+	deliverers []connect.EgressDeliverer
+	take       func(packet []byte) bool
+	taken      [][]byte
 }
 
 var _ urTunBridge = (*testTunBridge)(nil)
+
+func (self *testTunBridge) SetDeliverer(deliverer connect.EgressDeliverer) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.deliverers = append(self.deliverers, deliverer)
+}
+
+// As device.Bridge's: removes what take answers true for, keeping a copy and returning it to the pool, and answers the
+// rest in their order.
+func (self *testTunBridge) TakeDeliveredReplies(packets [][]byte) [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.take == nil {
+		return packets
+	}
+	kept := packets[:0]
+	for _, packet := range packets {
+		if self.take(packet) {
+			self.taken = append(self.taken, bytes.Clone(packet))
+			connect.MessagePoolReturn(packet)
+			continue
+		}
+		kept = append(kept, packet)
+	}
+	return kept
+}
 
 func newTestTunBridge() *testTunBridge {
 	return &testTunBridge{
@@ -1232,5 +1262,65 @@ func TestTunCommandRefusesWithNoPlatform(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "Linux, WSL2, macOS and Windows") {
 		t.Fatalf("stderr: %s", stderr.String())
+	}
+}
+
+// §26.7's Delivery at ur tun: the tun installs its writer as the bridge's deliverer as it comes up, which writes a
+// delivered flow's packet into the device behind the headroom; the read loop hands each batch to the bridge's NATs
+// before the router, a reply they take going back onto its flow and the rest routed unchanged in their order; and the
+// close takes the deliverer off first.
+func TestTunHandsDeliveredRepliesBackBeforeRouting(t *testing.T) {
+	tun, system, tunBridge, _, reasons := startTestUrTun(t)
+	tunBridge.stateLock.Lock()
+	deliverers := slices.Clone(tunBridge.deliverers)
+	tunBridge.stateLock.Unlock()
+	if len(deliverers) != 1 || deliverers[0] == nil {
+		t.Fatalf("the tun installed %v", deliverers)
+	}
+	delivered := testTunPacket("100.70.0.1", "100.70.9.9", 6, []byte("a delivered flow's packet"))
+	if err := deliverers[0].WritePacket(delivered); err != nil {
+		t.Fatal(err)
+	}
+	system.iface.stateLock.Lock()
+	writes := slices.Clone(system.iface.writes)
+	system.iface.stateLock.Unlock()
+	if len(writes) != 1 || !bytes.Equal(writes[0], delivered) {
+		t.Fatalf("the device was written %d packets", len(writes))
+	}
+
+	link := &testTunLink{}
+	reply := testTunPacket("100.70.9.9", "100.70.0.1", 6, []byte("the host's reply"))
+	first := testTunPacket("100.70.9.9", "100.70.1.2", 17, []byte("first"))
+	second := testTunPacket("100.70.9.9", "100.70.1.2", 17, []byte("second"))
+	tunBridge.stateLock.Lock()
+	tunBridge.take = func(packet []byte) bool {
+		return bytes.Equal(packet, reply)
+	}
+	tunBridge.route = func(packet []byte) connect.UserNatClient { return link }
+	tunBridge.stateLock.Unlock()
+	system.iface.reads <- testTunRead{packets: [][]byte{first, reply, second}}
+	// a second read follows only once the first batch has gone through the bridge
+	system.iface.reads <- testTunRead{}
+	taken := link.taken()
+	if len(taken) != 2 || !bytes.Equal(taken[0], first) || !bytes.Equal(taken[1], second) {
+		t.Fatalf("the link took %d packets", len(taken))
+	}
+	tunBridge.stateLock.Lock()
+	takenBack := slices.Clone(tunBridge.taken)
+	tunBridge.stateLock.Unlock()
+	if len(takenBack) != 1 || !bytes.Equal(takenBack[0], reply) {
+		t.Fatalf("the NATs took back %d packets", len(takenBack))
+	}
+
+	tun.close()
+	<-reasons
+	tunBridge.stateLock.Lock()
+	deliverers = slices.Clone(tunBridge.deliverers)
+	tunBridge.stateLock.Unlock()
+	if len(deliverers) != 2 || deliverers[1] != nil {
+		t.Fatalf("the close left %v", deliverers)
+	}
+	if err := deliverers[0].WritePacket(delivered); !errors.Is(err, errUrTunClosed) {
+		t.Fatalf("a write after the close: %v", err)
 	}
 }

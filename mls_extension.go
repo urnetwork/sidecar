@@ -148,8 +148,7 @@ func mlsDecodeUrGroup(data []byte) (*MlsUrGroup, error) {
 }
 
 // A kind this build's readers take (aclRepoKindKnown): §11.12's, general 1 to secret 9, directory among them (owner
-// decision 171), and the agent_repos feature's agents and agent; listeners, under its own feature, waits for its
-// readers.
+// decision 171), the agent_repos feature's agents and agent, and the listeners feature's listeners.
 func mlsCheckUrGroup(urGroup *MlsUrGroup) error {
 	if urGroup == nil {
 		return fmt.Errorf("%w: a group needs its ur_group", errMlsInvalid)

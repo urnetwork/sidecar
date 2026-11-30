@@ -655,3 +655,24 @@ func TestSweepAllLeases(t *testing.T) {
 		t.Fatalf("leases after the sweep %v %v", leases, err)
 	}
 }
+
+// The team directory and the listeners repo, which every admitted sidecar reads, take the network's config_admissions
+// as their holders' cap in place of evs_subscribers_per_repo (§20.4; DESIGN-COMPUTE §26.6): a network allowing no
+// subscriber a repo but two admissions takes two holders there and refuses a third naming config_admissions.
+func TestSubscriptionsCapTheListenersRepoAtTheAdmissions(t *testing.T) {
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_DIRECTORY} {
+		fixture := newPushFixture(t, nil)
+		fixture.auth.setRepo(fixture.check.repoId, &EvsRepoFacts{Kind: kind, NetworkId: fixture.check.networkId})
+		fixture.host.Quota.SetLimits(connect.Id(fixture.check.networkId), &sidecar.QuotaLimits{
+			Tier: "pro", Limits: map[string]int64{evsSubscribersPerRepoLimitKey: 0, evsDirectoryAdmissionsLimitKey: 1, evsReposPerClientLimitKey: 500},
+		})
+		if recorder := fixture.subscribe(http.MethodPost, fixture.check.signerId, fixture.leaseRequest()); recorder.Code != http.StatusOK {
+			t.Fatalf("%s: the first holder answered %d", kind, recorder.Code)
+		}
+		refused := fixture.subscribe(http.MethodPost, fixture.check.otherId, fixture.leaseRequest())
+		requireRefusal(t, refused, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
+		if key := refusalOf(t, refused).GetQuota().GetLimitKey(); key != evsDirectoryAdmissionsLimitKey {
+			t.Errorf("%s: the cap's refusal names %s", kind, key)
+		}
+	}
+}

@@ -5,8 +5,9 @@
 // between commands. Poll and Idle read the folder again and tell the client what moved: EXPUNGE for each message
 // gone, highest first, EXISTS for new ones, FETCH FLAGS for flags changed.
 //
-//	refused   CREATE, DELETE, RENAME, APPEND and COPY: folders follow the mailbox and its labels, and mail enters only
-//	          by deposit (§15.7). STORE under EXAMINE, which go-imap leaves to the session
+//	refused   CREATE, DELETE, RENAME and APPEND: folders follow the mailbox and its labels, and mail enters only by
+//	          deposit (§15.7). STORE under EXAMINE, which go-imap leaves to the session. MOVE and COPY only as
+//	          mail_imap_move.go makes them: into INBOX, Archive or Trash, and COPY into Archive alone (QD-1477)
 //	flags     \Seen, \Flagged and \Deleted, as MailImapStore keeps them; a FETCH of BODY[] sets \Seen as RFC 9051
 //	          §6.4.5 says, BODY.PEEK[] and EXAMINE never
 //	erased    a message whose keys are gone answers no byte of its body (§2.18): FETCH leaves it out, never a copy
@@ -707,9 +708,9 @@ func (self *mailImapSession) Store(w *imapserver.FetchWriter, numSet imap.NumSet
 	return nil
 }
 
-// See imapserver.Session.
+// See imapserver.Session: into Archive, which archives the messages, and refused anywhere else (mail_imap_move.go).
 func (self *mailImapSession) Copy(numSet imap.NumSet, dest string) (*imap.CopyData, error) {
 	self.commandLock.Lock()
 	defer self.commandLock.Unlock()
-	return nil, errMailImapNotSupported
+	return self.transferWithLock(numSet, dest, false)
 }

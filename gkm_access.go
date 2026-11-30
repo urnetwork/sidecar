@@ -185,8 +185,9 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 		}
 	case err != nil:
 		return nil, err
-	case GkmDirectoryGroup(repo):
-		// no commit from a write: the directory group's Removes and Adds are its hinted devices'
+	case GkmSignerHintedGroup(repo):
+		// no commit from a write: the directory group's Removes and Adds are its hinted devices', and the listeners
+		// repo's group's likewise (gkm_directory.go)
 		if err := self.directoryRotateInFlow(ctx, state); err != nil {
 			return nil, err
 		}

@@ -1393,7 +1393,8 @@ func (self *GkmReconciler) gateClosed(view sidecar.GkmAuthView, repoId sidecar.I
 	return errors.Is(err, sidecar.ErrGkmGateClosed), groupId, true
 }
 
-// The writers of the network's config repo, which a directory group's pending hint goes to (§10.9).
+// The writers of the network's config repo, which a directory or listeners group's pending hint goes to (§10.9;
+// DESIGN-COMPUTE §26.6).
 func gkmConfigWriters(state *GkmNetworkState) []sidecar.Id {
 	for _, repoId := range state.RepoIds {
 		if repo := state.View.Repo(repoId); repo != nil && repo.GetKind() == protocol.RepoKind_REPO_KIND_CONFIG {
@@ -1404,10 +1405,11 @@ func gkmConfigWriters(state *GkmNetworkState) []sidecar.Id {
 }
 
 // pending on the per-client gkm topic about a repo's group: to its writers, signerId first when it is one of them, or
-// in the directory group to signerId and the config writers (§10.6's pending changes, §10.9's directory row).
+// in the directory group and the listeners repo's to signerId and the config writers (§10.6's pending changes, §10.9's
+// directory row; DESIGN-COMPUTE §26.6).
 func (self *GkmReconciler) hintPending(state *GkmNetworkState, repoId sidecar.Id, groupId sidecar.Id, signerId *sidecar.Id, configWriterIds []sidecar.Id) {
 	recipientIds := []sidecar.Id{}
-	directory := state.View.Repo(repoId).GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY
+	directory := gkmDirectoryRepo(state.View.Repo(repoId))
 	writerIds := state.View.RepoWriters(repoId)
 	if directory {
 		writerIds = configWriterIds

@@ -532,6 +532,7 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 			t.Errorf("%s with its taint failing answered %s, %v", call.method, raw, err)
 		}
 	}
+	// archive among them until QD-1477's archive label lands (mail-archive-label)
 	for _, params := range []map[string]any{
 		{"folder": "archive"}, {"folder": "label"}, {"cursor": "not a cursor"}, {"limit": -1}, {"shadow": true},
 	} {

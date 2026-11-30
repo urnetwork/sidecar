@@ -21,6 +21,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyRedis, Name: "{cmp_}"}, {Kind: MetadataFamilyRedis, Name: "{cmpd_}"}, {Kind: MetadataFamilyRedis, Name: "{cmpp_}"},
 		{Kind: MetadataFamilyTable, Name: "compute_op"}, {Kind: MetadataFamilyTable, Name: "compute_charge"},
 		{Kind: MetadataFamilyTable, Name: "compute_charge_day"},
+		// the direct-call mismatch record (BAL-M12-21, QD-1476)
+		{Kind: MetadataFamilyTable, Name: "compute_direct_mismatch"},
 	},
 	"compute-2": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpk_}"}, {Kind: MetadataFamilyTable, Name: "compute_lot"},
