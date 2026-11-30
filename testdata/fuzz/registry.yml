@@ -440,3 +440,10 @@ rows:
     targets:
       - {name: FuzzSafetyTokenizer, package: "."}
       - {name: FuzzSafetyNormalize, package: ".", owner: SAFE-M13-02}
+
+  - id: service-canonical-path
+    spec: "CONN-M13-03's Tests line (DESIGN-COMPUTE §25.9): FuzzServiceCanonicalPath, service_call's canonical path total and idempotent, holding nothing §25.9 refuses, and sent byte for byte as the rules matched it"
+    owner: CONN-M13-03
+    milestone: M13
+    targets:
+      - {name: FuzzServiceCanonicalPath, package: "."}
