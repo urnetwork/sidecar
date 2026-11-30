@@ -409,6 +409,8 @@ message EvsSealedBlob {
 message EvsHistoryLocator { uint32 segment = 1; uint32 offset = 2; uint32 length = 3; }
 message EvsProvenance {
   bytes agent_id = 1; bool tainted = 2; bytes agent_cert = 3; bytes agent_key_id = 4; bytes agent_signature = 5;
+  // DESIGN-COMPUTE.md §25.10's limited_use bit beside tainted, which Appendix D's §11.6 row adds (CONN-M13-07).
+  bool limited_use = 6;
 }
 // DESIGN-DETAILS 8.2.2 adds trees: a commit's trees that do not rebuild from names, modes and oids.
 message EvsSealedCommit { bytes object = 1; repeated EvsSealedChange changes = 2; repeated EvsSealedTree trees = 3; }

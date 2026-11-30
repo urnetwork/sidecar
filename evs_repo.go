@@ -130,6 +130,9 @@ type EvsPushProvenance struct {
 	AgentId *Id
 	// The writing run's tainted bit (§11.6's Records, from M3; QD-042): false for a push bound to no run.
 	Tainted bool
+	// The writing run carries DESIGN-COMPUTE §25.10's limited_use mark (Appendix D's §11.6 row), which a reader that
+	// takes the version into its run takes with it (MarksLimitedUse): false for a push bound to no run.
+	LimitedUse bool
 	// The push carries a signed EvsImport: its commits came from outside the network (DESIGN-DETAILS 8.2.6), so its
 	// versions keep that label whoever signed the push. Read from the sealed metadata as it stands: the reader that
 	// applies the push checks the import itself (evs_git_check.go).
@@ -231,7 +234,9 @@ type EvsWriteArgs struct {
 	AgentId *Id
 	// The writing run's tainted bit (EvsWritePathsArgs.Tainted): false for a write bound to no run.
 	Tainted bool
-	Path    string
+	// The writing run's limited_use mark (EvsWritePathsArgs.LimitedUse): false for a write bound to no run.
+	LimitedUse bool
+	Path       string
 	// The new content, Size bytes; nil with Remove.
 	Content io.Reader
 	Size    int64

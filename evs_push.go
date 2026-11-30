@@ -170,8 +170,9 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 	if err != nil {
 		return nil, err
 	}
-	// the writing run's tainted bit rides the push's provenance, on format 1 too (§11.6's Records, from M3; QD-042)
-	metadata := &protocol.EvsSealedMetadata{Provenance: &protocol.EvsProvenance{Tainted: plan.Tainted}}
+	// the writing run's tainted bit rides the push's provenance, on format 1 too (§11.6's Records, from M3; QD-042), and
+	// its limited_use mark beside it (DESIGN-COMPUTE §25.10, Appendix D's §11.6 row)
+	metadata := &protocol.EvsSealedMetadata{Provenance: &protocol.EvsProvenance{Tainted: plan.Tainted, LimitedUse: plan.LimitedUse}}
 	// an ERASE's and a CLOSURE's note, sealed with the push's metadata (§11.12's push and rekey rows; QD-682)
 	metadata.ErasureNote = plan.erasureNote
 	// a repair form's ignored pushes, for `ur evs log` alone, none on any other push (DESIGN-DETAILS 16.2.7; QD-833)

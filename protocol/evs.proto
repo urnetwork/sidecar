@@ -5,8 +5,9 @@
 // and fields 33 and 34, EvsHead.index_epoch, EvsEntryVersion.versioning, EvsLocator.staged and kind 5,
 // EvsUploadReceipt.versionless, window bits 4 and 5, the read states and the rest of
 // testdata/evs/reserved_numbers.yml. Format-1 code refuses each in use as FORMAT_UNSUPPORTED {needs_format: 2}, never
-// as a fork, tampering or a missing segment, and ignores the window bits and the tainted bit (§11.6, D-PHASE-9), and a
-// head's index_epoch, which a format-1 commit carries and a reader reads past (QD-640).
+// as a fork, tampering or a missing segment, and ignores the window bits, the tainted bit (§11.6, D-PHASE-9) and the
+// limited_use bit beside it (DESIGN-COMPUTE §25.10), and a head's index_epoch, which a format-1 commit carries and a
+// reader reads past (QD-640).
 // EvsEntryVersion has no field 15, and no number serves keep-last-n (owner decisions 165, 167).
 //
 // The design's fences come first, with three fields the owner's answers added before design-records folds them in:
@@ -593,6 +594,9 @@ message EvsProvenance {                 // 11.6's records row
                                         // empty with no subkey signature (agent_asserted)
   bytes agent_key_id = 4;               // SHA-256 of the subkey's public key
   bytes agent_signature = 5;            // the subkey's Ed25519 signature over EVS-FORMAT.md's push provenance bytes
+  bool limited_use = 6;                 // DESIGN-COMPUTE §25.10: the writing run carries the limited_use mark (Appendix
+                                        // D's §11.6 row), read as tainted is, which format 1 ignores; outside the
+                                        // subkey's signed bytes
 }
 message EvsSealedCommit {
   bytes object = 1;                     // the git commit object, which hashes to its oid
