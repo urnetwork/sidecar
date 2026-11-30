@@ -132,10 +132,13 @@ type searchSignerFloat struct {
 	refillCounter sidecar.MetricsCounter
 	dayUnbalanced sidecar.MetricsGauge
 
+	// one check at a time, the float's pass's, which holds it across the check's reads: never a state lock
+	checkRunLock sync.Mutex
+
 	stateLock sync.Mutex
 	// the day the last check finished for
 	checkedDay time.Time
-	// the check in flight, which a pass that ends first leaves for the next
+	// the check in flight, which a pass that ends first leaves for the next; read and written under checkRunLock
 	check *searchSignerDayCheck
 }
 
@@ -428,6 +431,8 @@ func (self *SearchSigner) firstBlockAt(ctx context.Context, low uint64, high uin
 // first keeps its place for the next; ErrSearchCheckDayNotFinal where the finality cursor has not passed the day.
 func (self *SearchSigner) CheckDay(ctx context.Context, day time.Time) (*SearchCheckDayResult, error) {
 	float := self.float
+	float.checkRunLock.Lock()
+	defer float.checkRunLock.Unlock()
 	dayStart := searchSignerDayStart(day)
 	check := float.dayCheck(dayStart)
 	if check.result.Done {
