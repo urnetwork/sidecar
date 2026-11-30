@@ -839,6 +839,8 @@ barrier rpc.hello_pin.after rpc_admission.go
 barrier rpc.hello_pin.after rpc_pins.go
 barrier rpc.hello_pin.before rpc_admission.go
 barrier rpc.hello_pin.before rpc_pins.go
+barrier rpc.hello_result.after rpc_hello.go
+barrier rpc.hello_result.before rpc_hello.go
 barrier rpc.peer_take.before rpc_peer.go
 barrier rpc.seal_stop rpc_headcheck_stop.go
 barrier rpc.send_edge.after rpc_send.go

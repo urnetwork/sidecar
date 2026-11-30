@@ -12,6 +12,13 @@
 // with its request_id (§6.6). A reply goes to the request's source, on the request's lane and
 // encryption session (peer.TransferKey), as a non-companion contract.
 //
+// A HelloResult is the one reply of the dispatcher's own that waits (QD-1464), as a handler's answer
+// does (rpc_handle.go): its loss leaves the peer waiting out its whole Hello, and the session connect
+// refuses it on is the one its Hello just arrived on, often still being established. dispatchHello
+// hands it to a goroutine of its own (rpc_hello.go), which sends it through sendReplyWithin with what
+// is left of the Hello's timeout_ms as connect's timeout, a wait the Subprotocol's close ends. A reply
+// connect did not take is counted failed, whichever way it went, and Stats shows the count.
+//
 // SendEdge is a sidecar's one initiated NO_REPLY send with a body (owner decision 624): an envelope to an
 // edge, the listener a ur/ ticket named, as §14.14's SmtpOutcome goes to smtpedge, under CallOptions.Edge's
 // rule (rpc_call.go): no Hello and no HeadCheck, refused on an edge's dispatcher, for a peer this dispatcher
@@ -121,6 +128,13 @@ func (self *Subprotocol) runSender() {
 
 // Builds reply's envelope and hands it to connect with zero wait.
 func (self *Subprotocol) sendReply(reply subprotocolReply) {
+	self.sendReplyWithin(reply, 0)
+}
+
+// Builds reply's envelope and hands it to connect, waiting at most timeout for connect to take it, 0 or
+// less meaning not at all. A wait also ends once the Subprotocol closes, as connect.Ctx makes connect's
+// own wait end, so Close joins a waiting sender at once.
+func (self *Subprotocol) sendReplyWithin(reply subprotocolReply, timeout time.Duration) {
 	envelope := &protocol.Envelope{
 		Version:   WireVersionMajor,
 		Type:      uint32(reply.messageType),
@@ -144,10 +158,17 @@ func (self *Subprotocol) sendReply(reply subprotocolReply) {
 		envelope.Flags |= EnvelopeFlagError
 		envelope.Body = body
 	}
-	if err := self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, 0, self.replyLane(reply.transferKey)); err != nil {
+	var err error
+	if 0 < timeout {
+		err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, timeout, self.replyLane(reply.transferKey), connect.Ctx(self.ctx))
+	} else {
+		// never connect's negative timeout, which waits for good
+		err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, 0, self.replyLane(reply.transferKey))
+	}
+	if err != nil {
 		self.stats.replyFailedCount.Add(1)
 		if self.log.V(1).Enabled() {
-			self.log.Infof("[subprotocol]reply to %s = %s\n", reply.destinationId, err)
+			self.log.Infof("[subprotocol]reply type %d to %s = %s\n", reply.messageType, reply.destinationId, err)
 		}
 		return
 	}

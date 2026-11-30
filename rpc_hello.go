@@ -23,6 +23,15 @@
 // the replay's answer and a late one from before the restart can, start one Hello between them, and one that finds
 // a Hello in flight starts nothing. A peer can prompt a Hello this way at most one in flight at a time, as it can
 // by sending one.
+//
+// A HelloResult waits for connect to take it, until its Hello's timeout_ms from the Hello's arrival, on a goroutine of
+// its own (QD-1464); the dispatcher's other replies go with zero wait (rpc_send.go). The session it rides back is the
+// one its Hello just arrived on, which connect may not yet have established for sending, and a HelloResult lost there
+// leaves the initiator waiting out its whole Hello: DefaultCallTimeout on a real clock, and on a fault schedule's fake
+// clock, which nothing moves during an exchange, for good. The wait costs nothing the initiator was not already waiting
+// for. Waits are held to HelloResultPeerWaitCount a peer, as fresh Hellos on unasked HelloResults are held to one in
+// flight; past it, a HelloResult goes with zero wait through the reply queue. The goroutines end with the Subprotocol,
+// whose close ends connect's wait.
 
 package sidecar
 
@@ -281,7 +290,8 @@ func (self *Subprotocol) helloAnsweredUnasked(peerId connect.Id) {
 }
 
 // The responder's half, on the source's worker: checks the peer's Hello, and opens the gate and answers
-// HelloResult if it verifies, else closes the gate and refuses with the check's code.
+// HelloResult if it verifies, waiting until the Hello's timeout_ms at most for connect to take it (answerHello),
+// else closes the gate and refuses with the check's code, with zero wait.
 func (self *Subprotocol) dispatchHello(ctx context.Context, message *subprotocolMessage) {
 	envelope := message.envelope
 	if !message.answerable() {
@@ -312,12 +322,52 @@ func (self *Subprotocol) dispatchHello(ctx context.Context, message *subprotocol
 		return
 	}
 	self.markPeerVerifiedAs(message.sourceId, message.clientPublicKey, peer)
-	self.offerReply(subprotocolReply{
+	self.answerHello(subprotocolReply{
 		destinationId: message.sourceId,
 		transferKey:   message.transferKey,
 		messageType:   protocol.MessageType_HELLO_RESULT,
 		requestId:     envelope.RequestId,
 		streamId:      envelope.StreamId,
 		body:          body,
-	})
+	}, message.arrivalTime.Add(self.requestTimeout(envelope)))
+}
+
+// Sends reply, a HelloResult, from the source's worker: on a goroutine of its own that waits until deadline at most
+// for connect to take it, while fewer than HelloResultPeerWaitCount of the peer's wait, else with zero wait through
+// the reply queue (see the file header). A send connect does not take by then is dropped and counted failed.
+func (self *Subprotocol) answerHello(reply subprotocolReply, deadline time.Time) {
+	peerId := reply.destinationId
+	waits := false
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.helloResultWaitCounts[peerId] < self.settings.HelloResultPeerWaitCount {
+			self.helloResultWaitCounts[peerId] += 1
+			waits = true
+		}
+	}()
+	if !waits {
+		self.stats.helloResultUnwaitedCount.Add(1)
+		self.offerReply(reply)
+		return
+	}
+	self.stats.helloResultWaitCount.Add(1)
+	barrierKey := peerId.String()
+	// a worker adds its goroutine before Close joins the handlers, since the workers are joined first; one added as
+	// the Subprotocol closes finds connect's wait ended
+	self.handlers.Add(1)
+	go func() {
+		defer self.handlers.Done()
+		defer func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.helloResultWaitCounts[peerId] -= 1
+			if self.helloResultWaitCounts[peerId] <= 0 {
+				delete(self.helloResultWaitCounts, peerId)
+			}
+		}()
+		testHookBarrier("rpc.hello_result.before", barrierKey)
+		self.sendReplyWithin(reply, max(deadline.Sub(self.clock.Now()), 0))
+		testHookBarrier("rpc.hello_result.after", barrierKey)
+	}()
 }

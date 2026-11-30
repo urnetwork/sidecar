@@ -328,6 +328,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HelloCacheTimeout:                10 * time.Minute,
 		DefaultCallTimeout:               15 * time.Second,
 		HelloUnknownPeerCount:            1024,
+		HelloResultPeerWaitCount:         1, // QD-1464's bound, not yet a row of §6.6's
 		CallSendRetryInterval:            250 * time.Millisecond,
 		PeerQueueMessageCount:            64,
 		ReassemblyMaxBodyByteCount:       256 * 1024,
