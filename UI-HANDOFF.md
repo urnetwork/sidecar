@@ -56,6 +56,29 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 | server/sidecare2e, the end-to-end suite | The integration developer | See INTEGRATION.md. |
 | DESIGN-NAMES.md | The build, after compute | A draft awaiting the owner's answers. It is identity work in server and sidecar, not UI. |
 
+**The v1 launch work (the owner's v1 handoff of 2026-11-27, item 5; assigned by repo on 2026-11-30, QD-1482 and QD-1498).**
+The campaigns after the mid-December merge depend on it. Each piece belongs to whoever owns its repo.
+
+- Yours, on ur.io and in mmm:
+  - ur.io/security: the trust statement (D-TRUST-4) and the canary, what our servers see (DESIGN.md Appendix G) and
+    "not yet audited", the threat model, sub-processors and retention, and a Create a team button.
+  - The "Tell me when Team launches" opt-in box on the Products and CLI pages. Ask the build through UI-REQUESTS.md
+    for the backend its sign-ups need.
+  - The site's own claims: "100% open source" in mmm/ur.io/SITEMAP.md (line 29) and mmm/ur.io/plans/PLAN16.md
+    (line 26), the two copy.txt files under mmm/ads/CAMPAIGN-X, and one plain statement of how Team relates to the exit
+    network. ur.io's en.json is already corrected on mmm's sidecar branch.
+  - ur.io's agents.md: say that the skill's MCP `fetch` runs on URnetwork's server, which reads each page and its
+    cookies, and that the tool goes at the Bot launch (mmm/outbound/PLAN.md Q-OB-23).
+  - The outbound answer page's buttons. The server route that saves an answer only on a button press, with the call
+    invite's own route, is the build's track outbound-answer-links.
+  - After the build's claims-open-source-key lands, regenerate the apps' strings from localizations (apple's
+    Localizable.xcstrings, linux/app/po/*.po). windows' Resources.resw is its own owners'.
+- The build's: server's outbound stream in the re-engagement engine, its answer routes and its results (after
+  server's main merge); the store key open_source_transparent's source in localizations, and the campaign strings in
+  all 28 locales there; the skill's corrections and its fetch disclosure (once a ROOT/skill checkout exists); and the
+  MCP `fetch` tool's retirement behind a setting the Bot launch turns off.
+- The owner's: turning on `upload` in mmm/outbound/program.json, since it starts real sends.
+
 ## 3. Repos, branches and merges
 
 ### 3.1 The checkout

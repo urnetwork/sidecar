@@ -397,6 +397,7 @@ func TestMailInboxFolderWordsParse(t *testing.T) {
 	if folder, err := ParseMailFolder(MailFolderWordLabel, "receipts"); err != nil || folder != MailFolderLabel {
 		t.Errorf("a label folder: %v, %v", folder, err)
 	}
+	// archive is refused until QD-1477's archive label lands (mail-archive-label)
 	for _, c := range [][2]string{{"archive", ""}, {MailFolderWordLabel, ""}, {MailFolderWordInbox, "receipts"}} {
 		if _, err := ParseMailFolder(c[0], c[1]); !errors.Is(err, ErrMailClientInvalid) {
 			t.Errorf("%q %q: %v", c[0], c[1], err)

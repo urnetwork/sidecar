@@ -58,9 +58,21 @@ var (
 	_ connect.EgressHookBinder = (*bridgeEgressHook)(nil)
 )
 
-// connect.EgressHookBinder: keeps the NAT's closer until the hook leaves it.
+// connect.EgressHookBinder: keeps the NAT's closer until the hook leaves it, and hands it the deliverer that stands,
+// under the bridge's operation lock, which SetDeliverer holds as it installs one (bridge_listeners.go), so a NAT bound
+// as the tun comes or goes takes the newest.
 func (self *bridgeEgressHook) BindFlowCloser(closer connect.EgressFlowCloser) (unbind func()) {
-	closerId := self.bridge.closers.Add(closer)
+	var closerId int
+	func() {
+		self.bridge.operationLock.Lock()
+		defer self.bridge.operationLock.Unlock()
+		closerId = self.bridge.closers.Add(closer)
+		if box := self.bridge.deliverer.Load(); box != nil && box.deliverer != nil {
+			if nat, ok := closer.(bridgeDeliverNat); ok {
+				nat.SetEgressDeliverer(box.deliverer)
+			}
+		}
+	}()
 	return func() {
 		self.bridge.closers.Remove(closerId)
 	}
@@ -243,7 +255,8 @@ func (self *Bridge) adoptWithLock(decision PostureDecision, force bool) ([]uint6
 			// nil while unknown, which rule 0 reads as every address
 			LocalAddresses: self.localAddrs,
 		})
-		closeTags = bridgeDispositionTags(previousState, self.publishedAt, self.policy.state.Load(), now, self.settings.PolicyProfile)
+		closeTags = bridgeDispositionTags(previousState, self.publishedAt, self.policy.state.Load(), now, self.settings.PolicyProfile,
+			self.policy.listed.Load())
 		self.publishedAt = now
 	}
 	times := scanBridgeRulesTimes(rules, now, self.settings)

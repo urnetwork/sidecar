@@ -8,8 +8,9 @@
 //	       caller's on that repo and ref, raising {evsl_<repo_id>}v the same way
 //	list   GET ?repo_id= answers the caller's live leases on the repo
 //	caps   the lease script counts the repo's distinct holders and refuses a new one at evs_subscribers_per_repo, or
-//	       in the team directory at the network's config_admissions (§20.4, plan-EVS1-subscription-caps#1), with
-//	       §20.7's QuotaRefusal naming the key; a limit this build does not know reads 0 and refuses
+//	       in the team directory and the listeners repo, which every admitted sidecar reads (DESIGN-COMPUTE §26.6), at
+//	       the network's config_admissions (§20.4, plan-EVS1-subscription-caps#1), with §20.7's QuotaRefusal naming
+//	       the key; a limit this build does not know reads 0 and refuses
 //	repos  before the lease script, a script on {evsc_<client_id>} counts the repos the client follows and refuses a
 //	       new one at evs_repos_per_client (plan-EVS1-subscription-caps#2, QD-263, QD-749), with the same refusal
 //	       naming that key; a renewal moves the repo's score and counts nothing twice, and a DELETE that leaves the
@@ -452,15 +453,16 @@ type evsSubscriptionCaps struct {
 }
 
 // The request's caps from its network's limits (§20.4; plan-EVS1-subscription-caps#1 and #2): the repo's holders at
-// evs_subscribers_per_repo, or in the team directory config_admissions, and the client's repos at
-// evs_repos_per_client. A key the limits lack reads 0, refusing every new holder or repo. false once answered.
+// evs_subscribers_per_repo, or in the team directory and the listeners repo config_admissions, and the client's repos
+// at evs_repos_per_client. A key the limits lack reads 0, refusing every new holder or repo. false once answered.
 func (self *EvsEngine) subscriptionCaps(request *EvsRequest, repoId sidecar.Id) (*evsSubscriptionCaps, bool) {
 	if self.host.Quota == nil {
 		request.Unavailable(nil)
 		return nil, false
 	}
 	limitKey := evsSubscribersPerRepoLimitKey
-	if facts, answer := self.deps.AuthState.Repo(request.Principal, repoId); answer == EvsAuthAllowed && facts.Kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
+	if facts, answer := self.deps.AuthState.Repo(request.Principal, repoId); answer == EvsAuthAllowed &&
+		(facts.Kind == protocol.RepoKind_REPO_KIND_DIRECTORY || facts.Kind == protocol.RepoKind_REPO_KIND_LISTENERS) {
 		limitKey = evsDirectoryAdmissionsLimitKey
 	}
 	limits, err := self.host.Quota.Limits(request.Ctx, connect.Id(request.Principal.NetworkId))

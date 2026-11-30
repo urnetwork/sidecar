@@ -1,9 +1,10 @@
 package controller
 
-// The direct path's calls as far as the sidecar repo sees them (BAL-M12-21): what a direct hold refuses before any
-// store, the bounds it asks its script while the mismatch record is not in the database (no shortfall), a row
-// PostgreSQL refuses voiding the hold, the refusal a refused network gets, and the served model's judgment. The calls on
-// real PostgreSQL and Redis, the real Lua, run in server/computet3/compute_direct_t3_test.go.
+// The direct path's calls as far as the sidecar repo sees them (BAL-M12-21, QD-1476): what a direct hold refuses before
+// any store; the mismatch record asked before every hold, a refused network answered mismatch with no hold, and a record
+// that cannot say admitting nothing; the shortfall bound D-BAL-15's; a row PostgreSQL refuses voiding the hold; the
+// refusal a refused network gets; and the served model's judgment. The calls on real PostgreSQL and Redis, the real Lua,
+// run in server/computet3/compute_direct_t3_test.go.
 
 import (
 	"context"
@@ -18,10 +19,10 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// A Db whose connections answer the mismatch record's probe, present or not, and refuse every other statement; whose
-// transactions refuse, counting every call.
+// A Db whose connections answer the mismatch record's refusal query with refused, or refuse it where refused is nil,
+// and refuse every other statement; whose transactions refuse; counting every call and keeping each statement.
 type testDirectDb struct {
-	present   bool
+	refused   *bool
 	callCount int
 	sqls      []string
 }
@@ -43,10 +44,15 @@ type testDirectConn struct {
 
 func (self *testDirectConn) Query(ctx context.Context, sql string, args ...any) (operator.DbRows, error) {
 	self.db.sqls = append(self.db.sqls, sql)
-	if strings.Contains(sql, "to_regclass") {
-		return &testDirectRows{values: []bool{self.db.present}}, nil
+	if strings.Contains(sql, "FROM compute_direct_mismatch a") && self.db.refused != nil {
+		return &testDirectRows{values: []bool{*self.db.refused}}, nil
 	}
 	return nil, errTestLedgerDbRefused
+}
+
+func (self *testDirectConn) Exec(ctx context.Context, sql string, args ...any) (operator.DbResult, error) {
+	self.db.sqls = append(self.db.sqls, sql)
+	return operator.DbResult{}, errTestLedgerDbRefused
 }
 
 type testDirectRows struct {
@@ -70,7 +76,7 @@ func (self *testDirectRows) Err() error {
 
 func (self *testDirectRows) Close() {}
 
-// An Env over a scripted Redis, the probing Db and a still clock.
+// An Env over a scripted Redis, the record's Db and a still clock.
 type testDirectEnv struct {
 	*testLedgerEnv
 	db *testDirectDb
@@ -80,8 +86,13 @@ func (self *testDirectEnv) Db() (operator.Db, error) {
 	return self.db, nil
 }
 
-func newTestDirectEnv(present bool) *testDirectEnv {
-	return &testDirectEnv{testLedgerEnv: newTestLedgerEnv(), db: &testDirectDb{present: present}}
+// An env whose record answers refused, nil for a record that cannot say.
+func newTestDirectEnv(refused *bool) *testDirectEnv {
+	return &testDirectEnv{testLedgerEnv: newTestLedgerEnv(), db: &testDirectDb{refused: refused}}
+}
+
+func testDirectRefused(refused bool) *bool {
+	return &refused
 }
 
 // A direct call's request on fresh ids: $0.05 declared, $3 its provider's costliest, against an agent's day and a
@@ -121,7 +132,7 @@ func TestComputeDirectHoldRefusesBeforeAnyStore(t *testing.T) {
 		}, want: model.ErrComputeOpArgs},
 	}
 	for _, c := range cases {
-		env := newTestDirectEnv(false)
+		env := newTestDirectEnv(testDirectRefused(false))
 		request := testDirectRequest(settings)
 		c.change(request)
 		answer, err := ComputeDirectHold(env, context.Background(), settings, request)
@@ -137,17 +148,27 @@ func TestComputeDirectHoldRefusesBeforeAnyStore(t *testing.T) {
 	}
 }
 
-// While the mismatch record is not in the database the network's direct calls are allowed, since nothing can have been
-// recorded, the hold's shortfall bound is zero, so a call is admitted only where every budget can take its provider's
-// costliest worst case, and a mismatch reported meanwhile is kept nowhere and said so.
-func TestComputeDirectHoldWithoutTheMismatchRecordAllowsNoShortfall(t *testing.T) {
+// Every direct hold asks the mismatch record first: a network it finds refused is answered mismatch and holds nothing;
+// one it finds allowed is held by its script, and a row PostgreSQL refuses then voids the hold and answers capacity;
+// and a record that cannot say admits nothing, an error with no hold, as it does for a mismatch it cannot keep.
+func TestComputeDirectHoldAsksTheMismatchRecordFirst(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
-	env := newTestDirectEnv(false)
-	env.redis.replies = map[string][]string{
+
+	refused := newTestDirectEnv(testDirectRefused(true))
+	answer, err := ComputeDirectHold(refused, context.Background(), settings, testDirectRequest(settings))
+	if err != nil || answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalMismatch {
+		t.Fatalf("a refused network: %+v, %v", answer, err)
+	}
+	if len(refused.redis.calls) != 0 {
+		t.Errorf("a refused network's call reached Redis: %v", refused.redis.calls)
+	}
+
+	allowed := newTestDirectEnv(testDirectRefused(false))
+	allowed.redis.replies = map[string][]string{
 		"compute-hold-direct":     {"taken", "0", "1764072000000", "3000000000"},
 		"compute-projection-void": {"void"},
 	}
-	answer, err := ComputeDirectHold(env, context.Background(), settings, testDirectRequest(settings))
+	answer, err = ComputeDirectHold(allowed, context.Background(), settings, testDirectRequest(settings))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,51 +176,54 @@ func TestComputeDirectHoldWithoutTheMismatchRecordAllowsNoShortfall(t *testing.T
 	if answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalCapacity {
 		t.Fatalf("answered %+v", answer)
 	}
-	if !slices.Equal(env.redis.calls, []string{"compute-hold-direct", "compute-projection-void"}) {
-		t.Errorf("the scripts run were %v", env.redis.calls)
+	if !slices.Equal(allowed.redis.calls, []string{"compute-hold-direct", "compute-projection-void"}) {
+		t.Errorf("the scripts run were %v", allowed.redis.calls)
 	}
-	allowed, err := ComputeDirectAllowed(env, context.Background(), settings, testOpKeyId(0x11))
-	if err != nil || !allowed {
-		t.Errorf("allowed without the record: %v, %v", allowed, err)
+	if len(allowed.db.sqls) == 0 || !strings.Contains(allowed.db.sqls[0], "FROM compute_direct_mismatch") {
+		t.Errorf("the hold did not ask the record first: %v", allowed.db.sqls)
 	}
-	_, err = ComputeDirectMismatch(env, context.Background(), settings, &ComputeDirectMismatchReport{
+
+	unknown := newTestDirectEnv(nil)
+	if answer, err := ComputeDirectHold(unknown, context.Background(), settings, testDirectRequest(settings)); !errors.Is(err, errTestLedgerDbRefused) || answer != nil {
+		t.Errorf("a record that cannot say: %+v, %v", answer, err)
+	}
+	if len(unknown.redis.calls) != 0 {
+		t.Errorf("a call the record could not judge reached Redis: %v", unknown.redis.calls)
+	}
+	if allowed, err := ComputeDirectAllowed(unknown, context.Background(), settings, testOpKeyId(0x11)); allowed || !errors.Is(err, errTestLedgerDbRefused) {
+		t.Errorf("allowed by a record that cannot say: %v, %v", allowed, err)
+	}
+	_, err = ComputeDirectMismatch(unknown, context.Background(), settings, &ComputeDirectMismatchReport{
 		NetworkId: testOpKeyId(0x11), OpKey: testOpKeyId(0x51), Provider: 2, CatalogId: "engy-glm-5.2", ServedModelId: "glm-5.2-pro",
-		Time: env.clock.now,
+		Time: unknown.clock.now,
 	})
-	if !errors.Is(err, model.ErrComputeDirectMismatchUnkept) {
-		t.Errorf("a mismatch with no record: %v", err)
+	if !errors.Is(err, errTestLedgerDbRefused) {
+		t.Errorf("a mismatch the record cannot keep: %v", err)
 	}
-	for _, sql := range env.db.sqls {
-		if !strings.Contains(sql, "to_regclass") {
-			t.Errorf("a statement past the probe: %s", sql)
-		}
+	if !slices.ContainsFunc(unknown.db.sqls, func(sql string) bool { return strings.Contains(sql, "INSERT INTO compute_direct_mismatch") }) {
+		t.Errorf("the mismatch was not offered to the record: %v", unknown.db.sqls)
 	}
 }
 
 // The script's bounds: the declared model's worst case held, the provider's costliest the most a reservation takes, the
-// settings' exposure bound, and the shortfall bound zero without the record and the settings' with it.
-func TestComputeDirectHoldAsksTheBoundsTheRecordAllows(t *testing.T) {
+// settings' exposure bound, and D-BAL-15's shortfall bound, the settings' DirectExposureNanoUsd, now that the record
+// keeps the mismatches whose refusal bounds it; a TEE call's is zero, its reservation its hold.
+func TestComputeDirectHoldAsksTheShortfallBound(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
-	for _, present := range []bool{false, true} {
-		env := newTestDirectEnv(present)
-		env.redis.replies = map[string][]string{"compute-hold-direct": {"held", "2000", "1764072000000"}}
-		request := testDirectRequest(settings)
-		holdRequest := request.holdRequest()
-		shortfallMax, err := computeHoldShortfallMax(env, context.Background(), settings, holdRequest)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := int64(0)
-		if present {
-			want = settings.DirectExposureNanoUsd
-		}
-		if shortfallMax != want {
-			t.Errorf("present %v: the shortfall bound is %d, want %d", present, shortfallMax, want)
-		}
-		result, err := computeHoldScript(env, context.Background(), settings, holdRequest, testOpKeyId(0x61), shortfallMax)
-		if err != nil || result.Outcome != model.ComputeHoldHeld {
-			t.Errorf("present %v: %+v, %v", present, result, err)
-		}
+	request := testDirectRequest(settings).holdRequest()
+	if shortfallMax := computeHoldShortfallMax(settings, request); shortfallMax != settings.DirectExposureNanoUsd || shortfallMax <= 0 {
+		t.Errorf("the direct shortfall bound is %d, want %d", shortfallMax, settings.DirectExposureNanoUsd)
+	}
+	tee := *request
+	tee.Path = model.ComputeHoldPathTee
+	if shortfallMax := computeHoldShortfallMax(settings, &tee); shortfallMax != 0 {
+		t.Errorf("a TEE call's shortfall bound is %d", shortfallMax)
+	}
+	env := newTestDirectEnv(testDirectRefused(false))
+	env.redis.replies = map[string][]string{"compute-hold-direct": {"held", "2000", "1764072000000"}}
+	result, err := computeHoldScript(env, context.Background(), settings, request, testOpKeyId(0x61), computeHoldShortfallMax(settings, request))
+	if err != nil || result.Outcome != model.ComputeHoldHeld {
+		t.Errorf("the script: %+v, %v", result, err)
 	}
 }
 

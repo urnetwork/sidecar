@@ -61,6 +61,10 @@ type BridgeCompileLocal struct {
 	ShareTables []*BridgeShareRow
 	// The share seal's limits a share's tables are opened to; nil is DefaultBridgeShareSettings.
 	ShareSettings *BridgeShareSettings
+	// The network's acknowledgment of listeners:publish (DESIGN-COMPUTE §26.6; ComputeNetworkDisclosures.Stands),
+	// which the implicit document's listeners rule admits under alone (bridge_compile_listeners.go): nil while none stands, so
+	// that rule gives no row.
+	ListenersNetworkAck *BridgeListenersNetworkAck
 	// Whether the compile also answers every advertiser's subnet routes in force (BridgeCompiled.ServedRoutes), which
 	// a host hands its AclEngine for ur bridge's previews (owner decision 575). No part of the state, so it changes no
 	// byte of it; a VPN component, which links no engine, leaves it false and holds none.

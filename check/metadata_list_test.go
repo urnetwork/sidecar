@@ -112,6 +112,24 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "ttl: records while published, withdrawn at once when their network is deleted (§12.5); a delegated _domainkey.<domain> apex with the verified domain's row (api-3); PTRs while smtpedge.yml lists their address; challenges and canaries at most 1 h; journal 7 d; custom-host map versions 7 d, and interface reports while the interface is in the lb inventory; suspensions until Restore or their until time; {dns}serial projects dns_root (§19.7); a replaced snapshot until the restore step has its diff, at most 24 h after the reload, and deleted at once after a reload that is not a restore's; a restore's lists 400 d, in its incident record as in admin events (api-8); canary verdicts overwritten in place; NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row",
 		list:     "ttl: \"records while published, withdrawn at once when their network is deleted (§12.5); a delegated _domainkey.<domain> apex with the verified domain's row (api-3); PTRs while smtpedge.yml lists their address; challenges and canaries at most 1 h; journal 7 d; custom-host map versions 7 d, and interface reports while the interface is in the lb inventory; suspensions until Restore or their until time; {dns}serial projects dns_root (§19.7); a replaced snapshot until the restore step has its diff, at most 24 h after the reload, and deleted at once after a reload that is not a restore's; a restore's lists 400 d, in its incident record as in admin events (api-8); canary verdicts overwritten in place; NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row; {dns}edges: each block's last report, an hour after its post (api.edge_report_keep_s), soft state\"",
 	},
+	{
+		// bal-m12-21-direct-mismatch-row (QD-1476): the direct-call mismatch record, compute_direct_mismatch, one row a
+		// direct call whose provider served another model than the declared entry, with an operator's review (§9.11;
+		// BAL-M12-21, registered by bal-direct-mismatch-register): what compute-1's store, sees and ttl gain
+		question: "bal-m12-21-direct-mismatch-row",
+		block:    "store: compute_op, compute_charge (daily partitions) and compute_charge_day (MG-C1);",
+		list:     "store: compute_op, compute_charge (daily partitions), compute_charge_day and compute_direct_mismatch (MG-C1);",
+	},
+	{
+		question: "bal-m12-21-direct-mismatch-row",
+		block:    "the hold, the budget reservation, the catalog version and price read it was admitted under, and a TEE call's instance and provider nonce, never a direct call's nonce or hash\"",
+		list:     "the hold, the budget reservation, the catalog version and price read it was admitted under, and a TEE call's instance and provider nonce, never a direct call's nonce or hash; per direct call whose provider served another model than the declared entry, beyond its aliases (§9.11): the call's key, network, provider, the declared catalog id and the provider's id of the model served, its minute, and, once an operator reviews it, the review (the network's, or dismissed), its time and reference (QD-1476)\"",
+	},
+	{
+		question: "bal-m12-21-direct-mismatch-row",
+		block:    "charge rows 90 days; daily rollups (no request ids, no instance ids) 400 days\"",
+		list:     "charge rows 90 days; daily rollups (no request ids, no instance ids) 400 days; a mismatch 400 days, as disputes, deleted with the network\"",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

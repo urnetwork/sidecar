@@ -128,8 +128,10 @@ func CheckDropRefs(view *PushView) *EvsCheckRefusal {
 	}
 	push := view.Statement.Push
 	switch view.Repo.GetKind() {
-	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG:
-		return newEvsCheckRefusal(EvsCheckReasonDropKind, "a DROP in a config or mailcfg repo")
+	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_LISTENERS:
+		// the listeners repo's files are versionless, and its admins delete only a removed sidecar's file, by a push
+		// (DESIGN-COMPUTE §26.6; AclState.MayDrop)
+		return newEvsCheckRefusal(EvsCheckReasonDropKind, "a DROP in a config, mailcfg or listeners repo")
 	}
 	refKind := protocol.EvsRefKind(push.GetRefKind())
 	switch {
