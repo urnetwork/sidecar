@@ -1,0 +1,679 @@
+//go:build !ios_extension && !sidecar_http
+
+// The sidecar's egress (DESIGN-COMPUTE §22.4's Path, Address checks and Ports rows; R-FETCH-3, R-FETCH-5, D-FETCH-2,
+// D-FETCH-4, IC-2, IC-7, IC-16, CF-14; Q-FETCH-2; FETCH-M13-01): the daemon's and the sdk's own way out through
+// URnetwork's network, which web fetch, web search (§21.5), calendars (§23.7), connected services (§25.8) and the
+// direct inference path (§6.6) dial through.
+//
+//	session    SidecarEgress.Session opens one window and keeps it for its life, so a request and its retries leave by
+//	           one exit. A caller may pin the exit by its provider client id, exclude exits, or avoid one (Avoid, or
+//	           Fresh for the exit the egress's last choosing session took), which is left by only where no other exit
+//	           opens
+//	window     a userspace connect.Tun inside connect's IpMux, whose upstream is a link through one exit: under auto, a
+//	           RemoteUserNatMultiClient of one window client minted as a child of the sidecar's own client through the
+//	           Sidecar's api, its provider found by ProviderSpec{BestAvailable} or pinned by id, never more than one at
+//	           once (fetch_egress_connect.go); under exits, a bridge link to the policy's exit, which the host builds
+//	           (SidecarEgressExitDialer), since the root may import no device/. A window is ready once its link names
+//	           its exit, within EgressWindowOpenTimeout
+//	names      Resolve looks a name up through the window's own DoH (the Tun's DohCache), its local paths and plain
+//	           DNS off, so neither the device's resolver nor its network learns the name; a name under the network's
+//	           private suffixes is refused before any lookup leaves
+//	addresses  every answer passes EgressAddressCheck or the whole answer is refused (fetch_address.go): connect's
+//	           public check as an auto egress enforces it, the network's overlay blocks and routed subnets, and under
+//	           exits the exit's own addresses; exits are refused egress_exit_unknown while those are unknown, and every
+//	           session egress_network_unknown while the network's addresses or private names are
+//	dials      DialPinned dials only addresses that pass the check, on a port EgressPortAllowed passes, by the Tun's
+//	           DialResolvedContext, so no second lookup can rebind it; a redirect's hop is resolved and dialed again by
+//	           its caller through the same session, so it is checked again
+//	never      a session that cannot open its window fails; nothing falls back to a direct dial from the device's own
+//	           stack (IC-7): direct is refused, an auto link takes no local route (its local NAT dials nothing), and
+//	           the window's resolver has no host path
+//
+// Built of nothing that cannot build on js (no file system, no OS resolver), so ur.io's page Worker links it as written
+// over its own connect client (CO-48, HARN-M13-03).
+//
+// Logs name no host, path or address, only the mode and what happened (I-13).
+//
+// Safe for concurrent use: an egress is fixed once made but for its session count and last exit under stateLock, and a
+// session is fixed once open but for closed, under its own stateLock, never held across I/O.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/urnetwork/connect"
+	connectprotocol "github.com/urnetwork/connect/protocol"
+)
+
+// One window's link: the packet path out through one exit, beneath the window's userspace stack. Implementations are
+// safe for concurrent use.
+type SidecarEgressLink interface {
+	// The source the window's packets name: the sidecar's own client, whose child the window client is.
+	Source() connect.TransferPath
+	// The mode the window's packets travel in: Public through an auto exit, Network over a bridge link.
+	ProvideMode() connectprotocol.ProvideMode
+	// Sends one IP packet out. Takes the packet on success only: a true return transfers ownership, and on false the
+	// caller still owns it and returns it (connect's pool rule).
+	SendPacket(source connect.TransferPath, provideMode connectprotocol.ProvideMode, packet []byte, timeout time.Duration) bool
+	// The exit carrying the link, its provider client id and ISO country (empty where none was reported), and whether
+	// it is known yet; changed closes at the next change, armed before the read.
+	Exit() (clientId Id, country string, known bool, changed <-chan struct{})
+	// Ends the link and joins what it started.
+	Close()
+}
+
+// What an auto link is opened for.
+type SidecarEgressLinkArgs struct {
+	// The exit to pin by its provider client id; nil lets the link choose.
+	ClientId *Id
+	// Choosing: exits not to choose.
+	Exclude []Id
+}
+
+// Opens auto links: the Sidecar's own over its client generation (fetch_egress_connect.go), or a test's. OpenLink must
+// return promptly, the link naming its exit later; everything it starts ends with ctx or the link's Close.
+// Implementations are safe for concurrent use.
+type SidecarEgressLinks interface {
+	OpenLink(ctx context.Context, args *SidecarEgressLinkArgs, receive connect.ReceivePacketFunction) (SidecarEgressLink, error)
+}
+
+// Under exits, the host's bridge links to the policy's exit (§22.4's Path row): cli/cmd_fetch_egress.go's in the
+// desktop daemon, CSURF's sdk host's in the apps. Implementations are safe for concurrent use.
+type SidecarEgressExitDialer interface {
+	// The exit's own addresses for selector, a tag: or sidecar: selector as the policy writes it, and whether they are
+	// known: a session under exits is refused while they are not.
+	ExitAddresses(selector string) ([]netip.Addr, bool)
+	// A link to the exit selector names, which must return promptly, as SidecarEgressLinks.OpenLink.
+	OpenExit(ctx context.Context, selector string, receive connect.ReceivePacketFunction) (SidecarEgressLink, error)
+}
+
+// The network's addresses and names beyond connect's list (§22.4's Address checks row), read as each session opens.
+// Implementations are safe for concurrent use.
+type SidecarEgressNetwork interface {
+	// The network's overlay blocks and the subnets it routes, or an error where they are not known.
+	Prefixes(ctx context.Context) ([]netip.Prefix, error)
+	// The network's private suffixes (§12.9's <net>.<root> and alias zones), or an error where they are not known.
+	PrivateSuffixes(ctx context.Context) ([]string, error)
+}
+
+// What NewSidecarEgress builds on.
+type SidecarEgressArgs struct {
+	// Bounds every window: they end with it, and so does the egress. Nil is a context that never ends.
+	Ctx context.Context
+	// Nil takes DefaultFetchSettings.
+	Settings *FetchSettings
+	// Required: auto's links.
+	Links SidecarEgressLinks
+	// Required: the network's addresses and names.
+	Network SidecarEgressNetwork
+	// Under exits; nil, or a nil answer, refuses exits as egress_unavailable.
+	ExitDialer func() SidecarEgressExitDialer
+	// The resolvers a window's DoH asks; nil takes connect's remote DoH servers. Whatever it says, a window resolves by
+	// remote DoH alone, through itself.
+	DnsResolverSettings *connect.DnsResolverSettings
+	// A window's userspace stack; nil takes connect's defaults.
+	TunSettings *connect.TunSettings
+	// Nil reads real time.
+	Clock Clock
+	// Nil logs nothing.
+	Log Logger
+}
+
+// See the file header.
+type SidecarEgress struct {
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	settings            *FetchSettings
+	links               SidecarEgressLinks
+	network             SidecarEgressNetwork
+	exitDialer          func() SidecarEgressExitDialer
+	dnsResolverSettings *connect.DnsResolverSettings
+	tunSettings         *connect.TunSettings
+	clock               Clock
+	log                 Logger
+
+	stateLock sync.Mutex
+	// the sessions open, each holding one window
+	sessionCount int
+	// the exit the last session that chose one left by, which Fresh avoids; nil before one
+	lastExit *Id
+}
+
+// An egress over args.
+func NewSidecarEgress(args *SidecarEgressArgs) (*SidecarEgress, error) {
+	if args == nil || args.Links == nil || args.Network == nil {
+		return nil, errors.New("sidecar egress: links and the network's addresses")
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultFetchSettings()
+	}
+	if err := settings.validateEgress(); err != nil {
+		return nil, err
+	}
+	ctx := args.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	clock := args.Clock
+	if clock == nil {
+		clock = RealClock{}
+	}
+	log := args.Log
+	if log == nil {
+		log = NewNoopLogger()
+	}
+	exitDialer := args.ExitDialer
+	if exitDialer == nil {
+		exitDialer = func() SidecarEgressExitDialer { return nil }
+	}
+	cancelCtx, cancel := context.WithCancel(ctx)
+	return &SidecarEgress{
+		ctx:                 cancelCtx,
+		cancel:              cancel,
+		settings:            settings,
+		links:               args.Links,
+		network:             args.Network,
+		exitDialer:          exitDialer,
+		dnsResolverSettings: args.DnsResolverSettings,
+		tunSettings:         args.TunSettings,
+		clock:               clock,
+		log:                 log,
+	}, nil
+}
+
+// The settings the egress runs on, which its callers' limits sit beside.
+func (self *SidecarEgress) Settings() *FetchSettings {
+	return self.settings
+}
+
+// Ends the egress: every window, and every later session is refused.
+func (self *SidecarEgress) Close() {
+	self.cancel()
+}
+
+// What a session is opened with.
+type SidecarEgressSessionArgs struct {
+	// auto, the default, or exits. direct is refused: a device takes no direct egress through this egress (IC-7), and
+	// nothing falls back to one.
+	Egress AclComputeEgress
+	// Under exits: the policy's exit, a tag: or sidecar: selector.
+	Exit string
+	// Under auto: the exit to pin by its provider client id; nil lets the egress choose.
+	ClientId *Id
+	// Under auto, choosing: exits never to choose.
+	Exclude []Id
+	// Under auto, choosing: an exit to leave by only where no other opens.
+	Avoid *Id
+	// Under auto, choosing: avoid the exit the egress's last choosing session left by, as Avoid does.
+	Fresh bool
+}
+
+// Opens a session: one window, ready once its link names its exit. Refusals are *SidecarEgressErrors.
+func (self *SidecarEgress) Session(ctx context.Context, args *SidecarEgressSessionArgs) (*SidecarEgressSession, error) {
+	if args == nil {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "a session without its arguments")
+	}
+	mode := args.Egress
+	switch mode {
+	case AclComputeEgressAuto, "":
+		mode = AclComputeEgressAuto
+	case AclComputeEgressExits:
+		if args.Exit == "" {
+			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "exits naming no exit")
+		}
+	case AclComputeEgressDirect:
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "no direct egress leaves a device through this egress (IC-7)")
+	default:
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "an egress mode this build does not take")
+	}
+	if self.ctx.Err() != nil {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the egress has closed")
+	}
+	release, err := self.take()
+	if err != nil {
+		return nil, err
+	}
+	session, err := self.open(ctx, mode, args)
+	if err != nil {
+		release()
+		self.log.Infof("[fetch]egress %s session refused (%s)", mode, SidecarEgressCodeOf(err))
+		return nil, err
+	}
+	session.release = release
+	return session, nil
+}
+
+// One of the egress's window slots, and its release, which runs once.
+func (self *SidecarEgress) take() (func(), error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.settings.EgressWindowMaxCount <= self.sessionCount {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeBusy, nil, "the egress holds %d sessions", self.sessionCount)
+	}
+	self.sessionCount += 1
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.sessionCount -= 1
+		})
+	}, nil
+}
+
+// The exit the last choosing session left by, nil for none.
+func (self *SidecarEgress) lastChosenExit() *Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.lastExit == nil {
+		return nil
+	}
+	clientId := *self.lastExit
+	return &clientId
+}
+
+// Notes the exit a choosing session left by.
+func (self *SidecarEgress) chose(clientId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lastExit = &clientId
+}
+
+// The network's checks, then the window for mode.
+func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args *SidecarEgressSessionArgs) (*SidecarEgressSession, error) {
+	prefixes, err := self.network.Prefixes(ctx)
+	if err != nil {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeNetworkUnknown, err, "the network's overlay and routed subnets are not known")
+	}
+	suffixes, err := self.network.PrivateSuffixes(ctx)
+	if err != nil {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeNetworkUnknown, err, "the network's private names are not known")
+	}
+	check := &EgressAddressCheck{NetworkPrefixes: slices.Clone(prefixes)}
+	session := &SidecarEgressSession{
+		egress:   self,
+		mode:     mode,
+		check:    check,
+		suffixes: slices.Clone(suffixes),
+	}
+	if mode == AclComputeEgressExits {
+		dialer := self.exitDialer()
+		if dialer == nil {
+			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "exits has no host dialer on this device")
+		}
+		exitAddrs, known := dialer.ExitAddresses(args.Exit)
+		if !known {
+			return nil, sidecarEgressRefusal(SidecarEgressCodeExitUnknown, nil, "the exit's own addresses are not known")
+		}
+		check.ExitAddresses = slices.Clone(exitAddrs)
+		window, err := self.openWindow(ctx, func(windowCtx context.Context, receive connect.ReceivePacketFunction) (SidecarEgressLink, error) {
+			return dialer.OpenExit(windowCtx, args.Exit, receive)
+		})
+		if err != nil {
+			return nil, err
+		}
+		session.window = window
+		return session, nil
+	}
+	exclude := slices.Clone(args.Exclude)
+	var avoid []Id
+	if args.ClientId == nil {
+		if args.Avoid != nil && !slices.Contains(exclude, *args.Avoid) {
+			avoid = append(avoid, *args.Avoid)
+		}
+		if last := self.lastChosenExit(); args.Fresh && last != nil && !slices.Contains(exclude, *last) && !slices.Contains(avoid, *last) {
+			avoid = append(avoid, *last)
+		}
+	}
+	openAuto := func(exclude []Id) (*sidecarEgressWindow, error) {
+		linkArgs := &SidecarEgressLinkArgs{Exclude: exclude}
+		if args.ClientId != nil {
+			clientId := *args.ClientId
+			linkArgs.ClientId = &clientId
+			linkArgs.Exclude = nil
+		}
+		return self.openWindow(ctx, func(windowCtx context.Context, receive connect.ReceivePacketFunction) (SidecarEgressLink, error) {
+			return self.links.OpenLink(windowCtx, linkArgs, receive)
+		})
+	}
+	window, err := openAuto(slices.Concat(exclude, avoid))
+	if err != nil && 0 < len(avoid) && ctx.Err() == nil && self.ctx.Err() == nil {
+		// no other exit opened: the avoided one is left by after all
+		window, err = openAuto(exclude)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if args.ClientId == nil {
+		self.chose(window.clientId)
+	}
+	session.window = window
+	return session, nil
+}
+
+// One window's parts.
+type sidecarEgressWindow struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	link     SidecarEgressLink
+	tun      *connect.Tun
+	mux      *connect.IpMux
+	clientId Id
+	country  string
+}
+
+// Ends the window: its stack, then its link.
+func (self *sidecarEgressWindow) close() {
+	self.mux.Close()
+	self.link.Close()
+	self.cancel()
+}
+
+// A window over the link openLink opens, ready once the link names its exit within EgressWindowOpenTimeout of the
+// egress's clock, the caller's ctx bounding the wait too.
+func (self *SidecarEgress) openWindow(ctx context.Context, openLink func(windowCtx context.Context, receive connect.ReceivePacketFunction) (SidecarEgressLink, error)) (*sidecarEgressWindow, error) {
+	windowCtx, cancel := context.WithCancel(self.ctx)
+	// the link's replies reach the stack once the mux exists; anything before it is dropped, as a lost packet
+	var mux atomic.Pointer[connect.IpMux]
+	receive := func(source connect.TransferPath, provideMode connectprotocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
+		if held := mux.Load(); held != nil {
+			held.Receive(source, provideMode, ipPath, packet)
+		}
+	}
+	link, err := openLink(windowCtx, receive)
+	if err != nil {
+		cancel()
+		if refusal := (*SidecarEgressError)(nil); errors.As(err, &refusal) {
+			return nil, refusal
+		}
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "the window's link did not open")
+	}
+	tun, err := connect.CreateTunWithResolver(windowCtx, self.windowTunSettings(), self.windowResolverSettings())
+	if err != nil {
+		link.Close()
+		cancel()
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "the window's stack did not start")
+	}
+	held := connect.NewIpMux(windowCtx, tun, link.Source(), link.ProvideMode(), self.settings.EgressSendTimeout, nil, nil, nil, connectLogger(self.log))
+	held.SetUpstream(link.SendPacket)
+	mux.Store(held)
+	window := &sidecarEgressWindow{ctx: windowCtx, cancel: cancel, link: link, tun: tun, mux: held}
+	testHookBarrier("fetch_egress.window.open", "")
+	if err := self.waitExit(ctx, window); err != nil {
+		window.close()
+		return nil, err
+	}
+	return window, nil
+}
+
+// Waits for window's link to name its exit.
+func (self *SidecarEgress) waitExit(ctx context.Context, window *sidecarEgressWindow) error {
+	timedOut := make(chan struct{})
+	stop := self.clock.AfterFunc(self.settings.EgressWindowOpenTimeout, func() {
+		close(timedOut)
+	})
+	defer stop()
+	for {
+		clientId, country, known, changed := window.link.Exit()
+		if known {
+			if clientId == (Id{}) {
+				return sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the window named no exit")
+			}
+			window.clientId, window.country = clientId, country
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-timedOut:
+			return sidecarEgressRefusal(SidecarEgressCodeTimeout, nil, "no exit answered within %s", self.settings.EgressWindowOpenTimeout)
+		case <-ctx.Done():
+			return sidecarEgressRefusal(SidecarEgressCodeTimeout, ctx.Err(), "the caller ended before an exit answered")
+		case <-window.ctx.Done():
+			return sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the egress closed before an exit answered")
+		}
+	}
+}
+
+// A window's stack settings: the caller's or connect's, with the resolver's local paths, bootstrap names and regional
+// servers off, so its DoH asks only the remote servers, through the window.
+func (self *SidecarEgress) windowTunSettings() *connect.TunSettings {
+	var settings connect.TunSettings
+	if self.tunSettings != nil {
+		settings = *self.tunSettings
+	} else {
+		settings = *connect.DefaultTunSettings()
+	}
+	dohSettings := connect.DefaultDohSettings()
+	if settings.DohSettings != nil {
+		copied := *settings.DohSettings
+		dohSettings = &copied
+	}
+	dohSettings.BootstrapPlainDnsDomains = nil
+	dohSettings.RegionalRemoteDoh = false
+	dohSettings.IngressCountryCode = ""
+	dohSettings.DohServerResolvedCallback = nil
+	dohSettings.DohResultCallback = nil
+	dohSettings.DnsResolverSettings = self.windowResolverSettings()
+	settings.DohSettings = dohSettings
+	settings.Log = connectLogger(self.log)
+	return &settings
+}
+
+// A window's resolvers: the caller's or connect's remote DoH servers alone, never a local DoH server, the remote plain
+// resolvers or the host's.
+func (self *SidecarEgress) windowResolverSettings() *connect.DnsResolverSettings {
+	var settings connect.DnsResolverSettings
+	if self.dnsResolverSettings != nil {
+		settings = *self.dnsResolverSettings
+	} else {
+		settings = *connect.DefaultDnsResolverSettings()
+	}
+	settings.EnableRemoteDoh = true
+	settings.EnableLocalDoh = false
+	settings.EnableRemoteDns = false
+	settings.EnableLocalDns = false
+	settings.LocalDohUrlsIpv4 = nil
+	settings.LocalDohUrlsIpv6 = nil
+	settings.LocalDnsIpv4 = nil
+	settings.LocalDnsIpv6 = nil
+	settings.RemoteDohUrlsIpv4 = slices.Clone(settings.RemoteDohUrlsIpv4)
+	settings.RemoteDohUrlsIpv6 = slices.Clone(settings.RemoteDohUrlsIpv6)
+	settings.RemoteDnsIpv4 = slices.Clone(settings.RemoteDnsIpv4)
+	settings.RemoteDnsIpv6 = slices.Clone(settings.RemoteDnsIpv6)
+	return &settings
+}
+
+// One window of the egress (the file header). Resolve and DialPinned may run concurrently.
+type SidecarEgressSession struct {
+	egress   *SidecarEgress
+	mode     AclComputeEgress
+	check    *EgressAddressCheck
+	suffixes []string
+	window   *sidecarEgressWindow
+	release  func()
+
+	stateLock sync.Mutex
+	closed    bool
+}
+
+// The way this session leaves: auto or exits.
+func (self *SidecarEgressSession) Mode() AclComputeEgress {
+	return self.mode
+}
+
+// The exit the session leaves by: its provider client id and ISO country, empty where none was reported.
+func (self *SidecarEgressSession) Exit() (Id, string) {
+	return self.window.clientId, self.window.country
+}
+
+// The checks the session holds an address to (§22.4): a caller judges an address it did not resolve here, an IP
+// literal's, by them, as DialPinned does.
+func (self *SidecarEgressSession) Check() *EgressAddressCheck {
+	return self.check
+}
+
+// Ends the session and its window; later lookups and dials are refused. Safe to call more than once.
+func (self *SidecarEgressSession) Close() error {
+	first := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed {
+			return false
+		}
+		self.closed = true
+		return true
+	}()
+	if first {
+		self.window.close()
+		if self.release != nil {
+			self.release()
+		}
+	}
+	return nil
+}
+
+// Whether the session has ended, by Close or with its egress.
+func (self *SidecarEgressSession) ended() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed || self.window.ctx.Err() != nil
+}
+
+// A context bounded by timeout on the egress's clock: timedOut reports whether that bound ended it, and release frees
+// its timer.
+func (self *SidecarEgressSession) bounded(ctx context.Context, timeout time.Duration) (boundedCtx context.Context, timedOut func() bool, release func()) {
+	boundedCtx, cancel := context.WithCancel(ctx)
+	var fired atomic.Bool
+	stop := self.egress.clock.AfterFunc(timeout, func() {
+		fired.Store(true)
+		cancel()
+	})
+	// the window's end ends whatever it was doing
+	stopWindow := context.AfterFunc(self.window.ctx, cancel)
+	return boundedCtx, fired.Load, func() {
+		stop()
+		stopWindow()
+		cancel()
+	}
+}
+
+// Whether the window's link now names another exit than the one the session opened on: a window replaced its exit, so
+// what the session sends next would leave by another, which one session never does.
+func (self *SidecarEgressSession) exitChanged() bool {
+	clientId, _, known, _ := self.window.link.Exit()
+	return known && clientId != self.window.clientId
+}
+
+// host's addresses through the window's DoH, both families, every one checked (the file header's names and addresses
+// rows). An address literal answers itself once checked, with no lookup. Refusals are *SidecarEgressErrors:
+// name_refused, address_refused, no_such_host, timeout, unreachable, egress_unavailable for an ended session.
+func (self *SidecarEgressSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	if self.ended() {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the session has ended")
+	}
+	if self.exitChanged() {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnreachable, nil, "the window's exit changed")
+	}
+	settings := self.egress.settings
+	if literal, err := netip.ParseAddr(host); err == nil {
+		return self.check.CheckAll([]netip.Addr{literal})
+	}
+	name, ok := egressHostName(host, settings)
+	if !ok {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeNameRefused, nil, "a host that is no DNS name")
+	}
+	if EgressPrivateName(name, self.suffixes) {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeNameRefused, nil, "a name under the network's private suffix")
+	}
+	resolveCtx, timedOut, release := self.bounded(ctx, settings.EgressResolveTimeout)
+	defer release()
+	cache := self.window.tun.DohCache()
+	recordTypes := []string{"A"}
+	if self.window.tun.Ipv6Enabled() {
+		recordTypes = append(recordTypes, "AAAA")
+	}
+	type answer struct {
+		addrs         []netip.Addr
+		authoritative bool
+	}
+	answers := make([]answer, len(recordTypes))
+	var queries sync.WaitGroup
+	for index, recordType := range recordTypes {
+		queries.Add(1)
+		go func() {
+			defer queries.Done()
+			addrs, authoritative := cache.QueryResult(resolveCtx, recordType, name)
+			answers[index] = answer{addrs: addrs, authoritative: authoritative}
+		}()
+	}
+	queries.Wait()
+	addrs := []netip.Addr{}
+	authoritativeCount := 0
+	for _, answer := range answers {
+		addrs = append(addrs, answer.addrs...)
+		if answer.authoritative {
+			authoritativeCount += 1
+		}
+	}
+	if len(addrs) == 0 {
+		switch {
+		case timedOut() && ctx.Err() == nil:
+			return nil, sidecarEgressRefusal(SidecarEgressCodeTimeout, nil, "the lookup did not answer within %s", settings.EgressResolveTimeout)
+		case authoritativeCount == len(recordTypes):
+			return nil, sidecarEgressRefusal(SidecarEgressCodeNoSuchHost, nil, "the name has no address")
+		default:
+			return nil, sidecarEgressRefusal(SidecarEgressCodeUnreachable, ctx.Err(), "the lookup failed through the window")
+		}
+	}
+	if settings.EgressResolveMaxAddressCount < len(addrs) {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeAddressRefused, nil, "a lookup answering %d addresses", len(addrs))
+	}
+	return self.check.CheckAll(addrs)
+}
+
+// A connection to host on port, pinned to addrs, through the window: every address checked again and the port by
+// EgressPortAllowed before any socket, the dial with no lookup of its own (the file header's dials row). host names the
+// connection for the stack's attribution alone. Refusals are *SidecarEgressErrors: port_refused, address_refused,
+// timeout, unreachable, egress_unavailable for an ended session.
+func (self *SidecarEgressSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
+	if self.ended() {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the session has ended")
+	}
+	if self.exitChanged() {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnreachable, nil, "the window's exit changed")
+	}
+	settings := self.egress.settings
+	if !EgressPortAllowed(port, settings) {
+		return nil, sidecarEgressRefusal(SidecarEgressCodePortRefused, nil, "a port the egress does not dial")
+	}
+	checked, err := self.check.CheckAll(addrs)
+	if err != nil {
+		return nil, err
+	}
+	name, ok := egressHostName(host, settings)
+	if !ok {
+		name = checked[0].String()
+	}
+	dialCtx, timedOut, release := self.bounded(ctx, settings.EgressDialTimeout)
+	defer release()
+	testHookBarrier("fetch_egress.dial.before", "")
+	connection, err := self.window.tun.DialResolvedContext(dialCtx, "tcp", net.JoinHostPort(name, strconv.Itoa(int(port))), checked)
+	testHookBarrier("fetch_egress.dial.after", "")
+	if err != nil {
+		if timedOut() && ctx.Err() == nil {
+			return nil, sidecarEgressRefusal(SidecarEgressCodeTimeout, err, "the dial did not answer within %s", settings.EgressDialTimeout)
+		}
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnreachable, err, "the dial failed through the window")
+	}
+	return connection, nil
+}
