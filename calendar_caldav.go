@@ -5,7 +5,8 @@
 //
 //	reads    the collection's properties by PROPFIND (its name, zone, privileges, sharing and publishing); events by
 //	         REPORT calendar-query with the window's time-range and calendar-data's expand (RFC 4791 §9.6.5): an object
-//	         the server expanded answers its instances as they stand, in UTC, each with its RECURRENCE-ID; one it did
+//	         the server expanded answers its instances as they stand, in UTC, each with its RECURRENCE-ID, shown in the
+//	         calendar's own zone (the rule is not in the answer, so its words are not either); one it did
 //	         not (a master with its rule) is expanded on the device by CalendarExpand within the window and its cap;
 //	         one event by GET of <collection>/<uid>.ics, the href this client writes, and else by a calendar-query whose
 //	         prop-filter matches the UID. Every object's calendar data goes through the capped iCalendar reader
@@ -292,6 +293,10 @@ func (self *CalendarCaldavClient) List(ctx context.Context, args *CalendarListAr
 	for _, object := range objects {
 		for _, event := range object.events {
 			event.Ref, event.Revision = object.ref, object.revision
+			// a server's expansion answers every instance in UTC (RFC 4791 §9.6.5): shown in the calendar's own zone
+			if event.Zone == time.UTC.String() && !event.AllDay && self.zone != time.UTC {
+				event.Start, event.End, event.Zone = event.Start.In(self.zone), event.End.In(self.zone), self.zone.String()
+			}
 			instances, err := calendarListInstances(event, args, self.settings)
 			if err != nil {
 				listing.Skipped += 1

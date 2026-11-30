@@ -592,6 +592,7 @@ type calendarHttpBody struct {
 	capped    *bool
 }
 
+// Reads at most the cap: past it, the bytes within it and errCalendarHttpTooLarge, the body marked capped.
 func (self *calendarHttpBody) Read(p []byte) (int, error) {
 	if self.remaining < 0 {
 		*self.capped = true
@@ -609,6 +610,7 @@ func (self *calendarHttpBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Closes the body and ends the request's timer.
 func (self *calendarHttpBody) Close() error {
 	err := self.body.Close()
 	self.stop()

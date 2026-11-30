@@ -370,6 +370,8 @@ type CalendarCaldavDiscovered struct {
 	// Every host discovery's requests reached, sorted: what the save screen shows.
 	Hosts       []string                    `json:"hosts"`
 	Collections []*CalendarCaldavCollection `json:"collections"`
+	// The server answers as Nextcloud does: a context under /remote.php/, or owncloud's sharing property.
+	Nextcloud bool `json:"nextcloud"`
 	// The exit the save's session left by under auto, which the save records with a new link; nil otherwise.
 	Exit *ServiceExit `json:"-"`
 }
@@ -520,6 +522,7 @@ func (self *CalendarHttp) discover(ctx context.Context, target *url.URL, discove
 			return err
 		}
 		discovered.ContextPath = answered.Path
+		discovered.Nextcloud = strings.Contains(answered.Path, "/remote.php/")
 		break
 	}
 	if principal == nil {
@@ -584,6 +587,9 @@ func (self *CalendarHttp) discover(ctx context.Context, target *url.URL, discove
 		description := ""
 		if prop.CalendarDescription != nil {
 			description = strings.TrimSpace(*prop.CalendarDescription)
+		}
+		if prop.CloudInvite != nil {
+			discovered.Nextcloud = true
 		}
 		discovered.Collections = append(discovered.Collections, &CalendarCaldavCollection{
 			Url:         collection.String(),
