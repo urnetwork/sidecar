@@ -736,6 +736,10 @@ func TestConnectionStrictWriteBackUnderItsAttempt(t *testing.T) {
 		result.Entry.Connection.State != ConnectionStateActive || result.Entry.Connection.Tokens[0].Generation != 2 {
 		t.Fatalf("the attempt's own answer: %+v", result)
 	}
+	// the same answer again, its generation now past: late, never written over the new one
+	if again := write(attemptId, "the attempt's answer a second time"); again.Outcome != ConnectionTokenLate {
+		t.Fatalf("an answer for a generation the entry moved past: %s", again.Outcome)
+	}
 	opened, err := desktop.store.Open(ctx, entry.RepoId)
 	if err != nil || string(opened.RefreshToken()) != "the attempt's own answer" || string(opened.ClientSecret()) != "the person's own client secret" {
 		t.Fatalf("the opened connection: %v", err)
