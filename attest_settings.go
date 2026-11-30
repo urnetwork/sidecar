@@ -92,6 +92,15 @@ type AttestSettings struct {
 	// versions, so a device back from a long absence catches up in one pass and a hostile source cannot hold it in
 	// one forever. Non-positive fetches no policy.
 	FetchMaxPolicySteps int
+
+	// §5.7's evidence tunnel (ATTEST-M14-03, attest_tunnel.go). The largest WebSocket message either end of a tunnel
+	// sends, in bytes: 64 KiB, a reading, a TLS record of 16 KiB with room four times over. It is a limit of the
+	// tunnel's wire, which the broker reads at this same default (computeservice's ComputeTunnelSettings carries these
+	// settings), so the broker refuses a longer message and the device writes none. Non-positive refuses every tunnel.
+	TunnelMessageMaxByteCount int
+	// How long opening a tunnel may take, the broker's WebSocket upgrade and, for DialTls, the device's own TLS
+	// handshake inside it: 30 s, a reading. Non-positive leaves only the caller's context.
+	TunnelOpenTimeout time.Duration
 }
 
 // The component's defaults, the only place one is set.
@@ -117,5 +126,8 @@ func DefaultAttestSettings() *AttestSettings {
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
 		FetchMaxPolicySteps:      16,
+
+		TunnelMessageMaxByteCount: 64 * 1024,
+		TunnelOpenTimeout:         30 * time.Second,
 	}
 }

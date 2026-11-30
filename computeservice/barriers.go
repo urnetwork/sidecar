@@ -78,3 +78,15 @@ const (
 	BarrierComputeDirectSignBefore = "compute.direct.sign.before"
 	BarrierComputeDirectSignAfter  = "compute.direct.sign.after"
 )
+
+// The evidence tunnel's steps (ATTEST-M14-03), keyed by the request's engine id in sidecar.EvsKeyId's form, which names
+// no host, address or sidecar (tunnel.go).
+const (
+	// Around the open's count against the sidecar's rate, its linearization point: of two opens past the twentieth in a
+	// minute, the one that counts second is refused there.
+	BarrierComputeTunnelAdmitBefore = "compute.tunnel.admit.before"
+	BarrierComputeTunnelAdmitAfter  = "compute.tunnel.admit.after"
+	// Around the upgrade, the request's one answer, after which bytes may pass.
+	BarrierComputeTunnelUpgradeBefore = "compute.tunnel.upgrade.before"
+	BarrierComputeTunnelUpgradeAfter  = "compute.tunnel.upgrade.after"
+)

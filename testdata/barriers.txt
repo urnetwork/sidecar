@@ -152,6 +152,10 @@ barrier compute.search.sign.after computeservice/search_admit.go
 barrier compute.search.sign.before computeservice/search_admit.go
 barrier compute.stream.comment.after computeservice/engine_stream.go
 barrier compute.stream.comment.before computeservice/engine_stream.go
+barrier compute.tunnel.admit.after computeservice/tunnel.go
+barrier compute.tunnel.admit.before computeservice/tunnel.go
+barrier compute.tunnel.upgrade.after computeservice/tunnel.go
+barrier compute.tunnel.upgrade.before computeservice/tunnel.go
 barrier compute_abuse_hold.commit.after controller/compute_abuse_hold.go
 barrier compute_abuse_hold.commit.before controller/compute_abuse_hold.go
 barrier compute_auto_renew.charge.after controller/compute_auto_renew.go
