@@ -608,14 +608,14 @@ func TestSearchAdmitRefusesPersistentRedis(t *testing.T) {
 	requireComputeSearchRefusal(t, recorder, ComputeRefusalCapacity, ComputeSearchCapacityReasonAdmissions)
 }
 
-// The real ledger over stores that refuse fails closed: the clause reads not accepted until BAL-M13-03, the purge's
-// deletion answers the store's refusal, and an admission whose clause reads accepted answers capacity at the hold,
-// never held some other way.
+// The real ledger over stores that refuse fails closed: the clause answers the store's refusal, never accepted, the
+// purge's deletion answers it too, and an admission whose clause reads accepted answers capacity at the hold, never
+// held some other way.
 func TestSearchAdmitRealLedgerFailsClosed(t *testing.T) {
 	ledger := NewComputeSearchLedger(&refusingSearchEnv{}, nil)
 	accepted, err := ledger.ClauseAccepted(context.Background(), testComputeId("network-a"))
-	if err != nil || accepted {
-		t.Fatalf("the clause read %v %v before BAL-M13-03", accepted, err)
+	if !errors.Is(err, errRefusingSearchEnv) || accepted {
+		t.Fatalf("the clause over a refusing Redis read %v %v", accepted, err)
 	}
 	if _, err := ledger.DeleteBefore(context.Background(), time.Now(), 1); !errors.Is(err, errRefusingSearchEnv) {
 		t.Fatalf("the purge's deletion answered %v over a refusing PostgreSQL", err)

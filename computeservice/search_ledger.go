@@ -2,9 +2,9 @@
 // §9.11, §21.8, §21.9, D-BAL-14; SRCH-M13-07, SRCH-M13-08). The broker is the only place a search is charged, and every
 // charge goes through these:
 //
-//	ClauseAccepted  the compute terms' web search clause, which the network's projection carries once BAL-M13-03
-//	                lands ComputeSearchClauseAccepted; until then no network has accepted it, and every search
-//	                answers search_off naming the fix
+//	ClauseAccepted  the compute terms' web search clause, which the network's projection carries, read through
+//	                BAL-M13-03's controller.ComputeSearchClauseAccepted; a network without it answers search_off
+//	                naming the fix, and while no build publishes the clause (G-SRCH-parallel) none has it
 //	SearchCap       §9.11's search cap (controller.ComputeSearchCap), which no day_max passes
 //	SearchCount     the network's search rows since a time, which rebuilds {cmpr_<network_id>}'s day after a loss
 //	                (§9.7's lost cache)
@@ -116,10 +116,10 @@ func NewComputeSearchLedger(env operator.Env, settings *model.ComputeLedgerSetti
 	return &envComputeSearchLedger{env: env, settings: settings}
 }
 
-// See ComputeSearchLedger: false until BAL-M13-03's ComputeSearchClauseAccepted carries the clause in the network's
-// projection, so no search is admitted for a network whose acceptance the broker cannot read.
+// See ComputeSearchLedger: BAL-M13-03's ComputeSearchClauseAccepted, so no search is admitted for a network whose
+// acceptance the broker cannot read.
 func (self *envComputeSearchLedger) ClauseAccepted(ctx context.Context, networkId sidecar.Id) (bool, error) {
-	return false, nil
+	return controller.ComputeSearchClauseAccepted(self.env, ctx, networkId)
 }
 
 // See ComputeSearchLedger.

@@ -7,8 +7,9 @@
 //	the check     the projection read again under the fence: one present and unmarked was rebuilt by another caller
 //	the snapshot  the network's open and settled rows in one statement, so a row moving from open to settled is in one
 //	              and only one; then the account, its promotional credit, this UTC month's booked charges of
-//	              calls and searches by subject, which change only under the fence, and the kind-21 raises in force
-//	              for today and this month (BAL-M12-16), each committed before its own script ran
+//	              calls and searches by subject, which change only under the fence, the kind-21 raises in force
+//	              for today and this month (BAL-M12-16), and the web search clause's acceptance (BAL-M13-03), each
+//	              committed before its own script ran
 //	the script    the projection, its holds, unsettled charges and budget counters, written whole in one script, the
 //	              mark cleared, after which the network admits again
 //
@@ -93,6 +94,13 @@ func ComputeRebuild(env operator.Env, ctx context.Context, settings *model.Compu
 			return err
 		}
 		snapshot.Raises = computeRebuildRaises(raises, now)
+		clause, err := model.ComputeSearchClauseOfInTx(env, ctx, tx, networkId)
+		if err != nil {
+			return err
+		}
+		if clause != nil {
+			snapshot.SearchClauseVersion = clause.TermsVersion
+		}
 		testHookBarrier("compute_rebuild.script.before", networkId.String())
 		if err := model.ComputeProjectionRebuild(env, ctx, settings, snapshot); err != nil {
 			return err

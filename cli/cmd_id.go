@@ -5,6 +5,9 @@
 //	                                                     a group address and its repo, confirmed on the terminal
 //	ur id group-add <group> <member_id> [--network=<net>]
 //	                                                     a member joined to a group: the only way in (§16.11)
+//	ur id group-rm <group> <member_id> [--network=<net>]
+//	                                                     a member out of a group's record, and its reader grant
+//	                                                     of the group's repo revoked, confirmed on the terminal
 //	ur id ls [--network=<net>]                           every address mailcfg holds
 //	ur id rm <name> [--network=<net>]                    an address's record removed
 //
@@ -13,6 +16,10 @@
 // running once it is run again after the approval. §15.8 gives create, group-create with --private and group-add;
 // the rest of these spellings and flags are proposals until cli/UI.md exists (plan-CORE-cli-ui-missing), as
 // cli/UI.md records. Addresses are printed to the person's own terminal and logged nowhere (I-13).
+//
+// Beside the commands' methods, id.groups lists every group with its members, its repo and whether this device
+// manages it, a plain read a remote-mode app's Burner calls for its groups (B1, B16; sdk-mail-wiring); no command
+// prints it yet.
 
 package main
 
@@ -32,6 +39,8 @@ const (
 	urMethodIdCreate      = "id.create"
 	urMethodIdGroupCreate = "id.group_create"
 	urMethodIdGroupAdd    = "id.group_add"
+	urMethodIdGroupRemove = "id.group_rm"
+	urMethodIdGroups      = "id.groups"
 	urMethodIdList        = "id.ls"
 	urMethodIdRemove      = "id.rm"
 )
@@ -42,6 +51,7 @@ func init() {
 		usage: "  ur id create <name> [--network=<net>]\n" +
 			"  ur id group-create <name> [--private] [--network=<net>]\n" +
 			"  ur id group-add <group> <member_id> [--network=<net>]\n" +
+			"  ur id group-rm <group> <member_id> [--network=<net>]\n" +
 			"  ur id ls [--network=<net>]\n" +
 			"  ur id rm <name> [--network=<net>]",
 		summary: "create, list and remove the network's mail addresses",
@@ -52,10 +62,13 @@ func init() {
 
 // An id method's params.
 type urIdParams struct {
-	Network  string      `json:"network,omitempty"`
-	Name     string      `json:"name,omitempty"`
-	Private  bool        `json:"private,omitempty"`
-	MemberId *sidecar.Id `json:"member_id,omitempty"`
+	Network string `json:"network,omitempty"`
+	Name    string `json:"name,omitempty"`
+	// group_create's: the name a team network's directory announces the group's repo under, which an app's Burner
+	// names it by; the group's name where none is given, as ur id group-create gives none.
+	DisplayName string      `json:"display_name,omitempty"`
+	Private     bool        `json:"private,omitempty"`
+	MemberId    *sidecar.Id `json:"member_id,omitempty"`
 }
 
 // An address as id.ls lists it, and as id.create answers it.
@@ -75,6 +88,30 @@ type urIdReply struct {
 // id.ls's reply.
 type urIdListReply struct {
 	Addresses []*urIdAddress `json:"addresses"`
+}
+
+// The daemon's MailClient as id.groups and id.group_rm use it: *sidecar.MailClient is one.
+type urIdGroupClient interface {
+	Groups(ctx context.Context) ([]*sidecar.MailGroup, error)
+	RemoveGroupMember(ctx context.Context, group string, memberId sidecar.Id) error
+}
+
+var _ urIdGroupClient = (*sidecar.MailClient)(nil)
+
+// One group as id.groups lists it.
+type urIdGroup struct {
+	Address string      `json:"address"`
+	RepoId  *sidecar.Id `json:"repo_id"`
+	// The members its record names, in id order; none for a group no reader honors.
+	MemberIds []sidecar.Id `json:"member_ids"`
+	Known     bool         `json:"known"`
+	// This device may add and remove its members and delete it.
+	Manages bool `json:"manages"`
+}
+
+// id.groups' reply.
+type urIdGroupsReply struct {
+	Groups []*urIdGroup `json:"groups"`
 }
 
 // The address kind's word.
@@ -106,8 +143,9 @@ func urIdPending(err error) (*urIdReply, error) {
 	return nil, err
 }
 
-// The id methods over target, when it hosts Sidecars. group-create is a Confirm method: only a control call a person
-// confirmed on the terminal runs it, since MailRepos takes a group's creation only so (§5.8).
+// The id methods over target, when it hosts Sidecars. group-create, group-add and group-rm are Confirm methods: only a
+// control call a person confirmed on the terminal or in an app's UI runs one, since MailRepos takes a group's creation
+// only so (§5.8), and a member's way into or out of a group's mail is the person's act.
 func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	mail, ok := target.(urMailTarget)
 	if !ok {
@@ -120,6 +158,17 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 		client, err := mail.mailClient(params.Network)
 		return client, params, err
+	}
+	groupClient := func(call *sidecar.DaemonCall) (urIdGroupClient, *urIdParams, error) {
+		client, params, err := client(call)
+		if err != nil {
+			return nil, nil, err
+		}
+		groups, ok := client.(urIdGroupClient)
+		if !ok {
+			return nil, nil, errors.New("this daemon's mail lists no groups")
+		}
+		return groups, params, nil
 	}
 	return []*sidecar.DaemonMethod{
 		{
@@ -144,8 +193,12 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				displayName := params.DisplayName
+				if displayName == "" {
+					displayName = params.Name
+				}
 				_, err = client.CreateGroup(ctx, &sidecar.MailCreateGroupArgs{
-					LocalPart: params.Name, DisplayName: params.Name, Private: params.Private, Confirmed: true,
+					LocalPart: params.Name, DisplayName: displayName, Private: params.Private, Confirmed: true,
 				})
 				if err != nil {
 					return urIdPending(err)
@@ -168,6 +221,45 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return urIdPending(err)
 				}
 				return &urIdReply{}, nil
+			},
+		},
+		{
+			Name:    urMethodIdGroupRemove,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				groups, params, err := groupClient(call)
+				if err != nil {
+					return nil, err
+				}
+				if params.MemberId == nil {
+					return nil, errors.New("no member id")
+				}
+				if err := groups.RemoveGroupMember(ctx, params.Name, *params.MemberId); err != nil {
+					return nil, err
+				}
+				return &urIdReply{}, nil
+			},
+		},
+		{
+			Name: urMethodIdGroups,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				groups, _, err := groupClient(call)
+				if err != nil {
+					return nil, err
+				}
+				held, err := groups.Groups(ctx)
+				if err != nil {
+					return nil, err
+				}
+				reply := &urIdGroupsReply{Groups: []*urIdGroup{}}
+				for _, group := range held {
+					repoId := group.RepoId
+					reply.Groups = append(reply.Groups, &urIdGroup{
+						Address: group.Address, RepoId: &repoId, MemberIds: append([]sidecar.Id{}, group.MemberIds...),
+						Known: group.Known, Manages: group.Manages,
+					})
+				}
+				return reply, nil
 			},
 		},
 		{
@@ -277,6 +369,26 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		cli.printf("member %s is in the group %s\n", memberId, params.Name)
 		return nil
+	case options["group-rm"] == true:
+		params.Name = urOptionString(options, "<group>")
+		memberId, err := sidecar.ParseId(urOptionString(options, "<member_id>"))
+		if err != nil {
+			return fmt.Errorf("not a member id: %w", err)
+		}
+		params.MemberId = &memberId
+		confirmed, err := confirmOnTty(cli, fmt.Sprintf("remove member %s from the group %s, ending their way in to its mail from now on?", memberId, params.Name))
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			cli.printf("nothing changed\n")
+			return nil
+		}
+		if err := cli.callDaemon(ctx, urMethodIdGroupRemove, params, true, &urIdReply{}); err != nil {
+			return err
+		}
+		cli.printf("member %s is out of the group %s\n", memberId, params.Name)
+		return nil
 	case options["ls"] == true:
 		reply := &urIdListReply{}
 		if err := cli.callDaemon(ctx, urMethodIdList, params, false, reply); err != nil {
@@ -302,5 +414,5 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("%s is removed\n", params.Name)
 		return nil
 	}
-	return errors.New("ur id takes create, group-create, group-add, ls or rm")
+	return errors.New("ur id takes create, group-create, group-add, group-rm, ls or rm")
 }

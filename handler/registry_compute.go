@@ -9,9 +9,6 @@
 
 package handler
 
-// The routes of §14.3's api/compute rows no handler is registered for, as "METHOD path", with the task that builds each.
-var computeApiRouteUnbuilt = []string{
-	// §21.9's terms and their clauses, BAL-M13-03
-	"GET /compute/terms",
-	"POST /compute/terms",
-}
+// The routes of §14.3's api/compute rows no handler is registered for, as "METHOD path", with the task that builds each:
+// none since BAL-M13-03 registered §21.9's terms routes (compute_terms.go).
+var computeApiRouteUnbuilt = []string{}
