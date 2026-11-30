@@ -1,0 +1,16 @@
+# edits on each side that do not touch: one file merged, the others each side's own
+write a.txt "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"
+write b.txt "b\n"
+write dir/c.txt "c\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write a.txt "1\n2\n3\n4\n5\n6\n7\n8\nnine\n10\n"
+write dir/new.txt "theirs' new file\n"
+git add -A
+git commit -q -m theirs
+git switch -q main
+write a.txt "1\ntwo\n3\n4\n5\n6\n7\n8\n9\n10\n"
+write b.txt "b, ours\n"
+git add -A
+git commit -q -m ours

@@ -44,6 +44,8 @@ var (
 	ErrGitBranchNotMerged = errors.New("git: the branch is not fully merged")
 	// -d of HEAD's own branch.
 	ErrGitBranchCurrent = errors.New("git: cannot delete the branch HEAD is on")
+	// A switch while a merge waits on its commit, which git's switch refuses.
+	ErrGitSwitchMerging = errors.New("git: cannot switch branch while merging")
 )
 
 // One branch as branch lists it.
@@ -214,6 +216,10 @@ type GitSwitchResult struct {
 func (self *GitRepository) Switch(ctx context.Context, branch string, create bool, start string) (*GitSwitchResult, error) {
 	if err := GitCheckRefName(GitBranchPrefix + branch); err != nil {
 		return nil, err
+	}
+	if gitMergeInProgress(self.fileSystem) {
+		// a merge waits on its commit: switching away would leave MERGE_HEAD naming another branch's merge
+		return nil, ErrGitSwitchMerging
 	}
 	result := &GitSwitchResult{Branch: branch}
 	held, err := self.refs.Read(GitBranchPrefix + branch)

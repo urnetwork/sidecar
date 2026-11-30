@@ -5,7 +5,8 @@
 // UI the details §13.6 names (a file list for status, a structured diff for diff and show).
 //
 //	commands  init, clone, status, add, rm, mv, commit, log, show, branch, switch, checkout, restore and reset
-//	          (GIT-M13-05), diff (GIT-M13-04), fetch and push (GIT-M13-02, GIT-M13-03); each takes §13.5's flags alone
+//	          (GIT-M13-05), diff (GIT-M13-04), fetch and push (GIT-M13-02, GIT-M13-03), merge and pull (GIT-M13-06);
+//	          each takes §13.5's flags alone
 //	parsing   each command reads its own flags, `--` ending them; a flag it does not take answers git's
 //	          `error: unknown option` and exit 129 before anything is read or written, never passing through to a
 //	          default. The git tool's whitelist and its `not supported by ur git` answers are GIT-M13-07's, over this
@@ -160,7 +161,7 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 		"init": gitRunInit, "clone": gitRunClone, "status": gitRunStatus, "add": gitRunAdd, "rm": gitRunRm,
 		"mv": gitRunMv, "commit": gitRunCommit, "log": gitRunLog, "show": gitRunShow, "branch": gitRunBranch,
 		"switch": gitRunSwitch, "checkout": gitRunCheckout, "restore": gitRunRestore, "reset": gitRunReset,
-		"diff": gitRunDiff, "fetch": gitRunFetch, "push": gitRunPush,
+		"diff": gitRunDiff, "fetch": gitRunFetch, "push": gitRunPush, "merge": gitRunMerge, "pull": gitRunPull,
 	}[command]
 	if run == nil {
 		out.err(fmt.Sprintf("git: '%s' is not a git command. See 'git --help'.", command))
@@ -469,8 +470,8 @@ func gitRunCommit(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 			return &gitUnknownOptionError{option: arg}
 		}
 	}
-	if len(commitArgs.Messages) == 0 && !commitArgs.Amend {
-		// no editor runs here: a message is -m's alone
+	if len(commitArgs.Messages) == 0 && !commitArgs.Amend && !gitMergeInProgress(args.FileSystem) {
+		// no editor runs here: a message is -m's alone, or a merge's own (MERGE_MSG), as git's --no-edit takes it
 		out.fail(1, errors.New("no commit message given: ur git runs no editor, so pass -m"))
 		return nil
 	}
@@ -492,7 +493,7 @@ func gitRunCommit(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 		out.err("Aborting commit due to empty commit message.")
 		out.exitCode = 1
 		return nil
-	case errors.Is(err, ErrGitAmendPushed), errors.Is(err, ErrGitCommitUnmerged):
+	case errors.Is(err, ErrGitAmendPushed), errors.Is(err, ErrGitCommitUnmerged), errors.Is(err, ErrGitAmendMerging):
 		out.fail(128, err)
 		return nil
 	case err != nil:

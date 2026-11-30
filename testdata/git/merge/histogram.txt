@@ -1,0 +1,10 @@
+# a text where a merge's histogram matching and the diff's Myers search part ways
+write f.txt "b\n}\nc\na\n}\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write f.txt "b\n}\nc\nA\n}\n"
+git commit -q -a -m theirs
+git switch -q main
+write f.txt "\na\nb\nc\n"
+git commit -q -a -m ours

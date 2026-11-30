@@ -1,0 +1,18 @@
+# an executable bit set on one side and the content changed on the other; a bit set on both
+write run.sh "echo one\n"
+write both.sh "echo both\n"
+write plain.txt "1\n2\n3\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+chmod run.sh 755
+chmod both.sh 755
+write plain.txt "1\n2\nthree\n"
+git add -A
+git commit -q -m theirs
+git switch -q main
+write run.sh "echo one, revised\n"
+chmod both.sh 755
+chmod plain.txt 755
+git add -A
+git commit -q -m ours

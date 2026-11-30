@@ -1,0 +1,10 @@
+# main has nothing of its own: the merge fast-forwards
+write a.txt "1\n2\n3\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write a.txt "1\n2\nthree\n"
+write sub/new.txt "new\n"
+git add -A
+git commit -q -m theirs
+git switch -q main

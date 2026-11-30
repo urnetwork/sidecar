@@ -1,0 +1,14 @@
+# a file one side deletes and the other leaves goes; a file ours changes that theirs leaves stays ours'
+write a.txt "a\n"
+write b.txt "b\n"
+write c.txt "c\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+git rm -q a.txt
+git commit -q -m theirs
+git switch -q main
+git rm -q b.txt
+write c.txt "c, ours\n"
+git add -A
+git commit -q -m ours

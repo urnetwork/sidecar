@@ -1,0 +1,10 @@
+# one line changed on both sides: diff3 markers with the base's line
+write f.txt "a\nb\nc\nd\ne\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write f.txt "a\nB2\nc\nd\ne\n"
+git commit -q -a -m theirs
+git switch -q main
+write f.txt "a\nB1\nc\nd\ne\n"
+git commit -q -a -m ours
