@@ -23,8 +23,10 @@ type testUrMailClient struct {
 	created   []string
 	removed   []string
 	groups    []string
-	members   []string
-	enables   int
+	// each group's display name, in creation order
+	displayNames []string
+	members      []string
+	enables      int
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
 	status  *sidecar.MailClientStatus
@@ -82,6 +84,7 @@ func (self *testUrMailClient) CreateGroup(ctx context.Context, args *sidecar.Mai
 		return nil, errors.New("an unconfirmed group")
 	}
 	self.groups = append(self.groups, args.LocalPart)
+	self.displayNames = append(self.displayNames, args.DisplayName)
 	return nil, nil
 }
 
@@ -167,7 +170,7 @@ func TestUrIdGroupCommandsAreConfirmedOnTheTerminal(t *testing.T) {
 	}
 	for _, method := range urIdMethods(target) {
 		switch method.Name {
-		case urMethodIdGroupCreate, urMethodIdGroupAdd:
+		case urMethodIdGroupCreate, urMethodIdGroupAdd, urMethodIdGroupRemove:
 			if !method.Confirm {
 				t.Errorf("%s runs unconfirmed", method.Name)
 			}
@@ -213,7 +216,10 @@ func TestUrIdMethodsNeedATargetWithMail(t *testing.T) {
 	if methods := urMailMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Errorf("%d mail methods on a target with no mail", len(methods))
 	}
-	if methods := urIdMethods(&testUrMailTarget{client: &testUrMailClient{}}); len(methods) != 5 {
+	if methods := urMailAppMethods(&testUrDaemonTarget{}); len(methods) != 0 {
+		t.Errorf("%d Burner methods on a target with no mail", len(methods))
+	}
+	if methods := urIdMethods(&testUrMailTarget{client: &testUrMailClient{}}); len(methods) != 7 {
 		t.Errorf("%d id methods", len(methods))
 	}
 }

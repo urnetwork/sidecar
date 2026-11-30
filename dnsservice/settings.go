@@ -325,6 +325,11 @@ type DnsApiSettings struct {
 	// (QD-1458's sixth answer; owner decision 808): an older report names no served serial, so the NS
 	// behind it reads as not answering. Three of the blocks' 10 s rounds. Must be positive.
 	EdgeReportFreshSeconds int `yaml:"edge_report_fresh_s"`
+	// Seconds the API keeps a block's last report after it came (api_edges.go): while kept and not fresh
+	// the block reads as silent, so an NS behind it does not answer and the monitor warns of it after its
+	// 10 minutes; past this the block is forgotten, as one retired for good is, and counts nowhere. An
+	// hour, so a block silent that long has warned for most of it. Above edge_report_fresh_s.
+	EdgeReportKeepSeconds int `yaml:"edge_report_keep_s"`
 }
 
 // The DNSKEY windows (§12.6's Keys, D-DNS-5; DNS-M5-19), in seconds but for the TTL. A window serves from
@@ -574,6 +579,10 @@ type DnsProbeSettings struct {
 	// stops failing interfaces. Three rounds. At least interval_s, so one round's verdicts count until
 	// the next round posts.
 	VerdictFreshSeconds int `yaml:"verdict_fresh_s"`
+	// The longest name a route probe asks for and a report carries, a host's and a block's included:
+	// RFC 1035 §2.3.4's 253 bytes in presentation form without the final dot. A format limit both the
+	// edges and the API blocks hold reports to, so no dns.yml key. At least 1.
+	NameMaxByteCount int `yaml:"-"`
 }
 
 // How dnsedge reads its sockets and drains (DNS-M5-05).
@@ -676,6 +685,7 @@ func DefaultDnsSettings() *DnsSettings {
 			SmtpPort:               25,
 			SmtpBannerMaxByteCount: 4 * 1024,
 			VerdictFreshSeconds:    30,
+			NameMaxByteCount:       253,
 		},
 		Feed: DnsFeedSettings{
 			RetryMinSeconds:      1,
@@ -701,6 +711,7 @@ func DefaultDnsSettings() *DnsSettings {
 			RecordsRequestMaxByteCount:   1024 * 1024,
 			ChallengeRequestMaxByteCount: 16 * 1024,
 			EdgeReportFreshSeconds:       30,
+			EdgeReportKeepSeconds:        3600,
 		},
 		Keys: DnsKeySettings{
 			WindowSeconds:       14 * 24 * 3600,
@@ -1006,6 +1017,8 @@ func (self *DnsProbeSettings) validate() error {
 		return fmt.Errorf("smtp_banner_bytes is below %d", dnsSmtpReplyLineMaxByteCount)
 	case self.VerdictFreshSeconds < self.IntervalSeconds:
 		return errors.New("verdict_fresh_s is below interval_s")
+	case self.NameMaxByteCount < 1:
+		return errors.New("the name bound is below 1")
 	}
 	for index, port := range self.Ports {
 		if port < 1 || 65535 < port {
@@ -1087,6 +1100,8 @@ func (self *DnsApiSettings) validate() error {
 		return errors.New("drain_s is negative")
 	case self.EdgeReportFreshSeconds <= 0:
 		return errors.New("edge_report_fresh_s is not positive")
+	case self.EdgeReportKeepSeconds <= self.EdgeReportFreshSeconds:
+		return errors.New("edge_report_keep_s is not above edge_report_fresh_s")
 	}
 	return nil
 }

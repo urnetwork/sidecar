@@ -10,12 +10,12 @@
 //
 //  1. SetRestoring(on), the runbook's `dns restoring on`, runs as the dumps load: from then every dns
 //     write answers 503 and takes no serial, and only §12.9's hooks touch rows.
-//  2. Run reads each NS's SOA over TCP; one that does not answer is stopped (dns_ns), and serves again
-//     only from a reload, its local snapshot taken as the replaced one.
-//  3. One transaction: serial := restore_serial := max(restored serial, the SOAs read, {dns}serial)
-//     + 2^24, recording the incident and raising the key. An SOA holds a serial's low 32 bits, which
-//     are lifted to the serial they stand for beside the restored one by RFC 1982, so an NS ahead of
-//     the dump counts in full.
+//  2. Run reads each NS's served serial through its SoaReader; one that does not answer is stopped
+//     (dns_ns), and serves again only from a reload, its local snapshot taken as the replaced one.
+//  3. One transaction: serial := restore_serial := max(restored serial, the serials read, every block's
+//     served serial, {dns}serial) + 2^24, recording the incident and raising the key. An SOA holds a
+//     serial's low 32 bits, which are lifted to the serial they stand for beside the restored one by RFC
+//     1982, so an NS ahead of the dump counts in full; a block's report holds its serial whole.
 //  4. Each edge reloads at restore_serial at its next poll and posts its diff. The step waits until
 //     every running NS answers that SOA, a stopped one that does being started again, then up to
 //     restore.diff_wait_s for a diff from each.
@@ -41,6 +41,13 @@
 //
 // A step with no map store skips both and says so in its progress. Barriers mark each step's start and end,
 // keyed by the incident.
+//
+// Every block's served serial (owner decision 808; QD-1458's sixth answer): an NS address splits its
+// sources across the connect blocks behind it, so a host gives the step NewDnsReportedSoaReader over the
+// blocks' reports as its SoaReader, an NS answering only while every block behind it is fresh, at the
+// least of their serials (api_edges.go), and the reports themselves as EdgeReports, so step 3's max takes
+// every block's served serial on every edge, silent ones and those behind no NS included, in full rather
+// than as an SOA's low 32 bits.
 
 package dnsservice
 
@@ -131,9 +138,12 @@ type RestoreStepDeps struct {
 	Store DnsStore
 	// dns_ns and the lists. Required.
 	Restore DnsRestoreStore
-	// Each NS's SOA over TCP. nil reads every NS as not answering, so nothing is ever served at the
-	// restore serial and the step waits.
+	// Each NS's served serial: NewDnsReportedSoaReader over the blocks' reports on a host. nil reads every NS
+	// as not answering, so nothing is ever served at the restore serial and the step waits.
 	SoaReader DnsSoaReader
+	// The blocks' reports, whose every served serial the restore lands above (see the file header). nil lands
+	// above the SOAs read alone, as before the reports.
+	EdgeReports DnsEdgeReportStore
 	// The custom-host map's half (DNS-M6-07). nil skips it, which the progress says, so the hosts keep the
 	// readiness the dump holds until the map moves again.
 	CustomHostMaps DnsRestoreMapStore
@@ -306,6 +316,15 @@ func (self *RestoreStep) Run(ctx context.Context, root string, incidentId sideca
 				progress.StoppedNs = append(progress.StoppedNs, ns)
 				self.log.Warningf("[dns]restore: %s did not answer its SOA and is stopped until it serves the restore serial", ns)
 			}
+		}
+		if self.deps.EdgeReports != nil {
+			// every block's served serial on every edge, silent ones included: a block left above the restore
+			// serial would never reload, so a read that fails ends the run before the transaction
+			highest, err := DnsEdgeReportsMaxServed(ctx, self.deps.EdgeReports, self.settings, root, self.clock.Now())
+			if err != nil {
+				return progress, fmt.Errorf("the blocks' served serials did not read: %w", err)
+			}
+			observedSerial = max(observedSerial, highest)
 		}
 		testHookBarrier("dnsservice.restore_soa_read.after", key)
 		if err := ctx.Err(); err != nil {

@@ -175,6 +175,7 @@ copy lands.
 ur id create <name> [--network=<net>]                  <name>@<net>.<root>, into this member's mailbox
 ur id group-create <name> [--private] [--network=<net>]
 ur id group-add <group> <member_id> [--network=<net>]
+ur id group-rm <group> <member_id> [--network=<net>]  the member out of the group's record, its reader grant revoked
 ur id ls [--network=<net>]                             every address mailcfg holds, and whether a receiver takes it
 ur id rm <name> [--network=<net>]
 ```
@@ -182,9 +183,12 @@ ur id rm <name> [--network=<net>]
 - `create` and `rm` are outward actions (I-8): each passes §5.4's gate first. While a person's decision is awaited the
   command prints `ur approve <id>` for another approval-capable device and exits 1; it runs once it is run again
   after the approval.
-- `group-create` and `group-add` ask on /dev/tty first. A group's repo stores each message once. The signed creation
-  marks the inbox and grants deposit to the devices that may run the network's receiver: a Team's mail indexers, or
-  on a personal network the member's devices (QD-1177). Members join with `group-add` (§16.11).
+- `group-create`, `group-add` and `group-rm` ask on /dev/tty first. A group's repo stores each message once. The
+  signed creation marks the inbox and grants deposit to the devices that may run the network's receiver: a Team's
+  mail indexers, or on a personal network the member's devices (QD-1177). Members join with `group-add` (§16.11), and
+  `group-rm` takes one out: the record first, then a `RepoRevoke` of the member's reader grant, since a group repo's
+  readers are its members (§15.7); run again, it finishes one cut short. Only a device that may change the group's
+  record, its repo's admin, adds or removes anyone.
 - `ls` names an address whose creator's grant is gone as one no receiver takes, since a record outlives no grant.
 
 ## ur mail (§15.6, §15.15)
