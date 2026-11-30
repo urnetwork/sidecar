@@ -16,7 +16,9 @@
 //	           not open in stock git, which would read its unwritten paths as deleted (D-GIT-1), and each push whose
 //	           outcome the journal holds pending (git_journal.go); the short and porcelain forms add nothing
 //
-// Unmerged paths (GIT-M13-06's conflicts) are listed as git lists them, `UU path`, without the merge's own hints.
+// Unmerged paths (GIT-M13-06's conflicts) are listed as git lists them, by the stages the index holds: UU both modified,
+// AA both added, DU deleted by us, UD deleted by them, AU added by us, UA added by them, DD both deleted; while a merge
+// waits on its commit the long form says so, with git's hints.
 //
 // A GitRepository is one command's: not safe for concurrent use.
 
@@ -61,6 +63,34 @@ type GitStatus struct {
 	Lazy   bool
 	// The pushes whose outcome the journal holds pending.
 	PendingPushes []*GitJournalAttempt
+	// A merge waits on its commit (MERGE_HEAD stands).
+	Merging bool
+}
+
+// The short form's two letters for an unmerged path, by the stages the index holds of it (1 base, 2 ours, 3 theirs),
+// as git's status names them.
+func gitUnmergedCode(stages []*GitIndexEntry) string {
+	mask := 0
+	for _, entry := range stages {
+		if 0 < entry.Stage {
+			mask |= 1 << (entry.Stage - 1)
+		}
+	}
+	switch mask {
+	case 1:
+		return "DD"
+	case 2:
+		return "AU"
+	case 3:
+		return "UD"
+	case 4:
+		return "UA"
+	case 5:
+		return "DU"
+	case 6:
+		return "AA"
+	}
+	return "UU"
 }
 
 // The file list GitResult.Details carries for status (DESIGN-COMPUTE §13.6).
@@ -123,6 +153,12 @@ func (self *GitRepository) Status(ctx context.Context) (*GitStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	// an unmerged path is listed by its stages alone, never as a staged deletion or a rename's source
+	for _, entry := range index.Entries {
+		if entry.Stage != 0 {
+			delete(oldSides, entry.Path)
+		}
+	}
 	indexSides := self.diffIndexSides(index)
 	staged := gitDiffPairs(oldSides, indexSides, nil, 0)
 	staged, _, err = GitRenames(ctx, staged, self.diffLoader(oldSides, indexSides), self.settings.RenameDiffLimit, self.settings)
@@ -149,9 +185,11 @@ func (self *GitRepository) Status(ctx context.Context) (*GitStatus, error) {
 	for _, entry := range index.Entries {
 		if entry.Stage != 0 {
 			file := fileOf(entry.Path)
-			file.Index, file.Worktree = "U", "U"
+			code := gitUnmergedCode(index.Stages(entry.Path))
+			file.Index, file.Worktree = code[:1], code[1:]
 		}
 	}
+	status.Merging = gitMergeInProgress(self.fileSystem)
 	for _, file := range byPath {
 		status.Files = append(status.Files, file)
 	}
@@ -334,6 +372,15 @@ func (self *GitRepository) untracked(index *GitIndex) ([]string, error) {
 	return found, nil
 }
 
+// Whether a status file is an unmerged path: its two letters are one of the unmerged codes.
+func gitStatusUnmerged(file *GitStatusFile) bool {
+	switch file.Index + file.Worktree {
+	case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
+		return true
+	}
+	return false
+}
+
 // The short form's lines (-s, and --porcelain v1), with -b's branch line where branch is set.
 func (self *GitStatus) ShortLines(branch bool) []string {
 	lines := []string{}
@@ -409,6 +456,18 @@ func (self *GitStatus) LongLines(store *GitObjectStore, settings *GitSettings) [
 			fmt.Sprintf("and have %d and %d different commits each, respectively.", self.Ahead, self.Behind),
 			`  (use "git pull" if you want to integrate the remote branch with yours)`, "")
 	}
+	unmergedCount := 0
+	for _, file := range self.Files {
+		if gitStatusUnmerged(file) {
+			unmergedCount += 1
+		}
+	}
+	switch {
+	case self.Merging && 0 < unmergedCount:
+		lines = append(lines, "You have unmerged paths.", `  (fix conflicts and run "git commit")`, `  (use "git merge --abort" to abort the merge)`, "")
+	case self.Merging:
+		lines = append(lines, "All conflicts fixed but you are still merging.", `  (use "git commit" to conclude merge)`, "")
+	}
 	if self.Sparse != "" || self.Lazy {
 		lines = append(lines, "This worktree is sparse or lazily fetched: stock git would read its unwritten paths as deleted.", "")
 	}
@@ -424,11 +483,22 @@ func (self *GitStatus) LongLines(store *GitObjectStore, settings *GitSettings) [
 	label := func(status string) string {
 		return fmt.Sprintf("%-12s", labels[status])
 	}
+	unmergedLabels := map[string]string{
+		"DD": "both deleted:", "AU": "added by us:", "UD": "deleted by them:", "UA": "added by them:", "DU": "deleted by us:",
+		"AA": "both added:", "UU": "both modified:",
+	}
 	staged, unstaged, unmerged := []string{}, []string{}, []string{}
-	deletions := false
+	deletions, unmergedDeletions, bothDeleted := false, false, false
 	for _, file := range self.Files {
-		if file.Index == "U" {
-			unmerged = append(unmerged, "\t"+label("U")+gitQuotePath(file.Path))
+		if gitStatusUnmerged(file) {
+			code := file.Index + file.Worktree
+			unmerged = append(unmerged, "\t"+fmt.Sprintf("%-17s", unmergedLabels[code])+gitQuotePath(file.Path))
+			switch code {
+			case "DD":
+				bothDeleted = true
+			case "UD", "DU":
+				unmergedDeletions = true
+			}
 			continue
 		}
 		if file.Index != " " {
@@ -452,7 +522,19 @@ func (self *GitStatus) LongLines(store *GitObjectStore, settings *GitSettings) [
 		lines = append(lines, "")
 	}
 	if 0 < len(unmerged) {
-		lines = append(append(lines, "Unmerged paths:", `  (use "git add <file>..." to mark resolution)`), unmerged...)
+		hint := `  (use "git add <file>..." to mark resolution)`
+		switch {
+		case unmergedDeletions:
+			hint = `  (use "git add/rm <file>..." as appropriate to mark resolution)`
+		case bothDeleted:
+			hint = `  (use "git rm <file>..." to mark resolution)`
+		}
+		lines = append(lines, "Unmerged paths:")
+		if !self.Merging && self.Head != nil {
+			// outside a merge, a stash's pop among them, git names the unstaging too
+			lines = append(lines, `  (use "git restore --staged <file>..." to unstage)`)
+		}
+		lines = append(append(lines, hint), unmerged...)
 		lines = append(lines, "")
 	}
 	if 0 < len(unstaged) {
@@ -473,7 +555,8 @@ func (self *GitStatus) LongLines(store *GitObjectStore, settings *GitSettings) [
 	}
 	switch {
 	case 0 < len(staged):
-	case 0 < len(unstaged):
+	case 0 < len(unstaged), 0 < len(unmerged):
+		// an unmerged path is a change of the worktree's to git's closing line
 		lines = append(lines, `no changes added to commit (use "git add" and/or "git commit -a")`)
 	case 0 < len(self.Untracked):
 		lines = append(lines, `nothing added to commit but untracked files present (use "git add" to track)`)
