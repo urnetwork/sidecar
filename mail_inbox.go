@@ -1,0 +1,742 @@
+//go:build !sidecar_http && !ios_extension
+
+// The apps' inbox calls on MailClient beside mail_read.go's (§15.7, §15.9, §18.5; R-MAIL-13, R-MAIL-16, I-11;
+// DESIGN-UI.md's B1, B3, B4, B12, B14 and B20; UI-HANDOFF.md section 5.4's sdk-mail-read): what the sdk's Burner inbox
+// and ur daemon's methods for a remote-mode app share, so both backends answer the same JSON, whose shapes are these
+// types. Every value is what ingest sealed (D-MAIL-14): nothing here labels, scores or looks anything up.
+//
+//	select   ListSelected: one page of a folder of the messages a selection takes, some addresses, some burners'
+//	         labels (a category is every name at its burner's <blabel>.<net>.<root>, B14), or every inbox and group
+//	         but the categories (All inboxes, Q-UI-7), read through until a page's worth or SelectScanMaxCount
+//	         entries, as ListAddress reads, so a mailbox of other mail costs a bounded read. Each message is a
+//	         MailInboxMessage: where it landed, its receiver label (validated, opportunistic, member-signed), its
+//	         trust, its sign-in code, its flags and, for spam, why: the person's verdict, a failed DMARC check, or
+//	         the filter's score
+//	read     ReadMessage: MailClient.Read's message as MailInboxRead, with the label's stated basis and the address a
+//	         reply goes out from. It carries the text alone, never an HTML part, so no remote image loads (Q-UI-21)
+//	unread   Unread: the unread messages of the Inbox folder by address, a burner's by its label, and every inbox's
+//	         and group's together but the categories', from the newest UnreadScanMaxCount, with whether the scan read
+//	         them all, so a count past it reads as at least what it says
+//	flags    SetMessageFlags: a person's changes to messages' seen, flagged and trash flags and their spam verdict, as
+//	         f/ ops in the member's own mailbox, where §15.7 keeps a member's flags on a group message too, clocked
+//	         past every op this device holds of their months, so the act wins over each it saw. A verdict that changes
+//	         is then taught to the mailbox's s/model once, by this device that wrote it (MailSpamScorer.Teach); a
+//	         teach that fails leaves the verdict standing and is counted, the filter missing that one
+//
+// An agent never reaches the flags: ur daemon's method for them is a Confirm one, and no MCP tool flags mail
+// (Q-MAILCAL-4). Nothing here logs an address, a subject or a code (I-13), and no credential leaves (I-7). On the legs
+// that run the mail component.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A person's spam verdicts as SetMessageFlags takes them and MailInboxMessage names them. Format values: apps read them.
+const (
+	MailInboxVerdictSpam    = "spam"
+	MailInboxVerdictNotSpam = "not_spam"
+	// Clears the person's verdict, so the filter's score decides again.
+	MailInboxVerdictNone = "none"
+)
+
+// Why a message is in Spam. Format values: apps read them.
+const (
+	// The person marked it spam.
+	MailInboxSpamReasonVerdict = "verdict"
+	// Its sender's DMARC check failed (§15.9: a DMARC reject files it as spam).
+	MailInboxSpamReasonSenderCheck = "sender_check"
+	// The mailbox's filter and its rules scored it at or past the threshold.
+	MailInboxSpamReasonFilter = "filter"
+)
+
+// The folders' words as the apps' and the daemon's calls name them (MailFolder). Format values: apps send them.
+const (
+	MailFolderWordInbox = "inbox"
+	MailFolderWordSent  = "sent"
+	MailFolderWordSpam  = "spam"
+	MailFolderWordTrash = "trash"
+	MailFolderWordAll   = "all"
+	// A label's folder, the label named beside it.
+	MailFolderWordLabel = "label"
+)
+
+// The folder a word names, "" taking the Inbox folder; ErrMailClientInvalid for a word none names, a label folder
+// with no label, or a label beside any other folder.
+func ParseMailFolder(word string, label string) (MailFolder, error) {
+	folder := MailFolderInbox
+	switch word {
+	case "", MailFolderWordInbox:
+	case MailFolderWordSent:
+		folder = MailFolderSent
+	case MailFolderWordSpam:
+		folder = MailFolderSpam
+	case MailFolderWordTrash:
+		folder = MailFolderTrash
+	case MailFolderWordAll:
+		folder = MailFolderAll
+	case MailFolderWordLabel:
+		folder = MailFolderLabel
+	default:
+		return 0, fmt.Errorf("%w: a folder is inbox, sent, spam, trash, all or label", ErrMailClientInvalid)
+	}
+	if (folder == MailFolderLabel) != (label != "") {
+		return 0, fmt.Errorf("%w: a label folder names its label, and no other does", ErrMailClientInvalid)
+	}
+	return folder, nil
+}
+
+// A message as a list names it.
+type MailMessageRef struct {
+	// Its IndexEntry's month, a group message's own for a group message.
+	Month MailYearMonth
+	Id    Id
+}
+
+// <yyyymm>/<message id>, the id mail_list and the apps name a message by.
+func (self MailMessageRef) String() string {
+	return self.Month.String() + "/" + self.Id.String()
+}
+
+// The message an id names, <yyyymm>/<message id>; ErrMailClientInvalid for anything else.
+func ParseMailMessageRef(text string) (MailMessageRef, error) {
+	monthText, idText, ok := strings.Cut(text, "/")
+	if !ok {
+		return MailMessageRef{}, fmt.Errorf("%w: a message id is <yyyymm>/<message id>", ErrMailClientInvalid)
+	}
+	month, ok := ParseMailYearMonth(monthText)
+	if !ok {
+		return MailMessageRef{}, fmt.Errorf("%w: a message id's month is yyyymm", ErrMailClientInvalid)
+	}
+	messageId, err := ParseId(idText)
+	if err != nil || messageId == (Id{}) {
+		return MailMessageRef{}, fmt.Errorf("%w: a message id names no message", ErrMailClientInvalid)
+	}
+	return MailMessageRef{Month: month, Id: messageId}, nil
+}
+
+// A list's place as a next cursor names it: <time ms>.<message id>, as mail_list's.
+func MailListCursorText(cursor *MailListCursor) string {
+	return strconv.FormatUint(cursor.Time, 10) + "." + cursor.Id.String()
+}
+
+// The place a next cursor names; ErrMailClientInvalid for anything else.
+func ParseMailListCursor(text string) (*MailListCursor, error) {
+	timeText, idText, ok := strings.Cut(text, ".")
+	if !ok {
+		return nil, fmt.Errorf("%w: a cursor is one a page named", ErrMailClientInvalid)
+	}
+	timeMillis, err := strconv.ParseUint(timeText, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("%w: a cursor is one a page named", ErrMailClientInvalid)
+	}
+	messageId, err := ParseId(idText)
+	if err != nil {
+		return nil, fmt.Errorf("%w: a cursor is one a page named", ErrMailClientInvalid)
+	}
+	return &MailListCursor{Time: timeMillis, Id: messageId}, nil
+}
+
+// What ListSelected takes of the mailbox's messages beside its folder. Empty takes every message, as List does.
+type MailInboxSelect struct {
+	// Messages that landed at these addresses, any case.
+	Addresses []string
+	// Messages that landed at any name of these burners: their categories (B14). A label is a burner's word-number
+	// label.
+	BurnerLabels []string
+	// Every message but a burner's: All inboxes, where the categories stay out (Q-UI-7). Takes neither of the two
+	// above.
+	Inboxes bool
+}
+
+// One message as the apps' lists show it.
+type MailInboxMessage struct {
+	// <yyyymm>/<message id>: what ReadMessage and SetMessageFlags take.
+	Id string `json:"id"`
+	// The repo it is in: the member's mailbox, or a group's.
+	RepoId Id `json:"repo_id"`
+	// Where it landed: the address its repo took it for, as its IndexEntry holds it.
+	Address string `json:"address"`
+	// What that address is: admin, id, group, agent or bounce, as mailcfg's record names it; burner or
+	// reverse_alias for one of a burner's names; "" where neither tells.
+	AddressKind string `json:"address_kind,omitempty"`
+	// The burner's label, for a message at one of its names: the category it landed in.
+	BurnerLabel string `json:"burner_label,omitempty"`
+	// The sealed receive time, ms since the epoch.
+	TimeMillis uint64 `json:"time_millis"`
+	From       string `json:"from"`
+	Subject    string `json:"subject"`
+	// The text's start, at most 200 bytes.
+	Snippet         string `json:"snippet"`
+	ByteCount       uint64 `json:"byte_count"`
+	AttachmentCount int    `json:"attachment_count"`
+	Seen            bool   `json:"seen"`
+	Flagged         bool   `json:"flagged"`
+	Trash           bool   `json:"trash"`
+	// The labels set: sent, spam, not-spam and the person's own, sorted.
+	Labels []string `json:"labels"`
+	Spam   bool     `json:"spam"`
+	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
+	SpamReason string `json:"spam_reason,omitempty"`
+	// spam_score, parts per thousand: how sure the filter was.
+	SpamScore uint32 `json:"spam_score"`
+	// The person's verdict, spam or not_spam, "" for none.
+	Verdict string `json:"verdict,omitempty"`
+	// member or untrusted (R-MAIL-10): outside mail is untrusted.
+	Trust string `json:"trust"`
+	// The receiver's label (§15.5): validated, opportunistic or member-signed, "no label" for a sent copy's.
+	TlsLabel string `json:"tls_label"`
+	// A sign-in code ingest found in it, "" for none.
+	Code string `json:"code,omitempty"`
+}
+
+// One page as ListSelected answers it.
+type MailInboxPage struct {
+	Messages []*MailInboxMessage `json:"messages"`
+	// What the next page takes as its cursor; "" after the last.
+	NextCursor string `json:"next_cursor,omitempty"`
+	// Records, references and ops passed over in the months the pages read, never shown (MailView).
+	Unreadable int `json:"unreadable"`
+}
+
+// One header field of a read message, one line.
+type MailInboxHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// One attachment of a read message: what it is and where it is, never its bytes.
+type MailInboxAttachment struct {
+	Index     int    `json:"index"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	ByteCount uint64 `json:"byte_count"`
+	// ur://mail/<repo>/<yyyymm>/<message>/<index>.
+	Link string `json:"link"`
+}
+
+// One message as ReadMessage answers it (B12).
+type MailInboxRead struct {
+	MailInboxMessage
+	// From, Sender, Reply-To, To, Cc, Subject, Date, Message-ID, In-Reply-To, References and
+	// Authentication-Results, in that order, each one line (MailClient.Read).
+	Headers []*MailInboxHeader `json:"headers"`
+	// The first text part's text, decoded: no HTML part, so no remote content.
+	Text        string                 `json:"text"`
+	Attachments []*MailInboxAttachment `json:"attachments"`
+	// The words shown beside the label (§15.5): its basis, never a claim of path confidentiality.
+	TlsStatement string `json:"tls_statement"`
+	// The address a reply goes out from: the one it landed at, where that is one of the network's addresses or a
+	// burner's name; "" for none. Whether this device may send as it is the send's to check (§15.10).
+	ReplyFrom string `json:"reply_from,omitempty"`
+}
+
+// One address's unread count.
+type MailInboxUnreadAddress struct {
+	Address string `json:"address"`
+	// As MailInboxMessage.AddressKind.
+	Kind   string `json:"kind,omitempty"`
+	Unread int    `json:"unread"`
+}
+
+// One burner's unread count: its category's (B1).
+type MailInboxUnreadBurner struct {
+	Label  string `json:"label"`
+	Unread int    `json:"unread"`
+}
+
+// The unread messages of the Inbox folder, as Unread counts them.
+type MailInboxUnread struct {
+	// Each address but a burner's with unread mail, by address; one with none is not listed.
+	Addresses []*MailInboxUnreadAddress `json:"addresses"`
+	// Each burner with unread mail, by label.
+	Burners []*MailInboxUnreadBurner `json:"burners"`
+	// Every inbox's and group's unread together, the categories' left out: All inboxes (Q-UI-7).
+	Inboxes int `json:"inboxes"`
+	// Whether the scan read every message of the folder; false once UnreadScanMaxCount cut it, each count then the
+	// unread among the newest it read.
+	Complete bool `json:"complete"`
+	// The newest message of the folder, which tells new mail; "" with none.
+	NewestId         string `json:"newest_id,omitempty"`
+	NewestTimeMillis uint64 `json:"newest_time_millis,omitempty"`
+}
+
+// What SetMessageFlags changes of each message it names; nil keeps what a message holds.
+type MailInboxFlags struct {
+	Seen    *bool `json:"seen,omitempty"`
+	Flagged *bool `json:"flagged,omitempty"`
+	// Into Trash, or out of it.
+	Trash *bool `json:"trash,omitempty"`
+	// spam or not_spam sets the person's verdict, none clears it; "" keeps it.
+	Verdict string `json:"verdict,omitempty"`
+}
+
+// What SetMessageFlags did beside its ops.
+type MailInboxFlagsResult struct {
+	// The changed verdicts taught to s/model.
+	Taught int `json:"taught"`
+	// The changed verdicts whose teach failed: each stands, and the filter misses it.
+	TeachFailed int `json:"teach_failed,omitempty"`
+}
+
+// The inbox calls' settings, the default where none is set.
+func (self *MailClient) inboxSettings() *MailInboxSettings {
+	if self.settings.Inbox == nil {
+		return DefaultMailInboxSettings()
+	}
+	return self.settings.Inbox
+}
+
+// The network's root as the binding's row names it, "" where none is bound.
+func (self *MailClient) inboxRoot() string {
+	binding, _, err := self.bound()
+	if err != nil || binding.Network == nil {
+		return ""
+	}
+	return binding.Network().Root
+}
+
+// mailcfg's kind of each address it holds, by its lowercase address: empty where mailcfg cannot be read, so a message
+// then names no kind but a burner's, which the grammar tells.
+func (self *MailClient) inboxAddressKinds(ctx context.Context) map[string]string {
+	kinds := map[string]string{}
+	lookups, err := self.Aliases(ctx)
+	if err != nil {
+		return kinds
+	}
+	for _, lookup := range lookups {
+		kinds[strings.ToLower(lookup.Address)] = mailInboxKindWord(lookup.Kind)
+	}
+	return kinds
+}
+
+// The word an address kind takes: admin, id, group, agent, burner or bounce.
+func mailInboxKindWord(kind protocol.MailAddressKind) string {
+	switch kind {
+	case protocol.MailAddressKind_MAIL_ADDRESS_ADMIN:
+		return "admin"
+	case protocol.MailAddressKind_MAIL_ADDRESS_ID:
+		return "id"
+	case protocol.MailAddressKind_MAIL_ADDRESS_GROUP:
+		return "group"
+	case protocol.MailAddressKind_MAIL_ADDRESS_AGENT:
+		return "agent"
+	case protocol.MailAddressKind_MAIL_ADDRESS_BURNER:
+		return "burner"
+	case protocol.MailAddressKind_MAIL_ADDRESS_BOUNCE:
+		return "bounce"
+	}
+	return ""
+}
+
+// The burner whose name address is, and whether it is the burner's reverse alias: by §15.8's grammar under root, or,
+// where root is not known, by its domain's first label taking the word-number form, which only a burner's label takes
+// (§12.7 refuses it to every DNS owner and client name). "" for an address at no burner.
+func mailInboxBurnerOf(root string, address string) (string, bool) {
+	if root != "" {
+		recipient, err := ParseMailRecipient(root, address)
+		if err != nil {
+			return "", false
+		}
+		switch recipient.Kind {
+		case MailAddressKindBurner:
+			return recipient.BurnerLabel, false
+		case MailAddressKindReverseAlias:
+			return recipient.BurnerLabel, true
+		}
+		return "", false
+	}
+	localPart, domain, ok := strings.Cut(strings.ToLower(address), "@")
+	if !ok {
+		return "", false
+	}
+	first, _, _ := strings.Cut(domain, ".")
+	if !IsWordNumberDnsLabel(first) {
+		return "", false
+	}
+	return first, strings.HasPrefix(localPart, mailReverseAliasPrefix)
+}
+
+// One message of a list as the apps show it. root and kinds tell where it landed.
+func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]string) *MailInboxMessage {
+	entry := viewEntry.Entry
+	flags := viewEntry.Flags
+	if flags == nil {
+		flags = &MailFlags{}
+	}
+	message := &MailInboxMessage{
+		Id:              MailMessageRef{Month: MailYearMonthOf(entry.GetTime()), Id: mailEntryId(entry)}.String(),
+		RepoId:          viewEntry.RepoId,
+		Address:         entry.GetAddress(),
+		TimeMillis:      entry.GetTime(),
+		From:            entry.GetFrom(),
+		Subject:         entry.GetSubject(),
+		Snippet:         entry.GetSnippet(),
+		ByteCount:       entry.GetSize(),
+		AttachmentCount: len(entry.GetAttachments()),
+		Seen:            flags.Seen,
+		Flagged:         flags.Flagged,
+		Trash:           flags.Trash,
+		Labels:          append([]string{}, flags.Labels...),
+		Spam:            viewEntry.Spam,
+		SpamScore:       entry.GetSpamScore(),
+		Trust:           string(MailTrustMember),
+		TlsLabel:        mailLabelName(entry.GetTlsLabel()),
+		Code:            entry.GetOneTimeCode(),
+	}
+	if label, reverseAlias := mailInboxBurnerOf(root, entry.GetAddress()); label != "" {
+		message.BurnerLabel = label
+		message.AddressKind = string(MailAddressKindBurner)
+		if reverseAlias {
+			message.AddressKind = string(MailAddressKindReverseAlias)
+		}
+	} else {
+		message.AddressKind = kinds[strings.ToLower(entry.GetAddress())]
+	}
+	if MailEntryUntrusted(entry) {
+		message.Trust = string(MailTrustUntrusted)
+	}
+	switch {
+	case flags.VerdictSpam:
+		message.Verdict = MailInboxVerdictSpam
+	case flags.VerdictNotSpam:
+		message.Verdict = MailInboxVerdictNotSpam
+	}
+	if viewEntry.Spam {
+		switch {
+		case flags.VerdictSpam:
+			message.SpamReason = MailInboxSpamReasonVerdict
+		case entry.GetAuthResults().GetDmarc() == protocol.DmarcVerdict_DMARC_FAIL:
+			message.SpamReason = MailInboxSpamReasonSenderCheck
+		default:
+			message.SpamReason = MailInboxSpamReasonFilter
+		}
+	}
+	return message
+}
+
+// Whether a list message's address is one a selection takes.
+func mailInboxSelects(selection *MailInboxSelect, root string, addresses map[string]bool, labels map[string]bool, entry *protocol.IndexEntry) bool {
+	if selection.Inboxes {
+		label, _ := mailInboxBurnerOf(root, entry.GetAddress())
+		return label == ""
+	}
+	if len(addresses) == 0 && len(labels) == 0 {
+		return true
+	}
+	address := strings.ToLower(entry.GetAddress())
+	if addresses[address] {
+		return true
+	}
+	if 0 < len(labels) {
+		if label, _ := mailInboxBurnerOf(root, address); label != "" && labels[label] {
+			return true
+		}
+	}
+	return false
+}
+
+// One page of a folder of the messages selection takes (the file header's select row): args' folder, label, cursor
+// and limit, the page's next cursor resuming where the scan stopped.
+func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSelect, args *MailListArgs) (*MailInboxPage, error) {
+	if selection == nil {
+		selection = &MailInboxSelect{}
+	}
+	if selection.Inboxes && (0 < len(selection.Addresses) || 0 < len(selection.BurnerLabels)) {
+		return nil, fmt.Errorf("%w: All inboxes names no address or burner", ErrMailClientInvalid)
+	}
+	addresses := map[string]bool{}
+	for _, address := range selection.Addresses {
+		if address == "" {
+			return nil, fmt.Errorf("%w: an empty address", ErrMailClientInvalid)
+		}
+		addresses[strings.ToLower(address)] = true
+	}
+	labels := map[string]bool{}
+	for _, label := range selection.BurnerLabels {
+		if !IsWordNumberDnsLabel(label) {
+			return nil, fmt.Errorf("%w: a burner's label is its word-number label", ErrMailClientInvalid)
+		}
+		labels[label] = true
+	}
+	view, err := self.view()
+	if err != nil {
+		return nil, err
+	}
+	settings := self.inboxSettings()
+	root := self.inboxRoot()
+	kinds := self.inboxAddressKinds(ctx)
+	scan := &MailListArgs{Limit: settings.ScanPageEntryCount}
+	limit := self.settings.Store.PageEntryCount
+	if args != nil {
+		scan.Folder, scan.Label, scan.After = args.Folder, args.Label, args.After
+		if 0 < args.Limit {
+			limit = args.Limit
+		}
+	}
+	limit = max(1, limit)
+	page := &MailInboxPage{Messages: []*MailInboxMessage{}}
+	scanned := 0
+	for {
+		listed, err := view.List(ctx, scan)
+		if err != nil {
+			return nil, err
+		}
+		page.Unreadable += listed.Unreadable
+		for index, entry := range listed.Entries {
+			scanned += 1
+			if mailInboxSelects(selection, root, addresses, labels, entry.Entry) {
+				page.Messages = append(page.Messages, mailInboxMessageOf(entry, root, kinds))
+			}
+			if limit <= len(page.Messages) || settings.SelectScanMaxCount <= scanned {
+				// the page's last entry with none after it ends the list here
+				if index+1 < len(listed.Entries) || listed.Next != nil {
+					page.NextCursor = MailListCursorText(&MailListCursor{Time: entry.Entry.GetTime(), Id: mailEntryId(entry.Entry)})
+				}
+				return page, nil
+			}
+		}
+		if listed.Next == nil {
+			return page, nil
+		}
+		scan.After = listed.Next
+	}
+}
+
+// One message as the apps read it (the file header's read row).
+func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*MailInboxRead, error) {
+	read, err := self.Read(ctx, &MailReadArgs{Month: ref.Month, Id: ref.Id})
+	if err != nil {
+		return nil, err
+	}
+	root := self.inboxRoot()
+	message := mailInboxMessageOf(&MailViewEntry{RepoId: read.RepoId, Entry: read.Entry, Flags: read.Flags, Spam: read.Spam}, root, self.inboxAddressKinds(ctx))
+	result := &MailInboxRead{
+		MailInboxMessage: *message,
+		Headers:          []*MailInboxHeader{},
+		Text:             read.Text,
+		Attachments:      []*MailInboxAttachment{},
+		TlsStatement:     read.LabelStatement,
+	}
+	for _, header := range read.Headers {
+		result.Headers = append(result.Headers, &MailInboxHeader{Name: header.Name, Value: header.Value})
+	}
+	for _, attachment := range read.Attachments {
+		result.Attachments = append(result.Attachments, &MailInboxAttachment{
+			Index: attachment.Index, Name: attachment.Name, Type: attachment.Type, ByteCount: attachment.ByteCount, Link: attachment.Link,
+		})
+	}
+	switch message.AddressKind {
+	case "admin", "id", "group", "agent", string(MailAddressKindBurner):
+		result.ReplyFrom = read.Entry.GetAddress()
+	}
+	return result, nil
+}
+
+// A view of the member's mailbox of its own, which holds nothing past the call that builds it, so a scan or a flag
+// write leaves the kept view's months to the lists that page them; hlc, nil for none, observes every op it reads.
+func (self *MailClient) inboxView(hlc *MailHlc) (*MailView, Id, mailClientParts, error) {
+	mailboxId, err := self.mailboxId()
+	if err != nil {
+		return nil, Id{}, nil, err
+	}
+	_, parts, err := self.bound()
+	if err != nil {
+		return nil, Id{}, nil, err
+	}
+	view := NewMailView(&MailViewArgs{
+		MailboxId: mailboxId,
+		Mailbox:   parts.store(mailboxId),
+		Groups: func(ctx context.Context, repoId Id) (mailStore, error) {
+			return parts.store(repoId), nil
+		},
+		Hlc:      hlc,
+		Settings: self.settings.Store,
+	})
+	return view, mailboxId, parts, nil
+}
+
+// The unread messages of the Inbox folder (the file header's unread row).
+func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
+	view, _, _, err := self.inboxView(nil)
+	if err != nil {
+		return nil, err
+	}
+	settings := self.inboxSettings()
+	root := self.inboxRoot()
+	kinds := self.inboxAddressKinds(ctx)
+	addressCounts := map[string]int{}
+	addressSpellings := map[string]string{}
+	burnerCounts := map[string]int{}
+	result := &MailInboxUnread{Addresses: []*MailInboxUnreadAddress{}, Burners: []*MailInboxUnreadBurner{}, Complete: true}
+	// the Inbox folder newest first, until its end or the scan's bound
+	scan := func() error {
+		args := &MailListArgs{Folder: MailFolderInbox, Limit: settings.ScanPageEntryCount}
+		scanned := 0
+		for {
+			listed, err := view.List(ctx, args)
+			if err != nil {
+				return err
+			}
+			for index, entry := range listed.Entries {
+				if scanned == 0 {
+					result.NewestId = MailMessageRef{Month: MailYearMonthOf(entry.Entry.GetTime()), Id: mailEntryId(entry.Entry)}.String()
+					result.NewestTimeMillis = entry.Entry.GetTime()
+				}
+				scanned += 1
+				if entry.Flags == nil || !entry.Flags.Seen {
+					if label, _ := mailInboxBurnerOf(root, entry.Entry.GetAddress()); label != "" {
+						burnerCounts[label] += 1
+					} else {
+						address := strings.ToLower(entry.Entry.GetAddress())
+						if _, ok := addressSpellings[address]; !ok {
+							addressSpellings[address] = entry.Entry.GetAddress()
+						}
+						addressCounts[address] += 1
+						result.Inboxes += 1
+					}
+				}
+				if settings.UnreadScanMaxCount <= scanned {
+					result.Complete = index+1 == len(listed.Entries) && listed.Next == nil
+					return nil
+				}
+			}
+			if listed.Next == nil {
+				return nil
+			}
+			args.After = listed.Next
+		}
+	}
+	if err := scan(); err != nil {
+		return nil, err
+	}
+	for _, address := range slices.Sorted(maps.Keys(addressCounts)) {
+		result.Addresses = append(result.Addresses, &MailInboxUnreadAddress{Address: addressSpellings[address], Kind: kinds[address], Unread: addressCounts[address]})
+	}
+	for _, label := range slices.Sorted(maps.Keys(burnerCounts)) {
+		result.Burners = append(result.Burners, &MailInboxUnreadBurner{Label: label, Unread: burnerCounts[label]})
+	}
+	return result, nil
+}
+
+// The spam class a verdict word sets, and whether the word is one: "" sets none and keeps the verdict.
+func mailInboxVerdictClass(verdict string) (MailSpamClass, bool) {
+	switch verdict {
+	case "", MailInboxVerdictNone:
+		return MailSpamClassNone, true
+	case MailInboxVerdictSpam:
+		return MailSpamClassSpam, true
+	case MailInboxVerdictNotSpam:
+		return MailSpamClassNotSpam, true
+	}
+	return MailSpamClassNone, false
+}
+
+// A person's changes to messages' flags (the file header's flags row): every message named must stand in this
+// device's view of the member's mail, or nothing is written.
+func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageRef, flags *MailInboxFlags) (*MailInboxFlagsResult, error) {
+	settings := self.inboxSettings()
+	if flags == nil || (flags.Seen == nil && flags.Flagged == nil && flags.Trash == nil && flags.Verdict == "") {
+		return nil, fmt.Errorf("%w: no flag to change", ErrMailClientInvalid)
+	}
+	after, ok := mailInboxVerdictClass(flags.Verdict)
+	if !ok {
+		return nil, fmt.Errorf("%w: a verdict is spam, not_spam or none", ErrMailClientInvalid)
+	}
+	if len(refs) == 0 || settings.FlagMessageMaxCount < len(refs) || (flags.Verdict != "" && settings.VerdictMessageMaxCount < len(refs)) {
+		return nil, fmt.Errorf("%w: a change names 1 to %d messages, %d with a verdict", ErrMailClientInvalid, settings.FlagMessageMaxCount, settings.VerdictMessageMaxCount)
+	}
+	// one clock for the act, past every op the view reads of the months it names, and the writer's tails after it
+	hlc := NewMailHlc(self.clock)
+	view, mailboxId, parts, err := self.inboxView(hlc)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]*MailViewEntry, 0, len(refs))
+	for _, ref := range refs {
+		entry, err := view.Entry(ctx, ref.Month, ref.Id)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	changes := []*MailFlagChange{}
+	months := []MailYearMonth{}
+	for _, ref := range refs {
+		change := func(kind protocol.MailFlagKind, set bool, label string) {
+			changes = append(changes, &MailFlagChange{Month: ref.Month, MessageId: ref.Id, Kind: kind, Set: set, Label: label})
+		}
+		if flags.Seen != nil {
+			change(protocol.MailFlagKind_MAIL_FLAG_SEEN, *flags.Seen, "")
+		}
+		if flags.Flagged != nil {
+			change(protocol.MailFlagKind_MAIL_FLAG_FLAGGED, *flags.Flagged, "")
+		}
+		if flags.Trash != nil {
+			change(protocol.MailFlagKind_MAIL_FLAG_TRASH, *flags.Trash, "")
+		}
+		if flags.Verdict != "" {
+			// one verdict label set and the other cleared, or both cleared, so Labels names at most one
+			change(protocol.MailFlagKind_MAIL_FLAG_LABEL, after == MailSpamClassSpam, MailLabelSpam)
+			change(protocol.MailFlagKind_MAIL_FLAG_LABEL, after == MailSpamClassNotSpam, MailLabelNotSpam)
+		}
+		if !slices.Contains(months, ref.Month) {
+			months = append(months, ref.Month)
+		}
+	}
+	writer := NewMailFlagWriter(parts.store(mailboxId), hlc, self.sidecarId, self.settings.Store)
+	testHookBarrier("mail.inbox.flags.before", "")
+	_, err = writer.Apply(ctx, changes)
+	testHookBarrier("mail.inbox.flags.after", "")
+	if err != nil {
+		return nil, err
+	}
+	for _, month := range months {
+		self.invalidateMonth(mailboxId, month)
+	}
+	result := &MailInboxFlagsResult{}
+	if flags.Verdict == "" {
+		return result, nil
+	}
+	spamSettings := self.settings.Ingest.Spam
+	if spamSettings == nil {
+		spamSettings = DefaultMailSpamSettings()
+	}
+	scorer := NewMailSpamScorer(parts.store(mailboxId), spamSettings)
+	for index, entry := range entries {
+		before := MailSpamClassOf(entry.Flags)
+		if before == after {
+			continue
+		}
+		if err := self.teachVerdict(ctx, parts, scorer, refs[index], entry.RepoId, before, after); err != nil {
+			// a store's or a parse's error, which names no address, subject or byte of the message (I-13)
+			self.log.Warningf("[mail]a verdict was not taught to the filter: %v", err)
+			result.TeachFailed += 1
+			continue
+		}
+		result.Taught += 1
+	}
+	return result, nil
+}
+
+// Teaches s/model one message's verdict change, the message read from the repo it is in.
+func (self *MailClient) teachVerdict(ctx context.Context, parts mailClientParts, scorer *MailSpamScorer, ref MailMessageRef, repoId Id, before MailSpamClass, after MailSpamClass) error {
+	raw, _, err := parts.store(repoId).Read(ctx, MailMessagePath(ref.Month, ref.Id), self.settings.ReadMaxByteCount)
+	if err != nil {
+		return err
+	}
+	parsed, err := MailParseMessage(bytes.NewReader(raw), self.settings.Ingest.Parse)
+	if err != nil {
+		return err
+	}
+	return scorer.Teach(ctx, parsed, before, after)
+}
