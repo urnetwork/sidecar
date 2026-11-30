@@ -370,6 +370,92 @@ func TestDeviceSealKeeperLoopSyncsWhenPoked(t *testing.T) {
 	keeper.Close()
 }
 
+// The loop's waits stand on SyncInterval's grid from its start however long a sync takes: a sync the clock moved 10 s
+// past as it ran waits for the grid's first instant, one it moved past that instant waits for the next, and the sync
+// that instant wakes waits for the one after. A wait set for SyncInterval after a sync ended would stand wherever the
+// clock was passing then, which on a fake clock a schedule moves is any instant at all: FS-17's stall, where a
+// keeper's wait stood on the instant a schedule waited for a HeadCheck call's.
+func TestDeviceSealKeeperWaitsStandOnTheGrid(t *testing.T) {
+	interval := DefaultDeviceSealSettings().SyncInterval
+	for _, c := range []struct {
+		// how far the clock moves while the first sync runs
+		during time.Duration
+		// where its next wait stands, from the start
+		next time.Duration
+	}{
+		{during: 10 * time.Second, next: interval},
+		{during: interval + time.Minute, next: 2 * interval},
+	} {
+		func() {
+			world := newTestDeviceSealWorld(t)
+			world.clock.firesWaits = true
+			member := NewId()
+			desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+			laptop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+			repoId := world.newRepo(member)
+			desktop.save(repoId, "public-client.example", DeviceSealPlatformAny, []byte("the one token of every device"))
+			// the laptop's first sync writes its ask, and is held there while the clock moves
+			held := make(chan struct{})
+			release := make(chan struct{})
+			var holdOnce sync.Once
+			var releaseOnce sync.Once
+			releaseHeld := func() {
+				releaseOnce.Do(func() {
+					close(release)
+				})
+			}
+			world.beforeWrite = func(repoId Id, writer Id) {
+				holdOnce.Do(func() {
+					close(held)
+					<-release
+				})
+			}
+			start := world.clock.Now()
+			waitCount := world.clock.waitCount.Value()
+			guard := time.After(time.Minute)
+			awaitWaitAt := func(count int, at time.Time) {
+				for {
+					set, notify := world.clock.waitAt(count, at)
+					if set {
+						return
+					}
+					select {
+					case <-notify:
+					case <-guard:
+						t.Fatalf("%s through the first sync: no wait for %s on", c.during, at.Sub(start))
+					}
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
+				Sealer: laptop.sealer,
+				Store:  laptop,
+				Kinds:  []*DeviceSealRecordKind{testDeviceSealKind()},
+				Clock:  world.clock,
+				Ctx:    ctx,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer keeper.Close()
+			// before the close, which joins the loop
+			defer releaseHeld()
+			select {
+			case <-held:
+			case <-guard:
+				t.Fatal("the first sync wrote nothing")
+			}
+			world.clock.Advance(c.during)
+			releaseHeld()
+			awaitWaitAt(waitCount, start.Add(c.next))
+			waitCount = world.clock.waitCount.Value()
+			world.clock.Advance(start.Add(c.next).Sub(world.clock.Now()))
+			awaitWaitAt(waitCount, start.Add(c.next+interval))
+		}()
+	}
+}
+
 // A kind registers once, with a file and a parser, outside the asks' directory.
 func TestDeviceSealRecordKindRegistration(t *testing.T) {
 	registered := deviceSealRecordKinds
