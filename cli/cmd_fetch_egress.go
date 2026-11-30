@@ -9,7 +9,8 @@
 //	        answers against. No link to a policy's exit is built here yet, so OpenExit refuses and exits stays refused
 //	        (egress_unavailable), closed, until it builds one as urBridgeHost.NewBridgeLink builds a route's: the exit
 //	        the selector resolves to, a fixed window of one window client to it, in ProvideMode_Network, its
-//	        WindowDelegation signed by the Sidecar
+//	        WindowDelegation signed by the Sidecar, which signs only for a target its bridge compile links to, and the
+//	        compile links no compute policy's exit (question exit-own-addresses-egress-exit-link-delegation)
 //	exit    this host's side of the same ask: the Sidecar's exit component (sidecar.ExitAddressesComponent), which
 //	        answers a device its compile lets exit through this host with the addresses the OS lists for this host's
 //	        interfaces (urExitInterfaceAddresses) and the public address api saw it come from
