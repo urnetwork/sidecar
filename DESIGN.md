@@ -1650,7 +1650,10 @@ Feedback (sidecar/FEEDBACK-SYSTEM.md:11) is out of scope but for that conversati
 # and compute-10 takes {cmpa}'s keys {cmpa}t:, {cmpa}r: and {cmpa}lease:, the colons search_tickets.go takes
 # with QD-1460's change, the search signer's own {ssg}n:, {ssg}t: and {ssg}x:, and a sanctions record's review
 # time and reference. Seven Redis families are named: {dns}edges:, {cmpa}t:, {cmpa}r:, {cmpa}lease:, {ssg}n:,
-# {ssg}t: and {ssg}x:; dns-1's and compute-1's ttls change.
+# {ssg}t: and {ssg}x:; dns-1's and compute-1's ttls change. It also carries tls-5, the visitors' accept-charge
+# grants (owner decisions 812, 813), which the owner wrote into the block on 2026-11-30 with no version of its
+# own: a new row, network_tls_charge_grant and Redis {tcr_<grant_id>}, served from M6 (§13.17), whose planned
+# line testdata/metadata/fields.yml takes with this version.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
