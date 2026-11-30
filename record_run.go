@@ -20,6 +20,21 @@
 // whose file is missing or unreadable, which its readers take as every mark (the router refuses the call, a container
 // tool refuses), so a restart cannot lose one. One store holds them for INFER's router, GW's run handle, CONN's
 // limited_use and the Harness's private mark. record.mark.before and record.mark.after sit around a mark's fsync.
+//
+// The safety classifier decides only for a run whose every untrusted input it saw (DESIGN-COMPUTE §27.4; SAFE-M13-04),
+// so the store counts, in this process's memory alone, each time Taint is asked to taint a run with untrusted data,
+// and notes each run it saw untainted, created so or read so from its file, after which every taint of it passes
+// through Taint here. UntrustedReads answers both; the classifier's inputs (safety_inputs.go) count the reads their
+// hooks registered against them, and a run tainted before this process saw it, after a restart above all, is one whose
+// inputs it cannot know.
+//
+// Beside its taint the run file keeps §27.8's count of the run's automatic approvals and its run_flagged flag
+// (SAFE-M13-06): TakeAutoApproval counts one under the run's lock and fsyncs it before it answers, refusing past the
+// run's limit, so a restart resets nothing; FlagAuto sets the flag write-ahead as Mark sets a mark, once the classifier
+// asks in the run or the person declines one of its actions, and it never clears. The flag is a field of its own, not
+// a mark, since a mark this build's Harness does not know reads as every mark (HarnessMarkOf). AutoFlagged answers true
+// with an error for a run whose file does not read, so a reader fails closed; a continuation or fork created with the
+// flag set starts flagged (§24.7).
 
 package sidecar
 
@@ -97,6 +112,11 @@ type RunFile struct {
 	// When the run's newest Coverage entry was sealed, in Unix milliseconds; 0 until then. Retention runs from here,
 	// and a later Coverage starts it again (MCP.md's reading 8).
 	CoverageMillis int64 `json:"coverage_millis"`
+	// The run's automatic approvals (DESIGN-COMPUTE §27.8), this device's: only ever counted up.
+	AutoApprovalCount int `json:"auto_approval_count,omitempty"`
+	// The classifier asked in the run, or the person declined one of its actions: every later taint-driven approval in
+	// it, and in its continuations and forks, goes to the person, run_flagged (§27.8). Never cleared.
+	AutoFlagged bool `json:"auto_flagged,omitempty"`
 }
 
 // A deep copy.
@@ -143,6 +163,13 @@ type RunStore struct {
 	markedRunIdMarks map[Id][]string
 	// one rewrite of a run's file at a time
 	runIdLocks map[Id]*sync.Mutex
+	// runs this process saw untainted, created so or read so from their file: every later taint of theirs passes
+	// through Taint here. Never cleared.
+	witnessedRunIds map[Id]bool
+	// how many times Taint was asked to taint each run with untrusted data in this process
+	untrustedTaintRunIdCounts map[Id]int
+	// runs flagged in this process, set before their file is written: never cleared
+	autoFlaggedRunIds map[Id]bool
 }
 
 // A run store over the network's local store (Sidecar.LocalStore).
@@ -152,13 +179,56 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		return nil, err
 	}
 	return &RunStore{
-		store:               store,
-		settings:            settings,
-		clock:               clockOrReal(clock),
-		taintedRunIdReasons: map[Id][]RunTaintReason{},
-		markedRunIdMarks:    map[Id][]string{},
-		runIdLocks:          map[Id]*sync.Mutex{},
+		store:                     store,
+		settings:                  settings,
+		clock:                     clockOrReal(clock),
+		taintedRunIdReasons:       map[Id][]RunTaintReason{},
+		markedRunIdMarks:          map[Id][]string{},
+		runIdLocks:                map[Id]*sync.Mutex{},
+		witnessedRunIds:           map[Id]bool{},
+		untrustedTaintRunIdCounts: map[Id]int{},
+		autoFlaggedRunIds:         map[Id]bool{},
 	}, nil
+}
+
+// Notes that this process saw runId untainted.
+func (self *RunStore) witness(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.witnessedRunIds[runId] = true
+}
+
+// Before runId's first taint in this process: a run neither tainted here nor seen untainted yet is seen so now if its
+// file says it is untainted, so the taint that follows counts toward a run whose reads this process knows.
+func (self *RunStore) witnessBeforeTaint(runId Id) {
+	known := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		_, tainted := self.taintedRunIdReasons[runId]
+		return tainted || self.witnessedRunIds[runId]
+	}()
+	if known {
+		return
+	}
+	if run, err := self.Get(runId); err == nil && !run.Tainted {
+		self.witness(runId)
+	}
+}
+
+// Counts one more taint of runId with untrusted data.
+func (self *RunStore) countUntrusted(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.untrustedTaintRunIdCounts[runId] += 1
+}
+
+// How many times this process's Taint was asked to taint runId with untrusted data, and whether this process saw the
+// run untainted, after which every taint of it passed through Taint here (see the file comment). A run tainted before
+// this process saw it, a missing file's above all, answers false whatever its count.
+func (self *RunStore) UntrustedReads(runId Id) (witnessed bool, count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.witnessedRunIds[runId], self.untrustedTaintRunIdCounts[runId]
 }
 
 // The file's name: the run id, as §5.9's tree names ids.
@@ -225,13 +295,30 @@ func (self *RunStore) markInMemory(runId Id, marks ...string) {
 	self.markedRunIdMarks[runId] = kept
 }
 
-// Writes into run the marks memory holds for it, which a failed write left out of the file.
+// Writes into run the marks and the flag memory holds for it, which a failed write left out of the file.
 func (self *RunStore) applyMemoryMarks(run *RunFile) {
 	for _, mark := range self.marksInMemory(run.RunId) {
 		if !slices.Contains(run.Marks, mark) {
 			run.Marks = append(run.Marks, mark)
 		}
 	}
+	if self.autoFlaggedInMemory(run.RunId) {
+		run.AutoFlagged = true
+	}
+}
+
+// Whether this process flagged runId.
+func (self *RunStore) autoFlaggedInMemory(runId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.autoFlaggedRunIds[runId]
+}
+
+// Flags runId in memory, for good.
+func (self *RunStore) flagAutoInMemory(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.autoFlaggedRunIds[runId] = true
 }
 
 // Writes into run the taint memory holds for it, which a failed write left out of the file.
@@ -317,7 +404,16 @@ func (self *RunStore) Create(ctx context.Context, run *RunFile) error {
 	if 0 < len(created.Marks) {
 		self.markInMemory(run.RunId, created.Marks...)
 	}
-	return self.write(created)
+	if created.AutoFlagged {
+		self.flagAutoInMemory(run.RunId)
+	}
+	if err := self.write(created); err != nil {
+		return err
+	}
+	if !created.Tainted {
+		self.witness(run.RunId)
+	}
+	return nil
 }
 
 // Rewrites runId's file by edit, which must keep its taint, and writes in any taint memory holds that the file
@@ -345,6 +441,9 @@ func (self *RunStore) update(ctx context.Context, runId Id, edit func(run *RunFi
 		if !slices.Contains(edited.Marks, mark) {
 			return errRunUnmark
 		}
+	}
+	if (run.AutoFlagged && !edited.AutoFlagged) || edited.AutoApprovalCount < run.AutoApprovalCount {
+		return errRunUnmark
 	}
 	self.applyMemoryTaint(edited)
 	self.applyMemoryMarks(edited)
@@ -388,6 +487,10 @@ func (self *RunStore) Taint(ctx context.Context, runId Id, reason RunTaintReason
 	if runId == (Id{}) {
 		return errors.New("a run needs an id")
 	}
+	self.witnessBeforeTaint(runId)
+	if reason == RunTaintUntrustedData {
+		self.countUntrusted(runId)
+	}
 	self.markTainted(runId, reason)
 	key := runId.String()
 	testHookBarrier("record.taint.before", key)
@@ -427,6 +530,7 @@ func (self *RunStore) Tainted(runId Id) bool {
 		self.markTainted(runId, run.TaintReasons...)
 		return true
 	}
+	self.witness(runId)
 	return false
 }
 
@@ -501,6 +605,97 @@ func (self *RunStore) Marks(runId Id) ([]string, error) {
 		self.markInMemory(runId, run.Marks...)
 	}
 	return marks, nil
+}
+
+// Flags the run for good, write-ahead (§27.8's run_flagged; see the file comment): in memory first, then fsynced into
+// the run's file before this returns. A run with no file answers ErrRunUnknown, its flag in memory all the same; a
+// file that already holds it is not written again.
+func (self *RunStore) FlagAuto(ctx context.Context, runId Id) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if runId == (Id{}) {
+		return errors.New("a flag needs a run")
+	}
+	self.flagAutoInMemory(runId)
+	key := runId.String()
+	testHookBarrier("record.auto_flag.before", key)
+	err := func() error {
+		lock := self.runLock(runId)
+		lock.Lock()
+		defer lock.Unlock()
+		run, err := self.Get(runId)
+		if errors.Is(err, ErrSidecarStoreAbsent) {
+			return ErrRunUnknown
+		} else if err != nil {
+			return err
+		}
+		if run.AutoFlagged {
+			return nil
+		}
+		flagged := run.clone()
+		self.applyMemoryTaint(flagged)
+		self.applyMemoryMarks(flagged)
+		return self.write(flagged)
+	}()
+	testHookBarrier("record.auto_flag.after", key)
+	return err
+}
+
+// Whether the run is flagged: true when this process flagged it or its file says so, and true with
+// ErrRunMarksUnread where its file is missing or unreadable, so a reader fails closed.
+func (self *RunStore) AutoFlagged(runId Id) (bool, error) {
+	if self.autoFlaggedInMemory(runId) {
+		return true, nil
+	}
+	run, err := self.Get(runId)
+	if err != nil {
+		return true, fmt.Errorf("%w: %w", ErrRunMarksUnread, err)
+	}
+	if run.AutoFlagged {
+		self.flagAutoInMemory(runId)
+	}
+	return run.AutoFlagged, nil
+}
+
+// Past a run's limit of automatic approvals.
+var ErrRunAutoLimit = errors.New("the run's automatic approvals are at their limit")
+
+// The run's automatic approvals so far, as its file holds them.
+func (self *RunStore) AutoApprovalCount(runId Id) (int, error) {
+	run, err := self.Get(runId)
+	if err != nil {
+		return 0, err
+	}
+	return run.AutoApprovalCount, nil
+}
+
+// Counts one more automatic approval of the run, fsynced before it answers the count, this one included; with
+// maxCount already taken it counts none and answers ErrRunAutoLimit. ErrRunUnknown for a run with no file.
+func (self *RunStore) TakeAutoApproval(ctx context.Context, runId Id, maxCount int) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	lock := self.runLock(runId)
+	lock.Lock()
+	defer lock.Unlock()
+	run, err := self.Get(runId)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return 0, ErrRunUnknown
+	} else if err != nil {
+		return 0, err
+	}
+	if maxCount <= run.AutoApprovalCount {
+		return run.AutoApprovalCount, ErrRunAutoLimit
+	}
+	counted := run.clone()
+	counted.AutoApprovalCount += 1
+	self.applyMemoryTaint(counted)
+	self.applyMemoryMarks(counted)
+	if err := self.write(counted); err != nil {
+		return run.AutoApprovalCount, err
+	}
+	return counted.AutoApprovalCount, nil
 }
 
 // Removes each run file RunFileRetention past its newest Coverage (§16.6's retention row). A run with no Coverage yet,

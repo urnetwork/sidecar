@@ -12,6 +12,10 @@
 // after 56, auto_verdict (SAFE-M13-08), which stays 56 whichever lands first, and sits in the raw capture block's
 // numbers though its class is action, as 56's does (CONTRACTS C-26).
 //
+// DESIGN-COMPUTE.md §27.9 adds kind 56 auto_verdict, class action, one verdict of the safety classifier in auto mode,
+// its body AutoVerdictBody (SAFE-M13-08), ahead of the fold that writes it into RECORD.md: record_kind_test.go takes it
+// through its additions list (QD-1366), and section 6.1's exception already gives it the number after 55.
+//
 // A kind's number and name are permanent once released and never reused, and 0 is never written. 1 to 1,023 are the
 // registry's, in blocks by class (section 6.1); 1,024 and up are private use, shown generically, like any kind this
 // build does not know, and never refused (§16.8). 64 to 79 are derived names, which appear in search alone
@@ -92,8 +96,10 @@ const (
 	// node
 	RecordKindSessionEntry RecordKind = 54
 	RecordKindSessionBlob  RecordKind = 55
-	// DESIGN-COMPUTE.md §11.12's (M14): one event of an enclave's life, in its sponsor's vault. 56 is auto_verdict's
-	// (SAFE-M13-08), held for it.
+	// DESIGN-COMPUTE.md §27.9's (M13): one verdict of the safety classifier in auto mode, allow or ask, journaled in the
+	// run's stream before the effect or the request to the person
+	RecordKindAutoVerdict RecordKind = 56
+	// DESIGN-COMPUTE.md §11.12's (M14): one event of an enclave's life, in its sponsor's vault.
 	RecordKindEnclave RecordKind = 57
 
 	// 64 to 79: derived names, from M10, in search alone: a run card or D's run announcement, and D's worker and
@@ -261,7 +267,8 @@ var recordKindRows = map[RecordKind]recordKindRow{
 		name: "session_blob", class: RecordClassBulk, bodyApart: true,
 		body: func() proto.Message { return &protocol.SessionBlobBody{} },
 	},
-	RecordKindEnclave: {name: "enclave", class: RecordClassAction, body: func() proto.Message { return &protocol.EnclaveEntryBody{} }},
+	RecordKindAutoVerdict: {name: "auto_verdict", class: RecordClassAction, body: func() proto.Message { return &protocol.AutoVerdictBody{} }},
+	RecordKindEnclave:     {name: "enclave", class: RecordClassAction, body: func() proto.Message { return &protocol.EnclaveEntryBody{} }},
 
 	// Derived names hold no class: no header carries one.
 	RecordKindRun:    {name: "run"},
