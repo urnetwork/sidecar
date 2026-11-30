@@ -47,6 +47,8 @@ type FakeSmtpProofScript struct {
 	// Key sets the verifier does not hold: HoldsKeySet answers false and NewSmtpProofSession
 	// ErrSmtpProofKeySet for a preamble naming one. Every other set, none included, is held.
 	RefuseKeySets [][]byte
+	// Called when ClientRecord holds a record. Must return without blocking.
+	OnRecordHeld func()
 }
 
 // Whether the script holds keySet.
@@ -224,7 +226,12 @@ func (self *FakeSmtpProofSession) ClientRecord(record []byte) ([][]byte, error) 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	call := &FakeSmtpProofCall{Method: "ClientRecord", Data: record}
-	defer func() { self.recordWithLock(call) }()
+	defer func() {
+		self.recordWithLock(call)
+		if call.Err == nil && len(call.Released) == 0 && self.script.OnRecordHeld != nil {
+			self.script.OnRecordHeld()
+		}
+	}()
 	if self.ended {
 		call.Err = errFakeSmtpProofSessionEnded
 		return nil, call.Err
