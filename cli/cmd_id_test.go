@@ -167,7 +167,7 @@ func TestUrIdGroupCommandsAreConfirmedOnTheTerminal(t *testing.T) {
 	}
 	for _, method := range urIdMethods(target) {
 		switch method.Name {
-		case urMethodIdGroupCreate, urMethodIdGroupAdd:
+		case urMethodIdGroupCreate, urMethodIdGroupAdd, urMethodIdGroupRemove:
 			if !method.Confirm {
 				t.Errorf("%s runs unconfirmed", method.Name)
 			}
@@ -213,7 +213,10 @@ func TestUrIdMethodsNeedATargetWithMail(t *testing.T) {
 	if methods := urMailMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Errorf("%d mail methods on a target with no mail", len(methods))
 	}
-	if methods := urIdMethods(&testUrMailTarget{client: &testUrMailClient{}}); len(methods) != 5 {
+	if methods := urMailAppMethods(&testUrDaemonTarget{}); len(methods) != 0 {
+		t.Errorf("%d Burner methods on a target with no mail", len(methods))
+	}
+	if methods := urIdMethods(&testUrMailTarget{client: &testUrMailClient{}}); len(methods) != 7 {
 		t.Errorf("%d id methods", len(methods))
 	}
 }
