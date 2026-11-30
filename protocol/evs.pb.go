@@ -5,8 +5,9 @@
 // and fields 33 and 34, EvsHead.index_epoch, EvsEntryVersion.versioning, EvsLocator.staged and kind 5,
 // EvsUploadReceipt.versionless, window bits 4 and 5, the read states and the rest of
 // testdata/evs/reserved_numbers.yml. Format-1 code refuses each in use as FORMAT_UNSUPPORTED {needs_format: 2}, never
-// as a fork, tampering or a missing segment, and ignores the window bits and the tainted bit (§11.6, D-PHASE-9), and a
-// head's index_epoch, which a format-1 commit carries and a reader reads past (QD-640).
+// as a fork, tampering or a missing segment, and ignores the window bits, the tainted bit (§11.6, D-PHASE-9) and the
+// limited_use bit beside it (DESIGN-COMPUTE §25.10), and a head's index_epoch, which a format-1 commit carries and a
+// reader reads past (QD-640).
 // EvsEntryVersion has no field 15, and no number serves keep-last-n (owner decisions 165, 167).
 //
 // The design's fences come first, with three fields the owner's answers added before design-records folds them in:
@@ -5088,6 +5089,7 @@ type EvsProvenance struct {
 	// empty with no subkey signature (agent_asserted)
 	AgentKeyId     []byte `protobuf:"bytes,4,opt,name=agent_key_id,json=agentKeyId,proto3" json:"agent_key_id,omitempty"`           // SHA-256 of the subkey's public key
 	AgentSignature []byte `protobuf:"bytes,5,opt,name=agent_signature,json=agentSignature,proto3" json:"agent_signature,omitempty"` // the subkey's Ed25519 signature over EVS-FORMAT.md's push provenance bytes
+	LimitedUse     bool   `protobuf:"varint,6,opt,name=limited_use,json=limitedUse,proto3" json:"limited_use,omitempty"`            // DESIGN-COMPUTE §25.10: the writing run carries the limited_use mark (Appendix
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -5155,6 +5157,13 @@ func (x *EvsProvenance) GetAgentSignature() []byte {
 		return x.AgentSignature
 	}
 	return nil
+}
+
+func (x *EvsProvenance) GetLimitedUse() bool {
+	if x != nil {
+		return x.LimitedUse
+	}
+	return false
 }
 
 type EvsSealedCommit struct {
@@ -8492,7 +8501,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x11EvsHistoryLocator\x12\x18\n" +
 	"\asegment\x18\x01 \x01(\rR\asegment\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\rR\x06offset\x12\x16\n" +
-	"\x06length\x18\x03 \x01(\rR\x06length\"\xae\x01\n" +
+	"\x06length\x18\x03 \x01(\rR\x06length\"\xcf\x01\n" +
 	"\rEvsProvenance\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\fR\aagentId\x12\x18\n" +
 	"\atainted\x18\x02 \x01(\bR\atainted\x12\x1d\n" +
@@ -8500,7 +8509,9 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"agent_cert\x18\x03 \x01(\fR\tagentCert\x12 \n" +
 	"\fagent_key_id\x18\x04 \x01(\fR\n" +
 	"agentKeyId\x12'\n" +
-	"\x0fagent_signature\x18\x05 \x01(\fR\x0eagentSignature\"\x9f\x01\n" +
+	"\x0fagent_signature\x18\x05 \x01(\fR\x0eagentSignature\x12\x1f\n" +
+	"\vlimited_use\x18\x06 \x01(\bR\n" +
+	"limitedUse\"\x9f\x01\n" +
 	"\x0fEvsSealedCommit\x12\x16\n" +
 	"\x06object\x18\x01 \x01(\fR\x06object\x12<\n" +
 	"\achanges\x18\x02 \x03(\v2\".urnetwork.sidecar.EvsSealedChangeR\achanges\x126\n" +

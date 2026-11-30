@@ -452,7 +452,7 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 	// FS-80's ordinary filter clause, over the same two independently granted
 	// indexes. One more file gives two hits for the same term on different
 	// paths, at separate signed times, and with the term in a title or the body.
-	t.Run("filters", func(t *testing.T) {
+	{
 		earlier, later := repos[1], repos[0]
 		later.path = "evening-survey.txt"
 		const content = "Evening count\n\nThe sanderling count covered the eastern bank.\n"
@@ -537,17 +537,15 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 			{name: "later_title", filters: sidecar.SearchToolFilters{Fields: map[string]string{"title": "Evening count"}}, want: files[1:]},
 			{name: "prefix_and_title", filters: sidecar.SearchToolFilters{PathPrefix: "evening-", Fields: map[string]string{"title": term}}, want: nil},
 		} {
-			t.Run(row.name, func(t *testing.T) {
-				filtered := query(t, term, "network", nil, files, row.want, &row.filters)
-				for _, fixture := range row.want {
-					repo := fixture.repoId.String()
-					if filtered[repo] != keys[repo] {
-						t.Fatalf("filter gave %s a different document key in repo %s", fixture.path, repo)
-					}
+			filtered := query(t, term, "network", nil, files, row.want, &row.filters)
+			for _, fixture := range row.want {
+				repo := fixture.repoId.String()
+				if filtered[repo] != keys[repo] {
+					t.Errorf("%s: filter gave %s a different document key in repo %s", row.name, fixture.path, repo)
 				}
-			})
+			}
 		}
-	})
+	}
 }
 
 // An indexed file at a known commit is named the same way in the match and

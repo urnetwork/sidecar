@@ -32,6 +32,13 @@
 // A result whose data the record must not keep, a web search's (DESIGN-COMPUTE §24.9), carries its stub
 // (RecordStub), which the call sink records in place of the result (C-31).
 //
+// Data carrying DESIGN-COMPUTE §25.10's limited_use mark, a limited_use service's result or a version a marked run
+// wrote, leaves only for a session whose harness process holds a run handle at the gateway (§25.10's Over MCP, §8.9),
+// so the router checks each of its model calls against the mark: MarkLimitedUse asks the network
+// (McpGatewayHandleNetwork), then marks the call's run and every run its taint reaches, write-ahead and fsynced, as
+// Untrusted taints them, before the handler reads such data into the result; any other session gets service_model, and
+// the framework refuses a result marked so whose run does not read marked.
+//
 // What an untrusted result puts in front of the model is the run's input for the safety classifier (DESIGN-COMPUTE
 // §27.6; SAFE-M13-04), on a network whose sidecar keeps them (McpSafetyNetwork, *sidecar.Sidecar's SafetyInputs):
 // Untrusted covers its read as soon as its taint stands, and the envelope registers each string of the data that holds
@@ -46,6 +53,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -98,6 +106,8 @@ type McpResult struct {
 	fenced       bool
 	markerBroken bool
 	tainted      bool
+	// MarkLimitedUse marked the call's run (DESIGN-COMPUTE §25.10)
+	limitedUse bool
 	// what the record keeps in place of the result, set by RecordStub
 	recordStub []byte
 	stubbed    bool
@@ -167,6 +177,108 @@ func (self *McpResult) Untrusted(ctx context.Context) error {
 	self.trust = McpTrustUntrusted
 	self.tainted = true
 	return nil
+}
+
+// A network that can say whether a harness process holds a run handle at its gateway (DESIGN-COMPUTE §8.9, §25.10):
+// *sidecar.Sidecar is one, on the legs that run the gateway. A network that is none serves no result carrying the
+// limited_use mark.
+type McpGatewayHandleNetwork interface {
+	GatewayRunHandleHeld(process sidecar.ProcessIdentity) (bool, error)
+}
+
+// What MarkLimitedUse answers: service_model to a session whose model calls do not reach the gateway, and a failure
+// where the mark could not be written; and the framework's refusal of a result marked so whose run reads unmarked.
+var (
+	errMcpServiceModel = NewMcpError(McpCodeRefused, "service_model: this result carries a connected service's limited_use "+
+		"mark, which reaches only a harness whose model calls pass the ur gateway, where each is checked against it: run ur "+
+		"status in your own terminal for the command that sets this harness to the gateway", false)
+	errMcpMarkFailed = NewMcpError(McpCodeFailed, "the run's limited_use mark could not be written, so nothing that carries "+
+		"it is returned", true)
+	errMcpUnmarkedLimitedUse = NewMcpError(McpCodeFailed, "the tool returned data carrying the limited_use mark without "+
+		"marking its run", false)
+)
+
+// Marks the call's run, and every run of a harness above its session, with DESIGN-COMPUTE §25.10's limited_use mark
+// for good, write-ahead (D-MCP-16), then notes the result as carrying it. A handler calls it before it reads a
+// limited_use service's result, or anything carrying the mark, into the result, and fails when it fails:
+// service_model unless the session's harness process holds a run handle at the gateway and the call acts in one of
+// that process's runs, so the router checks each of its model calls against the mark (§25.10's Over MCP); a session no
+// hook has bound is refused so, its placeholder being no run the gateway's union reads; a failure where any run's mark
+// could not be written. Nothing carrying the mark returns otherwise.
+func (self *McpResult) MarkLimitedUse(ctx context.Context) error {
+	if self.call == nil {
+		return errMcpNoCall
+	}
+	if !self.call.gatewayHandleHeld() || !self.call.inHarnessRun(ctx) {
+		return errMcpServiceModel
+	}
+	if err := self.call.Mark(ctx, sidecar.RunMarkLimitedUse); err != nil {
+		return errMcpMarkFailed
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.limitedUse = true
+	return nil
+}
+
+// Whether the session's harness process holds a run handle at the call's network's gateway: false for a network that
+// cannot say, a session whose harness process is not known, and grants that do not read.
+func (self *McpCall) gatewayHandleHeld() bool {
+	network, ok := self.Network.(McpGatewayHandleNetwork)
+	if !ok || self.Session == nil || !self.Session.caller.harness.Known() {
+		return false
+	}
+	held, err := network.GatewayRunHandleHeld(self.Session.caller.harness)
+	return err == nil && held
+}
+
+// Whether the call acts in a run of its session's harness process, the runs the gateway's union over that process's
+// handle reads (§8.9): a session no hook has bound acts in a placeholder, which a coverage lapse's taint may give a file
+// but no union reads, so a mark there would never reach the router.
+func (self *McpCall) inHarnessRun(ctx context.Context) bool {
+	if self.Session == nil || !self.Session.caller.harness.Known() {
+		return false
+	}
+	runs, err := self.Network.Runs()
+	if err != nil {
+		return false
+	}
+	binder := self.Session.server.binder
+	index, err := binder.indexFor(ctx, runs)
+	if err != nil {
+		return false
+	}
+	return slices.Contains(binder.processRuns(index, self.Session.caller.harness), self.RunId)
+}
+
+// Marks the call's run, and every run of a harness above its session, with mark, each fsynced: the runs one taint
+// reaches (McpCall.Taint), so a harness process's runs share the mark as they share taint (DESIGN-COMPUTE §8.9,
+// §25.10). Every member is tried; the answer joins their failures, and fails for a run no file holds.
+func (self *McpCall) Mark(ctx context.Context, mark string) error {
+	runs, err := self.Network.Runs()
+	if err != nil {
+		return err
+	}
+	members := self.members
+	if len(members) == 0 {
+		members = []sidecar.Id{self.RunId}
+	}
+	errs := []error{}
+	for _, member := range members {
+		errs = append(errs, runs.Mark(ctx, member, mark))
+	}
+	return errors.Join(errs...)
+}
+
+// Whether the call's run carries DESIGN-COMPUTE §25.10's limited_use mark, failing closed (sidecar.RunMarksLimitedUse):
+// true where its store cannot answer and where its marks do not read, an unbound session's placeholder among them.
+// What the call's writes seal as their push's bit.
+func (self *McpCall) LimitedUse() bool {
+	runs, err := self.Network.Runs()
+	if err != nil {
+		return true
+	}
+	return sidecar.RunMarksLimitedUse(runs.Marks(self.RunId))
 }
 
 // A network whose sidecar keeps its runs' untrusted inputs for the safety classifier (DESIGN-COMPUTE §27.6):
@@ -287,6 +399,9 @@ func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpR
 		}
 		if self.trust == McpTrustUntrusted && (self.call == nil || !self.call.Tainted()) {
 			return nil, false, false, errMcpUntaintedUntrust
+		}
+		if self.limitedUse && (self.call == nil || !self.call.LimitedUse()) {
+			return nil, false, false, errMcpUnmarkedLimitedUse
 		}
 		return &mcpResultEnvelope{
 			Trust:        self.trust,

@@ -409,6 +409,8 @@ message EvsSealedBlob {
 message EvsHistoryLocator { uint32 segment = 1; uint32 offset = 2; uint32 length = 3; }
 message EvsProvenance {
   bytes agent_id = 1; bool tainted = 2; bytes agent_cert = 3; bytes agent_key_id = 4; bytes agent_signature = 5;
+  // DESIGN-COMPUTE.md §25.10's limited_use bit beside tainted, which Appendix D's §11.6 row adds (CONN-M13-07).
+  bool limited_use = 6;
 }
 // DESIGN-DETAILS 8.2.2 adds trees: a commit's trees that do not rebuild from names, modes and oids.
 message EvsSealedCommit { bytes object = 1; repeated EvsSealedChange changes = 2; repeated EvsSealedTree trees = 3; }
@@ -524,6 +526,16 @@ message EvsDropPreviewPath { bool list_match = 1; uint32 count = 2; repeated uin
 message SocketRegistrationClaim {
   bytes network_id = 1; string name = 2; bytes name_token = 3; bytes listen_id = 4; string protocol = 5;
   string app_mode = 6;
+}
+
+// sidecar/protocol/tls.proto
+// §13.7's TlsChargeBindResult statuses, which its fence writes as a comment with their numbers and no names: the
+// values as written, the names tls-signin-plan-wire-numbers' (QD-1510; tls-signin-wire), until design-records writes
+// the enum into §13.7's fence.
+enum TlsChargeBindStatus {
+  TLS_CHARGE_BIND_STATUS_UNSPECIFIED = 0; TLS_CHARGE_BIND_STATUS_BOUND = 1; TLS_CHARGE_BIND_STATUS_BAD_GRANT = 2;
+  TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT = 3; TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX = 4;
+  TLS_CHARGE_BIND_STATUS_REVOKED = 5; TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY = 6;
 }
 
 // sidecar/protocol/core.proto

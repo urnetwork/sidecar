@@ -1,14 +1,15 @@
 // §22.7 for §13 (TLS-M5-25): the schema guard's tls and cert rows, the privacy harness's TLS canaries on the composed
 // world (tls_suite_test.go), and the certificates clause of the assert block.
 //
-// The schema guard (I-18, §13.9's last line): tls-1 to tls-4, cert-1 and cert-2, both ways. Each row is backed by
+// The schema guard (I-18, §13.9's last line): tls-1 to tls-5, cert-1 and cert-2, both ways. Each row is backed by
 // something the tree keeps or sends, a field, a family, a table server's half holds or a value only the row's prose
 // names; and each value of §13's a server keeps maps to exactly one row, the one that says so: every field of
-// TlsEdgeOpen and TlsKeyAttestation, the {tes_} kill keys tlsedge, sockets and api's kill switch share, certs' {tcb_}
-// budget key as certs itself builds it, and the four tables. The schema guard proper (schema_guard_test.go) holds the
-// map's every line to a live row; this holds §13's own values to theirs, so a tls field, family or table with no row,
-// or a tls row nothing keeps, fails here by name. After a composed visit, every Redis key it left is held to a row the
-// same way.
+// TlsEdgeOpen, TlsKeyAttestation and the front's charge bind and its answer, the {tes_} kill keys tlsedge, sockets and
+// api's kill switch share, certs' {tcb_} budget key as certs itself builds it, and the four tables. The schema guard
+// proper (schema_guard_test.go) holds the map's every line to a live row; this holds §13's own values to theirs, so a
+// tls field, family or table with no row, or a tls row nothing keeps, fails here by name. After a composed visit, every
+// Redis key it left is held to a row the same way. tls-5's table and its {tcr_} mark join with the tracks that build
+// them (tls-signin-charge-api, tls-signin-tlsedge); until then the charge bind's grant backs the row.
 
 package sidecartest_test
 
@@ -39,7 +40,7 @@ import (
 )
 
 // The §2.8 rows §13.9 names as its server-visible fields, apart from api-11's and api-7's, which other areas back.
-var testTlsRows = []string{"cert-1", "cert-2", "tls-1", "tls-2", "tls-3", "tls-4"}
+var testTlsRows = []string{"cert-1", "cert-2", "tls-1", "tls-2", "tls-3", "tls-4", "tls-5"}
 
 // fields.yml's sections this test reads, and an area file's lines.
 type testTlsFieldMap struct {
@@ -188,6 +189,21 @@ func TestTlsRowsAndFamiliesMapBothWays(t *testing.T) {
 			t.Errorf("the attestation field %s maps to %q, not cert-1", field, row)
 		}
 		backed[row] = append(backed[row], field)
+	}
+	// the front's charge bind, which tlsedge decodes and answers (§13.7): the connection it names is tls-3's, and the
+	// grant and tlsedge's verdict on it are tls-5's
+	bindRows := map[string]string{
+		"TlsChargeBind.connection_id": "tls-3",
+		"TlsChargeBind.grant":         "tls-5",
+		"TlsChargeBindResult.status":  "tls-5",
+	}
+	bindFields := slices.Concat(testTlsMessageFields(&protocol.TlsChargeBind{}), testTlsMessageFields(&protocol.TlsChargeBindResult{}))
+	for _, field := range bindFields {
+		want, known := bindRows[field]
+		if row := fieldRow(field); !known || row != want {
+			t.Errorf("the charge bind's field %s maps to %q, and this test places it in %q", field, row, want)
+		}
+		backed[want] = append(backed[want], field)
 	}
 	familyRows := map[string]string{"{tes_}": "tls-4", "{tes_}n": "tls-4", "{tcb_}": "cert-1"}
 	keys := testTlsRedisKeys(t)
