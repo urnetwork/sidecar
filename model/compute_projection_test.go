@@ -216,7 +216,8 @@ func TestComputeDefaultBudgetLinesFollowSection165(t *testing.T) {
 }
 
 // What each call refuses before Redis: the paths not built, a kind a path does not hold, amounts past Lua's exact
-// integers or below zero, a malformed budget name, a run's period, too many lines, a negative version.
+// integers or below zero, a direct call's costliest worst case below its hold or a charge past its reservation, a
+// shortfall on any other path, a malformed budget name, a run's period, too many lines, a negative version.
 func TestComputeProjectionRefusesBeforeRedis(t *testing.T) {
 	env := newTestProjectionEnv()
 	ctx := context.Background()
@@ -235,7 +236,17 @@ func TestComputeProjectionRefusesBeforeRedis(t *testing.T) {
 		tooMany = append(tooMany, line("agent", ComputeBudgetPeriodDay, 1)...)
 	}
 	for label, err := range map[string]error{
-		"a direct hold":              hold(ComputeHoldPathDirect, ComputeChargeKindInference, 1, nil),
+		"a direct hold past its costliest worst case": func() error {
+			_, err := ComputeProjectionHold(env, ctx, settings, &ComputeHoldRequest{NetworkId: networkId, OpKey: operator.Id(sidecar.NewId()),
+				Kind: ComputeChargeKindInference, Path: ComputeHoldPathDirect, HoldNanoUsd: 2, ReserveNanoUsd: 1})
+			return err
+		}(),
+		"a direct hold as a search": hold(ComputeHoldPathDirect, ComputeChargeKindWebSearch, 1, nil),
+		"a TEE hold with a shortfall": func() error {
+			_, err := ComputeProjectionHold(env, ctx, settings, &ComputeHoldRequest{NetworkId: networkId, OpKey: operator.Id(sidecar.NewId()),
+				Kind: ComputeChargeKindInference, Path: ComputeHoldPathTee, HoldNanoUsd: 1, ReserveNanoUsd: 1, ShortfallMaxNanoUsd: 1})
+			return err
+		}(),
 		"a search held as inference": hold(ComputeHoldPathSearch, ComputeChargeKindInference, 1, nil),
 		"an interval hold":           hold(ComputeHoldPathInterval, ComputeChargeKindEnclaveRun, 1, nil),
 		"a TEE search":               hold(ComputeHoldPathTee, ComputeChargeKindWebSearch, 1, nil),
@@ -246,9 +257,16 @@ func TestComputeProjectionRefusesBeforeRedis(t *testing.T) {
 		"a run's budget":             hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line("agent", ComputeBudgetPeriodRun, 1)),
 		"a cap past 2^53":            hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, line("agent", ComputeBudgetPeriodDay, 1<<53)),
 		"too many lines":             hold(ComputeHoldPathTee, ComputeChargeKindInference, 1, tooMany),
-		"a direct settle": func() error {
-			_, err := ComputeProjectionSettle(env, ctx, settings, &ComputeSettleRequest{NetworkId: networkId, Kind: ComputeChargeKindInference, Path: ComputeHoldPathDirect})
+		"a direct settle past its reservation": func() error {
+			_, err := ComputeProjectionSettle(env, ctx, settings, &ComputeSettleRequest{NetworkId: networkId, Kind: ComputeChargeKindInference,
+				Path: ComputeHoldPathDirect, AmountNanoUsd: 2, ReserveNanoUsd: 1, StartTime: time.Now()})
 			return err
+		}(),
+		"a direct rebuild's costliest below its hold": func() error {
+			return ComputeProjectionRebuild(env, ctx, settings, &ComputeProjectionSnapshot{NetworkId: networkId,
+				Account: &ComputeProjectionAccount{Version: 1, State: ComputeAccountStateActive},
+				Holds: []*ComputeProjectionHoldRow{{OpKey: operator.Id(sidecar.NewId()), Kind: ComputeChargeKindInference, HoldNanoUsd: 2,
+					ReserveNanoUsd: 2, CostliestNanoUsd: 1, StartTime: time.Now()}}})
 		}(),
 		"an adjustment's settle": func() error {
 			_, err := ComputeProjectionSettle(env, ctx, settings, &ComputeSettleRequest{NetworkId: networkId, Kind: ComputeChargeKindAdjustment, Path: ComputeHoldPathTee})
