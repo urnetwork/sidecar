@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension && !js
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // An edge restarted in place on sidecartest's Net (QD-1174, §13.6): EdgeClientPool's client comes back under the same
 // client id, as api's derivation gives it, while a listener that served it keeps its send sequence to that id and the
