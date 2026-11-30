@@ -81,8 +81,8 @@ func (self *Sidecar) EvidenceAdmitsAuto(action *protocol.CanonicalAction) (bool,
 	return local.EvidenceAdmitsAuto(action.GetRuleId()), nil
 }
 
-// ApprovalAutoAllowed over this sidecar's network: its compute block (Sidecar.ComputePolicy) and its compiled policy,
-// for action of kind.
+// Whether this sidecar's network lets the classifier decide action of kind: the package's ApprovalAutoAllowed over its
+// compute block (Sidecar.ComputePolicy) and its compiled policy.
 func (self *Sidecar) ApprovalAutoAllowed(kind SidecarActionKind, action *protocol.CanonicalAction) (bool, error) {
 	view, err := self.ComputePolicy()
 	if err != nil {
