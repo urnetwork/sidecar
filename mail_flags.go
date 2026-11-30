@@ -9,8 +9,9 @@
 //
 // A member's flags on a group message sit in that member's own mailbox, under the group message's month and id; the
 // group repo's f/ holds what its admins set, its trash among them (§15.7), and a view merges both. The labels sent,
-// spam and not-spam are MAIL-FORMAT.md's: a sent copy, and a person's verdicts, which outrank spam_score and train
-// s/model. Any other label is the person's own.
+// spam, not-spam and archive are MAIL-FORMAT.md's: a sent copy, a person's verdicts, which outrank spam_score and
+// train s/model, and a person's archive, which the Inbox folder leaves out (QD-1477). Any other label is the
+// person's own.
 //
 // MailFlagWriter appends ops as the index writer appends entries: to the month's newest segment while it holds fewer
 // than 4,096, then to the next, by a path CAS, reading again on a conflict. An op at its caps takes under 128 bytes, so
@@ -42,7 +43,20 @@ const (
 	// A person's verdicts, which outrank spam_score and which s/model trains on.
 	MailLabelSpam    = "spam"
 	MailLabelNotSpam = "not-spam"
+	// A person's archive (QD-1477): out of the Inbox folder and into the Archive folder, never deleted. Trash and spam
+	// keep their precedence over it, so an archived message in trash is in Trash and not Archive, and one that is spam
+	// in Spam and not Archive.
+	MailLabelArchive = "archive"
 )
+
+// Whether label is one of MAIL-FORMAT.md's labels with a meaning of its own, never a person's own label.
+func mailLabelHasMeaning(label string) bool {
+	switch label {
+	case MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive:
+		return true
+	}
+	return false
+}
 
 // MAIL-FORMAT.md's bounds on f/. Format values.
 const (

@@ -12,7 +12,10 @@
 //	          no way to label one. BODY and TEXT both read the message as the index holds it, its subject, sender,
 //	          recipient and text
 //	folders   the folder's own listing decides which messages are in it, as before; the request asks the join for
-//	          spam outside INBOX and for trash inside Trash, so a search inside either finds its messages (QD-898)
+//	          spam outside INBOX and Archive, which both leave it out, and for trash inside Trash, so a search inside
+//	          Spam or Trash finds its messages (QD-898); the archive label joins as every label does, from f/, and
+//	          leaves nothing out of a search, so a SEARCH in Archive finds its messages and one in INBOX none of them,
+//	          the folder's listing deciding (QD-1477)
 //	fallback  a message of a repo the engine left out of the search, its index off or not yet readable, is matched
 //	          against its i/ entry, as is every message while no engine is bound or installed (M10's engine is a
 //	          host's to install; until then SEARCH answers what MAIL-M8-07's did). Either way a client is told no more
@@ -147,7 +150,7 @@ func (self *mailImapSession) searchTextsWithLock(criteria *imap.SearchCriteria) 
 		}
 		request := &SearchRequest{
 			Text: query, Repos: slices.Clone(repoIds), Scope: SearchAll, Remote: SearchRemoteOff,
-			IncludeSpam:  folder == nil || folder.Folder != MailFolderInbox,
+			IncludeSpam:  folder == nil || (folder.Folder != MailFolderInbox && folder.Folder != MailFolderArchive),
 			IncludeTrash: folder == nil || folder.Folder == MailFolderTrash,
 		}
 		found, err := self.searchTermWithLock(ctx, request)
