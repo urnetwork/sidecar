@@ -1,0 +1,10 @@
+# a CRLF text's conflict: the markers end in CRLF
+write f.txt "a\r\nb\r\nc\r\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write f.txt "a\r\nB2\r\nc\r\n"
+git commit -q -a -m theirs
+git switch -q main
+write f.txt "a\r\nB1\r\nc\r\n"
+git commit -q -a -m ours

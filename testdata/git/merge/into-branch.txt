@@ -1,0 +1,11 @@
+# a clean merge into a branch other than main: git's message names it
+write a.txt "1\n2\n3\n4\n5\n6\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write a.txt "1\n2\n3\n4\n5\nsix\n"
+git commit -q -a -m theirs
+git switch -q main
+git switch -q -c topic
+write a.txt "one\n2\n3\n4\n5\n6\n"
+git commit -q -a -m ours

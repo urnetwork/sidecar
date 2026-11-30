@@ -1,0 +1,10 @@
+# changes on lines next to each other touch, so they conflict as one region
+write f.txt "1\n2\n3\n4\n5\n6\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write f.txt "1\n2\nthree\n4\n5\n6\n"
+git commit -q -a -m theirs
+git switch -q main
+write f.txt "1\ntwo\n3\n4\n5\n6\n"
+git commit -q -a -m ours
