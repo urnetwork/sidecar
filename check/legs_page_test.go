@@ -1,0 +1,292 @@
+//go:build sidecar_check
+
+// §4.7's and §18.10's sidecar_page js leg (HARN-M13-01; owner decision 794): from M13a ur.io's page Worker builds
+// GOOS=js -tags sidecar_page, the apps' leg of the root with its compute families and the full connect client over C4,
+// the server engines' hosts and anything else that cannot run in a page carrying !sidecar_page beside !sidecar_http.
+// The extension's Worker keeps the sidecar_http leg and the VPN components the forwarding legs, and neither moves.
+//
+//   - The leg's root compiles no host_*.go, the server engines' host (§4.4). The few host names that files shared with
+//     the apps keep in their engines' halves are the root's engine_types_page.go's on this leg, which nothing in a page
+//     reaches.
+//   - Its closure holds no <svc>service engine package, and holds connect: the full client is what the page Worker's
+//     tools reach URnetwork's network through, so a leg whose closure lost it has lost its client.
+//   - A root or protocol file whose constraint names sidecar_page links on neither the sidecar_http leg nor a forwarding
+//     leg, so the page tag never moves a file onto either, and the three legs' rows stay as §4.7 names them.
+
+package check
+
+import (
+	"go/build"
+	"go/build/constraint"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// ur.io's page Worker's leg's tag and name (§4.7's legs line).
+const (
+	sidecarPageTag     = "sidecar_page"
+	sidecarPageLegName = "sidecar_page js/wasm"
+)
+
+// The page legs' findings: a server engine's host compiled into the root, an engine package in the closure, or a
+// closure with no connect package.
+func (self *repository) pageLegHostFindings(t testing.TB) []string {
+	t.Helper()
+	findings := []string{}
+	for _, leg := range self.legs {
+		if !leg.hasTag(sidecarPageTag) {
+			continue
+		}
+		linksConnect := false
+		for _, listed := range self.closure(t, leg) {
+			if listed.Module != nil && underPath(firstPartyBase(listed.Module.Path), connectBasePath) {
+				linksConnect = true
+			}
+			if packageName, under := strings.CutPrefix(listed.ImportPath, self.modulePath+"/"); under && isEnginePackage(packageName) {
+				findings = append(findings, findingf("%s links %s, a server engine, which never runs in a page (§18.10; owner decision 794)",
+					leg.name, listed.ImportPath))
+			}
+			if listed.ImportPath != self.modulePath {
+				continue
+			}
+			for _, goFile := range slices.Concat(listed.GoFiles, listed.CgoFiles) {
+				if strings.HasPrefix(goFile, "host_") {
+					findings = append(findings, findingf("%s compiles %s, which must carry !%s beside !%s: no server engine's host runs in a page (§18.10; owner decision 794)",
+						leg.name, goFile, sidecarPageTag, sidecarHttpTag))
+				}
+			}
+		}
+		if !linksConnect {
+			findings = append(findings, findingf("%s links no connect package: ur.io's page Worker carries the full connect client (§18.10; owner decision 794)",
+				leg.name))
+		}
+	}
+	slices.Sort(findings)
+	return findings
+}
+
+// Whether a //go:build expression names tag, either way.
+func constraintNamesTag(expression constraint.Expr, tag string) bool {
+	switch typed := expression.(type) {
+	case *constraint.TagExpr:
+		return typed.Tag == tag
+	case *constraint.NotExpr:
+		return constraintNamesTag(typed.X, tag)
+	case *constraint.AndExpr:
+		return constraintNamesTag(typed.X, tag) || constraintNamesTag(typed.Y, tag)
+	case *constraint.OrExpr:
+		return constraintNamesTag(typed.X, tag) || constraintNamesTag(typed.Y, tag)
+	}
+	return false
+}
+
+// A file's //go:build expression, nil for none.
+func fileBuildConstraint(path string) (constraint.Expr, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "package ") {
+			break
+		}
+		if constraint.IsGoBuild(trimmed) {
+			return constraint.Parse(trimmed)
+		}
+	}
+	return nil, nil
+}
+
+// The build context a leg's files are matched in.
+func (self *buildLeg) buildContext() build.Context {
+	context := build.Default
+	context.GOOS = self.goos
+	context.GOARCH = self.goarch
+	context.CgoEnabled = self.cgoEnabled
+	context.BuildTags = slices.Clone(self.tags)
+	return context
+}
+
+// Each root, protocol and protocol/bridge non-test file whose constraint names sidecar_page and that matches the
+// sidecar_http leg or a forwarding leg: the page tag adds and takes nothing on either, so such a file also carries
+// what keeps it off them.
+func (self *repository) pageTagLegFindings(t testing.TB) []string {
+	t.Helper()
+	findings := []string{}
+	unmovedLegs := []*buildLeg{}
+	for _, leg := range self.legs {
+		if leg.hasTag(sidecarHttpTag) || leg.hasTag(iosExtensionTag) {
+			unmovedLegs = append(unmovedLegs, leg)
+		}
+	}
+	for _, directory := range []string{".", "protocol", "protocol/bridge"} {
+		fullDirectory := filepath.Join(self.moduleDirectory, filepath.FromSlash(directory))
+		entries, err := os.ReadDir(fullDirectory)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			expression, err := fileBuildConstraint(filepath.Join(fullDirectory, name))
+			if err != nil {
+				findings = append(findings, findingf("reading %s's constraint: %v", filepath.ToSlash(filepath.Join(directory, name)), err))
+				continue
+			}
+			if expression == nil || !constraintNamesTag(expression, sidecarPageTag) {
+				continue
+			}
+			for _, leg := range unmovedLegs {
+				context := leg.buildContext()
+				match, err := context.MatchFile(fullDirectory, name)
+				if err != nil {
+					findings = append(findings, findingf("matching %s on %s: %v", name, leg.name, err))
+					continue
+				}
+				if match {
+					findings = append(findings, findingf("%s names %s and links on %s: the page tag moves no file of the extension's or the forwarding leg, so it carries !%s beside !%s (§18.10; owner decision 794)",
+						filepath.ToSlash(filepath.Join(directory, name)), sidecarPageTag, leg.name, sidecarHttpTag, sidecarPageTag))
+				}
+			}
+		}
+	}
+	slices.Sort(findings)
+	return findings
+}
+
+// The clean fixture's page leg links connect through its client file and no host.
+func TestPageLegHoldsOnTheCleanFixture(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarPageLegName)
+	wantFindings(t, fixture.open().pageLegHostFindings(t))
+}
+
+// A host file that carries !sidecar_http alone is compiled into the page leg and found.
+func TestLegsFailsOnAHostFileOnThePageLeg(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarPageLegName)
+	fixture.write("host_planted.go", "//go:build !sidecar_http && !ios_extension\n\npackage sidecar\n")
+	fixture.write("host_kept.go", "//go:build !sidecar_http && !sidecar_page && !ios_extension\n\npackage sidecar\n")
+	wantFindings(t, fixture.open().pageLegHostFindings(t),
+		"sidecar_page js/wasm compiles host_planted.go, which must carry !sidecar_page beside !sidecar_http")
+}
+
+// A server engine a page leg file reaches is in its closure and found.
+func TestLegsFailsOnAnEngineOnThePageLeg(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarPageLegName)
+	fixture.write("plantedservice/service.go", "package plantedservice\n")
+	fixture.write("engine_planted.go", "//go:build !sidecar_http\n\npackage sidecar\n\nimport _ \"@module@/plantedservice\"\n")
+	wantFindings(t, fixture.open().pageLegHostFindings(t),
+		"sidecar_page js/wasm links @module@/plantedservice, a server engine")
+}
+
+// A page leg whose files no longer link connect has lost its client.
+func TestLegsFailsOnAPageLegWithoutConnect(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarPageLegName)
+	fixture.edit("connect_require.go", "//go:build !sidecar_http\n", "//go:build !sidecar_http && !sidecar_page\n")
+	wantFindings(t, fixture.open().pageLegHostFindings(t),
+		"sidecar_page js/wasm links no connect package")
+}
+
+// A file that carries !sidecar_page and nothing that keeps it off the other legs is found on each of them; one that
+// carries both, or names the tag only positively off js, is not.
+func TestLegsFailsOnAPageTagFileOnTheOtherLegs(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarHttpLegName, iosExtensionLegName, sidecarPageLegName)
+	fixture.write("planted_page.go", "//go:build !sidecar_page\n\npackage sidecar\n")
+	fixture.write("planted_kept.go", "//go:build !sidecar_http && !sidecar_page && !ios_extension\n\npackage sidecar\n")
+	fixture.write("planted_page_only.go", "//go:build js && sidecar_page\n\npackage sidecar\n")
+	fixture.write("protocol/planted_page.go", "//go:build sidecar_http || !sidecar_page\n\npackage protocol\n")
+	wantFindings(t, fixture.open().pageTagLegFindings(t),
+		"planted_page.go names sidecar_page and links on gomobile ios/arm64 extension",
+		"planted_page.go names sidecar_page and links on sidecar_http js/wasm",
+		"protocol/planted_page.go names sidecar_page and links on gomobile ios/arm64 extension",
+		"protocol/planted_page.go names sidecar_page and links on sidecar_http js/wasm")
+}
+
+// The three browser and forwarding legs' rows as §4.7 names them: the sidecar_http leg the extension's Worker keeps, the
+// forwarding legs gomobile binds into the VPN components, and the page leg apart from both, so a change of tags for
+// the page Worker moves neither of the others. The page Worker's main, sdk's cmd/sidecarwasm, builds on both browser
+// legs, the leg's own file choosing its Sidecar.
+func TestForwardingAndExtensionLegsUnchanged(t *testing.T) {
+	legs := defaultBuildLegs()
+	rootPatterns := []string{".", "./protocol", "./protocol/bridge"}
+	var httpLeg, pageLeg *buildLeg
+	forwardingLegCount := 0
+	for _, leg := range legs {
+		switch {
+		case leg.name == sidecarHttpLegName:
+			httpLeg = leg
+		case leg.name == sidecarPageLegName:
+			pageLeg = leg
+		case leg.hasTag(iosExtensionTag):
+			forwardingLegCount += 1
+			if !leg.hasTag(mobileBindTag) || leg.hasTag(sidecarPageTag) || leg.hasTag(sidecarHttpTag) || !slices.Equal(leg.patterns, iosExtensionPatterns) {
+				t.Errorf("the forwarding leg %s builds with %v over %v", leg.name, leg.tags, leg.patterns)
+			}
+		case leg.hasTag(sidecarPageTag) || leg.hasTag(sidecarHttpTag):
+			t.Errorf("%s carries a browser leg's tag: %v", leg.name, leg.tags)
+		}
+	}
+	if forwardingLegCount != 6 {
+		t.Errorf("%d forwarding legs, not the six gomobile slices of the extension's bind", forwardingLegCount)
+	}
+	for _, c := range []struct {
+		leg *buildLeg
+		tag string
+	}{
+		{leg: httpLeg, tag: sidecarHttpTag},
+		{leg: pageLeg, tag: sidecarPageTag},
+	} {
+		if c.leg == nil {
+			t.Fatalf("no %s leg", c.tag)
+		}
+		if !slices.Equal(c.leg.tags, []string{c.tag}) || c.leg.goos != "js" || c.leg.goarch != "wasm" || c.leg.cgoEnabled ||
+			!slices.Equal(c.leg.patterns, rootPatterns) || c.leg.class != classClient || !c.leg.ships || c.leg.test {
+			t.Errorf("%s builds as %s/%s cgo %t tags %v over %v, class %s", c.leg.name, c.leg.goos, c.leg.goarch, c.leg.cgoEnabled,
+				c.leg.tags, c.leg.patterns, c.leg.class)
+		}
+	}
+
+	repository, err := thisCheckout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainDirectory := repository.siblingPath("sdk/js/cmd/sidecarwasm")
+	for _, c := range []struct {
+		file   string
+		onHttp bool
+		onPage bool
+	}{
+		{file: "main.go", onHttp: true, onPage: true},
+		{file: "components_js.go", onHttp: true, onPage: true},
+		{file: "leg_http_js.go", onHttp: true, onPage: false},
+		{file: "leg_page_js.go", onHttp: false, onPage: true},
+	} {
+		for _, leg := range []*buildLeg{httpLeg, pageLeg} {
+			context := leg.buildContext()
+			match, err := context.MatchFile(mainDirectory, c.file)
+			if err != nil {
+				t.Fatalf("sdk's sidecarwasm/%s: %v", c.file, err)
+			}
+			want := c.onHttp
+			if leg == pageLeg {
+				want = c.onPage
+			}
+			if match != want {
+				t.Errorf("sdk's sidecarwasm/%s builds on %s: %t, want %t", c.file, leg.name, match, want)
+			}
+		}
+	}
+}

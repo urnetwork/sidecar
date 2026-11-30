@@ -32,6 +32,9 @@ type rowSwitches struct {
 	iosExtensionSizeGate bool
 	// §18.10 and §4.18, from M2: make size holds the sidecar_http js leg to its goal and miss rule.
 	sidecarHttpSizeGate bool
+	// §18.10 and §4.7, from M13a: make size holds the sidecar_page js leg, ur.io's page Worker's main, to its gate, the
+	// size spike's measured stripped size plus its margin (owner decision 794). Held since HARN-M13-01 measured it.
+	sidecarPageSizeGate bool
 	// §18.10 and §22.5's §18 row, from M10: the ios_extension legs compile no index or search file and neither
 	// evsindex.pb.go nor search.pb.go (SEARCH-M10-41). Held since QD-988's split (sdk-m10-01-ios-leg-links-index-code)
 	// tagged them off the leg and put rpc_search.go's paths behind rpc_search_leg.go.
@@ -93,6 +96,22 @@ type checkSettings struct {
 	sidecarHttpMissByteCount int64
 	// set when a Gn-in has recorded the sidecar_http leg's slip past its goal (§18.10)
 	sidecarHttpGoalSlipRecorded bool
+	// §18.10 (owner decision 794): the sidecar_page js leg's gate, its main's stripped size in bytes, which is the size
+	// spike's measured stripped size (sidecarPageSpikePath) plus sidecarPageGateMarginPercent, rounded up; the spike's
+	// own record holds it (TestPageLegGateIsTheSpikePlusItsMargin). sidecarHttpMissByteCount stays the extension's
+	// Worker's.
+	sidecarPageMaxByteCount int64
+	// §18.10: how far past the spike's measured stripped size the gate sits, in percent of it
+	sidecarPageGateMarginPercent int64
+	// the linker flags the page leg's gate and its spike build its main with, stripped as §18.10 measures it
+	sidecarPageLinkerFlags string
+	// the size spike's record (HARN-M13-01), from the root module, which make page-leg-spike writes
+	sidecarPageSpikePath string
+	// how many times the spike starts each build in Node, its start time the median of them. Non-positive is once.
+	sidecarPageSpikeStartRunCount int
+	// root compute files the page leg leaves out by name, each with why (TestComputeOnThePageLeg): none, since the
+	// compute families link there as on the apps' leg and no compute file's constraint names sidecar_page
+	sidecarPageExcludedComputeFiles map[string]string
 	// -iosversion in sdk/build/Makefile, which gomobile turns into -miphoneos-version-min
 	iosMinimumVersion string
 
@@ -127,6 +146,7 @@ func defaultCheckSettings() *checkSettings {
 			xTextIsNormalizerOnes:     true,
 			iosExtensionSizeGate:      true,
 			sidecarHttpSizeGate:       true,
+			sidecarPageSizeGate:       true,
 			iosExtensionLinksNoIndex:  true,
 		},
 		goVersion:                 "1.27.4",
@@ -228,6 +248,15 @@ func defaultCheckSettings() *checkSettings {
 		sidecarHttpMissByteCount:      74965628,
 		sidecarHttpGoalSlipRecorded:   false,
 		iosMinimumVersion:             "16.0",
+
+		// ur.io's page Worker's leg (§18.10; owner decision 794), from HARN-M13-01's size spike
+		sidecarPageMaxByteCount:         100323622,
+		sidecarPageGateMarginPercent:    10,
+		sidecarPageLinkerFlags:          "-s -w",
+		sidecarPageSpikePath:            "check/testdata/page_leg_spike.json",
+		sidecarPageSpikeStartRunCount:   5,
+		sidecarPageExcludedComputeFiles: map[string]string{},
+
 		generatedFileTests: map[string]string{
 			// mail_operators.yml's list as Go (plan-MAIL-small-readings#18)
 			"mail_operators_gen.go": "TestMailOperatorsGenIsCurrent",
