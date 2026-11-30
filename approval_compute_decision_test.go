@@ -6,7 +6,7 @@ package sidecar
 // ascending, an approval's naming at least one event and a denial's none, and it spends only on a kind-25 action
 // whose events it names; version 3 exists only on channel 4, auto, and channel 4 only at version 3, an approval of one
 // use resting on an AutoVerdict that allowed, clean; a reader that predates a version refuses it whole, and the spend
-// check refuses channel 4 until its rules land (CACL-M13-01). Synthetic values only.
+// check spends channel 4 only under its own rules (CACL-M13-01, approval_compute_auto_test.go). Synthetic values only.
 
 import (
 	"bytes"
@@ -199,7 +199,8 @@ func TestDecisionVersionsRefusedByOldReader(t *testing.T) {
 
 // The spend check holds a decision's selection to the action it spends on, at its payload step: a version-2 approval
 // of the kind-25 action's events passes it, one selecting past them or a version-1 approval of kind 25 is refused,
-// and channel 4 spends nowhere until its rules land (CACL-M13-01).
+// and channel 4 spends nowhere at a state that answers none of channel 4's questions (SpendAutoState), as this
+// fixture's does not; channel 4's own rules are TestAutoDecisionSpendRules'.
 func TestSpendHoldsTheSelectionToItsAction(t *testing.T) {
 	world := newTestSpendWorld(t)
 	calendar := testComputeStored(t, SidecarActionCalendarWrite)

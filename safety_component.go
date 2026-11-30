@@ -16,10 +16,11 @@
 //     whenever the runtime or the verified file changes, the one before unloaded.
 //   - The inputs (SafetyInputs) score off the turn's path through Scoring, and the decision reads them (SAFE-M13-06).
 //   - AutoOk decides a taint-driven request over the component's sources (safety_auto_ok.go): its inputs, its limits
-//     over the network's run files and sealed state, its classifier, and the network's compute block through the
-//     verified config head, and the member's known destinations over its record's vault; the sources not built yet
-//     stay unset and ask, auto_capable and the evidence list (CACL-M13-01, the policy source answering no), the
-//     person's key and acknowledgment (SAFE-M13-10) and the calendar's facts (MAILCAL).
+//     over the network's run files and sealed state, its classifier, the network's compute block and evidence lists
+//     through the verified config head, this sidecar's auto_capable through its verified state (CACL-M13-01's
+//     Sidecar.AutoCapable and Sidecar.EvidenceAdmitsAuto), and the member's known destinations over its record's vault;
+//     the sources not built yet stay unset and ask, the person's key and acknowledgment (SAFE-M13-10) and the
+//     calendar's facts (MAILCAL).
 //
 // Safe for concurrent use. loadLock orders the check and the load of the model; stateLock is never held across one.
 
@@ -161,13 +162,14 @@ func (self *SafetyComponent) Limits() *SafetyLimits {
 // What AutoOk decides over (see the file comment), each source not built yet left unset, which asks.
 func (self *SafetyComponent) AutoSources() *SafetyAutoSources {
 	return &SafetyAutoSources{
-		Policy:     &sidecarSafetyPolicy{sidecar: self.sidecar},
-		Inputs:     self.inputs,
-		Known:      self.known,
-		Limits:     self.limits,
-		Classifier: self,
-		Settings:   self.settings,
-		Clock:      self.clock,
+		AutoCapable: self.sidecar.AutoCapable,
+		Policy:      &sidecarSafetyPolicy{sidecar: self.sidecar},
+		Inputs:      self.inputs,
+		Known:       self.known,
+		Limits:      self.limits,
+		Classifier:  self,
+		Settings:    self.settings,
+		Clock:       self.clock,
 	}
 }
 
@@ -176,8 +178,7 @@ func (self *SafetyComponent) AutoOk(ctx context.Context, args *SafetyAutoArgs) *
 	return SafetyAutoOk(ctx, args, self.AutoSources())
 }
 
-// The network's say over a Sidecar's verified config head: its compute block's approvals, and no evidence list
-// admitting auto until CACL-M13-01's check lands, so every decision asks, rule.
+// The network's say over a Sidecar's verified config head: its compute block's approvals and its evidence lists.
 type sidecarSafetyPolicy struct {
 	sidecar *Sidecar
 }
@@ -188,13 +189,11 @@ func (self *sidecarSafetyPolicy) ApprovalAutoAllowed(kind SidecarActionKind) boo
 	return err == nil && view.ApprovalAutoAllowed(kind)
 }
 
-// See SafetyPolicySource: auto in the evidence lists is CACL-M13-01's (§16.6, DESIGN §8.5), not built, so none admits it.
+// See SafetyPolicySource: the governing list as this device compiled the document (CACL-M13-01's
+// Sidecar.EvidenceAdmitsAuto), an error while no policy compiled.
 func (self *sidecarSafetyPolicy) EvidenceAdmitsAuto(action *protocol.CanonicalAction) (bool, error) {
-	return false, errSafetyEvidenceUnbuilt
+	return self.sidecar.EvidenceAdmitsAuto(action)
 }
-
-// No check yet reads whether an evidence list admits auto (CACL-M13-01).
-var errSafetyEvidenceUnbuilt = errors.New("no check yet reads whether the evidence list admits auto")
 
 // This Sidecar's automatic approvals, or an error wrapping ErrComputeComponentUnavailable that says why there are none.
 func (self *Sidecar) Safety() (*SafetyComponent, error) {

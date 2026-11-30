@@ -69,7 +69,11 @@ type urBurnerParams struct {
 
 // burner.create's, burn's and pause's reply: the burner, or the approval its creation waits on.
 type urBurnerReply struct {
-	Address      string      `json:"address,omitempty"`
+	Address string `json:"address,omitempty"`
+	// The burner's label, and the vault entry made for its site where one was written (a remote-mode app's Burner
+	// reads both).
+	Label        string      `json:"label,omitempty"`
+	EntryId      *sidecar.Id `json:"entry_id,omitempty"`
 	CoverageCopy string      `json:"coverage_copy,omitempty"`
 	ApprovalId   *sidecar.Id `json:"approval_id,omitempty"`
 	// The burner was made but its vault entry was not: running create again for the same site completes it.
@@ -139,11 +143,16 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					approvalId := pending.ApprovalId
 					return &urBurnerReply{ApprovalId: &approvalId}, nil
 				case errors.Is(err, sidecar.ErrMailBurnerNoVaultEntry) && created != nil:
-					return &urBurnerReply{Address: created.Address, CoverageCopy: created.CoverageCopy, NoVaultEntry: true}, nil
+					return &urBurnerReply{Address: created.Address, Label: created.Label, CoverageCopy: created.CoverageCopy, NoVaultEntry: true}, nil
 				case err != nil:
 					return nil, err
 				}
-				return &urBurnerReply{Address: created.Address, CoverageCopy: created.CoverageCopy}, nil
+				reply := &urBurnerReply{Address: created.Address, Label: created.Label, CoverageCopy: created.CoverageCopy}
+				if created.EntryId != (sidecar.Id{}) {
+					entryId := created.EntryId
+					reply.EntryId = &entryId
+				}
+				return reply, nil
 			},
 		},
 		{

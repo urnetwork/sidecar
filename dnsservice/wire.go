@@ -448,6 +448,46 @@ type DnsLbInterface struct {
 	AddedHosts []string `json:"added_hosts,omitempty"`
 	// Not current for a version over 20 min old, so edges drop it, never all (§13.4).
 	MapStale bool `json:"map_stale,omitempty"`
+	// The edge host the interface is on, as WARP_HOST names it (owner decision 810): a block tells its own
+	// host's interfaces by this, whose probes stay on the host and so count only by another host's
+	// verdicts. Empty where the inventory does not say, and then no interface is a block's own.
+	Host string `json:"host,omitempty"`
+	// The kinds and families an edge on another host has failed, by its verdicts posted within
+	// probe.verdict_fresh_s (§12.6's feed; owner decision 810): every edge that knows its host drops each,
+	// never all. Empty from an API block with no edge report store.
+	Failed []DnsProbeClass `json:"failed,omitempty"`
+}
+
+// What a probe verdict judges an interface by (owner decision 810): its edge rows by tlsedge's alert on
+// every port, and a router's rows by the 25 banner.
+const (
+	DnsProbeKindEdge   = "edge"
+	DnsProbeKindRouter = "router"
+)
+
+// The address families a verdict is of, which are judged apart, as A and AAAA are answered apart.
+const (
+	DnsProbeFamilyIpv4 = "ipv4"
+	DnsProbeFamilyIpv6 = "ipv6"
+)
+
+// One kind and family of an interface's.
+type DnsProbeClass struct {
+	// DnsProbeKindEdge or DnsProbeKindRouter.
+	Kind string `json:"kind"`
+	// DnsProbeFamilyIpv4 or DnsProbeFamilyIpv6.
+	Family string `json:"family"`
+}
+
+// Whether this is a kind and family this release judges.
+func (self DnsProbeClass) known() bool {
+	return (self.Kind == DnsProbeKindEdge || self.Kind == DnsProbeKindRouter) &&
+		(self.Family == DnsProbeFamilyIpv4 || self.Family == DnsProbeFamilyIpv6)
+}
+
+// Whether the feed names class of this interface failed by an edge on another host.
+func (self *DnsLbInterface) FailedFor(class DnsProbeClass) bool {
+	return slices.Contains(self.Failed, class)
 }
 
 // One released DNSKEY window (§12.6): the RRset and the KSK's signatures over it for 14 days, which is

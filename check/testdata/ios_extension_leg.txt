@@ -17,6 +17,7 @@ acl_compute_block.go
 acl_compute_block_compile.go
 acl_compute_eval.go
 acl_compute_features.go
+acl_compute_predicates.go
 acl_compute_resources.go
 acl_consent.go
 acl_eval.go

@@ -1,0 +1,347 @@
+//go:build !ios_extension
+
+// The apps' calls on MailClient beside mail_client.go's (§15.7, §15.8, §15.9, §18.5; UI-HANDOFF.md section 5.4's
+// sdk-mail-wiring): what the sdk's Burner surface and ur daemon's methods for a remote-mode app share, so both
+// backends answer alike.
+//
+//	groups    Groups lists every group address mailcfg holds, with its members, its repo, and whether this device may
+//	          change its record, which a group's Add, Remove and Delete need: a repo admin of the group's repo
+//	          (§15.8's later versions)
+//	remove    RemoveGroupMember (`ur id group-rm`): the member leaves the group's mailcfg record, then a RepoRevoke
+//	          ends the member's reader grant of the group's repo, since a group repo's readers are its members
+//	          (§15.7). The record goes first and the revocation after it, each skipped where it is done already, so
+//	          the same call again finishes one cut short, as AddGroupMember files its record and its grant. A
+//	          RepoRevoke's key rotation is §8's and gkm's, as for any reader a repo loses, so what the member's
+//	          devices could open before it, they could already have copied
+//	people    People lists the network's members at the verified state, each with its role, whether it is this
+//	          device's member, and the id, agent and admin addresses whose records deliver to its mailbox. Names are
+//	          not the core's: the server's member rows hold them
+//	vault     VaultEntry reads one entry and UpdateVaultEntry changes only the fields its update names, inside the
+//	          vault's own compare-and-swap (MailVault.UpdateVaultEntry), so a field the caller never read, the TOTP
+//	          secret above all, stays as the newest version holds it, and a racing device's change to another field
+//	          stands. The vault's readers are its own: only the owner's consented devices (§8.5)
+//
+// Nothing here logs an address, a member id, a password or a secret (I-7, I-13). On every leg but the extension's.
+
+package sidecar
+
+import (
+	"context"
+	cryptorand "crypto/rand"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// One group address as the apps show it.
+type MailGroup struct {
+	// <LocalPart>@<net>.<root>, as mailcfg spells it.
+	Address   string
+	LocalPart string
+	// The group's repo, which holds its mail once for every member.
+	RepoId Id
+	// The members its record names, in id order; empty for a group no reader honors, whose record is not read.
+	MemberIds []Id
+	// Whether a receiver takes its mail: its creator's grant stands.
+	Known bool
+	// Whether this device may change the group's record, so add and remove its members and delete it: a repo admin of
+	// the group's repo.
+	Manages bool
+}
+
+// One member of the network as the apps list the network's people.
+type MailPerson struct {
+	MemberId Id
+	Role     bridge.MemberRole
+	// This device's own member.
+	Me bool
+	// The id, agent and admin addresses whose records deliver to the member's mailbox, by address; none for a member
+	// with no mailbox yet.
+	Addresses []string
+}
+
+// What UpdateVaultEntry changes of one entry. A field left nil keeps what the entry's newest version holds.
+type MailVaultEntryUpdate struct {
+	// The entry to change; zero makes a new one under 16 random bytes.
+	EntryId  Id
+	Address  *string
+	Title    *string
+	Username *string
+	// A new password, the one it replaces joining password_history (MailVault's put row).
+	Password *string
+	Notes    *string
+	// Every URL of the entry, in place of the ones it holds.
+	Urls *[]string
+	// A new one-time auth, every field set (mail_totp.go); ClearTotp removes the one held. Neither keeps it.
+	Totp      *protocol.VaultTotp
+	ClearTotp bool
+}
+
+// Every group address the network's mailcfg holds, by address (the file header's groups row).
+func (self *MailClient) Groups(ctx context.Context) ([]*MailGroup, error) {
+	config, err := self.syncedConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	lookups, err := config.Addresses()
+	if err != nil {
+		return nil, err
+	}
+	groups := []*MailGroup{}
+	for _, lookup := range lookups {
+		if lookup.Kind != protocol.MailAddressKind_MAIL_ADDRESS_GROUP {
+			continue
+		}
+		localPart, _, _ := strings.Cut(lookup.Address, "@")
+		memberIds := slices.Clone(lookup.MemberIds)
+		slices.SortFunc(memberIds, Id.Cmp)
+		groups = append(groups, &MailGroup{
+			Address:   lookup.Address,
+			LocalPart: localPart,
+			RepoId:    lookup.MailboxRepoId,
+			MemberIds: memberIds,
+			Known:     lookup.Known,
+			Manages:   config.mayChange(lookup.MailboxRepoId),
+		})
+	}
+	return groups, nil
+}
+
+// Removes a member from a group (the file header's remove row): by a device that may change the group's record and
+// administers its repo, ErrMailConfigNotOwner otherwise with nothing written or filed.
+func (self *MailClient) RemoveGroupMember(ctx context.Context, group string, memberId Id) error {
+	repos, _, err := self.mailRepos()
+	if err != nil {
+		return err
+	}
+	config, err := self.syncedConfig(ctx)
+	if err != nil {
+		return err
+	}
+	return repos.RemoveGroupMember(ctx, config, group, memberId)
+}
+
+// The record half and the grant half of a group's removal (the file header's remove row), the converse of
+// AddGroupMember: the member leaves the group's mailcfg record, then a RepoRevoke ends its reader grant of the group's
+// repo, each skipped where it is done already. ErrMailConfigNotOwner from a device that may not change the record,
+// before anything is written; ErrMailReposAbsent where the group's repo is not a standing group inbox.
+func (self *MailRepos) RemoveGroupMember(ctx context.Context, config *MailConfig, localPart string, memberId Id) error {
+	if config == nil || memberId == (Id{}) {
+		return fmt.Errorf("%w: no group or member", ErrMailReposInvalid)
+	}
+	if self.fileStatement == nil {
+		return ErrMailReposNoState
+	}
+	state, err := self.verifiedState()
+	if err != nil {
+		return err
+	}
+	_, groupRepoId, err := config.GroupMembers(ctx, localPart)
+	if err != nil {
+		return err
+	}
+	repo := state.Repo(groupRepoId)
+	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_GROUP || !mailRepoStands(repo) {
+		return fmt.Errorf("%w: the group's repo", ErrMailReposAbsent)
+	}
+	if !config.mayChange(groupRepoId) {
+		// nothing written and nothing filed, the grant of a member no longer in the record included
+		return ErrMailConfigNotOwner
+	}
+	if err := config.RemoveGroupMember(ctx, localPart, memberId); err != nil {
+		return err
+	}
+	if !mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+		return nil
+	}
+	revoke := &protocol.RepoRevoke{RepoId: groupRepoId.Bytes(), Subject: memberId.Bytes()}
+	testHookBarrier("mail.repos.group_remove.revoke.before", "")
+	err = self.fileStatement(ctx, bridge.SignedType_SIGNED_REPO_REVOKE, revoke)
+	testHookBarrier("mail.repos.group_remove.revoke.after", "")
+	if err != nil {
+		return fmt.Errorf("mail repos: RepoRevoke: %w", err)
+	}
+	return nil
+}
+
+// The network's members at the verified state, by member id (the file header's people row). A network with no
+// mailcfg yet lists its members with no addresses.
+func (self *MailClient) People(ctx context.Context) ([]*MailPerson, error) {
+	repos, state, err := self.mailRepos()
+	if err != nil {
+		return nil, err
+	}
+	view := state.View()
+	if view == nil {
+		return nil, ErrMailUnbound
+	}
+	addressesByMailbox := map[Id][]string{}
+	config, err := self.syncedConfig(ctx)
+	switch {
+	case err == nil:
+		lookups, err := config.Addresses()
+		if err != nil {
+			return nil, err
+		}
+		for _, lookup := range lookups {
+			switch lookup.Kind {
+			case protocol.MailAddressKind_MAIL_ADDRESS_ID, protocol.MailAddressKind_MAIL_ADDRESS_AGENT, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN:
+				addressesByMailbox[lookup.MailboxRepoId] = append(addressesByMailbox[lookup.MailboxRepoId], lookup.Address)
+			}
+		}
+	case errors.Is(err, ErrMailNoConfig):
+	default:
+		return nil, err
+	}
+	me, _ := mailMemberOf(state, self.sidecarId)
+	people := []*MailPerson{}
+	for _, memberId := range mailPeopleIds(view) {
+		row := view.Member(memberId)
+		if row == nil {
+			continue
+		}
+		person := &MailPerson{MemberId: memberId, Role: row.GetRole(), Me: memberId == me, Addresses: []string{}}
+		if mailboxId, ok := repos.Mailbox(memberId); ok {
+			person.Addresses = slices.Clone(addressesByMailbox[mailboxId])
+			slices.Sort(person.Addresses)
+		}
+		people = append(people, person)
+	}
+	return people, nil
+}
+
+// The members view names, in id order: its own list where it keeps one (ConfigState's), else the members its
+// untagged admissions name.
+func mailPeopleIds(view AclAuthView) []Id {
+	if lister, ok := view.(interface{ MemberIds() []Id }); ok {
+		return lister.MemberIds()
+	}
+	held := map[Id]bool{}
+	for _, sidecarId := range view.SidecarIds() {
+		if sidecar := view.Sidecar(sidecarId); sidecar != nil && sidecar.MemberId != (Id{}) {
+			held[sidecar.MemberId] = true
+		}
+	}
+	memberIds := make([]Id, 0, len(held))
+	for memberId := range held {
+		memberIds = append(memberIds, memberId)
+	}
+	slices.SortFunc(memberIds, Id.Cmp)
+	return memberIds
+}
+
+// The entry at entryId (MailVault.VaultEntry): ErrMailVaultEntryAbsent where none stands.
+func (self *MailClient) VaultEntry(ctx context.Context, entryId Id) (*protocol.VaultEntry, error) {
+	vault, err := self.Vault()
+	if err != nil {
+		return nil, err
+	}
+	return vault.VaultEntry(ctx, entryId)
+}
+
+// Changes only what update names of its entry, or makes a new one (the file header's vault row). The entry as
+// written.
+func (self *MailClient) UpdateVaultEntry(ctx context.Context, update *MailVaultEntryUpdate) (*protocol.VaultEntry, error) {
+	if update == nil {
+		return nil, fmt.Errorf("%w: no update", ErrMailVaultEntryInvalid)
+	}
+	if update.ClearTotp && update.Totp != nil {
+		return nil, fmt.Errorf("%w: a one-time auth both set and cleared", ErrMailVaultEntryInvalid)
+	}
+	vault, err := self.Vault()
+	if err != nil {
+		return nil, err
+	}
+	return vault.UpdateVaultEntry(ctx, update.EntryId, func(current *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+		next := &protocol.VaultEntry{}
+		if current != nil {
+			next = proto.Clone(current).(*protocol.VaultEntry)
+		}
+		for _, field := range []struct {
+			value  *string
+			target *string
+		}{
+			{value: update.Address, target: &next.Address},
+			{value: update.Title, target: &next.Title},
+			{value: update.Username, target: &next.Username},
+			{value: update.Password, target: &next.Password},
+			{value: update.Notes, target: &next.Notes},
+		} {
+			if field.value != nil {
+				*field.target = *field.value
+			}
+		}
+		if update.Urls != nil {
+			next.Urls = slices.Clone(*update.Urls)
+		}
+		switch {
+		case update.ClearTotp:
+			next.Totp = nil
+		case update.Totp != nil:
+			next.Totp = proto.Clone(update.Totp).(*protocol.VaultTotp)
+		}
+		return next, nil
+	})
+}
+
+// Writes what change makes of the entry at entryId's newest version, nil for none, as PutVaultEntry writes its
+// caller's fields (the file header's put row), each attempt reading the entry again so a racing writer's version is
+// what change sees: zero entryId makes a new entry under 16 random bytes. The entry as written.
+func (self *MailVault) UpdateVaultEntry(ctx context.Context, entryId Id, change func(current *protocol.VaultEntry) (*protocol.VaultEntry, error)) (*protocol.VaultEntry, error) {
+	if err := self.consented(); err != nil {
+		return nil, err
+	}
+	if change == nil {
+		return nil, fmt.Errorf("%w: no change", ErrMailVaultEntryInvalid)
+	}
+	if entryId == (Id{}) {
+		// never fails: since Go 1.24 a broken system generator crashes the program instead
+		cryptorand.Read(entryId[:])
+	}
+	for attempt := 0; ; attempt += 1 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		current, version, err := self.openEntry(ctx, entryId)
+		switch {
+		case errors.Is(err, ErrMailVaultEntryAbsent):
+			current, version = nil, 0
+		case err != nil:
+			return nil, err
+		}
+		var currentCopy *protocol.VaultEntry
+		if current != nil {
+			currentCopy = proto.Clone(current).(*protocol.VaultEntry)
+		}
+		changed, err := change(currentCopy)
+		if err != nil {
+			return nil, err
+		}
+		if changed == nil {
+			return nil, fmt.Errorf("%w: no entry", ErrMailVaultEntryInvalid)
+		}
+		changed.EntryId = entryId.Bytes()
+		update, err := mailVaultCheckedUpdate(changed)
+		if err != nil {
+			return nil, err
+		}
+		next := self.merge(current, update)
+		if current != nil && mailVaultSameButUpdated(current, next) {
+			return current, nil
+		}
+		_, err = self.writeEntry(ctx, next, version)
+		if err == nil {
+			self.indexEntry(current, next)
+			return next, nil
+		}
+		if !mailStoreConflictOn(err, MailVaultPath(entryId)) || self.settings.WriteRetryCount <= attempt {
+			return nil, err
+		}
+	}
+}

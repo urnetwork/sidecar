@@ -10,16 +10,20 @@
 //
 //	forked     P is a projection the spender knows forked (AD3), checked first
 //	signer     d's signer resolves to a key P holds for d.channel: device, the identity key of signer_id, a sidecar
-//	           and not s; presence, the presence key key_id names, registered to d.approver_member_id; harness,
-//	           s's own identity key
+//	           and not s; presence, the presence key key_id names, registered to d.approver_member_id; harness and
+//	           auto, s's own identity key
 //	signature  d verifies over its bytes as received, never a re-marshal (§6.9, SIGNED_APPROVAL_DECISION, purpose
 //	           approval), a presence key by its §16.6 profile with no counter
 //	verdict    d.decision is approve
 //	signer     the signer fits d.channel: device, an approval-capable device of d.approver_member_id other than s;
 //	           harness, s itself, an approval-capable device of that member, since harness_ok's requester is the
 //	           approver's own untagged consented sidecar and a read_only one signs no decision; presence, the key
-//	           above. A harness decision's other conditions, taint included, are the signing daemon's, which no
-//	           gate sees, so nothing here re-derives them
+//	           above; auto, s itself, auto_capable for that member (DESIGN-COMPUTE §16.6), which only a state that
+//	           answers SpendAutoState can say. A harness decision's other conditions, taint included, are the signing
+//	           daemon's, which no gate sees, so nothing here re-derives them
+//	auto       channel 4's own rules (approval_compute_auto.go): d at version 3; a at version 5 of kinds 23 to 27,
+//	           field 70 saying basis taint and naming no rule, no requests rule naming it. That its request was filed
+//	           tainted (TS1) is spend step 3's, where the daemon holds the request (AD4 keeps it out of this input)
 //	requester  d.requester_sidecar_id = s (AD1)
 //	payload    d.payload_sha256 = SHA-256(a as stored), and d's selection one a's events take
 //	           (CheckApprovalDecisionSelection: DESIGN-COMPUTE §23.9's kind 25)
@@ -31,7 +35,12 @@
 //	           whose decision meets §8.6's admin clause where that applies (SpendRule.ClauseAdmin), as the
 //	           authorization log takes each decision it judges (acl_grant.go's grantQuorum)
 //	evidence   d.channel is in the governing evidence list: the requests rule's, else the document's evidenceDefault,
-//	           both from P's rows (QD-727)
+//	           both from P's rows (QD-727); for auto, which rows never list, whether that list admits auto as the
+//	           device read the document (SpendAutoState.EvidenceAdmitsAuto)
+//
+// Channel 4 spends only at the spending daemon: never at a server gate (SpendableAtGate refuses it first), never in a
+// GrantActivate (acl_grant.go refuses it), never in a set of more than one decision or under a rule asking more than
+// one approver, and never where the state cannot answer SpendAutoState, as a reader's and a gate's cannot.
 //
 // SpendableSet adds §16.6's k approvers: decisions of one approval and one request_sha256 from distinct eligible
 // approvers, at least the rule's k of them ones the rule names, and meeting §8.6's admin clause, the budget the
@@ -108,6 +117,10 @@ const (
 	SpendRefusalState SpendRefusalCode = "state"
 	// An ApprovalCancel that names another approval, or does not parse.
 	SpendRefusalCancel SpendRefusalCode = "cancel"
+	// A channel-4 decision outside channel auto's rules (DESIGN-COMPUTE §27.9): not at version 3; an action not at
+	// version 5 of kinds 23 to 27 with field 70's basis taint and no rule, or one a requests rule names; no request it
+	// binds that was filed tainted; at a server gate; or one of several decisions or of a k above 1.
+	SpendRefusalAuto SpendRefusalCode = "auto"
 )
 
 // One refusal: its code and what did not hold, ids and positions only (I-13).
@@ -194,7 +207,10 @@ func Spendable(decision *StoredApprovalDecision, input *SpendInput, state SpendS
 	if err != nil {
 		return spendRefuse(SpendRefusalRule, err)
 	}
-	if refusal := spendUnderRule(decision, rule); refusal != nil {
+	if refusal := spendAutoAlone([]*StoredApprovalDecision{decision}, rule); refusal != nil {
+		return refusal
+	}
+	if refusal := spendUnderRuleAt(decision, rule, input.Action, state); refusal != nil {
 		return refusal
 	}
 	return nil
@@ -264,8 +280,12 @@ func spendableSet(decisions []*StoredApprovalDecision, input *SpendInput, state 
 	if err != nil {
 		return nil, spendRefuse(SpendRefusalRule, err)
 	}
+	// an automatic decision is never one of a k: it spends alone, under a k of 1 (DESIGN-COMPUTE §16.6)
+	if refusal := spendAutoAlone(decisions, rule); refusal != nil {
+		return nil, refusal
+	}
 	for _, decision := range decisions {
-		if refusal := spendUnderRule(decision, rule); refusal != nil {
+		if refusal := spendUnderRuleAt(decision, rule, input.Action, state); refusal != nil {
 			return nil, refusal
 		}
 	}
@@ -318,7 +338,8 @@ func spendDecision(decision *StoredApprovalDecision, input *SpendInput, state Sp
 	// the signer's key, by channel, then the signature over the bytes as received
 	var signerId Id
 	switch channel {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
 		id, err := IdFromBytes(signed.GetSignerId())
 		if err != nil || len(signed.GetKeyId()) != 0 {
 			return spendRefuse(SpendRefusalSigner, errors.New("no sidecar's identity key signs it"))
@@ -362,6 +383,15 @@ func spendDecision(decision *StoredApprovalDecision, input *SpendInput, state Sp
 		if !state.ApprovalCapable(signerId, approver) {
 			return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s is no approval-capable device of member %s", signerId, approver))
 		}
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
+		// spendable only by its signer, auto_capable for the approver, and only within channel 4's own rules
+		// (DESIGN-COMPUTE §27.9)
+		if refusal := spendAutoSigner(state, signerId, input.Spender, approver); refusal != nil {
+			return refusal
+		}
+		if refusal := spendAutoRules(decision, input.Action); refusal != nil {
+			return refusal
+		}
 	}
 
 	if recordIdOf(body.GetRequesterSidecarId()) != input.Spender {
@@ -396,17 +426,31 @@ func spendDecision(decision *StoredApprovalDecision, input *SpendInput, state Sp
 	return nil
 }
 
-// spendable's "under P": the approver still eligible, one the rule names or an Owner or Admin whose decision meets
-// §8.6's admin clause where that applies, and the channel in the governing evidence list. So one decision judged alone,
-// as the log judges each a GrantActivate embeds, spends for the clause where the rule does not name its approver; only
-// a set's count asks whether it is one of the k.
+// spendUnderRuleAt with no state to read channel 4's evidence from, so a channel-4 decision is refused at evidence: what
+// a caller judging the persons' channels alone takes (mail_approved.go).
 func spendUnderRule(decision *StoredApprovalDecision, rule SpendRule) *SpendRefusal {
+	return spendUnderRuleAt(decision, rule, nil, nil)
+}
+
+// spendable's "under P": the approver still eligible, one the rule names or an Owner or Admin whose decision meets
+// §8.6's admin clause where that applies, and the channel in the governing evidence list, which for channel 4 is the
+// device's reading of the document at state (spendAutoEvidence), rows listing the persons' channels alone. So one
+// decision judged alone, as the log judges each a GrantActivate embeds, spends for the clause where the rule does not
+// name its approver; only a set's count asks whether it is one of the k.
+func spendUnderRuleAt(decision *StoredApprovalDecision, rule SpendRule, action *StoredCanonicalAction, state SpendState) *SpendRefusal {
 	body := decision.Decision
 	approver := recordIdOf(body.GetApproverMemberId())
 	if !rule.Names(approver) && !rule.ClauseAdmin(approver) {
 		return spendRefuse(SpendRefusalApprover, nil)
 	}
-	if !slices.Contains(rule.Evidence(), protocol.ApprovalChannel(body.GetChannel())) {
+	channel := protocol.ApprovalChannel(body.GetChannel())
+	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO {
+		if !spendAutoEvidence(state, action) {
+			return spendRefuse(SpendRefusalEvidence, errors.New("the governing evidence list does not admit auto"))
+		}
+		return nil
+	}
+	if !slices.Contains(rule.Evidence(), channel) {
 		return spendRefuse(SpendRefusalEvidence, nil)
 	}
 	return nil
@@ -462,11 +506,13 @@ func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision
 	return nil
 }
 
-// That a decision verifies under the key its channel names, as spendDecision resolves it, nothing more.
+// That a decision verifies under the key its channel names, as spendDecision resolves it, nothing more: a channel-4
+// decision under its signer's identity key, so the person's device may cancel one, which only takes uses away.
 func spendVerifyDecision(decision *StoredApprovalDecision, state SpendState) *SpendRefusal {
 	signed := decision.Signed
 	switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
 		signerId, err := IdFromBytes(signed.GetSignerId())
 		if err != nil || len(signed.GetKeyId()) != 0 {
 			return spendRefuse(SpendRefusalSigner, errors.New("no sidecar's identity key signs it"))
@@ -563,12 +609,16 @@ func CheckSpendGateFields(action *StoredCanonicalAction, fields *SpendGateFields
 	return nil
 }
 
-// A server gate's whole check at server time (§16.6's gate step 1, after its stored-result lookup): the gate clause,
-// then SpendableSet with no skew, since the gate's own clock is the one decisions are judged by and a first
-// presentation past not_after is refused there (§16.6's expiry row; §8.6's "gates use server time").
+// A server gate's whole check at server time (§16.6's gate step 1, after its stored-result lookup): a channel-4
+// decision refused first, since no gate spends one (DESIGN-COMPUTE §27.9, IC-22); the gate clause; then SpendableSet
+// with no skew, since the gate's own clock is the one decisions are judged by and a first presentation past not_after
+// is refused there (§16.6's expiry row; §8.6's "gates use server time").
 func SpendableAtGate(decisions []*StoredApprovalDecision, input *SpendInput, fields *SpendGateFields, state SpendState) (*SpendBudget, error) {
 	if input == nil {
 		return nil, spendRefuse(SpendRefusalState, errors.New("no action"))
+	}
+	if refusal := spendAutoAtGate(decisions); refusal != nil {
+		return nil, refusal
 	}
 	if err := CheckSpendGateFields(input.Action, fields); err != nil {
 		return nil, err

@@ -31,7 +31,7 @@ func (self *testUrBurnerClient) CreateBurner(ctx context.Context, args *sidecar.
 		return nil, &sidecar.ApprovalPendingError{ApprovalId: *self.burnerWait}
 	}
 	self.sites = append(self.sites, args.Site)
-	created := &sidecar.MailBurnerCreated{Address: "example@otter-4821.acme.root.example", Label: "otter-4821"}
+	created := &sidecar.MailBurnerCreated{Address: "example@otter-4821.acme.root.example", Label: "otter-4821", EntryId: sidecar.Id{0x61}}
 	if len(self.sites) == 1 {
 		created.CoverageCopy = sidecar.MailIndexerPrompt
 	}
