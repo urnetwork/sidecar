@@ -939,7 +939,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-809"></a>809 | 2026-11-28 | [Q-DNS-8](#1212-open-questions) | A separate signer per edge host holds the online signing key outside connect's process and signs over a local socket. | §4, §12, §19, §22, §23 |
 | <a id="od-810"></a>810 | 2026-11-28 | dns in connect-alt: the fold's other answers | ns1's and ns2's addresses at 3600 s; shared probe verdicts; one edge bearer; connect's rollout; every edge answering the zone. | §12, §19, §22 |
 | <a id="od-811"></a>811 | 2026-11-30 | sign-in at the TLS edge | One switch signs visitors in with URnetwork at the sidecar's front, which passes each request to the service as plain HTTP with a bearer JWT naming the visitor's network and client; routes are required, optional or public. Extended by [owner decision 812](#od-812), visitors paying, and [owner decision 813](#od-813), with no cap. | §7, §13 |
-| <a id="od-812"></a>812 | 2026-11-30 | visitors paying for their data | A published name's owner chooses Off, Ask or Required; a visitor's accept-charge grant moves a connection's bytes, both ways, to the visitor's balance at tlsedge. | §2, §6, §7, §13, §20 |
+| <a id="od-812"></a>812 | 2026-11-30 | visitors paying for their data | A published name's owner chooses Off, Ask or Required; a visitor's accept-charge grant moves a connection's bytes, both ways, to the visitor's balance at tlsedge. | §2, §7, §13, §20 |
 | <a id="od-813"></a>813 | 2026-11-30 | a visitor's grant has no cap | The edge charges only bytes carried, and a visitor stops charges by closing the connection. | §2, §7, §13, §20 |
 | <a id="od-814"></a>814 | 2026-11-27 | The sdk's license check reads replaced texts | sdk's -check compares the text of each module a local directory replaces, so a changed LICENSE or NOTICE fails. | §4 |
 | <a id="od-815"></a>815 | 2026-11-29 | dns on every edge: the plan's choices | TXT under WhoDis's tlds stays WhoDis's; the signer's JSON socket; cached signatures; reports in Redis; a switch. | §12, §19 |
@@ -5526,7 +5526,8 @@ enum MessageType {
   EVIDENCE = 0x1406; EVIDENCE_RESULT = 0x1407; // DESIGN-COMPUTE.md §11.6, §11.10; peer RPC, a member's device
                                               // asking the indexer enclave for its evidence (owner decision 752)
   TLS_EDGE_OPEN = 0x1501; TLS_HINT = 0x1502;  // §13; StreamOpen metadata; push tls
-  TLS_CHARGE_BIND = 0x1503; TLS_CHARGE_BIND_RESULT = 0x1504; // §13.7; RPC listener to tlsedge (owner decision 812)
+  // TLS_CHARGE_BIND = 0x1503; TLS_CHARGE_BIND_RESULT = 0x1504: §13.7, RPC listener to tlsedge (owner decision
+  //   812), joining this fence when types.proto declares them (DESIGN-AMENDMENTS.md's Later decisions)
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge, the
                                               // outcome a NO_REPLY envelope to the ticket's listener
   SMTP_STATUS = 0x1604;                       // §14; push mail
@@ -15159,8 +15160,9 @@ message TlsEdgeLogin {           // SIGNED_TLS_EDGE_LOGIN 0x1502, purpose edge-l
 
 **Charge binds (owner decisions [812](#od-812), [813](#od-813)).** The front keeps a consenting visitor's `TlsChargeGrant` (§7.8) in the session. On a connection's first request carrying that session, it sends `TlsChargeBind` to the tlsedge client that opened the connection, naming `TlsEdgeOpen`'s connection id, on the pair's Service contract. tlsedge, which keys the connection by the visitor's source address and port, checks api's signature against the `chg-` key set, that the grant's host and port are the connection's SNI and port and its endpoint network the listener's, that the visitor's source address lies in the grant's /64 or /32, and that `{tcr_<grant_id>}` is absent. It then moves the connection's spends to a lease of the visitor's network, both directions, and answers `bound`, or why not, so the front shows the top-up page under `required`. A connection has one payer: a request from another session on a bound connection gets 421, so the browser opens a new connection. There is no cap per grant ([owner decision 813](#od-813)): the edge charges only bytes carried, and a visitor stops charges by closing the page or revoking the grant in Account › Connected apps. The address prefix is the design's addition: the front, which the site's owner runs, sends the bind, and without the prefix a dishonest site could bind connections it opened itself to a visitor's grant. A visitor whose address leaves the prefix is signed in again without a prompt, which renews it.
 
-```proto
-// sidecar/protocol/tls.proto: the front's charge bind, an RPC to the tlsedge client that opened the connection
+```text
+// sidecar/protocol/tls.proto: the front's charge bind, an RPC to the tlsedge client that opened the connection,
+// text until tls.proto declares it, when it becomes a proto fence (DESIGN-AMENDMENTS.md's Later decisions)
 message TlsChargeBind {           // TLS_CHARGE_BIND 0x1503, listener -> tlsedge (owner decision 812)
   bytes connection_id = 1;        // TlsEdgeOpen's connection id
   string grant = 2;               // api's TlsChargeGrant, a compact JWS under the chg- key set (§7.8)
