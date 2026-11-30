@@ -135,6 +135,18 @@ type SafetySettings struct {
 	// evicted and the run no longer holds every input that tainted it, so each later decision in it asks
 	// (inputs_unknown).
 	RunInputMaxCount int
+	// The bytes of text the scoring queue holds while it waits, across its inputs: 64 MiB, a busy minute's pages. An
+	// input past it is dropped, unscored, as one past ScoreQueueMaxCount is (proposed, SAFE-M13-04: the design names no
+	// byte bound, and the queue's texts live only in memory, D-SAFE-9).
+	ScoreQueueMaxByteCount int
+	// The runs whose inputs a device's memory keeps at once: 256, more tainted runs than a person runs in a day. Past it
+	// the run used least recently is let go, so it no longer holds every input that tainted it and each later decision
+	// in it asks, inputs_unknown (proposed, SAFE-M13-04).
+	RunMaxCount int
+	// The bytes of the person's own words one run's memory keeps (§27.6's second row): 256 KiB, many long prompts. Past
+	// it the oldest are let go, which only scores a copied span and leaves a destination unknown, so a decision asks
+	// more, never less (proposed, SAFE-M13-04).
+	RunPersonWordsMaxByteCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -175,5 +187,8 @@ func DefaultSafetySettings() *SafetySettings {
 		DigestHour:                         18,
 		ScoreQueueMaxCount:                 256,
 		RunInputMaxCount:                   1024,
+		ScoreQueueMaxByteCount:             64 * 1024 * 1024,
+		RunMaxCount:                        256,
+		RunPersonWordsMaxByteCount:         256 * 1024,
 	}
 }

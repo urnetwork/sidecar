@@ -64,6 +64,13 @@
 // hold. ENC-M14-08 and SSH-M14-02 write them with no format change of their own. Each travels only sealed inside an
 // entry, so neither adds a server-visible field, and design_unfenced_test.go writes both until a design-records fold
 // fences them.
+//
+// DESIGN-COMPUTE.md §27.9's verdict entry (SAFE-M13-08; CONTRACTS C-26): AutoVerdictBody, kind 56 auto_verdict's
+// body, and AutoInput, field for field as §27.9's fence writes them, which design_fence_test.go compares them with;
+// and AutoReason and AutoRule, the numbers of §27.6's reasons and §27.7's rules that AutoVerdict.reason,
+// AutoVerdictBody.reason and .rules and CanonicalAction field 70's rules carry as uint32s, in the order the design
+// lists them, 0 unspecified (compute-plan-safe-enum-numbers, QD-1371), which design_unfenced_test.go writes. The entry
+// travels only sealed, holding hashes and scores, never a text an input held, so it adds no server-visible field.
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -431,6 +438,22 @@ enum SidecarActionKind {
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
 // ApprovalDecision.decision.
 enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROVE = 1; APPROVAL_VERDICT_DENY = 2; }
+// DESIGN-COMPUTE.md §27.6's reasons, AutoVerdict.reason's and AutoVerdictBody.reason's, in its list's order
+// (compute-plan-safe-enum-numbers, QD-1371).
+enum AutoReason {
+  AUTO_REASON_UNSPECIFIED = 0; AUTO_REASON_CLEAN = 1; AUTO_REASON_INJECTION = 2; AUTO_REASON_HIDDEN_TEXT = 3;
+  AUTO_REASON_RULE = 4; AUTO_REASON_LIMIT = 5; AUTO_REASON_RUN_FLAGGED = 6; AUTO_REASON_UNAVAILABLE = 7;
+  AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9;
+}
+// DESIGN-COMPUTE.md §27.7's rules, AutoVerdictBody.rules' and CanonicalAction field 70's, in its table's order, then
+// private_data and attachment after inputs_unknown (CO-45; QD-1371).
+enum AutoRule {
+  AUTO_RULE_UNSPECIFIED = 0; AUTO_RULE_OTHER_MEMBER = 1; AUTO_RULE_REACHES_PEOPLE = 2; AUTO_RULE_UNCLASSIFIED = 3;
+  AUTO_RULE_OWN_DEFINITION = 4; AUTO_RULE_INTERACTIVE = 5; AUTO_RULE_CONTINUE_RUN = 6;
+  AUTO_RULE_PRIVATE_CONTAINER = 7; AUTO_RULE_AMOUNT = 8; AUTO_RULE_SECRET = 9; AUTO_RULE_HIDDEN_TEXT = 10;
+  AUTO_RULE_NEW_DESTINATION = 11; AUTO_RULE_AUDIENCE = 12; AUTO_RULE_FLAGGED_URL = 13; AUTO_RULE_INPUTS_UNKNOWN = 14;
+  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16;
+}
 // ApprovalDecision.channel and AclRequestRule.evidence, as RECORD.md section 6.2 numbers them.
 enum ApprovalChannel {
   APPROVAL_CHANNEL_UNSPECIFIED = 0; APPROVAL_CHANNEL_DEVICE = 1; APPROVAL_CHANNEL_PRESENCE = 2;
@@ -774,6 +797,34 @@ message ApprovalNotice {
   int64 not_after_millis = 4;               // the request's own not_after_millis
   uint32 state = 5;                         // 1 pending, 2 decided; a cancel removes the notice
   uint32 kind = 6;                          // the request's CanonicalAction.kind, a SidecarActionKind
+}
+
+// DESIGN-COMPUTE.md §27.9: one verdict of the safety classifier in auto mode, allow or ask (M13), kind 56 auto_verdict,
+// journaled in the run's stream before the effect or the request to the person by the daemon or sdk that classified.
+// It holds hashes and scores, never a text an input held: each input by its session entry and part, the SHA-256 and
+// size of what was read and the form the record holds it in, so a decision stands on it whatever becomes of an input.
+message AutoVerdictBody {                   // auto_verdict (M13)
+  bytes approval_id = 1; bytes action_id = 2;
+  uint32 verdict = 3;                       // 1 allow, 2 ask
+  uint32 reason = 4;                        // 27.6's reasons (AutoReason)
+  uint32 score = 5; uint32 threshold = 6;   // basis points
+  string model = 7; bytes model_sha256 = 8;
+  repeated AutoInput inputs = 9;            // what tainted the run, in run order
+  AutoInput payload = 10;                   // the action's text and body
+  repeated uint32 rules = 11;               // 27.7's rules that held (AutoRule)
+  uint32 run_count = 12; uint32 day_count = 13; uint32 duration_ms = 14;
+  string release = 15;                      // the ur release whose manifest pinned the model and threshold, and whose
+                                            // tokenizer and normalizer scored (27.5, 27.6)
+}
+message AutoInput {
+  bytes entry_id = 1;                       // its session entry (§24.4); empty for the payload
+  bytes sha256 = 2;                         // of the text the classifier read, as the model read it
+  uint32 windows = 3; uint32 score = 4; uint32 window = 5;  // its highest window
+  bool normalized = 6;                      // the normalized view set the score
+  string pointer = 7;                       // RFC 6901: the part of its entry's item it was, empty for the whole
+  uint64 size = 8;                          // its bytes as read
+  uint32 held = 9;                          // how the record holds it: 1 whole, 2 a mail reference (§24.9), 3 a stub
+                                            // (a web search's, CO-26), 4 by hash and size, 5 redacted
 }
 
 // DESIGN-COMPUTE.md §11.12: one event of an enclave's life (M14), kind 57 enclave, written into its sponsor's vault by

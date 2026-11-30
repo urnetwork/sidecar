@@ -4,6 +4,7 @@
 package fault
 
 import (
+	"context"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -69,6 +70,44 @@ func TestFs17PeersWithoutStandingNeverCount(t *testing.T) {
 
 func TestFs17CatchUpRefreshesAndStaleDoesNot(t *testing.T) {
 	fs17Run(t, Fs17CatchUp)
+}
+
+// fs17FetchTimesOut moves the clock to a fetch's deadline only once the halfway try has started, whatever
+// else waits on the halfway and the deadline: here a loop that runs every 5 minutes from the clock's
+// start, as each sidecar's seal keeper does, setting its next wait as its last fires. A move on that
+// loop's timer alone ran the try at the deadline, so the claimant's proof request waited past every move
+// the schedule made (TestFs17ProofDroppedIsUnverifiedAndStopsAtTheBound's and
+// TestFs17RelayedProofDroppedStopsAtTheBound's stall).
+func TestFs17FetchTimesOutWaitsForTheHalfwayTry(t *testing.T) {
+	half := fs17Settings.HeadCheckFetchTimeout / 2
+	for _, tried := range []bool{false, true} {
+		func() {
+			net := sidecartest.NewNet(t.Context(), nil)
+			defer net.Close()
+			clock := net.Clock()
+			start := clock.Now()
+			// the 5-minute loop, its next wait set as its first fires at the halfway: one at the deadline
+			clock.AfterFunc(half, func() {
+				clock.After(half)
+			})
+			// HeadCheck's halfway wait, which starts the try, and with it the try's fetch timeout
+			clock.AfterFunc(half, func() {
+				if tried {
+					clock.After(fs17Settings.HeadCheckTimeout)
+				}
+			})
+			// a wait for a timer the clock does not hold then ends at once
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			err := fs17FetchTimesOut("w").Action(ctx, net)
+			switch {
+			case tried && (err != nil || !clock.Now().Equal(start.Add(fs17Settings.HeadCheckFetchTimeout))):
+				t.Errorf("the try started: %v, the clock %s on, want the deadline", err, clock.Now().Sub(start))
+			case !tried && (err == nil || !clock.Now().Equal(start.Add(half))):
+				t.Errorf("no try: %v, the clock %s on, want it held at the halfway", err, clock.Now().Sub(start))
+			}
+		}()
+	}
 }
 
 // FI-10's conflict reading bites: two devices whose pins differ at one position, an auth digest, a

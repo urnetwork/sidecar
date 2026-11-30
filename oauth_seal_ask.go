@@ -14,7 +14,12 @@
 // names writing its own over it where it still needs an entry. So no device asks for another, and only a device the
 // owner consented to can claim a platform, its own.
 //
-// DeviceSealKeeper runs on every member device, at each sync (DeviceSealSettings.SyncInterval) and when poked. For each
+// DeviceSealKeeper runs on every member device, at each sync (DeviceSealSettings.SyncInterval) and when poked. Its syncs
+// fall due on SyncInterval's grid from its start, each wait set for its instant (ClockAfterAt) rather than for an
+// interval after a sync ends, so its waits stand at the same instants on any clock however long a sync takes. On a fake
+// clock a schedule moves, a wait set as a slow sync ended would stand wherever the clock was passing then, and could
+// sit on the instant a schedule waits for another component to reach (FS-17's HeadCheck waits). A sync that overran
+// instants of the grid skips them. For each
 // of the member's own secret repos that holds a record of a registered kind (registerDeviceSealRecordKind: a
 // connection's connection.json, a calendar link's link.json), for each DeviceSealedSecret the record holds:
 //
@@ -321,7 +326,8 @@ func newDeviceSealKeeper(args *deviceSealKeeperArgs) (*DeviceSealKeeper, error) 
 	if args.Ctx != nil {
 		keeper.ctx, keeper.cancel = context.WithCancel(args.Ctx)
 		keeper.done = make(chan struct{})
-		go keeper.run()
+		// read here rather than on the loop's goroutine, which may start as a fake clock is moved
+		go keeper.run(keeper.clock.Now())
 	}
 	return keeper, nil
 }
@@ -348,21 +354,28 @@ func (self *DeviceSealKeeper) Close() {
 	<-self.done
 }
 
-// Syncs at once, then every SyncInterval and at each poke, until the keeper's ctx ends.
-func (self *DeviceSealKeeper) run() {
+// Syncs at once, then at each instant of SyncInterval's grid from start and at each poke, until the keeper's ctx ends.
+// One wait stands at a time: a poked sync keeps the wait for the instant due, and a sync that ended past it, or past
+// more, waits for the next instant still to come.
+func (self *DeviceSealKeeper) run(start time.Time) {
 	defer close(self.done)
+	due := start
+	var interval <-chan time.Time
 	for {
 		if err := self.Sync(self.ctx); err != nil && self.ctx.Err() == nil && self.log.V(1).Enabled() {
 			self.log.Infof("[seal]sync: %v", err)
 		}
-		var interval <-chan time.Time
-		if 0 < self.settings.SyncInterval {
-			interval = self.clock.After(self.settings.SyncInterval)
+		if syncInterval := self.settings.SyncInterval; 0 < syncInterval && interval == nil {
+			if now := self.clock.Now(); !due.After(now) {
+				due = due.Add((now.Sub(due)/syncInterval + 1) * syncInterval)
+			}
+			interval = ClockAfterAt(self.clock, due)
 		}
 		select {
 		case <-self.ctx.Done():
 			return
 		case <-interval:
+			interval = nil
 		case <-self.pokes:
 		}
 	}
