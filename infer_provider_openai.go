@@ -139,6 +139,7 @@ type inferOpenAiPart struct {
 	ImageUrl *inferOpenAiImageUrl `json:"image_url,omitempty"`
 }
 
+// An image part's data URL.
 type inferOpenAiImageUrl struct {
 	Url string `json:"url"`
 }
@@ -150,6 +151,7 @@ type inferOpenAiToolCall struct {
 	Function *inferOpenAiFunction `json:"function"`
 }
 
+// A tool call's function: the tool's name and its arguments as JSON text.
 type inferOpenAiFunction struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
@@ -161,6 +163,7 @@ type inferOpenAiTool struct {
 	Function *inferOpenAiToolFunction `json:"function"`
 }
 
+// A tool's function: its name, what it does and the JSON schema of its arguments.
 type inferOpenAiToolFunction struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
@@ -173,6 +176,7 @@ type inferOpenAiNamedToolChoice struct {
 	Function *inferOpenAiNamedToolFunction `json:"function"`
 }
 
+// The tool tool_choice names.
 type inferOpenAiNamedToolFunction struct {
 	Name string `json:"name"`
 }
@@ -183,11 +187,13 @@ type inferOpenAiFormat struct {
 	JsonSchema *inferOpenAiJsonSchema `json:"json_schema"`
 }
 
+// The schema response_format holds the answer to, under the name the API requires.
 type inferOpenAiJsonSchema struct {
 	Name   string          `json:"name"`
 	Schema json.RawMessage `json:"schema"`
 }
 
+// What the stream carries beyond its deltas: the usage block, asked for though engy sends it unasked.
 type inferOpenAiStreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
 }
@@ -405,12 +411,14 @@ type inferOpenAiChunk struct {
 	Error json.RawMessage `json:"error"`
 }
 
+// One choice of a chunk: its index, its delta and, at its end, why it finished.
 type inferOpenAiChoice struct {
 	Index        int               `json:"index"`
 	Delta        *inferOpenAiDelta `json:"delta"`
 	FinishReason *string           `json:"finish_reason"`
 }
 
+// What one chunk adds to a choice: text, reasoning and tool call deltas.
 type inferOpenAiDelta struct {
 	Content          string                      `json:"content"`
 	ReasoningContent string                      `json:"reasoning_content"`
@@ -418,6 +426,7 @@ type inferOpenAiDelta struct {
 	ToolCalls        []*inferOpenAiToolCallDelta `json:"tool_calls"`
 }
 
+// One tool call's delta, by the index the call keeps across chunks: its id and name once, its arguments in pieces.
 type inferOpenAiToolCallDelta struct {
 	Index    int                  `json:"index"`
 	Id       string               `json:"id"`
