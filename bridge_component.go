@@ -949,6 +949,8 @@ func (self *BridgeComponent) compileNow() {
 			Settings:            self.settings.Compile,
 
 			AnswerServedRoutes: self.args.ServedRoutes != nil,
+			// a daemon's egress leaves by the compute block's exits under exits (QD-1478)
+			LinkComputeExits: true,
 		}
 		if self.args.DaemonListeners != nil {
 			local.DaemonListeners = self.args.DaemonListeners()
