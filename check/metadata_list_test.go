@@ -85,6 +85,33 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "a sanctions record for a payee the screen refused or an authorization settled by a sender other than the facilitator: network, sidecar, payee, transaction and time (§21.5);",
 		list:     "a sanctions record for a payee the screen refused or an authorization settled by a sender other than the facilitator: network, sidecar, payee, transaction and time (§21.5), and, once an operator reviews it, the review's time and reference (QD-1374);",
 	},
+	{
+		// srch-m13-03-signer-redis-families (QD-1461): the search signer's own Redis families by name, so the schema
+		// guard and the privacy harness hold every signer key to compute-10 (SRCH-M13-03); the line quoted, since the
+		// families' colons would end a plain scalar
+		question: "srch-m13-03-signer-redis-families",
+		block:    "store: compute_op, compute_charge and compute_search_flag (MG-C1, MG-C2); Redis {cmpr_<network_id>} (a network's search rate and its searches today), {cmps} (the global search limiter, no network) and {cmpa} (open search admissions, on an instance of its own); the signer's search_signer_nonce, search_signer_day, search_signer_cursor, search_signer_facilitator and search_signer_screen (MG-S1, in its own database) and its own Redis",
+		list:     "store: \"compute_op, compute_charge and compute_search_flag (MG-C1, MG-C2); Redis {cmpr_<network_id>} (a network's search rate and its searches today), {cmps} (the global search limiter, no network) and {cmpa} (open search admissions, on an instance of its own); the signer's search_signer_nonce, search_signer_day, search_signer_cursor, search_signer_facilitator and search_signer_screen (MG-S1, in its own database) and its own Redis {ssg}n:, {ssg}t: and {ssg}x: (ticket to nonce, payee, value and minute; ticket to nonce; an out-of-band settlement's transaction; each until the broker answers its report)\"",
+	},
+	{
+		// dns-edge-reports-edges-redis-row (QD-1474): the Redis family the dns API keeps each connect block's report in,
+		// {dns}edges:<root>, one field a <host>/<block> (owner decisions 808 to 810; QD-1458's sixth and seventh answers;
+		// DNS-808 T2): what dns-1's store, sees and ttl gain, the ttl quoted, since the family's colon and the space after
+		// it would end a plain scalar
+		question: "dns-edge-reports-edges-redis-row",
+		block:    "Redis {dns}serial:<root>; edge snapshots",
+		list:     "Redis {dns}serial:<root>; Redis {dns}edges:<root>; edge snapshots",
+	},
+	{
+		question: "dns-edge-reports-edges-redis-row",
+		block:    "each lb interface's public addresses, router flag and the health an edge derives from its probes;",
+		list:     "each lb interface's public addresses, router flag and the health an edge derives from its probes; each connect block's host and block names, the NS it answers behind, its served serial, whether its host's signer answers, and its probe verdict on each lb interface (owner decisions 808 to 810);",
+	},
+	{
+		question: "dns-edge-reports-edges-redis-row",
+		block:    "ttl: records while published, withdrawn at once when their network is deleted (§12.5); a delegated _domainkey.<domain> apex with the verified domain's row (api-3); PTRs while smtpedge.yml lists their address; challenges and canaries at most 1 h; journal 7 d; custom-host map versions 7 d, and interface reports while the interface is in the lb inventory; suspensions until Restore or their until time; {dns}serial projects dns_root (§19.7); a replaced snapshot until the restore step has its diff, at most 24 h after the reload, and deleted at once after a reload that is not a restore's; a restore's lists 400 d, in its incident record as in admin events (api-8); canary verdicts overwritten in place; NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row",
+		list:     "ttl: \"records while published, withdrawn at once when their network is deleted (§12.5); a delegated _domainkey.<domain> apex with the verified domain's row (api-3); PTRs while smtpedge.yml lists their address; challenges and canaries at most 1 h; journal 7 d; custom-host map versions 7 d, and interface reports while the interface is in the lb inventory; suspensions until Restore or their until time; {dns}serial projects dns_root (§19.7); a replaced snapshot until the restore step has its diff, at most 24 h after the reload, and deleted at once after a reload that is not a restore's; a restore's lists 400 d, in its incident record as in admin events (api-8); canary verdicts overwritten in place; NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row; {dns}edges: each block's last report, an hour after its post (api.edge_report_keep_s), soft state\"",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

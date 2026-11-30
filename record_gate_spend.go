@@ -11,7 +11,8 @@
 //	2  that Reserve exists: the retry path, after the mutex
 //	3  refuse: cancelled; spent at uses Reserves; stale in a tainted run on an untainted request, where a tainted
 //	   request is filed and the answer is pending; a harness decision in a tainted run whose rule's own list does not
-//	   name harness (owner decision 142); expired past not_after, or for a gate kind past not_after minus §8.6's skew,
+//	   name harness (owner decision 142); a channel-4 decision on a request its run did not file tainted (TS1,
+//	   DESIGN-COMPUTE §27.9); expired past not_after, or for a gate kind past not_after minus §8.6's skew,
 //	   so a prompt presentation meets the gate's clock; a kind with no registered Lookup
 //	4  Reserve{use_index = the count}, fsynced, the action's bytes kept in it: the linearization point of a local use
 //	5  after the mutex: the effect under effect_key, the spend on its context (ApprovalSpendFromContext), record.effect's
@@ -207,6 +208,10 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 				return nil, spendRefuse(SpendRefusalEvidence, errors.New("harness evidence counts in a tainted run only where its requests rule names harness"))
 			}
 		}
+	}
+	// TS1 for channel 4: an automatic decision answers only a request its run filed tainted (DESIGN-COMPUTE §27.9)
+	if err := approvalAutoRequestCheck(request, decisions); err != nil {
+		return nil, err
 	}
 	reserveBy := time.UnixMilli(budget.NotAfterMillis)
 	if sidecarActionServerGated(kind) {

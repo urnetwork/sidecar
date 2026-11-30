@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Lanterne de jardin solaire</title>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@graph": [
+  {"@type": "Product", "name": "Lanterne solaire", "sku": "LS-100", "offers": {"@type": "Offer", "price": 24.90, "priceCurrency": "EUR"}},
+  {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Jardin"}]}
+]}
+</script>
+<script type="application/ld+json">this is not json, and it is parsed as data, never run</script>
+<meta property="og:type" content="product">
+<meta property="og:image" content="https://shop.example/img/lantern.jpg">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<div itemscope itemtype="https://schema.org/Product" itemid="urn:example:ls-100">
+  <h1 itemprop="name">Lanterne de jardin solaire</h1>
+  <img itemprop="image" src="/img/lantern-small.jpg" alt="Une lanterne">
+  <p itemprop="description">Une lanterne qui se recharge le jour et éclaire le jardin toute la nuit, sans câble ni pile, résistante à la pluie et au gel.</p>
+  <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+    <meta itemprop="priceCurrency" content="EUR">
+    <span itemprop="price">24,90</span> €
+    <link itemprop="availability" href="https://schema.org/InStock">
+  </div>
+  <div itemscope itemtype="https://schema.org/Review"><span itemprop="author">Claire</span> <span itemprop="reviewBody">Très pratique.</span></div>
+</div>
+</body>
+</html>

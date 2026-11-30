@@ -1,6 +1,6 @@
 // config/<env>/dns.yml (§12.6): what the dns engine serves and how it answers. Roots are config, so
 // changing the root needs no code (D-DNS-1): no code here names one, and recurd.dev is not one
-// (X17). Both roles of server/cli/dns read this one file.
+// (X17). The API blocks, the edge role and each edge host's signer read this one file.
 //
 // §12.6 leaves three numbers open until real hosts give them (HANDOFF 9.10): signatures_per_second,
 // tcp.connections_per_source and RRL's rate. Each is zero in DefaultDnsSettings, and Validate refuses
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -73,9 +74,14 @@ type DnsSettings struct {
 	Ttl DnsTtlSettings `yaml:"ttl"`
 	// Response-rate limiting, as DNS-M5-05 keys it.
 	Rrl DnsRrlSettings `yaml:"rrl"`
-	// The fresh signatures one edge makes in a second, cached answers aside. Left unset by §12.6.
-	// A file that does not set it above zero is refused.
+	// The fresh signatures a host's signer makes for answers in a second, cached answers aside (§12.6's
+	// "<cap per host>"; owner decision 809): the signer's bucket shared by every connect block on the
+	// host, or, with signer.socket empty, the bucket of the one edge that signs in its own process.
+	// Left unset by §12.6. A file that does not set it above zero is refused.
 	SignaturesPerSecond int `yaml:"signatures_per_second"`
+	// The host's signer, dnssigner, which alone holds the current ZSK and signs for its host's connect
+	// blocks over a local socket (owner decision 809, §19.5's W12). Not in the sketch.
+	Signer DnsSignerSettings `yaml:"signer"`
 	// The largest UDP answer in bytes, and what the OPT record offers: 1232 fits a 1280-byte IPv6 MTU
 	// with no fragment. At least 512.
 	EdnsUdpSize int `yaml:"edns_udp_size"`
@@ -315,6 +321,15 @@ type DnsApiSettings struct {
 	// The most bytes a POST acme-challenge body may hold: a name and two digests, many times over. Must
 	// be positive.
 	ChallengeRequestMaxByteCount int `yaml:"challenge_request_max_bytes"`
+	// Seconds a block's posted report counts toward readiness, the restore step and the edge listing
+	// (QD-1458's sixth answer; owner decision 808): an older report names no served serial, so the NS
+	// behind it reads as not answering. Three of the blocks' 10 s rounds. Must be positive.
+	EdgeReportFreshSeconds int `yaml:"edge_report_fresh_s"`
+	// Seconds the API keeps a block's last report after it came (api_edges.go): while kept and not fresh
+	// the block reads as silent, so an NS behind it does not answer and the monitor warns of it after its
+	// 10 minutes; past this the block is forgotten, as one retired for good is, and counts nowhere. An
+	// hour, so a block silent that long has warned for most of it. Above edge_report_fresh_s.
+	EdgeReportKeepSeconds int `yaml:"edge_report_keep_s"`
 }
 
 // The DNSKEY windows (§12.6's Keys, D-DNS-5; DNS-M5-19), in seconds but for the TTL. A window serves from
@@ -393,6 +408,71 @@ type DnsSigningSettings struct {
 	// The most signatures the cache holds, the least recently used going first. About 400 bytes an
 	// entry. Must be positive.
 	CacheEntryCount int `yaml:"cache_entries"`
+	// The most signatures over compact NXDOMAIN-style denials' NSECs the cache keeps, apart from
+	// cache_entries and the least recently used going first (QD-1458's third answer): each denies a name
+	// that does not exist, so a flood of random names fills only these and never evicts a real name's
+	// signature. Must be positive.
+	DenialCacheEntryCount int `yaml:"denial_cache_entries"`
+}
+
+// The host's signer and an edge's client of it (owner decision 809; QD-1458's second and fourteenth
+// answers). The service reads the socket, the timeout, the bounds and check_per_second; an edge reads
+// the socket, the timeout, the pool and the backoff.
+type DnsSignerSettings struct {
+	// The signer's unix socket, in warp's run mount (§19.5's W12): /srv/warp/run/dnssigner.sock on an
+	// edge host. Empty signs in each edge's own process with the ZSK it was given, as harnesses and local
+	// runs do. Set, an absolute path.
+	Socket string `yaml:"socket"`
+	// Milliseconds one call may take, a dial and the answer included, before the edge reads the signer
+	// as down, and the most the signer spends reading one request or writing its answer. A local socket
+	// answers in well under one; a signer this slow is no better than a dead one. Must be positive.
+	TimeoutMilliseconds int `yaml:"timeout_ms"`
+	// Connections an edge's client holds to the signer at most, each carrying one call at a time, a call
+	// past them waiting for one under timeout_ms. Must be positive.
+	ConnectionCount int `yaml:"connections"`
+	// Fresh signatures the signer makes for self-checks in a second, apart from signatures_per_second's
+	// answers, so a flood of queries never stalls a zone build and builds never starve answers. One
+	// self-check signs about 35 RRsets. Must be positive.
+	CheckPerSecond int `yaml:"check_per_second"`
+	// Milliseconds an edge's client waits before it tries a signer that failed again, doubling with
+	// each failure to retry_max_ms. Calls meanwhile fail at once, as the signer being down. Must be
+	// positive.
+	RetryMinMilliseconds int `yaml:"retry_min_ms"`
+	// The longest that wait grows to. At least retry_min_ms.
+	RetryMaxMilliseconds int `yaml:"retry_max_ms"`
+	// Seconds between an edge's reads of the signer's key while it answers, so a new key, or a signer
+	// gone silent, shows within this long though nothing asks for a signature. Must be positive.
+	KeyPollSeconds int `yaml:"key_poll_s"`
+	// The most bytes one request or answer body may hold: a sign request carries at most one answer's
+	// RRsets, a DNS message's worth, in base64. Must hold two DNS messages, 131070 bytes.
+	MessageMaxByteCount int `yaml:"message_max_bytes"`
+	// Seconds the signer keeps an idle connection of an edge's open. Must be positive.
+	IdleTimeoutSeconds int `yaml:"idle_timeout_s"`
+}
+
+// Whether every bound is positive and the backoff grows.
+func (self *DnsSignerSettings) validate() error {
+	switch {
+	case self.Socket != "" && !filepath.IsAbs(self.Socket):
+		return fmt.Errorf("socket %q is not an absolute path", self.Socket)
+	case self.TimeoutMilliseconds <= 0:
+		return errors.New("timeout_ms is not positive")
+	case self.ConnectionCount <= 0:
+		return errors.New("connections is not positive")
+	case self.CheckPerSecond <= 0:
+		return errors.New("check_per_second is not positive")
+	case self.RetryMinMilliseconds <= 0:
+		return errors.New("retry_min_ms is not positive")
+	case self.RetryMaxMilliseconds < self.RetryMinMilliseconds:
+		return errors.New("retry_max_ms is below retry_min_ms")
+	case self.KeyPollSeconds <= 0:
+		return errors.New("key_poll_s is not positive")
+	case self.MessageMaxByteCount < 2*dns.MaxMsgSize:
+		return fmt.Errorf("message_max_bytes is below %d", 2*dns.MaxMsgSize)
+	case self.IdleTimeoutSeconds <= 0:
+		return errors.New("idle_timeout_s is not positive")
+	}
+	return nil
 }
 
 // Seconds, each as §12.6 gives it: short enough for ACME, failover and takedown (D-DNS-4). None may
@@ -422,6 +502,9 @@ type DnsTtlSettings struct {
 	SoaMinimum uint32 `yaml:"soa_minimum"`
 	// NS at <root>.
 	Ns uint32 `yaml:"ns"`
+	// ns1's and ns2's A and AAAA (owner decision 810): an hour, so a resolver that took a replaced NS's
+	// address from the zone moves within an hour of the change, while the NS set keeps ns.
+	NsHost uint32 `yaml:"ns_host"`
 	// PTR in the reverse zones.
 	Ptr uint32 `yaml:"ptr"`
 }
@@ -491,6 +574,15 @@ type DnsProbeSettings struct {
 	// it: 4 KiB, eight of RFC 5321's longest reply lines, where mxedge's greeting is one. At least
 	// RFC 5321's 512, so one longest line fits.
 	SmtpBannerMaxByteCount int `yaml:"smtp_banner_bytes"`
+	// Seconds an edge's posted probe verdicts count (owner decision 810): the feed names an interface
+	// failed by an edge on another host only from verdicts this fresh, so a block that stops posting
+	// stops failing interfaces. Three rounds. At least interval_s, so one round's verdicts count until
+	// the next round posts.
+	VerdictFreshSeconds int `yaml:"verdict_fresh_s"`
+	// The longest name a route probe asks for and a report carries, a host's and a block's included:
+	// RFC 1035 §2.3.4's 253 bytes in presentation form without the final dot. A format limit both the
+	// edges and the API blocks hold reports to, so no dns.yml key. At least 1.
+	NameMaxByteCount int `yaml:"-"`
 }
 
 // How dnsedge reads its sockets and drains (DNS-M5-05).
@@ -504,6 +596,13 @@ type DnsEdgeSettings struct {
 	// Seconds Drain waits for TCP connections to finish their queries before Close cuts them. Zero
 	// waits for none.
 	DrainSeconds int `yaml:"drain_s"`
+	// Workers answering the queries dnsedge admits from connect's WhoDis decoder on UDP 53 (§12.6's
+	// DnsOtherHandler; owner decision 808), each answering one query at a time, a signer's round trip
+	// included. Must be positive.
+	WorkerCount int `yaml:"workers"`
+	// Queries admitted and waiting for a worker at most: one past it is dropped and counted, so the
+	// decoder never blocks (§12.6). Must be positive.
+	QueueCount int `yaml:"queue"`
 }
 
 // §12.6's values. Roots has no default, since that is a deployment's to say, and the three numbers
@@ -524,6 +623,7 @@ func DefaultDnsSettings() *DnsSettings {
 			UserRange:  [2]uint32{60, 3600},
 			SoaMinimum: 60,
 			Ns:         86400,
+			NsHost:     3600,
 			Ptr:        3600,
 		},
 		Rrl: DnsRrlSettings{
@@ -554,11 +654,24 @@ func DefaultDnsSettings() *DnsSettings {
 			JitterSeconds:          6 * 3600,
 			RefreshSeconds:         2 * 24 * 3600,
 			CacheEntryCount:        128 * 1024,
+			DenialCacheEntryCount:  4 * 1024,
+		},
+		Signer: DnsSignerSettings{
+			TimeoutMilliseconds:  250,
+			ConnectionCount:      8,
+			CheckPerSecond:       1000,
+			RetryMinMilliseconds: 100,
+			RetryMaxMilliseconds: 5000,
+			KeyPollSeconds:       10,
+			MessageMaxByteCount:  256 * 1024,
+			IdleTimeoutSeconds:   300,
 		},
 		Edge: DnsEdgeSettings{
 			UdpReaderCount:    0,
 			RetryMilliseconds: 100,
 			DrainSeconds:      5,
+			WorkerCount:       64,
+			QueueCount:        1024,
 		},
 		Probe: DnsProbeSettings{
 			IntervalSeconds:        10,
@@ -571,6 +684,8 @@ func DefaultDnsSettings() *DnsSettings {
 			ReportTimeoutSeconds:   3,
 			SmtpPort:               25,
 			SmtpBannerMaxByteCount: 4 * 1024,
+			VerdictFreshSeconds:    30,
+			NameMaxByteCount:       253,
 		},
 		Feed: DnsFeedSettings{
 			RetryMinSeconds:      1,
@@ -595,6 +710,8 @@ func DefaultDnsSettings() *DnsSettings {
 			LbProxyReadTimeoutSeconds:    30,
 			RecordsRequestMaxByteCount:   1024 * 1024,
 			ChallengeRequestMaxByteCount: 16 * 1024,
+			EdgeReportFreshSeconds:       30,
+			EdgeReportKeepSeconds:        3600,
 		},
 		Keys: DnsKeySettings{
 			WindowSeconds:       14 * 24 * 3600,
@@ -754,6 +871,15 @@ func (self *DnsSettings) Validate() error {
 	if self.Edge.DrainSeconds < 0 {
 		return refuse("edge.drain_s is negative")
 	}
+	if self.Edge.WorkerCount <= 0 {
+		return refuse("edge.workers is not positive")
+	}
+	if self.Edge.QueueCount <= 0 {
+		return refuse("edge.queue is not positive")
+	}
+	if err := self.Signer.validate(); err != nil {
+		return refuse("signer: %v", err)
+	}
 	if err := self.Probe.validate(); err != nil {
 		return refuse("probe: %v", err)
 	}
@@ -858,6 +984,8 @@ func (self *DnsSigningSettings) validate() error {
 		return errors.New("lifetime_s does not exceed refresh_s plus jitter_s")
 	case self.CacheEntryCount <= 0:
 		return errors.New("cache_entries is not positive")
+	case self.DenialCacheEntryCount <= 0:
+		return errors.New("denial_cache_entries is not positive")
 	}
 	return nil
 }
@@ -887,6 +1015,10 @@ func (self *DnsProbeSettings) validate() error {
 		return fmt.Errorf("smtp_port %d is one of ports", self.SmtpPort)
 	case self.SmtpBannerMaxByteCount < dnsSmtpReplyLineMaxByteCount:
 		return fmt.Errorf("smtp_banner_bytes is below %d", dnsSmtpReplyLineMaxByteCount)
+	case self.VerdictFreshSeconds < self.IntervalSeconds:
+		return errors.New("verdict_fresh_s is below interval_s")
+	case self.NameMaxByteCount < 1:
+		return errors.New("the name bound is below 1")
 	}
 	for index, port := range self.Ports {
 		if port < 1 || 65535 < port {
@@ -966,6 +1098,10 @@ func (self *DnsApiSettings) validate() error {
 		return errors.New("store_timeout_s is not positive")
 	case self.DrainSeconds < 0:
 		return errors.New("drain_s is negative")
+	case self.EdgeReportFreshSeconds <= 0:
+		return errors.New("edge_report_fresh_s is not positive")
+	case self.EdgeReportKeepSeconds <= self.EdgeReportFreshSeconds:
+		return errors.New("edge_report_keep_s is not above edge_report_fresh_s")
 	}
 	return nil
 }
@@ -992,6 +1128,7 @@ func (self *DnsTtlSettings) validate() error {
 		{name: "user", ttl: self.User},
 		{name: "soa_minimum", ttl: self.SoaMinimum},
 		{name: "ns", ttl: self.Ns},
+		{name: "ns_host", ttl: self.NsHost},
 		{name: "ptr", ttl: self.Ptr},
 	}
 	for _, namedTtl := range namedTtls {

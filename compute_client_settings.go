@@ -67,6 +67,10 @@ type ComputeClientSettings struct {
 	// The most rows one answer of the charges, statement or spend routes may hold before the client refuses it
 	// whole: 10,000, past a month's day rows for a busy network, so a broken answer cannot fill memory.
 	AnswerMaxRowCount int
+	// The longest web search clause text the terms route may answer, in bytes, before the client refuses the answer
+	// whole (BAL-M13-03): 64 KiB, past a clause of terms carrying another company's, so a broken answer reaches no
+	// terminal or screen unbounded.
+	TermsTextMaxByteCount int
 
 	// The Harness's failure choice "raise the budget" (DESIGN-COMPUTE §7.4) files kind 21 at this many times the
 	// agent's cap for the period that ran out: 2, which the person approves or not as the card shows it. A reading:
@@ -95,6 +99,7 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		ChargesPageRowCount:        100,
 		CursorMaxByteCount:         256,
 		AnswerMaxRowCount:          10000,
+		TermsTextMaxByteCount:      64 * 1024,
 		BudgetRaiseCapMultiple:     2,
 	}
 }

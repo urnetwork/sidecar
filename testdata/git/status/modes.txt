@@ -1,0 +1,7 @@
+# an executable bit set, and a file turned into a link
+write run.sh "#!/bin/sh\n"
+write data.txt "data\n"
+git add -A
+git commit -q -m first
+chmod run.sh 755
+link data.txt run.sh

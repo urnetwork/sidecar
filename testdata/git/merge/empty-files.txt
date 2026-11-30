@@ -1,0 +1,14 @@
+# empty files: one gaining content, one emptied, one added empty
+write e.txt ""
+write f.txt "x\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write e.txt "now something\n"
+write f.txt ""
+git add -A
+git commit -q -m theirs
+git switch -q main
+write g.txt ""
+git add -A
+git commit -q -m ours

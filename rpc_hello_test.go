@@ -4,7 +4,8 @@
 // gates, the identity check's refusals one at a time beside a twin that passes, the pin's first use
 // surviving a restart, generations, the floor, feature bits, two Hellos crossing, and a fresh Hello run on a
 // HelloResult nothing awaited from a peer this side holds no Hello with, one between such HelloResults that come
-// together. A pair delivers
+// together, and a HelloResult waiting for a session connect has not yet established, within its Hello's timeout_ms
+// and a bound a peer, ending with its dispatcher (QD-1464). A pair delivers
 // each side's sends to the other's inline handler as connect would, under the C15 key its binding
 // names, on clocks the test moves.
 
@@ -20,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -196,6 +198,102 @@ type testRpcSide struct {
 	// what the dispatcher subscribed to connect's notice that a peer lost its session with this client, which a test
 	// calls as connect would (rpc_peer_session.go)
 	peerSessionLost func(peerId connect.Id)
+	// sessions to peers that connect has not established for sending, each holding this side's sends to its peer as
+	// connect's Required gate would (testRpcPendingSession)
+	pendingSessions map[connect.Id]*testRpcPendingSession
+	// this side's sends go to its own Required client, which has no route, rather than to the other sides, so connect's
+	// gate holds each, as for a peer no session to ever establishes
+	throughConnect bool
+}
+
+// The session one side's sends to a peer ride while connect has not established it for sending, as connect's Required
+// gate holds it (QD-1464): a send with zero wait is refused ErrEncryptionRequiredNotEstablished at once, and one with a
+// wait waits on the side's clock until the session is established, the wait's timeout passes or the ctx connect.Ctx
+// gave it ends, which a waiting send must carry. Each send's timeout is reported as it reaches the gate.
+type testRpcPendingSession struct {
+	t     testing.TB
+	clock *testEnvelopeClock
+	// closed once the session is established, after which every send passes
+	established   chan struct{}
+	establishOnce sync.Once
+	// each send's timeout as it reaches the gate, a waiting one's once its wait is set on the clock
+	sends chan time.Duration
+}
+
+// connect's error for a send whose ctx ended while it waited, which connect gives with no type.
+var errTestRpcSendDone = errors.New("Done.")
+
+// Holds every send of this side's to peerId at a session not yet established, until the test establishes it.
+func (self *testRpcSide) holdSession(peerId connect.Id) *testRpcPendingSession {
+	session := &testRpcPendingSession{
+		t:           self.pair.t,
+		clock:       self.clock,
+		established: make(chan struct{}),
+		sends:       make(chan time.Duration, 64),
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.pendingSessions == nil {
+		self.pendingSessions = map[connect.Id]*testRpcPendingSession{}
+	}
+	self.pendingSessions[peerId] = session
+	return session
+}
+
+// Has this side's sends go to its own Required client from now on (throughConnect).
+func (self *testRpcSide) sendThroughConnect() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.throughConnect = true
+}
+
+// Establishes the session: a send waiting at it passes, and so does every later one.
+func (self *testRpcPendingSession) establish() {
+	self.establishOnce.Do(func() {
+		close(self.established)
+	})
+}
+
+// Holds one send at the gate, answering whether it was refused, with the error connect would give.
+func (self *testRpcPendingSession) gate(timeout time.Duration, opts []any) (refused bool, err error) {
+	select {
+	case <-self.established:
+		self.sends <- timeout
+		return false, nil
+	default:
+	}
+	if timeout <= 0 {
+		self.sends <- timeout
+		return true, connect.ErrEncryptionRequiredNotEstablished
+	}
+	ctx := testConnectCtxOf(opts)
+	if ctx == nil {
+		self.t.Errorf("a send waiting %s carries no ctx that ends its wait", timeout)
+		self.sends <- timeout
+		return true, connect.ErrEncryptionRequiredNotEstablished
+	}
+	expired := self.clock.After(timeout)
+	self.sends <- timeout
+	select {
+	case <-self.established:
+		return false, nil
+	case <-expired:
+		return true, connect.ErrEncryptionRequiredNotEstablished
+	case <-ctx.Done():
+		return true, errTestRpcSendDone
+	}
+}
+
+// The ctx a connect.Ctx among a send's options carries, which ends connect's wait, or nil for none.
+func testConnectCtxOf(opts []any) context.Context {
+	ctxType := reflect.TypeOf(connect.Ctx(context.Background()))
+	for _, opt := range opts {
+		if reflect.TypeOf(opt) == ctxType {
+			ctx, _ := reflect.ValueOf(opt).Field(0).Interface().(context.Context)
+			return ctx
+		}
+	}
+	return nil
 }
 
 // The side's identity for a new side: fresh seeds and ids.
@@ -425,11 +523,28 @@ func (self *testRpcSide) setContractClass(class connectprotocol.ContractClass) {
 	self.contractClass = class
 }
 
-// The side's send: refuses while refuseCount lasts, else records the envelope and hands a copy to the
+// The side's send: to its own client once it sends through connect; held at a pending session to the side it
+// names, which may refuse it; refused while refuseCount lasts; else it records the envelope and hands a copy to the
 // side it names, through the pair's deliver hook.
 func (self *testRpcSide) send(destinationId connect.Id, envelope *protocol.Envelope, ack connect.AckFunction, timeout time.Duration, opts ...any) (bool, error) {
 	if self.onSend != nil {
 		self.onSend(envelope, destinationId)
+	}
+	var session *testRpcPendingSession
+	throughConnect := false
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		session = self.pendingSessions[destinationId]
+		throughConnect = self.throughConnect
+	}()
+	if throughConnect {
+		return self.subprotocol.connectSend(destinationId, envelope, ack, timeout, opts...)
+	}
+	if session != nil {
+		if refused, err := session.gate(timeout, opts); refused {
+			return false, err
+		}
 	}
 	refused := false
 	func() {
@@ -1094,5 +1209,195 @@ func TestUnaskedHelloResultsTogetherStartOneFreshHello(t *testing.T) {
 	}
 	if _, ok := caller.subprotocol.PeerIdentity(Id(restarted.clientId)); !ok {
 		t.Error("no Hello stands with the restarted callee")
+	}
+}
+
+// A Hello from from, under requestId and timeoutMs, delivered to to's inline handler as from's send would deliver it.
+func testDeliverHello(t testing.TB, from *testRpcSide, to *testRpcSide, requestId uint64, timeoutMs uint32) {
+	t.Helper()
+	body, err := proto.Marshal(from.subprotocol.ownHelloFields(to.clientId).hello())
+	if err != nil {
+		t.Fatal(err)
+	}
+	to.subprotocol.receive(connect.SourceId(from.clientId), &protocol.Envelope{
+		Version:   WireVersionMajor,
+		Type:      uint32(protocol.MessageType_HELLO),
+		RequestId: requestId,
+		TimeoutMs: timeoutMs,
+		Body:      body,
+	}, from.peerTo(to))
+}
+
+// Keeps side's HelloResults from the sides they name: those sides sent no Hello of their own to read them by, so each
+// would start a fresh Hello on it (QD-1197), traffic the test does not count.
+func testHoldHelloResults(side *testRpcSide) {
+	side.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+		if from == side && envelope.Type == uint32(protocol.MessageType_HELLO_RESULT) {
+			return nil
+		}
+		return envelope
+	})
+}
+
+// The initiator's Hello reaches a responder whose session back to it connect has not yet established for sending, as
+// when the Hello arrives on a session still being set up: connect refuses a send with zero wait there (QD-1464). The
+// responder's HelloResult waits for connect on a goroutine of its own, with the Hello's timeout_ms as connect's timeout,
+// and goes once the session is established, though just inside that timeout, so the initiator's Hello verifies and both
+// gates open. Before, it went with zero wait like every other reply, was dropped, and the initiator waited out its whole
+// Hello, on a fake clock nothing moves for good: the stall FS-17's exchanges caught under load.
+func TestHelloResultWaitsForItsSession(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	b := pair.add(nil, nil)
+	session := b.holdSession(a.clientId)
+	errs := make(chan error, 1)
+	go func() {
+		errs <- a.subprotocol.EnsureHello(context.Background(), Id(b.clientId))
+	}()
+	timeout := testAwait(t, session.sends, "send of the HelloResult")
+	hello := testFirstSent(a.sent(), protocol.MessageType_HELLO)
+	if want := time.Duration(hello.TimeoutMs) * time.Millisecond; timeout != want || want != a.settings.DefaultCallTimeout {
+		t.Fatalf("the HelloResult waits %s for connect, its Hello's timeout_ms %s", timeout, want)
+	}
+	b.clock.Advance(timeout - time.Millisecond)
+	session.establish()
+	if err := testAwait(t, errs, "end to the initiator's Hello"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.subprotocol.peerVerified(b.clientId) || !b.subprotocol.peerVerified(a.clientId) {
+		t.Errorf("the gates did not both open")
+	}
+	// b runs no handler but the HelloResult's goroutine, so once it ends every count below is final
+	b.subprotocol.handlers.Wait()
+	stats := b.subprotocol.Stats()
+	if stats.ReplySentCount != 1 || stats.ReplyFailedCount != 0 {
+		t.Errorf("%d replies sent, %d failed, want the HelloResult sent", stats.ReplySentCount, stats.ReplyFailedCount)
+	}
+	if waited, unwaited := b.subprotocol.stats.helloResultWaitCount.Load(), b.subprotocol.stats.helloResultUnwaitedCount.Load(); waited != 1 || unwaited != 0 {
+		t.Errorf("%d HelloResults waited and %d went with zero wait, want 1 and 0", waited, unwaited)
+	}
+}
+
+// A HelloResult whose session connect still has not established when its Hello's timeout_ms has passed, here the
+// Hello's own 2 s rather than the default, is dropped there, and the failed reply shows in Stats; nothing reaches the
+// initiator. Its wait ended, the peer's next HelloResult waits again.
+func TestHelloResultDroppedAtItsHellosTimeout(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	b := pair.add(nil, nil)
+	testHoldHelloResults(b)
+	session := b.holdSession(a.clientId)
+	testDeliverHello(t, a, b, newRequestId(), 2000)
+	if timeout := testAwait(t, session.sends, "send of the HelloResult"); timeout != 2*time.Second {
+		t.Fatalf("the HelloResult waits %s for connect, its Hello's timeout_ms 2s", timeout)
+	}
+	b.clock.Advance(2 * time.Second)
+	// b runs no handler but the HelloResult's goroutines, so once they end every count below is final
+	b.subprotocol.handlers.Wait()
+	stats := b.subprotocol.Stats()
+	if stats.ReplyFailedCount != 1 || stats.ReplySentCount != 0 {
+		t.Errorf("%d replies failed, %d sent, want the HelloResult failed", stats.ReplyFailedCount, stats.ReplySentCount)
+	}
+	if results := testSentOfType(b, protocol.MessageType_HELLO_RESULT); len(results) != 0 {
+		t.Errorf("%d HelloResults went", len(results))
+	}
+
+	// the dropped HelloResult's wait no longer counts toward the peer's bound
+	testDeliverHello(t, a, b, newRequestId(), 15000)
+	if timeout := testAwait(t, session.sends, "send of the next HelloResult"); timeout != 15*time.Second {
+		t.Fatalf("the next HelloResult waits %s for connect, want its Hello's 15s", timeout)
+	}
+	session.establish()
+	b.subprotocol.handlers.Wait()
+	if waited, unwaited := b.subprotocol.stats.helloResultWaitCount.Load(), b.subprotocol.stats.helloResultUnwaitedCount.Load(); waited != 2 || unwaited != 0 {
+		t.Errorf("%d HelloResults waited and %d went with zero wait, want 2 and 0", waited, unwaited)
+	}
+	if stats := b.subprotocol.Stats(); stats.ReplyFailedCount != 1 || stats.ReplySentCount != 1 {
+		t.Errorf("%d replies failed, %d sent, want the first failed and the next sent", stats.ReplyFailedCount, stats.ReplySentCount)
+	}
+}
+
+// HelloResults waiting on one peer's session are held to HelloResultPeerWaitCount: one Hello past the bound has its
+// HelloResult go with zero wait, as every other reply does, and connect refuses it while the session is not
+// established, a failed reply. Another peer's HelloResult waits beside them, the bound being each peer's, and the
+// waiting ones go once their sessions are established.
+func TestHelloResultWaitsAreHeldToAPeersBound(t *testing.T) {
+	for _, bound := range []int{1, 2} {
+		pair := newTestRpcPair(t)
+		a := pair.add(nil, nil)
+		c := pair.add(nil, nil)
+		b := pair.add(nil, func(settings *SidecarProtocolSettings) {
+			settings.HelloResultPeerWaitCount = bound
+		})
+		testHoldHelloResults(b)
+		sessionA := b.holdSession(a.clientId)
+		sessionC := b.holdSession(c.clientId)
+		for range bound + 1 {
+			testDeliverHello(t, a, b, newRequestId(), 15000)
+		}
+		// the waiting goroutines and the reply queue's sender reach the gate in either order
+		timeouts := []time.Duration{}
+		for range bound + 1 {
+			timeouts = append(timeouts, testAwait(t, sessionA.sends, "send of a HelloResult"))
+		}
+		slices.Sort(timeouts)
+		want := []time.Duration{0}
+		for range bound {
+			want = append(want, 15*time.Second)
+		}
+		if !slices.Equal(timeouts, want) {
+			t.Errorf("bound %d: a's HelloResults wait %v, want %v", bound, timeouts, want)
+		}
+		testDeliverHello(t, c, b, newRequestId(), 15000)
+		if timeout := testAwait(t, sessionC.sends, "send of c's HelloResult"); timeout != 15*time.Second {
+			t.Errorf("bound %d: another peer's HelloResult waits %s, want 15s", bound, timeout)
+		}
+
+		sessionA.establish()
+		sessionC.establish()
+		b.subprotocol.handlers.Wait()
+		// the sender, which counted the refusal past the bound, has ended once Close returns
+		b.subprotocol.Close()
+		stats := b.subprotocol.Stats()
+		if stats.ReplyFailedCount != 1 || stats.ReplySentCount != uint64(bound)+1 {
+			t.Errorf("bound %d: %d replies failed and %d sent, want 1 and %d", bound, stats.ReplyFailedCount, stats.ReplySentCount, bound+1)
+		}
+		if waited, unwaited := b.subprotocol.stats.helloResultWaitCount.Load(), b.subprotocol.stats.helloResultUnwaitedCount.Load(); waited != uint64(bound)+1 || unwaited != 1 {
+			t.Errorf("bound %d: %d HelloResults waited and %d went with zero wait, want %d and 1", bound, waited, unwaited, bound+1)
+		}
+		if results := testSentOfType(b, protocol.MessageType_HELLO_RESULT); len(results) != bound+1 {
+			t.Errorf("bound %d: %d HelloResults went, want %d", bound, len(results), bound+1)
+		}
+	}
+}
+
+// A HelloResult waiting for connect ends with its dispatcher. The responder's sends here go to its own Required client,
+// which has no route, so connect's gate holds the HelloResult for the whole of its Hello's 55 s; the responder's Close,
+// which joins the goroutine, returns at once, as connect.Ctx carries the dispatcher's ctx into connect's wait, and the
+// HelloResult counts as a failed reply. Without that ctx, Close would wait out connect's 55 s, past this test's wait.
+func TestHelloResultWaitEndsWithItsDispatcher(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	b := pair.add(nil, nil)
+	sending := make(chan struct{}, 1)
+	b.onSend = func(envelope *protocol.Envelope, destinationId connect.Id) {
+		if envelope.Type == uint32(protocol.MessageType_HELLO_RESULT) {
+			sending <- struct{}{}
+		}
+	}
+	b.sendThroughConnect()
+	testDeliverHello(t, a, b, newRequestId(), uint32(MaxCallTimeout/time.Millisecond))
+	testAwait(t, sending, "send of the HelloResult")
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		b.subprotocol.Close()
+	}()
+	testAwait(t, closed, "return from the responder's Close")
+	if failed := b.subprotocol.Stats().ReplyFailedCount; failed != 1 {
+		t.Errorf("%d replies failed, want the HelloResult", failed)
+	}
+	if waited := b.subprotocol.stats.helloResultWaitCount.Load(); waited != 1 {
+		t.Errorf("%d HelloResults waited, want 1", waited)
 	}
 }

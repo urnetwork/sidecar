@@ -1,0 +1,35 @@
+{
+  "comment": [
+    "DESIGN-COMPUTE §6.6's settlement tag (INFER-M12-04): each epoch's key is HMAC-SHA256 of the vault key over",
+    "urnetwork-sidecar-v1/compute-settlement-key and the epoch's 8 bytes big-endian, the epoch the Unix time over the",
+    "rotation; the tag is HMAC-SHA256 of the epoch's key over urnetwork-sidecar-v1/compute-settlement-tag, the 16-byte",
+    "operation key, the 32-byte body hash, the nonce's 8 bytes big-endian and K_P's public key. Computed with Python's",
+    "hmac, apart from crypto/hmac. The keys are synthetic test values."
+  ],
+  "vault_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "rotation_seconds": 2592000,
+  "vectors": [
+    {
+      "name": "first",
+      "unix_seconds": 1764460800,
+      "epoch": 680,
+      "epoch_key": "63f1862542c229fba736ee38914969b694165514f48c706057aefcef3e3ad804",
+      "op_key": "101112131415161718191a1b1c1d1e1f",
+      "body_sha256": "548f58d1c36c715b44f0863472074a97c448d5b8d18164b92adf55592b127f86",
+      "nonce": 1764460800123456789,
+      "hotkey_public_key": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "tag": "2b0ec0da9bfa7cf3bfd063d82899c060f2398c34ee25ebfab7f9eb164e50b34b"
+    },
+    {
+      "name": "epoch-boundary",
+      "unix_seconds": 1767052800,
+      "epoch": 681,
+      "epoch_key": "b8846de555ee430d8b15212d194d9635d29617bf19299c49c0de1baf07c44318",
+      "op_key": "ffffffffffffffffffffffffffffffff",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nonce": 1767052800000000001,
+      "hotkey_public_key": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "tag": "9613fb47113f041c74cce248aec237e31e5f96464c6dccfeb698264c832e7999"
+    }
+  ]
+}

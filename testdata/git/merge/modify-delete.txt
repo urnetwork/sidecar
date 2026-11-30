@@ -1,0 +1,17 @@
+# a file ours changes and theirs deletes, and one theirs changes and ours deletes
+write mine.txt "one\ntwo\n"
+write theirs.txt "keep\n"
+write gone.txt "both delete\n"
+write untouched.txt "u\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+git rm -q mine.txt gone.txt
+write theirs.txt "keep, theirs\n"
+git add -A
+git commit -q -m theirs
+git switch -q main
+write mine.txt "one\nTWO\n"
+git rm -q theirs.txt gone.txt
+git add -A
+git commit -q -m ours

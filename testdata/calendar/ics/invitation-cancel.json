@@ -1,0 +1,20 @@
+{
+  "method": "CANCEL",
+  "events": [
+    {
+      "uid": "planning@calendar.example",
+      "title": "Quarterly planning",
+      "start": "2026-03-16T15:00:00-05:00",
+      "end": "2026-03-16T16:00:00-05:00",
+      "zone": "America/Chicago",
+      "status": "CANCELLED",
+      "recurrence_id": "2026-03-16T15:00:00-05:00",
+      "organizer": " \u003calex@calendar.example\u003e",
+      "attendees": [
+        "person@mail.example "
+      ],
+      "own_answer": "needs-action",
+      "sequence": 2
+    }
+  ]
+}

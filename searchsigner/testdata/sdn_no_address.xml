@@ -1,0 +1,30 @@
+<?xml version="1.0" standalone="yes"?>
+<!-- A synthetic SDN list in the shape of OFAC's classic SDN.XML that lists no address an EVM key derives: one entry
+     with a passport and a Bitcoin address alone, which the screen refuses as yielding no address (SRCH-M13-05). Every
+     name, number and address here is made up. -->
+<sdnList>
+  <publshInformation>
+    <Publish_Date>11/27/2026</Publish_Date>
+    <Record_Count>1</Record_Count>
+  </publshInformation>
+  <sdnEntry>
+    <uid>90101</uid>
+    <lastName>EXAMPLE TRADING TWO</lastName>
+    <sdnType>Entity</sdnType>
+    <programList>
+      <program>EXAMPLE1</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>91101</uid>
+        <idType>Passport</idType>
+        <idNumber>X0000001</idNumber>
+      </id>
+      <id>
+        <uid>91102</uid>
+        <idType>Digital Currency Address - XBT</idType>
+        <idNumber>bc1qexampleexampleexampleexampleexample11</idNumber>
+      </id>
+    </idList>
+  </sdnEntry>
+</sdnList>

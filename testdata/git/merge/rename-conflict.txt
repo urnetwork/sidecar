@@ -1,0 +1,12 @@
+# ours renames and changes a line theirs changes too: markers at the renamed path, each label naming its path
+write old.txt "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write old.txt "1\n2\n3\n4\n5\nsix, theirs\n7\n8\n9\n10\n11\n12\n"
+git commit -q -a -m theirs
+git switch -q main
+git mv old.txt new.txt
+write new.txt "1\n2\n3\n4\n5\nsix, ours\n7\n8\n9\n10\n11\n12\n"
+git add -A
+git commit -q -m ours

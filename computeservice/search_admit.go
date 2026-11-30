@@ -40,10 +40,10 @@
 // pass through as bytes. No line is written per authorization (the route is NoLog): urnetwork_compute_search_
 // authorizations_total{outcome} and the guard's per-route counters count them (§14.2's Logs, IC-13).
 //
-// Until their parts land, each seam fails closed: the ledger's search hold path (BAL-M13-02) refuses, so every search
-// answers capacity; the clause's projection flag (BAL-M13-03) reads not accepted, so every search answers search_off;
-// with no signer client (SRCH-M13-03's signer and the block's vault file) or no {cmpa} instance and its persistence
-// reader (CSRV's host), every search answers capacity.
+// Until their parts land, each seam fails closed: with no web search clause published (G-SRCH-parallel), no network
+// has accepted one, so every search answers search_off; with no signer client (SRCH-M13-03's signer and the block's
+// vault file) or no {cmpa} instance and its persistence reader (CSRV's host), every search answers capacity. A ledger
+// that cannot reach its stores answers unavailable at the clause and capacity at the hold.
 
 package computeservice
 
@@ -117,6 +117,8 @@ type ComputeSearchAdmission struct {
 	outcomes *computeSearchOutcomeCounts
 	suspend  *ComputeSearchSuspend
 	reports  *ComputeSearchReportLoop
+	// the devices that sent their daily outcomes today, on this instance (search_outcomes.go)
+	outcomeReports *computeSearchOutcomeReports
 
 	authorizations sidecar.MetricsCounter
 
@@ -160,6 +162,7 @@ func newComputeSearchAdmission(engine *ComputeEngine) *ComputeSearchAdmission {
 		authorizations: engine.host.Metrics.Counter("urnetwork_compute_search_authorizations_total", "search authorizations by outcome, across all networks", "outcome"),
 	}
 	self.limits = &computeSearchLimits{engine: engine, settings: settings, ledger: self.ledger}
+	self.outcomeReports = &computeSearchOutcomeReports{settings: settings}
 	self.suspend = newComputeSearchSuspend(engine, settings, self.flagStore)
 	self.signer = engine.deps.SearchSigner
 	if self.signer == nil {

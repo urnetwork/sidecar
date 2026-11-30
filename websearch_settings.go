@@ -96,6 +96,12 @@ type WebSearchSettings struct {
 	// The device's check of kind-6 charges (§21.8's Check, SRCH-M13-12): hourly, over the last 72 hours.
 	ChargeCheckInterval time.Duration
 	ChargeCheckReach    time.Duration
+	// What one check reads at most (SRCH-M13-12): 64 pages of charges, past 72 hours of an agent's 30 a minute at api's
+	// page; 256 pages of the record's tool entries; and 128 Harness runs' sessions opened for their stubs. Past any of
+	// them the rest goes unread, and a charge whose minute the record could not be read for is left undisputed.
+	ChargeCheckChargePageMaxCount int
+	ChargeCheckRecordPageMaxCount int
+	ChargeCheckRunMaxCount        int
 
 	// §9.6's price rule as the device checks an offer against the catalog (§21.8): the compute markup, 6/5, and a
 	// search's retail step, $0.0001, the values the broker's ledger settings carry. A USDC unit is 1,000 nano-USD, its 6
@@ -157,8 +163,11 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 		OutcomesReportRetryInterval: time.Hour,
 		OutcomeLogMaxByteCount:      4 * 1024,
 
-		ChargeCheckInterval: time.Hour,
-		ChargeCheckReach:    72 * time.Hour,
+		ChargeCheckInterval:           time.Hour,
+		ChargeCheckReach:              72 * time.Hour,
+		ChargeCheckChargePageMaxCount: 64,
+		ChargeCheckRecordPageMaxCount: 256,
+		ChargeCheckRunMaxCount:        128,
 
 		MarkupNumerator:        6,
 		MarkupDenominator:      5,

@@ -1,0 +1,28 @@
+{
+  "final_url": "https://notes.example/feed.rss",
+  "content_type": "application/rss+xml",
+  "sniffed_type": "text/xml",
+  "title": "Field Notes \u0026 Letters",
+  "description": "Notes from a small garden.",
+  "language": "en-gb",
+  "canonical": "https://notes.example/",
+  "text": "# Field Notes \u0026 Letters\n\n- [Tending a Winter Garden](https://notes.example/garden/winter) (2026-01-15T09:00:00Z)\n- [Saving seeds](https://notes.example/garden/seeds) (2026-01-05T18:30:00Z)\n- [An undated note](https://notes.example/notes/undated)",
+  "total_chars": 245,
+  "links": [
+    {
+      "text": "Tending a Winter Garden",
+      "url": "https://notes.example/garden/winter",
+      "date": "2026-01-15T09:00:00Z"
+    },
+    {
+      "text": "Saving seeds",
+      "url": "https://notes.example/garden/seeds",
+      "date": "2026-01-05T18:30:00Z"
+    },
+    {
+      "text": "An undated note",
+      "url": "https://notes.example/notes/undated"
+    }
+  ],
+  "render": "static"
+}

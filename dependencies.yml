@@ -69,9 +69,8 @@ modules:
     leg: [client, cli]
   - module: github.com/emersion/go-ical
     spdx: MIT
-    reason: calendars' iCalendar parsing and writing (DESIGN-COMPUTE §23.7, Appendix D), at its newest pseudo-version, v0.0.0-20261112170022-46c5b53a1723, as no release is tagged; read from its LICENSE (CARCH-M11-02)
+    reason: calendars' iCalendar parsing and writing (DESIGN-COMPUTE §23.7, Appendix D), at its newest pseudo-version, v0.0.0-20261112170022-46c5b53a1723, as no release is tagged; read from its LICENSE (CARCH-M11-02); linked by calendar_ical.go (MAILCAL-M13-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/emersion/go-imap/v2
     spdx: MIT
     reason: MAIL-M8-07's IMAP server, its imapserver behind the daemon's thin seam, and its imapclient as the stock client of the server's tests (§15.7, D-MAIL-11, I-17), at v2.0.0-beta.9, a pre-release, since v2 has only pre-release tags and this was the newest when MAIL-M8-07 began (QD-470); read from its LICENSE
@@ -356,9 +355,8 @@ modules:
     leg: [test]
   - module: github.com/teambition/rrule-go
     spdx: MIT
-    reason: through go-ical, whose RecurrenceSet imports it, at v1.8.2 as go-ical requires it; calendars expand recurrences through the copy MAILCAL-M13-02 vendors under third_party (DESIGN-COMPUTE §23.7, Appendix D); read from its LICENSE (CARCH-M11-02)
+    reason: through go-ical, whose RecurrenceSet imports it, at v1.8.2 as go-ical requires it; calendars expand recurrences with it behind calendar_recurrence.go's guards, its copy in third_party/rrule-go becoming the build's once every module replaces it (mailcal-m13-01-rrule-go-vendoring, QD-1469) (DESIGN-COMPUTE §23.7, Appendix D); read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/theodorsm/covert-dtls
     spdx: MIT
     reason: connect's DTLS fingerprints

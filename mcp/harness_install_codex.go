@@ -66,7 +66,7 @@ func (self *codexInstallAdapter) files(home string, projectDirectory string) []*
 	directory := self.directory(home, projectDirectory)
 	mode := harnessFileMode(projectDirectory)
 	return []*harnessFile{
-		{path: filepath.Join(directory, "config.toml"), mode: mode, kind: &codexConfigFile{}},
+		{path: filepath.Join(directory, "config.toml"), mode: mode, kind: &codexConfigFile{home: home}},
 		{path: filepath.Join(directory, "hooks.json"), mode: mode, kind: &harnessHooksFile{events: codexHookEvents}},
 	}
 }
@@ -82,8 +82,12 @@ func (self *codexInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile
 	}
 }
 
-// Codex's config.toml: mcp_servers.ur's tables, and an earlier install's exporter table, which the install removes.
-type codexConfigFile struct{}
+// Codex's config.toml: mcp_servers.ur's tables, an earlier install's exporter table, which the install removes, and
+// with the gateway's --default its root keys and provider tables (harness_install_gateway_codex.go).
+type codexConfigFile struct {
+	// The person's home, whose ur-models.json the gateway's default names.
+	home string
+}
 
 // The table path of ur's MCP server.
 var codexServerKeys = []string{"mcp_servers", urMcpServerName}
@@ -100,8 +104,18 @@ const (
 	codexOtelProtocolJson     = "json"
 )
 
-// ur's server as one object: command, args, and tools.<tool>.approval_mode.
+// ur's server as one object: command, args, and tools.<tool>.approval_mode; with the gateway's default, beside the
+// default's root keys and provider tables.
 func (self *codexConfigFile) template(template *harnessTemplate) (any, error) {
+	server := self.server(template)
+	if codexGatewayDefaulted(template) {
+		return map[string]any{"server": server, "gateway_default": codexGatewayDefaultEntries(self.home, template)}, nil
+	}
+	return server, nil
+}
+
+// ur's server as one object.
+func (self *codexConfigFile) server(template *harnessTemplate) map[string]any {
 	tools := map[string]any{}
 	for _, tool := range template.outwardTools {
 		tools[tool] = map[string]any{"approval_mode": codexApprovalModePrompt}
@@ -110,7 +124,7 @@ func (self *codexConfigFile) template(template *harnessTemplate) (any, error) {
 	if 0 < len(tools) {
 		server["tools"] = tools
 	}
-	return server, nil
+	return server
 }
 
 // The template's block of server tables, each line ending in a newline, a blank line between tables.
@@ -337,7 +351,8 @@ func codexTablesEdit(content []byte, tables []*harnessTomlTable, keys []string, 
 	return &harnessEdit{start: table.start, end: table.end, text: text}, nil
 }
 
-// ur's server tables brought to the template's, then an earlier install's exporter table removed.
+// ur's server tables brought to the template's, then an earlier install's exporter table removed, then the gateway's
+// default where the template makes the gateway Codex's default.
 func (self *codexConfigFile) nextEdit(content []byte, template *harnessTemplate, maxDepth int) (*harnessEdit, error) {
 	document, err := harnessParseToml(content, maxDepth)
 	if err != nil {
@@ -347,18 +362,21 @@ func (self *codexConfigFile) nextEdit(content []byte, template *harnessTemplate,
 	if err != nil {
 		return nil, err
 	}
-	server, err := self.template(template)
-	if err != nil {
-		return nil, err
-	}
-	edit, err := codexTablesEdit(content, tables, codexServerKeys, self.block(template), server)
+	edit, err := codexTablesEdit(content, tables, codexServerKeys, self.block(template), self.server(template))
 	if edit != nil || err != nil {
 		return edit, err
 	}
-	return codexEarlierOtelEdit(content, document), nil
+	if edit := codexEarlierOtelEdit(content, document); edit != nil {
+		return edit, nil
+	}
+	if codexGatewayDefaulted(template) {
+		return codexGatewayDefaultEdit(content, document, self.home, template, maxDepth)
+	}
+	return nil, nil
 }
 
-// ur's server tables as one object, the template's shape: otel's tables are no part of what ur installs.
+// ur's server tables as one object, the template's shape: otel's tables are no part of what ur installs; with the
+// gateway's default, beside what the default's root keys and provider tables hold.
 func (self *codexConfigFile) extract(content []byte, template *harnessTemplate, maxDepth int) (any, error) {
 	document, err := harnessParseToml(content, maxDepth)
 	if err != nil {
@@ -368,7 +386,15 @@ func (self *codexConfigFile) extract(content []byte, template *harnessTemplate, 
 	if err != nil {
 		return nil, err
 	}
-	return codexOwnedEntries(tables, codexServerKeys)
+	server, err := codexOwnedEntries(tables, codexServerKeys)
+	if err != nil || !codexGatewayDefaulted(template) {
+		return server, err
+	}
+	found, err := codexGatewayDefaultFound(document, self.home, template)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"server": server, "gateway_default": found}, nil
 }
 
 // Codex's config names no hook: an outward tool's approval mode is ur's own table, which the seal covers.

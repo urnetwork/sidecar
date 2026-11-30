@@ -701,7 +701,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	if gateway != nil {
-		if err := startUrDaemonGateway(daemon, gateway, log); err != nil {
+		if err := startUrDaemonGateway(daemon, gateway, settings, log); err != nil {
 			daemon.Close()
 			return err
 		}
@@ -953,13 +953,20 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock).Install(mcpServer)
 	// §16.6's config check over the seals ur install-harness wrote (cmd_install_harness.go): a harness with none, or
 	// whose files no longer hold ur's entries, taints its runs
-	mcpServer.Binder().SetConfigCheck(mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
+	configCheck := mcp.HarnessConfigCheck(mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
 		StateDirectory: stateDirectory,
 		Executable:     urHarnessExecutable,
 		Ingest:         settings.Ingest,
 		// while a hosted network's record_required is set, a fail-open install reads changed (status_settings.go)
 		RecordRequired: func() bool { return urDaemonRecordRequired(daemon.Sidecars()) },
 	}).Check)
+	if gateway != nil {
+		// the gateway's harness settings kept in step with the models key, before each check (cmd_gateway_refresh.go)
+		refreshCtx, cancelRefresh := context.WithCancel(ctx)
+		defer cancelRefresh()
+		configCheck = urGatewayConfigCheck(refreshCtx, daemon, stateDirectory, settings, log, configCheck)
+	}
+	mcpServer.Binder().SetConfigCheck(configCheck)
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())

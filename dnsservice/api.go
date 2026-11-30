@@ -59,9 +59,10 @@ const dnsCredentialByteCount = 32
 type DnsCallerClass string
 
 const (
-	// ns1 and ns2: journal, snapshot, reload-diff and route-probes.
+	// every block's dnsedge, one bearer for the class (owner decision 810): journal, snapshot, reload-diff
+	// and route-probes.
 	DnsCallerEdge DnsCallerClass = "dnsedge"
-	// the site's monitor: canary and canary-report.
+	// the site's monitor: canary, canary-report, running-ns and edges.
 	DnsCallerMonitor DnsCallerClass = "monitor"
 	// the off-site monitor: canary-report alone.
 	DnsCallerMonitorOutside DnsCallerClass = "monitor_outside"
@@ -242,6 +243,11 @@ type DnsApiDeps struct {
 	KeyRecords DnsKeyRecordStore
 	// §8.10's receiver gate for POST /dns/key-record (DNS-M7-02). nil answers it 503.
 	KeyRecordGate DnsKeyRecordGate
+	// Every block's last report (api_edges.go; owner decisions 808, 810): POST route-probes keeps each block's,
+	// the feed names the interfaces edges on other hosts have failed, and GET edges lists them. A host gives
+	// SoaReader NewDnsReportedSoaReader over the same store. nil keeps no report, names no failed mark and
+	// answers GET edges 503, as before the reports.
+	EdgeReports DnsEdgeReportStore
 	// Lifecycle only. nil discards.
 	Log sidecar.Logger
 }
@@ -272,6 +278,8 @@ type DnsApi struct {
 	metrics  *dnsApiMetrics
 	handler  http.Handler
 	soa      *dnsSoaPoller
+	// The feed's failed marks, worked out at most once a round (api_edges.go).
+	edgeMarks *dnsEdgeMarkCache
 	// Whether every root's dns_root row was read at the last probe.
 	storesReachable *sidecar.MonitorValue[bool]
 	// Probes finished, each counted once the wait for the next is armed.
@@ -318,6 +326,7 @@ func NewDnsApi(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSett
 		clock:           clock,
 		log:             log,
 		metrics:         newDnsApiMetrics(host.Metrics),
+		edgeMarks:       newDnsEdgeMarkCache(),
 		storesReachable: sidecar.NewMonitorValue(false),
 		probeCount:      sidecar.NewMonitorValue(0),
 		holdCount:       sidecar.NewMonitorValue(0),
@@ -337,7 +346,7 @@ func NewDnsApi(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSett
 // Every route the block serves. A later task adds its own list here.
 func (self *DnsApi) routes() []*dnsApiRoute {
 	return slices.Concat(self.feedRoutes(), self.readyRoutes(), self.challengeRoutes(), self.canaryRoutes(), self.recordRoutes(),
-		self.reclaimRoutes(), self.keyRecordRoutes(), self.caaCanaryRoutes(), self.mapRoutes())
+		self.reclaimRoutes(), self.keyRecordRoutes(), self.caaCanaryRoutes(), self.mapRoutes(), self.edgeRoutes())
 }
 
 // The handler every route runs behind: the bearer's class, or a sidecar's service token for the record

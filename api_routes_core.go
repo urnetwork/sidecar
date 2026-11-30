@@ -165,6 +165,10 @@ type SidecarAuthClientArgs struct {
 	DeviceSpec string
 	// true unless the client provides egress (§20.8).
 	DeclaresNoEgress bool
+	// An egress window the sidecar's compute tools leave through (SidecarEgress; QD-1421, owner decision 797): a child
+	// of this sidecar's client with no no-egress claim, which api marks apart from a bridge window and whose JWT
+	// carries the mark, so its Public contracts pass. Never with DeclaresNoEgress or ForwardOnly.
+	EgressWindow bool
 	// §7.4's forwarding client F of this sidecar (owner decision 197; DESIGN-DETAILS 4.2.6's S5): a child of its own
 	// client, kept for life and inherited by F's children, whose tokens pass only §7.4's forwarding allowlist.
 	ForwardOnly bool
@@ -184,6 +188,7 @@ type sidecarAuthClientWire struct {
 	StrictExp        bool   `json:"strict_exp"`
 	ForwardOnly      bool   `json:"forward_only,omitempty"`
 	ClientPublicKey  []byte `json:"client_public_key,omitempty"`
+	EgressWindow     bool   `json:"egress_window,omitempty"`
 }
 
 // What POST /network/auth-client answers.
@@ -199,6 +204,8 @@ type SidecarAuthClientResult struct {
 	StrictExp        bool
 	DeclaresNoEgress bool
 	ForwardOnly      bool
+	// The egress window mark (QD-1421), which a sidecar's egress keeps nothing of a window without.
+	EgressWindow bool
 	// An ephemeral mint's close capability (§7.7), else empty.
 	Close string
 }
@@ -221,6 +228,7 @@ type sidecarAuthClientReply struct {
 	StrictExp        bool                   `json:"strict_exp"`
 	DeclaresNoEgress bool                   `json:"declares_no_egress"`
 	ForwardOnly      bool                   `json:"forward_only"`
+	EgressWindow     bool                   `json:"egress_window"`
 	Close            string                 `json:"close"`
 	Error            *sidecarApiResultError `json:"error"`
 }
@@ -231,7 +239,7 @@ type sidecarAuthClientReply struct {
 // and code upgrade_required or client_limit_exceeded.
 func (self *SidecarApi) AuthClient(ctx context.Context, args *SidecarAuthClientArgs) (*SidecarAuthClientResult, error) {
 	route := "POST /network/auth-client"
-	if args == nil {
+	if args == nil || (args.EgressWindow && (args.DeclaresNoEgress || args.ForwardOnly)) {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}
 	reply := &sidecarAuthClientReply{}
@@ -252,6 +260,7 @@ func (self *SidecarApi) AuthClient(ctx context.Context, args *SidecarAuthClientA
 		StrictExp:        true,
 		ForwardOnly:      args.ForwardOnly,
 		ClientPublicKey:  args.ClientPublicKey,
+		EgressWindow:     args.EgressWindow,
 	}, reply)
 	if err != nil {
 		return nil, err
@@ -272,6 +281,7 @@ func (self *SidecarApi) AuthClient(ctx context.Context, args *SidecarAuthClientA
 		StrictExp:        reply.StrictExp,
 		DeclaresNoEgress: reply.DeclaresNoEgress,
 		ForwardOnly:      reply.ForwardOnly,
+		EgressWindow:     reply.EgressWindow,
 		Close:            reply.Close,
 	}
 	if reply.ClientId != nil {

@@ -25,6 +25,12 @@ type SidecarProtocolSettings struct {
 	// left them at, so a Hello from one gets no second catch-up until the state moves and a peer cannot
 	// make every Hello cost a follow of the log: 1,024, the oldest forgotten past it (rpc_admission.go).
 	HelloUnknownPeerCount int
+	// HelloResults to one peer that may wait at once for connect to take them (QD-1464): 1, as a peer's unasked
+	// HelloResults start at most one fresh Hello at a time. Each waits on a goroutine of its own, for what is left of
+	// its Hello's timeout_ms, since the session it rides back is the one its Hello just arrived on, which may still be
+	// being established; past this, a HelloResult goes with zero wait, as the dispatcher's other replies do
+	// (rpc_hello.go).
+	HelloResultPeerWaitCount int
 	// How long a call waits before it sends again a request connect refused before the call's deadline,
 	// keeping its request_id (§6.6's failure rule): 250 ms, so a refusal that clears quickly costs little
 	// and one that does not costs a few sends a call.
@@ -128,6 +134,7 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		HelloCacheTimeout:                10 * time.Minute,
 		DefaultCallTimeout:               15 * time.Second,
 		HelloUnknownPeerCount:            1024,
+		HelloResultPeerWaitCount:         1,
 		CallSendRetryInterval:            250 * time.Millisecond,
 		PeerQueueMessageCount:            64,
 		ReassemblyMaxBodyByteCount:       256 * 1024,

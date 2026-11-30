@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+<channel>
+<title>The Synthetic Gazette</title>
+<link>https://site.example/</link>
+<description>Fixture news.</description>
+<item><title>Tide pools after the storm</title><link>https://site.example/</link><pubDate>Fri, 02 Jan 2026 03:04:05 GMT</pubDate></item>
+<item><title>Transect counts</title><link>https://site.example/corpus/tables.html</link><pubDate>Thu, 01 Jan 2026 03:04:05 GMT</pubDate></item>
+</channel>
+</rss>

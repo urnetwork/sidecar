@@ -174,6 +174,8 @@ type PrivacyCapture struct {
 	matcherNeedleCount int
 	// forms the scanner leaves out, which only the self-test's mutants set (leak_test.go)
 	withoutForms []string
+	// The forwarding scenario verifies an intended six-digit confirmation code as an application value.
+	mailForwardCode bool
 }
 
 func NewPrivacyCapture() *PrivacyCapture {
@@ -212,6 +214,9 @@ func (self *PrivacyCapture) CanaryText(kind string) string {
 // searched for.
 func (self *PrivacyCapture) AddSecret(kind string, secret []byte) {
 	if len(secret) < privacySecretMinByteCount {
+		if self.addMailForwardCode(kind, secret) {
+			return
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.ruleFindings = append(self.ruleFindings, &PrivacyFinding{

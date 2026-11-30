@@ -604,6 +604,22 @@ message InferCatalogModel {
 }
 message InferCatalogTarget { string method = 1; string path = 2; }
 message InferCatalogSection { string name = 1; bytes body = 2; }
+// DESIGN-COMPUTE.md §6.6's direct path, step 2: POST compute/v1/infer/authorize's request, the fields its diagram lists
+// ({catalog_version, model, request_id, agent_id, max tokens, body hash, nonce}), and its answer, btauth/1's six headers,
+// the target they sign, the operation key and the settlement tag with the broker's clock, which the design writes
+// without fences: deterministic protobuf by compute-plan-infer-wire-format's answer (QD-1246), numbered in the order
+// written (INFER-M12-04).
+message InferAuthorizeRequest {
+  uint64 catalog_version = 1; string model = 2; bytes request_id = 3; bytes agent_id = 4; uint32 max_input_tokens = 5;
+  uint32 max_output_tokens = 6; bytes body_sha256 = 7; int64 nonce = 8;
+}
+message InferBtauthHeaders {
+  string version = 1; string hotkey = 2; string receiver = 3; int64 nonce = 4; string crypto = 5; string signature = 6;
+}
+message InferAuthorizeAnswer {
+  InferBtauthHeaders headers = 1; string method = 2; string target = 3; bytes op_key = 4; bytes settlement_tag = 5;
+  uint64 settlement_epoch = 6; int64 broker_time_ms = 7;
+}
 
 // sidecar/protocol/websearch.proto
 // DESIGN-COMPUTE.md §21.5's, §21.8's and §6.3's search messages that it names without fields: the broker's answer to
@@ -780,6 +796,21 @@ message CanonicalActionDetail { repeated string cidrs = 1; uint32 target_port = 
 message ApprovalNotice {
   bytes approval_id = 1; bytes requester_sidecar_id = 2; uint64 entry_seq = 3; int64 not_after_millis = 4;
   uint32 state = 5; uint32 kind = 6;
+}
+// DESIGN-COMPUTE.md §27.6's reasons and §27.7's rules, which its fences carry as uint32s and number only clean:
+// numbered in the order the design lists them, 0 unspecified, private_data and attachment after inputs_unknown
+// (compute-plan-safe-enum-numbers, QD-1371; CO-45), beside AutoVerdict (SAFE-M13-08).
+enum AutoReason {
+  AUTO_REASON_UNSPECIFIED = 0; AUTO_REASON_CLEAN = 1; AUTO_REASON_INJECTION = 2; AUTO_REASON_HIDDEN_TEXT = 3;
+  AUTO_REASON_RULE = 4; AUTO_REASON_LIMIT = 5; AUTO_REASON_RUN_FLAGGED = 6; AUTO_REASON_UNAVAILABLE = 7;
+  AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9;
+}
+enum AutoRule {
+  AUTO_RULE_UNSPECIFIED = 0; AUTO_RULE_OTHER_MEMBER = 1; AUTO_RULE_REACHES_PEOPLE = 2; AUTO_RULE_UNCLASSIFIED = 3;
+  AUTO_RULE_OWN_DEFINITION = 4; AUTO_RULE_INTERACTIVE = 5; AUTO_RULE_CONTINUE_RUN = 6;
+  AUTO_RULE_PRIVATE_CONTAINER = 7; AUTO_RULE_AMOUNT = 8; AUTO_RULE_SECRET = 9; AUTO_RULE_HIDDEN_TEXT = 10;
+  AUTO_RULE_NEW_DESTINATION = 11; AUTO_RULE_AUDIENCE = 12; AUTO_RULE_FLAGGED_URL = 13; AUTO_RULE_INPUTS_UNKNOWN = 14;
+  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16;
 }
 `
 

@@ -5,18 +5,19 @@
 //
 //	{cmp_<network_id>}                 settled, the unsettled charges' sum, the open holds' sum, promo, the floor,
 //	                                   the running enclaves' accrued time, the state, the account version as a
-//	                                   decimal string and a rebuild mark; each hold and each unsettled charge
-//	                                   under its operation key (compute_projection_scripts.go has the fields)
+//	                                   decimal string, a rebuild mark and the web search clause's version accepted
+//	                                   (compute_terms.go); each hold and each unsettled charge under its operation key
+//	                                   (compute_projection_scripts.go has the fields)
 //	{cmp_<network_id>}:u               the unconfirmed holds by the Redis TIME each was taken
 //	{cmp_<network_id>}:b:<subject_id>  a subject's budget counters for the UTC day and month
 //
 // The calls, each acting once per operation key, a repeat answering its first outcome:
 //
-//	ComputeProjectionHold     a TEE call's hold and its budget reservations, unconfirmed; held while the projection
-//	                          is absent or marked, or while open holds or reservations stand in the way; balance or
-//	                          budget where the room is not there. The direct, search and interval branches are
-//	                          scripts of their own over computeHoldPrelude (BAL-M12-21, BAL-M13-02, BAL-M14-01):
-//	                          until they land, their paths are refused
+//	ComputeProjectionHold     a TEE call's or a search's hold and its budget reservations, unconfirmed; held while the
+//	                          projection is absent or marked, or while open holds or reservations stand in the way;
+//	                          balance or budget where the room is not there. Each branch is a script of its own over
+//	                          computeHoldPrelude: the search's is compute_hold_search.go's (BAL-M13-02), and the
+//	                          direct and interval branches' (BAL-M12-21, BAL-M14-01) are refused until they land
 //	ComputeProjectionConfirm  the hold confirmed once its operation row committed
 //	ComputeProjectionSettle   the hold turned into an unsettled charge of the outcome's amount
 //	ComputeProjectionVoid     the hold and its reservations released at no charge
@@ -53,8 +54,8 @@ const computeLuaMaxExactInteger int64 = 1<<53 - 1
 var (
 	// A call the projection cannot take: an amount out of range, a malformed line, a kind that is not written.
 	ErrComputeProjectionArgs = errors.New("compute projection: arguments refused")
-	// A hold path whose script has not landed: the direct call's (BAL-M12-21), the search's (BAL-M13-02) and the
-	// enclave interval's (BAL-M14-01). Refused, never held some other way.
+	// A hold path whose script has not landed: the direct call's (BAL-M12-21) and the enclave interval's (BAL-M14-01).
+	// Refused, never held some other way.
 	ErrComputeHoldPathUnbuilt = errors.New("compute projection: this hold path is not built")
 	// The network's policy names budgets the ledger cannot read until CACL's resolver lands (C§16.4): the broker
 	// answers budget.
@@ -324,14 +325,24 @@ type ComputeHoldResult struct {
 	Line *ComputeBudgetLine
 }
 
-// Takes request's hold (see the file header). Only the TEE path is built; the others are refused with
-// ErrComputeHoldPathUnbuilt.
+// Takes request's hold (see the file header): a TEE call's by the TEE script, a search's by the search path's
+// (computeHoldSearchScript). The direct and interval paths are refused with ErrComputeHoldPathUnbuilt until their
+// scripts land.
 func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, request *ComputeHoldRequest) (*ComputeHoldResult, error) {
-	if request.Path != ComputeHoldPathTee {
+	var script *operator.RedisScript
+	switch request.Path {
+	case ComputeHoldPathTee:
+		if request.Kind != ComputeChargeKindInference {
+			return nil, fmt.Errorf("%w: a TEE call holds as inference, not %s", ErrComputeProjectionArgs, request.Kind)
+		}
+		script = computeProjectionHoldScript
+	case ComputeHoldPathSearch:
+		if request.Kind != ComputeChargeKindWebSearch {
+			return nil, fmt.Errorf("%w: a search holds as web_search, not %s", ErrComputeProjectionArgs, request.Kind)
+		}
+		script = computeHoldSearchScript
+	default:
 		return nil, ErrComputeHoldPathUnbuilt
-	}
-	if request.Kind != ComputeChargeKindInference {
-		return nil, fmt.Errorf("%w: a TEE call holds as inference, not %s", ErrComputeProjectionArgs, request.Kind)
 	}
 	if err := computeProjectionAmount("the hold", request.HoldNanoUsd); err != nil {
 		return nil, err
@@ -362,7 +373,7 @@ func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *Comp
 		computeMillis(settings.HeldRetry),
 		computeMillis(settings.ProjectionRebuildRetry),
 	}, linesArgs...)
-	reply, err := redis.RunScript(ctx, computeProjectionHoldScript, keys, args)
+	reply, err := redis.RunScript(ctx, script, keys, args)
 	if err != nil {
 		return nil, err
 	}
@@ -695,6 +706,9 @@ type ComputeProjectionSnapshot struct {
 	Charges        []*ComputeProjectionChargeRow
 	Counters       []*ComputeProjectionCounter
 	Raises         []*ComputeProjectionRaisedCap
+	// The compute terms' web search clause's version the network accepted (compute_terms, §21.9), which the broker
+	// admits a search under; zero for none (BAL-M13-03).
+	SearchClauseVersion int64
 }
 
 // Writes snapshot's projection whole and clears the mark (§9.7): every counter the projection listed is deleted with
@@ -769,6 +783,10 @@ func ComputeProjectionRebuild(env operator.Env, ctx context.Context, settings *C
 		args = append(args, hex.EncodeToString(raise.SubjectId[:]), field, strconv.FormatInt(raise.CapNanoUsd, 10))
 		subjectIds = append(subjectIds, raise.SubjectId)
 	}
+	if err := computeProjectionAmount("the web search clause's version", snapshot.SearchClauseVersion); err != nil {
+		return err
+	}
+	args = append(args, strconv.FormatInt(snapshot.SearchClauseVersion, 10))
 	// the subjects the projection listed, whose counters go with it
 	key := ComputeProjectionKey(snapshot.NetworkId)
 	fieldValues, err := redis.HashGetAll(ctx, key)

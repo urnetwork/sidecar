@@ -49,6 +49,32 @@
 //     under a test root chain with Apple's policy extensions) and stores_play.go's FakePlay (the Android Publisher
 //     API's purchases, subscriptionsv2, voided purchases and order refunds, RTDN pushes under an id token its tokeninfo
 //     answers); each market's notifications wait until the test delivers them, once, twice, out of order or never.
+//   - provider.go and provider_direct.go, FakeInferenceProvider: engy- and SayGM-like providers without a TEE (§6.6's
+//     direct path), each an OpenAI-compatible host over TLS under the test authority, verifying btauth/1 for real
+//     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
+//     model the script names, streaming, signing engy-like receipts over the request's hash under its own key,
+//     answering usage lookups by nonce or body hash in three states, and refusing a call its account cannot cover.
+//   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test
+//     authority on two loopback listeners, a resolver map with an answer sequence per name (DNS rebinding among them)
+//     and a name for each class of §22.4's address corpus, redirects into private space, robots.txt variants,
+//     compression bombs, fuzzed and huge HTML, charset variations, stalled bodies and the project's own saved pages
+//     (testdata/web); its resolver and dialer are the pair FETCH's client takes, recording every lookup and dial.
+//   - oauth.go, oauth_google.go, oauth_microsoft.go and oauth_egress.go, FakeOauthIssuer: OAuth 2.1 and OpenID Connect
+//     issuers over TLS under a test authority (§25.3 to §25.7, R2-13), Google-like (per-platform clients, refresh
+//     tokens never rotated, RFC 9207's iss, AuthorizationClient's tokens for Android), Microsoft-like (the tenant
+//     template in iss, rotating refresh tokens each valid 90 days, Entra's refusals) and a strict rotator, a person's
+//     own issuer, that consumes each refresh token and ends the grant when a consumed one comes back past its grace; an
+//     authorization endpoint the test drives as the person (consent, granular scopes, refusals, a hostile issuer for
+//     mix-up), PKCE S256 and single-use codes, ES256 ID tokens, revocation, refused clients, stops that drop an applied
+//     answer, and every token presented logged; its access tokens are what FakeCalendarServer's TokenCheck takes
+//     (CheckAccessToken), and its Egress is the sidecar.ServiceEgressDialer CONN's ServiceEgress reaches it through.
+//   - privacy.go, ComputePrivacy: DESIGN §22.7's guard extended to compute-1 to compute-11 (§18's Privacy row,
+//     D-CSRV-2): canaries in every compute field no server may see, and the ciphertext, hashes and addresses a request
+//     carries forbidden in what the servers keep and log; CC1 on the broker's handler, a hijacked tunnel captured at
+//     its relay, CC3 over both Redis instances and the stand-in tables, CC4 over the service log, the engine's logger
+//     and the metrics; the check that the broker's stores hold only compute rows' families, that compute-11's counts
+//     name no network and that a NoLog route leaves no line; and ComputePrivacyScenario, which an area's test runs its
+//     flow under (a call, a search, an enclave) as its handlers land.
 //
 // Its rules, as sidecartest's:
 //
