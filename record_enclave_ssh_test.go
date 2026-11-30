@@ -114,8 +114,9 @@ func TestRecordKindEnclaveAndReachSshRegistered(t *testing.T) {
 	if !ok || proto.MessageName(body) != "urnetwork.sidecar.EnclaveEntryBody" {
 		t.Errorf("kind 57's body: %v", body)
 	}
-	if sidecar.RecordKind(56).Known() {
-		t.Error("kind 56 reads as known before auto_verdict lands")
+	// 56 is auto_verdict's, which SAFE-M13-08 landed
+	if auto := sidecar.RecordKind(56); auto != sidecar.RecordKindAutoVerdict || auto.String() != "auto_verdict" {
+		t.Errorf("kind 56 reads %q", auto)
 	}
 	if sidecar.RecordReachKindSsh != 7 || sidecar.RecordReachKindSsh.String() != "ssh" || !sidecar.RecordReachKindSsh.Known() {
 		t.Errorf("reach kind 7 reads %q", sidecar.RecordReachKindSsh)
