@@ -1,0 +1,18 @@
+{
+  "final_url": "https://dashboard.example/",
+  "content_type": "text/html",
+  "sniffed_type": "text/html",
+  "title": "Dashboard App",
+  "site_name": "Dashboard App",
+  "language": "en",
+  "text": "You need to enable JavaScript to run this app.",
+  "total_chars": 46,
+  "data": {
+    "open_graph": {
+      "og:site_name": "Dashboard App"
+    }
+  },
+  "render": "static",
+  "script_built": true,
+  "notice": "This page builds its content with script, which a fetch does not run (render: static), so little of it came back. Try web_search with an objective naming Dashboard App, whose excerpts come from the page as a browser renders it."
+}

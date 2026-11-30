@@ -1,0 +1,1 @@
+{"name": "widget", "version": "2.1.0", "tags": ["server", "config"], "limits": {"workers": 4, "ratio": 0.75}, "deprecated": false, "notes": null}

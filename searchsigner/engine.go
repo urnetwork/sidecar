@@ -1,9 +1,10 @@
 // searchsigner: the search payer key's engine (DESIGN-COMPUTE §21.5's The payer key, No shared key, Retries and Base
 // read twice, §14.2's Search signer, §14.4's MG-S1, D-SRCH-2, D-SRCH-12, D-CSRV-1, IC-10, IC-15, compute-10;
-// SRCH-M13-03), a server engine apart from computeservice, which CSRV-M13-01's server/cli/searchsigner hosts on hosts
-// of its own, with its own Postgres, Redis and credentials, behind an mTLS listener only the broker's client
-// certificate reaches. It never learns a network, a sidecar or an agent: the broker relays each payee and nonce sealed
-// by the device, unread, and the signer answers the authorization sealed back.
+// SRCH-M13-03), a server engine apart from computeservice, which server/cli/searchsigner hosts on hosts of its own,
+// with its own Postgres, Redis and credentials, through SearchSignerEngine (engine_serve.go; CSRV-M13-01), behind an
+// mTLS listener only the broker's client certificate reaches. It never learns a network, a sidecar or an agent: the
+// broker relays each payee and nonce sealed by the device, unread, and the signer answers the authorization sealed
+// back.
 //
 //	keys      the payer key, secp256k1, and the HPKE private key whose public half the policy's search line carries,
 //	          read once from the block's vault file searchsigner-keys.yml through the host (payer_key: the scalar,
@@ -15,9 +16,11 @@
 //	redis     its own instance, persistence off and outside every backup: the signer does not start unless the host
 //	          reports CONFIG GET save empty and appendonly no, the check the broker's {cmpa} instance also takes
 //	db        MG-S1 in its own database (schema.go, store.go)
-//	jobs      compute_search_settle and compute_search_watch (SRCH-M13-04) as passes CSRV-M13-01's runner schedules,
-//	          each under its advisory lock (Jobs); the screen's and the float's are SRCH-M13-05's and -06's
-//	api       SearchSigner.Handler, POST /v1/sign, /v1/reports, /v1/reports/answers and /v1/day (api.go)
+//	jobs      compute_search_settle and compute_search_watch (SRCH-M13-04), registered below as passes the engine's
+//	          runner schedules on the one host that holds the jobs' lock (engine_jobs.go); the screen's and the
+//	          float's are SRCH-M13-05's and -06's, which register from their own files
+//	api       SearchSigner.Handler, POST /v1/sign, /v1/reports, /v1/reports/answers and /v1/day (api.go), registered
+//	          below on the engine's routes (engine_routes.go)
 //
 // D-CPHASE-9 keeps signing off in production until G-SRCH-parallel passes (SearchSignerSettings.Enabled), every sign
 // answering stopped; this is a draft against fakes and Base's documented JSON-RPC, unverified against the live
@@ -40,6 +43,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -436,33 +440,26 @@ func (self *SearchSigner) setUnsettled(value uint64) {
 	self.unsettled.Set(float64(value) * float64(self.settings.webSearch().AssetUnitNanoUsd))
 }
 
-// One of the signer's jobs, which CSRV-M13-01's runner schedules every Interval, one pass at a time across the
-// signer's hosts under a Postgres advisory lock (§14.5).
-type SearchSignerJob struct {
-	Name     string
-	Interval time.Duration
-	Run      func(ctx context.Context) error
-}
-
-// §14.5's job names: identifiers.
+// §14.5's job names SRCH-M13-04 builds: identifiers. compute_sanctions_list and compute_search_float are
+// engine_jobs.go's.
 const (
 	SearchSignerJobSettle = "compute_search_settle"
 	SearchSignerJobWatch  = "compute_search_watch"
 )
 
-// The signer's jobs this package builds: compute_search_settle and compute_search_watch (SRCH-M13-04).
-// compute_sanctions_list and compute_search_float are SRCH-M13-05's and -06's.
-func (self *SearchSigner) Jobs() []*SearchSignerJob {
-	return []*SearchSignerJob{
-		{Name: SearchSignerJobSettle, Interval: self.settings.SettleInterval, Run: func(ctx context.Context) error {
-			_, err := self.Settle(ctx)
-			return err
-		}},
-		{Name: SearchSignerJobWatch, Interval: self.settings.WatchInterval, Run: func(ctx context.Context) error {
-			_, err := self.Watch(ctx)
-			return err
-		}},
-	}
+// SRCH-M13-03's and -04's API on the engine's routes, and SRCH-M13-04's two jobs in its runner, registered here,
+// where the signer is built; SRCH-M13-05 and -06 register their jobs from their own files.
+func init() {
+	registerSearchSignerRoutes(func(signer *SearchSigner) http.Handler { return signer.Handler() },
+		SearchSignerSignPath, SearchSignerReportsPath, SearchSignerAnswersPath, SearchSignerDayPath)
+	registerSearchSignerJob(SearchSignerJobSettle, func(ctx context.Context, signer *SearchSigner) error {
+		_, err := signer.Settle(ctx)
+		return err
+	})
+	registerSearchSignerJob(SearchSignerJobWatch, func(ctx context.Context, signer *SearchSigner) error {
+		_, err := signer.Watch(ctx)
+		return err
+	})
 }
 
 // The signer's own rate, on one host: at most count each window.
