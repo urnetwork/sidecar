@@ -1,7 +1,8 @@
 package gkmservice
 
 // The directory group's hint audience (KEYS-M6-01): the audience as a function, a first KeyPackage upload's part of
-// it, and the reconciler's pending hints at a shrink of a directory repo and while its gate stays closed.
+// it, and the reconciler's pending hints at a shrink of a directory repo and while its gate stays closed; and the
+// listeners repo's group, which takes the same audience (DESIGN-COMPUTE §26.6; LSTN-M13-05).
 
 import (
 	"slices"
@@ -48,11 +49,22 @@ func TestGkmAdmissionSignerIdsNamesOnlySidecars(t *testing.T) {
 // A first KeyPackage upload's hint: in the directory group to the standing sidecars that signed the uploader's
 // admission and then the config writers, whoever else writes the directory; in any other group to the repo's writers.
 func TestGkmFirstUploadAudienceInTheDirectoryGroupIsTheAdmissionsSignerAndTheConfigWriters(t *testing.T) {
+	testGkmFirstUploadAudienceOfASignerHintedGroup(t, protocol.RepoKind_REPO_KIND_DIRECTORY)
+}
+
+// The listeners repo's group takes the directory group's first upload audience: every sidecar but a read_only one
+// writes it, so a hint to every writer would race their rotations.
+func TestGkmFirstUploadAudienceInTheListenersGroupIsTheAdmissionsSignerAndTheConfigWriters(t *testing.T) {
+	testGkmFirstUploadAudienceOfASignerHintedGroup(t, protocol.RepoKind_REPO_KIND_LISTENERS)
+}
+
+// The first upload audience in a group of kind, a directory's or the listeners repo's.
+func testGkmFirstUploadAudienceOfASignerHintedGroup(t *testing.T, kind protocol.RepoKind) {
 	directoryRepoId, generalRepoId, configRepoId, memberId := testId("repo-directory"), testId("repo-general"), testId("repo-config"), testId("member-a")
 	signer, revokedSigner, config, writer, uploader := testId("sc-signer"), testId("sc-revoked-signer"), testId("sc-config"), testId("sc-writer"), testId("sc-new")
 	everyone := []sidecar.Id{signer, revokedSigner, config, writer, uploader}
 	rows := sidecartest.FakeGkmAuthRows(
-		&protocol.AclRepo{RepoId: directoryRepoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY},
+		&protocol.AclRepo{RepoId: directoryRepoId.Bytes(), Kind: kind},
 		&protocol.AclRepo{RepoId: generalRepoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL},
 	)
 	sidecarRows, memberRow := sidecartest.FakeGkmAuthMemberDevices(memberId, everyone...)
@@ -91,6 +103,16 @@ func TestGkmFirstUploadAudienceInTheDirectoryGroupIsTheAdmissionsSignerAndTheCon
 // the config writers and to no other writer, though every sidecar writes the directory; while the gate stays closed
 // the repeats go to the config writers, and no unhinted writer is ever told.
 func TestGkmReconcilerHintsOnlyTheSignerAndTheConfigWritersInTheDirectoryGroup(t *testing.T) {
+	testGkmReconcilerHintsOfASignerHintedGroup(t, protocol.RepoKind_REPO_KIND_DIRECTORY)
+}
+
+// The listeners repo's group at the reconciler, as the directory's (DESIGN-COMPUTE §26.6).
+func TestGkmReconcilerHintsOnlyTheSignerAndTheConfigWritersInTheListenersGroup(t *testing.T) {
+	testGkmReconcilerHintsOfASignerHintedGroup(t, protocol.RepoKind_REPO_KIND_LISTENERS)
+}
+
+// The reconciler's pending hints in a group of kind, a directory's or the listeners repo's.
+func testGkmReconcilerHintsOfASignerHintedGroup(t *testing.T, kind protocol.RepoKind) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
 	configRepoId := testId("repo-config")
@@ -100,7 +122,7 @@ func TestGkmReconcilerHintsOnlyTheSignerAndTheConfigWritersInTheDirectoryGroup(t
 		fixture.clientOf(sidecarId)
 	}
 	state := func(readers []sidecar.Id, shrunkAt uint64) *sidecartest.FakeGkmAuthView {
-		rows := sidecartest.FakeGkmAuthRows(&protocol.AclRepo{RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, HoldersShrunkAt: shrunkAt})
+		rows := sidecartest.FakeGkmAuthRows(&protocol.AclRepo{RepoId: world.repoId.Bytes(), Kind: kind, HoldersShrunkAt: shrunkAt})
 		sidecarRows, memberRow := sidecartest.FakeGkmAuthMemberDevices(world.memberId, readers...)
 		rows.Sidecars = sidecarRows
 		rows.Members = []*bridge.MemberRow{memberRow}
@@ -146,5 +168,35 @@ func TestGkmReconcilerHintsOnlyTheSignerAndTheConfigWritersInTheDirectoryGroup(t
 		if count := world.pendingHints(sidecarId); count != 0 {
 			t.Errorf("an unhinted writer was told while the gate stayed closed: %s, %d", sidecarId, count)
 		}
+	}
+}
+
+// The gate's hint writers (AclGkmAuthState.RepoWriters): in the listeners repo, which every admitted member device writes
+// by its kind, the config's writers alone, and in a general repo its own; the kind's readers stay every admitted sidecar.
+func TestGkmAclHintWritersOfTheListenersRepoAreTheConfigs(t *testing.T) {
+	view := sidecartest.NewFakeAclView()
+	memberId := view.AddMember(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	laptop, phone := view.AddDevice(memberId), view.AddDevice(memberId)
+	listenersId, generalId := testId("repo-listeners"), testId("repo-general")
+	acl, err := sidecar.NewAclState(&protocol.AclRows{HasDocument: true, Repos: []*protocol.AclRepo{
+		{RepoId: listenersId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_LISTENERS},
+		{RepoId: generalId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL},
+	}}, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := &sidecar.AclGateSnapshot{Pin: view.Pin(), Config: &sidecar.ConfigState{}, Acl: acl}
+	now := time.UnixMilli(1790000000000)
+	everyone := []sidecar.Id{laptop, phone}
+	slices.SortFunc(everyone, sidecar.Id.Cmp)
+	if writers := acl.RepoWriters(listenersId, now); !slices.Equal(writers, everyone) {
+		t.Fatalf("the listeners repo's writers: %v", writers)
+	}
+	// the fake view names no config repo, so the config's writers are none: no member device is hinted
+	if hinted := gkmAclHintWriters(snapshot, listenersId, now); len(hinted) != 0 {
+		t.Errorf("the listeners repo's hint writers: %v", hinted)
+	}
+	if hinted := gkmAclHintWriters(snapshot, generalId, now); !slices.Equal(hinted, acl.RepoWriters(generalId, now)) {
+		t.Errorf("a general repo's hint writers: %v", hinted)
 	}
 }

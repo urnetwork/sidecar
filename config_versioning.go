@@ -173,9 +173,9 @@ func configGlobMatch(pattern string, filePath string) (bool, error) {
 
 // The setting an honest writer gives a path it creates in the repo (§11.7's choose row): the repo's own rules
 // (repoRules, the caller's opened RepoVersioning rules, nil for none), else the network's from the newest base's
-// config head, else the platform rule; versioned in a locked repo. ErrConfigVersioningNotCovered for config, mailcfg
-// or a repo this state does not hold; ErrConfigVersioningUnknown at a reader that opens no config head when the repo
-// has no rules of its own.
+// config head, else the platform rule; versioned in a locked repo; and in the listeners repo versionless always, by
+// its kind (DESIGN-COMPUTE §26.6). ErrConfigVersioningNotCovered for config, mailcfg or a repo this state does not
+// hold; ErrConfigVersioningUnknown at a reader that opens no config head when the repo has no rules of its own.
 func (self *ConfigState) VersioningFor(repoId Id, filePath string, size uint64, repoRules *protocol.VersioningRules) (uint32, error) {
 	repo := self.Repo(repoId)
 	if repo == nil {
@@ -185,6 +185,10 @@ func (self *ConfigState) VersioningFor(repoId Id, filePath string, size uint64, 
 	switch kind {
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG:
 		return 0, fmt.Errorf("%w: a %s repo", ErrConfigVersioningNotCovered, kind)
+	case protocol.RepoKind_REPO_KIND_LISTENERS:
+		// each writer's one file is versionless by its kind, so only the newest list exists, whatever a network's
+		// rules say (DESIGN-COMPUTE §26.6; §11.7)
+		return ConfigVersioningVersionless, nil
 	}
 	var setting uint32
 	switch {

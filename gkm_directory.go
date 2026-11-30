@@ -26,6 +26,11 @@
 // A reading: a SCHEDULE rotation of the directory group waits the same way, since every writer finds it due at the
 // same time.
 //
+// The listeners repo's group (DESIGN-COMPUTE §26.6; LSTN-M13-05) is the directory's shape: one a network, no owner,
+// under §7.9's leaves rule, read by every admitted sidecar and written by every one not read_only, each its own file, so
+// its committers, hints and unhinted waits are this file's, as GkmSignerHintedGroup names them, in a personal network
+// as in a Team.
+//
 // Nothing here creates, derives or unwraps a key.
 
 package sidecar
@@ -47,10 +52,17 @@ func GkmDirectoryGroup(repo *protocol.AclRepo) bool {
 	return repo != nil && repo.GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY
 }
 
-// What a directory repo's row must hold before this device forms or drives its group: kind directory with no
-// owner_member_id, as its ur_group extension carries them (owner decision 182). Nil for any other kind's row.
+// Whether a repo's group takes the directory group's committers, hints and unhinted waits (the file's header): a team
+// directory's, or the listeners repo's, which every sidecar but a read_only one writes too (DESIGN-COMPUTE §26.6).
+func GkmSignerHintedGroup(repo *protocol.AclRepo) bool {
+	return repo != nil && (repo.GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY || repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS)
+}
+
+// What a directory or listeners repo's row must hold before this device forms or drives its group: its kind with no
+// owner_member_id, as its ur_group extension carries them (owner decision 182; DESIGN-COMPUTE §26.6). Nil for any
+// other kind's row.
 func GkmDirectoryRepoCheck(repo *protocol.AclRepo) error {
-	if !GkmDirectoryGroup(repo) {
+	if !GkmSignerHintedGroup(repo) {
 		return nil
 	}
 	if len(repo.GetOwnerMemberId()) != 0 {
@@ -90,8 +102,8 @@ func (self *gkmGenerationWaits) held(repoId Id) {
 	}
 }
 
-// Whether this device is a standing writer of a directory repo at its newest state that is not read_only: the
-// devices the unhinted row's wait is for. False for a row the flow refuses.
+// Whether this device is a standing writer of a directory or listeners repo at its newest state that is not
+// read_only: the devices the unhinted row's wait is for. False for a row the flow refuses.
 func (self *gkmGroupManager) directoryWriter() bool {
 	client := self.client
 	state, err := client.currentState()
@@ -99,7 +111,7 @@ func (self *gkmGroupManager) directoryWriter() bool {
 		return false
 	}
 	repo := state.Repo(self.repoId)
-	if !GkmDirectoryGroup(repo) || GkmDirectoryRepoCheck(repo) != nil {
+	if !GkmSignerHintedGroup(repo) || GkmDirectoryRepoCheck(repo) != nil {
 		return false
 	}
 	row := state.SidecarRow(client.args.SidecarId)

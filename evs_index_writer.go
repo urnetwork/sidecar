@@ -106,7 +106,8 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 	}
 	switch plan.repoKind {
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_SECRET,
-		protocol.RepoKind_REPO_KIND_UNSPECIFIED:
+		protocol.RepoKind_REPO_KIND_UNSPECIFIED, protocol.RepoKind_REPO_KIND_LISTENERS:
+		// the listeners repo takes no search index (DESIGN-COMPUTE §26.6)
 		return nil
 	}
 	groupInbox := plan.groupInbox
