@@ -363,3 +363,64 @@ func TestWebSearchRecordedFromRows(t *testing.T) {
 		t.Fatalf("past the bound %+v", unread)
 	}
 }
+
+// A harness shell's `ur web-search`, its printed output left in the shell tool's entry as the ingest's stub text, is
+// the record's search, so its charge is no surplus; a copy naming no stub leaves its span unread; and one payment the
+// record holds twice, an MCP search's call entry and its harness's hook copy, counts once, so it hides no surplus.
+func TestWebSearchChargeCheckShellSearchNoSurplus(t *testing.T) {
+	world := newTestWebSearchChargeWorld(t)
+	shellRequest, mcpRequest, planted := NewId(), NewId(), NewId()
+	minuteS := world.clock.Now().Add(-20 * time.Minute).UTC().Truncate(time.Minute).Unix()
+	stubOf := func(requestId Id) []byte {
+		payment := &WebSearchPayment{RequestId: requestId[:], Attempt: 1, Nonce: make([]byte, 32), MinuteS: minuteS}
+		stub := NewWebSearchStub("synthetic objective", []string{"synthetic keyword query"}, testWebSearchToolAnswer())
+		stub.Payments = []*WebSearchStubPayment{NewWebSearchStubPayment(payment, &world.agentId)}
+		encoded, err := stub.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	shellPayload, err := json.Marshal(map[string]any{"tool_response": map[string]any{"stdout": SessionSearchStubText(stubOf(shellRequest)), "stderr": ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpStub := stubOf(mcpRequest)
+	hookPayload, err := json.Marshal(map[string]any{"tool_response": SessionSearchStubText(mcpStub)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownPayload, err := json.Marshal(map[string]any{"tool_response": SessionSearchStubText(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := NewId()
+	rows := []*RecordQueryRow{
+		{Kind: RecordKindToolCall, Fields: map[string]any{"tool_name": "Bash", "output": hex.EncodeToString(shellPayload)}},
+		{Kind: RecordKindToolCall, Fields: map[string]any{"tool_name": webSearchRecordMcpToolName, "output": hex.EncodeToString(mcpStub)}},
+		{Kind: RecordKindToolCall, Fields: map[string]any{"tool_name": "mcp__ur__web_search", "output": hex.EncodeToString(hookPayload)}},
+		{Kind: RecordKindToolCall, AgentId: &other, TimeMillis: minuteS * 1000, Fields: map[string]any{"tool_name": "Bash", "output": hex.EncodeToString(unknownPayload)}},
+		{Kind: RecordKindToolCall, Fields: map[string]any{"tool_name": "Read", "output": hex.EncodeToString([]byte(`{"tool_response":"a file's text"}`))}},
+	}
+	searches, harness := webSearchRecordedFromRows(rows)
+	if len(harness) != 0 || len(searches.Authorizations) != 3 || len(searches.Unread) != 1 || *searches.Unread[0].AgentId != other {
+		t.Fatalf("the rows read as %+v unread %+v", searches.Authorizations, searches.Unread)
+	}
+	world.records.searches = searches
+	shell, mcp, surplus := world.charge(shellRequest, 20*time.Minute), world.charge(mcpRequest, 20*time.Minute), world.charge(planted, 20*time.Minute)
+	world.charges.charges = []*ComputeChargeRow{shell, mcp, surplus}
+	result, err := world.check(world.route).Check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Disputed) != 1 || result.Disputed[0] != surplus || result.Unverified != 0 {
+		t.Fatalf("the result %+v", result)
+	}
+	// the copy naming no stub leaves its agent's minute unverified
+	otherCharge := world.charge(NewId(), 20*time.Minute)
+	otherCharge.AgentId = &other
+	world.charges.charges = []*ComputeChargeRow{otherCharge}
+	if result, err = world.check(world.route).Check(context.Background()); err != nil || result.Unverified != 1 || len(result.Disputed) != 0 {
+		t.Fatalf("an unknown copy: %+v %v", result, err)
+	}
+}

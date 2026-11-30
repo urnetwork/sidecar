@@ -12,10 +12,11 @@
 //	          check, which §21.8 gives to "their agents'" charges
 //	records   the searches the member's records hold over the same span (WebSearchChargeRecords): each search's stub
 //	          names its payments, each with its request id, attempt, minute and agent (websearch_render.go), MCP's
-//	          tool_call entries in their output and the Harness's in their run's session, enclave runs' among them,
-//	          since their records are the sponsor's; a search the record shows whose payments it does not (a Harness
-//	          call that failed after paying, whose payment notes HARN does not journal yet, or a run whose session this
-//	          device does not hold) leaves its span unread for its agent
+//	          tool_call entries in their output, the Harness's in their run's session, and a harness shell's `ur
+//	          web-search` in the stub text the ingest left in its tool's output, enclave runs' among them, since their
+//	          records are the sponsor's; a payment held twice counts once; a search the record shows whose payments it
+//	          does not (a Harness call that failed after paying, whose payment notes HARN does not journal yet, or a
+//	          run whose session this device does not hold) leaves its span unread for its agent
 //	surplus   per agent and minute, the charges past the record's authorizations, those whose request id no recorded
 //	          payment names first, then by charge id; a minute the record could not be read for is left undisputed and
 //	          counted. Never compared by settlement time
@@ -287,7 +288,16 @@ func (self *WebSearchChargeCheck) Check(ctx context.Context) (*WebSearchChargeCh
 		return nil, err
 	}
 	keyRecorded := map[webSearchChargeKey][]*WebSearchRecordedAuthorization{}
+	// one payment the record holds twice, an MCP search's call entry and its harness's hook copy, counts once
+	seenPayments := map[string]bool{}
 	for _, authorization := range searches.Authorizations {
+		if authorization.RequestId != "" {
+			payment := fmt.Sprintf("%s/%d", authorization.RequestId, authorization.Attempt)
+			if seenPayments[payment] {
+				continue
+			}
+			seenPayments[payment] = true
+		}
 		key := webSearchChargeKey{agentId: authorization.AgentId, minuteS: self.minuteOf(time.Unix(authorization.MinuteS, 0))}
 		keyRecorded[key] = append(keyRecorded[key], authorization)
 	}
@@ -401,9 +411,61 @@ func webSearchRowSpan(row *RecordQueryRow) (int64, int64) {
 	return startedMillis / 1000, endedMillis / 1000
 }
 
-// What the record's tool_call rows hold of searches: the MCP tool's stubs, read from their output, each payment an
-// authorization; the Harness's calls, whose stubs are in their run's session; and an unread span for an MCP entry
-// whose stub does not read, or a row whose body this device does not hold.
+// The stubs a tool's body holds where the ingest left a search result's copy in it (session_stub.go's
+// SessionSearchStubText: "[web_search result not kept: <stub>]"), a harness's shell running `ur web-search` and its
+// own hook's copy of an MCP search among them: each in any string of the body as JSON, else in the body as text. The
+// second answer is whether a copy names no stub, or one that does not read, so its payments are unknown.
+func webSearchStubsInBody(body []byte) ([]*WebSearchStub, bool) {
+	stubs := []*WebSearchStub{}
+	unknown := false
+	scan := func(text string) {
+		for {
+			at := strings.Index(text, sessionStubTextLead)
+			if at < 0 {
+				return
+			}
+			text = text[at+len(sessionStubTextLead):]
+			rest, named := strings.CutPrefix(text, ": ")
+			if !named {
+				unknown = true
+				continue
+			}
+			stub := &WebSearchStub{}
+			if err := json.NewDecoder(strings.NewReader(rest)).Decode(stub); err != nil {
+				unknown = true
+				continue
+			}
+			stubs = append(stubs, stub)
+		}
+	}
+	value, err := sessionDecodeJson(body)
+	if err != nil {
+		scan(string(body))
+		return stubs, unknown
+	}
+	var walk func(value any)
+	walk = func(value any) {
+		switch typed := value.(type) {
+		case string:
+			scan(typed)
+		case map[string]any:
+			for _, member := range typed {
+				walk(member)
+			}
+		case []any:
+			for _, element := range typed {
+				walk(element)
+			}
+		}
+	}
+	walk(value)
+	return stubs, unknown
+}
+
+// What the record's tool_call rows hold of searches: the MCP tool's stubs, read from their output, and the stubs the
+// ingest left in any other tool's output (webSearchStubsInBody), each payment an authorization; the Harness's calls,
+// whose stubs are in their run's session; and an unread span for a stub that does not read, a copy naming none, or a
+// row whose body this device does not hold.
 func webSearchRecordedFromRows(rows []*RecordQueryRow) (*WebSearchRecordedSearches, []*webSearchHarnessCall) {
 	searches := &WebSearchRecordedSearches{}
 	harnessCalls := []*webSearchHarnessCall{}
@@ -439,6 +501,20 @@ func webSearchRecordedFromRows(rows []*RecordQueryRow) (*WebSearchRecordedSearch
 			from, to := webSearchRowSpan(row)
 			callId, _ := row.Fields["tool_use_id"].(string)
 			harnessCalls = append(harnessCalls, &webSearchHarnessCall{runId: *row.RunId, callId: callId, agentId: row.AgentId, fromS: from, toS: to})
+		default:
+			output, _ := row.Fields["output"].(string)
+			decoded, err := hex.DecodeString(output)
+			if err != nil || len(decoded) == 0 {
+				continue
+			}
+			stubs, unknown := webSearchStubsInBody(decoded)
+			for _, stub := range stubs {
+				searches.Authorizations = append(searches.Authorizations, webSearchStubAuthorizations(stub)...)
+			}
+			if unknown {
+				from, to := webSearchRowSpan(row)
+				searches.Unread = append(searches.Unread, &WebSearchUnreadSpan{AgentId: row.AgentId, FromS: from, ToS: to})
+			}
 		}
 	}
 	return searches, harnessCalls
