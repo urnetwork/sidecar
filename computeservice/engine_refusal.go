@@ -73,6 +73,10 @@ const (
 	ComputeRefusalSearchOff ComputeRefusalCode = "search_off"
 	// searchsigner's screen refused the payee the device relayed (§21.5): nothing was signed or paid.
 	ComputeRefusalPayeeRefused ComputeRefusalCode = "payee_refused"
+	// A direct call the broker signs for no one (§6.6's errors): its catalog version names no such model, the policy's
+	// direct line pins it no target, or the network's floor or providers refuse it, the reason naming which
+	// (INFER-M12-04); the device answers model_refused naming the rule.
+	ComputeRefusalModelRefused ComputeRefusalCode = "model_refused"
 )
 
 // Each code's status.
@@ -98,6 +102,7 @@ var computeRefusalStatuses = map[ComputeRefusalCode]int{
 	ComputeRefusalSpent:                  http.StatusConflict,
 	ComputeRefusalSearchOff:              http.StatusForbidden,
 	ComputeRefusalPayeeRefused:           http.StatusForbidden,
+	ComputeRefusalModelRefused:           http.StatusForbidden,
 }
 
 // The status a code answers with, false for a code the table does not have.

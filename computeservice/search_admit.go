@@ -117,6 +117,8 @@ type ComputeSearchAdmission struct {
 	outcomes *computeSearchOutcomeCounts
 	suspend  *ComputeSearchSuspend
 	reports  *ComputeSearchReportLoop
+	// the devices that sent their daily outcomes today, on this instance (search_outcomes.go)
+	outcomeReports *computeSearchOutcomeReports
 
 	authorizations sidecar.MetricsCounter
 
@@ -160,6 +162,7 @@ func newComputeSearchAdmission(engine *ComputeEngine) *ComputeSearchAdmission {
 		authorizations: engine.host.Metrics.Counter("urnetwork_compute_search_authorizations_total", "search authorizations by outcome, across all networks", "outcome"),
 	}
 	self.limits = &computeSearchLimits{engine: engine, settings: settings, ledger: self.ledger}
+	self.outcomeReports = &computeSearchOutcomeReports{settings: settings}
 	self.suspend = newComputeSearchSuspend(engine, settings, self.flagStore)
 	self.signer = engine.deps.SearchSigner
 	if self.signer == nil {

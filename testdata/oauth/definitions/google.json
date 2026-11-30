@@ -1,0 +1,64 @@
+{
+  "id": "google",
+  "name": "Google",
+  "issuer": {
+    "url": "https://accounts.google.com",
+    "discovery": "oidc",
+    "iss_also": ["accounts.google.com"]
+  },
+  "hosts": ["accounts.google.com", "oauth2.googleapis.com", "openidconnect.googleapis.com"],
+  "clients": [
+    {
+      "platform": "desktop",
+      "client_id": "000000000000-staging-desktop.apps.googleusercontent.com",
+      "redirect": {"kind": "loopback", "path": "/cb/google"}
+    },
+    {
+      "platform": "ios",
+      "client_id": "000000000000-staging-ios.apps.googleusercontent.com",
+      "redirect": {"kind": "ios_callback", "scheme": "com.googleusercontent.apps.000000000000-staging-ios", "path": "/cb/google"}
+    },
+    {
+      "platform": "android",
+      "client_id": "000000000000-staging-android.apps.googleusercontent.com",
+      "redirect": {"kind": "android_authorization"},
+      "revocation": "android_revoke_access"
+    }
+  ],
+  "binding": "per_platform",
+  "offline": {"kind": "implicit"},
+  "identity": {"scopes": ["openid", "email"], "claim": "email"},
+  "features": [
+    {
+      "name": "calendar",
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.events.owned",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+      ],
+      "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"],
+      "words": [
+        {"locale": "en", "text": "See the list of calendars you subscribe to, and see, add, change and delete events on the calendars you own"}
+      ]
+    }
+  ],
+  "api_hosts": {"hosts": ["www.googleapis.com"], "default": "www.googleapis.com"},
+  "rules": [
+    {"class": "refused", "path": "/**/watch/**"},
+    {"class": "refused", "path": "/calendar/v3/channels/stop"},
+    {"class": "refused", "path": "/**/acl/**"},
+    {"class": "refused", "path": "/batch/**"},
+    {
+      "class": "typed",
+      "path": "/calendar/v3/**",
+      "feature": "calendar",
+      "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]
+    }
+  ],
+  "mask": [],
+  "rotation": {"kind": "none"},
+  "revocation": {"kind": "rfc7009", "endpoint": "https://oauth2.googleapis.com/revoke"},
+  "model_rule": "limited_use",
+  "egress": "auto",
+  "gate": "G-CONN-google",
+  "disclosure": "connect:google"
+}

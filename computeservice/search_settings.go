@@ -122,8 +122,17 @@ type ComputeSearchSettings struct {
 	OutcomesKeyTtl       time.Duration
 	OutcomeHour          time.Duration
 	OutcomeHourRetention time.Duration
-	// A device's daily outcomes report (§21.8, SRCH-M13-09): at most one a device each OutcomesReportInterval, a day.
+	// A device's daily outcomes report (§21.8, SRCH-M13-09): at most one a device each OutcomesReportInterval, a day,
+	// held by each broker instance in memory alone for at most CacheMaxCount devices, never in a store (compute-11);
+	// each report's total no more than the network's searches over the last OutcomesReportReach, two days, since a
+	// device reports a day after its last search, else the report is dropped whole (a reading: the plan's "the
+	// network's admitted searches today" would drop every honest report made the day after its searches).
 	OutcomesReportInterval time.Duration
+	OutcomesReportReach    time.Duration
+	// compute_search_outcomes (§14.5, SRCH-M13-09) moves an hour out of {cmpo} once it closed OutcomesMoveAfter ago,
+	// an hour, so a broker instance whose clock lags adds nothing to an hour already moved; less than OutcomesKeyTtl
+	// past the hour's end, so its fields are still there.
+	OutcomesMoveAfter time.Duration
 	// Parallel's failure rate (§21.8, SRCH-M13-09): an hour above FailurePageBasisPoints, 500 (5%), of at least
 	// FailurePageMinCount searches, 100, pages; a month above FailureReviewBasisPoints, 200 (2%), or
 	// FailureReviewPageHours paging hours, 3, in FailureReviewWeek, a week, opens the owner's review.
@@ -137,6 +146,8 @@ type ComputeSearchSettings struct {
 	// review. §21.10 gives no numbers: these are the plan's.
 	VolumeReviewDayCount int
 	VolumeReviewWindow   time.Duration
+	// The most networks one volume review reads, oldest first lot first: 10,000.
+	VolumeReviewBatchMaxCount int
 	// The day's reconciliation (§21.8, SRCH-M13-09): a day's unattributed value above
 	// ReconcileUnattributedPageNanoUsd, $10, or above ReconcileUnattributedPageBasisPoints of its settled value, 100
 	// (1%), pages.
@@ -197,6 +208,8 @@ func DefaultComputeSearchSettings() *ComputeSearchSettings {
 		OutcomeHour:            1 * time.Hour,
 		OutcomeHourRetention:   400 * 24 * time.Hour,
 		OutcomesReportInterval: 24 * time.Hour,
+		OutcomesReportReach:    48 * time.Hour,
+		OutcomesMoveAfter:      1 * time.Hour,
 
 		FailurePageBasisPoints:   500,
 		FailurePageMinCount:      100,
@@ -204,8 +217,9 @@ func DefaultComputeSearchSettings() *ComputeSearchSettings {
 		FailureReviewPageHours:   3,
 		FailureReviewWeek:        7 * 24 * time.Hour,
 
-		VolumeReviewDayCount: 3,
-		VolumeReviewWindow:   14 * 24 * time.Hour,
+		VolumeReviewDayCount:      3,
+		VolumeReviewWindow:        14 * 24 * time.Hour,
+		VolumeReviewBatchMaxCount: 10_000,
 
 		ReconcileUnattributedPageNanoUsd:     10 * 1000 * 1000 * 1000,
 		ReconcileUnattributedPageBasisPoints: 100,
@@ -267,6 +281,15 @@ func (self *ComputeSearchSettings) Validate() error {
 		return fmt.Errorf("compute search: the records' retentions and the review's reference bound are positive")
 	case self.OutcomeHour < time.Second || self.OutcomeHour%time.Second != 0 || self.OutcomesKeyTtl <= self.OutcomeHour:
 		return fmt.Errorf("compute search: {cmpo}'s hour is whole seconds and its fields outlive it")
+	case self.OutcomesMoveAfter < 0 || self.OutcomesKeyTtl <= self.OutcomesMoveAfter+self.OutcomeHour:
+		return fmt.Errorf("compute search: an hour moves out of {cmpo} before its fields go")
+	case self.OutcomesReportInterval <= 0 || self.OutcomesReportReach <= 0:
+		return fmt.Errorf("compute search: the daily report's interval and reach are positive")
+	case self.VolumeReviewDayCount <= 0 || self.VolumeReviewWindow <= 0 || self.VolumeReviewBatchMaxCount <= 0:
+		return fmt.Errorf("compute search: the volume review's days, window and batch are positive")
+	case self.FailurePageMinCount <= 0 || self.FailurePageBasisPoints <= 0 || self.FailureReviewBasisPoints <= 0 ||
+		self.FailureReviewPageHours <= 0 || self.FailureReviewWeek <= 0:
+		return fmt.Errorf("compute search: the failure rate's thresholds are positive")
 	case self.PersistenceCheckTimeout <= 0:
 		return fmt.Errorf("compute search: the persistence check's bound is positive")
 	}

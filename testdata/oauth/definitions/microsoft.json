@@ -1,0 +1,69 @@
+{
+  "id": "microsoft",
+  "name": "Microsoft",
+  "issuer": {
+    "url": "https://login.microsoftonline.com/common/v2.0",
+    "discovery": "oidc",
+    "iss_template": "https://login.microsoftonline.com/{tenantid}/v2.0"
+  },
+  "hosts": ["login.microsoftonline.com", "graph.microsoft.com"],
+  "clients": [
+    {
+      "platform": "desktop",
+      "client_id": "00000000-0000-0000-0000-000000000000",
+      "redirect": {"kind": "loopback", "path": "/cb/microsoft"}
+    },
+    {
+      "platform": "ios",
+      "client_id": "00000000-0000-0000-0000-000000000000",
+      "redirect": {"kind": "ios_callback", "scheme": "example.ur.staging", "path": "/cb/microsoft"}
+    },
+    {
+      "platform": "android",
+      "client_id": "00000000-0000-0000-0000-000000000000",
+      "redirect": {"kind": "android_app_link", "host": "oauth.staging.example", "path": "/cb/microsoft", "scheme": "example.ur.staging"}
+    }
+  ],
+  "binding": "per_client",
+  "offline": {"kind": "scope", "scope": "offline_access"},
+  "identity": {"scopes": ["openid", "profile"], "claim": "preferred_username"},
+  "features": [
+    {
+      "name": "calendar",
+      "scopes": ["Calendars.ReadWrite"],
+      "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"],
+      "words": [
+        {"locale": "en", "text": "See, add, change and delete events on your calendars"}
+      ]
+    }
+  ],
+  "api_hosts": {"hosts": ["graph.microsoft.com"], "default": "graph.microsoft.com"},
+  "paths_case_insensitive": true,
+  "rules": [
+    {"class": "refused", "path": "/*/subscriptions/**"},
+    {"class": "refused", "path": "/**/calendarPermissions/**"},
+    {"class": "refused", "path": "/**/permissions/**"},
+    {"class": "refused", "path": "/*/$batch/**"},
+    {"class": "typed", "path": "/*/me/**/events/**", "feature": "calendar", "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]},
+    {"class": "typed", "path": "/*/me/**/calendarView/**", "feature": "calendar", "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]},
+    {"class": "typed", "path": "/*/me/**/calendars/**", "feature": "calendar", "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]},
+    {"class": "typed", "path": "/*/me/**/calendarGroups/**", "feature": "calendar", "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]},
+    {"class": "typed", "path": "/*/users/{id}/**/events/**", "feature": "calendar", "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]},
+    {"class": "typed", "path": "/*/users/{id}/**/calendarView/**", "feature": "calendar", "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]},
+    {"class": "typed", "path": "/*/users/{id}/**/calendars/**", "feature": "calendar", "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]},
+    {"class": "typed", "path": "/*/users/{id}/**/calendarGroups/**", "feature": "calendar", "tools": ["calendar_list", "calendar_add", "calendar_update", "calendar_delete"]}
+  ],
+  "mask": ["@microsoft.graph.downloadUrl"],
+  "rotation": {"kind": "rotating"},
+  "revocation": {
+    "kind": "none",
+    "pages": [
+      {"accounts": "work", "url": "https://myapps.microsoft.com"},
+      {"accounts": "personal", "url": "https://account.live.com/consent/Manage"}
+    ]
+  },
+  "model_rule": "any",
+  "egress": "auto",
+  "gate": "G-CONN-microsoft",
+  "disclosure": "connect:microsoft"
+}
