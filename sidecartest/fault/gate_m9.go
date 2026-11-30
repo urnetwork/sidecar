@@ -30,8 +30,8 @@
 //
 // S6 and S10 are §22.7's scenarios at M9, read part by part and tier by tier from the scenario registry as M10's sweep
 // reads S11 and S12 (gateScenarioItems), so a part no test is registered to reads missing, never pass, and T6 reads
-// open. S6's tests run outside RunScenario on SmtpSendWorld and M9World, so they are named in an item of their own, and
-// S6's registry items read missing until SMTP-M9-31 registers it.
+// open. SMTP and MAIL's owner tests on SmtpSendWorld and M9World are named in their own item. The S6 registry
+// includes proof release, unauthenticated MX refusal and the DATA ceiling by domain.
 //
 // Beside them: §22.8's rules and FI bindings, and FI-11's and FI-12's oracles, which none of M9's rows feeds yet; §23.4's
 // exit criteria, DANE-only MXs reached and unauthenticated ones refused, and halt, ARF and RUA joins; §14's privacy rows
@@ -496,9 +496,6 @@ func gateM9OutItems(catalog *Catalog) []*GateItem {
 				}},
 				gateS6T3Tests,
 			},
-		},
-		&GateItem{
-			Item: "S6's §15.10 forwarding rows on T3 (§22.7's S6 tiers; MAIL-M9-06): no test this sweep found runs the forwarding code, forwards and relays on server's stores, which MAIL-M9-06 ran on T2 alone",
 		},
 		&GateItem{
 			Item: "S10's records (§22.7; §14.6; DNS-M9-01): a replying burner's first selector writing <blabel>'s copies of the wildcard's MX, A and AAAA in its journal write and its last deleting them, a receive-only burner creating no child, a copy answering the wildcard's current records, and S10 registered whole on T2 and T3",

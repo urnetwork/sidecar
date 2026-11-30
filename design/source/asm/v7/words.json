@@ -12,7 +12,7 @@
   "num": 2,
   "code": "TRUST",
   "words": 11152,
-  "code_words": 25756,
+  "code_words": 25887,
   "ceiling": 3000,
   "over": 8152,
   "over_pct": 271.7
@@ -48,7 +48,7 @@
   "num": 6,
   "code": "PROTO",
   "words": 10425,
-  "code_words": 4434,
+  "code_words": 4449,
   "ceiling": 3800,
   "over": 6625,
   "over_pct": 174.3
@@ -56,11 +56,11 @@
  {
   "num": 7,
   "code": "TEAM",
-  "words": 15140,
-  "code_words": 15594,
+  "words": 15150,
+  "code_words": 15764,
   "ceiling": 3500,
-  "over": 11640,
-  "over_pct": 332.6
+  "over": 11650,
+  "over_pct": 332.9
  },
  {
   "num": 8,
@@ -110,11 +110,11 @@
  {
   "num": 13,
   "code": "TLS",
-  "words": 10983,
-  "code_words": 1421,
+  "words": 12086,
+  "code_words": 1510,
   "ceiling": 3800,
-  "over": 7183,
-  "over_pct": 189.0
+  "over": 8286,
+  "over_pct": 218.1
  },
  {
   "num": 14,
@@ -173,11 +173,11 @@
  {
   "num": 20,
   "code": "QUOTA",
-  "words": 6365,
+  "words": 6415,
   "code_words": 5030,
   "ceiling": 2500,
-  "over": 3865,
-  "over_pct": 154.6
+  "over": 3915,
+  "over_pct": 156.6
  },
  {
   "num": 21,
