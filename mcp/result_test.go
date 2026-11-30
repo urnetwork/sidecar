@@ -5,11 +5,14 @@
 // error echoing a secret, the guard, the local allow, a missing policy and a network no tool can read refused, W calls
 // reaching the sink, metered bytes reported, and §22.5's versions: at 2024-11-05 to 2026-07-28 a small and an
 // over-limit result validate against that version's wire schema, the reference is followed and the trust tags and
-// markers found.
+// markers found. An untrusted result's fenced strings become its run's inputs for the safety classifier (DESIGN-COMPUTE
+// §27.6), each at its pointer, its read covered, and on a network that keeps none the read stays uncovered.
 
 package mcp
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
@@ -323,5 +327,98 @@ func TestResultsReadAtEveryVersion(t *testing.T) {
 		} else if link.Type != "text" || !strings.Contains(link.Text, "ur://evs/test/large") {
 			t.Errorf("%s: the reference %+v", version, link)
 		}
+	}
+}
+
+// A tool network whose sidecar keeps its runs' safety inputs, as *sidecar.Sidecar does (McpSafetyNetwork).
+type testSafetyToolNetwork struct {
+	*fakeMcpToolNetwork
+	inputs *sidecar.SafetyInputs
+}
+
+func (self *testSafetyToolNetwork) SafetyInputs() (*sidecar.SafetyInputs, error) {
+	return self.inputs, nil
+}
+
+// An untrusted result's fenced text, markers and all, is its run's input at its pointer, its read covered, so the run
+// holds every input that tainted it; the same text read again is the same input; and a read on a network that keeps
+// no inputs is one no hook covered, which leaves the run unknown.
+func TestUntrustedResultRegistersSafetyInputs(t *testing.T) {
+	env := newTestToolEnv(t)
+	inputs, err := sidecar.NewSafetyInputs(&sidecar.SafetyInputsArgs{
+		Runs: func() (*sidecar.RunStore, error) { return env.network.runs, nil },
+		Scoring: func(ctx context.Context) (*sidecar.SafetyScoring, error) {
+			return nil, sidecar.ErrSafetyUnavailable
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inputs.Close()
+	env.daemon.hostNetwork(env.networkId, &testSafetyToolNetwork{fakeMcpToolNetwork: env.tools, inputs: inputs})
+	conn := env.conn("2025-06-18")
+	settled := func() *sidecar.SafetyRunInputs {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := inputs.Wait(ctx, env.runId); err != nil {
+			t.Fatal(err)
+		}
+		return inputs.RunInputs(env.runId)
+	}
+	for range 2 {
+		testEnvelopeOf(t, env.callTool(conn, "2025-06-18", "test_untrusted", map[string]any{"text": "outside words"}))
+	}
+	got := settled()
+	fenced := McpUntrustedBegin + "\noutside words\n" + McpUntrustedEnd
+	if len(got.Unknown) != 0 || len(got.Inputs) != 1 {
+		t.Fatalf("unknown %v, %d inputs", got.Unknown, len(got.Inputs))
+	}
+	input := got.Inputs[0]
+	if input.Pointer != "/text" || input.EntryId != nil || input.Sha256 != sha256.Sum256([]byte(fenced)) ||
+		input.ByteCount != len(fenced) || input.Held != sidecar.SafetyInputHeldHash {
+		t.Errorf("the input %+v", input)
+	}
+	// own data registers nothing
+	testEnvelopeOf(t, env.callTool(conn, "2025-06-18", "test_read", map[string]any{"text": "mine"}))
+	if got := settled(); len(got.Inputs) != 1 || len(got.Unknown) != 0 {
+		t.Errorf("own data: %d inputs, unknown %v", len(got.Inputs), got.Unknown)
+	}
+
+	env.daemon.hostNetwork(env.networkId, env.tools)
+	testEnvelopeOf(t, env.callTool(conn, "2025-06-18", "test_untrusted", map[string]any{"text": "other words"}))
+	if got := settled(); len(got.Inputs) != 1 || len(got.Unknown) != 1 || !strings.Contains(got.Unknown[0], "no hook registered") {
+		t.Errorf("an uncovered read: %d inputs, unknown %v", len(got.Inputs), got.Unknown)
+	}
+}
+
+// Each string holding a fence is an item at its RFC 6901 pointer, in a sorted walk, its key's "~" and "/" escaped; a
+// fence inside a longer string takes the whole string; data that fences nothing is one item, whole.
+func TestMcpUntrustedItemsPointers(t *testing.T) {
+	fence := func(text string) string { return McpUntrustedBegin + "\n" + text + "\n" + McpUntrustedEnd }
+	data, err := json.Marshal(map[string]any{
+		"subject": "from: " + fence("a"),
+		"parts":   []any{"own", map[string]any{"a/b~c": fence("b")}, 7},
+		"id":      "01",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := mcpUntrustedItems(data, sidecar.SafetyInputHeldStub)
+	want := []string{"/parts/1/a~1b~0c", "/subject"}
+	if len(items) != len(want) {
+		t.Fatalf("%d items", len(items))
+	}
+	for i, item := range items {
+		if item.Pointer != want[i] || item.Held != sidecar.SafetyInputHeldStub || !strings.Contains(item.Text, McpUntrustedBegin) {
+			t.Errorf("item %d %+v", i, item)
+		}
+	}
+	if items[1].Text != "from: "+fence("a") {
+		t.Errorf("the subject's text %q", items[1].Text)
+	}
+	whole := mcpUntrustedItems(json.RawMessage(`{"rows":[1,2]}`), sidecar.SafetyInputHeldHash)
+	if len(whole) != 1 || whole[0].Pointer != "" || whole[0].Text != `{"rows":[1,2]}` {
+		t.Errorf("unfenced data %+v", whole)
 	}
 }
