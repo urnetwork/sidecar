@@ -29,11 +29,11 @@
  {
   "num": 4,
   "code": "REPO",
-  "words": 10248,
+  "words": 10300,
   "code_words": 2469,
   "ceiling": 2800,
-  "over": 7448,
-  "over_pct": 266.0
+  "over": 7500,
+  "over_pct": 267.9
  },
  {
   "num": 5,
@@ -47,20 +47,20 @@
  {
   "num": 6,
   "code": "PROTO",
-  "words": 10553,
-  "code_words": 4466,
+  "words": 10719,
+  "code_words": 4564,
   "ceiling": 3800,
-  "over": 6753,
-  "over_pct": 177.7
+  "over": 6919,
+  "over_pct": 182.1
  },
  {
   "num": 7,
   "code": "TEAM",
-  "words": 15150,
+  "words": 15215,
   "code_words": 15764,
   "ceiling": 3500,
-  "over": 11650,
-  "over_pct": 332.9
+  "over": 11715,
+  "over_pct": 334.7
  },
  {
   "num": 8,
@@ -146,11 +146,11 @@
  {
   "num": 17,
   "code": "BRIDGE",
-  "words": 16520,
+  "words": 16676,
   "code_words": 8417,
   "ceiling": 3800,
-  "over": 12720,
-  "over_pct": 334.7
+  "over": 12876,
+  "over_pct": 338.8
  },
  {
   "num": 18,

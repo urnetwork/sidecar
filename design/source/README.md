@@ -1965,3 +1965,35 @@ The owner's answers recorded since the seventeenth fold that change a behavior o
 - **Superseded options.** A fresh grep finds 322 hits; the five on lines this piece rewrote, §4.8's weekly merges, §12.6's worker pool and its DNSKEY windows, were read again on 2026-11-30 with their earlier readings, and every other reading carried to its line; none live.
 - **Text.** No bare placeholders or HTML tags; the one research-sheet id stands; 13,026 section references, with the one unresolved as before. `v7/words.json` was regenerated, and `v7/text_checks.json` regenerated unchanged.
 - **DESIGN-DEFER.md.** 106 entries and 172 pointers, unchanged: the decisions defer nothing a release names.
+
+### The compute answers QD-1456, QD-1465 to QD-1473 and QD-1478, and the exit's own addresses join §6.11's fence
+
+The owner answered eleven more questions the build raised implementing DESIGN-COMPUTE.md, from 2026-11-28 to 2026-11-30, one at a time, each with the recommended option. They answer compute questions, so they take no number, as QD-1439 to QD-1454 took none: DESIGN-COMPUTE-AMENDMENTS.md files them under its §4, §13, §16, §21, §22, §23, §25 and §27, its lead and index naming them, and what they change here is written here:
+
+| Ledger id | Filed under | What it settles | Built |
+|---|---|---|---|
+| QD-1456 | §13 | The bundled git's diff and rename detection re-express stock git's procedures in our own code, never a translation of git's C, counsel confirming the license before M13a's release. | git-m13-03 (sidecar bf3ea4d2) |
+| QD-1465 | §27 | Only asks over a run's content or its action flag it: `injection`, `hidden_text`, a rule held at the decision and `inputs_unknown`. | safe-m13-04 (sidecar 71d0f43a) |
+| QD-1466 | §25 | CONN builds connections' and calendar links' `direct` route beside `SidecarEgress`, which never leaves directly. | conn-direct-egress (sidecar 8118d315) |
+| QD-1467 | §22 | The exit answers its own addresses on the link, `EXIT_ADDRESSES` and `EXIT_ADDRESSES_RESULT`, which §22.4's check reads for the session's life. | exit-own-addresses (sidecar 54bd7f8c, 9d53fd1b) |
+| QD-1468 | §23 | CalendarLink v1 gains `pin`, the private host's SPKI SHA-256, plain http the url's own scheme for a sidecar of the network. | mailcal-m13-03, to come |
+| QD-1469 | §23 | rrule-go's copy is reached through a replace in every module that links the root, as the forks' are. | rrule-go-replace, to come |
+| QD-1470 | §21 | A web search's stub names each payment: request id, attempt, nonce, minute and the agent charged. | srch-m13-11 (sidecar f3b885b8) |
+| QD-1471 | §4 | engy's receipt keys live in its adapter's gate-recorded configuration; the signed policy gains no field. | prov-m12-02 (sidecar b99a1cb3) |
+| QD-1472 | §16 | A policy head naming `auto` in an evidence list compiles only under `compute_policy`. | cacl-m13-01 (sidecar 4b7f5b6c) |
+| QD-1473 | §16 | `config_signer` read as each check reads consent today: its row half at the admission signers, the k of n, config heads and `CanApplyTag`. | cacl-m13-01 (sidecar f3df4268) |
+| QD-1478 | §22 | The bridge compile links a compute policy's exits beside `egress.exits`, so a window delegation keeps one target rule. | egress-exit-link, to come |
+
+- **The exit's own addresses (QD-1467), as built.** §6.11's MessageType fence takes `EXIT_ADDRESSES` = 0x1903 and `EXIT_ADDRESSES_RESULT` = 0x1904, and a fence of its own exit_addresses.proto's `ExitAddresses` and `ExitAddressesResult`, as exit-own-addresses declared them, with a paragraph: a peer RPC on a data-class contract only, which no server reads, off the forwarding leg (owner decision 197); protocol/design_unfenced_test.go's block for the file and its two `testFenceValueAdditions` lines leave, and §17.16's interfaces line names the RPC beside the listeners' ask.
+- **The checks' consent (QD-1473), as built.** §7.9's Enclave admissions say each right reads `config_signer` as it reads consent today, `ApprovalCapable` and the consent clauses' signers the whole of it and the admission signers, the k of n, config heads and `CanApplyTag` its row half, so no existing network's signers change at a release.
+- **Compute's exits (QD-1478), decided ahead of its code.** §17.9 takes a bullet: the compile links each `exit` selector of a compute policy's `fetch`, `connect` and `calendar` to the sidecars advertising an exit route in force, in a list of `BridgeRules` of its own beside `egress.exits`, and the daemon builds each followed network's bridge component once its follower stands; egress-exit-link builds it, and `BridgeRules` is in-process, so no fence waits.
+- **rrule-go's replace (QD-1469), decided ahead of its code.** §4.7's third-party bullet says the copy is reached through `replace github.com/teambition/rrule-go => ./third_party/rrule-go` in the root and its sibling path in every module that links it, which rrule-go-replace lands.
+- **The rest.** QD-1456, QD-1465, QD-1466, QD-1468 and QD-1470 to QD-1472 change nothing this design carries. DESIGN-COMPUTE-AMENDMENTS.md's QD-1451, QD-1452, QD-1453 and QD-1454 say what has since landed: support-log-start-after-close (sidecar 700a2e18), srch-m13-01 (eff57ecd, 015ad76a) and x-image-vuln-bump (dd011877, ce8e7a78); testdata/websearch/metadata_rows.yml, SRCH's file, still marks the fields compute-10 has named since v75 pending on QD-1452.
+
+`build.sh` on this folder reproduces DESIGN.md (SHA-256 `d96ac1534ffcfc5bf8b4a0ccb9a13c9493f1d88941edb6d761b8080ce8565b25`) and DESIGN-DEFER.md (SHA-256 `3af6b10c35e06eaa2230e6232dc953d77f4539fe4065623950425ebab41895a6`, unchanged), and the validation shows:
+
+- **Ids.** None duplicated, undefined, or outside its own section; no new R-, D-, Q- or FS- item and no §2.8 row, so no guard line.
+- **Owner decisions.** All 819 rows are present and cited; APPLY.md's section pairs hold. The answers take no number, so `MAXD`, the range checks and `LATE_DATES` stay at 819. One open owner question, Q-REPO-6.
+- **Superseded options.** A fresh grep finds 322 hits, none on a line this piece changed, every reading carried to its line; none live.
+- **Text.** No bare placeholders or HTML tags; the one research-sheet id stands; 13,038 section references, with the one unresolved as before. `v7/words.json` was regenerated, and `v7/text_checks.json` regenerated unchanged.
+- **DESIGN-DEFER.md.** 106 entries and 172 pointers, unchanged.

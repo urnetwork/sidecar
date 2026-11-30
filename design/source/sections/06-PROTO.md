@@ -508,6 +508,8 @@ enum MessageType {
   // 0x19 §17: bridge rules ride the config repo (owner decision 5); listeners' live ask is DESIGN-COMPUTE.md's
   LISTENERS = 0x1901; LISTENERS_RESULT = 0x1902; // DESIGN-COMPUTE.md §26.8; peer RPC on the control class too
                                               // (owner decision 770)
+  EXIT_ADDRESSES = 0x1903; EXIT_ADDRESSES_RESULT = 0x1904; // DESIGN-COMPUTE.md §22.4; peer RPC on a data-class
+                                              // contract only, a device asking the exit its egress reached
   CORE_HINT = 0x1A01;                         // §5; push core
   DNS_ZONE_CHANGED = 0x1B01;                  // §12; push dns
   DNS_SD_WATCH = 0x1B02; DNS_SD_WATCH_RESULT = 0x1B03; // §12.9.1, §17.7.1; peer RPC on a data-class contract
@@ -548,6 +550,19 @@ enum SignedType {
 ```
 
 §12.9.1's watch takes `DNS_SD_WATCH` = 0x1B02 and `DNS_SD_WATCH_RESULT` = 0x1B03 beside `DNS_ZONE_CHANGED` (owner decision 778): a peer RPC that §17.7.1's hosts answer only on a data-class contract, never the control class, which types.proto declares and the fence above holds. It stays apart from DESIGN-COMPUTE.md's `LISTENERS` pair, which D-PROTO-18 puts on the control class: the listeners list is the whole network's (owner decision 770), entries a viewer may not reach included, so a viewer without reach still refreshes it, while a watch answers only what reach admits; a DNS-SD instance has no field for a listed entry's kind, bind, description source, end or `shared` mark; and one list answered two ways could disagree (§17.7.1).
+
+DESIGN-COMPUTE.md §22.4's exit check takes `EXIT_ADDRESSES` = 0x1903 and `EXIT_ADDRESSES_RESULT` = 0x1904, beside the listeners' live ask at §17's service byte, as types.proto declares and the fence above holds: under a network's `exits`, a device asks the exit its egress window's bridge link reached for its own addresses, and the exit answers its host's interface addresses, loopback and link-local left out, and the public address it is reached by, where api saw its own request come from, against which the device's egress refuses that host's own services for the session's life (DESIGN-COMPUTE-AMENDMENTS.md's QD-1467). The exit answers for its own host, and only a peer its compile lets exit through it. It runs peer to peer over a Required session on the pair's Network contract of class data, never control (D-PROTO-18), so no server reads a field and only sizes and timing show (§2.8's connect-1 and connect-2), and exit_addresses.proto stays off the forwarding leg, since nothing of the egress runs in a VPN component (owner decision 197):
+
+```proto
+// sidecar/protocol/exit_addresses.proto (DESIGN-COMPUTE.md §22.4)
+message ExitAddresses {                   // EXIT_ADDRESSES 0x1903's body: no field
+}
+message ExitAddressesResult {             // EXIT_ADDRESSES_RESULT 0x1904's body; each address 4 B IPv4 or 16 B
+                                          // IPv6, most significant octet first, each list within its settings
+  repeated bytes interface_addresses = 1; // the host's, loopback and link-local left out
+  repeated bytes public_addresses = 2;    // where api saw the exit's own request come from; never empty
+}
+```
 
 DESIGN-COMPUTE.md §28.9's support hint takes `SUPPORT_HINT` = 0x1801, the first value at §16's service byte, which §16's own messages leave free, as types.proto declares and the fence above holds (owner decision 783): the kind of a `PushHint` on topic `support` (§6.8), whose bytes are support.proto's `SupportHint`, `{string product = 1; string entry = 2; uint32 seq = 3}`, the fields in the order DESIGN-COMPUTE.md §28.9 writes them, naming the event and never its content. support.proto stays off the forwarding leg, since nothing of the support skill runs in a VPN component (owner decision 197).
 
