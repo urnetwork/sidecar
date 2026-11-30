@@ -784,15 +784,16 @@ func TestAuthorizeFailsClosedWithoutItsSeams(t *testing.T) {
 	}
 }
 
-// BAL's direct hold path has not landed: the ledger over an Env refuses it, never holds it some other way.
-func TestAuthorizeRealLedgerRefusesTheUnbuiltDirectPath(t *testing.T) {
+// BAL's direct hold path (BAL-M12-21) checks the hold whole before it asks any store: the ledger over an Env refuses a
+// provider's costliest worst case below the declared model's, and holds nothing some other way.
+func TestAuthorizeRealLedgerChecksTheDirectHoldBeforeAnyStore(t *testing.T) {
 	ledger := NewComputeDirectLedger(nil, nil)
 	_, err := ledger.Hold(context.Background(), &ComputeDirectHoldRequest{
 		NetworkId: testComputeId("network-a"), RequestId: testComputeId("request-1"), SidecarId: testComputeId("sidecar-a"),
 		CatalogId: "engy-glm-5.2", CatalogVersion: 1, Provider: ComputeProviderCodeEngy, PriceRead: 1,
-		HoldNanoUsd: 1, CostliestNanoUsd: 2,
+		HoldNanoUsd: 2, CostliestNanoUsd: 1,
 	})
-	if !errors.Is(err, model.ErrComputeHoldPathUnbuilt) {
+	if !errors.Is(err, controller.ErrComputeLedgerArgs) {
 		t.Errorf("the direct path: %v", err)
 	}
 }
