@@ -24,6 +24,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 
 	"github.com/urnetwork/connect"
 
@@ -83,6 +84,8 @@ func urExitInterfaceAddresses() ([]netip.Addr, error) {
 // the exit component that answers this host's own addresses (the file's rows). A Sidecar whose build has neither logs
 // why and goes on.
 func installUrFetchExits(running *sidecar.Sidecar, log sidecar.Logger) {
+	// the fetches' Accept-Language, the host's locale from the daemon's environment (cmd_fetch.go)
+	installUrFetch(running, os.Getenv, log)
 	if _, err := running.InstallSidecarEgressExitDialer(&urFetchExitDialer{running: running}); err != nil && log.V(1).Enabled() {
 		log.Infof("[ur]a network's egress takes no exit dialer: %s", err)
 	}

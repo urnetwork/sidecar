@@ -9,7 +9,9 @@
 // FETCH-M13-01 filled it with every limit §22.4 and §22.5 name, so the fetcher (FETCH-M13-03) and the tool
 // (FETCH-M13-04) only read it: the egress's (fetch_egress.go), which web search, calendars, connected services and the
 // direct inference path dial through too, and the fetch's own. The extractor's limits are FetchExtractSettings'
-// (fetch_extract.go, FETCH-M13-02), which FETCH-M13-03 adds here as a field.
+// (fetch_extract.go, FETCH-M13-02), held here as Extract. FETCH-M13-03 added the bounds the design leaves to the
+// build: a URL's length, the codings a response may stack, what robots.txt and the run cache keep, and the windows
+// the rates count in.
 //
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
@@ -74,8 +76,23 @@ type FetchSettings struct {
 	FetchDecodedMaxByteCount int64
 	// A whole fetch, its redirects and its robots.txt read included: 20 s. Positive.
 	FetchTimeout time.Duration
-	// Response header bytes at most: 64 KiB. Positive.
+	// Response header bytes at most: 64 KiB, past which a fetch is refused too_large. Positive.
 	FetchHeaderMaxByteCount int
+	// A URL's bytes at most, as asked or as a redirect names it, past which it is refused url_refused: 8 KiB, the
+	// request line most servers take. Positive.
+	FetchUrlMaxByteCount int
+	// The content codings one response may stack (Content-Encoding's list, gzip and deflate alone being asked for),
+	// past which it is refused unsupported_content: 2, so a coding nested in a coding decodes and a deeper stack costs
+	// no decoder more. Positive.
+	FetchContentEncodingMaxCount int
+	// The bytes of a media type a refusal names, the site's own words, past which it names "an unreadable type": 127,
+	// RFC 6838 4.2's longest type or subtype name. Positive.
+	FetchRefusalTypeMaxByteCount int
+	// The Accept-Language a fetch sends where the host gives no locale (§22.4's Request row): en. The host's locale,
+	// one BCP 47 tag, replaces it (Sidecar.SetFetchAcceptLanguage). Required.
+	AcceptLanguage string
+	// The extractor's caps (FETCH-M13-02), which the fetcher hands FetchExtract with every page. Required.
+	Extract *FetchExtractSettings
 
 	// robots.txt (§22.4's robots.txt row, Q-FETCH-3).
 
@@ -84,19 +101,36 @@ type FetchSettings struct {
 	// The bytes of a robots.txt read at most, past which the rest is ignored: 500 KiB, RFC 9309 2.5's least a parser
 	// must take.
 	RobotsMaxByteCount int64
+	// The rules a site's groups naming ur-fetch may hold, past which every path of the site is read as disallowed, so
+	// a file too large to keep fails closed: 512. Positive.
+	RobotsRuleMaxCount int
+	// A rule's path pattern in bytes at most: 1 KiB. A longer Disallow is cut to it, which only widens what it
+	// disallows, and a longer Allow is dropped, which only narrows what is allowed, so both fail closed. Positive.
+	RobotsPatternMaxByteCount int
+	// The sites whose robots.txt is kept at once, and the bytes their kept rules hold in all, past either of which the
+	// site read longest ago goes, to be read again at its next fetch: 1,024 and 4 MiB. Positive.
+	RobotsSiteMaxCount     int
+	RobotsKeptMaxByteCount int64
 
 	// The run cache (§22.4's Cache row): a URL fetched in the same run within this answers from memory, so reading on
 	// with start fetches nothing. 5 min.
 	RunCacheTimeout time.Duration
+	// The pages the run cache holds at once, across every run, and their bytes in all, past either of which the page
+	// fetched longest ago goes; a page larger than the bytes is not kept: 64 and 32 MiB. Positive.
+	RunCacheMaxCount     int
+	RunCacheMaxByteCount int64
 
 	// The rates (§22.4's Rates row), per agent unless the policy sets its own.
 
 	// Fetches one run may make: 60.
 	RunFetchMaxCount int
-	// Fetches one agent may make in a minute: 20.
+	// Fetches one agent may make in AgentFetchWindow: 20 a minute.
 	AgentFetchMinuteMaxCount int
-	// Fetches one device may make in a second, since no server sees a fetch to count it per network: 5.
+	AgentFetchWindow         time.Duration
+	// Fetches one device may make in DeviceFetchWindow, since no server sees a fetch to count it per network: 5 a
+	// second.
 	DeviceFetchSecondMaxCount int
+	DeviceFetchWindow         time.Duration
 
 	// The listed-URL rule once a run is tainted (§22.5).
 
@@ -135,20 +169,33 @@ func DefaultFetchSettings() *FetchSettings {
 			4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
 		},
 
-		FetchRedirectMaxCount:    5,
-		FetchWireMaxByteCount:    10 * 1024 * 1024,
-		FetchDecodedMaxByteCount: 20 * 1024 * 1024,
-		FetchTimeout:             20 * time.Second,
-		FetchHeaderMaxByteCount:  64 * 1024,
+		FetchRedirectMaxCount:        5,
+		FetchWireMaxByteCount:        10 * 1024 * 1024,
+		FetchDecodedMaxByteCount:     20 * 1024 * 1024,
+		FetchTimeout:                 20 * time.Second,
+		FetchHeaderMaxByteCount:      64 * 1024,
+		FetchUrlMaxByteCount:         8 * 1024,
+		FetchContentEncodingMaxCount: 2,
+		FetchRefusalTypeMaxByteCount: 127,
+		AcceptLanguage:               "en",
+		Extract:                      DefaultFetchExtractSettings(),
 
-		RobotsKeepTimeout:  24 * time.Hour,
-		RobotsMaxByteCount: 500 * 1024,
+		RobotsKeepTimeout:         24 * time.Hour,
+		RobotsMaxByteCount:        500 * 1024,
+		RobotsRuleMaxCount:        512,
+		RobotsPatternMaxByteCount: 1024,
+		RobotsSiteMaxCount:        1024,
+		RobotsKeptMaxByteCount:    4 * 1024 * 1024,
 
-		RunCacheTimeout: 5 * time.Minute,
+		RunCacheTimeout:      5 * time.Minute,
+		RunCacheMaxCount:     64,
+		RunCacheMaxByteCount: 32 * 1024 * 1024,
 
 		RunFetchMaxCount:          60,
 		AgentFetchMinuteMaxCount:  20,
+		AgentFetchWindow:          time.Minute,
 		DeviceFetchSecondMaxCount: 5,
+		DeviceFetchWindow:         time.Second,
 
 		TaintedTurnFetchMaxCount: 10,
 		TaintedPageLinkMaxCount:  16,
@@ -177,6 +224,37 @@ func (self *FetchSettings) validateEgress() error {
 	}
 	if self.EgressPortMin == 0 {
 		return errors.New("fetch settings: no least port")
+	}
+	return nil
+}
+
+// Whether the fetcher's fields can run (fetch_get.go, fetch_robots.go, fetch_cache.go): the egress's, and every cap,
+// bound and window of the fetch, robots.txt, the run cache and the device's rate positive, a language set and the
+// extractor's caps set.
+func (self *FetchSettings) validateFetch() error {
+	if err := self.validateEgress(); err != nil {
+		return err
+	}
+	if self.FetchRedirectMaxCount < 0 || self.FetchWireMaxByteCount <= 0 || self.FetchDecodedMaxByteCount <= 0 ||
+		self.FetchTimeout <= 0 || self.FetchHeaderMaxByteCount <= 0 || self.FetchUrlMaxByteCount <= 0 ||
+		self.FetchContentEncodingMaxCount <= 0 || self.FetchRefusalTypeMaxByteCount <= 0 {
+		return errors.New("fetch settings: a fetch cap that is not positive")
+	}
+	if self.AcceptLanguage == "" {
+		return errors.New("fetch settings: no Accept-Language")
+	}
+	if !self.Extract.valid() {
+		return errors.New("fetch settings: no extractor caps")
+	}
+	if self.RobotsKeepTimeout <= 0 || self.RobotsMaxByteCount <= 0 || self.RobotsRuleMaxCount <= 0 ||
+		self.RobotsPatternMaxByteCount <= 0 || self.RobotsSiteMaxCount <= 0 || self.RobotsKeptMaxByteCount <= 0 {
+		return errors.New("fetch settings: a robots.txt bound that is not positive")
+	}
+	if self.RunCacheTimeout <= 0 || self.RunCacheMaxCount <= 0 || self.RunCacheMaxByteCount <= 0 {
+		return errors.New("fetch settings: a run cache bound that is not positive")
+	}
+	if self.DeviceFetchSecondMaxCount <= 0 || self.DeviceFetchWindow <= 0 {
+		return errors.New("fetch settings: a device rate that is not positive")
 	}
 	return nil
 }

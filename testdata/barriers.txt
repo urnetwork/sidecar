@@ -505,6 +505,9 @@ barrier fetch_egress.dial.before fetch_egress.go
 barrier fetch_egress.exit_addresses.after fetch_egress.go
 barrier fetch_egress.exit_addresses.before fetch_egress.go
 barrier fetch_egress.window.open fetch_egress.go
+barrier fetch_get.request.after fetch_get.go
+barrier fetch_get.request.before fetch_get.go
+barrier fetch_robots.keep fetch_robots.go
 barrier gateway.call_table.lookup.after gateway_retry.go
 barrier gateway.call_table.lookup.before gateway_retry.go
 barrier gateway.kept.write.after gateway_kept.go
