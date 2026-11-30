@@ -129,6 +129,8 @@ type ComputeEngineDeps struct {
 	testSearch *computeSearchTestDeps
 	// A test's direct authorization seams (broker_authorize.go).
 	testDirect *computeDirectTestDeps
+	// A test's direct settlement seams (broker_direct_settle.go).
+	testDirectSettle *computeDirectSettleTestDeps
 }
 
 // The engine. See the file header.

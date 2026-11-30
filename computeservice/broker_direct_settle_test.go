@@ -1,0 +1,421 @@
+package computeservice
+
+// compute_direct_settle and the settlement's rules (INFER-M12-05; DESIGN-COMPUTE §6.6's step 4 and its bullets, §9.7,
+// §9.11, §14.5): the job over the settlement world's Redis, clock and ledger fake, its lookups in N2's three states on a
+// fake clock, the pending set while the lookups fail, the mismatch and substitution rules, the receipt rule's share, and
+// the charge's arithmetic.
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The process env compute_direct_settle runs in, over the fixture's Redis and clock: no database, no metrics.
+type testSettleEnv struct {
+	operator.Env
+	world *testSettleWorld
+}
+
+func (self *testSettleEnv) Redis() (operator.Redis, error) {
+	return self.world.fixture.redis, nil
+}
+
+func (self *testSettleEnv) Clock() (operator.Clock, error) {
+	return self.world.fixture.clock, nil
+}
+
+func (self *testSettleEnv) Db() (operator.Db, error) {
+	return nil, errors.New("a test env holds no database")
+}
+
+func (self *testSettleEnv) Metrics() (operator.Metrics, error) {
+	return nil, errors.New("a test env holds no metrics")
+}
+
+// The job over the world.
+func (self *testSettleWorld) job() *ComputeDirectSettleJob {
+	self.t.Helper()
+	job, err := NewComputeDirectSettleJob(&ComputeDirectSettleJobArgs{
+		Env:          &testSettleEnv{world: self},
+		Providers:    &testSettleProviders{adapter: self.adapter},
+		Hotkeys:      self.signer,
+		Ledger:       self.ledger,
+		catalogStore: self.catalog,
+		Gamma: func(ctx context.Context, provider ComputeProviderId) (int64, error) {
+			return testSettleGammaNanoUsd, nil
+		},
+		Suspend:  self.suspend,
+		Settings: self.settings.Broker,
+		Log:      self.logger,
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return job
+}
+
+// Runs the job once.
+func (self *testSettleWorld) run() {
+	self.t.Helper()
+	if err := self.job().Run(context.Background()); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Whether the pending set holds the call of nonce, and whether the in-flight index does.
+func (self *testSettleWorld) where(nonce int64) (pending bool, inFlight bool) {
+	self.t.Helper()
+	flights := self.flights()
+	_, pending, err := flights.pendingCall(context.Background(), nonce)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	_, inFlight, err = flights.call(context.Background(), nonce)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return pending, inFlight
+}
+
+// Whether the ledger released opKey.
+func (self *testSettleWorld) released(opKey []byte) bool {
+	self.ledger.stateLock.Lock()
+	defer self.ledger.stateLock.Unlock()
+	id, _ := sidecar.IdFromBytes(opKey)
+	return slices.Contains(self.ledger.released, id)
+}
+
+// A lookup's unknown keeps the hold until a minute past the provider's window, then releases it at no charge; in
+// progress keeps it, asked at every run; finished settles it, all on the fake clock and no device's word.
+func TestLookupUnknownReleasesAfterAMinute(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	unknown, unknownAuthorized := world.admit(testComputeId("request-1"), `{"n":1}`, 1)
+	running, runningAuthorized := world.admit(testComputeId("request-2"), `{"n":2}`, 1)
+	finished, finishedAuthorized := world.admit(testComputeId("request-3"), `{"n":3}`, 1)
+	world.adapter.answer(running.GetNonce(), &ComputeUsage{State: ComputeUsageInProgress, ModelId: testDirectModel})
+	world.adapter.answer(finished.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 2000, OutputTokens: 1000})
+
+	// inside the window nothing is asked: the provider may still take the body
+	world.run()
+	if 0 < len(world.adapter.asked()) {
+		t.Fatalf("asked inside the window: %v", world.adapter.asked())
+	}
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+	world.run()
+	if !world.open(unknownAuthorized.GetOpKey()) || !world.open(runningAuthorized.GetOpKey()) {
+		t.Fatal("a hold went before a minute past the window")
+	}
+	if settled, answer := world.settled(finishedAuthorized.GetOpKey()); settled == nil || answer.AmountNanoUsd != 2000*600+1000*2400 {
+		t.Fatalf("the finished call settled %+v %+v", settled, answer)
+	}
+	if _, inFlight := world.where(finished.GetNonce()); inFlight {
+		t.Error("a settled call stayed in flight")
+	}
+	releaseTime := time.Unix(0, unknown.GetNonce()).Add(world.settings.Broker.DirectProviderWindow + world.settings.Broker.DirectUnknownGrace)
+	world.fixture.clock.Advance(releaseTime.Sub(world.fixture.clock.Now()) - time.Millisecond)
+	world.run()
+	if !world.open(unknownAuthorized.GetOpKey()) {
+		t.Fatal("released before a minute past the window")
+	}
+	world.fixture.clock.Advance(time.Millisecond)
+	world.run()
+	if world.open(unknownAuthorized.GetOpKey()) || !world.released(unknownAuthorized.GetOpKey()) {
+		t.Fatal("an unknown call was not released a minute past the window")
+	}
+	if settled, _ := world.settled(unknownAuthorized.GetOpKey()); settled != nil {
+		t.Fatal("an unknown call was charged")
+	}
+	if !world.open(runningAuthorized.GetOpKey()) {
+		t.Fatal("a call in progress was released")
+	}
+	asked := 0
+	for _, lookup := range world.adapter.asked() {
+		if lookup.nonce == strconv.FormatInt(running.GetNonce(), 10) {
+			asked += 1
+		}
+	}
+	if asked != 3 {
+		t.Errorf("the call in progress was asked %d times in 3 runs", asked)
+	}
+	// it ends: the next run settles it
+	world.adapter.answer(running.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 1, OutputTokens: 1})
+	world.run()
+	if settled, _ := world.settled(runningAuthorized.GetOpKey()); settled == nil {
+		t.Fatal("the call that finished was not settled")
+	}
+	if _, released := world.where(unknown.GetNonce()); released {
+		t.Error("a released call stayed in flight")
+	}
+}
+
+// A lookup that fails leaves the call pending in {cmpp_<k_p>}, neither charged nor released, and the authorization
+// signs the provider no new call; one still pending at its day's last run is released at no charge.
+func TestFailingLookupKeepsPendingAndStopsSigning(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	request, authorized := world.admit(testComputeId("request-1"), `{}`, 1)
+	world.adapter.fail(true)
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow + world.settings.Broker.DirectUnknownGrace)
+	world.run()
+	pending, inFlight := world.where(request.GetNonce())
+	if !pending || inFlight {
+		t.Fatalf("pending %t, in flight %t", pending, inFlight)
+	}
+	if !world.open(authorized.GetOpKey()) || world.released(authorized.GetOpKey()) {
+		t.Fatal("a failing lookup released the hold")
+	}
+	if settled, _ := world.settled(authorized.GetOpKey()); settled != nil {
+		t.Fatal("a failing lookup charged")
+	}
+	requireDirectRefusal(t, world.authorize(world.request(testComputeId("request-2"), `{}`)), ComputeRefusalCapacity, ComputeDirectCapacityLookup)
+	// the device's own settlement meets the pending call and leaves it pending
+	answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, nil)))
+	if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_PENDING {
+		t.Fatalf("the device's settlement answered %v", answer)
+	}
+
+	// failing all day: released at no charge by the run a minute before its 24 hours end, its cost URnetwork's
+	lastRun := time.Unix(0, request.GetNonce()).Add(world.settings.Broker.DirectPendingMaxAge - world.settings.Broker.DirectSettleRetryAfter)
+	world.fixture.clock.Advance(lastRun.Sub(world.fixture.clock.Now()) - time.Second)
+	world.run()
+	if !world.open(authorized.GetOpKey()) {
+		t.Fatal("released before its day")
+	}
+	world.fixture.clock.Advance(time.Second)
+	world.run()
+	if !world.released(authorized.GetOpKey()) {
+		t.Fatal("a call pending a day was not released")
+	}
+	if settled, _ := world.settled(authorized.GetOpKey()); settled != nil {
+		t.Fatal("a call pending a day was charged")
+	}
+	if pending, _ := world.where(request.GetNonce()); pending {
+		t.Error("a released call stayed pending")
+	}
+}
+
+// A pending call settles by its nonce once the lookup answers, its hash gone at 10 minutes and never asked for.
+func TestPendingSettledByNonceAfterHashGone(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	request, authorized := world.admit(testComputeId("request-1"), `{}`, 1)
+	world.adapter.fail(true)
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+	world.run()
+	world.fixture.clock.Advance(world.settings.Broker.DirectHashTtl)
+	if _, found, _ := world.flights().hash(context.Background(), request.GetNonce()); found {
+		t.Fatal("the hash outlived its 10 minutes")
+	}
+	world.adapter.fail(false)
+	world.adapter.answer(request.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 300, OutputTokens: 30})
+	world.run()
+	settled, answer := world.settled(authorized.GetOpKey())
+	if settled == nil || answer.AmountNanoUsd != 300*600+30*2400 {
+		t.Fatalf("settled %+v %+v", settled, answer)
+	}
+	lookups := world.adapter.asked()
+	last := lookups[len(lookups)-1]
+	if last.nonce != strconv.FormatInt(request.GetNonce(), 10) || last.withHash {
+		t.Fatalf("the last lookup %+v", last)
+	}
+	if pending, _ := world.where(request.GetNonce()); pending {
+		t.Error("a settled call stayed pending")
+	}
+}
+
+// A served model the policy does not map to the declared entry flags the network through BAL and alarms; an alias the
+// gate recorded is the declared model, charged at its price and flagged nowhere; and an id the provider listed only
+// after the call's catalog version is its substitution, alarmed and never the network's.
+func TestMismatchFlagsNetwork(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	world.publishModels(2)
+	mismatches := func() []*ComputeDirectMismatch {
+		world.ledger.stateLock.Lock()
+		defer world.ledger.stateLock.Unlock()
+		return slices.Clone(world.ledger.mismatches)
+	}
+
+	alias, aliasAuthorized := world.admit(testComputeId("request-1"), `{"n":1}`, 2)
+	receipt := world.adapter.issue(alias.GetBodySha256(), &ComputeUsage{ModelId: "glm-5.2-1017", InputTokens: 1000, OutputTokens: 1000})
+	answer := world.settleAnswer(world.settle(testSettleRequestOf(alias, aliasAuthorized, receipt)))
+	if answer.GetChargeNanoUsd() != 1000*600+1000*2400 || len(mismatches()) != 0 {
+		t.Fatalf("an alias: %v, %d mismatches", answer, len(mismatches()))
+	}
+
+	lied, liedAuthorized := world.admit(testComputeId("request-2"), `{"n":2}`, 2)
+	receipt = world.adapter.issue(lied.GetBodySha256(), &ComputeUsage{ModelId: "glm-5.2-max", InputTokens: 1000, OutputTokens: 1000})
+	answer = world.settleAnswer(world.settle(testSettleRequestOf(lied, liedAuthorized, receipt)))
+	if answer.GetProviderChargeNanoUsd() != 1000*10_000+1000*40_000 {
+		t.Fatalf("the served model's price: %v", answer)
+	}
+	if found := mismatches(); len(found) != 1 || found[0].ServedModelId != "glm-5.2-max" || found[0].NetworkId != world.fixture.networkId {
+		t.Fatalf("mismatches %+v", found)
+	}
+
+	// the provider lists a new model after the next call was admitted
+	substituted, substitutedAuthorized := world.admit(testComputeId("request-3"), `{"n":3}`, 2)
+	newer := testDirectCatalogModel()
+	newer.Model = "glm-5.3"
+	newer.ProviderModelId = "glm-5.3"
+	world.publishModels(3, newer)
+	receipt = world.adapter.issue(substituted.GetBodySha256(), &ComputeUsage{ModelId: "glm-5.3", InputTokens: 10, OutputTokens: 10})
+	world.settleAnswer(world.settle(testSettleRequestOf(substituted, substitutedAuthorized, receipt)))
+	if found := mismatches(); len(found) != 1 {
+		t.Fatalf("a substitution counted toward the network: %+v", found)
+	}
+	if lines := world.logger.text(); !strings.Contains(lines, "listed after a direct call was admitted") || !strings.Contains(lines, "served another model") {
+		t.Fatalf("alarms: %s", lines)
+	}
+}
+
+// A network's second mismatch in 30 days refuses its direct calls at the authorization, model_refused naming mismatch,
+// while one mismatch leaves them, and the flags are BAL's to count.
+func TestSecondMismatchRefusesDirectCalls(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	world.publishModels(2)
+	lie := func(label string) {
+		request, authorized := world.admit(testComputeId(label), `{"`+label+`":1}`, 2)
+		receipt := world.adapter.issue(request.GetBodySha256(), &ComputeUsage{ModelId: "glm-5.2-max", InputTokens: 1, OutputTokens: 1})
+		world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
+	}
+	lie("request-1")
+	world.answer(world.authorize(world.request(testComputeId("request-2"), `{}`)))
+	world.fixture.clock.Advance(time.Millisecond)
+	lie("request-3")
+	request := world.request(testComputeId("request-4"), `{}`)
+	request.CatalogVersion = 2
+	requireDirectRefusal(t, world.authorize(request), ComputeRefusalModelRefused, ComputeDirectRefusedMismatch)
+	// 30 days on, the first has aged out of the window
+	world.fixture.clock.Advance(30 * 24 * time.Hour)
+	world.publishModels(3)
+	request = world.request(testComputeId("request-5"), `{}`)
+	request.CatalogVersion = 3
+	if recorder := world.authorize(request); recorder.Code != http.StatusOK {
+		t.Fatalf("30 days on: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+// Receipts failing the policy's rule in more than the settings' share of a UTC day's settled calls take the provider
+// out once, until a person reviews it; within the share, nothing changes. Here the policy requires zero retention, and
+// a failing receipt does not show it, which counts against the provider and flags no network.
+func TestReceiptFailureRateTakesProviderOut(t *testing.T) {
+	world := newTestSettleWorld(t, func(world *testDirectWorld) {
+		// a fifth of the day's calls, so the share is reached in a handful
+		world.settings.Broker.DirectReceiptFailureBasisPoints = 2000
+		world.policy.Direct.Providers[0].Models[0].ZeroRetention = true
+	})
+	world.publishModels(2)
+	settle := func(label string, zeroRetention bool) {
+		request, authorized := world.admit(testComputeId(label), `{"`+label+`":1}`, 2)
+		receipt := world.adapter.issue(request.GetBodySha256(), &ComputeUsage{ModelId: testDirectModel, InputTokens: 1, OutputTokens: 1, ZeroRetention: zeroRetention})
+		world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
+	}
+	for _, label := range []string{"request-1", "request-2", "request-3", "request-4"} {
+		settle(label, true)
+	}
+	settle("request-5", false)
+	if suspended := world.suspensions(); len(suspended) != 0 {
+		t.Fatalf("one failure in five, at the share and not past it, suspended %v", suspended)
+	}
+	settle("request-6", false)
+	suspended := world.suspensions()
+	if len(suspended) != 1 || !strings.HasPrefix(suspended[0], string(testDirectProvider)+": ") {
+		t.Fatalf("suspended %v", suspended)
+	}
+	settle("request-7", false)
+	if len(world.suspensions()) != 1 {
+		t.Fatal("suspended twice in one day")
+	}
+	if !strings.Contains(world.logger.text(), "leaves the catalog until reviewed") {
+		t.Error("the suspension raised no alarm")
+	}
+	world.ledger.stateLock.Lock()
+	flagged := len(world.ledger.mismatches)
+	world.ledger.stateLock.Unlock()
+	if flagged != 0 {
+		t.Errorf("zero retention not shown flagged the network %d times", flagged)
+	}
+	// the design's share: one failure in 200 calls is 0.5%, not past it; two in 201 are
+	if computeDirectReceiptsPastShare(1, 200, 50) || !computeDirectReceiptsPastShare(2, 201, 50) || computeDirectReceiptsPastShare(0, 0, 50) {
+		t.Error("the share at 50 basis points")
+	}
+}
+
+// The charge's arithmetic: cached input at its own price, the rest of the input and the output at theirs, rounded up to
+// the nano-USD; past int64 an error, never a wrong amount.
+func TestDirectUsageChargeRoundsUp(t *testing.T) {
+	entry := testDirectCatalogModel()
+	entry.CachedInputNanoUsdPerMillion = 150_000_000
+	charge, err := computeDirectUsageCharge(&ComputeUsage{InputTokens: 1001, CachedInputTokens: 1000, OutputTokens: 1}, entry)
+	// 1 at $0.60, 1,000 at $0.15 and 1 at $2.40 a million: 600 + 150,000 + 2,400 nano-USD
+	if err != nil || charge != 600+150_000+2_400 {
+		t.Fatalf("%d %v", charge, err)
+	}
+	charge, err = computeDirectUsageCharge(&ComputeUsage{InputTokens: 1}, &protocol.InferCatalogModel{InputNanoUsdPerMillion: 1})
+	if err != nil || charge != 1 {
+		t.Fatalf("a part of a nano-USD rounds up: %d %v", charge, err)
+	}
+	if _, err := computeDirectUsageCharge(&ComputeUsage{OutputTokens: 1 << 62}, &protocol.InferCatalogModel{OutputNanoUsdPerMillion: 1 << 62}); !errors.Is(err, model.ErrComputePrice) {
+		t.Fatalf("past int64: %v", err)
+	}
+	// the markup on a cost outside the catalog, 1.20 rounded up
+	marked, err := computeDirectMarkup(1_000_000_001, model.DefaultComputeLedgerSettings())
+	if err != nil || marked != 1_200_000_002 {
+		t.Fatalf("markup %d %v", marked, err)
+	}
+}
+
+// A model outside the call's catalog version is charged the provider's own charge, at the gamma's newest value, times
+// the markup; with no gamma value read, the call stays pending, never charged at a guess.
+func TestSettleOutsideCatalogChargesProviderChargeTimesMarkup(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	request, authorized := world.admit(testComputeId("request-1"), `{}`, 1)
+	// 2 gamma at $1.05: $2.10, times 1.20
+	receipt := world.adapter.issue(request.GetBodySha256(), &ComputeUsage{ModelId: "unlisted-model", InputTokens: 5, OutputTokens: 5, ChargeNanoGamma: 2_000_000_000})
+	world.stateLock.Lock()
+	world.gammaError = errors.New("no price read")
+	world.stateLock.Unlock()
+	answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
+	if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_PENDING {
+		t.Fatalf("with no gamma value: %v", answer)
+	}
+	world.stateLock.Lock()
+	world.gammaError = nil
+	world.stateLock.Unlock()
+	answer = world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
+	if answer.GetProviderChargeNanoUsd() != 2_520_000_000 {
+		t.Fatalf("answer %v", answer)
+	}
+	settled, _ := world.settled(authorized.GetOpKey())
+	if settled == nil || settled.CostNanoUsd != 2_100_000_000 {
+		t.Fatalf("settled %+v", settled)
+	}
+}
+
+// The job reads only direct providers it reaches and whose K_P it holds, and a K_P with nothing open costs one read
+// of each set.
+func TestDirectSettleJobSkipsWhatItCannotReach(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	world.signer.stateLock.Lock()
+	world.signer.none = true
+	world.signer.stateLock.Unlock()
+	if err := world.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(world.adapter.asked()) != 0 {
+		t.Fatal("asked a provider whose K_P this process holds none of")
+	}
+	if _, err := NewComputeDirectSettleJob(&ComputeDirectSettleJobArgs{Env: &testSettleEnv{world: world}}); err == nil {
+		t.Fatal("a job with no providers or hotkeys was built")
+	}
+}

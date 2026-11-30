@@ -63,3 +63,46 @@ InferAuthorizeAnswer.op_key: {number: 4, type: bytes, row: compute-1, sees: "its
 InferAuthorizeAnswer.settlement_tag: {number: 5, type: bytes, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
 InferAuthorizeAnswer.settlement_epoch: {number: 6, type: uint64, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
 InferAuthorizeAnswer.broker_time_ms: {number: 7, type: int64, row: compute-1, sees: "start and end times"}
+
+# DESIGN-COMPUTE.md §6.6's direct path, step 4 (INFER-M12-05): POST compute/v1/infer/settle's request, which the broker
+# reads, and its answer, which it builds, under compute-1: the call's clear fields, its nonce, hash and settlement tag only
+# until it settles (never kept past it, never in a log), the provider's receipt in transit, and the provider's usage the
+# charge was made from; the charge itself, the part charged and what URnetwork covered under compute-3.
+InferSettleRequest.model: {number: 1, type: string, row: compute-1, sees: "model id"}
+InferSettleRequest.catalog_version: {number: 2, type: uint64, row: compute-1, sees: "catalog version"}
+InferSettleRequest.request_id: {number: 3, type: bytes, row: compute-1, sees: "request id"}
+InferSettleRequest.op_key: {number: 4, type: bytes, row: compute-1, sees: "its operation row until it is booked"}
+InferSettleRequest.nonce: {number: 5, type: int64, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferSettleRequest.body_sha256: {number: 6, type: bytes, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferSettleRequest.settlement_tag: {number: 7, type: bytes, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferSettleRequest.settlement_epoch: {number: 8, type: uint64, row: compute-1, sees: "a direct call's nonce and hash only until it settles"}
+InferSettleRequest.receipt: {number: 9, type: bytes, row: compute-1, sees: "reported usage"}
+
+InferSettleUsage.input_tokens: {number: 1, type: uint64, row: compute-1, sees: "reported usage"}
+InferSettleUsage.output_tokens: {number: 2, type: uint64, row: compute-1, sees: "reported usage"}
+InferSettleUsage.cached_tokens: {number: 3, type: uint64, row: compute-1, sees: "reported usage"}
+InferSettleUsage.reasoning_tokens: {number: 4, type: uint64, row: compute-1, sees: "reported usage"}
+
+InferSettleAnswer.state: {number: 1, type: InferSettleState, row: compute-1, sees: "outcome code"}
+InferSettleAnswer.usage: {number: 2, type: InferSettleUsage, row: compute-1, sees: "reported usage"}
+InferSettleAnswer.served_model: {number: 3, type: string, row: compute-1, sees: "model id"}
+InferSettleAnswer.provider_charge_nano_usd: {number: 4, type: int64, row: compute-3, sees: "amount, cost and what URnetwork absorbed of it"}
+InferSettleAnswer.charge_nano_usd: {number: 5, type: int64, row: compute-3, sees: "amount, cost and what URnetwork absorbed of it"}
+InferSettleAnswer.covered_nano_usd: {number: 6, type: int64, row: compute-3, sees: "amount, cost and what URnetwork absorbed of it"}
+InferSettleAnswer.retry_after_ms: {number: 7, type: int64, row: compute-1, sees: "outcome code"}
+
+# DESIGN-COMPUTE.md §6.7's charge_mismatch (INFER-M12-06): POST compute/v1/infer/dispute's request, which the broker
+# reads and hands BAL's compute_dispute, and its answer, under compute-8: the request id, the device's and the
+# provider's usage numbers, and the provider and the charge they name, compute_dispute's provider and charge_id.
+InferDispute.request_id: {number: 1, type: bytes, row: compute-8, sees: "disputes: request id"}
+InferDispute.provider: {number: 2, type: string, row: compute-8, sees: "the provider's usage numbers"}
+InferDispute.charge_id: {number: 3, type: bytes, row: compute-8, sees: "disputes: request id"}
+InferDispute.device_usage: {number: 4, type: InferDisputeUsage, row: compute-8, sees: "the device's and the provider's usage numbers"}
+InferDispute.provider_usage: {number: 5, type: InferDisputeUsage, row: compute-8, sees: "the device's and the provider's usage numbers"}
+
+InferDisputeUsage.input_tokens: {number: 1, type: uint64, row: compute-8, sees: "usage numbers"}
+InferDisputeUsage.output_tokens: {number: 2, type: uint64, row: compute-8, sees: "usage numbers"}
+InferDisputeUsage.cached_tokens: {number: 3, type: uint64, row: compute-8, sees: "usage numbers"}
+InferDisputeUsage.searches: {number: 4, type: uint64, row: compute-8, sees: "usage numbers"}
+
+InferDisputeAnswer.recorded: {number: 1, type: bool, row: compute-8, sees: "disputes"}
