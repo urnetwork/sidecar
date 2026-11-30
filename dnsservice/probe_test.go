@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -172,6 +173,12 @@ type testProber struct {
 
 func newTestProber(t testing.TB, settings *dnsservice.DnsSettings, publish func(healthy *dnsservice.HealthySet)) *testProber {
 	t.Helper()
+	return newTestProberWith(t, settings, publish, nil)
+}
+
+// newTestProber with change applied to the deps before the prober starts.
+func newTestProberWith(t testing.TB, settings *dnsservice.DnsSettings, publish func(healthy *dnsservice.HealthySet), change func(deps *dnsservice.ProberDeps)) *testProber {
+	t.Helper()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	self := &testProber{
 		host:     sidecartest.NewFakeHost(t.Context(), clock, nil, nil, nil),
@@ -179,7 +186,11 @@ func newTestProber(t testing.TB, settings *dnsservice.DnsSettings, publish func(
 		dialer:   newFakeProbeDialer(),
 		settings: settings,
 	}
-	prober, err := dnsservice.NewProber(t.Context(), self.host.ServiceHost(), settings, &dnsservice.ProberDeps{Dialer: self.dialer},
+	deps := &dnsservice.ProberDeps{Dialer: self.dialer}
+	if change != nil {
+		change(deps)
+	}
+	prober, err := dnsservice.NewProber(t.Context(), self.host.ServiceHost(), settings, deps,
 		func(healthy *dnsservice.HealthySet) {
 			func() {
 				self.stateLock.Lock()
@@ -476,4 +487,128 @@ func TestProberForgetsAnInterfaceTheFeedDrops(t *testing.T) {
 	prober.prober.SetInterfaces(probeTestInterfaces())
 	prober.round(t)
 	prober.wantEdge(t, "back with a fresh count", "192.0.2.1", "192.0.2.2", "192.0.2.3", "2001:db8::1", "2001:db8::2")
+}
+
+// The interfaces of a prober on edge-a (owner decision 810): lb-1 on its own host, lb-2 on edge-b, a router,
+// and lb-3 on no host the inventory gives.
+func probeHostTestInterfaces() []dnsservice.DnsLbInterface {
+	interfaces := probeTestInterfaces()
+	interfaces[0].Host = "edge-a"
+	interfaces[1].Host = "edge-b"
+	return interfaces
+}
+
+// A prober that knows its host, edge-a, and block, g1, with a status serving nothing yet.
+func newTestHostProber(t testing.TB, settings *dnsservice.DnsSettings) *testProber {
+	t.Helper()
+	return newTestProberWith(t, settings, nil, func(deps *dnsservice.ProberDeps) {
+		deps.Host = "edge-a"
+		deps.Block = "g1"
+		deps.Status = func() *dnsservice.DnsProberStatus { return &dnsservice.DnsProberStatus{SignerUp: true} }
+	})
+}
+
+// interfaces with class marked failed on the one named name, as the feed names it.
+func probeWithFailed(interfaces []dnsservice.DnsLbInterface, name string, classes ...dnsservice.DnsProbeClass) []dnsservice.DnsLbInterface {
+	marked := slices.Clone(interfaces)
+	for index := range marked {
+		if marked[index].Name == name {
+			marked[index].Failed = classes
+		}
+	}
+	return marked
+}
+
+// A probe of an interface on the prober's own host moves nothing by its own count: lb-1 failing on every
+// round stays, and leaves only once the feed names it failed by another host, family by family.
+func TestProberDropsAnOwnHostInterfaceOnlyByAnotherHostsMark(t *testing.T) {
+	prober := newTestHostProber(t, probeTestSettings(t))
+	interfaces := probeHostTestInterfaces()
+	prober.prober.SetInterfaces(interfaces)
+	all := []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "2001:db8::1", "2001:db8::2"}
+	prober.dialer.set("192.0.2.1", 443, probeHttp)
+	for range 4 {
+		prober.round(t)
+	}
+	prober.wantEdge(t, "its own count", all...)
+	prober.prober.SetInterfaces(probeWithFailed(interfaces, "lb-1", dnsservice.DnsProbeClass{Kind: dnsservice.DnsProbeKindEdge, Family: dnsservice.DnsProbeFamilyIpv4}))
+	prober.wantEdge(t, "marked by another host", "192.0.2.2", "192.0.2.3", "2001:db8::1", "2001:db8::2")
+	// a router mark moves mx alone, and an edge mark never moves mx
+	interfaces[0].Router = true
+	prober.prober.SetInterfaces(probeWithFailed(interfaces, "lb-1", dnsservice.DnsProbeClass{Kind: dnsservice.DnsProbeKindRouter, Family: dnsservice.DnsProbeFamilyIpv6}))
+	prober.wantEdge(t, "a router mark", all...)
+	prober.wantRouter(t, "a router mark", "192.0.2.1", "192.0.2.2", "192.0.2.3", "2001:db8::2")
+	// the mark lifted, it answers again with no pass of its own
+	prober.prober.SetInterfaces(interfaces)
+	prober.wantEdge(t, "the mark lifted", all...)
+}
+
+// Another host's interface, or one on no host the inventory gives, leaves at probe.failures as before, or at
+// once when the feed names it failed, whichever is first.
+func TestProberDropsAnotherHostsInterfaceByItsCountOrTheMark(t *testing.T) {
+	prober := newTestHostProber(t, probeTestSettings(t))
+	interfaces := probeHostTestInterfaces()
+	prober.prober.SetInterfaces(interfaces)
+	prober.dialer.set("192.0.2.3", 443, probeHttp)
+	for range 3 {
+		prober.round(t)
+	}
+	prober.wantEdge(t, "lb-3 counted", "192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8::2")
+	prober.prober.SetInterfaces(probeWithFailed(interfaces, "lb-2",
+		dnsservice.DnsProbeClass{Kind: dnsservice.DnsProbeKindEdge, Family: dnsservice.DnsProbeFamilyIpv6},
+		dnsservice.DnsProbeClass{Kind: dnsservice.DnsProbeKindRouter, Family: dnsservice.DnsProbeFamilyIpv4},
+	))
+	prober.wantEdge(t, "lb-2 marked", "192.0.2.1", "192.0.2.2", "2001:db8::1")
+	prober.wantRouter(t, "lb-2 marked", "192.0.2.3", "2001:db8::2")
+}
+
+// A prober that knows no host reads no mark and counts every interface by its own probes, as before owner
+// decision 810.
+func TestProberWithNoHostBehavesAsBefore(t *testing.T) {
+	prober := newTestProber(t, probeTestSettings(t), nil)
+	interfaces := probeHostTestInterfaces()
+	prober.prober.SetInterfaces(probeWithFailed(interfaces, "lb-2", dnsservice.DnsProbeClass{Kind: dnsservice.DnsProbeKindEdge, Family: dnsservice.DnsProbeFamilyIpv4}))
+	all := []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "2001:db8::1", "2001:db8::2"}
+	prober.wantEdge(t, "a mark read by no host", all...)
+	prober.dialer.set("192.0.2.1", 443, probeHttp)
+	for range 3 {
+		prober.round(t)
+	}
+	prober.wantEdge(t, "lb-1 by its own count", "192.0.2.2", "192.0.2.3", "2001:db8::1", "2001:db8::2")
+}
+
+// Marks never take a family's last address: every edge interface marked leaves the last set standing.
+func TestProberNeverDropsAllUnderMarks(t *testing.T) {
+	prober := newTestHostProber(t, probeTestSettings(t))
+	interfaces := probeHostTestInterfaces()
+	prober.prober.SetInterfaces(interfaces)
+	edgeIpv4 := dnsservice.DnsProbeClass{Kind: dnsservice.DnsProbeKindEdge, Family: dnsservice.DnsProbeFamilyIpv4}
+	for index := range interfaces {
+		interfaces[index].Failed = []dnsservice.DnsProbeClass{edgeIpv4}
+	}
+	prober.prober.SetInterfaces(interfaces)
+	prober.wantEdge(t, "every ipv4 marked", "192.0.2.1", "192.0.2.2", "192.0.2.3", "2001:db8::1", "2001:db8::2")
+	if held := prober.host.Metrics.Value("urnetwork_dnsedge_healthy_held", "edge", "ipv4"); held != 1 {
+		t.Errorf("held %v", held)
+	}
+}
+
+// A prober refuses a host without a block, a name that is no name, and a host with no status.
+func TestNewProberRefusesAHalfNamedBlock(t *testing.T) {
+	settings := probeTestSettings(t)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	host := sidecartest.NewFakeHost(t.Context(), clock, nil, nil, nil)
+	status := func() *dnsservice.DnsProberStatus { return &dnsservice.DnsProberStatus{} }
+	for name, deps := range map[string]*dnsservice.ProberDeps{
+		"a host alone":    {Dialer: newFakeProbeDialer(), Host: "edge-a", Status: status},
+		"a block alone":   {Dialer: newFakeProbeDialer(), Block: "g1", Status: status},
+		"a slash":         {Dialer: newFakeProbeDialer(), Host: "edge/a", Block: "g1", Status: status},
+		"no status":       {Dialer: newFakeProbeDialer(), Host: "edge-a", Block: "g1"},
+		"a name too long": {Dialer: newFakeProbeDialer(), Host: strings.Repeat("a", 254), Block: "g1", Status: status},
+	} {
+		if prober, err := dnsservice.NewProber(t.Context(), host.ServiceHost(), settings, deps, func(*dnsservice.HealthySet) {}); err == nil {
+			prober.Close()
+			t.Errorf("%s: a prober", name)
+		}
+	}
 }
