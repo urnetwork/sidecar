@@ -198,7 +198,14 @@ func TestComputeHoldRefusesBeforeAnyStore(t *testing.T) {
 			},
 			want: model.ErrComputeHoldPathUnbuilt,
 		},
-		{name: "the direct path, unbuilt", change: func(request *ComputeHoldRequest) { request.Path = model.ComputeHoldPathDirect }, want: model.ErrComputeHoldPathUnbuilt},
+		{name: "a direct call naming a TEE call's provider reference", change: func(request *ComputeHoldRequest) { request.Path = model.ComputeHoldPathDirect }, want: ErrComputeLedgerArgs},
+		{
+			name: "a direct call whose costliest worst case is below its declared model's",
+			change: func(request *ComputeHoldRequest) {
+				request.Path, request.ProviderRef, request.ReserveNanoUsd = model.ComputeHoldPathDirect, nil, request.HoldNanoUsd-1
+			},
+			want: ErrComputeLedgerArgs,
+		},
 	}
 	for _, c := range cases {
 		env := newTestLedgerEnv()
@@ -288,13 +295,16 @@ func TestComputeHoldRefusalsNameWhatRefused(t *testing.T) {
 	}
 }
 
-// A settlement of the direct path waits for BAL-M12-21, and one with no outcome is refused, before any store is asked.
+// A direct call's settlement naming what URnetwork absorbed, which is the ledger's to find from the reservation, and
+// one with no outcome are refused before any store is asked.
 func TestComputeSettleRefusesBeforeAnyStore(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	outcome := &ComputeOutcome{AmountNanoUsd: 1, EndTime: time.Unix(1764000000, 0), SettleTime: time.Unix(1764000000, 0)}
 	env := newTestLedgerEnv()
-	if _, err := ComputeSettle(env, context.Background(), settings, &ComputeSettleRequest{NetworkId: testOpKeyId(1), OpKey: testOpKeyId(2), Path: model.ComputeHoldPathDirect, Outcome: outcome}); !errors.Is(err, model.ErrComputeHoldPathUnbuilt) {
-		t.Errorf("a direct settlement: %v", err)
+	absorbed := *outcome
+	absorbed.AbsorbedNanoUsd = 1
+	if _, err := ComputeSettle(env, context.Background(), settings, &ComputeSettleRequest{NetworkId: testOpKeyId(1), OpKey: testOpKeyId(2), Path: model.ComputeHoldPathDirect, Outcome: &absorbed}); !errors.Is(err, ErrComputeLedgerArgs) {
+		t.Errorf("a direct settlement naming what was absorbed: %v", err)
 	}
 	if _, err := ComputeSettle(env, context.Background(), settings, &ComputeSettleRequest{NetworkId: testOpKeyId(1), OpKey: testOpKeyId(2), Path: model.ComputeHoldPathTee}); !errors.Is(err, ErrComputeLedgerArgs) {
 		t.Errorf("no outcome: %v", err)

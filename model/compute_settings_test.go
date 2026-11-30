@@ -84,6 +84,8 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		{name: "DirectExposureNanoUsd", got: settings.DirectExposureNanoUsd, want: usd(5)},
 		{name: "AbsorbedPageDayNanoUsd", got: settings.AbsorbedPageDayNanoUsd, want: usd(50)},
 		{name: "DirectMismatchWindow", got: settings.DirectMismatchWindow, want: 30 * day},
+		// a reading: a review's ticket reference, as a provider reference's bound
+		{name: "DirectMismatchReviewRefMaxByteCount", got: settings.DirectMismatchReviewRefMaxByteCount, want: 256},
 		// §9.9
 		{name: "FloorMaxNanoUsd", got: settings.FloorMaxNanoUsd, want: usd(5)},
 		{name: "FloorEnclaveTime", got: settings.FloorEnclaveTime, want: time.Hour},

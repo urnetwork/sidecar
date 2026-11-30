@@ -194,6 +194,9 @@ type ComputeLedgerSettings struct {
 	AbsorbedPageDayNanoUsd int64
 	// §9.11: a second direct-call mismatch within 30 days refuses a network's direct calls.
 	DirectMismatchWindow time.Duration
+	// The longest reference an operator's review of a direct-call mismatch keeps, a ticket's id, in bytes: 256, as
+	// a provider reference. A reading: §9.11 names a review and no figure (BAL-M12-21).
+	DirectMismatchReviewRefMaxByteCount int
 
 	// §9.9's floor: the smaller of $5 and FloorEnclaveTime (an hour) of the network's running enclaves' rates.
 	FloorMaxNanoUsd  int64
@@ -368,6 +371,8 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		DirectExposureNanoUsd:  usd(5),
 		AbsorbedPageDayNanoUsd: usd(50),
 		DirectMismatchWindow:   30 * day,
+
+		DirectMismatchReviewRefMaxByteCount: 256,
 
 		FloorMaxNanoUsd:   usd(5),
 		FloorEnclaveTime:  1 * time.Hour,

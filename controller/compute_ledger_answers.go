@@ -10,6 +10,9 @@
 //	          Harness waits and asks again, so no one is asked for credit they have
 //	capacity  PostgreSQL could not take the operation's row, or the provider's account could not cover the hold
 //	          (§10.4): capacity, with its retry time, 503
+//	mismatch  the network's direct calls are refused after a review, or a second mismatch in 30 days (§9.11;
+//	          ComputeDirectAllowed): model_refused, reason mismatch, 403, as the broker's authorization answers it;
+//	          never its enclaves or TEE calls
 //
 // The broker (computeservice) writes the reply through its own refusal frame, which this package does not import, so
 // the reply carries the code and reason as their words.
@@ -31,12 +34,14 @@ const (
 	ComputeRefusalBudget   ComputeRefusalReason = "budget"
 	ComputeRefusalHeld     ComputeRefusalReason = "held"
 	ComputeRefusalCapacity ComputeRefusalReason = "capacity"
+	ComputeRefusalMismatch ComputeRefusalReason = "mismatch"
 )
 
 // The broker's codes for a refusal, as its frame spells them (computeservice's ComputeRefusalCode).
 const (
 	ComputeRefusalCodeInsufficientQuota = "insufficient_quota"
 	ComputeRefusalCodeCapacity          = "capacity"
+	ComputeRefusalCodeModelRefused      = "model_refused"
 )
 
 // One refused admission.
@@ -51,9 +56,9 @@ type ComputeRefusal struct {
 // The ledger's refusal as the broker replies with it.
 type ComputeRefusalReply struct {
 	Status int
-	// insufficient_quota or capacity.
+	// insufficient_quota, capacity or model_refused.
 	Code string
-	// insufficient_quota's reason: balance, budget or held; empty for capacity.
+	// insufficient_quota's reason: balance, budget or held; model_refused's, mismatch; empty for capacity.
 	Reason string
 	// For budget: the budget's name and its period, day or month.
 	Budget string
@@ -76,6 +81,8 @@ func ComputeRefusalAnswer(refusal *ComputeRefusal) *ComputeRefusalReply {
 		return reply
 	case ComputeRefusalHeld:
 		return &ComputeRefusalReply{Status: http.StatusTooManyRequests, Code: ComputeRefusalCodeInsufficientQuota, Reason: string(ComputeRefusalHeld), RetryAfter: refusal.RetryAfter}
+	case ComputeRefusalMismatch:
+		return &ComputeRefusalReply{Status: http.StatusForbidden, Code: ComputeRefusalCodeModelRefused, Reason: string(ComputeRefusalMismatch)}
 	}
 	// capacity, and any reason this package does not name, which refuses as capacity does rather than admit
 	return &ComputeRefusalReply{Status: http.StatusServiceUnavailable, Code: ComputeRefusalCodeCapacity, RetryAfter: refusal.RetryAfter}

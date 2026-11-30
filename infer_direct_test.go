@@ -111,6 +111,12 @@ func (self *testDirectBroker) asked() []*protocol.InferAuthorizeRequest {
 	return slices.Clone(self.requests)
 }
 
+func (self *testDirectBroker) answered() []*protocol.InferAuthorizeAnswer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.answers)
+}
+
 // The policy's gate as a test sets it.
 type testDirectGate struct {
 	stateLock sync.Mutex
@@ -203,16 +209,24 @@ type testDirectMeter struct {
 func (self *testDirectMeter) Rate() (float64, bool)                           { return self.rate, true }
 func (self *testDirectMeter) Observe(byteCount int64, duration time.Duration) {}
 
-// The settlement keeper and the reporter, recording.
+// The settlement keeper and the reporter, recording; the keeper answers the charge a test planted.
 type testDirectSettlement struct {
 	stateLock sync.Mutex
 	calls     []*sidecar.InferDirectCall
+	charge    *sidecar.InferDirectCharge
 }
 
-func (self *testDirectSettlement) Keep(ctx context.Context, call *sidecar.InferDirectCall) {
+func (self *testDirectSettlement) Keep(ctx context.Context, call *sidecar.InferDirectCall) *sidecar.InferDirectCharge {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.calls = append(self.calls, call)
+	return self.charge
+}
+
+func (self *testDirectSettlement) setCharge(charge *sidecar.InferDirectCharge) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.charge = charge
 }
 
 func (self *testDirectSettlement) kept() []*sidecar.InferDirectCall {
@@ -409,6 +423,8 @@ type testDirectPathOptions struct {
 	model    func(model *computetest.FakeInferenceModel)
 	policy   func(policy *sidecar.ComputePolicy)
 	meter    sidecar.InferUploadMeter
+	// the settlement keeper on the world's clock in place of the recording one
+	settlement func(clock *sidecartest.FakeClock) sidecar.InferDirectSettlement
 }
 
 func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testDirectPathWorld {
@@ -471,6 +487,10 @@ func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testD
 		policy:     policy,
 		runId:      sidecar.NewId(),
 	}
+	var settlement sidecar.InferDirectSettlement = world.settlement
+	if options.settlement != nil {
+		settlement = options.settlement(clock)
+	}
 	path, err := sidecar.NewInferDirectPath(&sidecar.InferDirectPathArgs{
 		Settings:   settings,
 		Broker:     world.broker,
@@ -478,7 +498,7 @@ func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testD
 		Salts:      testDirectSalts{},
 		Egress:     world.egress,
 		Meter:      options.meter,
-		Settlement: world.settlement,
+		Settlement: settlement,
 		Reporter:   world.reporter,
 		RootCAs:    provider.RootCAs(),
 		Clock:      clock,

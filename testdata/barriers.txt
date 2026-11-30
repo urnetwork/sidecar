@@ -134,6 +134,10 @@ barrier compute.catalog.publish.after computeservice/broker_catalog.go
 barrier compute.catalog.publish.before computeservice/broker_catalog.go
 barrier compute.direct.record.after computeservice/broker_authorize.go
 barrier compute.direct.record.before computeservice/broker_authorize.go
+barrier compute.direct.release.after computeservice/broker_direct_settle.go
+barrier compute.direct.release.before computeservice/broker_direct_settle.go
+barrier compute.direct.settle.after computeservice/broker_direct_settle.go
+barrier compute.direct.settle.before computeservice/broker_direct_settle.go
 barrier compute.direct.sign.after computeservice/broker_authorize.go
 barrier compute.direct.sign.before computeservice/broker_authorize.go
 barrier compute.drain.end.after computeservice/engine.go
@@ -728,6 +732,8 @@ barrier mxedge.wake_hint.before mxedgeservice/wake_hold.go
 barrier mxedge.wake_hold.begin mxedgeservice/wake_hold.go
 barrier oauth_egress.keep_exit.after oauth_egress.go
 barrier oauth_egress.keep_exit.before oauth_egress.go
+barrier oauth_egress_direct.dial.after oauth_egress_direct.go
+barrier oauth_egress_direct.dial.before oauth_egress_direct.go
 barrier oauth_seal.write.after oauth_seal_ask.go
 barrier oauth_seal.write.before oauth_seal_ask.go
 barrier posture.commit.after device/posture_apply.go

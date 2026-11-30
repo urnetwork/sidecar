@@ -498,5 +498,17 @@ func ComputeLedgerMigrations() []*operator.Migration {
 				CREATE INDEX compute_op_search_start ON compute_op (start_time) WHERE kind = 6
 			`,
 		},
+		{
+			// a direct call's provider's costliest worst case as the broker read it at the call's admission (BAL-M12-21):
+			// what the exposure rule counts the open call at, which a lost projection's rebuild takes back from the
+			// row, since the rule reads the projection alone (§9.7); NULL for every other row. A reading: §9.4's SQL
+			// omits it, and compute-1's row names the operation row's hold, budget reservation and the price read it
+			// was admitted under, of which this is a figure (compute-7 names each direct provider's costliest worst
+			// case), so it adds nothing the servers did not see
+			Id: "compute_op_costliest",
+			Sql: `
+				ALTER TABLE compute_op ADD COLUMN costliest_nano_usd bigint
+			`,
+		},
 	}
 }
