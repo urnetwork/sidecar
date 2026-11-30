@@ -1,8 +1,9 @@
 // LSTN-M13-06: the listeners rule (DESIGN-COMPUTE §26.6, §26.7; listeners_acl.go): the implicit fragment compiled only
-// once the feature is on, the implicit document's golden unchanged; Team's starting document's rule where its head turns
-// the feature on; the document's listeners block parsed, narrowing only, compiled under the feature and read by
-// ListenersPublish; ListenerReach over a matrix of sources, hosts and narrowed rules, the contract gate's reach counting
-// it and MayDial not; and ListenerGrantsReach for an egress-none enclave's tag. Pure, on every leg.
+// once the feature is on, the implicit document's golden unchanged; the document's listeners block parsed, narrowing
+// only, compiled under the feature and read by ListenersPublish; ListenerReach over a matrix of sources, hosts and
+// narrowed rules, the contract gate's reach counting it and MayDial not; and ListenerGrantsReach for an egress-none
+// enclave's tag. Pure, on every leg; Team's starting document's rule is listeners_team_start_test.go's, on the legs
+// Team's documents are tested on.
 
 package sidecar
 
@@ -93,48 +94,6 @@ func TestListenersImplicitRuleCompilesOnlyOnceOn(t *testing.T) {
 func aclEncodeRule(t *testing.T, rule *protocol.AclRule) []byte {
 	t.Helper()
 	return testConfigMarshal(t, rule)
-}
-
-// Team's starting document holds the listeners rule only where its head turns the feature on: every client to
-// listener:*, dial, every port; and with it compiles.
-func TestAclTeamStartListenersRule(t *testing.T) {
-	off := AclTeamStartDocumentFor(AuthFeatureAgentRepos)
-	on := AclTeamStartDocumentFor(AuthFeatureAgentRepos | AuthFeatureListeners)
-	if bytes.Contains(off, []byte("listener:")) || !bytes.Contains(on, []byte(`"listener:*"`)) {
-		t.Fatal("the listeners rule stands where the feature is off, or not where it is on")
-	}
-	policy, err := ParseAclPolicy(on)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rule *AclGrant
-	for i := range policy.Grants {
-		if len(policy.Grants[i].Dst) == 1 && policy.Grants[i].Dst[0].Kind == AclResourceListener {
-			rule = &policy.Grants[i]
-		}
-	}
-	if rule == nil {
-		t.Fatal("no listeners rule in the starting document")
-	}
-	sources := []string{}
-	for _, src := range rule.Src {
-		sources = append(sources, src.String())
-	}
-	if !slices.Equal(sources, []string{"autogroup:member", "autogroup:untagged", "autogroup:tagged"}) ||
-		rule.Dst[0].Subject.Autogroup != protocol.AclAutogroup_ACL_AUTOGROUP_NETWORK || len(rule.Ip) != 0 ||
-		!slices.Equal(rule.Allow, []protocol.AclAction{protocol.AclAction_ACL_ACTION_DIAL}) {
-		t.Fatalf("the starting document's listeners rule: %+v", rule)
-	}
-	team := newAclTeamWorld(t, string(on))
-	input := team.world.input()
-	input.AuthFeatures = AuthFeatureAgentRepos | AuthFeatureListeners
-	if _, err := CompileAcl(input); err != nil {
-		t.Fatalf("the starting document with listeners on: %v", err)
-	}
-	input.AuthFeatures = AuthFeatureAgentRepos
-	if _, err := CompileAcl(input); !errors.Is(err, ErrAclCompile) {
-		t.Fatalf("the starting document's listeners rule with the feature off: %v", err)
-	}
 }
 
 // The listeners block: publish subjects of this network parsed, an empty list publishing none; another network, the
