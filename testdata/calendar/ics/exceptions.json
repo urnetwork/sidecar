@@ -1,0 +1,53 @@
+{
+  "events": [
+    {
+      "uid": "series@calendar.example",
+      "title": "Weekly review",
+      "start": "2026-01-05T10:00:00+01:00",
+      "end": "2026-01-05T11:00:00+01:00",
+      "zone": "Europe/Amsterdam",
+      "recurrence": "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;UNTIL=20260202T090000Z",
+      "recurrence_words": "every week on Monday, until 2 February 2026",
+      "exception_dates": [
+        "2026-01-12T10:00:00+01:00"
+      ],
+      "recurrence_dates": [
+        "2026-01-28T15:00:00+01:00"
+      ],
+      "reminders": [
+        15
+      ],
+      "organizer": "Person \u003cperson@mail.example\u003e",
+      "attendees": [
+        "person@mail.example ACCEPTED",
+        "colleague@calendar.example TENTATIVE"
+      ],
+      "own_answer": "accepted",
+      "overrides": [
+        {
+          "uid": "series@calendar.example",
+          "title": "Weekly review (moved)",
+          "start": "2026-01-20T14:00:00+01:00",
+          "end": "2026-01-20T15:00:00+01:00",
+          "zone": "Europe/Amsterdam",
+          "recurrence_id": "2026-01-19T10:00:00+01:00"
+        },
+        {
+          "uid": "series@calendar.example",
+          "title": "Weekly review (cancelled)",
+          "start": "2026-01-26T10:00:00+01:00",
+          "end": "2026-01-26T11:00:00+01:00",
+          "zone": "Europe/Amsterdam",
+          "status": "CANCELLED",
+          "recurrence_id": "2026-01-26T10:00:00+01:00"
+        }
+      ],
+      "instances": [
+        "2026-01-05T10:00:00+01:00/2026-01-05T11:00:00+01:00",
+        "2026-01-20T14:00:00+01:00/2026-01-20T15:00:00+01:00 overrides 2026-01-19T10:00:00+01:00",
+        "2026-01-28T15:00:00+01:00/2026-01-28T16:00:00+01:00",
+        "2026-02-02T10:00:00+01:00/2026-02-02T11:00:00+01:00"
+      ]
+    }
+  ]
+}

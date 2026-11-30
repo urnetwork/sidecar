@@ -143,7 +143,7 @@ type CalendarLinkSaved struct {
 	AtMs int64 `json:"at_ms"`
 }
 
-// CalendarLink v1, link.json: see the file header. Not safe for concurrent use.
+// A link as link.json holds it, v1: see the file header. Not safe for concurrent use.
 type CalendarLink struct {
 	// calendarLinkFormat.
 	Format     uint32                `json:"format"`
