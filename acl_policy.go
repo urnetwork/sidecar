@@ -57,13 +57,18 @@ const (
 const aclSpkiSha256ByteCount = 32
 
 // A channel an approval may arrive on (§16.6), as a document writes it. Rows carry
-// ApprovalDecision.channel's numbers instead.
+// ApprovalDecision.channel's numbers instead, for the three channels a person decides on alone.
 type AclEvidence string
 
 const (
 	AclEvidenceDevice   AclEvidence = "device"
 	AclEvidencePresence AclEvidence = "presence"
 	AclEvidenceHarness  AclEvidence = "harness"
+	// DESIGN-COMPUTE §27.9's channel 4: the requesting device's own safety classifier. Every list a document leaves
+	// out admits it, and a list it writes admits it only by naming it (§27.10). It never enters rows: no gate spends
+	// channel 4, so whether a list admits it is the device's reading of the document alone (AclLocalPolicy's
+	// EvidenceAdmitsAuto), and naming it compiles only under the compute_policy feature (aclCompiler.checkEvidenceAuto).
+	AclEvidenceAuto AclEvidence = "auto"
 )
 
 // One parsed document, in the order it was written, with §8.5's and §8.6's defaults applied. Lists and
@@ -81,6 +86,10 @@ type AclPolicy struct {
 	ExpiresDefault time.Duration
 	// The channels a requests rule accepts when it names none: all three unless the document says.
 	EvidenceDefault []AclEvidence
+	// Whether the document wrote evidenceDefault, which then admits auto only by naming it (DESIGN-COMPUTE §27.10); a
+	// default left out admits it. Rows and rule ids read EvidenceDefault alone, so writing the three persons' channels
+	// changes no row.
+	EvidenceDefaultWritten bool
 	// The DNS-SD service types the network's hosts gather and publish beyond or short of §17.7.1's default list (owner
 	// decision 778). Nil without a discovery block. It stays on devices and enters no row, since no gate reads it.
 	Discovery *AclDiscoveryBlock
@@ -469,6 +478,19 @@ func aclPolicyReadList[T any](reader *aclPolicyReader, parse func(text string) (
 	return values, nil
 }
 
+// An evidence list, never empty and never auto alone: rows carry a list's persons' channels and read an empty one as
+// the format's default of all three (§8.8), so a list naming auto and no person's channel would widen at every gate.
+func (self *aclPolicyReader) readEvidence() ([]AclEvidence, error) {
+	evidence, err := aclPolicyReadList(self, parseAclEvidence, false)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(evidence, func(name AclEvidence) bool { return name != AclEvidenceAuto }) {
+		return nil, self.refuse(aclPolicyRefusal("an evidence list naming no person's channel"))
+	}
+	return evidence, nil
+}
+
 // A list of selectors for a position, never empty.
 func (self *aclPolicyReader) readSelectors(position aclPosition) ([]AclSelector, error) {
 	return aclPolicyReadList(self, func(text string) (AclSelector, error) {
@@ -534,7 +556,8 @@ func (self *aclPolicyReader) readPolicy(policy *AclPolicy) error {
 			}
 		case "evidenceDefault":
 			return func() (err error) {
-				policy.EvidenceDefault, err = aclPolicyReadList(self, parseAclEvidence, false)
+				policy.EvidenceDefault, err = self.readEvidence()
+				policy.EvidenceDefaultWritten = err == nil
 				return err
 			}
 		case "discovery":
@@ -917,7 +940,7 @@ func (self *aclPolicyReader) readRequest() (AclRequest, error) {
 			}
 		case "evidence":
 			return func() (err error) {
-				request.Evidence, err = aclPolicyReadList(self, parseAclEvidence, false)
+				request.Evidence, err = self.readEvidence()
 				return err
 			}
 		}
@@ -1088,7 +1111,7 @@ func parseAclAction(text string) (protocol.AclAction, error) {
 // One channel's name.
 func parseAclEvidence(text string) (AclEvidence, error) {
 	switch evidence := AclEvidence(text); evidence {
-	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness:
+	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness, AclEvidenceAuto:
 		return evidence, nil
 	}
 	return "", aclPolicyRefusal("an unknown evidence channel")

@@ -20,6 +20,13 @@
 //
 // A prober with no DnsRouteProbeSink sends no route probe, and the block then never counts an
 // interface current, which keeps every custom host pending: the closed direction.
+//
+// The same report carries what a block says of itself (owner decisions 808, 810; QD-1458's sixth and
+// seventh answers): a block that knows its host and block, WARP_HOST's and WARP_BLOCK's, posts one every
+// round, route probes or none, naming them, each root's served serial with the NS it serves behind, its
+// signer's state and its own verdict on each interface it probes, which the API keeps (api_edges.go). These
+// fields are additive: a block at N ignores them, as encoding/json does, and an edge that names no host
+// posts route probes alone, as before.
 
 package dnsservice
 
@@ -62,18 +69,71 @@ const (
 	dnsRouteReportFailed = "failed"
 )
 
-// The longest name a probe asks for, by RFC 1035 §2.3.4 in presentation form without the final dot.
-const dnsRouteProbeNameMaxByteCount = 253
-
 // A report the block cannot keep. Nothing of it is taken.
 var ErrDnsRouteProbeReportMalformed = errors.New("dns route probe report malformed")
 
-// One round's route probes from one edge. The block stamps its own time on what it takes, since the
-// 2-minute window it judges is its own: an edge sends no time, and does not say which NS it is.
+// One round's route probes from one edge, and what the block that probed says of itself. The API block
+// stamps its own time on what it takes, since the windows it judges are its own: an edge sends no time.
 type DnsRouteProbeReport struct {
 	// Read before anything else, as wire.go's rows are.
 	Format     int                   `json:"format"`
 	Interfaces []DnsRouteProbeResult `json:"interfaces"`
+	// The block that posted this, as WARP_HOST and WARP_BLOCK name it: both or neither. A report with
+	// neither carries none of the fields below, as an edge that knows no host posts.
+	Host  string `json:"host,omitempty"`
+	Block string `json:"block,omitempty"`
+	// Each root the block serves, once each.
+	Served []DnsEdgeServed `json:"served,omitempty"`
+	// Whether the host's signer answered the block's last call or key reading; true where the block signs
+	// in its own process, signer.socket empty.
+	SignerUp bool `json:"signer_up,omitempty"`
+	// The block's own verdict on each kind and family of each interface it probed this round, once each.
+	Verdicts []DnsProbeVerdict `json:"verdicts,omitempty"`
+}
+
+// What a block serves of one root.
+type DnsEdgeServed struct {
+	// Canonical, as dns.yml gives it.
+	Root string `json:"root"`
+	// The serial the block answers the root at, zero before any view.
+	Serial uint64 `json:"serial"`
+	// The NS labels whose address, as the block's view answers <ns>.<root>'s A and AAAA, is an address of
+	// an interface on the block's own host: the NS the block answers behind, once each.
+	Ns []string `json:"ns,omitempty"`
+}
+
+// One block's verdict on one kind and family of one interface: failed once its own probes of it have
+// failed probe.failures times running, on any one port for an edge verdict.
+type DnsProbeVerdict struct {
+	// The interface's inventory name, as the feed named it.
+	Name string `json:"name"`
+	// DnsProbeKindEdge or DnsProbeKindRouter.
+	Kind string `json:"kind"`
+	// DnsProbeFamilyIpv4 or DnsProbeFamilyIpv6.
+	Family string `json:"family"`
+	Failed bool   `json:"failed,omitempty"`
+}
+
+// The kind and family this verdict judges.
+func (self *DnsProbeVerdict) Class() DnsProbeClass {
+	return DnsProbeClass{Kind: self.Kind, Family: self.Family}
+}
+
+// Whether name can name a block's host or the block: a host name's letters, digits, dots, hyphens and
+// underscores, at most maxByteCount, and no slash, which the API's entry key puts between the two.
+func isDnsReportBlockName(name string, maxByteCount int) bool {
+	if name == "" || maxByteCount < len(name) {
+		return false
+	}
+	for index := range len(name) {
+		character := name[index]
+		isLetter := 'a' <= character && character <= 'z' || 'A' <= character && character <= 'Z'
+		isDigit := '0' <= character && character <= '9'
+		if !isLetter && !isDigit && character != '.' && character != '-' && character != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // One interface's probes in one round, every one for the version the feed said it reported.
@@ -95,18 +155,22 @@ type DnsRouteProbeHost struct {
 	Passed bool   `json:"passed"`
 }
 
-// Whether the block can keep this report: a format it reads, each interface once with a version and a
-// probe name, each host once, no name longer than a DNS name. Names are as the feed gave them, and
-// one no hello could ask for is reported failed, so whether a name is well formed, and whether a host
-// belongs to the version, is the block's to judge against its own rows; a malformed name refusing the
-// whole report would lose every other result with it, round after round.
-func (self *DnsRouteProbeReport) Validate() error {
+// Whether the block can keep this report under settings: a format it reads, each interface once with a
+// version and a probe name, each host once, no name longer than probe's name bound. Names are as the
+// feed gave them, and one no hello could ask for is reported failed, so whether a name is well formed,
+// and whether a host belongs to the version, is the block's to judge against its own rows; a malformed
+// name refusing the whole report would lose every other result with it, round after round. A block's
+// own fields come with its host and block or not at all: each root served once, each NS label a host
+// label once, each verdict a kind and family this release judges, once for its interface. Whether a
+// root, a label or an interface is one the API serves is the API's to judge as it keeps the report.
+func (self *DnsRouteProbeReport) Validate(settings *DnsSettings) error {
 	if err := checkDnsFormat(self.Format); err != nil {
 		return err
 	}
 	refuse := func(format string, arguments ...any) error {
 		return fmt.Errorf("%w: %s", ErrDnsRouteProbeReportMalformed, fmt.Sprintf(format, arguments...))
 	}
+	nameMaxByteCount := settings.Probe.NameMaxByteCount
 	names := map[string]bool{}
 	for index := range self.Interfaces {
 		result := &self.Interfaces[index]
@@ -117,22 +181,57 @@ func (self *DnsRouteProbeReport) Validate() error {
 		if result.Version == 0 {
 			return refuse("%s's version is zero", result.Name)
 		}
-		if !isDnsRouteReportName(result.ProbeName) {
+		if !isDnsRouteReportName(result.ProbeName, nameMaxByteCount) {
 			return refuse("%s's probe name is empty or too long", result.Name)
 		}
 		hosts := map[string]bool{}
 		for _, host := range result.Hosts {
-			if !isDnsRouteReportName(host.Host) || hosts[host.Host] {
+			if !isDnsRouteReportName(host.Host, nameMaxByteCount) || hosts[host.Host] {
 				return refuse("%s names a host that is empty, too long or there twice", result.Name)
 			}
 			hosts[host.Host] = true
 		}
 	}
+	if self.Host == "" && self.Block == "" {
+		if len(self.Served) != 0 || len(self.Verdicts) != 0 || self.SignerUp {
+			return refuse("a block's own fields with no host and block")
+		}
+		return nil
+	}
+	if !isDnsReportBlockName(self.Host, nameMaxByteCount) || !isDnsReportBlockName(self.Block, nameMaxByteCount) {
+		return refuse("a host or block that is empty, too long or not a name")
+	}
+	roots := map[string]bool{}
+	for index := range self.Served {
+		served := &self.Served[index]
+		if !isCanonicalDnsName(served.Root) || nameMaxByteCount+1 < len(served.Root) || roots[served.Root] {
+			return refuse("a root served that is not canonical or there twice")
+		}
+		roots[served.Root] = true
+		for labelIndex, label := range served.Ns {
+			if !isDnsHostLabel(label) || slices.Contains(served.Ns[:labelIndex], label) {
+				return refuse("%s's NS labels hold one that is no host label or there twice", served.Root)
+			}
+		}
+	}
+	verdicts := map[DnsProbeVerdict]bool{}
+	for index := range self.Verdicts {
+		verdict := self.Verdicts[index]
+		if !isDnsRouteReportName(verdict.Name, nameMaxByteCount) || !verdict.Class().known() {
+			return refuse("a verdict on no interface, or of no kind and family this release judges")
+		}
+		verdict.Failed = false
+		if verdicts[verdict] {
+			return refuse("%s's %s %s verdict is there twice", verdict.Name, verdict.Kind, verdict.Family)
+		}
+		verdicts[verdict] = true
+	}
 	return nil
 }
 
-// Reads one report, stopping at a format this release does not read before reading the rest.
-func DecodeDnsRouteProbeReport(data []byte) (*DnsRouteProbeReport, error) {
+// Reads one report under settings, stopping at a format this release does not read before reading the
+// rest.
+func DecodeDnsRouteProbeReport(data []byte, settings *DnsSettings) (*DnsRouteProbeReport, error) {
 	var header struct {
 		Format int `json:"format"`
 	}
@@ -146,26 +245,26 @@ func DecodeDnsRouteProbeReport(data []byte) (*DnsRouteProbeReport, error) {
 	if err := json.Unmarshal(data, report); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDnsRouteProbeReportMalformed, err)
 	}
-	if err := report.Validate(); err != nil {
+	if err := report.Validate(settings); err != nil {
 		return nil, err
 	}
 	return report, nil
 }
 
 // Whether name is one a hello can ask for: a DNS name, with or without its final dot, which SNI leaves
-// off (dnsRouteProbeSni).
-func isDnsRouteProbeName(name string) bool {
+// off (dnsRouteProbeSni), of at most maxByteCount without it.
+func isDnsRouteProbeName(name string, maxByteCount int) bool {
 	sni := dnsRouteProbeSni(name)
-	if sni == "" || dnsRouteProbeNameMaxByteCount < len(sni) {
+	if sni == "" || maxByteCount < len(sni) {
 		return false
 	}
 	_, ok := dns.IsDomainName(name)
 	return ok
 }
 
-// Whether name can stand in a report: present, and no longer than a DNS name with its final dot.
-func isDnsRouteReportName(name string) bool {
-	return name != "" && len(name) <= dnsRouteProbeNameMaxByteCount+1
+// Whether name can stand in a report: present, and no longer than maxByteCount with a final dot.
+func isDnsRouteReportName(name string, maxByteCount int) bool {
+	return name != "" && len(name) <= maxByteCount+1
 }
 
 // name as a hello's SNI carries it: with no final dot (RFC 6066 §3).
@@ -280,9 +379,9 @@ func (self *dnsRouteProbes) probes(interfaces []DnsLbInterface) []*dnsRouteProbe
 				delete(self.interfaceVersions, lbInterface.Name)
 				continue
 			}
-			address := dnsInterfaceAddress(lbInterface, dnsFamilyIpv4)
+			address := dnsInterfaceAddress(lbInterface, DnsProbeFamilyIpv4)
 			if !address.IsValid() {
-				address = dnsInterfaceAddress(lbInterface, dnsFamilyIpv6)
+				address = dnsInterfaceAddress(lbInterface, DnsProbeFamilyIpv6)
 			}
 			if !address.IsValid() {
 				continue
@@ -341,7 +440,7 @@ func dnsRouteProbeClientHello(name string) ([]byte, error) {
 
 // name's hello, made once and kept. nil for a name no hello can ask for, whose probe then fails.
 func (self *dnsRouteProbes) hello(name string) []byte {
-	if !isDnsRouteProbeName(name) {
+	if !isDnsRouteProbeName(name, self.settings.Probe.NameMaxByteCount) {
 		return nil
 	}
 	hello, ok := func() ([]byte, bool) {
@@ -364,12 +463,19 @@ func (self *dnsRouteProbes) hello(name string) []byte {
 }
 
 // Posts a round's results, bounded by probe.report_timeout_s on the clock, and once the block has
-// taken them forgets each host whose pass they carry. Nothing to post without a probe.
-func (self *dnsRouteProbes) report(ctx context.Context, probes []*dnsRouteProbe) {
-	if len(probes) == 0 {
+// taken them forgets each host whose pass they carry. own is the block's own fields, its host and block
+// with what it says of itself, posted every round with the probes or alone; nil, for a block that knows
+// no host, posts nothing without a probe. Nothing is posted without a sink.
+func (self *dnsRouteProbes) report(ctx context.Context, probes []*dnsRouteProbe, own *DnsRouteProbeReport) {
+	if self.sink == nil || (len(probes) == 0 && own == nil) {
 		return
 	}
-	report := &DnsRouteProbeReport{Format: DnsFormat}
+	report := &DnsRouteProbeReport{}
+	if own != nil {
+		report = own
+	}
+	report.Format = DnsFormat
+	report.Interfaces = []DnsRouteProbeResult{}
 	interfaceResults := map[string]*DnsRouteProbeResult{}
 	for _, probe := range probes {
 		if probe.passed {

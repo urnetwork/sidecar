@@ -19,6 +19,16 @@
 // last addresses of the family and says so (§12.6). A route probe's result goes to the block and never
 // moves the healthy set.
 //
+// Every edge's verdicts count across hosts (owner decision 810). A prober that knows its host, WARP_HOST
+// as ProberDeps.Host gives it, tells its own host's interfaces by the feed's DnsLbInterface.Host: a probe
+// of one of those stays on the host, so it proves the host's services but not the router's path, and the
+// prober's own count of it moves nothing. Such a family, edge or router, leaves only once the feed names
+// it failed by an edge on another host, and any other interface's leaves at probe.failures as above or
+// once the feed names it failed, whichever is first. Each round's report carries this block's own verdict
+// on every interface it probed, its own host's included, which the API judges by the reporting host
+// (api_edges.go). A prober that knows no host has no interface of its own and reads no failed mark, so it
+// behaves as an edge did before the verdicts were shared.
+//
 // The set swaps through the edge's atomic pointer, so the answer path takes no lock. The prober logs no
 // address, and its per-interface gauges are labeled by inventory name and family only (I-13).
 
@@ -37,12 +47,6 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The family label of the interface gauge.
-const (
-	dnsFamilyIpv4 = "ipv4"
-	dnsFamilyIpv6 = "ipv6"
-)
-
 // One probed address and port of one interface: what consecutive failures are counted against. A
 // router's banner keys on probe.smtp_port, which no tlsedge port may be, so the two never share a
 // count.
@@ -52,13 +56,40 @@ type dnsProbeKey struct {
 	port   int
 }
 
+// What a block says of itself as a round ends (owner decisions 808, 810): NewDnsEdgeStatus's over the
+// block's edge and signer, or a test's.
+type DnsProberStatus struct {
+	// Each root the block serves.
+	Served []DnsProberServed
+	// Whether the host's signer answered the block's last call or key reading; true for a block that
+	// signs in its own process.
+	SignerUp bool
+}
+
+// What a block serves of one root.
+type DnsProberServed struct {
+	Root string
+	// The serial the block answers at, zero before any view.
+	Serial uint64
+	// Each NS label's addresses as the block's view answers <ns>.<root>'s A and AAAA, unmapped. A label
+	// with none is left out.
+	NsAddresses map[string][]netip.Addr
+}
+
 // What a prober takes beyond its host and settings.
 type ProberDeps struct {
 	// How probes reach the lb. Required.
 	Dialer DnsProbeDialer
 	// Where each round's route probes go: NewDnsRouteProbeSinkHttp on a host, or a fake. nil sends no
-	// route probe (probe_route.go).
+	// route probe and no report (probe_route.go).
 	RouteProbes DnsRouteProbeSink
+	// The block's host and block, as WARP_HOST and WARP_BLOCK name them: both or neither, each a host
+	// name's characters. With them the prober tells its own host's interfaces and posts its report every
+	// round; with neither it knows no host, as an edge did before owner decision 810.
+	Host  string
+	Block string
+	// What the block says of itself each round. Required with Host and Block.
+	Status func() *DnsProberStatus
 	// Lifecycle only: nothing here logs an address. nil discards.
 	Log sidecar.Logger
 }
@@ -74,6 +105,11 @@ type Prober struct {
 	metrics  *dnsMetrics
 	dialer   DnsProbeDialer
 	publish  func(healthy *HealthySet)
+	// The block's host and block, both empty for a prober that knows no host, and what it says of
+	// itself, nil then.
+	host   string
+	block  string
+	status func() *DnsProberStatus
 	// The hello each root's probes send, made once.
 	hellos [][]byte
 	// The custom-host map's route probes, which run in each round's pool.
@@ -106,6 +142,15 @@ func NewProber(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSett
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
+	if deps.Host != "" || deps.Block != "" {
+		nameMaxByteCount := settings.Probe.NameMaxByteCount
+		if !isDnsReportBlockName(deps.Host, nameMaxByteCount) || !isDnsReportBlockName(deps.Block, nameMaxByteCount) {
+			return nil, errors.New("prober's host and block are not both names")
+		}
+		if deps.Status == nil {
+			return nil, errors.New("prober with a host and block needs its status")
+		}
+	}
 	log := deps.Log
 	if log == nil {
 		log = sidecar.NewNoopLogger()
@@ -129,9 +174,15 @@ func NewProber(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSett
 		metrics:    newDnsMetrics(host.Metrics),
 		dialer:     deps.Dialer,
 		publish:    publish,
+		host:       deps.Host,
+		block:      deps.Block,
+		status:     deps.Status,
 		hellos:     hellos,
 		roundCount: sidecar.NewMonitorValue(0),
 		failures:   map[dnsProbeKey]int{},
+	}
+	if self.host == "" {
+		self.status = nil
 	}
 	self.routes = newDnsRouteProbes(settings, self.clock, self.metrics, deps.RouteProbes)
 	go self.run()
@@ -143,10 +194,10 @@ func (self *Prober) Rounds() (count int, changed chan struct{}) {
 	return self.roundCount.Get()
 }
 
-// The interfaces to probe from now on, as the feed's last answer names them, with their router flags
-// and map state. An interface new to the list joins healthy, and one gone from it is forgotten, as is
-// the banner count of one no longer a router, so a router again starts afresh. Publishes at once, so
-// a new interface or a drain the feed reports needs no round.
+// The interfaces to probe from now on, as the feed's last answer names them, with their router flags,
+// map state, hosts and failed marks. An interface new to the list joins healthy, and one gone from it
+// is forgotten, as is the banner count of one no longer a router, so a router again starts afresh.
+// Publishes at once, so a new interface, a drain or a failed mark the feed reports needs no round.
 func (self *Prober) SetInterfaces(interfaces []DnsLbInterface) {
 	func() {
 		self.stateLock.Lock()
@@ -183,8 +234,8 @@ func (self *Prober) run() {
 
 // One round: every interface's every address on every tlsedge port, for every root, each router
 // interface's every address's 25 banner, and the route probes the feed's map fields ask for, at most
-// probe.concurrency at once; then the counts move, the set is published and the route probes' results
-// go to the block.
+// probe.concurrency at once; then the counts move, the set is published and the round's report goes to
+// the block: its route probes, and with a host the block's own fields, posted though nothing was probed.
 func (self *Prober) round() {
 	type probeTask struct {
 		key     dnsProbeKey
@@ -201,7 +252,7 @@ func (self *Prober) round() {
 		for index := range self.interfaces {
 			lbInterface := &self.interfaces[index]
 			for _, port := range self.settings.Probe.Ports {
-				for _, family := range []string{dnsFamilyIpv4, dnsFamilyIpv6} {
+				for _, family := range []string{DnsProbeFamilyIpv4, DnsProbeFamilyIpv6} {
 					address := dnsInterfaceAddress(lbInterface, family)
 					if !address.IsValid() {
 						continue
@@ -216,7 +267,7 @@ func (self *Prober) round() {
 				continue
 			}
 			smtpPort := self.settings.Probe.SmtpPort
-			for _, family := range []string{dnsFamilyIpv4, dnsFamilyIpv6} {
+			for _, family := range []string{DnsProbeFamilyIpv4, DnsProbeFamilyIpv6} {
 				address := dnsInterfaceAddress(lbInterface, family)
 				if !address.IsValid() {
 					continue
@@ -230,7 +281,7 @@ func (self *Prober) round() {
 		}
 	}()
 	routeProbes := self.routes.probes(interfaces)
-	if len(tasks) == 0 && len(routeProbes) == 0 {
+	if len(tasks) == 0 && len(routeProbes) == 0 && self.status == nil {
 		return
 	}
 	passed := make([]bool, len(tasks))
@@ -274,27 +325,26 @@ func (self *Prober) round() {
 	if self.ctx.Err() != nil {
 		return
 	}
-	defer self.routes.report(self.ctx, routeProbes)
-	if len(tasks) == 0 {
-		return
-	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		for index, task := range tasks {
-			if passed[index] {
-				delete(self.failures, task.key)
-			} else {
-				self.failures[task.key] += 1
+	if len(tasks) != 0 {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			for index, task := range tasks {
+				if passed[index] {
+					delete(self.failures, task.key)
+				} else {
+					self.failures[task.key] += 1
+				}
 			}
-		}
-	}()
-	self.publishHealthy()
+		}()
+		self.publishHealthy()
+	}
+	self.routes.report(self.ctx, routeProbes, self.ownReport())
 }
 
 // An interface's address of a family, unmapped, or the zero value.
 func dnsInterfaceAddress(lbInterface *DnsLbInterface, family string) netip.Addr {
-	if family == dnsFamilyIpv4 {
+	if family == DnsProbeFamilyIpv4 {
 		if address := lbInterface.Ipv4.Unmap(); address.Is4() {
 			return address
 		}
@@ -306,8 +356,40 @@ func dnsInterfaceAddress(lbInterface *DnsLbInterface, family string) netip.Addr 
 	return netip.Addr{}
 }
 
-// The healthy set from the counts, drains and map state now, with never-all applied, published and
-// gauged.
+// Whether this prober's own counts have failed kind and family of lbInterface: probe.failures failures
+// running of tlsedge's alert on any one port for an edge, or of the 25 banner for a router.
+func (self *Prober) countFailedWithLock(lbInterface *DnsLbInterface, kind string, family string) bool {
+	failureCount := self.settings.Probe.FailureCount
+	if kind == DnsProbeKindRouter {
+		key := dnsProbeKey{name: lbInterface.Name, family: family, port: self.settings.Probe.SmtpPort}
+		return failureCount <= self.failures[key]
+	}
+	for _, port := range self.settings.Probe.Ports {
+		if failureCount <= self.failures[dnsProbeKey{name: lbInterface.Name, family: family, port: port}] {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether kind and family of lbInterface leave the set by verdicts (see the file header): on this
+// prober's own host only by the feed's failed mark; elsewhere by this prober's own count or the mark;
+// and with no host known by the own count alone.
+func (self *Prober) droppedWithLock(lbInterface *DnsLbInterface, kind string, family string) bool {
+	if self.host == "" {
+		return self.countFailedWithLock(lbInterface, kind, family)
+	}
+	if lbInterface.FailedFor(DnsProbeClass{Kind: kind, Family: family}) {
+		return true
+	}
+	if lbInterface.Host == self.host {
+		return false
+	}
+	return self.countFailedWithLock(lbInterface, kind, family)
+}
+
+// The healthy set from the counts, the feed's marks, drains and map state now, with never-all applied,
+// published and gauged.
 func (self *Prober) publishHealthy() {
 	drained := self.gates.Drained()
 	var edge []DnsLbInterface
@@ -315,30 +397,20 @@ func (self *Prober) publishHealthy() {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		failureCount := self.settings.Probe.FailureCount
 		answerable := func(lbInterface *DnsLbInterface, family string) bool {
 			return dnsInterfaceAddress(lbInterface, family).IsValid() && !slices.Contains(drained, lbInterface.Name)
 		}
 		// tlsedge's alert on every port, for user names
 		healthy := func(lbInterface *DnsLbInterface, family string) bool {
-			if lbInterface.MapStale || !answerable(lbInterface, family) {
-				return false
-			}
-			for _, port := range self.settings.Probe.Ports {
-				if failureCount <= self.failures[dnsProbeKey{name: lbInterface.Name, family: family, port: port}] {
-					return false
-				}
-			}
-			return true
+			return !lbInterface.MapStale && answerable(lbInterface, family) && !self.droppedWithLock(lbInterface, DnsProbeKindEdge, family)
 		}
 		// the 25 banner alone, for mx hosts
 		routing := func(lbInterface *DnsLbInterface, family string) bool {
-			key := dnsProbeKey{name: lbInterface.Name, family: family, port: self.settings.Probe.SmtpPort}
-			return answerable(lbInterface, family) && self.failures[key] < failureCount
+			return answerable(lbInterface, family) && !self.droppedWithLock(lbInterface, DnsProbeKindRouter, family)
 		}
 		// metric's value for each family the interface has an address of: whether kept answers it
 		gauge := func(metric sidecar.MetricsGauge, lbInterface *DnsLbInterface, kept *DnsLbInterface) {
-			for _, family := range []string{dnsFamilyIpv4, dnsFamilyIpv6} {
+			for _, family := range []string{DnsProbeFamilyIpv4, DnsProbeFamilyIpv6} {
 				if dnsInterfaceAddress(lbInterface, family).IsValid() {
 					value := 0.0
 					if dnsInterfaceAddress(kept, family).IsValid() {
@@ -351,28 +423,28 @@ func (self *Prober) publishHealthy() {
 		for index := range self.interfaces {
 			lbInterface := self.interfaces[index]
 			kept := DnsLbInterface{Name: lbInterface.Name, Router: lbInterface.Router}
-			if healthy(&lbInterface, dnsFamilyIpv4) {
+			if healthy(&lbInterface, DnsProbeFamilyIpv4) {
 				kept.Ipv4 = lbInterface.Ipv4
 			}
-			if healthy(&lbInterface, dnsFamilyIpv6) {
+			if healthy(&lbInterface, DnsProbeFamilyIpv6) {
 				kept.Ipv6 = lbInterface.Ipv6
 			}
 			gauge(self.metrics.interfaceHealthy, &lbInterface, &kept)
 			edge = append(edge, kept)
 			if lbInterface.Router {
 				routed := DnsLbInterface{Name: lbInterface.Name, Router: true}
-				if routing(&lbInterface, dnsFamilyIpv4) {
+				if routing(&lbInterface, DnsProbeFamilyIpv4) {
 					routed.Ipv4 = lbInterface.Ipv4
 				}
-				if routing(&lbInterface, dnsFamilyIpv6) {
+				if routing(&lbInterface, DnsProbeFamilyIpv6) {
 					routed.Ipv6 = lbInterface.Ipv6
 				}
 				gauge(self.metrics.routerHealthy, &lbInterface, &routed)
 				router = append(router, routed)
 			}
 		}
-		edge = self.neverAll(edge, self.lastEdge, "edge")
-		router = self.neverAll(router, self.lastRouter, "router")
+		edge = self.neverAll(edge, self.lastEdge, DnsProbeKindEdge)
+		router = self.neverAll(router, self.lastRouter, DnsProbeKindRouter)
 		self.lastEdge = edge
 		self.lastRouter = router
 	}()
@@ -382,7 +454,7 @@ func (self *Prober) publishHealthy() {
 // next, or where it leaves a family with no address that last had some, next with last's addresses of
 // that family: §12.6's never all. Gauged by set and family.
 func (self *Prober) neverAll(next []DnsLbInterface, last []DnsLbInterface, set string) []DnsLbInterface {
-	for _, family := range []string{dnsFamilyIpv4, dnsFamilyIpv6} {
+	for _, family := range []string{DnsProbeFamilyIpv4, DnsProbeFamilyIpv6} {
 		has := func(interfaces []DnsLbInterface) bool {
 			return slices.ContainsFunc(interfaces, func(lbInterface DnsLbInterface) bool {
 				return dnsInterfaceAddress(&lbInterface, family).IsValid()
@@ -407,12 +479,66 @@ func (self *Prober) neverAll(next []DnsLbInterface, last []DnsLbInterface, set s
 
 // lbInterface with address as its family's.
 func dnsInterfaceWith(lbInterface DnsLbInterface, family string, address netip.Addr) DnsLbInterface {
-	if family == dnsFamilyIpv4 {
+	if family == DnsProbeFamilyIpv4 {
 		lbInterface.Ipv4 = address
 	} else {
 		lbInterface.Ipv6 = address
 	}
 	return lbInterface
+}
+
+// The block's own fields for this round's report, nil for a prober that knows no host: its host and
+// block, what it serves of each root with the NS it answers behind, its signer's state, and its own
+// verdict on each kind and family of each interface it probes, from the counts now.
+func (self *Prober) ownReport() *DnsRouteProbeReport {
+	if self.status == nil {
+		return nil
+	}
+	status := self.status()
+	report := &DnsRouteProbeReport{Host: self.host, Block: self.block, Served: []DnsEdgeServed{}, Verdicts: []DnsProbeVerdict{}}
+	ownAddresses := map[netip.Addr]bool{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for index := range self.interfaces {
+			lbInterface := &self.interfaces[index]
+			kinds := []string{DnsProbeKindEdge}
+			if lbInterface.Router {
+				kinds = append(kinds, DnsProbeKindRouter)
+			}
+			for _, kind := range kinds {
+				for _, family := range []string{DnsProbeFamilyIpv4, DnsProbeFamilyIpv6} {
+					address := dnsInterfaceAddress(lbInterface, family)
+					if !address.IsValid() {
+						continue
+					}
+					report.Verdicts = append(report.Verdicts, DnsProbeVerdict{
+						Name:   lbInterface.Name,
+						Kind:   kind,
+						Family: family,
+						Failed: self.countFailedWithLock(lbInterface, kind, family),
+					})
+					if lbInterface.Host == self.host {
+						ownAddresses[address] = true
+					}
+				}
+			}
+		}
+	}()
+	if status == nil {
+		return report
+	}
+	report.SignerUp = status.SignerUp
+	for _, served := range status.Served {
+		ns := []string{}
+		for _, label := range self.settings.Ns {
+			if slices.ContainsFunc(served.NsAddresses[label], func(address netip.Addr) bool { return ownAddresses[address.Unmap()] }) {
+				ns = append(ns, label)
+			}
+		}
+		report.Served = append(report.Served, DnsEdgeServed{Root: served.Root, Serial: served.Serial, Ns: ns})
+	}
+	return report
 }
 
 // One probe of address: a connection from dialer, which exchange works and judges, all within timeout

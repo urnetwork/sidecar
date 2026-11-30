@@ -1,5 +1,6 @@
 // §8.5's one consent predicate, consented(d, M), which §5.6, §7.9, §10.9, §11.14 and §16.6 all call and none
-// re-derives (D-ACL-22), with §16.6's approval capability and §7.9's tag right.
+// re-derives (D-ACL-22), with §16.6's approval capability and §7.9's tag right, each through DESIGN-COMPUTE §16.6's
+// config_signer (acl_compute_predicates.go).
 //
 // d is consented for M when its admission names M, it is neither ephemeral nor parked, and one clause holds
 // on a signature by neither a sidecar then in a compromise cascade's set P nor a recovery key whose binding
@@ -12,9 +13,10 @@
 //	confirmed  M's consented device signed an OwnerConfirm{d} or an AdmissionConfirm{d} the rows keep
 //
 // Consent rests on what M's consented devices signed when they signed it, so the build replays every
-// clause in log order: a signer counts at position p only if it was consented for M before p, is not
-// read_only (read-only devices are never consent signers), and the view's cascade does not void what it
-// signed at p. A consent resting on what P signed therefore returns only through M's own OwnerConfirm or
+// clause in log order: a signer counts at position p only if it was consented for M before p, passes
+// config_signer's row half (DESIGN-COMPUTE §16.6, acl_compute_predicates.go: neither read_only nor ephemeral,
+// so read-only devices are never consent signers, and no bit 3, so an agents' enclave consents no device), and
+// the view's cascade does not void what it signed at p. A consent resting on what P signed therefore returns only through M's own OwnerConfirm or
 // AdmissionConfirm from a consented device outside P, and an admin's AdmissionConfirm restores all but
 // owner-bound reads (§7.9's lift).
 //
@@ -56,16 +58,17 @@ type aclConsentEvent struct {
 	signer []byte
 }
 
-// Whether a sidecar_id signer was M's consented device, not read_only, before position, with what it
-// signed there outside every cascade.
+// Whether a sidecar_id signer was M's config_signer at position as the replay can tell it (DESIGN-COMPUTE §16.6;
+// acl_compute_predicates.go): its row's half, an untagged device of M neither read_only nor ephemeral with no bit 3, and
+// consented before position, with what it signed there outside every cascade.
 func (self *AclState) consentSignerCounts(signer []byte, memberId Id, position uint64) bool {
 	signerId, err := IdFromBytes(signer)
 	if err != nil {
 		return false
 	}
 	signerState := self.sidecarState(signerId)
-	if signerState == nil || !signerState.valid || signerState.tagged || signerState.memberId != memberId ||
-		signerState.ephemeral || signerState.readOnly || !signerState.hasConsent || position <= signerState.consentedAt {
+	if !aclConfigSignerAdmission(signerState) || signerState.memberId != memberId || !signerState.hasConsent ||
+		position <= signerState.consentedAt {
 		return false
 	}
 	return !self.view.CascadeVoids(signer, position)
@@ -223,20 +226,22 @@ func (self *AclState) ConsentedFor(sidecarId Id, memberId Id) bool {
 	return sidecar != nil && sidecar.memberId == memberId && self.sidecarConsented(sidecar)
 }
 
-// §16.6's approval-capable device: consented, untagged, not ephemeral and not read_only. A suspended one
+// §16.6's approval_capable(d): config_signer(d, M), M its member (DESIGN-COMPUTE §16.6): consented, untagged, neither
+// ephemeral nor read_only, with no bit 3, so an agents' enclave approves nothing on a person's channel. A suspended one
 // approves nothing either, since a Suspend removes its activations (§8.6).
 func (self *AclState) ApprovalCapable(sidecarId Id) bool {
 	sidecar := self.sidecarState(sidecarId)
-	return sidecar != nil && self.sidecarConsented(sidecar) && !sidecar.readOnly && !sidecar.suspended
+	return sidecar != nil && self.sidecarConfigSigner(sidecar)
 }
 
-// Whether the signing sidecar may apply a tag, for §7.9's scoped row: a member device, not read_only and
-// standing (not revoked, parked or suspended), of a member the tag atom's tagOwners name, as the rows
-// carry them expanded to member_ids (plan-ACL-atom-and-rule-ids #4). A tag no row holds has no owner.
+// Whether the signing sidecar may apply a tag, for §7.9's scoped row: config_signer's row half (an untagged member
+// device, neither read_only nor ephemeral, with no bit 3; DESIGN-COMPUTE §16.6) and standing (not revoked, parked or
+// suspended), of a member the tag atom's tagOwners name, as the rows carry them expanded to member_ids
+// (plan-ACL-atom-and-rule-ids #4). A tag no row holds has no owner. Consent is not read here, as it never was
+// (acl_compute_predicates.go's file comment).
 func (self *AclState) CanApplyTag(signerSidecarId Id, tagId Id) bool {
 	signer := self.sidecarState(signerSidecarId)
-	if signer == nil || signer.class != AclSubjectClassMemberDevice || signer.readOnly ||
-		!signer.valid || signer.revoked || signer.parked || signer.suspended || signer.memberGone {
+	if !aclConfigSignerAdmission(signer) || signer.revoked || signer.parked || signer.suspended || signer.memberGone {
 		return false
 	}
 	atomIndex, found := self.atomIndexes[tagId]

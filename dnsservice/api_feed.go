@@ -106,9 +106,10 @@ func (self *DnsApi) readJournal(request *http.Request, root string, after uint64
 		answer.Rows = read.Rows
 	}
 	if self.deps.Interfaces != nil {
-		// a copy, since the map's fields are this answer's (DNS-M6-03)
+		// a copy, since the map's fields and the failed marks are this answer's (DNS-M6-03; owner decision 810)
 		answer.Interfaces = slices.Clone(self.deps.Interfaces())
 		self.fillMapInterfaces(ctx, root, answer.Interfaces)
+		self.fillFailedInterfaces(ctx, root, answer.Interfaces)
 	}
 	if self.deps.KeyWindow != nil {
 		answer.KeyWindow = self.deps.KeyWindow(root, self.clock.Now())
