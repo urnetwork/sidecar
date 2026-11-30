@@ -322,7 +322,7 @@ func (self *DnsEdge) answer(packet []byte, source netip.Addr, tcp bool) []byte {
 			}
 		}
 		if !unsigned {
-			reply = self.signer.signReply(query, reply, view, keys, healthy, now)
+			reply = self.signer.signReply(self.ctx, query, reply, view, keys, healthy, now)
 		}
 	}
 	return self.pack(reply)

@@ -1,0 +1,10 @@
+# the same change on both sides is taken once; a change beside it on one side merges cleanly
+write f.txt "1\n2\n3\n4\n5\n6\n7\n8\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write f.txt "1\nsame\n3\n4\n5\n6\n7\neight\n"
+git commit -q -a -m theirs
+git switch -q main
+write f.txt "1\nsame\n3\n4\n5\n6\n7\n8\n"
+git commit -q -a -m ours

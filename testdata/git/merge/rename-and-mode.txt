@@ -1,0 +1,11 @@
+# ours renames a script whose executable bit theirs sets: the bit lands at the renamed path
+write tool.sh "echo 1\necho 2\necho 3\necho 4\necho 5\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+chmod tool.sh 755
+git add -A
+git commit -q -m theirs
+git switch -q main
+git mv tool.sh bin-tool.sh
+git commit -q -m ours

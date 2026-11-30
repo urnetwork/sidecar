@@ -1,0 +1,15 @@
+# theirs removes a directory ours adds a file in: the directory goes, but for ours' new file
+write d/a.txt "a\n"
+write d/b.txt "b\n"
+write top.txt "t\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+git rm -rq d
+write top.txt "t, theirs\n"
+git add -A
+git commit -q -m theirs
+git switch -q main
+write d/c.txt "c\n"
+git add -A
+git commit -q -m ours

@@ -1,0 +1,10 @@
+# a last line with no end changed on both sides: each part of the conflict given an end
+write f.txt "a\nb\nlast"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+write f.txt "a\nb\nlast, theirs"
+git commit -q -a -m theirs
+git switch -q main
+write f.txt "a\nb\nlast, ours"
+git commit -q -a -m ours

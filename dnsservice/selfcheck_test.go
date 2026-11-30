@@ -1,8 +1,11 @@
 package dnsservice
 
 import (
+	"context"
+	"crypto"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -199,4 +202,76 @@ func TestVerifySignedReplyRefusesWhatAValidatorWould(t *testing.T) {
 	if verifyDnsSignedReply(nil, question, true, false, keys, signing.anchors, testSigningNow) == nil {
 		t.Error("no reply passed")
 	}
+}
+
+// Through a signer, every probe signs with purpose check, the keys sign through it and hold no ZSK of
+// their own, and answers signed with them verify.
+func TestSelfCheckSignerSignsProbesThroughTheSignerAsChecks(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	clock := newTestClock(testSigningNow)
+	zskSigner := newTestZskSigner(t, signing.zsk, settings, clock)
+	view := newTestView(t, 100, signingTestRows()...)
+	keys, err := SelfCheckSigner(context.Background(), view, signing.window, zskSigner, signing.anchors, testSigningNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys.Zsk() != nil || keys.Window() != signing.window {
+		t.Errorf("keys %+v", keys)
+	}
+	calls := zskSigner.takeCalls()
+	if len(calls) == 0 {
+		t.Fatal("no probe signed through the signer")
+	}
+	for _, call := range calls {
+		if call.purpose != DnsSignPurposeCheck {
+			t.Errorf("a probe signed as %s", call.purpose)
+		}
+	}
+	signer := NewSigner(settings, clock, nil)
+	query := signedQuery("www.net1."+testRoot, dns.TypeA, false)
+	if err := verifyDnsSignedReply(signer.Answer(query, view, keys, nil), query.Message.Question[0], true, false, keys, signing.anchors, testSigningNow); err != nil {
+		t.Error(err)
+	}
+}
+
+// A signer that is down, capped for checks or has not read its key fails the check, and so does one
+// holding a key the window does not publish.
+func TestSelfCheckSignerFailsWithoutASignerThatSigns(t *testing.T) {
+	signing := newTestSigning(t, testRoot)
+	settings := zskTestSettings(t)
+	clock := newTestClock(testSigningNow)
+	view := newTestView(t, 100, signingTestRows()...)
+	for _, fail := range []error{fmt.Errorf("%w: down", ErrDnsSignerUnavailable), ErrDnsSignerCapped} {
+		zskSigner := newTestZskSigner(t, signing.zsk, settings, clock)
+		zskSigner.setFail(fail)
+		if _, err := SelfCheckSigner(context.Background(), view, signing.window, zskSigner, signing.anchors, testSigningNow); !errors.Is(err, ErrDnsSelfCheck) {
+			t.Errorf("%v: %v", fail, err)
+		}
+	}
+	if _, err := SelfCheckSigner(context.Background(), view, signing.window, unknownKeySigner{}, signing.anchors, testSigningNow); !errors.Is(err, ErrDnsSelfCheck) || !errors.Is(err, ErrDnsKeyRefused) {
+		t.Errorf("a signer with no key yet: %v", err)
+	}
+	other := newTestZskSigner(t, testP256Key(t, testOtherKeyScalarHex), settings, clock)
+	if _, err := SelfCheckSigner(context.Background(), view, signing.window, other, signing.anchors, testSigningNow); !errors.Is(err, ErrDnsKeyRefused) {
+		t.Errorf("a signer whose key the window lacks: %v", err)
+	}
+	if _, err := SelfCheckSigner(context.Background(), view, signing.window, nil, signing.anchors, testSigningNow); !errors.Is(err, ErrDnsKeyRefused) {
+		t.Errorf("no signer: %v", err)
+	}
+}
+
+// A signer that has not read its key: Public is nil and every call is unavailable.
+type unknownKeySigner struct{}
+
+func (self unknownKeySigner) Public() crypto.PublicKey {
+	return nil
+}
+
+func (self unknownKeySigner) Changed() <-chan struct{} {
+	return nil
+}
+
+func (self unknownKeySigner) SignRrsets(ctx context.Context, purpose DnsSignPurpose, root string, zsk *dns.DNSKEY, notAfter time.Time, rrsets [][]dns.RR) ([]*dns.RRSIG, error) {
+	return nil, ErrDnsSignerUnavailable
 }

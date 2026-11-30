@@ -1,0 +1,13 @@
+# theirs sets the executable bit and changes the content; ours changes the content apart: both merge
+write run.sh "echo 1\n"
+git add -A
+git commit -q -m base
+git switch -q -c feature
+chmod run.sh 755
+write run.sh "echo 1\necho theirs\n"
+git add -A
+git commit -q -m theirs
+git switch -q main
+write run.sh "echo ours\necho 1\n"
+git add -A
+git commit -q -m ours

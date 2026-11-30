@@ -11,6 +11,10 @@
 //     keys made here, keeps its local snapshot in a directory of its own, and probes fake lb
 //     interfaces that answer tlsedge's alert, and on probe.smtp_port mxedge's greeting, until a test
 //     fails or drains one, or fails a router's banner alone.
+//   - With RemoteSigner, the ZSK sits in a signer process of its own, <Name>-signer, dnssigner's
+//     DnsSignerService over in-memory connections, and each edge signs through a DnsSignerClient, as
+//     connect's blocks sign through their host's signer (owner decision 809), so a test kills and
+//     restarts the signer as it does any engine. Without it each edge holds the ZSK, as a local run does.
 //   - A query reaches an edge over in-memory TCP or UDP, through the edge's own Serve and ServePacket,
 //     so it meets the edge's admission, RRL and signing as a resolver's would. Resolver gives TLS's and
 //     MAIL's T2 tests a net.Resolver that resolves <net>.<root> names the same way. Every query sent
@@ -126,6 +130,9 @@ type DnsHarnessSettings struct {
 	// beside the harness's (FS-52's N and N+1) and sends some requests there. nil sends each request
 	// to the harness's block.
 	EdgeTransport func(ns string, block http.RoundTripper) http.RoundTripper
+	// Signs through a host signer in a process of its own (see the file header). false signs in each
+	// edge's process with the ZSK.
+	RemoteSigner bool
 }
 
 // The DNSKEY windows the block's feed names, standing in for DNS-M5-19's release: each signed by this
@@ -149,6 +156,10 @@ func DefaultDnsHarnessSettings() *DnsHarnessSettings {
 	dnsSettings := dnsservice.DefaultDnsSettings()
 	dnsSettings.Roots = []string{"harness.example."}
 	dnsSettings.SignaturesPerSecond = 1000 * 1000
+	dnsSettings.Signer.CheckPerSecond = 1000 * 1000
+	// the signer's server bounds a request's read on the wall clock, which a loaded test machine must
+	// never reach; the client's own bound is on the Net's clock
+	dnsSettings.Signer.TimeoutMilliseconds = 60 * 1000
 	dnsSettings.Tcp.ConnectionsPerSource = 1024
 	dnsSettings.Rrl.ResponsesPerSecond = 1000 * 1000
 	dnsSettings.Edge.UdpReaderCount = 1
@@ -178,7 +189,8 @@ type dnsHarnessApi struct {
 }
 
 // One running edge: the dnsedge role's three parts, as server/cli/dns runs them on one host, with its
-// TCP 53 in memory. As an Engine it is the role's whole lifecycle.
+// TCP 53 in memory, and with RemoteSigner its client of the host's signer. As an Engine it is the
+// role's whole lifecycle.
 type dnsHarnessEdge struct {
 	ns       string
 	ctx      context.Context
@@ -187,7 +199,9 @@ type dnsHarnessEdge struct {
 	prober   *dnsservice.Prober
 	listener *dnsHarnessListener
 	metrics  *FakeMetrics
-	serving  sync.WaitGroup
+	// nil without RemoteSigner
+	signerClient *dnsservice.DnsSignerClient
+	serving      sync.WaitGroup
 }
 
 func (self *dnsHarnessEdge) Ready() bool {
@@ -198,13 +212,25 @@ func (self *dnsHarnessEdge) Drain() {
 	self.edge.Drain()
 }
 
-// Stops the feed first, which writes the local snapshot, then the prober and the edge.
+// Stops the feed first, which writes the local snapshot, then the prober, the edge and its signer's
+// client.
 func (self *dnsHarnessEdge) Close() {
 	self.loop.Close()
 	self.prober.Close()
 	self.edge.Close()
+	if self.signerClient != nil {
+		self.signerClient.Close()
+	}
 	self.listener.Close()
 	self.serving.Wait()
+}
+
+// One running signer: dnssigner's service on an in-memory listener the edges' clients dial.
+type dnsHarnessSigner struct {
+	ctx      context.Context
+	service  *dnsservice.DnsSignerService
+	listener *dnsHarnessListener
+	metrics  *FakeMetrics
 }
 
 // The harness. See the file header.
@@ -232,8 +258,10 @@ type DnsHarness struct {
 	// Bumped at each start and end of a process, so a wait reads again.
 	instances *sidecar.MonitorValue[uint64]
 
-	stateLock   sync.Mutex
-	api         *dnsHarnessApi
+	stateLock sync.Mutex
+	api       *dnsHarnessApi
+	// nil without RemoteSigner
+	signer      *dnsHarnessSigner
 	nsEdges     map[string]*dnsHarnessEdge
 	interfaces  []dnsservice.DnsLbInterface
 	failedNames map[string]bool
@@ -328,6 +356,11 @@ func (self *DnsHarness) start(ctx context.Context, rootSerials map[string]uint64
 	if err := self.awaitApiReady(ctx); err != nil {
 		return err
 	}
+	if self.settings.RemoteSigner {
+		if _, err := self.net.AddEngine(self.SignerProcess(), self.buildSigner); err != nil {
+			return err
+		}
+	}
 	for _, ns := range self.dnsSettings.Ns {
 		if _, err := self.net.AddEngine(self.EdgeProcess(ns), func(ctx context.Context, host *sidecar.ServiceHost) (sidecar.Engine, error) {
 			return self.buildEdge(ctx, ns, host)
@@ -368,6 +401,9 @@ func validateDnsHarnessSettings(net *Net, settings *DnsHarnessSettings) error {
 		return err
 	}
 	processNames := []string{settings.Name + "-api"}
+	if settings.RemoteSigner {
+		processNames = append(processNames, settings.Name+"-signer")
+	}
 	for _, ns := range settings.Dns.Ns {
 		processNames = append(processNames, settings.Name+"-"+ns)
 	}
@@ -453,6 +489,11 @@ func (self *DnsHarness) ApiProcess() string {
 // The process name of the edge for ns, one of dns.yml's ns labels.
 func (self *DnsHarness) EdgeProcess(ns string) string {
 	return self.settings.Name + "-" + ns
+}
+
+// The process name of the host's signer, which runs only with RemoteSigner.
+func (self *DnsHarness) SignerProcess() string {
+	return self.settings.Name + "-signer"
 }
 
 // dns.yml as every process reads it. Read only.
@@ -543,6 +584,23 @@ func (self *DnsHarness) runningEdge(ns string) *dnsHarnessEdge {
 	return edge
 }
 
+func (self *DnsHarness) runningSigner() *dnsHarnessSigner {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.signer == nil || self.signer.ctx.Err() != nil {
+		return nil
+	}
+	return self.signer
+}
+
+// The running signer's metrics, or nil.
+func (self *DnsHarness) SignerMetrics() *FakeMetrics {
+	if signer := self.runningSigner(); signer != nil {
+		return signer.metrics
+	}
+	return nil
+}
+
 // Closes every running process here, the edges first, so each writes its local snapshot and stops
 // writing, then the block, and returns once each has stopped: what a test runs before Directory goes.
 // A killed edge's goroutines end with its context, and Close does not wait for them, since a schedule
@@ -556,6 +614,7 @@ func (self *DnsHarness) runningEdge(ns string) *dnsHarnessEdge {
 func (self *DnsHarness) Close() {
 	edges := []*dnsHarnessEdge{}
 	var block *dnsHarnessApi
+	var signer *dnsHarnessSigner
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -566,11 +625,15 @@ func (self *DnsHarness) Close() {
 			}
 		}
 		block = self.api
+		signer = self.signer
 	}()
 	for _, edge := range edges {
 		if self.net.Process(self.EdgeProcess(edge.ns)) == edge {
 			edge.Close()
 		}
+	}
+	if signer != nil && self.net.Process(self.SignerProcess()) == signer.service {
+		signer.service.Close()
 	}
 	if block != nil && self.net.Process(self.ApiProcess()) == block.api {
 		block.api.Close()
@@ -672,8 +735,45 @@ func (self *DnsHarness) awaitApiReady(ctx context.Context) error {
 	}
 }
 
-// Builds an edge from durable state alone: its local snapshot, the ZSK, the anchors and its bearer,
-// with --require-reload when SetRequireReload set it.
+// Builds the host's signer from durable state alone, the ZSK, on a listener of its own.
+func (self *DnsHarness) buildSigner(ctx context.Context, host *sidecar.ServiceHost) (sidecar.Engine, error) {
+	processHost, metrics := self.processHost(host, self.SignerProcess())
+	listener := newDnsHarnessListener(self.signerAddr())
+	service, err := dnsservice.NewDnsSignerService(ctx, processHost, self.dnsSettings, &dnsservice.DnsSignerServiceDeps{
+		Zsk:      self.keys.zsk,
+		Listener: listener,
+	})
+	if err != nil {
+		listener.Close()
+		return nil, err
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.signer = &dnsHarnessSigner{ctx: ctx, service: service, listener: listener, metrics: metrics}
+	}()
+	self.bumpInstances()
+	context.AfterFunc(ctx, self.bumpInstances)
+	return service, nil
+}
+
+// Where the signer listens, for what its connections report: a TEST-NET-3 address of its own.
+func (self *DnsHarness) signerAddr() *net.TCPAddr {
+	return &net.TCPAddr{IP: net.IPv4(203, 0, 113, 250), Port: 53}
+}
+
+// A connection from ns's edge to the running signer, as a dial of its socket makes, or an error while
+// none runs, as a dial of a socket no one holds fails.
+func (self *DnsHarness) dialSigner(ctx context.Context, ns string) (net.Conn, error) {
+	signer := self.runningSigner()
+	if signer == nil {
+		return nil, fmt.Errorf("%w: the signer", ErrDnsHarnessDown)
+	}
+	return signer.listener.dial(ctx, self.edgeAddr(ns))
+}
+
+// Builds an edge from durable state alone: its local snapshot, the ZSK or its client of the signer,
+// the anchors and its bearer, with --require-reload when SetRequireReload set it.
 func (self *DnsHarness) buildEdge(ctx context.Context, ns string, host *sidecar.ServiceHost) (sidecar.Engine, error) {
 	processHost, metrics := self.processHost(host, self.EdgeProcess(ns))
 	requireReload := func() bool {
@@ -685,6 +785,25 @@ func (self *DnsHarness) buildEdge(ctx context.Context, ns string, host *sidecar.
 	if err != nil {
 		return nil, err
 	}
+	var signerClient *dnsservice.DnsSignerClient
+	if self.settings.RemoteSigner {
+		signerClient, err = dnsservice.NewDnsSignerClient(ctx, processHost, self.dnsSettings, &dnsservice.DnsSignerClientDeps{
+			Dial: func(ctx context.Context) (net.Conn, error) {
+				return self.dialSigner(ctx, ns)
+			},
+		})
+		if err != nil {
+			edge.Close()
+			return nil, err
+		}
+	}
+	// what started here stops if a later part fails
+	closeAll := func() {
+		edge.Close()
+		if signerClient != nil {
+			signerClient.Close()
+		}
+	}
 	transport := http.RoundTripper(self.transport)
 	if self.settings.EdgeTransport != nil {
 		transport = self.settings.EdgeTransport(ns, transport)
@@ -694,7 +813,7 @@ func (self *DnsHarness) buildEdge(ctx context.Context, ns string, host *sidecar.
 	// the block answers route-probes only once DNS-M6-03 adds the route, so a report fails until then
 	routeProbes, err := dnsservice.NewDnsRouteProbeSinkHttp(self.apiUrl, bearer, client, self.dnsSettings)
 	if err != nil {
-		edge.Close()
+		closeAll()
 		return nil, err
 	}
 	prober, err := dnsservice.NewProber(ctx, processHost, self.dnsSettings, &dnsservice.ProberDeps{
@@ -702,37 +821,43 @@ func (self *DnsHarness) buildEdge(ctx context.Context, ns string, host *sidecar.
 		RouteProbes: routeProbes,
 	}, edge.SetHealthySet)
 	if err != nil {
-		edge.Close()
+		closeAll()
 		return nil, err
 	}
 	feed, err := dnsservice.NewDnsFeedHttp(self.apiUrl, bearer, client, self.dnsSettings)
 	if err != nil {
 		prober.Close()
-		edge.Close()
+		closeAll()
 		return nil, err
 	}
-	loop, err := dnsservice.NewFeedLoop(ctx, processHost, self.dnsSettings, &dnsservice.FeedLoopDeps{
+	loopDeps := &dnsservice.FeedLoopDeps{
 		Feed:              feed,
 		Edge:              edge,
-		Zsk:               self.keys.zsk,
 		Anchors:           self.keys.rootAnchors,
 		SnapshotDirectory: filepath.Join(self.settings.Directory, self.EdgeProcess(ns)),
 		RequireReload:     requireReload,
 		OnInterfaces:      prober.SetInterfaces,
-	})
+	}
+	if signerClient != nil {
+		loopDeps.ZskSigner = signerClient
+	} else {
+		loopDeps.Zsk = self.keys.zsk
+	}
+	loop, err := dnsservice.NewFeedLoop(ctx, processHost, self.dnsSettings, loopDeps)
 	if err != nil {
 		prober.Close()
-		edge.Close()
+		closeAll()
 		return nil, err
 	}
 	instance := &dnsHarnessEdge{
-		ns:       ns,
-		ctx:      ctx,
-		edge:     edge,
-		loop:     loop,
-		prober:   prober,
-		listener: newDnsHarnessListener(self.edgeAddr(ns)),
-		metrics:  metrics,
+		ns:           ns,
+		ctx:          ctx,
+		edge:         edge,
+		loop:         loop,
+		prober:       prober,
+		listener:     newDnsHarnessListener(self.edgeAddr(ns)),
+		metrics:      metrics,
+		signerClient: signerClient,
 	}
 	instance.serving.Add(1)
 	go func() {

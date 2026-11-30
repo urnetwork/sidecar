@@ -14,9 +14,10 @@ reverse: {zones: [{zone: 0/26.2.0.192.in-addr.arpa, prefix: 192.0.2.0/26}]}   # 
 delegated: {enabled: false}     # v1 (§14.6): Team customers' _domainkey.<domain> zones; not roots
 ns: [ns1, ns2]                  # two hosts at the site; IPv4 and IPv6 from different gateway blocks
 ttl: {challenge: 60, edge: 60, mx: 300, mx_host: 300, tlsa: 300, mail_policy: 3600, caa: 3600,
-      user: 300, user_range: [60, 3600], soa_minimum: 60, ns: 86400, ptr: 3600}   # edge: A, AAAA at *, @
+      user: 300, user_range: [60, 3600], soa_minimum: 60, ns: 86400, ns_host: 3600, ptr: 3600}
+      # edge: A, AAAA at *, @; ns: the NS set; ns_host: ns1's and ns2's A, AAAA (owner decision 810)
 rrl: {ipv4_prefix: 24, ipv6_prefix: 56, slip: 2, classes: [answer, denial, error], responses_per_second: 20}
-signatures_per_second: 500      # cached answers first
+signatures_per_second: 500      # the host signer's cap (owner decision 809); cached answers first
 edns_udp_size: 1232
 any: minimal                    # RFC 8482
 client_subnet: ignore           # RFC 7871; never echoed or stored
@@ -68,6 +69,7 @@ func TestDnsSettingsDefaultsAreTheDesigns(t *testing.T) {
 		{name: "user_range high", ttl: settings.Ttl.UserRange[1], want: 3600},
 		{name: "soa_minimum", ttl: settings.Ttl.SoaMinimum, want: 60},
 		{name: "ns", ttl: settings.Ttl.Ns, want: 86400},
+		{name: "ns_host", ttl: settings.Ttl.NsHost, want: 3600},
 		{name: "ptr", ttl: settings.Ttl.Ptr, want: 3600},
 	}
 	for _, c := range ttls {
@@ -107,7 +109,7 @@ func TestDnsSettingsRefusals(t *testing.T) {
 	}{
 		{
 			name: "signatures_per_second left out",
-			data: sketchWith(t, "signatures_per_second: 500      # cached answers first\n", ""),
+			data: sketchWith(t, "signatures_per_second: 500      # the host signer's cap (owner decision 809); cached answers first\n", ""),
 			want: "signatures_per_second",
 		},
 		{
@@ -145,6 +147,7 @@ func TestDnsSettingsRefusals(t *testing.T) {
 		{name: "an ns twice", data: sketchWith(t, "[ns1, ns2]", "[ns1, ns1]"), want: "twice"},
 		{name: "an ns with a dot", data: sketchWith(t, "[ns1, ns2]", "[ns1.zone.example]"), want: "host label"},
 		{name: "a zero ttl", data: sketchWith(t, "challenge: 60", "challenge: 0"), want: "challenge"},
+		{name: "a zero ns_host ttl", data: sketchWith(t, "ns_host: 3600", "ns_host: 0"), want: "ns_host"},
 		{name: "a ttl past RFC 2181's", data: sketchWith(t, "ptr: 3600", "ptr: 4000000000"), want: "ptr"},
 		{name: "a denial past R-DNS-7's 60 s", data: sketchWith(t, "soa_minimum: 60", "soa_minimum: 61"), want: "R-DNS-7"},
 		{name: "a backward user range", data: sketchWith(t, "user_range: [60, 3600]", "user_range: [3600, 60]"), want: "user_range"},
@@ -227,6 +230,7 @@ func TestDnsSigningSettings(t *testing.T) {
 		"signing: {jitter_s: -1}",
 		"signing: {inception_offset_s: -1}",
 		"signing: {cache_entries: 0}",
+		"signing: {denial_cache_entries: 0}",
 		"signing: {lifetime: 7200}",
 	} {
 		_, err := LoadDnsSettings([]byte(dnsSettingsSketch + block + "\n"))
@@ -243,10 +247,16 @@ func TestDnsEdgeSettingsRefusals(t *testing.T) {
 		settings.Edge.RetryMilliseconds <= 0 || settings.Edge.DrainSeconds < 0 {
 		t.Errorf("defaults %+v %+v %+v", settings.Rrl, settings.Tcp, settings.Edge)
 	}
+	if settings.Edge.WorkerCount <= 0 || settings.Edge.QueueCount <= 0 {
+		t.Errorf("admission defaults %+v", settings.Edge)
+	}
 	for _, block := range []string{
 		"edge: {retry_ms: 0}",
 		"edge: {drain_s: -1}",
 		"edge: {udp_reader: 2}",
+		"edge: {workers: 0}",
+		"edge: {queue: 0}",
+		"edge: {queue: -1}",
 	} {
 		if _, err := LoadDnsSettings([]byte(dnsSettingsSketch + block + "\n")); !errors.Is(err, ErrDnsSettingsRefused) {
 			t.Errorf("%s: %v", block, err)
@@ -274,7 +284,7 @@ func TestDnsProbeSettings(t *testing.T) {
 	probe := DefaultDnsSettings().Probe
 	if probe.IntervalSeconds != 10 || probe.FailureCount != 3 || !reflect.DeepEqual(probe.Ports, []int{443, 8443, 8883, 5671}) ||
 		probe.RoutePort != 443 || probe.RouteHostCount != 16 || probe.ReportTimeoutSeconds != 3 ||
-		probe.SmtpPort != 25 || probe.SmtpBannerMaxByteCount != 4*1024 {
+		probe.SmtpPort != 25 || probe.SmtpBannerMaxByteCount != 4*1024 || probe.VerdictFreshSeconds != 30 {
 		t.Errorf("defaults %+v", probe)
 	}
 	settings, err := LoadDnsSettings([]byte(dnsSettingsSketch + "probe: {ports: [443], smtp_port: 2525, smtp_banner_bytes: 512}\n"))
@@ -305,6 +315,8 @@ func TestDnsProbeSettings(t *testing.T) {
 		"probe: {smtp_port: 8443}",
 		"probe: {ports: [25], smtp_port: 25}",
 		"probe: {smtp_banner_bytes: 511}",
+		"probe: {verdict_fresh_s: 9}",
+		"probe: {verdict_fresh_s: 0}",
 	} {
 		if _, err := LoadDnsSettings([]byte(dnsSettingsSketch + block + "\n")); !errors.Is(err, ErrDnsSettingsRefused) {
 			t.Errorf("%s: %v", block, err)
@@ -334,7 +346,7 @@ func TestDnsFeedSettings(t *testing.T) {
 // The block's holds stay under the lb's 30 s, and its bounds are positive.
 func TestDnsApiSettings(t *testing.T) {
 	api := DefaultDnsSettings().Api
-	if api.JournalHoldSeconds != 25 || api.ReadyHoldSeconds != 25 || api.CanaryFreshSeconds != 180 {
+	if api.JournalHoldSeconds != 25 || api.ReadyHoldSeconds != 25 || api.CanaryFreshSeconds != 180 || api.EdgeReportFreshSeconds != 30 {
 		t.Errorf("defaults %+v", api)
 	}
 	for _, block := range []string{
@@ -350,6 +362,42 @@ func TestDnsApiSettings(t *testing.T) {
 		"api: {store_probe_s: 0}",
 		"api: {store_timeout_s: 0}",
 		"api: {drain_s: -1}",
+		"api: {edge_report_fresh_s: 0}",
+	} {
+		if _, err := LoadDnsSettings([]byte(dnsSettingsSketch + block + "\n")); !errors.Is(err, ErrDnsSettingsRefused) {
+			t.Errorf("%s: %v", block, err)
+		}
+	}
+}
+
+// The signer block (owner decision 809): an empty socket signs in-process, every bound has a default
+// that loads, and a file can set the socket and the bounds and only into something that still holds.
+func TestDnsSignerSettings(t *testing.T) {
+	signer := DefaultDnsSettings().Signer
+	if signer.Socket != "" || signer.TimeoutMilliseconds <= 0 || signer.ConnectionCount <= 0 || signer.CheckPerSecond <= 0 ||
+		signer.RetryMinMilliseconds <= 0 || signer.RetryMaxMilliseconds < signer.RetryMinMilliseconds ||
+		signer.KeyPollSeconds <= 0 || signer.MessageMaxByteCount < 2*65535 || signer.IdleTimeoutSeconds <= 0 {
+		t.Errorf("defaults %+v", signer)
+	}
+	settings, err := LoadDnsSettings([]byte(dnsSettingsSketch + "signer: {socket: /srv/run/signer.sock, timeout_ms: 50, connections: 2, check_per_second: 70}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Signer.Socket != "/srv/run/signer.sock" || settings.Signer.TimeoutMilliseconds != 50 ||
+		settings.Signer.ConnectionCount != 2 || settings.Signer.CheckPerSecond != 70 || settings.Signer.KeyPollSeconds != signer.KeyPollSeconds {
+		t.Errorf("signer %+v", settings.Signer)
+	}
+	for _, block := range []string{
+		"signer: {socket: run/signer.sock}",
+		"signer: {timeout_ms: 0}",
+		"signer: {connections: 0}",
+		"signer: {check_per_second: 0}",
+		"signer: {retry_min_ms: 0}",
+		"signer: {retry_min_ms: 500, retry_max_ms: 400}",
+		"signer: {key_poll_s: 0}",
+		"signer: {message_max_bytes: 65535}",
+		"signer: {idle_timeout_s: 0}",
+		"signer: {sockets: /srv/run/signer.sock}",
 	} {
 		if _, err := LoadDnsSettings([]byte(dnsSettingsSketch + block + "\n")); !errors.Is(err, ErrDnsSettingsRefused) {
 			t.Errorf("%s: %v", block, err)

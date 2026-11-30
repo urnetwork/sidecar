@@ -12,7 +12,11 @@
 //	           either end dropped, runs of blank lines kept to one; an empty one refuses
 //	-a         tracked files' changes and deletions staged first, as add -u stages them
 //	--amend    HEAD replaced by a commit of its parents, its author kept: refused once HEAD is in the history a
-//	           remote-tracking ref holds, which a fetch or a push put there, since evs never takes a rewrite
+//	           remote-tracking ref holds, which a fetch or a push put there, since evs never takes a rewrite, and
+//	           while a merge waits on its commit
+//	merge      a merge in progress (MERGE_HEAD, GIT-M13-06) is concluded: its commit's parents HEAD and MERGE_HEAD,
+//	           ours first, its message -m's or else MERGE_MSG's, as git's --no-edit takes it, made even where the tree
+//	           is HEAD's, and the merge's files removed after it
 //	answers    git's `[branch (root-commit) abbrev] subject`, the shortstat and the create, delete, rename and mode
 //	           lines; nothing to commit answers the long status and exit status 1, unless --allow-empty
 //
@@ -41,6 +45,8 @@ var (
 	ErrGitCommitNoCommitter = errors.New("git: no committer: the bundled git commits as this sidecar's client alone")
 	// Nothing to commit: the index holds HEAD's tree.
 	ErrGitCommitNothing = errors.New("git: nothing to commit")
+	// An amend while a merge waits on its commit.
+	ErrGitAmendMerging = errors.New("git: You are in the middle of a merge -- cannot amend.")
 )
 
 // Who the bundled git's commits are committed by (owner decision 81): this sidecar's client, whose
@@ -73,8 +79,10 @@ type GitCommitResult struct {
 	// It has no parent.
 	Root    bool
 	Subject string
-	// The change from its first parent (or from nothing), for the summary.
+	// The change from its first parent (or from nothing), for the summary; nil for a merge's commit.
 	Diff *GitDiff
+	// It concluded a merge.
+	Merge bool
 }
 
 // git's whitespace cleanup of a message: see the file header's message row.
@@ -197,6 +205,13 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 	if err != nil {
 		return nil, err
 	}
+	mergeHead, err := self.mergeHead()
+	if err != nil {
+		return nil, err
+	}
+	if mergeHead != nil && args.Amend {
+		return nil, ErrGitAmendMerging
+	}
 	parents := []EvsGitOid{}
 	var parentTree *EvsGitOid
 	var amended *GitCommitView
@@ -229,7 +244,17 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 	} else if args.Amend {
 		return nil, fmt.Errorf("%w: you have nothing to amend", ErrGitRevUnknown)
 	}
+	if mergeHead != nil {
+		parents = append(parents, *mergeHead)
+	}
 	message := gitCleanMessage(args.Messages)
+	if message == "" && mergeHead != nil && len(args.Messages) == 0 {
+		held, err := self.mergeMessage()
+		if err != nil {
+			return nil, err
+		}
+		message = gitCleanMessage([]string{held})
+	}
 	if message == "" && amended != nil && len(args.Messages) == 0 {
 		if amended.Commit == nil {
 			return nil, fmt.Errorf("%w: the commit to amend does not read strictly", ErrGitCommitEmptyMessage)
@@ -257,7 +282,7 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 	if err != nil {
 		return nil, err
 	}
-	if !args.AllowEmpty && !args.Amend && ((parentTree != nil && *parentTree == tree) || (parentTree == nil && tree == EvsGitEmptyTreeOid)) {
+	if !args.AllowEmpty && !args.Amend && mergeHead == nil && ((parentTree != nil && *parentTree == tree) || (parentTree == nil && tree == EvsGitEmptyTreeOid)) {
 		return nil, ErrGitCommitNothing
 	}
 	now := clockOrReal(self.settings.Clock).Now().Unix()
@@ -289,6 +314,15 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 	}
 	if err := lock.Commit(index); err != nil {
 		return nil, err
+	}
+	if mergeHead != nil {
+		// a binary conflict's kept versions are the agent's now, untracked files it removes or adds
+		if err := self.clearMergeState(); err != nil {
+			return nil, err
+		}
+		// a merge commit's summary is its header alone, as git's
+		result.Merge = true
+		return result, nil
 	}
 	var from *EvsGitOid
 	if 0 < len(parents) {
@@ -322,7 +356,7 @@ func (self *GitCommitResult) Lines(store *GitObjectStore, settings *GitSettings)
 	}
 	oid := self.Oid
 	lines := []string{fmt.Sprintf("[%s %s] %s", branch, gitDiffAbbrev(store, &oid, settings), self.Subject)}
-	if len(self.Diff.Files) == 0 {
+	if self.Diff == nil || len(self.Diff.Files) == 0 {
 		return lines
 	}
 	stat := GitDiffStat(self.Diff.Files, settings)

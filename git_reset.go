@@ -14,13 +14,15 @@
 //	checkout   checkout -- <path> is restore <path>; checkout <path>, a name no branch takes, is too, and says as git
 //	           does how many files it wrote back
 //
-// A path outside the sparse prefix is the index's alone and never written. A GitRepository is one command's: not safe
-// for concurrent use.
+// A merge waiting on its commit (GIT-M13-06) ends with any reset but --soft, which git refuses then: its files go, and
+// --hard removes the kept versions of its binary conflicts that still hold what it wrote. A path outside the sparse
+// prefix is the index's alone and never written. A GitRepository is one command's: not safe for concurrent use.
 
 package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -33,6 +35,9 @@ const (
 	GitResetSoft
 	GitResetHard
 )
+
+// A soft reset while a merge waits on its commit, which git refuses.
+var ErrGitResetSoftMerging = errors.New("git: Cannot do a soft reset in the middle of a merge.")
 
 // What --hard says before it runs: it loses only work not yet pushed.
 const GitResetHardWarning = "warning: reset --hard discards every change not committed and pushed: this worktree is a temporary workspace, so only work not yet pushed to EVS is lost"
@@ -49,6 +54,10 @@ type GitResetResult struct {
 func (self *GitRepository) Reset(ctx context.Context, mode GitResetMode, rev string) (*GitResetResult, error) {
 	if rev == "" {
 		rev = GitHeadRef
+	}
+	merging := gitMergeInProgress(self.fileSystem)
+	if merging && mode == GitResetSoft {
+		return nil, ErrGitResetSoftMerging
 	}
 	target, err := self.ResolveRev(ctx, rev)
 	if err != nil {
@@ -100,6 +109,18 @@ func (self *GitRepository) Reset(ctx context.Context, mode GitResetMode, rev str
 		}
 	} else if err := self.refs.SetHead(&GitHead{Oid: &target}); err != nil {
 		return nil, err
+	}
+	if merging {
+		if mode == GitResetHard {
+			state, err := self.readMergeState()
+			if err != nil {
+				return nil, err
+			}
+			self.removeKept(state)
+		}
+		if err := self.clearMergeState(); err != nil {
+			return nil, err
+		}
 	}
 	if mode == GitResetMixed {
 		index, err := self.worktree.ReadIndex()
