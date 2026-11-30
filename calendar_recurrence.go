@@ -33,9 +33,9 @@
 // start compares as the instant it names; a date UNTIL ends at that date's end (inclusive, as a date-valued series
 // reads it).
 //
-// third_party/rrule-go holds rrule-go v1.8.2's source, which no module replaces yet: the fix track rrule-go-replace lands
-// the replace in every module (mailcal-m13-01-rrule-go-vendoring, QD-1469). Until it does, every build links that release
-// from the module proxy, the same bytes go.sum pins, and the guards here are what keep it bounded.
+// rrule-go is linked from third_party/rrule-go, v1.8.2's source as published, which every module that builds this file
+// replaces it with (QD-1469), so the review phase can bound the generator there. Until it does, the guards here are what
+// keep it bounded.
 
 package sidecar
 

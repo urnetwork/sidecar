@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !sidecar_page
 
 // The hold record and HoldSet (ABUSE-M2-01). T1: testdata/hold/'s vectors round-trip byte-equal, the
 // encoder refuses what no reader reads back, and every doubtful body covers the network. T2, on

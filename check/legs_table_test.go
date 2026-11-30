@@ -4,7 +4,9 @@
 // tests of the legs defaultBuildLegs names, and since this package is tagged and cannot be imported, the
 // runner's table is read from its source. Every leg it runs is a leg here, with the same module, target,
 // cgo and tags, and every test leg here, the sidecar_http js leg and each gomobile leg has a row there,
-// so a leg added to either table and not the other fails.
+// so a leg added to either table and not the other fails. The sidecar_page js leg, ur.io's page Worker's
+// (owner decision 794), has none yet: the root's tests do not build there, since its external tests import
+// the server engines the leg leaves out, so only sdk's cmd/sidecarwasm tests run on it, in Node (HARN-M13-01).
 
 package check
 

@@ -116,3 +116,8 @@ replace github.com/mjl-/mox => ./third_party/mox
 replace github.com/google/go-tdx-guest => ./third_party/go-tdx-guest
 
 replace github.com/google/go-sev-guest => ./third_party/go-sev-guest
+
+// rrule-go v1.8.2, vendored unchanged so its generator can be bounded at the source: go-ical's RecurrenceSet
+// imports it and calendar_recurrence.go expands recurrences with it (DESIGN-COMPUTE §23.7, QD-1469). Every module
+// that links the root repeats it, as it repeats the forks above (third_party/rrule-go/URNETWORK.md).
+replace github.com/teambition/rrule-go => ./third_party/rrule-go

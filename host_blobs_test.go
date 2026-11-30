@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !sidecar_page
 
 // Walks §11.8's and §11.13's store flows through BlobCluster, on a small in-memory cluster local to
 // this file, to prove the signatures carry them. sidecartest's fake and store suite are what check a
