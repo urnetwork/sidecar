@@ -300,6 +300,38 @@ type InferSettings struct {
 	// The most runs whose use of a model a failed receipt ended that the path remembers: 1024, the oldest forgotten past
 	// it.
 	DirectRefusedModelMaxCount int
+
+	// §6.6's settlement on the device (INFER-M12-05; infer_direct_settle.go). How long a direct call's end waits for the
+	// broker's first settlement answer, where the provider served something, so its usage event carries the charge, the
+	// part charged and what URnetwork covered: 5 s, a round trip to the broker and its lookup at the provider. Past it
+	// the call ends without them and the settlement goes on. Non-positive waits for none.
+	DirectSettleAnswerWait time.Duration
+	// How often a kept settlement the broker answered pending, or did not answer, is sent again: 1 minute,
+	// compute_direct_settle's interval, the broker's own retry time where it names a later one. Positive.
+	DirectSettleRetryInterval time.Duration
+	// How long a call's settlement is kept from the call's start before it is dropped unanswered: 25 hours, past the
+	// broker's 24, by which it has released the call at no charge and the material settles nothing. Non-positive keeps
+	// a call for one send.
+	DirectSettleKeepMaxAge time.Duration
+	// The most calls kept at once: 1,024; past it the oldest is dropped, the broker's own lookups settling it.
+	DirectSettleKeepMaxCount int
+	// The largest settlement answer read, in bytes: 64 KiB, far past one answer's usage, model id and amounts.
+	DirectSettleAnswerMaxByteCount int
+
+	// §6.7's check of a charge (INFER-M12-06; infer_charge.go). A count the charge was made from differs from the
+	// device's when the two are more than this many tokens apart: 50, the design's floor for a small call. Below it, no
+	// difference is raised however large its share.
+	ChargeMismatchTokenCount uint64
+	// ...and more than this share of the device's count apart, in basis points: 200, the design's 2% (§9.7's step 5),
+	// the larger of the two bounds holding.
+	ChargeMismatchBasisPoints uint64
+	// The newest mismatches kept for `ur status` and the apps: 64; older ones drop. Below 1 keeps one.
+	ChargeMismatchKeepMaxCount int
+	// How long a mismatch is shown: 7 days, past a week's statement of the charges it names. Non-positive shows each
+	// for as long as it is kept.
+	ChargeMismatchKeepMaxAge time.Duration
+	// The largest dispute answer read, in bytes: 4 KiB, far past one recorded flag.
+	DisputeAnswerMaxByteCount int
 }
 
 // One of §6.5's defaults by memory: the local model a device of its classes gets with at least its memory.
@@ -400,8 +432,18 @@ func DefaultInferSettings() *InferSettings {
 		DirectAnswerHeaderMaxByteCount:        64 * 1024,
 		DirectUploadMeasureMinByteCount:       64 * 1024,
 		// half
-		DirectUploadRateWeight:     0.5,
-		DirectRefusedModelMaxCount: 1024,
+		DirectUploadRateWeight:         0.5,
+		DirectRefusedModelMaxCount:     1024,
+		DirectSettleAnswerWait:         5 * time.Second,
+		DirectSettleRetryInterval:      1 * time.Minute,
+		DirectSettleKeepMaxAge:         25 * time.Hour,
+		DirectSettleKeepMaxCount:       1024,
+		DirectSettleAnswerMaxByteCount: 64 * 1024,
+		ChargeMismatchTokenCount:       50,
+		ChargeMismatchBasisPoints:      200,
+		ChargeMismatchKeepMaxCount:     64,
+		ChargeMismatchKeepMaxAge:       7 * 24 * time.Hour,
+		DisputeAnswerMaxByteCount:      4 * 1024,
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

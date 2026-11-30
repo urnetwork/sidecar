@@ -629,6 +629,39 @@ message InferAuthorizeAnswer {
   InferBtauthHeaders headers = 1; string method = 2; string target = 3; bytes op_key = 4; bytes settlement_tag = 5;
   uint64 settlement_epoch = 6; int64 broker_time_ms = 7;
 }
+// DESIGN-COMPUTE.md §6.6's direct path, step 4: the device's settlement on POST compute/v1/infer/settle, the route
+// compute-plan-direct-settle-route's answer adds (QD-1241), carrying what the step names (the receipt, the nonce, the
+// hash and the settlement tag) with the call's name, version, request id and operation key, and the broker's answer of
+// where the call stands, its usage and its charge with what URnetwork covered (§9.7), which the design writes without
+// fences: deterministic protobuf by compute-plan-infer-wire-format's answer (QD-1246), numbered in the order written
+// (INFER-M12-05).
+message InferSettleRequest {
+  string model = 1; uint64 catalog_version = 2; bytes request_id = 3; bytes op_key = 4; int64 nonce = 5;
+  bytes body_sha256 = 6; bytes settlement_tag = 7; uint64 settlement_epoch = 8; bytes receipt = 9;
+}
+enum InferSettleState {
+  INFER_SETTLE_STATE_UNSPECIFIED = 0; INFER_SETTLE_STATE_SETTLED = 1; INFER_SETTLE_STATE_RELEASED = 2;
+  INFER_SETTLE_STATE_PENDING = 3;
+}
+message InferSettleUsage {
+  uint64 input_tokens = 1; uint64 output_tokens = 2; uint64 cached_tokens = 3; uint64 reasoning_tokens = 4;
+}
+message InferSettleAnswer {
+  InferSettleState state = 1; InferSettleUsage usage = 2; string served_model = 3; int64 provider_charge_nano_usd = 4;
+  int64 charge_nano_usd = 5; int64 covered_nano_usd = 6; int64 retry_after_ms = 7;
+}
+// DESIGN-COMPUTE.md §6.7's charge_mismatch on POST compute/v1/infer/dispute: compute-8's fields, the request id with
+// the device's and the provider's usage numbers, and the provider and the charge they name, which the design writes
+// without a fence: deterministic protobuf by compute-plan-infer-wire-format's answer (QD-1246), numbered in the order
+// written (INFER-M12-06).
+message InferDispute {
+  bytes request_id = 1; string provider = 2; bytes charge_id = 3; InferDisputeUsage device_usage = 4;
+  InferDisputeUsage provider_usage = 5;
+}
+message InferDisputeUsage {
+  uint64 input_tokens = 1; uint64 output_tokens = 2; uint64 cached_tokens = 3; uint64 searches = 4;
+}
+message InferDisputeAnswer { bool recorded = 1; }
 
 // sidecar/protocol/websearch.proto
 // DESIGN-COMPUTE.md §21.5's, §21.8's and §6.3's search messages that it names without fields: the broker's answer to

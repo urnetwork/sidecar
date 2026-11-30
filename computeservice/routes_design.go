@@ -1,5 +1,6 @@
-// §14.3's nineteen compute routes, on compute.<root> under /v1/, as the guard holds each: its caller, the group it
-// reads beyond the block's, its owner and its flags. The api/compute/* routes are api's (CSRV-M12-04), not these.
+// §14.3's nineteen compute routes, and the settlement route QD-1241 adds beside them, on compute.<root> under /v1/, as
+// the guard holds each: its caller, the group it reads beyond the block's, its owner and its flags. The api/compute/*
+// routes are api's (CSRV-M12-04), not these.
 //
 // The groups: MG-C1 and MG-C2 are the block's, whose readiness already requires them (computehost), so a route that
 // reads only them names none; MG-C3's enclave tables are read per request, so the block is ready between M12's exit
@@ -15,6 +16,7 @@ const (
 	ComputeRouteInfer               = "POST /v1/infer"
 	ComputeRouteInferDispute        = "POST /v1/infer/dispute"
 	ComputeRouteInferAuthorize      = "POST /v1/infer/authorize"
+	ComputeRouteInferSettle         = "POST /v1/infer/settle"
 	ComputeRouteSearchAuthorize     = "POST /v1/search/authorize"
 	ComputeRouteSearchOutcomes      = "POST /v1/search/outcomes"
 	ComputeRouteBudgetRaise         = "POST /v1/budget/raise"
@@ -55,6 +57,9 @@ func computeRouteDesign() []*ComputeRoute {
 		{Method: "POST", Pattern: "/v1/infer/dispute", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerInfer},
 		// a direct call's btauth/1 headers, after floor, providers, budget and hold (§6.6)
 		{Method: "POST", Pattern: "/v1/infer/authorize", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerInfer, Admission: true},
+		// a direct call's settlement: the receipt, nonce, hash and settlement tag the device kept (§6.6's step 4), the
+		// route compute-plan-direct-settle-route's answer adds (QD-1241); no admission, since it ends a liability
+		{Method: "POST", Pattern: "/v1/infer/settle", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerInfer},
 		// one search's admission and the sealed relay to and from searchsigner; no log line (§21.5)
 		{Method: "POST", Pattern: "/v1/search/authorize", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerSrch, Admission: true, NoLog: true},
 		// a device's unreported search outcome counts (§21.8)
@@ -91,7 +96,6 @@ var computeRouteUnbuilt = []string{
 	ComputeRouteTunnel,
 	ComputeRouteInferPrepare,
 	ComputeRouteInfer,
-	ComputeRouteInferDispute,
 	ComputeRouteCollateral,
 	ComputeRouteEnclaveCreate,
 	ComputeRouteEnclaveList,

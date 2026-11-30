@@ -78,3 +78,15 @@ const (
 	BarrierComputeDirectSignBefore = "compute.direct.sign.before"
 	BarrierComputeDirectSignAfter  = "compute.direct.sign.after"
 )
+
+// The direct path's settlement steps (INFER-M12-05), keyed by the call's operation key in sidecar.EvsKeyId's form
+// (broker_direct_settle.go).
+const (
+	// Around the ledger's settlement of a finished call, whose row's move is the charge's linearization point: of two
+	// deliveries of one call, the device's and compute_direct_settle's, the one that moves second meets a repeat.
+	BarrierComputeDirectSettleBefore = "compute.direct.settle.before"
+	BarrierComputeDirectSettleAfter  = "compute.direct.settle.after"
+	// Around the ledger's release of a call never served, or pending past its day.
+	BarrierComputeDirectReleaseBefore = "compute.direct.release.before"
+	BarrierComputeDirectReleaseAfter  = "compute.direct.release.after"
+)

@@ -1,0 +1,175 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar_test
+
+// Checking a remote call's charge on the device (INFER-M12-06; DESIGN-COMPUTE §6.7, §9.7's step 5): the charge watch
+// over a test dispute route on a fake clock: within the tolerance nothing; past it, charge_mismatch raised as an event
+// naming the request id, kept for `ur status` and the apps, and disputed with both numbers; a refused receipt reported
+// with its request id.
+
+import (
+	"bytes"
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// The dispute route as a test runs it: each dispute recorded, answered recorded, or refused where a test sets it.
+type testDisputeBroker struct {
+	stateLock sync.Mutex
+	disputes  []*protocol.InferDispute
+	refusal   error
+}
+
+func (self *testDisputeBroker) Dispute(ctx context.Context, dispute *protocol.InferDispute) (*protocol.InferDisputeAnswer, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.disputes = append(self.disputes, dispute)
+	if self.refusal != nil {
+		return nil, self.refusal
+	}
+	return &protocol.InferDisputeAnswer{Recorded: true}, nil
+}
+
+func (self *testDisputeBroker) filed() []*protocol.InferDispute {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.disputes)
+}
+
+// A watch over disputes on clock, its events gathered, ended with the test.
+type testChargeWatch struct {
+	watch    *sidecar.InferChargeWatch
+	disputes *testDisputeBroker
+	clock    *sidecartest.FakeClock
+
+	stateLock sync.Mutex
+	events    []sidecar.SidecarEvent
+}
+
+func newTestChargeWatch(t *testing.T) *testChargeWatch {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	world := &testChargeWatch{disputes: &testDisputeBroker{}, clock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart())}
+	watch, err := sidecar.NewInferChargeWatch(ctx, &sidecar.InferChargeWatchArgs{
+		Settings: sidecar.DefaultInferSettings(),
+		Disputes: world.disputes,
+		Emit: func(event sidecar.SidecarEvent) {
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			world.events = append(world.events, event)
+		},
+		Clock: world.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.watch = watch
+	return world
+}
+
+func (self *testChargeWatch) raised() []sidecar.SidecarEvent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.events)
+}
+
+// Within 50 tokens, or within 2% of the device's count where that is more, a charge raises nothing, on each of the
+// three counts.
+func TestChargeWithinToleranceRaisesNothing(t *testing.T) {
+	world := newTestChargeWatch(t)
+	for _, charged := range []*sidecar.InferUsage{
+		{InputTokens: 1000, OutputTokens: 500},
+		// 50 tokens over a small call
+		{InputTokens: 1050, OutputTokens: 450, CachedTokens: 50},
+		// 2% over a large one: 2,000 of 100,000
+		{InputTokens: 102_000, OutputTokens: 500},
+	} {
+		device := &sidecar.InferUsage{InputTokens: 1000, OutputTokens: 500}
+		if 100_000 < charged.InputTokens {
+			device.InputTokens = 100_000
+		}
+		if world.watch.CheckCharge(sidecar.NewId(), testDirectPathName, "engy", sidecar.Id{}, device, charged) {
+			t.Errorf("charged %+v against %+v raised a mismatch", charged, device)
+		}
+	}
+	world.watch.Wait()
+	if len(world.raised()) != 0 || len(world.disputes.filed()) != 0 || len(world.watch.Mismatches()) != 0 {
+		t.Fatal("a charge within tolerance raised something")
+	}
+	// nothing to compare: no usage seen
+	if world.watch.CheckCharge(sidecar.NewId(), testDirectPathName, "engy", sidecar.Id{}, nil, &sidecar.InferUsage{InputTokens: 9}) {
+		t.Fatal("a call with no usage seen raised a mismatch")
+	}
+}
+
+// Past 50 tokens on a small call, and past 2% on a large one, a charge raises charge_mismatch naming the request id,
+// is kept with both numbers for ur status and the apps, and is disputed with the request id, the provider, the charge
+// and both numbers; a dispute the broker refuses is kept as not filed, with why.
+func TestChargeMismatchOverTwoPercentOrFiftyTokens(t *testing.T) {
+	world := newTestChargeWatch(t)
+	small, large := sidecar.NewId(), sidecar.NewId()
+	chargeId := sidecar.NewId()
+	if !world.watch.CheckCharge(small, testDirectPathName, "engy", chargeId, &sidecar.InferUsage{InputTokens: 1000, OutputTokens: 500},
+		&sidecar.InferUsage{InputTokens: 1000, OutputTokens: 551, ChargeNanoUsd: 9}) {
+		t.Fatal("51 tokens over a small call raised nothing")
+	}
+	world.watch.Wait()
+	world.disputes.stateLock.Lock()
+	world.disputes.refusal = &sidecar.ComputeServiceError{Route: "POST /v1/infer/dispute", Status: 429, Code: "rate_limited", Reason: "dispute_limit"}
+	world.disputes.stateLock.Unlock()
+	world.clock.Advance(time.Second)
+	if !world.watch.CheckCharge(large, testDirectPathName, "engy", sidecar.Id{}, &sidecar.InferUsage{InputTokens: 100_000, OutputTokens: 500},
+		&sidecar.InferUsage{InputTokens: 102_001, OutputTokens: 500}) {
+		t.Fatal("past 2% on a large call raised nothing")
+	}
+	world.watch.Wait()
+
+	events := world.raised()
+	if len(events) != 2 || events[0].Kind != sidecar.SidecarEventChargeMismatch || *events[0].RequestId != small ||
+		*events[1].RequestId != large {
+		t.Fatalf("events %+v", events)
+	}
+	filed := world.disputes.filed()
+	if len(filed) != 2 || !bytes.Equal(filed[0].GetRequestId(), small.Bytes()) || filed[0].GetProvider() != "engy" ||
+		!bytes.Equal(filed[0].GetChargeId(), chargeId.Bytes()) || filed[0].GetDeviceUsage().GetOutputTokens() != 500 ||
+		filed[0].GetProviderUsage().GetOutputTokens() != 551 || 0 < len(filed[1].GetChargeId()) {
+		t.Fatalf("disputes %v", filed)
+	}
+	mismatches := world.watch.Mismatches()
+	if len(mismatches) != 2 || mismatches[0].RequestId != large || mismatches[0].Disputed || mismatches[0].DisputeError == "" ||
+		mismatches[1].RequestId != small || !mismatches[1].Disputed || mismatches[1].Charged.OutputTokens != 551 ||
+		mismatches[1].Device.OutputTokens != 500 || mismatches[1].Name != testDirectPathName {
+		t.Fatalf("mismatches %+v %+v", mismatches[0], mismatches[1])
+	}
+	// shown a week, then gone
+	world.clock.Advance(sidecar.DefaultInferSettings().ChargeMismatchKeepMaxAge)
+	if len(world.watch.Mismatches()) != 0 {
+		t.Fatal("a mismatch outlived its keep")
+	}
+}
+
+// A receipt the direct path refused is reported on the dispute route with its request id and the provider, and no
+// numbers of its own.
+func TestRefusedReceiptIsReportedWithItsRequestId(t *testing.T) {
+	world := newTestChargeWatch(t)
+	requestId := sidecar.NewId()
+	world.watch.ReportReceipt(context.Background(), &sidecar.InferDirectReceiptReport{
+		RequestId: requestId, Name: testDirectPathName, Provider: "engy", ServedModelId: "glm-5.2-max", Reason: "another model",
+	})
+	world.watch.Wait()
+	filed := world.disputes.filed()
+	if len(filed) != 1 || !bytes.Equal(filed[0].GetRequestId(), requestId.Bytes()) || filed[0].GetProvider() != "engy" ||
+		filed[0].GetDeviceUsage().GetInputTokens() != 0 || filed[0].GetProviderUsage().GetInputTokens() != 0 {
+		t.Fatalf("disputes %v", filed)
+	}
+	if len(world.raised()) != 0 {
+		t.Error("a refused receipt raised a charge_mismatch, which the router's model_refused already says")
+	}
+}

@@ -185,7 +185,9 @@ func (self *testDirectProviders) Enabled(ctx context.Context, id ComputeProvider
 
 // BAL's direct hold as §9.7 writes it, in memory: the declared worst case against what the balance has left after open
 // holds, and the exposure rule, every open direct call at its costliest worst case leaving the balance at most
-// ExposureNanoUsd below its floor for calls, zero.
+// ExposureNanoUsd below its floor for calls, zero. And its settlement (INFER-M12-05): a charge never past the call's
+// budget reservation, the provider's costliest worst case unless a test sets less room, the rest absorbed; and §9.11's
+// flags, a network's direct calls refused at its second mismatch in 30 days.
 type testDirectLedger struct {
 	stateLock sync.Mutex
 	// settled less unsettled charges
@@ -195,6 +197,15 @@ type testDirectLedger struct {
 	holds           []*ComputeDirectHoldRequest
 	released        []sidecar.Id
 	err             error
+	// the budgets' room, which caps each reservation below the costliest worst case where positive
+	roomNanoUsd int64
+	settled     map[sidecar.Id]*ComputeDirectSettleRequest
+	settles     []*ComputeDirectSettleRequest
+	charged     map[sidecar.Id]*ComputeDirectSettleAnswer
+	mismatches  []*ComputeDirectMismatch
+	settleErr   error
+	// the time mismatches are counted against, a test's clock
+	now func() time.Time
 }
 
 func newTestDirectLedger() *testDirectLedger {
@@ -202,7 +213,66 @@ func newTestDirectLedger() *testDirectLedger {
 		balanceNanoUsd:  10 * 1_000_000_000,
 		exposureNanoUsd: 5 * 1_000_000_000,
 		open:            map[sidecar.Id]*ComputeDirectHoldRequest{},
+		settled:         map[sidecar.Id]*ComputeDirectSettleRequest{},
+		charged:         map[sidecar.Id]*ComputeDirectSettleAnswer{},
 	}
+}
+
+func (self *testDirectLedger) SettleDirect(ctx context.Context, request *ComputeDirectSettleRequest) (*ComputeDirectSettleAnswer, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.settleErr != nil {
+		return nil, self.settleErr
+	}
+	copied := *request
+	self.settles = append(self.settles, &copied)
+	if charged, ok := self.charged[request.OpKey]; ok {
+		repeat := *charged
+		repeat.State = controller.ComputeSettleRepeat
+		return &repeat, nil
+	}
+	hold, ok := self.open[request.OpKey]
+	if !ok {
+		if slices.Contains(self.released, request.OpKey) {
+			return &ComputeDirectSettleAnswer{State: controller.ComputeSettleReleased}, nil
+		}
+		return &ComputeDirectSettleAnswer{State: controller.ComputeSettleGone}, nil
+	}
+	reservation := hold.CostliestNanoUsd
+	if 0 < self.roomNanoUsd && self.roomNanoUsd < reservation {
+		reservation = max(self.roomNanoUsd, hold.HoldNanoUsd)
+	}
+	answer := &ComputeDirectSettleAnswer{State: controller.ComputeSettleSettled, AmountNanoUsd: min(request.ChargeNanoUsd, reservation)}
+	answer.AbsorbedNanoUsd = request.ChargeNanoUsd - answer.AmountNanoUsd
+	delete(self.open, request.OpKey)
+	self.settled[request.OpKey] = &copied
+	self.charged[request.OpKey] = answer
+	self.balanceNanoUsd -= answer.AmountNanoUsd
+	result := *answer
+	return &result, nil
+}
+
+func (self *testDirectLedger) FlagMismatch(ctx context.Context, mismatch *ComputeDirectMismatch) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	copied := *mismatch
+	self.mismatches = append(self.mismatches, &copied)
+	return nil
+}
+
+func (self *testDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.err != nil {
+		return false, self.err
+	}
+	count := 0
+	for _, mismatch := range self.mismatches {
+		if mismatch.NetworkId == networkId && (self.now == nil || self.now().Sub(mismatch.Time) < 30*24*time.Hour) {
+			count += 1
+		}
+	}
+	return count < 2, nil
 }
 
 func (self *testDirectLedger) Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error) {
@@ -260,6 +330,8 @@ type testDirectWorld struct {
 	settings *ComputeEngineSettings
 	logger   *testCapturingLogger
 	vaultKey []byte
+	// the settlement's seams (INFER-M12-05), nil for none
+	settleDeps *computeDirectSettleTestDeps
 
 	stateLock sync.Mutex
 	rows      *protocol.AclComputeRows
@@ -333,7 +405,7 @@ func newTestDirectWorld(t *testing.T, edit func(world *testDirectWorld)) *testDi
 		edit(world)
 	}
 	world.fixture = newComputeFixture(t, &computeFixtureOptions{
-		handlers:     map[string]ComputeHandler{ComputeRouteInferAuthorize: serveComputeInferAuthorize},
+		handlers:     map[string]ComputeHandler{ComputeRouteInferAuthorize: serveComputeInferAuthorize, ComputeRouteInferSettle: serveComputeInferSettle},
 		settings:     world.settings,
 		log:          world.logger,
 		catalogStore: world.catalog,
@@ -350,6 +422,7 @@ func newTestDirectWorld(t *testing.T, edit func(world *testDirectWorld)) *testDi
 				},
 				settlementKeyFile: testSettlementKeyFile(world.vaultKey),
 			}
+			deps.testDirectSettle = world.settleDeps
 		},
 	})
 	world.publish(1)

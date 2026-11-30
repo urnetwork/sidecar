@@ -1,8 +1,8 @@
 package computeservice
 
-// §14.3's route table (CSRV-M12-01): nineteen routes on compute.<root> under /v1/, each registered by its area or
-// listed unbuilt and never both, an unbuilt route answering not_built behind the whole guard, and the registry refusing
-// what no design route is.
+// §14.3's route table (CSRV-M12-01): nineteen routes on compute.<root> under /v1/, and the settlement route QD-1241 adds
+// (INFER-M12-05), each registered by its area or listed unbuilt and never both, an unbuilt route answering not_built
+// behind the whole guard, and the registry refusing what no design route is.
 
 import (
 	"maps"
@@ -18,8 +18,8 @@ import (
 // route: as mcpCatalogUnbuilt holds MCP's tools, so a gap between the areas' plans fails here, never in a block.
 func TestComputeDesignRoutesAreRegisteredOrUnbuilt(t *testing.T) {
 	design := computeRouteDesign()
-	if len(design) != 19 {
-		t.Fatalf("the table holds %d routes, §14.3 nineteen", len(design))
+	if len(design) != 20 {
+		t.Fatalf("the table holds %d routes, §14.3's nineteen and QD-1241's settlement", len(design))
 	}
 	registered := registeredComputeRouteHandlers()
 	names := map[string]bool{}
@@ -116,7 +116,7 @@ func TestComputeUnbuiltRouteAnswersNotBuilt(t *testing.T) {
 			t.Errorf("%s: %d %s", route.Name, recorder.Code, recorder.Body.String())
 		}
 	}
-	if unbuilt := fixture.engine.UnbuiltRoutes(); len(unbuilt) != 19 {
+	if unbuilt := fixture.engine.UnbuiltRoutes(); len(unbuilt) != len(computeRouteDesign()) {
 		t.Fatalf("the engine lists %d routes unbuilt", len(unbuilt))
 	}
 	// a route with no caller still waits on an enabled gate
