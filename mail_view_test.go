@@ -1,7 +1,8 @@
 // MAIL-M7-06's view on the in-memory store: newest first across months, pages that never repeat or skip, folders by
-// flags, spam_score and verdicts, group messages through r/ references with both repos' flags, the first of a
-// duplicate id kept, whatever breaks MAIL-FORMAT.md passed over and counted, and a 100,000-message mailbox paged
-// within §18.4's budget by a working-set test. Every name is synthetic.
+// flags, spam_score and verdicts, the Archive folder by the archive label under Trash's and Spam's precedence
+// (QD-1477), MAIL-FORMAT.md's label table read against the labels the code gives a meaning, group messages through r/
+// references with both repos' flags, the first of a duplicate id kept, whatever breaks MAIL-FORMAT.md passed over and
+// counted, and a 100,000-message mailbox paged within §18.4's budget by a working-set test. Every name is synthetic.
 
 package sidecar
 
@@ -9,10 +10,12 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,6 +227,129 @@ func TestMailViewFolders(t *testing.T) {
 	for _, args := range []*MailListArgs{{Folder: MailFolderLabel}, {Folder: MailFolderInbox, Label: "x"}, {Folder: MailFolder(99)}} {
 		if _, err := view.List(context.Background(), args); !errors.Is(err, ErrMailViewArgsInvalid) {
 			t.Errorf("%+v: %v", args, err)
+		}
+	}
+}
+
+// The Archive folder (QD-1477): an archived message leaves Inbox and shows in Archive, and unarchived it returns;
+// trash and then spam keep their precedence over the label, a not-spam verdict lets an archived message with a spam
+// score stay in Archive, and an archived sent copy or labeled message shows in Sent or its label's folder as well.
+func TestMailViewArchiveFolder(t *testing.T) {
+	store := newMailTestStore()
+	month := MailYearMonth(202611)
+	scored := func(n uint64, score uint32) *protocol.IndexEntry {
+		entry := testMailIndexEntry(n, testMailDayMillis(month, int(n)))
+		entry.SpamScore = score
+		return entry
+	}
+	testMailAppend(t, store,
+		scored(1, 0),   // inbox
+		scored(2, 0),   // archived
+		scored(3, 0),   // archived, then trashed: Trash alone
+		scored(4, 900), // archived, spam by score: Spam alone
+		scored(5, 0),   // archived, spam verdict: Spam alone
+		scored(6, 900), // archived, not-spam verdict over the score: Archive
+		scored(7, 0),   // an archived sent copy: Sent and Archive
+		scored(8, 0),   // archived with the person's own label: the label's folder and Archive
+	)
+	label := func(n uint64, name string, set bool) *MailFlagChange {
+		return &MailFlagChange{Month: month, MessageId: testMailId(n), Kind: protocol.MailFlagKind_MAIL_FLAG_LABEL, Set: set, Label: name}
+	}
+	testMailFlag(t, store, 1,
+		label(2, MailLabelArchive, true), label(3, MailLabelArchive, true), label(4, MailLabelArchive, true),
+		label(5, MailLabelArchive, true), label(5, MailLabelSpam, true), label(6, MailLabelArchive, true),
+		label(6, MailLabelNotSpam, true), label(7, MailLabelArchive, true), label(7, MailLabelSent, true),
+		label(8, MailLabelArchive, true), label(8, "work", true),
+		&MailFlagChange{Month: month, MessageId: testMailId(3), Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true},
+	)
+	check := func(when string, folders map[MailFolder][]uint64) {
+		t.Helper()
+		view := testMailView(store, nil, nil)
+		for folder, want := range folders {
+			label := ""
+			if folder == MailFolderLabel {
+				label = "work"
+			}
+			got, _ := testMailListAll(t, view, folder, label, 3)
+			if !slices.Equal(testMailEntryNumbers(got), want) {
+				t.Errorf("%s: folder %d lists %v, want %v", when, folder, testMailEntryNumbers(got), want)
+			}
+		}
+	}
+	check("archived", map[MailFolder][]uint64{
+		MailFolderAll:     {8, 7, 6, 5, 4, 2, 1},
+		MailFolderInbox:   {1},
+		MailFolderArchive: {8, 7, 6, 2},
+		MailFolderTrash:   {3},
+		MailFolderSpam:    {5, 4},
+		MailFolderSent:    {7},
+		MailFolderLabel:   {8},
+	})
+	// unarchived, a later op on the same key: back in Inbox, out of Archive
+	testMailFlag(t, store, 2, label(2, MailLabelArchive, false))
+	check("unarchived", map[MailFolder][]uint64{
+		MailFolderInbox:   {2, 1},
+		MailFolderArchive: {8, 7, 6},
+	})
+	// out of trash, the label it kept puts it back in Archive
+	testMailFlag(t, store, 2, &MailFlagChange{Month: month, MessageId: testMailId(3), Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: false})
+	check("restored", map[MailFolder][]uint64{
+		MailFolderTrash:   {},
+		MailFolderArchive: {8, 7, 6, 3},
+		MailFolderInbox:   {2, 1},
+	})
+	view := testMailView(store, nil, nil)
+	for _, args := range []*MailListArgs{{Folder: MailFolderArchive, Label: "work"}, {Folder: MailFolderArchive + 1}} {
+		if _, err := view.List(context.Background(), args); !errors.Is(err, ErrMailViewArgsInvalid) {
+			t.Errorf("%+v: %v", args, err)
+		}
+	}
+}
+
+// MAIL-FORMAT.md, as its label table reads.
+//
+//go:embed protocol/MAIL-FORMAT.md
+var testMailFormatNote string
+
+// MAIL-FORMAT.md's table of the labels with a meaning of their own names exactly the labels the code gives one, the
+// archive label among them (QD-1477), so neither can name a label the other does not.
+func TestMailFormatLabelTableIsTheCodes(t *testing.T) {
+	tabled := []string{}
+	inTable := false
+	for _, line := range strings.Split(testMailFormatNote, "\n") {
+		if strings.HasPrefix(line, "| Label | Meaning |") {
+			inTable = true
+			continue
+		}
+		if !inTable {
+			continue
+		}
+		if !strings.HasPrefix(line, "|") {
+			break
+		}
+		cells := strings.Split(line, "|")
+		if len(cells) < 3 || strings.HasPrefix(cells[1], "---") {
+			continue
+		}
+		name := strings.TrimSpace(cells[1])
+		if !strings.HasPrefix(name, "`") || !strings.HasSuffix(name, "`") || strings.Count(name, "`") != 2 {
+			t.Errorf("a row names %q, not one label", name)
+			continue
+		}
+		tabled = append(tabled, strings.Trim(name, "`"))
+	}
+	coded := []string{MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive}
+	if !slices.Equal(tabled, coded) {
+		t.Errorf("MAIL-FORMAT.md's label table names %v, and the code %v", tabled, coded)
+	}
+	for _, name := range tabled {
+		if !mailLabelHasMeaning(name) {
+			t.Errorf("%q is in the table, and the code gives it no meaning", name)
+		}
+	}
+	for _, own := range []string{"work", "Archive", "archived", ""} {
+		if mailLabelHasMeaning(own) {
+			t.Errorf("%q, a person's own, reads as one with a meaning", own)
 		}
 	}
 }

@@ -168,8 +168,9 @@ func newMailImapServer(ctx context.Context, args *MailImapServerArgs, imapLog im
 	}
 	self.server = imapserver.New(&imapserver.Options{
 		NewSession: self.newSession,
-		Caps:       imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapUIDPlus: {}},
-		Logger:     imapLog,
+		// MOVE, so a client archives into Archive and back by MOVE rather than COPY and \Deleted (mail_imap_move.go)
+		Caps:   imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapUIDPlus: {}, imap.CapMove: {}},
+		Logger: imapLog,
 		// raw session bytes, a credential among them (I-7)
 		DebugWriter: nil,
 		// mailImapListener hands go-imap a plaintext connection only on loopback, so a LOGIN go-imap sees off TLS is a

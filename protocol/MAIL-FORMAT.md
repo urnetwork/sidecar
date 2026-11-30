@@ -92,7 +92,16 @@ An entry at these caps takes under 16 KiB, so a segment holds at least 64.
 
 A `MailFlagSegment` is one `ops` record per op and nothing else, and grows and closes as `i/` does, at 4,096 ops. An op at its caps takes under 128 B, so the count binds before any byte bound.
 
-An op changes one key, (`message_id`, `op`, `label`), and `set` says which way. A member's flags on a group message sit in that member's own mailbox, under the group message's month and id, and the group repo's `f/` holds what its admins set, its trash among them (15.7). `label` is empty unless `op` is label, and at most 64 B. `sent` marks a sent copy, `spam` and `not-spam` are a person's verdict, which `s/model` trains on and which outrank `spam_score`, and any other name is the person's own.
+An op changes one key, (`message_id`, `op`, `label`), and `set` says which way. A member's flags on a group message sit in that member's own mailbox, under the group message's month and id, and the group repo's `f/` holds what its admins set, its trash among them (15.7). `label` is empty unless `op` is label, and at most 64 B. These labels have a meaning of their own, and any other name is the person's own:
+
+| Label | Meaning |
+|---|---|
+| `sent` | A sent copy (15.10), an ordinary entry the sending device writes. |
+| `spam` | A person's verdict that the message is spam, which `s/model` trains on and which outranks `spam_score`. |
+| `not-spam` | A person's verdict that it is not, as `spam` is. |
+| `archive` | A person's archive (QD-1477): the message leaves the Inbox folder for the Archive folder and is kept. Trash and then spam keep their precedence over it, so an archived message in trash is in Trash and not Archive, and one that is spam in Spam and not Archive. |
+
+A reader's folders follow from these, a message's trash op and its `spam_score`: Trash holds what is in trash, and every other folder leaves it out; Spam holds a person's `spam` verdict, else with no verdict a `spam_score` at or past the mailbox's threshold; Sent holds `sent`; Inbox leaves out spam, `sent` and `archive`; Archive holds `archive` that is not spam; a label's folder holds that label. The label is sealed in `f/` like every op, so `archive` adds no field and no value any server sees.
 
 The clock is one number, `hlc`, holding what plan-MAIL-format-bytes#5 wrote as `hlc_ms` and `hlc_count`, so it compares as one and cannot wrap. `hlc_count`'s number, 6, stays reserved.
 
