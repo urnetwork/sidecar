@@ -172,6 +172,7 @@ func (self *SnapshotFile) release() error {
 	return self.releaseWithLock()
 }
 
+// release with the file's stateLock held.
 func (self *SnapshotFile) releaseWithLock() error {
 	if self.lock == nil {
 		return nil

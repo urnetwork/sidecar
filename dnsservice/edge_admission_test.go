@@ -16,10 +16,22 @@ import (
 // closed when the test ends.
 func newAdmissionTestEdgeIn(t testing.TB, ctx context.Context, workerCount int, queueCount int) (*testEdge, *dnsservice.DnsEdgeAdmission) {
 	t.Helper()
+	return newAdmissionTestEdgeWith(t, ctx, func(settings *dnsservice.DnsSettings) {
+		settings.Edge.WorkerCount = workerCount
+		settings.Edge.QueueCount = queueCount
+	})
+}
+
+// An edge serving edgeTestRows at serial 3 under settings change made, and its admission under ctx, closed when
+// the test ends.
+func newAdmissionTestEdgeWith(t testing.TB, ctx context.Context, change func(settings *dnsservice.DnsSettings)) (*testEdge, *dnsservice.DnsEdgeAdmission) {
+	t.Helper()
 	settings := edgeTestSettings(t)
 	settings.Rrl.ResponsesPerSecond = 1000
-	settings.Edge.WorkerCount = workerCount
-	settings.Edge.QueueCount = queueCount
+	change(settings)
+	if err := settings.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	edge := newTestEdge(t, settings)
 	edge.publish(t, edgeTestView(t, settings, 3, edgeTestRows()))
 	admission, err := dnsservice.NewDnsEdgeAdmission(ctx, edge.edge, nil)
@@ -55,10 +67,12 @@ type admissionHeldConn struct {
 	release chan struct{}
 }
 
+// A held socket with nothing written yet.
 func newAdmissionHeldConn() *admissionHeldConn {
 	return &admissionHeldConn{testPacketConn: newTestPacketConn(), entered: make(chan struct{}, 64), release: make(chan struct{})}
 }
 
+// Announces the write, then waits until the test lets writes go.
 func (self *admissionHeldConn) WriteTo(buffer []byte, addr net.Addr) (int, error) {
 	self.entered <- struct{}{}
 	<-self.release
@@ -71,6 +85,7 @@ type admissionPanickingConn struct {
 	panicked atomic.Bool
 }
 
+// Panics the first time, and writes after.
 func (self *admissionPanickingConn) WriteTo(buffer []byte, addr net.Addr) (int, error) {
 	if self.panicked.CompareAndSwap(false, true) {
 		panic("a fault in one query's answer")
@@ -219,5 +234,44 @@ func TestDnsEdgeAdmissionEndDropsWhatWaits(t *testing.T) {
 	}
 	if conn.pending() != 0 {
 		t.Error("a query was answered after the end")
+	}
+}
+
+// The queue holds at most edge.queue_bytes of queries together, whatever its count allows: with the one worker
+// held in a write, two queries fill the bytes and a third is dropped and counted though the count has room, and
+// the bytes a worker takes leave the bound, so a query after the answers is admitted again.
+func TestDnsEdgeAdmissionBoundsTheBytesItHolds(t *testing.T) {
+	probe, _ := admissionTestQuery(t, "www.net1."+edgeTestRoot, 600, "192.0.2.1")
+	edge, admission := newAdmissionTestEdgeWith(t, t.Context(), func(settings *dnsservice.DnsSettings) {
+		settings.Edge.WorkerCount = 1
+		settings.Edge.QueueCount = 8
+		settings.Edge.QueueByteCount = 2*len(probe) + 1
+	})
+	conn := newAdmissionHeldConn()
+	handler := admission.Handler(conn)
+	for id := range uint16(4) {
+		query, source := admissionTestQuery(t, "www.net1."+edgeTestRoot, 600+id, "192.0.2.1")
+		handler(query, source)
+		if id == 0 {
+			select {
+			case <-conn.entered:
+			case <-t.Context().Done():
+				t.Fatal("the worker never wrote the first answer")
+			}
+		}
+	}
+	if dropped := edge.host.Metrics.Value("urnetwork_dnsedge_dropped_total", "queue_full"); dropped != 1 {
+		t.Fatalf("dropped %v past edge.queue_bytes, want 1", dropped)
+	}
+	close(conn.release)
+	for _, id := range []uint16{600, 601, 602} {
+		if reply, _ := conn.receive(t); reply.Id != id {
+			t.Fatalf("answered %d, want %d", reply.Id, id)
+		}
+	}
+	last, source := admissionTestQuery(t, "www.net1."+edgeTestRoot, 699, "192.0.2.1")
+	handler(last, source)
+	if reply, _ := conn.receive(t); reply.Id != 699 || conn.pending() != 0 {
+		t.Fatalf("after the bytes were taken %v", reply)
 	}
 }
