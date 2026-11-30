@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+  <title>Field Notes &amp; Letters</title>
+  <link>https://notes.example/</link>
+  <atom:link href="https://notes.example/feed.rss" rel="self" type="application/rss+xml"/>
+  <description>Notes from a small garden.</description>
+  <language>en-gb</language>
+  <item><title>Tending a Winter Garden</title><link>https://notes.example/garden/winter</link><pubDate>Thu, 15 Jan 2026 09:00:00 +0000</pubDate></item>
+  <item><title>Saving seeds</title><link>/garden/seeds</link><pubDate>Mon, 05 Jan 2026 18:30:00 GMT</pubDate></item>
+  <item><title>An undated note</title><guid>https://notes.example/notes/undated</guid></item>
+</channel>
+</rss>

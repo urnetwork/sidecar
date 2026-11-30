@@ -1,0 +1,8 @@
+{
+  "final_url": "https://widgets.example/notes.md",
+  "content_type": "text/markdown",
+  "sniffed_type": "text/plain",
+  "text": "# Release notes\n\n- Faster start.\n- A **new** setting, `workers`.\n\nSee [the docs](https://widgets.example/docs).\n",
+  "total_chars": 112,
+  "render": "static"
+}

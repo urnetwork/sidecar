@@ -58,6 +58,9 @@ type SidecarSubprotocolStats struct {
 	PanicCount        uint64
 	ReplyDroppedCount uint64
 	ReplySentCount    uint64
+	// Replies that did not go: connect took none of a handler's answer by its request's deadline, of a refusal or Pong
+	// at once, or of a HelloResult by its Hello's timeout (QD-1464).
+	ReplyFailedCount uint64
 }
 
 // A search indexer's remote serving (D-CORE-17; daemon_search_serve.go, daemon_search_budget.go): pages served,
