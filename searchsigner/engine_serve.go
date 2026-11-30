@@ -237,6 +237,7 @@ type searchSignerConnectionErrorLog struct {
 	counter sidecar.MetricsCounter
 }
 
+// Counts the line and keeps none of it.
 func (self *searchSignerConnectionErrorLog) Write(line []byte) (int, error) {
 	self.counter.Add(1)
 	return len(line), nil
@@ -282,8 +283,8 @@ func (self *SearchSignerEngine) wait(reason string) {
 
 // The signer started over a database at MG-S1's head, its jobs' runner running, and no drain begun. The first calls
 // start it: while the database is not at its head this answers false and asks again next time; a start that fails
-// answers false from then on. A closed signer key, a stopped signer or a policy with no search line leave the engine
-// ready: the broker still pulls reports while signing is stopped.
+// answers false from then on. Signing off, a stopped signer or a policy with no search line leave the engine ready:
+// the broker still pulls reports while signing is stopped.
 func (self *SearchSignerEngine) Ready() bool {
 	// answers where the engine's state already decides: closed or draining, started, or a start that failed
 	decided := func() (bool, bool) {
@@ -376,6 +377,7 @@ type searchSignerStatusWriter struct {
 	status int
 }
 
+// Keeps the first status, then writes it.
 func (self *searchSignerStatusWriter) WriteHeader(status int) {
 	if self.status == 0 {
 		self.status = status
@@ -383,6 +385,7 @@ func (self *searchSignerStatusWriter) WriteHeader(status int) {
 	self.ResponseWriter.WriteHeader(status)
 }
 
+// Keeps 200 where nothing set a status first, then writes data.
 func (self *searchSignerStatusWriter) Write(data []byte) (int, error) {
 	if self.status == 0 {
 		self.status = http.StatusOK

@@ -171,10 +171,13 @@ type testSearchSignerJobLock struct {
 	loseLead context.CancelFunc
 }
 
+// A lock no host holds.
 func newTestSearchSignerJobLock() *testSearchSignerJobLock {
 	return &testSearchSignerJobLock{attempts: make(chan bool, 1024)}
 }
 
+// See SearchSignerJobLock: the lead runs on the caller's goroutine until its context ends, as a lost session ends it
+// too (loseLead).
 func (self *testSearchSignerJobLock) Hold(ctx context.Context, lead func(leadCtx context.Context)) (bool, error) {
 	leadCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
