@@ -743,6 +743,7 @@ type fetchCapReader struct {
 	err error
 }
 
+// Up to len(p) bytes, at most the cap's remainder; io.EOF at the cap, having probed whether more came.
 func (self *fetchCapReader) Read(p []byte) (int, error) {
 	if self.remaining <= 0 {
 		if !self.cut {
@@ -814,6 +815,7 @@ type fetchLazyDecoder struct {
 	decoder io.Reader
 }
 
+// The decoded bytes, the decoder opened at the first read; an empty body decodes to io.EOF.
 func (self *fetchLazyDecoder) Read(p []byte) (int, error) {
 	if self.decoder == nil {
 		decoder, err := self.open(self.source)
