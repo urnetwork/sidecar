@@ -47,7 +47,7 @@ func TestArgsWhitelist(t *testing.T) {
 		{argv: []string{"pull", "origin", "main"}, args: []string{"pull", "origin", "main"}},
 		{argv: []string{"push", "-u", "origin", "topic"}, args: []string{"push", "-u", "origin", "topic"}},
 		{argv: []string{"fetch"}, args: []string{"fetch"}},
-		{argv: []string{"clone", "ur://net/id:00000000-0000-0000-0000-000000000001", "--branch=main", "--sparse", "docs"}, args: []string{"clone", "ur://net/id:00000000-0000-0000-0000-000000000001", "--branch", "main", "--sparse", "docs"}},
+		{argv: []string{"clone", "ur://lab/id:00000000-0000-0000-0000-000000000001", "--branch=main", "--sparse", "docs"}, args: []string{"clone", "ur://lab/id:00000000-0000-0000-0000-000000000001", "--branch", "main", "--sparse", "docs"}},
 		{argv: []string{"init"}, args: []string{"init"}},
 		{argv: []string{"stash", "list"}, args: []string{"stash", "list"}, reads: true},
 		{argv: []string{"stash", "pop"}, args: []string{"stash", "pop"}},
@@ -94,7 +94,7 @@ func TestArgsWhitelist(t *testing.T) {
 		{"log", "--graph"}, {"log", "-p"}, {"diff", "--color"}, {"diff", "--word-diff"}, {"push", "--force"}, {"push", "-f"},
 		{"status", "-uno"}, {"status", "--ignored"}, {"add", "-p"}, {"add", "--force", "x"}, {"pull", "--rebase"},
 		{"reset", "--keep"}, {"checkout", "-b", "x"}, {"branch", "-m", "a", "b"}, {"stash", "-u"}, {"grep", "-P", "x"},
-		{"clone", "--depth=1", "ur://net/id:00000000-0000-0000-0000-000000000001"}, {"status", "--short=x"},
+		{"clone", "--depth=1", "ur://lab/id:00000000-0000-0000-0000-000000000001"}, {"status", "--short=x"},
 		{"commit", "-m"}, {"log", "-nx"},
 	} {
 		_, err := gitParseArgs(argv)
