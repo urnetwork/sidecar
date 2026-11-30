@@ -35,9 +35,25 @@ type testFloatFunder struct {
 	loseNext bool
 	// the state a new withdrawal takes
 	status searchsigner.SearchFloatWithdrawalStatus
+	// called once a withdrawal is made, outside the funder's lock
+	afterWithdraw func()
 }
 
 func (self *testFloatFunder) Withdraw(ctx context.Context, request *searchsigner.SearchFloatWithdrawal) (*searchsigner.SearchFloatWithdrawalState, error) {
+	state, err := self.record(request)
+	after := func() func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.afterWithdraw
+	}()
+	if after != nil {
+		after()
+	}
+	return state, err
+}
+
+// Makes request's withdrawal, once a key.
+func (self *testFloatFunder) record(request *searchsigner.SearchFloatWithdrawal) (*searchsigner.SearchFloatWithdrawalState, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.calls += 1
@@ -188,6 +204,43 @@ func TestSearchFloatStoppedByWatcher(t *testing.T) {
 	}
 	if days := world.world.Metrics().Value("urnetwork_compute_search_float_days"); days <= 0 {
 		t.Fatalf("a stopped signer published %v days", days)
+	}
+}
+
+// A stop the watcher raises while a pass refills holds back the rest of that pass: of two windows with settlements to
+// explain, the first's withdrawal raises the stop as it is made, and the second's is never asked.
+func TestSearchFloatStopMidPass(t *testing.T) {
+	funder := &testFloatFunder{}
+	world := newTestSettleWorldWith(t, time.Date(2026, 11, 29, 10, 5, 0, 0, time.UTC), func(options *searchsigner.TestWorldOptions) {
+		options.FloatFunder = funder
+	})
+	payee := searchsigner.DrawAddress("payee")
+	for _, label := range []string{"ten", "eleven"} {
+		authorization, _ := world.authorize(label, payee)
+		world.submit(world.facilitator.Address(), authorization)
+		world.clock.Advance(5 * time.Minute)
+		world.base.Mine(1)
+		world.finalizeAndSettle()
+		world.clock.Advance(55 * time.Minute)
+	}
+	// the payer holds 1 after the two settlements, which the transfer below moves
+	world.base.Fund(computetest.FakeEvmAddress(world.world.Payer()), big.NewInt(20_001))
+	world.clock.AdvanceTo(time.Date(2026, 11, 29, 13, 10, 0, 0, time.UTC))
+	funder.afterWithdraw = func() {
+		// a transfer from the payer that settles no authorization, which the watcher stops on
+		if _, err := world.base.Transfer(computetest.FakeEvmAddress(world.world.Payer()), world.stranger.Address(), big.NewInt(1)); err != nil {
+			t.Error(err)
+		}
+		if watched, err := world.world.Signer().Watch(world.ctx); err != nil || !watched.Stopped {
+			t.Errorf("the watcher came to %+v, %v", watched, err)
+		}
+	}
+	result := testRefill(t, world)
+	if !result.Stopped || result.Withdrawals != 1 || result.Withdrawn != 10_000 {
+		t.Fatalf("a pass the watcher stopped midway came to %+v", result)
+	}
+	if made, calls := funder.made(); len(made) != 1 || calls != 1 {
+		t.Fatalf("the funder made %d withdrawals over %d asks, want 1 and 1", len(made), calls)
 	}
 }
 
