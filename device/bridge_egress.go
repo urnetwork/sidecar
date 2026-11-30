@@ -21,6 +21,9 @@
 //	sdk host        denies (D-PROTO-6)
 //	every profile   pending, legacy at a host and rules that did not parse deny every Network flow (§17.8)
 //
+// Beside the state, the listeners rule's listed set and whether a deliverer stands are each one atomic load a flow
+// (bridge_listeners.go), so a set change or ur tun's coming and going republishes no rules.
+//
 // The sdk provider skips the principal and Sealed rows and rules 1 to 3 and 6 until C16, keeping rules 0, 4, 5, 7 and 8
 // and the block deny (§17.6's sdk exit NAT). Its subject is C13's sealed client id resolved through
 // BridgeRuleSubject.client_ids; one no row binds is another client (§8.4), untagged, which holds the rows
@@ -184,6 +187,10 @@ type BridgeEgressPolicy struct {
 
 	// the published state, swapped whole; never nil
 	state atomic.Pointer[bridgePolicyState]
+	// the listeners rule's listed set, swapped whole by Bridge.SetListedPorts, nil for none (bridge_listeners.go); and
+	// whether a deliverer stands, so the rule's rule 3 flows are delivered through ur tun rather than mapped
+	listed   atomic.Pointer[bridgeListedSet]
+	delivers atomic.Bool
 
 	// delegations VerifyPrincipal checked a signature of, and contracts whose sealed subject the delegation's subject
 	// does not bind, which §17.9's verify row alarms on
@@ -261,12 +268,13 @@ func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.
 	if delegationId, ok := self.forwardPrincipals.delegationId(flow.Principal); ok {
 		forwardDelegationId = &delegationId
 	}
+	listed, delivers := self.listed.Load(), self.delivers.Load()
 	if self.reach == nil {
-		return state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), nil)
+		return state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), nil, listed, delivers)
 	}
 	// filled only for a flow a granted row admitted; it stays on this stack and the ring copies it
 	var reachEvent BridgeReachEvent
-	decision := state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), &reachEvent)
+	decision := state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), &reachEvent, listed, delivers)
 	if reachEvent.StreamCount != 0 {
 		self.reach.offer(&reachEvent)
 	}

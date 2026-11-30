@@ -10,11 +10,14 @@
 //	drop     MayDrop is D-ACL-25: a repo admin's act; in an owner-bound repo only a consented, not-read-only device of
 //	         its owner, so its admins neither drop nor cancel drops there (owner decisions 173, 183): one who tries is
 //	         refused as unconsented, evs's 409 DROP_CONSENT. A reader judges a DROP's signer the same way at the
-//	         DROP's own pin (DESIGN-DETAILS 10's H1). The config and mailcfg take no drop (evs's 409 DROP_KIND)
+//	         DROP's own pin (DESIGN-DETAILS 10's H1). The config and mailcfg take no drop (evs's 409 DROP_KIND), and
+//	         neither does the listeners repo (DESIGN-COMPUTE §26.6), whose files are versionless and whose admins
+//	         delete only a removed sidecar's file, which a push does
 //	filing   AclRepoVersioningFiler signs RepoVersioning{repo_id, lock, rules} through CORE's act, from a person's
 //	         confirmation alone, its rules sealed to the repo's own current generation when it is owner-bound, so
 //	         only its readers learn its globs, and to the config's otherwise, which §17.8's rule bodies share; api
-//	         and evs see only the lock (owner decision 126). The directory refuses every RepoVersioning (§8.8)
+//	         and evs see only the lock (owner decision 126). The directory and the listeners repo refuse every
+//	         RepoVersioning (§8.8; DESIGN-COMPUTE §26.6)
 //	rules    AclRepoVersioningRules opens a statement's rules for TEAM-M10-01's ConfigState.VersioningFor, and
 //	         AclRepoVersioningKeyRepo names the repo whose generation keys them
 //
@@ -41,8 +44,8 @@ import (
 // A versioning setting the lock refuses: versionless (§11.7). The search index's 2 stands (owner decision 168).
 const aclLockedVersioning = ConfigVersioningVersionless
 
-// A RepoVersioning this device will not file: the directory, a repo the state does not hold, rules that cover no path
-// of the repo, or rules with no key to seal them under.
+// A RepoVersioning this device will not file: the directory, the listeners repo, a repo the state does not hold, rules
+// that cover no path of the repo, or rules with no key to seal them under.
 var ErrAclRepoVersioning = errors.New("acl: no RepoVersioning for this repo")
 
 // Whether the newest RepoVersioning folded into the state locks the repo.
@@ -63,7 +66,8 @@ func (self *AclState) RepoLockAllowsDrop(repoId Id, cancel bool) bool {
 
 // D-ACL-25: whether the sidecar may sign a DROP push or its cancel on the repo at now. A repo admin may; in an
 // owner-bound repo only one that is also a consented, not-read-only device of the owner, any other admin refused as
-// unconsented (409 DROP_CONSENT). The config and mailcfg take no drop. The lock is RepoLockAllowsDrop's, beside this.
+// unconsented (409 DROP_CONSENT). The config, mailcfg and listeners repos take no drop. The lock is RepoLockAllowsDrop's,
+// beside this.
 func (self *AclState) MayDrop(subjectId Id, repoId Id, now time.Time) AclDecision {
 	nowMs := now.UnixMilli()
 	sidecar := self.sidecarState(subjectId)
@@ -81,7 +85,7 @@ func (self *AclState) MayDrop(subjectId Id, repoId Id, now time.Time) AclDecisio
 		return aclDeny(AclReasonRepoDeleted)
 	}
 	switch repo.kind {
-	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG:
+	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_LISTENERS:
 		return aclDeny(AclReasonNoGrant)
 	}
 	if aclRepoKindOwnerBound(repo.kind) {
@@ -216,6 +220,8 @@ func (self *AclRepoVersioningFiler) File(ctx context.Context, request *AclRepoVe
 		return fmt.Errorf("%w: the state holds no such repo", ErrAclRepoVersioning)
 	case repo.GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY:
 		return fmt.Errorf("%w: the directory takes no RepoVersioning (§8.8)", ErrAclRepoVersioning)
+	case aclRepoKindListeners(repo.GetKind()):
+		return fmt.Errorf("%w: the listeners repo takes no RepoVersioning (DESIGN-COMPUTE §26.6)", ErrAclRepoVersioning)
 	}
 	var repoKey *EvsRepoKey
 	if request.Rules != nil {

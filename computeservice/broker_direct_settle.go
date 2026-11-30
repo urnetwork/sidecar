@@ -44,9 +44,8 @@
 // (compute-1, IC-13): a log line names the provider, a metric its slug.
 //
 // BAL's ledger (BAL-M12-21) settles, caps and flags: ComputeSettle on the direct path, ComputeDirectMismatch and
-// ComputeDirectAllowed. Its mismatch record waits on question bal-m12-21-direct-mismatch-row: until a database holds
-// it, a flag is not kept (model.ErrComputeDirectMismatchUnkept, which alarms here), nothing refuses a network, and BAL's
-// hold admits no direct call whose lie URnetwork could absorb.
+// ComputeDirectAllowed. Its mismatch record, compute_direct_mismatch under compute-1 (QD-1476), names the network for a
+// review, which the alarms here never do (IC-13); a flag the ledger could not keep alarms here too.
 //
 // Safe for concurrent use: a settlement's state is its own call's, every shared step is one Redis call or the ledger's
 // conditional move, and two settlements of one call meet the ledger's state, so it is charged once and its flags and
@@ -148,8 +147,8 @@ func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *C
 	return result, nil
 }
 
-// See ComputeDirectSettleLedger: controller.ComputeDirectMismatch, once a call. Where the database holds no mismatch
-// record yet, model.ErrComputeDirectMismatchUnkept, which the settlement alarms on.
+// See ComputeDirectSettleLedger: controller.ComputeDirectMismatch, once a call, kept in compute_direct_mismatch; an
+// error the settlement alarms on.
 func (self *envComputeDirectLedger) FlagMismatch(ctx context.Context, mismatch *ComputeDirectMismatch) error {
 	_, err := controller.ComputeDirectMismatch(self.env, ctx, self.settings, &controller.ComputeDirectMismatchReport{
 		NetworkId:     mismatch.NetworkId,

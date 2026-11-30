@@ -5,8 +5,9 @@ package sidecar
 // CACL-M11-05: acl.proto declares the repo kinds agents, agent and listeners and the inbox marker team, which
 // DESIGN-COMPUTE.md's authorization features turn on (§16.6). Until each feature's readers land every reader refuses
 // them as a reader that predates the values does, so a reader built with the values and one built before them agree on
-// every entry and head that names one. agent_repos' readers have landed (SKILL-M11-01): agents, agent and team are taken
-// past the feature's base and refused before it alike (agents_kinds_test.go); listeners waits for LSTN-M13-05.
+// every entry and head that names one. Every feature kind's readers have landed: agent_repos' (SKILL-M11-01), whose
+// agents, agent and team are taken past the feature's base and refused before it alike (agents_kinds_test.go), and
+// listeners' (LSTN-M13-05; listeners_kind_test.go, listeners_repo_test.go).
 
 import (
 	"errors"
@@ -21,13 +22,13 @@ var testFeatureRepoKinds = []protocol.RepoKind{
 	protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT, protocol.RepoKind_REPO_KIND_LISTENERS,
 }
 
-// The feature kinds whose readers have not landed: listeners (LSTN-M13-05).
-var testFeatureRepoKindsUnread = []protocol.RepoKind{protocol.RepoKind_REPO_KIND_LISTENERS}
+// The feature kinds whose readers have not landed: none, since listeners' did (LSTN-M13-05).
+var testFeatureRepoKindsUnread = []protocol.RepoKind{}
 
-// §11.12's nine and agent_repos' agents and agent are known and listeners is not, to the ACL state, to evs and to a
-// group's ur_group alike; the team marker fits a general repo alone.
+// §11.12's nine, agent_repos' agents and agent and listeners' listeners are known, and no other value, to the ACL state,
+// to evs and to a group's ur_group alike; the team marker fits a general repo alone.
 func TestFeatureRepoKindsUnknownToReaders(t *testing.T) {
-	known := []protocol.RepoKind{protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT}
+	known := []protocol.RepoKind{protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT, protocol.RepoKind_REPO_KIND_LISTENERS}
 	for kind := protocol.RepoKind_REPO_KIND_GENERAL; kind <= protocol.RepoKind_REPO_KIND_SECRET; kind++ {
 		known = append(known, kind)
 	}
@@ -52,8 +53,12 @@ func TestFeatureRepoKindsUnknownToReaders(t *testing.T) {
 }
 
 // A RepoCreate of a feature kind whose readers have not landed is refused by its member's consented device and by a
-// config writer, as a reader that predates the value refuses it.
+// config writer, as a reader that predates the value refuses it. No such kind remains: every one is judged by its own
+// kind's rule, the listeners repo's a config writer's (listeners_kind_test.go).
 func TestFeatureRepoKindsRefusedAtRepoCreate(t *testing.T) {
+	if len(testFeatureRepoKindsUnread) != 0 {
+		t.Fatalf("feature kinds still unread: %v", testFeatureRepoKindsUnread)
+	}
 	cast := newAclStatementCast()
 	fixture := cast.fixture
 	state := fixture.state(t)

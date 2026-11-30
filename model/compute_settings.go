@@ -192,8 +192,11 @@ type ComputeLedgerSettings struct {
 	DirectExposureNanoUsd int64
 	// §14.7: absorbed direct-call charges past $50 in a day across networks page.
 	AbsorbedPageDayNanoUsd int64
-	// §9.11: a second direct-call mismatch within 30 days refuses a network's direct calls.
+	// §9.11: a second direct-call mismatch within 30 days refuses a network's direct calls. Must be positive.
 	DirectMismatchWindow time.Duration
+	// compute-1's ttl for a direct-call mismatch (QD-1476): 400 days, as disputes, so a review finds it well past the
+	// window; compute_rollup_day deletes it after, and with its network before. Longer than DirectMismatchWindow.
+	DirectMismatchRetention time.Duration
 	// The longest reference an operator's review of a direct-call mismatch keeps, a ticket's id, in bytes: 256, as
 	// a provider reference. A reading: §9.11 names a review and no figure (BAL-M12-21).
 	DirectMismatchReviewRefMaxByteCount int
@@ -368,9 +371,10 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		PromoLapseInterval:     1 * time.Hour,
 		RollupDayOffset:        2 * time.Hour,
 
-		DirectExposureNanoUsd:  usd(5),
-		AbsorbedPageDayNanoUsd: usd(50),
-		DirectMismatchWindow:   30 * day,
+		DirectExposureNanoUsd:   usd(5),
+		AbsorbedPageDayNanoUsd:  usd(50),
+		DirectMismatchWindow:    30 * day,
+		DirectMismatchRetention: 400 * day,
 
 		DirectMismatchReviewRefMaxByteCount: 256,
 
