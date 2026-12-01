@@ -11,6 +11,11 @@ assert all(any(t == r for t, _, _ in _G9['GLOSSARY']) for r in _g['replace']), '
 GLOSSARY = [r for r in _G9['GLOSSARY'] if r[0] not in _del]
 GLOSSARY = [(t, *_g['replace'][t]) if t in _g['replace'] else (t, d, s) for t, d, s in GLOSSARY]
 GLOSSARY += [tuple(a) for a in _g['add']]
+# Owner decisions 822 and 824 (2026-11-25), the nineteenth fold: a member may hold several roles, the seven built in or
+# a team's own (§7.5). The entry grows no longer, the glossary being at its cap.
+_m = [t for t, _, _ in GLOSSARY].index('member')
+assert GLOSSARY[_m][1].startswith('A user in a network with one role'), 'member entry moved'
+GLOSSARY[_m] = ('member', "A user in a network holding one or more roles, the seven built in or a team's own.", '§7.5')
 assert len({t for t, _, _ in GLOSSARY}) == len(GLOSSARY), 'duplicate glossary terms'
 WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
 assert WORDS <= 5250, ('glossary over 5,250 words', WORDS)
