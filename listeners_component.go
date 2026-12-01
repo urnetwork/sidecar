@@ -122,6 +122,8 @@ type ListenersComponentArgs struct {
 	ViewFiles   ListenersViewFiles
 	// Raises the viewer's listeners_alarm; nil drops it.
 	Emit SidecarEventFunction
+	// What the viewer asks a host live with (listeners_ask.go). Nil leaves the viewer no live ask.
+	Ask ListenersAsker
 }
 
 // A host's binding: what Bind started.
@@ -212,6 +214,11 @@ func NewListenersComponent(args *ListenersComponentArgs) (*ListenersComponent, e
 			},
 			Own:  component.ownList,
 			Emit: args.Emit,
+			Ask:  args.Ask,
+			DumpOwn: func(ctx context.Context) error {
+				_, err := component.DumpNow(ctx)
+				return err
+			},
 		})
 		if err != nil {
 			return nil, err
@@ -251,6 +258,7 @@ func newSidecarListenersComponent(sidecar *Sidecar) (*ListenersComponent, error)
 		ViewNetwork:     &listenersSidecarViewNetwork{sidecar: sidecar},
 		ViewFiles:       &listenersSidecarViewFiles{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
 		Emit:            sidecar.emitEvent,
+		Ask:             &listenersSidecarAsker{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
 	})
 }
 
