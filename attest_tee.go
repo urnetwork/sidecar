@@ -1,6 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// What DESIGN-COMPUTE §5.3's CPU verifiers share (ATTEST-M14-01's TDX, attest_tdx.go): the refusal each check names, which tee_unverified repeats (§6.6); what each verifier takes and what
+// What DESIGN-COMPUTE §5.3's CPU verifiers share (ATTEST-M14-01's TDX, attest_tdx.go; ATTEST-M14-02's SEV-SNP,
+// attest_snp.go): the refusal each check names, which tee_unverified repeats (§6.6); what each verifier takes and what
 // a pass claims; the collateral they read, only through ATTEST-M14-04's client (§5.7); and a measurement profile's own
 // rules, its expiry and the policy's revocations.
 //
@@ -78,7 +79,7 @@ const (
 	AttestTeeCheckChipId = "chip_id"
 	// The binding scheme's check of report data and its other fields refused (§5.5), or no scheme's check was given.
 	AttestTeeCheckBinding = "binding"
-	// A kind of evidence this leg cannot check: TDX on the js legs (attest_tee_js.go).
+	// A kind of evidence this leg cannot check: TDX and SEV-SNP on the js legs (attest_tee_js.go).
 	AttestTeeCheckUnverifiable = "unverifiable"
 )
 
@@ -186,6 +187,87 @@ type AttestTdxClaims struct {
 	Rtmrs         [len(attestRtmrNames)][attestRtmrByteCount]byte
 	ReportData    [64]byte
 	// The policy's profile the measurements matched.
+	Profile *ComputePolicyProfile
+	// When it was verified, by the device's clock.
+	VerifiedAt time.Time
+}
+
+// The endorsement keys an SEV-SNP report is signed by, as the claims name them: identifiers.
+const (
+	AttestSnpSignerVcek = "vcek"
+	AttestSnpSignerVlek = "vlek"
+)
+
+// What attestVerifySnp checks a report against.
+type attestSnpArgs struct {
+	// The ATTESTATION_REPORT as received.
+	Report []byte
+	// The extended report's certificate table, where the host gave one: a VLEK-signed report's VLEK comes only from
+	// here. A VCEK in it is not read; the device takes its VCEK from KDS through the collateral client.
+	CertificateTable []byte
+	// The newest verified policy, and the TEE provider whose evidence the report must be.
+	Policy   *ComputePolicy
+	Provider *ComputePolicyProvider
+	// The binding scheme's check of the verified claims' HOST_DATA and REPORT_DATA (§5.5), which ATTEST-M14-05 supplies
+	// per scheme. nil refuses every report.
+	Binding func(claims *AttestSnpClaims) error
+	// ATTEST-M14-04's collateral client.
+	Collateral attestCollateralGetter
+	// This device's time, by the clock the collateral client reads.
+	Now time.Time
+	// nil: DefaultAttestSettings.
+	Settings *AttestSettings
+}
+
+// The TCB a VCEK or VLEK certifies (AMD's KDS extensions), which a verified report's reported TCB equals.
+type AttestSnpTcb struct {
+	BlSpl    uint8
+	TeeSpl   uint8
+	SnpSpl   uint8
+	UcodeSpl uint8
+}
+
+// What a verified SEV-SNP report says (§5.3, §5.8): ATTEST-M14-05 builds AttestationResult from it, and the binding
+// scheme's check reads HOST_DATA and REPORT_DATA, each field at its size in the report's format. Read-only once
+// returned.
+type AttestSnpClaims struct {
+	// The provider's id, and the version of the policy the report passed under.
+	Provider      string
+	PolicyVersion uint64
+	// The SHA-256 of the report as received.
+	EvidenceSha256 [sha256.Size]byte
+	// The report's version, 3 or later.
+	ReportVersion uint32
+	// milan, genoa or turin.
+	Family string
+	// vcek or vlek.
+	Signer string
+	// The chip's id, the identity the policy's revocations and custody name (amd_chip_id).
+	ChipId [64]byte
+	// The certified TCB, TCB[SNP] its firmware level; and the report's own TCB words.
+	Tcb          AttestSnpTcb
+	CurrentTcb   uint64
+	ReportedTcb  uint64
+	CommittedTcb uint64
+	LaunchTcb    uint64
+	// The firmware's current version: its build, and its API's major and minor.
+	FirmwareBuild uint32
+	FirmwareMajor uint32
+	FirmwareMinor uint32
+	// The guest policy, and what it says of SMT and SINGLE_SOCKET.
+	GuestPolicy  uint64
+	SmtAllowed   bool
+	SingleSocket bool
+	// The platform info, and whether SMT is on: §5.3 reports it and refuses nothing for it (StackWarp, disclosed).
+	PlatformInfo uint64
+	SmtEnabled   bool
+	// 0.
+	Vmpl uint32
+	// MEASUREMENT, HOST_DATA and REPORT_DATA.
+	Measurement [48]byte
+	HostData    [32]byte
+	ReportData  [64]byte
+	// The policy's profile MEASUREMENT matched.
 	Profile *ComputePolicyProfile
 	// When it was verified, by the device's clock.
 	VerifiedAt time.Time

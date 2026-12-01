@@ -135,7 +135,6 @@ modules:
     spdx: Apache-2.0
     reason: SEV-SNP report verification (DESIGN-COMPUTE §5.3, ATTEST-M14-02) through the trimmed copy in third_party/go-sev-guest, main at v0.15.1-0.20261120002523-d591100d9985 as the design's research read it, which every module that links the root replaces it with (CONTRACTS C-28); read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/google/go-tdx-guest
     spdx: Apache-2.0
     reason: TDX quote verification, quotes v4 and v5 (DESIGN-COMPUTE §5.3, ATTEST-M14-01) through the trimmed copy in third_party/go-tdx-guest, main at v0.3.2-0.20261123220626-a4ee4f4ee52a as the design's research read it, since the one tag, v0.3.1, reads no v5 quote; every module that links the root replaces it with the copy (CONTRACTS C-28); read from its LICENSE (CARCH-M11-02)
