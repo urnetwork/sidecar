@@ -286,6 +286,10 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 		"settings.Search.AllCacheByteCount",
 		"settings.Search.UnusedAllAge",
 		"settings.Alarms.AdmissionCapTimeout",
+		// DESIGN-COMPUTE §11.13: a tier's GPU enclaves, Community's none (enclave_settings.go)
+		"settings.Enclave.Tiers.Community.GpuEnclaveMaxCount",
+		"settings.Enclave.Tiers.Pro.GpuEnclaveMaxCount",
+		"settings.Enclave.Tiers.Team.GpuEnclaveMaxCount",
 	}
 	if !reflect.DeepEqual(zeroFieldNames, want) {
 		t.Errorf("zero means something in %q, want %q", zeroFieldNames, want)
