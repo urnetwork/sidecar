@@ -69,6 +69,19 @@ type ListenersLabelStore interface {
 	SetDeviceHidden(hidden bool) error
 }
 
+// Optional beside ListenersLabelStore: whether its hides are in hand. A store that is not, as a daemon's join with
+// discovery's hide set before discovery has read it (listeners_daemon.go), holds back every write until it is, and
+// reads its device hidden meanwhile.
+type ListenersLabelsReady interface {
+	LabelsReady() bool
+}
+
+// The labels a build reads are in hand: a store that does not say is.
+func listenersLabelsReady(labels ListenersLabelStore) bool {
+	ready, ok := labels.(ListenersLabelsReady)
+	return !ok || ready.LabelsReady()
+}
+
 // What a host binds the component to (the file's bind row).
 type ListenersHost struct {
 	// The OS's tables, which the component's poll takes and closes with its unbind; nil on a device that lists no
@@ -495,7 +508,8 @@ func (self *ListenersComponent) build(binding *listenersBinding, now time.Time) 
 		changesAt = listenersEarlier(changesAt, ack.GraceEnd)
 	}
 	publication := newListenersPublication(file, list.Own, listed, changesAt)
-	publication.ready = ackRead
+	// nothing is written before the gate's inputs, and the hides a daemon reads in discovery's set, are in hand
+	publication.ready = ackRead && listenersLabelsReady(binding.labels)
 	publication.whole = list.File
 	return publication
 }
