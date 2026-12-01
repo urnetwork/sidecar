@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -94,8 +95,15 @@ func TestBridgeUnsealedPeerFlowIsDenied(t *testing.T) {
 	sealed := world.OpenWindow("sealed", subject, host, nil)
 	bridgePrivacyOpen(t, world, host, sealed, []byte("the sealed twin's payload"))
 
-	if len(net.Capture().FrameSizes(unsealed.Client.ClientId, host.Client.ClientId)) == 0 {
-		t.Fatal("the unsealed peer's frames never crossed to the host: the run proves nothing of the host")
+	// the unsealed peer's frames cross once its own contract forms, which a loaded run may finish after the sealed
+	// twin's: wait for them as the world waits, polling, since the capture raises nothing when a frame crosses
+	crossedBy := time.After(world.Settings().WaitTimeout)
+	for len(net.Capture().FrameSizes(unsealed.Client.ClientId, host.Client.ClientId)) == 0 {
+		select {
+		case <-time.After(world.Settings().PollInterval):
+		case <-crossedBy:
+			t.Fatal("the unsealed peer's frames never crossed to the host: the run proves nothing of the host")
+		}
 	}
 	for _, decision := range host.Decisions(unsealed.Client.ClientId) {
 		if decision.Opens() || decision.Sealed {
