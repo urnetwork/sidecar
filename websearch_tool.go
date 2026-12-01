@@ -200,12 +200,19 @@ func newWebSearchHarnessTool(harness *Harness) (HarnessTool, error) {
 	if settings == nil {
 		settings = DefaultWebSearchSettings()
 	}
+	// web_fetch's list (FETCH-M13-04), which the results feed and a tainted run's query is held to; none refuses every
+	// URL or host in a tainted run's query
+	var runUrls WebSearchRunUrls
+	if fetchRunUrls, err := sidecar.FetchRunUrls(); err == nil {
+		runUrls = fetchRunUrls
+	}
 	return NewWebSearchTool(&WebSearchToolArgs{
 		Settings:    settings,
 		Searcher:    &webSearchSidecarSearcher{sidecar: sidecar},
 		Policy:      &webSearchSidecarPolicy{sidecar: sidecar, settings: settings},
 		Network:     &webSearchSidecarNetworkPolicy{sidecar: sidecar},
 		Disclosures: newWebSearchSidecarDisclosures(sidecar),
+		RunUrls:     runUrls,
 		Clock:       harness.clock,
 		Log:         harness.log,
 	})

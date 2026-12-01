@@ -4,8 +4,9 @@
 // tool result journaled whole read again from its session entry at its pointer, on the device that ran it and on the
 // member's other device, and a verdict over it reproducible, opening exactly what was read; a stub, a result kept by
 // hash and size, a redaction and a mail reference no reader opens each unavailable, named with why; a pointer naming no
-// string and an entry of another run unavailable; and the run's inputs named by its newest verdict entry, never all of
-// them. External, on that world.
+// string, an entry the vault holds no session entry of and an entry of another run unavailable; a continuation's verdict,
+// and its fork's, opening the entry of the run they continue; and the run's inputs named by its newest verdict entry,
+// never all of them. External, on that world.
 
 package sidecar_test
 
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The vault record over a device's record.
@@ -73,8 +75,25 @@ func TestSafetyVaultRecordReadsSessionEntries(t *testing.T) {
 		}
 	}
 	// another run's entry is no input of this one
-	if _, err := vault.ReadInput(t.Context(), sidecar.NewId(), whole); !errors.Is(err, sidecar.ErrSafetyNotHeld) {
-		t.Errorf("another run's entry: %v", err)
+	if text, err := vault.ReadInput(t.Context(), sidecar.NewId(), whole); !errors.Is(err, sidecar.ErrSafetyNotHeld) || text != "" ||
+		!strings.Contains(err.Error(), "neither is nor continues or forks") {
+		t.Errorf("another run's entry: %q, %v", text, err)
+	}
+	// a continuation's verdict names its parent's entry, and a fork's of that continuation, at a second remove, the
+	// same: each reads from the run that holds it, as the stage-2 context entries name the line
+	continuer := sidecar.NewId()
+	testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &continuer,
+		Body: &protocol.ContextBody{Stage: 2, Harness: sidecar.HarnessRunHarnessName, ContinuesRunId: run.RunId.Bytes(), ContinuesEntryId: entryId.Bytes()}})
+	fork := sidecar.NewId()
+	testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &fork,
+		Body: &protocol.ContextBody{Stage: 2, Harness: sidecar.HarnessRunHarnessName, ContinuesRunId: continuer.Bytes(), ContinuesEntryId: sidecar.NewId().Bytes()}})
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for name, runId := range map[string]sidecar.Id{"the continuation": continuer, "the continuation's fork": fork} {
+		if text, err := vault.ReadInput(t.Context(), runId, whole); err != nil || text != page {
+			t.Errorf("the parent's entry from %s: %q, %v", name, text, err)
+		}
 	}
 
 	// the run's inputs: none named until a verdict names them, then the newest's, never all of them
