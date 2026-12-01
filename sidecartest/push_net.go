@@ -204,7 +204,7 @@ func (self *Net) AddResident(clientId connect.Id) (*NetResident, error) {
 			Client:        client,
 			exchange:      exchange,
 			ctx:           ctx,
-			receiveRoutes: map[connect.TransportType]connect.Route{},
+			receiveRoutes: map[netReceiveRouteKey]connect.Route{},
 		},
 		cancel: cancel,
 		acks:   sidecar.NewMonitorValue[uint64](0),
@@ -228,7 +228,7 @@ func (self *Net) AddResident(clientId connect.Id) (*NetResident, error) {
 
 	sendRoute := make(connect.Route)
 	client.RouteManager().UpdateTransport(newNetSendTransport(false), []connect.Route{sendRoute})
-	resident.netClient.receiveRoute(connect.TransportTypeH1)
+	resident.netClient.receiveRoute(connect.TransportTypeH1, connect.Id{})
 	exchange.workers.Add(2)
 	go func() {
 		defer exchange.workers.Done()

@@ -437,7 +437,7 @@ func newTestBridgeShareModeHost(t *testing.T, world *testBridgeShareWorld, confi
 		Settings:  settings,
 		parts: &bridgeProviderParts{
 			newNat: func(ctx context.Context, settings *connect.LocalUserNatSettings) *connect.LocalUserNat { return nil },
-			newProvider: func(client *connect.Client, nat *connect.LocalUserNat) (func(), error) {
+			newProvider: func(client *connect.Client, nat *connect.LocalUserNat, blocks []netip.Prefix) (func(), error) {
 				return func() {}, nil
 			},
 		},

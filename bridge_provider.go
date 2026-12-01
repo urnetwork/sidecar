@@ -9,22 +9,35 @@
 // The provider takes contracts as the generation's client provides them; which sources may open one is C13's and the
 // contract gate's (ACL-M4-01). A daemon's client sets ExposeVerifiedPeerClientKey (rpc_subprotocol.go), which the hook's
 // VerifyPrincipal needs: with it off a peer reads as no session and is refused (BRIDGE-M4-10).
+//
+// The provider's policy judges the network's overlay blocks public unicast (QD-1523): connect holds all of 100.64/10 not
+// public, so without them a flow the public rules judge, a forged source's or a share's while no share stands, would be
+// refused before the hook decided it. Only this sidecar-owned host's provider names them, whose hook denies every mode
+// but Network and FriendsAndFamily, so a flow the rule now passes is still the hook's to refuse; the sdk's exit NAT,
+// whose public role hands such a flow to the public rules, names none. The blocks are the compile's in force when the
+// provider is built, the block and the one it replaced while that drains; a block a later compile brings is named by
+// the next generation's provider, and until then a flow the public rules judge there is refused as not public, the
+// closed direction. Network flows and a standing share's never meet the rule.
 
 package sidecar
 
 import (
 	"context"
 	"errors"
+	"net/netip"
+	"slices"
 	"sync"
 
 	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // One generation's gate: its NAT from the start, its provider once serve runs.
 type bridgeProviderGate struct {
 	env         *SidecarEnv
 	nat         *connect.LocalUserNat
-	newProvider func(client *connect.Client, nat *connect.LocalUserNat) (func(), error)
+	newProvider func(client *connect.Client, nat *connect.LocalUserNat, blocks []netip.Prefix) (func(), error)
 
 	stateLock     sync.Mutex
 	closeProvider func()
@@ -35,8 +48,9 @@ type bridgeProviderGate struct {
 type bridgeProviderParts struct {
 	// Builds the NAT from its settings, which carry the hook.
 	newNat func(ctx context.Context, settings *connect.LocalUserNatSettings) *connect.LocalUserNat
-	// Builds the provider over the generation's client and the NAT, and the function that closes it.
-	newProvider func(client *connect.Client, nat *connect.LocalUserNat) (func(), error)
+	// Builds the provider over the generation's client and the NAT, its policy judging blocks public unicast, and the
+	// function that closes it.
+	newProvider func(client *connect.Client, nat *connect.LocalUserNat, blocks []netip.Prefix) (func(), error)
 }
 
 // connect's own parts, on the component's settings.
@@ -45,18 +59,26 @@ func defaultBridgeProviderParts(settings *BridgeComponentSettings) *bridgeProvid
 		newNat: func(ctx context.Context, natSettings *connect.LocalUserNatSettings) *connect.LocalUserNat {
 			return connect.NewLocalUserNat(ctx, "bridge", natSettings)
 		},
-		newProvider: func(client *connect.Client, nat *connect.LocalUserNat) (func(), error) {
-			providerSettings := settings.Provider
-			if providerSettings == nil {
-				providerSettings = connect.DefaultRemoteUserNatProviderSettings()
-			}
-			provider, err := connect.TryNewRemoteUserNatProvider(client, nat, providerSettings)
+		newProvider: func(client *connect.Client, nat *connect.LocalUserNat, blocks []netip.Prefix) (func(), error) {
+			provider, err := connect.TryNewRemoteUserNatProvider(client, nat, bridgeProviderSettings(settings, blocks))
 			if err != nil {
 				return nil, err
 			}
 			return provider.Close, nil
 		},
 	}
+}
+
+// A generation's provider settings: a copy of the component's, connect's defaults for none, its policy judging blocks
+// public unicast in place of any prefixes the component's settings name.
+func bridgeProviderSettings(settings *BridgeComponentSettings, blocks []netip.Prefix) *connect.RemoteUserNatProviderSettings {
+	providerSettings := connect.DefaultRemoteUserNatProviderSettings()
+	if settings.Provider != nil {
+		copied := *settings.Provider
+		providerSettings = &copied
+	}
+	providerSettings.PublicUnicastPrefixes = slices.Clone(blocks)
+	return providerSettings
 }
 
 // The generation's NAT, built now with hook in a copy of the settings' NAT settings; no provider yet. hook must be
@@ -78,9 +100,10 @@ func newBridgeProviderGate(env *SidecarEnv, hook connect.EgressHook, settings *B
 	}, nil
 }
 
-// Builds the provider on the generation's client: from here on a source's frame can reach the NAT.
-func (self *bridgeProviderGate) serve() error {
-	closeProvider, err := self.newProvider(self.env.Client, self.nat)
+// Builds the provider on the generation's client, its policy judging blocks public unicast: from here on a source's
+// frame can reach the NAT.
+func (self *bridgeProviderGate) serve(blocks []netip.Prefix) error {
+	closeProvider, err := self.newProvider(self.env.Client, self.nat, blocks)
 	if err != nil {
 		return err
 	}
@@ -122,4 +145,23 @@ func (self *bridgeProviderGate) close() {
 	if self.nat != nil {
 		self.nat.Close()
 	}
+}
+
+// A block record's overlay blocks as a provider's policy names them: the block, and the one it replaced while that
+// drains at nowMs. A prefix no reader takes is left out, and nil holds none.
+func bridgeBlockPrefixes(block *bridge.BridgeBlock, nowMs int64) []netip.Prefix {
+	prefixes := []netip.Prefix{}
+	add := func(wire *bridge.BridgeIpv4Prefix) {
+		if wire == nil {
+			return
+		}
+		if prefix, err := bridgeCheckBlockPrefix(wire); err == nil && !slices.Contains(prefixes, prefix.netip()) {
+			prefixes = append(prefixes, prefix.netip())
+		}
+	}
+	add(block.GetIpv4Prefix())
+	if nowMs < block.GetDrainUntil() {
+		add(block.GetPreviousPrefix())
+	}
+	return prefixes
 }

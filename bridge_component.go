@@ -46,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -512,7 +513,7 @@ func (self *BridgeComponent) startGate(env *SidecarEnv, sink BridgeStateSink) er
 			return
 		}
 		testHookBarrier("bridge_component.provide.before", self.args.NetworkId.String())
-		if err := gate.serve(); err != nil {
+		if err := gate.serve(self.compiledBlocks()); err != nil {
 			self.log.Warningf("[bridge]%s no provider on this generation: %v", self.args.NetworkId, err)
 			return
 		}
@@ -524,6 +525,20 @@ func (self *BridgeComponent) startGate(env *SidecarEnv, sink BridgeStateSink) er
 		}
 	}()
 	return nil
+}
+
+// The overlay blocks of the compile in force, which a generation's provider judges public unicast (bridge_provider.go):
+// none before a compile holds a block.
+func (self *BridgeComponent) compiledBlocks() []netip.Prefix {
+	var block *bridge.BridgeBlock
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.compiled != nil {
+			block = self.compiled.Block
+		}
+	}()
+	return bridgeBlockPrefixes(block, self.clock.Now().UnixMilli())
 }
 
 // Counts a generation's provider in or out.

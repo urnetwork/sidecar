@@ -7,10 +7,10 @@
 //
 //	seal       one JSON file per install under <state>/harness/, the user's <harness>.json and a project's
 //	           <harness>.project.<hash of its directory>.json: the template's inputs (ur's path, the agent, the
-//	           instance, the outward tools, the directory, the telemetry port, the skills' profile), each file's path
-//	           and the SHA-256 of
-//	           ur's entries in it as the template renders them, and config_sha256, RECORD.md's, SHA-256 over those in
-//	           order. Local state, never synced, never sent. The telemetry pair itself is telemetry.json beside them
+//	           instance, the outward tools, the directory, the telemetry port, the skills' profile, the answer to the
+//	           mail and calendar ask), each file's path and the SHA-256 of ur's entries in it as the template renders
+//	           them, and config_sha256, RECORD.md's, SHA-256 over those in order. Local state, never synced, never
+//	           sent. The telemetry pair itself is telemetry.json beside them
 //	           (harness_telemetry.go), which no seal copies: a seal naming a port renders its template from the pair
 //	           as it stands, so a pair drawn again, or gone, reads as changed
 //	file hash  ur's entries in one file, extracted and rendered as RFC 8785 canonical JSON (TOML read to the same
@@ -80,6 +80,8 @@ type HarnessSeal struct {
 	SupportSkill bool `json:"support_skill,omitempty"`
 	// The gateway's settings the install wrote beside ur's entries, nil for none (DESIGN-COMPUTE §8.8; GW-M12-07).
 	Gateway *HarnessGateway `json:"gateway,omitempty"`
+	// The person's answer to the mail and calendar ask, unasked for none (DESIGN-COMPUTE §23.5; MAILCAL-M13-11).
+	MailAsk McpHarnessMailAnswer `json:"mail_ask,omitempty"`
 	// In the install's order.
 	Files []*HarnessSealFile `json:"files"`
 	// SHA-256 over the files' hashes in order, hex: RECORD.md's config_sha256.
@@ -107,6 +109,7 @@ func newHarnessSeal(args *HarnessInstallArgs, template *harnessTemplate, adapter
 		SkillEnclave:     template.skillEnclave,
 		SupportSkill:     template.supportSkill,
 		Gateway:          template.gateway.clone(),
+		MailAsk:          template.mailAnswer,
 	}
 	if template.telemetry != nil {
 		seal.TelemetryPort = template.telemetry.Port
@@ -375,6 +378,7 @@ func (self *HarnessConfigHashes) templateOf(seal *HarnessSeal) (*harnessTemplate
 	template.skillEnclave = seal.SkillEnclave
 	template.supportSkill = seal.SupportSkill
 	template.gateway = seal.Gateway.clone()
+	template.mailAnswer = seal.MailAsk
 	if seal.TelemetryPort != 0 {
 		telemetry, err := ReadHarnessTelemetry(self.args.StateDirectory, self.args.Ingest.HarnessConfigByteCount)
 		if err != nil {
