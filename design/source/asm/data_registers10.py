@@ -459,3 +459,131 @@ D['D-PHASE-14'] = ("Owner decision 817's wizard and enclave platform land at M8,
                    "release awaits Google.")
 Q['Q-TRUST-11'] = ("May the apps set up indexers and enclaves in the person's own cloud, and what does that cloud see?",
                    "Yes, owner decision 817: on GCP and AWS; a plain VM's cloud sees its memory.")
+
+# Owner decision 816's last round (answers 19-26, 2026-12-01) and owner decision 815's follow-ups 13-17: islands pair
+# for reach alone (answer 19); sockets' listeners list replaces api's store and receiver rows (23); D-ACL-28's session
+# stays open to any device of the network (24); a paired device reads the receiver's mail live (25); a payment in a
+# grace hands the log back (20), a site loss keeps the grace (21) and a lapse's mail stops at its paid limit (22); and
+# the record seam's last whole holds stream, entry version 3 signing the body's hash (815's 13, 14, 16 and 17). Its
+# new items, in section order, then the items it changed.
+for _k in ('D-TRUST-13', 'D-CORE-27', 'D-PROTO-26', 'D-TEAM-41', 'D-TEAM-42', 'D-ACL-29', 'D-SOCK-21', 'D-SOCK-22',
+           'D-MAIL-22', 'D-MCP-40', 'D-MCP-41', 'D-BRIDGE-29', 'D-BRIDGE-30', 'D-SDK-40', 'D-SDK-41', 'D-PHASE-15'):
+    assert _k not in D, (_k, 'row exists')
+for _k in ('Q-TEAM-13', 'Q-TEAM-14', 'Q-ACL-13', 'Q-SOCK-5'):
+    assert _k not in Q, (_k, 'row exists')
+D['D-TRUST-13'] = ("No server decides a pairing: the person compares one pairing number on both devices; paired devices "
+                   "get reach alone.")
+D['D-CORE-27'] = ("`storage.pairings`, `storage.pair` and `storage.unpair` back `ur pair add`, `rm` and `ls`, never MCP; "
+                  "one unpairing ends both directions.")
+D['D-PROTO-26'] = ("HeadCheck's auth rows, vetoes and pins stay within one Community store; paired devices compare only "
+                   "shared repos' heads.")
+D['D-TEAM-41'] = ("Island devices pair directly by one compared pairing number; each island admits the other; reach under "
+                  "its policy; designation retires.")
+D['D-TEAM-42'] = ("Pairing route on `evs/store`; bit-5 admissions for reach alone, keyless; reach answers give address, "
+                  "routes, token paths; `unpaired` keeps clients.")
+D['D-ACL-29'] = ("Paired devices act as the member's device for reach rules and Harness attach only: no repos, keys or "
+                 "config.")
+D['D-SOCK-21'] = ("Sockets lists a name's live listeners, with marks, to its network's clients; holders and receivers found "
+                  "there, no api row.")
+D['D-SOCK-22'] = ("`POST /socket/listeners` pages live leases with `store_genesis` under the claim; receiver race: serving "
+                  "never yields, else lower `sidecar_id` keeps.")
+D['D-MAIL-22'] = ("Remote mail is the receiver's own mail service on `evs/store` http streams, not IMAP; approvals stay "
+                  "where acts start.")
+D['D-MCP-40'] = ("Single-entry batches parse by framing, lone entries journal to `ingested/`, writer bodies are Blobs, and "
+                 "version 3 signs bodies' hashes.")
+D['D-MCP-41'] = ("MCP mail on a paired device runs through remote mail, offline answering `EVS_HOLDER_OFFLINE`, never "
+                 "queued; unpaired answers `MAIL_ON_RECEIVER`.")
+D['D-BRIDGE-29'] = ("Community addresses derive from ids within the network's block; paired devices route each other; "
+                    "D-ACL-28's dials are routed.")
+D['D-BRIDGE-30'] = ("SHA-256 derives the block and addresses; claims checked; meets settled by the greater id moving; no "
+                    "block cycling; downgrades re-derive.")
+D['D-SDK-40'] = ("`Storage().Pairings()`: candidates, start, confirm, unpair, list; apps pair while open, browsers never; "
+                 "Pro, Team and network stores refuse.")
+D['D-SDK-41'] = ("`SidecarMail` on Community: remote mail when paired, `MAIL_ON_RECEIVER` when not; `GetMailPlace` says "
+                 "which; acts never queue offline.")
+D['D-PHASE-15'] = ("Pairing bits reserved at M2; listeners list and pairing at M5; remote mail M7; app pairing M8; paired "
+                   "sends M9.")
+Q['Q-TEAM-13'] = ("How do a Community person's devices reach one another with no store indexer?",
+                  "Owner decision 816, answer 19: islands pair for reach alone, at derived addresses.")
+Q['Q-TEAM-14'] = ("What happens to the log when a network pays inside a grace after its store moved down?",
+                  "Owner decision 816, answer 20: api re-adopts it through the adopt route; gates enforce again.")
+Q['Q-ACL-13'] = ("May a device read the listener list of a Community island it is not paired with?",
+                 "\"Any device of the network\", owner decision 816's answer 24: yes, by D-ACL-28's session.")
+Q['Q-SOCK-5'] = ("How does a Community device find its store's holder and mail receiver, which no server row names?",
+                 "Owner decision 816, answer 23: sockets lists live listeners; api keeps no rows.")
+
+# The last round's changes to existing items: no store or receiver row at api, pairing beside each island's own
+# admissions, the receiver as the `smtp/25/mx` listener, the graces' three answers (20-22), DATA mode's held body (815),
+# and §22's range (FS-149).
+for _k, _start in [('D-TRUST-11', 'A Community holder is D-TRUST-1'), ('D-REPO-10', "Community's storage service is"),
+                   ('D-PROTO-25', 'On Community Hello pins are'), ('D-TEAM-34', "Each Community store's holder runs"),
+                   ('D-TEAM-36', 'Logs move between holders whole'), ('D-TEAM-37', 'Devices find the current store by'),
+                   ('D-TEAM-38', 'On Community api reads no log;'), ('D-ACL-27', 'On Community admission is'),
+                   ('D-ACL-28', 'Two islands of one network hold'), ('D-SOCK-17', 'Holders serve `evs/store`'),
+                   ('D-KEYS-28', 'Community gkm objects live'), ('D-EVS-73', 'Each device holds its island'),
+                   ('D-EVS-74', 'A holder plays every hosted role'), ('D-EVS-80', 'Upgrades open with a whole move'),
+                   ('D-SMTP-20', 'DATA mode proves every message octet'), ('D-MAIL-17', 'A Community network has one'),
+                   ('D-MAIL-19', 'Without a store indexer only'), ('D-MAIL-21', 'In either grace prior receivers'),
+                   ('D-MCP-37', 'MCP has no storage tool'), ('D-MCP-38', 'On Community approvals verify'),
+                   ('D-BRIDGE-16', '`ur bridge block` refuses'), ('D-BRIDGE-28', 'On Community bridge statements'),
+                   ('D-OPS-23', "Taskworker's hourly `DowngradeGracePass`"), ('D-QUOTA-15', 'Device-to-holder'),
+                   ('D-QUOTA-19', "A lapse's mail deposits pass"), ('D-TEST-10', 'Every state machine of §7-§21'),
+                   ('D-PHASE-13', 'Islands and graces land at M2')]:
+    assert D[_k].startswith(_start), (_k, 'row moved')
+D['D-TRUST-11'] = ("A Community holder is D-TRUST-1's untrusted server; URnetwork keeps no store or receiver row, decides "
+                   "no pairing, checks clients only.")
+D['D-REPO-10'] = ("Community's storage service and pairing are the root's `storage_` files, running injected engines; "
+                  "never on `ios_extension` or `sidecar_http`.")
+D['D-PROTO-25'] = ("Community Hello pins are the current store's admissions, paired devices' by bit 5; only two "
+                   "restricted sessions cross stores otherwise.")
+D['D-TEAM-34'] = ("Each Community store's holder runs its log in every role 7.9 gives api, which keeps no log or store "
+                  "row.")
+D['D-TEAM-36'] = ("Logs move between holders whole and first; api adopts one at upgrades and, by the adopt route, at "
+                  "grace renewals.")
+D['D-TEAM-37'] = ("Devices find the store by the list's `network` entry, check its Genesis hash, and join by safety "
+                  "number or pairing.")
+D['D-TEAM-38'] = ("On Community api reads no log; revoking devices remove revoked clients at api, which refuses an "
+                  "`unpaired` one.")
+D['D-ACL-27'] = ("On Community admission is the current store's alone; other islands' sidecars are unadmitted, but for "
+                 "D-ACL-28 and pairing's reach admission.")
+D['D-ACL-28'] = ("Any device of the network holds a restricted session with an unpaired island: listeners live ask and "
+                 "listed dials only.")
+D['D-SOCK-17'] = ("Holders serve `evs/store`, marked network or island, Genesis hash claimed; unadmitted dials use the "
+                  "list; paired callers get pairing forms.")
+D['D-KEYS-28'] = ("Community gkm objects live in local stores, holders serving gkm's routes; islands key their own groups, "
+                  "delivering paired devices none.")
+D['D-EVS-73'] = ("Devices hold islands, pairable for reach, until a store indexer holds the network store, which the "
+                 "listeners list finds.")
+D['D-EVS-74'] = ("Holders play every hosted role by stream identity, with no tokens; paired devices get only unpair, "
+                 "reach and remote mail.")
+D['D-EVS-80'] = ("Upgrades are whole moves api adopts; graces keep hosted copies read-only, paying hands the log back, "
+                 "site loss re-seeds.")
+D['D-SMTP-20'] = ("DATA mode proves every octet in one-record parts, holding the body up to `smtp_data_proof_bytes`; BDAT "
+                  "never holds; larger gets DSNs.")
+D['D-MAIL-17'] = ("Community's receiver is the `smtp/25/mx` listener; races go serving first, then lower `sidecar_id`; "
+                  "readers alarm on two; moves by migration.")
+D['D-MAIL-19'] = ("Only the receiver's island holds mail; paired devices use it live, unpaired ones offering pairing or a "
+                  "store indexer.")
+D['D-MAIL-21'] = ("In either grace prior receivers serve and mail moves first; a lapse's deposits stay within the paid "
+                  "limit, ingest waiting.")
+D['D-MCP-37'] = ("MCP has no storage tool: caps, export, import, migrations, pairing and designation are a person's acts; "
+                 "agents read `evs_repos`' `store`.")
+D['D-MCP-38'] = ("On Community approvals verify against the requester's current store; no gate checks them; no approval "
+                 "crosses a pairing.")
+D['D-BRIDGE-16'] = ("`ur bridge block` refuses blocks outside 100.64/10 and RFC 1918, and any on Community; readers alarm; "
+                    "renumbering keeps host bits.")
+D['D-BRIDGE-28'] = ("On Community bridge statements live in current stores; islands reach their own sidecars and paired "
+                    "devices; gates check membership only.")
+D['D-OPS-23'] = ("Hourly grace pass reads tier and kind once, warns once per mark, shreds one network per cluster; site "
+                 "loss re-seeds.")
+D['D-QUOTA-15'] = ("Holder and paired-device traffic is sidecar↔sidecar: relayed bytes debit transfer, direct ones "
+                   "nothing; local stores send no batches.")
+D['D-QUOTA-19'] = ("A lapse's mail deposits pass only under the storage limit it had while paying; past it, senders "
+                   "retry.")
+D['D-TEST-10'] = ("Deterministic fault schedules FS-1 to FS-149 test every state machine of §7-§21 against FI-1 to FI-35, "
+                  "beside TLA+ and Porcupine.")
+D['D-PHASE-13'] = ("Islands and graces land at M2, network store and listeners list at M5, the apps' bar and wizard at "
+                   "M8.")
+assert Q['Q-MAIL-2'][1].startswith('Always-on receivers, apps only while open; on Community one receiver'), 'Q-MAIL-2 row moved'
+Q['Q-MAIL-2'] = (Q['Q-MAIL-2'][0], "Always-on receivers, apps only while open; on Community the `smtp/25/mx` listener, "
+                 "paired devices reading live.")

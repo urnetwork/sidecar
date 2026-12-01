@@ -3344,3 +3344,10 @@ _ID_FIX = [("FI-1 to FI-30 (", "FI-1 to FI-35 ("), ("FS-1 to FS-125 (", "FS-1 to
 for _a, _b in _ID_FIX:
     assert HOW.count(_a) == 1, _a
     HOW = HOW.replace(_a, _b)
+
+# Id families after owner decision 816's last round (2026-12-01): §22.8's fault-schedule rows FS-148 (island pairing)
+# and FS-149 (sockets' listeners list).
+_ID_FIX = [("FS-1 to FS-147 (", "FS-1 to FS-149 (")]
+for _a, _b in _ID_FIX:
+    assert HOW.count(_a) == 1, _a
+    HOW = HOW.replace(_a, _b)

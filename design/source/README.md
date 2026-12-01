@@ -39,7 +39,7 @@ It needs only `python3`; it was built and checked with Python 3.13. The steps, a
 |---|---|
 | Status line, owner directive, owner rules, branch policy, how to review, owner decisions by number | `asm/data_front10.py` |
 | Appendix A (decisions) and Appendix B (questions) | the sections' D- and Q- items, with summaries from `asm/data_registers10.py`, `v10reg.json` and `v10/qstatus_final.json` |
-| Appendix C (glossary) | `asm/data_glossary10.py` and `v10glossary.json`. The cap is 5,772 words: 5,250, raised by the 522 words owner decisions 816 and 817's terms need. |
+| Appendix C (glossary) | `asm/data_glossary10.py` and `v10glossary.json`. The cap is 5,831 words: 5,250, raised by the 522 words owner decisions 816 and 817's terms need and the 59 more, net, that 816's last round's need. |
 | Appendices D-H | `asm/data_appx10.py` and the section text |
 
 The data files are layered. Each `data_*N.py` loads its predecessor with `runpy` and patches it: `data_front10.py` loads `data_front9.py`, back to `data_front3.py`, and the registers, glossary and appendices go the same way. Change the top layer (the `*10` files), or add an `*11` layer that loads them. Comments in the scripts cite working files from the design sessions (the reconcilers' orders, `peer/`, `review/`, `snap/`), which were not imported; they are history.

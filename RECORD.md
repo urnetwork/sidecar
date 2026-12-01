@@ -299,7 +299,7 @@ journal     one fsynced append holds the signed entry and its head {seq, leaf}, 
             leaves nothing any reader saw, and the draft takes that seq again; a crash after it leaves an entry that
             goes out with those bytes; so a writer's crash burns no seq, reuses none and raises no alarm
 signed      the identity key signs Signed.body, purpose record-entry, type SIGNED_RECORD_HEADER (§6.9, §16.8);
-            agent ids stay sealed; from M6 an agent subkey signs inside the body by RecordEntry.version 2 (below)
+            agent ids stay sealed; from M6 an agent subkey signs inside the body, at RecordEntry.version 3 (below)
 labels      source by section 6.3; agent_source by §5.5; policy_version is the writer's AuthPin version; grant_id the
             grant the action ran under, else empty
 tainted     by what filed the entry, failing closed (§16.6's rejoin row; D-MCP-16), and ApprovalRequest.tainted,
@@ -331,10 +331,14 @@ retry       a signed entry whose push outcome is unknown goes again with its hea
 restart     every writer first replays its journal, re-sending each entry whose push outcome it does not know; a direct
             writer then takes the higher of that head and its stream's newest entry of this chain; a depositor reads no
             log, so a device restored from an old backup forks its chain, which readers alarm on
-agent key   RecordEntry.version 2 (M6, agent subkeys, §5.5): the sealed plaintext is AgentSignedBody {body, agent_id,
-            key_id, signature, agent_cert}, the signature by the agent's subkey over "urnetwork-sidecar-v1/record-agent"
-            || 0x00 || log_id || entry_id || body, and body_commitment covers that message; a version-1 reader keeps
-            the entry, verifies its header and shows the body generically
+agent key   RecordEntry.versions 2 and 3 (M6, agent subkeys, §5.5): the sealed plaintext is AgentSignedBody {body,
+            agent_id, key_id, signature, agent_cert}, and body_commitment covers that message. Writers emit version 3,
+            whose signature by the agent's subkey is over "urnetwork-sidecar-v1/record-agent-hash" || 0x00 || log_id
+            || entry_id || SHA-256(body), so the body streams through its hash and is held whole neither to sign nor
+            to check (owner decision 815's follow-up 17; D-RECORD-17); readers accept version 3 and version 2, whose
+            signature is over "urnetwork-sidecar-v1/record-agent" || 0x00 || log_id || entry_id || body; the two
+            tags differ, so no version-3 signature verifies as a version-2 one over a 32-byte body; a reader that
+            knows neither version keeps the entry, verifies its header and shows the body generically
 agent cert  agent_cert is the Signed AgentCert{sidecar_id, agent_id, public_key, not_after_ms} by the writer's identity
             key, purpose agent-cert, SIGNED_AGENT_CERT, not_after_ms at most 30 days after signing (§5.5), carried
             only inside the sealed body it vouches for; a reader checks the certificate under the identity key of
@@ -498,6 +502,7 @@ These checks hold, and `record_md_test.go` recomputes each figure:
 - `BASE` keeps every push statement (§11.8's Refs table), so a checkpoint batch's stream versions stay checkable after expiry (section 10).
 - A depositor learns of a `CONSUME` by its mark: the ingester's CONSUME declares `consumed_through` (`EvsPush` field 35), which evs copies to `EvsHead` field 27 and returns on the depositor's push replies, so D-MCP-10's spool prunes at it (section 5.4's `spool` row); §11.6's and §11.8's fences carry both fields (plan-RECORD-depositor-spool, beside plan-EVS1-deposit-head; QD-176).
 - A session entry's two files are format 1's (section 5.2's `body apart` row): `RecordEntry.body_apart` (field 6) and the `s/` prefix are reserved before `record.proto` freezes at M3 (D-MCP-6), so every reader lists `s/`, never refusing a stream for a file there, and reads `body_apart` at section 5.5's step 5; a reader released before M11 verifies a vault's chains whole and shows session entries generically, their bodies deferred, and M11 needs no activation point for the layout (DESIGN-COMPUTE.md 24.5).
+- Agent-signed entries' version 3 is format 1's: every reader from format 1 accepts versions 2 and 3, and writers emit 3 from M6's agent subkeys, so the change lands before `record.proto` freezes at M3 and no deployed entry migrates (section 5.3's `agent key` row; owner decision 815's follow-up 17; D-RECORD-17).
 
 These were open; the finding waits on the first, and the second has settled:
 
@@ -769,7 +774,7 @@ message InventoryAgent {
   repeated bytes repo_ids = 6; repeated string projects = 7;  // <= 64 each; a private repo's id, with no project
   uint32 runs = 8; int64 first_seen_millis = 9; int64 last_seen_millis = 10;
 }
-message AgentSignedBody {                   // the sealed plaintext of RecordEntry.version 2 (M6; section 5.3)
+message AgentSignedBody {                   // the sealed plaintext of RecordEntry.versions 2 and 3 (M6; 5.3)
   bytes body = 1; bytes agent_id = 2; bytes key_id = 3; bytes signature = 4;
   bytes agent_cert = 5;                     // the Signed AgentCert the subkey's signature checks under, by the
                                             // writer's identity key; absent, the agent reads agent_asserted (QD-159)
@@ -779,7 +784,7 @@ message Opening {                           // an entry with what opens it
   bytes salt = 2; bytes body = 3;           // both empty: the header alone
   uint32 version = 4;                       // RecordEntry.version of the entry this was made from, absent reading
                                             // 1: body is the kind's message at 1 and the AgentSignedBody holding it
-                                            // at 2; the opener's word, unsigned, since the commitment binds body
+                                            // at 2 and 3; the opener's word, unsigned, since the commitment binds body
                                             // (owner decision 466)
 }
 message CopyBody { repeated Opening entries = 1; }  // copy (M6): <= 64 entries the daemon deposited to T, or
@@ -1086,7 +1091,7 @@ copies      an exported line is a copy beyond recall (§11.12's residual); a lat
 {"action":"","agent":"7c1e...","agent_label":"limiter-fix","agent_source":1,"body":"CgV...","content":[{"commitment":"a590...","object":"4b7e...","repo":"e3f1..."}],"entry":"9a0c...","fields":{"path_count":3},"grant":"","header":"Cgh...","kind":"change","kind_no":17,"leaf":"1b80...","log":"aaaa...","policy_version":412,"prev":"124c...","run":"4b7e...","salt":"ERE...","seq":12,"source":1,"state":"live","tainted":false,"time":"2026-11-05T07:12:09.123Z","v":1,"writer":"d0c4..."}
 ```
 
-`header`, `salt` and `body` verify a line given its writer's public key, which no line carries: a verifier takes it from the team, as a packet's `DisclosedKey` states it. `salt`, `body`, `fields` and `agent_label`, which comes from a `context` body, appear only with `--bodies`, so a plain line holds what the header holds. `fields` is the body by proto field name, a convenience: repeated fields as arrays, bytes as lowercase hex, enumerations as numbers, unknown fields left out and kept in `body`. A line with bodies whose entry is above version 1 carries `entry_version`, the answer an `Opening`'s `version` gives (owner decision 466): `body` is then what that version seals, the `AgentSignedBody` holding the kind's message at 2 (section 5.3), and a line without the key is version 1. An erased or expired entry is §11.12's stub: `state`, `token_path` and `entry_hash`, plus the header fields while the header is held.
+`header`, `salt` and `body` verify a line given its writer's public key, which no line carries: a verifier takes it from the team, as a packet's `DisclosedKey` states it. `salt`, `body`, `fields` and `agent_label`, which comes from a `context` body, appear only with `--bodies`, so a plain line holds what the header holds. `fields` is the body by proto field name, a convenience: repeated fields as arrays, bytes as lowercase hex, enumerations as numbers, unknown fields left out and kept in `body`. A line with bodies whose entry is above version 1 carries `entry_version`, the answer an `Opening`'s `version` gives (owner decision 466): `body` is then what that version seals, the `AgentSignedBody` holding the kind's message at 2 or 3 (section 5.3; owner decision 815's follow-up 17), and a line without the key is version 1. An erased or expired entry is §11.12's stub: `state`, `token_path` and `entry_hash`, plus the header fields while the header is held.
 
 **`ur evs export`** of a log keeps §11.12's plain-git form and counts as `ur record export --bodies`: on every log, V, D, T and R alike, the `who`, `confirm`, `receipt`, `record` and `copies` rows above bind it, its `disclosure` entry saying format 4 and bodies true. This document fixes only the blob: each entry's file holds its canonical line with bodies, so a clone reads without a sidecar (R-RECORD-12). An erased entry's file holds the stub. Slot rows are never exported.
 
@@ -1308,7 +1313,7 @@ no keys     a packet holds salts and bodies of what it opens, never an entry key
 2 inclusion  leaf(opening.header) reaches the note's root at its size by the path (RFC 9162 §2.1.3.2)
 3 header     VerifySigned(record-entry) under a key in keys; log_id equals the packet's
 4 body       where opened, body_commitment recomputes, and body parses as its Opening's version says: the kind's
-             message at 1 or absent, the AgentSignedBody holding it at 2, never by how the bytes parse (owner
+             message at 1 or absent, the AgentSignedBody holding it at 2 or 3, never by how the bytes parse (owner
              decision 466)
 5 content    each content Opening's own header verifies, and its entry_id and body_commitment equal a ContentRef's
 6 approval   approval_decision: VerifySigned(approval, SIGNED_APPROVAL_DECISION) under a key in keys; beside its
@@ -1521,6 +1526,8 @@ deposit, ingest, CONSUME pushes     850         25,500      85,000      340,000
 
 **D-RECORD-16 (proposed).** On Community a log lives in the network's current store (owner decision 816), every rule here unchanged, a writer away from the holder pushing from its write queue. A whole move carries a log as any repo, its entries keeping their ids, paths, chains, key slots and erasures. In a merge a member's vault is a singleton, merged or skipped, never kept beside, and an R log keeps both or skips, never merged (§11.12); a vault's merge is §11.12's: every entry from both in time order, each source entry deposited into the destination's vault by a device that may write there and ingested (section 5.4), keeping its bytes, signature and writer's chain under a new key slot, an entry the source erased staying erased; ingest and readers take such an entry, whose `log_id` names the source vault and whose right was judged in the source's log, as §11.13.1 takes a merged repo's history below its `EvsMoved`, checking signature and chain and judging no pin. *Why:* owner decision 816; §11.12's merge by kind and D-EVS-82's boundary; section 4.2 routes a kind to one log, which two vaults of one member would break (section 4.1), and an entry's signed `log_id` and writer cannot change without losing its signer.
 
+**D-RECORD-17 (proposed; its hash signature decided by owner decision 815, follow-up 17).** Agent-signed entries are `RecordEntry.version` 3: the agent's subkey signs `"urnetwork-sidecar-v1/record-agent-hash" || 0x00 || log_id || entry_id || SHA-256(body)`, so a signed body streams through its hash and is held whole neither to sign nor to check; writers emit 3, readers accept 2 and 3, and format 1 carries both before `record.proto` freezes at M3, so no deployed entry migrates (section 5.3); version 3's tag differs from version 2's `record-agent`, so that no version-3 signature verifies as a version-2 one over a 32-byte body. *Why:* the owner's answer 17, "Sign a hash, new version (Recommended)": "Entry version 3 signs log_id + entry_id + SHA-256(body), so the body streams through the hash; readers accept v2 and v3, writers emit v3. Before record.proto freezes at M3, so no deployed data to migrate."; version 2's pure Ed25519 signs the whole body, which §11.15's 4 MiB working set cannot hold for a large one (owner decision 815); `RecordEntry.version` is outside the signed header, so the tags, not the version, keep the two messages apart.
+
 ## 16. Open questions and readings
 
 ### 16.1 Raised to the owner
@@ -1707,6 +1714,7 @@ Gates are §23.8's: `record.proto`'s spec at M3's entry, its bytes at M3's exit 
 
 - **Hashed bytes (M3):** each section 5.1 value over stored bytes, with a re-encoded copy failing; a `/dev/tty`-confirmed harness decision citing its `ur-tty-confirm` leaf; the vectors below.
 - **Registry (M3):** a v1 reader keeps, verifies and shows generically an unknown kind and an unknown body field (§22.6); each kind parses only as its message; `make check` holds the table's numbers to `record.proto`.
+- **Agent signatures (M3's readers, M6's writers; owner decision 815's follow-up 17):** a version-3 entry with an 8 MiB body signs and verifies with the body streamed through SHA-256, never held whole, within §11.15's 4 MiB working set; a version-2 fixture verifies; a version-3 signature presented as version 2 over its 32-byte hash, and a version-2 one presented as version 3, each fail; a body changed after signing fails at either version; a reader that knows neither version keeps the entry and shows it generically (D-RECORD-17).
 - **Projection (M6):** T's entries, from a fixture run with a known title, path, branch and tool name, hold none of them.
 - **Ingest (M3 in V, M6 in T):** two ingesters, a crash between push and CONSUME, a forged writer consumed unrecorded with an alarm, a body that will not open, a member removed between deposit and ingest keeping what it filed, a receipt-only depositor's other kind (FS-30), an erased entry refused, and a 9 MiB deposit of one 8 MiB blob.
 - **Chains (M3):** a writer's crash at each step between sign and push leaving no gap and no reused seq; two ingesters' pushes crossing, with a gap held open and closed with no alarm; a gap past `ChainGapTimeout` alarming; a chain that starts past seq 1 after a BASE raising nothing, and a BASE removing an entry early alarming a reader that held it.

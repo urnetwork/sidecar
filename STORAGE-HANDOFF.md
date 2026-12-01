@@ -34,7 +34,8 @@ Where this file and the design disagree, the design wins: DESIGN.md for the syst
   - while restoring an export.
   
   The wizard asks about each clash: keep both, merge or skip.
-- **Gates and api on Community.** Gates check only that both ends are the network's clients, and each sidecar enforces its store's signed policy. Api holds no Community log, projection or rows. It keeps only hints: the store row and the mail receiver row.
+- **Gates and api on Community.** Gates check only that both ends are the network's clients, and each sidecar enforces its store's signed policy. Api holds no Community log, projection or rows. Sockets' live list of who is listening on a name tells devices which device holds the store (`evs/store`) and which receives mail (`smtp/25/mx`).
+- **Pairing.** With no store indexer, two islands can pair by comparing a pairing number on both devices. Paired devices reach each other's services, never each other's storage. The one exception: a device paired with the mail receiver reads and sends mail live through the receiver.
 - **Downgrades and lapses.**
   - A chosen downgrade to Community is read-only for 30 days, warned at 7 and 1 days, then the hosted copies are deleted.
   - A Pro or Team lapse gets 90 days, warned at 30, 7 and 1, and mail keeps arriving.
@@ -45,9 +46,9 @@ Where this file and the design disagree, the design wins: DESIGN.md for the syst
   | Milestone | What lands |
   |---|---|
   | M2 | Islands, the local backend, caps, export and import, migrations between islands and the hosted store |
-  | M5 | The network store over `evs/store`, the cache and the write queue |
-  | M7 and M9 | The delivery rules |
-  | M8 | The apps' storage screens; the cloud wizard and the enclave platform |
+  | M5 | The network store over `evs/store`, the cache and the write queue, pairing, and sockets' listeners list |
+  | M7 and M9 | The delivery rules and the one-receiver rule, then sends from paired devices at M9 |
+  | M8 | The apps' storage screens, pairing screen and mail on paired devices; the cloud wizard and the enclave platform |
 
 ## 2. What the owner decided
 
@@ -81,6 +82,14 @@ The full record, with each question's options, cost and the answers not taken, i
 | 16 | Phones' islands in OS backups | Allow OS backups | Sealed objects in iCloud or Google backup, behind a switch that is on by default |
 | 17 | When | Islands at M2, store at M5 | The network store waits for sockets at M5 |
 | 18 | A Team whose payments all lapse | Teams follow answer 13 | It falls to Community with the 90-day grace. This replaces DESIGN-UI's Q-UI-47 drop to Pro's caps |
+| 19 | How islands reach each other | Pair islands | A pairing number confirmed on both devices; reach under each island's policy; addresses derived from device ids |
+| 20 | Paying inside a grace | Hand the log back | Api re-adopts the log through the adopt route |
+| 21 | A site loss inside a grace | Keep the grace, re-seed | The grace continues; hosted copies are re-seeded from devices |
+| 22 | Mail in a lapse's grace | Cap at the paid limit | Past the paid storage limit, mail waits on senders' retries |
+| 23 | Finding the store and the receiver | Sockets lists listeners | `POST /socket/listeners` replaces api's store and receiver rows |
+| 24 | Listener lists across islands | Any device of the network | D-ACL-28's listeners-only session stays open without pairing |
+| 25 | Mail on a paired device | Read the receiver live | Read, send and make burners through the receiver's mail service |
+| 26 | Site copy | Say how, simply | "on Pro or once your devices are paired" |
 
 ### 2.3 Decision 817's answers
 
@@ -103,8 +112,10 @@ The full record, with each question's options, cost and the answers not taken, i
 | The daemon: the `storage` component, settings, event, `storage.*` methods, first boot on a cloud VM | DESIGN §5.4, §5.8, §5.9 | D-CORE-21 to D-CORE-26 |
 | HeadCheck with the holder as sequencer; hints | DESIGN §6.4, §6.8 | D-PROTO-23 to D-PROTO-25 |
 | Islands' Genesis, the holder's log, `IndexerSet.store`, admission bit 4, handoff, upgrade adoption, revocation at api | DESIGN §7.9, §7.10 | D-TEAM-34 to D-TEAM-40, Q-TEAM-12 |
-| Community gates; the listeners-only session between islands | DESIGN §8.9, §8.10 | D-ACL-26 to D-ACL-28, Q-ACL-12 |
-| The `evs/store` socket; egress-only cloud hosts | DESIGN §9 | D-SOCK-17 to D-SOCK-20 |
+| Community gates; the listeners-only session between islands; pairing's reach alone | DESIGN §8.9, §8.10 | D-ACL-26 to D-ACL-29, Q-ACL-12, Q-ACL-13 |
+| The `evs/store` socket; the listeners list (`POST /socket/listeners`); the mail receiver race; egress-only cloud hosts | DESIGN §9 | D-SOCK-17 to D-SOCK-22, Q-SOCK-5 |
+| Pairing: the pair, unpair and retire rows, bit 5 `SIDECAR_CAPABILITY_PAIRED`, revoke reason `unpaired` | DESIGN §7.9, §11.13.1 | D-TEAM-41, D-TEAM-42, D-EVS-74, Q-TEAM-13, Q-TEAM-14 |
+| Derived overlay addresses; routing to paired devices | DESIGN §17 | D-BRIDGE-29, D-BRIDGE-30 |
 | Key deliveries in the store; recovery after an OS-backup restore | DESIGN §10.5, §10.8 | D-KEYS-28, D-KEYS-29, Q-KEYS-17 |
 | **Local stores: the storage service, local backend, islands, network store, caps, migration engine, export and import, deletion, lost holders, OS backups** | **DESIGN §11.13.1** | R-EVS-27 to R-EVS-33, D-EVS-72 to D-EVS-82 |
 | The cache and the write queue | DESIGN §11.11 | |
@@ -150,7 +161,7 @@ gates enforce it            NAS:    island                     each keeps a cach
   - gkm's key-delivery routes;
   - api's verification and sequencing of the authorization log;
   - hints over `evs/store`, waking sleeping phones through `POST /sidecar/hint`.
-- **What api keeps for a Community network.** Accounts, clients and enrollment; quotas; names; the store row (`network_store`, a hint for finding the store); and the mail receiver row (`mail_network.receiver_sidecar_id`). It keeps no log, no projection and no rows.
+- **What api keeps for a Community network.** Accounts, clients and enrollment; quotas; names. Nothing else: no log, no projection, no rows, and no row naming the holder or the receiver. Sockets' live registrations answer both, through `POST /socket/listeners`.
 
 ## 5. What to build, by milestone
 
@@ -180,15 +191,30 @@ Each package names its design anchor. The fault schedules and exit criteria in �
 2. **Designating the store indexer** (§7.9). `IndexerSet.store` (`ur indexer add --store`) is reserved at M2 and honored from M5.
    - An Owner sets it from one of their devices, whose island seeds the network store.
    - Exactly one indexer holds the store. An enclave qualifies only with admission bit 4, `persistent_disk`. A cloud VM never bootstraps an island of its own; it is only ever designated.
-   - Devices find the store only through api's `network_store` row, and every `evs/store` dial names its holder. The designating and moving devices write the row, api checks only that the writer is a client, and admission treats the row as a hint, comparing safety numbers on both devices before anything moves.
+   - **Finding the holder.** Devices find it by listing `evs/store` through `POST /socket/listeners` and taking the listener marked `network`. Its registration also carries `store_genesis`. Every `evs/store` dial names its holder, and joining compares safety numbers on both devices before anything moves. Api keeps no row for this.
 3. **The cache and the write queue** (§11.11). Devices read and write through the cache while the holder is away; they never evict queued writes, and a read of uncached content waits. A revocation goes first in the queue. The quiet sync status reads "N changes waiting for `<holder>`".
 4. **Migrations into and out of the network store, and store moves** (§11.13.1). This includes the `EvsMoved` merge boundary (D-EVS-82) and recovering a lost holder from mirrors, caches, exports and phones' OS backups (D-EVS-81).
 5. **HeadCheck with the holder as sequencer** (§6.4). Devices witness one another's pins, so a holder that shows them different logs is caught.
-6. **The listeners-only session between islands** (D-ACL-28). Islands of one network may exchange `LISTENERS` and nothing else. A remote Harness attach between islands is refused. The desktop menu's live ask (DESIGN-UI D3) depends on this session.
+6. **The listeners-only session between islands** (D-ACL-28, kept by owner answer 24). Any device of the network may read another island's listener list, and nothing else. The desktop menu's live ask (DESIGN-UI D3) depends on it.
+7. **Pairing** (§7.9, §11.13.1, §17; D-TEAM-41, D-SOCK-22, D-BRIDGE-29, D-ACL-29):
+   - Two islands pair by comparing one pairing number on both devices (`ur pair add|rm|ls`, `Storage().Pairings()`, DESIGN-UI ST18).
+   - The admission is an ordinary `SidecarAdmit` with capability bit 5, `SIDECAR_CAPABILITY_PAIRED`, which M2 reserves.
+   - A paired device gets only the pairing route's `reach` answer: the other device's derived address, the subnet routes it serves, and the socket tokens that island's policy lets it dial. It gets no keys, config or repo reads.
+   - Overlay addresses on islands are derived from the network id and the device id, so there is no block choice on Community (D-BRIDGE-30).
+   - A remote Harness attach is allowed between paired islands, under the receiving island's policy.
+   - Unpairing is `SidecarRevoke{unpaired}`, and the device stays a client at api.
+   - Designating a store indexer retires the pairings. Browsers don't pair.
 
 ### 5.3 M7 and M9: deliveries
 
-- **The receiver** (§15.4, D-MAIL-17). A Community network's mail receiver is its mail repos' holder, kept in `mail_network.receiver_sidecar_id` and set through `PUT` and `DELETE /mail/receiver`. With no receiver online the edge answers with a temporary failure, the sender retries, and the edge holds nothing.
+- **The receiver** (§15.4, D-MAIL-17). A Community network's mail receiver is whichever device listens on `smtp/25/mx`, and it moves only through the wizard's migration of the mail repos. If two devices start at once, each lists again right after registering, and the race resolves this way:
+  - a device that isn't serving yet withdraws if another device is serving;
+  - if neither is serving, the device with the higher `sidecar_id` withdraws;
+  - a device already serving never yields;
+  - devices alarm while two are listed.
+  
+  With no receiver online, the edge answers with a temporary failure, the sender retries, and the edge holds nothing.
+- **Mail on other devices** (D-MAIL-19, D-MAIL-22). A device paired with the receiver reads, searches, sends and makes burners through the receiver's remote mail routes (`/mail/v1/remote/`) over `evs/store`, keeping only the bounded cache. Paired reads land at M8 and paired sends at M9. An unpaired device's mail calls answer `MAIL_ON_RECEIVER`.
 - **No cross-network deposits.** Mail between networks is internet mail through the edges (D-KEYS-17). Deposits come only from the network's own sidecars, queued while the holder is away (D-MAIL-18).
 - **Grace mail** (D-MAIL-20, D-MAIL-21, D-QUOTA-17, D-QUOTA-19). A lapse's grace takes mail deposits up to the storage limit the lapsed tier had. A downgrade's grace takes none, so mail waits until the wizard moves the mail repos first.
 - **The outbox** (§14, D-SMTP-24). The outbox, sent copies and the send watch live in the current store.
@@ -200,7 +226,9 @@ Each package names its design anchor. The fault schedules and exit criteria in �
    - the wizard and its variants;
    - storage settings, with OS backups on by default;
    - the status lines;
-   - the store enclave's countdown.
+   - the store enclave's countdown;
+   - pairing (ST18: the pairing number on both devices, the list of pairings, and Unpair);
+   - mail on a paired device, and "Mail is on `<receiver>`" with Pair and Set up a store indexer on an unpaired one.
 2. **Phones and browsers** (§18.4, §18.8):
    - phones' islands live in the app container and are served only while the app is open;
    - browser islands live in the origin private file system and arrive with C4 at M13a;
@@ -237,19 +265,18 @@ These live in DESIGN-DEFER.md: scheduled local backups, a gate on Community's re
 
 ## 7. Open items
 
-**For the owner to confirm** (proposed, marked so in the design):
-- paying inside a grace hands the log back to api through the adopt route (D-TEAM-36, §7.17, §11.13.1), a mechanism the consistency pass added so that "paying restores everything" holds;
-- a site loss during a grace keeps the grace and re-seeds the hosted copies (D-OPS-23);
-- the limit on lapse mail (D-QUOTA-19, D-MAIL-21);
+**Decided in the last round** (owner answers 19 to 26): pairing, handing the log back, the site-loss grace, the lapse-mail cap, discovery through sockets' list, the open listeners session, paired mail and the site copy. The desktop menu's Q-UI-73 to Q-UI-79 were decided as built, in the desktop apps' session.
+
+**Still proposed, for the owner's review:**
 - what counts as a chosen downgrade (D-QUOTA-18);
-- the store row at api (D-EVS-73);
-- the listeners-only session between islands (D-ACL-28);
-- no mail on non-receiver devices without a store indexer (D-MAIL-19);
-- the seven desktop-menu questions (Q-UI-73 to Q-UI-79), recommended and built as recommended.
+- no address-block choice on Community, which follows from answer 19's derived addresses and narrows owner decision 132 there (D-BRIDGE-30);
+- removing a store indexer down to one device: the other devices keep their pairings with it for reach, but lose that store's keys, which rotates every group they held (D-TEAM-42);
+- with a phone as the receiver, a paired desktop proves its own sends while the receiver files the copies (D-MAIL-22);
+- no wake for a closed paired app: it hears of new mail when opened (Later: `mail-paired-wakes`).
 
 **Effects the owner should know:**
-- A Community person's devices share nothing until a store indexer exists.
-- Without one, a phone that isn't the mail receiver can't make burners.
+- A Community person's devices share no storage until a store indexer exists. Pairing gives them reach, not storage.
+- Without a store indexer, a device that isn't the mail receiver has mail only once paired with the receiver, and only while the receiver is online.
 - After a chosen downgrade, inbound mail waits until the mail repos move.
 - On Community, a policy narrowing reaches a sleeping phone's forwarding only at the app's next run.
 - Before M13a, ur.io reaches no Community store.
@@ -260,7 +287,7 @@ These live in DESIGN-DEFER.md: scheduled local backups, a gate on Community's re
 - Enclave image updates need a sign-in.
 
 **Design gaps to close before their milestone:**
-- **Routing between islands.** §17 doesn't yet say how a device routes D-ACL-28's dials to a listed entry on another island, whose overlay addresses come from that island's own block. Close it before M5, which brings that session.
+- **The fault catalog.** `sidecartest/fault/catalog.yml` is checked against `22-TEST.md`'s FS rows and gate map. It needs entries for FS-127 to FS-149 and for the re-gated rows before the fault tests pass again.
 - **The S14 scenario.** It is registered in `sidecartest/scenario.go` under a newly minted owner task, `EVS1-M5-01`, for the network store. The task needs its ledger entry when M5's tasks are cut.
 
 **To check at M8's entry, not yet confirmed in vendor documentation** (DESIGN-COMPUTE notes):

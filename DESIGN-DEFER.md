@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-110 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+112 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -107,7 +107,8 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Edge reputation from receiver verdicts](#mail-edge-reputation) | Later | §15.17 |
 |  | [Several named mail credentials per network](#mail-named-credentials) | Later | §15.10 |
 |  | [§15's v1 set](#mail-v1) | v1 (M7, M8, M10) | §15.17 |
-|  | [A gate on a Community network's receiver row](#mail-community-receiver-gate) | Later | §15.16, §15.17 |
+|  | [A gate on a Community network's `smtp/25/mx` listeners](#mail-community-receiver-gate) | Later | §15.16, §15.17 |
+|  | [Wakes for a paired device's mail](#mail-paired-wakes) | Later | §15.17, §23.4 |
 | [§16 The local MCP server, harness integration, and record primitives](#s16) | [A team's own legal holds](#mcp-team-legal-holds) | Later, with RS3's assurance stage | §16.18, §23.4 |
 |  | [Regex queries](#mcp-regex-queries) | Later | §16.18 |
 |  | [Semantic search and embedding](#mcp-semantic-search) | Later | §3.6, §16.18, §23.4 |
@@ -129,6 +130,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Firefox session mode](#sdk-firefox-session-mode) | Later | §18.17 |
 |  | [Browser Workers and ephemeral CLI hosts as remote-search requesters](#sdk-remote-search-requesters) | Later | §18.17 |
 |  | [§18's v1 set](#sdk-v1) | v1 (M6, M10) | §18.17 |
+|  | [Pairing a browser island](#sdk-browser-island-pairing) | Later | §7.9, §7.14, §7.19, §23.4, §23.11 |
 | [§19 Server services: deployment, data stores, operations](#s19) | [Packing small segments on the HDD tier](#ops-small-object-packing) | Later, at its triggers | §19.18 |
 |  | [The next metadata cluster](#ops-next-metadata-cluster) | Later, a tracked item at §19.9's triggers | §19.18, §22.17 |
 |  | [The segment placement and added HDD capacity](#ops-segment-placement) | Later, a tracked item at §19.9's hdd trigger | §11.22, §19.18, §23.4 |
@@ -1098,17 +1100,30 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **To bring back.** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
 
 <a id="mail-community-receiver-gate"></a>
-### A gate on a Community network's receiver row
+### A gate on a Community network's `smtp/25/mx` listeners
 
 *Later. DESIGN.md: §15.16, §15.17.*
 
-- **Deferred.** On a Community network, sockets' `ValidateListen` and §12's `/dns/key-record` would accept `smtp/25/mx` and mail-host keys only from `mail_network.receiver_sidecar_id` (D-MAIL-17; §15.4, §15.17).
-- **Why.** Owner decision 816 has gates check only that both ends are a Community network's clients. Checking api's own receiver row goes beyond that rule, so it waits for the owner.
-- **Launch instead.** Devices hold themselves to the one-receiver rule, §12 notifies owners of every mail-host key, and readers alarm on mail from a receiver that is not the row's.
-- **Lost.** A modified client of a Community network can register as a receiver and read inbound mail in transit.
+- **Deferred.** On a Community network, sockets' `ValidateListen` and §12's `/dns/key-record` would accept a client's `smtp/25/mx` registration and mail-host key only while no other client of the network listens there (D-MAIL-17; §15.4, §15.17).
+- **Why.** Owner decision 816 has gates check only that both ends are a Community network's clients, and its answer 23 keeps no receiver row at api. A gate on the live listener set goes beyond that rule, so it waits for the owner.
+- **Launch instead.** Devices hold themselves to the one-receiver rule and its race order, the serving receiver first and then the lower `sidecar_id` (§9.6, D-SOCK-22). §12 notifies owners of every mail-host key, and devices raise `mail_receiver_alarm` while the listeners list shows two devices of the network on `smtp/25/mx`.
+- **Lost.** A modified client of a Community network can register on `smtp/25/mx`, take inbound mail in transit and keep an honest receiver from starting, until the alarms it raises lead to its revocation.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** The owner's word, then a read of the row in sockets' `smtp/` listen check and in `/dns/key-record`, and an FS case.
+- **To bring back.** The owner's word, then a check of the network's live `smtp/25/mx` listeners in sockets' `smtp/` listen check and in `/dns/key-record`, and an FS case.
+
+<a id="mail-paired-wakes"></a>
+### Wakes for a paired device's mail
+
+*Later. DESIGN.md: §15.17, §23.4.*
+
+- **Deferred.** A Community network's mail receiver asking api's push sender to wake a closed app that is paired with it when new mail lands, by a content-free wake keyed to the pairing (D-MAIL-22; §15.4, §15.16, §18.16).
+- **Why.** Remote mail answers a paired device's calls while its app is open. A wake keyed to a pairing needs a design of its own: which devices a receiver may wake, under what topic and at what rate. It waits for demand (owner decision 816's answer 25).
+- **Launch instead.** A paired app polls the receiver every 30 s while its mail view is open, and shows what its sealed cache holds while the receiver is away. A store indexer, whose mail every device reads with wakes, serves mail to a closed phone.
+- **Lost.** A closed paired app hears of none of the receiver's new mail until it is opened.
+- **Dark in code.** Nothing is built.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** A receiver's hint request naming a paired device, under a topic that carries no mail metadata, through `POST /sidecar/hint` and §18.7's push sender with its rate; the paired app's resync on that wake; and an FS case.
 
 <a id="s16"></a>
 ## §16 The local MCP server, harness integration, and record primitives
@@ -1391,6 +1406,19 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Dark in code.** Built in the same run on the `sidecar` branches; the `sdk.Sidecar` shell lands dark at M6.
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
+
+<a id="sdk-browser-island-pairing"></a>
+### Pairing a browser island
+
+*Later. DESIGN.md: §7.9, §7.14, §7.19, §23.4, §23.11.*
+
+- **Deferred.** Pairing for browser devices, ur.io's page Worker and the extension: a browser's Community island pairing with another island of its network for reach alone (D-SDK-40, D-TEAM-42; §7.9, §18.4, §18.5).
+- **Why.** A page Worker never listens, so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
+- **Launch instead.** A browser island pairs with none. The person reaches the network's other devices from an app or `ur daemon`, or designates a store indexer, which a browser device joins as any device does.
+- **Lost.** A browser device reaches no other island's services by pairing, and no island reaches it.
+- **Dark in code.** Nothing is built: the browser legs carry no pairing route.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** Browser listening, a Worker that registers and answers on `evs/store` over C4, then the pairing route and screens on the page Worker, and §22's pairing cases on the browser legs.
 
 <a id="s19"></a>
 ## §19 Server services: deployment, data stores, operations

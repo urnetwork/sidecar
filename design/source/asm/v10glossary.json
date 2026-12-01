@@ -111,11 +111,6 @@
    "§9.9"
   ],
   [
-   "store row",
-   "The hint api keeps of a Community network store's holder and Genesis hash, never trusted alone.",
-   "§7.9"
-  ],
-  [
    "pre-admission routes",
    "What a holder serves an unadmitted client of its network: the log's routes and that member's recovery wraps.",
    "§7.9"
@@ -143,11 +138,6 @@
   [
    "mail repos",
    "A network's `mailcfg`, mailboxes and group inboxes, burners' among them, which move between stores together.",
-   "§15.4"
-  ],
-  [
-   "receiver row",
-   "`mail_network.receiver_sidecar_id`: api's record of a Community network's one mail receiver, its mail repos' holder.",
    "§15.4"
   ],
   [
@@ -184,6 +174,26 @@
    "cloud enclave",
    "A cloud-wizard confidential VM booting URnetwork's measured image with a persistent data disk, admitted on verified evidence.",
    "§3.6"
+  ],
+  [
+   "pairing (islands)",
+   "Two Community islands each admitting the other's device for reach alone, after the person compares one pairing number on both devices.",
+   "§7.9"
+  ],
+  [
+   "pairing number",
+   "The sixty-digit number two pairing devices show: a SHA-256 over its label, the network id and both identity keys.",
+   "§5.6"
+  ],
+  [
+   "paired island, paired device",
+   "Islands joined by pairing, and their devices: each reaches the other island's listed services, bridge entries and Harness under its policy, never its storage.",
+   "§7.9"
+  ],
+  [
+   "listeners list",
+   "`POST /socket/listeners`: the live list of a network's clients listening on one name, with each registration's mark and fields.",
+   "§9.6"
   ]
  ],
  "replace": {
