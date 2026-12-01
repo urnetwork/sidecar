@@ -27,6 +27,8 @@
 //	          the confirmation in its confirmed.json
 //	ask       DumpNow, the live ask's (LSTN-M13-12): a dump at once, then the list as it would publish it and the own
 //	          view; a write follows on the schedule where it changed
+//	view      the component's viewer of the network's lists (Viewer, listeners_view.go) takes the bound host's reach
+//	          function and overlay, and this device's own list from the newest build, its entries before the gate
 //
 // Nothing of a dump reaches a log but counts (I-13). Safe for concurrent use.
 
@@ -88,6 +90,12 @@ type ListenersHost struct {
 	// DNS-SD view follows the same set (§26.8; ListenersListedSet.DiscoveryEntries). On the publisher's loop; it must not
 	// block. Nil for none.
 	OnListed func(set *ListenersListedSet)
+	// The hook's own evaluation of a viewer's badge (device's BridgeListenerReach), which cli and the sdk link and the
+	// root may not (D-SDK-20): the viewer's. Nil evaluates nothing, so no entry another device lists reads reachable.
+	Reach ListenersReachFunction
+	// Whether this device can send into the overlay now: ur tun up on a desktop, the app's VPN on. Nil reads it cannot,
+	// so the viewer shows every overlay entry not from here.
+	Overlay func() bool
 }
 
 // What NewListenersComponent takes.
@@ -108,6 +116,12 @@ type ListenersComponentArgs struct {
 	Network ListenersNetworkPolicy
 	// Where the file goes. Nil writes nothing, every write failing.
 	Files ListenersFileWriter
+	// What the viewer reads (listeners_view.go): the network's config and its listeners repo. Either nil leaves the
+	// component no viewer.
+	ViewNetwork ListenersViewNetwork
+	ViewFiles   ListenersViewFiles
+	// Raises the viewer's listeners_alarm; nil drops it.
+	Emit SidecarEventFunction
 }
 
 // A host's binding: what Bind started.
@@ -133,6 +147,8 @@ type ListenersComponent struct {
 	clock        Clock
 	log          Logger
 	confirmation *listenersConfirmation
+	// nil where the args name no network or repo to view
+	viewer *ListenersViewer
 
 	stateLock sync.Mutex
 	// the component's own labels, opened as first needed
@@ -167,7 +183,7 @@ func NewListenersComponent(args *ListenersComponentArgs) (*ListenersComponent, e
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &ListenersComponent{
+	component := &ListenersComponent{
 		args:            args,
 		settings:        settings,
 		clock:           clock,
@@ -175,7 +191,34 @@ func NewListenersComponent(args *ListenersComponentArgs) (*ListenersComponent, e
 		confirmation:    &listenersConfirmation{store: args.Store},
 		ackReady:        make(chan struct{}),
 		watchRoundEnded: make(chan struct{}),
-	}, nil
+	}
+	if args.ViewNetwork != nil && args.ViewFiles != nil {
+		viewer, err := NewListenersViewer(&ListenersViewerArgs{
+			ViewerId: args.SidecarId,
+			Settings: settings,
+			Clock:    clock,
+			Log:      args.Log,
+			Network:  args.ViewNetwork,
+			Files:    args.ViewFiles,
+			Reach: func() ListenersReachFunction {
+				if binding := component.currentBinding(); binding != nil {
+					return binding.host.Reach
+				}
+				return nil
+			},
+			Overlay: func() bool {
+				binding := component.currentBinding()
+				return binding != nil && binding.host.Overlay != nil && binding.host.Overlay()
+			},
+			Own:  component.ownList,
+			Emit: args.Emit,
+		})
+		if err != nil {
+			return nil, err
+		}
+		component.viewer = viewer
+	}
+	return component, nil
 }
 
 // Registers the listeners component, which every Sidecar on a compute leg then constructs.
@@ -205,7 +248,18 @@ func newSidecarListenersComponent(sidecar *Sidecar) (*ListenersComponent, error)
 		Acknowledgments: &listenersSidecarAcknowledgments{sidecar: sidecar},
 		Network:         &listenersSidecarNetworkPolicy{sidecar: sidecar},
 		Files:           &listenersSidecarFiles{sidecar: sidecar},
+		ViewNetwork:     &listenersSidecarViewNetwork{sidecar: sidecar},
+		ViewFiles:       &listenersSidecarViewFiles{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
+		Emit:            sidecar.emitEvent,
 	})
+}
+
+// settings, or DefaultListenersSettings where nil.
+func listenersSettingsOrDefault(settings *ListenersSettings) *ListenersSettings {
+	if settings == nil {
+		return DefaultListenersSettings()
+	}
+	return settings
 }
 
 // This Sidecar's listeners component, or why it has none.
@@ -366,7 +420,7 @@ func (self *ListenersComponent) unbindOnce(binding *listenersBinding) {
 	<-binding.watchDone
 }
 
-// Unbinds the host and refuses every later Bind: the Sidecar's close.
+// Unbinds the host, ends the viewer's lease and refuses every later Bind and view: the Sidecar's close.
 func (self *ListenersComponent) Close() {
 	binding := func() *listenersBinding {
 		self.stateLock.Lock()
@@ -376,6 +430,9 @@ func (self *ListenersComponent) Close() {
 	}()
 	if binding != nil {
 		self.unbind(binding)
+	}
+	if self.viewer != nil {
+		self.viewer.close()
 	}
 }
 
@@ -431,6 +488,7 @@ func (self *ListenersComponent) build(binding *listenersBinding, now time.Time) 
 	}
 	publication := newListenersPublication(file, list.Own, listed, changesAt)
 	publication.ready = ackRead
+	publication.whole = list.File
 	return publication
 }
 
@@ -741,6 +799,29 @@ func (self *ListenersComponent) PublishCounts() *ListenersPublishCounts {
 		return binding.publisher.Counts()
 	}
 	return &ListenersPublishCounts{}
+}
+
+// The viewer of the network's lists (listeners_view.go), or ErrComputeComponentUnavailable where the component was
+// built with no network or repo to view.
+func (self *ListenersComponent) Viewer() (*ListenersViewer, error) {
+	if self.viewer == nil {
+		return nil, fmt.Errorf("%w: %s has no viewer", ErrComputeComponentUnavailable, listenersComponentName)
+	}
+	return self.viewer, nil
+}
+
+// This device's own list for the viewer (ListenersViewerArgs.Own): the newest build, made again now with no dump asked,
+// its entries before the gate beside its own view. ErrListenersUnbound while no host is bound.
+func (self *ListenersComponent) ownList(ctx context.Context) (*ListenersOwnList, error) {
+	binding := self.currentBinding()
+	if binding == nil {
+		return nil, ErrListenersUnbound
+	}
+	publication, err := binding.publisher.Rebuilt(ctx, binding.publisher.Rebuild(false))
+	if err != nil {
+		return nil, err
+	}
+	return &ListenersOwnList{File: publication.whole, Own: publication.own, Withheld: publication.withheld()}, nil
 }
 
 // The set the hook holds in force, which DESIGN §17.7.1's view follows (§26.8): empty while no host is bound.

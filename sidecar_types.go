@@ -710,7 +710,13 @@ type SidecarEvent struct {
 	// disclosure_changed (DESIGN-COMPUTE §2.8's new version row; disclosure_network.go): the disclosure whose network
 	// acknowledgment names an older version than the newest verified policy's, its current version in Version.
 	DisclosureId string
+	// listeners_alarm (DESIGN-COMPUTE §26.6's writers and admins rows; listeners_view.go): why a viewer ignored a
+	// device's listeners file or its removal, SidecarId the device its path names, RepoId the repo, Path the file.
+	ListenersAlarm SidecarListenersAlarm
 }
+
+// Why a listeners viewer ignored a device's file or its removal: listeners_view.go's values, on the legs that view.
+type SidecarListenersAlarm string
 
 // Called for each event, on whatever goroutine raised it. It must not block or call CloseAndWait
 // (connect/CODESTYLE.md:171), and it may see two events in the opposite of their order, each naming

@@ -1,0 +1,1007 @@
+//go:build !ios_extension && !sidecar_http
+
+// The viewer (DESIGN-COMPUTE §26.8's merge, ages and own view, §26.7's badge, §26.6's writers and admins rows; R-LSTN-1,
+// R-LSTN-5, R-LSTN-6, D-LSTN-6, IC-21; LSTN-M13-11): every device's list merged with the config, each entry with its
+// badge, for `ur listeners` (LSTN-M13-13), the sdk's Listeners() (LSTN-M13-14) and the apps' Account › Bridge
+// (DESIGN-UI's BR1 to BR4).
+//
+//	open      while a view is open, the network's listeners repo's s/ prefix is leased (DESIGN §11.10), as the
+//	          directory leases its cards, and each change calls every open view's callback, which lists again; the
+//	          lease ends with the last view, and one the repo was not there for is taken at the next List
+//	read      List reads every file under s/: each path's newest version and its push's signer; and for a device whose
+//	          file the viewer took before and no longer finds, the removal that ended it and its signer
+//	take      a file is taken only where its push's signer is the sidecar its path names, that sidecar stands in the
+//	          config (admitted, not revoked or parked) and is not suspended, and the file parses for that path
+//	          (ParseListenersFile): otherwise it is ignored and listeners_alarm raised, once a path, version and
+//	          reason (§26.6's writers row). A removal another signed while the path's sidecar stands is an admin's
+//	          delete of a live sidecar's file, ignored and alarmed alike, the view keeping the last file it took
+//	          (§26.6's admins row); the path's own sidecar's removal, or an admin's of a removed sidecar's file,
+//	          ends its list
+//	join      each standing sidecar of the config is a device: its client name and private name, its member or tags and
+//	          its overlay address, the config's, never a file's (§26.4); a device with no file taken lists nothing yet
+//	group     this device first, then its person's other devices, then each member's, by member, then the tagged
+//	          sidecars, each by client name; each list with its age, the file's updated against the viewer's clock
+//	own       this device's entries come from its own discovery: its component's newest build, its own view and hides
+//	          beside what its file lists or would list (Own), never its file; another device's own-view and hidden
+//	          entries come only by the live ask (TakeLive, LSTN-M13-12), whose answer also stands for a list's
+//	          freshness: a list older than OfflineAge with no live answer as young reads offline
+//	badges    each entry's (listeners_badge.go), over the host's rules as this viewer compiles them for the host with its
+//	          own subject's rows alone (BridgeCompileLocal.Sources), never a whole state a host, and the implicit
+//	          listeners rule held to the network's acknowledgment as the host's own compile holds it
+//	          (Sidecar.ListenersNetworkAck)
+//
+// Descriptions are cleaned again on read (R-LSTN-8). Showing changes nothing (R-LSTN-6): no rule, hook or file is
+// written here. Nothing a file holds reaches a log (I-13). Safe for concurrent use.
+
+package sidecar
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Raised where a viewer ignores a listeners file or its removal (the file's take row): SidecarId names the sidecar
+// whose path it is, RepoId the network's listeners repo, Path the file and ListenersAlarm why.
+const SidecarEventListenersAlarm SidecarEventKind = "listeners_alarm"
+
+// Why a viewer ignored a listeners file or its removal (SidecarListenersAlarm, sidecar_types.go's, since every leg's
+// SidecarEvent carries the field).
+const (
+	// a version whose push another sidecar signed than the one its path names
+	SidecarListenersAlarmSigner SidecarListenersAlarm = "signer"
+	// a version whose writer does not stand: not admitted, or revoked, parked or suspended
+	SidecarListenersAlarmWriter SidecarListenersAlarm = "writer"
+	// a removal of a standing sidecar's file by another: admins delete only a removed sidecar's
+	SidecarListenersAlarmDelete SidecarListenersAlarm = "delete"
+	// a file its readers refuse (ParseListenersFile), or one that did not read whole
+	SidecarListenersAlarmFile SidecarListenersAlarm = "file"
+)
+
+// The directory of the device files, s/ without its slash, as a listing and a lease name it.
+const listenersFileDirectory = "s"
+
+// One path under s/ as the network's listeners repo holds it at a read.
+type ListenersFileRead struct {
+	// the sidecar its path names
+	SidecarId Id
+	// the newest version's content; nil for a removal
+	Data []byte
+	// the newest version's push's signer, a removal's included
+	Signer Id
+	// the newest version is a removal
+	Removed bool
+	// the path's version, which an alarm is raised once for
+	Version uint64
+	// a file past FileMaxByteCount, which no reader takes: Data nil, and the signer unknown
+	Refused bool
+	// a file that did not read now, for a reason that refuses nothing (a timeout, a refusal evs may lift): the device's
+	// list stands as it was last taken
+	Kept bool
+}
+
+// The network's listeners repo as a viewer reads it (the file's read row).
+type ListenersViewFiles interface {
+	// The repo's id and every path under s/, with, for each of known no longer listed, its removal where its newest
+	// life ended in one. ErrListenersRepoNoState where the network holds no listeners repo yet, which reads as no file.
+	Read(ctx context.Context, known []Id) (Id, []*ListenersFileRead, error)
+	// Leases s/ (the file's open row), calling changed after each change, never on the subscriber's goroutine; the
+	// function ends the lease. ErrListenersRepoNoState where there is no repo to lease yet.
+	Lease(changed func()) (func(), error)
+}
+
+// One device of the network as the viewer's config reads it (the file's join row).
+type ListenersViewDevice struct {
+	SidecarId  Id
+	ClientName string
+	// <client>.<net>.<root>, empty where the network's name zone or the client's name is not known here
+	PrivateName string
+	// an untagged admission's member; zero for a tagged sidecar
+	MemberId  Id
+	TagIds    []Id
+	Ephemeral bool
+	Suspended bool
+	// the device's overlay address as the config gives it; invalid where it holds none
+	Address netip.Addr
+	// the device's rules as this viewer compiled them for it, this viewer's subject alone; nil where none compiled
+	State *bridge.BridgeState
+}
+
+// What one merge reads of the config, once.
+type ListenersViewConfig struct {
+	// this viewer's member, zero for a tagged sidecar
+	ViewerMemberId Id
+	// the network's name zone, <net>.<root>; empty where it is not known here
+	Zone string
+	// every standing sidecar, this viewer included
+	Devices []*ListenersViewDevice
+	// nil judges nothing beyond the rows
+	Policy ListenersBadgePolicy
+}
+
+// The network's config as a viewer reads it.
+type ListenersViewNetwork interface {
+	// The config as it stands for viewerId; an error lists nothing.
+	Config(ctx context.Context, viewerId Id) (*ListenersViewConfig, error)
+}
+
+// This device's own list, from its own discovery (the file's own row).
+type ListenersOwnList struct {
+	// the list as the device would publish it before the gate: the entries its person confirms and hides among
+	File *protocol.ListenersFile
+	// its own view, hidden entries among them, own_view set on each
+	Own []*protocol.ListenersEntry
+	// the gate's reason to withhold its file, unspecified where it publishes
+	Withheld protocol.ListenersWithheld
+}
+
+// Which group a device shows in (the file's group row).
+type ListenersDeviceGroup string
+
+const (
+	ListenersGroupThisDevice ListenersDeviceGroup = "this_device"
+	ListenersGroupOwn        ListenersDeviceGroup = "own"
+	ListenersGroupMember     ListenersDeviceGroup = "member"
+	ListenersGroupTagged     ListenersDeviceGroup = "tagged"
+)
+
+// One entry as a view shows it: `ip:port (description)`, the private name beside it, and the badge.
+type ListenersEntryView struct {
+	// the entry as its list holds it, its description cleaned again; own_view set on an own-view entry
+	Entry *protocol.ListenersEntry
+	// where a client reaches it: <overlay>:<port>, a sock entry's sock:<net>:<name>, a tls entry's name and port at
+	// the edge, an own-view entry's own bind and port; empty where its host's address is not known
+	Endpoint string
+	// the private name's form, <client>.<net>.<root>:<port>; empty where none
+	Named string
+	Badge ListenersBadge
+}
+
+// One device as a view shows it.
+type ListenersDeviceView struct {
+	SidecarId   Id
+	ClientName  string
+	PrivateName string
+	MemberId    Id
+	TagIds      []Id
+	Group       ListenersDeviceGroup
+	// admitted but suspended: its files are ignored, so it lists nothing and waits for nothing
+	Suspended bool
+	// the config's overlay address; invalid where the device holds none
+	Address netip.Addr
+	// its list's time and age at the view's time: the file's updated, a live answer's, or this device's now; zero
+	// where it has written no list yet
+	Updated time.Time
+	Age     time.Duration
+	// a list was taken for the device, or it is this device listing its own
+	Listed    bool
+	Withheld  protocol.ListenersWithheld
+	Truncated bool
+	// the device's own badge, where its list carries none of its entries' own: offline, or waiting naming the act it
+	// waits for (unspecified for a device that has written no list yet); empty otherwise
+	Badge   ListenersBadge
+	Entries []*ListenersEntryView
+}
+
+// The network's lists (the file's comment).
+type ListenersView struct {
+	At time.Time
+	// the network holds a listeners repo; false before its filer files one, when no other device's list is read
+	RepoStands bool
+	Devices    []*ListenersDeviceView
+}
+
+// What NewListenersViewer takes.
+type ListenersViewerArgs struct {
+	// this device's sidecar id, false before it has one
+	ViewerId func() (Id, bool)
+	// nil is DefaultListenersSettings
+	Settings *ListenersSettings
+	// nil reads real time
+	Clock Clock
+	// nil is the default logger
+	Log Logger
+	// required
+	Network ListenersViewNetwork
+	// required
+	Files ListenersViewFiles
+	// The hook's own evaluation, read at each List: the bound host's (ListenersHost.Reach). Nil, or nil answered,
+	// evaluates nothing, so no entry reads reachable.
+	Reach func() ListenersReachFunction
+	// Whether this device can send into the overlay now, read at each List: the bound host's. Nil reads it cannot.
+	Overlay func() bool
+	// This device's own list (the file's own row). Nil, or an error, shows this device's file as any other's.
+	Own func(ctx context.Context) (*ListenersOwnList, error)
+	// Raises listeners_alarm; nil drops it.
+	Emit SidecarEventFunction
+}
+
+// A file the viewer took, and the version it was taken at.
+type listenersTaken struct {
+	file    *protocol.ListenersFile
+	version uint64
+}
+
+// A live ask's answer (TakeLive): the host's list as it would publish it, and its own view, at the viewer's time.
+type listenersLive struct {
+	file *protocol.ListenersFile
+	own  []*protocol.ListenersEntry
+	at   time.Time
+}
+
+// Whose alarm and why: the viewer keeps the version it last alarmed for each, so it holds one a sidecar and reason
+// however many versions a writer makes.
+type listenersAlarmKey struct {
+	sidecarId Id
+	reason    SidecarListenersAlarm
+}
+
+// The viewer (the file's comment).
+type ListenersViewer struct {
+	args     *ListenersViewerArgs
+	settings *ListenersSettings
+	clock    Clock
+	log      Logger
+	// one List at a time, held across its reads, so a slower read never takes over what a newer one took; nothing a
+	// List calls calls back into the viewer
+	listLock sync.Mutex
+
+	stateLock sync.Mutex
+	// the open views' callbacks, and the lease while one is open
+	views    map[uint64]func()
+	viewSeq  uint64
+	release  func()
+	leaseGen uint64
+	// closed with its component: no view opens and no lease is taken after
+	closed bool
+	// the last file taken a device, which an ignored version or delete leaves standing
+	taken map[Id]*listenersTaken
+	live  map[Id]*listenersLive
+	// the version each alarm was last raised for
+	alarmed map[listenersAlarmKey]uint64
+}
+
+// A viewer over args, with no view open.
+func NewListenersViewer(args *ListenersViewerArgs) (*ListenersViewer, error) {
+	if args == nil || args.ViewerId == nil || args.Network == nil || args.Files == nil {
+		return nil, fmt.Errorf("%w: a listeners viewer needs its id, the network and the repo", errInvalidSettings)
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultListenersSettings()
+	}
+	if err := settings.validate(); err != nil {
+		return nil, err
+	}
+	clock := args.Clock
+	if clock == nil {
+		clock = RealClock{}
+	}
+	return &ListenersViewer{
+		args:     args,
+		settings: settings,
+		clock:    clock,
+		log:      loggerOrDefault(args.Log),
+		views:    map[uint64]func(){},
+		taken:    map[Id]*listenersTaken{},
+		live:     map[Id]*listenersLive{},
+		alarmed:  map[listenersAlarmKey]uint64{},
+	}, nil
+}
+
+// Opens a view (the file's open row): changed is called after each change of a device's file, off every lock, so the
+// caller lists again. The returned function closes the view; the lease ends with the last. A lease the repo was not
+// there for, or that failed, is taken again at the next List while a view is open.
+func (self *ListenersViewer) Open(changed func()) (func(), error) {
+	if changed == nil {
+		return nil, fmt.Errorf("%w: a view without a callback", errInvalidSettings)
+	}
+	viewId, err := func() (uint64, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed {
+			return 0, fmt.Errorf("%w: %s: %w", ErrComputeComponentUnavailable, listenersComponentName, ErrSidecarClosed)
+		}
+		self.viewSeq += 1
+		self.views[self.viewSeq] = changed
+		return self.viewSeq, nil
+	}()
+	if err != nil {
+		return nil, err
+	}
+	if err := self.lease(); err != nil && !errors.Is(err, ErrListenersRepoNoState) {
+		self.log.Warningf("[listeners] the view's lease was not taken; it is tried again at the next list")
+	}
+	var closeOnce sync.Once
+	return func() {
+		closeOnce.Do(func() {
+			release := func() func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				delete(self.views, viewId)
+				if 0 < len(self.views) {
+					return nil
+				}
+				release := self.release
+				self.release = nil
+				self.leaseGen += 1
+				return release
+			}()
+			if release != nil {
+				release()
+			}
+		})
+	}, nil
+}
+
+// Ends every open view's lease and refuses later views: its component's close.
+func (self *ListenersViewer) close() {
+	release := func() func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closed = true
+		self.views = map[uint64]func(){}
+		release := self.release
+		self.release = nil
+		self.leaseGen += 1
+		return release
+	}()
+	if release != nil {
+		release()
+	}
+}
+
+// Takes the lease where a view is open and none is held.
+func (self *ListenersViewer) lease() error {
+	gen, wanted := func() (uint64, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.leaseGen, !self.closed && 0 < len(self.views) && self.release == nil
+	}()
+	if !wanted {
+		return nil
+	}
+	release, err := self.args.Files.Lease(self.changed)
+	if err != nil {
+		return err
+	}
+	kept := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.leaseGen != gen || len(self.views) == 0 || self.release != nil {
+			return false
+		}
+		self.release = release
+		return true
+	}()
+	if !kept {
+		// the views closed, or another lease was taken, meanwhile
+		release()
+	}
+	return nil
+}
+
+// Calls every open view's callback, off every lock.
+func (self *ListenersViewer) changed() {
+	callbacks := func() []func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		callbacks := []func(){}
+		for _, callback := range self.views {
+			callbacks = append(callbacks, callback)
+		}
+		return callbacks
+	}()
+	for _, callback := range callbacks {
+		callback()
+	}
+}
+
+// Takes a live ask's answer from host (LSTN-M13-12, §26.8's live ask): its list as it would publish it, which stands as
+// the host's newest at the viewer's time, and its own view, which only the host's person's devices and a tagged host's
+// sponsor are given. The answer came on the pair's control-class contract from the host itself, so it needs no
+// signer's check; a file that does not parse for the host is refused.
+func (self *ListenersViewer) TakeLive(hostId Id, result *protocol.ListenersResult) error {
+	file, err := ParseListenersFile(result.GetFile(), hostId, self.settings)
+	if err != nil {
+		return err
+	}
+	own := []*protocol.ListenersEntry{}
+	for _, entry := range result.GetOwnViewEntries() {
+		if entry.GetOwnView() == protocol.ListenersOwnView_LISTENERS_OWN_VIEW_UNSPECIFIED {
+			continue
+		}
+		cleaned := proto.Clone(entry).(*protocol.ListenersEntry)
+		cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount)
+		own = append(own, cleaned)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.live[hostId] = &listenersLive{file: file, own: own, at: self.clock.Now()}
+	return nil
+}
+
+// Raises listeners_alarm once for a path, version and reason: again only for another version than the last alarmed.
+func (self *ListenersViewer) alarm(repoId Id, sidecarId Id, version uint64, reason SidecarListenersAlarm) {
+	key := listenersAlarmKey{sidecarId: sidecarId, reason: reason}
+	first := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if alarmed, ok := self.alarmed[key]; ok && alarmed == version {
+			return false
+		}
+		self.alarmed[key] = version
+		return true
+	}()
+	if !first {
+		return
+	}
+	self.log.Warningf("[listeners] a device's list was ignored: %s", reason)
+	if self.args.Emit != nil {
+		alarmRepoId, alarmSidecarId := repoId, sidecarId
+		self.args.Emit(SidecarEvent{Kind: SidecarEventListenersAlarm, SidecarId: &alarmSidecarId, RepoId: &alarmRepoId,
+			Path: ListenersFilePath(sidecarId), ListenersAlarm: reason})
+	}
+}
+
+// The network's lists now (the file's comment): the config, every file, the takes, the join, the groups and the badges.
+// One at a time.
+func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
+	viewerId, ok := self.args.ViewerId()
+	if !ok {
+		return nil, ErrSidecarNoIdentity
+	}
+	self.listLock.Lock()
+	defer self.listLock.Unlock()
+	if err := self.lease(); err != nil && !errors.Is(err, ErrListenersRepoNoState) {
+		self.log.Warningf("[listeners] the view's lease was not taken; it is tried again at the next list")
+	}
+	ctx, cancel := context.WithTimeout(ctx, self.settings.ViewReadTimeout)
+	defer cancel()
+	config, err := self.args.Network.Config(ctx, viewerId)
+	if err != nil {
+		return nil, err
+	}
+	devices := map[Id]*ListenersViewDevice{}
+	for _, device := range config.Devices {
+		devices[device.SidecarId] = device
+	}
+	known := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		known := []Id{}
+		for sidecarId := range self.taken {
+			known = append(known, sidecarId)
+		}
+		slices.SortFunc(known, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
+		return known
+	}()
+	repoId, reads, err := self.args.Files.Read(ctx, known)
+	repoStands := true
+	switch {
+	case errors.Is(err, ErrListenersRepoNoState):
+		repoStands, reads = false, nil
+	case err != nil:
+		return nil, err
+	}
+	self.take(repoId, reads, devices)
+
+	var own *ListenersOwnList
+	if self.args.Own != nil {
+		if held, err := self.args.Own(ctx); err == nil {
+			own = held
+		}
+	}
+	var reach ListenersReachFunction
+	if self.args.Reach != nil {
+		reach = self.args.Reach()
+	}
+	overlay := self.args.Overlay != nil && self.args.Overlay()
+	now := self.clock.Now()
+	taken, live := func() (map[Id]*listenersTaken, map[Id]*listenersLive) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		taken := map[Id]*listenersTaken{}
+		for sidecarId, held := range self.taken {
+			taken[sidecarId] = held
+		}
+		live := map[Id]*listenersLive{}
+		for sidecarId, held := range self.live {
+			live[sidecarId] = held
+		}
+		return taken, live
+	}()
+	view := &ListenersView{At: now, RepoStands: repoStands, Devices: []*ListenersDeviceView{}}
+	for _, device := range config.Devices {
+		deviceView := &ListenersDeviceView{
+			SidecarId:   device.SidecarId,
+			ClientName:  device.ClientName,
+			PrivateName: device.PrivateName,
+			MemberId:    device.MemberId,
+			TagIds:      slices.Clone(device.TagIds),
+			Group:       listenersGroupOf(device, viewerId, config.ViewerMemberId),
+			Suspended:   device.Suspended,
+			Address:     device.Address,
+			Entries:     []*ListenersEntryView{},
+		}
+		if device.SidecarId == viewerId && own != nil {
+			self.ownDeviceView(deviceView, own, config.Zone, now)
+		} else {
+			self.deviceView(deviceView, device, taken[device.SidecarId], live[device.SidecarId], viewerId, config, reach, overlay, now)
+		}
+		view.Devices = append(view.Devices, deviceView)
+	}
+	listenersSortDevices(view.Devices)
+	return view, nil
+}
+
+// Takes what a read found (the file's take row), under no lock but its own.
+func (self *ListenersViewer) take(repoId Id, reads []*ListenersFileRead, devices map[Id]*ListenersViewDevice) {
+	seen := map[Id]bool{}
+	for _, read := range reads {
+		seen[read.SidecarId] = true
+		device := devices[read.SidecarId]
+		standing := device != nil && !device.Suspended
+		if read.Kept {
+			continue
+		}
+		if read.Refused {
+			self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmFile)
+			continue
+		}
+		if read.Removed {
+			if read.Signer != read.SidecarId && standing {
+				self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmDelete)
+				continue
+			}
+			self.forget(read.SidecarId)
+			continue
+		}
+		switch {
+		case read.Signer != read.SidecarId:
+			self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmSigner)
+			continue
+		case !standing:
+			// a writer that no longer stands lists nothing, whatever it wrote before
+			self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmWriter)
+			self.forget(read.SidecarId)
+			continue
+		}
+		file, err := ParseListenersFile(read.Data, read.SidecarId, self.settings)
+		if err != nil {
+			self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmFile)
+			continue
+		}
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.taken[read.SidecarId] = &listenersTaken{file: file, version: read.Version}
+		}()
+	}
+	// a file gone with no removal read, its repo's or its life's, leaves no list
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for sidecarId := range self.taken {
+			if !seen[sidecarId] {
+				delete(self.taken, sidecarId)
+			}
+		}
+	}()
+}
+
+// Forgets a device's list.
+func (self *ListenersViewer) forget(sidecarId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.taken, sidecarId)
+}
+
+// This device's view, from its own list (the file's own row): every entry its list holds, listed or hidden or in its
+// own view, with this device's own badges, at the view's time.
+func (self *ListenersViewer) ownDeviceView(deviceView *ListenersDeviceView, own *ListenersOwnList, zone string, now time.Time) {
+	deviceView.Listed, deviceView.Updated = true, now
+	deviceView.Withheld = own.Withheld
+	deviceView.Truncated = own.File.GetTruncated()
+	for _, entry := range own.File.GetEntries() {
+		entryView := self.entryView(entry, deviceView, zone)
+		entryView.Badge = ListenersOwnBadgeOf(entryView.Entry)
+		deviceView.Entries = append(deviceView.Entries, entryView)
+	}
+	for _, entry := range own.Own {
+		entryView := self.entryView(entry, deviceView, zone)
+		entryView.Badge = ListenersOwnBadgeOf(entryView.Entry)
+		deviceView.Entries = append(deviceView.Entries, entryView)
+	}
+}
+
+// Another device's view, from the list taken for it or its live answer, with its age and each entry's badge.
+func (self *ListenersViewer) deviceView(deviceView *ListenersDeviceView, device *ListenersViewDevice, taken *listenersTaken, live *listenersLive,
+	viewerId Id, config *ListenersViewConfig, reach ListenersReachFunction, overlay bool, now time.Time) {
+	var file *protocol.ListenersFile
+	var own []*protocol.ListenersEntry
+	var liveAt time.Time
+	if taken != nil {
+		file = taken.file
+	}
+	if live != nil {
+		liveAt = live.at
+		if file == nil || file.GetUpdated() < live.file.GetUpdated() {
+			file = live.file
+		}
+		own = live.own
+	}
+	if device.Suspended {
+		// a suspended writer's files are ignored (take), and a live answer from it stands for nothing either
+		return
+	}
+	if file == nil {
+		deviceView.Badge = ListenersBadge{Kind: ListenersBadgeWaiting}
+		return
+	}
+	deviceView.Listed = true
+	deviceView.Updated = time.UnixMilli(file.GetUpdated())
+	deviceView.Age = max(now.Sub(deviceView.Updated), 0)
+	deviceView.Withheld = file.GetWithheld()
+	deviceView.Truncated = file.GetTruncated()
+	offline := self.settings.OfflineAge < deviceView.Age && (liveAt.IsZero() || self.settings.OfflineAge < now.Sub(liveAt))
+	switch deviceView.Withheld {
+	case protocol.ListenersWithheld_LISTENERS_WITHHELD_DISCLOSURE, protocol.ListenersWithheld_LISTENERS_WITHHELD_DEVICE,
+		protocol.ListenersWithheld_LISTENERS_WITHHELD_NETWORK_ACK:
+		deviceView.Badge = ListenersBadge{Kind: ListenersBadgeWaiting, Waiting: deviceView.Withheld}
+	}
+	if offline {
+		deviceView.Badge = ListenersBadge{Kind: ListenersBadgeOffline}
+	}
+	listed := ListenersListedSetOf(file, nil)
+	for _, entry := range file.GetEntries() {
+		entryView := self.entryView(entry, deviceView, config.Zone)
+		entryView.Badge = ListenersBadgeOf(&ListenersBadgeQuestion{
+			Entry:   entryView.Entry,
+			HostId:  device.SidecarId,
+			Address: device.Address,
+			Offline: offline,
+			Overlay: overlay,
+			State:   device.State,
+			Listed:  listed,
+			Viewer:  viewerId,
+			Now:     now,
+			Reach:   reach,
+			Policy:  config.Policy,
+		})
+		deviceView.Entries = append(deviceView.Entries, entryView)
+	}
+	for _, entry := range own {
+		entryView := self.entryView(entry, deviceView, config.Zone)
+		entryView.Badge = ListenersOwnBadgeOf(entryView.Entry)
+		deviceView.Entries = append(deviceView.Entries, entryView)
+	}
+}
+
+// An entry's view: its description cleaned again, its endpoint and private name's form (the badge is the caller's).
+func (self *ListenersViewer) entryView(entry *protocol.ListenersEntry, deviceView *ListenersDeviceView, zone string) *ListenersEntryView {
+	cleaned := proto.Clone(entry).(*protocol.ListenersEntry)
+	cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount)
+	entryView := &ListenersEntryView{Entry: cleaned}
+	port := strconv.FormatUint(uint64(cleaned.GetPort()), 10)
+	switch {
+	case cleaned.GetOwnView() != protocol.ListenersOwnView_LISTENERS_OWN_VIEW_UNSPECIFIED:
+		if bind, err := netip.ParseAddr(cleaned.GetBind()); err == nil && 0 < cleaned.GetPort() && cleaned.GetPort() <= 0xffff {
+			entryView.Endpoint = netip.AddrPortFrom(bind, uint16(cleaned.GetPort())).String()
+		}
+	case cleaned.GetKind() == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_SOCK:
+		if label, _, found := strings.Cut(zone, "."); found && label != "" {
+			entryView.Endpoint = "sock:" + label + ":" + cleaned.GetName()
+		} else {
+			entryView.Endpoint = "sock:" + cleaned.GetName()
+		}
+	case cleaned.GetKind() == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_TLS:
+		switch name := cleaned.GetName(); {
+		case zone == "":
+		case name == "@":
+			entryView.Endpoint = zone + ":" + port
+		default:
+			entryView.Endpoint = name + "." + zone + ":" + port
+		}
+	case cleaned.GetKind() == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_FORWARD && cleaned.GetBind() == "":
+		// a forward that binds narrower than every interface is reached on its host alone (§26.4's forward row)
+	default:
+		if deviceView.Address.IsValid() && 0 < cleaned.GetPort() && cleaned.GetPort() <= 0xffff {
+			entryView.Endpoint = netip.AddrPortFrom(deviceView.Address, uint16(cleaned.GetPort())).String()
+		}
+		if deviceView.PrivateName != "" {
+			entryView.Named = deviceView.PrivateName + ":" + port
+		}
+	}
+	return entryView
+}
+
+// The group a device shows in (the file's group row).
+func listenersGroupOf(device *ListenersViewDevice, viewerId Id, viewerMemberId Id) ListenersDeviceGroup {
+	switch {
+	case device.SidecarId == viewerId:
+		return ListenersGroupThisDevice
+	case 0 < len(device.TagIds) || device.MemberId == (Id{}):
+		return ListenersGroupTagged
+	case viewerMemberId != (Id{}) && device.MemberId == viewerMemberId:
+		return ListenersGroupOwn
+	}
+	return ListenersGroupMember
+}
+
+// The groups' order (the file's group row).
+var listenersGroupOrder = map[ListenersDeviceGroup]int{
+	ListenersGroupThisDevice: 0,
+	ListenersGroupOwn:        1,
+	ListenersGroupMember:     2,
+	ListenersGroupTagged:     3,
+}
+
+// Sorts devices into the file's group order: by group, a member's by member, then by client name and id.
+func listenersSortDevices(devices []*ListenersDeviceView) {
+	slices.SortStableFunc(devices, func(a *ListenersDeviceView, b *ListenersDeviceView) int {
+		if order := listenersGroupOrder[a.Group] - listenersGroupOrder[b.Group]; order != 0 {
+			return order
+		}
+		if a.Group == ListenersGroupMember {
+			if order := bytes.Compare(a.MemberId[:], b.MemberId[:]); order != 0 {
+				return order
+			}
+		}
+		return cmp.Or(strings.Compare(a.ClientName, b.ClientName), bytes.Compare(a.SidecarId[:], b.SidecarId[:]))
+	})
+}
+
+// ListenersViewNetwork over a Sidecar's standing config: its follower's state and head, the head's client names and
+// each standing sidecar's state as this viewer compiles it, its own subject's rows alone (BridgeCompileLocal.Sources).
+type listenersSidecarViewNetwork struct {
+	sidecar *Sidecar
+}
+
+// See ListenersViewNetwork.
+func (self *listenersSidecarViewNetwork) Config(ctx context.Context, viewerId Id) (*ListenersViewConfig, error) {
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil || follower.Client() == nil {
+		return nil, ErrListenersNoState
+	}
+	state := follower.Client().State()
+	if state == nil || state.Base() == nil {
+		return nil, ErrListenersNoState
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrListenersNoState, err)
+	}
+	// the implicit listeners rule admits under the network's acknowledgment alone, which each host's compile below
+	// holds it to as the host's own does
+	networkAck := self.sidecar.ListenersNetworkAck(ctx)
+	config := &ListenersViewConfig{
+		Zone:    listenersSidecarZone(self.sidecar),
+		Devices: []*ListenersViewDevice{},
+		Policy:  &listenersAclBadgePolicy{acl: acl, state: state, viewer: viewerId, networkAck: networkAck},
+	}
+	if row := state.SidecarRow(viewerId); row != nil && len(row.GetTagIds()) == 0 {
+		config.ViewerMemberId, _ = IdFromBytes(row.GetMemberId())
+	}
+	base := state.Base()
+	var view BridgeConfigView
+	var labels map[Id]string
+	if heads := follower.Heads(); heads != nil {
+		head, err := heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+		if err != nil {
+			return nil, err
+		}
+		if view, err = NewBridgeConfigView(state, head, follower.AclLocal(), follower.RepoKeyAt, nil); err != nil {
+			return nil, err
+		}
+		if table, err := head.Names(); err == nil {
+			rows := []*bridge.SidecarRow{}
+			for _, sidecarId := range state.SidecarIds() {
+				rows = append(rows, state.SidecarRow(sidecarId))
+			}
+			labels, _ = ConfigNames(table, rows, nil)
+		}
+	}
+	for _, sidecarId := range state.SidecarIds() {
+		row, standing := state.standingSidecar(sidecarId, state.TimeMs())
+		if !standing {
+			continue
+		}
+		device := &ListenersViewDevice{
+			SidecarId:  sidecarId,
+			ClientName: labels[sidecarId],
+			Ephemeral:  row.GetEphemeral(),
+			Suspended:  state.Suspended(sidecarId),
+		}
+		if device.ClientName != "" && config.Zone != "" {
+			device.PrivateName = device.ClientName + "." + config.Zone
+		}
+		for _, tagIdBytes := range row.GetTagIds() {
+			if tagId, err := IdFromBytes(tagIdBytes); err == nil {
+				device.TagIds = append(device.TagIds, tagId)
+			}
+		}
+		if len(device.TagIds) == 0 {
+			device.MemberId, _ = IdFromBytes(row.GetMemberId())
+		}
+		if view != nil {
+			device.State, device.Address = listenersCompileHost(view, sidecarId, viewerId, networkAck)
+		}
+		config.Devices = append(config.Devices, device)
+	}
+	return config, nil
+}
+
+// The state the host hostId enforces as this viewer compiles it at the view's pin, its subject's rows alone, the
+// implicit listeners rule held to the network's acknowledgment as the host's compile holds it, and the host's overlay
+// address in the current block; nil and invalid where the compile refuses.
+func listenersCompileHost(view BridgeConfigView, hostId Id, viewerId Id, networkAck *BridgeListenersNetworkAck) (*bridge.BridgeState, netip.Addr) {
+	local := &BridgeCompileLocal{SidecarId: hostId, Sources: []Id{viewerId}, ListenersNetworkAck: networkAck}
+	compiled, err := CompileBridgeState(view, local, nil)
+	if err != nil || compiled == nil || compiled.State == nil {
+		return nil, netip.Addr{}
+	}
+	rules := &bridge.BridgeRules{}
+	if err := proto.Unmarshal(compiled.State.GetRules(), rules); err != nil {
+		return nil, netip.Addr{}
+	}
+	address := netip.Addr{}
+	if addresses := rules.GetAddresses(); 0 < len(addresses) {
+		address = netip.AddrFrom4([4]byte{byte(addresses[0] >> 24), byte(addresses[0] >> 16), byte(addresses[0] >> 8), byte(addresses[0])})
+	}
+	return compiled.State, address
+}
+
+// The network's name zone, <net>.<root>, as this Sidecar's bridge component answers names under it: empty where it
+// runs none, or answers none.
+func listenersSidecarZone(sidecar *Sidecar) string {
+	component := sidecar.bridgeComponent()
+	if component == nil || len(component.args.NameZones) == 0 {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(component.args.NameZones[0], "."))
+}
+
+// ListenersViewFiles over a Sidecar's evs client and standing config: the network's listeners repo as the state names
+// it, its s/ directory listed and each file read at its head, each removal from its newest life's history.
+type listenersSidecarViewFiles struct {
+	sidecar  *Sidecar
+	settings *ListenersSettings
+}
+
+// The network's listeners repo, ErrListenersRepoNoState where it holds none, or only a deleted one.
+func (self *listenersSidecarViewFiles) repo() (*EvsRepo, Id, error) {
+	client := self.sidecar.EvsClient()
+	state, _, ok := listenersSidecarState(self.sidecar)
+	if client == nil || !ok {
+		return nil, Id{}, ErrListenersRepoNoState
+	}
+	row := state.ListenersRepo()
+	if row == nil {
+		return nil, Id{}, ErrListenersRepoNoState
+	}
+	if deletion := row.GetDeletion(); deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0 {
+		return nil, Id{}, fmt.Errorf("%w: the network's listeners repo is deleted", ErrListenersRepoNoState)
+	}
+	repoId, err := IdFromBytes(row.GetRepoId())
+	if err != nil {
+		return nil, Id{}, fmt.Errorf("%w: %w", ErrListenersRepoNoState, err)
+	}
+	return client.Repo(repoId), repoId, nil
+}
+
+// See ListenersViewFiles. A path that is no sidecar's id, or no file, is no device's list; a file past
+// FileMaxByteCount reads Refused, and one that does not read now Kept.
+func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id, []*ListenersFileRead, error) {
+	repo, repoId, err := self.repo()
+	if err != nil {
+		return Id{}, nil, err
+	}
+	listing, err := repo.List(ctx, &EvsReadArgs{Path: listenersFileDirectory})
+	switch {
+	case errors.Is(err, ErrEvsPathAbsent):
+		listing = &EvsListing{}
+	case err != nil:
+		return Id{}, nil, err
+	}
+	reads := []*ListenersFileRead{}
+	listed := map[Id]bool{}
+	for _, entry := range listing.Entries {
+		if entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
+			continue
+		}
+		sidecarId, err := ParseId(string(entry.Name))
+		if err != nil || sidecarId.String() != string(entry.Name) {
+			continue
+		}
+		listed[sidecarId] = true
+		content := &listenersCappedBuffer{max: self.settings.FileMaxByteCount}
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId)}, content)
+		switch {
+		case errors.Is(err, ErrEvsPathAbsent):
+			continue
+		case content.refused:
+			reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Refused: true})
+			continue
+		case err != nil:
+			if ctx.Err() != nil {
+				return Id{}, nil, ctx.Err()
+			}
+			// a file that does not read now stands as it stood: its last list taken, if any, is kept
+			reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Kept: true})
+			continue
+		}
+		reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Data: content.Bytes(), Signer: info.SignerSidecarId, Version: info.Version})
+	}
+	for _, sidecarId := range known {
+		if _, ok := listed[sidecarId]; ok {
+			continue
+		}
+		history, err := repo.History(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), NewestLife: true})
+		if err != nil {
+			if ctx.Err() != nil {
+				return Id{}, nil, ctx.Err()
+			}
+			reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Kept: true})
+			continue
+		}
+		if len(history.Versions) == 0 || !history.Versions[0].Removed {
+			continue
+		}
+		newest := history.Versions[0]
+		reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Signer: newest.SignerSidecarId, Removed: true, Version: newest.Version})
+	}
+	return repoId, reads, nil
+}
+
+// See ListenersViewFiles.
+func (self *listenersSidecarViewFiles) Lease(changed func()) (func(), error) {
+	repo, _, err := self.repo()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), self.settings.ViewLeaseWait)
+	defer cancel()
+	subscription, err := repo.Subscribe(ctx, &EvsSubscribeArgs{
+		Paths: []string{listenersFileDirectory},
+		Changes: func(change *EvsRepoChange) {
+			// on the subscriber's goroutine, which must not block
+			go changed()
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var releaseOnce sync.Once
+	return func() { releaseOnce.Do(subscription.Close) }, nil
+}
+
+// A writer that keeps at most max bytes and refuses one past them, so a file past FileMaxByteCount is never held whole.
+type listenersCappedBuffer struct {
+	bytes.Buffer
+	max int
+	// a write past max was refused
+	refused bool
+}
+
+// See io.Writer.
+func (self *listenersCappedBuffer) Write(data []byte) (int, error) {
+	if self.max < self.Len()+len(data) {
+		self.refused = true
+		return 0, fmt.Errorf("%w: past %d bytes", ErrListenersFileInvalid, self.max)
+	}
+	return self.Buffer.Write(data)
+}
