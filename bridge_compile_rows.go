@@ -89,7 +89,7 @@ func bridgeCompileMember(row *bridge.SidecarRow) Id {
 // With no document an untagged X reaches S with no rows, which rule 4 passes, and S, untagged, reaches every X.
 func (self *bridgeCompiler) reachPass() {
 	for _, sidecarId := range self.state.SidecarIds() {
-		if sidecarId == self.self {
+		if sidecarId == self.self || (self.local.Sources != nil && !slices.Contains(self.local.Sources, sidecarId)) {
 			continue
 		}
 		row, standing := self.state.standingSidecar(sidecarId, self.t)
