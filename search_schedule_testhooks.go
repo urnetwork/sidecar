@@ -314,6 +314,10 @@ type SearchTestBulk struct {
 // shard builder under the world's pad key, and the partition's manifest naming them, in one push by writer: what a
 // merge or a roll-up leaves, written at the speed a schedule's bulk needs. The partition must be new.
 func (self *SearchTestWorld) WriteShards(ctx context.Context, writer Id, at time.Time, partition *SearchTestPartition, documents []*SearchTestDocument, bulks []*SearchTestBulk) error {
+	return self.writeShards(ctx, self.ref.store(writer), at, partition, documents, bulks)
+}
+
+func (self *SearchTestWorld) writeShards(ctx context.Context, store indexRefStore, at time.Time, partition *SearchTestPartition, documents []*SearchTestDocument, bulks []*SearchTestBulk) error {
 	if partition == nil || partition.ShardDocumentCount <= 0 {
 		return errors.New("search test world: a partition and its shard size")
 	}
@@ -411,7 +415,6 @@ func (self *SearchTestWorld) WriteShards(ctx context.Context, writer Id, at time
 		return err
 	}
 	files = append(files, &indexPushFile{path: manifestPath, plaintext: encoded})
-	store := self.ref.store(writer)
 	head, err := store.Head(ctx)
 	if err != nil {
 		return err

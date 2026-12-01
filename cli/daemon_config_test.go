@@ -61,21 +61,27 @@ func newTestUrFollowWorld(t *testing.T, networkCount int) *testUrFollowWorld {
 // Like a stock instance, with a new settings object for each device or restart.
 func newTestUrFollowWorldWithSettings(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings) *testUrFollowWorld {
 	t.Helper()
-	return newTestUrFollowWorldComposed(t, networkCount, settings, false)
+	return newTestUrFollowWorldComposed(t, networkCount, settings, false, 5*urTestTimeout)
 }
 
 // A world composed as ur daemon composes itself in full: each hosted Sidecar's follower, once it stands, has its
 // network's bridge built (cmd_daemon.go's network.start; QD-1478).
 func newTestUrFollowWorldFollowing(t *testing.T, networkCount int) *testUrFollowWorld {
 	t.Helper()
-	return newTestUrFollowWorldComposed(t, networkCount, nil, true)
+	return newTestUrFollowWorldComposed(t, networkCount, nil, true, 5*urTestTimeout)
+}
+
+// Like newTestUrFollowWorldWithSettings, with the world's context ending at timeout rather than 5*urTestTimeout.
+func newTestUrFollowWorldWithTimeout(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings, timeout time.Duration) *testUrFollowWorld {
+	t.Helper()
+	return newTestUrFollowWorldComposed(t, networkCount, settings, false, timeout)
 }
 
 // A world of networkCount networks, each hosted Sidecar's follower building its network's bridge as it stands where
-// following says.
-func newTestUrFollowWorldComposed(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings, following bool) *testUrFollowWorld {
+// following says, under a context that ends at timeout.
+func newTestUrFollowWorldComposed(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings, following bool, timeout time.Duration) *testUrFollowWorld {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)

@@ -31,6 +31,8 @@ type mailDepositTestRepos struct {
 	active     int
 	maxActive  int
 	failing    map[Id]error
+	answerLost map[Id]bool
+	commits    map[Id][]mailDepositTestCommit
 	allowed    map[Id]bool
 	known      map[Id]bool
 	gate       chan struct{}
@@ -42,6 +44,11 @@ func newMailDepositTestRepos() *mailDepositTestRepos {
 	return &mailDepositTestRepos{
 		plaintexts: map[Id][]byte{}, failing: map[Id]error{}, allowed: map[Id]bool{}, known: map[Id]bool{}, started: NewMonitorValue(0),
 	}
+}
+
+type mailDepositTestCommit struct {
+	id        EvsToken
+	plaintext []byte
 }
 
 type mailDepositTestRepo struct {
@@ -91,7 +98,14 @@ func (self *mailDepositTestRepo) Deposit(ctx context.Context, args *EvsDepositAr
 		return nil, err
 	}
 	repos.plaintexts[self.repoId] = plaintext
-	return &EvsDepositResult{EntryId: NewEvsRandomToken(), Version: 1}, nil
+	entryId := NewEvsRandomToken()
+	if repos.commits != nil {
+		repos.commits[self.repoId] = append(repos.commits[self.repoId], mailDepositTestCommit{id: entryId, plaintext: plaintext})
+	}
+	if repos.answerLost[self.repoId] {
+		return nil, context.DeadlineExceeded
+	}
+	return &EvsDepositResult{EntryId: entryId, Version: 1}, nil
 }
 
 // A depositor over repos with settings, nil taking the defaults.
@@ -221,6 +235,88 @@ func TestMailDepositorFailsTheMessageWhenAnyRepoFails(t *testing.T) {
 	}
 	if len(repos.plaintexts) != 1 {
 		t.Fatalf("%d repos took it", len(repos.plaintexts))
+	}
+}
+
+// An SMTP retry may repeat a mailbox commit whose first delivery failed as a
+// whole. A timeout known to precede that mailbox's commit leaves one copy on
+// the accepted retry. Each recorded copy carries the reception snapshot.
+func TestMailDepositorRetryKeepsCommittedMailboxes(t *testing.T) {
+	type firstOutcome int
+	const (
+		commits firstOutcome = iota
+		timesOutBeforeCommit
+		timesOutAfterCommit
+	)
+	for _, c := range []struct {
+		name  string
+		first [2]firstOutcome
+	}{
+		{"before both commits", [2]firstOutcome{timesOutBeforeCommit, timesOutBeforeCommit}},
+		{"after one mailbox commits", [2]firstOutcome{commits, timesOutBeforeCommit}},
+		{"the second mailbox commits before its answer is lost", [2]firstOutcome{commits, timesOutAfterCommit}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repos := newMailDepositTestRepos()
+			repos.commits = map[Id][]mailDepositTestCommit{}
+			repos.answerLost = map[Id]bool{}
+			mailboxIds := [2]Id{NewId(), NewId()}
+			recipients := [2]string{testMailSessionAlice, testMailSessionBob}
+			targets := make([]*MailDepositTarget, len(mailboxIds))
+			for i, mailbox := range mailboxIds {
+				targets[i] = &MailDepositTarget{RepoId: mailbox, Recipients: []string{recipients[i]}}
+				switch c.first[i] {
+				case timesOutBeforeCommit:
+					repos.failing[mailbox] = context.DeadlineExceeded
+				case timesOutAfterCommit:
+					repos.answerLost[mailbox] = true
+				}
+			}
+			message := testMailSessionMessage("durable partial outcome")
+			original := testMailIngestTrailer(testMailSessionReceiverId, message)
+			deposit := func() error {
+				// A new receiver instance on the same durable mailbox fixture.
+				return newMailDepositTestDepositor(repos, nil).Deposit(t.Context(), &MailDepositInput{
+					Spool: newMailDepositTestSpool(t, message), Targets: targets,
+					Ingress: original.GetIngress(), Evidence: original.GetEvidence(),
+				})
+			}
+			if err := deposit(); !errors.Is(err, ErrMailDepositFailed) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("first delivery: %v", err)
+			}
+			for i, mailbox := range mailboxIds {
+				want := 1
+				if c.first[i] == timesOutBeforeCommit {
+					want = 0
+				}
+				if got := len(repos.commits[mailbox]); got != want {
+					t.Fatalf("first delivery left %d commits for mailbox %d, want %d", got, i, want)
+				}
+			}
+			clear(repos.failing)
+			clear(repos.answerLost)
+			if err := deposit(); err != nil {
+				t.Fatalf("accepted retry: %v", err)
+			}
+			for i, mailbox := range mailboxIds {
+				writes := repos.commits[mailbox]
+				if len(writes) < 1 || len(writes) > 2 || c.first[i] == timesOutBeforeCommit && len(writes) != 1 {
+					t.Fatalf("after the accepted retry, mailbox %d has %d commits", i, len(writes))
+				}
+				seen := map[EvsToken]bool{}
+				for _, write := range writes {
+					if seen[write.id] {
+						t.Fatalf("mailbox %d reused a committed entry id", i)
+					}
+					seen[write.id] = true
+					payload, trailer, err := mailSplitDeposit(write.plaintext, DefaultMailIngestSettings().TrailerMaxByteCount)
+					if err != nil || !bytes.Equal(payload, message) || !proto.Equal(trailer.GetEvidence(), original.GetEvidence()) ||
+						!slices.Equal(trailer.GetRecipients(), []string{recipients[i]}) {
+						t.Fatalf("mailbox %d's sealed copy changed its body, recipient or reception snapshot: %v", i, err)
+					}
+				}
+			}
+		})
 	}
 }
 
