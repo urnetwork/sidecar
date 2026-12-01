@@ -227,6 +227,10 @@ type AgentsToolsArgs struct {
 	Client func() (*AgentsClient, error)
 	// The agents repo's search index, agent_find's (AgentFindArgs.Index); nil ranks by the scan alone.
 	Index func(ctx context.Context, repoId Id, task string) ([]string, error)
+	// What a send into one of the member's enclaves reaches, as ENC's settings and LSTN's dial answer give it
+	// (agents_enclave.go's reach row, SKILL-M14-01); nil, or an error, reads the enclave as reaching out, its field 42
+	// unknown.
+	EnclaveReach func(ctx context.Context, enclave *AgentsEnclave) (*AgentsEnclaveReach, error)
 }
 
 // The tools over one network's agents client: see the file header.
@@ -774,31 +778,55 @@ func agentsSetRecipient(place *agentsPlace, send *AgentSendArgs, target *agentsR
 	send.To, send.ToAddress = "", &address
 }
 
-// Whether a tainted run's send to name is outward (§7.8's kind 24, HarnessSendIsOutward): the person's me and an
-// agent on an untagged consented device of the member are local; an agent on a tagged sidecar (the member's enclave
-// or cloud agent), whose egress this build cannot read, reaches out.
-func (self *AgentsTools) sendOutward(ctx context.Context, client *AgentsClient, tainted bool, name AgentName) (bool, error) {
-	if !tainted {
-		return false, nil
+// What a send to one of the member's agents reaches: its target for kind 24's rule (HarnessSendIsOutward), the
+// enclave's reach where its card names an incarnation of the member's own enclave, and the receiving sidecar field 29
+// names, zero for the person's me.
+type agentsSendReach struct {
+	target   *HarnessSendTarget
+	enclave  *AgentsEnclaveReach
+	receiver Id
+}
+
+// card's agent as a send's target (§7.8): the person's me and an agent on an untagged consented device of the member are
+// local; one on an incarnation of the member's own enclave reaches out as ENC's settings give its egress and LSTN its
+// dial rule (AgentsToolsArgs.EnclaveReach), reaching out where none is wired; one on another member's enclave, or on any
+// other tagged sidecar of the member (a cloud agent), whose egress no setting gives, reaches out.
+func (self *AgentsTools) sendReach(ctx context.Context, place *agentsPlace, card *AgentCard) *agentsSendReach {
+	if card.Person() {
+		return &agentsSendReach{target: &HarnessSendTarget{Kind: HarnessSendLocalAgent}}
 	}
+	reach := &agentsSendReach{receiver: card.SidecarId}
+	enclave, found := place.authority.EnclaveOf(card.SidecarId)
+	switch {
+	case place.authority.UntaggedConsented(card.SidecarId, place.memberId):
+		reach.target = &HarnessSendTarget{Kind: HarnessSendLocalAgent}
+	case found && enclave.SponsorId == place.memberId:
+		reach.enclave = &AgentsEnclaveReach{}
+		if self.args.EnclaveReach != nil {
+			if enclaveReach, err := self.args.EnclaveReach(ctx, enclave); err == nil && enclaveReach != nil {
+				reach.enclave = enclaveReach
+			}
+		}
+		reach.target = &HarnessSendTarget{Kind: HarnessSendEnclave, EnclaveEgress: reach.enclave.Egress, DialsServices: reach.enclave.DialsServices}
+	case found:
+		reach.target = &HarnessSendTarget{Kind: HarnessSendMemberEnclave}
+	default:
+		reach.target = &HarnessSendTarget{Kind: HarnessSendEnclave}
+	}
+	return reach
+}
+
+// The reach of a send to the member's agent at name, by its card.
+func (self *AgentsTools) sendReachOf(ctx context.Context, client *AgentsClient, name AgentName) (*agentsSendReach, error) {
 	view, err := client.Card(ctx, name)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	place, err := client.placeWithRepo()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return HarnessSendIsOutward(tainted, agentsSendTarget(place, view.Card)), nil
-}
-
-// A card's agent as a send's target.
-func agentsSendTarget(place *agentsPlace, card *AgentCard) *HarnessSendTarget {
-	if card.Person() || place.authority.UntaggedConsented(card.SidecarId, place.memberId) {
-		return &HarnessSendTarget{Kind: HarnessSendLocalAgent}
-	}
-	// a tagged sidecar of the member: its egress is ENC's to give (M14), so it reads as reaching out
-	return &HarnessSendTarget{Kind: HarnessSendEnclave}
+	return self.sendReach(ctx, place, view.Card), nil
 }
 
 // Whether a tainted run's message to every agent is outward: any of the member's agents a target reaching out.
@@ -815,7 +843,7 @@ func (self *AgentsTools) broadcastOutward(ctx context.Context, client *AgentsCli
 		return false, err
 	}
 	for _, view := range views {
-		if HarnessSendIsOutward(tainted, agentsSendTarget(place, view.Card)) {
+		if HarnessSendIsOutward(tainted, self.sendReach(ctx, place, view.Card).target) {
 			return true, nil
 		}
 	}
@@ -829,9 +857,21 @@ type agentsToolSend struct {
 	send    *AgentSendArgs
 	all     bool
 	outward bool
-	// the receiving sidecar where the replied message's provenance shows it
+	// the receiving sidecar where the replied message's provenance or the recipient's card shows it
 	receiver Id
-	tool     string
+	// the enclave the recipient runs in, where it is one of the member's own
+	enclave *AgentsEnclaveReach
+	tool    string
+}
+
+// Takes reach as the send's: its target's outward rule from a tainted run, its receiver where none is known yet, and its
+// enclave's fields.
+func (self *agentsToolSend) reach(reach *agentsSendReach, tainted bool) {
+	self.outward = self.outward || HarnessSendIsOutward(tainted, reach.target)
+	if self.receiver == (Id{}) {
+		self.receiver = reach.receiver
+	}
+	self.enclave = reach.enclave
 }
 
 // agent_send's arguments resolved (see agent_send).
@@ -925,17 +965,17 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		// another member's agent: kind 24 from a tainted run, whatever it runs on (§7.8)
 		resolved.outward = resolved.outward || HarnessSendIsOutward(tainted, &HarnessSendTarget{Kind: HarnessSendMemberAgent})
 	case send.ToAddress != nil:
-		outward, err := self.sendOutward(ctx, client, tainted, send.ToAddress.Name)
+		reach, err := self.sendReachOf(ctx, client, send.ToAddress.Name)
 		if err != nil {
 			return nil, err
 		}
-		resolved.outward = resolved.outward || outward
+		resolved.reach(reach, tainted)
 	default:
-		outward, err := self.sendOutward(ctx, client, tainted, send.To)
+		reach, err := self.sendReachOf(ctx, client, send.To)
 		if err != nil {
 			return nil, err
 		}
-		resolved.outward = resolved.outward || outward
+		resolved.reach(reach, tainted)
 	}
 	return resolved, nil
 }
@@ -964,6 +1004,10 @@ func (self *AgentsTools) deliverSend(ctx context.Context, caller *AgentsToolCall
 // The kind-24 use of a resolved send.
 func (self *agentsToolSend) taintedArgs(caller *AgentsToolCaller) *AgentTaintedSendArgs {
 	args := &AgentTaintedSendArgs{Send: self.send, All: self.all, Tool: self.tool, ReceiverSidecarId: self.receiver}
+	if enclave := self.enclave; enclave != nil && enclave.Fields != nil && len(enclave.Fields.GetEnclaveId()) == recordIdByteCount {
+		// into one of the member's enclaves: its fields and mode, as ENC's settings give them (field 42, field 39)
+		args.Enclave, args.EgressMode = enclave.Fields, enclave.EgressMode
+	}
 	if caller.TaintReasons != nil {
 		args.TaintReasons = caller.TaintReasons()
 	}
@@ -1665,14 +1709,18 @@ type AgentsHarnessSkillArgs struct {
 	// The most agents whose names and models the skill keeps for a child's parent and a card's model: nil takes
 	// SkillSettings.CardListMaxCount.
 	Settings *SkillSettings
+	// Whether a rule lets this Harness's enclave manage another enclave (Q-HARN-9, QD-1323): its agents get the skill's
+	// managing lines too (SkillProfileForHarness). Nil reads no.
+	ManagesEnclaves func() bool
 }
 
 // The recURd skill as the Harness uses it (HarnessSkill): see the file header. Safe for concurrent use.
 type AgentsHarnessSkill struct {
-	client   func() (*AgentsClient, error)
-	tools    *AgentsTools
-	harness  string
-	settings *SkillSettings
+	client          func() (*AgentsClient, error)
+	tools           *AgentsTools
+	harness         string
+	settings        *SkillSettings
+	managesEnclaves func() bool
 
 	stateLock sync.Mutex
 	// each Harness agent's registered name and model, oldest first, at most CardListMaxCount
@@ -1690,18 +1738,17 @@ func NewAgentsHarnessSkill(args *AgentsHarnessSkillArgs) *AgentsHarnessSkill {
 		settings = DefaultSkillSettings()
 	}
 	return &AgentsHarnessSkill{client: args.Client, tools: args.Tools, harness: args.Harness, settings: settings,
-		agentNames: map[Id]AgentName{}, agentModels: map[Id]string{}}
+		managesEnclaves: args.ManagesEnclaves, agentNames: map[Id]AgentName{}, agentModels: map[Id]string{}}
 }
 
-// The skill's text for profile (§20.9): the local Harness's rendering, or an enclave's.
+// The skill's text for profile (§20.9): the local Harness's rendering, or an enclave's, with the managing lines where a
+// rule lets the enclave manage another (SkillProfileForHarness).
 func (self *AgentsHarnessSkill) Text(profile HarnessProfile) (string, error) {
-	switch profile {
-	case HarnessProfileLocal:
-		return SkillText(SkillProfileLocal)
-	case HarnessProfileEnclave:
-		return SkillText(SkillProfileEnclave)
+	skillProfile, err := SkillProfileForHarness(profile, self.managesEnclaves != nil && self.managesEnclaves())
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("%w: %q", ErrSkillProfileUnknown, profile)
+	return SkillText(skillProfile)
 }
 
 // Registers the agent at its start (§20.5's steps 1 to 3): the launch's name or one derived, its card's harness and

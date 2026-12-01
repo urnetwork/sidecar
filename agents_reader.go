@@ -20,8 +20,9 @@
 // versions, is withheld (ErrAgentCardWithheld), never judged from part of it.
 //
 // The taken version's push provenance rides with the card (AgentCardRead.Provenance): what §20.6's stubs judge its
-// text's trust by (SKILL-M11-03). An enclave's agents' cards, whose writer is an incarnation carrying the enclave's
-// tags, wait for the enclaves feature (M14): such a writer is no member device here, so its versions are passed over.
+// text's trust by (SKILL-M11-03). An enclave's agents' cards are held to any incarnation of that enclave, the one that
+// wrote a version revoked since or not, and a new incarnation's takeover of a card is taken as its agent's own
+// (agents_enclave.go, SKILL-M14-01); before the enclaves feature no sidecar is an incarnation, so none reads so.
 //
 // On the compute legs. Package-level functions are safe for concurrent use.
 
@@ -196,6 +197,10 @@ func agentCardWriter(authority AgentsAuthority, memberId Id, card *AgentCard, si
 	if card.Person() {
 		return card.MemberId == memberId && authority.UntaggedConsented(signer, memberId)
 	}
+	if agentsEnclaveWriterCheck(authority, memberId, card, signer) {
+		// an incarnation of the member's own enclave card's sidecar is one of (agents_enclave.go)
+		return true
+	}
 	if signer != card.SidecarId {
 		return false
 	}
@@ -258,6 +263,9 @@ func agentsReaderCheck(ctx context.Context, repo AgentsRepoAccess, authority Age
 		case agentCardSameAgent(current, card):
 			taken = agentCardWriter(authority, memberId, current, signer) ||
 				(agentCardRetiredOnly(current, card) && authority.UntaggedConsented(signer, memberId))
+		case agentsEnclaveTakeover(authority, memberId, current, card, signer):
+			// a new incarnation of the enclave takes over its agent's card (§11.7's step 8)
+			taken = true
 		case current.IsRetired():
 			// another agent takes the name once the card it replaces has been retired NameReuseAfter
 			taken = !version.Time.Before(current.Retired.Add(settings.NameReuseAfter)) && agentCardWriter(authority, memberId, card, signer)

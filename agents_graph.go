@@ -17,7 +17,12 @@
 //
 // The graph is a person's view: it feeds no model, so every agent's text is in it. A surface that may feed one (the
 // daemon's agents.graph to a caller that is no person's terminal) asks for stubs (AgentsGraphArgs.ForModel), as
-// agent_list does. An enclave's node with its agents inside it is SKILL-M14-01's.
+// agent_list does.
+//
+//	enclaves  an enclave's agents nest inside its node (§20.8; SKILL-M14-01): each card on an incarnation of the member's
+//	          own enclave names its enclave (AgentsGraphNode.Enclave), keyed by its tags (AgentsEnclave.Key), and the
+//	          enclave lists them, named with the client name the config gives its incarnation; a prompt over a
+//	          management link is a thread message, drawn as a conversation edge as any is
 //
 // On the compute legs. Safe for concurrent use.
 
@@ -53,6 +58,18 @@ type AgentsGraphArgs struct {
 // One node: an agent as the list shows it.
 type AgentsGraphNode struct {
 	*AgentListEntry
+	// The enclave it runs in, its key, where it is one of the member's own; "" for none.
+	Enclave string `json:"enclave,omitempty"`
+}
+
+// One of the member's enclaves, with its agents inside it.
+type AgentsGraphEnclave struct {
+	// AgentsEnclave.Key, which its agents' nodes name.
+	Key string `json:"key"`
+	// The client name the config gives an incarnation of it, "" for none.
+	Name string `json:"name,omitempty"`
+	// Its agents' names, sorted.
+	Agents []string `json:"agents"`
 }
 
 // One edge.
@@ -106,6 +123,8 @@ type AgentsGraph struct {
 	// Edges past the cap, and messages whose sender did not hold, counted and not drawn.
 	MoreEdges  int `json:"more_edges,omitempty"`
 	Unverified int `json:"unverified,omitempty"`
+	// The member's enclaves whose agents the graph holds, by key.
+	Enclaves []*AgentsGraphEnclave `json:"enclaves,omitempty"`
 	// The chosen agent's view, nil where none was asked.
 	Agent *AgentsGraphAgent `json:"agent,omitempty"`
 	// The graph holds an untrusted writer's text for a model: the caller's run was tainted first.
@@ -145,6 +164,9 @@ func (self *AgentsClient) Graph(ctx context.Context, args *AgentsGraphArgs) (*Ag
 	}
 	if person == "" {
 		person = AgentNameMe
+	}
+	if err := self.graphEnclaves(ctx, place, args.Retired, graph); err != nil {
+		return nil, err
 	}
 	launches := []*AgentsGraphEdge{}
 	for _, entry := range list.Agents {
@@ -202,6 +224,47 @@ func (self *AgentsClient) Graph(ctx context.Context, args *AgentsGraphArgs) (*Ag
 		graph.Agent = agent
 	}
 	return graph, nil
+}
+
+// The member's enclaves, each with its agents inside it (see the file header's enclaves row).
+func (self *AgentsClient) graphEnclaves(ctx context.Context, place *agentsPlace, retired bool, graph *AgentsGraph) error {
+	views, err := self.Cards(ctx, retired)
+	if err != nil {
+		return err
+	}
+	nodes := map[string]*AgentsGraphNode{}
+	for _, node := range graph.Nodes {
+		nodes[node.Name] = node
+	}
+	enclaves := map[string]*AgentsGraphEnclave{}
+	for _, view := range views {
+		card := view.Card
+		node := nodes[string(card.Name)]
+		if node == nil || card.Person() {
+			continue
+		}
+		enclave, found := place.authority.EnclaveOf(card.SidecarId)
+		if !found || enclave.SponsorId != place.memberId {
+			continue
+		}
+		key := enclave.Key()
+		node.Enclave = key
+		group := enclaves[key]
+		if group == nil {
+			group = &AgentsGraphEnclave{Key: key, Agents: []string{}}
+			if self.args.HostName != nil {
+				group.Name = self.args.HostName(card.SidecarId)
+			}
+			enclaves[key] = group
+			graph.Enclaves = append(graph.Enclaves, group)
+		}
+		group.Agents = append(group.Agents, string(card.Name))
+	}
+	for _, group := range graph.Enclaves {
+		slices.Sort(group.Agents)
+	}
+	slices.SortFunc(graph.Enclaves, func(a *AgentsGraphEnclave, b *AgentsGraphEnclave) int { return strings.Compare(a.Key, b.Key) })
+	return nil
 }
 
 // The conversations among the member's inboxes: an edge a thread and direction, newest first, and the chosen agent's

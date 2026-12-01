@@ -1,14 +1,40 @@
 //go:build !ios_extension && !sidecar_http
 
-// Enclaves and the agents repo (DESIGN-COMPUTE §20.4's what an enclave reaches, §11.4, §11.7's step 8, D-SKILL-10,
-// CO-43; SKILL-M14-01): an agents' enclave is one of its sponsor's devices, so its agents read and write the member's
-// agents repo as the member's other agents do, and every reader holds their paths to an incarnation of that enclave.
+// Enclaves and the agents repo (DESIGN-COMPUTE §20.4's what an enclave reaches, §20.7's managed work and trust rows,
+// §20.8's agent graph, §20.9's profiles, §11.4, §11.7's step 8, D-SKILL-10, CF-16, CO-43, Q-HARN-9, Q-HARN-10;
+// SKILL-M14-01): an agents' enclave is one of its sponsor's devices, so its agents read and write the member's agents
+// repo as the member's other agents do, and every reader holds their paths to an incarnation of that enclave.
 //
 //	identity  an enclave is its line of incarnations: each one tagged sidecar carrying capability bit 3, its admission
 //	          naming the sponsor's member_id beside the enclave's tags, tag:enclave and tag:enclave-<id> (§11.4). Its
 //	          tags are what lasts, so a reader takes an incarnation's tag ids, with its sponsor, as the enclave's
 //	          identity (AgentsEnclave), never a card's host text; before the network's enclaves feature no admission
-//	          carries bit 3 and nothing here reads as an enclave's
+//	          carries bit 3 and nothing here reads as an enclave's (AgentsAuthority.EnclaveOf)
+//	writers   a card, status or summary of an agent whose card names an incarnation of the member's own enclave is its
+//	          writer's where any incarnation of that enclave pushed it, the one that wrote it revoked since or not
+//	          (agentsEnclaveWriterCheck, which agentCardWriter reads); a new incarnation takes over its enclave's
+//	          agents' cards (§11.7's step 8, AgentsClient.TakeOverEnclaveCards): a version naming the new incarnation
+//	          and the agent id it keeps for the name, everything else kept, pushed by that incarnation, follows the
+//	          card it replaces (agentsEnclaveTakeover). A tagged sidecar's version anywhere else, another agent's card,
+//	          status or summary, stays passed over and alarmed as the readers do (agents_reader.go, agents_status.go,
+//	          agents_summary.go)
+//	trust     an untainted run in the member's own agents' enclave reads as §20.7's (b): its message trusted
+//	          (AgentsClient.judgeWithEnclaves) and its card's, status's and summary's text trusted on IC-12's terms
+//	          (agentsTextTrusted), since that enclave's Harness keeps its runs' taint outside the agents' container
+//	          (§11.10); another member's enclave, and any tainted run there, untrusted
+//	repos     the enclave makes its agents' repos as the member's device it is (§11.4: "a repo it creates for its agents
+//	          being its sponsor's"), labeled as any agent repo (agents_register.go)
+//	reach     a send into an enclave whose egress is not none, or one a rule lets dial another device's services, is
+//	          kind 24 from a tainted run (§7.8): its egress and field 42 come from ENC's settings through
+//	          AgentsToolsArgs.EnclaveReach; where none is wired the enclave reads as reaching out and field 42 is left
+//	          out, the action naming the receiving incarnation in field 29 alone
+//	managed   a prompt over a management link is a thread message (HARN writes it through AgentsClient.Send, its
+//	          reply_to the person's me for work the person asked for); the receiver answers in that thread to its
+//	          reply_to, else to the asker (agentsReplyRecipient), and a report with no thread goes to the agent's parent,
+//	          else to its member's me (AgentsClient.ReportTo); a prompt from a run is an inside message the wake limits
+//	          count, so it never wakes the receiver past them
+//	graph     the agent graph nests an enclave's agents inside its node (AgentsGraph.Enclaves), keyed by its tags
+//	          (AgentsEnclave.Key), named with the client name the config gives its incarnation
 //
 // On the compute legs. Package-level functions are safe for concurrent use.
 
@@ -16,7 +42,13 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // An agents' enclave as a reader knows it from one incarnation's admission: see the file header.
@@ -40,10 +72,114 @@ func (self *AgentsEnclave) Same(other *AgentsEnclave) bool {
 	return true
 }
 
+// The domain of an enclave's key.
+const agentsEnclaveKeyDomain = "urnetwork-sidecar-v1/agents-enclave"
+
+// The enclave's key, the same for every incarnation: the first 16 bytes of SHA-256 of its sponsor and its sorted tags,
+// in hex, which the graph's enclave node is named by (no reader holds the enclave's own id).
+func (self *AgentsEnclave) Key() string {
+	hash := sha256.New()
+	hash.Write([]byte(agentsEnclaveKeyDomain))
+	hash.Write(self.SponsorId[:])
+	for _, tagId := range self.TagIds {
+		hash.Write(tagId[:])
+	}
+	return hex.EncodeToString(hash.Sum(nil)[:16])
+}
+
+// The enclave a sidecar's admission makes it an incarnation of: capability bit 3, a member beside its tags, revoked
+// or not, since a card a revoked incarnation wrote still names its enclave. False for any other admission.
+func agentsEnclaveOfSidecar(sidecar *AclSidecar) (*AgentsEnclave, bool) {
+	if sidecar == nil || sidecar.Row == nil || !configRowEnclave(sidecar.Row) || sidecar.MemberId == (Id{}) || len(sidecar.TagIds) == 0 {
+		return nil, false
+	}
+	tagIds := slices.Clone(sidecar.TagIds)
+	slices.SortFunc(tagIds, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
+	return &AgentsEnclave{TagIds: slices.Compact(tagIds), SponsorId: sidecar.MemberId}, true
+}
+
 // Whether signer is an incarnation of memberId's own agents' enclave.
 func agentsOwnEnclave(authority AgentsAuthority, memberId Id, signer Id) bool {
 	enclave, found := authority.EnclaveOf(signer)
 	return found && enclave.SponsorId == memberId
+}
+
+// Whether signer writes card's paths in memberId's agents repo as an incarnation of the member's own enclave card's
+// sidecar is one of (see the file header's writers row).
+func agentsEnclaveWriterCheck(authority AgentsAuthority, memberId Id, card *AgentCard, signer Id) bool {
+	if card.Person() {
+		return false
+	}
+	cardEnclave, found := authority.EnclaveOf(card.SidecarId)
+	if !found || cardEnclave.SponsorId != memberId {
+		return false
+	}
+	signerEnclave, found := authority.EnclaveOf(signer)
+	return found && cardEnclave.Same(signerEnclave)
+}
+
+// Whether next, pushed by signer, takes over current as a new incarnation of current's enclave does (§11.7's step 8):
+// the same name and member, next naming signer, both incarnations of the member's own enclave, nothing else changed but
+// the agent id signer keeps for the name.
+func agentsEnclaveTakeover(authority AgentsAuthority, memberId Id, current *AgentCard, next *AgentCard, signer Id) bool {
+	if current.Person() || next.Person() || current.Name != next.Name || next.SidecarId != signer || current.SidecarId == signer {
+		return false
+	}
+	if !agentsEnclaveWriterCheck(authority, memberId, current, signer) {
+		return false
+	}
+	kept := *next
+	kept.SidecarId, kept.AgentId = current.SidecarId, current.AgentId
+	return kept.Host == current.Host && kept.Harness == current.Harness && kept.Model == current.Model &&
+		kept.AgentRepo == current.AgentRepo && kept.Started.Equal(current.Started) && kept.Parent == current.Parent &&
+		kept.Retired.Equal(current.Retired)
+}
+
+// A new incarnation's takeover of its enclave's agents' cards (§11.7's step 8): each standing card whose sidecar is
+// another incarnation of the enclave this sidecar is one of, rewritten naming this sidecar and the agent id it keeps for
+// the name, its repo and everything else kept. Answers the names taken over; ErrAgentsNotWriter where this sidecar is no
+// incarnation of the member's own enclave. A card another write moved meanwhile is left for the next takeover.
+func (self *AgentsClient) TakeOverEnclaveCards(ctx context.Context) ([]AgentName, error) {
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return nil, err
+	}
+	own, found := place.authority.EnclaveOf(place.sidecarId)
+	if !found || own.SponsorId != place.memberId {
+		return nil, fmt.Errorf("%w: this sidecar is no incarnation of the member's enclave", ErrAgentsNotWriter)
+	}
+	views, err := self.Cards(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	taken := []AgentName{}
+	for _, view := range views {
+		card := view.Card
+		if card.Person() || card.SidecarId == place.sidecarId {
+			continue
+		}
+		enclave, found := place.authority.EnclaveOf(card.SidecarId)
+		if !found || !enclave.Same(own) {
+			continue
+		}
+		agentId, err := self.args.AgentId(string(card.Name))
+		if err != nil {
+			return taken, err
+		}
+		next := *card
+		next.SidecarId, next.AgentId = place.sidecarId, agentId
+		testHookBarrier("agents_enclave.takeover.before", string(card.Name))
+		_, err = self.writeCard(ctx, place, &next, view.Newest)
+		testHookBarrier("agents_enclave.takeover.after", string(card.Name))
+		if agentsWriteConflict(err) {
+			continue
+		}
+		if err != nil {
+			return taken, err
+		}
+		taken = append(taken, card.Name)
+	}
+	return taken, nil
 }
 
 // A message version's verdict with the member's own enclave counted (§20.7's trust row (b), IC-12, CO-43, Q-HARN-10):
@@ -67,13 +203,34 @@ func (self *AgentsClient) judgeWithEnclaves(place *agentsPlace, judge *agentMess
 	return trust
 }
 
-// The enclave a sidecar's admission makes it an incarnation of: capability bit 3, a member beside its tags, revoked
-// or not, since a card a revoked incarnation wrote still names its enclave. False for any other admission.
-func agentsEnclaveOfSidecar(sidecar *AclSidecar) (*AgentsEnclave, bool) {
-	if sidecar == nil || sidecar.Row == nil || !configRowEnclave(sidecar.Row) || sidecar.MemberId == (Id{}) || len(sidecar.TagIds) == 0 {
-		return nil, false
+// Where an agent with no thread reports (§20.7's managed work row): to its parent, where its card names one whose card
+// stands, else to its member's me; each at the address its card gives.
+func (self *AgentsClient) ReportTo(ctx context.Context, name AgentName) (*AgentAddress, error) {
+	view, err := self.Card(ctx, name)
+	if err != nil {
+		return nil, err
 	}
-	tagIds := slices.Clone(sidecar.TagIds)
-	slices.SortFunc(tagIds, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
-	return &AgentsEnclave{TagIds: slices.Compact(tagIds), SponsorId: sidecar.MemberId}, true
+	if parent := view.Card.Parent; parent != "" {
+		if address := agentsMemberAddress(ctx, self, parent); address != nil {
+			return address, nil
+		}
+	}
+	if address := agentsMemberAddress(ctx, self, agentsPersonName(ctx, self)); address != nil {
+		return address, nil
+	}
+	return nil, fmt.Errorf("%w: %s has no parent and its member no me", ErrAgentCardAbsent, name)
+}
+
+// What a send into one of the member's enclaves reaches (§7.8, §11.8, §26.7), as ENC's settings and LSTN's dial answer
+// give it: the action's field 42 and field 39, the egress mode's word, and whether a rule lets the enclave dial another
+// device's services. A field the settings do not give stays zero: an empty egress reads as reaching out.
+type AgentsEnclaveReach struct {
+	// Field 42, nil where the enclave's id is not known here.
+	Fields *protocol.EnclaveFields
+	// Field 39's value: BridgeEgressMode's auto, exits or none, or 4, direct; 0 where not known.
+	EgressMode uint32
+	// ENC's word for the egress (HarnessSendTarget.EnclaveEgress): none reaches nothing outside.
+	Egress string
+	// A rule lets the enclave dial another device's services.
+	DialsServices bool
 }
