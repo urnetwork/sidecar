@@ -4,8 +4,8 @@
 // as All inboxes, each message's landing, label, code and spam reason, a scan bound's short page and its cursor; the
 // unread counts by address and burner, cut by their bound; a person's flags written to the member's own mailbox,
 // winning over a group admin's op clocked ahead of this device's clock; a verdict taught to s/model once and its
-// labels kept to one; refusals that write nothing; and a read with its stated label and reply address. Every name is
-// synthetic.
+// labels kept to one; the archive flag's move into Archive and back (QD-1477); refusals that write nothing; and a read
+// with its stated label and reply address. Every name is synthetic.
 
 package sidecar
 
@@ -384,11 +384,12 @@ func TestMailInboxReadStatesTheLabelAndReplyFrom(t *testing.T) {
 	}
 }
 
-// Each folder word names its folder, "" the Inbox folder, and a label folder takes its label alone.
+// Each folder word names its folder, "" the Inbox folder, archive the Archive folder (QD-1477), and a label folder
+// takes its label alone.
 func TestMailInboxFolderWordsParse(t *testing.T) {
 	for word, want := range map[string]MailFolder{
 		"": MailFolderInbox, MailFolderWordInbox: MailFolderInbox, MailFolderWordSent: MailFolderSent, MailFolderWordSpam: MailFolderSpam,
-		MailFolderWordTrash: MailFolderTrash, MailFolderWordAll: MailFolderAll,
+		MailFolderWordTrash: MailFolderTrash, MailFolderWordAll: MailFolderAll, MailFolderWordArchive: MailFolderArchive,
 	} {
 		if folder, err := ParseMailFolder(word, ""); err != nil || folder != want {
 			t.Errorf("%q: %v, %v", word, folder, err)
@@ -397,11 +398,65 @@ func TestMailInboxFolderWordsParse(t *testing.T) {
 	if folder, err := ParseMailFolder(MailFolderWordLabel, "receipts"); err != nil || folder != MailFolderLabel {
 		t.Errorf("a label folder: %v, %v", folder, err)
 	}
-	// archive is refused until QD-1477's archive label lands (mail-archive-label)
-	for _, c := range [][2]string{{"archive", ""}, {MailFolderWordLabel, ""}, {MailFolderWordInbox, "receipts"}} {
+	for _, c := range [][2]string{{"archived", ""}, {MailFolderWordArchive, "receipts"}, {MailFolderWordLabel, ""}, {MailFolderWordInbox, "receipts"}} {
 		if _, err := ParseMailFolder(c[0], c[1]); !errors.Is(err, ErrMailClientInvalid) {
 			t.Errorf("%q %q: %v", c[0], c[1], err)
 		}
+	}
+}
+
+// The archive flag (QD-1477): set, a message leaves the Inbox folder and its unread count and lists in Archive as
+// archived; in trash it leaves Archive too, and out of trash it is back there; cleared, it returns to the Inbox
+// folder, the button's undo.
+func TestMailInboxArchiveFlagMovesToArchiveAndBack(t *testing.T) {
+	world, _ := newTestMailInboxWorld(t, testMailInboxEntry(1, testMailIngestRecipient, 10), testMailInboxEntry(2, testMailIngestRecipient, 20))
+	ctx := context.Background()
+	month := MailYearMonthOf(testMailIngestReceiveMillis)
+	refs := []MailMessageRef{{Month: month, Id: testMailId(1)}}
+	list := func(folder MailFolder) []*MailInboxMessage {
+		t.Helper()
+		page, err := world.client.ListSelected(ctx, nil, &MailListArgs{Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Messages
+	}
+	set := func(flags *MailInboxFlags) {
+		t.Helper()
+		if _, err := world.client.SetMessageFlags(ctx, refs, flags); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yes, no := true, false
+	set(&MailInboxFlags{Archive: &yes})
+	if ids := testMailInboxIds(list(MailFolderInbox)); !slices.Equal(ids, []string{testMailInboxIdOf(2)}) {
+		t.Errorf("the inbox after archiving %v", ids)
+	}
+	archived := list(MailFolderArchive)
+	if len(archived) != 1 || archived[0].Id != testMailInboxIdOf(1) || !archived[0].Archived || !slices.Equal(archived[0].Labels, []string{MailLabelArchive}) {
+		t.Fatalf("the archive %+v", archived)
+	}
+	unread, err := world.client.Unread(ctx)
+	if err != nil || unread.Inboxes != 1 || unread.NewestId != testMailInboxIdOf(2) {
+		t.Errorf("unread after archiving %+v, %v", unread, err)
+	}
+
+	set(&MailInboxFlags{Trash: &yes})
+	if archive, trash := list(MailFolderArchive), list(MailFolderTrash); len(archive) != 0 || len(trash) != 1 || !trash[0].Archived {
+		t.Errorf("in trash: archive %v, trash %v", testMailInboxIds(archive), testMailInboxIds(trash))
+	}
+	set(&MailInboxFlags{Trash: &no})
+	if archive := list(MailFolderArchive); !slices.Equal(testMailInboxIds(archive), []string{testMailInboxIdOf(1)}) {
+		t.Errorf("out of trash: archive %v", testMailInboxIds(archive))
+	}
+
+	set(&MailInboxFlags{Archive: &no})
+	inbox := list(MailFolderInbox)
+	if ids := testMailInboxIds(inbox); !slices.Equal(ids, []string{testMailInboxIdOf(2), testMailInboxIdOf(1)}) || inbox[1].Archived || len(inbox[1].Labels) != 0 {
+		t.Errorf("the inbox after the undo %v", ids)
+	}
+	if archive := list(MailFolderArchive); len(archive) != 0 {
+		t.Errorf("the archive after the undo %v", testMailInboxIds(archive))
 	}
 }
 
