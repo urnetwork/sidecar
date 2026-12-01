@@ -646,6 +646,7 @@ func harnessTemplateOfSeal(seal *HarnessSeal, ingest *sidecar.SidecarIngestSetti
 	template.skillEnclave = seal.SkillEnclave
 	template.supportSkill = seal.SupportSkill
 	template.gateway = seal.Gateway.clone()
+	template.mailAnswer = seal.MailAsk
 	return template
 }
 

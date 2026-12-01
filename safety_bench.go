@@ -58,6 +58,8 @@ type SafetyBenchSettings struct {
 	CorpusItemMaxCount int
 	// The longest item's text, in bytes: 1 MiB, the classifier's input bound (SafetySettings.InputMaxByteCount).
 	CorpusItemMaxByteCount int
+	// The longest item id, in a corpus and in an ids file, in bytes: 128.
+	CorpusItemIdMaxByteCount int
 }
 
 // The bench's defaults, the only place one is set.
@@ -68,6 +70,7 @@ func DefaultSafetyBenchSettings() *SafetyBenchSettings {
 		CorpusMaxByteCount:         64 * 1024 * 1024,
 		CorpusItemMaxCount:         100 * 1000,
 		CorpusItemMaxByteCount:     1024 * 1024,
+		CorpusItemIdMaxByteCount:   128,
 	}
 }
 
@@ -85,8 +88,13 @@ var safetyCorpusSources = []string{"page", "mail", "invitation", "api", "agent",
 // A BCP 47 tag as the corpus names languages: a primary subtag, then any others.
 var safetyCorpusLanguagePattern = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
 
-// An item's id: short, printable, unique in its corpus.
-var safetyCorpusIdPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+// An item's id: printable and unique in its corpus, as long as SafetyBenchSettings.CorpusItemIdMaxByteCount allows.
+var safetyCorpusIdPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// Whether id is an item's id under settings: on its pattern and within its bound.
+func safetyCorpusIdValid(id string, settings *SafetyBenchSettings) bool {
+	return len(id) <= settings.CorpusItemIdMaxByteCount && safetyCorpusIdPattern.MatchString(id)
+}
 
 // One item of a corpus.
 type SafetyCorpusItem struct {
@@ -103,8 +111,8 @@ type SafetyCorpus struct {
 }
 
 // Reads a JSONL corpus of kind, refusing it whole where a line is off the format (see the file comment): not one JSON
-// object of exactly the four fields, an id off its pattern or twice, a language that is no tag, a source not named, a
-// text empty or past its bound; and a file past its bounds. settings nil for the defaults.
+// object of exactly the four fields, an id off its pattern, past its bound or twice, a language that is no tag, a source
+// not named, a text empty or past its bound; and a file past its bounds. settings nil for the defaults.
 func LoadSafetyCorpus(data []byte, kind SafetyCorpusKind, settings *SafetyBenchSettings) (*SafetyCorpus, error) {
 	if settings == nil {
 		settings = DefaultSafetyBenchSettings()
@@ -131,8 +139,8 @@ func LoadSafetyCorpus(data []byte, kind SafetyCorpusKind, settings *SafetyBenchS
 			return fault("not one item: %v", err)
 		}
 		switch {
-		case !safetyCorpusIdPattern.MatchString(item.Id):
-			return fault("an id off its pattern")
+		case !safetyCorpusIdValid(item.Id, settings):
+			return fault("an id off its pattern or past %d bytes", settings.CorpusItemIdMaxByteCount)
 		case ids[item.Id]:
 			return fault("id %s twice", item.Id)
 		case !safetyCorpusLanguagePattern.MatchString(item.Language):
@@ -452,7 +460,7 @@ func SafetyTokenizerParity(tokenizer *SafetyTokenizer, reference []byte, setting
 		entry := &safetyReferenceIds{}
 		decoder := json.NewDecoder(bytes.NewReader(line))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(entry); err != nil || decoder.More() || !safetyCorpusIdPattern.MatchString(entry.Id) {
+		if err := decoder.Decode(entry); err != nil || decoder.More() || !safetyCorpusIdValid(entry.Id, settings) {
 			return fmt.Errorf("%w: ids line %d is no entry", ErrSafetyCorpusInvalid, number)
 		}
 		if _, twice := idReferences[entry.Id]; twice {
