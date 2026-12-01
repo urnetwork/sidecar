@@ -756,6 +756,56 @@ func TestMessagesKeepaliveIsAPingEvent(t *testing.T) {
 	testGatewayMessagesConformance(t, answer.Body.String())
 }
 
+// Claude Code's resend of a request whose connection failed, the same bytes under the same run handle, joins the call
+// that ran on: what streamed is replayed and the rest follows live as one well-formed Messages stream, one
+// message_start and one text block, with no second provider call or record (§8.5's retries table; QD-1525, since
+// ur-settings.json turns Claude Code's non-streaming fallback off). Once a caller had the answer whole, the same bytes
+// again are a new call.
+func TestMessagesCutCallResendJoinsOnce(t *testing.T) {
+	world := newTestGatewayClaudeWorld(t, nil)
+	turn := testGatewayStallingTurn("first ", "second")
+	world.router.script(turn, &testGatewayTurn{text: []string{"a new call"}})
+	world.serveAndLeave(world.caller, gatewayMessagesFront{}, testGatewayClaudeBody(true), nil, turn)
+	joined := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		joined <- world.serveAs(context.Background(), world.caller, gatewayMessagesFront{}, testGatewayClaudeBody(true), nil)
+	}()
+	close(turn.release)
+	var answer *httptest.ResponseRecorder
+	select {
+	case answer = <-joined:
+	case <-time.After(testGatewayWait):
+		t.Fatal("the join never ended")
+	}
+	if answer.Code != http.StatusOK || len(world.router.inferred()) != 1 {
+		t.Fatalf("%d calls; the join's answer: %d %s", len(world.router.inferred()), answer.Code, answer.Body.String())
+	}
+	testGatewayMessagesConformance(t, answer.Body.String())
+	text, starts, blocks := "", 0, 0
+	for _, event := range testGatewayEvents(t, answer.Body.String()) {
+		switch event.name {
+		case "message_start":
+			starts++
+		case "content_block_start":
+			blocks++
+		case "content_block_delta":
+			delta, _ := event.data["delta"].(map[string]any)
+			piece, _ := delta["text"].(string)
+			text += piece
+		}
+	}
+	if text != "first second" || starts != 1 || blocks != 1 {
+		t.Errorf("the joined stream: %q in %d blocks, %d message_starts: %s", text, blocks, starts, answer.Body.String())
+	}
+	if begins, _, _ := world.recorder.snapshot(); len(begins) != 1 {
+		t.Errorf("a join recorded: %d begins", len(begins))
+	}
+	again := world.serveAs(context.Background(), world.caller, gatewayMessagesFront{}, testGatewayClaudeBody(true), nil)
+	if len(world.router.inferred()) != 2 || !strings.Contains(again.Body.String(), "a new call") {
+		t.Errorf("a resend after the whole answer arrived: %d calls, %s", len(world.router.inferred()), again.Body.String())
+	}
+}
+
 // A synthetic PNG of width by height, gray.
 func testGatewayPng(t *testing.T, width int, height int) []byte {
 	t.Helper()
