@@ -29,7 +29,7 @@ This section owns public naming: the user root (X4), the network label (X5) and 
 
 ### 12.4 Roots: the registrable domain (X4, X17)
 
-A **root** is a user-content zone that `dns` signs and serves (`config/<env>/dns.yml`). v0's one root, `<root>` = ur.network, carries user content only (owner decisions 13, 16): burners live in network zones (owner decision 32), and recurd.dev only redirects to ur.io/recurd (§19; owner decision 15). Platform names, the report, lb and HELO hosts included (owner decision 124), live on bringyour.com; `<root>` keeps only `ns1`, `ns2` (glue), `_psl` (the PSL's proof), `canary` (12.6), `<acme_token>.acme` (certs' delegated challenge targets, one a verified custom domain, 12.8) and §14.6's `_spf`, keeping SPF checks in the signed zone.
+A **root** is a user-content zone that `dns` signs and serves (`config/<env>/dns.yml`). v0's one root, `<root>` = ur.network, carries user content only (owner decisions 13, 16): burners live in network zones (owner decision 32), and recurd.dev only redirects, to ur.io/bot (§19's W10; owner decisions 15, 844). Platform names, the report, lb and HELO hosts included (owner decision 124), live on bringyour.com; `<root>` keeps only `ns1`, `ns2` (glue), `_psl` (the PSL's proof), `canary` (12.6), `<acme_token>.acme` (certs' delegated challenge targets, one a verified custom domain, 12.8) and §14.6's `_spf`, keeping SPF checks in the signed zone.
 
 Until `<root>` is on the Public Suffix List (PSL), its networks share one site (cookies, saved logins), one reputation (§21.6), one Let's Encrypt budget and one DMARC organization ([R:ext-edge] §2.5; mmm/lag.dev/ops/psl.md:51-56). Steps (D-DNS-1):
 1. M0: renew to 2036 under registrar lock; the PSL wants over 2 years of term at listing.
@@ -481,7 +481,7 @@ On app paths C14's `LocalZone` owns the same names and answers each NODATA, sinc
 
 **Q-DNS-2.** [X5] What is a network's label? **Decided by owner 2026-11-03 (owner decision 14):** (a), opaque, random and immutable, with an opt-in alias equal to network_name (§12.5). *Residual:* none.
 
-**Q-DNS-3.** [X17] Which roots and keys does recURd use? **Decided by owner 2026-11-03 (owner decisions 15, 108):** ur.io/recurd on the main bringyour.com services, with no dedicated keys; recurd.dev redirects there (§12.4). *Residual:* none.
+**Q-DNS-3.** [X17] Which roots and keys does recURd use? **Decided by owner 2026-11-03 (owner decisions 15, 108):** ur.io/recurd on the main bringyour.com services, with no dedicated keys; recurd.dev redirects there (§12.4). **Amended by owner 2026-11-27 (owner decision 844):** recurd.dev and www.recurd.dev redirect to ur.io/bot instead; recURd keeps the main services and no dedicated keys (12.4, §19.5's W10). *Residual:* none.
 
 **Q-DNS-4.** Which providers serve `<root>`? **Decided by owner 2026-11-03 (owner decisions 69, 71):** none: a self-hosted dns edge, signed online, with two NS on separate hosts at the site (§12.6; owner decision 123). **Amended by owner 2026-11-27 (owner decision 808):** the edge role runs in connect-alt on every edge, which tells the zone's queries from WhoDis's on the same 53, and the NS are two edge addresses, ns1 the primary and ns2 the secondary, on separate hosts; a lost NS edge gives way to another edge's address and a glue change at the registrar (12.6). *Residual:* none; Q-DNS-8 placed the signing key (owner decision 809).
 

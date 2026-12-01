@@ -28,7 +28,7 @@
  {
   "family": "audit_gate",
   "file": "01-CTX.md",
-  "line": 108,
+  "line": 110,
   "col": 146,
   "match": "audited",
   "snippet": "| \"end-to-end encrypted\" (P5:928) | R-CTX-29 | claimed now, without P5:930-931's audit and reproducible builds; the security page discloses the unaudited cryptography (owner decisions 77, 99, 119) |",
@@ -39,9 +39,22 @@
   "source": "carried"
  },
  {
+  "family": "pools",
+  "file": "01-CTX.md",
+  "line": 137,
+  "col": 377,
+  "match": "pooled",
+  "snippet": "ecisions 824, 835, 842, 843; §20.4): Community, Pro and Team, with 100 MB of storage on Community and 100 GB on Pro, each paid Team seat adding Pro's caps to the team's, pooled, Team's first three seats $10 a month or $80 a year together and each further seat the same, one price in every region, seats bought up front on GitHub's model (§20.9), ",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
   "family": "decided_q_open",
   "file": "01-CTX.md",
-  "line": 139,
+  "line": 141,
   "col": 474,
   "match": "answer the v1 questions (Q-PROTO-4",
   "snippet": "1-166 (2026-11-05) add versionless objects, the encrypted search index and search in `ur` and MCP, all in v1 (R-CTX-34 to R-CTX-36); owner decisions 167-184 (2026-11-05) answer the v1 questions (Q-PROTO-4, §6; Q-ACL-11, §8; Q-KEYS-16, §10; Q-EVS-19 to Q-EVS-23, §11; Q-MCP-7 to Q-MCP-9, §16; Q-SDK-6, §18; Q-ABUSE-7, §21; Q-PHASE-9 and Q-PHASE-10, §23.12) and add a phone's ",
@@ -54,7 +67,7 @@
  {
   "family": "none_open",
   "file": "01-CTX.md",
-  "line": 139,
+  "line": 141,
   "col": 46,
   "match": "every owner question",
   "snippet": "Owner decisions 1-150 settle every X item and every owner question raised before the v1 additions, the five raised in the 2026-11-04 peer review included (owner decisions 141-145: Q-EVS-8, Q-MCP-6, Q-OPS-9, Q-KEYS-15, Q-OPS-10); that re",
@@ -67,7 +80,7 @@
  {
   "family": "decided_q_open",
   "file": "01-CTX.md",
-  "line": 169,
+  "line": 171,
   "col": 282,
   "match": "for the quick burner (Q-SDK-4",
   "snippet": " by owner decision 76):** the extension's `sidecar.wasm` (owner decision 26), in a page Worker admitted read-only and labeled as served code (§2.8 EX7; §18.8), ephemeral for the quick burner (Q-SDK-4). **Amended by owner 2026-11-25 (owner decision 794):** from M13a ur.io's page Worker is a full member device running the apps' Harness, no longer read-only. *Residual:*",
@@ -1029,7 +1042,7 @@
  {
   "family": "owner_or_peer_pending",
   "file": "07-TEAM.md",
-  "line": 248,
+  "line": 249,
   "col": 595,
   "match": "pending Owner",
   "snippet": " to its owner of record, which has no sign-in (7.5): its auth key, API key and authority notices, those of the keys a removal ends included (7.10), to each standing, not pending Owner and Admin, and its payout and subnet wallet notices and the billing and earnings mail §20.9 lists (owner decision 723) to each standing, not pending member whose role ho",
@@ -1042,7 +1055,7 @@
  {
   "family": "mib64_trigger",
   "file": "07-TEAM.md",
-  "line": 369,
+  "line": 370,
   "col": 22,
   "match": "64 MiB",
   "snippet": "  [{size_above_bytes: 64 MiB, off}]; v1, its type reserved at M2:",
@@ -1055,7 +1068,7 @@
  {
   "family": "device_cap_1000",
   "file": "07-TEAM.md",
-  "line": 414,
+  "line": 415,
   "col": 88,
   "match": "member-device cap",
   "snippet": "           §20.4's 5,000 Team admissions count member devices and agents alike, with no member-device cap",
@@ -1068,7 +1081,7 @@
  {
   "family": "mib64_trigger",
   "file": "07-TEAM.md",
-  "line": 689,
+  "line": 690,
   "col": 256,
   "match": "64 MiB",
   "snippet": "ing an honest writer gives each path it creates, existing paths keeping theirs (§11.7; owner decision 167); without the record the platform rule holds, versionless above 64 MiB of plaintext; Owners, Admins and Network admins write the record with `ur admin versioning`. The rules cover file-mode refs of every repo kind but config and mailcfg, ne",
@@ -1081,7 +1094,7 @@
  {
   "family": "window_14d_weekly",
   "file": "07-TEAM.md",
-  "line": 1499,
+  "line": 1500,
   "col": 67,
   "match": "weekly",
   "snippet": "         to the member (owner decision 126); together these hold a weekly re-enroller near 14 admitted",
@@ -1094,7 +1107,7 @@
  {
   "family": "window_14d_weekly",
   "file": "07-TEAM.md",
-  "line": 1572,
+  "line": 1573,
   "col": 118,
   "match": "14 days",
   "snippet": "**D-TEAM-1 (proposed).** P0 stage 1 refuses child and admin-refused tokens on all 37 routes before any sidecar, after 14 days log-only, confines `strict_exp` bearers to 7.4's route allowlist and closes AUTH.md:202. *Why:* owner decision 45.",
@@ -1107,7 +1120,7 @@
  {
   "family": "window_14d_weekly",
   "file": "07-TEAM.md",
-  "line": 1628,
+  "line": 1629,
   "col": 1178,
   "match": "weekly",
   "snippet": "ry admin device lists each member's page Workers but its newest for an admin to revoke (7.10's `cleanup` row). *Why:* with `self_admit` off no member device admits, so a weekly re-enroller's evicted Workers would pile up toward Team's 5,000 `config_admissions` (§20.4); a stale-removed Worker has had no leaf change for 90 days and holds no leaf ",
@@ -1120,7 +1133,7 @@
  {
   "family": "device_cap_1000",
   "file": "07-TEAM.md",
-  "line": 1702,
+  "line": 1703,
   "col": 3706,
   "match": "member-device cap",
   "snippet": "ed, consent, recovery and cascade rows, and its approval suite a cancel under §7.4's allowlist (owner decision 551); §20.4 allows Team 5,000 `config_admissions`, with no member-device cap; §2.8's api-7 shows each `IndexerSet`'s signer, subject, scope and `retire`, its services sealed, and §15.5 keeps an undesignated `tag:mail` device off the mail listener",
@@ -1146,7 +1159,7 @@
  {
   "family": "window_14d_weekly",
   "file": "08-ACL.md",
-  "line": 782,
+  "line": 784,
   "col": 117,
   "match": "7-day window",
   "snippet": "- **Invite.** `ur bridge invite` (cli/UI.md:50) files X's request with a hashed 256-bit code, `uses = --count` and a 7-day window; `accept-invite` (`:51`) files Y's, the server binds `invited_network_id`, and each activation is a delta in its network. `POST /acl/accept-invite` takes two body forms ",
@@ -1159,7 +1172,7 @@
  {
   "family": "device_cap_1000",
   "file": "08-ACL.md",
-  "line": 821,
+  "line": 823,
   "col": 11,
   "match": "1,000 member devices",
   "snippet": "| A cap of 1,000 member devices per network | config leaves only | refuses Teams past about 330 members with three devices each | rejected (owner decision 144) |",
@@ -1172,7 +1185,7 @@
  {
   "family": "device_cap_1000",
   "file": "08-ACL.md",
-  "line": 861,
+  "line": 863,
   "col": 542,
   "match": "1,000 member devices",
   "snippet": "r decisions 114, 144 and 182: agents cost no commit and read with no member device online, members accept config Adds by one function of the log, and no network stops at 1,000 member devices.",
@@ -1185,7 +1198,7 @@
  {
   "family": "pg_redis_durable",
   "file": "08-ACL.md",
-  "line": 916,
+  "line": 918,
   "col": 65,
   "match": "evs`, `gkm`, `tlsedge`, `certs`, `dns`, `smtpedge`, `mxedge`; Redis",
   "snippet": "- **Services and config:** gates in `api`/`connect`, `sockets`, `evs`, `gkm`, `tlsedge`, `certs`, `dns`, `smtpedge`, `mxedge`; Redis `{acl_<networkId>}v` (48 h after its last change), with §7.9's `{acl_<networkId>}e` read only; `config/all/pro.yml`.",
@@ -1198,7 +1211,7 @@
  {
   "family": "device_cap_1000",
   "file": "08-ACL.md",
-  "line": 928,
+  "line": 930,
   "col": 35,
   "match": "1,000 member devices",
   "snippet": "| A data repo granted to more than 1,000 member devices seats only 1,000; the rest wait keyless | Low | Medium | the preview and console name the repo; seats fill earliest-admitted first; data-repo wraps would need the owner ",
@@ -2355,7 +2368,7 @@
  {
   "family": "edge_termination",
   "file": "15-MAIL.md",
-  "line": 370,
+  "line": 378,
   "col": 2,
   "match": "Encrypt-on-receipt",
   "snippet": "| Encrypt-on-receipt (Proton, Tuta) or plaintext SMTP at the edge | every sender; filtering; a queue | plaintext at URnetwork | ruled out (owner directive 2026-11-03) |",
@@ -2368,7 +2381,7 @@
  {
   "family": "edge_termination",
   "file": "15-MAIL.md",
-  "line": 413,
+  "line": 421,
   "col": 28,
   "match": "mxedge route without terminating",
   "snippet": "**Q-MAIL-1.** [X6] How does mxedge route without terminating TLS? **Decided by owner 2026-11-03 (owner decisions 31, 34):** by SNI alone, with DANE TLSA; senders without SNI defer (15.4). *Residual:* none.",
@@ -2394,7 +2407,7 @@
  {
   "family": "mib64_trigger",
   "file": "16-MCP.md",
-  "line": 1358,
+  "line": 1359,
   "col": 62,
   "match": "64 MiB",
   "snippet": "memory                                                     <= 64 MiB decoded a daemon, <= 8 MiB a search, masks",
@@ -2407,7 +2420,7 @@
  {
   "family": "window_14d_weekly",
   "file": "16-MCP.md",
-  "line": 1501,
+  "line": 1502,
   "col": 101,
   "match": "14 days",
   "snippet": "            decision 156's general off switch for this repo; window 7 days (7-90), so latest holds 7-14 days;",
@@ -2420,7 +2433,7 @@
  {
   "family": "window_14d_weekly",
   "file": "16-MCP.md",
-  "line": 1513,
+  "line": 1514,
   "col": 12,
   "match": "weekly",
   "snippet": "roll-up     weekly, by the directory's network-scope search indexer, else the first writer after expiry (owner",
@@ -2433,7 +2446,7 @@
  {
   "family": "window_14d_weekly",
   "file": "16-MCP.md",
-  "line": 1991,
+  "line": 1992,
   "col": 14,
   "match": "7-day window",
   "snippet": "latest index (7-day window)           ~48 MB              ~190 MB               ~480 MB",
@@ -2446,7 +2459,7 @@
  {
   "family": "device_cap_1000",
   "file": "16-MCP.md",
-  "line": 2206,
+  "line": 2207,
   "col": 86,
   "match": "1,000 member devices",
   "snippet": "| Data-repo seats for the directory | no change to owner decision 144 | members past ~1,000 member devices wait keyless | not taken (owner decision 182) |",
@@ -2459,7 +2472,7 @@
  {
   "family": "decided_q_open",
   "file": "17-BRIDGE.md",
-  "line": 1098,
+  "line": 1099,
   "col": 91,
   "match": "until §22 measures; Q-BRIDGE-2",
   "snippet": "| Links, or forwarding's compile, do not fit the iOS tunnel | High | Medium | No iOS links until §22 measures; Q-BRIDGE-2's own-client links; the compile cap of owner decision 216, measured to admit about 4,300 devices' rows at the tunnel's connected baseline and 770 to 1,440 under provider",
@@ -2694,14 +2707,14 @@
   "family": "edge_termination",
   "file": "19-OPS.md",
   "line": 98,
-  "col": 386,
+  "col": 464,
   "match": "lb as an unproxied record, never through Cloudflare, which terminates",
-  "snippet": "ringyour.com (mmm/mmm/nginx/nginx.conf.j2:448-450; owner decision 15). `sidecar.ur.io`, §18.8's key origin, joins them the same way, served under a W5 certificate at the lb as an unproxied record, never through Cloudflare, which terminates https://ur.io (mmm/mmm/nginx/nginx.conf.j2:65-66): `warpctl dns` refuses it proxied, a new name starting unproxied today (warp/warpctl/dns_cloudflare.go:259-261); its va",
-  "reading": "Cloudflare terminates https://ur.io's web pages, which hold no key; the key origin is served direct (owner decision 211). No user TLS key sits at an edge, so X1's passthrough stands.",
+  "snippet": "ll answers https://ur.io/recurd (mmm/mmm/nginx/nginx.conf.j2:508-513). `sidecar.ur.io`, §18.8's key origin, joins them the same way, served under a W5 certificate at the lb as an unproxied record, never through Cloudflare, which terminates https://ur.io (mmm/mmm/nginx/nginx.conf.j2:65-66): `warpctl dns` refuses it proxied, a new name starting unproxied today (warp/warpctl/dns_cloudflare.go:259-261); its va",
+  "reading": "Cloudflare terminates https://ur.io's web pages, which hold no key; the key origin is served direct (owner decision 211). No user TLS key sits at an edge, so X1's passthrough stands. The line's change is W10's redirect target (owner decision 844).",
   "live": false,
   "gap": false,
   "stated": false,
-  "source": "hand-2026-11-10"
+  "source": "hand-2026-12-01"
  },
  {
   "family": "offsite",
@@ -3432,9 +3445,74 @@
   "source": "carried"
  },
  {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 31,
+  "col": 298,
+  "match": "pooled",
+  "snippet": "rage and Team's price (owner decisions 824, 835, 842, 843): Community, Pro and Team, Enterprise named as custom services. A Team's quotas are Pro's times its paid seats, pooled across the team, the owner's \"each seat gets basically a pro level bump to usage caps\" read as the table's quotas and Pro's monthly data, an admin seeing the team's use ",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 36,
+  "col": 89,
+  "match": "pooled",
+  "snippet": "| `storage` | 1/20/200 GB | 1/100 GB (UI:87-89) | 100 MiB / 100 GiB / Pro's a paid seat, pooled (owner decision 824; 20.13's GiB); Team overage to 2 TiB above that |",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 37,
+  "col": 113,
+  "match": "pooled",
+  "snippet": "| `smtp_connections_per_day` | 5/200/20000 emails | replies only, 2000 (UI:76-78) | 5 / 200 / Pro's a paid seat, pooled, connections, hard (owner decisions 30, 824) |",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 38,
+  "col": 94,
+  "match": "pooled",
+  "snippet": "| `dns_entries` | 5/200/2000 | \"Unlimited subdomains\" (UI:105) | 5 / 200 / Pro's a paid seat, pooled; edge names free |",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 39,
+  "col": 83,
+  "match": "pooled",
+  "snippet": "| `tls_endpoints` | 1/20/200 | \"Team layer\" (P5:695) | 1 / 20 / Pro's a paid seat, pooled; Community: ≤7-day publishes, verified accounts (owner decision 41) |",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
   "family": "device_cap_1000",
   "file": "20-QUOTA.md",
-  "line": 54,
+  "line": 55,
   "col": 68,
   "match": "member-device cap",
   "snippet": "                                        # and agents alike, with no member-device cap; whichever device",
@@ -3445,9 +3523,35 @@
   "source": "hand-2026-11-06"
  },
  {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 102,
+  "col": 49,
+  "match": "pooled",
+  "snippet": "                                        # seats, pooled; every other key keeps its team value",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 103,
+  "col": 60,
+  "match": "pooled",
+  "snippet": "  storage_overage_max: 2tib             # metered above the pooled storage, refused 2 TiB above it",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
   "family": "mib64_trigger",
   "file": "20-QUOTA.md",
-  "line": 190,
+  "line": 198,
   "col": 9,
   "match": "64 MiB",
   "snippet": "draw     64 MiB (16 MiB on Community), or, when that is more, 4 s of the lease's own measured rate rounded up to a",
@@ -3460,7 +3564,7 @@
  {
   "family": "rebalance",
   "file": "20-QUOTA.md",
-  "line": 215,
+  "line": 223,
   "col": 35,
   "match": "rebalanced",
   "snippet": "         earliest), the shares are rebalanced from a measurement, FlushTransferDebits, AdvancePayment and",
@@ -3473,7 +3577,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 262,
+  "line": 270,
   "col": 21,
   "match": "Redis reservations escrow and edge leases",
   "snippet": "         per-balance Redis reservations escrow and edge leases use (server/model/subscription_redis_admission.go);",
@@ -3486,7 +3590,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 271,
+  "line": 279,
   "col": 49,
   "match": "Redis loss over-admits, as for leases",
   "snippet": "bound    overshoot past the balance is only what Redis loss over-admits, as for leases (20.15); grants shrink as",
@@ -3497,9 +3601,22 @@
   "source": "carried"
  },
  {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 293,
+  "col": 148,
+  "match": "pooled",
+  "snippet": "| `storage` | evs's over-limit list (20.6) over the nightly stored count (below) | uploads and pushes adding payload refused (Team: 2 TiB above its pooled storage, metered above it); maintenance pushes, an erasure's bounded CLOSURE push and its uploads, re-seeding, config and mailcfg pushes within §7.9's limits, reads, del",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 286,
+  "line": 294,
   "col": 165,
   "match": "14 days",
   "snippet": "| `tls_endpoints`: publish grants per (host, port) | grant activation; `ValidateListen` (§13.9) | refused | grants expire; standing names over quota suspended after 14 days by `model.SetTlsSuspension` with reason `quota:downgrade` and no `abuse_case`, lifted on renewal: no §21 action, so not mailed, not counted toward `restricted` or escala",
@@ -3512,7 +3629,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 287,
+  "line": 295,
   "col": 95,
   "match": "14 days",
   "snippet": "| `dns_entries`: user RRsets | record CAS (§12.8) | refused | newest over quota withheld after 14 days |",
@@ -3525,7 +3642,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 288,
+  "line": 296,
   "col": 126,
   "match": "14 days",
   "snippet": "| custom domains, mail From included (§14.6) | `custom-host-add` (§12.8) | Team only | web hosts and mail From withheld after 14 days; mail hosts keep MX, TLSA and routing |",
@@ -3538,7 +3655,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 294,
+  "line": 302,
   "col": 35,
   "match": "14 days",
   "snippet": "**Downgrade clock.** A downgrade's 14 days count from `NetworkDowngradeTime` (20.5): a Team whose cycle invoice never pays keeps `team` for the period `RefreshTeamTransferBalances` granted at its anchor plus the ",
@@ -3551,7 +3668,7 @@
  {
   "family": "window_14d_weekly",
   "file": "20-QUOTA.md",
-  "line": 294,
+  "line": 302,
   "col": 227,
   "match": "14 days",
   "snippet": "tworkDowngradeTime` (20.5): a Team whose cycle invoice never pays keeps `team` for the period `RefreshTeamTransferBalances` granted at its anchor plus the grace, and its 14 days of withholding, and with them DNS's (§12), count from the moment `NetworkTierOf` drops, so day 13 changes nothing for a Team as for Pro (owner decision 523).",
@@ -3562,9 +3679,22 @@
   "source": "hand-2026-11-16"
  },
  {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 457,
+  "col": 1330,
+  "match": "pooled",
+  "snippet": ".7's downgrade freezing growth beyond them, nothing deleted. A team the stores alone bill has no Stripe subscription, so no overage: its transfer and storage stop at its pooled caps, as Pro's do at its own. This replaces billing by the members active in the last 30 days (owner decision 515) and the `team_seats` meter.",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 456,
+  "line": 466,
   "col": 76,
   "match": "Redis reservations, leases",
   "snippet": "// server/model: the only order of a payer's transfer balances, for escrow, Redis reservations, leases and settlement",
@@ -3577,7 +3707,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 555,
+  "line": 567,
   "col": 666,
   "match": "Redis loss; stateless evs",
   "snippet": "QUOTA-12), an erasure's CUT (§11.12), and config and mailcfg pushes within §7.9's limits; rates use one atomic Lua script per network (20.7). *Why:* exact counts survive Redis loss; stateless evs has no counter to lock (owner decision 2); maintenance and erasure must work in a full network, no eraser can spend another's allowance or turns, and paced closures stay",
@@ -3588,9 +3718,22 @@
   "source": "hand-2026-11-06"
  },
  {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 589,
+  "col": 740,
+  "match": "pooled",
+  "snippet": "ner 2026-11-25 (owner decision 824):** the plans are Community, Pro and Team: storage 100 MB on Community and 100 GB on Pro, each paid Team seat adding about Pro's caps, pooled, per-use addresses with no cap or daily limit, and Enterprise named as custom services (20.4). **Amended by owner 2026-11-26 (owner decisions 835, 842, 843):** Team's fi",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
   "family": "device_cap_1000",
   "file": "20-QUOTA.md",
-  "line": 632,
+  "line": 645,
   "col": 208,
   "match": "member-device cap",
   "snippet": "* §14 and §15 bill by lease. §7.5's Team routes check `NetworkTierOf`; §7 carries the declaration in the client JWT and bounds admissions by `config_admissions`, with no member-device cap (§7.9; owner decision 144). §11.13 derives pack and parcel ids from their bytes, and its nightly pass lists each repo's prefixes for 20.7's count and deletes a pack or p",
@@ -3603,7 +3746,7 @@
  {
   "family": "pg_redis_durable",
   "file": "20-QUOTA.md",
-  "line": 639,
+  "line": 652,
   "col": 2,
   "match": "Redis loss over-admits leases",
   "snippet": "| Redis loss over-admits leases, relayed reservations and rates, or reservations confuse the contract reconciler | Medium | Medium | lease size; grants that shrink near zero; own namespace; nightly rec",
@@ -3616,7 +3759,7 @@
  {
   "family": "mib64_trigger",
   "file": "20-QUOTA.md",
-  "line": 641,
+  "line": 654,
   "col": 371,
   "match": "64 MiB",
   "snippet": "ne bound), and CLOSURE pushes' inline records and staged index files ride their NVMe batch until evacuation moves or drops them; unpaced, an eraser could spend its day's 64 MiB in a minute, 5,000 uploads a second for a Team's 5,000 erasers, 12-20× the HDD sets' ~8,000-12,800 drive operations a second (§19.6), though that day's ~312.5 GiB averag",
@@ -3627,17 +3770,30 @@
   "source": "hand-2026-11-06"
  },
  {
-  "family": "device_cap_1000",
+  "family": "pools",
   "file": "20-QUOTA.md",
-  "line": 650,
-  "col": 392,
-  "match": "member-device cap",
-  "snippet": "rk and FS-46 on built code; then the `team` tier and its prices, seats, checkout, meters, credit line, downgrade jobs and share escrow; 5,000 `config_admissions` with no member-device cap (owner decision 144); the team directory's request limits and accounting at M6 (D-QUOTA-11), its card cap with cards at M10 (D-PHASE-11); at M10 (owner decision 169), wi",
-  "reading": "The phasing gives '5,000 config_admissions with no member-device cap (owner decision 144)', which is the current design.",
+  "line": 665,
+  "col": 432,
+  "match": "pooled",
+  "snippet": "am` tier and its prices, seats, checkout, meters, credit line, downgrade jobs and share escrow, Team's three seats for $10, the seat model, the store's subscription, the pooled per-seat quotas and the conversion in place decided ahead of their code (owner decisions 824, 835, 842, 843, 847); 5,000 `config_admissions` with no member-device cap (o",
+  "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
   "live": false,
   "gap": false,
   "stated": false,
-  "source": "hand-2026-11-06"
+  "source": "hand-2026-12-01"
+ },
+ {
+  "family": "device_cap_1000",
+  "file": "20-QUOTA.md",
+  "line": 665,
+  "col": 588,
+  "match": "member-device cap",
+  "snippet": "cription, the pooled per-seat quotas and the conversion in place decided ahead of their code (owner decisions 824, 835, 842, 843, 847); 5,000 `config_admissions` with no member-device cap (owner decision 144); the team directory's request limits and accounting at M6 (D-QUOTA-11), its card cap with cards at M10 (D-PHASE-11); at M10 (owner decision 169), wi",
+  "reading": "The phasing gives '5,000 config_admissions with no member-device cap (owner decision 144)', which is the current design; the line's change adds Team's seat model and conversion (owner decisions 824 to 847).",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
  },
  {
   "family": "mib64_trigger",
@@ -3655,7 +3811,7 @@
  {
   "family": "window_14d_weekly",
   "file": "21-ABUSE.md",
-  "line": 144,
+  "line": 146,
   "col": 1041,
   "match": "weekly",
   "snippet": "`contract_close_report` rows naming a client of the network, copied at placement as compressed parts while connect-1's horizon reaper, its close-evidence horizon and its weekly partition drops wait only while a hold placed before their range's end has an unfinished copy, so no keep rule is added and every drop stays whole (owner decision 529), ",
@@ -3668,7 +3824,7 @@
  {
   "family": "pg_redis_durable",
   "file": "21-ABUSE.md",
-  "line": 144,
+  "line": 146,
   "col": 1225,
   "match": "Redis soft state existing at placement (evs-8's lease fields, gkm",
   "snippet": "on drops wait only while a hold placed before their range's end has an unfinished copy, so no keep rule is added and every drop stays whole (owner decision 529), and the Redis soft state existing at placement (evs-8's lease fields, gkm-10's acks; owner decision 136). A network's or client's deletion (`RemoveNetwork`, `RemoveNetworkClient`) on a held network reads as done to the user and, in its own tra",
@@ -3681,7 +3837,7 @@
  {
   "family": "offsite",
   "file": "21-ABUSE.md",
-  "line": 144,
+  "line": 146,
   "col": 3627,
   "match": "off-site",
   "snippet": "g or bill tells the network that a hold exists, so a sealed order stays sealed (owner decision 184). A site loss voids what a hold kept on the file cluster, which has no off-site copy (owner decision 94); §19.10's restore returns its rows and tells counsel.",
@@ -3694,7 +3850,7 @@
  {
   "family": "edge_termination",
   "file": "21-ABUSE.md",
-  "line": 227,
+  "line": 229,
   "col": 105,
   "match": "edge termination",
   "snippet": "| A URnetwork warning page on user names; parsing report bodies | clearer to visitors; richer evidence | edge termination under a URnetwork key (PLAN.md:84), blinding the CT watch; user mail in URnetwork memory | ruled out (owner directive) |",
@@ -3707,7 +3863,7 @@
  {
   "family": "mib64_trigger",
   "file": "21-ABUSE.md",
-  "line": 295,
+  "line": 297,
   "col": 84,
   "match": "64 MiB",
   "snippet": "feeds                   URL feeds, each a plain-text list of URLs or hosts, at most 64 MiB a fetch (21.6)",
@@ -3720,7 +3876,7 @@
  {
   "family": "window_14d_weekly",
   "file": "21-ABUSE.md",
-  "line": 307,
+  "line": 309,
   "col": 77,
   "match": "7-day window",
   "snippet": "| A drop used to destroy evidence before a hold arrives | Low | Medium | the 7-day window keeps every byte for a hold to cover (owner decision 183); `now` drops stay visible in push history (evs-12); held drops delete nothing (owner decision 184) |",

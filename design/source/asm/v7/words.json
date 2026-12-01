@@ -2,11 +2,11 @@
  {
   "num": 1,
   "code": "CTX",
-  "words": 4686,
+  "words": 5128,
   "code_words": 52,
   "ceiling": 2200,
-  "over": 2486,
-  "over_pct": 113.0
+  "over": 2928,
+  "over_pct": 133.1
  },
  {
   "num": 2,
@@ -56,29 +56,29 @@
  {
   "num": 7,
   "code": "TEAM",
-  "words": 15215,
+  "words": 15950,
   "code_words": 15764,
   "ceiling": 3500,
-  "over": 11715,
-  "over_pct": 334.7
+  "over": 12450,
+  "over_pct": 355.7
  },
  {
   "num": 8,
   "code": "ACL",
-  "words": 14784,
+  "words": 14919,
   "code_words": 6168,
   "ceiling": 3800,
-  "over": 10984,
-  "over_pct": 289.1
+  "over": 11119,
+  "over_pct": 292.6
  },
  {
   "num": 9,
   "code": "SOCK",
-  "words": 6681,
+  "words": 6689,
   "code_words": 1905,
   "ceiling": 3000,
-  "over": 3681,
-  "over_pct": 122.7
+  "over": 3689,
+  "over_pct": 123.0
  },
  {
   "num": 10,
@@ -92,29 +92,29 @@
  {
   "num": 11,
   "code": "EVS",
-  "words": 23807,
+  "words": 23814,
   "code_words": 56893,
   "ceiling": 5000,
-  "over": 18807,
-  "over_pct": 376.1
+  "over": 18814,
+  "over_pct": 376.3
  },
  {
   "num": 12,
   "code": "DNS",
-  "words": 9057,
+  "words": 9085,
   "code_words": 3257,
   "ceiling": 3000,
-  "over": 6057,
-  "over_pct": 201.9
+  "over": 6085,
+  "over_pct": 202.8
  },
  {
   "num": 13,
   "code": "TLS",
-  "words": 12086,
+  "words": 12146,
   "code_words": 1510,
   "ceiling": 3800,
-  "over": 8286,
-  "over_pct": 218.1
+  "over": 8346,
+  "over_pct": 219.6
  },
  {
   "num": 14,
@@ -128,65 +128,65 @@
  {
   "num": 15,
   "code": "MAIL",
-  "words": 12015,
+  "words": 12726,
   "code_words": 2380,
   "ceiling": 4500,
-  "over": 7515,
-  "over_pct": 167.0
+  "over": 8226,
+  "over_pct": 182.8
  },
  {
   "num": 16,
   "code": "MCP",
-  "words": 17542,
+  "words": 17595,
   "code_words": 23902,
   "ceiling": 3500,
-  "over": 14042,
-  "over_pct": 401.2
+  "over": 14095,
+  "over_pct": 402.7
  },
  {
   "num": 17,
   "code": "BRIDGE",
-  "words": 16730,
+  "words": 16917,
   "code_words": 8417,
   "ceiling": 3800,
-  "over": 12930,
-  "over_pct": 340.3
+  "over": 13117,
+  "over_pct": 345.2
  },
  {
   "num": 18,
   "code": "SDK",
-  "words": 11644,
+  "words": 11764,
   "code_words": 12499,
   "ceiling": 3000,
-  "over": 8644,
-  "over_pct": 288.1
+  "over": 8764,
+  "over_pct": 292.1
  },
  {
   "num": 19,
   "code": "OPS",
-  "words": 11801,
+  "words": 11820,
   "code_words": 11191,
   "ceiling": 3500,
-  "over": 8301,
-  "over_pct": 237.2
+  "over": 8320,
+  "over_pct": 237.7
  },
  {
   "num": 20,
   "code": "QUOTA",
-  "words": 6420,
-  "code_words": 5030,
+  "words": 7264,
+  "code_words": 5164,
   "ceiling": 2500,
-  "over": 3920,
-  "over_pct": 156.8
+  "over": 4764,
+  "over_pct": 190.6
  },
  {
   "num": 21,
   "code": "ABUSE",
-  "words": 6413,
+  "words": 6521,
   "code_words": 1403,
   "ceiling": 2500,
-  "over": 3913,
-  "over_pct": 156.5
+  "over": 4021,
+  "over_pct": 160.8
  },
  {
   "num": 22,
