@@ -182,7 +182,7 @@ func TestOwnEnclaveUntaintedRunTrusted(t *testing.T) {
 	for _, sent := range []struct {
 		result *AgentSendResult
 		class  AgentMessageTrustClass
-	}{{clean, AgentMessageTrustMemberRun}, {tainted, AgentMessageTrustUntrusted}} {
+	}{{result: clean, class: AgentMessageTrustMemberRun}, {result: tainted, class: AgentMessageTrustUntrusted}} {
 		read, err := env.laptop.Thread(ctx, sent.result.RepoId, sent.result.Message.Thread)
 		if err != nil || len(read.Messages) != 1 || read.Messages[0].Trust.Class != sent.class || !read.Messages[0].Trust.FromVerified {
 			t.Fatalf("builder's message: %v, %+v", err, read)
