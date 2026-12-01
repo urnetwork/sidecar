@@ -9,6 +9,7 @@ package mcp
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"io/fs"
 	"os"
@@ -919,5 +920,115 @@ func TestSkillEditReadsAsChangedConfig(t *testing.T) {
 		if testHarnessChanged(t, check, harness, home) {
 			t.Errorf("%s: the install run again reads changed", harness)
 		}
+	}
+}
+
+// The mail and calendar ask's leave-out (harness_install_mail.go; DESIGN-COMPUTE §23.5; MAILCAL-M13-11): a no leaves
+// mail_list, mail_read and calendar_list out of Codex's and Claude Code's MCP entries, by disabled_tools and by deny
+// rules beside the person's own, the seal holding the answer; the daemon's check reads the install unchanged, and
+// changed once an edit takes the leave-out away; a later install of the entry carries the answer, and a yes at a new
+// install takes the leave-out away again.
+func TestInstallHarnessMailAskNoLeavesToolsOut(t *testing.T) {
+	cases := []struct {
+		harness string
+		file    string
+		holds   []string
+		edit    [2]string
+	}{
+		{harness: "codex", file: ".codex/config.toml", holds: []string{`disabled_tools = ["calendar_list", "mail_list", "mail_read"]`},
+			edit: [2]string{`disabled_tools = ["calendar_list", "mail_list", "mail_read"]`, `disabled_tools = ["calendar_list"]`}},
+		{harness: "claude-code", file: ".claude/settings.json", holds: []string{`"deny": [`, `"mcp__ur__calendar_list"`, `"mcp__ur__mail_list"`, `"mcp__ur__mail_read"`},
+			edit: [2]string{`"mcp__ur__mail_read"`, `"mcp__ur__evs_read"`}},
+	}
+	for _, c := range cases {
+		home := testHarnessHome(t, c.harness)
+		state := t.TempDir()
+		args := testHarnessArgs(c.harness, home, state)
+		args.Mail = McpHarnessMailWithhold
+		plan := testInstallHarness(t, args)
+		if plan.Seal.MailAsk != McpHarnessMailWithhold {
+			t.Fatalf("%s: the seal's answer %q", c.harness, plan.Seal.MailAsk)
+		}
+		content, err := os.ReadFile(filepath.Join(home, c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, held := range c.holds {
+			if !strings.Contains(string(content), held) {
+				t.Errorf("%s: %s holds no %s:\n%s", c.harness, c.file, held, content)
+			}
+		}
+		if testHarnessChanged(t, testHarnessCheck(state), c.harness, home) {
+			t.Fatalf("%s: a fresh withheld install reads changed", c.harness)
+		}
+		// a later install of the entry carries the answer and changes nothing
+		again, err := PlanHarnessInstall(testHarnessArgs(c.harness, home, state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changed, err := again.Changed(); err != nil || changed || again.Seal.MailAsk != McpHarnessMailWithhold {
+			t.Errorf("%s: a second install changes something: %v %v\n%s", c.harness, err, changed, again.Diff())
+		}
+		if ask, err := HarnessMailAskOf(testHarnessArgs(c.harness, home, state)); err != nil || ask != nil {
+			t.Errorf("%s: asked again: %+v %v", c.harness, ask, err)
+		}
+		// an edit that takes a tool's leave-out away reads changed
+		testHarnessEdit(t, filepath.Join(home, c.file), c.edit[0], c.edit[1])
+		if !testHarnessChanged(t, testHarnessCheck(state), c.harness, home) {
+			t.Errorf("%s: a widened leave-out reads unchanged", c.harness)
+		}
+		// a new install, its answer yes, takes ur's leave-out away and keeps every other entry of the person's
+		allowed := testHarnessArgs(c.harness, home, t.TempDir())
+		allowed.Mail = McpHarnessMailAllow
+		testInstallHarness(t, allowed)
+		content, err = os.ReadFile(filepath.Join(home, c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(content), "disabled_tools") || strings.Contains(string(content), `"mcp__ur__mail_list"`) ||
+			strings.Contains(string(content), `"mcp__ur__calendar_list"`) {
+			t.Errorf("%s: a yes leaves tools out:\n%s", c.harness, content)
+		}
+		if c.harness == "claude-code" && !strings.Contains(string(content), `"mcp__ur__evs_read"`) {
+			t.Errorf("%s: a deny rule of the person's went:\n%s", c.harness, content)
+		}
+	}
+}
+
+// Who is asked: a harness that calls its own model outside the gateway, named with its label; not one whose gateway
+// is its default, nor an entry whose install sealed an answer; and Cursor, whose settings cannot leave a tool out, is
+// refused a no, so nothing is planned for it.
+func TestInstallHarnessMailAskWhere(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	for _, harness := range HarnessNames() {
+		ask, err := HarnessMailAskOf(testHarnessArgs(harness, home, state))
+		if err != nil || ask == nil || ask.Label != sidecar.ComputeLabelNone {
+			t.Fatalf("%s: %+v %v", harness, ask, err)
+		}
+		question := ask.Question()
+		if !strings.Contains(question, "label none") || !strings.Contains(question, "outside the ur gateway") ||
+			!strings.Contains(question, "May "+ask.Name+" read your mail and calendars") {
+			t.Errorf("%s: %q", harness, question)
+		}
+		if ask.LeavesOut != (harness != "cursor") {
+			t.Errorf("%s leaves out %v", harness, ask.LeavesOut)
+		}
+	}
+	defaulted := testHarnessArgs("codex", home, state)
+	defaulted.Gateway = &HarnessGateway{Default: true}
+	if ask, err := HarnessMailAskOf(defaulted); err != nil || ask != nil {
+		t.Errorf("a gateway default asked: %+v %v", ask, err)
+	}
+	if ask, err := HarnessMailAskOf(testHarnessArgs("notepad", home, state)); err == nil || ask != nil {
+		t.Errorf("an unknown harness: %+v %v", ask, err)
+	}
+	cursor := testHarnessArgs("cursor", testHarnessHome(t, "cursor"), t.TempDir())
+	cursor.Mail = McpHarnessMailWithhold
+	if _, err := PlanHarnessInstall(cursor); !errors.Is(err, ErrHarnessMailWithheld) {
+		t.Errorf("cursor withheld: %v", err)
+	}
+	cursor.Mail = "maybe"
+	if _, err := PlanHarnessInstall(cursor); err == nil {
+		t.Error("an answer that is none planned")
 	}
 }
