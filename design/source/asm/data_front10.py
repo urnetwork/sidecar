@@ -3268,3 +3268,118 @@ assert STATUS.count(_S813) == 1, 'status moved'
 STATUS = STATUS.replace(_S813, "sign-in at the TLS edge and visitors paying for their data, then with the answers "
                         "recorded after the seventeenth fold, owner decisions 814 to 818, and the owner's drop of the "
                         "gamma requirement, 819. ")
+
+# Owner decisions 820-847 (2026-11-25 to 2026-11-30): DESIGN-UI.md's owner statements UI-1 to UI-22, as 820 to 841,
+# UI-n as 819 + n (UI-23 is 811 to 813); the owner's answers of 2026-11-26 and 2026-11-27 that DESIGN-UI.md's rows for
+# this design rest on and no UI statement holds, 842 to 846 (Team seats on GitHub's model, one Team price in every
+# region, recurd.dev to ur.io/bot, a full export, the guided team setup); and the build's answer of 2026-11-30 that
+# converts a personal network into a team in place (QD-1487), 847. Folded by the nineteenth fold, dr27-design-ui-fold.
+INDEX += [
+    (820, "UI: the apps' tabs and ur.io's sections",
+     "Connect, Burner, Bot, Support and Account in every app, Leaderboard in Account; ur.io's Products, Install, CLI, "
+     "Burner and Bot (UI-1)."),
+    (821, "UI: the CLI, Burner and Bot pages",
+     'The CLI page adds the TLS edge and email and sends details to the docs; "as many addresses as you want" (UI-2).'),
+    (822, 'UI: Team and Bridge in Account',
+     "Team's ways in, roles as RBAC each with an IPv4 range, the custom domain and identity provider; Bridge's map of "
+     "every endpoint (UI-3)."),
+    (823, "UI: an agent's card",
+     "An agent is tagged with its harness, the device or client name, and shows its IP, email address and public TLS "
+     "names (UI-4)."),
+    (824, "UI: the answers to DESIGN-UI.md's questions",
+     "Roles with ranges; three plans with 100 MB and 100 GB of storage; per-use addresses uncapped; logins per site; "
+     "Create a team in place (UI-5)."),
+    (825, "UI: a category's inbox and address rotation",
+     "A category's mail lives in its own inbox; a rotated address receives for 30 days, then burns, its mail kept "
+     "(UI-6)."),
+    (826, 'UI: the web on phones', "Open goes to the app or its store on a phone, to the web app elsewhere; the web app "
+     "refers phones to the apps (UI-7)."),
+    (827, "UI: the bot's sessions", "Switch, resume, start and compact sessions, kept in EVS, any harness resuming "
+     "another's (UI-8)."),
+    (828, "UI: the session pill", "A session pill names the current session and opens every session by recency, with "
+     "search and the harnesses using each (UI-9)."),
+    (829, 'UI: groups in Burner', "Burner creates groups and adds the network's people to them (UI-10)."),
+    (830, 'UI: passkeys at launch', 'Passkeys are in from launch, one per site, as passwords are (UI-11).'),
+    (831, 'UI: the mail tools', "Unsubscribe, spam detection by a model the person picks, events to the calendar and "
+     "spam reports, for inboxes and groups (UI-12)."),
+    (832, "UI: a category's site cards", "A card per site with its password, one-time code, passkey and notes, and the "
+     "category's own notes (UI-13)."),
+    (833, 'UI: Create a team', 'Create a team upgrades the network to the Team plan (UI-14).'),
+    (834, "UI: a two-seat store subscription", "The store's Team subscription as two seats for one seat's price "
+     "(UI-15)."),
+    (835, "Team's price", "The first three seats cost $10 a month or $80 a year together, each further seat the same; "
+     "the stores sell three (UI-16)."),
+    (836, "UI: web search and full search", "The bot searches the web through the provider chosen; Burner is fully "
+     "searchable (UI-17)."),
+    (837, 'UI: services for teams', "ur.io sells private deployments for teams, the outcome not the software, as "
+     "contracts for each service (UI-18)."),
+    (838, 'UI: local models on your own data', "People will use local models on their own data the more they trust it "
+     "stays theirs (UI-19)."),
+    (839, 'Sign in with URnetwork in version 1', "The default sign-in of every endpoint the TLS edge hosts, open to "
+     "outside accounts, with hosting, in the first release (UI-20)."),
+    (840, 'UI: Cathedral enclaves', 'Cathedral is weighed for version 1 as a second enclave option (UI-21).'),
+    (841, 'UI: names as identity', "Claims of a name by trademark, likeness or X handle, reports of abuse, X and "
+     "Microsoft sign-in; DESIGN-NAMES.md drafts it (UI-22)."),
+    (842, 'Team seats on GitHub\'s model', "A seat past the paid ones waits for an admin's approval, is paid up front "
+     "and stays paid until removed."),
+    (843, 'One Team price', 'Team has one price in every region and every store.'),
+    (844, 'recurd.dev redirects to ur.io/bot', 'recurd.dev and www.recurd.dev redirect to ur.io/bot, not ur.io/recurd.'),
+    (845, 'A full export', "The first release exports Burner's mail and logins and the agents' record beside "
+     "`ur evs export`."),
+    (846, 'The guided team setup', "Plans a team's network, runs each step on its devices, ends with a pass-or-fail "
+     "check and a handover."),
+    (847, 'Create a team converts in place', "team-create turns the caller's personal network into a team, keeping its "
+     "clients, config, addresses and storage."),
+]
+for _n, _note in [
+        (15, ' Amended by @@OD:844@@: recurd.dev redirects to ur.io/bot.'),
+        (27, " Amended by @@OD:824@@, @@OD:835@@, @@OD:842@@ and @@OD:843@@: three plans, 100 MB and 100 GB of "
+             "storage, Team's three seats for $10 and seats on GitHub's model."),
+        (55, ' Superseded by @@OD:847@@: Create a team converts a personal network in place.'),
+        (92, ' Amended by @@OD:842@@: seats are paid up front; overage stays post-paid.'),
+        (515, ' Superseded by @@OD:842@@: a team holds the seats it pays for.'),
+        (811, ' Put in the first release by @@OD:839@@.'),
+        (42, ' In the first release, open to outside accounts, by @@OD:839@@.'),
+        (41, " Read with @@OD:839@@: Team's long-lived names are standing names."),
+        (834, ' Superseded by @@OD:835@@.'),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+assert [r[0] for r in INDEX] == list(range(1, 848))
+DATES.update({**{_n: '2026-11-25' for _n in range(820, 829)}, **{_n: '2026-11-26' for _n in range(829, 837)},
+              **{_n: '2026-11-27' for _n in range(837, 842)}, 842: '2026-11-26', 843: '2026-11-26', 844: '2026-11-27',
+              845: '2026-11-27', 846: '2026-11-27', 847: '2026-11-30'})
+_D819 = "and narrowing @@OD:742@@. "
+assert DECISIONS_INTRO.count(_D819) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D819, _D819 + "A nineteenth fold enters DESIGN-UI.md's owner statements, the apps' and ur.io's UI of 2026-11-25 to "
+    "2026-11-27, UI-1 to UI-22, as 820 to 841, UI-n as 819 + n, among them the five tabs (820), roles as RBAC each with "
+    "an IPv4 range (822), the owner's answers to its questions (824), a category's inbox, site cards and passkeys (825, "
+    "830, 832), the mail tools (831), Team's price (835, superseding 834 and @@OD:27@@'s) and sign-in on every TLS edge "
+    "in the first release (839); then the owner's answers they rest on: Team seats on GitHub's model (842), superseding "
+    "@@OD:515@@ and amending @@OD:92@@, one Team price in every region (843), recurd.dev redirecting to ur.io/bot (844), "
+    "amending @@OD:15@@, a full export (845) and the guided team setup (846); and the build's answer converting a "
+    "personal network into a team in place (847), superseding @@OD:55@@. ")
+_S819 = "and the owner's drop of the gamma requirement, 819. "
+assert STATUS.count(_S819) == 1, 'status moved'
+STATUS = STATUS.replace(_S819, "and the owner's drop of the gamma requirement, 819, then with DESIGN-UI.md's statements "
+                        "and the answers they rest on, owner decisions 820 to 846, and the conversion of a personal "
+                        "network in place, 847. ")
+_H15 = "recURd runs at ur.io/recurd, and recurd.dev redirects there (@@OD:15@@)."
+assert HOW.count(_H15) == 1, 'notation moved'
+HOW = HOW.replace(_H15, "recURd runs at ur.io/recurd (@@OD:15@@), and recurd.dev redirects to ur.io/bot (@@OD:844@@).")
+_ix = [r[0] for r in X_ROWS].index('X17')
+_x = X_ROWS[_ix]
+_old17 = "recurd.dev redirects there (§12.4; @@OD:15@@, @@OD:108@@)."
+assert _x[2].endswith(_old17), 'X17 row moved'
+X_ROWS[_ix] = (_x[0], _x[1], _x[2][:-len(_old17)] + "recurd.dev redirects to ur.io/bot (§12.4; @@OD:15@@, @@OD:108@@, "
+               "@@OD:844@@).") + tuple(_x[3:])
+_ix = [r[0] for r in X_ROWS].index('X16')
+_x = X_ROWS[_ix]
+_old16 = "reviewed yearly, so storage counts in GiB (@@OD:122@@)."
+assert _x[2].endswith(_old16), 'X16 row moved'
+X_ROWS[_ix] = (_x[0], _x[1], _x[2] + " The owner's plans of 2026-11-25 and 2026-11-26 replace storage and Team's "
+               "price: 100 MB on Community and 100 GB on Pro, each paid Team seat adding Pro's caps, pooled, and Team's "
+               "first three seats $10 a month or $80 a year, each further seat the same, one price in every region, "
+               "bought up front on GitHub's model (@@OD:824@@, @@OD:835@@, @@OD:842@@, @@OD:843@@).") + tuple(_x[3:])
