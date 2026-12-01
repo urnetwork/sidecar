@@ -18,6 +18,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -535,7 +536,7 @@ func newClockSelectBridgeComponent(world *testBridgeComponentWorld, clock Clock,
 			newNat: func(ctx context.Context, settings *connect.LocalUserNatSettings) *connect.LocalUserNat {
 				return nil
 			},
-			newProvider: func(client *connect.Client, nat *connect.LocalUserNat) (func(), error) {
+			newProvider: func(client *connect.Client, nat *connect.LocalUserNat, blocks []netip.Prefix) (func(), error) {
 				return func() {}, nil
 			},
 		},

@@ -2211,8 +2211,16 @@ type BridgeNetWindowArgs struct {
 	Unsealed bool
 	// A public client of this exit's in place of a window to a host: Public, with no delegation. Its own client's policy
 	// judges what it sends first, as every public client's does: it refuses a destination that is not public before
-	// the exit sees it, and sends 100.64/10, which it counts public until a release drops it.
+	// the exit sees it, but for the blocks it names public as every window does (PublicUnicastPrefixes), so a flow to
+	// the overlay reaches the exit, whose own policy then decides it, as a client from before connect's IANA tables
+	// sends one.
 	Exit *BridgeNetExit
+	// The overlay blocks the window's own client policy judges public unicast whatever connect's tables say (QD-1523):
+	// a flow to an address in one leaves the window for its host, or its exit, to decide, and the rest of 100.64/10
+	// stays the not-public incident. A sender's link passes its overlay flows without them, a same-network link as
+	// ProvideMode_Network and a share link's aliases under C18, which a single-destination client has no setting for.
+	// Nil names the world's block (BridgeNetSettings.Block); a window of another network's names that network's.
+	PublicUnicastPrefixes []netip.Prefix
 	// The network the platform registers the window client in, and its parent there, for a window whose subject is no
 	// device of this network, another network's sidecar on a share (BridgeShareNet): zero and nil are this network
 	// and the subject's own client. Unused for a minted window.
@@ -2394,7 +2402,18 @@ func (self *BridgeNet) OpenWindow(name string, subject *BridgeNetDevice, host *B
 	if err != nil {
 		fail("the destination's hop: %v", err)
 	}
-	window.natClient = connect.NewRemoteUserNatClient(window.Client.Client, window.receive, []connect.MultiHopId{destinationHop}, provideMode)
+	publicUnicastPrefixes := args.PublicUnicastPrefixes
+	if publicUnicastPrefixes == nil {
+		publicUnicastPrefixes = []netip.Prefix{self.settings.Block}
+	}
+	natClientSettings := connect.DefaultRemoteUserNatClientSettings()
+	natClientSettings.SecurityPolicyGenerator = func(ctx context.Context, stats *connect.SecurityPolicyStatsCollector) connect.SecurityPolicy {
+		cfaa := connect.DefaultCfaaSecurityPolicySettings()
+		cfaa.PublicUnicastPrefixes = slices.Clone(publicUnicastPrefixes)
+		return connect.NewSecurityPolicy(ctx, cfaa, connect.DefaultDmcaSecurityPolicySettings(), connect.DefaultWebStandardSettings(), stats)
+	}
+	window.natClient = connect.NewRemoteUserNatClientWithSettings(window.Client.Client, window.receive,
+		[]connect.MultiHopId{destinationHop}, provideMode, nil, natClientSettings)
 	window.workers.Add(1)
 	go window.pump()
 	self.stateLock.Lock()
