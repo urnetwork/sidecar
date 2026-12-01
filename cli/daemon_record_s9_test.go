@@ -126,7 +126,9 @@ func testDaemonS9Recording(t *testing.T, restart bool) {
 	harness := sidecartest.NewFakeHarness(processes, 1, sidecartest.FakeHarnessClaudeCode, project, nil)
 	processes.SpawnPid(os.Getpid(), harness.Process().Identity.Pid, "ur")
 	directory := shortTestDirectory(t)
-	install, tty := newTestInstallHarnessCli(t, t.TempDir(), directory, "y")
+	// yes to the mail and calendar ask (MAILCAL-M13-11), which keeps the MCP entry an install wrote before it asked,
+	// then yes to the diff
+	install, tty := newTestInstallHarnessCli(t, t.TempDir(), directory, "y", "y")
 	install.cwd = func() (string, error) { return project, nil }
 	if code := install.main(world.ctx, []string{"ur", "install-harness", sidecartest.FakeHarnessClaudeCode, "--project"}); code != urExitOk {
 		t.Fatalf("the harness project install exited %d: %s", code, tty.written.String())
