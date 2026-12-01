@@ -21,7 +21,9 @@ package sidecartest
 import (
 	"context"
 	"io"
+	mathrand "math/rand/v2"
 	"net/http"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -38,6 +40,39 @@ import (
 
 // How long a push test waits, in real time, for what it expects: only a broken run's bound.
 const testPushTimeout = 45 * time.Second
+
+// Sends one push message from resident over a link whose carrier the platform does not attribute, and waits until
+// client counts it dropped as a forged source, failing t when ctx ends first. Since connect's main (QD-1462) such a
+// carrier drops a ControlId frame in the receive loop, before decode, so no ack comes back and neither connect's
+// subprotocol dispatch nor the sidecar's push sees it.
+func sendPushDroppedAsForged(
+	t *testing.T,
+	ctx context.Context,
+	resident *NetResident,
+	client *connect.Client,
+	messageType protocol.MessageType,
+	message proto.Message,
+) {
+	t.Helper()
+	before := client.ReceiveStats().ForgedSourceDropCount
+	frame, err := pushservice.PushFrame(messageType, message, mathrand.Uint64())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resident.Send(frame, nil) {
+		connect.MessagePoolReturn(frame.MessageBytes)
+		t.Fatal("the resident's client refused the push")
+	}
+	for client.ReceiveStats().ForgedSourceDropCount == before {
+		if ctx.Err() != nil {
+			t.Fatalf("the push was not dropped as a forged source: %+v", client.ReceiveStats())
+		}
+		runtime.Gosched()
+	}
+	if dropped := client.ReceiveStats().ForgedSourceDropCount - before; dropped != 1 {
+		t.Errorf("connect dropped %d frames as forged, want 1", dropped)
+	}
+}
 
 // One admitted sidecar of the Net's default network, its client's resident, and every notice its push
 // gives for the topics named, in order, with the push's first versions refetch refused at the Net's api:
@@ -218,13 +253,7 @@ func TestPushControlIdDroppedOverP2pKeptOverH1(t *testing.T) {
 
 	net.SetLink(connect.ControlId, laptop.ClientId(), &LinkConditions{TransportType: connect.TransportTypeP2p})
 	droppedBefore := client.SubprotocolStats().DroppedControlSource
-	// acked once the client's receive callbacks have run, so its dispatch is done with the frame
-	if err := resident.SendPushAcked(ctx, protocol.MessageType_PUSH_HINT, hint); err != nil {
-		t.Fatal(err)
-	}
-	if dropped := client.SubprotocolStats().DroppedControlSource; dropped != droppedBefore+1 {
-		t.Errorf("connect dropped %d ControlId frames over P2P, want 1", dropped-droppedBefore)
-	}
+	sendPushDroppedAsForged(t, ctx, resident, client, protocol.MessageType_PUSH_HINT, hint)
 	expectNoTopicNotice(t, notices, sidecar.PushTopicTeam)
 
 	// the same frame over h1
@@ -236,8 +265,8 @@ func TestPushControlIdDroppedOverP2pKeptOverH1(t *testing.T) {
 	if notice.Version != 7 || notice.Resync {
 		t.Errorf("over h1 the push gave %+v", notice)
 	}
-	if dropped := client.SubprotocolStats().DroppedControlSource; dropped != droppedBefore+1 {
-		t.Errorf("connect dropped the h1 frame too: %d", dropped-droppedBefore)
+	if dropped := client.SubprotocolStats().DroppedControlSource; dropped != droppedBefore {
+		t.Errorf("connect dropped the h1 frame: %d", dropped-droppedBefore)
 	}
 
 	// over h1, a type that is not a push: connect hands it on to the opted-in dispatcher, whose guard

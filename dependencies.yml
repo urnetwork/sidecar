@@ -279,7 +279,7 @@ modules:
     spdx: MIT
     reason: through pion's webrtc
     leg: [client, engine, cli, test]
-  - module: github.com/pion/stun/v3
+  - module: github.com/pion/stun/v4
     spdx: MIT
     reason: through pion's ice
     leg: [client, engine, cli, test]
@@ -315,10 +315,6 @@ modules:
   - module: github.com/quic-go/qpack
     spdx: MIT
     reason: through quic-go
-    leg: [client, engine, cli, test]
-  - module: github.com/quic-go/quic-go
-    spdx: MIT
-    reason: connect's H3 and QUIC transports
     leg: [client, engine, cli, test]
   - module: github.com/refraction-networking/utls
     spdx: BSD-3-Clause
@@ -382,6 +378,10 @@ modules:
     reason: operator-core's conformance suites, for the test leg alone once sidecartest's fakes move there in the review phase (owner decision 251, §4.18)
     leg: [test]
     planned: true
+  - module: github.com/urnetwork/quic-go
+    spdx: MIT
+    reason: URnetwork's quic-go, connect's H3 and QUIC transports since connect's main took it in place of upstream quic-go (QD-1462); read from its LICENSE; a sibling replace
+    leg: [client, engine, cli, test]
   - module: github.com/veraison/go-cose
     spdx: MPL-2.0
     reason: through go-tdx-guest's abi, which reads DICE-signed TDX quotes, for DESIGN-COMPUTE §5.3, at v1.1.0 as go-tdx-guest requires it; read from its LICENSE (CARCH-M11-02)
