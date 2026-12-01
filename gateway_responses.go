@@ -5,12 +5,16 @@
 // check and its token (gateway_listener.go, gateway_token.go). Every call passes, in order:
 //
 //	read       the body, at most GatewaySettings.RequestByteCount (the guard's bound), else 413
-//	search     SRCH's filter drops hosted web search (gateway_search.go, §21.7)
+//	search     SRCH's filter drops hosted web search (gateway_search.go, §21.7); WebSearch's side request to the
+//	           Messages front is answered here, at once, with no model call, record or charge
 //	route      what needs stored state refused 400, the gateway's reasoning blobs opened, images re-encoded
 //	           (gateway_translate.go); the routed body is what the model receives and what the call records
 //	translate  one InferRequest (§6.4)
 //	grant      a grant with a model list admits only the canonical names its globs match (§16.4), else 403
 //	           model_not_in_grant; the grant is the router's budget (InferBudgetRef)
+//	front      a front that checks a call itself does here, before anything binds (the Messages front's window,
+//	           gateway_messages.go), and words the router's failures of its calls itself where its API needs other
+//	           words than the shared ones (Messages' overflow)
 //	bind       the token's run handle binds the call's run and the union of marks the router checks (§8.9,
 //	           gateway_bind.go), a refusal there a 503: nothing goes upstream unbound
 //	check      the router checks the call as it would dispatch it (§6.4): a refusal answers in the API's words before
@@ -299,16 +303,29 @@ func (self *GatewayFronts) newId(prefix string) (string, error) {
 }
 
 // What a front is to the shared pipeline: its API, its renderer, its search filter, its route and translation, and
-// the producer that maps the router's events onto its answer.
+// the producer that maps the router's events onto its answer. filter answers the body to route, or the answer SRCH's
+// filter gives at once in place of a model call (the Messages front's WebSearch side request, §21.7), never both.
 type gatewayFront interface {
 	api() SessionGatewayApi
 	renderer() string
 	responseIdPrefix() string
-	filter(hostedSearch *GatewayHostedSearch, harness string, body []byte) ([]byte, error)
+	filter(hostedSearch *GatewayHostedSearch, harness string, body []byte) ([]byte, *GatewayHostedSearchAnswer, error)
 	route(settings *GatewaySettings, body []byte, key []byte) ([]byte, *gatewayError)
 	translate(body []byte) (*InferRequest, *gatewayRequestOptions, *gatewayError)
 	newProducer(run *gatewayCallRun) gatewayProducer
 	keepaliveFrame() []byte
+}
+
+// A front that checks a prepared call itself, after the grant's model list and before the call binds (see the file
+// header's front row): a refusal is answered whole, nothing bound, recorded or sent.
+type gatewayCheckingFront interface {
+	check(ctx context.Context, settings *GatewaySettings, prepared *gatewayPreparedCall) *gatewayError
+}
+
+// A front that words the router's failures of its calls itself (see the file header's front row): the refusal
+// gatewayErrorOfInfer gave, or another in the front's words.
+type gatewayWordingFront interface {
+	word(ctx context.Context, settings *GatewaySettings, prepared *gatewayPreparedCall, refusal *gatewayError) *gatewayError
 }
 
 // What maps one call's events onto its answer (see each front's producer). Called from the call's run alone.
@@ -345,6 +362,8 @@ type gatewayPreparedCall struct {
 	idempotencyKey string
 	// the network's reasoning key, nil where it gives none; cleared when the call ends
 	key []byte
+	// the answer SRCH's filter gave in place of a model call, nil for a call; set alone, nothing else read
+	answered *GatewayHostedSearchAnswer
 }
 
 // Serves one request of front for caller (see the file header's order).
@@ -364,6 +383,17 @@ func (self *GatewayFronts) serve(writer http.ResponseWriter, request *http.Reque
 	prepared, refusal := self.prepare(request, caller, front, body)
 	if refusal != nil {
 		refusal.write(writer, api)
+		return
+	}
+	if prepared.answered != nil {
+		// no model call: nothing is bound, checked, recorded, held or charged (§21.7)
+		header := writer.Header()
+		header.Set("Content-Type", prepared.answered.ContentType())
+		if prepared.answered.Stream {
+			header.Set("Cache-Control", "no-cache")
+		}
+		writer.WriteHeader(http.StatusOK)
+		writer.Write(prepared.answered.Bytes())
 		return
 	}
 	answer, call, refusal := self.answer(request.Context(), prepared)
@@ -393,9 +423,12 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 		return nil, refusal
 	}
 	prepared.idempotencyKey = idempotencyKey
-	filtered, err := front.filter(self.hostedSearch, caller.Grant.Harness, body)
+	filtered, answered, err := front.filter(self.hostedSearch, caller.Grant.Harness, body)
 	if err != nil {
 		return nil, gatewayInvalidRequest(GatewayErrorCodeInvalidValue, "", "%s", err.Error())
+	}
+	if answered != nil {
+		return &gatewayPreparedCall{front: front, caller: caller, answered: answered}, nil
 	}
 	if keys, ok := caller.Network.(GatewayKeyNetwork); ok {
 		if key, err := keys.GatewayKey(gatewayKeyReasoning); err == nil {
@@ -432,6 +465,11 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 	if refusal := self.checkGrantModel(ctx, caller.Grant, router, inferRequest); refusal != nil {
 		return nil, refusal
 	}
+	if checking, ok := front.(gatewayCheckingFront); ok {
+		if refusal := checking.check(ctx, self.settings, prepared); refusal != nil {
+			return nil, refusal
+		}
+	}
 	sessionId := ""
 	if header := self.settings.HarnessSessionHeaders[caller.Grant.Harness]; header != "" {
 		sessionId = request.Header.Get(header)
@@ -446,10 +484,20 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 	inferRequest.Binding = binding.InferBinding()
 	inferRequest.Budget = &InferBudgetRef{Kind: InferBudgetGrant, Id: caller.Grant.GrantId}
 	if err := router.Check(ctx, inferRequest); err != nil {
-		return nil, gatewayErrorOfInfer(ctx, inferErrorOf(err), caller.Network, self.clock.Now())
+		return nil, self.callError(ctx, prepared, inferErrorOf(err))
 	}
 	keep = true
 	return prepared, nil
+}
+
+// The router's error of a prepared call in the gateway's words (gatewayErrorOfInfer), the call's front's own where it
+// words one itself (see the file header's front row).
+func (self *GatewayFronts) callError(ctx context.Context, prepared *gatewayPreparedCall, inferError *InferError) *gatewayError {
+	refusal := gatewayErrorOfInfer(ctx, inferError, prepared.caller.Network, self.clock.Now())
+	if wording, ok := prepared.front.(gatewayWordingFront); ok {
+		refusal = wording.word(ctx, self.settings, prepared, refusal)
+	}
+	return refusal
 }
 
 // A grant with a model list admits only the canonical names its globs match (§16.4): the name the request's model
@@ -537,7 +585,7 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 		cancelCall()
 		inferError := inferErrorOf(err)
 		record.End(ctx, &GatewayRecordEnd{Outcome: GatewayRecordFailed, Error: inferError})
-		return nil, gatewayErrorOfInfer(ctx, inferError, caller.Network, self.clock.Now())
+		return nil, self.callError(ctx, prepared, inferError)
 	}
 	journaled := &gatewayJournaledRecord{inner: record}
 	run := &gatewayCallRun{
@@ -720,8 +768,7 @@ func (self *gatewayCallRun) fail(producer gatewayProducer, failure *InferError) 
 		failure = newInferError(InferErrorEngineFailed, "the model failed")
 	}
 	self.end(producer, GatewayRecordFailed, failure)
-	refusal := gatewayErrorOfInfer(self.ctx, failure, self.prepared.caller.Network, self.fronts.clock.Now())
-	self.finishFailed(producer, refusal)
+	self.finishFailed(producer, self.fronts.callError(self.ctx, self.prepared, failure))
 }
 
 // A response item could not be journaled: the call ends before the item is sent (IC-19).
@@ -742,8 +789,9 @@ func (self *gatewayCallRun) finishFailed(producer gatewayProducer, refusal *gate
 		if 0 < refusal.RetryAfter {
 			retryAfter = strconv.FormatInt(int64((refusal.RetryAfter+time.Second-1)/time.Second), 10)
 		}
-		self.answer.head(refusal.Status, gatewayContentTypeJson, retryAfter)
-		self.publishLast([][]byte{refusal.body(self.prepared.front.api())}, refusal.Status)
+		api := self.prepared.front.api()
+		self.answer.head(refusal.status(api), gatewayContentTypeJson, retryAfter)
+		self.publishLast([][]byte{refusal.body(api)}, refusal.status(api))
 		return
 	}
 	self.publishLast(producer.fail(refusal, producer.began()), http.StatusOK)
@@ -801,8 +849,9 @@ func (gatewayResponsesFront) responseIdPrefix() string {
 }
 
 // See gatewayFront: SRCH's filter for Responses.
-func (gatewayResponsesFront) filter(hostedSearch *GatewayHostedSearch, harness string, body []byte) ([]byte, error) {
-	return hostedSearch.FilterResponses(harness, body)
+func (gatewayResponsesFront) filter(hostedSearch *GatewayHostedSearch, harness string, body []byte) ([]byte, *GatewayHostedSearchAnswer, error) {
+	filtered, err := hostedSearch.FilterResponses(harness, body)
+	return filtered, nil, err
 }
 
 // See gatewayFront.
