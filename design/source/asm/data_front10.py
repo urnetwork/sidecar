@@ -3339,6 +3339,8 @@ for _n, _note in [
         (92, ' Amended by @@OD:842@@: seats are paid up front; overage stays post-paid.'),
         (515, ' Superseded by @@OD:842@@: a team holds the seats it pays for.'),
         (811, ' Put in the first release by @@OD:839@@.'),
+        (42, ' In the first release, open to outside accounts, by @@OD:839@@.'),
+        (41, " Read with @@OD:839@@: Team's long-lived names are standing names."),
         (834, ' Superseded by @@OD:835@@.'),
 ]:
     _i = [r[0] for r in INDEX].index(_n)

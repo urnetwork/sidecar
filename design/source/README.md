@@ -2046,4 +2046,11 @@ The design-records track dr27-design-ui-fold (lane slot ops, wave f47c) folds th
 - **Text.** No bare placeholders or HTML tags; the one research-sheet id stands; 13,166 section references, with the one unresolved as before. `v7/words.json` was regenerated, and `v7/text_checks.json` regenerated unchanged.
 - **DESIGN-DEFER.md.** 106 entries and 172 pointers; `mail-team-burners`' launch line names a converted network's burners.
 
+### Owner decisions 41 and 42 marked, and the record's lead corrected
+
+- **Entries 41 and 42.** Entry 42 takes a bullet naming owner decisions 839 and 811, which extend it: Sign in with URnetwork stays every endpoint's default and opens to outside accounts in the first release. Entry 41 takes one reading it with 839: Team's long-lived names are the standing names Pro and Team documents carry, and Community's publishes keep their 7 days. Their index rows take notes.
+- **The record's lead** says six of the outbound plan's answers change this design, on Team's seats, a price in the Team emails, the exit network, the trust page's proof commitments, a hosted project's sign-in and a guided setup, where it said three.
+
+`build.sh` on this folder reproduces DESIGN.md (SHA-256 `73da2f6bc2350ea4e33e62d660979123d17196198ec0ac339c9b42f6543a58d2`) and DESIGN-DEFER.md (SHA-256 `7b92e248a56a779c9b6cb0d99915639420b90034016f143894368e43a9ec0c2c`, unchanged), and the validation shows the first piece's counts: all 847 rows present, dated and cited, 334 superseded-option hits none live, 13,166 section references with the one unresolved, and 106 DESIGN-DEFER.md entries with 172 pointers.
+
 Left for the tracks that own them: the implementation tasks above; UI-HANDOFF.md's rows that still say roles, ranges, categories and the mail tools wait for this fold (the orchestrator's file); DESIGN-UI.md, the UI developer's; DESIGN-COMPUTE.md's rows of DESIGN-UI.md's table, the design owner's (QD-1483's compute-amendments-fold); and plan/TLS-SIGNIN.md section 7's text for owner decisions 811 to 813, which the eighteenth fold left for the fold after this one, with REVIEW-HANDOFF.md's decisions bullet and QD-024 and QD-1086, as before.
