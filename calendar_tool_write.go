@@ -22,9 +22,11 @@
 //	          client, each event one of the agent's AgentWriteMaxCount an AgentWriteWindow; in a tainted run, and for
 //	          any event with attendees in any run: kind 25, its CanonicalAction built at version 5 (CalendarWriteAction)
 //	          and filed through the run's gate before anything is written, a URL its text carries that §22.5's rule does
-//	          not admit kept and flagged. Its effect is the calendar component's (MAILCAL-M13-07): until that registers
-//	          kind 25's Lookup, an approved use is refused before its Reserve (DESIGN §5.4), and the effect here
-//	          refuses too, so nothing is written unreceipted
+//	          not admit kept and flagged. A gate that answers at once, MCP's, leaves the batch pending under its
+//	          request's id (approval_id), the same call again spending the decision. Its effect is the calendar
+//	          component's (MAILCAL-M13-07): until that registers kind 25's Lookup, an approved use is refused before its
+//	          Reserve (DESIGN §5.4), and the effect here refuses too, so nothing is written unreceipted
+//	disclosed a link reached through a connection is held to its service's disclosure before it is opened
 //
 // The model learns each event's state and code, never untrusted text: the result is trusted. The details for the UI are
 // kind calendar_write, each event and its state, with the proposals and flags. Errors name no address or secret.
@@ -179,6 +181,9 @@ type CalendarWriteResult struct {
 	Proposals []*CalendarProposal    `json:"proposals,omitempty"`
 	// Kind 25's request was filed; the batch waits on, or came through, its approval.
 	Outward bool `json:"outward,omitempty"`
+	// The request a gate that answers at once filed (approval_pending): the batch's events are pending while the
+	// person decides, and the same call again spends the decision. Empty where nothing waits.
+	ApprovalId string `json:"approval_id,omitempty"`
 }
 
 // One event of the call as the write plans it.
@@ -375,12 +380,12 @@ func (self *CalendarTools) writeItems(tool string, raw []byte) (string, []*calen
 	case CalendarToolAdd:
 		args := &calendarAddArgs{}
 		if err := harnessToolArgs(raw, args); err != nil {
-			return "", nil, errCalendarToolArgs
+			return "", nil, ErrCalendarToolArgs
 		}
 		calendar = args.Calendar
 		for i, event := range args.Events {
 			if event == nil || event.Title == nil || event.Start == nil {
-				return "", nil, errCalendarToolArgs
+				return "", nil, ErrCalendarToolArgs
 			}
 			items = append(items, &calendarWriteItem{index: i, operation: approvalComputeEventOperationAdd, args: event,
 				source: event.Source, answer: &CalendarEventAnswer{Index: i}})
@@ -390,20 +395,20 @@ func (self *CalendarTools) writeItems(tool string, raw []byte) (string, []*calen
 		if tool == CalendarToolUpdate {
 			args := &calendarUpdateArgs{}
 			if err := harnessToolArgs(raw, args); err != nil {
-				return "", nil, errCalendarToolArgs
+				return "", nil, ErrCalendarToolArgs
 			}
 			calendar, changes = args.Calendar, args.Changes
 		} else {
 			args := &calendarDeleteArgs{}
 			if err := harnessToolArgs(raw, args); err != nil {
-				return "", nil, errCalendarToolArgs
+				return "", nil, ErrCalendarToolArgs
 			}
 			calendar, changes = args.Calendar, args.Items
 		}
 		for i, change := range changes {
 			if change == nil || change.Uid == "" || (tool == CalendarToolUpdate && change.Fields == nil) ||
 				(change.Occurrence != "" && change.Series) {
-				return "", nil, errCalendarToolArgs
+				return "", nil, ErrCalendarToolArgs
 			}
 			item := &calendarWriteItem{index: i, change: change, answer: &CalendarEventAnswer{Index: i, Uid: change.Uid}}
 			if tool == CalendarToolUpdate {
@@ -414,10 +419,10 @@ func (self *CalendarTools) writeItems(tool string, raw []byte) (string, []*calen
 			items = append(items, item)
 		}
 	default:
-		return "", nil, errCalendarToolArgs
+		return "", nil, ErrCalendarToolArgs
 	}
 	if len(items) == 0 || max(0, self.settings.WriteEventMaxCount) < len(items) {
-		return "", nil, errCalendarToolArgs
+		return "", nil, ErrCalendarToolArgs
 	}
 	return calendar, items, nil
 }
@@ -582,6 +587,10 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 		return calendarToolWriteResult(result)
 	}
 	result.Calendar = entry.Link.Label
+	// a link reached through a connection waits on its service's disclosure before it is opened (§15.2, §25.12)
+	if err := calendarToolDisclosed(ctx, env, entry); err != nil {
+		return nil, err
+	}
 	transport, err := self.transport()
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
@@ -597,7 +606,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 	zone := calendarToolZone(entry.Link)
 	key, err := CalendarWriteKey(env.RunId, env.ToolCallId)
 	if err != nil {
-		return nil, errCalendarToolArgs
+		return nil, ErrCalendarToolArgs
 	}
 	for _, item := range items {
 		switch item.operation {
@@ -752,6 +761,13 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 		AgentAskedRisk: risk,
 		Effect:         &calendarWriteEffect{},
 	})
+	pending := &ApprovalPendingError{}
+	if errors.As(err, &pending) {
+		// a gate that answers at once (MCP's): the batch waits on the person, each event pending, nothing written; the
+		// same call again builds the same action and spends the decision once it is made (DESIGN §16.6)
+		result.ApprovalId = pending.ApprovalId.String()
+		return calendarToolWriteResult(result)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -18,7 +18,11 @@
 // What a run read for an event's source is MAILCAL-M13-08's (HarnessMailRunReads): until it lands every source is
 // refused as invalid_source. §22.5's listed-URL rule is FETCH's: until a run's list is given, every URL in a tainted
 // run's text is flagged. The tainted flag is the caller's: a Harness run's own taint, and for MCP every session
-// (Q-CONN-14, MAILCAL-M13-11). Safe for concurrent use.
+// (Q-CONN-14, MAILCAL-M13-11). A link reached through a connection (google, microsoft) waits on its service's
+// disclosure, connect:<service> (§25.12), which the caller's check holds every call to before the link is opened: MCP's
+// answers disclosure_required, since MCP never prompts (§15.2), and a caller with no check is refused such a link. A
+// caller that answers at once, as MCP does, gets an outward write's batch back pending with its request's id while the
+// person decides, and the same call again spends the decision (DESIGN §16.6). Safe for concurrent use.
 
 package sidecar
 
@@ -42,13 +46,15 @@ const calendarToolsComponentName = "calendar-tools"
 
 var (
 	// The network's policy turns the calendar tools off (§23.8's Policy row).
-	errCalendarToolsOff = errors.New("calendar: the network's policy turns the calendar tools off")
+	ErrCalendarToolsOff = errors.New("calendar: the network's policy turns the calendar tools off")
 	// Arguments that do not hold to the tool's schema; the text names none of them.
-	errCalendarToolArgs = errors.New("calendar: the arguments do not hold to the tool's schema")
+	ErrCalendarToolArgs = errors.New("calendar: the arguments do not hold to the tool's schema")
 	// A tool reached outside a run, which no taint or approval could follow.
 	errCalendarToolNoRun = errors.New("calendar: the tool runs only in a run")
 	// An outward write with no gate to file it through.
 	errCalendarToolNoGate = errors.New("calendar: an outward write has no approval to wait on here")
+	// A link reached through a connection, where the caller reads no disclosure.
+	errCalendarToolNoDisclosure = errors.New("calendar: a link reached through a connection waits on its service's disclosure, which nothing here reads")
 )
 
 // The member's links as the tools read them: CalendarLinkStore, or a test's.
@@ -148,8 +154,39 @@ type CalendarToolEnv struct {
 	Tainted bool
 	// Taints the run, write-ahead: fsynced before it returns. Required.
 	Taint func(ctx context.Context) error
-	// Files an outward action and answers its outcome: the run's HarnessRun.Authorize. Nil refuses an outward write.
+	// Files an outward action and answers its outcome: the run's HarnessRun.Authorize, which waits on the person, or
+	// MCP's, which answers *ApprovalPendingError at once while the person decides. Nil refuses an outward write.
 	Authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)
+	// Holds the call to a disclosure, connect:<service> (CalendarLinkDisclosureId), before a link reached through a
+	// connection is opened: nil where the use is covered, else the refusal the caller answers (MCP's
+	// DisclosureRequiredError). Nil refuses every such link.
+	Disclosure func(ctx context.Context, id string) error
+}
+
+// The disclosure a link's calls wait on (§25.12): connect:<service> for a link reached through a connection; "" for
+// caldav and ics, whose providers no disclosure names.
+func CalendarLinkDisclosureId(link *CalendarLink) string {
+	if link == nil || !link.Form.Oauth() {
+		return ""
+	}
+	return ComputeDisclosureId{Family: ComputeDisclosureFamilyConnect, Slug: string(link.Form)}.String()
+}
+
+// Holds a call to the disclosures of the links it reaches, before any of them is opened.
+func calendarToolDisclosed(ctx context.Context, env *CalendarToolEnv, entries ...*CalendarLinkEntry) error {
+	for _, entry := range entries {
+		id := CalendarLinkDisclosureId(entry.Link)
+		if id == "" {
+			continue
+		}
+		if env.Disclosure == nil {
+			return errCalendarToolNoDisclosure
+		}
+		if err := env.Disclosure(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Whether the network's calendar route is on, refused otherwise.
@@ -159,7 +196,7 @@ func (self *CalendarTools) enabled() error {
 		return calendarRefusal(CalendarCodeUnreachable, err)
 	}
 	if policy == nil || !policy.Enabled {
-		return errCalendarToolsOff
+		return ErrCalendarToolsOff
 	}
 	return nil
 }
