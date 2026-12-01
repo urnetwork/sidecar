@@ -329,9 +329,10 @@ func TestDeclinedGatewayInstallRevokesItsGrant(t *testing.T) {
 }
 
 // --default, then ur uninstall-harness codex: Codex's own config takes the gateway as its provider, then gets its own
-// values back, the gateway's files go, and its grant is revoked.
+// values back, the gateway's files go, and its grant is revoked. The uninstall's mail and calendar ask is answered yes
+// (cmd_gateway_uninstall_test.go holds it).
 func TestUninstallHarnessRestoresAndRevokes(t *testing.T) {
-	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y")
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y", "y")
 	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
 	config := filepath.Join(world.home, ".codex", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {

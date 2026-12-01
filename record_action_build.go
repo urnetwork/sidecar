@@ -145,11 +145,19 @@ func newCanonicalAction(action *protocol.CanonicalAction, known func(version uin
 	return parseStoredCanonicalAction(stored, known)
 }
 
-// The version an action of row's kind is built at: its own, or the kind's default, the row's first, where it sets
-// none (0).
+// The version an action of row's kind is built at: its own, or where it sets none (0), version 6 for one that sets a
+// field only version 6 carries, a publish's open_routes or visitor_pays (owner decisions 811, 812; QD-1510), so a
+// publish setting either is version 6 whoever builds it, and otherwise the kind's default, the row's first.
 func canonicalActionBuildVersion(action *protocol.CanonicalAction, row *CanonicalActionKindFields) uint32 {
 	if version := action.GetVersion(); version != 0 || len(row.Versions) == 0 {
 		return version
+	}
+	message := action.ProtoReflect()
+	fields := message.Descriptor().Fields()
+	for _, number := range row.Version6 {
+		if field := fields.ByNumber(number); field != nil && message.Has(field) {
+			return canonicalActionVersionTlsSignIn
+		}
 	}
 	return row.Versions[0]
 }

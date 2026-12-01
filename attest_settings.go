@@ -137,6 +137,15 @@ type AttestSettings struct {
 	// The most verified items the device keeps in memory, the newest copy of each: 64, a reading, a few MiB at most;
 	// past it the one verified longest ago goes. Non-positive keeps none, so every item is asked for again.
 	CollateralKeptMaxCount int
+
+	// §5.3's TDX quotes (ATTEST-M14-01, attest_tdx.go). The largest quote the verifier parses, in bytes: 64 KiB, a
+	// reading: a version 5 quote with its PCK chain in its certification data takes under 8 KiB. A larger one is
+	// refused before it is parsed. A format limit.
+	TdxQuoteMaxByteCount int
+	// §5.3's SEV-SNP reports (ATTEST-M14-02, attest_snp.go). The largest certificate table, the extended report's
+	// that carries a VLEK, the verifier parses, in bytes: 64 KiB, a reading: a table of a VLEK, an ASVK and an ARK
+	// takes under 8 KiB. A larger one is refused before it is parsed. A format limit.
+	SnpCertificateTableMaxByteCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -179,5 +188,8 @@ func DefaultAttestSettings() *AttestSettings {
 		CollateralClockSkew:               5 * time.Minute,
 		CollateralFetchTimeout:            30 * time.Second,
 		CollateralKeptMaxCount:            64,
+
+		TdxQuoteMaxByteCount:            64 * 1024,
+		SnpCertificateTableMaxByteCount: 64 * 1024,
 	}
 }

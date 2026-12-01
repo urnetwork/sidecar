@@ -223,9 +223,11 @@ func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name
 }
 
 // Step 3: the agent's own repo, created and named on its card, where this sidecar may create one: an untagged consented
-// device of the member. A tagged sidecar's agent is left with none.
+// device of the member, or an incarnation of the member's own agents' enclave, which makes its agents' repos as the
+// member's device it is (§11.4, CO-43; agents_enclave.go). Any other tagged sidecar's agent is left with none.
 func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlace, registration *AgentRegistration) error {
-	if self.args.CreateRepo == nil || !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
+	if self.args.CreateRepo == nil || (!place.authority.UntaggedConsented(place.sidecarId, place.memberId) &&
+		!agentsOwnEnclave(place.authority, place.memberId, place.sidecarId)) {
 		return nil
 	}
 	labelMac, err := self.agentRepoLabelMac(ctx, registration.Name)

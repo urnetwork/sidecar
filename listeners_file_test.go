@@ -395,3 +395,39 @@ func TestListenersFilePath(t *testing.T) {
 		t.Errorf("path %s", path)
 	}
 }
+
+// A tls entry under owner decision 811's audiences reads and writes back by their words, accounts and invited, as
+// `ur bridge public-tls --audience` takes them, so a device publishing such an endpoint lists it; an audience the
+// file does not name is still refused.
+func TestListenersFileKnowsTheSignInAudiences(t *testing.T) {
+	settings := DefaultListenersSettings()
+	writer := testListenersFileWriter(t)
+	for word, audience := range map[string]protocol.AclAudience{
+		"accounts": protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS,
+		"invited":  protocol.AclAudience_ACL_AUDIENCE_INVITED,
+	} {
+		data := `{"v":1,"sidecar":"` + testListenersFileSidecar + `","updated":"2026-11-23T14:05Z","withheld":null,"truncated":false,` +
+			`"entries":[{"kind":"tls","proto":"tcp","port":443,"target":"127.0.0.1:3000","name":"shop","audience":"` + word + `"}]}`
+		file, err := ParseListenersFile([]byte(data), writer, settings)
+		if err != nil {
+			t.Errorf("%s: %v", word, err)
+			continue
+		}
+		if got := file.GetEntries()[0].GetAudience(); got != audience {
+			t.Errorf("%s reads as %s", word, got)
+		}
+		written, err := MarshalListenersFile(file, settings)
+		if err != nil {
+			t.Errorf("%s: written as %v", word, err)
+			continue
+		}
+		if !strings.Contains(string(written), `"audience":"`+word+`"`) {
+			t.Errorf("%s writes back as %s", word, written)
+		}
+	}
+	unknown := `{"v":1,"sidecar":"` + testListenersFileSidecar + `","updated":"2026-11-23T14:05Z","withheld":null,"truncated":false,` +
+		`"entries":[{"kind":"tls","proto":"tcp","port":443,"target":"127.0.0.1:3000","name":"shop","audience":"account"}]}`
+	if file, err := ParseListenersFile([]byte(unknown), writer, settings); !errors.Is(err, ErrListenersFileInvalid) {
+		t.Errorf("an audience the file does not name: read as %v, %v", file, err)
+	}
+}

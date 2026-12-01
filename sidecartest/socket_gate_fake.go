@@ -13,9 +13,9 @@
 //   - listen and dial grants name a subject and a name key, exactly or by a byte prefix: listen by the
 //     request's sidecar, else its subject client; dial by its subject client, and an urnetwork-edge caller's
 //     dial by autogroup:public;
-//   - a publish grant names a name key, whoever asks, and answers PublishGrant with the audience, app mode and pin
-//     it states, whatever mode the listener registers, so tls/'s ValidateListen judges a shape §8's agreement rule
-//     would never give;
+//   - a publish grant names a name key, whoever asks, and answers PublishGrant with the audience, app mode, pin,
+//     open routes and visitors-pay mode it states, whatever mode the listener registers, so tls/'s ValidateListen
+//     judges a shape §8's agreement rule would never give;
 //   - a grant has an id and an expiry in milliseconds, 0 for none, and one past its expiry at the time asked
 //     refuses.
 //
@@ -49,6 +49,10 @@ type FakeSocketGrant struct {
 	Audience       protocol.AclAudience
 	AppMode        protocol.AclAppMode
 	LinkSpkiSha256 []byte
+	// A publish grant's open routes and visitors-pay mode (§13.7; owner decisions 811, 812), as PublishGrant reports
+	// them. Unspecified reads as off, §13.7's default.
+	OpenRoutes  bool
+	VisitorPays protocol.AclVisitorPays
 }
 
 // A copy that shares no slice with grant.
@@ -59,6 +63,8 @@ func (self FakeSocketGrant) clone() FakeSocketGrant {
 		Audience:       self.Audience,
 		AppMode:        self.AppMode,
 		LinkSpkiSha256: bytes.Clone(self.LinkSpkiSha256),
+		OpenRoutes:     self.OpenRoutes,
+		VisitorPays:    self.VisitorPays,
 	}
 }
 
@@ -470,8 +476,8 @@ func (self *fakeSocketGateView) MayPublish(request *socketsservice.SocketGateReq
 	return self.verdict(fakeSocketGateSubject{right: "publish"}, request, now)
 }
 
-// See socketsservice.SocketGateView: the publish rule's grant as the test stated it, unspecified read as §8.4's
-// defaults, for any app mode the listener registers.
+// See socketsservice.SocketGateView: the publish rule's grant as the test stated it, unspecified read as §8.4's and
+// §13.7's defaults, for any app mode the listener registers.
 func (self *fakeSocketGateView) PublishGrant(request *socketsservice.SocketGateRequest, appMode string, now time.Time) *sidecar.AclPublishGrant {
 	rule := self.rule(fakeSocketGateSubject{right: "publish"}, request, now)
 	if rule == nil {
@@ -485,11 +491,17 @@ func (self *fakeSocketGateView) PublishGrant(request *socketsservice.SocketGateR
 	if mode == protocol.AclAppMode_ACL_APP_MODE_UNSPECIFIED {
 		mode = protocol.AclAppMode_ACL_APP_MODE_HTTP
 	}
+	visitorPays := rule.grant.VisitorPays
+	if visitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED {
+		visitorPays = protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF
+	}
 	return &sidecar.AclPublishGrant{
 		GrantIds:       [][]byte{bytes.Clone(rule.grant.GrantId)},
 		Audience:       audience,
 		AppMode:        mode,
 		LinkSpkiSha256: bytes.Clone(rule.grant.LinkSpkiSha256),
+		OpenRoutes:     rule.grant.OpenRoutes,
+		VisitorPays:    visitorPays,
 		ExpiresMs:      int64(rule.grant.ExpireMillis),
 	}
 }

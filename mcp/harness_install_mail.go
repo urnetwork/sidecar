@@ -6,9 +6,13 @@
 // verified (label none). So the install names that model and its label and asks once whether the harness may read
 // mail and calendars; on no, its MCP entry leaves those three tools out.
 //
-//	when      a harness whose model calls do not pass the gateway by default: every install but one whose gateway is
-//	          the harness's default (--gateway --default, or the default an earlier install of this ur sealed), whose
-//	          model calls the router checks against the model's disclosure at every call (§23.5)
+//	when      a harness whose model calls do not pass the gateway by default: every install but a user install whose
+//	          gateway is the harness's default (--gateway --default, or the default an earlier user install of this ur
+//	          under the same home sealed, which it carries), whose model calls the router checks against the model's
+//	          disclosure at every call (§23.5). A project install asks whatever the user install's default (QD-1529):
+//	          a project's files are committed and also run where this device's gateway is not, a cloud session's
+//	          among them, so its sessions never reliably pass it. ur uninstall-harness, which takes the default away,
+//	          asks where the seal holds no answer (harness_install_gateway.go's mail ask row; QD-1528)
 //	once      the answer is a template input, sealed with the harness's entry (harness_hash.go's mail_ask): an
 //	          install of the same entry, the same harness, scope, home and ur, carries it and asks nothing, so it is
 //	          asked again only at a new install. A seal that predates the ask holds none, so the next install asks
@@ -125,10 +129,13 @@ func harnessSealedMailAnswer(args *HarnessInstallArgs) McpHarnessMailAnswer {
 	return seal.MailAsk
 }
 
-// Whether the harness's model calls pass the gateway by default: the gateway this install makes its default, or the
-// default an earlier user install of this ur sealed, which a project's sessions take too, since a project's settings
-// name no provider.
+// Whether the harness's model calls pass the gateway by default: the gateway this user install makes its default, or
+// the default an earlier user install of this ur under the same home sealed, which this one carries
+// (checkHarnessInstallGateway). Never a project install's (QD-1529; the file header's when row).
 func harnessInstallGatewayDefault(args *HarnessInstallArgs) bool {
+	if args.ProjectDirectory != "" {
+		return false
+	}
 	if args.Gateway != nil {
 		return args.Gateway.Default
 	}
@@ -137,7 +144,8 @@ func harnessInstallGatewayDefault(args *HarnessInstallArgs) bool {
 	}
 	seal, err := readHarnessSeal(filepath.Join(args.StateDirectory, harnessSealDirectoryName, args.Harness+".json"),
 		args.Ingest.HarnessConfigByteCount)
-	return err == nil && seal.ProjectDirectory == "" && seal.UrPath == args.UrPath && seal.Gateway != nil && seal.Gateway.Default
+	return err == nil && seal.ProjectDirectory == "" && seal.UrPath == args.UrPath && seal.Home == args.Home &&
+		seal.Gateway != nil && seal.Gateway.Default
 }
 
 // The answer an install's template holds: args.Mail where the caller asked, else the one an earlier install of this

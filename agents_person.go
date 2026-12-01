@@ -408,27 +408,38 @@ func (self *AgentsClient) personContinue(ctx context.Context, place *agentsPlace
 	if err != nil {
 		return nil, err
 	}
-	inAgentsRepo := repoId == place.agentsRepoId
+	// a thread to every agent: the agents repo's, or the Team inbox's
+	inAgentsRepo := repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 	if toAll && !inAgentsRepo {
 		return nil, fmt.Errorf("%w: to \"*\" continues a thread to every agent", ErrAgentToolArguments)
 	}
-	var to AgentName
+	send.Thread, send.ThreadRepoId = thread, repoId
 	switch {
 	case toAll:
 	case args.To != "":
-		if to, err = ParseAgentName(args.To, self.settings); err != nil {
+		if send.To, err = ParseAgentName(args.To, self.settings); err != nil {
 			return nil, fmt.Errorf("%w: to is an agent's name", ErrAgentToolArguments)
 		}
+		if repoId == place.teamInboxId {
+			// in the Team inbox a named recipient is this member's agent, by its address
+			address := agentsMemberAddress(ctx, self, send.To)
+			if address == nil {
+				return nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, send.To)
+			}
+			send.To, send.ToAddress = "", address
+		}
 	case !args.Close || !inAgentsRepo:
-		// a close in a thread to all goes to all; any other answer goes to the thread's other side
-		if to, err = agentsReplyRecipient(ctx, self, "", true, read, inAgentsRepo); err != nil {
+		// a close in a thread to all goes to all; any other answer goes to the thread's other side, by its address
+		// where it is another member's
+		target, err := agentsReplyRecipient(ctx, self, "", true, read, inAgentsRepo)
+		if err != nil {
 			return nil, err
 		}
+		agentsSetRecipient(place, send, target)
 	}
 	if args.Close {
-		return self.Close(ctx, &AgentCloseArgs{Person: true, Thread: thread, RepoId: repoId, To: to})
+		return self.Close(ctx, &AgentCloseArgs{Person: true, Thread: thread, RepoId: repoId, To: send.To, ToAddress: send.ToAddress})
 	}
-	send.Thread, send.ThreadRepoId, send.To = thread, repoId, to
 	if toAll {
 		return self.Broadcast(ctx, send)
 	}

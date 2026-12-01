@@ -132,6 +132,23 @@ func SkillText(profile SkillProfile) (string, error) {
 	return strings.Join(lines, "\n") + "\n", nil
 }
 
+// The rendering a Harness of profile gives its agents (§20.9; SKILL-M14-01): the local Harness's, with the managing
+// lines and never the being-managed ones, or an enclave's, with the being-managed lines and, where a rule lets that
+// enclave manage another (Q-HARN-9, QD-1323), the managing lines too. ErrSkillProfileUnknown for a profile that is
+// neither.
+func SkillProfileForHarness(profile HarnessProfile, managesEnclaves bool) (SkillProfile, error) {
+	switch profile {
+	case HarnessProfileLocal:
+		return SkillProfileLocal, nil
+	case HarnessProfileEnclave:
+		if managesEnclaves {
+			return SkillProfileManaging, nil
+		}
+		return SkillProfileEnclave, nil
+	}
+	return "", fmt.Errorf("%w: %q", ErrSkillProfileUnknown, profile)
+}
+
 // SHA-256 of profile's rendering's bytes: what an install seals (§20.9).
 func SkillTextSha256(profile SkillProfile) ([sha256.Size]byte, error) {
 	text, err := SkillText(profile)

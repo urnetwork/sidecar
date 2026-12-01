@@ -197,10 +197,11 @@ func TestRecordApprovalsRefusesAnUnknownActionVersion(t *testing.T) {
 	requester := world.device(true)
 	approver := world.device(true)
 	requesterRecord := requester.open()
-	// a version this build does not know: 2 is known from M10 (RECORD-M10-03) and 5 from M12a (CACL-M12-01)
+	// a version this build does not know: 2 is known from M10 (RECORD-M10-03), 5 from M12a (CACL-M12-01) and 6 with
+	// §13.17's v1 (QD-1510)
 	later, err := proto.Marshal(&protocol.CanonicalAction{
 		Kind:     uint32(sidecar.SidecarActionDnsSet),
-		Version:  6,
+		Version:  7,
 		DnsName:  "app.example",
 		DnsType:  "A",
 		DnsValue: "198.51.100.7",

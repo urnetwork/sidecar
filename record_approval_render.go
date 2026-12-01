@@ -27,12 +27,14 @@
 //
 // Every string shown passes ApprovalPrintable, which drops C0 and C1 controls and the bidi controls, so a value cannot
 // move the terminal's cursor, end a line early or reorder what follows it (§16.6's ur approve row). Bytes show as
-// lowercase hex, numbers in decimal, and an audience, app mode or egress mode by its proto name beside its number.
+// lowercase hex, numbers in decimal, and an audience, app mode, visitors-pay mode or egress mode by its proto name
+// beside its number.
 //
 // A version-5 action (DESIGN-COMPUTE §16.3) renders through RenderApprovalRequestCompute (approval_compute_render.go):
 // its nested messages field by field, every string escaped visibly rather than dropped (ApprovalUntrustedText), a
 // send's or a body's whole text in a section of its own, and what the device could not show whole or check named as a
-// reason it takes no approval. Versions 1 to 4 render here as before, byte for byte.
+// reason it takes no approval. Versions 1 to 4 render here as before, byte for byte, and so does version 6, a
+// publish's, with its open_routes and its visitor_pays by name (owner decisions 811, 812), each a field of its own.
 //
 // Package-level functions are safe for concurrent use; a render is a value nothing changes. On every leg but the
 // ios_extension legs.
@@ -267,6 +269,10 @@ func approvalRenderValue(field protoreflect.FieldDescriptor, value protoreflect.
 	case approvalRenderAppModeField:
 		if name, ok := protocol.AclAppMode_name[int32(value.Uint())]; ok {
 			text += " (" + strings.ToLower(strings.TrimPrefix(name, "ACL_APP_MODE_")) + ")"
+		}
+	case canonicalActionFieldVisitorPays:
+		if name, ok := protocol.AclVisitorPays_name[int32(value.Uint())]; ok {
+			text += " (" + strings.ToLower(strings.TrimPrefix(name, "ACL_VISITOR_PAYS_")) + ")"
 		}
 	case canonicalActionFieldEgressMode:
 		if name, ok := bridge.BridgeEgressMode_name[int32(value.Uint())]; ok {
