@@ -526,6 +526,41 @@ func TestBillingError402(t *testing.T) {
 	}
 }
 
+// A model whose disclosure is not acknowledged, one labeled none, is refused 403 permission_error before any provider is
+// called or anything recorded, its words leading with disclosure_required and naming the disclosure, its summary line
+// and the fix, which Claude Code shows its person (§8.4, D-GW-6): the router's own checks, its remote paths fakes that
+// saw no request.
+func TestMessagesDisclosureRequired403(t *testing.T) {
+	world := newTestGatewayClaudeWorld(t, nil)
+	checkWorld := newTestInferCheckWorld(t, nil)
+	world.front.router = checkWorld.router
+	disclosures := newTestDisclosureAckWorld(t)
+	world.caller.Network = &testGatewayDisclosureNetwork{testGatewayFrontNetwork: world.front, check: disclosures.check}
+	body := strings.Replace(testGatewayClaudeBody(true), "chutes-kimi-k3-tee-high", "engy-glm-5.2-high", 1)
+	answer := world.serveMessages(world.caller, body, nil)
+	decoded := &struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}{}
+	if err := json.Unmarshal(answer.Body.Bytes(), decoded); err != nil || answer.Code != http.StatusForbidden || decoded.Type != "error" ||
+		decoded.Error.Type != "permission_error" || !strings.HasPrefix(decoded.Error.Message, "disclosure_required: ") {
+		t.Fatalf("%d %s", answer.Code, answer.Body.String())
+	}
+	summary, _ := disclosures.registry.Line("inference:engy", "")
+	if summary == "" || !strings.Contains(decoded.Error.Message, summary) || !strings.Contains(decoded.Error.Message, "ur disclosures ack inference:engy") {
+		t.Errorf("the words name not the disclosure, its summary %q and the fix: %s", summary, decoded.Error.Message)
+	}
+	if checkWorld.dispatched() != 0 {
+		t.Error("a provider saw the call")
+	}
+	if begins, _, _ := world.recorder.snapshot(); len(begins) != 0 {
+		t.Error("a refused call was recorded")
+	}
+}
+
 // WebSearch's side request, whose only tool is a web_search_* server tool, is answered at once with unavailable, as a
 // whole message or as the API's events: nothing checked, bound, recorded or called, so nothing is held or charged. A
 // web_search_* tool among others is dropped and the call goes on.
