@@ -230,12 +230,12 @@ func testListenersDeviceIn(t *testing.T, view *sidecar.ListenersView, device *si
 }
 
 // The next alarm, which a bounded wait must see.
-func (self *testListenersViewWorld) expectAlarm(sidecarId sidecar.Id, reason sidecar.SidecarListenersAlarm) {
+func (self *testListenersViewWorld) expectAlarm(sidecarId sidecar.Id, reason sidecar.ListenersAlarmReason) {
 	self.t.Helper()
 	select {
 	case event := <-self.events:
 		if event.Kind != sidecar.SidecarEventListenersAlarm || event.SidecarId == nil || *event.SidecarId != sidecarId ||
-			event.ListenersAlarm != reason || event.RepoId == nil || *event.RepoId != self.files.repoId ||
+			event.Outcome != string(reason) || event.RepoId == nil || *event.RepoId != self.files.repoId ||
 			event.Path != sidecar.ListenersFilePath(sidecarId) {
 			self.t.Fatalf("the alarm: %+v", event)
 		}
@@ -364,7 +364,7 @@ func TestListenersViewIgnoresAndAlarmsWhatNoWriterMayWrite(t *testing.T) {
 	if laptop := testListenersDeviceIn(t, world.list(), world.laptop); laptop.Listed {
 		t.Fatalf("another's version taken: %+v", laptop)
 	}
-	world.expectAlarm(world.laptop.SidecarId, sidecar.SidecarListenersAlarmSigner)
+	world.expectAlarm(world.laptop.SidecarId, sidecar.ListenersAlarmSigner)
 	world.list()
 	world.expectNoAlarm()
 
@@ -378,7 +378,7 @@ func TestListenersViewIgnoresAndAlarmsWhatNoWriterMayWrite(t *testing.T) {
 	if laptop := testListenersDeviceIn(t, world.list(), world.laptop); !laptop.Listed || len(laptop.Entries) != 1 {
 		t.Fatalf("after an admin's delete of a live file: %+v", laptop)
 	}
-	world.expectAlarm(world.laptop.SidecarId, sidecar.SidecarListenersAlarmDelete)
+	world.expectAlarm(world.laptop.SidecarId, sidecar.ListenersAlarmDelete)
 	// the laptop's own removal ends its list
 	world.files.remove(world.laptop.SidecarId, world.laptop.SidecarId)
 	if laptop := testListenersDeviceIn(t, world.list(), world.laptop); laptop.Listed {
@@ -390,7 +390,7 @@ func TestListenersViewIgnoresAndAlarmsWhatNoWriterMayWrite(t *testing.T) {
 	revoked := sidecar.NewId()
 	world.files.write(revoked, revoked, world.file(&sidecar.ListenersViewDevice{SidecarId: revoked}, start, 0))
 	world.list()
-	world.expectAlarm(revoked, sidecar.SidecarListenersAlarmWriter)
+	world.expectAlarm(revoked, sidecar.ListenersAlarmWriter)
 	// a suspended one
 	func() {
 		world.network.stateLock.Lock()
@@ -401,13 +401,13 @@ func TestListenersViewIgnoresAndAlarmsWhatNoWriterMayWrite(t *testing.T) {
 	if desktop := testListenersDeviceIn(t, world.list(), world.desktop); desktop.Listed || !desktop.Suspended || desktop.Badge.Kind != "" {
 		t.Fatalf("a suspended writer's file taken: %+v", desktop)
 	}
-	world.expectAlarm(world.desktop.SidecarId, sidecar.SidecarListenersAlarmWriter)
+	world.expectAlarm(world.desktop.SidecarId, sidecar.ListenersAlarmWriter)
 	// a file the readers refuse: its path's sidecar named in it is another's
 	world.files.write(world.server.SidecarId, world.server.SidecarId, world.file(world.laptop, start, 0))
 	if server := testListenersDeviceIn(t, world.list(), world.server); server.Listed {
 		t.Fatalf("a refused file taken: %+v", server)
 	}
-	world.expectAlarm(world.server.SidecarId, sidecar.SidecarListenersAlarmFile)
+	world.expectAlarm(world.server.SidecarId, sidecar.ListenersAlarmFile)
 	world.list()
 	world.expectNoAlarm()
 }

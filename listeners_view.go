@@ -55,20 +55,22 @@ import (
 )
 
 // Raised where a viewer ignores a listeners file or its removal (the file's take row): SidecarId names the sidecar
-// whose path it is, RepoId the network's listeners repo, Path the file and ListenersAlarm why.
+// whose path it is, RepoId the network's listeners repo, Path the file and Outcome why (ListenersAlarmReason), so the
+// daemon's events reply and the sdk's binding carry it as they carry every kind's outcome.
 const SidecarEventListenersAlarm SidecarEventKind = "listeners_alarm"
 
-// Why a viewer ignored a listeners file or its removal (SidecarListenersAlarm, sidecar_types.go's, since every leg's
-// SidecarEvent carries the field).
+// Why a viewer ignored a listeners file or its removal: listeners_alarm's Outcome.
+type ListenersAlarmReason string
+
 const (
 	// a version whose push another sidecar signed than the one its path names
-	SidecarListenersAlarmSigner SidecarListenersAlarm = "signer"
+	ListenersAlarmSigner ListenersAlarmReason = "signer"
 	// a version whose writer does not stand: not admitted, or revoked, parked or suspended
-	SidecarListenersAlarmWriter SidecarListenersAlarm = "writer"
+	ListenersAlarmWriter ListenersAlarmReason = "writer"
 	// a removal of a standing sidecar's file by another: admins delete only a removed sidecar's
-	SidecarListenersAlarmDelete SidecarListenersAlarm = "delete"
+	ListenersAlarmDelete ListenersAlarmReason = "delete"
 	// a file its readers refuse (ParseListenersFile), or one that did not read whole
-	SidecarListenersAlarmFile SidecarListenersAlarm = "file"
+	ListenersAlarmFile ListenersAlarmReason = "file"
 )
 
 // The directory of the device files, s/ without its slash, as a listing and a lease name it.
@@ -246,7 +248,7 @@ type listenersLive struct {
 // however many versions a writer makes.
 type listenersAlarmKey struct {
 	sidecarId Id
-	reason    SidecarListenersAlarm
+	reason    ListenersAlarmReason
 }
 
 // The viewer (the file's comment).
@@ -435,7 +437,7 @@ func (self *ListenersViewer) TakeLive(hostId Id, result *protocol.ListenersResul
 }
 
 // Raises listeners_alarm once for a path, version and reason: again only for another version than the last alarmed.
-func (self *ListenersViewer) alarm(repoId Id, sidecarId Id, version uint64, reason SidecarListenersAlarm) {
+func (self *ListenersViewer) alarm(repoId Id, sidecarId Id, version uint64, reason ListenersAlarmReason) {
 	key := listenersAlarmKey{sidecarId: sidecarId, reason: reason}
 	first := func() bool {
 		self.stateLock.Lock()
@@ -453,7 +455,7 @@ func (self *ListenersViewer) alarm(repoId Id, sidecarId Id, version uint64, reas
 	if self.args.Emit != nil {
 		alarmRepoId, alarmSidecarId := repoId, sidecarId
 		self.args.Emit(SidecarEvent{Kind: SidecarEventListenersAlarm, SidecarId: &alarmSidecarId, RepoId: &alarmRepoId,
-			Path: ListenersFilePath(sidecarId), ListenersAlarm: reason})
+			Path: ListenersFilePath(sidecarId), Outcome: string(reason)})
 	}
 }
 
@@ -559,12 +561,12 @@ func (self *ListenersViewer) take(repoId Id, reads []*ListenersFileRead, devices
 			continue
 		}
 		if read.Refused {
-			self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmFile)
+			self.alarm(repoId, read.SidecarId, read.Version, ListenersAlarmFile)
 			continue
 		}
 		if read.Removed {
 			if read.Signer != read.SidecarId && standing {
-				self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmDelete)
+				self.alarm(repoId, read.SidecarId, read.Version, ListenersAlarmDelete)
 				continue
 			}
 			self.forget(read.SidecarId)
@@ -572,17 +574,17 @@ func (self *ListenersViewer) take(repoId Id, reads []*ListenersFileRead, devices
 		}
 		switch {
 		case read.Signer != read.SidecarId:
-			self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmSigner)
+			self.alarm(repoId, read.SidecarId, read.Version, ListenersAlarmSigner)
 			continue
 		case !standing:
 			// a writer that no longer stands lists nothing, whatever it wrote before
-			self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmWriter)
+			self.alarm(repoId, read.SidecarId, read.Version, ListenersAlarmWriter)
 			self.forget(read.SidecarId)
 			continue
 		}
 		file, err := ParseListenersFile(read.Data, read.SidecarId, self.settings)
 		if err != nil {
-			self.alarm(repoId, read.SidecarId, read.Version, SidecarListenersAlarmFile)
+			self.alarm(repoId, read.SidecarId, read.Version, ListenersAlarmFile)
 			continue
 		}
 		func() {
