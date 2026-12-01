@@ -7,9 +7,16 @@
 // person drives.
 //
 //	sender    counted by the verified sending sidecar, the push's signer, never by from; a support notice counts as one
-//	          sender, support (Q-SUP-11)
+//	          sender, support (Q-SUP-11); a message that came by deposit by its depositor, as its ingester checked it
+//	          (agents_deposit.go), never its ingester
 //	person    a person's input (a prompt, a steer, a follow-up, an Answer in the app) starts the agent's counts again
 //	window    sliding: a wake older than WakeWindow no longer counts
+//	outside   a message from outside the agent's member, another member's device or agent, a tagged sidecar the member
+//	          does not sponsor, or a sender no config names (SKILL-M13-01, D-SKILL-11): it wakes no agent unless it
+//	          answers, from the agent or member it was sent to, a thread this agent opened (AgentWakeOutside); otherwise
+//	          it waits in the inbox and is handed on, waking nothing, only once the agent's person drives a turn
+//	          (PersonInput opens the person's turn, which the delivery's pass closes once it ran), so no other member's
+//	          agent, server or CI runner spends the member's turns unasked
 //
 // On the compute legs. Safe for concurrent use.
 
@@ -48,6 +55,8 @@ type AgentWakeLimiter struct {
 
 	stateLock sync.Mutex
 	agents    map[AgentName]*agentWakeCounts
+	// the agents whose person drove a turn since the delivery's last pass
+	personTurns map[AgentName]bool
 }
 
 // A limiter on settings' bounds.
@@ -55,7 +64,7 @@ func NewAgentWakeLimiter(settings *SkillSettings) *AgentWakeLimiter {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	return &AgentWakeLimiter{settings: settings, agents: map[AgentName]*agentWakeCounts{}}
+	return &AgentWakeLimiter{settings: settings, agents: map[AgentName]*agentWakeCounts{}, personTurns: map[AgentName]bool{}}
 }
 
 // The times still in the window at now.
@@ -98,11 +107,59 @@ func (self *AgentWakeLimiter) Allow(agent AgentName, sender string, threadMessag
 	return true, ""
 }
 
-// A person's input to agent: its counts start again.
+// A person's input to agent: its counts start again, and its person's turn opens for the messages from outside the
+// member that wait for one.
 func (self *AgentWakeLimiter) PersonInput(agent AgentName) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.agents, agent)
+	self.personTurns[agent] = true
+}
+
+// Whether agent's person drove a turn since the delivery's last pass closed the turns.
+func (self *AgentWakeLimiter) PersonTurn(agent AgentName) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.personTurns[agent]
+}
+
+// Closes the person's turns a pass has handed the waiting messages to.
+func (self *AgentWakeLimiter) EndPersonTurns(agents []AgentName) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, agent := range agents {
+		delete(self.personTurns, agent)
+	}
+}
+
+// Whether message, the index'th of thread, comes from outside memberId, and whether it answers a thread card's agent
+// opened, from the agent or member it was sent to (see the file header's outside row): the thread's first message is
+// that agent's own, its from verified, naming one recipient; and message's verified sender is that recipient, by its
+// member, name and repo, or that member's person.
+func AgentWakeOutside(memberId Id, card *AgentCard, thread *AgentThreadRead, index int) (outside bool, answers bool) {
+	message := thread.Messages[index]
+	trust := message.Trust
+	if trust.Sender.MemberId == memberId && memberId != (Id{}) {
+		return false, false
+	}
+	if card == nil || card.Person() || index == 0 || len(thread.Messages) == 0 {
+		return true, false
+	}
+	opener := thread.Messages[0]
+	openerTrust := opener.Trust
+	openedHere := openerTrust.FromVerified && !openerTrust.Deposited && openerTrust.Sender.MemberId == memberId &&
+		openerTrust.Sender.Name == card.Name && openerTrust.Sender.AgentId != nil && *openerTrust.Sender.AgentId == card.AgentId
+	to := opener.Message.To
+	if !openedHere || to == nil || to.MemberId == memberId {
+		return true, false
+	}
+	switch {
+	case !trust.FromVerified || trust.Sender.MemberId != to.MemberId:
+		return true, false
+	case message.Message.From.Person:
+		return true, true
+	}
+	return true, trust.Sender.Name == to.Name && trust.Sender.RepoId == to.RepoId && to.RepoId != (Id{})
 }
 
 // The wakes agent took in the window at now.
@@ -117,10 +174,20 @@ func (self *AgentWakeLimiter) Count(agent AgentName, now time.Time) int {
 	return len(counts.wakes)
 }
 
-// The key a message's sender counts under: its push's signer, or support for a support notice.
+// The key a message's sender counts under: its push's signer, support for a support notice, and for a message that came
+// by deposit its depositor as its ingester checked it, a person's by their member.
 func agentWakeSender(message *AgentMessageRead) string {
 	if message.Trust != nil && message.Trust.Class == AgentMessageTrustSupport {
 		return AgentWakeSenderSupport
 	}
+	if message.Trust != nil && message.Trust.Deposited {
+		if message.Trust.Sender.SidecarId != (Id{}) {
+			return message.Trust.Sender.SidecarId.String()
+		}
+		return agentWakeSenderMember + message.Trust.Sender.MemberId.String()
+	}
 	return message.SignerSidecarId.String()
 }
+
+// The prefix a deposited person's message counts under, by their member.
+const agentWakeSenderMember = "member:"

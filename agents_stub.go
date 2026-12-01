@@ -2,8 +2,8 @@
 
 // Other writers' text as stubs (DESIGN-COMPUTE §20.6, D-SKILL-6, IC-12, I-9, D-MCP-23; SKILL-M11-03). A card's,
 // status's or summary's text is trusted only on IC-12's terms: its push signed by an untagged consented device of the
-// member, sealing an untainted run's bit (agentsTextTrusted). The member's own enclave counts too from M14 (CO-43);
-// until the enclaves feature an enclave's incarnation is no member device here, so its text reads untrusted. Any other
+// member, sealing an untainted run's bit (agentsTextTrusted). The member's own agents' enclave counts too (CO-43,
+// agents_enclave.go): before the enclaves feature no sidecar is an incarnation of one, so none reads so. Any other
 // writer's text, another member's agent or enclave, a tagged sidecar or a tainted run, reaches a model only as an
 // AgentStub:
 //
@@ -45,7 +45,7 @@ func agentsTextTrusted(authority AgentsAuthority, memberId Id, signer Id, proven
 	if provenance == nil || provenance.Tainted || provenance.Imported || provenance.Refused {
 		return false
 	}
-	return authority.UntaggedConsented(signer, memberId)
+	return authority.UntaggedConsented(signer, memberId) || agentsOwnEnclave(authority, memberId, signer)
 }
 
 // One agent's identifier fields as a model may read another writer's: see the file header. Each field is its value
