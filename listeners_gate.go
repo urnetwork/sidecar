@@ -293,6 +293,36 @@ func listenersAckOf(ctx context.Context, check *ComputeDisclosureCheck, network 
 	return ack, nil
 }
 
+// The network's acknowledgment of listeners:publish as a bridge compile takes it (BridgeCompileLocal.ListenersNetworkAck,
+// bridge_compile_listeners.go), read through CTRUST's verifier: the implicit document's listeners rule admits tagged
+// sources under it alone (§26.6's for the network, §26.7, Q-LSTN-8, Q-LSTN-9), so the host's own compile
+// (BridgeComponentArgs.ListenersNetworkAck) and a viewer's compile of each host (listeners_view.go) hold the rule to the
+// same reading. Nil where none stands, or where it does not read here, the closed direction.
+func (self *Sidecar) ListenersNetworkAck(ctx context.Context) *BridgeListenersNetworkAck {
+	disclosures, err := self.ComputeNetworkDisclosures()
+	if err != nil {
+		return nil
+	}
+	entry, err := disclosures.Entry(ctx, ListenersDisclosureId)
+	if err != nil {
+		return nil
+	}
+	return listenersNetworkAckOf(entry)
+}
+
+// The compile's acknowledgment of a judged network entry: present where it stands, until its grace's end where it
+// stands only within a new version's grace.
+func listenersNetworkAckOf(entry *ComputeNetworkDisclosure) *BridgeListenersNetworkAck {
+	if entry == nil || !entry.Stands {
+		return nil
+	}
+	ack := &BridgeListenersNetworkAck{}
+	if entry.InGrace && entry.GraceEndMs != 0 {
+		ack.Until = time.UnixMilli(entry.GraceEndMs)
+	}
+	return ack
+}
+
 // Whether the sidecar's row in its network's standing state is tagged: whose acknowledgment covers it where CTRUST's
 // check does not read. False with no state, the person's reading.
 func listenersSidecarTagged(sidecar *Sidecar) bool {

@@ -101,6 +101,15 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 	if root.RefId != refId || root.Companion || !root.Off || root.Waiting || root.Version == 0 || root.RemovedCount == 0 {
 		t.Fatalf("admin did not commit off and remove the populated index: %+v", root)
 	}
+	// evs sends the off push's hint and raises its head cache in step 8, after the push's reply (§11.9's cache row),
+	// so until the reader hears of the push its reads may still be served the head before it: its status would read
+	// the index as it stood before the off, or find the head moving under its walk. As a hint sends the reader's next
+	// read past the cache, it reads main's head fresh first, which holds each read of the status at or past the off.
+	offListing, err := readerRepo.List(world.ctx, &sidecar.EvsReadArgs{RefName: sidecar.EvsMainRefName, Fresh: true})
+	if err != nil || offListing == nil || offListing.RefId != refId || offListing.HeadVersion <= commit.Version ||
+		!slices.ContainsFunc(offListing.Entries, func(entry *sidecar.EvsListEntry) bool { return string(entry.Name) == path }) {
+		t.Fatalf("granted reader's fresh listing of repo %s after the off: %+v, %v", repoId, offListing, err)
+	}
 	status, err := readerRepo.IndexStatus(world.ctx, nil)
 	if err != nil || status == nil || !slices.ContainsFunc(status.Roots, func(s *sidecar.EvsIndexRootStatus) bool {
 		return s != nil && s.RefId == refId && !s.Companion && s.RootNumber == root.RootNumber &&

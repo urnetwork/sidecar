@@ -646,15 +646,17 @@ type SidecarEvent struct {
 	// Membership kinds: the leaf or wrapped reader; admission_alarm: the admitted sidecar;
 	// recovery_rebind: its signer; recovery_unseen: the recovered device; head_alarm: the peer, none for
 	// rollback; index alarms and history_drop: the signer; search_alarm: the indexer; evs_alarm: the signer
-	// of what failed, where one is known; record_alarm: the writer or signer, where one is known.
+	// of what failed, where one is known; record_alarm: the writer or signer, where one is known; listeners_alarm: the
+	// device the ignored file's path names.
 	SidecarId *Id
 	// Index alarms, search_alarm, history_drop, directory_erasure, erasure, evs_conflict, evs_alarm, evs_gap,
-	// record_alarm (the log).
+	// record_alarm (the log), listeners_alarm (the network's listeners repo).
 	RepoId *Id
 	// Index alarms, history_drop, evs_conflict, evs_alarm, evs_gap.
 	RefId *Id
 	// Index alarms: the alarmed path; history_drop: its first listed path, §18.5's Drops listing
-	// all; evs_conflict: the local conflict ref; evs_alarm: the path, where one is named.
+	// all; evs_conflict: the local conflict ref; evs_alarm: the path, where one is named; listeners_alarm: the
+	// ignored file, s/<sidecar_id>.
 	Path string
 	// history_drop.
 	DropId *Id
@@ -666,7 +668,9 @@ type SidecarEvent struct {
 	SearchAlarm SidecarSearchAlarm
 	// access_request, access_decided: the directory request; directory_erasure: its erasure request.
 	RequestId *Id
-	// access_decided: approved, denied, cancelled or expired; directory_erasure: pending or done.
+	// access_decided: approved, denied, cancelled or expired; directory_erasure: pending or done; listeners_alarm
+	// (DESIGN-COMPUTE §26.6's writers and admins rows): why the viewer ignored a device's file or its removal,
+	// listeners_view.go's ListenersAlarmReason.
 	Outcome string
 	// mail_send: the send, whose outcomes §18.5's GetSendResult reads.
 	SendId *Id
