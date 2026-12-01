@@ -625,6 +625,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Instance = cli.instance
 	settings.Log = log
+	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
+	urFetchSetHostLanguage(settings, cli.getenv)
 	urlsErr := cli.serviceUrls(settings)
 	if urlsErr == nil {
 		// a proxy ur cannot use runs no Sidecar, rather than a direct one

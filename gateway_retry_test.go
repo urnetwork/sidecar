@@ -74,8 +74,8 @@ func testGatewayStallingTurn(text ...string) *testGatewayTurn {
 }
 
 // Two sessions of the same grant, two run handles, send the same bytes, each leaving its call before its end: two
-// provider calls and charges, each answer its own, nothing of one in the other; for Codex's Responses and a Chat
-// Completions harness alike (Claude Code's Messages front is GW-M13-01's).
+// provider calls and charges, each answer its own, nothing of one in the other; for Codex's Responses, a Chat
+// Completions harness and Claude Code's Messages alike.
 func TestTwoSessionsSameBytesTwoCalls(t *testing.T) {
 	for _, each := range []struct {
 		front gatewayFront
@@ -83,6 +83,7 @@ func TestTwoSessionsSameBytesTwoCalls(t *testing.T) {
 	}{
 		{front: gatewayResponsesFront{}, body: testGatewayCodexBody(true)},
 		{front: gatewayChatFront{}, body: testGatewayChatBody(true)},
+		{front: gatewayMessagesFront{}, body: testGatewayClaudeBody(true)},
 	} {
 		world := newTestGatewayFrontWorld(t, nil)
 		sessionA := world.callerWithHandle(&GatewayRunHandle{Process: ProcessIdentity{Pid: 501, StartMillis: 1}})

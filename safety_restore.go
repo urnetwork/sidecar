@@ -11,12 +11,13 @@
 //	           list says nothing of what the run read after it, the default never names every input, and the run asks.
 //	           A source that names every untrusted item of a run from its session entries, HARN's and CTXH's, makes a
 //	           run whose inputs are all held whole decidable again
-//	reads      each named input read again from its session entry and part (ReadInput): whole, at its RFC 6901 pointer
-//	           in the entry's item or in the part the pointer names, held to the SHA-256 and size the model read; a web
-//	           search's results, kept as a stub (CO-26), a part or a result kept by hash and size, a redaction, a mail
-//	           message no reader here opens or erased since, and a node pruned, erased, withheld or dropped (§24.5,
+//	reads      each named input read again from its session entry and part (ReadInput), the run's own or one of a run
+//	           it continues or forks at any remove, by the stage-2 context entries (§24.7): whole, at its RFC 6901
+//	           pointer in the entry's item or in the part the pointer names, held to the SHA-256 and size the model read;
+//	           a web search's results, kept as a stub (CO-26), a part or a result kept by hash and size, a redaction, a
+//	           mail message no reader here opens or erased since, and a node pruned, erased, withheld or dropped (§24.5,
 //	           §24.9, §24.10) are unavailable, each named with its size and why; so is one whose text read again does not
-//	           hash to what the model read
+//	           hash to what the model read, and one in an entry of a run outside that line
 //	scores     an input read again is registered as the hook did (SafetyInputs.Register) and scored by the inputs'
 //	           worker, off the turn's path, as the first time; nothing else stands in for a score: none kept in the run's
 //	           file, and never another device's verdict entries (Q-SAFE-10's (a))
@@ -44,6 +45,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -370,7 +373,8 @@ func (self *SafetyVaultRecord) RunInputs(ctx context.Context, runId Id) (*Safety
 	return recorded, nil
 }
 
-// See SafetyRestoreRecord: input read again by the form the record holds it in.
+// See SafetyRestoreRecord: input read again by the form the record holds it in, from the session entry it names in the
+// vault, runId's own or one of a run runId continues or forks at any remove.
 func (self *SafetyVaultRecord) ReadInput(ctx context.Context, runId Id, input *SafetyRecordedInput) (string, error) {
 	notHeld := func(why string) (string, error) {
 		return "", fmt.Errorf("%w: %s %s", ErrSafetyNotHeld, input.name(), why)
@@ -402,7 +406,24 @@ func (self *SafetyVaultRecord) ReadInput(ctx context.Context, runId Id, input *S
 	if err != nil {
 		return "", err
 	}
-	view, err := record.SessionReader().Open(ctx, logId, runId)
+	reader := record.Reader()
+	if reader == nil {
+		return "", errors.New("this sidecar's record reads no vault")
+	}
+	if err := reader.Sync(ctx, logId); err != nil {
+		return "", err
+	}
+	// the run whose session entry holds it: runId's own or, for a continuation's or a fork's verdict, a run runId
+	// continues or forks at any remove (§24.7), whose node its context took; an entry of any other run is no input of
+	// runId's
+	holder := runId
+	if entry, ok := reader.Entry(logId, *input.EntryId); ok && entry.Kind() == RecordKindSessionEntry {
+		holder = recordIdOf(entry.Header.Header.GetRunId())
+	}
+	if holder != runId && !safetyRunContinues(reader, logId, runId, holder) {
+		return notHeld("is in a session entry of a run this one neither is nor continues or forks")
+	}
+	view, err := record.SessionReader().Open(ctx, logId, holder)
 	if errors.Is(err, ErrSessionRunUnknown) {
 		return notHeld("is in a run this device reads no session entry of")
 	}
@@ -449,6 +470,38 @@ func (self *SafetyVaultRecord) ReadInput(ctx context.Context, runId Id, input *S
 		return notHeld("names no string of its entry's item")
 	}
 	return text, nil
+}
+
+// Whether runId continues or forks fromRunId at any remove, as logId's stage-2 context entries name each run's
+// continues_run_id (§24.7, RECORD.md section 4.3).
+func safetyRunContinues(reader *RecordReader, logId Id, runId Id, fromRunId Id) bool {
+	continues := map[Id][]Id{}
+	contexts, _ := reader.EntriesOfKinds(logId, 0, RecordKindContext)
+	for _, entry := range contexts {
+		body := &protocol.ContextBody{}
+		if entry.Body == nil || entry.BodyInvalid || len(entry.Header.Header.GetRunId()) != recordIdByteCount ||
+			proto.Unmarshal(entry.Body, body) != nil || len(body.GetContinuesRunId()) != recordIdByteCount {
+			continue
+		}
+		continuer := recordIdOf(entry.Header.Header.GetRunId())
+		continues[continuer] = append(continues[continuer], recordIdOf(body.GetContinuesRunId()))
+	}
+	seen := map[Id]bool{runId: true}
+	next := []Id{runId}
+	for 0 < len(next) {
+		at := next[0]
+		next = next[1:]
+		for _, continued := range continues[at] {
+			if continued == fromRunId {
+				return true
+			}
+			if !seen[continued] {
+				seen[continued] = true
+				next = append(next, continued)
+			}
+		}
+	}
+	return false
 }
 
 // The string pointer names in document, RFC 6901; false where it names none or no string.
