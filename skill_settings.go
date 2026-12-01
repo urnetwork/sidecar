@@ -190,6 +190,19 @@ type SkillSettings struct {
 	DaemonWatchWait time.Duration
 	// The most messages one agents.watch answer carries: 256, the rest at the next call. Positive.
 	DaemonWatchMessageCount int
+
+	// Cross-member messages (§20.7's cross member row; SKILL-M13-01).
+
+	// The most depositors of one agent repo one ingest pass reads: 1,024, the network's sidecars with room to spare;
+	// the rest at the next pass. Positive.
+	IngestDepositorMaxCount int
+	// The most deposits of one depositor one ingest pass judges: 256, so one sender's flood holds no pass long; the rest
+	// at the next pass. Positive.
+	IngestDepositMaxCount int
+	// The most kind-24 effect records a device keeps, each naming where one use's message went (agents_effect.go), the
+	// oldest dropped first: 4,096, well past the uses a reconciliation looks back at; a use past them reads uncertain,
+	// never sent again. Positive.
+	EffectRecordMaxCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -262,5 +275,9 @@ func DefaultSkillSettings() *SkillSettings {
 		SummaryVersionListCount: 32,
 		DaemonWatchWait:         25 * time.Second,
 		DaemonWatchMessageCount: 256,
+
+		IngestDepositorMaxCount: 1024,
+		IngestDepositMaxCount:   256,
+		EffectRecordMaxCount:    4096,
 	}
 }

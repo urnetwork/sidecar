@@ -28,11 +28,15 @@
 //   - trust: a result never carries another writer's free text without untrusted: include, which taints the run first,
 //     write-ahead (TaintFirst), and agent_inbox taints before any message that taints reaches the answer, never after;
 //     a taint that fails returns nothing
-//   - kind 24: a tainted run's send to an agent on a tagged sidecar (the member's enclaves and cloud agents), and a
-//     tainted run's broadcast or reply in a thread to all while any of the member's agents runs on one, is outward
-//     (HarnessSendIsOutward, §7.8); its kind 24 tainted_send is SKILL-M13-01's and SKILL-M14-01's on CACL's version-5
-//     rules, so until they land such a send is refused, never written (ErrAgentSendOutward). At M11 every other send
-//     reaches only the member's own repos and is W
+//   - kind 24: a tainted run's send to another member's agent, a reply in a thread of the Team inbox, a send to an
+//     agent on a tagged sidecar (the member's enclaves and cloud agents), and a broadcast or reply in a thread to all
+//     while any of the member's agents runs on one, is outward (HarnessSendIsOutward, §7.8): kind 24 tainted_send
+//     (agents_effect.go, SKILL-M13-01), filed in the Harness by the call's before-hook (harnessAgentsTool's RunTier and
+//     Outward), for a ur command through its caller's gate (AgentsToolCaller.Authorize), and refused, never written,
+//     where a surface files none (ErrAgentSendOutward: MCP's). Every other send is W
+//   - across members: a recipient in another member is named by its member, name and agent repo, never resolved by its
+//     name in this member's cards; a reply takes its address from the replied message's verified provenance, or its
+//     reply_to where that names the sender's own member (agentsReplyRecipient), and goes by deposit (agents_deposit.go)
 //   - ids: a Harness run's message id derives from its run and tool call (AgentMessageIdForCall), so a resumed run
 //     writes the same file; an MCP caller's is random (§20.7's ids)
 //   - only these tools, and the person's input path (agents_daemon.go, the sdk), write into an inbox (§20.4): the
@@ -186,11 +190,27 @@ type AgentsToolCaller struct {
 	Taint func(ctx context.Context) error
 	// The name a session with no agent registered, kept for its later calls. Nil keeps none.
 	Registered func(name AgentName)
+	// Files a kind-24 use through the gate and waits as the surface waits (a ur command's daemon gate); nil refuses a
+	// send kind 24 makes outward with ErrAgentSendOutward, as MCP's surface does until its approval path files one. A
+	// Harness agent's O call goes through the loop's before-hook instead (harnessAgentsTool.Outward).
+	Authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)
+	// The run's taint reasons, field 48's; nil reads none, which field 48 names as the run file's missing.
+	TaintReasons func() []RunTaintReason
+	// The tool or ur command that sends, field 45's; "" names the tool itself.
+	Tool string
 }
 
 // Whether the caller's run reads tainted.
 func (self *AgentsToolCaller) tainted() bool {
 	return self.Tainted == nil || self.Tainted()
+}
+
+// Field 45's name for a send by the tool named name: the caller's command where it set one.
+func (self *AgentsToolCaller) tool(name string) string {
+	if self.Tool != "" {
+		return self.Tool
+	}
+	return name
 }
 
 // One tool's answer: the text a model reads, the data the surface returns (MCP's result, the Harness's details), and
@@ -586,7 +606,8 @@ func agentToolRefs(refs []*AgentToolRef) ([]*AgentMessageRef, error) {
 }
 
 // The repo thread lives in, among the member's: the caller's inbox ("" for the person, who has none to look in first),
-// the agents repo, and each card's agent repo, at most ThreadRepoSearchCount; ErrAgentThreadAbsent where none holds it.
+// the agents repo, the network's Team inbox, and each card's agent repo, at most ThreadRepoSearchCount;
+// ErrAgentThreadAbsent where none holds it.
 func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentName, thread AgentThreadId) (Id, *AgentThreadRead, error) {
 	place, err := client.placeWithRepo()
 	if err != nil {
@@ -604,6 +625,7 @@ func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentNam
 		}
 	}
 	add(place.agentsRepoId)
+	add(place.teamInboxId)
 	views, err := client.Cards(ctx, true)
 	if err != nil {
 		return Id{}, nil, err
@@ -639,47 +661,117 @@ func agentsPersonName(ctx context.Context, client *AgentsClient) AgentName {
 	return AgentNameMe
 }
 
-// Who a reply in thread answers, where it names no to, by the replied message's verified provenance, the person's
-// answered to the member's me (§20.7's to row): in a thread to all, the message that opened it, whose sender every
-// reply goes back to (§20.8's third question), unless the caller opened it; else the newest message another sender
-// wrote; and in a thread no one else has written in yet, the agent the caller's own newest message named, so a
-// follow-up or a close goes where the thread did. The caller is the agent caller, or with person the member's person,
-// whose own words it never answers. ErrAgentSendRecipient where that sender cannot be verified.
-func agentsReplyRecipient(ctx context.Context, client *AgentsClient, caller AgentName, person bool, thread *AgentThreadRead, toAll bool) (AgentName, error) {
-	senderOf := func(message *AgentMessageRead) (AgentName, bool, error) {
-		trust := message.Trust
-		switch {
-		case trust.Sender.Name == caller && caller != "":
-			return "", false, nil
-		case trust.Class == AgentMessageTrustPerson && person:
-			return "", false, nil
-		case trust.Class == AgentMessageTrustPerson:
-			return agentsPersonName(ctx, client), true, nil
-		case trust.Class == AgentMessageTrustSupport:
-			return "", false, nil
-		case trust.FromVerified && trust.Sender.Name != "":
-			return trust.Sender.Name, true, nil
+// The address of the member's agent at name: its member, name and own repo as its card gives it, zero for a child with
+// none yet. Nil where no card stands at name.
+func agentsMemberAddress(ctx context.Context, client *AgentsClient, name AgentName) *AgentAddress {
+	view, err := client.Card(ctx, name)
+	if err != nil {
+		return nil
+	}
+	place, err := client.placeWithRepo()
+	if err != nil {
+		return nil
+	}
+	address := &AgentAddress{MemberId: place.memberId, Name: name}
+	if place.authority.MemberAgentRepo(place.memberId, view.Card.AgentRepo) {
+		address.RepoId = view.Card.AgentRepo
+	}
+	return address
+}
+
+// Who a reply answers, and its sidecar as the replied message's provenance shows it (zero for a person).
+type agentsReplyTarget struct {
+	Address   *AgentAddress
+	SidecarId Id
+}
+
+// Who a reply in thread answers, where it names no to, by the replied message's verified provenance (§20.7's to row):
+// in a thread to all, the message that opened it, whose sender every reply goes back to (§20.8's third question),
+// unless the caller opened it; else the newest message another sender wrote; and in a thread no one else has written
+// in yet, the agent the caller's own newest message named, so a follow-up or a close goes where the thread did. The
+// sender is answered at its address, its member, name and repo, which across members are the label's and never a name
+// looked up in this member's cards, so two members' agents of one name stay two recipients; the member's person at
+// the member's me; a message's reply_to where it names the sender's own member (the person's me, for work the person
+// asked for), so a report goes there; another member's person only by such a reply_to. The caller is the agent caller,
+// or with person the member's person, whose own words it never answers. ErrAgentSendRecipient where that sender cannot
+// be verified.
+func agentsReplyRecipient(ctx context.Context, client *AgentsClient, caller AgentName, person bool, thread *AgentThreadRead, toAll bool) (*agentsReplyTarget, error) {
+	place, err := client.placeWithRepo()
+	if err != nil {
+		return nil, err
+	}
+	labeled := client.labeler(ctx, place)
+	replyTo := func(message *AgentMessageRead) *AgentAddress {
+		to := message.Message.ReplyTo
+		if to == nil || to.MemberId != message.Trust.Sender.MemberId || to.RepoId == (Id{}) || !labeled(to.MemberId, to.Name, to.RepoId) {
+			return nil
 		}
-		return "", false, ErrAgentSendRecipient
+		copied := *to
+		return &copied
+	}
+	senderOf := func(message *AgentMessageRead) (*agentsReplyTarget, bool, error) {
+		trust := message.Trust
+		ownMember := trust.Sender.MemberId == place.memberId
+		switch {
+		case ownMember && trust.Sender.Name == caller && caller != "":
+			return nil, false, nil
+		case trust.Class == AgentMessageTrustPerson && person:
+			return nil, false, nil
+		case trust.Class == AgentMessageTrustPerson:
+			if address := agentsMemberAddress(ctx, client, agentsPersonName(ctx, client)); address != nil {
+				return &agentsReplyTarget{Address: address}, true, nil
+			}
+			return nil, false, ErrAgentSendRecipient
+		case trust.Class == AgentMessageTrustSupport:
+			return nil, false, nil
+		case !trust.FromVerified:
+			return nil, false, ErrAgentSendRecipient
+		}
+		if address := replyTo(message); address != nil {
+			return &agentsReplyTarget{Address: address}, true, nil
+		}
+		if trust.Sender.Name == "" {
+			// another member's person, answered only at a reply_to their message names
+			return nil, false, ErrAgentSendRecipient
+		}
+		if ownMember {
+			if address := agentsMemberAddress(ctx, client, trust.Sender.Name); address != nil {
+				return &agentsReplyTarget{Address: address, SidecarId: trust.Sender.SidecarId}, true, nil
+			}
+			return nil, false, ErrAgentSendRecipient
+		}
+		return &agentsReplyTarget{Address: trust.senderAddress(), SidecarId: trust.Sender.SidecarId}, trust.senderAddress() != nil, nil
 	}
 	if toAll && 0 < len(thread.Messages) {
-		if name, found, err := senderOf(thread.Messages[0]); err != nil || found {
-			return name, err
+		if target, found, err := senderOf(thread.Messages[0]); err != nil || found {
+			return target, err
 		}
 	}
 	for i := len(thread.Messages) - 1; 0 <= i; i -= 1 {
-		if name, found, err := senderOf(thread.Messages[i]); err != nil || found {
-			return name, err
+		if target, found, err := senderOf(thread.Messages[i]); err != nil || found {
+			return target, err
 		}
 	}
 	for i := len(thread.Messages) - 1; 0 <= i; i -= 1 {
 		message := thread.Messages[i]
-		own := (person && message.Trust.Class == AgentMessageTrustPerson) || (caller != "" && message.Trust.Sender.Name == caller)
+		own := (person && message.Trust.Class == AgentMessageTrustPerson) ||
+			(caller != "" && message.Trust.Sender.Name == caller && message.Trust.Sender.MemberId == place.memberId)
 		if own && message.Message.To != nil {
-			return message.Message.To.Name, nil
+			address := *message.Message.To
+			return &agentsReplyTarget{Address: &address}, nil
 		}
 	}
-	return "", ErrAgentSendRecipient
+	return nil, ErrAgentSendRecipient
+}
+
+// Sets send's recipient to target: by name within the member outside the Team inbox, else by its address.
+func agentsSetRecipient(place *agentsPlace, send *AgentSendArgs, target *agentsReplyTarget) {
+	if target.Address.MemberId == place.memberId && (send.ThreadRepoId == (Id{}) || send.ThreadRepoId != place.teamInboxId) {
+		send.To, send.ToAddress = target.Address.Name, nil
+		return
+	}
+	address := *target.Address
+	send.To, send.ToAddress = "", &address
 }
 
 // Whether a tainted run's send to name is outward (§7.8's kind 24, HarnessSendIsOutward): the person's me and an
@@ -730,8 +822,20 @@ func (self *AgentsTools) broadcastOutward(ctx context.Context, client *AgentsCli
 	return false, nil
 }
 
-// agent_send: opens or continues a thread (§20.7).
-func (self *AgentsTools) Send(ctx context.Context, caller *AgentsToolCaller, args *AgentSendToolArgs) (*AgentsToolAnswer, error) {
+// One agent_send or agent_broadcast resolved: the client's send, whether it goes to every agent, and whether a
+// tainted run's send is kind 24, with what field 29 names.
+type agentsToolSend struct {
+	client  *AgentsClient
+	send    *AgentSendArgs
+	all     bool
+	outward bool
+	// the receiving sidecar where the replied message's provenance shows it
+	receiver Id
+	tool     string
+}
+
+// agent_send's arguments resolved (see agent_send).
+func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCaller, args *AgentSendToolArgs) (*agentsToolSend, error) {
 	if args == nil || args.Body == "" {
 		return nil, fmt.Errorf("%w: agent_send takes a body", ErrAgentToolArguments)
 	}
@@ -757,7 +861,9 @@ func (self *AgentsTools) Send(ctx context.Context, caller *AgentsToolCaller, arg
 	tainted := caller.tainted()
 	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, Refs: refs, RunId: caller.RunId,
 		ToolCallId: caller.ToolCallId, Tainted: tainted}
+	resolved := &agentsToolSend{client: client, send: send, tool: caller.tool(AgentToolSend)}
 	toAll := args.To == agentMessageToAll
+	inTeamInbox := false
 	if args.Thread != "" {
 		thread, err := ParseAgentThreadId(args.Thread)
 		if err != nil {
@@ -768,51 +874,112 @@ func (self *AgentsTools) Send(ctx context.Context, caller *AgentsToolCaller, arg
 			return nil, err
 		}
 		send.Thread, send.ThreadRepoId = thread, repoId
-		if toAll && repoId != place.agentsRepoId {
+		inTeamInbox = repoId == place.teamInboxId
+		toAllRepo := repoId == place.agentsRepoId || inTeamInbox
+		if toAll && !toAllRepo {
 			return nil, fmt.Errorf("%w: to \"*\" continues a thread to every agent", ErrAgentToolArguments)
 		}
 		if args.To == "" {
-			if send.To, err = agentsReplyRecipient(ctx, client, from, false, read, repoId == place.agentsRepoId); err != nil {
+			target, err := agentsReplyRecipient(ctx, client, from, false, read, toAllRepo)
+			if err != nil {
 				return nil, err
 			}
+			agentsSetRecipient(place, send, target)
+			resolved.receiver = target.SidecarId
 		}
-		// a reply in a thread to all lands where every agent reads, as a broadcast does (§7.8)
-		if repoId == place.agentsRepoId {
+		switch {
+		case inTeamInbox:
+			// a reply in the Team inbox lands where every member's agents read: kind 24 from a tainted run (§20.10)
+			resolved.outward = tainted
+		case repoId == place.agentsRepoId:
+			// a reply in a thread to all lands where every agent reads, as a broadcast does (§7.8)
 			outward, err := self.broadcastOutward(ctx, client, tainted)
 			if err != nil {
 				return nil, err
 			}
-			if outward {
-				return nil, ErrAgentSendOutward
-			}
+			resolved.outward = outward
 		}
 	} else if toAll {
 		return nil, fmt.Errorf("%w: to \"*\" continues a thread; open one with agent_broadcast", ErrAgentToolArguments)
 	}
-	if !toAll && send.To == "" {
+	if !toAll && send.To == "" && send.ToAddress == nil {
 		if send.To, err = ParseAgentName(args.To, client.settings); err != nil {
 			return nil, fmt.Errorf("%w: to is an agent's name", ErrAgentToolArguments)
 		}
+		if inTeamInbox {
+			// in the Team inbox a named recipient is this member's agent, by its address
+			address := agentsMemberAddress(ctx, client, send.To)
+			if address == nil {
+				return nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, send.To)
+			}
+			send.To, send.ToAddress = "", address
+		}
 	}
-	if send.To == from {
+	if send.To == from || (send.ToAddress != nil && send.ToAddress.MemberId == place.memberId && send.ToAddress.Name == from) {
 		return nil, fmt.Errorf("%w: a message to yourself", ErrAgentToolArguments)
 	}
-	if !toAll {
+	switch {
+	case toAll:
+		resolved.all = true
+	case send.ToAddress != nil && send.ToAddress.MemberId != place.memberId:
+		// another member's agent: kind 24 from a tainted run, whatever it runs on (§7.8)
+		resolved.outward = resolved.outward || HarnessSendIsOutward(tainted, &HarnessSendTarget{Kind: HarnessSendMemberAgent})
+	case send.ToAddress != nil:
+		outward, err := self.sendOutward(ctx, client, tainted, send.ToAddress.Name)
+		if err != nil {
+			return nil, err
+		}
+		resolved.outward = resolved.outward || outward
+	default:
 		outward, err := self.sendOutward(ctx, client, tainted, send.To)
 		if err != nil {
 			return nil, err
 		}
-		if outward {
-			return nil, ErrAgentSendOutward
-		}
+		resolved.outward = resolved.outward || outward
 	}
-	sendTo := client.Send
-	if toAll {
-		sendTo = client.Broadcast
+	return resolved, nil
+}
+
+// Writes a resolved send: kind 24 through the caller's gate where it is outward (ErrAgentSendOutward where the caller
+// has none), else a plain write.
+func (self *AgentsTools) deliverSend(ctx context.Context, caller *AgentsToolCaller, resolved *agentsToolSend) (*AgentSendResult, error) {
+	var sent *AgentSendResult
+	var err error
+	switch {
+	case resolved.outward && caller.Authorize == nil:
+		return nil, ErrAgentSendOutward
+	case resolved.outward:
+		sent, err = resolved.client.SendTainted(ctx, resolved.taintedArgs(caller), caller.Authorize)
+	case resolved.all:
+		sent, err = resolved.client.Broadcast(ctx, resolved.send)
+	default:
+		sent, err = resolved.client.Send(ctx, resolved.send)
 	}
-	sent, err := sendTo(ctx, send)
 	if err != nil {
 		return nil, agentToolSendError(err)
+	}
+	return sent, nil
+}
+
+// The kind-24 use of a resolved send.
+func (self *agentsToolSend) taintedArgs(caller *AgentsToolCaller) *AgentTaintedSendArgs {
+	args := &AgentTaintedSendArgs{Send: self.send, All: self.all, Tool: self.tool, ReceiverSidecarId: self.receiver}
+	if caller.TaintReasons != nil {
+		args.TaintReasons = caller.TaintReasons()
+	}
+	return args
+}
+
+// agent_send: opens or continues a thread (§20.7), across members by deposit, kind 24 from a tainted run where §7.8
+// makes it outward.
+func (self *AgentsTools) Send(ctx context.Context, caller *AgentsToolCaller, args *AgentSendToolArgs) (*AgentsToolAnswer, error) {
+	resolved, err := self.resolveSend(ctx, caller, args)
+	if err != nil {
+		return nil, err
+	}
+	sent, err := self.deliverSend(ctx, caller, resolved)
+	if err != nil {
+		return nil, err
 	}
 	result := agentSendToolResultOf(sent)
 	return &AgentsToolAnswer{Text: result.text(), Data: result}, nil
@@ -833,8 +1000,8 @@ type AgentBroadcastToolArgs struct {
 	Scope   string `json:"scope,omitempty"`
 }
 
-// agent_broadcast: a thread to every agent of the member, in its agents repo.
-func (self *AgentsTools) Broadcast(ctx context.Context, caller *AgentsToolCaller, args *AgentBroadcastToolArgs) (*AgentsToolAnswer, error) {
+// agent_broadcast's arguments resolved.
+func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToolCaller, args *AgentBroadcastToolArgs) (*agentsToolSend, error) {
 	if args == nil || args.Body == "" {
 		return nil, fmt.Errorf("%w: agent_broadcast takes a body", ErrAgentToolArguments)
 	}
@@ -856,13 +1023,19 @@ func (self *AgentsTools) Broadcast(ctx context.Context, caller *AgentsToolCaller
 	if err != nil {
 		return nil, err
 	}
-	if outward {
-		return nil, ErrAgentSendOutward
-	}
-	sent, err := client.Broadcast(ctx, &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, RunId: caller.RunId,
-		ToolCallId: caller.ToolCallId, Tainted: tainted})
+	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, RunId: caller.RunId, ToolCallId: caller.ToolCallId, Tainted: tainted}
+	return &agentsToolSend{client: client, send: send, all: true, outward: outward, tool: caller.tool(AgentToolBroadcast)}, nil
+}
+
+// agent_broadcast: a thread to every agent of the member, in its agents repo.
+func (self *AgentsTools) Broadcast(ctx context.Context, caller *AgentsToolCaller, args *AgentBroadcastToolArgs) (*AgentsToolAnswer, error) {
+	resolved, err := self.resolveBroadcast(ctx, caller, args)
 	if err != nil {
-		return nil, agentToolSendError(err)
+		return nil, err
+	}
+	sent, err := self.deliverSend(ctx, caller, resolved)
+	if err != nil {
+		return nil, err
 	}
 	result := agentSendToolResultOf(sent)
 	return &AgentsToolAnswer{Text: result.text() + " Replies come back in this thread: read them with agent_inbox.", Data: result}, nil
@@ -899,10 +1072,14 @@ func (self *AgentsTools) Close(ctx context.Context, caller *AgentsToolCaller, ar
 		return nil, err
 	}
 	closeArgs := &AgentCloseArgs{From: from, Thread: thread, RepoId: repoId, RunId: caller.RunId, ToolCall: caller.ToolCallId, Tainted: caller.tainted()}
-	if repoId != place.agentsRepoId {
-		if closeArgs.To, err = agentsReplyRecipient(ctx, client, from, false, read, false); err != nil {
+	if repoId != place.agentsRepoId && repoId != place.teamInboxId {
+		target, err := agentsReplyRecipient(ctx, client, from, false, read, false)
+		if err != nil {
 			return nil, err
 		}
+		send := &AgentSendArgs{ThreadRepoId: repoId}
+		agentsSetRecipient(place, send, target)
+		closeArgs.To, closeArgs.ToAddress = send.To, send.ToAddress
 	}
 	sent, err := client.Close(ctx, closeArgs)
 	if err != nil {
@@ -995,15 +1172,18 @@ func agentsAddressedTo(place *agentsPlace, card *AgentCard, repoId Id, message *
 	}
 	to := message.Message.To
 	if to == nil {
-		return repoId == place.agentsRepoId
+		return repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 	}
 	return to.MemberId == place.memberId && to.Name == card.Name && (to.RepoId == (Id{}) || to.RepoId == card.AgentRepo)
 }
 
-// The repos a member's threads live in: the agents repo, then each card's agent repo, me's among them, at most
-// ThreadRepoSearchCount.
+// The repos a member's threads live in: the agents repo, the network's Team inbox, then each card's agent repo, me's
+// among them, at most ThreadRepoSearchCount.
 func agentsMemberRepos(ctx context.Context, client *AgentsClient, place *agentsPlace) ([]Id, error) {
 	repoIds := []Id{place.agentsRepoId}
+	if place.teamInboxId != (Id{}) {
+		repoIds = append(repoIds, place.teamInboxId)
+	}
 	views, err := client.Cards(ctx, true)
 	if err != nil {
 		return nil, err
@@ -1297,14 +1477,22 @@ func agentsHarnessName(version string) string {
 	return harnessRecordHarness + " " + version
 }
 
-// One agent_* tool in a Harness.
+// One agent_* tool in a Harness. agent_send and agent_broadcast take their run's tier (HarnessRunTier): W, and O where
+// a tainted run's send is kind 24, whose before-hook (HarnessOutwardTool) builds the use's request and keeps the
+// send for its call's Execute, which answers what the gate's effect landed.
 type harnessAgentsTool struct {
 	spec  *AgentToolSpec
 	tools *AgentsTools
 	skill *AgentsHarnessSkill
+
+	stateLock sync.Mutex
+	// each O call's kind-24 send, from its before-hook to its Execute
+	callSends map[*HarnessCall]*AgentTaintedSend
 }
 
 var _ HarnessTool = (*harnessAgentsTool)(nil)
+var _ HarnessRunTier = (*harnessAgentsTool)(nil)
+var _ HarnessOutwardTool = (*harnessAgentsTool)(nil)
 
 // The tool for harness, its tools the Harness's recURd skill's; left out quietly where the skill is no AgentsHarnessSkill.
 func newHarnessAgentsTool(harness *Harness, spec *AgentToolSpec) (HarnessTool, error) {
@@ -1315,7 +1503,7 @@ func newHarnessAgentsTool(harness *Harness, spec *AgentToolSpec) (HarnessTool, e
 	if !ok || skill == nil || skill.tools == nil {
 		return nil, ErrHarnessToolOff
 	}
-	return &harnessAgentsTool{spec: spec, tools: skill.tools, skill: skill}, nil
+	return &harnessAgentsTool{spec: spec, tools: skill.tools, skill: skill, callSends: map[*HarnessCall]*AgentTaintedSend{}}, nil
 }
 
 // The tool's name (§20.10).
@@ -1341,26 +1529,119 @@ func (self *harnessAgentsTool) Mode() string {
 	return HarnessToolSequential
 }
 
-// §20.10's tier: R or W, kind 24's sends refused at the call until they are filed.
+// §20.10's tier: R or W; RunTier gives a send its run's.
 func (self *harnessAgentsTool) Tier() string {
 	return self.spec.Tier
 }
 
-// Runs the call for the run's agent: its name as registered, its run's taint, and the call's id as the message id's key.
+// The caller a call in run acts as: its agent's name as registered, its run's taint and reasons, and the call's id as
+// the message id's key.
+func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsToolCaller {
+	run := call.Run()
+	return &AgentsToolCaller{
+		Agent: call.AgentName(), NameFixed: true, Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
+		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.TaintReasons,
+		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
+	}
+}
+
+// A send or broadcast call's arguments resolved for its run, nil for another tool.
+func (self *harnessAgentsTool) resolve(ctx context.Context, call *HarnessCall, args []byte) (*agentsToolSend, error) {
+	decode := func(v any) error {
+		if len(args) == 0 {
+			args = []byte("{}")
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(args)))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(v) != nil {
+			return fmt.Errorf("%w: %s's arguments", ErrAgentToolArguments, self.spec.Name)
+		}
+		return nil
+	}
+	caller := self.caller(call, call.ToolCallId())
+	switch self.spec.Name {
+	case AgentToolSend:
+		in := &AgentSendToolArgs{}
+		if err := decode(in); err != nil {
+			return nil, err
+		}
+		return self.tools.resolveSend(ctx, caller, in)
+	case AgentToolBroadcast:
+		in := &AgentBroadcastToolArgs{}
+		if err := decode(in); err != nil {
+			return nil, err
+		}
+		return self.tools.resolveBroadcast(ctx, caller, in)
+	}
+	return nil, nil
+}
+
+// O for a tainted run's send that kind 24 makes outward (§20.10's agent_send and agent_broadcast rows), else the
+// spec's tier. A send whose target cannot be read now runs W, where Execute reads it again and refuses an outward one
+// (ErrAgentSendOutward), so nothing outward runs ungated.
+func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
+	run := call.Run()
+	if run == nil || !run.Tainted() {
+		return self.spec.Tier
+	}
+	resolved, err := self.resolve(context.Background(), call, args)
+	if err != nil || resolved == nil || !resolved.outward {
+		return self.spec.Tier
+	}
+	return HarnessToolTierOutward
+}
+
+// Kind 24's use for an O call (HarnessOutwardTool): the send resolved again, its action built by the daemon, the send
+// itself the effect, kept for the call's Execute.
+func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) {
+	resolved, err := self.resolve(ctx, call, args)
+	if err != nil {
+		return nil, err
+	}
+	if resolved == nil || !resolved.outward {
+		return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, self.spec.Name)
+	}
+	tainted, err := resolved.client.TaintedSendRequest(ctx, resolved.taintedArgs(self.caller(call, call.ToolCallId())))
+	if err != nil {
+		return nil, agentToolSendError(err)
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.callSends[call] = tainted
+	}()
+	return tainted.Request(), nil
+}
+
+// Runs the call: an O call answers what its use's effect landed, never sending again here; any other runs the tool.
 func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.Run() == nil {
 		return nil, ErrHarnessRunInvalid
 	}
-	run := call.Run()
-	caller := &AgentsToolCaller{
-		Agent: call.AgentName(), NameFixed: true, Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
-		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted,
-		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
-	}
-	answer, err := self.tools.Call(ctx, self.spec.Name, caller, args, HarnessUntrustedText)
-	if err != nil {
-		return nil, err
+	tainted := func() *AgentTaintedSend {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		tainted := self.callSends[call]
+		delete(self.callSends, call)
+		return tainted
+	}()
+	var answer *AgentsToolAnswer
+	if call.Outcome() != nil {
+		if tainted == nil {
+			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, self.spec.Name)
+		}
+		sent, err := tainted.Outcome(call.Outcome())
+		if err != nil {
+			return nil, err
+		}
+		result := agentSendToolResultOf(sent)
+		answer = &AgentsToolAnswer{Text: result.text(), Data: result}
+	} else {
+		var err error
+		if answer, err = self.tools.Call(ctx, self.spec.Name, self.caller(call, callId), args, HarnessUntrustedText); err != nil {
+			return nil, err
+		}
 	}
 	details, err := json.Marshal(answer.Data)
 	if err != nil {

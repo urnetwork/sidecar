@@ -55,6 +55,17 @@ type AgentsAuthority interface {
 	MemberAgentRepoLabeled(memberId Id, repoId Id, labelMac []byte) bool
 	// Whether the network's agent_repos feature is on (ConfigState.AuthFeatureOn).
 	AgentReposOn() bool
+	// Whether depositorId may deposit into repoId at now: a deposit or write right the policy gives it there, write
+	// implying deposit (DESIGN-COMPUTE §16.2's agent row: the implicit document's rule in a personal network, a Team's
+	// rules, a tagged subject only where a rule names it, QD-1323, QD-1433). What an ingest judges each depositor by
+	// (agents_deposit.go).
+	DepositAllowed(repoId Id, depositorId Id, now time.Time) bool
+	// The network's Team inbox (AclState.TeamInbox), false for none, which a personal network never has.
+	TeamInbox() (Id, bool)
+	// The enclave whose incarnation sidecarId is (agents_enclave.go): an agents' enclave's, capability bit 3, sponsored
+	// by a member, its tags its identity across incarnations, revoked or not; false for any other sidecar and before
+	// the network's enclaves feature, so nothing reads as an enclave's until its admission does.
+	EnclaveOf(sidecarId Id) (*AgentsEnclave, bool)
 }
 
 // The judgments at one ConfigState.
@@ -110,6 +121,25 @@ func (self *agentsStateAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id,
 // Whether the state's newest base turns agent_repos on.
 func (self *agentsStateAuthority) AgentReposOn() bool {
 	return self.state.AuthFeatureOn(AuthFeatureAgentRepos)
+}
+
+// The policy's deposit or write right for the depositor on the repo at now.
+func (self *agentsStateAuthority) DepositAllowed(repoId Id, depositorId Id, now time.Time) bool {
+	rights := self.acl.EvsAccess(AclSidecarSubject(depositorId), repoId, AclTokenAudienceEvs, now).Rights
+	return rights.Has(AclEvsDeposit) || rights.Has(AclEvsWrite)
+}
+
+// The standing general repo marked team.
+func (self *agentsStateAuthority) TeamInbox() (Id, bool) {
+	return self.acl.TeamInbox()
+}
+
+// The enclave sidecarId's admission names, from its row (agents_enclave.go's agentsEnclaveOfRow).
+func (self *agentsStateAuthority) EnclaveOf(sidecarId Id) (*AgentsEnclave, bool) {
+	if !self.state.AuthFeatureOn(AuthFeatureEnclaves) {
+		return nil, false
+	}
+	return agentsEnclaveOfSidecar(self.state.Sidecar(sidecarId))
 }
 
 // What an agents repo's reader calls: EvsRepo's, which the tests fake.

@@ -25,6 +25,10 @@
 // whatever its provenance, the closed direction: a forged from never leaves a run untainted. Across members the cards
 // are not the reader's and the repo's label is checked instead (SKILL-M13-01, QD-1434).
 //
+// A message that came by deposit (agents_deposit.go) is judged by its ingester's word for its depositor
+// (AgentMessageTrust.Deposited): always untrusted, its sender from's sidecar and member where the config gives that
+// sidecar to that member, its name and repo the cards' within the member and the label's across members.
+//
 // On the compute legs. Package-level functions are safe for concurrent use.
 
 package sidecar
@@ -66,6 +70,9 @@ type AgentMessageTrust struct {
 	Sender AgentMessageSender
 	// Every field of from held: its member, sidecar and agent as above, and its repo as the cards show it.
 	FromVerified bool
+	// The message came by deposit and its ingester wrote it (agents_deposit.go): its sender is the depositor its
+	// ingester checked, never the ingester, and it reads untrusted.
+	Deposited bool
 }
 
 // Whether the message leaves the reader's run untainted: (a) or (b).
@@ -84,6 +91,9 @@ type agentMessageJudge struct {
 	authority AgentsAuthority
 	memberId  Id
 	card      func(name AgentName) *AgentCard
+	// Whether repoId is memberId's agent repo labeled agent/<name> (AgentsClient.AgentRepoLabeled), the check of
+	// another member's from.repo; nil confirms none.
+	labeled func(memberId Id, name AgentName, repoId Id) bool
 }
 
 // The verdict on message, written by signer under provenance (see the file header): its class from the provenance
@@ -122,12 +132,18 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 	sidecarHolds := from.SidecarId == signer
 	agentHolds := trust.Sender.Verified && *trust.Sender.AgentId == from.AgentId
 	repoHolds := false
-	if memberHolds && agentHolds && from.MemberId == self.memberId && self.card != nil {
+	switch {
+	case !memberHolds || !agentHolds:
+	case from.MemberId == self.memberId && self.card != nil:
 		if card := self.card(from.Name); card != nil && !card.Person() && card.AgentId == from.AgentId && card.SidecarId == signer {
 			trust.Sender.Name = card.Name
 			trust.Sender.RepoId = card.AgentRepo
 			repoHolds = card.AgentRepo == from.RepoId
 		}
+	case from.MemberId != self.memberId && self.labeled != nil && self.labeled(from.MemberId, from.Name, from.RepoId):
+		// another member's agent, as a Team inbox's writer: its repo by the label (QD-1434)
+		trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
+		repoHolds = true
 	}
 	trust.FromVerified = memberHolds && sidecarHolds && agentHolds && repoHolds
 	if trust.FromVerified && untaintedOnMemberDevice {
