@@ -656,6 +656,8 @@ barrier keys.rotate.after keys_rotate.go
 barrier keys.rotate.before keys_rotate.go
 barrier keys.unlock.after keys_unlock.go
 barrier keys.unlock.before keys_unlock.go
+barrier listeners_ask.dump.after listeners_ask.go
+barrier listeners_ask.dump.before listeners_ask.go
 barrier listeners_component.claim.after listeners_component.go
 barrier listeners_component.claim.before listeners_component.go
 barrier listeners_publish.hook.remove listeners_publish.go
