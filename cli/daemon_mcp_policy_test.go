@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -14,7 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
-// A relay can read the verified team and ACL state. The same session observes a denied repo and follower shutdown.
+// A relay observes the verified policy as it changes while the session is open and after reconnecting.
 func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
@@ -69,57 +70,64 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	cli, _, stderr := newTestUrCli(daemon.socketPath)
-	input, send := io.Pipe()
-	receive, output := io.Pipe()
-	cli.stdin, cli.stdout = input, output
-	finished := make(chan int, 1)
-	go func() {
-		code := cli.main(world.ctx, []string{"ur", "mcp"})
-		input.Close()
-		output.Close()
-		finished <- code
-	}()
-	defer func() {
-		send.Close()
-		io.Copy(io.Discard, receive)
-		receive.Close()
-		if code := <-finished; code != urExitOk {
-			t.Errorf("relay exit %d: %s", code, stderr.String())
-		}
-	}()
-	encoder, decoder := json.NewEncoder(send), json.NewDecoder(receive)
-	nextId := 0
-	call := func(method string, params map[string]any) (json.RawMessage, string) {
+	openRelay := func() (func(string, map[string]any) (json.RawMessage, string), func()) {
 		t.Helper()
-		nextId++
-		if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": nextId, "method": method, "params": params}); err != nil {
-			t.Fatal(err)
-		}
-		for {
-			var response struct {
-				Id     int             `json:"id"`
-				Result json.RawMessage `json:"result"`
-				Error  struct {
-					Message string `json:"message"`
-				} `json:"error"`
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		input, send := io.Pipe()
+		receive, output := io.Pipe()
+		cli.stdin, cli.stdout = input, output
+		finished := make(chan int, 1)
+		go func() {
+			code := cli.main(world.ctx, []string{"ur", "mcp"})
+			input.Close()
+			output.Close()
+			finished <- code
+		}()
+		closeRelay := sync.OnceFunc(func() {
+			send.Close()
+			io.Copy(io.Discard, receive)
+			receive.Close()
+			if code := <-finished; code != urExitOk {
+				t.Errorf("relay exit %d: %s", code, stderr.String())
 			}
-			if err := decoder.Decode(&response); err != nil {
+		})
+		t.Cleanup(closeRelay)
+		encoder, decoder := json.NewEncoder(send), json.NewDecoder(receive)
+		nextId := 0
+		call := func(method string, params map[string]any) (json.RawMessage, string) {
+			t.Helper()
+			nextId++
+			if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": nextId, "method": method, "params": params}); err != nil {
 				t.Fatal(err)
 			}
-			if response.Id == nextId {
-				return response.Result, response.Error.Message
+			for {
+				var response struct {
+					Id     int             `json:"id"`
+					Result json.RawMessage `json:"result"`
+					Error  struct {
+						Message string `json:"message"`
+					} `json:"error"`
+				}
+				if err := decoder.Decode(&response); err != nil {
+					t.Fatal(err)
+				}
+				if response.Id == nextId {
+					return response.Result, response.Error.Message
+				}
 			}
 		}
+		if _, failure := call("initialize", map[string]any{
+			"protocolVersion": "2025-11-25", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"},
+		}); failure != "" {
+			t.Fatal(failure)
+		}
+		if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
+			t.Fatal(err)
+		}
+		return call, closeRelay
 	}
-	if _, failure := call("initialize", map[string]any{
-		"protocolVersion": "2025-11-25", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"},
-	}); failure != "" {
-		t.Fatal(failure)
-	}
-	if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
-		t.Fatal(err)
-	}
+	call, closeRelay := openRelay()
+	defer func() { closeRelay() }()
 	tool := func(name string, arguments map[string]any) (json.RawMessage, string) {
 		return call("tools/call", map[string]any{"name": name, "arguments": arguments})
 	}
@@ -187,6 +195,37 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	if failure != "" || !strings.Contains(string(resource), history) {
 		t.Fatalf("retained file after deletion: %s", failure)
 	}
+	// The fixture owner saves normal ACL documents. Wait for each signed base before
+	// asking the same relay to evaluate the new policy.
+	savePolicy := func(policy string) {
+		t.Helper()
+		_, pin := network.SaveAclPolicy([]byte(policy), nil)
+		world.standing(running, network)
+		follower := running.ConfigFollower()
+		acl := follower.AclFollower()
+		for {
+			_, changed := acl.Local()
+			if follower.AclEngine().Pin().GetVersion() >= pin.GetVersion() {
+				return
+			}
+			select {
+			case <-changed:
+			case <-world.ctx.Done():
+				t.Fatalf("ACL never installed policy version %d: %v", pin.GetVersion(), world.ctx.Err())
+			}
+		}
+	}
+	savePolicy(`{"grants":[{"src":["autogroup:member"],"dst":["evs:*"],"allow":["read"]}]}`)
+	check(deniedRepo, true)
+	savePolicy(`{"grants":[]}`)
+	check(deniedRepo, false)
+	check(network.ConfigRepoId(), true)
+
+	closeRelay()
+	call, closeRelay = openRelay()
+	check(deniedRepo, false)
+	check(network.ConfigRepoId(), true)
+
 	running.ConfigFollower().Close()
 	if _, failure := tool("team_members", map[string]any{}); !strings.Contains(failure, "policy") {
 		t.Fatalf("membership after follower shutdown: %q", failure)

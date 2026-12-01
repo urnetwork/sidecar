@@ -382,6 +382,7 @@ func (self *SearchRemoteRequester) Close() {
 type SearchRemotePages struct {
 	Hits     []sidecar.SearchHit
 	Progress sidecar.SearchProgress
+	Done     bool
 	// The calls its legs made, in order, and the index of the first in the world's log.
 	Calls     []*SearchRemoteCall
 	FirstCall int
@@ -405,11 +406,16 @@ func (self *SearchRemoteRequester) Search(ctx context.Context, request *sidecar.
 	if asked.Remote == "" {
 		asked.Remote = mode
 	}
+	return self.captureSearch(ctx, &asked, pageCount)
+}
+
+// Captures the stream and its transport activity for the requested scope.
+func (self *SearchRemoteRequester) captureSearch(ctx context.Context, request *sidecar.SearchRequest, pageCount int) (*SearchRemotePages, error) {
 	before := self.world.fetchCounts()
 	calls, _ := self.world.Calls()
 	pages := &SearchRemotePages{FirstCall: len(calls), Requests: map[sidecar.Id][]string{}}
 	started := time.Now()
-	stream, err := self.Client.Search(ctx, &asked)
+	stream, err := self.Client.Search(ctx, request)
 	if err != nil {
 		return pages, err
 	}
@@ -422,6 +428,7 @@ func (self *SearchRemoteRequester) Search(ctx context.Context, request *sidecar.
 		pages.PageTimes = append(pages.PageTimes, time.Since(started))
 		pages.Hits = append(pages.Hits, hits...)
 		pages.Progress = progress
+		pages.Done = done
 		if done {
 			break
 		}
@@ -571,7 +578,11 @@ func (self *searchRemoteWorldTransport) deliver(ctx context.Context, indexer *Se
 		MessageType: protocol.MessageType_SEARCH,
 		Body:        body,
 	})
-	call.HandleDuration = time.Since(started)
+	duration := time.Since(started)
+	world := self.requester.world
+	world.stateLock.Lock()
+	call.HandleDuration = duration
+	world.stateLock.Unlock()
 	if held != nil {
 		select {
 		case <-held:
@@ -681,6 +692,9 @@ type SearchRemoteTeamArgs struct {
 	StateDirectory func(device string) string
 	// Each indexer's text of a repo by name, nil for none: with it the indexer serves that repo from text.
 	Text func(indexer string, repo string) sidecar.SearchTextSource
+	// The phone's search settings and conditions. Nil uses the remote world's defaults.
+	PhoneSettings   *sidecar.SidecarSearchSettings
+	PhoneConditions func() sidecar.SearchConditions
 	// Phones of m beside its own, each a requester of its own: a load's simulated requesters.
 	Requesters int
 	// The indexers' budgets' CPU meter (SearchRemoteWorldArgs.CpuClock); nil the network's clock.
@@ -901,6 +915,7 @@ func newSearchRemoteTeam(ctx context.Context, args *SearchRemoteTeamArgs) (*Sear
 	}
 	phone, err := remote.AddRequester(ctx, &SearchRemoteRequesterArgs{
 		SidecarId: phoneId, Refs: refsOf("m phone"), StateDirectory: stateDirectory("m phone"),
+		Settings: args.PhoneSettings, Conditions: args.PhoneConditions,
 	})
 	if err != nil {
 		remote.Close()

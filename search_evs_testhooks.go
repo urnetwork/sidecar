@@ -120,6 +120,37 @@ func SearchTestEvsDocKey(ctx context.Context, repo *EvsRepo, refId Id, path stri
 	return indexDocKey(refKey, refId, []byte(path), 0)
 }
 
+// WriteSearchTestEvsArchive seeds a new all partition at the head of a real
+// file-mode ref. The fixture supplies the indexed revisions, while the ref
+// store signs and commits the manifest and shards with the writer's live key.
+func WriteSearchTestEvsArchive(ctx context.Context, repo *EvsRepo, refName []byte, throughDay uint32, documents []*SearchTestDocument) error {
+	store := newIndexEvsStore(repo, refName, false)
+	refId, err := store.refId(ctx)
+	if err != nil {
+		return err
+	}
+	repoKey, err := repo.client.args.Gkm.CurrentRepoKey(ctx, repo.repoId)
+	if err != nil {
+		return err
+	}
+	refKey, err := indexRefKey(repoKey)
+	if err != nil {
+		return err
+	}
+	padKey, err := indexNewPadKey(repoKey)
+	if err != nil {
+		return err
+	}
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		return err
+	}
+	fixture := &SearchTestWorld{repoId: repo.repoId, refId: refId, format: DefaultIndexFormatSettings(),
+		refKey: refKey, padKey: padKey, normalizer: normalizer}
+	partition := &SearchTestPartition{All: true, RolledThroughDay: throughDay, ShardDocumentCount: 1}
+	return fixture.writeShards(ctx, store, repo.client.clock.Now(), partition, documents, nil)
+}
+
 // One roll-up of the oldest expired bucket of repo's file-mode ref refName (nil: main), by runner, the device repo's
 // client is, on that client's clock, through EvsRepo as every index builder reaches evs (SEARCH-M10-11's roller over
 // indexEvsStore). K_index_g is the repo's newest generation's, as the device's gkm answers it.
