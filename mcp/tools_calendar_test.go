@@ -364,7 +364,7 @@ func TestMcpCalendarDisclosureRequired(t *testing.T) {
 		"events": []any{map[string]any{"title": "Offsite", "start": "2030-01-02T09:00:00+01:00"}}}), false)
 
 	env.calendarNetwork.check = newTestMcpCalendarDisclosureCheck(t, false)
-	refused(env.call(sidecar.CalendarToolDelete, map[string]any{"calendar": "work", "items": []any{map[string]any{"uid": "a@ur.io"}}}), true)
+	refused(env.call(sidecar.CalendarToolDelete, map[string]any{"calendar": "work", "items": []any{map[string]any{"uid": "eeeeeeeeeeeeeeee5555555555555555@uid.calendar.example"}}}), true)
 
 	if env.links.openedCount() != 0 || len(env.gate.filed()) != 0 {
 		t.Fatalf("%d links opened, %d actions filed", env.links.openedCount(), len(env.gate.filed()))
