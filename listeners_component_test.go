@@ -7,11 +7,13 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A TCP socket on addr:port its program holds, the OS naming it.
@@ -362,5 +364,39 @@ func TestListenersComponentBindsOneHost(t *testing.T) {
 	world.component.Close()
 	if _, err := world.component.Bind(&sidecar.ListenersHost{}); !errors.Is(err, sidecar.ErrComputeComponentUnavailable) {
 		t.Fatalf("a host after the close: %v", err)
+	}
+}
+
+// A discoverer that counts its closes.
+type testListenersCountingDiscoverer struct {
+	*testListenersDiscoverer
+	closeCount atomic.Int32
+}
+
+func (self *testListenersCountingDiscoverer) Close() error {
+	self.closeCount.Add(1)
+	return self.testListenersDiscoverer.Close()
+}
+
+// The component's close and its host's later unbind end the binding once between them, so the host's discoverer is
+// closed once: a second close of a netlink socket could close a descriptor the process has reused since.
+func TestListenersComponentCloseThenUnbindClosesTheDiscovererOnce(t *testing.T) {
+	discoverer := &testListenersCountingDiscoverer{testListenersDiscoverer: newTestListenersDiscoverer()}
+	component, err := sidecar.NewListenersComponent(&sidecar.ListenersComponentArgs{
+		SidecarId: func() (sidecar.Id, bool) { return sidecar.NewId(), true },
+		Clock:     sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unbind, err := component.Bind(&sidecar.ListenersHost{Discoverer: discoverer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.Close()
+	unbind()
+	unbind()
+	if count := discoverer.closeCount.Load(); count != 1 {
+		t.Fatalf("the discoverer closed %d times", count)
 	}
 }

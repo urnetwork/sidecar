@@ -122,6 +122,8 @@ type listenersBinding struct {
 	// woken after a Confirm, holding at most one wake
 	watchWake chan struct{}
 	watchDone chan struct{}
+	// the host's unbind and the component's close each end the binding; the first does
+	unbound sync.Once
 }
 
 // The listeners component (the file's comment).
@@ -166,10 +168,10 @@ func NewListenersComponent(args *ListenersComponentArgs) (*ListenersComponent, e
 		clock = RealClock{}
 	}
 	return &ListenersComponent{
-		args:         args,
-		settings:     settings,
-		clock:        clock,
-		log:          loggerOrDefault(args.Log),
+		args:            args,
+		settings:        settings,
+		clock:           clock,
+		log:             loggerOrDefault(args.Log),
 		confirmation:    &listenersConfirmation{store: args.Store},
 		ackReady:        make(chan struct{}),
 		watchRoundEnded: make(chan struct{}),
@@ -337,12 +339,17 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 		}()
 		binding.publisher.Rebuild(false)
 	}
-	var unbindOnce sync.Once
-	return func() { unbindOnce.Do(func() { self.unbind(binding) }) }, nil
+	return func() { self.unbind(binding) }, nil
 }
 
-// Ends binding's poll, publisher and watch, and forgets it.
+// Ends binding's poll, publisher and watch, and forgets it, once: the poll's end closes the host's discoverer, whose
+// second close could close a descriptor the process has reused since.
 func (self *ListenersComponent) unbind(binding *listenersBinding) {
+	binding.unbound.Do(func() { self.unbindOnce(binding) })
+}
+
+// unbind's work.
+func (self *ListenersComponent) unbindOnce(binding *listenersBinding) {
 	binding.cancel()
 	poller := func() *ListenersPoller {
 		self.stateLock.Lock()
