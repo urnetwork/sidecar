@@ -123,7 +123,16 @@ func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal
 			}
 			return nil
 		},
-		HostLabel:   func() string { return hostLabel },
+		HostLabel: func() string { return hostLabel },
+		// the listeners component's set in force (DESIGN-COMPUTE §26.8, D-LSTN-11), the one its hook holds: empty
+		// until the daemon binds the component beside the network's bridge (LSTN-M13-13)
+		Listed: func() []*sidecar.BridgeDiscoveryListedEntry {
+			component, err := running.Listeners()
+			if err != nil {
+				return nil
+			}
+			return component.ListedSet().DiscoveryEntries()
+		},
 		Gatherer:    gatherer,
 		Viewing:     self.viewing.Load,
 		OnView:      self.onView,
