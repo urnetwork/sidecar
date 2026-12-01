@@ -96,7 +96,7 @@ var x9Rows = []x9Row{
 		marker: "WithSubprotocolControlSource", markerKind: x9MarkerName,
 		defaultOffTests: []string{
 			"TestSourceRuleOptInsAreOffByDefault", "TestSubprotocolControlSourceDroppedWithoutOptIn",
-			"TestDefaultClientP2pRouteAcceptsAnySource",
+			"TestDefaultClientP2pRouteTakesOnlyItsBoundPeer",
 		},
 	},
 	{id: "C4", disposition: x9Later, task: "none: after §18's HTTPS-only worker (owner decision 26)"},
@@ -109,7 +109,11 @@ var x9Rows = []x9Row{
 	{
 		id: "C6a", disposition: x9Lands, milestone: 4, task: "BRIDGE-M4-03",
 		marker: "DropSharedAddressSpace", markerKind: x9MarkerName,
-		defaultOffTests: []string{"TestSharedAddressShadowCountsAndKeepsTheVerdict", "TestProviderShadowCountsSharedAddress"},
+		// with QD-1523's field beside the drop, CfaaSecurityPolicySettings.PublicUnicastPrefixes, empty by default
+		defaultOffTests: []string{
+			"TestSharedAddressShadowCountsBesideTheNotPublicIncident", "TestProviderShadowCountsSharedAddress",
+			"TestPublicUnicastPrefixesChangeNothingUnnamed", "TestPublicUnicastPrefixesIdentity",
+		},
 	},
 	{id: "C6b", disposition: x9Rejected, task: "held out by REPO-M0-04: §17.10's providers end flows without a tun"},
 	{id: "C7", disposition: x9Deferred, task: "held out by REPO-M0-04: TransferKey lanes suffice"},

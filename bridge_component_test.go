@@ -260,7 +260,7 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 				self.events.add("nat")
 				return nil
 			},
-			newProvider: func(client *connect.Client, nat *connect.LocalUserNat) (func(), error) {
+			newProvider: func(client *connect.Client, nat *connect.LocalUserNat, blocks []netip.Prefix) (func(), error) {
 				self.events.add("provider")
 				return func() { self.events.add("provider closed") }, nil
 			},

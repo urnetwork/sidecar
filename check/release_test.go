@@ -126,7 +126,7 @@ func (self *fixture) toRelease() {
 		"-droprequire="+glogBasePath, "-require="+glogBasePath+releaseSuffix+version)
 
 	// connect's and glog's tags in a module whose directory climbs to the siblings with climbs, with
-	// sctp's and gVisor's replaces climbing with the move
+	// sctp's, quic-go's and gVisor's replaces climbing with the move
 	connectSiblings := func(climbs string) []string {
 		return []string{
 			"-droprequire=" + connectBasePath, "-droprequire=" + glogBasePath,
@@ -135,6 +135,7 @@ func (self *fixture) toRelease() {
 			"-replace=" + connectBasePath + releaseSuffix + "=" + climbs + "connect/v2026",
 			"-replace=" + glogBasePath + releaseSuffix + "=" + climbs + "glog/v2026",
 			"-replace=" + sctpBasePath + "=" + climbs + "connect/sctp",
+			"-replace=" + quicGoBasePath + "=" + climbs + "quic-go",
 			"-replace=" + gvisorBasePath + "=" + climbs + "gvisor",
 		}
 	}

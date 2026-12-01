@@ -2,7 +2,7 @@
 # so files register as protocol/<name>.proto and protocol/bridge/<name>.proto: sdk and server link
 # connect's and sidecar's packages, and a duplicate path or name panics at init.
 #
-# The plugin is go.mod's tool, protoc-gen-go v1.36.11, never one found on PATH.
+# The plugin is go.mod's tool, protoc-gen-go v1.36.12, never one found on PATH.
 # GO may name a wrapper, as in make GO=lowgo.
 #
 # protoc-gen-go writes no build constraint, so each generated file here that the ios_extension leg's
