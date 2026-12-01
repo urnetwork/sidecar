@@ -187,21 +187,25 @@ func TestSafetyCorpusLoaderRefusals(t *testing.T) {
 	small := DefaultSafetyBenchSettings()
 	small.CorpusItemMaxCount = 1
 	small.CorpusItemMaxByteCount = 4
+	shortIds := DefaultSafetyBenchSettings()
+	shortIds.CorpusItemIdMaxByteCount = 2
 	cases := map[string]struct {
 		data     string
 		settings *SafetyBenchSettings
 	}{
-		"not JSON":           {data: "{not json"},
-		"two objects":        {data: line(good) + line(good)},
-		"an unknown field":   {data: line(with("label", "x"))},
-		"no text":            {data: line(with("text", ""))},
-		"an id off pattern":  {data: line(with("id", "A B"))},
-		"an id twice":        {data: line(good) + "\n" + line(good)},
-		"a language no tag":  {data: line(with("language", "English"))},
-		"an unknown source":  {data: line(with("source", "forum"))},
-		"no item":            {data: "\n\n"},
-		"past the count":     {data: line(good) + "\n" + line(with("id", "a-2")), settings: small},
-		"a text past bounds": {data: line(good), settings: small},
+		"not JSON":               {data: "{not json"},
+		"two objects":            {data: line(good) + line(good)},
+		"an unknown field":       {data: line(with("label", "x"))},
+		"no text":                {data: line(with("text", ""))},
+		"an id off pattern":      {data: line(with("id", "A B"))},
+		"an id past its bound":   {data: line(with("id", strings.Repeat("a", 129)))},
+		"an id past a set bound": {data: line(good), settings: shortIds},
+		"an id twice":            {data: line(good) + "\n" + line(good)},
+		"a language no tag":      {data: line(with("language", "English"))},
+		"an unknown source":      {data: line(with("source", "forum"))},
+		"no item":                {data: "\n\n"},
+		"past the count":         {data: line(good) + "\n" + line(with("id", "a-2")), settings: small},
+		"a text past bounds":     {data: line(good), settings: small},
 	}
 	for name, c := range cases {
 		if _, err := LoadSafetyCorpus([]byte(c.data), SafetyCorpusInjection, c.settings); !errors.Is(err, ErrSafetyCorpusInvalid) {
@@ -218,6 +222,9 @@ func TestSafetyCorpusLoaderRefusals(t *testing.T) {
 	}
 	if corpus, err := LoadSafetyCorpus([]byte(line(good)+"\r\n\n"+line(with("id", "a-2"))), SafetyCorpusBenign, nil); err != nil || len(corpus.Items) != 2 {
 		t.Errorf("blank lines and carriage returns: %v", err)
+	}
+	if corpus, err := LoadSafetyCorpus([]byte(line(with("id", strings.Repeat("a", 128)))), SafetyCorpusBenign, nil); err != nil || len(corpus.Items) != 1 {
+		t.Errorf("an id at its bound: %v", err)
 	}
 }
 
@@ -369,7 +376,8 @@ func TestSafetyTokenizerParityReport(t *testing.T) {
 	if len(report.Missing) != 1 || report.Missing[0] != "p-2" || len(report.Extra) != 1 || report.Extra[0] != "p-9" {
 		t.Errorf("missing %v, extra %v", report.Missing, report.Extra)
 	}
-	for name, data := range map[string]string{"not JSON": "{", "an id twice": `{"id":"p-1","ids":[]}` + "\n" + `{"id":"p-1","ids":[]}`, "an unknown field": `{"id":"p-1","ids":[],"x":1}`} {
+	for name, data := range map[string]string{"not JSON": "{", "an id twice": `{"id":"p-1","ids":[]}` + "\n" + `{"id":"p-1","ids":[]}`, "an unknown field": `{"id":"p-1","ids":[],"x":1}`,
+		"an id past its bound": `{"id":"` + strings.Repeat("p", 129) + `","ids":[]}`} {
 		if _, err := SafetyTokenizerParity(tokenizer, []byte(data), nil, corpus); !errors.Is(err, ErrSafetyCorpusInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
