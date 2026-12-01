@@ -228,3 +228,32 @@ func TestListenersAckTakesOnlyAVerifiedOwnersStatement(t *testing.T) {
 		}
 	}
 }
+
+// The network's acknowledgment as a bridge compile takes it, the host's own and a viewer's of each host: none where the
+// network's entry is absent or stands for nothing, present where it stands, and held to its grace's end where it stands
+// only by a new version's grace.
+func TestListenersNetworkAckOfTheNetworksEntry(t *testing.T) {
+	graceEnd := time.UnixMilli(1_700_000_000_000)
+	cases := []struct {
+		name  string
+		entry *ComputeNetworkDisclosure
+		want  *BridgeListenersNetworkAck
+	}{
+		{name: "none", entry: nil},
+		{name: "refused", entry: &ComputeNetworkDisclosure{Id: ListenersDisclosureId, Refusal: "signature"}},
+		{name: "taken, not standing", entry: &ComputeNetworkDisclosure{Id: ListenersDisclosureId, Taken: true}},
+		{name: "standing", entry: &ComputeNetworkDisclosure{Id: ListenersDisclosureId, Taken: true, Stands: true},
+			want: &BridgeListenersNetworkAck{}},
+		{name: "in a grace", entry: &ComputeNetworkDisclosure{Id: ListenersDisclosureId, Taken: true, Stands: true, InGrace: true,
+			GraceEndMs: graceEnd.UnixMilli()}, want: &BridgeListenersNetworkAck{Until: graceEnd}},
+	}
+	for _, c := range cases {
+		got := listenersNetworkAckOf(c.entry)
+		switch {
+		case c.want == nil && got != nil:
+			t.Errorf("%s: %+v, want none", c.name, got)
+		case c.want != nil && (got == nil || !got.Until.Equal(c.want.Until)):
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}

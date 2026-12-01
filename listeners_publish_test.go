@@ -5,6 +5,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"sync"
 	"testing"
@@ -131,6 +132,8 @@ type testListenersWorld struct {
 	discoverer *testListenersDiscoverer
 	events     chan *testListenersEvent
 	claims     chan struct{}
+	// the network's listeners repo as the component's viewer reads it
+	viewFiles *testListenersViewFiles
 	// ends the binding, as its host's going away does; the test's cleanup calls it too
 	unbind func()
 
@@ -138,6 +141,9 @@ type testListenersWorld struct {
 	maps      []*bridge.BridgeRuleMap
 	claimErr  error
 }
+
+// The member a world's device is a device of.
+var testListenersWorldMember = sidecar.NewId()
 
 // What a world's device is.
 type testListenersDevice struct {
@@ -170,6 +176,13 @@ func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListe
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the viewer's config: this device alone, a member's, at a documentation address
+	world.viewFiles = newTestListenersViewFiles()
+	viewNetwork := &testListenersViewNetwork{config: &sidecar.ListenersViewConfig{
+		ViewerMemberId: testListenersWorldMember,
+		Devices: []*sidecar.ListenersViewDevice{{SidecarId: world.sidecarId, ClientName: "this", MemberId: testListenersWorldMember,
+			Address: netip.MustParseAddr("100.64.0.9")}},
+	}}
 	component, err := sidecar.NewListenersComponent(&sidecar.ListenersComponentArgs{
 		SidecarId:       func() (sidecar.Id, bool) { return world.sidecarId, true },
 		Settings:        world.settings,
@@ -178,6 +191,8 @@ func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListe
 		Acknowledgments: world.acks,
 		Network:         world.network,
 		Files:           world.files,
+		ViewNetwork:     viewNetwork,
+		ViewFiles:       world.viewFiles,
 	})
 	if err != nil {
 		t.Fatal(err)
