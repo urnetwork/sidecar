@@ -218,12 +218,14 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		AclLocal:        args.AclLocal,
 		ServedRoutes:    args.ServedRoutes,
 		DaemonListeners: args.DaemonListeners,
-		Log:             args.Log,
-		OnAttach:        self.attach,
-		Reach:           self.noteReach,
-		ReachManifest:   self.reachManifest,
-		Emit:            self.emit,
-		Settings:        self.componentSettings,
+		// the implicit listeners rule admits tagged sources only while the network's acknowledgment stands
+		ListenersNetworkAck: args.Sidecar.ListenersNetworkAck,
+		Log:                 args.Log,
+		OnAttach:            self.attach,
+		Reach:               self.noteReach,
+		ReachManifest:       self.reachManifest,
+		Emit:                self.emit,
+		Settings:            self.componentSettings,
 	})
 	if err != nil {
 		self.bridge.Close()
