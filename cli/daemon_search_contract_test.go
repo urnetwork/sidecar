@@ -26,6 +26,18 @@ type searchContractFile struct {
 // scope. Compare time-only listing, cache rebuild and per-repo reasons with the
 // independently verified file commits and the admin's actual index setting.
 func TestDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T) {
+	testDaemonSearchReportsTimeBoundsAndPartialScope(t, false)
+}
+
+// The same fixture's time bounds alone, with no path prefix, as a test of its own, as its subtest was: the scopes the
+// test above goes on to compare are checked whatever this one finds.
+func TestDaemonSearchReportsTimeBoundsAlone(t *testing.T) {
+	testDaemonSearchReportsTimeBoundsAndPartialScope(t, true)
+}
+
+// The fixture both tests above share, through the path-and-time query, then the time bounds alone where
+// timeBoundsAlone says, and the cache rebuild and per-repo reasons where it does not.
+func testDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T, timeBoundsAlone bool) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, true)
 	pair := devices[0]
 	const term = "sanderling"
@@ -166,11 +178,12 @@ func TestDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T) {
 	bound := evening.signedTime.Format(time.RFC3339)
 	filters := &sidecar.SearchToolFilters{PathPrefix: "evening-", Since: bound, Until: bound}
 	indexedHits(t, query(t, "", filters, nil), evening)
-	t.Run("time_bounds_alone", func(t *testing.T) {
+	if timeBoundsAlone {
 		result := query(t, "", &sidecar.SearchToolFilters{Since: bound, Until: bound}, nil)
 		indexedHits(t, result, evening)
 		coverage(t, result, evening, "searched")
-	})
+		return
+	}
 
 	cache, err := pair.reader.SearchCache()
 	if err != nil {
@@ -242,19 +255,18 @@ func TestDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T) {
 		t.Fatalf("the named scan lost the original signed file's identity or open action: %+v", hit)
 	}
 
-	t.Run("network_status_exclusion", func(t *testing.T) {
-		var status any
-		request := &urSearchStatusParams{Network: network, Scope: "network"}
-		if err := client.Call(world.ctx, sidecar.DaemonMethodSearchStatus, request, false, &status); err != nil {
-			t.Fatal(err)
-		}
-		if !searchContractStatusNamesReason(status, morning.repoId, sidecar.SearchExcludedIndexOff) {
-			t.Fatalf("search.status did not associate the disabled repository %s with index_off", morning.repoId)
-		}
-		if searchContractStatusNamesReason(status, evening.repoId, sidecar.SearchExcludedIndexOff) {
-			t.Fatalf("search.status assigned index_off to the still-searchable repository %s", evening.repoId)
-		}
-	})
+	// the network's search.status, which names the exclusion against the disabled repository alone
+	var status any
+	request := &urSearchStatusParams{Network: network, Scope: "network"}
+	if err := client.Call(world.ctx, sidecar.DaemonMethodSearchStatus, request, false, &status); err != nil {
+		t.Fatal(err)
+	}
+	if !searchContractStatusNamesReason(status, morning.repoId, sidecar.SearchExcludedIndexOff) {
+		t.Fatalf("search.status did not associate the disabled repository %s with index_off", morning.repoId)
+	}
+	if searchContractStatusNamesReason(status, evening.repoId, sidecar.SearchExcludedIndexOff) {
+		t.Fatalf("search.status assigned index_off to the still-searchable repository %s", evening.repoId)
+	}
 }
 
 // The design specifies the repo and reason, leaving the collection layout open.

@@ -39,6 +39,27 @@ func TestSearchEngineListsWithTimeBoundsAlone(t *testing.T) {
 		t.Fatalf("empty request without filters: %v", err)
 	}
 
+	// Each row's verdict is its own, as each subtest's was: a failed row is reported, naming it, and the rest still run,
+	// so list answers what world.all does with the error it would fail the test on.
+	list := func(request *SearchRequest) ([]SearchHit, SearchProgress, error) {
+		stream, err := world.engine.Search(t.Context(), request)
+		if err != nil {
+			return nil, SearchProgress{}, err
+		}
+		defer stream.Close()
+		hits := []SearchHit{}
+		for range 1000 {
+			page, progress, done, err := stream.Next()
+			if err != nil {
+				return nil, SearchProgress{}, err
+			}
+			hits = append(hits, page...)
+			if done {
+				return hits, progress, nil
+			}
+		}
+		return nil, SearchProgress{}, errors.New("a search never finished")
+	}
 	for _, row := range []struct {
 		name         string
 		since, until time.Time
@@ -51,23 +72,26 @@ func TestSearchEngineListsWithTimeBoundsAlone(t *testing.T) {
 		{name: "same_second", since: times[1], until: times[1], want: paths[1:2]},
 		{name: "between_commits", since: times[0].Add(time.Second), until: times[1].Add(-time.Second), want: []string{}},
 	} {
-		t.Run(row.name, func(t *testing.T) {
-			request := &SearchRequest{Since: row.since, Until: row.until}
-			if row.prefix != "" {
-				request.Filters = []SearchFieldFilter{{Name: "path_prefix", Value: row.prefix}}
-			}
-			hits, progress := world.all(t, request)
-			got := testHitPaths(hits)
-			want := slices.Clone(row.want)
-			slices.Sort(want)
-			if !slices.Equal(got, want) {
-				t.Fatalf("listed paths %v, want %v", got, want)
-			}
-			if len(progress.Coverage) != 1 || progress.Coverage[0].RepoId != world.sync.repoId ||
-				progress.Coverage[0].RefId != world.sync.refId || progress.Coverage[0].State != "searched" ||
-				len(progress.Excluded) != 0 {
-				t.Fatalf("time-filtered coverage: %+v, exclusions %+v", progress.Coverage, progress.Excluded)
-			}
-		})
+		request := &SearchRequest{Since: row.since, Until: row.until}
+		if row.prefix != "" {
+			request.Filters = []SearchFieldFilter{{Name: "path_prefix", Value: row.prefix}}
+		}
+		hits, progress, err := list(request)
+		if err != nil {
+			t.Errorf("%s: %v", row.name, err)
+			continue
+		}
+		got := testHitPaths(hits)
+		want := slices.Clone(row.want)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: listed paths %v, want %v", row.name, got, want)
+			continue
+		}
+		if len(progress.Coverage) != 1 || progress.Coverage[0].RepoId != world.sync.repoId ||
+			progress.Coverage[0].RefId != world.sync.refId || progress.Coverage[0].State != "searched" ||
+			len(progress.Excluded) != 0 {
+			t.Errorf("%s: time-filtered coverage: %+v, exclusions %+v", row.name, progress.Coverage, progress.Excluded)
+		}
 	}
 }

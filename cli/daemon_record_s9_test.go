@@ -25,19 +25,15 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
+// The schedule with no restart, which the restart's schedule is read against: the same ordinary tool hook finds the
+// daemon running, and the reader sees no downtime gap.
+func TestDaemonS9VaultCoverageUninterrupted(t *testing.T) {
+	testDaemonS9Recording(t, false)
+}
+
 // The reader sees one additional downtime gap when the same ordinary tool hook meets a stopped daemon.
 func TestDaemonS9VaultCoverageAcrossRestart(t *testing.T) {
-	for _, scenario := range []struct {
-		name    string
-		restart bool
-	}{
-		{name: "uninterrupted"},
-		{name: "restart", restart: true},
-	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			testDaemonS9Recording(t, scenario.restart)
-		})
-	}
+	testDaemonS9Recording(t, true)
 }
 
 // Runs both schedules against the same fixture shape, with two like-typed, writable vaults for one member.
