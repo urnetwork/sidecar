@@ -1141,6 +1141,83 @@ func parseAclEvidence(text string) (AclEvidence, error) {
 	return "", aclPolicyRefusal("an unknown evidence channel")
 }
 
+// The word a document writes a visitors-pay mode as: off for unspecified and off, "" for a mode this build does not
+// name.
+func aclVisitorPaysWord(visitorPays protocol.AclVisitorPays) string {
+	switch visitorPays {
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF:
+		return "off"
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK:
+		return "ask"
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED:
+		return "required"
+	}
+	return ""
+}
+
+// A visitors-pay mode with unspecified read as off, §13.7's default, so two rules that say off alike compare equal.
+// A mode this build does not name stays as it is, so it matches only itself.
+func aclPublishVisitorPays(visitorPays protocol.AclVisitorPays) protocol.AclVisitorPays {
+	if visitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED {
+		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF
+	}
+	return visitorPays
+}
+
+// Whether an audience signs its visitors in, so the endpoint's route modes and visitors pay apply under it (§13.7;
+// owner decision 811): members, the default, members-device, accounts and invited. link and public keep their single
+// rule, and an audience this build does not name signs in no one it could check.
+func aclPublishAudienceSignsIn(audience protocol.AclAudience) bool {
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_UNSPECIFIED, protocol.AclAudience_ACL_AUDIENCE_MEMBERS,
+		protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS,
+		protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return true
+	}
+	return false
+}
+
+// Whether a publish's visitors-pay mode fits its audience and mode (§13.7; owner decisions 812, 813): off fits
+// anything, and ask and required only an http endpoint whose audience signs visitors in, since only a signed-in
+// visitor consents to accept_charge and only the HTTP front binds a charge. A mode this build does not name fits
+// nothing, the closed direction.
+func aclPublishVisitorPaysFits(audience protocol.AclAudience, appMode protocol.AclAppMode, visitorPays protocol.AclVisitorPays) bool {
+	switch visitorPays {
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF:
+		return true
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED:
+		http := appMode == protocol.AclAppMode_ACL_APP_MODE_UNSPECIFIED || appMode == protocol.AclAppMode_ACL_APP_MODE_HTTP
+		return http && aclPublishAudienceSignsIn(audience)
+	}
+	return false
+}
+
+// Whether a publish's open_routes fits its audience and mode (§13.7; owner decision 811): routes apply only on an
+// http endpoint whose audience signs visitors in, so open routes under link or public, or raw, mean nothing a front
+// could enforce.
+func aclPublishOpenRoutesFits(audience protocol.AclAudience, appMode protocol.AclAppMode, openRoutes bool) bool {
+	http := appMode == protocol.AclAppMode_ACL_APP_MODE_UNSPECIFIED || appMode == protocol.AclAppMode_ACL_APP_MODE_HTTP
+	return !openRoutes || (http && aclPublishAudienceSignsIn(audience))
+}
+
+// Whether a publish admits visitors no member or invite list names, so §8.6's admin clause holds it as it holds
+// public (the owner's answer to tls-signin-plan-open-publish-approval, QD-1506): public and accounts, which any
+// URnetwork account, free to make, signs into, and any publish with open routes, some route of which needs no sign-in
+// at all. invited stays as members: it admits only the accounts the publisher listed. An audience this build does not
+// name reaches anyone, the closed direction.
+func aclPublishReachesAnyone(audience protocol.AclAudience, openRoutes bool) bool {
+	if openRoutes {
+		return true
+	}
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_UNSPECIFIED, protocol.AclAudience_ACL_AUDIENCE_MEMBERS,
+		protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE, protocol.AclAudience_ACL_AUDIENCE_LINK,
+		protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return false
+	}
+	return true
+}
+
 // expiresDefault and maxExpiry: a positive count of minutes, hours or days, as §8.5 writes 24h and 7d.
 func parseAclDuration(text string) (time.Duration, error) {
 	if len(text) < 2 || text[0] == '0' {

@@ -1,0 +1,12 @@
+# A publish's sign-in fields (owner decisions 811, 812; tls-signin-grants), for I-18: AclRule's open_routes and
+# visitor_pays, which an activated or document grant's row carries in api-7's projection rows, and CanonicalAction's,
+# which a version-6 publish's GrantActivate shows api as it shows the audience, their numbers the owner's answer to
+# tls-signin-plan-wire-numbers (QD-1510). §13.9 counts both among api-7's publish rules, and tls-4 already names them in
+# the published-names list drawn from api-7; api-7's own words, "audiences, publish rules' application modes", do not
+# name them yet, so each stays pending here until a design-records fold writes them into api-7 (plan/TLS-SIGNIN.md
+# section 7), and fails at M6's exit, §13.17's v1, if none has.
+
+AclRule.open_routes: {number: 13, type: bool, row: api-7, until: M6, pending: "QD-1510: §13.9 counts open_routes among api-7's publish rules, which api-7's words do not name yet"}
+AclRule.visitor_pays: {number: 14, type: AclVisitorPays, row: api-7, until: M6, pending: "QD-1510: §13.9 counts visitor_pays among api-7's publish rules, which api-7's words do not name yet"}
+CanonicalAction.open_routes: {number: 120, type: bool, row: api-7, until: M6, pending: "QD-1510: a version-6 publish's GrantActivate shows api its open_routes beside its audience (§13.9)"}
+CanonicalAction.visitor_pays: {number: 121, type: uint32, row: api-7, until: M6, pending: "QD-1510: a version-6 publish's GrantActivate shows api its visitor_pays beside its audience (§13.9)"}
