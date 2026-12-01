@@ -3305,8 +3305,8 @@ INDEX += [
     (832, "UI: a category's site cards", "A card per site with its password, one-time code, passkey and notes, and the "
      "category's own notes (UI-13)."),
     (833, 'UI: Create a team', 'Create a team upgrades the network to the Team plan (UI-14).'),
-    (834, "UI: a two-seat store subscription", "First two seats for one seat's price, superseded the same day by "
-     "@@OD:835@@ (UI-15)."),
+    (834, "UI: a two-seat store subscription", "The store's Team subscription as two seats for one seat's price "
+     "(UI-15)."),
     (835, "Team's price", "The first three seats cost $10 a month or $80 a year together, each further seat the same; "
      "the stores sell three (UI-16)."),
     (836, "UI: web search and full search", "The bot searches the web through the provider chosen; Burner is fully "

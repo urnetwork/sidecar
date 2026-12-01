@@ -961,7 +961,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-831"></a>831 | 2026-11-26 | UI: the mail tools | Unsubscribe, spam detection by a model the person picks, events to the calendar and spam reports, for inboxes and groups (UI-12). | §1, §15, §21 |
 | <a id="od-832"></a>832 | 2026-11-26 | UI: a category's site cards | A card per site with its password, one-time code, passkey and notes, and the category's own notes (UI-13). | §1, §15 |
 | <a id="od-833"></a>833 | 2026-11-26 | UI: Create a team | Create a team upgrades the network to the Team plan (UI-14). | §1, §7, §20 |
-| <a id="od-834"></a>834 | 2026-11-26 | UI: a two-seat store subscription | First two seats for one seat's price, superseded the same day by [owner decision 835](#od-835) (UI-15). Superseded by [owner decision 835](#od-835). | §1 |
+| <a id="od-834"></a>834 | 2026-11-26 | UI: a two-seat store subscription | The store's Team subscription as two seats for one seat's price (UI-15). Superseded by [owner decision 835](#od-835). | §1 |
 | <a id="od-835"></a>835 | 2026-11-26 | Team's price | The first three seats cost $10 a month or $80 a year together, each further seat the same; the stores sell three (UI-16). | §1, §20 |
 | <a id="od-836"></a>836 | 2026-11-26 | UI: web search and full search | The bot searches the web through the provider chosen; Burner is fully searchable (UI-17). | §1 |
 | <a id="od-837"></a>837 | 2026-11-27 | UI: services for teams | ur.io sells private deployments for teams, the outcome not the software, as contracts for each service (UI-18). | §1, §7 |
