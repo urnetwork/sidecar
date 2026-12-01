@@ -641,6 +641,13 @@ barrier keys.rotate.after keys_rotate.go
 barrier keys.rotate.before keys_rotate.go
 barrier keys.unlock.after keys_unlock.go
 barrier keys.unlock.before keys_unlock.go
+barrier listeners_component.claim.after listeners_component.go
+barrier listeners_component.claim.before listeners_component.go
+barrier listeners_publish.hook.remove listeners_publish.go
+barrier listeners_publish.hook.set listeners_publish.go
+barrier listeners_publish.hook.withdraw listeners_publish.go
+barrier listeners_publish.write.after listeners_publish.go
+barrier listeners_publish.write.before listeners_publish.go
 barrier listeners_repo.file.after listeners_repo.go
 barrier listeners_repo.file.before listeners_repo.go
 barrier mail.approved.record.after mail_approved.go
