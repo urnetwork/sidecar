@@ -55,8 +55,10 @@ func TestNativeSearchScheduleOraclesRejectIncorrectExpectations(t *testing.T) {
 		},
 	}
 	for _, row := range cases {
-		t.Run(row.row, func(t *testing.T) {
-			ctx := t.Context()
+		// each row on a net of its own, closed and its context ended before the next row starts
+		func() {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			net := sidecartest.NewNet(ctx, nil)
 			defer net.Close()
 			schedule, changeExpectation := row.build(net)
@@ -71,8 +73,8 @@ func TestNativeSearchScheduleOraclesRejectIncorrectExpectations(t *testing.T) {
 			result := Run(ctx, schedule, net)
 			if result.FailedStep != mismatch || len(result.Violations) != 1 ||
 				result.Violations[0].Invariant != row.invariant || !strings.Contains(result.Violations[0].Err.Error(), row.reason) {
-				t.Fatalf("the schedule did not reject the mismatched expectation: %s", result)
+				t.Errorf("%s: the schedule did not reject the mismatched expectation: %s", row.row, result)
 			}
-		})
+		}()
 	}
 }

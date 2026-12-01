@@ -508,8 +508,7 @@ func (self *urDaemonNetwork) taintMailCaller(ctx context.Context, network string
 // mail.list's params: the folder by its word, a selection, and the page's place and size.
 type urMailListParams struct {
 	Network string `json:"network,omitempty"`
-	// inbox (the default), sent, spam, trash, all or label (sidecar.ParseMailFolder), archive refused until QD-1477's
-	// archive label lands (mail-archive-label).
+	// inbox (the default), sent, spam, trash, archive (QD-1477's archive label), all or label (sidecar.ParseMailFolder).
 	Folder string `json:"folder,omitempty"`
 	Label  string `json:"label,omitempty"`
 	// sidecar.MailInboxSelect's: messages to these addresses, to any name of these burners, or All inboxes.
