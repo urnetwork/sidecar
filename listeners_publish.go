@@ -54,6 +54,8 @@ type ListenersFileWriter interface {
 type listenersPublication struct {
 	// the file as it would publish: withheld, with no entries, where the gate withholds
 	file *protocol.ListenersFile
+	// the list before the gate, its entries kept: what this device's own view shows its person (ListenersOwnList)
+	whole *protocol.ListenersFile
 	// the own view, own_view set on each
 	own []*protocol.ListenersEntry
 	// the listed set the file gives: empty where withheld

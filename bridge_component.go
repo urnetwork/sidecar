@@ -187,6 +187,10 @@ type BridgeComponentArgs struct {
 	// The zones the names answer under (§12.9), and the labels the zone publishes, which no client name shadows.
 	NameZones      []string
 	PublishedNames func() []string
+	// The network's acknowledgment of listeners:publish, read at each compile (Sidecar.ListenersNetworkAck), which the
+	// implicit document's listeners rule admits tagged sources under alone (BridgeCompileLocal.ListenersNetworkAck). Nil
+	// reads none standing, so that rule gives no row.
+	ListenersNetworkAck func(ctx context.Context) *BridgeListenersNetworkAck
 	// Called at each Attach, before the generation's gate, with its env: a host's link builder takes the generation's
 	// api and client from it. Nil for none.
 	OnAttach func(env *SidecarEnv)
@@ -972,6 +976,9 @@ func (self *BridgeComponent) compileNow() {
 		}
 		if self.args.PublishedNames != nil {
 			local.PublishedNames = self.args.PublishedNames()
+		}
+		if self.args.ListenersNetworkAck != nil {
+			local.ListenersNetworkAck = self.args.ListenersNetworkAck(ctx)
 		}
 		compiled, err := CompileBridgeState(view, local, self.settings.Ledger)
 		markOutcome()
