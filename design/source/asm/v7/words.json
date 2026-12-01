@@ -137,20 +137,20 @@
  {
   "num": 16,
   "code": "MCP",
-  "words": 17522,
+  "words": 17542,
   "code_words": 23902,
   "ceiling": 3500,
-  "over": 14022,
-  "over_pct": 400.6
+  "over": 14042,
+  "over_pct": 401.2
  },
  {
   "num": 17,
   "code": "BRIDGE",
-  "words": 16676,
+  "words": 16730,
   "code_words": 8417,
   "ceiling": 3800,
-  "over": 12876,
-  "over_pct": 338.8
+  "over": 12930,
+  "over_pct": 340.3
  },
  {
   "num": 18,
