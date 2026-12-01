@@ -1,9 +1,10 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// ATTEST-M14-02's SEV-SNP verifier (DESIGN-COMPUTE §5.3) on test-root reports: go-sev-guest's own test signer builds
-// a chain shaped as AMD's (an ARK, an ASK, an ASVK, a VCEK of one chip at one TCB and a VLEK, under the test-only keys
-// upstream publishes for its own tests), each report is encoded by the library's encoder and signed by those keys, and
-// a test cache serves the chain and the ARK's revocation lists to the collateral client at a set clock; and
+// ATTEST-M14-02's SEV-SNP verifier (DESIGN-COMPUTE §5.3) on test-root reports: this file builds a chain shaped as
+// AMD's KDS writes it (an ARK, an ASK, an ASVK, a VCEK of one chip at one TCB and a VLEK, under AMD's names, which the
+// library holds a chain to, and the test-only keys go-sev-guest publishes for its own tests), each report is encoded by
+// the library's encoder and signed by those keys, and a test cache serves the chain and the ARK's revocation lists to
+// the collateral client at a set clock; and
 // go-sev-guest's sample report, a genuine Milan VM's of 2022. computetest.FakeTeeEvidence (CTEST-M14-01) has not
 // landed, so this file's fixture stands in for it. Each §18 negative vector refuses in its own test, naming its check.
 
@@ -12,10 +13,14 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -29,7 +34,7 @@ import (
 	sevabi "github.com/google/go-sev-guest/abi"
 	sevkds "github.com/google/go-sev-guest/kds"
 	sevpb "github.com/google/go-sev-guest/proto/sevsnp"
-	sevtest "github.com/google/go-sev-guest/testing"
+	sevtestkeys "github.com/google/go-sev-guest/testing/data"
 	sevtestdata "github.com/google/go-sev-guest/verify/testdata"
 )
 
@@ -51,6 +56,120 @@ var (
 // The test VLEK's cloud provider, as its CSP_ID extension names it.
 const testSnpCspId = "urnetwork-sidecar-test-csp"
 
+// A test AMD chain for one family, as KDS writes one, and the ASVK's key, which a test may replace.
+type testSnpSigner struct {
+	ark     *x509.Certificate
+	ask     *x509.Certificate
+	asvk    *x509.Certificate
+	vcek    *x509.Certificate
+	vlek    *x509.Certificate
+	asvkKey *rsa.PrivateKey
+}
+
+// AMD's name for a KDS certificate's role, its location and common name, which the library holds a chain to.
+func testSnpAmdName(commonName string) pkix.Name {
+	return pkix.Name{
+		Country:            []string{"US"},
+		Province:           []string{"CA"},
+		Locality:           []string{"Santa Clara"},
+		Organization:       []string{"Advanced Micro Devices"},
+		OrganizationalUnit: []string{"Engineering"},
+		CommonName:         commonName,
+	}
+}
+
+// A VCEK's (hwid) or a VLEK's (cspId) extensions as KDS writes them, certifying tcb (AMD's VCEK specification).
+func testSnpKdsExtensions(t *testing.T, tcb sevkds.TCBVersionV0, productName string, hwid []byte, cspId string) []pkix.Extension {
+	t.Helper()
+	marshal := func(oid asn1.ObjectIdentifier, value any, params string) pkix.Extension {
+		der, err := asn1.MarshalWithParams(value, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkix.Extension{Id: oid, Value: der}
+	}
+	extensions := []pkix.Extension{
+		marshal(sevkds.OidStructVersion, 0, ""),
+		marshal(sevkds.OidProductName1, productName, "ia5"),
+		marshal(sevkds.OidBlSpl, int(tcb.BlSpl), ""),
+		marshal(sevkds.OidTeeSpl, int(tcb.TeeSpl), ""),
+		marshal(sevkds.OidSnpSpl, int(tcb.SnpSpl), ""),
+		marshal(sevkds.OidSpl4, 0, ""),
+		marshal(sevkds.OidSpl5, 0, ""),
+		marshal(sevkds.OidSpl6, 0, ""),
+		marshal(sevkds.OidSpl7, 0, ""),
+		marshal(sevkds.OidUcodeSpl, int(tcb.UcodeSpl), ""),
+	}
+	if hwid != nil {
+		return append(extensions, marshal(sevkds.OidHwid, hwid, ""))
+	}
+	return append(extensions, marshal(sevkds.OidCspID, cspId, "ia5"))
+}
+
+// The family's chain: the ARK, the ASK and the ASVK under it, the chip's VCEK and a VLEK certifying tcb, each signed
+// with RSASSA-PSS over SHA-384 as KDS signs; asvkKey nil takes upstream's test ASVK key.
+func newTestSnpSigner(t *testing.T, family string, tcb sevkds.TCBVersionV0, chipId []byte, asvkKey *rsa.PrivateKey) *testSnpSigner {
+	t.Helper()
+	if asvkKey == nil {
+		asvkKey = sevtestkeys.ASVKPrivateKey
+	}
+	line := attestAmdProducts[family]
+	created := testAttestNow.Add(-30 * 24 * time.Hour)
+	serial := int64(0x5e00)
+	create := func(template *x509.Certificate, parent *x509.Certificate, publicKey any, signerKey any) *x509.Certificate {
+		serial += 1
+		template.SerialNumber = big.NewInt(serial)
+		template.NotBefore = created
+		template.NotAfter = created.Add(7 * 365 * 24 * time.Hour)
+		template.SignatureAlgorithm = x509.SHA384WithRSAPSS
+		if parent == nil {
+			parent = template
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, publicKey, signerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certificate, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return certificate
+	}
+	authority := func(commonName string) *x509.Certificate {
+		return &x509.Certificate{
+			Subject:               testSnpAmdName(commonName),
+			IsCA:                  true,
+			BasicConstraintsValid: true,
+			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		}
+	}
+	arkKey := sevtestkeys.ARKPrivateKey
+	signer := &testSnpSigner{asvkKey: asvkKey}
+	signer.ark = create(authority("ARK-"+line), nil, &arkKey.PublicKey, arkKey)
+	signer.ask = create(authority("SEV-"+line), signer.ark, &sevtestkeys.ASKPrivateKey.PublicKey, arkKey)
+	signer.asvk = create(authority("SEV-VLEK-"+line), signer.ark, &asvkKey.PublicKey, arkKey)
+	// an endorsement key's certificate carries KDS's extensions alone, beside its authority's key id
+	signer.vcek = create(&x509.Certificate{
+		Subject:         testSnpAmdName("SEV-VCEK"),
+		ExtraExtensions: testSnpKdsExtensions(t, tcb, testSnpProductNames[family], chipId, ""),
+	}, signer.ask, &sevtestkeys.VCEKPrivateKey.PublicKey, sevtestkeys.ASKPrivateKey)
+	signer.vlek = create(&x509.Certificate{
+		Subject:         testSnpAmdName("SEV-VLEK"),
+		ExtraExtensions: testSnpKdsExtensions(t, tcb, line, nil, testSnpCspId),
+	}, signer.asvk, &sevtestkeys.VLEKPrivateKey.PublicKey, asvkKey)
+	return signer
+}
+
+// The extended report's certificate table a host gives: the ARK, the ASK, the VCEK, and vlekSlot under the VLEK's GUID.
+func testSnpTable(signer *testSnpSigner, vlekSlot *x509.Certificate) []byte {
+	return sevabi.CertsFromProto(&sevpb.CertificateChain{
+		ArkCert:  signer.ark.Raw,
+		AskCert:  signer.ask.Raw,
+		VcekCert: signer.vcek.Raw,
+		VlekCert: vlekSlot.Raw,
+	}).Marshal()
+}
+
 // A test AMD platform and the device that verifies it: the signer's chain for one family, one chip at one TCB, the
 // cache that serves the chain and the ARK's lists, the collateral client over it, a policy pinning the ARK with one
 // provider of one profile, and the report a test edits before raw(). Judged at testAttestNow.
@@ -59,7 +178,7 @@ type testSnpWorld struct {
 	clock    *testAttestClock
 	settings *AttestSettings
 	family   string
-	signer   *sevtest.AmdSigner
+	signer   *testSnpSigner
 	chipId   [sevabi.ChipIDSize]byte
 	// the TCB the VCEK and VLEK certify
 	tcb      sevkds.TCBVersionV0
@@ -76,8 +195,8 @@ type testSnpWorld struct {
 	reportData [sevabi.ReportDataSize]byte
 }
 
-// A world of family whose VCEK and VLEK certify tcb; keys nil takes upstream's test keys.
-func newTestSnpWorldOf(t *testing.T, family string, tcb sevkds.TCBVersionV0, keys *sevtest.AmdKeys) *testSnpWorld {
+// A world of family whose VCEK and VLEK certify tcb; asvkKey nil takes upstream's test ASVK key.
+func newTestSnpWorldOf(t *testing.T, family string, tcb sevkds.TCBVersionV0, asvkKey *rsa.PrivateKey) *testSnpWorld {
 	t.Helper()
 	world := &testSnpWorld{
 		t:        t,
@@ -96,27 +215,7 @@ func newTestSnpWorldOf(t *testing.T, family string, tcb sevkds.TCBVersionV0, key
 	for i := range world.reportData {
 		world.reportData[i] = 0x44
 	}
-	if keys == nil {
-		keys = sevtest.DefaultAmdKeys()
-	}
-	productName := testSnpProductNames[family]
-	created := testAttestNow.Add(-30 * 24 * time.Hour)
-	builder := &sevtest.AmdSignerBuilder{
-		Keys:             keys,
-		ProductName:      productName,
-		ArkCreationTime:  created,
-		AskCreationTime:  created,
-		AsvkCreationTime: created,
-		VcekCreationTime: created,
-		VlekCreationTime: created,
-		CSPID:            testSnpCspId,
-		VcekCustom:       sevtest.CertOverride{Extensions: sevtest.CustomExtensionsV0(tcb, world.chipId[:], "", productName)},
-		VlekCustom:       sevtest.CertOverride{Extensions: sevtest.CustomExtensionsV0(tcb, nil, testSnpCspId, productName)},
-	}
-	signer, err := builder.TestOnlyCertChain()
-	if err != nil {
-		t.Fatal(err)
-	}
+	signer := newTestSnpSigner(t, family, tcb, world.chipId[:], asvkKey)
 	world.signer = signer
 	client, err := NewAttestCollateralClient(&AttestCollateralClientArgs{
 		Settings:        world.settings,
@@ -177,7 +276,7 @@ func newTestSnpWorldOf(t *testing.T, family string, tcb sevkds.TCBVersionV0, key
 		Label:    ComputeLabelA1,
 		Profiles: []*ComputePolicyProfile{world.profile},
 	}
-	arkSha256 := sha256.Sum256(signer.Ark.Raw)
+	arkSha256 := sha256.Sum256(signer.ark.Raw)
 	world.policy = &ComputePolicy{
 		Version:    4,
 		NotAfterMs: testAttestNow.Add(60 * 24 * time.Hour).UnixMilli(),
@@ -236,10 +335,10 @@ func (self *testSnpWorld) vcekRef(reportedTcb uint64) *AttestCollateralRef {
 func (self *testSnpWorld) serve() {
 	self.t.Helper()
 	product := "?product=" + self.family
-	self.cache.answer("/v1/collateral/amd/vcek-cert-chain"+product, &testCollateralAnswer{status: http.StatusOK, body: testSnpPem(self.signer.Ask, self.signer.Ark)})
-	self.cache.answer("/v1/collateral/amd/vlek-cert-chain"+product, &testCollateralAnswer{status: http.StatusOK, body: testSnpPem(self.signer.Asvk, self.signer.Ark)})
+	self.cache.answer("/v1/collateral/amd/vcek-cert-chain"+product, &testCollateralAnswer{status: http.StatusOK, body: testSnpPem(self.signer.ask, self.signer.ark)})
+	self.cache.answer("/v1/collateral/amd/vlek-cert-chain"+product, &testCollateralAnswer{status: http.StatusOK, body: testSnpPem(self.signer.asvk, self.signer.ark)})
 	ref := self.vcekRef(self.report.ReportedTcb)
-	self.cache.answer(ref.Path()+"?"+ref.RawQuery(), &testCollateralAnswer{status: http.StatusOK, body: self.signer.Vcek.Raw})
+	self.cache.answer(ref.Path()+"?"+ref.RawQuery(), &testCollateralAnswer{status: http.StatusOK, body: self.signer.vcek.Raw})
 	entries := []x509.RevocationListEntry{}
 	for _, certificate := range self.revoked {
 		entries = append(entries, x509.RevocationListEntry{SerialNumber: certificate.SerialNumber, RevocationTime: testAttestNow.Add(-time.Hour)})
@@ -249,7 +348,7 @@ func (self *testSnpWorld) serve() {
 		ThisUpdate:                testAttestNow.Add(-time.Hour),
 		NextUpdate:                testAttestNow.Add(6 * 24 * time.Hour),
 		RevokedCertificateEntries: entries,
-	}, self.signer.Ark, self.signer.Keys.Ark)
+	}, self.signer.ark, sevtestkeys.ARKPrivateKey)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -257,14 +356,19 @@ func (self *testSnpWorld) serve() {
 	self.cache.answer("/v1/collateral/amd/vlek-crl"+product, &testCollateralAnswer{status: http.StatusOK, body: crl})
 }
 
-// The report encoded by the library and signed by the key its signer info names.
+// The report encoded by the library and signed, ECDSA P-384 over SHA-384, by the key its signer info names.
 func (self *testSnpWorld) raw() []byte {
 	self.t.Helper()
 	raw, err := sevabi.ReportToAbiBytes(self.report)
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	r, s, err := self.signer.Sign(sevabi.SignedComponent(raw))
+	key := sevtestkeys.VCEKPrivateKey
+	if info, err := sevabi.ParseSignerInfo(self.report.SignerInfo); err == nil && info.SigningKey == sevabi.VlekReportSigner {
+		key = sevtestkeys.VLEKPrivateKey
+	}
+	digest := sha512.Sum384(sevabi.SignedComponent(raw))
+	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -310,14 +414,9 @@ func (self *testSnpWorld) verify() (*AttestSnpClaims, error) {
 	return attestVerifySnp(context.Background(), self.args(self.raw(), table))
 }
 
-// The extended report's certificate table the signer's host gives: its ARK, ASK, VCEK, VLEK and ASVK.
+// The extended report's certificate table the signer's host gives, its VLEK where a VLEK belongs.
 func (self *testSnpWorld) table() []byte {
-	self.t.Helper()
-	table, err := self.signer.CertTableBytes()
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return table
+	return testSnpTable(self.signer, self.signer.vlek)
 }
 
 // Signs the world's reports with the VLEK.
@@ -374,27 +473,15 @@ func TestSnpVlekCheckedAsStrictlyAsAVcek(t *testing.T) {
 	_, err := attestVerifySnp(context.Background(), world.args(raw, nil))
 	requireTeeCheck(t, err, AttestTeeCheckFormat)
 
-	swapped := *world.signer
-	swapped.Vlek = world.signer.Vcek
-	table, err := swapped.CertTableBytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = attestVerifySnp(context.Background(), world.args(raw, table))
+	_, err = attestVerifySnp(context.Background(), world.args(raw, testSnpTable(world.signer, world.signer.vcek)))
 	requireTeeCheck(t, err, AttestTeeCheckSignature)
 
 	asvkKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := sevtest.DefaultAmdKeys()
-	keys.Asvk = asvkKey
-	other := newTestSnpWorldOf(t, ComputePolicyAmdMilan, world.tcb, keys)
-	otherTable, err := other.signer.CertTableBytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = attestVerifySnp(context.Background(), world.args(raw, otherTable))
+	other := newTestSnpSigner(t, ComputePolicyAmdMilan, world.tcb, world.chipId[:], asvkKey)
+	_, err = attestVerifySnp(context.Background(), world.args(raw, testSnpTable(other, other.vlek)))
 	requireTeeCheck(t, err, AttestTeeCheckSignature)
 }
 
@@ -553,12 +640,12 @@ func TestSnpMaskedChipIdRefused(t *testing.T) {
 // A VCEK, or the ASK, on the ARK's list: refused.
 func TestSnpRevokedCertificateRefused(t *testing.T) {
 	world := newTestSnpWorld(t)
-	world.revoked = []*x509.Certificate{world.signer.Vcek}
+	world.revoked = []*x509.Certificate{world.signer.vcek}
 	_, err := world.verify()
 	requireTeeCheck(t, err, AttestTeeCheckRevocation)
 
 	world = newTestSnpWorld(t)
-	world.revoked = []*x509.Certificate{world.signer.Ask}
+	world.revoked = []*x509.Certificate{world.signer.ask}
 	_, err = world.verify()
 	requireTeeCheck(t, err, AttestTeeCheckRevocation)
 }
