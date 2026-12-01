@@ -33,6 +33,13 @@
 // writes, so it takes no exporter settings and loses the [otel] table an earlier install wrote (QD-835), and Cursor
 // documents no exporter setting; the install says which.
 //
+// Where the harness calls its own model outside the gateway, every install but one whose gateway is the harness's
+// default, the install names that model and its label and asks once on /dev/tty whether the harness may read mail and
+// calendars (DESIGN-COMPUTE §23.5, R-MAILCAL-3; mcp's harness_install_mail.go), after the arguments plan and before the
+// diff: on no, its MCP entry leaves out mail_list, mail_read and calendar_list, in Claude Code's and Codex's settings
+// alike, and since Cursor's settings cannot, a no for Cursor installs nothing. The answer is sealed with the harness's
+// entry, so a later install of it asks nothing, and a new install asks again.
+//
 // --gateway adds the local gateway's settings (DESIGN-COMPUTE §8.8; GW-M12-07; cmd_gateway_install.go): the person's
 // models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
 // the models written asked on /dev/tty, and the daemon's unit installed where absent, all sealed with the rest; Codex
@@ -191,6 +198,33 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if err != nil {
 		gatewayInstall.undo(ctx, cli)
 		return err
+	}
+	// the mail and calendar ask, once the arguments plan, where the harness calls its own model outside the gateway
+	ask, err := mcp.HarnessMailAskOf(args)
+	if err != nil {
+		gatewayInstall.undo(ctx, cli)
+		return err
+	}
+	if ask != nil {
+		allowed, err := confirmOnTty(cli, ask.Question())
+		if err != nil {
+			gatewayInstall.undo(ctx, cli)
+			return err
+		}
+		if !allowed && !ask.LeavesOut {
+			gatewayInstall.undo(ctx, cli)
+			cli.printf("nothing written: %s's settings cannot leave ur's mail and calendar tools out of its MCP entry, so ur is installed in it only where it may read them\n", ask.Name)
+			return nil
+		}
+		args.Mail = mcp.McpHarnessMailWithhold
+		if allowed {
+			args.Mail = mcp.McpHarnessMailAllow
+		}
+		plan, err = mcp.PlanHarnessInstall(args)
+		if err != nil {
+			gatewayInstall.undo(ctx, cli)
+			return err
+		}
 	}
 	cli.printf("%s", requiredNote)
 	changed, err := plan.Changed()

@@ -42,7 +42,7 @@ func newTestInstallHarnessCli(t *testing.T, home string, state string, answers .
 func TestDiffShownBeforeWrite(t *testing.T) {
 	home := t.TempDir()
 	state := t.TempDir()
-	cli, tty := newTestInstallHarnessCli(t, home, state, "n")
+	cli, tty := newTestInstallHarnessCli(t, home, state, "y", "n")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
@@ -59,7 +59,7 @@ func TestDiffShownBeforeWrite(t *testing.T) {
 		t.Error("a declined install sealed")
 	}
 
-	cli, _ = newTestInstallHarnessCli(t, home, state, "y")
+	cli, _ = newTestInstallHarnessCli(t, home, state, "y", "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
@@ -100,7 +100,7 @@ func TestInstallHarnessCloudKeyFile(t *testing.T) {
 	home := t.TempDir()
 	state := t.TempDir()
 	project := t.TempDir()
-	cli, tty := newTestInstallHarnessCli(t, home, state, "y")
+	cli, tty := newTestInstallHarnessCli(t, home, state, "y", "y")
 	cli.cwd = func() (string, error) { return project, nil }
 	args := []string{"ur", "install-harness", "claude-code", "--project", "--cloud-key-file=/run/ur/authkey"}
 	if code := cli.main(context.Background(), args); code != urExitOk {
@@ -154,7 +154,7 @@ func TestInstallHarnessWritesTelemetry(t *testing.T) {
 	home := t.TempDir()
 	state := t.TempDir()
 	none := filepath.Join(shortTestDirectory(t), "none")
-	cli, tty := newTestTelemetryInstallCli(t, home, state, none, 41235, "y")
+	cli, tty := newTestTelemetryInstallCli(t, home, state, none, 41235, "y", "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
@@ -182,7 +182,7 @@ func TestInstallHarnessWritesTelemetry(t *testing.T) {
 	}
 
 	// Codex's model calls come from its PostModelRequest hook: no exporter settings, the pair left as it was
-	cli, tty = newTestTelemetryInstallCli(t, home, state, none, 41299, "y")
+	cli, tty = newTestTelemetryInstallCli(t, home, state, none, 41299, "y", "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "codex"}); code != urExitOk {
 		t.Fatalf("codex: exit %d:\n%s", code, tty.written.String())
 	}
@@ -227,7 +227,7 @@ func TestInstallHarnessTelemetryOnlyWhereItCan(t *testing.T) {
 	none := filepath.Join(shortTestDirectory(t), "none")
 
 	home, state := t.TempDir(), t.TempDir()
-	cli, tty := newTestTelemetryInstallCli(t, home, state, none, 41235, "y")
+	cli, tty := newTestTelemetryInstallCli(t, home, state, none, 41235, "y", "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
 		t.Fatalf("cursor: exit %d", code)
 	}
@@ -240,7 +240,7 @@ func TestInstallHarnessTelemetryOnlyWhereItCan(t *testing.T) {
 
 	home, state = t.TempDir(), t.TempDir()
 	project := t.TempDir()
-	cli, tty = newTestTelemetryInstallCli(t, home, state, none, 41235, "y")
+	cli, tty = newTestTelemetryInstallCli(t, home, state, none, 41235, "y", "y")
 	cli.cwd = func() (string, error) { return project, nil }
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code", "--project"}); code != urExitOk {
 		t.Fatalf("the project install: exit %d:\n%s", code, tty.written.String())
@@ -257,7 +257,7 @@ func TestInstallHarnessTelemetryOnlyWhereItCan(t *testing.T) {
 	}
 
 	home, state = t.TempDir(), t.TempDir()
-	cli, _ = newTestInstallHarnessCli(t, home, state, "y")
+	cli, _ = newTestInstallHarnessCli(t, home, state, "y", "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitOk {
 		t.Fatalf("with model calls off: exit %d", code)
 	}
@@ -320,7 +320,7 @@ func TestInstallHarnessReloadsRunningDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli, tty := newTestTelemetryInstallCli(t, home, state, daemon.socketPath, port, "y")
+	cli, tty := newTestTelemetryInstallCli(t, home, state, daemon.socketPath, port, "y", "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
@@ -374,7 +374,7 @@ func testInstallHarnessFailClosed(t *testing.T, home string, state string) bool 
 func TestInstallHarnessWritesTheFailClosedFormATeamRequires(t *testing.T) {
 	team, other := sidecar.NewId(), sidecar.NewId()
 	home, state := t.TempDir(), t.TempDir()
-	cli, tty := newTestInstallHarnessCli(t, home, state, "y")
+	cli, tty := newTestInstallHarnessCli(t, home, state, "y", "y")
 	socket := startTestSettingsDaemon(t, &urNetworkSettings{NetworkId: team, Team: true, RecordCost: true, RecordRequired: true}, &urNetworkSettings{NetworkId: other, Team: true, RecordCost: true})
 	cli.socketPath = func(instance string) (string, error) { return socket, nil }
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
@@ -389,7 +389,7 @@ func TestInstallHarnessWritesTheFailClosedFormATeamRequires(t *testing.T) {
 	}
 
 	home, state = t.TempDir(), t.TempDir()
-	cli, tty = newTestInstallHarnessCli(t, home, state, "y")
+	cli, tty = newTestInstallHarnessCli(t, home, state, "y", "y")
 	socket = startTestSettingsDaemon(t, &urNetworkSettings{NetworkId: other, Team: true, RecordCost: true}, &urNetworkSettings{NetworkId: team, Team: true, Unknown: true})
 	cli.socketPath = func(instance string) (string, error) { return socket, nil }
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
@@ -407,7 +407,7 @@ func TestInstallHarnessWritesTheFailClosedFormATeamRequires(t *testing.T) {
 // form, as a personal network keeps it, and the install says what was not read.
 func TestInstallHarnessWithNoDaemonKeepsTheLocalFlag(t *testing.T) {
 	home, state := t.TempDir(), t.TempDir()
-	cli, tty := newTestInstallHarnessCli(t, home, state, "y")
+	cli, tty := newTestInstallHarnessCli(t, home, state, "y", "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
@@ -418,11 +418,126 @@ func TestInstallHarnessWithNoDaemonKeepsTheLocalFlag(t *testing.T) {
 		t.Errorf("the install's lines:\n%s", tty.written.String())
 	}
 	home, state = t.TempDir(), t.TempDir()
-	cli, tty = newTestInstallHarnessCli(t, home, state, "y")
+	cli, tty = newTestInstallHarnessCli(t, home, state, "y", "y")
 	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor", "--record-required"}); code != urExitOk {
 		t.Fatalf("exit %d:\n%s", code, tty.written.String())
 	}
 	if !testInstallHarnessFailClosed(t, home, state) {
 		t.Fatal("--record-required wrote the fail-open form")
+	}
+}
+
+// The mail and calendar ask (DESIGN-COMPUTE §23.5; MAILCAL-M13-11): Codex's install names its own model and its label
+// and asks, once its arguments plan and before the diff, whether Codex may read mail and calendars; a no leaves
+// mail_list, mail_read and calendar_list out of its MCP entry and is sealed, so the next install of it asks nothing and
+// changes nothing; a new install asks again, and its yes takes the leave-out away. Claude Code's no leaves them out by
+// deny rules.
+func TestInstallHarnessMailAskOnce(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	cli, tty := newTestInstallHarnessCli(t, home, state, "n", "y")
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "codex"}); code != urExitOk {
+		t.Fatalf("exit %d:\n%s", code, tty.written.String())
+	}
+	log := tty.written.String()
+	askAt := strings.Index(log, "May Codex read your mail and calendars through ur?")
+	diffAt := strings.Index(log, "+++ b")
+	if askAt < 0 || diffAt < askAt || strings.Count(log, "May Codex read") != 1 || !strings.Contains(log, "label none") ||
+		!strings.Contains(log, "OpenAI's") {
+		t.Fatalf("the ask:\n%s", log)
+	}
+	config, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if err != nil || !strings.Contains(string(config), `disabled_tools = ["calendar_list", "mail_list", "mail_read"]`) {
+		t.Fatalf("codex's entry leaves nothing out: %v\n%s", err, config)
+	}
+	seals, _, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
+	if err != nil || len(seals) != 1 || seals[0].MailAsk != mcp.McpHarnessMailWithhold {
+		t.Fatalf("the seal: %+v %v", seals, err)
+	}
+
+	// the next install of the entry asks nothing and changes nothing
+	cli, tty = newTestInstallHarnessCli(t, home, state)
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "codex"}); code != urExitOk {
+		t.Fatalf("again: exit %d:\n%s", code, tty.written.String())
+	}
+	if log := tty.written.String(); strings.Contains(log, "May Codex read") || !strings.Contains(log, "nothing to change") {
+		t.Fatalf("again:\n%s", log)
+	}
+
+	// a new install asks again, and its yes takes the leave-out away
+	cli, tty = newTestInstallHarnessCli(t, home, t.TempDir(), "y", "y")
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "codex"}); code != urExitOk {
+		t.Fatalf("a new install: exit %d:\n%s", code, tty.written.String())
+	}
+	if !strings.Contains(tty.written.String(), "May Codex read") {
+		t.Fatalf("a new install did not ask:\n%s", tty.written.String())
+	}
+	config, err = os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if err != nil || strings.Contains(string(config), "disabled_tools") {
+		t.Fatalf("a yes leaves tools out: %v\n%s", err, config)
+	}
+}
+
+// Claude Code's no and Codex's no each leave the three tools out of their own settings, in Claude Code's by deny rules
+// beside its ask rules (TestInstallHarnessMailAskOnce holds Codex's), and the daemon's check reads either install
+// unchanged.
+func TestInstallHarnessMailAskNoLeavesToolsOut(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	cli, tty := newTestInstallHarnessCli(t, home, state, "n", "y")
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "claude-code"}); code != urExitOk {
+		t.Fatalf("exit %d:\n%s", code, tty.written.String())
+	}
+	if log := tty.written.String(); !strings.Contains(log, "May Claude Code read your mail and calendars through ur?") || !strings.Contains(log, "Anthropic's") {
+		t.Fatalf("the ask:\n%s", log)
+	}
+	settings, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{`"deny": [`, `"mcp__ur__calendar_list"`, `"mcp__ur__mail_list"`, `"mcp__ur__mail_read"`} {
+		if !strings.Contains(string(settings), rule) {
+			t.Errorf("Claude Code's settings hold no %s:\n%s", rule, settings)
+		}
+	}
+	cli, tty = newTestInstallHarnessCli(t, home, state, "n", "y")
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "codex"}); code != urExitOk {
+		t.Fatalf("codex: exit %d:\n%s", code, tty.written.String())
+	}
+	check := mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
+		StateDirectory: state,
+		Executable:     func() (string, error) { return "/opt/ur/bin/ur", nil },
+		Ingest:         cli.ingest,
+	})
+	for _, harness := range []string{"claude-code", "codex"} {
+		if changed, err := check.Check(context.Background(), harness, home); changed || err != nil {
+			t.Errorf("%s reads changed: %v", harness, err)
+		}
+	}
+}
+
+// Cursor's settings cannot leave a tool out, so its no writes nothing, says why, and seals nothing; its yes installs.
+func TestInstallHarnessMailAskCursorNoInstallsNothing(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	cli, tty := newTestInstallHarnessCli(t, home, state, "n")
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+		t.Fatalf("exit %d:\n%s", code, tty.written.String())
+	}
+	log := tty.written.String()
+	if !strings.Contains(log, "nothing written: Cursor's settings cannot leave ur's mail and calendar tools out") ||
+		strings.Contains(log, "write these changes") {
+		t.Fatalf("cursor's no:\n%s", log)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".cursor", "mcp.json")); !os.IsNotExist(err) {
+		t.Errorf("a no wrote cursor's entry: %v", err)
+	}
+	if entries, _ := os.ReadDir(state); 0 < len(entries) {
+		t.Error("a no sealed")
+	}
+	cli, tty = newTestInstallHarnessCli(t, home, state, "y", "y")
+	if code := cli.main(context.Background(), []string{"ur", "install-harness", "cursor"}); code != urExitOk {
+		t.Fatalf("cursor's yes: exit %d:\n%s", code, tty.written.String())
+	}
+	seals, _, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
+	if err != nil || len(seals) != 1 || seals[0].MailAsk != mcp.McpHarnessMailAllow {
+		t.Fatalf("the seal: %+v %v", seals, err)
 	}
 }

@@ -3,7 +3,10 @@
 // calendar_list (DESIGN-COMPUTE §23.8's schema and To the model row; §23.9; Q-MAILCAL-6; MAILCAL-M13-05): R over every
 // linked calendar, or the one its calendar names, in a window of at most ListWindowMax. The call's run is tainted,
 // write-ahead and fsynced, before any calendar is read, since an invitation from anyone can put an event in one and a
-// CalDAV ORGANIZER is a property any writer sets (Q-MAILCAL-6); a failed taint fails the call with nothing read.
+// CalDAV ORGANIZER is a property any writer sets (Q-MAILCAL-6); a failed taint fails the call with nothing read. Before
+// the taint, the links the call reads are resolved from the member's own records, none answering no_link, and each
+// reached through a connection held to its service's disclosure (CalendarToolEnv.Disclosure), so a refused call reads
+// nothing and taints nothing.
 //
 // What the model reads, between the untrusted-data markers: the linked calendars (label, provider host, writable,
 // default), then per event the calendar's label, uid, title, start, end, zone, all-day, location, recurrence in words,
@@ -156,15 +159,32 @@ func (self *CalendarTools) List(ctx context.Context, env *CalendarToolEnv, raw [
 	args := &calendarListArgs{}
 	if err := harnessToolArgs(raw, args); err != nil || args.Start == "" || args.End == "" ||
 		self.settings.QueryMaxCharacterCount < utf8.RuneCountInString(args.Query) {
-		return nil, errCalendarToolArgs
+		return nil, ErrCalendarToolArgs
 	}
 	start, _, err := calendarToolTime(args.Start, time.UTC)
 	if err != nil {
-		return nil, errCalendarToolArgs
+		return nil, ErrCalendarToolArgs
 	}
 	end, _, err := calendarToolTime(args.End, time.UTC)
 	if err != nil || !start.Before(end) || start.Add(self.settings.ListWindowMax).Before(end) {
-		return nil, errCalendarToolArgs
+		return nil, ErrCalendarToolArgs
+	}
+	// the links the call reads, the member's own records, and their services' disclosures, before anything is read
+	entries, chosen, links, err := self.entries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	read := []*CalendarLinkEntry{}
+	for _, entry := range entries {
+		if args.Calendar == "" || entry.Link.Label == args.Calendar {
+			read = append(read, entry)
+		}
+	}
+	if len(read) == 0 {
+		return nil, calendarRefusal(CalendarCodeNoLink, nil)
+	}
+	if err := calendarToolDisclosed(ctx, env, read...); err != nil {
+		return nil, err
 	}
 	transport, err := self.transport()
 	if err != nil {
@@ -177,15 +197,8 @@ func (self *CalendarTools) List(ctx context.Context, env *CalendarToolEnv, raw [
 	if err := env.Taint(ctx); err != nil {
 		return nil, err
 	}
-	entries, chosen, links, err := self.entries(ctx)
-	if err != nil {
-		return nil, err
-	}
 	result := &CalendarListResult{Kind: CalendarToolList, Calendars: []*CalendarListedCalendar{}, Events: []*CalendarListedEvent{}}
-	for _, entry := range entries {
-		if args.Calendar != "" && entry.Link.Label != args.Calendar {
-			continue
-		}
+	for _, entry := range read {
 		calendar := &CalendarListedCalendar{Label: entry.Link.Label, Host: entry.Link.Host(), Writable: entry.Link.Writable,
 			Default: entry == chosen}
 		result.Calendars = append(result.Calendars, calendar)
@@ -207,12 +220,6 @@ func (self *CalendarTools) List(ctx context.Context, env *CalendarToolEnv, raw [
 				result.Events = append(result.Events, self.listed(entry.Link.Label, event))
 			}
 		}
-	}
-	if args.Calendar != "" && len(result.Calendars) == 0 {
-		return nil, calendarRefusal(CalendarCodeNoLink, nil)
-	}
-	if len(entries) == 0 {
-		return nil, calendarRefusal(CalendarCodeNoLink, nil)
 	}
 	if max(0, self.settings.ReadEventMaxCount) < len(result.Events) {
 		result.Events = result.Events[:self.settings.ReadEventMaxCount]
