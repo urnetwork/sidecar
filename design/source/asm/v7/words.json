@@ -173,11 +173,11 @@
  {
   "num": 20,
   "code": "QUOTA",
-  "words": 6415,
+  "words": 6420,
   "code_words": 5030,
   "ceiling": 2500,
-  "over": 3915,
-  "over_pct": 156.6
+  "over": 3920,
+  "over_pct": 156.8
  },
  {
   "num": 21,
