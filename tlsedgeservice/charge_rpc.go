@@ -19,8 +19,9 @@
 // Statuses 2 to 5 bind nothing. Past them the visitor's network's lease is asked for (meter tls); refused, the
 // answer is BALANCE_EMPTY and the connection stays the listening network's, unreset, so the front shows its
 // top-up page under required. Taken, the binding commits and the answer is BOUND: every later chunk, both ways,
-// is spent from it (charge_payer.go). A bind of the grant a connection holds live answers BOUND again, and any
-// other bind of a bound connection BAD_GRANT, since a connection has one payer.
+// is spent from it (charge_payer.go). A caller that gave up meanwhile, its timeout or its Cancel, gets nothing
+// bound. A bind of the grant a connection holds live answers BOUND again, and any other bind of a bound
+// connection BAD_GRANT, since a connection has one payer.
 //
 // The path reads Redis and asks Quota, never Postgres (I-12): it is a call beside the splice, not the bytes'
 // path. Nothing here logs a grant, a claim or an address (I-7, I-13), and the metrics count statuses alone.
@@ -213,6 +214,13 @@ func (self *TlsEdgeService) chargeBind(ctx context.Context, sourceId sidecar.Id,
 		return protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_UNSPECIFIED, "", errTlsChargeUnavailable
 	}
 	testHookBarrier("tlsedge.charge_bind.commit", connection.connectionId.String())
+	if ctx.Err() != nil {
+		// the caller gave up, its timeout or its Cancel, while the lease was asked for: it was told nothing, so
+		// nothing binds and the visitor pays for nothing the front does not know of
+		self.dropPending(binding)
+		self.leases.Release(lease)
+		return protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_UNSPECIFIED, "", errTlsChargeUnavailable
+	}
 	switch self.commitBinding(binding, lease, self.clock.Now()) {
 	case tlsChargeCommitRevoked:
 		self.leases.Release(lease)

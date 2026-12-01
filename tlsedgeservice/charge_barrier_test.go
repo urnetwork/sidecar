@@ -1,11 +1,13 @@
 //go:build sidecar_testhooks
 
 // The charge bind's linearization points under the hooks (§22.4): a revocation that lands while a bind waits between
-// its lease and its commit refuses the commit, so a revoked grant never binds, and the visitor's lease is given back.
+// its lease and its commit refuses the commit, so a revoked grant never binds, and a caller that gives up there
+// binds nothing; either way the visitor's lease is given back.
 
 package tlsedgeservice_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -82,6 +84,71 @@ func TestTlsChargeRevocationRefusesAPendingBinding(t *testing.T) {
 	// the connection goes on, unreset, paid for by the listening network
 	world.roundTrip(t, visitor, 10)
 	testNotReset(t, visitor.stream)
+	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+10) || visitorBytes != 0 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+}
+
+// A bind whose caller gave up, its timeout or its Cancel, while the visitor's lease was asked for binds nothing: the
+// front was told nothing, so the visitor pays for nothing it does not know of, and the lease is given back.
+func TestTlsChargeBindAbandonedBeforeItsCommitBindsNothing(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	body, err := proto.Marshal(&protocol.TlsChargeBind{ConnectionId: visitor.connectionId.Bytes(), Grant: world.grant(t, claims)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reached := make(chan struct{}, 1)
+	release := make(chan struct{})
+	remove, err := sidecartest.InstallTestHooks(nil, func(name string, key string) {
+		if name != "tlsedge.charge_bind.commit" || key != visitor.connectionId.String() {
+			return
+		}
+		reached <- struct{}{}
+		select {
+		case <-release:
+		case <-time.After(testGuardTimeout):
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(remove)
+	callCtx, cancel := context.WithCancel(world.ctx)
+	defer cancel()
+	answered := make(chan error, 1)
+	go func() {
+		// no t here: a test may fail only on its own goroutine
+		_, err := world.service.HandleChargeBindForTest(callCtx, world.listenerClientId, body)
+		answered <- err
+	}()
+	select {
+	case <-reached:
+	case <-time.After(testGuardTimeout):
+		t.Fatal("the bind never reached its commit")
+	}
+	cancel()
+	close(release)
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Fatal("an abandoned bind answered")
+		}
+	case <-time.After(testGuardTimeout):
+		t.Fatal("the bind never returned")
+	}
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 0 {
+		t.Fatalf("an abandoned bind bound %v", counts)
+	}
+	if counts := world.service.PayerConnectionCountsForTest(); counts[world.networkId] != 1 || counts[world.visitorNetworkId] != 0 {
+		t.Fatalf("payers %v", counts)
+	}
+	// the connection is the listening network's, and a bind the front waits for binds it
+	world.roundTrip(t, visitor, 10)
+	if status := world.bind(t, visitor, world.grant(t, claims)); status != protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND {
+		t.Fatalf("the next bind answered %v", status)
+	}
 	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+10) || visitorBytes != 0 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}
