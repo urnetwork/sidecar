@@ -8,6 +8,16 @@
 // ur's MCP entry, hooks and recURd skill stay installed: they are the harness's install whatever its models, and the
 // gateway only added the model calls (§8.8). A file changed since the diff was shown stops the write before the seal.
 // The grant is revoked through the instance's daemon; where none answers, the command names ur gateway grants revoke.
+//
+// An install whose gateway is the harness's default asks no mail and calendar ask (DESIGN-COMPUTE §23.5; mcp's
+// harness_install_mail.go), so where the default this takes away was the gateway's and the seal holds no answer, the
+// harness calls its own model from then on and was never asked. Then the uninstall asks the install's question on
+// /dev/tty, once the plan stands and before the diff, as ur install-harness asks it (QD-1528): the answer is planned
+// into the harness's files, a no leaving mail_list, mail_read and calendar_list out of its MCP entry, shown in the diff
+// and sealed, so a later install carries it. A seal holding an answer is asked nothing. With no terminal to ask on,
+// nothing changes and the gateway stays the default, as an install with no terminal writes nothing, and the command
+// says to run it at one to be asked. A no for a harness whose settings cannot leave the tools out changes nothing, as
+// it installs nothing (no such harness takes the gateway's default at this release).
 
 package main
 
@@ -44,15 +54,36 @@ func runUrUninstallHarness(ctx context.Context, cli *urCli, options docopt.Opts)
 	if err != nil {
 		return err
 	}
-	plan, err := mcp.PlanHarnessGatewayUninstall(&mcp.HarnessGatewayUninstallArgs{
+	args := &mcp.HarnessGatewayUninstallArgs{
 		Harness:        harness,
 		Home:           home,
 		StateDirectory: stateDirectory,
 		UrPath:         urPath,
 		Ingest:         cli.ingest,
-	})
+	}
+	plan, err := mcp.PlanHarnessGatewayUninstall(args)
 	if err != nil {
 		return err
+	}
+	// the mail and calendar ask, where the default this takes away was the gateway's and the seal holds no answer
+	if ask := plan.MailAsk; ask != nil {
+		allowed, err := confirmOnTty(cli, ask.Question())
+		if err != nil {
+			return fmt.Errorf("nothing changed: once the gateway is out, %s calls its own model, so ur uninstall-harness %s asks on the terminal whether it may read your mail and calendars: run it at a terminal to be asked (%w)",
+				ask.Name, harness, err)
+		}
+		if !allowed && !ask.LeavesOut {
+			cli.printf("nothing changed: %s's settings cannot leave ur's mail and calendar tools out of its MCP entry, so the gateway stays its default while ur is installed in it\n", ask.Name)
+			return nil
+		}
+		args.Mail = mcp.McpHarnessMailWithhold
+		if allowed {
+			args.Mail = mcp.McpHarnessMailAllow
+		}
+		plan, err = mcp.PlanHarnessGatewayUninstall(args)
+		if err != nil {
+			return err
+		}
 	}
 	if diff := plan.Diff(); diff != "" {
 		fmt.Fprint(cli.stdout, diff)
