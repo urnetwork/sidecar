@@ -8,7 +8,7 @@
 // keeps the last of two keys, takes "Src" for "src" and passes bad UTF-8, so the document is read token
 // by token against the schema here, after a whole-document syntax check.
 //
-// Decoding is total and bounded. A source past aclPolicySourceMaxByteCount is refused before any work,
+// Decoding is total and bounded. A source past AclPolicySettings.SourceMaxByteCount is refused before any work,
 // aclStandardizeHujson refuses one nested deeper than the schema goes before encoding/json can recurse
 // into it, and the reader holds no generic value, so it builds only what the schema names, a fixed
 // multiple of the source.
@@ -42,16 +42,28 @@ import (
 // What ParseAclPolicy refuses wraps this, so a caller can tell a bad document from anything else.
 var ErrAclPolicyInvalid = errors.New("invalid acl policy")
 
-// The most source a document may hold, §8.8's bound on what it compiles to, since a head's source and
-// rows sit in one config repo. A format value and not a setting: every reader must refuse the same
-// heads, or their rows diverge.
-const aclPolicySourceMaxByteCount = 4 * 1024 * 1024
+// The document format's limit and the defaults every reader applies alike (§8.5, §8.6, §8.8; QD-702): the format's
+// values, so changing one is a format change no reader makes alone, since every reader must refuse the same heads and
+// read the same rules, or their rows diverge. The package-level parse reads DefaultAclPolicySettings(); threading each
+// caller's own instance through it is the review phase's settings sweep (QD-706).
+type AclPolicySettings struct {
+	// The most source a document may hold: 4 MiB, §8.8's bound on what it compiles to, since a head's source and rows
+	// sit in one config repo.
+	SourceMaxByteCount int
+	// The document's expiresDefault where it writes none: 1 h (§8.5).
+	ExpiresDefault time.Duration
+	// A requests rule's maxExpiry where it writes none: 30 days (§8.6).
+	MaxExpiryDefault time.Duration
+}
 
-// The defaults every reader applies alike (§8.5, §8.6).
-const (
-	aclExpiresDefault   = 1 * time.Hour
-	aclMaxExpiryDefault = 30 * 24 * time.Hour
-)
+// The format's values. A fresh value each call.
+func DefaultAclPolicySettings() *AclPolicySettings {
+	return &AclPolicySettings{
+		SourceMaxByteCount: 4 * 1024 * 1024,
+		ExpiresDefault:     1 * time.Hour,
+		MaxExpiryDefault:   30 * 24 * time.Hour,
+	}
+}
 
 // A SHA-256 pin's length (§13.7).
 const aclSpkiSha256ByteCount = 32
@@ -226,7 +238,8 @@ func aclPolicyRefusal(reason string) error {
 // Turns one document into its typed form. nil and an error wrapping ErrAclPolicyInvalid for anything
 // it refuses. source stays as it was.
 func ParseAclPolicy(source []byte) (*AclPolicy, error) {
-	if aclPolicySourceMaxByteCount < len(source) {
+	settings := DefaultAclPolicySettings()
+	if settings.SourceMaxByteCount < len(source) {
 		return nil, aclPolicyRefusal("the source is too large")
 	}
 	standard, err := aclStandardizeHujson(source)
@@ -245,7 +258,7 @@ func ParseAclPolicy(source []byte) (*AclPolicy, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(standard))
 	decoder.UseNumber()
-	reader := &aclPolicyReader{source: source, decoder: decoder}
+	reader := &aclPolicyReader{source: source, decoder: decoder, settings: settings}
 	policy := &AclPolicy{}
 	if err := reader.readPolicy(policy); err != nil {
 		return nil, err
@@ -254,7 +267,7 @@ func ParseAclPolicy(source []byte) (*AclPolicy, error) {
 		return nil, err
 	}
 	if policy.ExpiresDefault == 0 {
-		policy.ExpiresDefault = aclExpiresDefault
+		policy.ExpiresDefault = settings.ExpiresDefault
 	}
 	if policy.EvidenceDefault == nil {
 		policy.EvidenceDefault = []AclEvidence{AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness}
@@ -321,6 +334,8 @@ type aclPolicyReader struct {
 	source  []byte
 	decoder *json.Decoder
 	frames  []aclPolicyFrame
+	// the format's defaults
+	settings *AclPolicySettings
 }
 
 // A refusal at the current place: where in the source, and which field.
@@ -978,7 +993,7 @@ func (self *aclPolicyReader) readRequest() (AclRequest, error) {
 		request.Approvers = 1
 	}
 	if request.MaxExpiry == 0 {
-		request.MaxExpiry = aclMaxExpiryDefault
+		request.MaxExpiry = self.settings.MaxExpiryDefault
 	}
 	return request, nil
 }

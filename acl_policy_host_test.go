@@ -109,7 +109,7 @@ const testAclPolicyRetainedFactor = 40
 // A multiple does not depend on the size, so these run at a quarter of the bound to stay quick, and
 // the worst of them runs once at the bound itself.
 func TestParseAclPolicyMemoryIsBounded(t *testing.T) {
-	const byteCount = aclPolicySourceMaxByteCount / 4
+	byteCount := DefaultAclPolicySettings().SourceMaxByteCount / 4
 	fillTo := func(size int, prefix string, item string, suffix string) []byte {
 		count := (size - len(prefix) - len(suffix)) / (len(item) + 1)
 		return []byte(prefix + strings.Repeat(item+",", count) + suffix)
@@ -120,7 +120,7 @@ func TestParseAclPolicyMemoryIsBounded(t *testing.T) {
 	rule := `{"src":["tag:a"],"dst":["*"],"allow":["dial"]}`
 	for name, source := range map[string][]byte{
 		"a dst of bare stars":   fill(`{"grants":[{"src":["tag:a"],"allow":["dial"],"dst":[`, `"*"`, `]}]}`),
-		"the same at the bound": fillTo(aclPolicySourceMaxByteCount, `{"grants":[{"src":["tag:a"],"allow":["dial"],"dst":[`, `"*"`, `]}]}`),
+		"the same at the bound": fillTo(DefaultAclPolicySettings().SourceMaxByteCount, `{"grants":[{"src":["tag:a"],"allow":["dial"],"dst":[`, `"*"`, `]}]}`),
 		"a src of tags":         fill(`{"grants":[{"dst":["*"],"allow":["dial"],"src":[`, `"tag:a"`, `]}]}`),
 		"a group of emails":     fill(`{"groups":{"group:a":[`, `"a@b"`, `]}}`),
 		"an allow of stars":     fill(`{"grants":[{"src":["tag:a"],"dst":["*"],"allow":[`, `"*"`, `]}]}`),
@@ -138,7 +138,7 @@ func TestParseAclPolicyMemoryIsBounded(t *testing.T) {
 		"one long note": []byte(`{"grants":[{"src":["tag:a"],"dst":["*"],"allow":["dial"],"note":"` +
 			strings.Repeat("a", byteCount-80) + `"}]}`),
 	} {
-		if aclPolicySourceMaxByteCount < len(source) {
+		if DefaultAclPolicySettings().SourceMaxByteCount < len(source) {
 			t.Fatalf("%s: %d bytes", name, len(source))
 		}
 		var policy *AclPolicy
@@ -194,9 +194,9 @@ func TestParseAclPolicyRefusesNestingAtTheBound(t *testing.T) {
 	for _, source := range [][]byte{
 		[]byte(`{"grants": ` + strings.Repeat("[", 100_000) + strings.Repeat("]", 100_000) + `}`),
 		[]byte(strings.Repeat(`{"a":`, 100_000) + "1" + strings.Repeat("}", 100_000)),
-		[]byte(strings.Repeat("[", aclPolicySourceMaxByteCount)),
-		[]byte(strings.Repeat("[", aclPolicySourceMaxByteCount/2) + strings.Repeat("]", aclPolicySourceMaxByteCount/2)),
-		[]byte(strings.Repeat(`{"a":`, aclPolicySourceMaxByteCount/5)),
+		[]byte(strings.Repeat("[", DefaultAclPolicySettings().SourceMaxByteCount)),
+		[]byte(strings.Repeat("[", DefaultAclPolicySettings().SourceMaxByteCount/2) + strings.Repeat("]", DefaultAclPolicySettings().SourceMaxByteCount/2)),
+		[]byte(strings.Repeat(`{"a":`, DefaultAclPolicySettings().SourceMaxByteCount/5)),
 	} {
 		_, err := ParseAclPolicy(source)
 		if err == nil || !errors.Is(err, ErrAclPolicyInvalid) || !strings.Contains(err.Error(), "nested too deep") {
