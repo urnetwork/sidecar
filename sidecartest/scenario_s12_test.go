@@ -2,17 +2,11 @@
 
 package sidecartest
 
-// S12 on T2 (§22.7's S12, F12; FS-83; owner decisions 175, 177, 178, 609; SEARCH-M10-39), under the scenario harness and
-// its guard: on the remote team (search_remote_world.go), whose network designates search indexers (none is by
-// default, owner decision 177), m's phone's "search more" asks its own indexers and shows their verified hits merged
-// with its own; with one killed the other answers, and with both the vault falls back to the phone's own download; the
-// team repo reaches the Owner's network-scope indexer only once its notice is answered, and m's vault never does;
-// neither device reads evs while a remote search runs; and every exchange of one kind shows the relay one size each
-// way. The query is a canary, so the harness's scan finds it nowhere the Net captures.
-//
-// Not here: "a false possible match collapsed", which needs a local possible match inside an indexer's checked span
-// (FS-83's merge cases, not built); the pair's close reports carrying its bytes as any peer's (owner decision 609),
-// which are connect's and no transport here carries; and T3, with real relays.
+// S12 on T2 (§22.7's S12, F12; FS-83; SEARCH-M10-39). The phone searches a signed Team fixture with a
+// simulated relay and verifies the completed result after losing one and then both of its own indexers.
+// Its vault includes a match outside the cached partitions. The Team repo reaches the Owner's indexer
+// after its notice. An ordinary negative term lets the indexer disprove a possible hit from the phone's cache.
+// Paired searches compare per-device index reads and the SEARCH bodies the fixture carries.
 
 import (
 	"context"
@@ -21,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -120,108 +115,289 @@ func s12Run(ctx context.Context, run *ScenarioRun) error {
 		return err
 	}
 	query := run.CanaryText("search query")
+	otherQuery := run.CanaryText("second search query")
+	excluded := &sidecar.SearchTestDocument{
+		Path: "notes/m-vault/reservation.md", Version: 1, Title: "reservation", Text: otherQuery + " closed",
+	}
 	documents := func(repo string) []*sidecar.SearchTestDocument {
 		slug := strings.ReplaceAll(repo, " ", "-")
-		return []*sidecar.SearchTestDocument{
+		rows := []*sidecar.SearchTestDocument{
 			{Path: "notes/" + slug + "/a.md", Version: 1, Title: query, Text: "the first of them"},
 			{Path: "notes/" + slug + "/b.md", Version: 1, Title: "second", Text: "and here " + query + " again"},
-			{Path: "notes/" + slug + "/c.md", Version: 1, Title: "third", Text: "nothing of it"},
+			{Path: "notes/" + slug + "/c.md", Version: 1, Title: otherQuery, Text: "nothing of it"},
 		}
+		if repo == "m vault" {
+			rows = append(rows, excluded)
+		}
+		return rows
 	}
+	archive := &sidecar.SearchTestDocument{
+		Path: "notes/m-vault/archive.md", Version: 1, Title: "archive", Text: "older notes about " + query,
+		Time: run.Net.Clock().Now().Add(-120 * 24 * time.Hour),
+	}
+	phoneSettings := SearchRemotePhoneSettings()
+	// Exercise the transition to another indexer after the chosen indexer stops answering.
+	phoneSettings.RemoteOwnAskCount = 1
 	team, err := NewSearchRemoteTeam(ctx, &SearchRemoteTeamArgs{
 		Tier: tier, Documents: documents,
 		Text: func(indexer string, repo string) sidecar.SearchTextSource {
-			return &searchRemoteDocumentText{documents: documents(repo)}
+			rows := documents(repo)
+			if repo == "m vault" {
+				rows = append(rows, archive)
+			}
+			return &searchRemoteDocumentText{documents: rows}
+		},
+		PhoneSettings: phoneSettings,
+		PhoneConditions: func() sidecar.SearchConditions {
+			return sidecar.SearchConditions{Unmetered: true, Reported: true, Foreground: true}
 		},
 	})
 	if err != nil {
 		return err
 	}
 	defer team.Close()
-	traces := []*FrameSizeTrace{}
-	search := func(label string, repos ...string) (*SearchRemotePages, error) {
-		repoIds := []sidecar.Id{}
-		for _, repo := range repos {
-			repoIds = append(repoIds, team.RepoId(repo))
+	phone, vault, teamRepo := team.Id("m phone"), team.RepoId("m vault"), team.RepoId("team")
+	wire := sidecar.DefaultSearchWireSettings()
+	primary, alternate := team.Indexers["m desktop"], team.Indexers["m nas"]
+	vaultWorld := team.Worlds["m vault"]
+	partition := &sidecar.SearchTestPartition{All: true, RolledThroughDay: uint32(archive.Time.Unix() / 86400), ShardDocumentCount: 1}
+	if err := vaultWorld.WriteShards(ctx, team.Id("m first"), team.Net.Clock().Now(), partition, []*sidecar.SearchTestDocument{archive}, nil); err != nil {
+		return fmt.Errorf("write the vault archive: %w", err)
+	}
+	archiveShard, err := vaultWorld.ShardHolding(archive.Path)
+	if err != nil {
+		return err
+	}
+	for _, device := range []*sidecar.SearchTestNetworkDevice{primary.Device, alternate.Device, team.Phone.Device} {
+		if err := device.Sync(ctx); err != nil {
+			return fmt.Errorf("sync the vault archive: %w", err)
 		}
-		pages, err := team.Phone.Search(ctx, &sidecar.SearchRequest{Text: query, Repos: repoIds}, 16)
+	}
+	vaultDocs := append(documents("m vault")[:2], archive)
+	teamDocs := documents("team")[:2]
+
+	search := func(label, text string, allowVaultDownload bool, repoIds ...sidecar.Id) (*SearchRemotePages, error) {
+		pages, err := team.Phone.Search(ctx, &sidecar.SearchRequest{Text: text, Repos: repoIds}, 16)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", label, err)
 		}
-		// neither device reads evs while a remote search runs
-		for id, requests := range pages.Requests {
-			if 0 < len(requests) && !slices.ContainsFunc(pages.Calls, func(call *SearchRemoteCall) bool { return call.Err != nil }) {
-				return nil, fmt.Errorf("%s: %s read %v while the remote search ran", label, team.NameOf(id), requests)
+		if !pages.Done || pages.Progress.Waiting != "" {
+			return nil, fmt.Errorf("%s: search remained incomplete after %d pages, waiting %q", label, len(pages.PageTimes), pages.Progress.Waiting)
+		}
+		for device, repos := range pages.Reads {
+			for repo, requests := range repos {
+				if len(requests) > 0 && !(allowVaultDownload && device == phone && repo == vault) {
+					return nil, fmt.Errorf("%s: %s read %s from EVS during the search: %v", label, team.NameOf(device), team.RepoNameOf(repo), requests)
+				}
 			}
 		}
-		for _, indexer := range searchRemoteTeamIndexers {
-			requests, replies := pages.FrameSizes(team.Id("m phone"), team.Id(indexer))
-			if 0 < len(replies) {
-				traces = append(traces, &FrameSizeTrace{Label: label + " to " + indexer, Kind: "1 step", Requests: requests, Replies: replies})
+		for _, call := range pages.Calls {
+			if call.RequesterId != phone || call.RequestByteCount != wire.RequestByteCount ||
+				(call.ReplyByteCount != 0 && call.ReplyByteCount != wire.StepByteCount) {
+				return nil, fmt.Errorf("%s: unexpected SEARCH exchange to %s with %d request and %d reply bytes", label, team.NameOf(call.IndexerId), call.RequestByteCount, call.ReplyByteCount)
+			}
+			for _, repo := range call.RepoIds() {
+				if !slices.Contains(repoIds, repo) || repo == vault && call.IndexerId != primary.SidecarId && call.IndexerId != alternate.SidecarId {
+					return nil, fmt.Errorf("%s: %s received a request for %s", label, team.NameOf(call.IndexerId), team.RepoNameOf(repo))
+				}
 			}
 		}
 		return pages, nil
 	}
-	askedOf := func(pages *SearchRemotePages, indexer string) []string {
-		names := []string{}
-		for _, call := range pages.Calls {
-			if call.IndexerId == team.Id(indexer) {
-				for _, repoId := range call.RepoIds() {
-					names = append(names, team.RepoNameOf(repoId))
-				}
+	expected := func(repo string, indexer *SearchRemoteIndexer, docs ...*sidecar.SearchTestDocument) []s12Hit {
+		hits := make([]s12Hit, 0, len(docs))
+		for _, doc := range docs {
+			hit := s12Hit{repo: repo, document: doc, state: sidecar.SearchPossible}
+			if indexer != nil {
+				hit.state, hit.by = sidecar.SearchVerified, indexer.SidecarId.String()
+			} else if doc.Title == query || doc.Title == otherQuery {
+				hit.state = sidecar.SearchConfirmed
 			}
+			hits = append(hits, hit)
 		}
-		slices.Sort(names)
-		return slices.Compact(names)
+		return hits
 	}
 
-	// the phone's own indexers answer its vault, with verified hits merged beside its own
-	pages, err := search("own", "m vault", "m mailbox")
+	// The cached searches establish the phone's starting coverage and the candidate it cannot verify.
+	cache := func(label, text string, want []s12Hit) (*SearchRemotePages, error) {
+		pages, err := team.Phone.captureSearch(ctx, &sidecar.SearchRequest{Text: text, Repos: []sidecar.Id{vault}, Scope: sidecar.SearchCached}, 16)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", label, err)
+		}
+		if !pages.Done || pages.Progress.Waiting != "" || len(pages.Calls) != 0 {
+			return nil, fmt.Errorf("%s did not finish locally", label)
+		}
+		return pages, s12CheckHits(label, team, pages, want)
+	}
+	cached, err := cache("cached first query", query, expected("m vault", nil, vaultDocs[:2]...))
 	if err != nil {
 		return err
 	}
-	verified := 0
-	for _, hit := range pages.Hits {
-		if hit.State == sidecar.SearchVerified && hit.By != "" {
-			verified += 1
+	filteredQuery := otherQuery + " -closed"
+	otherDoc := documents("m vault")[2]
+	filteredCached, err := cache("cached second query", filteredQuery, expected("m vault", nil, otherDoc, excluded))
+	if err != nil {
+		return err
+	}
+	own, err := search("both indexers available", query, false, vault)
+	if err != nil {
+		return err
+	}
+	if s12AnsweredBy(own, alternate, vault) {
+		primary, alternate = alternate, primary
+	}
+	if !s12AnsweredBy(own, primary, vault) {
+		return fmt.Errorf("healthy search did not finish with an own indexer: %q, %v", own.Progress.Remote, own.Progress.RemoteBy)
+	}
+	if err := s12CheckHits("healthy", team, own, expected("m vault", primary, vaultDocs...)); err != nil {
+		return err
+	}
+
+	primary.Kill()
+	failover, err := search("failover", query, false, vault)
+	if err != nil {
+		return err
+	}
+	if len(failover.Calls) == 0 || failover.Calls[0].IndexerId != primary.SidecarId ||
+		!errors.Is(failover.Calls[0].Err, sidecar.ErrSearchTestRemoteTimeout) || failover.Calls[0].ReplyByteCount != 0 {
+		return errors.New("failover did not begin with a failed vault request to the previously selected indexer")
+	}
+	if !s12AnsweredBy(failover, alternate, vault) {
+		return fmt.Errorf("failover did not finish with the alternate indexer: %q, %v", failover.Progress.Remote, failover.Progress.RemoteBy)
+	}
+	if err := s12CheckHits("failover", team, failover, expected("m vault", alternate, vaultDocs...)); err != nil {
+		return err
+	}
+	other, err := search("different query on the alternate", filteredQuery, false, vault)
+	if err != nil {
+		return err
+	}
+	if !s12AnsweredBy(other, alternate, vault) {
+		return fmt.Errorf("the second query did not finish with the alternate indexer: %q, %v", other.Progress.Remote, other.Progress.RemoteBy)
+	}
+	filteredHits := append(expected("m vault", alternate, otherDoc), s12Hit{
+		repo: "m vault", document: excluded, state: sidecar.SearchUnmatched, by: alternate.SidecarId.String(),
+	})
+	if err := s12CheckHits("second query", team, other, filteredHits); err != nil {
+		return err
+	}
+	for device, requests := range cached.Requests {
+		label := team.NameOf(device)
+		const syncState = "same fixture index snapshots before the download"
+		if err := RequestTraceEqual(
+			&RequestTrace{Label: label + " cached", SyncState: syncState, Requests: requests},
+			&RequestTrace{Label: label + " cached second query", SyncState: syncState, Requests: filteredCached.Requests[device]},
+			&RequestTrace{Label: label + " primary", SyncState: syncState, Requests: own.Requests[device]},
+			&RequestTrace{Label: label + " alternate", SyncState: syncState, Requests: failover.Requests[device]},
+			&RequestTrace{Label: label + " second query", SyncState: syncState, Requests: other.Requests[device]},
+		); err != nil {
+			return err
 		}
 	}
-	if verified == 0 {
-		return fmt.Errorf("no verified hit came from an own indexer: %+v", pages.Hits)
+	firstRequests, firstReplies := failover.FrameSizes(phone, alternate.SidecarId)
+	secondRequests, secondReplies := other.FrameSizes(phone, alternate.SidecarId)
+	if err := FrameSizesEqual(
+		&FrameSizeTrace{Label: "alternate", Kind: "same vault and indexer", Requests: firstRequests, Replies: firstReplies},
+		&FrameSizeTrace{Label: "second query", Kind: "same vault and indexer", Requests: secondRequests, Replies: secondReplies},
+	); err != nil {
+		return err
 	}
-	// with one killed the next answers
-	team.Indexers["m desktop"].Kill()
-	pages, err = search("one killed", "m vault")
+
+	alternate.Kill()
+	fallback, err := search("vault download", query, true, vault)
 	if err != nil {
 		return err
 	}
-	if asked := askedOf(pages, "m nas"); !slices.Equal(asked, []string{"m vault"}) {
-		return fmt.Errorf("with the desktop killed the NAS was asked of %v", asked)
+	if fallback.Progress.Remote != sidecar.SearchRemoteStateFallback || fallback.Progress.FallbackReason != sidecar.SearchFallbackOffline ||
+		fallback.Progress.RemoteBy != nil || fallback.Progress.FetchedBytes == 0 {
+		return fmt.Errorf("the unavailable indexers did not produce a vault download: state %q, reason %q, indexer %v, fetched %d bytes",
+			fallback.Progress.Remote, fallback.Progress.FallbackReason, fallback.Progress.RemoteBy, fallback.Progress.FetchedBytes)
 	}
-	// with none the vault falls back to the download, and the team repo waits on the Owner's notice
-	team.Indexers["m nas"].Kill()
-	if pages, err = search("none", "m vault", "team"); err != nil {
+	if !slices.ContainsFunc(fallback.Reads[phone][vault], func(request string) bool {
+		return strings.HasPrefix(request, "evs read "+archiveShard+"@")
+	}) {
+		return errors.New("the phone did not download the shard holding the archived match")
+	}
+	if err := s12CheckHits("vault download", team, fallback, expected("m vault", nil, vaultDocs...)); err != nil {
 		return err
 	}
-	if asked := askedOf(pages, "owner"); len(asked) != 0 {
-		return fmt.Errorf("the Owner's indexer was asked of %v before its notice", asked)
+
+	owner := team.Indexers["owner"]
+	notice, err := search("notice pending", query, false, teamRepo)
+	if err != nil {
+		return err
 	}
-	if pages.Progress.FallbackReason == "" {
-		return errors.New("nothing fell back with no own indexer")
+	if notice.Progress.Remote != sidecar.SearchRemoteStateNotice || notice.Progress.FallbackReason != sidecar.SearchFallbackNotice ||
+		notice.Progress.RemoteBy == nil || *notice.Progress.RemoteBy != owner.SidecarId ||
+		slices.ContainsFunc(notice.Calls, func(call *SearchRemoteCall) bool { return call.IndexerId == owner.SidecarId }) {
+		return errors.New("the Team search did not stop at the Owner's notice")
+	}
+	if err := s12CheckHits("notice pending", team, notice, expected("team", nil, teamDocs...)); err != nil {
+		return err
 	}
 	ownerMember := team.Devices["owner"].MemberId
 	if err := team.Phone.Device.State().SetAnswer(&ownerMember, true); err != nil {
 		return err
 	}
-	if pages, err = search("notice answered", "m vault", "team"); err != nil {
+	mixed, err := search("notice answered", query, true, vault, teamRepo)
+	if err != nil {
 		return err
 	}
-	if asked := askedOf(pages, "owner"); !slices.Equal(asked, []string{"team"}) {
-		return fmt.Errorf("with its notice answered the Owner's indexer was asked of %v, not the team repo alone", asked)
+	if mixed.Progress.Remote != sidecar.SearchRemoteStatePartial || mixed.Progress.RemoteBy == nil || *mixed.Progress.RemoteBy != owner.SidecarId ||
+		mixed.Progress.FallbackReason != sidecar.SearchFallbackOffline {
+		return fmt.Errorf("mixed search did not serve the Team repo and fall back for the vault: %q, %q, %v",
+			mixed.Progress.Remote, mixed.Progress.FallbackReason, mixed.Progress.RemoteBy)
 	}
-	// every exchange of one kind shows the relay one size each way
-	if err := FrameSizesEqual(traces...); err != nil {
-		return err
+	if !s12ReceivedReply(mixed, owner.SidecarId, teamRepo) {
+		return errors.New("the Owner's indexer did not answer the request for the Team repo after its notice")
+	}
+	return s12CheckHits("notice answered", team, mixed, append(expected("m vault", nil, vaultDocs...), expected("team", owner, teamDocs...)...))
+}
+
+func s12AnsweredBy(pages *SearchRemotePages, indexer *SearchRemoteIndexer, repo sidecar.Id) bool {
+	return pages.Progress.Remote == sidecar.SearchRemoteStateAnswered && pages.Progress.FallbackReason == "" &&
+		pages.Progress.RemoteBy != nil && *pages.Progress.RemoteBy == indexer.SidecarId && s12ReceivedReply(pages, indexer.SidecarId, repo)
+}
+
+func s12ReceivedReply(pages *SearchRemotePages, indexer, repo sidecar.Id) bool {
+	return slices.ContainsFunc(pages.Calls, func(call *SearchRemoteCall) bool {
+		return call.IndexerId == indexer && call.Err == nil && call.ReplyByteCount > 0 && slices.Equal(call.RepoIds(), []sidecar.Id{repo})
+	})
+}
+
+type s12Hit struct {
+	repo     string
+	document *sidecar.SearchTestDocument
+	state    sidecar.SearchHitState
+	by       string
+}
+
+// A merge can update a row on a later page. Check the final rows against the fixture's document identities.
+func s12CheckHits(label string, team *SearchRemoteTeam, pages *SearchRemotePages, want []s12Hit) error {
+	hits := map[string]sidecar.SearchHit{}
+	for _, hit := range pages.Hits {
+		if earlier, ok := hits[hit.Path]; ok && (earlier.Repo != hit.Repo || earlier.Ref != hit.Ref || earlier.DocKey != hit.DocKey) {
+			return fmt.Errorf("%s: more than one document identity for %s", label, hit.Path)
+		}
+		hits[hit.Path] = hit
+	}
+	if len(hits) != len(want) {
+		return fmt.Errorf("%s: got %d result rows, want %d", label, len(hits), len(want))
+	}
+	for _, expected := range want {
+		doc := expected.document
+		world := team.Worlds[expected.repo]
+		key, err := world.DocKey(doc.Path)
+		if err != nil {
+			return err
+		}
+		hit, ok := hits[doc.Path]
+		if !ok || hit.Repo != world.RepoId() || hit.Ref != world.RefId() || hit.DocKey != key || hit.Version != doc.Version {
+			return fmt.Errorf("%s: result for %s did not identify the indexed document", label, doc.Path)
+		}
+		if hit.State != expected.state || hit.By != expected.by {
+			return fmt.Errorf("%s: %s has state %d from %q, want state %d from %q", label, doc.Path, hit.State, hit.By, expected.state, expected.by)
+		}
 	}
 	return nil
 }

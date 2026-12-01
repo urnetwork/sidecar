@@ -49,7 +49,12 @@ func newTestUrFollowWorld(t *testing.T, networkCount int) *testUrFollowWorld {
 // Like a stock instance, with a new settings object for each device or restart.
 func newTestUrFollowWorldWithSettings(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings) *testUrFollowWorld {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	return newTestUrFollowWorldWithTimeout(t, networkCount, settings, 5*urTestTimeout)
+}
+
+func newTestUrFollowWorldWithTimeout(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings, timeout time.Duration) *testUrFollowWorld {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
