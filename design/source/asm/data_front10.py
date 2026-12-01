@@ -3220,3 +3220,51 @@ _S810 = "owner decisions 809 and 810. "
 assert STATUS.count(_S810) == 1, 'status moved'
 STATUS = STATUS.replace(_S810, "owner decisions 809 and 810, and on 2026-11-30 with owner decisions 811 to 813, "
                         "sign-in at the TLS edge and visitors paying for their data. ")
+
+# Owner decisions 814-818 (2026-11-27 to 2026-11-30): the answers recorded after the seventeenth fold and owner
+# decisions 808 to 810 that change a behavior or a rule this design carries (QD-1455, QD-1458, QD-1459 with QD-1462,
+# QD-1464, QD-1477), folded by the eighteenth fold, track dr26-fold, which files the compute answers recorded beside
+# them in DESIGN-COMPUTE-AMENDMENTS.md and records QD-1457 and QD-1463 as instructions; and owner decision 819
+# (2026-11-30), the owner's own words answering QD-1479, which drop CO-32's gamma requirement (the compute plan's CA-107).
+# Numbered after the owner's 811 to 813, which the owner folded on main the same day.
+INDEX += [
+    (814, "The sdk's license check reads replaced texts",
+     "sdk's -check compares the text of each module a local directory replaces, so a changed LICENSE or NOTICE fails."),
+    (815, "dns on every edge: the plan's choices",
+     "TXT under WhoDis's tlds stays WhoDis's; the signer's JSON socket; cached signatures; reports in Redis; a switch."),
+    (816, 'Main merged into the sidecar branches',
+     "warp's and server's main merge in now, connect's and sdk's first for server, with quic-go a sibling on sidecar."),
+    (817, 'The HelloResult waits for its session',
+     "A responder's HelloResult waits up to its Hello's timeout for the session back, one a peer, others with no wait."),
+    (818, 'An archive label',
+     'archive takes a meaning of its own: Inbox leaves an archived message out, an Archive folder lists it, in IMAP too.'),
+    (819, 'Compute: no gamma requirement',
+     'A provider that takes no gamma is paid in USDC or what it needs, not dropped from launch (the owner).'),
+]
+for _n, _note in [
+        (742, ' Narrowed by @@OD:819@@: a provider that takes no gamma is paid in USDC or what it needs.'),
+        (764, ' Superseded by @@OD:819@@: a provider that takes no gamma is paid in USDC or what it needs.'),
+        (808, " Filled by @@OD:815@@: the plan's fourteen choices."),
+        (196, ' Extended by @@OD:816@@: quic-go takes a sidecar branch too.'),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+assert [r[0] for r in INDEX] == list(range(1, 820))
+DATES.update({814: '2026-11-27', 815: '2026-11-29', 816: '2026-11-29', 817: '2026-11-29', 818: '2026-11-30',
+              819: '2026-11-30'})
+_D813 = "with no cap on a visitor's grant (813). "
+assert DECISIONS_INTRO.count(_D813) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D813, _D813 + "An eighteenth fold numbers the answers recorded after the seventeenth that change this design: the "
+    "sdk's license check reading the texts of the modules a sibling checkout replaces (814); the DNS plan's fourteen "
+    "choices for 808 to 810 (815); main merged into the `sidecar` branches now, connect's and sdk's before server's, "
+    "with quic-go a sibling of its own (816), extending @@OD:196@@; a HelloResult's bounded wait for its session "
+    "(817); and an archive label with a folder of its own (818). The owner's own words of 2026-11-30 then drop CO-32's "
+    "gamma requirement, a provider that takes no gamma paid in USDC or what it needs (819), superseding @@OD:764@@ "
+    "and narrowing @@OD:742@@. ")
+_S813 = "sign-in at the TLS edge and visitors paying for their data. "
+assert STATUS.count(_S813) == 1, 'status moved'
+STATUS = STATUS.replace(_S813, "sign-in at the TLS edge and visitors paying for their data, then with the answers "
+                        "recorded after the seventeenth fold, owner decisions 814 to 818, and the owner's drop of the "
+                        "gamma requirement, 819. ")

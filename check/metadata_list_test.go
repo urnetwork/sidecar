@@ -78,58 +78,6 @@ type metadataListAddition struct {
 // INFER-M12-01 and SKILL-M11-01 published, with the sixteenth fold's (v74), and QD-1438's compute-3 and compute-5
 // words, which CARCH-M12-01 published, with the seventeenth fold's (v75). Each entry here waits for the next fold.
 var metadataListAdditions = []metadataListAddition{
-	{
-		// compute-plan-search-suspension-clear (QD-1374): a sanctions record's review, which clears a network's search
-		// suspension, its time and reference on compute_search_flag (SRCH-M13-08)
-		question: "compute-plan-search-suspension-clear",
-		block:    "a sanctions record for a payee the screen refused or an authorization settled by a sender other than the facilitator: network, sidecar, payee, transaction and time (§21.5);",
-		list:     "a sanctions record for a payee the screen refused or an authorization settled by a sender other than the facilitator: network, sidecar, payee, transaction and time (§21.5), and, once an operator reviews it, the review's time and reference (QD-1374);",
-	},
-	{
-		// srch-m13-03-signer-redis-families (QD-1461): the search signer's own Redis families by name, so the schema
-		// guard and the privacy harness hold every signer key to compute-10 (SRCH-M13-03); the line quoted, since the
-		// families' colons would end a plain scalar
-		question: "srch-m13-03-signer-redis-families",
-		block:    "store: compute_op, compute_charge and compute_search_flag (MG-C1, MG-C2); Redis {cmpr_<network_id>} (a network's search rate and its searches today), {cmps} (the global search limiter, no network) and {cmpa} (open search admissions, on an instance of its own); the signer's search_signer_nonce, search_signer_day, search_signer_cursor, search_signer_facilitator and search_signer_screen (MG-S1, in its own database) and its own Redis",
-		list:     "store: \"compute_op, compute_charge and compute_search_flag (MG-C1, MG-C2); Redis {cmpr_<network_id>} (a network's search rate and its searches today), {cmps} (the global search limiter, no network) and {cmpa} (open search admissions, on an instance of its own); the signer's search_signer_nonce, search_signer_day, search_signer_cursor, search_signer_facilitator and search_signer_screen (MG-S1, in its own database) and its own Redis {ssg}n:, {ssg}t: and {ssg}x: (ticket to nonce, payee, value and minute; ticket to nonce; an out-of-band settlement's transaction; each until the broker answers its report)\"",
-	},
-	{
-		// dns-edge-reports-edges-redis-row (QD-1474): the Redis family the dns API keeps each connect block's report in,
-		// {dns}edges:<root>, one field a <host>/<block> (owner decisions 808 to 810; QD-1458's sixth and seventh answers;
-		// DNS-808 T2): what dns-1's store, sees and ttl gain, the ttl quoted, since the family's colon and the space after
-		// it would end a plain scalar
-		question: "dns-edge-reports-edges-redis-row",
-		block:    "Redis {dns}serial:<root>; edge snapshots",
-		list:     "Redis {dns}serial:<root>; Redis {dns}edges:<root>; edge snapshots",
-	},
-	{
-		question: "dns-edge-reports-edges-redis-row",
-		block:    "each lb interface's public addresses, router flag and the health an edge derives from its probes;",
-		list:     "each lb interface's public addresses, router flag and the health an edge derives from its probes; each connect block's host and block names, the NS it answers behind, its served serial, whether its host's signer answers, and its probe verdict on each lb interface (owner decisions 808 to 810);",
-	},
-	{
-		question: "dns-edge-reports-edges-redis-row",
-		block:    "ttl: records while published, withdrawn at once when their network is deleted (§12.5); a delegated _domainkey.<domain> apex with the verified domain's row (api-3); PTRs while smtpedge.yml lists their address; challenges and canaries at most 1 h; journal 7 d; custom-host map versions 7 d, and interface reports while the interface is in the lb inventory; suspensions until Restore or their until time; {dns}serial projects dns_root (§19.7); a replaced snapshot until the restore step has its diff, at most 24 h after the reload, and deleted at once after a reload that is not a restore's; a restore's lists 400 d, in its incident record as in admin events (api-8); canary verdicts overwritten in place; NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row",
-		list:     "ttl: \"records while published, withdrawn at once when their network is deleted (§12.5); a delegated _domainkey.<domain> apex with the verified domain's row (api-3); PTRs while smtpedge.yml lists their address; challenges and canaries at most 1 h; journal 7 d; custom-host map versions 7 d, and interface reports while the interface is in the lb inventory; suspensions until Restore or their until time; {dns}serial projects dns_root (§19.7); a replaced snapshot until the restore step has its diff, at most 24 h after the reload, and deleted at once after a reload that is not a restore's; a restore's lists 400 d, in its incident record as in admin events (api-8); canary verdicts overwritten in place; NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row; {dns}edges: each block's last report, an hour after its post (api.edge_report_keep_s), soft state\"",
-	},
-	{
-		// bal-m12-21-direct-mismatch-row (QD-1476): the direct-call mismatch record, compute_direct_mismatch, one row a
-		// direct call whose provider served another model than the declared entry, with an operator's review (§9.11;
-		// BAL-M12-21, registered by bal-direct-mismatch-register): what compute-1's store, sees and ttl gain
-		question: "bal-m12-21-direct-mismatch-row",
-		block:    "store: compute_op, compute_charge (daily partitions) and compute_charge_day (MG-C1);",
-		list:     "store: compute_op, compute_charge (daily partitions), compute_charge_day and compute_direct_mismatch (MG-C1);",
-	},
-	{
-		question: "bal-m12-21-direct-mismatch-row",
-		block:    "the hold, the budget reservation, the catalog version and price read it was admitted under, and a TEE call's instance and provider nonce, never a direct call's nonce or hash\"",
-		list:     "the hold, the budget reservation, the catalog version and price read it was admitted under, and a TEE call's instance and provider nonce, never a direct call's nonce or hash; per direct call whose provider served another model than the declared entry, beyond its aliases (§9.11): the call's key, network, provider, the declared catalog id and the provider's id of the model served, its minute, and, once an operator reviews it, the review (the network's, or dismissed), its time and reference (QD-1476)\"",
-	},
-	{
-		question: "bal-m12-21-direct-mismatch-row",
-		block:    "charge rows 90 days; daily rollups (no request ids, no instance ids) 400 days\"",
-		list:     "charge rows 90 days; daily rollups (no request ids, no instance ids) 400 days; a mismatch 400 days, as disputes, deleted with the network\"",
-	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.
