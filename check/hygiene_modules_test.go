@@ -23,6 +23,7 @@ var siblingReplaces = map[string]string{
 	connectBasePath:      "../connect",
 	sctpBasePath:         "../connect/sctp",
 	glogBasePath:         "../glog",
+	quicGoBasePath:       "../quic-go",
 	gvisorBasePath:       "../gvisor",
 	operatorCoreBasePath: "../operator-core",
 }
