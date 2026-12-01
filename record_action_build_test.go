@@ -930,6 +930,11 @@ func TestTlsSignInPublishRefusals(t *testing.T) {
 			action.Version = 6
 			action.OpenRoutes = true
 		},
+		"kind 5 at version 6": func(action *protocol.CanonicalAction) {
+			action.Kind = uint32(SidecarActionEgressChange)
+			action.Version = 6
+			action.OpenRoutes = true
+		},
 		"a kind with no row at 6": func(action *protocol.CanonicalAction) { action.Kind = 6; action.Version = 6; action.OpenRoutes = true },
 		"open_routes on a dns write": func(action *protocol.CanonicalAction) {
 			action.Kind = uint32(SidecarActionDnsSet)
