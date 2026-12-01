@@ -843,6 +843,22 @@ func (self *BridgeNet) WaitContracts(sourceId connect.Id, destinationId connect.
 	}
 }
 
+// Waits until the net's capture holds a frame from sourceId to destinationId, at most WaitTimeout of real time;
+// false when none crossed. The capture raises nothing when a frame crosses, so the wait polls at PollInterval.
+func (self *BridgeNet) WaitFrames(sourceId connect.Id, destinationId connect.Id) bool {
+	deadline := time.After(self.settings.WaitTimeout)
+	for len(self.net.Capture().FrameSizes(sourceId, destinationId)) == 0 {
+		select {
+		case <-time.After(self.settings.PollInterval):
+		case <-deadline:
+			return false
+		case <-self.net.Context().Done():
+			return false
+		}
+	}
+	return true
+}
+
 func (self *BridgeNet) Net() *Net {
 	return self.net
 }
