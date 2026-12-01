@@ -1058,3 +1058,91 @@ func TestCompileProjectionRowsRunsCompileAcl(t *testing.T) {
 		t.Fatal("the base's acl part is not CompileAcl's")
 	}
 }
+
+// A publish's sign-in fields compile into its row, AclRule's open_routes and visitor_pays, 13 and 14, and owner
+// decision 811's audiences into 5 and 6 (QD-1510), so a gate's reading and the front's carry what the document says.
+func TestCompileAclCarriesSignInFields(t *testing.T) {
+	world := newAclCompileWorld("sign-in")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	world.device("owner laptop", owner)
+	world.tag("web")
+	world.setPolicy(t, `{"tagOwners": {"tag:web": ["autogroup:admin"]}, "grants": [
+  {"src": ["tag:web"], "dst": ["dns:shop", "sock:tls/443/shop"], "allow": ["publish", "listen"], "audience": "accounts",
+   "open_routes": true, "visitor_pays": "ask"},
+  {"src": ["tag:web"], "dst": ["dns:club", "sock:tls/443/club"], "allow": ["publish", "listen"], "audience": "invited",
+   "visitor_pays": "required"},
+  {"src": ["tag:web"], "dst": ["dns:blog", "sock:tls/443/blog"], "allow": ["publish", "listen"]},
+]}`)
+	rows := world.compile(t)
+	ruleIdRules := map[Id]*protocol.AclRule{}
+	for _, rule := range rows.GetRules() {
+		ruleIdRules[Id(rule.GetRuleId())] = rule
+	}
+	cases := []struct {
+		index       int
+		audience    protocol.AclAudience
+		openRoutes  bool
+		visitorPays protocol.AclVisitorPays
+	}{
+		{index: 0, audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, openRoutes: true, visitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK},
+		{index: 1, audience: protocol.AclAudience_ACL_AUDIENCE_INVITED, visitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED},
+		{index: 2},
+	}
+	for _, c := range cases {
+		rule := ruleIdRules[world.documentRuleId(t, "grant", c.index)]
+		if rule == nil {
+			t.Fatalf("grant %d has no row", c.index)
+		}
+		if rule.GetAudience() != c.audience || rule.GetOpenRoutes() != c.openRoutes || rule.GetVisitorPays() != c.visitorPays {
+			t.Errorf("grant %d compiles to audience %s, open_routes %t, visitor_pays %s", c.index, rule.GetAudience(), rule.GetOpenRoutes(), rule.GetVisitorPays())
+		}
+	}
+	// the row's field 13 and 14 on the wire, as api-7's rows carry them
+	encoded := testConfigMarshal(t, ruleIdRules[world.documentRuleId(t, "grant", 0)])
+	decoded := &protocol.AclRule{}
+	if err := proto.Unmarshal(encoded, decoded); err != nil || !decoded.GetOpenRoutes() || decoded.GetVisitorPays() != protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK {
+		t.Errorf("the row round-trips as %v (%v)", decoded, err)
+	}
+}
+
+// The canonical form names a publish's sign-in fields and its two new audiences only where set, so every rule written
+// before them keeps its id, writing a default out changes none, and a change of either field or audience makes a new
+// one (plan-ACL-atom-and-rule-ids #3, FS-14).
+func TestAclGrantCanonicalNamesSignInFieldsWhereSet(t *testing.T) {
+	canonical := func(fields string) string {
+		policy := testParseAclPolicy(t, []byte(`{"grants": [{"src": ["tag:web"], "dst": ["dns:shop"], "allow": ["publish"]`+fields+`}]}`))
+		return string(aclGrantCanonical(&policy.Grants[0]))
+	}
+	bare := canonical(``)
+	if want := `{"allow":["publish"],"dst":["dns:shop"],"kind":"grant","src":["tag:web"]}`; bare != want {
+		t.Fatalf("a grant with neither field: %s, want %s", bare, want)
+	}
+	if written := canonical(`, "open_routes": false, "visitor_pays": "off"`); written != bare {
+		t.Errorf("the defaults written out: %s", written)
+	}
+	wants := map[string]string{
+		`, "open_routes": true`:                       `{"allow":["publish"],"dst":["dns:shop"],"kind":"grant","open_routes":true,"src":["tag:web"]}`,
+		`, "visitor_pays": "ask"`:                     `{"allow":["publish"],"dst":["dns:shop"],"kind":"grant","src":["tag:web"],"visitor_pays":"ask"}`,
+		`, "visitor_pays": "required"`:                `{"allow":["publish"],"dst":["dns:shop"],"kind":"grant","src":["tag:web"],"visitor_pays":"required"}`,
+		`, "audience": "accounts"`:                    `{"allow":["publish"],"audience":"accounts","dst":["dns:shop"],"kind":"grant","src":["tag:web"]}`,
+		`, "audience": "invited"`:                     `{"allow":["publish"],"audience":"invited","dst":["dns:shop"],"kind":"grant","src":["tag:web"]}`,
+		`, "via": ["tag:web"], "visitor_pays": "ask"`: `{"allow":["publish"],"dst":["dns:shop"],"kind":"grant","src":["tag:web"],"via":["tag:web"],"visitor_pays":"ask"}`,
+	}
+	seen := map[string]bool{bare: true}
+	for fields, want := range wants {
+		got := canonical(fields)
+		if got != want {
+			t.Errorf("%s: %s, want %s", fields, got, want)
+		}
+		if seen[got] {
+			t.Errorf("%s: a form another grant has", fields)
+		}
+		seen[got] = true
+	}
+	// a mode the parse never gives still has a form of its own
+	grant := testParseAclPolicy(t, []byte(`{"grants": [{"src": ["tag:web"], "dst": ["dns:shop"], "allow": ["publish"]}]}`)).Grants[0]
+	grant.VisitorPays = protocol.AclVisitorPays(9)
+	if got := string(aclGrantCanonical(&grant)); !strings.Contains(got, `"visitor_pays":"9"`) || seen[got] {
+		t.Errorf("an unnamed mode: %s", got)
+	}
+}

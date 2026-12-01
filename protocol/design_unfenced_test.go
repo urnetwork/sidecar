@@ -538,6 +538,14 @@ enum TlsChargeBindStatus {
   TLS_CHARGE_BIND_STATUS_REVOKED = 5; TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY = 6;
 }
 
+// sidecar/protocol/acl.proto
+// §13.7's visitors-pay modes (owner decisions 812, 813), which the design names as words alone: the numbers
+// tls-signin-plan-wire-numbers gives them (QD-1510; tls-signin-grants), unspecified reading as off, until
+// design-records writes the enum into §8.8's fence.
+enum AclVisitorPays {
+  ACL_VISITOR_PAYS_UNSPECIFIED = 0; ACL_VISITOR_PAYS_OFF = 1; ACL_VISITOR_PAYS_ASK = 2; ACL_VISITOR_PAYS_REQUIRED = 3;
+}
+
 // sidecar/protocol/core.proto
 // plan-CORE-core-hint-body #1's CoreHint and its kinds, PushHint.hint's body on topic core, and QD-159's agent subkey
 // certificate, its fields in the order the owner's answer lists them.
@@ -874,6 +882,11 @@ var testFenceAdditions = []struct {
 	field    testFenceField
 	question string
 }{
+	// a publish's sign-in fields (owner decisions 811, 812), on its folded rule and its action, the action's at version 6
+	{message: "AclRule", field: testFenceField{name: "open_routes", number: 13, typeName: "bool"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
+	{message: "AclRule", field: testFenceField{name: "visitor_pays", number: 14, typeName: "AclVisitorPays"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
+	{message: "CanonicalAction", field: testFenceField{name: "open_routes", number: 120, typeName: "bool"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
+	{message: "CanonicalAction", field: testFenceField{name: "visitor_pays", number: 121, typeName: "uint32"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the
@@ -887,8 +900,7 @@ type testFenceReservedAddition struct {
 // Numbers the owner's answers reserve in messages the design fences, ahead of design-records' fold. Each joins the
 // reservations of the fence it extends, as testFenceAdditions' fields join its fields, and one the design comes to
 // write or reserve fails until its line here leaves.
-var testFenceReservedAdditions = []testFenceReservedAddition{
-}
+var testFenceReservedAdditions = []testFenceReservedAddition{}
 
 // One field an owner's answer takes out of a message the design fences, its number reserved.
 type testFenceReservation struct {
@@ -902,8 +914,7 @@ type testFenceReservation struct {
 // question that holds its answer. Each leaves the fence that writes it and its number joins that fence's
 // reservations, so both directions stay exact, and one the design comes to reserve, or stops writing, fails until its
 // line here leaves.
-var testFenceReservations = []testFenceReservation{
-}
+var testFenceReservations = []testFenceReservation{}
 
 // One value an owner's answer adds to an enum the design fences.
 type testFenceValueAddition struct {
@@ -917,6 +928,9 @@ type testFenceValueAddition struct {
 // that holds its answer. Each joins the fence it extends, as testFenceAdditions' fields do, and one the design comes
 // to write fails until its line here leaves.
 var testFenceValueAdditions = []testFenceValueAddition{
+	// owner decision 811's two audiences
+	{enum: "AclAudience", name: "ACL_AUDIENCE_ACCOUNTS", number: 5, question: "tls-signin-plan-wire-numbers (QD-1510)"},
+	{enum: "AclAudience", name: "ACL_AUDIENCE_INVITED", number: 6, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.
@@ -931,5 +945,4 @@ type testFenceValueReservation struct {
 // question that holds its answer. Each leaves the fence that writes it and its number joins that fence's
 // reservations, as testFenceReservations' fields do, and one the design comes to reserve, or stops writing, fails
 // until its line here leaves.
-var testFenceValueReservations = []testFenceValueReservation{
-}
+var testFenceValueReservations = []testFenceValueReservation{}

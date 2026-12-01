@@ -133,7 +133,9 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	action := testComputeMessage(t, testRecordProtoPath, "CanonicalAction")
 	// §28.8's field 80, kind 27's, with 81 to 89 reserved (support-skill)
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 80, 89, []string{"80 support SupportFields"})
-	if action.Fields().Len() != 41-4+17+1 {
+	// a publish's sign-in fields, version 6's, after the 90 to 119 DESIGN-COMPUTE.md gives kinds 28 and 29 (QD-1510)
+	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 120, 129, []string{"120 open_routes bool", "121 visitor_pays uint32"})
+	if action.Fields().Len() != 41-4+17+1+2 {
 		t.Errorf("CanonicalAction holds %d fields", action.Fields().Len())
 	}
 	for number := protoreflect.FieldNumber(1); number <= 41; number++ {

@@ -11,7 +11,9 @@
 //	refuse    a grant_id in spent_grants or in an active rule, or one a GrantRevoke named
 //	          (plan-ACL-folded-grant-state #3)
 //
-// The admin clause: a grant touching another member's devices, a share or autogroup:public needs an admin's approval
+// The admin clause: a grant touching another member's devices, a share, or a publish anyone may reach, under
+// autogroup:public or accounts or with open routes (the owner's answer to tls-signin-plan-open-publish-approval,
+// QD-1506; invited stays as members), needs an admin's approval
 // whatever the rule says, except that a touched member who approves as autogroup:dst-owner meets it for reach to a
 // device it owns or sponsors (owner decision 180). An Owner's or Admin's approval meets the clause wherever it
 // applies, but counts toward k only as any approver's does, where the rule's approvers name it (the owner's answer to
@@ -37,7 +39,8 @@
 // at any version, which every parser holds, so no port's value reaches rows (plan-BRIDGE-gate-row-prefixes #1); the
 // ask's own ports still mark the rule, should a parser ever admit one. A bridge_forward's grant is version 4's
 // alone, so each one seals what it reaches. Then expires the matching rule's lifetime, a publish's audience,
-// app_mode and pin, and source_rule_id the requests rule, whose deletion by a later config head ends the grant at
+// app_mode, pin, open_routes and visitor_pays (fields 13 and 14, owner decisions 811 and 812), and source_rule_id the
+// requests rule, whose deletion by a later config head ends the grant at
 // that base for every reader (FS-14). Its grant_id enters spent_grants until the
 // latest of its decisions' not_after_millis plus 60 s, so a re-signed GrantActivate under a fresh header is refused
 // for as long as any of its decisions could spend.
@@ -269,6 +272,9 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 		fold.rule.Audience = protocol.AclAudience(action.Action.GetAudience())
 		fold.rule.AppMode = protocol.AclAppMode(action.Action.GetAppMode())
 		fold.rule.LinkSpkiSha256 = bytes.Clone(action.Action.GetLinkSpkiSha256())
+		// a version-6 publish's sign-in fields (owner decisions 811, 812), unset reading as false and off as before
+		fold.rule.OpenRoutes = action.Action.GetOpenRoutes()
+		fold.rule.VisitorPays = protocol.AclVisitorPays(action.Action.GetVisitorPays())
 	}
 	return fold, nil
 }
@@ -360,9 +366,10 @@ func (self *AclState) memberAdmin(memberId Id) bool {
 	return member != nil && aclRoleAutogroups(member.GetRole())&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
 }
 
-// §8.6's admin clause for an ask: whether only an admin meets it (a share, autogroup:public, or a destination whose
-// owner the rows cannot tell), and the other members whose devices it reaches.
-func (self *AclState) grantTouches(ask *AclGrantAsk, audience protocol.AclAudience, nowMs int64) (adminOnly bool, touchedMemberIds []Id) {
+// §8.6's admin clause for an ask and the action carrying it: whether only an admin meets it (a share, a publish anyone
+// may reach, under autogroup:public or accounts or with open routes, QD-1506, or a destination whose owner the rows
+// cannot tell), and the other members whose devices it reaches. An invited publish stays as a members one.
+func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalAction, nowMs int64) (adminOnly bool, touchedMemberIds []Id) {
 	requester := self.sidecarState(ask.Subject)
 	touch := func(destination *aclSidecarState) {
 		switch {
@@ -374,8 +381,9 @@ func (self *AclState) grantTouches(ask *AclGrantAsk, audience protocol.AclAudien
 			}
 		}
 	}
-	if audience == protocol.AclAudience_ACL_AUDIENCE_PUBLIC || ask.share() {
-		// a share needs an admin whichever half it is and whatever it reaches (§8.11, owner decision 74)
+	if aclPublishReachesAnyone(protocol.AclAudience(action.GetAudience()), action.GetOpenRoutes()) || ask.share() {
+		// what the world can reach is the admins' to approve (QD-1506), and a share needs an admin whichever half it is
+		// and whatever it reaches (§8.11, owner decision 74)
 		adminOnly = true
 	}
 	for _, target := range ask.Dst {
@@ -418,7 +426,7 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 		evidence = []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE),
 			uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS)}
 	}
-	adminOnly, touchedMemberIds := self.grantTouches(ask, protocol.AclAudience(action.Action.GetAudience()), statement.TimeMs)
+	adminOnly, touchedMemberIds := self.grantTouches(ask, action.Action, statement.TimeMs)
 	adminNeeded := adminOnly || 0 < len(touchedMemberIds)
 
 	// the members whose decision was taken, and those of them the rule's approvers name, who alone count toward k

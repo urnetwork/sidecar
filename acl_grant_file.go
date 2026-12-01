@@ -94,10 +94,11 @@ func (self *AclEngine) StandingRule(rule *BridgeLedgerRule, spender Id, now time
 // own admin-approved activation (§8.11). A listen or a publish that no requests rule takes names no rule_id
 // (socket_listen.go, socket_listen_grant.go, tls_publish.go): what covers a grant is its subject, destinations and
 // actions, never the rule it would be requested under, so such an action is judged on those alone, and only a
-// standing grant can cover it. A publish binds its audience, app mode and a raw link's pin besides, which the
-// listener's front enforces from the grant (§8.10, §13.7): only a grant that gives exactly those, by PublishGrant's
-// agreement rule, covers it (acl_grant_publish.go), so a publish never passes on a grant that would serve it to
-// another audience than it asked. Reads the installed state with no lock; a version-4 action's detail is opened here,
+// standing grant can cover it. A publish binds its audience, app mode and a raw link's pin besides, and its open
+// routes and visitors-pay mode (owner decisions 811, 812), which the listener's front enforces from the grant (§8.10,
+// §13.7): only a grant that gives exactly those, by PublishGrant's agreement rule, covers it (acl_grant_publish.go),
+// so a publish never passes on a grant that would serve it to another audience, or under other routes or another
+// payer, than it asked. Reads the installed state with no lock; a version-4 action's detail is opened here,
 // testHookSecret running where its key derives, inside OpenConfigBody, which no packet path reaches.
 func (self *AclEngine) ActiveGrant(action *StoredCanonicalAction, spender Id, now time.Time) bool {
 	installed := self.installed.Load()
