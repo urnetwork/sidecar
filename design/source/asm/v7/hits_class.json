@@ -2236,6 +2236,19 @@
   "source": "carried"
  },
  {
+  "family": "pools",
+  "file": "14-SMTP.md",
+  "line": 285,
+  "col": 171,
+  "match": "pooled",
+  "snippet": "he unit stays PLAN.md:89's outbound connections per UTC day (owner decision 30), at PLAN.md:356's 5/200/20,000, hard (owner decision 27), a Team's now Pro's a paid seat, pooled (owner decision 824); §20.4 holds the `smtp_*` keys and numbers. A connection carries one message to one recipient domain (14.4) and costs a unit once its MAIL record is",
+  "reading": "A Team's sends pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
   "family": "edge_termination",
   "file": "14-SMTP.md",
   "line": 361,
@@ -3686,6 +3699,19 @@
   "match": "pooled",
   "snippet": ".7's downgrade freezing growth beyond them, nothing deleted. A team the stores alone bill has no Stripe subscription, so no overage: its transfer and storage stop at its pooled caps, as Pro's do at its own. This replaces billing by the members active in the last 30 days (owner decision 515) and the `team_seats` meter.",
   "reading": "Team's caps pooled across its paid seats (owner decision 824), a quota shared by a team's members, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
+  "live": false,
+  "gap": false,
+  "stated": false,
+  "source": "hand-2026-12-01"
+ },
+ {
+  "family": "pools",
+  "file": "20-QUOTA.md",
+  "line": 459,
+  "col": 945,
+  "match": "pooled",
+  "snippet": "222). Settlement pays providers from balance revenue, so the line carries `net_revenue_nano_cents` at that rate, a per-period risk for URnetwork. Storage over the team's pooled storage, Pro's a paid seat (200 GiB as built), is metered as daily GiB-days (pre-aggregated daily, `sum`), a GiB-day at 12/365 of the GiB-month price. `RefreshTeamTransf",
+  "reading": "A Team's storage pooled across its paid seats (owner decision 824), the quota its overage is metered above, not a MinIO pool; owner decision 145's no-pools rule is untouched.",
   "live": false,
   "gap": false,
   "stated": false,

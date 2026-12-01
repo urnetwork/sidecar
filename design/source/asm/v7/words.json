@@ -101,11 +101,11 @@
  {
   "num": 12,
   "code": "DNS",
-  "words": 9085,
+  "words": 9095,
   "code_words": 3257,
   "ceiling": 3000,
-  "over": 6085,
-  "over_pct": 202.8
+  "over": 6095,
+  "over_pct": 203.2
  },
  {
   "num": 13,
@@ -119,11 +119,11 @@
  {
   "num": 14,
   "code": "SMTP",
-  "words": 10379,
+  "words": 10400,
   "code_words": 1768,
   "ceiling": 4500,
-  "over": 5879,
-  "over_pct": 130.6
+  "over": 5900,
+  "over_pct": 131.1
  },
  {
   "num": 15,
@@ -173,11 +173,11 @@
  {
   "num": 20,
   "code": "QUOTA",
-  "words": 7275,
+  "words": 7285,
   "code_words": 5164,
   "ceiling": 2500,
-  "over": 4775,
-  "over_pct": 191.0
+  "over": 4785,
+  "over_pct": 191.4
  },
  {
   "num": 21,

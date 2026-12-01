@@ -11,7 +11,7 @@ X7 is decided (CONVENTIONS §0; owner decisions 35, 36, 38, 99, 125): TLS runs e
 | id | requirement | source |
 |---|---|---|
 | R-SMTP-1 | "N outgoing connects per day for free", more for Pro; N small | PLAN.md:89 |
-| R-SMTP-2 | Send emails/day 5 / 200 / 20000 | PLAN.md:356 |
+| R-SMTP-2 | Send emails/day by tier, as §20.4 gives them (PLAN.md: 5 / 200 / 20000) | PLAN.md:356; owner decision 824 |
 | R-SMTP-3 | A PROXY-like plaintext header (routing path, Message-ID), ZK-verified against the first N buffered bytes | PLAN.md:90, :94 |
 | R-SMTP-4 | Abuse reports against the Message-ID halt the network's sending for a day | PLAN.md:91 |
 | R-SMTP-5 | The header holds every field reports need to join back | PLAN.md:97 |
@@ -282,7 +282,7 @@ Feedback-ID: <class>:<tier>:<nettoken>:urnetwork   ; the edge's: class n (networ
 
 ### 14.7 Quotas
 
-The unit stays PLAN.md:89's outbound connections per UTC day (owner decision 30), at PLAN.md:356's 5/200/20,000, hard (owner decision 27); §20.4 holds the `smtp_*` keys and numbers. A connection carries one message to one recipient domain (14.4) and costs a unit once its MAIL record is forwarded, an earlier refusal only a burst token; retries, forwards and relayed replies are new connections (§15.10). The recipient cross-check is a daily cap (D-SMTP-14): each preamble reserves its recipient count, capped per message and proven exact by Z4, against `smtp_recipients_per_day`, or gets QUOTA.
+The unit stays PLAN.md:89's outbound connections per UTC day (owner decision 30), at PLAN.md:356's 5/200/20,000, hard (owner decision 27), a Team's now Pro's a paid seat, pooled (owner decision 824); §20.4 holds the `smtp_*` keys and numbers. A connection carries one message to one recipient domain (14.4) and costs a unit once its MAIL record is forwarded, an earlier refusal only a burst token; retries, forwards and relayed replies are new connections (§15.10). The recipient cross-check is a daily cap (D-SMTP-14): each preamble reserves its recipient count, capped per message and proven exact by Z4, against `smtp_recipients_per_day`, or gets QUOTA.
 
 **Abuse limits** (`sidecar_abuse:`, equal on every tier, D-QUOTA-7; §21 tightens them per network):
 - **Send gate (D-SMTP-14).** Internet mail needs `network_abuse_state` standard or better and starts 24 h after `POST /mail/enable` (§15); restricted networks resume at Community caps after a halt, and probation and anonymous-only networks deliver only same-network deposits (§21.7; D-MAIL-8; owner decision 96). The gate answers a suspended network's preambles HALTED, with a retry-after of `SuspendedRetryTimeout` (1 h, a gate setting), and keeps DENIED for probation and a standing it does not know: a suspended network's mail waits at its devices as a halted network's does, under §21's HALTED hint, until the lift restores it at once or a person ends the case, the sender's own retry bound still ending a message held too long, and no `smtp_halt` row is written for it, so 14.8's ladder never counts a suspension as a halt (owner decision 652).

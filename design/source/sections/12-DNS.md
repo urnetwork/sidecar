@@ -10,7 +10,7 @@ This section owns public naming: the user root (X4), the network label (X5) and 
 |---|---|---|
 | R-DNS-1 | `<root>` is its own zone; `*.<root>` reaches tlsedge; `mx.<net>.<root>` reaches the local mail server | PLAN.md:80-81,104; owner decision 32 |
 | R-DNS-2 | A network owns the zone `<net>.<root>` and its entries | PLAN.md:25 |
-| R-DNS-3 | DNS entries 5/200/2000; custom domains Team only | PLAN.md:357,364 |
+| R-DNS-3 | DNS entries by tier, as §20.4 gives them (PLAN.md: 5/200/2000); custom domains Team only | PLAN.md:357,364; owner decision 824 |
 | R-DNS-4 | DNS reveals as little as possible | CONVENTIONS §0 |
 | R-DNS-5 | A released name routes nothing to a new owner | §2 I-14 |
 | R-DNS-6 | Labels are issuable LDH labels; platform names are unclaimable | [R:server-identity] §2.2 |
