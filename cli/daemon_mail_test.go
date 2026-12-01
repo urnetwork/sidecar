@@ -504,6 +504,13 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 		len(selection.BurnerLabels) != 1 || selection.BurnerLabels[0] != "otter-4821" || selection.Inboxes || len(selection.Addresses) != 0 {
 		t.Errorf("the list asked %+v of %+v", args, selection)
 	}
+	// the Archive folder by its word (QD-1477)
+	if err := control.Call(ctx, urMethodMailList, map[string]any{"network": "acme", "folder": "archive"}, false, page); err != nil {
+		t.Fatal(err)
+	}
+	if archive := client.lists[len(client.lists)-1]; archive.Folder != sidecar.MailFolderArchive || archive.Label != "" {
+		t.Errorf("the archive list asked %+v", archive)
+	}
 
 	client.page = &sidecar.MailInboxPage{Messages: []*sidecar.MailInboxMessage{member, outside}}
 	if err := control.Call(ctx, urMethodMailList, map[string]any{"network": "acme", "inboxes": true}, false, page); err != nil {
@@ -532,9 +539,8 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 			t.Errorf("%s with its taint failing answered %s, %v", call.method, raw, err)
 		}
 	}
-	// archive among them until QD-1477's archive label lands (mail-archive-label)
 	for _, params := range []map[string]any{
-		{"folder": "archive"}, {"folder": "label"}, {"cursor": "not a cursor"}, {"limit": -1}, {"shadow": true},
+		{"folder": "archived"}, {"folder": "label"}, {"cursor": "not a cursor"}, {"limit": -1}, {"shadow": true},
 	} {
 		if err := control.Call(ctx, urMethodMailList, params, false, &json.RawMessage{}); err == nil {
 			t.Errorf("a list of %v answered", params)
@@ -618,6 +624,15 @@ func TestUrMailFlagsTakeOnlyAConfirmedCall(t *testing.T) {
 	}
 	if unread.Inboxes != 3 || !unread.Complete || len(unread.Addresses) != 1 || len(target.taints) != 0 {
 		t.Errorf("unread %+v, taints %v", unread, target.taints)
+	}
+	// the archive label, set and cleared, reaches the core as sent (QD-1477)
+	for _, archive := range []bool{true, false} {
+		if err := control.Call(ctx, urMethodMailFlags, map[string]any{"ids": []string{first}, "archive": archive}, true, &json.RawMessage{}); err != nil {
+			t.Fatal(err)
+		}
+		if change := client.flags[len(client.flags)-1]; change.Archive == nil || *change.Archive != archive || change.Seen != nil || change.Trash != nil {
+			t.Errorf("the archive change %v reached the core as %+v", archive, change)
+		}
 	}
 	for _, method := range urMailInboxMethods(target) {
 		if method.Confirm != (method.Name == urMethodMailFlags) {
