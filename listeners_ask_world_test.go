@@ -159,6 +159,8 @@ func TestListenersAskWritesAChangedListOnTheSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.expectClaim()
+	// the confirmation's build is taken at the clock's start, before the clock moves
+	world.sync()
 	world.advanceTo(start.Add(world.settings.PublishMinInterval))
 	world.expect("write")
 	world.expect("set")
