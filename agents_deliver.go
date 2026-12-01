@@ -19,8 +19,11 @@
 //	          (agentsStoreTaken), per agent and thread, so taking is idempotent by message id on the device
 //	wakes     within AgentWakeLimiter's limits (agents_wake.go): past them the delivery stops queuing, the agent's
 //	          status says so (AgentWatchArgs.Limited), and the message waits for the person's turn; a message from
-//	          outside the member never wakes (SKILL-M13-01 brings those senders) and is queued for the next turn its
-//	          person drives
+//	          outside the member wakes only where it answers, from the agent or member it was sent to, a thread the
+//	          agent opened, and otherwise waits in the inbox until its person drives a turn (AgentInboxWatch.PersonInput),
+//	          handed on then without a wake (SKILL-M13-01, AgentWakeOutside)
+//	team      in a Team the network's Team inbox is watched beside the agents repo: a thread to "*" there goes to every
+//	          watched agent, one naming an agent by its member, name and repo to that agent alone
 //	close     a thread with a close stops queuing after it
 //	me        the person's me: every device of the member watches the threads that name it and hands each message to
 //	          the person's view as an AgentThreadMessage, never to a model, so a report to me shows on each device
@@ -425,7 +428,7 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 	}
 	to := message.Message.To
 	if to == nil {
-		return repoId == place.agentsRepoId
+		return repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 	}
 	if to.MemberId != place.memberId || to.Name != target.name {
 		return false
@@ -433,7 +436,7 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 	if to.RepoId != (Id{}) && to.RepoId != target.card.AgentRepo {
 		return false
 	}
-	return repoId == target.inboxId || repoId == place.agentsRepoId
+	return repoId == target.inboxId || repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 }
 
 // One pass: every watched repo's threads read, each message for a watched recipient that it has not taken delivered.
@@ -448,11 +451,23 @@ func (self *AgentInboxWatch) pass() error {
 		return err
 	}
 	repoIds := []Id{place.agentsRepoId}
+	if place.teamInboxId != (Id{}) {
+		// a Team's inbox every agent of the network reads (§20.4)
+		repoIds = append(repoIds, place.teamInboxId)
+	}
 	for _, target := range targets {
 		if target.inboxId != (Id{}) && !slices.Contains(repoIds, target.inboxId) {
 			repoIds = append(repoIds, target.inboxId)
 		}
 	}
+	defer func() {
+		// the person's turns this pass handed their waiting messages to are closed
+		names := []AgentName{}
+		for _, target := range targets {
+			names = append(names, target.name)
+		}
+		self.limiter.EndPersonTurns(names)
+	}()
 	var firstErr error
 	for _, repoId := range repoIds {
 		repo := self.client.args.Repo(repoId)
@@ -515,7 +530,13 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 				// waits in the inbox for the run to reopen (Untaken)
 				continue
 			}
-			wake := message.Trust.Sender.MemberId == place.memberId
+			// from outside the member it wakes only an answer to the agent's own thread, and otherwise waits for a turn
+			// its person drives (agents_wake.go's outside row)
+			outside, answers := AgentWakeOutside(place.memberId, target.card, thread, i)
+			if outside && !answers && !self.limiter.PersonTurn(target.name) {
+				continue
+			}
+			wake := !outside || answers
 			if wake {
 				allowed, refusal := self.limiter.Allow(target.name, agentWakeSender(message), i+1, self.clock.Now())
 				if !allowed {
@@ -571,6 +592,9 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 	}
 	target := targets[0]
 	repoIds := []Id{place.agentsRepoId}
+	if place.teamInboxId != (Id{}) {
+		repoIds = append(repoIds, place.teamInboxId)
+	}
 	if target.inboxId != (Id{}) && target.inboxId != place.agentsRepoId {
 		repoIds = append(repoIds, target.inboxId)
 	}

@@ -675,6 +675,8 @@ type sidecarRecords struct {
 	// each kind's Lookup, which its component registers (Sidecar.RegisterEffectLookup, record_effect.go); kept
 	// across forNetworkWithLock, since a component's lookup is not a network's state
 	effectLookups map[SidecarActionKind]*sidecarEffectLookupEntry
+	// kind 24's Lookups by the tool or ur command that sends (Sidecar.RegisterTaintedSendLookup, record_effect_send.go)
+	taintedSendLookups map[string]*sidecarEffectLookupEntry
 }
 
 // One registered Lookup, compared by its entry so a stale removal leaves a newer one.
