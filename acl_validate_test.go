@@ -296,3 +296,65 @@ func TestAclRowsCheckLimitsAtTheBounds(t *testing.T) {
 		t.Errorf("two rules at acl_rules 1: %v", err)
 	}
 }
+
+// The sign-in fields' saving check (§13.7; owner decisions 811, 812): visitors pay other than off only on an http
+// endpoint whose audience signs visitors in, members, members-device, accounts or invited, and open routes under none
+// of link, public or raw; each refusal beside the nearest document that passes, and a field refused names itself.
+func TestValidateAclPolicyRefusesSignInFieldsWhereNoRouteOrSignInIs(t *testing.T) {
+	world := newAclValidateWorld()
+	pin := `"link_spki_sha256": "` + strings.Repeat("ab", 32) + `"`
+	publish := `"src": ["tag:db"], "dst": ["dns:app", "sock:tls/443/app"], "allow": ["publish", "listen"]`
+	grant := func(fields string) string {
+		return `"grants": [{` + publish + `, ` + fields + `}]`
+	}
+	refused := []struct {
+		name   string
+		fields string
+		field  string
+	}{
+		{name: "visitors pay under link", fields: `"audience": "link", "visitor_pays": "ask"`, field: "visitor_pays"},
+		{name: "visitors pay under public", fields: `"audience": "public", "visitor_pays": "required"`, field: "visitor_pays"},
+		{name: "visitors pay raw", fields: `"audience": "public", "app_mode": "raw", "visitor_pays": "ask"`, field: "visitor_pays"},
+		{name: "visitors pay on a raw link", fields: `"audience": "link", "app_mode": "raw", ` + pin + `, "visitor_pays": "ask"`, field: "visitor_pays"},
+		{name: "open routes under link", fields: `"audience": "link", "open_routes": true`, field: "open_routes"},
+		{name: "open routes under public", fields: `"audience": "public", "open_routes": true`, field: "open_routes"},
+		{name: "open routes raw", fields: `"audience": "public", "app_mode": "raw", "open_routes": true`, field: "open_routes"},
+		{name: "open routes on a raw link", fields: `"audience": "link", "app_mode": "raw", ` + pin + `, "open_routes": true`, field: "open_routes"},
+	}
+	for _, c := range refused {
+		err := aclValidate(world, aclValidateDocument(grant(c.fields)), aclTestProLimits(), nil)
+		var validationError *AclValidationError
+		if !errors.As(err, &validationError) || !errors.Is(err, ErrAclPolicyInvalid) {
+			t.Errorf("%s: refused as %v", c.name, err)
+			continue
+		}
+		found := false
+		for _, refusal := range validationError.Refusals {
+			found = found || (refusal.Rule == "grants[0]" && refusal.Field == c.field && strings.Contains(refusal.Reason, "§13.7"))
+		}
+		if !found {
+			t.Errorf("%s: no refusal of grants[0].%s in %v", c.name, c.field, validationError.Refusals)
+		}
+	}
+	// both under raw: each field refused by itself
+	err := aclValidate(world, aclValidateDocument(grant(`"audience": "public", "app_mode": "raw", "open_routes": true, "visitor_pays": "ask"`)), aclTestProLimits(), nil)
+	var both *AclValidationError
+	if !errors.As(err, &both) || len(both.Refusals) != 2 {
+		t.Errorf("both raw: %v", err)
+	}
+	accepted := []string{
+		`"visitor_pays": "ask"`,
+		`"audience": "members", "visitor_pays": "required", "open_routes": true`,
+		`"audience": "members-device", "visitor_pays": "ask", "open_routes": true`,
+		`"audience": "accounts", "visitor_pays": "required", "open_routes": true`,
+		`"audience": "invited", "visitor_pays": "ask", "open_routes": true`,
+		`"audience": "accounts", "app_mode": "http", "visitor_pays": "off", "open_routes": false`,
+		`"audience": "public", "visitor_pays": "off", "open_routes": false`,
+		`"audience": "link", "app_mode": "raw", ` + pin,
+	}
+	for _, fields := range accepted {
+		if err := aclValidate(world, aclValidateDocument(grant(fields)), aclTestProLimits(), nil); err != nil {
+			t.Errorf("%s: refused as %v", fields, err)
+		}
+	}
+}

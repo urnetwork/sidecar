@@ -244,3 +244,91 @@ func TestTlsAudienceMembersDeviceRefusesAMembersSession(t *testing.T) {
 		t.Errorf("%d dials", dials)
 	}
 }
+
+// The front's own reading of its grant carries the endpoint's open routes and visitors-pay mode (owner decisions 811,
+// 812), off for unspecified; rules that disagree on either leave the front nothing to enforce, so none passes, while
+// off written either way agrees; and a grant whose sign-in fields §13.7 gives no meaning under its audience and mode,
+// or whose audience or mode this build does not name, is no grant (QD-1510).
+func TestTlsPublishGrantOfCarriesTheSignInFields(t *testing.T) {
+	members, link := protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_LINK
+	accounts, invited := protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED
+	unspecified, off := protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF
+	ask, required := protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED
+	type ruleFields struct {
+		audience    protocol.AclAudience
+		appMode     protocol.AclAppMode
+		openRoutes  bool
+		visitorPays protocol.AclVisitorPays
+	}
+	cases := []struct {
+		name        string
+		rules       []ruleFields
+		granted     bool
+		audience    protocol.AclAudience
+		openRoutes  bool
+		visitorPays protocol.AclVisitorPays
+	}{
+		{name: "accounts with open routes, visitors asked", rules: []ruleFields{{audience: accounts, openRoutes: true, visitorPays: ask}},
+			granted: true, audience: accounts, openRoutes: true, visitorPays: ask},
+		{name: "invited, visitors paying", rules: []ruleFields{{audience: invited, visitorPays: required}},
+			granted: true, audience: invited, visitorPays: required},
+		{name: "members with neither", rules: []ruleFields{{audience: members}}, granted: true, audience: members, visitorPays: off},
+		{name: "off written either way", rules: []ruleFields{{audience: members, visitorPays: unspecified}, {audience: members, visitorPays: off}},
+			granted: true, audience: members, visitorPays: off},
+		{name: "rules disagreeing on open routes", rules: []ruleFields{{audience: members, openRoutes: true}, {audience: members}}},
+		{name: "rules disagreeing on the visitors-pay mode", rules: []ruleFields{{audience: invited, visitorPays: ask}, {audience: invited, visitorPays: required}}},
+		{name: "visitors paying under link", rules: []ruleFields{{audience: link, visitorPays: ask}}},
+		{name: "open routes under link", rules: []ruleFields{{audience: link, openRoutes: true}}},
+		{name: "visitors paying raw", rules: []ruleFields{{audience: protocol.AclAudience_ACL_AUDIENCE_PUBLIC, appMode: protocol.AclAppMode_ACL_APP_MODE_RAW, visitorPays: ask}}},
+		{name: "an audience this build does not name", rules: []ruleFields{{audience: protocol.AclAudience(9)}}},
+		{name: "a visitors-pay mode this build does not name", rules: []ruleFields{{audience: members, visitorPays: protocol.AclVisitorPays(9)}}},
+	}
+	for _, c := range cases {
+		fixture := newAclTestFixture()
+		owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+		device := fixture.device(owner)
+		for _, fields := range c.rules {
+			rule := fixture.rule([]Id{fixture.sidecarAtom(device)}, []*protocol.AclTarget{{PublicName: "app"}, {PublicName: "tls/443/app"}},
+				protocol.AclAction_ACL_ACTION_PUBLISH, protocol.AclAction_ACL_ACTION_LISTEN)
+			rule.Audience, rule.AppMode, rule.OpenRoutes, rule.VisitorPays = fields.audience, fields.appMode, fields.openRoutes, fields.visitorPays
+		}
+		grant := tlsPublishGrantOf(fixture.state(t), AclSidecarSubject(device), "tls/443/app", "app", nil, aclTestNow)
+		if (grant != nil) != c.granted {
+			t.Errorf("%s: %+v", c.name, grant)
+			continue
+		}
+		if grant != nil && (grant.Audience != c.audience || grant.OpenRoutes != c.openRoutes || grant.VisitorPays != c.visitorPays ||
+			len(grant.GrantIds) != len(c.rules)) {
+			t.Errorf("%s: audience %s, open routes %t, visitors pay %s, %d rules", c.name, grant.Audience, grant.OpenRoutes, grant.VisitorPays,
+				len(grant.GrantIds))
+		}
+	}
+	// the system publish is public, http and off
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	receiver := fixture.device(owner)
+	fixture.rule([]Id{fixture.sidecarAtom(receiver)}, []*protocol.AclTarget{{PublicName: "smtp/25/mx"}}, protocol.AclAction_ACL_ACTION_LISTEN)
+	system := tlsPublishGrantOf(fixture.state(t), AclSidecarSubject(receiver), tlsSystemPublishName, "mta-sts", nil, aclTestNow)
+	if system == nil || system.OpenRoutes || system.VisitorPays != off {
+		t.Errorf("the system publish: %+v", system)
+	}
+}
+
+// Until the front signs visitors of owner decision 811's audiences in (tls-signin-front), a navigation to an accounts or
+// invited endpoint is refused, the closed direction, whatever the grant gives, and no byte reaches the service.
+func TestTlsAudienceRefusesTheSignInAudiencesForNow(t *testing.T) {
+	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED} {
+		fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+			grant := fixture.policy.setGrant(audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+			grant.OpenRoutes = true
+			grant.VisitorPays = protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK
+		})
+		client := fixture.httpClient(tlsAlpnHttp11)
+		if response, _ := tlsFrontTestDo(t, client, tlsFrontTestNavigation(t, http.MethodGet, "/")); response.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: a navigation answered %d", audience, response.StatusCode)
+		}
+		if dials, _ := fixture.backend.counts(); dials != 0 {
+			t.Errorf("%s: the service was dialed %d times", audience, dials)
+		}
+	}
+}

@@ -167,6 +167,12 @@ type AclGrant struct {
 	AppMode protocol.AclAppMode
 	// The 32 bytes a raw link's grant pins (§13.7). Nil for none.
 	LinkSpkiSha256 []byte
+	// A publish's: some route of its endpoint's table is optional or public (§13.7; owner decision 811). False, as in
+	// protocol, whether written or not.
+	OpenRoutes bool
+	// A publish's visitors-pay mode (§13.7; owner decisions 812, 813). Zero, as in protocol, is off, whether written or
+	// not, so the parse never gives AclVisitorPays_ACL_VISITOR_PAYS_OFF.
+	VisitorPays protocol.AclVisitorPays
 	// Member-chosen text for people. It stays on devices.
 	Note string
 	// An ssh grant's users and check period (DESIGN-COMPUTE §16.2, §12.5), nil for any other grant. They stay on
@@ -176,8 +182,8 @@ type AclGrant struct {
 	Shapes []string
 }
 
-// One requests rule (§8.5, §8.6): what a subject may ask for, and who answers. Unlike a grant it holds
-// no ip, via, sock, audience, app_mode, link_spki_sha256 or expires, and those keys are refused here:
+// One requests rule (§8.5, §8.6): what a subject may ask for, and who answers. Unlike a grant it holds no ip, via,
+// sock, audience, app_mode, link_spki_sha256, open_routes, visitor_pays or expires, and those keys are refused here:
 // AclRequestRule has no place for them, so a rule's narrowing would reach no row and a gate would
 // honor the wider rule. They are the filed request's own (§13.10; question
 // acl-policy-request-rule-fields).
@@ -871,9 +877,30 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 						return protocol.AclAudience_ACL_AUDIENCE_LINK, nil
 					case "public":
 						return protocol.AclAudience_ACL_AUDIENCE_PUBLIC, nil
+					case "accounts":
+						// owner decision 811's two
+						return protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, nil
+					case "invited":
+						return protocol.AclAudience_ACL_AUDIENCE_INVITED, nil
 					}
 					return 0, aclPolicyRefusal("an unknown audience")
 				})
+				return err
+			}
+		case "open_routes":
+			// false, the default, reads as left out
+			return func() error {
+				openRoutes, err := self.readBool()
+				if err != nil {
+					return err
+				}
+				grant.OpenRoutes = *openRoutes
+				return nil
+			}
+		case "visitor_pays":
+			// off, the default, reads as zero whether written or left out, as members does above
+			return func() (err error) {
+				grant.VisitorPays, err = aclPolicyRead(self, parseAclVisitorPays)
 				return err
 			}
 		case "app_mode":
@@ -1139,6 +1166,20 @@ func parseAclEvidence(text string) (AclEvidence, error) {
 		return evidence, nil
 	}
 	return "", aclPolicyRefusal("an unknown evidence channel")
+}
+
+// A grant's visitor_pays as a document writes it (§13.7; owner decisions 812, 813): off, the default, reads as zero,
+// as members and http do, so writing it out changes no value.
+func parseAclVisitorPays(text string) (protocol.AclVisitorPays, error) {
+	switch text {
+	case "off":
+		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED, nil
+	case "ask":
+		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, nil
+	case "required":
+		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED, nil
+	}
+	return 0, aclPolicyRefusal("an unknown visitor_pays")
 }
 
 // The word a document writes a visitors-pay mode as: off for unspecified and off, "" for a mode this build does not

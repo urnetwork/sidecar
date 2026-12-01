@@ -1292,3 +1292,80 @@ func TestEveryRepoKindHasAName(t *testing.T) {
 		}
 	}
 }
+
+// Owner decision 811's audiences and a publish's sign-in fields parse as a grant writes them (tls-signin-plan-wire-
+// numbers, QD-1510): accounts and invited name their own values, open_routes a bool and visitor_pays ask or required.
+func TestParseAclPolicySignInFields(t *testing.T) {
+	grant := `"src": ["tag:a"], "dst": ["dns:blog", "sock:tls/443/blog"], "allow": ["publish", "listen"]`
+	cases := []struct {
+		fields      string
+		audience    protocol.AclAudience
+		openRoutes  bool
+		visitorPays protocol.AclVisitorPays
+	}{
+		{fields: `"audience": "accounts"`, audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS},
+		{fields: `"audience": "invited"`, audience: protocol.AclAudience_ACL_AUDIENCE_INVITED},
+		{fields: `"open_routes": true`, openRoutes: true},
+		{fields: `"visitor_pays": "ask"`, visitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK},
+		{fields: `"visitor_pays": "required"`, visitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED},
+		{
+			fields:   `"audience": "accounts", "open_routes": true, "visitor_pays": "required"`,
+			audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, openRoutes: true, visitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED,
+		},
+	}
+	for _, c := range cases {
+		policy := testParseAclPolicy(t, []byte(`{"grants": [{`+grant+`, `+c.fields+`}]}`))
+		got := policy.Grants[0]
+		if got.Audience != c.audience || got.OpenRoutes != c.openRoutes || got.VisitorPays != c.visitorPays {
+			t.Errorf("%s reads as audience %s, open_routes %t, visitor_pays %s", c.fields, got.Audience, got.OpenRoutes, got.VisitorPays)
+		}
+	}
+}
+
+// The sign-in fields' defaults written out read as left out, as members and http do, so writing them changes nothing a
+// compile could see: open_routes false and visitor_pays off.
+func TestParseAclPolicySignInDefaultsReadAsLeftOut(t *testing.T) {
+	grant := `"src": ["tag:a"], "dst": ["dns:blog"], "allow": ["publish"]`
+	leftOut := testParseAclPolicy(t, []byte(`{"grants": [{`+grant+`}]}`))
+	for _, written := range []string{`"open_routes": false`, `"visitor_pays": "off"`, `"open_routes": false, "visitor_pays": "off"`} {
+		if policy := testParseAclPolicy(t, []byte(`{"grants": [{`+grant+`, `+written+`}]}`)); !reflect.DeepEqual(policy, leftOut) {
+			t.Errorf("%s reads as %+v, and left out as %+v", written, policy.Grants[0], leftOut.Grants[0])
+		}
+	}
+}
+
+// What the parse refuses of the sign-in fields: a visitors-pay mode it does not name, either field of the wrong type,
+// an audience it does not name, and either field on a requests rule, whose filed request names them instead (§8.5;
+// question acl-policy-request-rule-fields), each naming its place and never its value (I-13).
+func TestParseAclPolicySignInRefusals(t *testing.T) {
+	grant := `"src": ["tag:a"], "dst": ["dns:blog"], "allow": ["publish"]`
+	request := `"src": ["tag:a"], "dst": ["dns:blog"], "allow": ["publish"]`
+	cases := []struct {
+		source string
+		want   string
+	}{
+		{source: `{"grants": [{` + grant + `, "visitor_pays": "sometimes"}]}`, want: "grants[0].visitor_pays: invalid acl policy: an unknown visitor_pays"},
+		{source: `{"grants": [{` + grant + `, "visitor_pays": "Ask"}]}`, want: "grants[0].visitor_pays: invalid acl policy: an unknown visitor_pays"},
+		{source: `{"grants": [{` + grant + `, "visitor_pays": true}]}`, want: "grants[0].visitor_pays: invalid acl policy: not a string"},
+		{source: `{"grants": [{` + grant + `, "open_routes": "true"}]}`, want: "grants[0].open_routes: invalid acl policy: not true or false"},
+		{source: `{"grants": [{` + grant + `, "open_routes": 1}]}`, want: "grants[0].open_routes: invalid acl policy: not true or false"},
+		{source: `{"grants": [{` + grant + `, "audience": "account"}]}`, want: "grants[0].audience: invalid acl policy: an unknown audience"},
+		{source: `{"grants": [{` + grant + `, "audience": "Invited"}]}`, want: "grants[0].audience: invalid acl policy: an unknown audience"},
+		{source: `{"requests": [{` + request + `, "open_routes": true}]}`, want: "requests[0]: invalid acl policy: an unknown key"},
+		{source: `{"requests": [{` + request + `, "visitor_pays": "ask"}]}`, want: "requests[0]: invalid acl policy: an unknown key"},
+		{source: `{"grants": [{` + grant + `, "open_routes": true, "open_routes": true}]}`, want: "a key given twice"},
+	}
+	for _, c := range cases {
+		policy, err := ParseAclPolicy([]byte(c.source))
+		if err == nil {
+			t.Errorf("%s passed as %+v", c.source, policy)
+			continue
+		}
+		if !errors.Is(err, ErrAclPolicyInvalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, not %q", c.source, err, c.want)
+		}
+		if strings.Contains(err.Error(), "sometimes") || strings.Contains(err.Error(), "account\"") {
+			t.Errorf("%s: the refusal repeats its value: %v", c.source, err)
+		}
+	}
+}

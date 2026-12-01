@@ -548,6 +548,11 @@ type SpendGateFields struct {
 	Port          uint32
 	Audience      uint32
 	ExpiresMillis int64
+	// A publish's sign-in fields (owner decisions 811, 812), which a version-6 action carries: open routes, and the
+	// visitors-pay mode in AclVisitorPays' numbers. An action that sets neither matches only false and off, and off
+	// compares alike whether written as 0 or as AclVisitorPays' off.
+	OpenRoutes  bool
+	VisitorPays uint32
 	// A DNS write's name, type, value (its rdata) and ttl (§12.8).
 	DnsName  string
 	DnsType  string
@@ -589,6 +594,10 @@ func CheckSpendGateFields(action *StoredCanonicalAction, fields *SpendGateFields
 			return differ("audience")
 		case canonical.GetExpiresMillis() != fields.ExpiresMillis:
 			return differ("expiry")
+		case canonical.GetOpenRoutes() != fields.OpenRoutes:
+			return differ("open_routes")
+		case aclPublishVisitorPays(protocol.AclVisitorPays(canonical.GetVisitorPays())) != aclPublishVisitorPays(protocol.AclVisitorPays(fields.VisitorPays)):
+			return differ("visitor_pays")
 		}
 	case SidecarActionDnsSet, SidecarActionDnsDelete:
 		switch {
