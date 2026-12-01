@@ -45,6 +45,7 @@ var testProtoFiles = []string{
 	"protocol/core.proto",
 	"protocol/directory.proto",
 	"protocol/dns.proto",
+	"protocol/enclave.proto",
 	"protocol/envelope.proto",
 	"protocol/evs.proto",
 	"protocol/evsindex.proto",

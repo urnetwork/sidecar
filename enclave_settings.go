@@ -18,11 +18,15 @@ type EnclaveSettings struct {
 	// §11.10's agents' and edit containers and the container socket, which the enclave's daemon runs
 	// (enclave_container.go; ENC-M14-13, ENC-M14-14).
 	Container *EnclaveContainerSettings
+	// The formats' limits, which the device, the incarnation and the EVIDENCE call's two ends read alike
+	// (enclave_formats.go; ENC-M14-01).
+	Formats *EnclaveFormatSettings
 }
 
 // The component's defaults, the only place one is set.
 func DefaultEnclaveSettings() *EnclaveSettings {
 	return &EnclaveSettings{
 		Container: DefaultEnclaveContainerSettings(),
+		Formats:   DefaultEnclaveFormatSettings(),
 	}
 }
