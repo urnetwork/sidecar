@@ -29496,9 +29496,12 @@ credential 0xF552, suite      machines (their owning sections);        FS-18, FS
                                                                        FS-102 to FS-106, FS-113, FS-114's head and
                                                                        marker cases, FS-116 to FS-118 and FS-124's
                                                                        M2 cases; TLC passes StoreSettle.tla
-local store layout and        peer review of §11.13.1's layout and     FS-127 and FS-138 pass on their tiers; a store
-export manifest (M2; owner    §11.13.1's export manifest; FS-127 to    and an export written by Gn-in's build open on
-decision 816)                 FS-141 written against the fakes         Gn-out's and on each later release (22.9)
+local store layout and        peer review of §11.13.1's layout and     FS-127, FS-128, FS-131, FS-133, FS-134 and
+export manifest (M2; owner    §11.13.1's export manifest; FS-127 to    FS-139, FS-132's, FS-135's, FS-136's and
+decision 816)                 FS-141 written against the fakes         FS-138's island and hosted cases and FS-141's
+                                                                       CLI cases pass on their tiers; a store and an
+                                                                       export written by Gn-in's build open on
+                                                                       Gn-out's and on each later release (22.9)
 record.proto (M3)             RECORD.md's semantics; the hashed bytes  vectors over the stored bytes; fuzz; FS-25 to
                               named (stored canonical protobuf,        FS-29
                               unknown fields kept), a version field;
@@ -29809,13 +29812,13 @@ M5       ALPN audience; the custom-SNI map (§13); report parsing (§14); hold  
          list and the pairing of islands for reach alone, its route, pairing  restore step); FS-25's gate legs
          number, bit-5 admissions, reach answers and unpairing, and           again through POST /dns/records;
          D-PROTO-26 (§5, §6, §7, §9, §11, §17; D-PHASE-13, D-PHASE-15)        FS-129, FS-130, FS-140, FS-148 and
-                                                                              FS-149, FS-132's, FS-135's, FS-136's,
-                                                                              FS-138's and FS-141's network-store
-                                                                              cases and FS-139's sockets case
-                                                                              (owner decision 816); FS-66's,
-                                                                              FS-69's, FS-76's, FS-78's and FS-92's
-                                                                              hold cases once M10's Gn-out has
-                                                                              passed
+                                                                              FS-149, FS-127's, FS-132's, FS-135's,
+                                                                              FS-136's, FS-138's and FS-141's
+                                                                              network-store cases and FS-139's
+                                                                              sockets case (owner decision 816);
+                                                                              FS-66's, FS-69's, FS-76's, FS-78's
+                                                                              and FS-92's hold cases once M10's
+                                                                              Gn-out has passed
 M6       the CAA chain (§12, §13); the audit reader's receipts and the team   FS-19's Team and invite runs; FS-21
          directory's specification: directory.proto's announcement, request,  on a Team default document; FS-30's
          decision, notice and erasure request messages, the kind and its      audit reader; FS-32, FS-35, FS-38's

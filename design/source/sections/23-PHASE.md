@@ -125,13 +125,13 @@ M5       ALPN audience; the custom-SNI map (§13); report parsing (§14); hold  
          list and the pairing of islands for reach alone, its route, pairing  restore step); FS-25's gate legs
          number, bit-5 admissions, reach answers and unpairing, and           again through POST /dns/records;
          D-PROTO-26 (§5, §6, §7, §9, §11, §17; D-PHASE-13, D-PHASE-15)        FS-129, FS-130, FS-140, FS-148 and
-                                                                              FS-149, FS-132's, FS-135's, FS-136's,
-                                                                              FS-138's and FS-141's network-store
-                                                                              cases and FS-139's sockets case
-                                                                              (owner decision 816); FS-66's,
-                                                                              FS-69's, FS-76's, FS-78's and FS-92's
-                                                                              hold cases once M10's Gn-out has
-                                                                              passed
+                                                                              FS-149, FS-127's, FS-132's, FS-135's,
+                                                                              FS-136's, FS-138's and FS-141's
+                                                                              network-store cases and FS-139's
+                                                                              sockets case (owner decision 816);
+                                                                              FS-66's, FS-69's, FS-76's, FS-78's
+                                                                              and FS-92's hold cases once M10's
+                                                                              Gn-out has passed
 M6       the CAA chain (§12, §13); the audit reader's receipts and the team   FS-19's Team and invite runs; FS-21
          directory's specification: directory.proto's announcement, request,  on a Team default document; FS-30's
          decision, notice and erasure request messages, the kind and its      audit reader; FS-32, FS-35, FS-38's

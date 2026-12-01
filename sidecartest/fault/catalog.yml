@@ -500,7 +500,8 @@ rows:
       - {gates: [M6-out]}
   # Owner decision 816's local stores, pairing and listeners list, and 817's cloud wizard. §22.8's gate column
   # also names ur.io's part of FS-128 and FS-141 and the listeners part of FS-133 and FS-148 at M13a-out, and
-  # FS-148's attach at M14-out, DESIGN-COMPUTE.md's milestones, which neither §23.6 nor this file's gates hold.
+  # FS-148's attach at M14-out: DESIGN-COMPUTE.md's milestones, whose cases §22's plan puts with that document's §18
+  # suites, so this file, which holds DESIGN.md's gates, M0 to M10, carries none of them.
   - id: FS-127
     sections: [11]
     checks: [FI-1, FI-2, FI-6, FI-15, FI-31]

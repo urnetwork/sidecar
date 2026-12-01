@@ -186,22 +186,35 @@ func section22Rows(t *testing.T) []*designRow {
 }
 
 var designGateRangePattern = regexp.MustCompile(`M([0-9]+) to M([0-9]+)`)
-var designGatePattern = regexp.MustCompile(`M([0-9]+)(-in|-out)?`)
+
+// A milestone, with DESIGN-COMPUTE.md's part letter where it has one (M13a), and its entry or exit.
+var designGatePattern = regexp.MustCompile(`M([0-9]+)([ab])?(-in|-out)?`)
+
+// The last of DESIGN.md's milestones; DESIGN-COMPUTE.md's follow from M11.
+const designLastMilestone = 10
 
 // The gates a §22.8 gate column names: "M5 to M8 per step" is M5-out to M8-out, "M3 on production" is
-// M3-out, "each Gn-out" every-out and "each next cluster" next-cluster.
+// M3-out, "each Gn-out" every-out and "each next cluster" next-cluster. A gate at one of DESIGN-COMPUTE.md's
+// milestones, M11 or later with M13a among them, is set aside: the catalog holds DESIGN.md's gates, M0 to M10, and
+// §22's plan places those cases with the compute track's suites ("Compute (M13a, M14): FS-128's page Worker island,
+// FS-133's listeners clash, FS-141's ur.io cases and FS-148's listeners session at M13a, and FS-148's Harness attach
+// and FS-142's other enclave providers at M14, each at its gate (owner decision 816), with DESIGN-COMPUTE.md §18's
+// suites").
 func designGates(text string) map[string]bool {
 	gates := map[string]bool{}
 	for _, match := range designGateRangePattern.FindAllStringSubmatch(text, -1) {
 		from, _ := strconv.Atoi(match[1])
 		to, _ := strconv.Atoi(match[2])
-		for n := from; n <= to; n += 1 {
+		for n := from; n <= min(to, designLastMilestone); n += 1 {
 			gates[fmt.Sprintf("M%d-out", n)] = true
 		}
 	}
 	for _, match := range designGatePattern.FindAllStringSubmatch(text, -1) {
+		if n, _ := strconv.Atoi(match[1]); designLastMilestone < n || match[2] != "" {
+			continue
+		}
 		kind := "-out"
-		if match[2] == "-in" {
+		if match[3] == "-in" {
 			kind = "-in"
 		}
 		gates["M"+match[1]+kind] = true
@@ -213,6 +226,22 @@ func designGates(text string) map[string]bool {
 		gates[GateNextCluster] = true
 	}
 	return gates
+}
+
+// The reader's own checks: DESIGN.md's gates read as they did, and a DESIGN-COMPUTE.md milestone's, M13a's or M14's,
+// is set aside, never misread as M13's or taken into the catalog's gates.
+func TestDesignGatesSetComputeMilestonesAside(t *testing.T) {
+	for text, want := range map[string][]string{
+		"M2-out; app hosts at M8-out; ur.io at M13a-out":                   {"M2-out", "M8-out"},
+		"M5-out; mail at M7-out; listeners at M13a-out; attach at M14-out": {"M5-out", "M7-out"},
+		"M5 to M8 per step": {"M5-out", "M6-out", "M7-out", "M8-out"},
+		"M6-in":             {"M6-in"},
+		"M9 to M12":         {"M10-out", "M9-out"},
+	} {
+		if got := sortedKeys(designGates(text)); !slices.Equal(got, want) {
+			t.Errorf("%q reads as %v, want %v", text, got, want)
+		}
+	}
 }
 
 // The catalog holds §22.8's rows as the design writes them: ids in order, sections, checks and tiers,

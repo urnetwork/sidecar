@@ -3891,9 +3891,12 @@ credential 0xF552, suite      machines (their owning sections);        FS-18, FS
                                                                        FS-102 to FS-106, FS-113, FS-114's head and
                                                                        marker cases, FS-116 to FS-118 and FS-124's
                                                                        M2 cases; TLC passes StoreSettle.tla
-local store layout and        peer review of §11.13.1's layout and     FS-127 and FS-138 pass on their tiers; a store
-export manifest (M2; owner    §11.13.1's export manifest; FS-127 to    and an export written by Gn-in's build open on
-decision 816)                 FS-141 written against the fakes         Gn-out's and on each later release (22.9)
+local store layout and        peer review of §11.13.1's layout and     FS-127, FS-128, FS-131, FS-133, FS-134 and
+export manifest (M2; owner    §11.13.1's export manifest; FS-127 to    FS-139, FS-132's, FS-135's, FS-136's and
+decision 816)                 FS-141 written against the fakes         FS-138's island and hosted cases and FS-141's
+                                                                       CLI cases pass on their tiers; a store and an
+                                                                       export written by Gn-in's build open on
+                                                                       Gn-out's and on each later release (22.9)
 record.proto (M3)             RECORD.md's semantics; the hashed bytes  vectors over the stored bytes; fuzz; FS-25 to
                               named (stored canonical protobuf,        FS-29
                               unknown fields kept), a version field;
