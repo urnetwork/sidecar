@@ -35,6 +35,14 @@
 //	           caller takes from the device's catalog (ur install-harness reads it from the daemon)
 //	uninstall  ur uninstall-harness <h> restores what --default replaced, removes the gateway's own files, and seals
 //	           the harness's install again without the gateway; ur's MCP entry, hooks and skill stay installed
+//	mail ask   an install whose gateway is the harness's default asks no mail and calendar ask (harness_install_mail.go),
+//	           so where the default the uninstall takes away was the gateway's and the seal holds no answer, the harness
+//	           calls its own model from then on and was never asked: the uninstall plan names the install's ask
+//	           (HarnessGatewayUninstallPlan.MailAsk; QD-1528), the caller asks it, and the answer is planned into the
+//	           harness's files as an install plans it, on top of the restore, a no leaving mail_list, mail_read and
+//	           calendar_list out of its MCP entry, and sealed, so a later install carries it. A seal holding an answer
+//	           keeps it and is asked nothing; a no for a harness whose settings cannot leave the tools out is refused,
+//	           as an install refuses it (ErrHarnessMailWithheld)
 //
 // Package-level functions are safe for concurrent use.
 
@@ -513,6 +521,10 @@ type HarnessGatewayUninstallArgs struct {
 	StateDirectory string
 	// ur's absolute path, which the seal must name.
 	UrPath string
+	// The person's answer to the mail and calendar ask the plan names (HarnessGatewayUninstallPlan.MailAsk), as
+	// HarnessInstallArgs.Mail takes it: unasked keeps the seal's answer, and withhold is refused for a harness whose
+	// settings cannot leave the tools out (ErrHarnessMailWithheld).
+	Mail   McpHarnessMailAnswer
 	Ingest *sidecar.SidecarIngestSettings
 }
 
@@ -543,16 +555,26 @@ type HarnessGatewayUninstallPlan struct {
 	Seal *HarnessSeal
 	// The gateway's port and agent the uninstall takes out, which the caller's grant revocation names.
 	Gateway *HarnessGateway
+	// The mail and calendar ask the caller makes before the diff, whatever Mail answers it, then planning again with the
+	// answer; nil where the uninstall asks none (see the file header's mail ask row).
+	MailAsk *McpHarnessMailAsk
 }
 
 // Plans ur uninstall-harness for a user install of args.Harness whose seal holds the gateway: what --default replaced
-// restored, the gateway's own files removed, the seal again without the gateway. Writes nothing. Refused where the
-// harness's user seal holds no gateway, or names another ur.
+// restored, the gateway's own files removed, the answer to the mail and calendar ask planned in where it changes what
+// the harness's files hold, the seal again without the gateway. Writes nothing. Refused where the harness's user seal
+// holds no gateway, or names another ur.
 func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGatewayUninstallPlan, error) {
 	adapter, ok := harnessInstallAdapters[args.Harness]
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrHarnessUnknown, args.Harness)
 	}
+	return planHarnessGatewayUninstall(args, adapter)
+}
+
+// PlanHarnessGatewayUninstall's plan by adapter, args.Harness's own: a test passes one standing in for a gateway
+// adapter this build has not.
+func planHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs, adapter harnessInstallAdapter) (*HarnessGatewayUninstallPlan, error) {
 	gatewayAdapter, ok := adapter.(harnessGatewayAdapter)
 	if !ok {
 		return nil, HarnessGatewayRefusal(args.Harness)
@@ -589,6 +611,10 @@ func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGat
 		}
 		plan.Files = append(plan.Files, &HarnessGatewayFilePlan{Path: file.path, Existed: existed, Before: before, Remove: true, Mode: mode})
 	}
+	plan.MailAsk, err = harnessGatewayUninstallMailAsk(seal)
+	if err != nil {
+		return nil, err
+	}
 	template.gateway = nil
 	installArgs := &HarnessInstallArgs{
 		Harness:          seal.Harness,
@@ -598,13 +624,86 @@ func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGat
 		Home:             seal.Home,
 		UrPath:           seal.UrPath,
 		StateDirectory:   args.StateDirectory,
+		Mail:             args.Mail,
 		Ingest:           ingest,
+	}
+	// the answer as an install takes it: the caller's, else the seal's
+	answer, err := harnessInstallMailAnswer(installArgs)
+	if err != nil {
+		return nil, err
+	}
+	if answer != template.mailAnswer {
+		answered := *template
+		answered.mailAnswer = answer
+		if err := plan.planMailAnswer(adapter, seal.Home, template, &answered); err != nil {
+			return nil, err
+		}
+		template = &answered
 	}
 	plan.Seal, err = newHarnessSeal(installArgs, template, adapter)
 	if err != nil {
 		return nil, err
 	}
 	return plan, nil
+}
+
+// The mail and calendar ask an uninstall of seal's install makes, nil for none: only where the default it takes away
+// was the gateway's and the seal holds no answer (see the file header's mail ask row).
+func harnessGatewayUninstallMailAsk(seal *HarnessSeal) (*McpHarnessMailAsk, error) {
+	if !seal.Gateway.Default || seal.MailAsk != McpHarnessMailUnasked {
+		return nil, nil
+	}
+	model, ok := harnessOwnModels[seal.Harness]
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrHarnessUnknown, seal.Harness)
+	}
+	return &McpHarnessMailAsk{Harness: seal.Harness, Name: model.name, Provider: model.provider, Label: sidecar.ComputeLabelNone,
+		LeavesOut: model.leavesOut}, nil
+}
+
+// Plans answered's entries into each of the harness's files under home whose entries they change from sealed's, as an
+// install plans them: brought there by exact edits from the file's bytes as the plan leaves them so far, the restore's
+// where it plans one, and made where the file is absent or the restore removes it.
+func (self *HarnessGatewayUninstallPlan) planMailAnswer(adapter harnessInstallAdapter, home string, sealed *harnessTemplate, answered *harnessTemplate) error {
+	ingest := self.args.Ingest
+	files := harnessInstallFiles(adapter, home, "", answered)
+	sealedHashes, err := harnessTemplateHashes(files, sealed)
+	if err != nil {
+		return err
+	}
+	answeredHashes, err := harnessTemplateHashes(files, answered)
+	if err != nil {
+		return err
+	}
+	for i, file := range files {
+		if sealedHashes[i] == answeredHashes[i] {
+			continue
+		}
+		var filePlan *HarnessGatewayFilePlan
+		for _, planned := range self.Files {
+			if planned.Path == file.path {
+				filePlan = planned
+				break
+			}
+		}
+		if filePlan == nil {
+			content, mode, existed, err := harnessReadFile(file.path, ingest)
+			if err != nil {
+				return fmt.Errorf("%s: %w", file.path, err)
+			}
+			if !existed {
+				mode = file.mode
+			}
+			filePlan = &HarnessGatewayFilePlan{Path: file.path, Existed: existed, Before: content, After: content, Mode: mode}
+			self.Files = append(self.Files, filePlan)
+		}
+		after, err := harnessApplyTemplate(file, filePlan.After, answered, ingest)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file.path, err)
+		}
+		filePlan.After, filePlan.Remove = after, false
+	}
+	return nil
 }
 
 // The restore of the config --default edited at path, from the values it replaced: nil where the file is gone, its
