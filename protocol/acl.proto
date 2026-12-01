@@ -14,6 +14,12 @@
 // every reader refuses each before the base that turns its authorization feature on (§16.6), until then refusing them
 // as a reader that predates them does. An ssh grant's users and check period, a compute:enclave rule's shapes and a
 // listener grant's ports never enter rows: they stay in AclLocalPolicy, as ports and prefixes do.
+//
+// Sign-in at the TLS edge (owner decisions 811 to 813; tls-signin-grants), whose numbers the design does not write and
+// the owner's answer to tls-signin-plan-wire-numbers (QD-1510) gives, each the next free: AclAudience's accounts and
+// invited, AclVisitorPays, and AclRule's open_routes and visitor_pays, a publish's, which a requested grant's
+// GrantActivate shows api as it shows its audience (§13.9's api-7). An older reader keeps the two fields unread and
+// reads an audience it does not name as no grant, the closed direction.
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -145,6 +151,17 @@ enum AclAudience {
   ACL_AUDIENCE_MEMBERS_DEVICE = 2;
   ACL_AUDIENCE_LINK = 3;
   ACL_AUDIENCE_PUBLIC = 4;
+  ACL_AUDIENCE_ACCOUNTS = 5;              // anyone signed in with a URnetwork account (owner decision 811)
+  ACL_AUDIENCE_INVITED = 6;               // the accounts on the endpoint's invite list (owner decision 811)
+}
+
+// A publish's visitors-pay mode (§13.7; owner decisions 812, 813): under ask or required the sign-in asks for
+// accept_charge, and a consenting visitor's connections spend the visitor's network's lease.
+enum AclVisitorPays {
+  ACL_VISITOR_PAYS_UNSPECIFIED = 0;       // off, the default
+  ACL_VISITOR_PAYS_OFF = 1;
+  ACL_VISITOR_PAYS_ASK = 2;
+  ACL_VISITOR_PAYS_REQUIRED = 3;
 }
 
 enum AclAppMode {
@@ -183,6 +200,9 @@ message AclRule {
                                           // under a dial grant with none (§8.10, D-ACL-5)
   repeated AclTarget via = 12;            // a route rule's via subjects, each a subject kind of AclTarget; none
                                           // names the advertisers that name the rule (QD-764)
+  bool open_routes = 13;                  // a publish's: some route of its endpoint's table is optional or public,
+                                          // so §21's checks read the name as reachable by anyone (§13.7)
+  AclVisitorPays visitor_pays = 14;       // a publish's (§13.7)
 }
 
 message AclRequestRule {

@@ -67,8 +67,9 @@ func aclPublishedNamesCheck(t *testing.T, names []*AclPublishedName, want []aclP
 				name.Audience, name.AppMode, name.ExpiresMs, len(name.GrantIds), w)
 		}
 		if !name.Agreed && (name.Audience != protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE || name.AppMode != protocol.AclAppMode_ACL_APP_MODE_UNSPECIFIED ||
-			name.LinkSpkiSha256 != nil) {
-			t.Errorf("%s:%d disagrees and lists %s %s %x", name.Host, name.Port, name.Audience, name.AppMode, name.LinkSpkiSha256)
+			name.LinkSpkiSha256 != nil || name.OpenRoutes || name.VisitorPays != protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED) {
+			t.Errorf("%s:%d disagrees and lists %s %s %x, open routes %t, visitors pay %s", name.Host, name.Port, name.Audience, name.AppMode,
+				name.LinkSpkiSha256, name.OpenRoutes, name.VisitorPays)
 		}
 	}
 }
@@ -122,8 +123,10 @@ func aclPublishedNamesAgree(t *testing.T, state *AclState, sidecarIds []Id, sock
 						t.Errorf("%s: %s's grant ends at %d, after the name's %d", socketName, sidecarId, grant.ExpiresMs, name.ExpiresMs)
 					}
 				}
-				if name.Agreed && (name.Audience != grant.Audience || name.AppMode != grant.AppMode || !bytes.Equal(name.LinkSpkiSha256, grant.LinkSpkiSha256)) {
-					t.Errorf("%s: listed %s %s, and %s's grant is %s %s", socketName, name.Audience, name.AppMode, sidecarId, grant.Audience, grant.AppMode)
+				if name.Agreed && (name.Audience != grant.Audience || name.AppMode != grant.AppMode || !bytes.Equal(name.LinkSpkiSha256, grant.LinkSpkiSha256) ||
+					name.OpenRoutes != grant.OpenRoutes || name.VisitorPays != grant.VisitorPays) {
+					t.Errorf("%s: listed %s %s %t %s, and %s's grant is %s %s %t %s", socketName, name.Audience, name.AppMode, name.OpenRoutes, name.VisitorPays,
+						sidecarId, grant.Audience, grant.AppMode, grant.OpenRoutes, grant.VisitorPays)
 				}
 			}
 		}
@@ -443,4 +446,62 @@ func TestAclPublishedNamesOfAStateThatPublishesNothing(t *testing.T) {
 	if names == nil || len(names) != 0 {
 		t.Fatalf("listed %v", names)
 	}
+}
+
+// The published names carry each name's open routes and visitors-pay mode beside owner decision 811's audiences
+// (§2.8's tls-4; QD-1510), as PublishGrant gives them every sidecar; two sidecars' grants that differ on either, one
+// sidecar's rules that disagree on either, and sign-in fields §13.7 gives no meaning list the closed audience with
+// neither.
+func TestAclPublishedNamesCarryTheSignInFields(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	listener, second := fixture.device(owner), fixture.device(owner)
+	members, link := protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_LINK
+	accounts, invited := protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED
+	membersDevice := protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE
+	http, none := protocol.AclAppMode_ACL_APP_MODE_HTTP, protocol.AclAppMode_ACL_APP_MODE_UNSPECIFIED
+	off, ask, required := protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF, protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED
+	rule := func(sidecarId Id, host string, audience protocol.AclAudience, openRoutes bool, visitorPays protocol.AclVisitorPays) {
+		published := aclPublishedNamesRule(fixture, sidecarId, []string{host, "tls/443/" + host}, audience, http, nil, time.Time{})
+		published.OpenRoutes, published.VisitorPays = openRoutes, visitorPays
+	}
+	rule(listener, "shop", accounts, true, ask)
+	rule(second, "shop", accounts, true, ask)
+	rule(listener, "club", invited, false, required)
+	rule(listener, "plain", members, false, protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED)
+	// two sidecars' grants differing on open routes alone, and on the visitors-pay mode alone
+	rule(listener, "routes-differ", members, true, ask)
+	rule(second, "routes-differ", members, false, ask)
+	rule(listener, "pay-differ", invited, false, ask)
+	rule(second, "pay-differ", invited, false, required)
+	// one sidecar's rules that disagree, and visitors paying where no one signs in
+	rule(listener, "disagree", members, false, ask)
+	rule(listener, "disagree", members, false, required)
+	rule(listener, "pay-link", link, false, ask)
+	state := fixture.state(t)
+
+	names := state.PublishedNames(aclTestNow)
+	aclPublishedNamesCheck(t, names, []aclPublishedNamesWant{
+		{host: "club", port: 443, agreed: true, audience: invited, appMode: http},
+		{host: "disagree", port: 443, audience: membersDevice, appMode: none},
+		{host: "pay-differ", port: 443, audience: membersDevice, appMode: none},
+		{host: "pay-link", port: 443, audience: membersDevice, appMode: none},
+		{host: "plain", port: 443, agreed: true, audience: members, appMode: http},
+		{host: "routes-differ", port: 443, audience: membersDevice, appMode: none},
+		{host: "shop", port: 443, agreed: true, audience: accounts, appMode: http},
+	})
+	want := map[string]struct {
+		openRoutes  bool
+		visitorPays protocol.AclVisitorPays
+	}{
+		"club":  {visitorPays: required},
+		"plain": {visitorPays: off},
+		"shop":  {openRoutes: true, visitorPays: ask},
+	}
+	for _, name := range names {
+		if w, agreed := want[name.Host]; agreed && (name.OpenRoutes != w.openRoutes || name.VisitorPays != w.visitorPays) {
+			t.Errorf("%s lists open routes %t and visitors pay %s", name.Host, name.OpenRoutes, name.VisitorPays)
+		}
+	}
+	aclPublishedNamesAgree(t, state, []Id{listener, second}, aclPublishedNamesSockets(fixture))
 }

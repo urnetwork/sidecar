@@ -11,15 +11,17 @@
 //	               (abuse_halt); a network whose standing the host has not loaded is refused as unloaded
 //	quota          a network over its storage limit or spent is refused where the service reads the list (quota)
 //	publish        AclState.PublishGrant, below: a publish grant for a host whose bound socket the subject holds
-//	               listen on, raw only under public or link and a raw link only with a pin (§13.9), by the
-//	               agreement rule (aclPublishRules) that AclState.PublishedNames lists every name by (QD-770)
+//	               listen on, raw only under public or link and a raw link only with a pin (§13.9), visitors pay and
+//	               open routes only on http under an audience that signs visitors in (§13.7), and an audience or
+//	               visitors-pay mode this build does not name giving no grant, by the agreement rule
+//	               (aclPublishRules) that AclState.PublishedNames lists every name by (QD-770)
 //	edge Find      AclState.MayEdgeFind, below: an edge Find runs as autogroup:public (§9.4) before any listener is
 //	               picked, so a visitor's dial goes on wherever a sidecar of the network holds a publish grant for the
 //	               name, whatever the grant's audience, and is refused where none does (QD-852)
 //	dns admin      dns:<host>'s admin covers a host's zone records (§12.8)
 //
-// Only the listener's front enforces a grant's audience and a raw link's pin (§13.7, §21.4), so the view reports
-// them in AclPublishGrant and judges neither. An outward action reaches a server gate under a standing grant, a
+// Only the listener's front enforces a grant's audience, a raw link's pin, its route modes and its visitors-pay mode
+// (§13.7, §21.4), so the view reports them in AclPublishGrant and judges none. An outward action reaches a server gate under a standing grant, a
 // delta-carried approval, or a decision sent with Idempotency-Key: <effect_key>; the third is §16.6's gate and
 // approval_use, server's, and the view only reports that no grant holds. Application socket names reach the gate as
 // §9.4's token paths alone, and ur/ names are their services' to authorize, never §8's. Each gate's wiring is its
@@ -203,12 +205,17 @@ type AclPublishGrant struct {
 	// Every agreeing rule's id in rule order, a document rule's or an activated grant's grant_id; a link token names
 	// one of them.
 	GrantIds [][]byte
-	// members, members-device, link or public; unspecified reads as members.
+	// members, members-device, link, public, accounts or invited; unspecified reads as members.
 	Audience protocol.AclAudience
 	// http or raw; unspecified reads as http.
 	AppMode protocol.AclAppMode
 	// A raw link's pin, 32 bytes, else nil.
 	LinkSpkiSha256 []byte
+	// Whether some route of the endpoint's table is optional or public (§13.7; owner decision 811), which a grant gives
+	// only on http under an audience that signs visitors in.
+	OpenRoutes bool
+	// off, ask or required (§13.7; owner decisions 812, 813); unspecified reads as off and is never answered.
+	VisitorPays protocol.AclVisitorPays
 	// When the last of its rules ends, ms since the epoch; 0 for none.
 	ExpiresMs int64
 }
@@ -222,10 +229,12 @@ const (
 // The subject's publish grant for the host its tls/<port>/<host> socket names at now, appMode the mode the listener
 // registers (§8.10, §13.9), nil with the refusal for none. The grant is the rules allowing publish that take the host
 // and bind the socket for listen, or where none does, those that take the host and bind no socket, the listen then
-// needed from a rule of its own: publish requires listen on the bound socket. Rules that disagree on audience, mode or
-// pin give none, the closed direction; so does a mode other than the registration's, raw under any audience but public
-// or link, and a raw link with no pin. The system publish, mta-sts on 443, stands on the receiver's smtp/25/mx listen
-// grant, public and http, and ends with it. What tls_audience.go's interim reads answers the same.
+// needed from a rule of its own: publish requires listen on the bound socket. Rules that disagree on audience, mode,
+// pin, open routes or visitors-pay mode give none, the closed direction; so does a mode other than the registration's,
+// raw under any audience but public or link, a raw link with no pin, visitors pay or open routes where §13.7 gives
+// them no meaning, and an audience or visitors-pay mode this build does not name. The system publish, mta-sts on 443,
+// stands on the receiver's smtp/25/mx listen grant, public, http and off, and ends with it. What tls_audience.go's
+// interim reads answers the same.
 func (self *AclState) PublishGrant(subject AclSubject, socketName string, appMode protocol.AclAppMode, now time.Time) (*AclPublishGrant, AclDecision) {
 	grant := &AclPublishGrant{}
 	decision := self.publishDecision(subject, socketName, appMode, now, grant)
@@ -263,6 +272,7 @@ func (self *AclState) publishDecision(subject AclSubject, socketName string, app
 			grant.GrantIds = [][]byte{bytes.Clone(decision.Rule.GetRuleId())}
 			grant.Audience = protocol.AclAudience_ACL_AUDIENCE_PUBLIC
 			grant.AppMode = protocol.AclAppMode_ACL_APP_MODE_HTTP
+			grant.VisitorPays = protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF
 			grant.ExpiresMs = decision.Rule.GetExpires()
 		}
 		return decision
@@ -280,12 +290,13 @@ func (self *AclState) publishDecision(subject AclSubject, socketName string, app
 	if rules.first == nil || !rules.listens || !rules.agree {
 		return aclDeny(AclReasonNoGrant)
 	}
-	audience, ruleMode, pin, valid := aclPublishGrantFields(rules.first)
-	if ruleMode != appMode || !valid {
+	shape, valid := aclPublishGrantFields(rules.first)
+	if shape.appMode != appMode || !valid {
 		return aclDeny(AclReasonNoGrant)
 	}
 	if grant != nil {
-		grant.Audience, grant.AppMode, grant.LinkSpkiSha256 = audience, ruleMode, bytes.Clone(pin)
+		grant.Audience, grant.AppMode, grant.LinkSpkiSha256 = shape.audience, shape.appMode, bytes.Clone(shape.pin)
+		grant.OpenRoutes, grant.VisitorPays = shape.openRoutes, shape.visitorPays
 		self.publishClassRules(&resolved, socketName, host, nowMs, rules.class, false, func(rule *aclRule) {
 			grant.GrantIds = append(grant.GrantIds, bytes.Clone(rule.row.GetRuleId()))
 		})
@@ -297,11 +308,12 @@ func (self *AclState) publishDecision(subject AclSubject, socketName string, app
 // Whether an edge Find for a visitor may go on to the listeners of a tls/<port>/<host> name (§9.10, §13.5 step 4;
 // QD-852). The Find runs as autogroup:public before any listener is picked, so no subject is the visitor's to name: it
 // passes where a sidecar the state admits, under no hard deny at now, holds a publish grant for the name by the
-// agreement rule, in the mode its own rules give and whatever its audience, members, members-device, link or public.
-// Only the listener's front judges the audience and a raw link's pin, both from its own evaluation (§8.10, §13.7), so
-// this reads neither: a members visitor with no session must reach the front for §7.8's edge login, and a link's
-// token is traded there. No grant for the name refuses, and so does a name whose only grants no registration could
-// take: a publish without listen, rules that disagree, raw under members, a raw link with no pin. The system publish
+// agreement rule, in the mode its own rules give and whatever its audience, members, members-device, link, public,
+// accounts or invited. Only the listener's front judges the audience, a raw link's pin and the route modes, all from its
+// own evaluation (§8.10, §13.7), so this reads none: a visitor with no session must reach the front for §7.8's edge
+// login, and a link's token is traded there. No grant for the name refuses, and so does a name whose only grants no
+// registration could take: a publish without listen, rules that disagree, raw under members, a raw link with no pin,
+// visitors pay or open routes where §13.7 gives them no meaning, an audience this build does not name. The system publish
 // passes where a receiver holds its smtp/25/mx listen grant (§13.9). The decision carries the first such sidecar's
 // grant, in sidecar id order; each listener a Find then picks is still judged under its own sidecar (§9.6).
 //
@@ -353,7 +365,7 @@ func (self *AclState) edgeFindDecision(socketName string, memberId Id, nowMs int
 		if rules.first == nil || !rules.listens || !rules.agree {
 			continue
 		}
-		if _, _, _, valid := aclPublishGrantFields(rules.first); valid {
+		if _, valid := aclPublishGrantFields(rules.first); valid {
 			return aclAllowRule(rules.first)
 		}
 	}
@@ -409,12 +421,14 @@ func aclPublishClass(rule *aclRule, socketName string, host string, patterns boo
 	return aclPublishClassNone
 }
 
-// Whether two rules allowing publish agree on what the listener's front enforces: audience, mode and pin, each with
-// §8.4's default read for unspecified.
+// Whether two rules allowing publish agree on what the listener's front enforces: audience, mode, pin, open routes and
+// visitors-pay mode, each with §8.4's and §13.7's default read for unspecified (owner decisions 811, 812).
 func aclPublishRulesAgree(a *aclRule, b *aclRule) bool {
 	return aclPublishAudience(a.row.GetAudience()) == aclPublishAudience(b.row.GetAudience()) &&
 		aclPublishAppMode(a.row.GetAppMode()) == aclPublishAppMode(b.row.GetAppMode()) &&
-		bytes.Equal(a.row.GetLinkSpkiSha256(), b.row.GetLinkSpkiSha256())
+		bytes.Equal(a.row.GetLinkSpkiSha256(), b.row.GetLinkSpkiSha256()) &&
+		a.row.GetOpenRoutes() == b.row.GetOpenRoutes() &&
+		aclPublishVisitorPays(a.row.GetVisitorPays()) == aclPublishVisitorPays(b.row.GetVisitorPays())
 }
 
 // One class's rules as the agreement rule reads them, in rule order.
@@ -445,8 +459,8 @@ func (self *aclPublishClassRules) add(rule *aclRule) {
 // What the agreement rule (§8.4, §8.6, §13.9) gives one subject for one tls/ name, the one reading PublishGrant and
 // PublishedNames share (QD-770): the subject's rules in force allowing publish that take the host and bind the name
 // for listen, or where none does, those that take the host and bind no socket, the listen then needed from a rule of
-// the subject's own. The class's rules agree when each matches the first on audience, mode and pin; they give a grant
-// only then, which ends when the last of them does.
+// the subject's own. The class's rules agree when each matches the first on audience, mode, pin, open routes and
+// visitors-pay mode; they give a grant only then, which ends when the last of them does.
 type aclPublishRules struct {
 	// aclPublishClassBound or aclPublishClassHostOnly; aclPublishClassNone where no rule takes the name
 	class int
@@ -517,17 +531,45 @@ func (self *AclState) publicNameListenRule(resolved *aclResolved, name string, n
 	})
 }
 
-// A grant's audience, mode and pin as its first rule gives them, unspecified read as §8.4's defaults, and whether
-// §13.9 lets any registration take it: raw only under public or link, and a raw link only with its 32-byte pin.
-func aclPublishGrantFields(first *aclRule) (audience protocol.AclAudience, appMode protocol.AclAppMode, pin []byte, valid bool) {
-	audience, appMode, pin = aclPublishAudience(first.row.GetAudience()), aclPublishAppMode(first.row.GetAppMode()), first.row.GetLinkSpkiSha256()
-	if appMode == protocol.AclAppMode_ACL_APP_MODE_RAW {
+// What a publish grant gives the listener's front to enforce, as its first rule gives it.
+type aclPublishShape struct {
+	// unspecified read as members
+	audience protocol.AclAudience
+	// unspecified read as http
+	appMode protocol.AclAppMode
+	// a raw link's 32 bytes, else nil
+	pin        []byte
+	openRoutes bool
+	// unspecified read as off
+	visitorPays protocol.AclVisitorPays
+}
+
+// A grant's audience, mode, pin, open routes and visitors-pay mode as its first rule gives them, unspecified read as
+// §8.4's and §13.7's defaults, and whether any registration could take it: an audience and a visitors-pay mode this
+// build names, raw only under public or link and a raw link only with its 32-byte pin (§13.9), and visitors pay and
+// open routes only on http under an audience that signs visitors in (§13.7; owner decisions 811, 812). An audience or
+// mode a newer build adds is no grant here, the closed direction, as a reader that predates it reads it.
+func aclPublishGrantFields(first *aclRule) (shape aclPublishShape, valid bool) {
+	row := first.row
+	shape = aclPublishShape{
+		audience:    aclPublishAudience(row.GetAudience()),
+		appMode:     aclPublishAppMode(row.GetAppMode()),
+		pin:         row.GetLinkSpkiSha256(),
+		openRoutes:  row.GetOpenRoutes(),
+		visitorPays: aclPublishVisitorPays(row.GetVisitorPays()),
+	}
+	if _, known := protocol.AclAudience_name[int32(shape.audience)]; !known {
+		return shape, false
+	}
+	if shape.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW {
 		switch {
-		case audience != protocol.AclAudience_ACL_AUDIENCE_PUBLIC && audience != protocol.AclAudience_ACL_AUDIENCE_LINK:
-			return audience, appMode, pin, false
-		case audience == protocol.AclAudience_ACL_AUDIENCE_LINK && len(pin) != sha256.Size:
-			return audience, appMode, pin, false
+		case shape.audience != protocol.AclAudience_ACL_AUDIENCE_PUBLIC && shape.audience != protocol.AclAudience_ACL_AUDIENCE_LINK:
+			return shape, false
+		case shape.audience == protocol.AclAudience_ACL_AUDIENCE_LINK && len(shape.pin) != sha256.Size:
+			return shape, false
 		}
 	}
-	return audience, appMode, pin, true
+	valid = aclPublishVisitorPaysFits(shape.audience, shape.appMode, shape.visitorPays) &&
+		aclPublishOpenRoutesFits(shape.audience, shape.appMode, shape.openRoutes)
+	return shape, valid
 }

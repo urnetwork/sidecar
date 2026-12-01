@@ -22,7 +22,8 @@
 // The canonical form is RFC 8785 JCS of one JSON object per rule, with id and note left out, every list sorted, socket
 // names in clear and an ip: name as the prefix its hosts entry gives, so an unchanged rule keeps its id across saves
 // and K_sock rotations and any change of meaning makes a new one (FS-14). A grant writes allow, app_mode, audience,
-// dst, expires (ms), ip, kind "grant", link_spki_sha256 (hex), sock, src and via, each only where set; a request
+// dst, expires (ms), ip, kind "grant", link_spki_sha256 (hex), open_routes (true), sock, src, via and visitor_pays
+// (ask or required), each only where set, so a rule written before the last two keeps its id; a request
 // writes allow, approver, approvers, dst, evidence (the effective list), expires_default and max_expiry (seconds),
 // kind "request", names_harness and src.
 //
@@ -273,6 +274,10 @@ func aclGrantCanonical(grant *AclGrant) []byte {
 		object.string("audience", "link")
 	case protocol.AclAudience_ACL_AUDIENCE_PUBLIC:
 		object.string("audience", "public")
+	case protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS:
+		object.string("audience", "accounts")
+	case protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		object.string("audience", "invited")
 	}
 	// an ssh grant's check period, in seconds (DESIGN-COMPUTE §16.2), where it names one
 	if grant.Ssh != nil && grant.Ssh.Check != 0 {
@@ -289,6 +294,10 @@ func aclGrantCanonical(grant *AclGrant) []byte {
 	if grant.LinkSpkiSha256 != nil {
 		object.string("link_spki_sha256", hex.EncodeToString(grant.LinkSpkiSha256))
 	}
+	// a publish's open routes (§13.7; owner decision 811), where it opens them
+	if grant.OpenRoutes {
+		object.boolean("open_routes", true)
+	}
 	// a compute:enclave rule's shapes (DESIGN-COMPUTE §16.2), where it names them
 	if grant.Shapes != nil {
 		object.strings("shapes", aclSortedTexts(grant.Shapes, func(shape string) string { return shape }))
@@ -303,6 +312,15 @@ func aclGrantCanonical(grant *AclGrant) []byte {
 	}
 	if grant.Via != nil {
 		object.strings("via", aclSortedTexts(grant.Via, AclSelector.String))
+	}
+	// a publish's visitors-pay mode (§13.7; owner decisions 812, 813) other than off; a mode the parse never gives is
+	// written as its number, so the form still names every value apart
+	if visitorPays := aclPublishVisitorPays(grant.VisitorPays); visitorPays != protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF {
+		word := aclVisitorPaysWord(visitorPays)
+		if word == "" {
+			word = strconv.FormatInt(int64(visitorPays), 10)
+		}
+		object.string("visitor_pays", word)
 	}
 	return object.encode()
 }

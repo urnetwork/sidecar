@@ -884,6 +884,9 @@ func (self *aclCompiler) compileGrant(ruleId Id, grant *AclGrant) (*protocol.Acl
 		Audience:       grant.Audience,
 		AppMode:        grant.AppMode,
 		LinkSpkiSha256: bytes.Clone(grant.LinkSpkiSha256),
+		// a publish's sign-in fields, which §13.9's api-7 shows as it shows the audience (owner decisions 811, 812)
+		OpenRoutes:  grant.OpenRoutes,
+		VisitorPays: grant.VisitorPays,
 	}
 	if !grant.Expires.IsZero() {
 		rule.Expires = grant.Expires.UnixMilli()

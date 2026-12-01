@@ -8,7 +8,7 @@
 // keeps the last of two keys, takes "Src" for "src" and passes bad UTF-8, so the document is read token
 // by token against the schema here, after a whole-document syntax check.
 //
-// Decoding is total and bounded. A source past aclPolicySourceMaxByteCount is refused before any work,
+// Decoding is total and bounded. A source past AclPolicySettings.SourceMaxByteCount is refused before any work,
 // aclStandardizeHujson refuses one nested deeper than the schema goes before encoding/json can recurse
 // into it, and the reader holds no generic value, so it builds only what the schema names, a fixed
 // multiple of the source.
@@ -42,16 +42,28 @@ import (
 // What ParseAclPolicy refuses wraps this, so a caller can tell a bad document from anything else.
 var ErrAclPolicyInvalid = errors.New("invalid acl policy")
 
-// The most source a document may hold, §8.8's bound on what it compiles to, since a head's source and
-// rows sit in one config repo. A format value and not a setting: every reader must refuse the same
-// heads, or their rows diverge.
-const aclPolicySourceMaxByteCount = 4 * 1024 * 1024
+// The document format's limit and the defaults every reader applies alike (§8.5, §8.6, §8.8; QD-702): the format's
+// values, so changing one is a format change no reader makes alone, since every reader must refuse the same heads and
+// read the same rules, or their rows diverge. The package-level parse reads DefaultAclPolicySettings(); threading each
+// caller's own instance through it is the review phase's settings sweep (QD-706).
+type AclPolicySettings struct {
+	// The most source a document may hold: 4 MiB, §8.8's bound on what it compiles to, since a head's source and rows
+	// sit in one config repo.
+	SourceMaxByteCount int
+	// The document's expiresDefault where it writes none: 1 h (§8.5).
+	ExpiresDefault time.Duration
+	// A requests rule's maxExpiry where it writes none: 30 days (§8.6).
+	MaxExpiryDefault time.Duration
+}
 
-// The defaults every reader applies alike (§8.5, §8.6).
-const (
-	aclExpiresDefault   = 1 * time.Hour
-	aclMaxExpiryDefault = 30 * 24 * time.Hour
-)
+// The format's values. A fresh value each call.
+func DefaultAclPolicySettings() *AclPolicySettings {
+	return &AclPolicySettings{
+		SourceMaxByteCount: 4 * 1024 * 1024,
+		ExpiresDefault:     1 * time.Hour,
+		MaxExpiryDefault:   30 * 24 * time.Hour,
+	}
+}
 
 // A SHA-256 pin's length (§13.7).
 const aclSpkiSha256ByteCount = 32
@@ -155,6 +167,12 @@ type AclGrant struct {
 	AppMode protocol.AclAppMode
 	// The 32 bytes a raw link's grant pins (§13.7). Nil for none.
 	LinkSpkiSha256 []byte
+	// A publish's: some route of its endpoint's table is optional or public (§13.7; owner decision 811). False, as in
+	// protocol, whether written or not.
+	OpenRoutes bool
+	// A publish's visitors-pay mode (§13.7; owner decisions 812, 813). Zero, as in protocol, is off, whether written or
+	// not, so the parse never gives AclVisitorPays_ACL_VISITOR_PAYS_OFF.
+	VisitorPays protocol.AclVisitorPays
 	// Member-chosen text for people. It stays on devices.
 	Note string
 	// An ssh grant's users and check period (DESIGN-COMPUTE §16.2, §12.5), nil for any other grant. They stay on
@@ -164,8 +182,8 @@ type AclGrant struct {
 	Shapes []string
 }
 
-// One requests rule (§8.5, §8.6): what a subject may ask for, and who answers. Unlike a grant it holds
-// no ip, via, sock, audience, app_mode, link_spki_sha256 or expires, and those keys are refused here:
+// One requests rule (§8.5, §8.6): what a subject may ask for, and who answers. Unlike a grant it holds no ip, via,
+// sock, audience, app_mode, link_spki_sha256, open_routes, visitor_pays or expires, and those keys are refused here:
 // AclRequestRule has no place for them, so a rule's narrowing would reach no row and a gate would
 // honor the wider rule. They are the filed request's own (§13.10; question
 // acl-policy-request-rule-fields).
@@ -226,7 +244,8 @@ func aclPolicyRefusal(reason string) error {
 // Turns one document into its typed form. nil and an error wrapping ErrAclPolicyInvalid for anything
 // it refuses. source stays as it was.
 func ParseAclPolicy(source []byte) (*AclPolicy, error) {
-	if aclPolicySourceMaxByteCount < len(source) {
+	settings := DefaultAclPolicySettings()
+	if settings.SourceMaxByteCount < len(source) {
 		return nil, aclPolicyRefusal("the source is too large")
 	}
 	standard, err := aclStandardizeHujson(source)
@@ -245,7 +264,7 @@ func ParseAclPolicy(source []byte) (*AclPolicy, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(standard))
 	decoder.UseNumber()
-	reader := &aclPolicyReader{source: source, decoder: decoder}
+	reader := &aclPolicyReader{source: source, decoder: decoder, settings: settings}
 	policy := &AclPolicy{}
 	if err := reader.readPolicy(policy); err != nil {
 		return nil, err
@@ -254,7 +273,7 @@ func ParseAclPolicy(source []byte) (*AclPolicy, error) {
 		return nil, err
 	}
 	if policy.ExpiresDefault == 0 {
-		policy.ExpiresDefault = aclExpiresDefault
+		policy.ExpiresDefault = settings.ExpiresDefault
 	}
 	if policy.EvidenceDefault == nil {
 		policy.EvidenceDefault = []AclEvidence{AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness}
@@ -321,6 +340,8 @@ type aclPolicyReader struct {
 	source  []byte
 	decoder *json.Decoder
 	frames  []aclPolicyFrame
+	// the format's defaults
+	settings *AclPolicySettings
 }
 
 // A refusal at the current place: where in the source, and which field.
@@ -856,9 +877,30 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 						return protocol.AclAudience_ACL_AUDIENCE_LINK, nil
 					case "public":
 						return protocol.AclAudience_ACL_AUDIENCE_PUBLIC, nil
+					case "accounts":
+						// owner decision 811's two
+						return protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, nil
+					case "invited":
+						return protocol.AclAudience_ACL_AUDIENCE_INVITED, nil
 					}
 					return 0, aclPolicyRefusal("an unknown audience")
 				})
+				return err
+			}
+		case "open_routes":
+			// false, the default, reads as left out
+			return func() error {
+				openRoutes, err := self.readBool()
+				if err != nil {
+					return err
+				}
+				grant.OpenRoutes = *openRoutes
+				return nil
+			}
+		case "visitor_pays":
+			// off, the default, reads as zero whether written or left out, as members does above
+			return func() (err error) {
+				grant.VisitorPays, err = aclPolicyRead(self, parseAclVisitorPays)
 				return err
 			}
 		case "app_mode":
@@ -978,7 +1020,7 @@ func (self *aclPolicyReader) readRequest() (AclRequest, error) {
 		request.Approvers = 1
 	}
 	if request.MaxExpiry == 0 {
-		request.MaxExpiry = aclMaxExpiryDefault
+		request.MaxExpiry = self.settings.MaxExpiryDefault
 	}
 	return request, nil
 }
@@ -1124,6 +1166,97 @@ func parseAclEvidence(text string) (AclEvidence, error) {
 		return evidence, nil
 	}
 	return "", aclPolicyRefusal("an unknown evidence channel")
+}
+
+// A grant's visitor_pays as a document writes it (§13.7; owner decisions 812, 813): off, the default, reads as zero,
+// as members and http do, so writing it out changes no value.
+func parseAclVisitorPays(text string) (protocol.AclVisitorPays, error) {
+	switch text {
+	case "off":
+		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED, nil
+	case "ask":
+		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, nil
+	case "required":
+		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED, nil
+	}
+	return 0, aclPolicyRefusal("an unknown visitor_pays")
+}
+
+// The word a document writes a visitors-pay mode as: off for unspecified and off, "" for a mode this build does not
+// name.
+func aclVisitorPaysWord(visitorPays protocol.AclVisitorPays) string {
+	switch visitorPays {
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF:
+		return "off"
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK:
+		return "ask"
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED:
+		return "required"
+	}
+	return ""
+}
+
+// A visitors-pay mode with unspecified read as off, §13.7's default, so two rules that say off alike compare equal.
+// A mode this build does not name stays as it is, so it matches only itself.
+func aclPublishVisitorPays(visitorPays protocol.AclVisitorPays) protocol.AclVisitorPays {
+	if visitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED {
+		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF
+	}
+	return visitorPays
+}
+
+// Whether an audience signs its visitors in, so the endpoint's route modes and visitors pay apply under it (§13.7;
+// owner decision 811): members, the default, members-device, accounts and invited. link and public keep their single
+// rule, and an audience this build does not name signs in no one it could check.
+func aclPublishAudienceSignsIn(audience protocol.AclAudience) bool {
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_UNSPECIFIED, protocol.AclAudience_ACL_AUDIENCE_MEMBERS,
+		protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS,
+		protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return true
+	}
+	return false
+}
+
+// Whether a publish's visitors-pay mode fits its audience and mode (§13.7; owner decisions 812, 813): off fits
+// anything, and ask and required only an http endpoint whose audience signs visitors in, since only a signed-in
+// visitor consents to accept_charge and only the HTTP front binds a charge. A mode this build does not name fits
+// nothing, the closed direction.
+func aclPublishVisitorPaysFits(audience protocol.AclAudience, appMode protocol.AclAppMode, visitorPays protocol.AclVisitorPays) bool {
+	switch visitorPays {
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF:
+		return true
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED:
+		http := appMode == protocol.AclAppMode_ACL_APP_MODE_UNSPECIFIED || appMode == protocol.AclAppMode_ACL_APP_MODE_HTTP
+		return http && aclPublishAudienceSignsIn(audience)
+	}
+	return false
+}
+
+// Whether a publish's open_routes fits its audience and mode (§13.7; owner decision 811): routes apply only on an
+// http endpoint whose audience signs visitors in, so open routes under link or public, or raw, mean nothing a front
+// could enforce.
+func aclPublishOpenRoutesFits(audience protocol.AclAudience, appMode protocol.AclAppMode, openRoutes bool) bool {
+	http := appMode == protocol.AclAppMode_ACL_APP_MODE_UNSPECIFIED || appMode == protocol.AclAppMode_ACL_APP_MODE_HTTP
+	return !openRoutes || (http && aclPublishAudienceSignsIn(audience))
+}
+
+// Whether a publish admits visitors no member or invite list names, so §8.6's admin clause holds it as it holds
+// public (the owner's answer to tls-signin-plan-open-publish-approval, QD-1506): public and accounts, which any
+// URnetwork account, free to make, signs into, and any publish with open routes, some route of which needs no sign-in
+// at all. invited stays as members: it admits only the accounts the publisher listed. An audience this build does not
+// name reaches anyone, the closed direction.
+func aclPublishReachesAnyone(audience protocol.AclAudience, openRoutes bool) bool {
+	if openRoutes {
+		return true
+	}
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_UNSPECIFIED, protocol.AclAudience_ACL_AUDIENCE_MEMBERS,
+		protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE, protocol.AclAudience_ACL_AUDIENCE_LINK,
+		protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return false
+	}
+	return true
 }
 
 // expiresDefault and maxExpiry: a positive count of minutes, hours or days, as §8.5 writes 24h and 7d.

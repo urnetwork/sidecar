@@ -666,12 +666,12 @@ func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 			},
 			err: ErrRecordStoredInvalid,
 		},
-		"action version 6": {
+		"action version 7": {
 			change: func(request *protocol.ApprovalRequest) {
-				// 2 is known from M10 (RECORD-M10-03) and 5 from M12a (CACL-M12-01), so 6 stands for a version this
-				// build does not know
+				// 2 is known from M10 (RECORD-M10-03), 5 from M12a (CACL-M12-01) and 6 with §13.17's v1 (QD-1510), so
+				// 7 stands for a version this build does not know
 				action := testRecordDnsAction()
-				action.Version = 6
+				action.Version = 7
 				request.CanonicalAction = testRecordStored(t, action)
 				payloadSha256 := ApprovalPayloadSha256(request.CanonicalAction)
 				actionId := ApprovalActionId(Id(request.ApprovalId), request.CanonicalAction)

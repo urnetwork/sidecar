@@ -20,8 +20,9 @@
 // versions, is withheld (ErrAgentCardWithheld), never judged from part of it.
 //
 // The taken version's push provenance rides with the card (AgentCardRead.Provenance): what §20.6's stubs judge its
-// text's trust by (SKILL-M11-03). An enclave's agents' cards, whose writer is an incarnation carrying the enclave's
-// tags, wait for the enclaves feature (M14): such a writer is no member device here, so its versions are passed over.
+// text's trust by (SKILL-M11-03). An enclave's agents' cards are held to any incarnation of that enclave, the one that
+// wrote a version revoked since or not, and a new incarnation's takeover of a card is taken as its agent's own
+// (agents_enclave.go, SKILL-M14-01); before the enclaves feature no sidecar is an incarnation, so none reads so.
 //
 // On the compute legs. Package-level functions are safe for concurrent use.
 
@@ -55,6 +56,17 @@ type AgentsAuthority interface {
 	MemberAgentRepoLabeled(memberId Id, repoId Id, labelMac []byte) bool
 	// Whether the network's agent_repos feature is on (ConfigState.AuthFeatureOn).
 	AgentReposOn() bool
+	// Whether depositorId may deposit into repoId at now: a deposit or write right the policy gives it there, write
+	// implying deposit (DESIGN-COMPUTE §16.2's agent row: the implicit document's rule in a personal network, a Team's
+	// rules, a tagged subject only where a rule names it, QD-1323, QD-1433). What an ingest judges each depositor by
+	// (agents_deposit.go).
+	DepositAllowed(repoId Id, depositorId Id, now time.Time) bool
+	// The network's Team inbox (AclState.TeamInbox), false for none, which a personal network never has.
+	TeamInbox() (Id, bool)
+	// The enclave whose incarnation sidecarId is (agents_enclave.go): an agents' enclave's, capability bit 3, sponsored
+	// by a member, its tags its identity across incarnations, revoked or not; false for any other sidecar and before
+	// the network's enclaves feature, so nothing reads as an enclave's until its admission does.
+	EnclaveOf(sidecarId Id) (*AgentsEnclave, bool)
 }
 
 // The judgments at one ConfigState.
@@ -112,6 +124,25 @@ func (self *agentsStateAuthority) AgentReposOn() bool {
 	return self.state.AuthFeatureOn(AuthFeatureAgentRepos)
 }
 
+// The policy's deposit or write right for the depositor on the repo at now.
+func (self *agentsStateAuthority) DepositAllowed(repoId Id, depositorId Id, now time.Time) bool {
+	rights := self.acl.EvsAccess(AclSidecarSubject(depositorId), repoId, AclTokenAudienceEvs, now).Rights
+	return rights.Has(AclEvsDeposit) || rights.Has(AclEvsWrite)
+}
+
+// The standing general repo marked team.
+func (self *agentsStateAuthority) TeamInbox() (Id, bool) {
+	return self.acl.TeamInbox()
+}
+
+// The enclave sidecarId's admission names, from its row (agents_enclave.go's agentsEnclaveOfRow).
+func (self *agentsStateAuthority) EnclaveOf(sidecarId Id) (*AgentsEnclave, bool) {
+	if !self.state.AuthFeatureOn(AuthFeatureEnclaves) {
+		return nil, false
+	}
+	return agentsEnclaveOfSidecar(self.state.Sidecar(sidecarId))
+}
+
 // What an agents repo's reader calls: EvsRepo's, which the tests fake.
 type AgentsRepoAccess interface {
 	// A path's versions, newest first.
@@ -165,6 +196,10 @@ func (self *agentCardBuffer) Write(data []byte) (int, error) {
 func agentCardWriter(authority AgentsAuthority, memberId Id, card *AgentCard, signer Id) bool {
 	if card.Person() {
 		return card.MemberId == memberId && authority.UntaggedConsented(signer, memberId)
+	}
+	if agentsEnclaveWriterCheck(authority, memberId, card, signer) {
+		// an incarnation of the member's own enclave card's sidecar is one of (agents_enclave.go)
+		return true
 	}
 	if signer != card.SidecarId {
 		return false
@@ -228,6 +263,9 @@ func agentsReaderCheck(ctx context.Context, repo AgentsRepoAccess, authority Age
 		case agentCardSameAgent(current, card):
 			taken = agentCardWriter(authority, memberId, current, signer) ||
 				(agentCardRetiredOnly(current, card) && authority.UntaggedConsented(signer, memberId))
+		case agentsEnclaveTakeover(authority, memberId, current, card, signer):
+			// a new incarnation of the enclave takes over its agent's card (§11.7's step 8)
+			taken = true
 		case current.IsRetired():
 			// another agent takes the name once the card it replaces has been retired NameReuseAfter
 			taken = !version.Time.Before(current.Retired.Add(settings.NameReuseAfter)) && agentCardWriter(authority, memberId, card, signer)

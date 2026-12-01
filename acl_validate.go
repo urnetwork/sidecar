@@ -21,6 +21,9 @@
 //	publishes     a standing publish outside a Pro or Team document (§8.5); a publish request past the tier's
 //	              publish expiry (§13.9: 7 days on Community)
 //	raw           app_mode raw outside audience public and link, and a raw link without link_spki_sha256 (§13.7)
+//	sign-in       visitor_pays other than off unless the app mode is http and the audience members, members-device,
+//	              accounts or invited, and open_routes under link, public or raw, where no route mode applies (§13.7;
+//	              owner decisions 811, 812)
 //	network:      one the injected resolver does not resolve, label or alias, to resolve's id, never a legacy name
 //	              (D-DNS-2); with no resolver, before §12's labels, every network: but the shares wildcard
 //	tier          group:, network: and two approvers where the tier's acl_* keys turn them off
@@ -226,6 +229,12 @@ func (self *aclValidator) grant(rule string, grant *AclGrant) {
 		default:
 			self.refuse(rule, "app_mode", "raw outside audience public and link (§13.7)")
 		}
+	}
+	if !aclPublishVisitorPaysFits(grant.Audience, grant.AppMode, grant.VisitorPays) {
+		self.refuse(rule, "visitor_pays", "visitors pay only on an http endpoint whose audience signs them in (§13.7)")
+	}
+	if !aclPublishOpenRoutesFits(grant.Audience, grant.AppMode, grant.OpenRoutes) {
+		self.refuse(rule, "open_routes", "open routes under link, public or raw, where no route mode applies (§13.7)")
 	}
 	if grant.Sock != nil {
 		self.resource(rule, "sock", *grant.Sock, []protocol.AclAction{protocol.AclAction_ACL_ACTION_LISTEN})

@@ -71,6 +71,13 @@
 // AutoVerdictBody.reason and .rules and CanonicalAction field 70's rules carry as uint32s, in the order the design
 // lists them, 0 unspecified (compute-plan-safe-enum-numbers, QD-1371), which design_unfenced_test.go writes. The entry
 // travels only sealed, holding hashes and scores, never a text an input held, so it adds no server-visible field.
+//
+// Sign-in at the TLS edge (owner decisions 811 to 813; tls-signin-grants): CanonicalAction's open_routes = 120 and
+// visitor_pays = 121, a publish's alone, the next free after DESIGN-COMPUTE.md's 90 to 119 for kinds 28 and 29, and
+// version 6, which a publish setting either takes, so an approver that cannot render either refuses it whole
+// (D-MCP-17), as the owner's answer to tls-signin-plan-wire-numbers gives them (QD-1510). A publish setting neither
+// keeps its version. design_unfenced_test.go writes both fields until a design-records fold fences them in §16.8; a
+// GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7).
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -131,7 +138,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // 10, 11, 14, 26, 29 and 38; 4 for a dial or route grant, in fields 8,
                                             // 10, 11, 28, 29 and 38, a share's also 40; 5 for DESIGN-COMPUTE.md's
                                             // kinds 19 to 26, in fields 3, 5, 29, 38, 39 and 42 to 70, and for kind
-                                            // 5 with field 49 (§16.3); approvers that do not know a version refuse it
+                                            // 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
+                                            // (QD-1510); approvers that do not know a version refuse it
   bool scope = 13;                          // a multi-use template (16.6)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
                                                         // evs_delete; mail_alias_delete's mailcfg record (16.6)
@@ -200,6 +208,10 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   reserved 71 to 79;
   SupportFields support = 80;               // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
   reserved 81 to 89;                        // kind 27's
+  // A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
+  // setting either takes: unset reads as false and as off.
+  bool open_routes = 120;                   // tls_publish: some route of the endpoint's table is optional or public
+  uint32 visitor_pays = 121;                // tls_publish: AclVisitorPays' off, ask or required
 }
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 message EnclaveFields {

@@ -21,8 +21,11 @@
 // NewTlsFrontConfigPolicy is the production policy, over the verified ConfigState: a grant is the set of this
 // sidecar's publish rules that take the host and the endpoint's tls/ name for listen, or where none does, those that
 // take the host and bind no socket at all, never one binding another port's name; rules that disagree on audience,
-// mode or pin give none, the closed direction. ACL-M5-01's AclState.PublishGrant is meant to answer the same; until
-// it lands this reads the rules itself.
+// mode, pin, open routes or visitors-pay mode give none, the closed direction, and so does a grant whose audience or
+// visitors-pay mode this build does not name, or whose visitors pay or open routes §13.7 gives no meaning under its
+// audience and mode (owner decisions 811, 812). ACL-M5-01's AclState.PublishGrant is meant to answer the same; until
+// it lands this reads the rules itself. The accounts and invited audiences are read here and, until the front signs
+// their visitors in (tls-signin-front), every request under them is refused, the closed direction.
 //
 // Each check sits between barriers, tls.front_audience.before and .after, keyed by the connection's id. Safe for
 // concurrent use.
@@ -46,17 +49,22 @@ const (
 	tlsSystemPublishListen = "smtp/25/mx"
 )
 
-// One endpoint's publish grant as this device's evaluation holds it (§8.4): the audience, mode and pin the front
-// enforces. A copy, which the caller may keep.
+// One endpoint's publish grant as this device's evaluation holds it (§8.4): the audience, mode, pin, open routes and
+// visitors-pay mode the front enforces. A copy, which the caller may keep.
 type TlsPublishGrant struct {
 	// The rule_ids of the rules that grant it, one but where several agree. A link token names one.
 	GrantIds [][]byte
-	// members, members-device, link or public; unspecified reads as members and is never answered.
+	// members, members-device, link, public, accounts or invited; unspecified reads as members and is never answered.
 	Audience protocol.AclAudience
 	// http or raw; unspecified reads as http and is never answered.
 	AppMode protocol.AclAppMode
 	// A raw link's pin, 32 bytes, else nil.
 	LinkSpkiSha256 []byte
+	// Whether some route of the endpoint's table is optional or public (§13.7; owner decision 811). Without it every
+	// route is required, whatever the table says.
+	OpenRoutes bool
+	// off, ask or required (§13.7; owner decisions 812, 813); unspecified reads as off and is never answered.
+	VisitorPays protocol.AclVisitorPays
 	// When the last of the rules ends; zero for none.
 	Expires time.Time
 	// The config version the grant was read at, ConfigState.Pin's; 0 where the policy does not say.
@@ -178,7 +186,7 @@ func (self *tlsFrontConfigPolicy) IdentityKey(sidecarId Id) []byte {
 }
 
 // The grant subject holds to publish host under name at now, by rule grantId alone when it is not nil: see the file
-// header. The system publish stands on the receiver's smtp/25/mx listen grant, public and http (§13.9).
+// header. The system publish stands on the receiver's smtp/25/mx listen grant, public, http and off (§13.9).
 func tlsPublishGrantOf(state *AclState, subject AclSubject, name string, host string, grantId []byte, now time.Time) *TlsPublishGrant {
 	if state == nil || host == "" {
 		return nil
@@ -189,9 +197,10 @@ func tlsPublishGrantOf(state *AclState, subject AclSubject, name string, host st
 			return nil
 		}
 		grant := &TlsPublishGrant{
-			GrantIds: [][]byte{bytes.Clone(decision.Rule.GetRuleId())},
-			Audience: protocol.AclAudience_ACL_AUDIENCE_PUBLIC,
-			AppMode:  protocol.AclAppMode_ACL_APP_MODE_HTTP,
+			GrantIds:    [][]byte{bytes.Clone(decision.Rule.GetRuleId())},
+			Audience:    protocol.AclAudience_ACL_AUDIENCE_PUBLIC,
+			AppMode:     protocol.AclAppMode_ACL_APP_MODE_HTTP,
+			VisitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF,
 		}
 		if expires := decision.Rule.GetExpires(); expires != 0 {
 			grant.Expires = time.UnixMilli(expires)
@@ -242,12 +251,21 @@ func tlsPublishGrantOf(state *AclState, subject AclSubject, name string, host st
 		Audience:       tlsGrantAudience(rules[0].row.GetAudience()),
 		AppMode:        tlsGrantAppMode(rules[0].row.GetAppMode()),
 		LinkSpkiSha256: bytes.Clone(rules[0].row.GetLinkSpkiSha256()),
+		OpenRoutes:     rules[0].row.GetOpenRoutes(),
+		VisitorPays:    aclPublishVisitorPays(rules[0].row.GetVisitorPays()),
+	}
+	if _, known := protocol.AclAudience_name[int32(grant.Audience)]; !known ||
+		!aclPublishVisitorPaysFits(grant.Audience, grant.AppMode, grant.VisitorPays) ||
+		!aclPublishOpenRoutesFits(grant.Audience, grant.AppMode, grant.OpenRoutes) {
+		// an audience or visitors-pay mode a newer build adds, or sign-in fields where they mean nothing: no grant
+		return nil
 	}
 	unbounded := false
 	for _, rule := range rules {
 		if tlsGrantAudience(rule.row.GetAudience()) != grant.Audience || tlsGrantAppMode(rule.row.GetAppMode()) != grant.AppMode ||
-			!bytes.Equal(rule.row.GetLinkSpkiSha256(), grant.LinkSpkiSha256) {
-			// rules that disagree leave the front no audience to enforce, so none passes
+			!bytes.Equal(rule.row.GetLinkSpkiSha256(), grant.LinkSpkiSha256) || rule.row.GetOpenRoutes() != grant.OpenRoutes ||
+			aclPublishVisitorPays(rule.row.GetVisitorPays()) != grant.VisitorPays {
+			// rules that disagree leave the front no audience, routes or payer to enforce, so none passes
 			return nil
 		}
 		grant.GrantIds = append(grant.GrantIds, bytes.Clone(rule.row.GetRuleId()))

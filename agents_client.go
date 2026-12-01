@@ -202,13 +202,15 @@ func (self *Sidecar) AgentRevoked(agentId Id) (bool, error) {
 	return sidecarAgentRevoked(secrets, agentId)
 }
 
-// What one call reads at: this sidecar, the judgments, its member and the member's agents repo.
+// What one call reads at: this sidecar, the judgments, its member, the member's agents repo and the network's Team
+// inbox, zero where none stands.
 type agentsPlace struct {
 	sidecarId    Id
 	authority    AgentsAuthority
 	memberId     Id
 	agentsRepoId Id
 	agentsRepo   AgentsRepoAccess
+	teamInboxId  Id
 }
 
 // The place a call reads at: ErrAgentReposOff while the feature is off, ErrAgentsUnavailable before a state, an
@@ -238,6 +240,9 @@ func (self *AgentsClient) place() (*agentsPlace, error) {
 	if agentsRepoId, found := authority.AgentsRepo(memberId); found {
 		place.agentsRepoId = agentsRepoId
 		place.agentsRepo = self.args.Repo(agentsRepoId)
+	}
+	if teamInboxId, found := authority.TeamInbox(); found {
+		place.teamInboxId = teamInboxId
 	}
 	return place, nil
 }

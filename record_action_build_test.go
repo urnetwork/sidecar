@@ -225,7 +225,8 @@ func TestFieldOutsideKindRefused(t *testing.T) {
 		fields := message.Descriptor().Fields()
 		for i := 0; i < fields.Len(); i += 1 {
 			field := fields.Get(i)
-			if row.allows(field.Number(), row.Versions[0]) {
+			// a publish's version-6 fields are its row's, at the version the builder picks for them (TestTlsSignIn*)
+			if row.allows(field.Number(), row.Versions[0]) || slices.Contains(row.Version6, field.Number()) {
 				continue
 			}
 			widened := proto.Clone(action).(*protocol.CanonicalAction)
@@ -706,9 +707,9 @@ func TestServerPathsHoldToTheirColumns(t *testing.T) {
 // The descriptor lint: every field CanonicalAction declares is claimed by a row or by every action, so a field
 // record.proto adds cannot go unbuilt or unrefused; local_port, weight, alpn and socket_name are gone from it, their
 // numbers reserved, and are ApprovalRequest's 14, 15, 16 and 17, which a row's request column names (QD-740, QD-772),
-// a row requiring only what its column names; field 37 is filled only at version 2, field 49 only at version 5, and
-// field 38 only at the versions that seal a detail, 3 and 4 always and 5 on kinds 19 and 21 (DESIGN-COMPUTE §16.3); and
-// every row's fields exist.
+// a row requiring only what its column names; field 37 is filled only at version 2, field 49 only at version 5,
+// fields 120 and 121 only at version 6, a publish's alone (QD-1510), and field 38 only at the versions that seal a
+// detail, 3 and 4 always and 5 on kinds 19 and 21 (DESIGN-COMPUTE §16.3); and every row's fields exist.
 func TestKindTableCoversTheDescriptor(t *testing.T) {
 	descriptor := (&protocol.CanonicalAction{}).ProtoReflect().Descriptor()
 	fields := descriptor.Fields()
@@ -734,7 +735,7 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 		}
 	}
 	for _, row := range canonicalActionKindRows {
-		for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Server, row.TemplateRequired) {
+		for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Server, row.TemplateRequired) {
 			if fields.ByNumber(number) == nil {
 				t.Errorf("kind %d names field %d, which CanonicalAction lacks", row.Kind, number)
 			}
@@ -765,8 +766,13 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 		if 0 < len(row.Version5) && !slices.Contains(row.Versions, canonicalActionVersionCompute) {
 			t.Errorf("kind %d has version-5 fields and no version 5", row.Kind)
 		}
+		// version 6 is a publish's alone, which takes it only with its fields (QD-1510)
+		if (0 < len(row.Version6)) != slices.Contains(row.Versions, canonicalActionVersionTlsSignIn) ||
+			(0 < len(row.Version6) && row.Kind != SidecarActionPublish) {
+			t.Errorf("kind %d has version-6 fields %v and versions %v", row.Kind, row.Version6, row.Versions)
+		}
 		for _, number := range slices.Concat(row.Server, row.TemplateRequired) {
-			if !row.allows(number, row.Versions[0]) && !slices.Contains(row.Version2, number) {
+			if !row.allows(number, row.Versions[0]) && !slices.Contains(row.Version2, number) && !slices.Contains(row.Version6, number) {
 				t.Errorf("kind %d lets a server see, or has a template fill, field %d, which it never fills", row.Kind, number)
 			}
 		}
@@ -794,5 +800,213 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 	}
 	if !slices.IsSorted(kinds) || len(slices.Compact(slices.Clone(kinds))) != len(kinds) {
 		t.Errorf("rows out of order or repeated: %v", kinds)
+	}
+}
+
+// An http publish under accounts, its grant's fields filled and neither sign-in field set.
+func testSignInPublishAction() *protocol.CanonicalAction {
+	return &protocol.CanonicalAction{
+		Kind: uint32(SidecarActionPublish), Host: "shop.example", Port: 443,
+		Audience: uint32(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS), AppMode: uint32(protocol.AclAppMode_ACL_APP_MODE_HTTP),
+		ExpiresMillis: 1762387200000, GrantDst: []string{"dns:shop.example", "sock:tls/443/shop.example"},
+		GrantAllow: []string{"publish", "listen"}, RuleId: bytes.Repeat([]byte{0x46}, 16), Subject: bytes.Repeat([]byte{0x47}, 16),
+	}
+}
+
+// A publish setting open_routes or visitor_pays builds at version 6 whoever builds it, and one setting neither keeps
+// version 1 (QD-1510). At version 6 it round-trips through every parser, carries both fields to a server path, and is
+// refused whole by a reader that knows no version 6, as an approver built before it refuses it rather than render a
+// card without them; asked at version 1 the builder refuses it.
+func TestTlsSignInPublishBuildsAtVersion6(t *testing.T) {
+	plain := buildTestAction(t, testSignInPublishAction())
+	if plain.Action.GetVersion() != 1 {
+		t.Errorf("a publish setting neither builds at version %d", plain.Action.GetVersion())
+	}
+	before := []uint32{1, canonicalActionVersionVersioning, canonicalActionVersionAccessRequest, canonicalActionVersionSealedGrant,
+		canonicalActionVersionCompute}
+	sets := map[string]func(action *protocol.CanonicalAction){
+		"open_routes": func(action *protocol.CanonicalAction) { action.OpenRoutes = true },
+		"visitor_pays": func(action *protocol.CanonicalAction) {
+			action.VisitorPays = uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED)
+		},
+		"both": func(action *protocol.CanonicalAction) {
+			action.OpenRoutes = true
+			action.VisitorPays = uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK)
+		},
+		"visitor_pays off, written": func(action *protocol.CanonicalAction) {
+			action.VisitorPays = uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF)
+		},
+	}
+	for name, set := range sets {
+		action := testSignInPublishAction()
+		set(action)
+		stored, err := NewCanonicalAction(action)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if stored.Action.GetVersion() != canonicalActionVersionTlsSignIn || action.GetVersion() != 0 {
+			t.Errorf("%s: built at version %d, the caller's at %d", name, stored.Action.GetVersion(), action.GetVersion())
+		}
+		parsed, err := ParseStoredCanonicalAction(stored.Bytes)
+		if err != nil || parsed.Action.GetOpenRoutes() != action.GetOpenRoutes() || parsed.Action.GetVisitorPays() != action.GetVisitorPays() {
+			t.Errorf("%s: parses as %v (%v)", name, parsed, err)
+		}
+		if err := CheckCanonicalActionForServer(stored); err != nil {
+			t.Errorf("%s: a server path refuses it: %v", name, err)
+		}
+		if _, err := parseStoredCanonicalAction(stored.Bytes, testRecordVersionsKnown(before...)); !errors.Is(err, ErrCanonicalActionVersionUnknown) {
+			t.Errorf("%s: a reader that knows versions 1 to 5 answers %v", name, err)
+		}
+		if _, err := newCanonicalAction(action, testRecordVersionsKnown(before...)); !errors.Is(err, ErrCanonicalActionVersionUnknown) {
+			t.Errorf("%s: a builder that knows versions 1 to 5 answers %v", name, err)
+		}
+		atOne := proto.Clone(action).(*protocol.CanonicalAction)
+		atOne.Version = 1
+		if _, err := NewCanonicalAction(atOne); !errors.Is(err, ErrCanonicalActionInvalid) {
+			t.Errorf("%s at version 1: %v", name, err)
+		}
+		if bytes.Equal(stored.Bytes, plain.Bytes) {
+			t.Errorf("%s: the action's bytes are the plain publish's", name)
+		}
+	}
+}
+
+// What every parser refuses of version 6 and its fields, each from bytes no builder would write: either field at
+// another version, version 6 on another kind, setting neither, holding a field outside the publish row, a visitors-pay
+// mode acl.proto does not name, and either field where §13.7 gives it no meaning (visitors pay on link, public or raw,
+// open routes under link or public or raw), as the policy check refuses a grant's.
+func TestTlsSignInPublishRefusals(t *testing.T) {
+	link, public := uint32(protocol.AclAudience_ACL_AUDIENCE_LINK), uint32(protocol.AclAudience_ACL_AUDIENCE_PUBLIC)
+	raw := uint32(protocol.AclAppMode_ACL_APP_MODE_RAW)
+	ask := uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK)
+	cases := map[string]func(action *protocol.CanonicalAction){
+		"open_routes at version 1":  func(action *protocol.CanonicalAction) { action.Version = 1; action.OpenRoutes = true },
+		"visitor_pays at version 5": func(action *protocol.CanonicalAction) { action.Version = 5; action.VisitorPays = ask },
+		"version 6 setting neither": func(action *protocol.CanonicalAction) { action.Version = 6 },
+		"a field outside the row": func(action *protocol.CanonicalAction) {
+			action.Version = 6
+			action.OpenRoutes = true
+			action.Preview = "a preview"
+		},
+		"an unnamed visitors' mode": func(action *protocol.CanonicalAction) { action.Version = 6; action.VisitorPays = 9 },
+		"visitors pay under link": func(action *protocol.CanonicalAction) {
+			action.Version = 6
+			action.Audience = link
+			action.VisitorPays = ask
+		},
+		"visitors pay under public": func(action *protocol.CanonicalAction) {
+			action.Version = 6
+			action.Audience = public
+			action.VisitorPays = ask
+		},
+		"visitors pay raw": func(action *protocol.CanonicalAction) {
+			action.Version = 6
+			action.AppMode = raw
+			action.VisitorPays = ask
+		},
+		"open routes under link": func(action *protocol.CanonicalAction) {
+			action.Version = 6
+			action.Audience = link
+			action.OpenRoutes = true
+		},
+		"open routes under public": func(action *protocol.CanonicalAction) {
+			action.Version = 6
+			action.Audience = public
+			action.OpenRoutes = true
+		},
+		"open routes raw": func(action *protocol.CanonicalAction) {
+			action.Version = 6
+			action.AppMode = raw
+			action.OpenRoutes = true
+		},
+		"an unnamed audience": func(action *protocol.CanonicalAction) {
+			action.Version = 6
+			action.Audience = 9
+			action.OpenRoutes = true
+		},
+		"another kind at version 6": func(action *protocol.CanonicalAction) {
+			action.Kind = uint32(SidecarActionListen)
+			action.Version = 6
+			action.OpenRoutes = true
+		},
+		"kind 5 at version 6": func(action *protocol.CanonicalAction) {
+			action.Kind = uint32(SidecarActionEgressChange)
+			action.Version = 6
+			action.OpenRoutes = true
+		},
+		"a kind with no row at 6": func(action *protocol.CanonicalAction) { action.Kind = 6; action.Version = 6; action.OpenRoutes = true },
+		"open_routes on a dns write": func(action *protocol.CanonicalAction) {
+			action.Kind = uint32(SidecarActionDnsSet)
+			action.Version = 1
+			action.OpenRoutes = true
+		},
+	}
+	for name, edit := range cases {
+		action := testSignInPublishAction()
+		edit(action)
+		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseStoredCanonicalAction(encoded); !errors.Is(err, ErrCanonicalActionInvalid) {
+			t.Errorf("%s: the parser answered %v", name, err)
+		}
+		if _, err := NewCanonicalAction(action); err == nil {
+			t.Errorf("%s: the builder built it", name)
+		}
+	}
+	// the nearest that pass: each field where §13.7 gives it a meaning, under every audience that signs visitors in
+	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE,
+		protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED} {
+		action := testSignInPublishAction()
+		action.Audience, action.OpenRoutes, action.VisitorPays = uint32(audience), true, ask
+		if _, err := NewCanonicalAction(action); err != nil {
+			t.Errorf("both fields under %s: %v", audience, err)
+		}
+	}
+}
+
+// A publish template binds its open routes and visitors-pay mode set or not (TemplateBound): one that opens no routes
+// covers no use that opens some, nor one leaving visitors' pay off a use that asks them, since its approver never saw
+// either; one that sets them covers only uses that set them alike, and a version-1 template no version-6 use.
+func TestTlsSignInPublishTemplateBindsTheSignInFields(t *testing.T) {
+	template := func(edit func(action *protocol.CanonicalAction)) *StoredCanonicalAction {
+		action := testSignInPublishAction()
+		action.Scope = true
+		edit(action)
+		return buildTestAction(t, action)
+	}
+	use := func(edit func(action *protocol.CanonicalAction)) *StoredCanonicalAction {
+		action := testSignInPublishAction()
+		edit(action)
+		return buildTestAction(t, action)
+	}
+	routes := func(action *protocol.CanonicalAction) { action.OpenRoutes = true }
+	routesAsk := func(action *protocol.CanonicalAction) {
+		action.OpenRoutes = true
+		action.VisitorPays = uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK)
+	}
+	routesRequired := func(action *protocol.CanonicalAction) {
+		action.OpenRoutes = true
+		action.VisitorPays = uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED)
+	}
+	nothing := func(action *protocol.CanonicalAction) {}
+	cases := []struct {
+		name     string
+		template *StoredCanonicalAction
+		use      *StoredCanonicalAction
+		matches  bool
+	}{
+		{name: "the same fields", template: template(routesAsk), use: use(routesAsk), matches: true},
+		{name: "a use asking visitors to pay under a template that does not", template: template(routes), use: use(routesAsk)},
+		{name: "a use with another visitors-pay mode", template: template(routesAsk), use: use(routesRequired)},
+		{name: "a version-1 template and a version-6 use", template: template(nothing), use: use(routes)},
+		{name: "a version-1 template and use", template: template(nothing), use: use(nothing), matches: true},
+	}
+	for _, c := range cases {
+		if matches := ActionMatchesTemplate(c.template, c.use); matches != c.matches {
+			t.Errorf("%s: matches %t", c.name, matches)
+		}
 	}
 }
