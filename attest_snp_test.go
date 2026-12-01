@@ -619,8 +619,8 @@ func TestSnpProfileRulesRefused(t *testing.T) {
 	requireTeeCheck(t, err, AttestTeeCheckReplay)
 }
 
-// A signature over other bytes, a report of another size, one before version 3, one of a CPU of no family the policy
-// names, and a provider without snp: each refused.
+// A signature over other bytes, a report of another size, one before version 3 or past the library's newest, one of a
+// CPU of no family the policy names, and a provider without snp: each refused; a version 5 report passes.
 func TestSnpReportFormatRefused(t *testing.T) {
 	world := newTestSnpWorld(t)
 	world.serve()
@@ -638,6 +638,17 @@ func TestSnpReportFormatRefused(t *testing.T) {
 	world.report.Cpuid1EaxFms = 0
 	_, err = world.verify()
 	requireTeeCheck(t, err, AttestTeeCheckFormat)
+
+	world = newTestSnpWorld(t)
+	world.report.Version = sevabi.MaxSupportedReportVersion + 1
+	_, err = world.verify()
+	requireTeeCheck(t, err, AttestTeeCheckFormat)
+
+	world = newTestSnpWorld(t)
+	world.report.Version = sevabi.ReportVersion5
+	if _, err := world.verify(); err != nil {
+		t.Fatalf("a version 5 report: %v", err)
+	}
 
 	world = newTestSnpWorld(t)
 	world.report.Cpuid1EaxFms = sevabi.FmsToCpuid1Eax(0x17, 0x31, 0x00)

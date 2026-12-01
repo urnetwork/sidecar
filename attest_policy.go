@@ -204,7 +204,9 @@ type ComputePolicySnpTcb struct {
 type ComputePolicySnpFirmware struct {
 	// milan, genoa or turin.
 	Family string `json:"family"`
-	// The firmware's build number, such as 0x1F: 0 to 255.
+	// The least SNP firmware security patch level, TCB[SNP], that a chip's VCEK or VLEK may certify, such as 0x1F: 0 to
+	// 255. §5.3's figures are these (0x1F for EPYC 7003, 0x1E for 8004 and 9004, 0x08 for 8005 and 9005, CSA's floors
+	// after Mior); the SEV-SNP verifier holds the certified TCB to them (attest_snp.go).
 	Build uint32 `json:"build"`
 }
 

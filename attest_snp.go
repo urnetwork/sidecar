@@ -7,9 +7,9 @@
 // (attest_tee.go):
 //
 //	policy         the provider lists snp, with snp profiles
-//	format         one report of exactly the ABI's size, version 3 or later, whose CPUID names its family, signed by
-//	               ECDSA P-384 under a VCEK or a VLEK, of a family the policy names (milan, genoa, turin); a
-//	               certificate table within SnpCertificateTableMaxByteCount
+//	format         one report of exactly the ABI's size, version 3 to the library's newest (5), whose CPUID names its
+//	               family, signed by ECDSA P-384 under a VCEK or a VLEK, of a family the policy names (milan, genoa,
+//	               turin); a certificate table within SnpCertificateTableMaxByteCount
 //	policy         the policy names a minimum firmware for the family
 //	chip_id        CHIP_ID neither masked nor all zeros, so the policy's revocations can apply to it
 //	collateral     the product's chain from AMD's KDS through the collateral client: for a VCEK-signed report the ASK
@@ -102,6 +102,10 @@ func attestVerifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims
 	}
 	if report.GetVersion() < sevabi.ReportVersion3 {
 		return nil, refuse(AttestTeeCheckFormat, "a version %d report, which names no CPU family", report.GetVersion())
+	}
+	if sevabi.MaxSupportedReportVersion < report.GetVersion() {
+		// a later version's fields mean what this build cannot know
+		return nil, refuse(AttestTeeCheckFormat, "a version %d report, past the library's newest", report.GetVersion())
 	}
 	if report.GetSignatureAlgo() != sevabi.SignEcdsaP384Sha384 {
 		return nil, refuse(AttestTeeCheckFormat, "a signature algorithm this build does not read")
