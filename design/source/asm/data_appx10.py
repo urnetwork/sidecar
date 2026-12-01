@@ -629,3 +629,33 @@ TABLES = _insert_after(TABLES, '`network_tls_cert`, `network_tls_suspension`, `t
     ('`network_tls_charge_grant`', 'api, tlsedge',
      "Visitors' accept-charge grants, each bound to one published name and the visitor's address prefix (tls-5; "
      "owner decision 812)", 'MG6', '§13.15'))
+
+# Owner decisions 824, 835, 842, 843 and 847 (2026-11-25 to 2026-11-30), the nineteenth fold's third piece: the owner's
+# plans replace PLAN.md's Team price and storage, a Team's sends, entries and endpoints become Pro's a paid seat, pooled
+# (§20.4, §20.9), and team-create converts the caller's personal network in place (§7.5).
+ROUTES = _replace(ROUTES, '`POST /network/team-create`',
+    ('`POST /network/team-create`', 'Network, role-gated',
+     "Convert the caller's personal network into a team in place (owner decision 847)", '§7.17'))
+_trace('346-350', '"Community / Pro / Team',
+       ('346-350', '"Community / Pro / Team [$100/month+usage based overage]"', '§20.4, §20.5 (D-QUOTA-1); §20.9; §20.13',
+        'departed (Q-QUOTA-1, owner 27, 122, 824, 835, 842, 843)',
+        "Team's first three seats cost $10 a month or $80 a year together and each further seat the same, one price in "
+        "every region, seats bought up front and kept until removed (owner decisions 835, 842, 843); overage only on "
+        "transfer and storage, at existing rates (owner decision 122); sends, entries and endpoints are hard caps"))
+_trace('355', '"Encrypted Storage 1GB, 20GB, 200GB"',
+       ('355', '"Encrypted Storage 1GB, 20GB, 200GB"', '§20.4; §11.13 (D-EVS-16); §20.13',
+        'departed (Q-QUOTA-1, owner 122, 824)',
+        "100 MiB on Community and 100 GiB on Pro, each paid Team seat adding Pro's, pooled (owner decision 824); in GiB, "
+        "pro.yml's binary unit and owner decision 122's price unit"))
+_trace('356', '"Send Emails/day 5 200 20000"',
+       ('356', '"Send Emails/day 5 200 20000"', '§14.7; §20.4', 'refined (Q-SMTP-2, owner 30); amended for Team (owner 824)',
+        "Outbound connections per day; a hard cap (owner decision 27); Team's is Pro's a paid seat, pooled (owner "
+        "decision 824)"))
+_trace('357', '"DNS entries 5 200 2000"',
+       ('357', '"DNS entries 5 200 2000"', '§12.7 (D-DNS-6); §20.4', 'amended for Team (Q-QUOTA-1, owner 824)',
+        "One user RRset per entry; system, challenge and edge records are free; a hard cap; Team's is Pro's a paid "
+        "seat, pooled (owner decision 824)"))
+_trace('358', '"TLS edge 1 20 200"',
+       ('358', '"TLS edge 1 20 200"', '§13.9 (D-TLS-9); §20.4', 'amended for Team (Q-QUOTA-1, owner 824)',
+        "An endpoint is a (host, port) pair with an active grant; Community publishes need a verified account (owner "
+        "decision 41); Team's is Pro's a paid seat, pooled (owner decision 824)"))

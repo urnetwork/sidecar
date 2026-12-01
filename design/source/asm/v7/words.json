@@ -2,11 +2,11 @@
  {
   "num": 1,
   "code": "CTX",
-  "words": 5128,
+  "words": 5161,
   "code_words": 52,
   "ceiling": 2200,
-  "over": 2928,
-  "over_pct": 133.1
+  "over": 2961,
+  "over_pct": 134.6
  },
  {
   "num": 2,
@@ -173,11 +173,11 @@
  {
   "num": 20,
   "code": "QUOTA",
-  "words": 7264,
+  "words": 7275,
   "code_words": 5164,
   "ceiling": 2500,
-  "over": 4764,
-  "over_pct": 190.6
+  "over": 4775,
+  "over_pct": 191.0
  },
  {
   "num": 21,

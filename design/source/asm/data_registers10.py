@@ -234,3 +234,7 @@ assert Q['Q-QUOTA-1'][1].startswith("PLAN's quotas"), 'Q-QUOTA-1 row moved'
 Q['Q-QUOTA-1'] = (Q['Q-QUOTA-1'][0], "100 MB, 100 GB, Pro's a Team seat; three seats $10; existing overage rates.")
 assert Q['Q-DNS-3'][1].startswith('ur.io/recurd on the main'), 'Q-DNS-3 row moved'
 Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], "ur.io/recurd on the main services, no dedicated keys; recurd.dev redirects to ur.io/bot.")
+# The fold's third piece: Q-CTX-3's team was a new network (owner decision 55), which owner decision 847 supersedes.
+assert Q['Q-CTX-3'][1].startswith('A new team network'), 'Q-CTX-3 row moved'
+Q['Q-CTX-3'] = (Q['Q-CTX-3'][0], "Its creator's personal network converted in place (owner decision 847), beside members' "
+                "personal networks.")

@@ -2054,4 +2054,15 @@ The design-records track dr27-design-ui-fold (lane slot ops, wave f47c) folds th
 
 `build.sh` on this folder reproduces DESIGN.md (SHA-256 `77b58ca803b70837c3b65b6f3b5ebce55055190f34d05b37cb3b348abf1ceef4`) and DESIGN-DEFER.md (SHA-256 `7b92e248a56a779c9b6cb0d99915639420b90034016f143894368e43a9ec0c2c`, unchanged), and the validation shows the first piece's counts: all 847 rows present, dated and cited, 334 superseded-option hits none live, 13,166 section references with the one unresolved, and 106 DESIGN-DEFER.md entries with 172 pointers.
 
+### Q-CTX-3 and the appendices' Team rows
+
+The fold's third piece, on 2026-12-01 after the track resumed from a restart, carries owner decisions 824 and 847 to the places the first two pieces left:
+
+- **Q-CTX-3** (§1.13) answered that a recURd team is a new team network (owner decision 55). It takes an amendment mark for owner decision 847: team-create converts its caller's personal network in place, so a team is its creator's network, converted, beside each other member's personal network. Its register summary (`data_registers10.py`) and status cell (`v10/qstatus_final.json`) follow.
+- **Appendix E's** `POST /network/team-create` row (`data_appx10.py`) converts the caller's personal network in place, where it said it creates a team network.
+- **Appendix F's** rows for PLAN.md:346-350 and :355 to :358 (`data_appx10.py`) take the owner's plans: Team's first three seats $10 a month or $80 a year together and each further seat the same, one price in every region, bought up front; 100 MiB and 100 GiB of storage, each paid Team seat adding Pro's; and a Team's sends, entries and endpoints at Pro's a paid seat, pooled. They still gave $100 for five billable seats and PLAN.md's tiers as kept.
+- **`v7/words.json`** is regenerated: §1 takes Q-CTX-3's mark, and §20's count catches up with the eighteenth fold's §20.8 sentence (sidecar ea308cf4), which reached this track by a merge after the first piece had counted §20 without it. `v7/text_checks.json` regenerated unchanged.
+
+`build.sh` on this folder reproduces DESIGN.md (SHA-256 `38e4902676358c11899a30b71fa4c3cc537d68248865800670ba7146273d57b9`) and DESIGN-DEFER.md (SHA-256 `7b92e248a56a779c9b6cb0d99915639420b90034016f143894368e43a9ec0c2c`, unchanged), and the validation shows the first piece's counts: all 847 rows present, dated and cited, 334 superseded-option hits none live, 13,166 section references with the one unresolved, no register row missing or over its length, and 106 DESIGN-DEFER.md entries with 172 pointers.
+
 Left for the tracks that own them: the implementation tasks above; UI-HANDOFF.md's rows that still say roles, ranges, categories and the mail tools wait for this fold (the orchestrator's file); DESIGN-UI.md, the UI developer's; DESIGN-COMPUTE.md's rows of DESIGN-UI.md's table, the design owner's (QD-1483's compute-amendments-fold); and plan/TLS-SIGNIN.md section 7's text for owner decisions 811 to 813, which the eighteenth fold left for the fold after this one, with REVIEW-HANDOFF.md's decisions bullet and QD-024 and QD-1086, as before.
