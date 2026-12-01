@@ -305,8 +305,9 @@ func (gatewayChatFront) responseIdPrefix() string {
 }
 
 // See gatewayFront: SRCH's filter for Chat Completions.
-func (gatewayChatFront) filter(hostedSearch *GatewayHostedSearch, harness string, body []byte) ([]byte, error) {
-	return hostedSearch.FilterChatCompletions(harness, body)
+func (gatewayChatFront) filter(hostedSearch *GatewayHostedSearch, harness string, body []byte) ([]byte, *GatewayHostedSearchAnswer, error) {
+	filtered, err := hostedSearch.FilterChatCompletions(harness, body)
+	return filtered, nil, err
 }
 
 // See gatewayFront: no reasoning blob rides Chat Completions, so key opens nothing here.

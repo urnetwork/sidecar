@@ -123,6 +123,23 @@ type GatewaySettings struct {
 	// past a UUID or any key a client library makes. A longer one is refused 400.
 	IdempotencyKeyByteCount int
 
+	// §8.4's count_tokens estimate (GW-M13-01), which the Messages front's window check counts by too: where the model's
+	// catalog entry gives no tokenizer, the text a model reads (the system text, each message's text and reasoning, each
+	// tool call's name and arguments, each tool's name, description and schema) counts ceil(bytes / this) tokens,
+	// labeled an estimate: 3.5, the design's. Non-positive counts every byte a token.
+	EstimateBytesPerToken float64
+	// An image in the same estimate counts ceil(pixels / this) tokens, at the size it is sent (§8.5's re-encode): 750,
+	// the rate Anthropic publishes for its own models, so a 1092 by 1092 screenshot counts some 1,590 tokens where its
+	// bytes over EstimateBytesPerToken would count hundreds of thousands. An image whose header does not read counts
+	// ImageMaxPixelCount pixels, the most the gateway sends one at. Non-positive counts images as nothing.
+	EstimatePixelsPerToken int
+	// GET /v1/models in Anthropic's shape, for a request carrying anthropic-version: the models a page holds where the
+	// request names no limit, 20, the API's default; and the largest limit taken, 1000, the API's, past which a limit is
+	// refused 400 as the API refuses it. A non-positive page count lists every model at once; a non-positive largest
+	// limit refuses none.
+	ModelsPageCount    int
+	ModelsPageMaxCount int
+
 	// §8.5's images, re-encoded smaller before a call so a session's screenshots stay small: an image whose long edge
 	// passes ImageMaxEdgePixelCount, or whose pixels pass ImageMaxPixelCount, is downscaled by whole-pixel area averages
 	// to fit both, deterministically, so the session entries dedupe it across turns. 1568 px and 1,192,464 px (1092²),
@@ -244,6 +261,11 @@ func DefaultGatewaySettings() *GatewaySettings {
 		FirstEventWait:          10 * time.Second,
 		IdRandomByteCount:       24,
 		IdempotencyKeyByteCount: 256,
+
+		EstimateBytesPerToken:  3.5,
+		EstimatePixelsPerToken: 750,
+		ModelsPageCount:        20,
+		ModelsPageMaxCount:     1000,
 
 		ImageMaxEdgePixelCount: 1568,
 		ImageMaxPixelCount:     1092 * 1092,
