@@ -876,6 +876,7 @@ type IndexerSet struct {
 	Scope          IndexerScope            `protobuf:"varint,3,opt,name=scope,proto3,enum=urnetwork.sidecar.IndexerScope" json:"scope,omitempty"`
 	Retire         bool                    `protobuf:"varint,4,opt,name=retire,proto3" json:"retire,omitempty"`
 	SealedServices []byte                  `protobuf:"bytes,5,opt,name=sealed_services,json=sealedServices,proto3" json:"sealed_services,omitempty"` // IndexerServices
+	Store          bool                    `protobuf:"varint,6,opt,name=store,proto3" json:"store,omitempty"`                                        // a Community network's store indexer, in the clear (Indexers; owner
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -943,6 +944,13 @@ func (x *IndexerSet) GetSealedServices() []byte {
 		return x.SealedServices
 	}
 	return nil
+}
+
+func (x *IndexerSet) GetStore() bool {
+	if x != nil {
+		return x.Store
+	}
+	return false
 }
 
 type IndexerServices struct {
@@ -3744,7 +3752,7 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12*\n" +
-	"\x11sponsor_member_id\x18\x03 \x01(\fR\x0fsponsorMemberId\"\xdf\x01\n" +
+	"\x11sponsor_member_id\x18\x03 \x01(\fR\x0fsponsorMemberId\"\xf5\x01\n" +
 	"\n" +
 	"IndexerSet\x12:\n" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x1d\n" +
@@ -3752,7 +3760,8 @@ const file_protocol_config_proto_rawDesc = "" +
 	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x125\n" +
 	"\x05scope\x18\x03 \x01(\x0e2\x1f.urnetwork.sidecar.IndexerScopeR\x05scope\x12\x16\n" +
 	"\x06retire\x18\x04 \x01(\bR\x06retire\x12'\n" +
-	"\x0fsealed_services\x18\x05 \x01(\fR\x0esealedServices\"P\n" +
+	"\x0fsealed_services\x18\x05 \x01(\fR\x0esealedServices\x12\x14\n" +
+	"\x05store\x18\x06 \x01(\bR\x05store\"P\n" +
 	"\x0fIndexerServices\x12=\n" +
 	"\bservices\x18\x01 \x03(\x0e2!.urnetwork.sidecar.IndexerServiceR\bservices\"\xe4\x01\n" +
 	"\fRecoveryBind\x12:\n" +

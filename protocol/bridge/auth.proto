@@ -156,6 +156,8 @@ message IndexerRow {
   uint64 at = 4;                         // the IndexerSet's entry
   bytes  sealed_services = 5;            // IndexerSet.sealed_services, verbatim
   bytes  nonce = 6;                      // the IndexerSet header's 16-byte nonce, copied at the fold
+  bool   store = 7;                      // IndexerSet.store, so a rows-only reader knows the store indexer
+                                         // (Indexers; owner decision 816)
 }
 
 // Kept for the membership's life.
@@ -283,6 +285,13 @@ enum SidecarCapability {
   SIDECAR_CAPABILITY_ENCLAVE = 8;    // bit 3: an agents' enclave's incarnation, its sponsor's device under the
                                      // enclaves feature (DESIGN-COMPUTE §11.4, §16.6; owner decisions 737, 775),
                                      // which admissions refuse as an unknown bit until ENC's admission takes it
+  SIDECAR_CAPABILITY_PERSISTENT_DISK = 16;  // bit 4: an enclave incarnation whose data disk outlives it, a cloud
+                                     // enclave's or a qualifying provider's (Enclave admissions, Indexers; owner
+                                     // decisions 816, 817)
+  SIDECAR_CAPABILITY_PAIRED = 32;    // bit 5: a Community island's admission of a member device it is paired with,
+                                     // for reach alone, never storage, keys or the config (Local stores' pair row;
+                                     // owner decision 816's answer 19); reserved at M2 with these records, filed
+                                     // from M5
 }
 
 enum KeyAlg {
@@ -327,6 +336,10 @@ enum SidecarRevokeReason {
   SIDECAR_REVOKE_REASON_REAPED = 2;
   SIDECAR_REVOKE_REASON_REMOVED = 3;
   SIDECAR_REVOKE_REASON_COMPROMISE = 4;
+  SIDECAR_REVOKE_REASON_UNPAIRED = 5;  // a Community island's unpairing of a bit-5 admission (Local stores' unpair
+                                       // row; owner decision 816's answer 19): read as removed, but its device
+                                       // stays a client of the network at api, and a later bit-5 admission lifts
+                                       // it; reserved at M2 with these records, filed from M5
 }
 
 message SidecarRevoke {

@@ -153,21 +153,31 @@ const (
 	SidecarCapability_SIDECAR_CAPABILITY_INVITED   SidecarCapability = 4 // bit 2: set by the admitting device once the invite's join MAC verifies
 	// (§7.5, §7.6); §8.5's invited clause (plan-ACL-invited-consent-evidence)
 	SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE SidecarCapability = 8 // bit 3: an agents' enclave's incarnation, its sponsor's device under the
+	// enclaves feature (DESIGN-COMPUTE §11.4, §16.6; owner decisions 737, 775),
+	// which admissions refuse as an unknown bit until ENC's admission takes it
+	SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK SidecarCapability = 16 // bit 4: an enclave incarnation whose data disk outlives it, a cloud
+	// enclave's or a qualifying provider's (Enclave admissions, Indexers; owner
+	// decisions 816, 817)
+	SidecarCapability_SIDECAR_CAPABILITY_PAIRED SidecarCapability = 32 // bit 5: a Community island's admission of a member device it is paired with,
 )
 
 // Enum value maps for SidecarCapability.
 var (
 	SidecarCapability_name = map[int32]string{
-		0: "SIDECAR_CAPABILITY_NONE",
-		2: "SIDECAR_CAPABILITY_READ_ONLY",
-		4: "SIDECAR_CAPABILITY_INVITED",
-		8: "SIDECAR_CAPABILITY_ENCLAVE",
+		0:  "SIDECAR_CAPABILITY_NONE",
+		2:  "SIDECAR_CAPABILITY_READ_ONLY",
+		4:  "SIDECAR_CAPABILITY_INVITED",
+		8:  "SIDECAR_CAPABILITY_ENCLAVE",
+		16: "SIDECAR_CAPABILITY_PERSISTENT_DISK",
+		32: "SIDECAR_CAPABILITY_PAIRED",
 	}
 	SidecarCapability_value = map[string]int32{
-		"SIDECAR_CAPABILITY_NONE":      0,
-		"SIDECAR_CAPABILITY_READ_ONLY": 2,
-		"SIDECAR_CAPABILITY_INVITED":   4,
-		"SIDECAR_CAPABILITY_ENCLAVE":   8,
+		"SIDECAR_CAPABILITY_NONE":            0,
+		"SIDECAR_CAPABILITY_READ_ONLY":       2,
+		"SIDECAR_CAPABILITY_INVITED":         4,
+		"SIDECAR_CAPABILITY_ENCLAVE":         8,
+		"SIDECAR_CAPABILITY_PERSISTENT_DISK": 16,
+		"SIDECAR_CAPABILITY_PAIRED":          32,
 	}
 )
 
@@ -359,6 +369,7 @@ const (
 	SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED      SidecarRevokeReason = 2
 	SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED     SidecarRevokeReason = 3
 	SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE  SidecarRevokeReason = 4
+	SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED    SidecarRevokeReason = 5 // a Community island's unpairing of a bit-5 admission (Local stores' unpair
 )
 
 // Enum value maps for SidecarRevokeReason.
@@ -369,6 +380,7 @@ var (
 		2: "SIDECAR_REVOKE_REASON_REAPED",
 		3: "SIDECAR_REVOKE_REASON_REMOVED",
 		4: "SIDECAR_REVOKE_REASON_COMPROMISE",
+		5: "SIDECAR_REVOKE_REASON_UNPAIRED",
 	}
 	SidecarRevokeReason_value = map[string]int32{
 		"SIDECAR_REVOKE_REASON_UNSPECIFIED": 0,
@@ -376,6 +388,7 @@ var (
 		"SIDECAR_REVOKE_REASON_REAPED":      2,
 		"SIDECAR_REVOKE_REASON_REMOVED":     3,
 		"SIDECAR_REVOKE_REASON_COMPROMISE":  4,
+		"SIDECAR_REVOKE_REASON_UNPAIRED":    5,
 	}
 )
 
@@ -1335,6 +1348,7 @@ type IndexerRow struct {
 	At             uint64                 `protobuf:"varint,4,opt,name=at,proto3" json:"at,omitempty"`                                              // the IndexerSet's entry
 	SealedServices []byte                 `protobuf:"bytes,5,opt,name=sealed_services,json=sealedServices,proto3" json:"sealed_services,omitempty"` // IndexerSet.sealed_services, verbatim
 	Nonce          []byte                 `protobuf:"bytes,6,opt,name=nonce,proto3" json:"nonce,omitempty"`                                         // the IndexerSet header's 16-byte nonce, copied at the fold
+	Store          bool                   `protobuf:"varint,7,opt,name=store,proto3" json:"store,omitempty"`                                        // IndexerSet.store, so a rows-only reader knows the store indexer
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1409,6 +1423,13 @@ func (x *IndexerRow) GetNonce() []byte {
 		return x.Nonce
 	}
 	return nil
+}
+
+func (x *IndexerRow) GetStore() bool {
+	if x != nil {
+		return x.Store
+	}
+	return false
 }
 
 // Kept for the membership's life.
@@ -2796,7 +2817,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"liftedPark\":\n" +
 	"\x0eCascadeSpanRow\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\x04R\x04from\x12\x14\n" +
-	"\x05until\x18\x02 \x01(\x04R\x05until\"\xa8\x01\n" +
+	"\x05until\x18\x02 \x01(\x04R\x05until\"\xbe\x01\n" +
 	"\n" +
 	"IndexerRow\x12\x1d\n" +
 	"\n" +
@@ -2805,7 +2826,8 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x06signer\x18\x03 \x01(\fR\x06signer\x12\x0e\n" +
 	"\x02at\x18\x04 \x01(\x04R\x02at\x12'\n" +
 	"\x0fsealed_services\x18\x05 \x01(\fR\x0esealedServices\x12\x14\n" +
-	"\x05nonce\x18\x06 \x01(\fR\x05nonce\"\xce\x01\n" +
+	"\x05nonce\x18\x06 \x01(\fR\x05nonce\x12\x14\n" +
+	"\x05store\x18\a \x01(\bR\x05store\"\xce\x01\n" +
 	"\tMemberRow\x12\x1b\n" +
 	"\tmember_id\x18\x01 \x01(\fR\bmemberId\x121\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x1d.urnetwork.sidecar.MemberRoleR\x04role\x12.\n" +
@@ -2947,12 +2969,14 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x14MEMBER_ROLE_IT_ADMIN\x10\x04\x12\x1d\n" +
 	"\x19MEMBER_ROLE_BILLING_ADMIN\x10\x05\x12\x17\n" +
 	"\x13MEMBER_ROLE_AUDITOR\x10\x06\x12\x16\n" +
-	"\x12MEMBER_ROLE_MEMBER\x10\a*\x92\x01\n" +
+	"\x12MEMBER_ROLE_MEMBER\x10\a*\xd9\x01\n" +
 	"\x11SidecarCapability\x12\x1b\n" +
 	"\x17SIDECAR_CAPABILITY_NONE\x10\x00\x12 \n" +
 	"\x1cSIDECAR_CAPABILITY_READ_ONLY\x10\x02\x12\x1e\n" +
 	"\x1aSIDECAR_CAPABILITY_INVITED\x10\x04\x12\x1e\n" +
-	"\x1aSIDECAR_CAPABILITY_ENCLAVE\x10\b*u\n" +
+	"\x1aSIDECAR_CAPABILITY_ENCLAVE\x10\b\x12&\n" +
+	"\"SIDECAR_CAPABILITY_PERSISTENT_DISK\x10\x10\x12\x1d\n" +
+	"\x19SIDECAR_CAPABILITY_PAIRED\x10 *u\n" +
 	"\x06KeyAlg\x12\x17\n" +
 	"\x13KEY_ALG_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16KEY_ALG_WEBAUTHN_ES256\x10\x01\x12\x1d\n" +
@@ -2967,13 +2991,14 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\"RECOVERY_REBIND_REASON_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eRECOVERY_REBIND_REASON_ROUTINE\x10\x01\x12\x1f\n" +
 	"\x1bRECOVERY_REBIND_REASON_LOST\x10\x02\x12%\n" +
-	"!RECOVERY_REBIND_REASON_COMPROMISE\x10\x03*\xc7\x01\n" +
+	"!RECOVERY_REBIND_REASON_COMPROMISE\x10\x03*\xeb\x01\n" +
 	"\x13SidecarRevokeReason\x12%\n" +
 	"!SIDECAR_REVOKE_REASON_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSIDECAR_REVOKE_REASON_LOST\x10\x01\x12 \n" +
 	"\x1cSIDECAR_REVOKE_REASON_REAPED\x10\x02\x12!\n" +
 	"\x1dSIDECAR_REVOKE_REASON_REMOVED\x10\x03\x12$\n" +
-	" SIDECAR_REVOKE_REASON_COMPROMISE\x10\x04B.Z,github.com/urnetwork/sidecar/protocol/bridgeb\x06proto3"
+	" SIDECAR_REVOKE_REASON_COMPROMISE\x10\x04\x12\"\n" +
+	"\x1eSIDECAR_REVOKE_REASON_UNPAIRED\x10\x05B.Z,github.com/urnetwork/sidecar/protocol/bridgeb\x06proto3"
 
 var (
 	file_protocol_bridge_auth_proto_rawDescOnce sync.Once

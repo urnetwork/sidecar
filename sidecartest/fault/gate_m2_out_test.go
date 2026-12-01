@@ -51,8 +51,9 @@ func TestGateInvariantsBoundReadsEachOutcome(t *testing.T) {
 			t.Errorf("FI-12 unbound: %s, %s; want missing with %q", outcome, reason, want)
 		}
 	}
-	if strings.Contains(reason, "FI-11") {
-		t.Errorf("M2's cases check no FI-11, and the reason names it: %s", reason)
+	// FS-139's gate case checks FI-11 at M2 since owner decision 816, while effects stay M3's
+	if strings.Contains(reason, "FI-7") {
+		t.Errorf("M2's cases check no FI-7, and the reason names it: %s", reason)
 	}
 	if outcome, reason := GateInvariantsBound(catalog, "M0-out", nil); outcome != GateOutcomeMissing {
 		t.Errorf("a gate with no FI checked: %s, %s", outcome, reason)

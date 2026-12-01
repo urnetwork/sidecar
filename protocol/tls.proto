@@ -4,7 +4,9 @@
 // StreamOpen.metadata, and a listener trusts it only as §9.6's admission step 3 allows. §13 gives TlsHint and
 // TlsKeyAttestation no field list, so theirs are plan-TLS-small-readings' first two, every field inside connect-4 or
 // cert-1. TlsEdgeLogin and TlsLinkToken reach no server: each travels between the visitor and the front inside TLS,
-// TlsEdgeLogin from the member's app or extension.
+// TlsEdgeLogin from the member's app or extension. TlsChargeBind is the front's RPC to the tlsedge client that opened a
+// connection, on the pair's Service contract, and TlsChargeBindResult its answer (§13.7; owner decisions 812, 813),
+// whose statuses §13.7 numbers in a comment without names, so TlsChargeBindStatus's names are this file's.
 //
 // No oneof: TlsHint rides PushHint.hint and TlsEdgeOpen StreamOpen.metadata (§6.11).
 
@@ -58,4 +60,22 @@ message TlsLinkToken {             // the body of a Signed, SIGNED_TLS_LINK, pur
   string host = 2;                 // the URL's host, which the front holds to the SNI
   uint64 expire_time_millis = 3;   // at most the grant's expires
   bytes nonce = 4;                 // 16 random B, so two links of one grant differ
+}
+
+message TlsChargeBind {            // TLS_CHARGE_BIND 0x1503, listener -> tlsedge (owner decision 812)
+  bytes connection_id = 1;         // TlsEdgeOpen's connection id
+  string grant = 2;                // api's TlsChargeGrant, a compact JWS under the chg- key set (§7.8)
+}
+
+message TlsChargeBindResult {      // TLS_CHARGE_BIND_RESULT 0x1504
+  TlsChargeBindStatus status = 1;
+}
+enum TlsChargeBindStatus {
+  TLS_CHARGE_BIND_STATUS_UNSPECIFIED = 0;
+  TLS_CHARGE_BIND_STATUS_BOUND = 1;
+  TLS_CHARGE_BIND_STATUS_BAD_GRANT = 2;
+  TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT = 3;  // another endpoint's
+  TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX = 4;  // the visitor's address outside the grant's prefix
+  TLS_CHARGE_BIND_STATUS_REVOKED = 5;
+  TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY = 6;   // the visitor's balance is empty
 }

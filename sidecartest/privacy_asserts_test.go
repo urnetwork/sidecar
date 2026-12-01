@@ -179,7 +179,7 @@ func TestUnregisteredPrivacyAssertReadsMissing(t *testing.T) {
 		}
 		return out
 	}
-	if got := ids(asserts.Missing("M2-out")); !slices.Equal(got, []string{"stored-commits", "store-writes"}) {
+	if got := ids(asserts.Missing("M2-out")); !slices.Equal(got, []string{"stored-commits", "store-writes", "community-stores"}) {
 		t.Errorf("missing at M2-out before any registration: %v", got)
 	}
 	if got := ids(asserts.Missing("M1-out")); len(got) != 0 {
@@ -191,7 +191,7 @@ func TestUnregisteredPrivacyAssertReadsMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(asserts.Missing("M2-out")); !slices.Equal(got, []string{"store-writes"}) {
+	if got := ids(asserts.Missing("M2-out")); !slices.Equal(got, []string{"store-writes", "community-stores"}) {
 		t.Errorf("missing at M2-out after one registration: %v", got)
 	}
 	err = asserts.Register("certificates", &PrivacyAssertTest{

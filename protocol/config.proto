@@ -84,6 +84,8 @@ message IndexerSet {                   // network: an Owner or Admin; member: a 
   IndexerScope scope = 3;
   bool retire = 4;
   bytes sealed_services = 5;           // IndexerServices
+  bool store = 6;                      // a Community network's store indexer, in the clear (Indexers; owner
+                                       // decision 816); ignored on Pro and Team
 }
 
 message IndexerServices {

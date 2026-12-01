@@ -359,10 +359,10 @@ func TestRegisteringAnInvariantTwicePanics(t *testing.T) {
 func TestRegisteringAnInvariantOutsideTheCatalogPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Error("FI-31 passed")
+			t.Error("FI-36 passed")
 		}
 	}()
-	RegisterInvariant(31, func(ctx context.Context, oracle *Oracle) error { return nil })
+	RegisterInvariant(36, func(ctx context.Context, oracle *Oracle) error { return nil })
 }
 
 // An Action's error fails the schedule at its step, wherever it ran.
