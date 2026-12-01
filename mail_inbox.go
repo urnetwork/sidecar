@@ -17,12 +17,17 @@
 //	unread   Unread: the unread messages of the Inbox folder by address, a burner's by its label, and every inbox's
 //	         and group's together but the categories', from the newest UnreadScanMaxCount, with whether the scan read
 //	         them all, so a count past it reads as at least what it says
-//	flags    SetMessageFlags: a person's changes to messages' seen, flagged and trash flags and their spam verdict, as
-//	         f/ ops in the member's own mailbox, where §15.7 keeps a member's flags on a group message too, clocked
-//	         past every op this device holds of their months, so the act wins over each it saw. A verdict that changes
-//	         is then taught to the mailbox's s/model once, by this device that wrote it (MailSpamScorer.Teach); a
-//	         teach that fails leaves the verdict standing and is counted, the filter missing that one. This device's
-//	         running ingestor scores with the s/model it read until it is made again, as after another device's teach
+//	archive  the archive label (QD-1477, MAIL-FORMAT.md): the word archive names MailView's Archive folder. An archived
+//	         message leaves the Inbox folder, and so Unread's counts, and each message names it as archived.
+//	         SetMessageFlags' Archive sets the label, B12's Archive button, or clears it, its undo, which brings the
+//	         message back to the Inbox folder
+//	flags    SetMessageFlags: a person's changes to messages' seen, flagged and trash flags, their archive label and
+//	         their spam verdict, as f/ ops in the member's own mailbox, where §15.7 keeps a member's flags on a group
+//	         message too, clocked past every op this device holds of their months, so the act wins over each it saw. A
+//	         verdict that changes is then taught to the mailbox's s/model once, by this device that wrote it
+//	         (MailSpamScorer.Teach); a teach that fails leaves the verdict standing and is counted, the filter missing
+//	         that one. This device's running ingestor scores with the s/model it read until it is made again, as after
+//	         another device's teach
 //
 // No MCP tool or hook flags mail (Q-MAILCAL-4): ur daemon's method for the flags is a Confirm one, whose confirmation
 // a same-user process can still forge, owner decision 47's disclosed residual. Nothing here logs an address, a subject
@@ -69,12 +74,12 @@ const (
 	MailFolderWordAll   = "all"
 	// A label's folder, the label named beside it.
 	MailFolderWordLabel = "label"
+	// The Archive folder, DESIGN-UI.md's B4, B14 and B20: the archive label's (QD-1477).
+	MailFolderWordArchive = "archive"
 )
 
 // The folder a word names, "" taking the Inbox folder; ErrMailClientInvalid for a word none names, a label folder
-// with no label, or a label beside any other folder. "archive", DESIGN-UI.md's Archive folder (B4, B14, B20), is
-// refused here as a word no folder has until QD-1477's archive label lands (the fix track mail-archive-label):
-// MAIL-FORMAT.md's archive, MailView's Archive folder, which the Inbox folder then leaves out, and this word.
+// with no label, or a label beside any other folder.
 func ParseMailFolder(word string, label string) (MailFolder, error) {
 	folder := MailFolderInbox
 	switch word {
@@ -89,9 +94,10 @@ func ParseMailFolder(word string, label string) (MailFolder, error) {
 		folder = MailFolderAll
 	case MailFolderWordLabel:
 		folder = MailFolderLabel
+	case MailFolderWordArchive:
+		folder = MailFolderArchive
 	default:
-		// archive among them, until QD-1477's label (the comment above)
-		return 0, fmt.Errorf("%w: a folder is inbox, sent, spam, trash, all or label", ErrMailClientInvalid)
+		return 0, fmt.Errorf("%w: a folder is inbox, sent, spam, trash, archive, all or label", ErrMailClientInvalid)
 	}
 	if (folder == MailFolderLabel) != (label != "") {
 		return 0, fmt.Errorf("%w: a label folder names its label, and no other does", ErrMailClientInvalid)
@@ -186,7 +192,9 @@ type MailInboxMessage struct {
 	Seen            bool   `json:"seen"`
 	Flagged         bool   `json:"flagged"`
 	Trash           bool   `json:"trash"`
-	// The labels set: sent, spam, not-spam and the person's own, sorted.
+	// The archive label (QD-1477): in the Archive folder, unless trash or spam take precedence.
+	Archived bool `json:"archived"`
+	// The labels set: sent, spam, not-spam, archive and the person's own, sorted.
 	Labels []string `json:"labels"`
 	Spam   bool     `json:"spam"`
 	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
@@ -280,6 +288,8 @@ type MailInboxFlags struct {
 	Flagged *bool `json:"flagged,omitempty"`
 	// Into Trash, or out of it.
 	Trash *bool `json:"trash,omitempty"`
+	// Into the Archive folder, setting the archive label, or back out of it to the Inbox folder (QD-1477).
+	Archive *bool `json:"archive,omitempty"`
 	// spam or not_spam sets the person's verdict, none clears it; "" keeps it.
 	Verdict string `json:"verdict,omitempty"`
 }
@@ -390,6 +400,7 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		Seen:            flags.Seen,
 		Flagged:         flags.Flagged,
 		Trash:           flags.Trash,
+		Archived:        flags.HasLabel(MailLabelArchive),
 		Labels:          append([]string{}, flags.Labels...),
 		Spam:            viewEntry.Spam,
 		SpamScore:       entry.GetSpamScore(),
@@ -634,7 +645,7 @@ func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
 // device's view of the member's mail, or nothing is written.
 func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageRef, flags *MailInboxFlags) (*MailInboxFlagsResult, error) {
 	settings := self.inboxSettings()
-	if flags == nil || (flags.Seen == nil && flags.Flagged == nil && flags.Trash == nil && flags.Verdict == "") {
+	if flags == nil || (flags.Seen == nil && flags.Flagged == nil && flags.Trash == nil && flags.Archive == nil && flags.Verdict == "") {
 		return nil, fmt.Errorf("%w: no flag to change", ErrMailClientInvalid)
 	}
 	// the spam class the verdict sets: none for none, and for "", which keeps the verdict
@@ -687,6 +698,9 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 		}
 		if flags.Trash != nil {
 			change(protocol.MailFlagKind_MAIL_FLAG_TRASH, *flags.Trash, "")
+		}
+		if flags.Archive != nil {
+			change(protocol.MailFlagKind_MAIL_FLAG_LABEL, *flags.Archive, MailLabelArchive)
 		}
 		if flags.Verdict != "" {
 			// one verdict label set and the other cleared, or both cleared, so Labels names at most one
