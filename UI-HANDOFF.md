@@ -117,6 +117,8 @@ the Community, Pro and Team plans and Team billing, RBAC roles and each role's a
 with passkeys, the mail tools, the exports, "Sign in with URnetwork" as the TLS edge's default, and the guided team
 setup. Design their screens against fakes and ask the build for the surfaces (section 8).
 
+New on 2026-12-01: DESIGN-UI.md's Account › Storage (ST1 to ST17), the cloud setup wizard (CL1 to CL10) and the desktop menu bar (D1 to D3), from DESIGN.md owner decisions 816 and 817 and UI-26. [STORAGE-HANDOFF.md](STORAGE-HANDOFF.md) says which sdk calls back them (`Storage()`, `CloudSetup()`, `Listeners()`) and when they land (M8, the listeners at M13a).
+
 ### 4.3 Platform rules already decided
 
 - **Forwarding in the VPN component** (owner decision 197, QD-597, 2026-11-09): "On the apps, the only part of sidecar

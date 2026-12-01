@@ -629,3 +629,118 @@ TABLES = _insert_after(TABLES, '`network_tls_cert`, `network_tls_suspension`, `t
     ('`network_tls_charge_grant`', 'api, tlsedge',
      "Visitors' accept-charge grants, each bound to one published name and the visitor's address prefix (tls-5; "
      "owner decision 812)", 'MG6', '§13.15'))
+
+# Owner decision 816 (2026-12-01): Community's local stores. Appendix D takes the two statements §6.11 registers for
+# §11 (SIGNED_EVS_MOVED 0x1405, SIGNED_EVS_STORE_MANIFEST 0x1406) and §7.9's IndexerSet with its store field;
+# Appendix E the routes, the table and the columns the Interfaces subsections add (§6.16, §7.17, §11.20, §15.15,
+# §20.14), and taskworker's grace pass (§19.4).
+INTRO['E'] = INTRO['E'].replace(
+    "placed per repo on one metadata cluster (owner decision 145), and Redis holds only their soft state (owner "
+    "decision 136).",
+    "placed per repo on one metadata cluster (owner decision 145), and Redis holds only their soft state (owner "
+    "decision 136); a Community network's are objects in its local stores, off URnetwork's servers (owner decision "
+    "816).")
+assert INTRO['E'].endswith("off URnetwork's servers (owner decision 816)."), 'Appendix E lead moved'
+CARRIED = _insert_after(CARRIED, _GENESIS,
+    ('`IndexerSet`, `IndexerRow`', "authorization-log statements (`protocol/config.proto`, `SignedType` 0x12xx); "
+                                   "`IndexerRow` inside `ProjectionRows`",
+     "An indexer's designation at network or member scope, its services sealed, and the row a fold keeps of each that "
+     "holds; `store` (`IndexerSet` field 6, `IndexerRow` field 7, in the clear), signed by an Owner's device at network "
+     "scope, names a Community network's store indexer (D-TEAM-35; owner decision 816)", '§7.9'))
+CARRIED = _insert_after(CARRIED, '`EvsReseed`; ERASE pushes',
+    ('`EvsMoved`', "`POST /evs/v1/repos/<id>/migrate`; kept at `reseed/<repo>/<ref>` and served with the head as an "
+                   "`EvsReseed` is (`SignedType` 0x1405, purpose `evs-moved`)",
+     "A merged repo's boundary per ref, signed by the migration's driver as a repo admin in the destination: the moved "
+     "head (v, C_v), the migration id and the source store's Genesis SHA-256; readers check the history at or below it "
+     "judging no pin (D-EVS-82; owner decision 816)", '§11.6, §11.13.1'))
+CARRIED = _insert_after(CARRIED, '`EvsMoved`',
+    ('`EvsStoreManifest`', "a store export's manifest, beside its objects under "
+                           "`<dir>/ur-store-<network_id>-<export_id>/` (`SignedType` 0x1406, purpose `store-export`)",
+     "The exporting device's signed list: format 1, the network id, the Genesis's SHA-256, the export id and time, the "
+     "log's tip (n, A_n), per repo its id, kind and each ref's (version, C_v), per object its key, size and SHA-256; "
+     "`ur storage import` checks it whole before any write (D-EVS-79; owner decision 816)", '§11.13.1'))
+ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
+    ('`POST /network/remove-client`', "OwnClient (existing); on Community also an untagged, non-ephemeral sidecar "
+                                      "client of the network, with a Signed `SidecarRevoke` (§7.4's allowlist)",
+     "Remove a client; on Community the revoking device's removal at api of the revoked sidecar's client, the "
+     "statement verified under the caller's identity key and checked against api's member rows, kept only as the "
+     "admin event (D-TEAM-38; owner decision 816)", '§5.15, §7.10'))
+ROUTES = _insert_after(ROUTES, '`POST /network/config/reseed`',
+    ('`POST /network/config/adopt`', 'Client (a Pro or Team network with no entry 0 at api)',
+     "An upgrade's first migration uploads its Community store's log, {genesis, entries from the retention point, "
+     "their bases' rows, config_pushes from version 1}: api checks it as a new device would, as a site-loss upload "
+     "and by descent from C_0, writes entry 0 and the entries at their positions and becomes the log's writer, "
+     "refusing a second adoption (§7.9's upgrade row; owner decision 816)", '§7.9, §7.17'))
+ROUTES = _insert_after(ROUTES, '`POST /network/config/adopt`',
+    ('`PUT\\|DELETE\\|GET /network/store`', "Client (a Community network's: the designating and moving devices write "
+                                            "it, any client reads it)",
+     "A Community network's store row {holder sidecar_id, the store Genesis's SHA-256}, a routing hint naming its "
+     "network store's holder, which a device acts on only once its admission there and the store's signed "
+     "designation verify (D-TEAM-37; owner decision 816)", '§7.9, §7.17, §11.13.1'))
+ROUTES = _insert_after(ROUTES, '`POST /sidecar/wake`',
+    ('`POST /sidecar/hint`', "Client (a sidecar client of a Community network; §7.4's allowlist)",
+     "A Community store's holder asks api to hint 1 to 64 targets `{sidecar_id, topic evs:<repo_id>, version, kind}`, "
+     "with no hint bytes, as an owning service would, so a target whose app sleeps is woken; 600 items a minute per "
+     "network, then 429 (D-PROTO-24; owner decision 816)", '§6.8, §6.16'))
+ROUTES = _insert_after(ROUTES, '`POST`, `DELETE /mail/direct-mx`',
+    ('`PUT`, `DELETE /mail/receiver`', "Client (the network's client; PUT on Community only)",
+     "The mail repos' holder names itself a Community network's one receiver at the end of the migration that brought "
+     "them, the PUT retiring every other sidecar's `mail_host_key` rows in its transaction; DELETE once an upgrade's "
+     "migration has hosted them (D-MAIL-17; owner decision 816)", '§15.4, §15.15'))
+_MIGRATE = ('`PUT /evs/v1/repos/<id>?migration=<migration_id>`; `POST /evs/v1/repos/<id>/migrate`, `/move`; '
+            '`GET /evs/v1/repos/<id>/objects?after=<key>`')
+ROUTES = _insert_after(ROUTES, '`POST /evs/v1/repos/<id>/slots/delete`',
+    (_MIGRATE, "Client (evs token, `admin`; on a local store its holder judges the `evs/store` peer)",
+     "A store migration: place a repo `arriving` in the destination, take its pushes, parts, seals, slots and "
+     "`EvsMoved` one a call, list a source repo's objects with their sizes and SHA-256, and cut it over to `moving`, "
+     "`moved` or back to active; a moving repo's pushes answer 409 MOVING and every route of a moved one 409 MOVED "
+     "(owner decision 816)", '§11.12, §11.20'))
+ROUTES = _insert_after(ROUTES, _MIGRATE,
+    ('`GET /evs/v1/store/objects?after=<key>`, `/evs/v1/store/object/<key>`, `/evs/v1/store/status`',
+     "A local store's holder, over `evs/store`: objects for an Owner's consented device, status for any sidecar the "
+     "store admits",
+     "A page of up to 1,000 of the store's object keys with their sizes and SHA-256, and one object's bytes as stored, "
+     "by which a device whose store another holds exports it; the store's bytes and cap, its disk's size and free "
+     "bytes, the reserve and each running migration (D-EVS-79; owner decision 816)", '§11.12, §11.13.1, §11.20'))
+TABLES = _insert_after(TABLES, '`network_acl_head`, `network_acl_ack` (7 d); `network_client.acl_subject_client_id`',
+    ('`network_store`', 'api',
+     "A Community network's store row {holder sidecar_id, the store Genesis's SHA-256}, a routing hint the "
+     "designating and moving devices write and any client of the network reads, never policy (§7.9's Local stores; "
+     "owner decision 816)", 'MG5', '§7.9, §7.17'))
+_MAILT = '`mail_network`, `mail_host_key`, `mail_direct_mx`, `mail_connection_record` (hourly partitions, 24 h)'
+TABLES = _replace(TABLES, _MAILT,
+    (_MAILT, 'mxedge',
+     "Mail-enabled networks, `mail_network.receiver_sidecar_id` naming a Community network's one receiver, its mail "
+     "repos' holder (D-MAIL-17; owner decision 816); receiver host keys (`mx` or `mx.<scope>`); Team direct-MX "
+     "receivers; router sessions in 10 s batches, without sender address or burner label, dropped once any §21.9 hold "
+     "has copied its network's rows", 'MG7', '§15.15'))
+_QUOTAT = ('`network_quota_state`, `network_service_usage` (13 months), `service_debit_journal`, '
+           '`service_usage_batch` (24 h)')
+TABLES = _replace(TABLES, _QUOTAT,
+    (_QUOTAT, 'api',
+     "Stored bytes, `storage_over` and spent time per network, and a fall to Community's `grace_kind` (lapse or "
+     "chosen) and `grace_end_time`, which §19.4's grace pass writes and which last until the grace ends (D-QUOTA-18; "
+     "owner decision 816); daily usage per network and meter; debits until applied; usage batches by id", 'MG2',
+     '§20.14'))
+_TW = [r for r in SERVICES if r[0] == 'taskworker (existing)']
+assert len(_TW) == 1 and _TW[0][2].count('usage rollups and Stripe meters; ') == 1, 'taskworker row moved'
+SERVICES = _replace(SERVICES, 'taskworker (existing)',
+    (_TW[0][0], _TW[0][1],
+     _TW[0][2].replace('usage rollups and Stripe meters; ',
+                       "usage rollups and Stripe meters; the hourly `DowngradeGracePass`, which warns a network fallen "
+                       "to Community and at its grace's end shreds its hosted copies, one network per metadata "
+                       "cluster at a time, behind sidecar.yml's `downgrade_grace` (D-OPS-23; owner decision 816); "),
+     _TW[0][3]))
+
+# Section citations carried from before owner decision 816: these rows cite §11.19 and §16.14, which are now
+# "Departures from PLAN.md" and "Open questions", for the Interfaces subsections they name, §11.20 and §16.16.
+_n = 0
+for _name in ('MESSAGES', 'CARRIED', 'ROUTES', 'TABLES', 'SERVICES'):
+    _rows = []
+    for _r in globals()[_name]:
+        _s, _k = re.subn(r'§11\.19(?![\d.])', '§11.20', _r[-1])
+        _s, _k2 = re.subn(r'§16\.14(?![\d.])', '§16.16', _s)
+        _n += _k + _k2
+        _rows.append(tuple(_r[:-1]) + (_s,))
+    globals()[_name] = _rows
+assert _n == 11, ('cited Interfaces subsections moved', _n)

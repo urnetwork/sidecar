@@ -13,4 +13,7 @@ GLOSSARY = [(t, *_g['replace'][t]) if t in _g['replace'] else (t, d, s) for t, d
 GLOSSARY += [tuple(a) for a in _g['add']]
 assert len({t for t, _, _ in GLOSSARY}) == len(GLOSSARY), 'duplicate glossary terms'
 WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
-assert WORDS <= 5250, ('glossary over 5,250 words', WORDS)
+# Owner decisions 816 and 817 (2026-12-01) raise the cap by exactly the words they add, 522, from 5,250 to 5,772:
+# 28 terms for Community's local stores, their migrations and graces, and the apps' cloud wizard (507 words), and 15
+# words in the evs, tiers and authorization log entries, which the decisions made untrue for Community.
+assert WORDS <= 5772, ('glossary over 5,772 words', WORDS)

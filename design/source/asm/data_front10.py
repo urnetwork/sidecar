@@ -3220,3 +3220,127 @@ _S810 = "owner decisions 809 and 810. "
 assert STATUS.count(_S810) == 1, 'status moved'
 STATUS = STATUS.replace(_S810, "owner decisions 809 and 810, and on 2026-11-30 with owner decisions 811 to 813, "
                         "sign-in at the TLS edge and visitors paying for their data. ")
+
+# Owner decision 814 (2026-11-30): the owner's answer on memory around evs's encryption. Record bodies were already
+# sealed and opened by 64 KiB frame, but sealing read a record's whole body, each segment PUT its whole segment, four at
+# once, and the history export a diff's whole base blob; now each streams from a spill or the mirror, and working-set
+# tests assert every path under §11.15's 4 MiB.
+INDEX += [
+    (814, 'memory around evs encryption',
+     "Sealing, segment uploads and the history export stream from spills instead of reading bodies, segments and "
+     "bases whole; working-set tests assert each path."),
+]
+for _n, _note in [
+        (410, ' Extended by @@OD:814@@: each attempt reads the segment again from its start, holding none in memory.'),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+assert [r[0] for r in INDEX] == list(range(1, 815))
+DATES.update({814: '2026-11-30'})
+_D813 = "with no cap on a visitor's grant (813). "
+assert DECISIONS_INTRO.count(_D813) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D813, _D813 + "The owner's answer of the same day has sealing, segment uploads and the history export stream from "
+    "spills instead of reading a record's body, a segment or a delta base whole, with working-set tests on every "
+    "path (814). ")
+_S813 = "sign-in at the TLS edge and visitors paying for their data. "
+assert STATUS.count(_S813) == 1, 'status moved'
+STATUS = STATUS.replace(_S813, "sign-in at the TLS edge and visitors paying for their data, and 814, memory around evs's "
+                        "encryption. ")
+
+# Owner decision 815 (2026-11-30): the owner's answers on the second round of memory around encryption and decryption,
+# one decision with lettered parts, since the build's code cites it as one: Blobs under a per-operation budget replace
+# owner decision 814's spills; mail, the config head, parts, diffs, path maps, read replies, the mirror, small files,
+# whole-file APIs, large metadata, the bundled git's fetches, the record seam, phones' values and the Worker's uploads.
+INDEX += [
+    (815, 'memory around encryption and decryption, the second round',
+     "Blobs under a shared per-operation budget hold every body, part, list and message past it on disk, from mail and "
+     "the config head to read replies; phones and browser legs get their own values."),
+]
+for _n, _note in [
+        (491, ' Amended by @@OD:815@@: the head reader keeps the head\'s files on disk, read on demand, with no limit '
+              'per file.'),
+        (814, ' Extended by @@OD:815@@: Blobs under a per-operation budget replace the spills, and the second round '
+              'streams the rest.'),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+assert [r[0] for r in INDEX] == list(range(1, 816))
+DATES.update({815: '2026-11-30'})
+_D814 = "with working-set tests on every path (814). "
+assert DECISIONS_INTRO.count(_D814) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D814, _D814 + "A second round the same day, answered one question at a time, streams every other path around "
+    "encryption and decryption through Blobs that share one in-memory budget per operation, from mail and the config "
+    "head to read replies, and gives phones and browser legs their own values (815), its last answers given on "
+    "2026-12-01. ")
+_S814 = "and 814, memory around evs's encryption. "
+assert STATUS.count(_S814) == 1, 'status moved'
+STATUS = STATUS.replace(_S814, "814, memory around evs's encryption, and 815, its second round. ")
+
+# Owner decision 816 (2026-12-01): the owner's request and answers on Community's storage. Community keeps every EVS
+# repo and object on its own devices: each device's island with no store indexer, else the store indexer's network
+# store; a migration bar and wizard move content between stores; deliveries wait for an online receiver; an export;
+# gates check only membership on Community.
+INDEX += [
+    (816, "Community's local storage",
+     "Community keeps all its EVS storage on its own devices: each device's island, or the store indexer's network "
+     "store; a wizard migrates between stores."),
+]
+for _n, _note in [
+        (12, " Amended by @@OD:816@@: with no store indexer, one Community device is the network's mail receiver."),
+        (27, " Amended by @@OD:816@@: Community's storage is local, on its own devices, with no hosted GiB."),
+        (150, " Amended by @@OD:816@@: on Community, one indexer, the store indexer, holds the network's store."),
+        (177, " Amended by @@OD:816@@: with no indexer, each Community device holds its own store, its island."),
+        (337, " Amended by @@OD:816@@: api writes no Community log; there, gates check only network membership."),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+assert [r[0] for r in INDEX] == list(range(1, 817))
+DATES.update({816: '2026-12-01'})
+_D815 = "(815), its last answers given on 2026-12-01. "
+assert DECISIONS_INTRO.count(_D815) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D815, _D815 + "The owner's request of 2026-12-01 keeps Community's storage on its own devices, each device's island "
+    "or the store indexer's network store, with a migration wizard between stores, deliveries waiting for an online "
+    "receiver and gates checking only membership (816). ")
+_S815 = "814, memory around evs's encryption, and 815, its second round. "
+assert STATUS.count(_S815) == 1, 'status moved'
+STATUS = STATUS.replace(_S815, "814, memory around evs's encryption, 815, its second round, and 816, Community's local "
+                        "storage. ")
+
+# Owner decision 817 (2026-12-01): the owner's request and answers on a cloud setup wizard. The apps sign in to the
+# person's own Google Cloud project or AWS account from the device and create indexers and enclaves there, billed by
+# that cloud; the enclave platform for those clouds moves into v0 at M8.
+INDEX += [
+    (817, 'cloud setup of indexers and enclaves',
+     "The apps set up indexers and confidential-VM enclaves in the person's own GCP or AWS account, billed there; the "
+     "enclave platform lands at M8."),
+]
+assert [r[0] for r in INDEX] == list(range(1, 818))
+DATES.update({817: '2026-12-01'})
+_D816 = "and gates checking only membership (816). "
+assert DECISIONS_INTRO.count(_D816) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D816, _D816 + "A second request that day has the apps set up indexers and enclaves in the person's own Google "
+    "Cloud or AWS account, billed by that cloud, bringing the enclave platform into v0 at M8 (817). ")
+_S816 = "and 816, Community's local storage. "
+assert STATUS.count(_S816) == 1, 'status moved'
+STATUS = STATUS.replace(_S816, "816, Community's local storage, and 817, cloud setup of indexers and enclaves. ")
+
+# Id families after owner decisions 816 and 817 (2026-12-01): flow F14 (§3.7), and §22.8's fault-schedule rows FS-127
+# to FS-147 and invariants FI-31 to FI-35; with them the families that had already outgrown this line: FS-126 (owner
+# decision 296's P2P schedule, QD-1008), C21 to C23 (owner decisions 691, 692 and 730), I-EVS-18 (owner decisions 399
+# and 400), W12 (owner decision 808) and TB4 (owner decisions 733, 750 and 753); and §22.7's scenario S14, which
+# D-ARCH-3 draws from F14.
+_ID_FIX = [("FI-1 to FI-30 (", "FI-1 to FI-35 ("), ("FS-1 to FS-125 (", "FS-1 to FS-147 ("),
+           ("F1-F13 (flows", "F1-F14 (flows"), ("C1-C20 (connect changes", "C1-C23 (connect changes"),
+           ("I-EVS-1 to I-EVS-17 (", "I-EVS-1 to I-EVS-18 ("), ("W1-W11 (warp changes", "W1-W12 (warp changes"),
+           ("TB1-TB3 (trust boundaries", "TB1-TB4 (trust boundaries"),
+           ("S1-S13 (test scenarios", "S1-S14 (test scenarios")]
+for _a, _b in _ID_FIX:
+    assert HOW.count(_a) == 1, _a
+    HOW = HOW.replace(_a, _b)

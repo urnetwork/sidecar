@@ -7026,14 +7026,15 @@ upload                segments 53 min at 20 Mbit/s and 3.5 h at 5 Mbit/s, 4 at o
                       22 h because a push seals what it uploaded; parts 6 min and 23 min in all
 local work            24 M tree reads and 65 GiB of blob bytes through git cat-file, 2.75 M deltas, 7.4 GiB sealed:
                       an estimate of 20 min of one core
-memory                the tree cache (64 MiB), four segments being filled (32 MiB), one commit's changes, the spool
-                      on disk; nothing per commit or per path
+memory                the tree cache (64 MiB), one commit's changes, the spool on disk; segments filled into Blobs,
+                      in the sealed store's scratch chunks past the push's budget, and uploaded from them, 4 at once,
+                      none read whole into memory (owner decisions 814, 815); nothing per commit or per path
 evs                   entry folds for about 100,000 to 300,000 paths in all (each cut's net change), not 3,000,000
 ```
 
 The same history in git's own pack is about a tenth of that: evs seals records uncompressed (§11.6), so its bytes are the diffs' and the first versions' plaintext. That ratio is format 1's and not this section's to change.
 
-On the reading side a device's first sync of that ref fetches the same 8.2 GiB, rebuilds about ten trees a commit, and writes undeltified packs: by estimate 13 GiB in the bare repository before its first `git gc` and 2 GiB after. Its memory is the same three bounds.
+On the reading side a device's first sync of that ref fetches the same 8.2 GiB, rebuilds about ten trees a commit, and writes undeltified packs: by estimate 13 GiB in the bare repository before its first `git gc` and 2 GiB after. Its memory is 8.2.7's: the tree cache, the pending chunk and one commit's changes.
 
 A push's hard limits, checked before anything is sent: 1,024 parts; 1,048,576 entry writes; 16 sources; §11.19's directory bounds on the tip's tree. A history with one first-parent step past a push's bounds, about a million commits merged at once, is imported through a helper ref the import makes for the merged side (8.2.6; QD-604).
 
@@ -7511,8 +7512,10 @@ ReadEpochCount           8       token paths per path in one read request
 ListingCacheCount        256
 MapperSpread             10 min  the random delay of a mapper that did not rotate
 MapperBatchedLead        2 h     a batched epoch is mapped this long before due_by_ms
-MapPartFillByteCount     7 MiB   a part is closed at this size (2 MiB on mobile, inside R-EVS-14's 4 MiB)
-MapUploadCount           4       parts at once (2 on mobile)
+MapPartFillByteCount     7 MiB   a part is closed at this size (1 MiB on mobile, as iOS and Android builds set,
+                                 since signing a part holds it about twice; owner decision 815)
+MapUploadCount           4       parts at once (2 on mobile, as iOS and Android builds set, 1 on a browser Worker;
+                                 owner decision 815)
 MapMaxAge                20 h    a map whose oldest part is older is abandoned (evs adopts under 24 h)
 MapTailRefusalCount      2       tail refusals before a block is asked for
 MobileMapNameCount       100,000 §11.6's bound on a mobile mapper
@@ -7843,7 +7846,8 @@ build:     S = index.Head(), whose epoch state must be E; p_new = g*
                 first; the name sealed in p_new}
            each part signed, written to part/<k>, hashed into path_map_sha256; then the job record, state
            uploading, durable before the first byte is sent
-upload:    POST .../path-epoch per part not yet marked, MapUploadCount at once; a 200, or equal bytes standing,
+upload:    POST .../path-epoch per part not yet marked, MapUploadCount at once, each request's body streamed from
+           part/<k> on disk, never the part whole in memory (owner decision 815); a 200, or equal bytes standing,
            marks it; MAP_SOURCE (other bytes under the key) abandons
 commit:    replay to the head b; abandon unless b's current epoch is the job's source_epoch
            tail = a move for each path of index.CreatedAfter(S)
@@ -7991,17 +7995,17 @@ Sizes are computed from the wire formats at a path depth of 5 and names under 64
 ```text
 live paths                  10,000        100,000 (a phone's bound)        1,000,000
 map bytes                   2.9 MB        29 MB                            293 MB (280 MiB)
-parts                       1             4 (14 at a phone's 2 MiB)        40
+parts                       1             4 (28 at a phone's 1 MiB)        40
 HMACs (p_new and cur)       ~21,000       ~210,000                         ~2.1 M
 name seals                  10,000        100,000                          1,000,000
 CPU, estimate               under 0.1 s   0.3 s desktop, 1 s phone         3 s desktop
 local disk                  2.9 MB        29 MB                            293 MB, deleted at commit
 upload at 20 Mbit/s         2 s           12 s                             2 min
-evs writes                  1 create      4 to 14 creates                  40 creates of 7 MiB, P1
+evs writes                  1 create      4 to 28 creates                  40 creates of 7 MiB, P1
 commit                      one PATH_EPOCH push: a LIST of the map's keys, one GET of part 1, at most one log page
 ```
 
-A mapper holds one part in memory: 7 MiB on a desktop, and 2 MiB on a phone, which is inside R-EVS-14's 4 MiB. The 24 h a part may age and `MapMaxAge` of 20 h leave a mapper 20 h from its first part to its commit, against 2 min of upload, and 9.2.6's source rule means a busy ref no longer shortens that to its window. An immediate epoch is rare (a member's or a device's removal, a compromise), and batched ones are at most one a repo a day (§11.13), so a 1M-path ref uploads at most 293 MB a day and typically nothing.
+A mapper holds the part it builds in memory, and signing holds it about twice: a phone's 1 MiB part peaks near 2.2 MiB, inside R-EVS-14's 4 MiB, and a desktop's 7 MiB part stays within its own budget, each upload streaming its part from disk (owner decision 815). The 24 h a part may age and `MapMaxAge` of 20 h leave a mapper 20 h from its first part to its commit, against 2 min of upload, and 9.2.6's source rule means a busy ref no longer shortens that to its window. An immediate epoch is rare (a member's or a device's removal, a compromise), and batched ones are at most one a repo a day (§11.13), so a 1M-path ref uploads at most 293 MB a day and typically nothing.
 
 **The copy** is §11.6's: three operations an entry, about 17 h for 1M entries at 50 a second and 6 h at 150. The fold's deletes add at most one DELETE per named source per changed path while sources stand, three at most, and each is one the copy then does not make, since its move finds the current entry and nothing to delete. A directory's removal adds a LIST per named source and a DELETE per child copy, as its markers already cost a LIST and a PUT per current child. Hashing the map as the copy reads it costs under a second for 280 MiB. The leaf fields add at most 6 B per folded version.
 

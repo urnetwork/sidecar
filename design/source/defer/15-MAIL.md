@@ -47,3 +47,13 @@ Stage: v1 (M7, M8, M10)
 - **Dark in code:** Built in the same run on the `sidecar` branches.
 - **Held:** Nothing.
 - **To bring back:** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
+
+### mail-community-receiver-gate: A gate on a Community network's receiver row
+Stage: Later
+- **Deferred:** On a Community network, sockets' `ValidateListen` and §12's `/dns/key-record` would accept `smtp/25/mx` and mail-host keys only from `mail_network.receiver_sidecar_id` (D-MAIL-17; §15.4, §15.17).
+- **Why:** Owner decision 816 has gates check only that both ends are a Community network's clients. Checking api's own receiver row goes beyond that rule, so it waits for the owner.
+- **Launch instead:** Devices hold themselves to the one-receiver rule, §12 notifies owners of every mail-host key, and readers alarm on mail from a receiver that is not the row's.
+- **Lost:** A modified client of a Community network can register as a receiver and read inbound mail in transit.
+- **Dark in code:** Nothing is built.
+- **Held:** Nothing: no task or track waits on it.
+- **To bring back:** The owner's word, then a read of the row in sockets' `smtp/` listen check and in `/dns/key-record`, and an FS case.

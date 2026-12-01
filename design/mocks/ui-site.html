@@ -1131,7 +1131,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
         <div class="pd">For one person, on every device.</div>
         <ul>
           <li><svg class="i"><use href="#i-check"/></svg>The VPN, with 30 GiB of data a day</li>
-          <li><svg class="i"><use href="#i-check"/></svg>100 MB of encrypted, versioned storage</li>
+          <li><svg class="i"><use href="#i-check"/></svg>Encrypted, versioned storage on your own devices</li>
           <li><svg class="i"><use href="#i-check"/></svg>Burner: as many addresses as you want, the password manager</li>
           <li><svg class="i"><use href="#i-check"/></svg>Bot: local models free; remote models and web search from your compute balance</li>
           <li><svg class="i"><use href="#i-check"/></svg>The CLI: storage, IPs, forwarding, the TLS edge, email, the model router</li>
@@ -1145,7 +1145,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
         <ul>
           <li><svg class="i"><use href="#i-check"/></svg>Everything in Community, plus WireGuard profiles and a SOCKS proxy</li>
           <li><svg class="i"><use href="#i-check"/></svg>10 TiB of data a month, plus 30 GiB a day</li>
-          <li><svg class="i"><use href="#i-check"/></svg>100 GB of encrypted, versioned storage</li>
+          <li><svg class="i"><use href="#i-check"/></svg>100 GB of hosted, encrypted, versioned storage</li>
           <li><svg class="i"><use href="#i-check"/></svg>More mail sent a day and more public names</li>
         </ul>
         <span class="s-btn pbtn">Go Pro</span>
@@ -1170,7 +1170,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   </div>
   <div class="s-foot"></div>
 </div></div>
-<p class="note"><b>Notes.</b> The plans and prices are the owner's (the answer to Q-UI-19 and UI-16): Team's first three seats for one seat's price, $10 a month or $80 a year, then $10 a month or $80 a year a seat; storage of 100 MB on Community and 100 GB on Pro. Community's and Pro's data, prices and VPN features are today's site's (mmm/outbound/PLAN.md Q-OB-20): every account's 30 GiB a day (config/all/pro.yml), Pro's 10 TiB a month on top of it, and WireGuard profiles and the SOCKS proxy on Pro alone, so the line under the title no longer says every plan gets every privacy feature. Enterprise now names team deployments sold by contract, and its See services and the Team card's Add a deployment link to the Services page (Q-SVC-8); services are paid add-ons, each under its own contract, and Team includes none (Q-SVC-1). The other per-plan caps (mail sent a day, public names) stay DESIGN.md §20.4's; per-use addresses are unlimited on every plan (Q-UI-23) until its track takes the new plans (DESIGN-UI.md, "What this changes in other documents"); whether a team's caps are pooled is Q-UI-40.</p>
+<p class="note"><b>Notes.</b> The plans and prices are the owner's (the answer to Q-UI-19 and UI-16): Team's first three seats for one seat's price, $10 a month or $80 a year, then $10 a month or $80 a year a seat; storage of 100 GB on Pro, hosted. Community's storage is on the person's own devices, with no number (UI-24; DESIGN.md owner decision 816), in place of the 100 MB first given. Community's and Pro's data, prices and VPN features are today's site's (mmm/outbound/PLAN.md Q-OB-20): every account's 30 GiB a day (config/all/pro.yml), Pro's 10 TiB a month on top of it, and WireGuard profiles and the SOCKS proxy on Pro alone, so the line under the title no longer says every plan gets every privacy feature. Enterprise now names team deployments sold by contract, and its See services and the Team card's Add a deployment link to the Services page (Q-SVC-8); services are paid add-ons, each under its own contract, and Team includes none (Q-SVC-1). The other per-plan caps (mail sent a day, public names) stay DESIGN.md §20.4's; per-use addresses are unlimited on every plan (Q-UI-23) until its track takes the new plans (DESIGN-UI.md, "What this changes in other documents"); whether a team's caps are pooled is Q-UI-40.</p>
 </section>
 
 <!-- ============================== SERVICES PAGE ============================== -->
@@ -1292,7 +1292,7 @@ ur login</pre>
     <div class="s-sec">
       <div class="trust">
         <div><b>Keys stay on your devices</b><span>Keys are made and held on devices you own; no server holds one that opens your data.</span></div>
-        <div><b>Servers carry ciphertext</b><span>Storage, relays and the edges see sealed bytes and the few headers routing needs.</span></div>
+        <div><b>Servers carry ciphertext</b><span>Hosted storage, relays and the edges see sealed bytes and the few headers routing needs.</span></div>
         <div><b>Signed releases, open code</b><span>Two people sign each release offline, and the source is public.</span></div>
       </div>
     </div>
@@ -1381,7 +1381,7 @@ ur login</pre>
       <h2 class="s-h2">Private by construction</h2>
       <p class="s-lead">Not a promise to look away: the parts of URnetwork that carry your mail never hold a key that opens it.</p>
       <div class="fgrid">
-        <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-lock"/></svg></span><h3>Fully encrypted</h3><p>Every message is sealed on your device before it's stored. Our servers keep sealed bytes and never hold a key that opens them.</p></div>
+        <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-lock"/></svg></span><h3>Fully encrypted</h3><p>Every message is sealed on your device before it's stored, and it stays sealed wherever it's kept. Our servers never hold a key that opens it.</p></div>
         <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-server"/></svg></span><h3>Your device is the mail server</h3><p>The sender's connection ends on your phone, your computer or your own secure enclave, never on our servers. Your device checks the sender, files the message and seals it.</p></div>
         <div class="fc"><span class="fic yel"><svg class="i"><use href="#i-search"/></svg></span><h3>Full search</h3><p>Search every inbox and category at once, typos and partial words included. Recent mail answers on your phone; older mail is searched on your indexer and the answer comes back sealed to you.</p></div>
         <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-key"/></svg></span><h3>A password manager, built in</h3><p>Each category has its own address and inbox, and keeps a password, a passkey and a one-time code for each site that uses it. Make Burner your password manager to fill them anywhere. Rotate a password, or the address itself, in one tap; the old one stays in the notes with its date, and the mail stays in the inbox.</p></div>
@@ -1408,7 +1408,7 @@ ur login</pre>
   </div>
   <div class="s-foot"></div>
 </div></div>
-<p class="note"><b>Notes.</b> UI-2: "as many addresses as you want" replaces "one address for life"; inboxes and per-use addresses are unlimited on every plan (Q-UI-23). The flow follows DESIGN §15.4 (the edge routes by SNI and holds no TLS key) and §15.6 (indexers, sender retries). "Open Burner" goes to ur.io/app/burner through sign-in on a computer, and to the app or its store on a phone (Q-UI-2, UI-7). The claims stay within the owner directive: no URnetwork component sees mail in plaintext; an indexer enclave is the person's own receiver (DESIGN-COMPUTE §11.10).</p>
+<p class="note"><b>Notes.</b> UI-2: "as many addresses as you want" replaces "one address for life"; inboxes and per-use addresses are unlimited on every plan (Q-UI-23). The flow follows DESIGN §15.4 (the edge routes by SNI and holds no TLS key) and §15.6 (indexers, sender retries). "Open Burner" goes to ur.io/app/burner through sign-in on a computer, and to the app or its store on a phone (Q-UI-2, UI-7). The claims stay within the owner directive: no URnetwork component sees mail in plaintext; an indexer enclave is the person's own receiver (DESIGN-COMPUTE §11.10). Stored mail lives on the person's own devices on Community, or on their indexer enclave's provider disk where they make it the store indexer, and in hosted storage on Pro and Team, sealed in every case (UI-24; DESIGN.md owner decision 816), which "Fully encrypted" says.</p>
 </section>
 
 <!-- ============================== BOT PAGE ============================== -->
@@ -1674,7 +1674,7 @@ FAIL  3 of 20 runs</pre></div>
 <div class="qgrid">
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-1</span><span class="qt">Does Docs stay in ur.io's header?</span></div><div class="qa"><b>Decided, as recommended:</b> No. The header holds exactly the five sections named. Docs stays in the footer's Explore column, where it is today, and the CLI page links to it; Agents stays in the footer's Product column.</div><div class="qr">site header, footer</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-2</span><span class="qt">Where does the Burner page's Open Burner land?</span></div><div class="qa"><b>Decided:</b> on a computer, ur.io/app/burner, the web app's Burner section, through sign-in where needed (the existing <span class="mono">?auth&amp;next=</span> path), with Get the app beside it; on a phone, the app, or its store if it isn't installed (UI-7).</div><div class="qr">Burner page, web app</div></div>
-  <div class="qc done"><div class="qh"><span class="qid">Q-UI-19</span><span class="qt">Does the Products page change?</span></div><div class="qa"><b>Decided:</b> three plans, Community, Pro and Team. Team gives each seat about Pro's caps, and adds team management, RBAC, custom sign-in and a custom domain. Its first three seats cost one seat's price, $10 a month or $80 a year together, and each further seat is $10 a month or $80 a year (UI-16). Community includes 100 MB of encrypted, versioned storage and Pro 100 GB. Enterprise is named as custom services, linking to the services page.</div><div class="qr">Products</div></div>
+  <div class="qc done"><div class="qh"><span class="qid">Q-UI-19</span><span class="qt">Does the Products page change?</span></div><div class="qa"><b>Decided:</b> three plans, Community, Pro and Team. Team gives each seat about Pro's caps, and adds team management, RBAC, custom sign-in and a custom domain. Its first three seats cost one seat's price, $10 a month or $80 a year together, and each further seat is $10 a month or $80 a year (UI-16). Community includes encrypted, versioned storage on the person's own devices, with no number (UI-24), in place of the 100 MB first given, and Pro 100 GB, hosted. Enterprise is named as custom services, linking to the services page.</div><div class="qr">Products</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-20</span><span class="qt">Does the Install page change?</span></div><div class="qa"><b>Decided:</b> Install stays as it is. The CLI installs from the CLI page alone, whose packages (.pkg, .deb, .rpm, .zip) are in the docs' install guide. <i>(Recommended was: It lists the apps as today and adds the CLI's install box beside the desktop downloads, linking to the CLI page.)</i></div><div class="qr">Install</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-22</span><span class="qt">The web app's sections?</span></div><div class="qa"><b>Decided, as recommended:</b> ur.io/app takes the same five sections in its sidebar, with Leaderboard moving into Account. It has no phone layout: on a phone, every ur.io/app address refers people to the apps (UI-7).</div><div class="qr">web app</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-23</span><span class="qt">"As many addresses as you want" (UI-2), while DESIGN §20.4 caps active per-use addresses?</span></div><div class="qa"><b>Decided:</b> lift the caps: unlimited per-use addresses on every plan, as well as unlimited inboxes. DESIGN.md's track drops <span class="mono">mail_burners_active</span> (10 / 500 / none); whether <span class="mono">mail_burner_creates_per_day</span> stays as a pace limit is Q-UI-41. <i>(Recommended was: Keep the line: inboxes are unlimited on every plan (DESIGN R-MAIL-3). Per-use addresses stay capped at 10 active on Community and 500 on Pro, which Products lists by plan (Q-UI-19); a new category past the cap waits until one is burned. The other way is lifting the cap, which DESIGN keeps as an abuse bound and a reason for Pro.)</i></div><div class="qr">Burner page; B1, B8</div></div>

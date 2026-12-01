@@ -44,6 +44,146 @@
    "forwarding role",
    "Sidecar's IP and port forwarding, self-contained in an app's VPN component (owner decision 197).",
    "§18.4"
+  ],
+  [
+   "holder (store)",
+   "The device, or indexer enclave, whose storage service holds a local store.",
+   "§11.13.1"
+  ],
+  [
+   "local store",
+   "A network's store held by one device's storage service; Community's only kind.",
+   "§11.13.1"
+  ],
+  [
+   "storage service",
+   "evs's own code over evs's local backend, playing every hosted role for one local store, keyless.",
+   "§11.13.1"
+  ],
+  [
+   "evs's local backend",
+   "The storage service's `ServiceHost.Blobs` over synced files on one disk; not sdk's local backend (§18.5).",
+   "§11.13.1"
+  ],
+  [
+   "island",
+   "A Community device's own local store, Genesis, log and keys, while its network has no store indexer.",
+   "§11.13.1"
+  ],
+  [
+   "store indexer",
+   "The indexer an Owner's `IndexerSet.store` names to hold its Community network's network store.",
+   "§7.9"
+  ],
+  [
+   "network store",
+   "The store indexer's local store, which every device of its network reaches over `evs/store`.",
+   "§11.13.1"
+  ],
+  [
+   "current store",
+   "The hosted store on Pro and Team; on Community the network store, else the device's island.",
+   "§11.13.1"
+  ],
+  [
+   "migration bar, migration wizard",
+   "An app's banner for content outside the current store, and the flow it opens to move it.",
+   "§11.13.1"
+  ],
+  [
+   "store migration",
+   "Moving repos between stores, whole with their log or merged into a store with its own.",
+   "§11.13.1"
+  ],
+  [
+   "clash",
+   "A migrating repo meeting a destination repo of its name, singleton kind or id, asked in the wizard.",
+   "§11.12"
+  ],
+  [
+   "cache, write queue",
+   "What a non-holder keeps of its store in its sealed mirror, and its pushes awaiting the holder.",
+   "§11.11"
+  ],
+  [
+   "`evs/store`",
+   "The plaintext socket each Community holder registers, carrying evs's, gkm's and the log's routes and hints.",
+   "§9.9"
+  ],
+  [
+   "store row",
+   "The hint api keeps of a Community network store's holder and Genesis hash, never trusted alone.",
+   "§7.9"
+  ],
+  [
+   "pre-admission routes",
+   "What a holder serves an unadmitted client of its network: the log's routes and that member's recovery wraps.",
+   "§7.9"
+  ],
+  [
+   "handoff (log)",
+   "A log's whole move to a new holder: the source stops at its tip, the destination sequences on.",
+   "§7.9"
+  ],
+  [
+   "EvsMoved",
+   "A repo admin's signed statement per ref marking where a merged repo's history from another store's log ends.",
+   "§11.6"
+  ],
+  [
+   "store export",
+   "`ur storage export`'s copy of a store's objects, as they are, with a signed `EvsStoreManifest`.",
+   "§11.13.1"
+  ],
+  [
+   "OS backup (island)",
+   "A phone's island in its iCloud or Google backup, sealed objects only, on by default.",
+   "§11.13.1"
+  ],
+  [
+   "mail repos",
+   "A network's `mailcfg`, mailboxes and group inboxes, burners' among them, which move between stores together.",
+   "§15.4"
+  ],
+  [
+   "receiver row",
+   "`mail_network.receiver_sidecar_id`: api's record of a Community network's one mail receiver, its mail repos' holder.",
+   "§15.4"
+  ],
+  [
+   "lapse",
+   "A fall to Community not recorded as the customer's own cancellation; its grace lasts 90 days, a chosen downgrade's 30.",
+   "§20.7"
+  ],
+  [
+   "grace (downgrade)",
+   "The read-only time a fall to Community leaves its hosted copies before taskworker's grace pass deletes them.",
+   "§20.7"
+  ],
+  [
+   "quiet sync status",
+   "The apps' count of a device's queued writes, naming the holder; never the migration bar.",
+   "§11.11"
+  ],
+  [
+   "kept credential",
+   "The cloud wizard's least-privilege credential, kept only in a device's key store, for the resources it created.",
+   "§18.7"
+  ],
+  [
+   "cloud wizard",
+   "The apps' flow, `CloudSetup()`, creating indexers and enclaves in the person's own GCP or AWS account, billed there.",
+   "§18.5"
+  ],
+  [
+   "cloud indexer",
+   "A cloud-wizard VM in the person's own GCP or AWS account running `ur daemon` on a persistent disk.",
+   "§3.6"
+  ],
+  [
+   "cloud enclave",
+   "A cloud-wizard confidential VM booting URnetwork's measured image with a persistent data disk, admitted on verified evidence.",
+   "§3.6"
   ]
  ],
  "replace": {
@@ -76,7 +216,7 @@
    "§11.13"
   ],
   "fault schedule (FS-n)": [
-   "A deterministic script of actor steps, barriers, store faults and clock moves, checked against FI-1 to FI-30.",
+   "A deterministic script of actor steps, barriers, store faults and clock moves, checked against FI-1 to FI-35.",
    "§22.8"
   ],
   "fence (head)": [
@@ -97,6 +237,18 @@
   ],
   "Delegation": [
    "A signed config record whose key, from a pre-approved auth key, admits tagged agents up to max_admits, or, forwarding, signs its sidecar's WindowDelegations.",
+   "§7.9"
+  ],
+  "evs": [
+   "Encrypted versioned storage: per-repo encrypted git-shaped objects in the file cluster or, on Community, local stores.",
+   "§11"
+  ],
+  "Community, Pro, Team": [
+   "The three tiers; Community's storage is local; Team adds members, SSO and custom domains.",
+   "§20.4"
+  ],
+  "authorization log": [
+   "One hash-chained log per network (per local store on Community), `proj/<network_id>/<n>/_`, of projection bases, statements and its sequencer's ticks; its position is the projection version.",
    "§7.9"
   ]
  },

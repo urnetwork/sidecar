@@ -19,7 +19,7 @@ design = pathlib.Path(sys.argv[1])
 asm = pathlib.Path(sys.argv[2])
 out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
-MAXD = 813
+MAXD = 817
 VDIR = asm / 'v7'
 
 
@@ -175,8 +175,8 @@ for d in EX:
     for it in d['items']:
         items_by_id[it['id']] = (d['num'], it)
 
-DECIDED = re.compile(r'\*\*Decided by owner (2026-11-(?:[01]\d|2\d|30)) \(([^)]*)\):\*\*')
-AMENDED = re.compile(r'\*\*Amended by owner (2026-11-(?:0[1-9]|[12]\d|30)) \(([^)]*)\)[^*]*:\*\*')
+DECIDED = re.compile(r'\*\*Decided by owner (2026-11-(?:[01]\d|2\d|30)|2026-12-01) \(([^)]*)\):\*\*')
+AMENDED = re.compile(r'\*\*Amended by owner (2026-11-(?:0[1-9]|[12]\d|30)|2026-12-01) \(([^)]*)\)[^*]*:\*\*')
 
 
 PEERC = '**Closed by peer review 2026-11-04:**'
@@ -477,6 +477,8 @@ conn_table = ['| # | Change | Disposition |', '|---|---|---|']
 oc = [0]
 for r in conn_rows:
     conn_table.append('| ' + ' | '.join(link_od(C['convert_r_links'](c, research_rel), oc) for c in r) + ' |')
+# The heading names §4.6's last change, C23 since owner decision 730, where it read C1-C20 after C21 to C23 landed.
+_cmax = max(int(re.match(r'C(\d+)', r[0]).group(1)) for r in conn_rows)
 appe = ['## Appendix E. API routes, tables, services, and connect changes',
         gen(INTRO['E']),
         '### API routes',
@@ -485,7 +487,7 @@ appe = ['## Appendix E. API routes, tables, services, and connect changes',
         table(['Table, key or object family', 'Owner service', 'Purpose', 'Migration group', '§'], [list(r) for r in A['TABLES']]),
         '### Services and config',
         table(['Service', 'Hosted as', 'Role', '§'], [list(r) for r in A['SERVICES']]),
-        '### Connect changes (C1-C20)',
+        f'### Connect changes (C1-C{_cmax})',
         gen(INTRO['E_CONNECT']),
         '\n'.join(conn_table)]
 parts.append('\n\n'.join(appe))

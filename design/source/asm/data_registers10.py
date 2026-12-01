@@ -219,3 +219,243 @@ for _k in ('D-TLS-14', 'D-TLS-15'):
     assert _k not in D, (_k, 'row exists')
 D['D-TLS-14'] = "One switch: the front signs visitors in, applies route modes and passes a bearer JWT (owner decision 811)."
 D['D-TLS-15'] = "An address-bound accept-charge grant moves a connection's bytes to the visitor, uncapped (owner decisions 812, 813)."
+
+# Owner decision 814 (2026-11-30): memory around evs's encryption (§11.6, §11.8, §11.13, §11.15).
+assert 'D-EVS-70' not in D, ('D-EVS-70', 'row exists')
+D['D-EVS-70'] = "Sealing, segment uploads and history export stream from spills; tests hold every path under 4 MiB (owner decision 814)."
+
+# Owner decision 815 (2026-11-30): the second round of memory around encryption and decryption; Blobs replace the
+# spills D-EVS-70 named (§11.15).
+assert D['D-EVS-70'].startswith('Sealing, segment uploads and history export stream from spills'), 'D-EVS-70 row moved'
+D['D-EVS-70'] = "Sealing, segment uploads and history export stream from Blobs; tests hold every path under 4 MiB (owner decisions 814, 815)."
+assert 'D-EVS-71' not in D, ('D-EVS-71', 'row exists')
+D['D-EVS-71'] = "Blobs share an operation's budget, past it in unsynced scratch chunks; parts checked singly; oversize files refused (owner decision 815)."
+
+# Owner decision 816 (2026-12-01): Community keeps every EVS repo and object, control repos included, in local stores:
+# each device's island while there is no store indexer, then the store indexer's network store; a migration bar and
+# wizard move content between stores; a lapse's 90-day and a chosen downgrade's 30-day grace; deliveries only to an
+# online receiver; gates checking only that both ends are the network's clients. Its new items, in section order.
+for _k in ('D-TRUST-11', 'D-ARCH-5', 'D-REPO-10', 'D-CORE-21', 'D-CORE-22', 'D-CORE-23', 'D-CORE-24', 'D-CORE-25',
+           'D-PROTO-23', 'D-PROTO-24', 'D-PROTO-25', 'D-TEAM-34', 'D-TEAM-35', 'D-TEAM-36', 'D-TEAM-37', 'D-TEAM-38',
+           'D-TEAM-39', 'D-ACL-26', 'D-ACL-27', 'D-ACL-28', 'D-SOCK-17', 'D-SOCK-18', 'D-SOCK-19', 'D-KEYS-28',
+           'D-KEYS-29', 'D-EVS-72', 'D-EVS-73', 'D-EVS-74', 'D-EVS-75', 'D-EVS-76', 'D-EVS-77', 'D-EVS-78', 'D-EVS-79',
+           'D-EVS-80', 'D-EVS-81', 'D-EVS-82', 'D-DNS-13', 'D-TLS-16', 'D-SMTP-24', 'D-MAIL-17', 'D-MAIL-18',
+           'D-MAIL-19', 'D-MAIL-20', 'D-MAIL-21', 'D-MCP-36', 'D-MCP-37', 'D-MCP-38', 'D-BRIDGE-28', 'D-SDK-33',
+           'D-SDK-34', 'D-SDK-35', 'D-SDK-36', 'D-SDK-37', 'D-OPS-23', 'D-OPS-24', 'D-QUOTA-13', 'D-QUOTA-14',
+           'D-QUOTA-15', 'D-QUOTA-16', 'D-QUOTA-17', 'D-QUOTA-18', 'D-QUOTA-19', 'D-ABUSE-9', 'D-TEST-19', 'D-TEST-20',
+           'D-PHASE-13'):
+    assert _k not in D, (_k, 'row exists')
+for _k in ('Q-TRUST-10', 'Q-TEAM-12', 'Q-ACL-12', 'Q-KEYS-17'):
+    assert _k not in Q, (_k, 'row exists')
+D['D-TRUST-11'] = ("A Community holder is D-TRUST-1's untrusted server; outside a grace URnetwork holds no Community storage "
+                   "or policy, checking clients only.")
+D['D-ARCH-5'] = ("On Community bulk storage rides the peer data plane's end-to-end `evs/store` streams to the holder; "
+                 "D-ARCH-2's six planes stand.")
+D['D-REPO-10'] = ("Community's storage service is the root's `storage_` files, running injected evs and gkm engines; never "
+                  "on `ios_extension` or `sidecar_http` legs.")
+D['D-CORE-21'] = ("On Community the Sidecar's `storage` component serves one held store, a second only mid-migration; open "
+                  "`evs/store` streams count as activity.")
+D['D-CORE-22'] = ("`storage.*` methods back `ur storage` and `Storage()`: reads plain; the store cap, import and migration "
+                  "steps confirmed, never via MCP.")
+D['D-CORE-23'] = ("`uninstall-daemon` on a store indexer refuses until the store moves; `--purge` deletes a held store only "
+                  "once confirmed, export offered.")
+D['D-CORE-24'] = ("Defaults: stores unbounded; caches 2 GiB on apps and js legs, unbounded on daemons; phones' islands in OS "
+                  "backups, sealed.")
+D['D-CORE-25'] = "An island's first device offers to bind the member's existing recovery code, minting one only where none exists."
+D['D-PROTO-23'] = ("On Community HeadCheck fetches entries from the store's holder, not api; devices witness each other's "
+                   "pins, catching a forking holder.")
+D['D-PROTO-24'] = ("A Community holder hints subscribers on open `evs/store` streams; api's `POST /sidecar/hint`, carrying no "
+                   "hint bytes, reaches the rest.")
+D['D-PROTO-25'] = ("On Community Hello pins are the current store's admissions; only a holder's pre-admission routes and "
+                   "islands' listeners ask cross stores.")
+D['D-TEAM-34'] = "Each Community store's holder runs its log in every role 7.9 gives api; api keeps only a store row."
+D['D-TEAM-35'] = ("`IndexerSet.store`, Owner-signed, names Community's store indexer: an always-on daemon or cloud indexer, "
+                  "or the indexer enclave with bit 4.")
+D['D-TEAM-36'] = "Logs move between holders whole and first; api adopts one at an upgrade or grace renewal; merges move none."
+D['D-TEAM-37'] = ("Devices find the current store by api's store row, a hint, and join only by admission after a "
+                  "safety-number check.")
+D['D-TEAM-38'] = ("On Community api reads no log; a revoking device removes the revoked client at api with its signed "
+                  "`SidecarRevoke`.")
+D['D-TEAM-39'] = ("A store restored from an export, or a holder behind a device's pin, appends nothing until adopting "
+                  "devices' retained entries.")
+D['D-ACL-26'] = ("Server points treat a Community network as having no config repo: clients only, non-policy checks "
+                 "standing; sidecars enforce its policy.")
+D['D-ACL-27'] = ("On Community admission is the current store's alone; another island's sidecars are unadmitted everywhere, "
+                 "D-ACL-28's listeners rules aside.")
+D['D-ACL-28'] = ("Two islands of one network hold a restricted session: the listeners live ask and dials to listed entries, "
+                 "nothing else.")
+D['D-SOCK-17'] = ("Holders serve `evs/store`, a plaintext name marked network or island; dials name the holder, which admits "
+                  "by its own log.")
+D['D-SOCK-18'] = ("From M13a ur.io's page Worker dials `evs/store` over C4 to reach its Community network store; other browser "
+                  "dials stay Later.")
+D['D-SOCK-19'] = ("On Community `ValidateListen` counts live `tls/` registrations per (host, port) against `tls_endpoints`; "
+                  "edge Finds pass any live registration.")
+D['D-KEYS-28'] = ("Community gkm objects live in local stores, holders serving gkm's routes by socket identity; islands key "
+                  "their own groups.")
+D['D-KEYS-29'] = ("Whole-store moves copy gkm objects byte for byte; merges keep repo ids and keys, re-forming groups and "
+                  "rotating before writes.")
+D['D-EVS-72'] = ("A Community store's storage service runs evs's own code over local files: keyless, soft state in memory, "
+                 "no write budget.")
+D['D-EVS-73'] = ("Each device holds its island until a designated store indexer, a daemon or a persistent-volume enclave, "
+                 "holds the network store.")
+D['D-EVS-74'] = ("A holder plays every hosted role for its store, judging callers by their stream's identity; local stores "
+                 "use no tokens.")
+D['D-EVS-75'] = ("Stores unbounded unless capped; at the cap or the disk's 1 GiB reserve payload is refused, maintenance and "
+                 "erasures passing.")
+D['D-EVS-76'] = ("Non-holders cache in the sealed mirror, 2 GiB on phones; away from the holder they read it, queuing every "
+                 "push.")
+D['D-EVS-77'] = ("Only the migration engine moves repos between stores, whole or by merge, verifying every object before "
+                 "freeing its source.")
+D['D-EVS-78'] = ("Clashes are asked singly: singletons merge or skip, others keep both or skip, same-id repos fast-forward; "
+                 "merges follow each kind.")
+D['D-EVS-79'] = ("`ur storage export` writes objects as they are with a signed manifest; import checks everything first, "
+                 "restoring through the wizard.")
+D['D-EVS-80'] = ("Upgrades open with a whole move api adopts; downgrades keep hosted copies read-only 30 or 90 days, lapses "
+                 "taking mail.")
+D['D-EVS-81'] = ("A lost holder is a site loss: restored from an export or phone backup, then devices' entries, mirrors and "
+                 "caches.")
+D['D-EVS-82'] = ("Merged repos keep their signed history; each ref's EvsMoved marks a boundary at or below which readers "
+                 "judge no pin.")
+D['D-DNS-13'] = ("On Community `*` and `@` follow `network_verified`; dns routes take any sidecar client, certs any verified "
+                 "network's, no grant check.")
+D['D-TLS-16'] = ("On Community endpoints are live `tls/` registrations, counted at `ValidateListen`; grants give way to "
+                 "client checks; non-policy checks stand.")
+D['D-SMTP-24'] = ("Community's outbox and sent copies live in the current store; desktops send while the holder is away, "
+                  "their writes queued.")
+D['D-MAIL-17'] = ("A Community network has one receiver, its mail repos' holder, kept as api's receiver row; moving it is a "
+                  "migration.")
+D['D-MAIL-18'] = ("Community deposits land only at the holder: receivers commit locally before 250; same-network senders "
+                  "deposit over `evs/store`, queuing meanwhile.")
+D['D-MAIL-19'] = ("Without a store indexer only the receiver's island holds mail; other devices read none and create no "
+                  "address or burner.")
+D['D-MAIL-20'] = ("A lapse's 90-day grace still takes mail deposits into hosted mail repos; a chosen downgrade's 30-day grace "
+                  "takes none.")
+D['D-MAIL-21'] = ("In either grace prior receivers serve and mail moves first; a lapse's deposits stay within the former "
+                  "limit, ingest waiting.")
+D['D-MCP-36'] = ("On Community evs tools use the current local store; offline they read the cache, results marked "
+                 "`offline`, and queue writes.")
+D['D-MCP-37'] = ("MCP has no storage tool: caps, export, import, migrations and designation are a person's acts; agents "
+                 "read `evs_repos`' `store`.")
+D['D-MCP-38'] = ("On Community approvals verify against the requester's current store alone; no gate checks them; on "
+                 "islands the daemon decides.")
+D['D-BRIDGE-28'] = ("On Community bridge statements live in the current store, filed through its holder; islands bridge "
+                    "alone; gates check membership only.")
+D['D-SDK-33'] = ("Apps use `Sidecar.Storage()` and `storage` events for the bar, wizard and storage screen; store caps, "
+                 "imports and migrations are confirmed.")
+D['D-SDK-34'] = ("Phone apps keep islands in their container, served while open; OS backups take them sealed, keyless, "
+                 "unless switched off.")
+D['D-SDK-35'] = ("On Community a VPN component follows its store through its sidecar role's hand-off; narrowings wait for "
+                 "the role's next run.")
+D['D-SDK-36'] = ("A browser's Community island lives in the origin private file system beside its keys; the browser may "
+                 "clear it.")
+D['D-SDK-37'] = ("On Community `SidecarEvs` reads the cache while the holder is away, answering `EVS_HOLDER_OFFLINE`; "
+                 "writes queue; log statements need the holder.")
+D['D-OPS-23'] = ("Taskworker's hourly `DowngradeGracePass` reads the fall's kind once, warns once per mark, then shreds one "
+                 "network per cluster, gated.")
+D['D-OPS-24'] = ("Clusters, SLOs, pages and recoveries cover the hosted store only; 19.6's estimate stays an upper bound; "
+                 "quota bound 60/400 TB.")
+D['D-QUOTA-13'] = ("Community's hosted `storage` is 0, local stores counted against holders' caps; api counts none outside "
+                   "a downgrade's grace.")
+D['D-QUOTA-14'] = ("Upgrade makes hosted current within its limit; a fall: read-only 90 days (lapse) or 30 (chosen), warned, "
+                   "then deleted.")
+D['D-QUOTA-15'] = "Device-to-holder `evs/store` traffic debits transfer only when relayed; local stores send no usage batch."
+D['D-QUOTA-16'] = ("A holder refuses at its cap what 20.7's limit row refuses, applying every key but those rationing "
+                   "shared drives.")
+D['D-QUOTA-17'] = ("A lapse's grace still takes mail deposits into hosted mail repos; a chosen downgrade's takes none; paying "
+                   "restores everything.")
+D['D-QUOTA-18'] = ("A fall is chosen only on the customer's market-recorded cancellation; anything else, unknown included, is "
+                   "a lapse, kept once.")
+D['D-QUOTA-19'] = ("A lapse's mail deposits pass only while the hosted count stays under the storage limit it had while "
+                   "paying.")
+D['D-ABUSE-9'] = ("Community abuse handling and legal process reach only what URnetwork holds, never a store; suspensions "
+                  "leave stores with holders.")
+D['D-TEST-19'] = ("Local stores pass the hosted suites unchanged on evs's local backend, plus FS-127 to FS-142 against FI-31 "
+                  "to FI-34.")
+D['D-TEST-20'] = ("Tested as stated: same-id repos fast-forward or clash (merge or skip); paying in a grace makes hosted "
+                  "current, cancelling deletion.")
+D['D-PHASE-13'] = "Islands and graces land at M2, the network store over `evs/store` at M5, the apps' bar and wizard at M8."
+Q['Q-TRUST-10'] = ("May URnetwork hold or enforce any of a Community network's storage or policy?",
+                   "No, owner decision 816: all repos local; gates check only that both ends are clients.")
+Q['Q-TEAM-12'] = ("Who holds and writes a Community network's config repo and authorization log?",
+                  "Its devices (owner decision 816): each island its own; once designated, the store indexer.")
+Q['Q-ACL-12'] = ("How do server gates treat a Community network, whose policy lives only on its devices?",
+                 "\"Devices enforce alone\", owner decision 816: gates check only that both ends are clients.")
+Q['Q-KEYS-17'] = ("Where do a Community network's group keys and their deliveries live?",
+                  "Owner decision 816: in its local stores, served by each holder; islands key their own.")
+
+# Owner decision 816's changes to existing items: one log and one gkm path per local store, gates evaluating nothing of
+# Community, F14 among the flows, Community's mail receiver, the mirror as a cache, the hosted count, a downgrade's
+# deletion after its grace, and §22's ranges (FS-147 and FI-35 with owner decision 817's cases).
+for _k, _start in [('D-ARCH-3', 'Flows F1-F10 implement'), ('D-TEAM-17', 'One authorization log per network;'),
+                   ('D-ACL-8', 'One Suspend statement per subject'), ('D-ACL-16', 'Server gates evaluate the newest'),
+                   ('D-SOCK-14', 'Registrations and Finds are gated'), ('D-KEYS-5', 'GKM keeps no state of its own;'),
+                   ('D-DNS-8', 'certs is the only DNS-01 writer'), ('D-MAIL-15', '`IndexerSet`-designated mail indexers'),
+                   ('D-MCP-10', 'Every record repo keeps a reader-daemon mirror'),
+                   ('D-BRIDGE-6', 'Signed config-repo bridge statements;'), ('D-BRIDGE-13', "17.9's egress spec sets"),
+                   ('D-QUOTA-3', 'Capacity except storage counts exactly; storage nightly'),
+                   ('D-QUOTA-6', 'Downgrade deletes nothing'), ('D-TEST-10', 'Every state machine of §7-§21')]:
+    assert D[_k].startswith(_start), (_k, 'row moved')
+D['D-ARCH-3'] = ("Flows F1-F14 implement the directive and the owner decisions each names, are redrawn when one changes, and "
+                 "are §22.7's scenarios.")
+D['D-TEAM-17'] = ("One authorization log per network, per local store on Community; HeadCheck compares (n, A_n); unwitnessed "
+                  "writers stop at `witness_bound_hours`.")
+D['D-ACL-8'] = ("One `Suspend` per subject acts at once at gates and clients (on Community clients and holder) and closes "
+                "its contracts.")
+D['D-ACL-16'] = ("Gates evaluate the newest verified base plus later entries, cached per (network, n), refreshed by INCR and "
+                 "polling, never Community's.")
+D['D-SOCK-14'] = ("Registrations and Finds gate on the id-only projection, Community's on membership alone; listener and "
+                  "dialer re-derive grants from config.")
+D['D-KEYS-5'] = ("Stateless GKM orders, claims, delivers and retains by conditional writes on its repo's cluster, or on "
+                 "Community its local store.")
+D['D-DNS-8'] = ("certs alone writes DNS-01 after a grant check, on Community a verified network's client check; rate-limited, "
+                "expiring after 1 h.")
+D['D-MAIL-15'] = ("Designated mail indexers receive reliably, else any online receiver; `team_mail: indexers` bars others; "
+                  "Community's receiver: store indexer or one device.")
+D['D-MCP-10'] = ("Record repos keep an indexer's mirror (on Community a cache); depositors spool until consumed; re-seeds and "
+                 "exports restore entries verbatim.")
+D['D-BRIDGE-6'] = ("Signed config-repo bridge statements; gates see only reach rules and BridgeRows, nothing on Community; the "
+                   "head's ledger freezes verdicts.")
+D['D-BRIDGE-13'] = ("17.9's egress spec sets each subject's default route, enforced at §8.10's gate, on Community only by "
+                    "devices and hosts' hooks.")
+D['D-QUOTA-3'] = ("Capacity except storage counts exactly; hosted storage nightly, moved by usage batches; Community counts "
+                  "nothing outside a grace.")
+D['D-QUOTA-6'] = ("Downgrade breaks no inbound address; to Community, unmoved hosted copies are deleted after 90 days (lapse) "
+                  "or 30 (chosen).")
+D['D-TEST-10'] = ("Every state machine of §7-§21 is tested by deterministic fault schedules against FI-1 to FI-35, beside "
+                  "TLA+ and Porcupine checks.")
+assert Q['Q-MAIL-2'][1].startswith('Always-on receivers; the iOS and Android apps') and Q['Q-SDK-2'][1].startswith(
+    '(a), amended by owner decision 197: VPN components'), 'MAIL and SDK Q rows moved'
+Q['Q-MAIL-2'] = (Q['Q-MAIL-2'][0], "Always-on receivers, apps only while open; on Community one receiver, its mail repos' holder.")
+Q['Q-SDK-2'] = (Q['Q-SDK-2'][0], "(a), amended by owner decision 197: forwarding-only VPN components, on Community following "
+                "their sidecar role.")
+
+# Owner decision 817 (2026-12-01): the apps' cloud setup wizard creates indexers and enclaves in the person's own GCP
+# project or AWS account, billed by that cloud, keeping only a least-privilege credential on the device; the enclave
+# platform for those clouds lands at M8.
+for _k in ('D-TRUST-12', 'D-REPO-11', 'D-CORE-26', 'D-TEAM-40', 'D-SOCK-20', 'D-MCP-39', 'D-SDK-38', 'D-SDK-39',
+           'D-OPS-25', 'D-TEST-21', 'D-PHASE-14'):
+    assert _k not in D, (_k, 'row exists')
+assert 'Q-TRUST-11' not in Q, ('Q-TRUST-11', 'row exists')
+D['D-TRUST-12'] = ("Cloud indexers' clouds are in TB1, verified cloud enclaves' in TB4; store disks hold ciphertext; no "
+                   "credential reaches URnetwork.")
+D['D-REPO-11'] = ("The cloud wizard is the root's `cloud_` family over std `net/http` and crypto, no cloud SDK; sdk's "
+                  "`CloudSetup()` wraps it.")
+D['D-CORE-26'] = ("A cloud VM enrolls by its metadata's single-use invite; the wizard proposes admitting only the sidecar its "
+                  "serial console names.")
+D['D-TEAM-40'] = ("Cloud VMs enroll by a 15-minute single-use key; enclaves admitted on verified evidence with bit 4, indexers "
+                  "on serial-console match.")
+D['D-SOCK-20'] = ("Cloud indexers and enclaves open no inbound port: egress only, with a public IPv4 address and no NAT; "
+                  "IPv6-only waits.")
+D['D-MCP-39'] = ("MCP has no cloud tool; enclave lifecycle tools refuse a customer-cloud enclave; no tool reads the kept "
+                 "credential or console.")
+D['D-SDK-38'] = ("The cloud wizard runs on `Sidecar.CloudSetup()`; `Create` goes from priced plan to designation; `Delete` "
+                 "refuses an unmoved store holder.")
+D['D-SDK-39'] = ("Cloud sign-in runs through the app's `SidecarConnectHost`; the device keeps only a scoped credential in its "
+                 "key store, never server-side.")
+D['D-OPS-25'] = ("From M8 promoted releases publish reproducible GCP and AWS indexer and enclave images and the template, "
+                 "measurements in signed sums.")
+D['D-TEST-21'] = "GCP and AWS fakes test the cloud wizard in T1 and T2, real accounts at M8's exit and every release."
+D['D-PHASE-14'] = ("Owner decision 817's wizard and enclave platform land at M8, tested in real accounts; only GCP's public "
+                   "release awaits Google.")
+Q['Q-TRUST-11'] = ("May the apps set up indexers and enclaves in the person's own cloud, and what does that cloud see?",
+                   "Yes, owner decision 817: on GCP and AWS; a plain VM's cloud sees its memory.")

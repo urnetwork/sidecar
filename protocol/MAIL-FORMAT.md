@@ -65,6 +65,8 @@ A `MailIndexSegment` is one `entries` record per message and nothing else, so an
 
 A writer takes the month's highest `<n>`. It starts `<n>` + 1 when the record would take the segment past 1,048,576 B or past 4,096 entries. A racing write gets evs's path 409, re-reads and starts again. A re-checkpoint (15.7) rewrites a segment without its erased entries and keeps its `<n>`, and a full segment stays under the 1,088 KiB §15.7 lets it re-key.
 
+Readers read a segment only up to 1,048,576 B, the writers' bound (owner decision 815). A writer takes a newest segment already past it as closed and starts `<n>` + 1; the index build and group-ref sync skip such a segment; an erasure refuses it. So no oversized segment blocks a month's mail.
+
 A segment is in append order, which is not time order. A list runs by `time`, newest first, then by `id` as bytes, highest first. An `id` has one entry, and a reader that meets another keeps the first.
 
 | `IndexEntry` field | Cap | Past it |
