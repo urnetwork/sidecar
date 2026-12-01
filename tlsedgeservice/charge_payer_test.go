@@ -1,0 +1,412 @@
+// Who pays for a bound connection (§13.6, §20.6; owner decisions 812 and 813), on the charge world of
+// charge_rpc_test.go: bytes split at the bind, both ways; a visitor's lease that runs out falls back under ask and
+// resets under required; a revocation's event ends a binding with no move of the clock, a failed read is retried
+// within 5 s and a lost event is caught by the recheck; a grant's exp ends its binding; a spent listening network
+// leaves a visitor-paid connection going and a spent visitor ends every binding it pays for; and the bind's path
+// touches no store (I-12). Every wait is on a monitor or the fake clock.
+
+package tlsedgeservice_test
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// The visitor sends byteCount bytes, which the listener reads.
+func (self *testChargeWorld) visitorSend(t *testing.T, visitor *testChargeVisitor, byteCount int) {
+	t.Helper()
+	payload := bytes.Repeat([]byte{0xa5}, byteCount)
+	if _, err := visitor.conn.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if read := visitor.stream.listenerRead(t, byteCount); !bytes.Equal(read, payload) {
+		t.Fatal("the listener read other bytes")
+	}
+}
+
+// Ends the visitor's connection cleanly, both halves, and waits for the engine to count it ended.
+func (self *testChargeWorld) closeClean(t *testing.T, visitor *testChargeVisitor, endedCount uint64) {
+	t.Helper()
+	visitor.conn.CloseWrite()
+	visitor.stream.listenerReadAll(t)
+	visitor.stream.listenerCloseWrite()
+	visitor.stream.awaitEngineClose(t)
+	testAwaitCount(t, self.service.ConnectionEndCountForTest(), endedCount)
+}
+
+// Writes what waits in the record queue, and returns every record written.
+func (self *testChargeWorld) flushedRecords(t *testing.T) []*testChargeRecord {
+	t.Helper()
+	flushCount := self.service.RecordFlushCountForTest().Value()
+	self.clock.Advance(self.settings.RecordFlushInterval)
+	testAwaitCount(t, self.service.RecordFlushCountForTest(), flushCount+1)
+	records := []*testChargeRecord{}
+	for _, record := range self.store.Records() {
+		records = append(records, &testChargeRecord{
+			networkId:      record.NetworkId,
+			byteCount:      record.ByteCount,
+			grantId:        record.GrantId,
+			payerNetworkId: record.PayerNetworkId,
+			boundByteCount: record.BoundByteCount,
+		})
+	}
+	return records
+}
+
+// The fields of a record a charge test reads.
+type testChargeRecord struct {
+	networkId      sidecar.Id
+	byteCount      int64
+	grantId        sidecar.Id
+	payerNetworkId sidecar.Id
+	boundByteCount int64
+}
+
+// Waits for the charge loop's next finished pass.
+func (self *testChargeWorld) awaitChargePass(t *testing.T, before uint64) {
+	t.Helper()
+	testAwaitCount(t, self.service.ChargePassCountForTest(), before+1)
+}
+
+func (self *testChargeWorld) chargeEnds(cause string, action string) float64 {
+	return self.host.Metrics.Value("urnetwork_tlsedge_charge_ends_total", cause, action)
+}
+
+// Binds visitor under a grant of claims, which must answer BOUND.
+func (self *testChargeWorld) mustBind(t *testing.T, visitor *testChargeVisitor, claims *sidecar.TlsChargeGrantClaims) {
+	t.Helper()
+	if status := self.bind(t, visitor, self.grant(t, claims)); status != protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND {
+		t.Fatalf("the bind answered %v", status)
+	}
+}
+
+// Sets the grant's {tcr_} mark, as api's revoke does.
+func (self *testChargeWorld) revoke(t *testing.T, grantId sidecar.Id) {
+	t.Helper()
+	if err := self.host.Redis.Set(self.ctx, sidecar.TlsChargeRevokedKey(grantId), []byte("1"), 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Fails if the stream was reset.
+func testNotReset(t *testing.T, stream *testPathStream) {
+	t.Helper()
+	select {
+	case code := <-stream.resetCodes:
+		t.Fatalf("the connection was reset with %v", code)
+	default:
+	}
+}
+
+// The hello and the bytes before the bind, both ways, go on the listening network's lease, and every byte after it,
+// both ways, on the visitor's network's; the record names the grant, the visitor's network and the bound bytes.
+func TestTlsChargeBoundBytesSpendTheVisitorsLeaseFromTheBindOn(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	world.roundTrip(t, visitor, 50)
+	world.visitorSend(t, visitor, 30)
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, visitor, claims)
+	world.roundTrip(t, visitor, 100)
+	world.visitorSend(t, visitor, 40)
+	listening, visitorBytes := world.usedBytes(t)
+	if listening != int64(visitor.helloLength+80) || visitorBytes != 140 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+	world.closeClean(t, visitor, 1)
+	records := world.flushedRecords(t)
+	if len(records) != 1 {
+		t.Fatalf("%d records", len(records))
+	}
+	record := records[0]
+	if record.networkId != world.networkId || record.byteCount != int64(visitor.helloLength+220) || record.grantId != claims.GrantId ||
+		record.payerNetworkId != world.visitorNetworkId || record.boundByteCount != 140 {
+		t.Fatalf("the record is %+v", record)
+	}
+	// the binding ended with its connection, its lease given back
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 0 {
+		t.Fatalf("live bindings %v after the connection ended", counts)
+	}
+	if got := world.chargeEnds("balance", "fallback") + world.chargeEnds("revoked", "fallback") + world.chargeEnds("expired", "fallback"); got != 0 {
+		t.Fatalf("%v early ends counted for a binding that ended with its connection", got)
+	}
+}
+
+// Under ask, a visitor's lease that runs out ends the binding, and the connection goes on paid for by the listening
+// network, the chunk the visitor could not pay for included; the record's bound bytes stop at the fallback.
+func TestTlsChargeAskFallsBackWhenTheVisitorsLeaseRunsOut(t *testing.T) {
+	options := defaultTestChargeOptions()
+	options.visitorBalance = 2000
+	world := newTestChargeWorld(t, options)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, visitor, claims)
+	world.roundTrip(t, visitor, 1500)
+	// 500 left: this chunk falls back whole
+	world.roundTrip(t, visitor, 1000)
+	world.roundTrip(t, visitor, 10)
+	testNotReset(t, visitor.stream)
+	if got := world.chargeEnds("balance", "fallback"); got != 1 {
+		t.Fatalf("%v fallbacks counted", got)
+	}
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 0 {
+		t.Fatalf("live bindings %v", counts)
+	}
+	if counts := world.service.PayerConnectionCountsForTest(); counts[world.networkId] != 1 || counts[world.visitorNetworkId] != 0 {
+		t.Fatalf("payers %v", counts)
+	}
+	listening, visitorBytes := world.usedBytes(t)
+	if listening != int64(visitor.helloLength+1010) || visitorBytes != 1500 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+	world.closeClean(t, visitor, 1)
+	records := world.flushedRecords(t)
+	if len(records) != 1 || records[0].boundByteCount != 1500 || records[0].grantId != claims.GrantId || records[0].payerNetworkId != world.visitorNetworkId {
+		t.Fatalf("the records are %+v", records)
+	}
+}
+
+// Under required, a visitor's lease that runs out resets the connection with RST_QUOTA, and no byte past the bind
+// goes on the listening network's lease.
+func TestTlsChargeRequiredResetsWhenTheVisitorsLeaseRunsOut(t *testing.T) {
+	options := defaultTestChargeOptions()
+	options.visitorBalance = 2000
+	world := newTestChargeWorld(t, options)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysRequired)
+	world.mustBind(t, visitor, claims)
+	world.roundTrip(t, visitor, 1500)
+	visitor.stream.listenerWrite(t, bytes.Repeat([]byte{1}, 1000))
+	if code := visitor.stream.awaitReset(t); code != protocol.StreamResetCode_RST_QUOTA {
+		t.Fatalf("the stream was reset with %v", code)
+	}
+	testAwaitCount(t, world.service.ConnectionEndCountForTest(), 1)
+	if got := world.chargeEnds("balance", "reset"); got != 1 {
+		t.Fatalf("%v resets counted", got)
+	}
+	listening, visitorBytes := world.usedBytes(t)
+	if listening != int64(visitor.helloLength) || visitorBytes != 1500 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+	records := world.flushedRecords(t)
+	if len(records) != 1 || records[0].boundByteCount != 1500 || records[0].byteCount != int64(visitor.helloLength+1500) {
+		t.Fatalf("the records are %+v", records)
+	}
+}
+
+// A revocation's key event ends an ask binding with no move of the clock, inside §13.6's 5 s: the connection goes on,
+// paid for by the listening network.
+func TestTlsChargeRevocationEventFallsBackAnAskBinding(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, visitor, claims)
+	world.roundTrip(t, visitor, 10)
+	start := world.clock.Now()
+	passes := world.service.ChargePassCountForTest().Value()
+	world.revoke(t, claims.GrantId)
+	world.service.ChargeGrantRevoked(claims.GrantId)
+	world.awaitChargePass(t, passes)
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 0 {
+		t.Fatalf("live bindings %v after the revocation", counts)
+	}
+	if elapsed := world.clock.Now().Sub(start); 5*time.Second < elapsed {
+		t.Fatalf("the revocation took %v", elapsed)
+	}
+	if got := world.chargeEnds("revoked", "fallback"); got != 1 {
+		t.Fatalf("%v fallbacks counted", got)
+	}
+	world.roundTrip(t, visitor, 20)
+	testNotReset(t, visitor.stream)
+	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+20) || visitorBytes != 10 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+	// an event for a grant bound nowhere here reads nothing
+	reads := world.host.Redis.OpCounts()["get"]
+	passes = world.service.ChargePassCountForTest().Value()
+	world.service.ChargeGrantRevoked(sidecar.NewId())
+	world.service.ChargeRevocationsResync()
+	world.awaitChargePass(t, passes)
+	if got := world.host.Redis.OpCounts()["get"]; got != reads {
+		t.Fatalf("%d mark reads for grants bound nowhere", got-reads)
+	}
+}
+
+// Under required the same event resets the connection with RST_QUOTA.
+func TestTlsChargeRevocationEventResetsARequiredBinding(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysRequired)
+	world.mustBind(t, visitor, claims)
+	world.roundTrip(t, visitor, 10)
+	world.revoke(t, claims.GrantId)
+	world.service.ChargeGrantRevoked(claims.GrantId)
+	if code := visitor.stream.awaitReset(t); code != protocol.StreamResetCode_RST_QUOTA {
+		t.Fatalf("the stream was reset with %v", code)
+	}
+	if got := world.chargeEnds("revoked", "reset"); got != 1 {
+		t.Fatalf("%v resets counted", got)
+	}
+	if !world.clock.Now().Equal(sidecartest.DefaultClockStart()) {
+		t.Fatal("the clock moved")
+	}
+}
+
+// A mark read that fails is tried again after ChargeRetryDelay, so the revocation still lands within 5 s.
+func TestTlsChargeRevocationRetriesAFailedReadWithinFiveSeconds(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, visitor, claims)
+	start := world.clock.Now()
+	world.revoke(t, claims.GrantId)
+	if _, err := world.host.Redis.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpRedis, KeyPrefix: "{tcr_", Result: sidecartest.FailBeforeApply}); err != nil {
+		t.Fatal(err)
+	}
+	passes := world.service.ChargePassCountForTest().Value()
+	world.service.ChargeGrantRevoked(claims.GrantId)
+	world.awaitChargePass(t, passes)
+	if counts := world.service.LiveBindingCountsForTest(); counts[claims.GrantId] != 1 {
+		t.Fatalf("the binding ended on a read that failed: %v", counts)
+	}
+	if got := world.host.Metrics.Value("urnetwork_tlsedge_charge_mark_reads_total", "failed"); got != 1 {
+		t.Fatalf("%v failed reads counted", got)
+	}
+	world.clock.AdvanceTo(start.Add(world.settings.ChargeRetryDelay))
+	world.awaitChargePass(t, passes+1)
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 0 {
+		t.Fatalf("live bindings %v after the retry", counts)
+	}
+	if elapsed := world.clock.Now().Sub(start); 5*time.Second < elapsed {
+		t.Fatalf("the revocation took %v", elapsed)
+	}
+}
+
+// A revocation whose key event was lost is caught by the recheck within ChargeRevokedRecheckInterval, and a
+// resubscription's resync reads every bound grant's mark at once.
+func TestTlsChargeRecheckCatchesALostRevocation(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	first := world.open(t, "blog", "192.0.2.10")
+	second := world.open(t, "shop", "192.0.2.10")
+	firstClaims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	secondClaims := world.claims("shop", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, first, firstClaims)
+	world.mustBind(t, second, secondClaims)
+
+	// the event is lost: only the recheck sees the mark
+	world.revoke(t, firstClaims.GrantId)
+	passes := world.service.ChargePassCountForTest().Value()
+	recheckAt := sidecartest.DefaultClockStart().Add(world.settings.ChargeRevokedRecheckInterval)
+	world.clock.AdvanceTo(recheckAt)
+	world.awaitChargePass(t, passes)
+	if counts := world.service.LiveBindingCountsForTest(); counts[firstClaims.GrantId] != 0 || counts[secondClaims.GrantId] != 1 {
+		t.Fatalf("live bindings %v after the recheck", counts)
+	}
+
+	// a resync reads at once, with no move of the clock
+	world.revoke(t, secondClaims.GrantId)
+	passes = world.service.ChargePassCountForTest().Value()
+	world.service.ChargeRevocationsResync()
+	world.awaitChargePass(t, passes)
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 0 {
+		t.Fatalf("live bindings %v after the resync", counts)
+	}
+	if got := world.chargeEnds("revoked", "fallback"); got != 2 {
+		t.Fatalf("%v fallbacks counted", got)
+	}
+}
+
+// A grant's exp ends its binding, the visitor's consent having lapsed: the connection falls back under ask.
+func TestTlsChargeExpiryEndsTheBinding(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	claims.ExpireAt = world.clock.Now().Add(10 * time.Minute).Unix()
+	world.mustBind(t, visitor, claims)
+	world.roundTrip(t, visitor, 10)
+	world.clock.AdvanceTo(claims.ExpireTime())
+	if got := world.chargeEnds("expired", "fallback"); got != 1 {
+		t.Fatalf("%v expiries counted", got)
+	}
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 0 {
+		t.Fatalf("live bindings %v past the grant's exp", counts)
+	}
+	world.roundTrip(t, visitor, 20)
+	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+20) || visitorBytes != 10 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+}
+
+// The listening network running out resets the connections it pays for and leaves one a visitor pays for going.
+func TestTlsChargeSpentListeningNetworkLeavesAVisitorPaidConnection(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	helloLength := len(testEdgeHello(world.name("blog"), []string{"h2", "http/1.1"}, 0))
+	world.host.Quota.SetBalance(connect.Id(world.networkId), int64(2*helloLength+100))
+	paid := world.open(t, "blog", "192.0.2.10")
+	unpaid := world.open(t, "blog", "192.0.2.20")
+	world.mustBind(t, paid, world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk))
+	// 100 left of the listening network's: this spends it out
+	unpaid.stream.listenerWrite(t, bytes.Repeat([]byte{1}, 200))
+	if code := unpaid.stream.awaitReset(t); code != protocol.StreamResetCode_RST_QUOTA {
+		t.Fatalf("the listening network's own connection was reset with %v", code)
+	}
+	world.roundTrip(t, paid, 50)
+	testNotReset(t, paid.stream)
+	if _, visitorBytes := world.usedBytes(t); visitorBytes != 50 {
+		t.Fatalf("the visitor's network paid %d", visitorBytes)
+	}
+}
+
+// The visitor's network running out ends every binding it pays for: under ask both fall back.
+func TestTlsChargeSpentVisitorEndsEveryBindingItPays(t *testing.T) {
+	options := defaultTestChargeOptions()
+	options.visitorBalance = 1000
+	world := newTestChargeWorld(t, options)
+	first := world.open(t, "blog", "192.0.2.10")
+	second := world.open(t, "shop", "192.0.2.10")
+	world.mustBind(t, first, world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk))
+	world.mustBind(t, second, world.claims("shop", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk))
+	world.roundTrip(t, first, 600)
+	world.roundTrip(t, second, 600)
+	if got := world.chargeEnds("balance", "fallback"); got != 2 {
+		t.Fatalf("%v fallbacks counted", got)
+	}
+	if counts := world.service.PayerConnectionCountsForTest(); counts[world.networkId] != 2 || counts[world.visitorNetworkId] != 0 {
+		t.Fatalf("payers %v", counts)
+	}
+	world.roundTrip(t, first, 10)
+	testNotReset(t, first.stream)
+	testNotReset(t, second.stream)
+	if listening, visitorBytes := world.usedBytes(t); listening != int64(first.helloLength+second.helloLength+610) || visitorBytes != 600 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+}
+
+// The bind and its bound bytes touch no store (I-12): the store's call counts stand still across both.
+func TestTlsChargeBindPathTouchesNoStore(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	storeCounts := world.store.OpCounts()
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysRequired)
+	world.mustBind(t, visitor, claims)
+	world.roundTrip(t, visitor, 100)
+	world.visitorSend(t, visitor, 100)
+	world.revoke(t, claims.GrantId)
+	world.service.ChargeGrantRevoked(claims.GrantId)
+	visitor.stream.awaitReset(t)
+	if after := world.store.OpCounts(); len(after) != len(storeCounts) {
+		t.Fatalf("the store was called: %v, then %v", storeCounts, after)
+	} else {
+		for op, count := range after {
+			if storeCounts[op] != count {
+				t.Fatalf("the store's %s ran %d times on the path", op, count-storeCounts[op])
+			}
+		}
+	}
+}

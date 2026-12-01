@@ -3,13 +3,16 @@
 // StreamClose to a FIN, so each half closes by itself; a visitor's reset maps to StreamReset and a
 // listener's StreamReset to a reset of the visitor's connection.
 //
-// Each chunk is spent from the network's lease before it moves (lease.go) and drawn from its endpoint's
-// bandwidth bucket (§13.9), the splice waiting out a draw's debt on the engine's clock.
+// Each chunk is spent before it moves (lease.go) from whoever pays for the connection now: the listening
+// network, or from a charge bind on the visitor's network, both ways (charge_payer.go; owner decisions 812
+// and 813). It is then drawn from its endpoint's bandwidth bucket (§13.9), the splice waiting out a draw's
+// debt on the engine's clock.
 //
 // A spliced connection ends, once, when both halves have closed, when either side resets, when no byte
-// has moved for idle_timeout_s, at its grant's expire_time_millis, on a kill of its name, when its
-// network's lease runs out (RST_QUOTA), and at a drain's or a close's reset. Whatever ends it closes both
-// sides, which is what stops the two copies.
+// has moved for idle_timeout_s, at its grant's expire_time_millis, on a kill of its name, when the lease
+// paying for it runs out with nothing to fall back to (RST_QUOTA), at a required charge grant's end
+// (RST_QUOTA), and at a drain's or a close's reset. Whatever ends it closes both sides, which is what stops
+// the two copies.
 
 package tlsedgeservice
 
@@ -70,7 +73,7 @@ func (self *tlsEdgeConnection) admitChunk(byteCount int) bool {
 	}
 	// a byte that arrived is activity, whether or not its write has finished
 	self.lastActiveNanos.Store(service.clock.Now().UnixNano())
-	if !service.leases.Spend(self.lease, byteCount) {
+	if !self.spendChunk(byteCount) {
 		self.end(tlsStreamEndQuota, protocol.StreamResetCode_RST_QUOTA)
 		return false
 	}

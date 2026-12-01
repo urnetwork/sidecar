@@ -461,3 +461,44 @@ func TestTlsEdgeServiceCloseEndsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// api's chg- keys are no part of readiness (tls-signin-plan-chg-keys-at-tlsedge): an engine whose ChargeKeys fails
+// every read is ready once its own loads are, as one given none, and a failed read is counted and retried.
+func TestTlsEdgeServiceReadinessWaitsOnNoChargeKeys(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	host := sidecartest.NewFakeHost(ctx, clock, nil, nil, nil)
+	loads := 0
+	var loadsLock sync.Mutex
+	deps := &tlsedgeservice.TlsEdgeDeps{ChargeKeys: func() (*sidecar.TlsChargeGrantKeys, error) {
+		loadsLock.Lock()
+		defer loadsLock.Unlock()
+		loads += 1
+		return nil, errors.New("no key file")
+	}}
+	service, err := tlsedgeservice.NewTlsEdgeServiceWithDeps(ctx, host.ServiceHost(), sidecartest.NewFakeTlsEdgeStore(nil), newTestServiceDialer(4), testServiceSettings(), deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	testAwaitCount(t, service.NameLoadCountForTest(), 1)
+	testAwaitCount(t, service.KillLoadCountForTest(), 1)
+	testAwaitCount(t, service.ChargeKeyLoadCountForTest(), 1)
+	if !service.Ready() {
+		t.Fatal("a key file that does not read took readiness away")
+	}
+	if got := host.Metrics.Value("urnetwork_tlsedge_charge_key_loads_total", "failed"); got != 1 {
+		t.Fatalf("%v failed loads counted", got)
+	}
+	// tried again after ChargeRetryDelay, then backing off
+	clock.Advance(testServiceSettings().ChargeRetryDelay)
+	testAwaitCount(t, service.ChargeKeyLoadCountForTest(), 2)
+	clock.Advance(2 * testServiceSettings().ChargeRetryDelay)
+	testAwaitCount(t, service.ChargeKeyLoadCountForTest(), 3)
+	loadsLock.Lock()
+	defer loadsLock.Unlock()
+	if loads != 3 {
+		t.Fatalf("%d loads", loads)
+	}
+}

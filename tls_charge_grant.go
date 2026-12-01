@@ -91,8 +91,8 @@ func DefaultTlsChargeGrantSettings() *TlsChargeGrantSettings {
 	}
 }
 
-// Whether these settings can check a grant: every bound positive.
-func (self *TlsChargeGrantSettings) validate() error {
+// Whether these settings can check a grant: every bound positive, the skew not negative.
+func (self *TlsChargeGrantSettings) Validate() error {
 	if self == nil || self.MaxByteCount <= 0 || self.MaxLifetime <= 0 || self.IssuedAtSkew < 0 || self.HostMaxByteCount <= 0 {
 		return errors.New("charge grant settings need positive bounds")
 	}
@@ -318,7 +318,7 @@ func ParseTlsChargeGrant(grant string, keys *TlsChargeGrantKeys, settings *TlsCh
 	if settings == nil {
 		settings = DefaultTlsChargeGrantSettings()
 	}
-	if err := settings.validate(); err != nil {
+	if err := settings.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrTlsChargeGrantRefused, err)
 	}
 	if keys == nil {
@@ -397,7 +397,7 @@ func SignTlsChargeGrant(claims *TlsChargeGrantClaims, kid string, privateKey *ec
 	if settings == nil {
 		settings = DefaultTlsChargeGrantSettings()
 	}
-	if err := settings.validate(); err != nil {
+	if err := settings.Validate(); err != nil {
 		return "", err
 	}
 	if claims == nil || privateKey == nil {
