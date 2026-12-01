@@ -95,6 +95,7 @@ var fixtureTokens = strings.NewReplacer(
 	"@module@", sidecarBasePath,
 	"@connect@", connectBasePath,
 	"@glog@", glogBasePath,
+	"@quic-go@", quicGoBasePath,
 	"@operator-core@", operatorCoreBasePath,
 	"@server@", serverBasePath,
 	"@sdk@", sdkBasePath,
@@ -113,6 +114,8 @@ replace github.com/pion/sctp => ../connect/sctp
 
 replace @glog@ => ../glog
 
+replace @quic-go@ => ../quic-go
+
 replace gvisor.dev/gvisor => ../gvisor
 `
 
@@ -125,6 +128,8 @@ replace @operator-core@ => ../../operator-core
 replace github.com/pion/sctp => ../../connect/sctp
 
 replace @glog@ => ../../glog
+
+replace @quic-go@ => ../../quic-go
 
 replace gvisor.dev/gvisor => ../../gvisor
 `
@@ -145,7 +150,7 @@ const fixtureIndirectRequires = `
 require (
 	github.com/pion/sctp v1.0.0 // indirect
 	@glog@ v0.0.0 // indirect
-	google.golang.org/protobuf v1.36.11 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 	gvisor.dev/gvisor v0.0.0-20260909230408-9b1144b679cb // indirect
 )
 `

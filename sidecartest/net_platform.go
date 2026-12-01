@@ -101,7 +101,7 @@ func (self *netExchange) openPlatformClient(platform NetPlatform, name string, s
 		Client:        platformClient.Client,
 		exchange:      self,
 		ctx:           ctx,
-		receiveRoutes: map[connect.TransportType]connect.Route{},
+		receiveRoutes: map[netReceiveRouteKey]connect.Route{},
 	}
 	closed := false
 	func() {

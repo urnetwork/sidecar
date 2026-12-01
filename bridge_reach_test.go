@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/netip"
 	"sync"
 	"testing"
 
@@ -117,7 +118,7 @@ func (self *testBridgeComponentWorld) reachComponent(edit func(args *BridgeCompo
 			newNat: func(ctx context.Context, settings *connect.LocalUserNatSettings) *connect.LocalUserNat {
 				return nil
 			},
-			newProvider: func(client *connect.Client, nat *connect.LocalUserNat) (func(), error) {
+			newProvider: func(client *connect.Client, nat *connect.LocalUserNat, blocks []netip.Prefix) (func(), error) {
 				return func() {}, nil
 			},
 		},

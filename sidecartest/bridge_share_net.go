@@ -299,6 +299,9 @@ func (self *BridgeShareNet) OpenReaderWindow(name string, readerId sidecar.Id, c
 		ProvideMode:    protocol.ProvideMode_FriendsAndFamily,
 		NetworkId:      self.AcceptingNetworkId,
 		ParentClientId: &parentClientId,
+		// Y's block, where the share's aliases are: the window stands in for Y's share link, whose C18 private
+		// destinations pass the aliases as same-network, which a single-destination client has no setting for
+		PublicUnicastPrefixes: []netip.Prefix{self.settings.AcceptingBlock},
 		Sign: func(window *BridgeNetWindow) []byte {
 			return self.Delegation(window, cert(), signerGeneration, func(delegation *bridge.WindowDelegation) {
 				delegation.SubjectSidecarId = readerId.Bytes()
@@ -598,6 +601,8 @@ func (self *BridgeShareNet) OpenWindow(name string, network sidecar.Id, delegati
 	return self.X.OpenWindow(name, self.HostDevice, self.Host, &BridgeNetWindowArgs{
 		ProvideMode:  protocol.ProvideMode_FriendsAndFamily,
 		NoDelegation: true,
+		// Y's block, where the share's aliases are, as a reader's window names it
+		PublicUnicastPrefixes: []netip.Prefix{self.settings.AcceptingBlock},
 		Mint: func(window *BridgeNetWindow, request *protocol.CreateContract) *MintContractArgs {
 			return &MintContractArgs{
 				SourceId:              window.Client.ClientId,
