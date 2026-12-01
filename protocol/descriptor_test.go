@@ -767,7 +767,9 @@ func TestSealedStatementsShowOnlyIds(t *testing.T) {
 		{message: "BridgeEgress", fields: []string{"header", "mode", "sealed_body", "subject"}},
 		{message: "BridgeAlias", fields: []string{"header", "sealed_body"}},
 		{message: "BridgeWithdraw", fields: []string{"header", "mode", "rule_id"}},
-		{message: "IndexerSet", fields: []string{"header", "retire", "scope", "sealed_services", "sidecar_id"}},
+		// DESIGN-COMPUTE §11.10's designation of an enclave: its id, which the broker's compute-4 already holds, in place
+		// of a sidecar's (compute-plan-enc-readings (4), QD-1243)
+		{message: "IndexerSet", fields: []string{"enclave_id", "header", "retire", "scope", "sealed_services", "sidecar_id"}},
 		{
 			message: "RecoveryBind",
 			fields:  []string{"ed25519_public_key_sha256", "header", "member_id", "prev_sha256", "sealed_body"},

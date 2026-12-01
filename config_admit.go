@@ -321,6 +321,8 @@ func configApplyMemberRevoke(next *configStateBuilder, statement *configStatemen
 			revokedIds = append(revokedIds, sidecarId)
 		}
 	}
+	// and the member's agents' enclaves' incarnations, their devices too (DESIGN-COMPUTE §11.4)
+	revokedIds = append(revokedIds, configEnclaveIncarnationsOf(next.state, memberId)...)
 	slices.SortFunc(revokedIds, Id.Cmp)
 	for _, sidecarId := range revokedIds {
 		next.sidecarForWrite(sidecarId).RevokedAt = statement.n
@@ -348,22 +350,25 @@ func (self *configAdmission) targets() ConfigTargets {
 	return targets
 }
 
-// A SidecarAdmit's admission, refusing malformed ids, an admission naming both a member and tags or neither, and a
-// tag named twice.
+// A SidecarAdmit's admission, refusing malformed ids, an admission naming both a member and tags without capability
+// bit 3 or neither, and a tag named twice. With bit 3, an agents' enclave's incarnation names its sponsor beside its
+// tags (§11.4), a tagged admission whose memberId is that sponsor; the enclave rules judge its shape
+// (enclave_config_rules.go).
 func configSidecarAdmission(admit *protocol.SidecarAdmit) (*configAdmission, error) {
 	sidecarId, err := IdFromBytes(admit.GetSidecarId())
 	if err != nil {
 		return nil, fmt.Errorf("%w: a sidecar_id of %d bytes", ErrConfigRule, len(admit.GetSidecarId()))
 	}
 	admission := &configAdmission{sidecarId: sidecarId, ephemeral: admit.GetEphemeral()}
-	switch {
-	case len(admit.GetMemberId()) != 0 && len(admit.GetTagIds()) != 0:
+	if len(admit.GetMemberId()) != 0 && len(admit.GetTagIds()) != 0 && !configAdmitEnclave(admit) {
 		return nil, fmt.Errorf("%w: an admission naming a member and tags", ErrConfigRule)
-	case len(admit.GetMemberId()) != 0:
+	}
+	if len(admit.GetMemberId()) != 0 {
 		if admission.memberId, err = IdFromBytes(admit.GetMemberId()); err != nil {
 			return nil, fmt.Errorf("%w: a member_id of %d bytes", ErrConfigRule, len(admit.GetMemberId()))
 		}
-	case len(admit.GetTagIds()) != 0:
+	}
+	if len(admit.GetTagIds()) != 0 {
 		admission.tagged = true
 		for _, tagBytes := range admit.GetTagIds() {
 			tagId, err := IdFromBytes(tagBytes)
@@ -372,7 +377,8 @@ func configSidecarAdmission(admit *protocol.SidecarAdmit) (*configAdmission, err
 			}
 			admission.tagIds = append(admission.tagIds, tagId)
 		}
-	default:
+	}
+	if len(admit.GetMemberId()) == 0 && !admission.tagged {
 		return nil, fmt.Errorf("%w: an admission naming neither a member nor tags", ErrConfigRule)
 	}
 	return admission, nil
@@ -485,6 +491,12 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	if !configIdentityKeyValid(admit.GetIdentityPublicKey(), admit.GetIdentityAlg()) || admit.GetIdentityAlg() != configIdentityAlgEd25519 {
 		return fmt.Errorf("%w: the identity key", ErrConfigRule)
 	}
+	// capability bit 3, tag:enclave or a claimed enclave tag: the enclave rules alone judge it, under the enclaves
+	// feature (enclave_config_rules.go)
+	if configAdmitEnclave(admit) || (admission.tagged && state.configNamesEnclaveTag(admission)) {
+		statement.rowSigner, err = state.checkEnclaveAdmission(statement, admit, admission)
+		return err
+	}
 	memberDevice := !admission.tagged && !admission.ephemeral
 	switch {
 	case memberDevice && admit.GetNotAfter() != 0:
@@ -576,6 +588,10 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 			}
 			break
 		}
+		// an enclave's admission: its sponsor beside its tags, and its tag's claim (enclave_config_rules.go)
+		if err := configApplyEnclaveAdmission(next, statement, admission, row); err != nil {
+			return err
+		}
 	} else {
 		row.MemberId = admission.memberId.Bytes()
 		if !admission.ephemeral {
@@ -628,6 +644,10 @@ func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) er
 		return fmt.Errorf("%w: since_n outside a compromise revocation", ErrConfigRule)
 	}
 	if len(statement.signers) == 1 && statement.signers[0].Kind == ConfigSignerSidecar && statement.signers[0].SidecarId == sidecarId {
+		return nil
+	}
+	// a bit-3 incarnation lost without its own revocation: its sponsor's config_signer device (DESIGN-COMPUTE §11.4)
+	if state.configEnclaveSponsorRevokes(statement.signers, row, statement.timeMs) {
 		return nil
 	}
 	return state.revokeSigners(statement.signers, configRowAdmission(sidecarId, row), statement.timeMs)

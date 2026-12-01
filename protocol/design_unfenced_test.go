@@ -127,6 +127,9 @@ message AuthKeyBundle {
 }
 
 // sidecar/protocol/bridge/auth.proto
+// DESIGN-COMPUTE.md §11.4's claim of tag:enclave-<id> by its first admission, which the design names without bytes, as
+// question enc-m14-01-enclave-tag-atoms' answer (QD-1531) keeps it in rows, numbered in the order written (ENC-M14-03).
+message TagClaimRow { bytes tag_id = 1; bytes member_id = 2; bool admins = 3; bytes sidecar_id = 4; uint64 at = 5; }
 // §5.5's identity binding, as plan-CORE-binding-wire #1 numbers it.
 message SidecarIdentityBinding {
   bytes network_id = 1; bytes sidecar_id = 2; bytes client_id = 3; int64 generation = 4;
@@ -931,6 +934,13 @@ var testFenceAdditions = []struct {
 	field    testFenceField
 	question string
 }{
+	// DESIGN-COMPUTE.md §11.10's IndexerSet naming an enclave, and the row that keeps its designation and the time its
+	// Team's reception counts from (ENC-M14-03)
+	{message: "IndexerSet", field: testFenceField{name: "enclave_id", number: 6, typeName: "bytes"}, question: "compute-plan-enc-readings"},
+	{message: "IndexerRow", field: testFenceField{name: "enclave_id", number: 7, typeName: "bytes"}, question: "compute-plan-enc-readings"},
+	{message: "IndexerRow", field: testFenceField{name: "time_ms", number: 8, typeName: "int64"}, question: "compute-plan-enc-readings"},
+	// DESIGN-COMPUTE.md §11.4's claimed tag:enclave-<id>, kept in rows (ENC-M14-03)
+	{message: "ProjectionRows", field: testFenceField{name: "tag_claims", number: 11, typeName: "TagClaimRow", repeated: true}, question: "enc-m14-01-enclave-tag-atoms"},
 	// a publish's sign-in fields (owner decisions 811, 812), on its folded rule and its action, the action's at version 6
 	{message: "AclRule", field: testFenceField{name: "open_routes", number: 13, typeName: "bool"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 	{message: "AclRule", field: testFenceField{name: "visitor_pays", number: 14, typeName: "AclVisitorPays"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
@@ -977,6 +987,8 @@ type testFenceValueAddition struct {
 // that holds its answer. Each joins the fence it extends, as testFenceAdditions' fields do, and one the design comes
 // to write fails until its line here leaves.
 var testFenceValueAdditions = []testFenceValueAddition{
+	// DESIGN-COMPUTE.md §12.5's and §11.7's own ssh key of a sidecar, registered by itself (ENC-M14-03)
+	{enum: "KeyPurpose", name: "KEY_PURPOSE_SSH", number: 3, question: "compute-plan-enc-readings"},
 	// owner decision 811's two audiences
 	{enum: "AclAudience", name: "ACL_AUDIENCE_ACCOUNTS", number: 5, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 	{enum: "AclAudience", name: "ACL_AUDIENCE_INVITED", number: 6, question: "tls-signin-plan-wire-numbers (QD-1510)"},

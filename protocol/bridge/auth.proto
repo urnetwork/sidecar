@@ -81,6 +81,20 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
                                           //   folded_through, in position order (the replay row)
   repeated IndexerRow indexers = 10;      // each IndexerSet designation that holds, by (sidecar_id, scope)
                                           //   (question team-m2-07-indexer-rows)
+  repeated TagClaimRow tag_claims = 11;   // each tag:enclave-<id> an admission claimed (DESIGN-COMPUTE §11.4, D-ENC-11),
+                                          //   by tag id, which no network holds before the enclaves feature
+                                          //   (question enc-m14-01-enclave-tag-atoms)
+}
+
+// The claim of one enclave's tag, tag:enclave-<id>, by the first admission under it (DESIGN-COMPUTE §11.4, D-ENC-11;
+// ENC-M14-03), kept for the network's life, so a reader holding only rows refuses a later admission under it by anyone
+// else, whatever became of the admission that claimed it.
+message TagClaimRow {
+  bytes tag_id = 1;                      // the enclave tag's 16-byte atom
+  bytes member_id = 2;                   // an agents' enclave's sponsor; empty when admins is set
+  bool admins = 3;                       // the network's indexer enclave's: its Owners and Admins, any of whom admits
+  bytes sidecar_id = 4;                  // the admission that claimed it
+  uint64 at = 5;                         // that admission's entry
 }
 
 // A Team scope's public label and exactly one owner (§7.9, §13.8).
@@ -156,6 +170,10 @@ message IndexerRow {
   uint64 at = 4;                         // the IndexerSet's entry
   bytes  sealed_services = 5;            // IndexerSet.sealed_services, verbatim
   bytes  nonce = 6;                      // the IndexerSet header's 16-byte nonce, copied at the fold
+  // DESIGN-COMPUTE §11.10 (ENC-M14-03): a designation naming an enclave, its sidecar_id empty, and the time_ms of the
+  // entry it took effect at, from which a Team's reception counts; both empty or 0 on every other row
+  bytes  enclave_id = 7;
+  int64  time_ms = 8;
 }
 
 // Kept for the membership's life.
@@ -296,6 +314,9 @@ enum KeyPurpose {
   KEY_PURPOSE_UNSPECIFIED = 0;
   KEY_PURPOSE_PRESENCE = 1;
   KEY_PURPOSE_SSHSIG = 2;
+  KEY_PURPOSE_SSH = 3;               // DESIGN-COMPUTE §12.5, §11.7 step 8 (compute-plan-enc-readings (1), QD-1243): a
+                                     // sidecar's own ssh-ed25519 key, registered by that sidecar, under the enclaves
+                                     // feature
 }
 
 enum RecoveryRebindReason {

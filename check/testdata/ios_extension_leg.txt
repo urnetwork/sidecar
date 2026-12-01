@@ -124,6 +124,7 @@ directory_rules.go
 directory_store.go
 directory_sync.go
 dns_label.go
+enclave_config_rules.go
 envelope_budget.go
 envelope_chunk.go
 envelope_codes.go
