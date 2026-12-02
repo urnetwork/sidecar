@@ -276,7 +276,7 @@ func (self *fs99EvsWorld) append(writer string, count int) func(ctx context.Cont
 			}
 			entries = append(entries, entry)
 			push.SlotRows = append(push.SlotRows, &sidecar.RecordSlotRow{KeyIndex: entry.keyIndex, Row: row})
-			push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: entry.content})
+			push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf(entry.content)})
 		}
 		if _, err := streams.Append(ctx, self.world.RepoId, push); err != nil {
 			return fmt.Errorf("%s's push: %w", writer, err)
@@ -681,9 +681,14 @@ func (self *fs99EvsWorld) freshReads(device string) func(ctx context.Context, ne
 			read := map[string][]byte{}
 			for _, version := range versions {
 				for _, entry := range version.Entries {
-					read[entry.Path] = entry.Entry
+					entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
+					if err != nil {
+						return err
+					}
+					read[entry.Path] = entryBytes
 				}
 			}
+			sidecar.CloseRecordStreamVersions(versions)
 			if len(read) != len(entries) {
 				return fmt.Errorf("%s's stream reads %d entries, not %d", writer, len(read), len(entries))
 			}

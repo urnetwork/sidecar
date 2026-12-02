@@ -3,8 +3,8 @@
 // What a device's mail is tuned by (MAIL-M7-17): MailSettings, one object for every part of §15 on a device, the
 // mailcfg table, ingest, the mailbox view and its writers, the component's own waits, and on the legs a receiver
 // builds on its receiver, sessions and checks (MailReceiveSettings, mail_settings_receive.go). DefaultMailSettings is
-// the one default; a host on a phone adjusts what it is given with ApplyMobileMailSettings rather than keeping a second
-// copy of a number.
+// the one default, the leg's: a daemon's, and on the phone legs their app's, which ApplyMobileMailSettings makes of it
+// rather than keeping a second copy of a number (owner decision 815).
 
 package sidecar
 
@@ -40,7 +40,7 @@ type MailSettings struct {
 	// Mail's search join (mail_search.go); nil takes DefaultMailSearchSettings.
 	Search *MailSearchSettings
 	// The host this runs on, which says when it receives and whether it may be a mail indexer (mail_host.go): a daemon
-	// unless ApplyMobileMailSettings names an app.
+	// unless ApplyMobileMailSettings names an app, as the phone legs' DefaultMailSettings does.
 	Profile MailHostProfile
 	// The most bytes Read takes of one message: the largest mail_inbound_message_bytes (50 MiB, §20.4) and the
 	// headers ingest adds, as ingest's own bound holds a deposit.
@@ -68,10 +68,10 @@ type MailSettings struct {
 	IndexerKeyTimeout time.Duration
 }
 
-// The one default.
+// The one default: a daemon's, and on the phone legs the iOS or the Android app's (owner decision 815).
 func DefaultMailSettings() *MailSettings {
 	ingest := DefaultMailIngestSettings()
-	return &MailSettings{
+	settings := &MailSettings{
 		Config:                      DefaultMailConfigSettings(),
 		Ingest:                      ingest,
 		GroupRefs:                   DefaultMailGroupRefSettings(),
@@ -95,6 +95,13 @@ func DefaultMailSettings() *MailSettings {
 		GroupWatchMaxCount:          64,
 		IndexerKeyTimeout:           10 * time.Second,
 	}
+	switch sidecarSettingsLeg {
+	case sidecarLegIos:
+		ApplyMobileMailSettings(settings, MailHostProfileIos)
+	case sidecarLegAndroid:
+		ApplyMobileMailSettings(settings, MailHostProfileAndroid)
+	}
+	return settings
 }
 
 // Whether every value is in range.
@@ -109,8 +116,8 @@ func (self *MailSettings) valid() bool {
 // §18.4's values for an app host of profile (MAIL-M8-04): the profile, which listens only while the app is open and
 // is never a mail indexer, and on the legs a receiver builds on its phone values: max_streams' 16 sessions and the 4
 // check slots as §15.5 fixes them, and 2 deposits at once, the spool keeping every message off the heap
-// (applyMobileMailSettings). A host on a phone adjusts what it is given with this rather than keeping a second copy of
-// a number.
+// (applyMobileMailSettings). The phone legs' DefaultMailSettings applies it with their app's profile (owner decision
+// 815); exported so a host keeps no second copy of a number.
 func ApplyMobileMailSettings(settings *MailSettings, profile MailHostProfile) {
 	if settings == nil {
 		return
@@ -146,8 +153,9 @@ type MailOutboxSettings struct {
 	SendWatchInterval time.Duration
 	// The most bytes of the send watch's last read of or/ kept in the component's sealed store, which a restart reads
 	// back so it raises only what changed since: a record's send and each domain's outcome take some 200 bytes, so 4 MiB
-	// holds about 20,000 records, past a member's 30 days of internet mail. Past it the read is kept in memory alone,
-	// and the next start reads or/ afresh, raising nothing for what it finds then (the file header's baseline row).
+	// holds about 20,000 records, past a member's 30 days of internet mail. Past it the read is kept on disk for its
+	// own process alone, never in memory (owner decision 815), and the next start reads or/ afresh, raising nothing for
+	// what it finds then (the file header's baseline row).
 	SendWatchStateMaxByteCount int
 }
 

@@ -39,10 +39,13 @@ func newEvsTestSigner(label string) *evsTestSigner {
 
 // The EvsSignFunction.
 func (self *evsTestSigner) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+	// signed before the body is copied, as Sidecar.Sign does (identity_sign.go), so the signed bytes go before the
+	// copy is made and a caller's body is never held three times over
+	signature := ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body))
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: signature,
 		Type:      uint32(signedType),
 	}, nil
 }

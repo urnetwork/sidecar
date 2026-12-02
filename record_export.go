@@ -21,7 +21,7 @@
 // fields and agent_label appear only with bodies, so a plain line holds what the header holds. fields is the body by
 // proto field name, a convenience: body is what verifies. A line with bodies whose entry is above version 1 carries
 // entry_version, which is Opening.version for jsonl (QD-864): body is then what that version seals, the
-// AgentSignedBody holding the kind's message at 2, and a line without the key is version 1. An erased entry is a
+// AgentSignedBody holding the kind's message at 2 and 3, and a line without the key is version 1. An erased entry is a
 // stub: its state and its header's fields while the header is held, and nothing of its body. Slot rows are never
 // exported: a line holds a salt, never a key. §11.12's token_path and entry_hash, which an evs export's stub names,
 // are not on RecordStreams and are left out.
@@ -378,7 +378,8 @@ func recordExportLine(entry *RecordReadEntry, bodies bool, agentLabel string) (m
 		line["salt"] = base64.StdEncoding.EncodeToString(entry.Salt)
 		line["body"] = base64.StdEncoding.EncodeToString(entry.CommittedBody())
 		if recordEntryVersion < entry.Version {
-			// body is then what the entry's version seals, an AgentSignedBody for 2, and fields its kind's message
+			// body is then what the entry's version seals, an AgentSignedBody for 2 and 3, and fields its kind's
+			// message
 			line["entry_version"] = entry.Version
 		}
 		if fields != nil {

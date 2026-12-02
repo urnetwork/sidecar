@@ -110,7 +110,7 @@ type testSessionCountingStreams struct {
 	bodyReads int
 }
 
-func (self *testSessionCountingStreams) ReadBody(ctx context.Context, repoId sidecar.Id, writerSidecarId sidecar.Id, version uint64, path string) ([]byte, error) {
+func (self *testSessionCountingStreams) ReadBody(ctx context.Context, repoId sidecar.Id, writerSidecarId sidecar.Id, version uint64, path string) (*sidecar.Blob, error) {
 	self.stateLock.Lock()
 	self.bodyReads += 1
 	self.stateLock.Unlock()

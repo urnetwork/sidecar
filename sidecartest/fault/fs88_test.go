@@ -53,7 +53,11 @@ func (self *dirWorld) titleCanary(ctx context.Context) (clear bool, opened bool,
 		}
 		for _, version := range versions {
 			for _, entry := range version.Entries {
-				clear = clear || bytes.Contains(entry.Entry, []byte(fs88TitleCanary))
+				entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
+				if err != nil {
+					return false, false, err
+				}
+				clear = clear || bytes.Contains(entryBytes, []byte(fs88TitleCanary))
 			}
 		}
 	}

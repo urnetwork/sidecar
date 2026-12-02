@@ -143,7 +143,7 @@ func WithBridgeBlock(state *ConfigState, head *ConfigHead, sign ConfigSignFuncti
 		return nil, errors.New("bridge block: no state or signer")
 	}
 	var block *bridge.BridgeBlock
-	if head.File(ConfigHeadBridgeBlockPath) == nil {
+	if !head.HasFile(ConfigHeadBridgeBlockPath) {
 		prefix, err := ChooseBridgeBlock(random)
 		if err != nil {
 			return nil, fmt.Errorf("first bridge block: %w", err)

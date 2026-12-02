@@ -13,6 +13,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
@@ -128,6 +129,10 @@ type SmtpOutboundMessage struct {
 	Recipients []string
 	// The RFC 5322 bytes: the header block, then the body.
 	Message []byte
+	// The message in place of Message, read at offsets and never held whole (R-EVS-14, owner decision 815):
+	// the outbox's view of the o/ blob it read, or a send's own blob. Its size and bytes hold still for the
+	// send.
+	Source BlobSource
 	// SmtpFlagBulk, SmtpFlagRequireTls and SmtpFlagBurner.
 	Flags uint32
 	// Recipient domains the composing device's approval lets go at TL4 (§14.4). A prover host honors
@@ -137,6 +142,14 @@ type SmtpOutboundMessage struct {
 	CreateTime time.Time
 	// The approval's not_after, whence its retry window (§16 D-MCP-11). Zero is no approval.
 	ApprovalNotAfter time.Time
+}
+
+// The message as a sender reads it: Source, else Message.
+func (self *SmtpOutboundMessage) source() BlobSource {
+	if self.Source != nil {
+		return self.Source
+	}
+	return bytes.NewReader(self.Message)
 }
 
 // What one Send did, one entry per recipient domain.

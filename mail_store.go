@@ -6,6 +6,11 @@
 // each only while its path still stands at the version its writer read: a path CAS, which is how §15.7's racing
 // writers meet ("a racing i/ write gets a path 409 and re-reads", §11.8's 5g).
 //
+// A file no reader or writer holds whole, a message of up to DepositMaxByteCount, streams (R-EVS-14, owner decision
+// 815): ReadBlob gives it in a blob (blob.go), in memory within its read's budget and past it in the sealed local
+// store, and a write takes it as a Source read at offsets, which evs reads again at each plan, parts of it joined in
+// place (BlobConcat). Read and a write's Content hold bytes, for the files bounded small: segments and records.
+//
 // mailEvsStore is the store over EvsRepo. Its reads are EvsRepo's verified ReadHead and List, held to this device's
 // own pushes (evs_read.go's own pushes row), so a read right after the store's own write gives the version that write
 // made, though evs's head cache has not reached it, and a write held to it lands at once. Its write is one
@@ -30,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 )
 
 var (
@@ -109,6 +115,11 @@ func DefaultMailStoreSettings() *MailStoreSettings {
 type mailStoreWrite struct {
 	Path    string
 	Content []byte
+	// The content in place of Content, for a file no writer holds whole, a message (R-EVS-14, owner decision 815): a
+	// *Blob, a view of blobs (BlobSection, BlobConcat), an io.SectionReader or a bytes.Reader. evs reads it at each
+	// plan and a writer's retry sends the write again, so its size and bytes hold still until the writer is done with
+	// the write.
+	Source BlobSource
 	// The path's version its writer read, 0 for a path it read as absent.
 	IfVersion uint64
 	// Requires a path with no history, including no removal. Used for an effect's one outbox entry.
@@ -120,9 +131,18 @@ type mailStoreWrite struct {
 	// versionless in the format2 gate and versioned in a locked mailbox; EvsReservedNone, the rest, keeping each path's
 	// setting.
 	Reserved EvsReservedWriter
-	// Removes the path instead of writing it, Content unread: an outbox entry once sent and an expired outcome record
-	// (mail_smtp_mailbox.go). Held to IfVersion as a write is, and a removed path reads absent, its version 0.
+	// Removes the path instead of writing it, Content and Source unread: an outbox entry once sent and an expired
+	// outcome record (mail_smtp_mailbox.go). Held to IfVersion as a write is, and a removed path reads absent, its
+	// version 0.
 	Remove bool
+}
+
+// What the write puts at its path, as evs reads it: Source, else Content.
+func (self *mailStoreWrite) content() BlobSource {
+	if self.Source != nil {
+		return self.Source
+	}
+	return bytes.NewReader(self.Content)
 }
 
 // One mail repo's file-mode ref, by path. Implementations are safe for concurrent use.
@@ -130,6 +150,10 @@ type mailStore interface {
 	// The newest committed content of path and its version, refusing with ErrMailStoreTooLarge past maxByteCount
 	// bytes and with ErrEvsPathAbsent where no file stands. The bytes are the caller's to keep.
 	Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error)
+	// Read for a file no reader holds whole, a message (R-EVS-14, owner decision 815): the content, verified whole,
+	// in a blob the caller reads at offsets or through its Reader and then closes; refused as Read refuses, with no
+	// blob left.
+	ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error)
 	// The names of directory's children, in no order: ErrEvsPathAbsent where no directory stands.
 	List(ctx context.Context, directory string) ([]string, error)
 	// Writes every path in one push, all or none, each only while it stands at its IfVersion; else a
@@ -149,6 +173,34 @@ func (self *mailBoundedBuffer) Write(data []byte) (int, error) {
 		return 0, ErrMailStoreTooLarge
 	}
 	return self.buffer.Write(data)
+}
+
+// Keeps what source gives up to the bound (io.ReaderFrom, which evs's copy of a read takes). A source that says how
+// much it has left, as the *BlobReader of evs's reconstruction does, is refused unread past the bound and read within
+// it into a buffer of its own size, so no file past the bound, an i/ segment among them, is held (R-EVS-14, owner
+// decision 815); any other is read until it passes the bound.
+func (self *mailBoundedBuffer) ReadFrom(source io.Reader) (int64, error) {
+	room := int64(max(self.maxByteCount-self.buffer.Len(), 0))
+	if sized, ok := source.(interface {
+		io.Seeker
+		Size() int64
+	}); ok {
+		at, err := sized.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return 0, err
+		}
+		left := sized.Size() - at
+		if room < left {
+			return 0, ErrMailStoreTooLarge
+		}
+		// and room for the empty read that ends bytes.Buffer.ReadFrom, so it grows no further
+		self.buffer.Grow(int(max(left, 0)) + bytes.MinRead)
+	}
+	read, err := self.buffer.ReadFrom(io.LimitReader(source, room+1))
+	if err == nil && room < read {
+		return read, ErrMailStoreTooLarge
+	}
+	return read, err
 }
 
 // mailStore over one repo's ref, by EvsRepo's verified reads and its path CAS writes. Safe for concurrent use.
@@ -181,6 +233,26 @@ func (self *mailEvsStore) Read(ctx context.Context, path string, maxByteCount in
 	return out.buffer.Bytes(), info.Version, nil
 }
 
+// ReadHead's verified newest version, held to maxByteCount, into a blob of its own budget in the client's sealed
+// store: nothing reaches the blob before the version is whole and checked (evs_read.go).
+func (self *mailEvsStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	_, _, segment := parseMailIndexPath(path)
+	var info *EvsFileInfo
+	content, err := writeBlob(self.repo.client.args.Store, self.repo.client.newBlobBudget(), func(writer *BlobWriter) error {
+		writer.SetLimit(max(maxByteCount, 0))
+		var err error
+		info, err = self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path}, writer, segment)
+		return err
+	})
+	if errors.Is(err, ErrBlobTooLarge) {
+		return nil, 0, ErrMailStoreTooLarge
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	return content, info.Version, nil
+}
+
 // The signed erasure notes for readers that serve messages or cached list entries.
 func (self *mailEvsStore) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
 	return self.repo.ReadErasures(ctx, afterVersion)
@@ -207,7 +279,7 @@ func (self *mailEvsStore) Write(ctx context.Context, writes []*mailStoreWrite) (
 			pathWrites[i] = &EvsPathWrite{Path: write.Path, Remove: true, IfVersion: &write.IfVersion}
 			continue
 		}
-		pathWrites[i] = &EvsPathWrite{Path: write.Path, Content: bytes.NewReader(write.Content), IfVersion: &write.IfVersion, Outside: write.Outside}
+		pathWrites[i] = &EvsPathWrite{Path: write.Path, Content: write.content(), IfVersion: &write.IfVersion, Outside: write.Outside}
 		if write.CreateOnce {
 			pathWrites[i].IfBaseVersion = new(uint64)
 		}

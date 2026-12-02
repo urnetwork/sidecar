@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"strconv"
@@ -1333,4 +1334,13 @@ func (self *evsTestWorld) serveRefs(writer http.ResponseWriter) {
 	body, _ := proto.Marshal(reply)
 	writer.WriteHeader(http.StatusOK)
 	writer.Write(body)
+}
+
+// Bytes no other test file shares, with nothing a delta could shorten but its own base: the read working-set test's
+// files (evs_read_working_set_test.go), and content other tests borrow on every leg, js among them, where that test,
+// which needs a disk and a child process, does not build.
+func evsReadWorkingSetContent(label string, byteCount int) []byte {
+	content := make([]byte, byteCount)
+	rand.NewChaCha8(sha256.Sum256([]byte("evs read working set " + label))).Read(content)
+	return content
 }

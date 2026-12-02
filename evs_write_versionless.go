@@ -169,10 +169,10 @@ func (self *EvsClient) bindPush(sealed *EvsSealedWrite, pushId Id) error {
 	if err != nil {
 		return err
 	}
-	// the segments sealed for another push go, their spills with them
+	// the segments sealed for another push go, their blobs with them
 	sealed.Segments = slices.DeleteFunc(sealed.Segments, func(segment *EvsSealedSegment) bool {
-		if segment.versionless && segment.content != nil {
-			segment.content.close()
+		if segment.versionless {
+			segment.close()
 		}
 		return segment.versionless
 	})
@@ -187,13 +187,14 @@ func (self *EvsClient) bindPush(sealed *EvsSealedWrite, pushId Id) error {
 		}
 		copy(header.Oid[:], record.Oid[:])
 		var out io.Writer
-		var spill *evsSpill
+		var segment *EvsSealedSegment
 		stagedOut := &bytes.Buffer{}
 		if kind5.staged {
 			out = stagedOut
 		} else {
-			spill = newEvsSpill(self.args.Store, self.settings.DeltaBaseMemoryByteCount)
-			out = spill
+			// in the push's segments' budget
+			segment = newEvsSealedSegment(self.args.Store, sealed.budget)
+			out = segment.writer
 		}
 		summary, err := func() (*EvsSegmentSummary, error) {
 			var builder *EvsSegmentBuilder
@@ -215,7 +216,10 @@ func (self *EvsClient) bindPush(sealed *EvsSealedWrite, pushId Id) error {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := io.Copy(writer, io.NewSectionReader(record.Body, 0, record.Body.Size())); err != nil {
+			// read through one chunk of a blob at a time
+			body := NewBlobReader(record.Body)
+			defer body.Close()
+			if _, err := io.Copy(writer, body); err != nil {
 				return nil, err
 			}
 			if err := writer.Close(); err != nil {
@@ -223,9 +227,12 @@ func (self *EvsClient) bindPush(sealed *EvsSealedWrite, pushId Id) error {
 			}
 			return builder.Finish()
 		}()
+		if err == nil && segment != nil {
+			err = segment.seal()
+		}
 		if err != nil {
-			if spill != nil {
-				spill.close()
+			if segment != nil {
+				segment.close()
 			}
 			return err
 		}
@@ -239,7 +246,8 @@ func (self *EvsClient) bindPush(sealed *EvsSealedWrite, pushId Id) error {
 			kind5.stagedBytes = stagedOut.Bytes()
 			continue
 		}
-		kind5.segment = &EvsSealedSegment{Id: summary.Id, PaddedSize: summary.PaddedSize, content: spill, versionless: true}
+		segment.Id, segment.PaddedSize, segment.versionless = summary.Id, summary.PaddedSize, true
+		kind5.segment = segment
 		sealed.Segments = append(sealed.Segments, kind5.segment)
 	}
 	sealed.kind5PushId = pushId
@@ -469,10 +477,12 @@ func (self *EvsRepo) SetVersioning(ctx context.Context, args *EvsSetVersioningAr
 	}
 	result := &EvsSetVersioningResult{}
 	writes := []*EvsPathWrite{}
-	spills := []*evsSpill{}
+	// the files' contents, in one budget
+	budget := self.client.newBlobBudget()
+	contents := []*Blob{}
 	defer func() {
-		for _, spill := range spills {
-			spill.close()
+		for _, content := range contents {
+			content.Close()
 		}
 	}()
 	paths := make([]string, 0, len(matched))
@@ -489,15 +499,19 @@ func (self *EvsRepo) SetVersioning(ctx context.Context, args *EvsSetVersioningAr
 			// an index file under another name's root: only §11.14's mechanisms write it
 			return nil, fmt.Errorf("%w: an index file", ErrEvsReservedPath)
 		}
-		spill := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-		spills = append(spills, spill)
-		info, err := self.ReadHead(ctx, &EvsReadArgs{RefName: args.RefName, Path: path}, spill)
+		var info *EvsFileInfo
+		content, err := writeBlob(self.client.args.Store, budget, func(writer *BlobWriter) error {
+			var err error
+			info, err = self.ReadHead(ctx, &EvsReadArgs{RefName: args.RefName, Path: path}, writer)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
+		contents = append(contents, content)
 		version := info.Version
 		writes = append(writes, &EvsPathWrite{
-			Path: path, Content: spill, IfVersion: &version, Options: &EvsWriteOptions{Versioning: args.Versioning},
+			Path: path, Content: content, IfVersion: &version, Options: &EvsWriteOptions{Versioning: args.Versioning},
 		})
 		result.Changed = append(result.Changed, path)
 	}

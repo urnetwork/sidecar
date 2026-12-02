@@ -1,6 +1,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -124,6 +125,9 @@ type SmtpProofJob struct {
 	// Header block through its final CRLF CRLF, then body, unstuffed. Preamble.MessageByteCount is
 	// its length, or in DATA mode its dot-stuffed length; the prover stuffs it where the mode needs it.
 	Message []byte
+	// The message in place of Message, read at offsets and never held whole (R-EVS-14, owner decision
+	// 815): the signed header block ahead of the wire body in place. It holds still until SendSmtp returns.
+	Source BlobSource
 	// Decides TL1-TL3 over the chain the MX sent, leaf first (§14.4). Nil fails the send.
 	VerifyPeer func(chain []*x509.Certificate) error
 	// The key set the preamble named, which every part is proven under: SmtpProver.KeySet()'s answer, or an
@@ -133,6 +137,14 @@ type SmtpProofJob struct {
 	// The most commands one envelope group holds, past what fits the env shape: 0 for what fits, and
 	// SmtpSenderSettings.EnvelopeRetryGroupCount on the one retry after EnvelopeRetry (DESIGN-DETAILS 3.2.4).
 	EnvelopeGroupMaxCount int
+}
+
+// The message as a prover reads it: Source, else Message.
+func (self *SmtpProofJob) MessageSource() BlobSource {
+	if self.Source != nil {
+		return self.Source
+	}
+	return bytes.NewReader(self.Message)
 }
 
 // How a send ended at the MX (§14.5's outcomes that a prover can see).

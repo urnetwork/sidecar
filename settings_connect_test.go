@@ -112,17 +112,24 @@ func TestDefaultConnectSettingsShareNothing(t *testing.T) {
 	}
 }
 
-// RFC 9106 §4's cost (§5.9).
-const (
-	testLegPassMemoryByteCount = 64 * 1024 * 1024
-	testLegPassIterationCount  = 3
-	testLegPassThreadCount     = 4
-)
+// The leg's cost (§5.9): RFC 9106 §4's, and OWASP's on the phone and js legs (owner decision 815).
+func testLegPassCost() (memoryByteCount int64, iterationCount int, threadCount int) {
+	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {
+		return 19 * 1024 * 1024, 2, 1
+	}
+	return 64 * 1024 * 1024, 3, 4
+}
 
-// A daemon's pass costs RFC 9106 §4's Argon2id; an sdk mobile host lowers it, as it adjusts its other settings.
+// A daemon's pass costs RFC 9106 §4's Argon2id, and a phone's and a browser Worker's §5.9's mobile and wasm cost,
+// OWASP's 19 MiB, t=2, p=1.
 func TestPassCostOnThisLeg(t *testing.T) {
 	settings := DefaultSidecarSettings().KeychainSettings
-	if settings.PassMemoryByteCount != 64*1024*1024 || settings.PassIterationCount != 3 || settings.PassThreadCount != 4 {
+	memoryByteCount, iterationCount, threadCount := int64(64*1024*1024), 3, 4
+	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {
+		memoryByteCount, iterationCount, threadCount = 19*1024*1024, 2, 1
+	}
+	if settings.PassMemoryByteCount != memoryByteCount || settings.PassIterationCount != iterationCount ||
+		settings.PassThreadCount != threadCount {
 		t.Errorf("Argon2id at %d B, t=%d, p=%d", settings.PassMemoryByteCount, settings.PassIterationCount, settings.PassThreadCount)
 	}
 }

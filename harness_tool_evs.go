@@ -11,7 +11,10 @@
 //	           (§20.4). A listing omits refused items and names the index's files only when asked (include_index)
 //	allow      §8's local allow of read, or write, on the repo for the sidecar the Harness runs on
 //	reads      over EvsRepo with the read's purpose and the call's run in its context, so an owner-bound repo's
-//	           receipt gate holds as it does for MCP (EVS1-M3-01's gate, D-MCP-18)
+//	           receipt gate holds as it does for MCP (EVS1-M3-01's gate, D-MCP-18); a file only up to the most a result
+//	           holds, MCP's ResourceByteCount capped at ResultByteCount (256 KiB), never the whole file: one past it is
+//	           refused by its sealed size before any of it is read, answering the result's own "narrow the call"
+//	           (owner decision 815)
 //	trust      by the version's push's sealed provenance (EvsFileInfo.Provenance): untrusted where a tainted run wrote
 //	           it, an import brought it in, its agent's signature was refused, or the read gives none, and reading it
 //	           taints the run, write-ahead, before its bytes are in the result, fenced (DESIGN §16.6); else own for this
@@ -600,16 +603,26 @@ func harnessEvsTrust(info *EvsFileInfo, ownSidecarId Id) string {
 	return harnessDesignTrustMember
 }
 
-// A buffer that keeps at most limit bytes and fails the write past them.
+// The most of a file evs_read reads, and its answer past it: MCP's ResourceByteCount, capped at ResultByteCount, the
+// most a result in the Harness holds, past which a read answers the result's own "narrow the call" (owner decision
+// 815). A file past that would make a result the Harness refuses whole, so it is read not at all.
+func harnessEvsReadLimit(settings *SidecarMcpSettings) (int64, error) {
+	if result := int64(settings.ResultByteCount); result < settings.ResourceByteCount {
+		return result, errHarnessDesignTooLarge
+	}
+	return settings.ResourceByteCount, errHarnessEvsTooLarge
+}
+
+// A buffer that keeps at most limit bytes and fails the write past them, so the read writing to it stops there.
 type harnessLimitedBuffer struct {
 	buffer bytes.Buffer
 	limit  int64
 	over   bool
 }
 
-// Keeps p, or fails past the limit, keeping nothing of it.
+// Keeps p, or fails past the limit, keeping nothing of it, and every write after.
 func (self *harnessLimitedBuffer) Write(p []byte) (int, error) {
-	if self.limit < int64(self.buffer.Len()+len(p)) {
+	if self.over || self.limit-int64(self.buffer.Len()) < int64(len(p)) {
 		self.over = true
 		return 0, errHarnessEvsTooLarge
 	}
@@ -648,15 +661,18 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	result.SetSource("evs:" + ref.RepoId.String())
 	runId := call.Run().Id()
 	ctx = WithEvsReadContext(ctx, &EvsReadContext{Purpose: RecordReadPurposeRead, RunId: &runId})
-	content := &harnessLimitedBuffer{limit: network.Mcp().ResourceByteCount}
-	readArgs := &EvsReadArgs{Path: ref.Path, Version: ref.Version, Provenance: true}
+	// read only up to the most a result holds, never the whole file (owner decision 815): a file past it is refused by
+	// its sealed size before any of it is read, and the buffer takes no byte past it besides
+	limit, tooLarge := harnessEvsReadLimit(network.Mcp())
+	content := &harnessLimitedBuffer{limit: limit}
+	readArgs := &EvsReadArgs{Path: ref.Path, Version: ref.Version, Provenance: true, MaxByteCount: limit}
 	if ref.RefName != "" {
 		readArgs.RefName = []byte(ref.RefName)
 	}
 	info, err := repo.ReadHead(ctx, readArgs, content)
 	if err != nil {
-		if content.over {
-			return nil, errHarnessEvsTooLarge
+		if content.over || errors.Is(err, ErrEvsReadTooLarge) {
+			return nil, tooLarge
 		}
 		var dropped *EvsDroppedError
 		if errors.As(err, &dropped) {
@@ -839,7 +855,8 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 		AgentId: &agentId, Tainted: call.Run().Tainted(), Versioning: plan.versioning,
 	}
 	if !plan.remove {
-		effect.Content = plan.content
+		// the call's own bytes, which the gate's effect reads within HarnessRun.Authorize
+		effect.Content = bytes.NewReader(plan.content)
 	}
 	sidecarEffect := network.EvsWriteEffect(plan.repoId, effect)
 	if sidecarEffect == nil {
@@ -903,8 +920,9 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	if plan.versioning == EvsVersioningOff {
 		return nil, errHarnessEvsVersioning
 	}
+	// its content the same reader the file-mode write took, nil for a removal
 	committed, err := repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{
-		Path: plan.path, BaseVersion: plan.base, Content: plan.content, Remove: plan.remove, Message: plan.message,
+		Path: plan.path, BaseVersion: plan.base, Content: write.Content, Remove: plan.remove, Message: plan.message,
 		AgentLabel: call.AgentName(), AgentId: &agentId, Tainted: tainted,
 	})
 	if err != nil {

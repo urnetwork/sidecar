@@ -191,7 +191,7 @@ func (self *mailSendOutboxQueue) queue(ctx context.Context, args *mailSendQueueA
 		EffectKey:        args.effectKey,
 		Sender:           self.sender,
 		Recipients:       args.recipients,
-		Message:          args.message,
+		Source:           args.message,
 		Flags:            args.flags,
 		ApprovalNotAfter: args.notAfter,
 	}, true)

@@ -53,6 +53,7 @@ api_transport.go
 api_transport_connect.go
 approval_compute_kinds.go
 approval_compute_support.go
+blob.go
 bridge_compile.go
 bridge_compile_grants.go
 bridge_compile_local.go
@@ -132,6 +133,7 @@ envelope_settings.go
 evs_batch.go
 evs_batch_format2.go
 evs_chain.go
+evs_change_spool.go
 evs_checkpoint.go
 evs_chunk.go
 evs_client.go
@@ -351,6 +353,8 @@ rpc_send.go
 rpc_subprotocol.go
 settings.go
 settings_connect.go
+settings_leg_ios.go
+settings_leg_other.go
 settings_mcp.go
 settings_validate.go
 sidecar.go

@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -93,12 +94,17 @@ func (self *EvsLocalObjects) ask(oid EvsGitOid) (string, int64, error) {
 	return fields[1], size, nil
 }
 
-// Reads an answer's size bytes into out and its closing newline, its hash held to oid.
+// Reads an answer's size bytes into out and its closing newline, its hash held to oid. A copy cut short leaves the
+// stream mid-answer, broken; out's own error, a Blob's store failing, comes back joined to that (owner decision 815).
 func (self *EvsLocalObjects) body(oid EvsGitOid, kind string, size int64, out io.Writer) error {
 	digest := sha1.New()
 	fmt.Fprintf(digest, "%s %d\x00", kind, size)
-	if _, err := io.CopyN(io.MultiWriter(out, digest), self.reader, size); err != nil {
+	written := &evsWriteErrorKeeper{writer: out}
+	if _, err := io.CopyN(io.MultiWriter(written, digest), self.reader, size); err != nil {
 		self.broken = fmt.Errorf("%w: cat-file's answer cut short", ErrEvsGitFailed)
+		if written.err != nil {
+			return errors.Join(written.err, self.broken)
+		}
 		return self.broken
 	}
 	if end, err := self.reader.ReadByte(); err != nil || end != '\n' {
@@ -167,4 +173,20 @@ type evsByteAppender struct {
 func (self *evsByteAppender) Write(p []byte) (int, error) {
 	self.bytes = append(self.bytes, p...)
 	return len(p), nil
+}
+
+// A writer passing on to writer that keeps the first error writer answered, so a copy's caller tells its writer's
+// failure from its reader's.
+type evsWriteErrorKeeper struct {
+	writer io.Writer
+	err    error
+}
+
+// Writes p on, keeping a first failure.
+func (self *evsWriteErrorKeeper) Write(p []byte) (int, error) {
+	n, err := self.writer.Write(p)
+	if err != nil && self.err == nil {
+		self.err = err
+	}
+	return n, err
 }

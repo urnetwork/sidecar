@@ -10,6 +10,8 @@
 //	flags     \Seen, \Flagged and \Deleted, as MailImapStore keeps them; a FETCH of BODY[] sets \Seen as RFC 9051
 //	          §6.4.5 says, BODY.PEEK[] and EXAMINE never
 //	erased    a message whose keys are gone answers no byte of its body (§2.18): FETCH leaves it out, never a copy
+//	fetch     a message's bytes come in a blob and every item is made from it at offsets (mail_imap_fetch.go), so no
+//	          FETCH holds a message whole (R-EVS-14, owner decision 815)
 //
 // Safe for concurrent use, which go-imap needs: it drives a session from one goroutine, but when a client ends IDLE
 // with anything but DONE, or the connection drops, it moves on without waiting for the session's Idle to return, so
@@ -20,15 +22,12 @@
 package sidecar
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"slices"
 	"sync"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
-	gomessagetextproto "github.com/emersion/go-message/textproto"
 )
 
 // What a refused command answers.
@@ -587,7 +586,7 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 		if changed := seen[message.Uid]; changed != nil {
 			message = changed
 		}
-		var raw []byte
+		var raw *Blob
 		if needBody {
 			store, err := self.mailboxWithLock()
 			if err != nil {
@@ -600,39 +599,47 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 				continue
 			}
 		}
-		response := w.CreateMessage(seqNums[index])
-		if options.UID {
-			response.WriteUID(imap.UID(message.Uid))
+		err := self.fetchMessage(w, seqNums[index], message, raw, options, seen[message.Uid] != nil)
+		if raw != nil {
+			raw.Close()
 		}
-		if options.Flags || seen[message.Uid] != nil {
-			response.WriteFlags(mailImapFlagList(message))
-		}
-		if options.InternalDate {
-			response.WriteInternalDate(message.InternalDate())
-		}
-		if options.RFC822Size {
-			response.WriteRFC822Size(int64(message.Size()))
-		}
-		if options.Envelope {
-			header, err := gomessagetextproto.ReadHeader(bufio.NewReader(bytes.NewReader(raw)))
-			if err == nil {
-				response.WriteEnvelope(imapserver.ExtractEnvelope(header))
-			}
-		}
-		if options.BodyStructure != nil {
-			response.WriteBodyStructure(imapserver.ExtractBodyStructure(bytes.NewReader(raw)))
-		}
-		for _, section := range options.BodySection {
-			data := imapserver.ExtractBodySection(bytes.NewReader(raw), section)
-			writer := response.WriteBodySection(section, int64(len(data)))
-			writer.Write(data)
-			writer.Close()
-		}
-		if err := response.Close(); err != nil {
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// One message's FETCH response: its bytes, where the items ask for them, read from raw at offsets, never held whole
+// (mail_imap_fetch.go; owner decision 815).
+func (self *mailImapSession) fetchMessage(w *imapserver.FetchWriter, seqNum uint32, message *MailImapMessage, raw *Blob, options *imap.FetchOptions, flagsChanged bool) error {
+	response := w.CreateMessage(seqNum)
+	if options.UID {
+		response.WriteUID(imap.UID(message.Uid))
+	}
+	if options.Flags || flagsChanged {
+		response.WriteFlags(mailImapFlagList(message))
+	}
+	if options.InternalDate {
+		response.WriteInternalDate(message.InternalDate())
+	}
+	if options.RFC822Size {
+		response.WriteRFC822Size(int64(message.Size()))
+	}
+	if options.Envelope {
+		if envelope, ok := mailImapEnvelope(raw); ok {
+			response.WriteEnvelope(envelope)
+		}
+	}
+	if options.BodyStructure != nil {
+		response.WriteBodyStructure(mailImapBodyStructure(raw))
+	}
+	for _, section := range options.BodySection {
+		if err := mailImapFetchSection(response, raw, section); err != nil {
+			return err
+		}
+	}
+	return response.Close()
 }
 
 // STORE as f/ ops: +FLAGS sets, -FLAGS clears, FLAGS sets what it names and clears the rest the store keeps. Refused

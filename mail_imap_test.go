@@ -698,6 +698,11 @@ func (self *testMailImapHeldStore) Read(ctx context.Context, path string, maxByt
 	return self.mailStore.Read(ctx, path, maxByteCount)
 }
 
+// Read's hold, on a streaming read too.
+func (self *testMailImapHeldStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
+}
+
 // go-imap leaves IDLE without waiting for the session's Idle when a client ends it with anything but DONE, so a poll
 // IDLE began can still be reading when the next command or Close runs. Close waits for no read, and the poll, once it
 // has read, applies nothing to the session Close ended. Before, the poll read on into the snapshot Close had dropped

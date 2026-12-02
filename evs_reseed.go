@@ -10,18 +10,21 @@
 //	          its statement as the mirror's stmt/ holds it with, from rec/, a one-part push's payload in one reseed
 //	          call, or a push in parts' every part, each in its own call in part order, and then its seal naming the
 //	          places those calls answered (QD-818, QD-836), as the push route's sender posts parts and a seal, so no
-//	          call carries more than one part; a version evs already holds answers its version (§11.8's 5a), at its
-//	          first part call for a push in parts, and the walk goes on
+//	          call carries more than one part, and the records are checked and the parts read from the mirror a part at
+//	          a time (owner decision 815); a version evs already holds answers its version (§11.8's 5a), at its first
+//	          part call for a push in parts, and the walk goes on
 //	slot      each slot the mirror holds, under the statement of the last re-seeded version that names it, which is
 //	          what evs takes a slot by; evs strips what its ERASEs cover (QD-096)
 //	statement with SignReseed, for each ref re-seeded as far as the mirror holds it, a Signed EvsReseed over that
 //	          head, which a reader whose pin lies above it accepts the shorter history under (§11.6)
 //
-// Every call is retried with the same bytes while evs answers a refusal that refuses nothing or nothing at all. A part
-// call retried after an answer it lost leaves evs a second record of the part, and the seal names the one the last
-// answer gave; a seal answered 409 PARTS_MISSING, which records and refuses nothing (a part's record gone to
-// evacuation, say), sends the parts again and seals again, at most PartsMissingRetryCount times, as the push route's
-// sender does (evs_push_parts.go).
+// Every call is retried with the same bytes while evs answers a refusal that refuses nothing or nothing at all. A
+// segment's bytes stream from seg/ on each attempt, never held whole (R-EVS-14, owner decision 814), and a mirror file
+// that fails its seal ends that call: its version is one the mirror cannot send (below). A part call retried after an
+// answer it lost leaves evs a second record of the part, and the seal names the one the last answer gave; a seal
+// answered 409 PARTS_MISSING, which records and refuses nothing (a part's record gone to evacuation, say), sends the
+// parts again and seals again, at most PartsMissingRetryCount times, as the push route's sender does
+// (evs_push_parts.go).
 //
 // A ref stops at the first version the mirror cannot send or evs does not take, and says why: a version past it cannot
 // chain. So does a PATH_EPOCH push whose map evs does not hold, whose parts this walk does not send. One ref's stop
@@ -95,6 +98,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -400,13 +404,19 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 	return run.result, nil
 }
 
-// What the mirror holds under key, ErrEvsReseedMirrorPartial when it holds nothing there.
-func (self *evsReseedRun) held(key EvsMirrorKey) ([]byte, error) {
+// A stream of what the mirror holds under key, ErrEvsReseedMirrorPartial when it holds nothing there.
+func (self *evsReseedRun) open(key EvsMirrorKey) (io.ReadCloser, error) {
 	reader, err := self.store.Open(key)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		name, _ := key.Name()
 		return nil, fmt.Errorf("%w: no %s", ErrEvsReseedMirrorPartial, name)
 	}
+	return reader, err
+}
+
+// What the mirror holds under key, ErrEvsReseedMirrorPartial when it holds nothing there.
+func (self *evsReseedRun) held(key EvsMirrorKey) ([]byte, error) {
+	reader, err := self.open(key)
 	if err != nil {
 		return nil, err
 	}
@@ -447,23 +457,16 @@ func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		statementBytes, statement, pushId, records, err := self.heldVersion(ref, version)
+		held, err := self.heldVersion(ref, version)
 		if err != nil {
 			return err
 		}
-		checked, err := evsMirrorCheckRecordsOf(statement, records, self.format2)
-		if err != nil {
-			return err
-		}
-		payload, parts, err := evsReseedBodiesOf(records, self.format2)
-		if err != nil {
-			return err
-		}
+		statementBytes, statement, pushId, checked := held.statementBytes, held.statement, held.pushId, held.checked
 		content := newEvsReseedContent(version, checked, lastChanges)
 		for _, object := range checked.NewObjects {
 			switch object.Kind {
 			case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
-				err := self.sendSegment(ctx, object.Id, pushId)
+				err := self.sendSegment(ctx, object, pushId)
 				if errors.Is(err, ErrEvsReseedMirrorPartial) && content.collected(object.Id) {
 					// a replaced versionless version's content, gone from the mirror with its replacement
 					self.result.CollectedCount += 1
@@ -483,10 +486,10 @@ func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) erro
 			}
 		}
 		var reply *protocol.EvsPushReply
-		if parts == nil {
-			reply, err = self.post(ctx, &protocol.EvsReseedRequest{Statement: statementBytes, Payload: payload})
+		if statement.Push.GetPartCount() == 0 {
+			reply, err = self.post(ctx, &protocol.EvsReseedRequest{Statement: statementBytes, Payload: held.payload})
 		} else {
-			reply, err = self.sendParts(ctx, statementBytes, parts)
+			reply, err = self.sendParts(ctx, held)
 		}
 		if err != nil {
 			return err
@@ -501,35 +504,62 @@ func (self *evsReseedRun) reseedRef(ctx context.Context, ref *EvsReseedRef) erro
 	return nil
 }
 
-// The statement the mirror holds at the ref's version, its push id and its records: part 0, the push's record or a
-// push in parts' seal, and then each part's record.
-func (self *evsReseedRun) heldVersion(ref *EvsReseedRef, version uint64) ([]byte, *EvsStatement, Id, [][]byte, error) {
+// A version the mirror holds, its records held to its statement (heldVersion).
+type evsReseedHeld struct {
+	statementBytes []byte
+	statement      *EvsStatement
+	pushId         Id
+	checked        *EvsCheckedPayload
+	// a one-part push's payload as its record keeps it, nil for a push in parts, whose parts are read again for their
+	// calls
+	payload []byte
+	// each record's SHA-256, part 0 first, which a part's call holds the record it reads to
+	recordSha256s [][sha256.Size]byte
+}
+
+// The statement the mirror holds at the ref's version, its push id and its records, part 0, the push's record or a
+// push in parts' seal, and then each part's record, read a record at a time in part order through the checks
+// (evsMirrorRecordCheck), so no push's parts are held together (owner decision 815).
+func (self *evsReseedRun) heldVersion(ref *EvsReseedRef, version uint64) (*evsReseedHeld, error) {
 	statementBytes, err := self.held(EvsMirrorStatementKey(ref.RefId, version))
 	if err != nil {
-		return nil, nil, Id{}, nil, err
+		return nil, err
 	}
 	statement, err := ParseEvsStatement(statementBytes)
 	if err != nil && self.format2 && errors.Is(err, ErrEvsFormatUnsupported) {
 		statement, err = ParseEvsStatementFormat2(statementBytes)
 	}
 	if err != nil {
-		return nil, nil, Id{}, nil, err
+		return nil, err
 	}
 	push := statement.Push
 	if !bytes.Equal(push.GetRepoId(), self.repo.repoId.Bytes()) || !bytes.Equal(push.GetRefId(), ref.RefId.Bytes()) {
-		return nil, nil, Id{}, nil, fmt.Errorf("%w: a statement of another ref at version %d", ErrEvsMirrorRecordInvalid, version)
+		return nil, fmt.Errorf("%w: a statement of another ref at version %d", ErrEvsMirrorRecordInvalid, version)
 	}
 	pushId, err := IdFromBytes(push.GetPushId())
 	if err != nil {
-		return nil, nil, Id{}, nil, err
+		return nil, err
 	}
-	records := make([][]byte, push.GetPartCount()+1)
-	for part := range records {
-		if records[part], err = self.held(EvsMirrorRecordKey(pushId, uint32(part))); err != nil {
-			return nil, nil, Id{}, nil, err
+	held := &evsReseedHeld{statementBytes: statementBytes, statement: statement, pushId: pushId}
+	check := newEvsMirrorRecordCheck(statement, int(push.GetPartCount())+1, self.format2)
+	for part := uint32(0); part <= push.GetPartCount(); part += 1 {
+		record, err := self.held(EvsMirrorRecordKey(pushId, part))
+		if err != nil {
+			return nil, err
 		}
+		if push.GetPartCount() == 0 {
+			if held.payload, err = evsReseedPayloadOf(record, self.format2); err != nil {
+				// what the checks below refuse, as they refuse it
+				held.payload = nil
+			}
+		}
+		check.add(record)
 	}
-	return statementBytes, statement, pushId, records, nil
+	if held.checked, err = check.finish(); err != nil {
+		return nil, err
+	}
+	held.recordSha256s = check.sha256s
+	return held, nil
 }
 
 // For a format-2 mirror: by token path's KeyString, the newest version the mirror holds of the ref that writes or
@@ -537,15 +567,11 @@ func (self *evsReseedRun) heldVersion(ref *EvsReseedRef, version uint64) ([]byte
 func (self *evsReseedRun) lastChanges(ref *EvsReseedRef) map[string]uint64 {
 	lastChanges := map[string]uint64{}
 	for version := uint64(1); version <= ref.MirrorVersion; version += 1 {
-		_, statement, _, records, err := self.heldVersion(ref, version)
+		held, err := self.heldVersion(ref, version)
 		if err != nil {
 			break
 		}
-		checked, err := evsMirrorCheckRecordsOf(statement, records, true)
-		if err != nil {
-			break
-		}
-		for _, change := range checked.Changes {
+		for _, change := range held.checked.Changes {
 			lastChanges[change.TokenPath.KeyString()] = version
 		}
 	}
@@ -605,49 +631,56 @@ func (self *evsReseedContent) collected(segmentId []byte) bool {
 // push's payload as its record keeps it, with no parts, or a push in parts' every part as its record keeps it, in part
 // order (QD-818), with no payload; never re-signed or rebuilt. With format2, a record's format-2 tail, its staged
 // segments and its purge list, stays out of every call: staged content goes as uploads, and evs lists its own.
-func evsReseedBodiesOf(records [][]byte, format2 bool) ([]byte, [][]byte, error) {
-	parse := func(recordBytes []byte) (*EvsBatchRecord, error) {
-		if format2 {
-			record, _, err := ParseEvsBatchRecordFormat2(recordBytes)
-			return record, err
-		}
-		return ParseEvsBatchRecord(recordBytes)
+func evsReseedRecordOf(recordBytes []byte, format2 bool) (*EvsBatchRecord, error) {
+	if format2 {
+		record, _, err := ParseEvsBatchRecordFormat2(recordBytes)
+		return record, err
 	}
-	if len(records) == 1 {
-		record, err := parse(records[0])
-		if err != nil {
-			return nil, nil, err
-		}
-		_, payload, err := ParseEvsPushRecordBody(record.Body)
-		if err != nil {
-			return nil, nil, err
-		}
-		return payload, nil, nil
+	return ParseEvsBatchRecord(recordBytes)
+}
+
+// A one-part push's payload as its record keeps it (evsReseedRecordOf).
+func evsReseedPayloadOf(recordBytes []byte, format2 bool) ([]byte, error) {
+	record, err := evsReseedRecordOf(recordBytes, format2)
+	if err != nil {
+		return nil, err
 	}
-	parts := make([][]byte, 0, len(records)-1)
-	for _, recordBytes := range records[1:] {
-		record, err := parse(recordBytes)
-		if err != nil {
-			return nil, nil, err
-		}
-		_, part, _, _, err := ParseEvsSealPartRecord(record)
-		if err != nil {
-			return nil, nil, err
-		}
-		parts = append(parts, part)
+	_, payload, err := ParseEvsPushRecordBody(record.Body)
+	if err != nil {
+		return nil, err
 	}
-	return nil, parts, nil
+	return payload, nil
+}
+
+// A part as its record keeps it (evsReseedRecordOf).
+func evsReseedPartOf(recordBytes []byte, format2 bool) ([]byte, error) {
+	record, err := evsReseedRecordOf(recordBytes, format2)
+	if err != nil {
+		return nil, err
+	}
+	_, part, _, _, err := ParseEvsSealPartRecord(record)
+	if err != nil {
+		return nil, err
+	}
+	return part, nil
 }
 
 // A push in parts' reseed calls (QD-836): each part in its own call, in part order, then the seal naming the places
-// those calls answered, each the same bytes on every try. A part call answered with a version found the push committed
-// (§11.8's 5a), which answers the push with no seal. A seal answered 409 PARTS_MISSING sends every part again and seals
-// again, at most PartsMissingRetryCount times. See the file header.
-func (self *evsReseedRun) sendParts(ctx context.Context, statementBytes []byte, parts [][]byte) (*protocol.EvsPushReply, error) {
+// those calls answered, each the same bytes on every try. Each part is read again from the mirror for its call and held
+// to the record checked (heldVersion), so one part is held at a time and a call sends what was checked (owner decision
+// 815). A part call answered with a version found the push committed (§11.8's 5a), which answers the push with no
+// seal. A seal answered 409 PARTS_MISSING sends every part again and seals again, at most PartsMissingRetryCount
+// times. See the file header.
+func (self *evsReseedRun) sendParts(ctx context.Context, held *evsReseedHeld) (*protocol.EvsPushReply, error) {
+	partCount := held.statement.Push.GetPartCount()
 	for tries := 0; ; tries += 1 {
-		places := make([]*protocol.EvsPlace, len(parts))
-		for index, part := range parts {
-			reply, err := self.post(ctx, &protocol.EvsReseedRequest{Statement: statementBytes, Parts: [][]byte{part}, PartNumber: uint32(index + 1)})
+		places := make([]*protocol.EvsPlace, partCount)
+		for index := range places {
+			part, err := self.heldPart(held, uint32(index+1))
+			if err != nil {
+				return nil, err
+			}
+			reply, err := self.post(ctx, &protocol.EvsReseedRequest{Statement: held.statementBytes, Parts: [][]byte{part}, PartNumber: uint32(index + 1)})
 			if err != nil {
 				return nil, err
 			}
@@ -660,7 +693,7 @@ func (self *evsReseedRun) sendParts(ctx context.Context, statementBytes []byte, 
 			}
 			places[index] = reply.GetPlace()
 		}
-		reply, err := self.post(ctx, &protocol.EvsReseedRequest{Statement: statementBytes, PartPlaces: places})
+		reply, err := self.post(ctx, &protocol.EvsReseedRequest{Statement: held.statementBytes, PartPlaces: places})
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) && tries < self.repo.client.settings.PartsMissingRetryCount {
 			continue
 		}
@@ -668,18 +701,37 @@ func (self *evsReseedRun) sendParts(ctx context.Context, statementBytes []byte, 
 	}
 }
 
-// One segment from the mirror's seg/ to evs, under the push that introduces it. evs answers a segment it already holds
-// as it answers a new one.
-func (self *evsReseedRun) sendSegment(ctx context.Context, segmentId []byte, pushId Id) error {
-	body, err := self.held(EvsMirrorSegmentKey(segmentId))
+// Part part of a held version as the mirror's record keeps it, read again and held to the SHA-256 of the record its
+// checks read.
+func (self *evsReseedRun) heldPart(held *evsReseedHeld, part uint32) ([]byte, error) {
+	record, err := self.held(EvsMirrorRecordKey(held.pushId, part))
+	if err != nil {
+		return nil, err
+	}
+	if sha256.Sum256(record) != held.recordSha256s[part] {
+		return nil, fmt.Errorf("%w: part %d's record is not the one checked", ErrEvsMirrorRecordInvalid, part)
+	}
+	return evsReseedPartOf(record, self.format2)
+}
+
+// One segment the new-objects item names, from the mirror's seg/ to evs, under the push that introduces it: its padded
+// size is its byte count, and each attempt streams it from the mirror, never holding it (owner decision 814). One the
+// mirror lacks is ErrEvsReseedMirrorPartial before anything is sent. evs answers a segment it already holds as it
+// answers a new one.
+func (self *evsReseedRun) sendSegment(ctx context.Context, object *EvsNewObject, pushId Id) error {
+	key := EvsMirrorSegmentKey(object.Id)
+	// a segment the mirror lacks ends here, before any call
+	reader, err := self.open(key)
 	if err != nil {
 		return err
 	}
-	return self.putSegment(ctx, segmentId, pushId, body)
+	reader.Close()
+	body := &evsRawBody{byteCount: int64(object.PaddedSize), open: func() (io.ReadCloser, error) { return self.open(key) }}
+	return self.putSegment(ctx, object.Id, pushId, body)
 }
 
-// PUT .../segments of body under pushId, counted once evs answers it.
-func (self *evsReseedRun) putSegment(ctx context.Context, segmentId []byte, pushId Id, body []byte) error {
+// PUT .../segments of body under pushId, each attempt a fresh read of it, counted once evs answers it.
+func (self *evsReseedRun) putSegment(ctx context.Context, segmentId []byte, pushId Id, body *evsRawBody) error {
 	repo := self.repo
 	call := &evsCall{
 		route:   "PUT /evs/v1/repos/{repo_id}/segments/{segment_id}",
@@ -710,7 +762,7 @@ func (self *evsReseedRun) sendStaged(ctx context.Context, staged []*EvsStagedSeg
 	if segment == nil {
 		return fmt.Errorf("%w: no staged segment %x in its record", ErrEvsReseedMirrorPartial, segmentId[:8])
 	}
-	if err := self.putSegment(ctx, segmentId, pushId, segment.Bytes); err != nil {
+	if err := self.putSegment(ctx, segmentId, pushId, newEvsRawBodyOfBytes(segment.Bytes)); err != nil {
 		return err
 	}
 	self.result.StagedCount += 1

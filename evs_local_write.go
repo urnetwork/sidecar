@@ -11,7 +11,8 @@
 //	commit   the tip's tree with the one path written or removed, through a scratch index of the bare repository's own
 //	         (git read-tree, update-index, write-tree), then git commit-tree on the tip: author and committer the agent
 //	         label as name and <client_id>@ur.invalid as email, so the commit is one of this sidecar's new commits by
-//	         8.2.3's rule, dated by the client's clock; its objects are loose in the bare repository
+//	         8.2.3's rule, dated by the client's clock; its objects are loose in the bare repository, the file's blob
+//	         streamed to git hash-object from the content's reader, never held whole (owner decision 815)
 //	run      the push seals the writing run's tainted bit and its agent in its provenance (EvsWriteAtTipArgs.Tainted,
 //	         AgentId), which the receive path carries to the publish with the command, never from a git client's push
 //	publish  the receive path's own per-ref flow for a shared branch, P_r, settle, the journal, EvsLocalPublish and the
@@ -38,6 +39,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -83,7 +85,7 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 	}
 	lookupArgs := &EvsLookupArgs{RefName: refName, Path: args.Path, BaseVersion: args.BaseVersion, Remove: args.Remove}
 	if !args.Remove {
-		oid, err := EvsGitBlobOid(bytes.NewReader(args.Content), int64(len(args.Content)))
+		oid, err := evsGitBlobOidOf(args.Content)
 		if err != nil {
 			return nil, err
 		}
@@ -149,9 +151,10 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 // One commit WriteAtTip makes.
 type evsLocalTipCommit struct {
 	// nil for a ref with no commit yet, whose first commit has no parent
-	tip     *EvsGitOid
-	path    string
-	content []byte
+	tip  *EvsGitOid
+	path string
+	// streamed to git hash-object from its first byte, nil for a removal
+	content BlobSource
 	mode    uint32
 	remove  bool
 	message string
@@ -170,11 +173,8 @@ func (self *EvsLocalRepo) writeTipCommit(ctx context.Context, commit *evsLocalTi
 	}
 	defer os.RemoveAll(scratch)
 	env := []string{"GIT_INDEX_FILE=" + scratch + string(os.PathSeparator) + "index"}
-	run := func(input []byte, extra []string, args ...string) ([]byte, error) {
-		runArgs := &EvsGitRunArgs{Dir: self.BareDir, Args: args, Env: append(append([]string{}, env...), extra...)}
-		if input != nil {
-			runArgs.Input = bytes.NewReader(input)
-		}
+	run := func(input io.Reader, extra []string, args ...string) ([]byte, error) {
+		runArgs := &EvsGitRunArgs{Dir: self.BareDir, Args: args, Env: append(append([]string{}, env...), extra...), Input: input}
 		return self.git.RunWith(ctx, runArgs)
 	}
 	oidOf := func(out []byte) (EvsGitOid, error) {
@@ -201,7 +201,9 @@ func (self *EvsLocalRepo) writeTipCommit(ctx context.Context, commit *evsLocalTi
 	if commit.remove {
 		record = "0 " + evsGitZeroOidText + "\t" + commit.path + "\x00"
 	} else {
-		out, err := run(commit.content, nil, "hash-object", "-w", "--stdin")
+		content := NewBlobReader(commit.content)
+		out, err := run(content, nil, "hash-object", "-w", "--stdin")
+		content.Close()
 		if err != nil {
 			return EvsGitOid{}, err
 		}
@@ -222,7 +224,7 @@ func (self *EvsLocalRepo) writeTipCommit(ctx context.Context, commit *evsLocalTi
 		}
 		record = fmt.Sprintf("%o %s\t%s\x00", mode, hex.EncodeToString(blob[:]), commit.path)
 	}
-	if _, err := run([]byte(record), nil, "update-index", "--replace", "-z", "--index-info"); err != nil {
+	if _, err := run(strings.NewReader(record), nil, "update-index", "--replace", "-z", "--index-info"); err != nil {
 		return EvsGitOid{}, err
 	}
 	out, err := run(nil, nil, "write-tree")
@@ -256,7 +258,7 @@ func (self *EvsLocalRepo) writeTipCommit(ctx context.Context, commit *evsLocalTi
 		commitArgs = append(commitArgs, "-p", commit.tip.String())
 	}
 	commitArgs = append(commitArgs, "-F", "-")
-	out, err = run([]byte(message), ident, commitArgs...)
+	out, err = run(strings.NewReader(message), ident, commitArgs...)
 	if err != nil {
 		return EvsGitOid{}, err
 	}

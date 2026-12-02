@@ -135,14 +135,15 @@ type RecordReadEntry struct {
 	BodyInvalid bool
 	// RecordEntry.version as stored, an absent one reading 1.
 	Version uint32
-	// What body_commitment opens with where that is not Body: a version-2 entry's AgentSignedBody as stored, and the
-	// sealed plaintext of an entry whose version this reader does not know. Nil for version 1, and gone with Body.
+	// What body_commitment opens with where that is not Body: an agent-signed entry's AgentSignedBody as stored, at
+	// version 2 or 3, and the sealed plaintext of an entry whose version this reader does not know. Nil for version 1,
+	// and gone with Body.
 	Sealed []byte
 	// A version this reader does not know: the entry is kept, its header verified and its body shown generically, so
 	// Body is nil and nothing parses Sealed (RECORD.md section 5.3's agent key row, for the versions after it).
 	BodyGeneric bool
-	// What a version-2 entry's agent signature came to (RECORD-M6-04); empty for version 1, whose agent is the
-	// writer's word alone.
+	// What an agent-signed entry's agent signature came to, at version 2 or 3 (RECORD-M6-04, D-RECORD-17); empty for
+	// version 1, whose agent is the writer's word alone.
 	AgentProvenance RecordAgentProvenance
 	// The header's tainted: reading its text taints the reader's run first (§16.6, I-9).
 	Flagged bool
@@ -179,8 +180,8 @@ func (self *RecordReadEntry) Kind() RecordKind {
 	return self.Header.Kind()
 }
 
-// The bytes body_commitment opens with beside Salt (§16.8's disclosure row): the body as stored, and for a version-2
-// entry the AgentSignedBody holding it. What an Opening, a packet or an export with bodies carries; nil without the
+// The bytes body_commitment opens with beside Salt (§16.8's disclosure row): the body as stored, and for an
+// agent-signed entry, version 2 or 3, the AgentSignedBody holding it. What an Opening, a packet or an export with bodies carries; nil without the
 // key and once erased. The reader's own bytes: a caller copies before it keeps them.
 func (self *RecordReadEntry) CommittedBody() []byte {
 	if self.Sealed != nil {
@@ -189,33 +190,38 @@ func (self *RecordReadEntry) CommittedBody() []byte {
 	return self.Body
 }
 
-// What a reader makes of the agent signature inside a version-2 entry (RECORD.md section 5.3's agent key row, QD-159).
+// What a reader makes of the agent signature inside an agent-signed entry, version 2 or 3 (RECORD.md section 5.3's
+// agent key row, QD-159, D-RECORD-17).
 type RecordAgentProvenance string
 
 const (
 	// No certificate rode in the body, so nothing can be checked: the agent is the writer's word, never verified.
 	RecordAgentProvenanceAsserted RecordAgentProvenance = "agent_asserted"
 	// The certificate verified under the writer's identity key and named the entry's agent, the entry fell inside its
-	// life, and the subkey's signature over log_id, entry_id and the body verified.
+	// life, and the subkey's signature over log_id, entry_id and the body, or the body's SHA-256 at version 3, verified
+	// under its version's tag.
 	RecordAgentProvenanceVerified RecordAgentProvenance = "verified"
 	// A certificate or signature that does not verify, or a body naming another agent than its header: never
 	// attributed, and alarmed bad_entry. The body stands on the writer's own signature.
 	RecordAgentProvenanceInvalid RecordAgentProvenance = "invalid"
 )
 
-// What opening a version-2 entry's sealed plaintext takes.
+// What opening an agent-signed entry's sealed plaintext takes.
 type recordAgentBodyOpenArgs struct {
 	header *StoredRecordHeader
 	// the sealed plaintext, opened and committed to
 	sealed []byte
+	// RecordEntry.version, 2 or 3, which says what the subkey signed and under which tag (D-RECORD-17)
+	version uint32
 	// the writer's identity key as the reader's state admits it
 	identityPublicKey []byte
 	settings          *SidecarAgentSubkeySettings
 }
 
-// Opens a version-2 entry's AgentSignedBody: the kind's body as stored and what its agent signature came to, or an
-// error for bytes that are no AgentSignedBody (record_agent_body.go sets it). Nil on a leg that links no agent
-// provenance, the ios_extension legs, where such an entry shows generically, as a version the reader does not know.
+// Opens an agent-signed entry's AgentSignedBody, at version 2 or 3: the kind's body as stored and what its agent
+// signature came to, or an error for bytes that are no AgentSignedBody (record_agent_body.go sets it). Nil on a leg
+// that links no agent provenance, the ios_extension legs, where such an entry shows generically, as a version the
+// reader does not know.
 var recordAgentBodyOpener func(args *recordAgentBodyOpenArgs) ([]byte, RecordAgentProvenance, error)
 
 // What a RecordReader reads with.
@@ -234,7 +240,7 @@ type RecordReaderArgs struct {
 	// entry. The team directory's reader sets it (RecordEntryArrival.UnretainedAtHead), so a device that starts past
 	// a repo item's push still reads it, and the directory's fold holds each kind to its own rule after.
 	UnretainedAtHead bool
-	// The bound an agent subkey's certificate is held to in a version-2 entry (§5.5); nil is the format's default.
+	// The bound an agent subkey's certificate is held to in an agent-signed entry (§5.5); nil is the format's default.
 	AgentSubkeys *SidecarAgentSubkeySettings
 	// Whether this reader fetches every body-apart entry's body of logId at each sync (DESIGN-COMPUTE §24.5): a log's
 	// mirror's, which holds them all. Nil fetches only what FetchBodies asks.
@@ -460,24 +466,31 @@ func (self *RecordReader) Sync(ctx context.Context, logId Id) error {
 		if err != nil {
 			return err
 		}
-		for _, version := range versions {
-			if version.Version <= readVersion {
-				continue
+		ahead, err := func() (bool, error) {
+			// each entry a blob the read gave, closed once read (record_seam.go's file header)
+			defer CloseRecordStreamVersions(versions)
+			for _, version := range versions {
+				if version.Version <= readVersion {
+					continue
+				}
+				ahead, err := self.readVersion(ctx, streams, auth, log, head.SidecarId, version)
+				if err != nil || ahead {
+					return ahead, err
+				}
+				readVersion = version.Version
+				func() {
+					self.stateLock.Lock()
+					defer self.stateLock.Unlock()
+					log.streamVersions[head.SidecarId] = readVersion
+				}()
 			}
-			ahead, err := self.readVersion(ctx, streams, auth, log, head.SidecarId, version)
-			if err != nil {
-				return err
-			}
-			if ahead {
-				complete = false
-				break
-			}
-			readVersion = version.Version
-			func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				log.streamVersions[head.SidecarId] = readVersion
-			}()
+			return false, nil
+		}()
+		if err != nil {
+			return err
+		}
+		if ahead {
+			complete = false
 		}
 	}
 	if err := self.readErasures(ctx, streams, log); err != nil {
@@ -584,8 +597,13 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 	}
 	arrivals := []*arrived{}
 	for _, streamEntry := range version.Entries {
+		// a small entry, parsed: read whole here, one at a time (record_seam.go's file header)
+		entryBytes, err := RecordStreamBytes(streamEntry.Entry)
+		if err != nil {
+			return false, err
+		}
 		fields := &recordEntryFields{}
-		if err := fields.parse(streamEntry.Entry); err != nil {
+		if err := fields.parse(entryBytes); err != nil {
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &streamId)
 			continue
 		}
@@ -780,10 +798,12 @@ func (self *RecordReader) openBody(logId Id, writerId Id, entry *RecordReadEntry
 			var sealed []byte
 			switch {
 			case entry.Version == recordEntryVersion:
-			case entry.Version == recordEntryVersionAgent && recordAgentBodyOpener != nil:
-				// the agent's subkey signed inside the body: the kind's message is the AgentSignedBody's body
+			case recordEntryVersionAgentSigned(entry.Version) && recordAgentBodyOpener != nil:
+				// the agent's subkey signed inside the body, as its version says: the kind's message is the
+				// AgentSignedBody's body
 				inner, provenance, openErr := recordAgentBodyOpener(&recordAgentBodyOpenArgs{
-					header: entry.Header, sealed: body, identityPublicKey: self.authNow().IdentityKey(writerId), settings: self.agentSubkeys,
+					header: entry.Header, sealed: body, version: entry.Version, identityPublicKey: self.authNow().IdentityKey(writerId),
+					settings: self.agentSubkeys,
 				})
 				if openErr != nil {
 					entry.BodyInvalid = true
@@ -1014,7 +1034,15 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 			}()
 			continue
 		}
-		sealedBody, err := streams.ReadBody(ctx, log.logId, p.entryCopy.StreamSidecarId, p.entryCopy.BodyVersion, p.entryCopy.BodyPath)
+		sealedBody, err := func() ([]byte, error) {
+			body, err := streams.ReadBody(ctx, log.logId, p.entryCopy.StreamSidecarId, p.entryCopy.BodyVersion, p.entryCopy.BodyPath)
+			if err != nil {
+				return nil, err
+			}
+			defer body.Close()
+			// opened whole, as a body is (record_seam.go's file header)
+			return RecordStreamBytes(body)
+		}()
 		if code, ok := RecordStreamRefusalCode(err); ok && code == protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND {
 			// a BASE took the file: the body stays away, unfetched
 			continue

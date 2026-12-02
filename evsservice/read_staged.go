@@ -168,5 +168,5 @@ func (self *readAttempt) streamStagedRange(stream *readStream, readRange *protoc
 		return false, true
 	}
 	// a staged segment is at most 16 KiB, under the whole-read bound: served whole from offset 0, as a small segment is
-	return true, stream.object(self.settings, kind, segmentId[:], 0, 0, bytes.NewReader(segment))
+	return true, stream.object(self.settings, kind, segmentId[:], 0, 0, bytes.NewReader(segment), int64(len(segment)))
 }

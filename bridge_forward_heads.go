@@ -13,11 +13,12 @@
 //	         state admits. An ordinary read judges each push at its own pin against a config state this reader never
 //	         holds, so it withholds
 //
-// It reads and never writes: the evs client under it signs nothing, holds no identity key and no config state, and its
-// keys refuse every call but the two a read makes. The head it answers is held whole in memory, under the Forwarder's
-// compile cap (DefaultForwardingConfigHeadsSettings), and none is kept past its answer, since the Forwarder keeps the
-// heads it reads in its own store; the replay of the ref stays in memory between reads, bounded by that head (a
-// storage-backed replay is QD-641's review-phase work).
+// It reads and never writes to evs: the evs client under it signs nothing, holds no identity key and no config state,
+// and its keys refuse every call but the two a read makes. The head it answers keeps each file on disk, a blob in the
+// forwarding store that the compile reads a file at a time (owner decision 815), under the Forwarder's compile cap
+// (DefaultForwardingConfigHeadsSettings), and none is kept past its answer, since the Forwarder keeps the heads it
+// reads in its own store; the replay of the ref stays in memory between reads as its tree, each file version's bytes
+// in the blob beside it.
 //
 // On every leg an app's VPN component builds, the ios_extension leg among them (QD-839, QD-973; owner decision 491):
 // the Apple network extensions build the same reader Android's VPN service and the desktop app services do, so a
@@ -57,10 +58,10 @@ type ForwardingConfigHeadsSettings struct {
 	Heads *EvsConfigHeadSettings
 }
 
-// The defaults for a forwarding role tuned by forwarder, nil for an Apple extension's: a head is read whole only up
-// to its compile cap, CompileMemoryMaxByteCount, past which no compile of it is ever admitted here, so a head the
-// admission rule refuses with compile_over_budget is still read, and one past the cap is withheld rather than held in
-// memory; and no head is kept, since the Forwarder keeps the heads it reads in its own store.
+// The defaults for a forwarding role tuned by forwarder, nil for an Apple extension's: a head is read only up to its
+// compile cap, CompileMemoryMaxByteCount, past which no compile of it is ever admitted here, so a head the admission
+// rule refuses with compile_over_budget is still read, and one past the cap is withheld rather than kept; and no head
+// is kept, since the Forwarder keeps the heads it reads in its own store.
 func DefaultForwardingConfigHeadsSettings(forwarder *ForwarderSettings) *ForwardingConfigHeadsSettings {
 	if forwarder == nil {
 		forwarder = DefaultForwarderSettings(ForwarderHostApple)
@@ -221,14 +222,15 @@ func (self *forwardingConfigKeys) withFirst(key *EvsRepoKey) (*EvsRepoKey, error
 }
 
 // The names a forwarding head reader's records take in the forwarding store: its pin store's "pins/<repo>" and
-// "reads/<repo>" as "evs-pins/<repo>" and "evs-reads/<repo>", and a read's spilled chunks, "spill/<id>/<n>", as
-// "evs-spill/<id>-<n>": at most two segments, as the store's names are, apart from the Forwarder's own.
+// "reads/<repo>" as "evs-pins/<repo>" and "evs-reads/<repo>", and a blob's chunks, a read's and each file version the
+// reader keeps, "spill/<id>-<n>", as "evs-spill/<id>-<n>": at most two segments, as the store's names are, apart from
+// the Forwarder's own.
 const forwardingConfigHeadsStorePrefix = "evs-"
 
-// A ForwarderStore as the SidecarStore an evs client keeps its pins and a read's spill in: each name's first segment
-// prefixed, and every separator past the first a dash, since the forwarding store's names hold two segments at most.
-// Nothing an evs read keeps lists a name with more than two, so a name only comes back flattened from List, where
-// none is a spill's. It holds no directory: the head reader keeps no mirror.
+// A ForwarderStore as the SidecarStore an evs client keeps its pins and its blobs in, the head reader's file versions
+// among them: each name's first segment prefixed, and every separator past the first a dash, since the forwarding
+// store's names hold two segments at most. Nothing an evs read keeps lists a name with more than two, so a name only
+// comes back flattened from List, where none is a blob's. It holds no directory: the head reader keeps no mirror.
 type forwarderSidecarStore struct {
 	store  ForwarderStore
 	prefix string

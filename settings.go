@@ -1,8 +1,14 @@
 // A Sidecar's settings, on every leg. DefaultSidecarSettings is the only source of a default (§5.10;
 // connect/CODESTYLE.md:144): hosts adjust what it returns per class, as sdk's
 // applyMobileLowMemoryClientSettings does for connect (§18.4), and keep no second copy of a number.
-// Defaults here are the desktop daemon's. A field's comment gives a mobile value after a semicolon
-// where the design sets one, for the host that applies it.
+// Defaults here are the desktop daemon's, but where owner decision 815 gives a leg its own, by the class
+// its settings_leg_*.go names (sidecarSettingsLeg): on the phone legs a phone's pass cost,
+// MemoryBudgetByteCount, ProtocolSettings, Evs and Search (defaultSidecarPassCost,
+// defaultSidecarMemoryBudgetByteCount, ApplyMobileSidecarProtocolSettings, ApplyMobileEvsSettings,
+// ApplyMobileSidecarSearchSettings), and on js/wasm a browser Worker's pass cost, budget,
+// ProtocolSettings, searches and evs uploads (ApplyWorkerSidecarSearchSettings, ApplyWorkerEvsSettings).
+// A field's comment gives a mobile value after a semicolon where the design sets one, for the host that
+// applies it where the leg does not.
 //
 // A ByteCount is in bytes and a time.Duration is a span of time. Every number in these structs must
 // be positive: validate refuses anything else, so a zero is never unlimited or off, and no implementer
@@ -146,7 +152,9 @@ type SidecarSettings struct {
 	// The process's whole budget, §6's process-wide reassembly, idempotency and credit caps and
 	// Search.MemoryByteCount inside it: 128 MiB on a desktop or CLI daemon (§18.4), which a host
 	// raises to 192 MiB on a daemon designated for search (owner decision 175); iOS 32 MiB, Android
-	// 16 MiB added. A cap that would pass it answers RESOURCE_EXHAUSTED.
+	// 16 MiB added, and a browser Worker 32 MiB, inside its 64 MiB heap, the phone and js legs'
+	// defaults (defaultSidecarMemoryBudgetByteCount). A cap that would pass it answers
+	// RESOURCE_EXHAUSTED.
 	MemoryBudgetByteCount int64
 	// The most stream data one StreamData message carries: 4,000 B, the format's limit (§6.5). A
 	// value above it is refused by peers.
@@ -325,8 +333,9 @@ type SidecarSearchSettings struct {
 	// The index cache on disk, past which all partitions go first: 4 GiB (§5.9). Zero keeps it in
 	// memory, inside MemoryBudgetByteCount, as ephemeral sidecars do.
 	CacheByteCount int64 `settings:"zero"`
-	// Decoded index state, inside MemoryBudgetByteCount: 64 MiB; app and page hosts set §18.4's
-	// smaller working sets.
+	// Decoded index state, inside MemoryBudgetByteCount: 64 MiB; on a phone one search's 4 MiB beside
+	// VersionCacheByteCount (§18.4's targets row; ApplyMobileSidecarSearchSettings), and on js/wasm a page
+	// Worker's one search's 8 MiB beside them (the targets row; ApplyWorkerSidecarSearchSettings).
 	MemoryByteCount int64
 	// 5.9's version-table pages a process, inside MemoryByteCount: 256 KiB, 64 pages of VersionPageByteCount.
 	VersionCacheByteCount int64
@@ -364,7 +373,8 @@ type SidecarSearchSettings struct {
 	SessionSearchRate SidecarRate
 	// Open cursors a session, the oldest dropped: 16 (§16.10).
 	SessionCursorCount int
-	// Local searches at once: 4 (§16.10).
+	// Local searches at once: 4 (§16.10); 1 on a phone and on js/wasm, whose MemoryByteCount holds one (§18.4's
+	// targets row; owner decision 815).
 	DaemonSearchCount int
 	// CPU a page, local or remote: 2 s (§16.10).
 	PageCpu time.Duration
@@ -438,8 +448,8 @@ type SidecarSearchSettings struct {
 	VersionMergeByteCount int64
 	// §11.14's hourly resync of each index ref this device follows for search: 1 h (DESIGN-DETAILS 7.2.1).
 	ResyncInterval time.Duration
-	// Sync rounds at once a network: 4 on daemon hosts, 1 on app hosts and page Workers, whose hosts set it
-	// (DESIGN-DETAILS 7.2.1).
+	// Sync rounds at once a network: 4 on daemon hosts, 1 on app hosts and page Workers (DESIGN-DETAILS 7.2.1;
+	// ApplyMobileSidecarSearchSettings, ApplyWorkerSidecarSearchSettings).
 	SyncRoundCount int
 	// A round that failed on a read is tried again after this, doubling up to ResyncInterval: 30 s (DESIGN-DETAILS
 	// 7.2.1).
@@ -657,9 +667,10 @@ type SidecarAgentSubkeySettings struct {
 	// A subkey with less than this left is replaced by a new one, under a new certificate, at its next use: 1 day, a
 	// reading, so a run that spans the old one's end never signs with it past its not_after.
 	RenewBefore time.Duration
-	// Whether this sidecar's record seals an entry an agent filed as RecordEntry.version 2, the agent's subkey
-	// signing inside its body (RECORD.md section 5.3's agent key row): false until M6's rollout sets it. False seals
-	// every entry version 1, whose agent is the writer's word; a reader opens both whatever this says.
+	// Whether this sidecar's record seals an entry an agent filed as RecordEntry.version 3, the agent's subkey
+	// signing its body's SHA-256 inside its body (RECORD.md section 5.3's agent key row; D-RECORD-17): false until
+	// M6's rollout sets it. False seals every entry version 1, whose agent is the writer's word; a reader opens 1, 2
+	// and 3 whatever this says.
 	SignRecordEntries bool
 }
 
@@ -1146,11 +1157,46 @@ func (self *SidecarSocketSettings) validate() error {
 	return nil
 }
 
-// A fresh value each call, sharing nothing mutable with any other (connect/CODESTYLE.md:151). The pass's Argon2id cost
-// is the leg's (defaultSidecarPassCost).
+// The host class a leg builds for, which picks the defaults the Default...Settings constructors give (owner decision
+// 815): sidecarSettingsLeg, which the leg's settings_leg_*.go declares, its build tags choosing one file of the four.
+type sidecarLegClass int
+
+const (
+	// Desktops, the CLI, the engines and gomobile's macOS slices (settings_leg_other.go): the desktop daemon's.
+	sidecarLegDesktop sidecarLegClass = iota
+	// gomobile's iPhone and simulator slices and their network extensions (settings_leg_ios.go): a phone's, iOS's.
+	sidecarLegIos
+	// gomobile's Android slices (settings_leg_android.go): a phone's, Android's.
+	sidecarLegAndroid
+	// js/wasm, the browser Workers' (settings_leg_js.go): the desktop daemon's, but for a phone's §6.6 values, §5.9's
+	// wasm pass cost, a 32 MiB budget, one search at a time in §18.4's 8 MiB, one sync round and one evs upload at a
+	// time.
+	sidecarLegWorker
+)
+
+// Whether this leg is a phone's.
+const sidecarPhoneLeg = sidecarSettingsLeg == sidecarLegIos || sidecarSettingsLeg == sidecarLegAndroid
+
+// The budget by leg (owner decision 815): §18.4's 32 MiB in the iOS app, and 32 MiB on js/wasm, inside a browser
+// Worker's 64 MiB heap; §18.4's 16 MiB, added, on Android; and 128 MiB on every other leg, a desktop or CLI daemon's.
+func defaultSidecarMemoryBudgetByteCount() int64 {
+	switch sidecarSettingsLeg {
+	case sidecarLegIos, sidecarLegWorker:
+		return 32 * 1024 * 1024
+	case sidecarLegAndroid:
+		return 16 * 1024 * 1024
+	default:
+		return 128 * 1024 * 1024
+	}
+}
+
+// A fresh value each call, sharing nothing mutable with any other (connect/CODESTYLE.md:151): the leg's, whose pass
+// cost and budget (defaultSidecarPassCost, defaultSidecarMemoryBudgetByteCount), ProtocolSettings, Evs and Search are a
+// phone's on the phone legs, and whose pass cost, budget, ProtocolSettings and searches are a browser Worker's on
+// js/wasm, its Evs taking one upload at a time (owner decision 815).
 func DefaultSidecarSettings() *SidecarSettings {
 	passMemoryByteCount, passIterationCount, passThreadCount := defaultSidecarPassCost()
-	return &SidecarSettings{
+	settings := &SidecarSettings{
 		RecoveryBindings: true,
 		Instance:         "default",
 		AppVersion:       Version,
@@ -1314,11 +1360,47 @@ func DefaultSidecarSettings() *SidecarSettings {
 
 		ComponentQueueMessageCount: 256,
 		ComponentQueueByteCount:    1024 * 1024,
-		MemoryBudgetByteCount:      128 * 1024 * 1024,
+		MemoryBudgetByteCount:      defaultSidecarMemoryBudgetByteCount(),
 		StreamChunkByteCount:       4000,
 		ApiResponseByteCount:       2 * 1024 * 1024,
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
 	}
+	switch sidecarSettingsLeg {
+	case sidecarLegIos, sidecarLegAndroid:
+		ApplyMobileSidecarSearchSettings(settings.Search)
+	case sidecarLegWorker:
+		ApplyWorkerSidecarSearchSettings(settings.Search)
+	}
+	return settings
+}
+
+// §18.4's search values for an app host on a phone over the desktop daemon's (owner decision 815): all kept on Wi-Fi
+// while charging, at most 256 MiB a network, which the host lowers to a tenth of free space, and its shards evicted
+// after 30 days unused (the modes and caps rows); one search at a time in 4 MiB beside the version-table pages (the
+// targets row); one sync round a network (DESIGN-DETAILS 7.2.1); no directory buckets (the directory row); and remote
+// search asked, never served (the remote row). The phone legs' DefaultSidecarSettings applies it; exported so a host
+// keeps no second copy of a number.
+func ApplyMobileSidecarSearchSettings(settings *SidecarSearchSettings) {
+	settings.AllPolicy = "wifi_charging"
+	settings.AllCacheByteCount = 256 * 1024 * 1024
+	settings.UnusedAllAge = 30 * 24 * time.Hour
+	settings.MemoryByteCount = 4*1024*1024 + settings.VersionCacheByteCount
+	settings.DaemonSearchCount = 1
+	settings.SyncRoundCount = 1
+	settings.DirectoryBuckets = false
+	settings.RemoteServe = false
+	settings.RemoteAsk = true
+}
+
+// §18.4's search values for a browser Worker over the desktop daemon's (owner decision 815): one search at a time in
+// the targets row's 8 MiB beside the version-table pages, so the Worker's searches fit inside its 64 MiB heap, and one
+// sync round a network, as DESIGN-DETAILS 7.2.1 gives page Workers; its main sets the rest, which differ between the
+// page Worker and the extension's. The js legs' DefaultSidecarSettings applies it; exported so a host keeps no second
+// copy of a number.
+func ApplyWorkerSidecarSearchSettings(settings *SidecarSearchSettings) {
+	settings.MemoryByteCount = 8*1024*1024 + settings.VersionCacheByteCount
+	settings.DaemonSearchCount = 1
+	settings.SyncRoundCount = 1
 }

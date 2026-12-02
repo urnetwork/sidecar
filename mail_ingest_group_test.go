@@ -36,6 +36,22 @@ func TestMailGroupRefsCatchAnAppendAfterAClosure(t *testing.T) {
 	}
 }
 
+// A group segment past the 1 MiB every reader takes, which no writer makes, is passed over unread, as the view and the
+// index build pass it (owner decision 815): the segment after it is still referenced.
+func TestMailGroupRefsPassOverAnOversizedSegment(t *testing.T) {
+	group := newMailTestStore()
+	mailbox := &mailTestRemoveStore{mailTestStore: newMailTestStore()}
+	refs := newMailGroupRefs(NewId(), group, mailbox, newMailIngestTestRepo().Erasures, nil)
+	month := MailYearMonth(202611)
+	entry := testMailIndexEntry(1, testMailDayMillis(month, 1))
+	group.put(MailIndexPath(month, 0), make([]byte, MailIndexSegmentMaxByteCount+1))
+	group.put(MailIndexPath(month, 1), mailSegmentAppend(nil, testMailRecord(t, entry)))
+	result, err := refs.Sync(t.Context())
+	if err != nil || result.Added != 1 || mailbox.file(MailGroupRefPath(month, mailEntryId(entry))) == nil {
+		t.Fatalf("a sync past an oversized segment: %+v, %v", result, err)
+	}
+}
+
 // A mailbox that temporarily cannot commit one reference removal.
 type mailGroupRefRemoveTestStore struct {
 	*mailTestRemoveStore

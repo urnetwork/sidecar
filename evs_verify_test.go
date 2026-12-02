@@ -834,7 +834,7 @@ func TestEvsReplayingReaderHoldsAStreamDeltaToTheCreatesOnlyRule(t *testing.T) {
 		{name: "an add-only delta, no path state", change: changeOf(3, entryOf(directoryEntry, 4, nil))},
 	}
 	for _, c := range cases {
-		err := evsCheckRefRulesOver(config, stream, []*EvsCheckedChange{c.change}, c.pathOf, repoId, refId, owner)
+		err := evsCheckRefRulesOver(config, stream, evsChangesWalk([]*EvsCheckedChange{c.change}), c.pathOf, repoId, refId, owner)
 		if (c.reason == "") != (err == nil) || (err != nil && (!errors.Is(err, ErrEvsStatementRefused) || !strings.HasSuffix(err.Error(), ": "+c.reason))) {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -842,15 +842,15 @@ func TestEvsReplayingReaderHoldsAStreamDeltaToTheCreatesOnlyRule(t *testing.T) {
 	// the statement alone: a stream's write on a base waits on its payload, a deposit's is refused
 	alone := changeOf(3, entryOf(directoryEntry, 4, nil))
 	alone.EntryVersion = nil
-	if err := evsCheckRefRulesOver(config, stream, []*EvsCheckedChange{alone}, nil, repoId, refId, owner); err != nil {
+	if err := evsCheckRefRulesOver(config, stream, evsChangesWalk([]*EvsCheckedChange{alone}), nil, repoId, refId, owner); err != nil {
 		t.Errorf("a stream's write on a base, the statement alone: %v", err)
 	}
 	depositId := EvsDepositRefId(repoId, owner)
 	deposit := &EvsStatement{Push: &protocol.EvsPush{RefKind: uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT), OwnerSidecarId: owner.Bytes()}}
-	if err := evsCheckRefRulesOver(config, deposit, []*EvsCheckedChange{alone}, nil, repoId, depositId, owner); !errors.Is(err, ErrEvsStatementRefused) {
+	if err := evsCheckRefRulesOver(config, deposit, evsChangesWalk([]*EvsCheckedChange{alone}), nil, repoId, depositId, owner); !errors.Is(err, ErrEvsStatementRefused) {
 		t.Errorf("a deposit's write on a base, the statement alone: %v", err)
 	}
-	if err := evsCheckRefRulesOver(config, deposit, []*EvsCheckedChange{changeOf(3, entryOf(directoryEntry, 4, nil))}, standing(directoryAt), repoId, depositId, owner); !errors.Is(err, ErrEvsStatementRefused) {
+	if err := evsCheckRefRulesOver(config, deposit, evsChangesWalk([]*EvsCheckedChange{changeOf(3, entryOf(directoryEntry, 4, nil))}), standing(directoryAt), repoId, depositId, owner); !errors.Is(err, ErrEvsStatementRefused) {
 		t.Errorf("a deposit's directory delta: %v", err)
 	}
 }

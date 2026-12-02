@@ -11,7 +11,9 @@
 //	allow      §8's local allow of read, or write, on the repo for this sidecar
 //	reads      over EvsRepo, the read's purpose and run in its context, so an owner-bound repo's reader that is not
 //	           its writer deposits its receipt and awaits evs's 200 before anything decrypts (EVS1-M3-01's gate,
-//	           D-MCP-18); a first read that cannot deposit is refused, the gate's own refusal
+//	           D-MCP-18); a first read that cannot deposit is refused, the gate's own refusal. A read takes a file
+//	           only up to ResourceByteCount, never the whole file: one past it is refused by its sealed size before
+//	           any of it is read, naming ur evs for the person's own terminal (owner decision 815)
 //	trust      by the version's push's sealed provenance, which the read asks EvsRepo for (EvsReadArgs.Provenance,
 //	           EvsFileInfo.Provenance; QD-042, QD-851; plan-MCP-format1-tainted-files): untrusted where a tainted run
 //	           wrote it, a signed import brought it in, its agent's subkey signature was refused, or the read gives
@@ -571,15 +573,17 @@ func mcpEvsRead(ctx context.Context, call *McpCall, repo McpEvsRepo, ref *sideca
 	result.SetSource("evs:" + repoId.String())
 	runId := call.RunId
 	ctx = sidecar.WithEvsReadContext(ctx, &sidecar.EvsReadContext{Purpose: sidecar.RecordReadPurposeRead, RunId: &runId})
+	// read only up to the limit, never the whole file (owner decision 815): a file past it is refused by its sealed
+	// size before any of it is read, and the buffer takes no byte past it besides
 	limit := call.Session.server.settings.Mcp.ResourceByteCount
 	content := &mcpLimitedBuffer{limit: limit}
-	args := &sidecar.EvsReadArgs{Path: path, Version: ref.Version, Provenance: true}
+	args := &sidecar.EvsReadArgs{Path: path, Version: ref.Version, Provenance: true, MaxByteCount: limit}
 	if ref.RefName != "" {
 		args.RefName = []byte(ref.RefName)
 	}
 	info, err := repo.ReadHead(ctx, args, content)
 	if err != nil {
-		if content.over {
+		if content.over || errors.Is(err, sidecar.ErrEvsReadTooLarge) {
 			return nil, errMcpEvsTooLarge
 		}
 		var dropped *sidecar.EvsDroppedError
@@ -645,7 +649,8 @@ func mcpEvsRead(ctx context.Context, call *McpCall, repo McpEvsRepo, ref *sideca
 	return out, nil
 }
 
-// A buffer that keeps at most limit bytes and fails the write past them.
+// A buffer that keeps at most limit bytes and fails the write past them, keeping nothing of it, so the read writing to
+// it stops there.
 type mcpLimitedBuffer struct {
 	buffer bytes.Buffer
 	limit  int64
@@ -653,7 +658,7 @@ type mcpLimitedBuffer struct {
 }
 
 func (self *mcpLimitedBuffer) Write(p []byte) (int, error) {
-	if self.limit < int64(self.buffer.Len()+len(p)) {
+	if self.over || self.limit-int64(self.buffer.Len()) < int64(len(p)) {
 		self.over = true
 		return 0, errMcpEvsTooLarge
 	}
@@ -749,9 +754,10 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 		// git-mode refs refuse versioning off (§11.7's refused row)
 		return nil, errMcpEvsVersioning
 	}
-	// a git-mode ref: a commit through the local tier on the current tip, while the path is unchanged
+	// a git-mode ref: a commit through the local tier on the current tip, while the path is unchanged, its content the
+	// same reader the file-mode write took, nil for a removal
 	committed, err := repo.WriteAtTip(ctx, &sidecar.EvsWriteAtTipArgs{
-		Path: path, BaseVersion: base, Content: content, Remove: remove, Message: message, AgentLabel: agentLabel,
+		Path: path, BaseVersion: base, Content: write.Content, Remove: remove, Message: message, AgentLabel: agentLabel,
 		AgentId: agentId, Tainted: tainted,
 	})
 	if err != nil {
@@ -800,7 +806,8 @@ func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwor
 		Tainted: tainted, Versioning: versioning,
 	}
 	if !remove {
-		effect.Content = content
+		// the call's own bytes, which the gate's effect reads within Authorize
+		effect.Content = bytes.NewReader(content)
 	}
 	sidecarAction.Effect = network.EvsWriteEffect(repoId, effect)
 	if sidecarAction.Effect == nil {

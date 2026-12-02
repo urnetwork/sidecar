@@ -47,6 +47,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"mime/quotedprintable"
 	"net/mail"
@@ -229,12 +230,13 @@ func (self *MailClient) sendSettings() *MailSendSettings {
 	return DefaultMailSendSettings()
 }
 
-// What a send carries: a draft whose message Send builds, or the bytes a submission handed in.
+// What a send carries: a draft whose message Send builds, or the message a submission handed in.
 type mailSendContent struct {
 	// A draft; nil for a submission.
 	draft *MailSendArgs
-	// A submission's message as its client wrote it; nil for a draft.
-	raw []byte
+	// A submission's message as its client wrote it, read at offsets, which the submission holds still until the send
+	// has answered (MailClient.SubmitMessage); nil for a draft.
+	raw BlobSource
 }
 
 // What a send is held to before anything is kept or deposited: the binding and its parts, the zone's row, the
@@ -556,9 +558,17 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	if opaqueId {
 		messageId = MailOutboxMessageId(result.SendId, messageDomain)
 	}
-	message, err := content.message(plan, messageId, now)
+	// one budget for the send's blobs: the message, BURNER's rewrite of it and what reads them back (R-EVS-14, owner
+	// decision 815)
+	budget := self.newBlobBudget()
+	built, err := content.message(self, plan, messageId, now, budget)
 	if err != nil {
 		return nil, err
+	}
+	message := content.raw
+	if built != nil {
+		defer built.Close()
+		message = built
 	}
 	flags := uint32(0)
 	if plan.burnerLabel != "" {
@@ -567,13 +577,35 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		if checkpointName != "" {
 			headers.Boundary = func(index int) string { return mailSendBoundary(effectKey, index) }
 		}
-		if message, err = self.burnerHeaders().Apply(message, headers); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
+		ruled, err := writeBlob(self.store, budget, func(writer *BlobWriter) error {
+			return self.burnerHeaders().ApplyTo(writer, message, headers)
+		})
+		if err != nil {
+			if errors.Is(err, ErrMailBurnerHeaders) {
+				return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
+			}
+			return nil, err
 		}
+		defer ruled.Close()
+		message = ruled
 		flags |= SmtpFlagBurner
 	}
-	// what leaves this device for another reader names no Bcc
-	sendable := mailSendStripBcc(message)
+	// what leaves this device for another reader names no Bcc: its header rewritten, its body the message's own
+	sendable, err := mailSendStripBcc(message)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
+	}
+	// the message's SHA-256, read through once where the checkpoint or the sent copy's read back needs it
+	var messageSha256 []byte
+	sum := func() ([]byte, error) {
+		if messageSha256 == nil {
+			var err error
+			if messageSha256, err = mailSourceSha256(message); err != nil {
+				return nil, err
+			}
+		}
+		return messageSha256, nil
+	}
 
 	// copy: before any deposit or queue, so one that cannot be kept sends nothing
 	resuming := checkpoint != nil
@@ -582,7 +614,11 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		mailboxId = Id{}
 	}
 	if checkpointName != "" {
-		digest := mailSendPlanDigest(message, mailboxId, plan, targets, queue != nil)
+		messageSum, err := sum()
+		if err != nil {
+			return nil, err
+		}
+		digest := mailSendPlanDigest(messageSum, mailboxId, plan, targets, queue != nil)
 		if checkpoint == nil {
 			checkpoint = &mailSendCheckpoint{
 				SendId: result.SendId, Time: now, Expires: mailSendCheckpointExpiry(ctx, plan.binding.Gate, now),
@@ -597,7 +633,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	}
 	if mailboxId != (Id{}) {
 		if checkpoint == nil || !checkpoint.CopyKept {
-			if err := self.keepSentCopy(ctx, plan.parts.store(mailboxId), result.SendId, message, fromAddress, now, resuming); err != nil {
+			if err := self.keepSentCopy(ctx, plan.parts.store(mailboxId), result.SendId, message, sum, fromAddress, now, resuming); err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrMailSendCopyFailed, err)
 			}
 			if checkpoint != nil {
@@ -704,9 +740,10 @@ func newMailOutboxSendId() Id {
 type mailSendQueueArgs struct {
 	effectKey  []byte
 	recipients []string
-	message    []byte
-	flags      uint32
-	notAfter   time.Time
+	// the message as it leaves, read at offsets, never copied whole (R-EVS-14, owner decision 815)
+	message  BlobSource
+	flags    uint32
+	notAfter time.Time
 }
 
 // What MailOutbox.Queue committed or found under the same key.
@@ -763,16 +800,29 @@ func mailSendAddressList(row NetworkLabelRow, settings *MailSendSettings, lists 
 	return recipients, nil
 }
 
-// The message content sends: a draft's built under messageId, or a submission's as its client wrote it.
-func (self *mailSendContent) message(plan *mailSendPlan, messageId string, now time.Time) ([]byte, error) {
+// The message a draft sends, built under messageId in a blob of the send's budget, which the caller closes; nil for a
+// submission, which sends its raw message as its client wrote it, no copy of it made.
+func (self *mailSendContent) message(client *MailClient, plan *mailSendPlan, messageId string, now time.Time, budget *BlobBudget) (*Blob, error) {
 	if self.draft == nil {
-		return bytes.Clone(self.raw), nil
+		return nil, nil
 	}
-	return mailSendBuildMessageWithId(self.draft, plan.row, plan.fromAddress, messageId, now)
+	return writeBlob(client.store, budget, func(writer *BlobWriter) error {
+		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now)
+	})
 }
 
 // A draft's message with its send's Message-ID, and the same To and Cc addresses the planner used for delivery.
 func mailSendBuildMessageWithId(args *MailSendArgs, row NetworkLabelRow, fromAddress string, messageId string, now time.Time) ([]byte, error) {
+	message := &bytes.Buffer{}
+	if err := mailSendWriteMessage(message, args, row, fromAddress, messageId, now); err != nil {
+		return nil, err
+	}
+	return message.Bytes(), nil
+}
+
+// mailSendBuildMessageWithId written to out as it is made: the header, then the text quoted-printable as it is read,
+// its line ends made CRLF on the way, so neither the text again nor the message is held whole (owner decision 815).
+func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow, fromAddress string, messageId string, now time.Time) error {
 	headerAddresses := func(addresses []string) []string {
 		distinct := []string{}
 		for _, address := range addresses {
@@ -809,35 +859,104 @@ func mailSendBuildMessageWithId(args *MailSendArgs, row NetworkLabelRow, fromAdd
 	header("Content-Type", "text/plain; charset=utf-8")
 	header("Content-Transfer-Encoding", "quoted-printable")
 	message.WriteString("\r\n")
-	// lines end CRLF before encoding, so the encoder keeps them as hard breaks
-	text := strings.ReplaceAll(strings.ReplaceAll(args.Text, "\r\n", "\n"), "\r", "\n")
-	text = strings.ReplaceAll(text, "\n", "\r\n")
-	writer := quotedprintable.NewWriter(message)
-	if _, err := writer.Write([]byte(text)); err != nil {
-		return nil, err
+	if _, err := out.Write(message.Bytes()); err != nil {
+		return err
+	}
+	// lines end CRLF before encoding, so the encoder keeps them as hard breaks: a CRLF, a lone CR and a lone LF each
+	// one CRLF. The message so far ends with the header's blank line, and the text goes in through a small buffer,
+	// never copied whole.
+	tail := &mailSendTailWriter{out: out, last: [2]byte{'\r', '\n'}}
+	writer := quotedprintable.NewWriter(tail)
+	var buffer [4 * 1024]byte
+	write := func(text string) error {
+		for 0 < len(text) {
+			n := copy(buffer[:], text)
+			if _, err := writer.Write(buffer[:n]); err != nil {
+				return err
+			}
+			text = text[n:]
+		}
+		return nil
+	}
+	text := args.Text
+	for 0 < len(text) {
+		index := strings.IndexAny(text, "\r\n")
+		if index < 0 {
+			index = len(text)
+		}
+		if err := write(text[:index]); err != nil {
+			return err
+		}
+		if index == len(text) {
+			break
+		}
+		if strings.HasPrefix(text[index:], "\r\n") {
+			index += 1
+		}
+		if err := write("\r\n"); err != nil {
+			return err
+		}
+		text = text[index+1:]
 	}
 	if err := writer.Close(); err != nil {
-		return nil, err
+		return err
 	}
-	if !bytes.HasSuffix(message.Bytes(), []byte("\r\n")) {
-		message.WriteString("\r\n")
+	if tail.last != [2]byte{'\r', '\n'} {
+		if _, err := out.Write([]byte("\r\n")); err != nil {
+			return err
+		}
 	}
-	return message.Bytes(), nil
+	return nil
+}
+
+// A writer that passes what it is given on to out and keeps the last two bytes written: whether a message built ends
+// CRLF.
+type mailSendTailWriter struct {
+	out  io.Writer
+	last [2]byte
+}
+
+// Passes p on, its last bytes kept.
+func (self *mailSendTailWriter) Write(p []byte) (int, error) {
+	n, err := self.out.Write(p)
+	if 0 < n {
+		written := p[:n]
+		if 2 <= len(written) {
+			self.last = [2]byte{written[len(written)-2], written[len(written)-1]}
+		} else {
+			self.last = [2]byte{self.last[1], written[0]}
+		}
+	}
+	return n, err
 }
 
 // message without any Bcc field of its header, the rest byte for byte: what leaves this device for a recipient's
-// reader. A message with no header end is handed back whole, since it has no field to strip.
-func mailSendStripBcc(message []byte) []byte {
-	headerEnd := bytes.Index(message, []byte("\r\n\r\n"))
+// reader. A message with no header end is handed back whole, since it has no field to strip. A view: the header
+// rewritten in memory, at most mailHeaderMaxByteCount, ahead of the message's own body (owner decision 815), and
+// errMailHeaderUnbounded for a header past that, whose Bcc no bounded read can strip.
+func mailSendStripBcc(message BlobSource) (BlobSource, error) {
+	prefix, err := mailSourcePrefix(message, mailHeaderMaxByteCount+4)
+	if err != nil {
+		return nil, err
+	}
+	header, blankAt, found, err := mailHeaderSplit(prefix, message.Size())
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return message, nil
+	}
+	return BlobConcat(bytes.NewReader(mailSendStripBccHeader(header)), mailSourceFrom(message, int64(blankAt))), nil
+}
+
+// A header's fields but Bcc, each through its line end and folding: header ends with its last field's line end, CRLF
+// or a bare LF.
+func mailSendStripBccHeader(header []byte) []byte {
 	lineEnd := []byte("\r\n")
-	if headerEnd < 0 {
-		if headerEnd = bytes.Index(message, []byte("\n\n")); headerEnd < 0 {
-			return message
-		}
+	if !bytes.HasSuffix(header, lineEnd) {
 		lineEnd = []byte("\n")
 	}
-	header := message[:headerEnd+len(lineEnd)]
-	stripped := make([]byte, 0, len(message))
+	stripped := make([]byte, 0, len(header))
 	inBcc := false
 	for 0 < len(header) {
 		line := header
@@ -854,17 +973,22 @@ func mailSendStripBcc(message []byte) []byte {
 			stripped = append(stripped, line...)
 		}
 	}
-	return append(stripped, message[headerEnd+len(lineEnd):]...)
+	return stripped
 }
 
 // Keeps the sent copy's body, index row and label in one create-once push. A retry can recognize the entire copy by
-// its exact body without duplicating a flag or resurrecting a removed message.
-func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendId Id, message []byte, fromAddress string, now time.Time, resuming bool) error {
+// its exact body, by SHA-256 (sum) over a read back into a blob, never two copies in memory, without duplicating a flag
+// or resurrecting a removed message. The body is written from message itself, read at offsets (owner decision 815).
+func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendId Id, message BlobSource, sum func() ([]byte, error), fromAddress string, now time.Time, resuming bool) error {
 	parseSettings := self.settings.Ingest.Parse
 	if parseSettings == nil {
 		parseSettings = DefaultMailParseSettings()
 	}
-	parsed, err := MailParseMessage(bytes.NewReader(message), parseSettings)
+	parsed, err := func() (*MailParsed, error) {
+		reader := NewBlobReader(message)
+		defer reader.Close()
+		return MailParseMessage(reader, parseSettings)
+	}()
 	if err != nil {
 		return err
 	}
@@ -873,7 +997,7 @@ func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendI
 		Id:             sendId,
 		Deposit:        &protocol.MailDeposit{Version: mailFormatVersion, MailFrom: []byte(fromAddress), Recipients: []string{fromAddress}},
 		PushTimeMillis: nowMillis,
-		ByteCount:      uint64(len(message)),
+		ByteCount:      uint64(message.Size()),
 		Parsed:         parsed,
 	})
 	if err != nil {
@@ -881,10 +1005,18 @@ func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendI
 	}
 	month := MailYearMonthOf(entry.GetTime())
 	messagePath := MailMessagePath(month, sendId)
+	// whether the copy that stands at messagePath is this message, an error where it could not be read
+	held := func() (bool, error) {
+		messageSum, err := sum()
+		if err != nil {
+			return false, err
+		}
+		return mailStoreHolds(ctx, store, messagePath, message.Size(), messageSum)
+	}
 	if resuming {
-		held, _, err := store.Read(ctx, messagePath, len(message))
+		same, err := held()
 		switch {
-		case err == nil && bytes.Equal(held, message):
+		case err == nil && same:
 			return nil
 		case err == nil:
 			return ErrMailSendUncertain
@@ -892,7 +1024,7 @@ func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendI
 			return err
 		}
 	}
-	body := &mailStoreWrite{Path: messagePath, Content: message, CreateOnce: true}
+	body := &mailStoreWrite{Path: messagePath, Source: message, CreateOnce: true}
 	flags := NewMailFlagWriter(store, NewMailHlc(self.clock), self.sidecarId, self.settings.Store)
 	index := NewMailIndexWriter(store, self.settings.Store)
 	testHookBarrier("mail.send.copy.before", "")
@@ -914,12 +1046,29 @@ func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendI
 		if writeErr == nil {
 			return nil
 		}
-		held, _, readErr := store.Read(ctx, messagePath, len(message))
-		if readErr == nil && bytes.Equal(held, message) {
+		if same, readErr := held(); readErr == nil && same {
 			return nil
 		}
 		if !errors.Is(writeErr, ErrMailStoreConflict) || self.settings.Store.WriteRetryCount <= attempt {
 			return writeErr
 		}
 	}
+}
+
+// Whether path holds the size bytes whose SHA-256 is sum: the standing version read into a blob and hashed, never held
+// whole; ReadBlob's error, ErrEvsPathAbsent and ErrMailStoreTooLarge among them, where it could not be read.
+func mailStoreHolds(ctx context.Context, store mailStore, path string, size int64, sum []byte) (bool, error) {
+	held, _, err := store.ReadBlob(ctx, path, size)
+	if err != nil {
+		return false, err
+	}
+	defer held.Close()
+	if held.Size() != size {
+		return false, nil
+	}
+	heldSum, err := mailSourceSha256(held)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(heldSum, sum), nil
 }

@@ -562,31 +562,29 @@ func (self *ConfigState) grantActionsAtHead(head *ConfigHead) map[string][]byte 
 	if actions == nil {
 		actions = map[string][]byte{}
 	}
-	for _, fold := range head.folds {
-		for _, record := range fold.GetRecords() {
-			if record.GetKind() != bridge.AuthEntryKindStatement {
-				continue
-			}
-			signed := &bridge.Signed{}
-			if proto.Unmarshal(record.GetBody(), signed) != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GRANT_ACTIVATE) {
-				continue
-			}
-			activated := &protocol.GrantActivate{}
-			if proto.Unmarshal(signed.GetBody(), activated) != nil || !missing[string(activated.GetGrantId())] {
-				continue
-			}
-			body, err := aclParseGrantActivate(activated)
-			if err != nil || !bytes.Equal(body.grantId[:], activated.GetGrantId()) || len(body.action.Action.GetSealedDetail()) == 0 {
-				continue
-			}
-			id := string(activated.GetGrantId())
-			actions[id] = body.action.Bytes
-			delete(missing, id)
-			if len(missing) == 0 {
-				return actions
-			}
+	// one fold read at a time from where the head keeps it (owner decision 815); a fold that does not read leaves its
+	// grants' actions unrecovered, their ports closed, as a record that does not parse leaves them
+	_ = head.eachRecord(func(record *protocol.ConfigRecord) bool {
+		if record.GetKind() != bridge.AuthEntryKindStatement {
+			return true
 		}
-	}
+		signed := &bridge.Signed{}
+		if proto.Unmarshal(record.GetBody(), signed) != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GRANT_ACTIVATE) {
+			return true
+		}
+		activated := &protocol.GrantActivate{}
+		if proto.Unmarshal(signed.GetBody(), activated) != nil || !missing[string(activated.GetGrantId())] {
+			return true
+		}
+		body, err := aclParseGrantActivate(activated)
+		if err != nil || !bytes.Equal(body.grantId[:], activated.GetGrantId()) || len(body.action.Action.GetSealedDetail()) == 0 {
+			return true
+		}
+		id := string(activated.GetGrantId())
+		actions[id] = body.action.Bytes
+		delete(missing, id)
+		return 0 < len(missing)
+	})
 	return actions
 }
 

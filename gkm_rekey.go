@@ -518,7 +518,7 @@ func gkmRekeyComparePaths(a string, b string) int {
 // One file read and waiting for its push.
 type gkmRekeyFile struct {
 	path    string
-	content *evsSpill
+	content *Blob
 	// the entry version its content was read at, which the push is held to
 	version uint64
 }
@@ -619,7 +619,7 @@ func (self *gkmRekeyRun) persist(record *gkmRekeyRecord) error {
 // Drops what the open batch holds.
 func (self *gkmRekeyRun) closeBatch() {
 	for _, file := range self.batch {
-		file.content.close()
+		file.content.Close()
 	}
 	self.batch = nil
 	self.batchByteCount = 0
@@ -905,18 +905,18 @@ func (self *gkmRekeyRun) readFiles(ctx context.Context, paths []string, pushFull
 			return err
 		}
 		if generation <= chain.KeyGeneration {
-			content.close()
+			content.Close()
 			self.counted(path, &self.currentCount)
 			return nil
 		}
 		if ruled != nil {
 			left, err := self.prefixLeft(ctx, ruled, path)
 			if err != nil {
-				content.close()
+				content.Close()
 				return err
 			}
 			if left {
-				content.close()
+				content.Close()
 				self.counted(path, &self.leftCount)
 				return nil
 			}
@@ -991,7 +991,7 @@ func (self *gkmRekeyRun) pushBatch(ctx context.Context) error {
 		if index := slices.IndexFunc(self.batch, func(file *gkmRekeyFile) bool { return gkmRekeyLeftRefusal(err, file.path) }); 0 <= index {
 			// refused before anything was sealed or sent (16.2.7), so nothing of this attempt stands
 			left := self.batch[index]
-			left.content.close()
+			left.content.Close()
 			self.batchByteCount -= left.content.Size()
 			self.batch = slices.Delete(self.batch, index, index+1)
 			self.counted(left.path, &self.leftCount)
@@ -1007,7 +1007,7 @@ func (self *gkmRekeyRun) pushBatch(ctx context.Context) error {
 		paths := make([]string, len(self.batch))
 		for i, file := range self.batch {
 			paths[i] = file.path
-			file.content.close()
+			file.content.Close()
 		}
 		self.batch = nil
 		self.batchByteCount = 0
@@ -1020,7 +1020,7 @@ func (self *gkmRekeyRun) pushBatch(ctx context.Context) error {
 	testHookBarrier(gkmBarrierRekeyPushAfter, barrierKey)
 	pushed := uint64(len(self.batch))
 	for _, file := range self.batch {
-		file.content.close()
+		file.content.Close()
 	}
 	self.batch = nil
 	self.batchByteCount = 0

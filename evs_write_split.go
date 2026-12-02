@@ -63,7 +63,8 @@ func (self *EvsRepo) writeSplit(ctx context.Context, args *EvsWritePathsArgs) (*
 	result := &EvsWritePathsResult{PathVersions: []uint64{}}
 	var plan *EvsWritePlan
 	for _, writes := range [][]*EvsPathWrite{args.Writes[:half], args.Writes[half:]} {
-		halfResult, halfPlan, err := self.writePathsPlanned(ctx, &EvsWritePathsArgs{RefName: args.RefName, Writes: writes, AgentId: args.AgentId, Tainted: args.Tainted}, nil)
+		// the halves one after the other in the write's one blob budget, which its content took (owner decision 815)
+		halfResult, halfPlan, err := self.writePathsPlanned(ctx, &EvsWritePathsArgs{RefName: args.RefName, Writes: writes, AgentId: args.AgentId, Tainted: args.Tainted, budget: args.budget}, nil)
 		if err != nil {
 			return nil, halfPlan, err
 		}

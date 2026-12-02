@@ -279,7 +279,8 @@ func TestMailSubmissionHoldsAnUnapprovedRecipientUntilApproved(t *testing.T) {
 		if err := proto.Unmarshal(signed.Body, entry); err != nil || !slices.Equal(entry.GetRecipients(), recipients[1:]) {
 			t.Fatalf("submitted envelope %v: %v", entry.GetRecipients(), err)
 		}
-		if bytes.Contains(file.Message, []byte("hidden@")) || !bytes.Contains(file.Message, []byte("Dinner at eight.")) {
+		queuedMessage := testSmtpOutboxMessage(t, file)
+		if bytes.Contains(queuedMessage, []byte("hidden@")) || !bytes.Contains(queuedMessage, []byte("Dinner at eight.")) {
 			t.Fatal("the queued message is not the submission's, Bcc stripped")
 		}
 	}

@@ -107,9 +107,9 @@ func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile
 	if head == nil || shareId == (Id{}) {
 		return nil, nil
 	}
-	fileBytes := head.File(ConfigHeadBridgeSharePath(shareId))
-	if fileBytes == nil {
-		return nil, nil
+	fileBytes, err := head.fileBytes(ConfigHeadBridgeSharePath(shareId))
+	if err != nil || fileBytes == nil {
+		return nil, err
 	}
 	file := &bridge.BridgeShareSigner{}
 	if err := proto.Unmarshal(fileBytes, file); err != nil || bridgeLedgerUnknownFields(file) {

@@ -112,10 +112,20 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	if err != nil {
 		return nil, fmt.Errorf("%w: the genesis names no network", ErrAclCompile)
 	}
+	// each file read from the head when the compile takes it, from disk where the head keeps it there, and held only
+	// as long as the input is (owner decision 815)
+	policy, err := head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return nil, err
+	}
+	computeRecord, err := head.ReadFile(ConfigHeadComputePath)
+	if err != nil {
+		return nil, err
+	}
 	input := &AclCompileInput{
 		NetworkId:     networkId,
-		Policy:        head.File(ConfigHeadPolicyPath),
-		ComputeRecord: head.File(ConfigHeadComputePath),
+		Policy:        policy,
+		ComputeRecord: computeRecord,
 		HeadTimeMs:    aclHeadTimeMs(head),
 		Members:       rows.Members,
 		Sidecars:      rows.Sidecars,
@@ -125,7 +135,10 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 		input.Statements = &protocol.AclRows{}
 	}
 	decode := func(path string, message proto.Message) (bool, error) {
-		data := head.File(path)
+		data, err := head.fileBytes(path)
+		if err != nil {
+			return false, err
+		}
 		if data == nil {
 			return false, nil
 		}
@@ -146,7 +159,7 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 		{path: ConfigHeadSocketKeyPath, target: func() proto.Message { input.SocketKey = &protocol.SocketKeyFile{}; return input.SocketKey }},
 	}
 	for _, table := range tables {
-		if head.File(table.path) == nil {
+		if !head.HasFile(table.path) {
 			continue
 		}
 		if _, err := decode(table.path, table.target()); err != nil {
@@ -166,11 +179,11 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	return input, nil
 }
 
-// The newest ConfigRecord time in a head's folds, 0 for a head with none.
+// The newest ConfigRecord time in a head's folds, 0 for a head with none: from what the head keeps of each fold.
 func aclHeadTimeMs(head *ConfigHead) int64 {
 	for i := len(head.folds) - 1; 0 <= i; i -= 1 {
-		if records := head.folds[i].GetRecords(); 0 < len(records) {
-			return records[len(records)-1].GetTimeMs()
+		if 0 < head.folds[i].recordCount {
+			return head.folds[i].lastTimeMs
 		}
 	}
 	return 0

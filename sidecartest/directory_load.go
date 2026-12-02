@@ -720,7 +720,7 @@ func (self *directoryCostMeterCards) streamByteCount(result *sidecar.DirectorySt
 		byteCount += self.meter.settings.StatementByteCount
 		if version.Version != nil {
 			for _, entry := range version.Version.Entries {
-				byteCount += int64(len(entry.Entry))
+				byteCount += entry.Entry.Size()
 			}
 		}
 		if version.Slot != nil {
@@ -1353,13 +1353,13 @@ func (self *DirectoryLoad) pushEntry(ctx context.Context, writer *directoryLoadW
 		AuthPin:         pin,
 		SlotRows:        []*sidecar.RecordSlotRow{sealed.SlotRow(0)},
 	}
-	push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sealed.EntryBytes(&push.SlotId, 0)}}
+	push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, 0))}}
 	if _, err := writer.streams.Append(ctx, self.seams.DirectoryId, push); err != nil {
 		return 0, err
 	}
 	byteCount := int64(0)
 	for _, entry := range push.Entries {
-		byteCount += int64(len(entry.Entry))
+		byteCount += entry.Entry.Size()
 	}
 	for _, row := range push.SlotRows {
 		byteCount += int64(len(row.Row))

@@ -113,7 +113,7 @@ message ContentRef { bytes repo_id = 1; bytes object_id = 2; bytes commitment = 
 message RecordEntry {                       // header: §6 Signed, purpose record-entry
   Signed header = 1; bytes sealed_body = 2;
   bytes key_slot_id = 3;                    // with key_index, the body key's slot object and index (Erasure)
-  uint32 version = 4;                       // 1
+  uint32 version = 4;                       // 1; 2 and 3 seal an AgentSignedBody, writers emitting 3 (16.8's storage)
   uint32 key_index = 5;
   bool body_apart = 6;                      // a session entry's (kinds 54, 55; DESIGN-COMPUTE §24.5): sealed_body
                                             // empty, the sealed body alone at s/<n>, the n of this e/<n>, opened with
@@ -600,7 +600,7 @@ message InventoryAgent {
   repeated bytes repo_ids = 6; repeated string projects = 7;  // <= 64 each; a private repo's id, with no project
   uint32 runs = 8; int64 first_seen_millis = 9; int64 last_seen_millis = 10;
 }
-message AgentSignedBody {                   // the sealed plaintext of RecordEntry.version 2 (M6; section 5.3)
+message AgentSignedBody {                   // the sealed plaintext of RecordEntry.versions 2 and 3 (M6; section 5.3)
   bytes body = 1; bytes agent_id = 2; bytes key_id = 3; bytes signature = 4;
   bytes agent_cert = 5;                     // QD-159: the Signed AgentCert the subkey's signature checks under, by
                                             // the writing sidecar's identity key; absent, the agent reads agent_asserted
@@ -610,7 +610,8 @@ message Opening {                           // an entry with what opens it
   bytes salt = 2; bytes body = 3;           // both empty: the header alone
   uint32 version = 4;                       // QD-864: RecordEntry.version of the entry this was made from, absent
                                             // reading 1: body is the kind's message at 1 and the AgentSignedBody
-                                            // holding it at 2. The opener's word, unsigned: the commitment binds body
+                                            // holding it at 2 and 3. The opener's word, unsigned: the commitment
+                                            // binds body
 }
 message CopyBody { repeated Opening entries = 1; }  // copy (M6): <= 64 entries the daemon deposited to T, or
                                                     // the decisions a directory requester's notice names (§16.11)

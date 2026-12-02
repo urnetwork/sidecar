@@ -4,10 +4,10 @@
 // sealed trailer, and the seam over one mail repo's deposit refs.
 //
 // A deposit's plaintext is the message as received, then the encoded MailDeposit, then u32be of that encoding's
-// length (MAIL-FORMAT.md, QD-196). mailSplitDeposit takes the trailer from the tail and refuses, as
+// length (MAIL-FORMAT.md, QD-196). mailOpenDeposit takes the trailer from the tail and refuses, as
 // ErrMailDepositInvalid, a plaintext with no trailer, a length past the plaintext or past TrailerMaxByteCount, and
 // bytes that do not decode; a trailer of a version this reader does not know is ErrMailDepositVersion, which another
-// reader may know, so ingest leaves that deposit standing.
+// reader may know, so ingest leaves that deposit standing, as it does one past DepositMaxByteCount.
 //
 // mailIngestRepo is what ingest needs of the repo beyond its main ref's files (mailStore): who deposited, each
 // depositor's standing deposits in version order (EvsRepo.ReadDeposits), one CONSUME, the erasure ref's ERASEs, and a
@@ -15,8 +15,9 @@
 // which is only a list of refs to read, each then verified by its own walk, so evs leaving one out withholds mail
 // and forges none.
 //
-// The plaintext is read whole, bounded by DepositMaxByteCount, since mailStore writes a path from bytes: streaming a
-// message from the deposit's spill to m/ is the review phase's memory work (QD-641).
+// The plaintext is never held whole (R-EVS-14, QD-641, owner decision 815): a deposit is read at offsets in the blob
+// evs opened it into, its trailer alone read into memory, and ingest hashes and parses the message there and writes
+// m/ from it (mail_ingest.go).
 //
 // On every leg but the extension's. Safe for concurrent use.
 
@@ -51,40 +52,47 @@ var (
 // The bytes of the trailer's length at a deposit's tail: a u32be (MAIL-FORMAT.md). A format's field width.
 const mailDepositTrailerLengthByteCount = 4
 
-// A deposit's plaintext from body, or ErrMailDepositTooLarge once it passes maxByteCount.
-func mailReadDeposit(body io.Reader, maxByteCount int64) ([]byte, error) {
-	if maxByteCount < 0 {
-		maxByteCount = 0
+// A deposit's message length and trailer, read at offsets of plaintext with only the trailer held: see the file
+// header. ErrMailDepositTooLarge past maxByteCount. An error reading plaintext comes back as it is.
+func mailOpenDeposit(plaintext BlobSource, maxByteCount int64, trailerMaxByteCount int) (int64, *protocol.MailDeposit, error) {
+	size := plaintext.Size()
+	if maxByteCount < size {
+		return 0, nil, ErrMailDepositTooLarge
 	}
-	plaintext, err := io.ReadAll(io.LimitReader(body, maxByteCount+1))
-	if err != nil {
-		return nil, err
+	if size < mailDepositTrailerLengthByteCount {
+		return 0, nil, fmt.Errorf("%w: no trailer length", ErrMailDepositInvalid)
 	}
-	if maxByteCount < int64(len(plaintext)) {
-		return nil, ErrMailDepositTooLarge
+	lengthAt := size - mailDepositTrailerLengthByteCount
+	length := make([]byte, mailDepositTrailerLengthByteCount)
+	if _, err := io.ReadFull(io.NewSectionReader(plaintext, lengthAt, mailDepositTrailerLengthByteCount), length); err != nil {
+		return 0, nil, err
 	}
-	return plaintext, nil
-}
-
-// A deposit's message and trailer: see the file header. The message aliases plaintext.
-func mailSplitDeposit(plaintext []byte, trailerMaxByteCount int) ([]byte, *protocol.MailDeposit, error) {
-	if len(plaintext) < mailDepositTrailerLengthByteCount {
-		return nil, nil, fmt.Errorf("%w: no trailer length", ErrMailDepositInvalid)
+	trailerByteCount := int64(binary.BigEndian.Uint32(length))
+	if int64(trailerMaxByteCount) < trailerByteCount || lengthAt < trailerByteCount {
+		return 0, nil, fmt.Errorf("%w: a trailer of %d bytes", ErrMailDepositInvalid, trailerByteCount)
 	}
-	lengthAt := len(plaintext) - mailDepositTrailerLengthByteCount
-	trailerByteCount := int64(binary.BigEndian.Uint32(plaintext[lengthAt:]))
-	if int64(trailerMaxByteCount) < trailerByteCount || int64(lengthAt) < trailerByteCount {
-		return nil, nil, fmt.Errorf("%w: a trailer of %d bytes", ErrMailDepositInvalid, trailerByteCount)
+	trailerAt := lengthAt - trailerByteCount
+	trailer := make([]byte, trailerByteCount)
+	if _, err := io.ReadFull(io.NewSectionReader(plaintext, trailerAt, trailerByteCount), trailer); err != nil {
+		return 0, nil, err
 	}
-	trailerAt := lengthAt - int(trailerByteCount)
 	deposit := &protocol.MailDeposit{}
-	if err := proto.Unmarshal(plaintext[trailerAt:lengthAt], deposit); err != nil {
-		return nil, nil, fmt.Errorf("%w: a trailer that does not decode", ErrMailDepositInvalid)
+	if err := proto.Unmarshal(trailer, deposit); err != nil {
+		return 0, nil, fmt.Errorf("%w: a trailer that does not decode", ErrMailDepositInvalid)
 	}
 	if deposit.GetVersion() != mailFormatVersion {
-		return nil, nil, fmt.Errorf("%w: %d", ErrMailDepositVersion, deposit.GetVersion())
+		return 0, nil, fmt.Errorf("%w: %d", ErrMailDepositVersion, deposit.GetVersion())
 	}
-	return plaintext[:trailerAt], deposit, nil
+	return trailerAt, deposit, nil
+}
+
+// mailOpenDeposit over plaintext in memory, what a depositor's tests read back: the message aliases plaintext.
+func mailSplitDeposit(plaintext []byte, trailerMaxByteCount int) ([]byte, *protocol.MailDeposit, error) {
+	messageByteCount, deposit, err := mailOpenDeposit(bytes.NewReader(plaintext), int64(len(plaintext)), trailerMaxByteCount)
+	if err != nil {
+		return nil, nil, err
+	}
+	return plaintext[:messageByteCount], deposit, nil
 }
 
 // A deposit's plaintext from its message and trailer, as a receiver or a member's device seals it (MAIL-FORMAT.md):
@@ -105,8 +113,9 @@ type mailIngestRepo interface {
 	// The sidecars that hold a deposit ref in the repo, in id order.
 	Depositors(ctx context.Context) ([]Id, error)
 	// A depositor's standing deposits after afterVersion, oldest first, each opened and given to visit with its
-	// plaintext; one that does not open ends the read as an *EvsDepositOpenError naming it (EvsRepo.ReadDeposits).
-	ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body io.Reader) error) error
+	// plaintext, read at offsets until visit returns; one that does not open ends the read as an
+	// *EvsDepositOpenError naming it (EvsRepo.ReadDeposits).
+	ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body BlobSource) error) error
 	// One CONSUME of a depositor's deposits, which evs deletes with their slots; one already gone counts consumed.
 	Consume(ctx context.Context, depositorId Id, depositIds []Id, consumedThrough uint64) error
 	// The committed ERASEs after afterVersion of the repo's erasure ref, oldest first, each with its note.
@@ -164,9 +173,29 @@ func mailDepositRefOwners(repoId Id, reply *protocol.EvsRefsReply) ([]Id, error)
 	return slices.Compact(depositorIds), nil
 }
 
-// EvsRepo.ReadDeposits.
-func (self *mailIngestEvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body io.Reader) error) error {
-	return self.repo.ReadDeposits(ctx, depositorId, afterVersion, visit)
+// EvsRepo.ReadDeposits, each plaintext read in place (mailIngestSource).
+func (self *mailIngestEvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body BlobSource) error) error {
+	return self.repo.ReadDeposits(ctx, depositorId, afterVersion, func(deposit *EvsDeposit, body io.Reader) error {
+		source, done, err := mailIngestSource(body, self.repo.client.args.Store, self.repo.client.newBlobBudget())
+		if err != nil {
+			return err
+		}
+		defer done()
+		return visit(deposit, source)
+	})
+}
+
+// A deposit's body read at offsets: the body itself where it reads so, as the reader of evs's blob that ReadDeposits
+// gives does; else a copy in a blob of store and budget, which done closes.
+func mailIngestSource(body io.Reader, store SidecarStore, budget *BlobBudget) (BlobSource, func(), error) {
+	if source, ok := body.(BlobSource); ok {
+		return source, func() {}, nil
+	}
+	content, err := CopyToBlob(store, budget, body, -1)
+	if err != nil {
+		return nil, nil, err
+	}
+	return content, func() { content.Close() }, nil
 }
 
 // EvsRepo.Consume on the depositor's ref, a deposit already gone counting consumed.

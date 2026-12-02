@@ -86,7 +86,7 @@ func testRetentionPushHand(t *testing.T, device *testRecordDevice, logId sidecar
 			t.Fatal(err)
 		}
 		push.SlotRows = append(push.SlotRows, sealed.SlotRow(uint32(index)))
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sealed.EntryBytes(&push.SlotId, uint32(index))})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, uint32(index)))})
 	}
 	if _, err := device.world.streams.For(device.sidecarId).Append(t.Context(), logId, push); err != nil {
 		t.Fatal(err)

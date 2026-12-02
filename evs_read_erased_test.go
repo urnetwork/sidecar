@@ -165,8 +165,10 @@ func TestRecordEvsStreamsReadPastErasedFiles(t *testing.T) {
 			t.Fatalf("stream after %d: %+v, %v", after, versions, err)
 		}
 		entry := versions[0].Entries[0]
-		if entry.Path != path || string(entry.Entry) != "entry "+path {
-			t.Fatalf("surviving entry: %+v", entry)
+		entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
+		if err != nil || entry.Path != path || string(entryBytes) != "entry "+path {
+			t.Fatalf("surviving entry: %+v, %v", entry, err)
 		}
+		sidecar.CloseRecordStreamVersions(versions)
 	}
 }

@@ -26,6 +26,11 @@
 // the fixed signature's prefix. What it cannot bring into form is ErrSmtpAssemble, which fails the
 // send before the preamble, and the sender files a DSN.
 //
+// The body streams (R-EVS-14, owner decision 815; smtp_assemble_stream.go): MAIL's message is read at offsets, the
+// wire body is a view of it or a blob the assembly writes, and signing reads it in place, so no step here holds a
+// message whole. Only the header block, at most mailHeaderMaxByteCount as read and HeaderBlockMaxByteCount as sent,
+// is held, since its fields are rewritten.
+//
 // Off the sidecar_http leg: a page Worker sends no mail (§18.10).
 
 package sidecar
@@ -37,8 +42,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
-	"mime/quotedprintable"
 	"net/mail"
 	"slices"
 	"strings"
@@ -75,6 +78,14 @@ type SmtpAssembleArgs struct {
 	// RFC 5322 octets as MAIL hands them over (§15.10's step 4): a header block, a blank line, a body.
 	// A bare LF is read as CRLF. A bare CR is refused.
 	Message []byte
+	// The message in place of Message, read at offsets, never held whole (owner decision 815): the outbox's
+	// view of its o/ blob. Its bytes hold still until the wire message is closed, which may read it.
+	Source BlobSource
+	// Where a body re-encoded or made CRLF goes past Budget: the sender's sealed store. Nil keeps it in
+	// memory, as a test's assembly does.
+	Store SidecarStore
+	// The in-memory bytes the assembly's blobs share; nil is evs's default, 1 MiB.
+	Budget *BlobBudget
 	// d=, which the From's domain must equal: <net>.<root>, a burner's <blabel>.<net>.<root>, or a
 	// verified Team domain (§14.6).
 	HeaderFromDomain string
@@ -110,15 +121,22 @@ func (self *smtpWireField) line() string {
 
 // A message ready for the preamble: its header fields in Z5's form, its body 7-bit, and room for the
 // issued headers and both signatures, so its byte count is known before they exist. Immutable, and
-// so safe for concurrent use.
+// so safe for concurrent use, until Close gives back the blobs its body is read from.
 type SmtpWireMessage struct {
 	// The single fields the head holds after X-UR-Ref and Feedback-ID, in its order: From, Message-ID
 	// and, on a BULK message, List-Unsubscribe-Post (DESIGN-DETAILS 3.2.3).
 	headFields []*smtpWireField
 	// The message's other fields, in their order.
 	fields []*smtpWireField
-	// CRLF throughout, ending in CRLF unless empty, unstuffed.
-	body             []byte
+	// CRLF throughout, ending in CRLF unless empty, unstuffed: a view of MAIL's message where it goes as
+	// it is, else of a blob the assembly wrote, read at offsets.
+	body BlobSource
+	// The relaxed body's SHA-256 in base64, bh=, and the body's lines that start with a dot, which DATA
+	// stuffs: counted once, as the body was made.
+	bodyHash     string
+	bodyDotLines int64
+	// the blobs the body is read from, which Close gives back
+	blobs            *smtpWireBlobs
 	messageId        string
 	headerFromDomain string
 	flags            uint32
@@ -139,34 +157,30 @@ func (self *SmtpWireMessage) HeaderFromDomain() string {
 // The preamble's message_byte_count for mode: BDAT's n, the signed message's length, or DATA's octets
 // before the end mark, its dot-stuffed length (§14.5, Z4, Z6). Exact before the edge has issued
 // anything, since what is added after has fixed lengths. SmtpModeUnknown is refused: the caller
-// declares its pin's mode, else BDAT's (plan-SMTP-preamble-byte-count).
+// declares its pin's mode, else BDAT's (plan-SMTP-preamble-byte-count). A line starting with a dot
+// gains one octet in DATA mode (RFC 5321 §4.5.2), and Z5.3 refuses a header line starting with one, so
+// only body lines count, which assembly counted.
 func (self *SmtpWireMessage) ByteCount(mode SmtpMode) (uint64, error) {
 	if mode != SmtpModeBdat && mode != SmtpModeData {
 		return 0, fmt.Errorf("%w: no byte count for mode %d", ErrSmtpAssemble, mode)
 	}
-	message, _, err := self.render(smtpDkimPlaceholderValues(), nil)
+	header, _, err := self.render(smtpDkimPlaceholderValues(), nil)
 	if err != nil {
 		return 0, err
 	}
+	count := uint64(len(header)) + uint64(self.body.Size())
 	if mode == SmtpModeData {
-		return smtpDotStuffedByteCount(message), nil
+		count += uint64(self.bodyDotLines)
 	}
-	return uint64(len(message)), nil
+	return count, nil
 }
 
-// The octets message takes in DATA mode: each line starting with a dot gains one (RFC 5321 §4.5.2),
-// which is how the prover stuffs it. Z5.3 refuses a header line starting with a dot, so only body lines
-// count.
-func smtpDotStuffedByteCount(message []byte) uint64 {
-	count := uint64(len(message))
-	lineStart := true
-	for _, octet := range message {
-		if lineStart && octet == '.' {
-			count += 1
-		}
-		lineStart = octet == '\n'
+// Gives back the blobs the body is read from: once every send and signing of it is done. Safe to call again,
+// and on nil.
+func (self *SmtpWireMessage) Close() {
+	if self != nil && self.blobs != nil {
+		self.blobs.close()
 	}
-	return count
 }
 
 // A fresh Message-ID for domain without its angle brackets: 26 lowercase base32 characters of 16
@@ -480,216 +494,6 @@ func smtpSetField(fields []*smtpWireField, name string, value string) []*smtpWir
 	return append(kept, &smtpWireField{name: name, value: value})
 }
 
-// Whether a body may go as it is: no NUL and nothing past 7F, no bare CR or LF, and no line past 998
-// octets (RFC 5321 §4.5.3.1.6, RFC 2045 §2.7).
-func smtpBodySafe(body []byte) bool {
-	lineByteCount := 0
-	for i, octet := range body {
-		switch {
-		case octet == 0 || 0x7f < octet:
-			return false
-		case octet == '\r':
-			if i+1 == len(body) || body[i+1] != '\n' {
-				return false
-			}
-		case octet == '\n':
-			if i == 0 || body[i-1] != '\r' {
-				return false
-			}
-			lineByteCount = 0
-		default:
-			// a line's octets, its CRLF not among them, whether or not one ends it
-			lineByteCount += 1
-			if smtpLineMaxByteCount < lineByteCount {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// A body's octets under its transfer encoding, decoded.
-func smtpDecodeTransfer(encoding string, body []byte) ([]byte, error) {
-	switch encoding {
-	case "", "7bit", "8bit", "binary":
-		return body, nil
-	case "quoted-printable":
-		decoded, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
-		if err != nil {
-			return nil, fmt.Errorf("%w: a quoted-printable body does not decode", ErrSmtpAssemble)
-		}
-		return decoded, nil
-	case "base64":
-		stripped := bytes.Map(func(r rune) rune {
-			if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
-				return -1
-			}
-			return r
-		}, body)
-		decoded, err := base64.StdEncoding.DecodeString(string(stripped))
-		if err != nil {
-			return nil, fmt.Errorf("%w: a base64 body does not decode", ErrSmtpAssemble)
-		}
-		return decoded, nil
-	}
-	return nil, fmt.Errorf("%w: an unknown transfer encoding", ErrSmtpAssemble)
-}
-
-// raw encoded for a 7-bit transaction: quoted-printable for text, which keeps it readable, else base64,
-// either wrapped at 76 characters. Returns the octets and the encoding's name.
-func smtpEncodeTransfer(mediaType string, raw []byte) ([]byte, string, error) {
-	var out bytes.Buffer
-	if strings.HasPrefix(mediaType, "text/") {
-		writer := quotedprintable.NewWriter(&out)
-		if _, err := writer.Write(raw); err != nil {
-			return nil, "", err
-		}
-		if err := writer.Close(); err != nil {
-			return nil, "", err
-		}
-		return out.Bytes(), "quoted-printable", nil
-	}
-	encoded := base64.StdEncoding.EncodeToString(raw)
-	for 0 < len(encoded) {
-		take := min(len(encoded), smtpEncodedLineMaxLength)
-		out.WriteString(encoded[:take])
-		out.WriteString("\r\n")
-		encoded = encoded[take:]
-	}
-	return out.Bytes(), "base64", nil
-}
-
-// One MIME entity's fields and body made 7-bit, recursing through multipart bodies. topLevel is the
-// message itself, whose defaults differ from a part's: a message re-encoded gains MIME-Version, and a
-// Content-Type naming UTF-8 where it had none.
-func smtpWireEntity(fields []*smtpWireField, body []byte, topLevel bool, depth int) ([]*smtpWireField, []byte, error) {
-	if smtpBodySafe(body) {
-		return fields, body, nil
-	}
-	if smtpMimeMaxDepth < depth {
-		return nil, nil, fmt.Errorf("%w: MIME nests too deep", ErrSmtpAssemble)
-	}
-	contentType := smtpFieldValue(fields, "Content-Type")
-	mediaType, params := "text/plain", map[string]string{}
-	if contentType != "" {
-		if parsed, parsedParams, err := mime.ParseMediaType(contentType); err == nil {
-			mediaType, params = parsed, parsedParams
-		}
-	}
-	if strings.HasPrefix(mediaType, "multipart/") {
-		reencoded, err := smtpWireMultipart(body, params["boundary"], depth)
-		return fields, reencoded, err
-	}
-	if strings.HasPrefix(mediaType, "message/") {
-		return nil, nil, fmt.Errorf("%w: an enclosed message is not 7-bit", ErrSmtpAssemble)
-	}
-	encoding := strings.ToLower(strings.Trim(smtpFieldValue(fields, "Content-Transfer-Encoding"), " \t"))
-	raw, err := smtpDecodeTransfer(encoding, body)
-	if err != nil {
-		return nil, nil, err
-	}
-	encoded, newEncoding, err := smtpEncodeTransfer(mediaType, raw)
-	if err != nil {
-		return nil, nil, err
-	}
-	fields = smtpSetField(fields, "Content-Transfer-Encoding", newEncoding)
-	if topLevel {
-		if smtpFieldValue(fields, "MIME-Version") == "" {
-			fields = smtpSetField(fields, "MIME-Version", "1.0")
-		}
-		if contentType == "" {
-			fields = smtpSetField(fields, "Content-Type", "text/plain; charset=utf-8")
-		}
-	}
-	return fields, encoded, nil
-}
-
-// A multipart body with each part made 7-bit. The boundary, the delimiters and a 7-bit preamble and
-// epilogue stay as they were (RFC 2046 §5.1.1).
-func smtpWireMultipart(body []byte, boundary string, depth int) ([]byte, error) {
-	if boundary == "" {
-		return nil, fmt.Errorf("%w: a multipart body has no boundary", ErrSmtpAssemble)
-	}
-	delimiter := "--" + boundary
-	lines := strings.Split(string(body), "\r\n")
-	var out bytes.Buffer
-	var part []string
-	inPart, closed := false, false
-	flush := func() error {
-		if !inPart {
-			// the preamble
-			preamble := strings.Join(part, "\r\n")
-			if !smtpBodySafe([]byte(preamble)) {
-				return fmt.Errorf("%w: a multipart preamble is not 7-bit", ErrSmtpAssemble)
-			}
-			out.WriteString(preamble)
-			return nil
-		}
-		header, partBody := smtpSplitMessage([]byte(strings.Join(part, "\r\n")))
-		partFields, err := smtpParseFields(header)
-		if err != nil {
-			return err
-		}
-		for _, field := range partFields {
-			if smtpHeaderValueNeedsEncoding(field.value) {
-				return fmt.Errorf("%w: a part's header is not 7-bit", ErrSmtpAssemble)
-			}
-		}
-		partFields, partBody, err = smtpWireEntity(partFields, partBody, false, depth+1)
-		if err != nil {
-			return err
-		}
-		for _, field := range partFields {
-			folded, err := smtpFoldLine(field.line())
-			if err != nil {
-				return err
-			}
-			out.Write(folded)
-		}
-		out.WriteString("\r\n")
-		out.Write(bytes.TrimSuffix(partBody, []byte("\r\n")))
-		return nil
-	}
-	for i, line := range lines {
-		if closed {
-			// the epilogue, kept as written
-			epilogue := strings.Join(lines[i:], "\r\n")
-			if !smtpBodySafe([]byte(epilogue)) {
-				return nil, fmt.Errorf("%w: a multipart epilogue is not 7-bit", ErrSmtpAssemble)
-			}
-			out.WriteString("\r\n")
-			out.WriteString(epilogue)
-			break
-		}
-		trimmed := strings.TrimRight(line, " \t")
-		if trimmed == delimiter || trimmed == delimiter+"--" {
-			if err := flush(); err != nil {
-				return nil, err
-			}
-			if out.Len() != 0 || inPart {
-				out.WriteString("\r\n")
-			}
-			out.WriteString(trimmed)
-			if trimmed == delimiter+"--" {
-				closed = true
-			} else {
-				out.WriteString("\r\n")
-			}
-			inPart = true
-			part = part[:0]
-			continue
-		}
-		part = append(part, line)
-	}
-	if !closed {
-		return nil, fmt.Errorf("%w: a multipart body never closes", ErrSmtpAssemble)
-	}
-	if !bytes.HasSuffix(out.Bytes(), []byte("\r\n")) {
-		out.WriteString("\r\n")
-	}
-	return out.Bytes(), nil
-}
-
 // The full signature's h=: each field §14.6's first signature covers, once per instance the message
 // holds, then From once more, so a From added later breaks it (oversigning).
 func smtpSignedFieldNames(fields []*smtpWireField) []string {
@@ -711,8 +515,8 @@ func smtpSignedFieldNames(fields []*smtpWireField) []string {
 	return append(names, "from")
 }
 
-// Builds the message for the preamble (this file's header). args.Message is MAIL's; the result holds
-// no reference to it.
+// Builds the message for the preamble (this file's header). args.Message is MAIL's, and the result holds
+// no reference to it; args.Source, which the result may read on, holds still until the result is closed.
 func AssembleSmtpMessage(args *SmtpAssembleArgs) (*SmtpWireMessage, error) {
 	if args == nil || !smtpDkimDomainForm(args.HeaderFromDomain) || !smtpDkimDomainForm(args.MessageIdDomain) {
 		return nil, fmt.Errorf("%w: a domain outside its form", ErrSmtpAssemble)
@@ -724,16 +528,27 @@ func AssembleSmtpMessage(args *SmtpAssembleArgs) (*SmtpWireMessage, error) {
 	if settings == nil {
 		settings = DefaultSmtpSenderSettings()
 	}
-	normalized, err := smtpNormalizeLines(args.Message)
+	source := args.Source
+	if source == nil {
+		source = bytes.NewReader(bytes.Clone(args.Message))
+	}
+	// the header block alone held, the body read on at offsets from where it starts
+	header, bodyAt, err := smtpSourceHeader(source)
 	if err != nil {
 		return nil, err
 	}
-	header, body := smtpSplitMessage(normalized)
 	parsed, err := smtpParseFields(header)
 	if err != nil {
 		return nil, err
 	}
-	wire := &SmtpWireMessage{headerFromDomain: args.HeaderFromDomain, flags: args.Flags}
+	blobs := newSmtpWireBlobs(args.Store, args.Budget)
+	assembled := false
+	defer func() {
+		if !assembled {
+			blobs.close()
+		}
+	}()
+	wire := &SmtpWireMessage{headerFromDomain: args.HeaderFromDomain, flags: args.Flags, blobs: blobs}
 	bulk := args.Flags&SmtpFlagBulk != 0
 	var fields []*smtpWireField
 	var fromCount, messageIdCount, dateCount, unsubscribeCount int
@@ -802,12 +617,26 @@ func AssembleSmtpMessage(args *SmtpAssembleArgs) (*SmtpWireMessage, error) {
 		}
 		fields = append(fields, &smtpWireField{name: "List-Unsubscribe-Post", value: "List-Unsubscribe=One-Click"})
 	}
-	fields, body, err = smtpWireEntity(fields, body, true, 0)
+	// the body's lines made CRLF, in a blob only where it holds a bare LF, then made 7-bit entity by entity
+	var body BlobSource = mailSourceFrom(source, bodyAt)
+	bareLf, err := smtpSourceBareLf(body)
 	if err != nil {
 		return nil, err
 	}
-	if 0 < len(body) && !bytes.HasSuffix(body, []byte("\r\n")) {
-		body = append(body, '\r', '\n')
+	if bareLf {
+		raw := body
+		if body, err = blobs.write(func(out io.Writer) error { return smtpWriteNormalized(out, raw) }); err != nil {
+			return nil, err
+		}
+	}
+	fields, body, err = blobs.entity(fields, body, true, 0)
+	if err != nil {
+		return nil, err
+	}
+	if endsCrlf, err := smtpSourceEndsCrlf(body); err != nil {
+		return nil, err
+	} else if 0 < body.Size() && !endsCrlf {
+		body = BlobConcat(body, bytes.NewReader([]byte("\r\n")))
 	}
 	for _, field := range fields {
 		if smtpHeaderValueNeedsEncoding(field.value) {
@@ -833,17 +662,22 @@ func AssembleSmtpMessage(args *SmtpAssembleArgs) (*SmtpWireMessage, error) {
 		}
 	}
 	wire.body = body
+	// bh= and DATA's stuffing counted once, from the body as it will go
+	if wire.bodyHash, wire.bodyDotLines, err = smtpBodyDigest(body); err != nil {
+		return nil, err
+	}
 	// every length is fixed now, issued values and signatures included
-	message, headByteCount, err := wire.render(smtpDkimPlaceholderValues(), nil)
+	headerBlock, headByteCount, err := wire.render(smtpDkimPlaceholderValues(), nil)
 	if err != nil {
 		return nil, err
 	}
-	if headerEnd := bytes.Index(message, []byte("\r\n\r\n")) + 4; settings.HeaderBlockMaxByteCount < headerEnd {
+	if headerEnd := len(headerBlock); settings.HeaderBlockMaxByteCount < headerEnd {
 		return nil, fmt.Errorf("%w: a %d-octet header block passes %d", ErrSmtpAssemble, headerEnd, settings.HeaderBlockMaxByteCount)
 	}
 	if settings.HeaderHeadMaxByteCount < headByteCount {
 		return nil, fmt.Errorf("%w: the single fields and the fixed signature's first line take %d octets, past %d, with a %d-octet From display name",
 			ErrSmtpAssemble, headByteCount, settings.HeaderHeadMaxByteCount, fromPhraseByteCount)
 	}
+	assembled = true
 	return wire, nil
 }
