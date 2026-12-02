@@ -47,6 +47,10 @@ barrier approval.notice.after record_approval_notice.go
 barrier approval.notice.before record_approval_notice.go
 barrier attest_collateral.keep.after attest_collateral.go
 barrier attest_collateral.keep.before attest_collateral.go
+barrier attest_pass_cache.keep.after attest_pass_cache.go
+barrier attest_pass_cache.keep.before attest_pass_cache.go
+barrier attest_pass_cache.take.after attest_pass_cache.go
+barrier attest_pass_cache.take.before attest_pass_cache.go
 barrier attest_policy_store.commit.after attest_policy_store.go
 barrier attest_policy_store.commit.before attest_policy_store.go
 barrier attest_policy_store.seen.after attest_policy_store.go
@@ -788,6 +792,8 @@ barrier oauth_egress_direct.dial.after oauth_egress_direct.go
 barrier oauth_egress_direct.dial.before oauth_egress_direct.go
 barrier oauth_seal.write.after oauth_seal_ask.go
 barrier oauth_seal.write.before oauth_seal_ask.go
+barrier oauth_strict.attempt.after oauth_strict.go
+barrier oauth_strict.present.before oauth_strict.go
 barrier posture.commit.after device/posture_apply.go
 barrier posture.commit.before device/posture_apply.go
 barrier posture.floor.after device/posture_apply.go
@@ -1149,9 +1155,16 @@ secret compute_promo_hash_key controller/compute_payer.go
 secret computeservice.provider_credentials computeservice/provider_registry.go
 secret computeservice.settlement_epoch_key computeservice/broker_btauth.go
 secret computeservice.settlement_key computeservice/broker_btauth.go
+secret connect_access_token oauth_exchange.go
+secret connect_access_token oauth_flow.go
+secret connect_access_token oauth_here.go
+secret connect_code oauth_flow.go
 secret connect_identity_seed identity_connect.go
 secret connect_identity_seed sidecar_new_connect.go
+secret connect_pkce_verifier oauth_flow.go
+secret connect_refresh_token oauth_exchange.go
 secret connect_sequence_tls_key sidecar_new_connect.go
+secret connection_credential oauth_flow.go
 secret connection_credential oauth_store.go
 secret delegation_reader_seed config_authkey.go
 secret delegation_reader_seed identity_admission.go
