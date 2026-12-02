@@ -427,8 +427,8 @@ func TestScreenNameNeverUnlocksUrnetworksOwnNames(t *testing.T) {
 			}
 		}
 	}
-	if sealedCount != 5 {
-		t.Fatalf("%d of URnetwork's names, want §12.5's five", sealedCount)
+	if sealedCount != 6 {
+		t.Fatalf("%d of URnetwork's names, want §12.5's six", sealedCount)
 	}
 }
 
