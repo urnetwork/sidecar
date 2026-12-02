@@ -2,10 +2,10 @@
  {
   "num": 1,
   "code": "CTX",
-  "words": 5620,
+  "words": 5622,
   "code_words": 52,
   "ceiling": 2200,
-  "over": 3420,
+  "over": 3422,
   "over_pct": 155.5
  },
  {
@@ -29,20 +29,20 @@
  {
   "num": 4,
   "code": "REPO",
-  "words": 11711,
+  "words": 11714,
   "code_words": 3084,
   "ceiling": 2800,
-  "over": 8911,
-  "over_pct": 318.2
+  "over": 8914,
+  "over_pct": 318.4
  },
  {
   "num": 5,
   "code": "CORE",
-  "words": 15951,
+  "words": 15952,
   "code_words": 10205,
   "ceiling": 3500,
-  "over": 12451,
-  "over_pct": 355.7
+  "over": 12452,
+  "over_pct": 355.8
  },
  {
   "num": 6,
@@ -101,11 +101,11 @@
  {
   "num": 12,
   "code": "DNS",
-  "words": 9655,
-  "code_words": 3067,
+  "words": 9672,
+  "code_words": 3068,
   "ceiling": 3000,
-  "over": 6655,
-  "over_pct": 221.8
+  "over": 6672,
+  "over_pct": 222.4
  },
  {
   "num": 13,
@@ -155,11 +155,11 @@
  {
   "num": 18,
   "code": "SDK",
-  "words": 18785,
+  "words": 18795,
   "code_words": 16983,
   "ceiling": 3000,
-  "over": 15785,
-  "over_pct": 526.2
+  "over": 15795,
+  "over_pct": 526.5
  },
  {
   "num": 19,
@@ -200,10 +200,10 @@
  {
   "num": 23,
   "code": "PHASE",
-  "words": 10928,
+  "words": 10931,
   "code_words": 1538,
   "ceiling": 2500,
-  "over": 8428,
-  "over_pct": 337.1
+  "over": 8431,
+  "over_pct": 337.2
  }
 ]

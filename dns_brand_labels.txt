@@ -11,6 +11,7 @@ ur
 urnetwork
 bringyour
 recurd
+sidecar
 burner
 
 # a seed of the brands public phishing reports name most often, for the curated list §12.5 asks for

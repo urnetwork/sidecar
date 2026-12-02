@@ -16,6 +16,7 @@ ur
 urnetwork
 bringyour
 recurd
+sidecar
 burner
 
 # the seed

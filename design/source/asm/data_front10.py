@@ -3451,3 +3451,54 @@ for _n, _note in [
     _i = [r[0] for r in INDEX].index(_n)
     assert _note not in INDEX[_i][2], _n
     INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+
+# Owner decision 818's fifth statement and 820's second and third (2026-12-01): `sidecar` joins `recurd` among the
+# reserved labels, and every ur.io/recurd/ path moves to ur.io/app/, the record log's origin among them, after the
+# owner corrected ur.io/sidecar/ to ur.io/app/. The decisions by number keep 15's and 223's own words, with a note.
+_i = [r[0] for r in INDEX].index(818)
+_a = "the product recURd is named sidecar, and recurd.dev is deprecated."
+assert INDEX[_i][2].count(_a) == 1, '818 moved'
+INDEX[_i] = (818, INDEX[_i][1], INDEX[_i][2].replace(_a, "the product recURd is named sidecar, both names "
+                                                      "reserved, and recurd.dev is deprecated."))
+_i = [r[0] for r in INDEX].index(820)
+INDEX[_i] = (820, "recurd.dev and ur.network's root redirect to ur.io/app; ur.io/recurd/ moves to ur.io/app/",
+             "recurd.dev, deprecated, and the apex of ur.network redirect to https://ur.io/app, the web app, and every "
+             "ur.io/recurd/ path, the record log's origin among them, moves to ur.io/app/.")
+for _n, _a, _b in [
+        (15, " Amended by @@OD:820@@: recurd.dev redirects to https://ur.io/app.",
+         " Amended by @@OD:820@@: recurd.dev redirects to https://ur.io/app, and ur.io/recurd's paths move to ur.io/app/."),
+        (223, None, " Amended by @@OD:820@@: the page is ur.io/app."),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    if _a is None:
+        assert _b not in INDEX[_i][2], _n
+        INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _b)
+    else:
+        assert INDEX[_i][2].count(_a) == 1, _n
+        INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2].replace(_a, _b))
+for _a, _b in [
+        ("and name the product sidecar, deprecating recURd (818). ",
+         "name the product sidecar, deprecating recURd, and keep both names reserved as labels (818). "),
+        ("Its last statement sends recurd.dev and ur.network's root to https://ur.io/app (820); number 819 is kept "
+         "for a later fold. ",
+         "Its last statements send recurd.dev and ur.network's root to https://ur.io/app and move every ur.io/recurd/ "
+         "path, the record log's origin among them, to ur.io/app/ (820); number 819 is kept for a later fold. "),
+]:
+    assert DECISIONS_INTRO.count(_a) == 1, _a
+    DECISIONS_INTRO = DECISIONS_INTRO.replace(_a, _b)
+_a = "and 820, recurd.dev and the root redirecting to ur.io/app. "
+assert STATUS.count(_a) == 1, 'status moved'
+STATUS = STATUS.replace(_a, "and 820, recurd.dev and the root redirecting to ur.io/app, and ur.io/recurd/ moving to "
+                        "ur.io/app/. ")
+_a = ("ur.io is the web; the sidecar product runs at ur.io/recurd, and recurd.dev, deprecated by @@OD:818@@, redirects to "
+      "https://ur.io/app (@@OD:15@@ and @@OD:820@@).")
+assert HOW.count(_a) == 1, _a
+HOW = HOW.replace(_a, "ur.io is the web; the sidecar product runs at ur.io/app, where recurd.dev, deprecated by "
+                      "@@OD:818@@, redirects (@@OD:15@@ and @@OD:820@@).")
+_i = [r[0] for r in X_ROWS].index('X17')
+_a = ('ur.io/recurd on the main bringyour.com services, with no dedicated keys; recurd.dev, deprecated by @@OD:818@@, '
+      'redirects to https://ur.io/app (§12.4; @@OD:15@@, @@OD:108@@ and @@OD:820@@).')
+assert X_ROWS[_i][2] == _a, X_ROWS[_i][2]
+X_ROWS[_i] = (X_ROWS[_i][0], X_ROWS[_i][1],
+              'ur.io/app on the main bringyour.com services, with no dedicated keys; recurd.dev, deprecated by '
+              '@@OD:818@@, redirects there (§12.4; @@OD:15@@, @@OD:108@@ and @@OD:820@@).', *X_ROWS[_i][3:])

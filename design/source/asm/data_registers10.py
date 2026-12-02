@@ -612,3 +612,9 @@ for _k, _row in [
 _a = 'recurd.dev, deprecated, redirects; no dedicated keys.'
 assert Q['Q-DNS-3'][1].count(_a) == 1, 'Q-DNS-3 row moved'
 Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], Q['Q-DNS-3'][1].replace(_a, 'recurd.dev, deprecated, redirects to ur.io/app; no dedicated keys.'))
+
+# Owner decision 820's second and third statements (2026-12-01): the page is ur.io/app, where recurd.dev redirects.
+_a = 'ur.io/recurd on the main bringyour.com services; recurd.dev, deprecated, redirects to ur.io/app; no dedicated keys.'
+assert Q['Q-DNS-3'][1] == _a, Q['Q-DNS-3'][1]
+Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], 'ur.io/app on the main bringyour.com services; recurd.dev, deprecated, redirects there; '
+                'no dedicated keys.')

@@ -62,7 +62,7 @@ Consumers (PLAN.md:5-31; D-CTX-1):
 | Consumer | Runtime | Needs |
 |---|---|---|
 | The sidecar product, named recURd until owner decision 818: `ur` CLI and stdio MCP beside a harness (PLAN.md:17-20) | Go binary | every service |
-| The sidecar product: ur.io/recurd and the team console (TM:7; RA:710-718; owner decision 15) | browser sidecar (Q-CTX-2) | team, policy and record reads |
+| The sidecar product: ur.io/app and the team console (TM:7; RA:710-718; owner decisions 15 and 820) | browser sidecar (Q-CTX-2) | team, policy and record reads |
 | The sidecar product: phone tab (MM:416) | sdk | record reads, agent chat |
 | Burner email: app tab, password manager (MM:463-668; UI:66-85) | sdk | mail, evs |
 | Burner email: ur.io quick tools (UI:159-165) | browser sidecar | mail, evs |

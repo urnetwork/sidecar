@@ -186,7 +186,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** Web code transparency, named in §2.19's Later row. It would let a visitor check that the page code a server gave them is the published code. It has no D- item, task or FS row.
 - **Why.** DESIGN.md gives no reason beyond the Later row. Owner decision 76 (Q-TRUST-4) accepts served code now, labeled as such.
-- **Launch instead.** Web pages decrypt with served code, and say so: ur.io/recurd and the team console are labeled as served code (§2.8's EX7), and their page Worker runs in its own key origin, read-only (§18.8).
+- **Launch instead.** Web pages decrypt with served code, and say so: ur.io/app and the team console are labeled as served code (§2.8's EX7), and their page Worker runs in its own key origin, read-only (§18.8).
 - **Lost.** A visitor cannot tell altered page script from the published script. §18.8's disclosed row names who could alter it: the server, Cloudflare's page scripts, an XSS.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
@@ -245,7 +245,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Lost.** `apt upgrade` and `dnf upgrade` never reach `ur`, so no update arrives on a Linux host without someone acting.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** The owner's answer to Q-REPO-6. Option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/recurd.
+- **To bring back.** The owner's answer to Q-REPO-6. Option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
 
 <a id="repo-v1"></a>
 ### §4's v1 set
@@ -1401,7 +1401,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** §18.17's v1 rows. At M6 (RS2): `GetDiscovery` in the desktop apps beside `ur daemon` (owner decision 778); the team console on the page Worker, with the directory's read-only views; the `sdk.Sidecar` shell with `SignEdgeLogin`; the directory's seams. At M10 (owner decision 169): the search policy and targets, `SidecarSearch`, windows on app hosts and remote search's requester side; the page Worker's search; `Write`'s versioning argument, the drop calls and `History`'s states (owner decisions 173, 183).
 - **Why.** Team ships at M6 and format 2 with search at M10.
-- **Launch instead.** v0: CLI hosts through M1-M4, the ur.io/recurd page at M4 (RS1), app hosts at M8 (BS1).
+- **Launch instead.** v0: CLI hosts through M1-M4, the ur.io/app page at M4 (RS1), app hosts at M8 (BS1).
 - **Lost.** Until M6: the team console. Until M10: search and drops in the SDK.
 - **Dark in code.** Built in the same run on the `sidecar` branches; the `sdk.Sidecar` shell lands dark at M6.
 - **Held.** Nothing.

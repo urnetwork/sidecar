@@ -1132,7 +1132,7 @@ The tree needs no separate store. A `checkpoint` body lists its batch's leaves, 
 
 ```proto
 message LogSettingsBody {                   // log_settings
-  string origin = 1;                        // ur.io/recurd/log/<log_id hex>: a name, never dialed
+  string origin = 1;                        // ur.io/app/log/<log_id hex>: a name, never dialed
   bytes checkpointer_sidecar_id = 2;        // a device with rw on the log: an admin's device or indexer
   bytes note_public_key = 3;                // its Ed25519 log key, 32 B
   uint32 interval_seconds = 4;              // 3,600 by default; 300 to 86,400; 0 turns the log off
@@ -1739,7 +1739,7 @@ root, size 2       d9265ea843135249bf15b04a94e0b0da3ebafafbd8eeb9f48de671d8c55fa
 root, size 3       5f1c3a8b1cd491c2acf4d7ca5c92689efe2d470a7bb33653131cc28f9458768d
 inclusion          index 1 at size 3: leaf("h0"), then leaf("h2")
 consistency        size 2 to size 3: leaf("h2")
-note text          ur.io/recurd/log/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+note text          ur.io/app/log/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
                    3
                    Xxw6ixzUkcKs9NfKXJJonv4tRwp7szZTExzCj5RYdo0=
 tool action_id     run_id = 16 bytes of 0x77; tool_use_id = "toolu_01"
