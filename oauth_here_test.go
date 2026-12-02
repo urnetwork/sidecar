@@ -200,3 +200,102 @@ func TestUseHereAndroidSubjectChecked(t *testing.T) {
 		t.Fatalf("a phone with no such account: %v", err)
 	}
 }
+
+// A Google connection made on an Android phone (§25.5's Android row): AuthorizationClient gives the phone an access
+// token for the account the person picks, the account's sub and email are read from userinfo, and the record is saved
+// with no token and the exit the userinfo read left by. Begin's redirect flow is not Google's on Android, a phone with no
+// host to reach AuthorizationClient cannot connect, and Microsoft's sign-in on the phone takes its App Link, or its
+// private-use scheme where the host has no verified Auth Tab.
+func TestConnectAndroidGoogleFromUserinfo(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	ctx := testConnectContext(t)
+	phone := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid,
+		Authorizer: &testConnectAuthorizer{connect: connect, user: testConnectUser}})
+	result, err := phone.Connector.ConnectAndroid(ctx, &sidecar.ConnectAndroidArgs{Origin: sidecar.SidecarActConfirmed, Service: "google",
+		Features: []string{"calendar"}, Label: "phone"})
+	if err != nil {
+		t.Fatalf("connecting on the phone: %v", err)
+	}
+	user, _ := connect.google.User(testConnectUser)
+	connection := connect.world.Connection(result.Entry.RepoId)
+	if len(connection.Tokens) != 0 || connection.Subject != user.Subject || connection.Account.Name != user.Email || connection.Exit == nil {
+		t.Fatalf("the phone's record: %+v %+v %s", connection.Tokens, connection.Account, connection.Subject)
+	}
+	if !connection.Feature("calendar").On || result.Event.Kind != sidecar.ConnectionEventMade {
+		t.Fatalf("the phone's feature %+v and event %s", connection.Feature("calendar"), result.Event.Kind)
+	}
+	if count := testConnectUserinfoCount(connect.google); count != 1 {
+		t.Fatalf("userinfo read %d times", count)
+	}
+	if _, err := phone.Connector.Begin(ctx, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "google", Features: []string{"calendar"},
+		Label: "other"}); !errors.Is(err, sidecar.ErrConnectRefused) {
+		t.Fatalf("a redirect flow for Google on Android: %v", err)
+	}
+	bare := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid})
+	if _, err := bare.Connector.ConnectAndroid(ctx, &sidecar.ConnectAndroidArgs{Origin: sidecar.SidecarActConfirmed, Service: "google",
+		Features: []string{"calendar"}}); !errors.Is(err, sidecar.ErrConnectRefused) {
+		t.Fatalf("a phone with no AuthorizationClient host: %v", err)
+	}
+	desktop := connect.world.Device(nil)
+	if _, err := desktop.Connector.ConnectAndroid(ctx, &sidecar.ConnectAndroidArgs{Origin: sidecar.SidecarActConfirmed, Service: "google",
+		Features: []string{"calendar"}}); !errors.Is(err, sidecar.ErrConnectRefused) {
+		t.Fatalf("AuthorizationClient asked on a desktop: %v", err)
+	}
+	for _, scheme := range []bool{false, true} {
+		label := "app-link"
+		if scheme {
+			label = "scheme"
+		}
+		flow, err := phone.Connector.Begin(ctx, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft", Features: []string{"calendar"},
+			Label: label, AndroidScheme: scheme})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "https://oauth.ur.example/cb/microsoft"
+		if scheme {
+			want = "example.urnetwork.android:/cb/microsoft"
+		}
+		if flow.RedirectUri() != want || flow.Loopback() != nil {
+			t.Fatalf("Microsoft's redirect on the phone: %s", flow.RedirectUri())
+		}
+		redirect, err := connect.microsoft.SignIn(ctx, flow.AuthorizationUrl(), &computetest.FakeOauthConsent{User: testConnectUser})
+		if err != nil || redirect.Url == "" {
+			t.Fatalf("Microsoft's sign-in on the phone: %+v %v", redirect, err)
+		}
+		if !scheme {
+			if _, err := flow.Complete(ctx, redirect.Url); err != nil {
+				t.Fatalf("the App Link's callback: %v", err)
+			}
+		}
+		flow.Close()
+	}
+}
+
+// A tool's call on an Android phone that meets Google's consent asks the person, whose Use on this device answers it
+// while the call waits, and the call goes on with a token: the person's act takes nothing the waiting call holds.
+func TestUseHereAndroidAnswersAToolsAsk(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	phone := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid,
+		Authorizer: &testConnectAuthorizer{connect: connect, user: testConnectUser}})
+	ctx := testConnectContext(t)
+	repoId := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	asked := 0
+	ask := func(askCtx context.Context, request *sidecar.HarnessUiRequest) (*sidecar.HarnessUiResponse, error) {
+		asked += 1
+		used, err := phone.Client.UseHere(askCtx, &sidecar.ConnectionUseHereArgs{Origin: sidecar.SidecarActConfirmed, RepoId: repoId})
+		if err != nil {
+			return nil, err
+		}
+		confirmed := used.Usable
+		return &sidecar.HarnessUiResponse{Id: request.Id, Confirmed: &confirmed}, nil
+	}
+	access, err := phone.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId, Ask: ask})
+	if err != nil {
+		t.Fatalf("a tool's call answered by Use on this device: %v", err)
+	}
+	access.Clear()
+	if asked != 1 {
+		t.Fatalf("the person was asked %d times", asked)
+	}
+}

@@ -78,11 +78,8 @@ func (self *ConnectionClient) UseHere(ctx context.Context, args *ConnectionUseHe
 	if err := connectionUsable(entry.Connection); err != nil {
 		return nil, err
 	}
-	release, err := self.acquire(ctx, args.RepoId)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
+	// no refresh slot: an Android phone keeps no refresh token to serialize, and a tool's call that holds the slot may
+	// be waiting on this very act (askHere)
 	access, err := self.androidToken(ctx, &ConnectionTokenArgs{RepoId: args.RepoId}, entry, definition, android, true, true)
 	if err != nil {
 		return nil, err
@@ -119,11 +116,11 @@ func (self *ConnectionClient) androidToken(ctx context.Context, args *Connection
 	}
 	authorization, err := authorizer.Authorize(ctx, request)
 	if !interactive && (errors.Is(err, ErrConnectConsentRequired) || errors.Is(err, ErrConnectAccountMissing) || errors.Is(err, ErrConnectDeclined)) {
-		// the person's act is needed: asked where they are attached, and then AuthorizationClient again as theirs
+		// the person's act is needed: asked where they are attached, which makes the connection usable here (UseHere,
+		// the act that shows Google's consent), and then AuthorizationClient asked again, still without the person
 		if askErr := self.askHere(ctx, args, connection); askErr != nil {
 			return nil, askErr
 		}
-		request.Interactive = true
 		authorization, err = authorizer.Authorize(ctx, request)
 		if errors.Is(err, ErrConnectConsentRequired) || errors.Is(err, ErrConnectAccountMissing) || errors.Is(err, ErrConnectDeclined) {
 			return nil, connectionOnDeviceRefusal()
