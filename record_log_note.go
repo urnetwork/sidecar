@@ -35,7 +35,7 @@ import (
 
 // The note formats' values.
 const (
-	recordLogOriginPrefix = "ur.io/recurd/log/"
+	recordLogOriginPrefix = "ur.io/app/log/"
 	// c2sp.org/signed-note's signature types
 	RecordLogKeyTypeEd25519        = 0x01
 	RecordLogKeyTypeCosignatureV1  = 0x04

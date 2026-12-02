@@ -2,7 +2,7 @@
 // GenAI semantic conventions, which were still in development when this was written and are pinned again at M6's
 // entry.
 //
-// Every record carries recurd.* attributes: the entry, log, kind, writer, seq, source, tainted, action, leaf and
+// Every record carries sidecar.* attributes: the entry, log, kind, writer, seq, source, tainted, action, leaf and
 // state, and the body's fields recordExportSafeFields keeps, flattened by dots, the same set ocsf's unmapped carries,
 // so neither format carries an IP address the record holds (I-13). The run is gen_ai.conversation.id, the agent
 // gen_ai.agent.id and its label gen_ai.agent.name. context and model_call map model to gen_ai.request.model,
@@ -24,8 +24,8 @@ const (
 	recordOtelScopeVersion  = "1"
 	recordOtelSeverityInfo  = 9
 	recordOtelSeverityText  = "INFO"
-	recordOtelEventPrefix   = "recurd."
-	recordOtelAttributeStem = "recurd."
+	recordOtelEventPrefix   = "sidecar."
+	recordOtelAttributeStem = "sidecar."
 	recordOtelNanosPerMilli = 1000 * 1000
 )
 
@@ -92,17 +92,17 @@ func recordExportOtel(entry *RecordReadEntry, fields map[string]any, agentLabel 
 		kindName = kind.String()
 	}
 	attributes := map[string]any{
-		"recurd.entry":   recordExportHex(header.GetEntryId()),
-		"recurd.log":     recordExportHex(header.GetLogId()),
-		"recurd.kind":    kindName,
-		"recurd.kind_no": uint32(kind),
-		"recurd.writer":  recordExportHex(header.GetWriterSidecarId()),
-		"recurd.seq":     header.GetSeq(),
-		"recurd.source":  header.GetSource(),
-		"recurd.tainted": header.GetTainted(),
-		"recurd.action":  recordExportHex(header.GetActionId()),
-		"recurd.leaf":    recordExportHex(entry.Leaf[:]),
-		"recurd.state":   string(entry.State),
+		"sidecar.entry":   recordExportHex(header.GetEntryId()),
+		"sidecar.log":     recordExportHex(header.GetLogId()),
+		"sidecar.kind":    kindName,
+		"sidecar.kind_no": uint32(kind),
+		"sidecar.writer":  recordExportHex(header.GetWriterSidecarId()),
+		"sidecar.seq":     header.GetSeq(),
+		"sidecar.source":  header.GetSource(),
+		"sidecar.tainted": header.GetTainted(),
+		"sidecar.action":  recordExportHex(header.GetActionId()),
+		"sidecar.leaf":    recordExportHex(entry.Leaf[:]),
+		"sidecar.state":   string(entry.State),
 	}
 	safe := recordExportSafeFields(fields)
 	recordOtelFlatten(recordOtelAttributeStem+"body.", safe, attributes)

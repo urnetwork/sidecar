@@ -106,7 +106,7 @@ func TestHostListMatchesPublished(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("a Worker has no files: the native legs compare the published copy")
 	}
-	path := filepath.Join("..", "mmm", "ur.io", "astro", "public", "recurd", "hosts", "v1.json")
+	path := filepath.Join("..", "mmm", "ur.io", "astro", "public", "app", "hosts", "v1.json")
 	published, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		t.Skipf("no published copy at %s: SDK-M4-06 publishes it from mmm", path)
@@ -182,7 +182,7 @@ func TestEmbeddedHostListNamesTheSmtpProofKeysHost(t *testing.T) {
 		t.Errorf("the key set host needs %s on %d", entry.Requirement, entry.Tcp)
 	}
 	keysUrl := list.SmtpProofKeysUrl()
-	if keysUrl != "https://"+entry.Host+"/recurd/smtpproof/keys" {
+	if keysUrl != "https://"+entry.Host+"/app/smtpproof/keys" {
 		t.Errorf("the key sets' url is %q", keysUrl)
 	}
 	// ApplyServiceUrls needs no key set host: it fills no url of the settings
@@ -201,12 +201,12 @@ func TestSmtpProofKeysUrlComesFromTheList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if keysUrl := list.SmtpProofKeysUrl(); keysUrl != "https://keys.hosttest.example/recurd/smtpproof/keys" {
+	if keysUrl := list.SmtpProofKeysUrl(); keysUrl != "https://keys.hosttest.example/app/smtpproof/keys" {
 		t.Errorf("the key sets' url is %q", keysUrl)
 	}
 	// a key set's published files, by the layout the prover's fetch follows
 	id := sha256.Sum256([]byte("a synthetic keyset.json"))
-	if fileUrl := list.SmtpProofKeysUrl() + "/" + hex.EncodeToString(id[:]) + "/keyset.json"; !strings.HasPrefix(fileUrl, "https://keys.hosttest.example/recurd/smtpproof/keys/") || strings.Contains(strings.TrimPrefix(fileUrl, "https://"), "//") {
+	if fileUrl := list.SmtpProofKeysUrl() + "/" + hex.EncodeToString(id[:]) + "/keyset.json"; !strings.HasPrefix(fileUrl, "https://keys.hosttest.example/app/smtpproof/keys/") || strings.Contains(strings.TrimPrefix(fileUrl, "https://"), "//") {
 		t.Errorf("a key set file's url is %q", fileUrl)
 	}
 	settings := DefaultSidecarSettings()
@@ -225,7 +225,7 @@ func TestSmtpProofKeysUrlComesFromTheList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if keysUrl := onPort.SmtpProofKeysUrl(); keysUrl != "https://keys.hosttest.example:8443/recurd/smtpproof/keys" {
+	if keysUrl := onPort.SmtpProofKeysUrl(); keysUrl != "https://keys.hosttest.example:8443/app/smtpproof/keys" {
 		t.Errorf("the key sets' url on a port is %q", keysUrl)
 	}
 

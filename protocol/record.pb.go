@@ -6028,7 +6028,7 @@ func (x *LedgerScopeBody) GetKinds() []uint32 {
 // RECORD.md section 10.1: the verifiable log's settings and checkpoints (M6).
 type LogSettingsBody struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Origin                string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`                                                              // ur.io/recurd/log/<log_id hex>: a name, never dialed
+	Origin                string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`                                                              // ur.io/app/log/<log_id hex>: a name, never dialed
 	CheckpointerSidecarId []byte                 `protobuf:"bytes,2,opt,name=checkpointer_sidecar_id,json=checkpointerSidecarId,proto3" json:"checkpointer_sidecar_id,omitempty"` // a device with rw on the log: an admin's device or indexer
 	NotePublicKey         []byte                 `protobuf:"bytes,3,opt,name=note_public_key,json=notePublicKey,proto3" json:"note_public_key,omitempty"`                         // its Ed25519 log key, 32 B
 	IntervalSeconds       uint32                 `protobuf:"varint,4,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`                    // 3,600 by default; 300 to 86,400; 0 turns the log off

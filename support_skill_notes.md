@@ -126,8 +126,8 @@ Waiting on others (each failing closed meanwhile):
 - CACL-M12-02: version 5's render, kind 27's card among it (§28.8's card: who reads it first, the whole text escaped,
   the item and its status, the bundle's manifest, each file whole, the run's taint and marks); until it lands a render
   shows field 80 as unshown and a kind-27 request takes no approval, so an outward message waits.
-- SKILL (SKILL-M11-05, -M11-06): inbox notices and wakes for an agent whose run is closed, and `ur install-harness`
-  writing the skill beside recurd's.
+- SKILL (SKILL-M11-05, -M11-06): inbox notices and wakes for an agent whose run is closed, and `ur install`
+  writing the skill beside the sidecar skill.
 - CACL (§16.4's compute block): the network's `support` settings; until then the block's defaults.
 - FB's feedback service: the `support` topic's publisher, which calls `NewSupportClientHint` and `Push.HintSidecars`
   for each of the member's sidecars when the conversation gains an event (below); until then nothing hints the topic,
@@ -153,7 +153,7 @@ Readings:
 - **The hint's bytes.** §28.9 gives `{product, entry, seq}` with no MessageType or numbers: the draft builds the
   question's recommendation, a message numbered in the order written under a new `SUPPORT_HINT` at §16's service byte,
   off the forwarding leg (`support-push-topic-hint-bytes`, until the owner answers).
-- **What the device reads of a hint.** Only its product: a hint on recURd's thread asks nothing of this client; any
+- **What the device reads of a hint.** Only its product: a hint on the sidecar product's thread asks nothing of this client; any
   other notice of the topic, a hint whose bytes a resident dropped or that does not decode included, wakes the loop,
   since a hint is a prompt and the read is the service's answer.
 - **A raised clock.** Appendix D calls `support` a clock topic; the feedback service's instances may append a member's

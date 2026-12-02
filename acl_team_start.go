@@ -4,7 +4,7 @@
 //
 //	start        D-ACL-2 makes a tier's defaults a starting document. Team's, acl_team_start.hujson, holds §8.5's
 //	             grant 1 with plan-ACL-team-grant1-src's src and its via, autogroup:self, so a member's devices route
-//	             through each other as well as dial each other (owner decision 344), R-ACL-3's tag:recurd default,
+//	             through each other as well as dial each other (owner decision 344), R-ACL-3's tag:sidecar default,
 //	             owned by every member so a member's agents may carry it, and the implicit document's last rule, the
 //	             team directory's reach requests with autogroup:dst-owner. The first Owner's device saves it as the
 //	             network's first document through AclSave (acl_save.go's SaveAclTeamStart), so has_document holds

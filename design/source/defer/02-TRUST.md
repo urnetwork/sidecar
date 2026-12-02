@@ -22,7 +22,7 @@ Stage: Later
 Stage: Later
 - **Deferred:** Web code transparency, named in §2.19's Later row. It would let a visitor check that the page code a server gave them is the published code. It has no D- item, task or FS row.
 - **Why:** DESIGN.md gives no reason beyond the Later row. Owner decision 76 (Q-TRUST-4) accepts served code now, labeled as such.
-- **Launch instead:** Web pages decrypt with served code, and say so: ur.io/recurd and the team console are labeled as served code (§2.8's EX7), and their page Worker runs in its own key origin, read-only (§18.8).
+- **Launch instead:** Web pages decrypt with served code, and say so: ur.io/app and the team console are labeled as served code (§2.8's EX7), and their page Worker runs in its own key origin, read-only (§18.8).
 - **Lost:** A visitor cannot tell altered page script from the published script. §18.8's disclosed row names who could alter it: the server, Cloudflare's page scripts, an XSS.
 - **Dark in code:** Nothing is built.
 - **Held:** Nothing: no task or track waits on it.

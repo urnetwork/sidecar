@@ -1,6 +1,6 @@
 # DESIGN.md writing conventions (shared by every section writer)
 
-The document being written is `/Users/brien/urnetwork/sidecar/DESIGN.md`: the technical design of the **sidecar infrastructure**, which underlies the **recURd** product (the private record of agent work) and the **burner email** product (consumer, in the URnetwork apps). It starts from the owner's `/Users/brien/urnetwork/sidecar/PLAN.md`. Nothing is implemented. The owner's goal is to settle **every architecture and design question before implementation**. Peer reviewers will read this document before any code is written. A section that hides an unresolved question has failed. A section that states a crisp question, with options and a recommendation, has succeeded.
+The document being written is `/Users/brien/urnetwork/sidecar/DESIGN.md`: the technical design of the **sidecar infrastructure**, which underlies the **sidecar** product (the private record of agent work, named recURd until owner decision 818) and the **burner email** product (consumer, in the URnetwork apps). It starts from the owner's `/Users/brien/urnetwork/sidecar/PLAN.md`. Nothing is implemented. The owner's goal is to settle **every architecture and design question before implementation**. Peer reviewers will read this document before any code is written. A section that hides an unresolved question has failed. A section that states a crisp question, with options and a recommendation, has succeeded.
 
 ## 0. OWNER DIRECTIVE (2026-11-03, overrides PLAN.md where they conflict): end-to-end encryption is a must
 
@@ -40,7 +40,7 @@ This is binding on every section. It is a requirement, not an open question. Con
      cli/main.go   # cli that speaks stdio mcp by default
    ```
 6. Scope. The apps are out of scope ("This plan does not include the apps"). The apps use the sidecar directly, and the extension runs it in the background as a web worker. Design the seams they use, not their UI.
-7. Product facts: recURd is not tokenized, and it uses the URnetwork network for worldwide reach.
+7. Product facts: the sidecar product is not tokenized, and it uses the URnetwork network for worldwide reach.
 8. PLAN.md statements are **requirements by default**. If you find a technical problem with one, keep the PLAN position visible and explain the problem with evidence. Propose the alternative as an open question for the owner. Never silently override PLAN.md, and never silently drop a PLAN.md item in your scope.
 
 ## 2. Section template (use these subsections, in this order; omit one only if truly empty)
@@ -88,7 +88,7 @@ This is binding on every section. It is a requirement, not an open question. Con
 | New server services (logical names; §19 maps them to warp service blocks) | `evs` (storage: git over https, head API), `gkm` (group keys / MLS delivery service), `sockets` (abstract socket registry and scheduler), `dns` (authoritative DNS for ur.network), `tlsedge` (public TLS edge), `smtpedge` (outbound SMTP edge). Inbound mail ingress and certificate issuance are named by §15 and §13; the defaults are `mxedge` and `certs`, unless they fold into another service |
 | Existing server services | `api`, `connect`, `taskworker`, `proxy`, `gossip`, `alt`, `mcp`, `monitor` (per connect/CODESTYLE.md) |
 | Tiers | Community, Pro, Team (PLAN.md pricing notes) |
-| Products | recURd (always styled this way), burner email, URnetwork apps |
+| Products | sidecar (the product named recURd until owner decision 818 deprecated that name), burner email, URnetwork apps |
 | The subprotocol | "the sidecar subprotocol". §6 assigns its id(s), envelope, and message catalog |
 
 ## 5. Style

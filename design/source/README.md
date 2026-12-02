@@ -7,7 +7,7 @@
 | Path | What it is |
 |---|---|
 | `sections/01-CTX.md` … `sections/23-PHASE.md` | DESIGN.md §1-§23, one file per section. The build copies them verbatim, adding only links. |
-| `owner/DECISIONS.md` | The owner's record, entries 1-817. Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
+| `owner/DECISIONS.md` | The owner's record, entries 1-820, 819 folded after 820 in its numeric place. Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
 | `owner/APPLY.md` | The rules for applying the owner's decisions: precedence (§1), supersession, where two decisions disagree (§2), notation (§3), editing rules (§4), and the follow-up decisions 112-136 with the sections each binds (§6-§8). |
 | `CONVENTIONS.md` | The writing conventions every section follows: the owner directive (§0), the owner rules (§1), the section template (§2) and the X registry (§7), which DESIGN.md's X1-X20 table replaced. |
 | `OUTLINE.md` | The original outline: section codes, scope boundaries, and the word budgets that G0's density rule replaced on 2026-11-04. |
@@ -39,7 +39,7 @@ It needs only `python3`; it was built and checked with Python 3.13. The steps, a
 |---|---|
 | Status line, owner directive, owner rules, branch policy, how to review, owner decisions by number | `asm/data_front10.py` |
 | Appendix A (decisions) and Appendix B (questions) | the sections' D- and Q- items, with summaries from `asm/data_registers10.py`, `v10reg.json` and `v10/qstatus_final.json` |
-| Appendix C (glossary) | `asm/data_glossary10.py` and `v10glossary.json`. The cap is 5,831 words: 5,250, raised by the 522 words owner decisions 816 and 817's terms need and the 59 more, net, that 816's last round's need. |
+| Appendix C (glossary) | `asm/data_glossary10.py` and `v10glossary.json`. The cap is 5,839 words: 5,250, raised by the 522 words owner decisions 816 and 817's terms need, the 59 more, net, that 816's last round's need, and the 8 that owner decision 818's renaming of recURd needs. |
 | Appendices D-H | `asm/data_appx10.py` and the section text |
 
 The data files are layered. Each `data_*N.py` loads its predecessor with `runpy` and patches it: `data_front10.py` loads `data_front9.py`, back to `data_front3.py`, and the registers, glossary and appendices go the same way. Change the top layer (the `*10` files), or add an `*11` layer that loads them. Comments in the scripts cite working files from the design sessions (the reconcilers' orders, `peer/`, `review/`, `snap/`), which were not imported; they are history.
@@ -48,7 +48,7 @@ The data files are layered. Each `data_*N.py` loads its predecessor with `runpy`
 
 1. Add entry N to `owner/DECISIONS.md`: the question, the answer, its cost, the options not taken, and what raised it.
 2. In `asm/data_front10.py`, append `(N, "<what it settles>", "<one line>")` to `INDEX`, add `DATES[N]`, and raise the `assert` to `list(range(1, N + 1))`. Update `STATUS` and `DECISIONS_INTRO` where they name a range. `@@OD:k@@` writes a link to decision k.
-3. Set `MAXD = N` in `asm/assemble10.py` and `asm/cites10.py`.
+3. Set `MAXD = N` in `asm/assemble10.py` and `asm/cites10.py`. A number kept for a later fold goes in `RESERVED` there and in `asm/validate10.py`, and leaves it when its entry lands: 819 was kept so from owner decision 820's landing until its own (2026-12-01); none is kept now.
 4. In `asm/validate10.py`, raise both `list(range(1, N))` checks, `owner_record` and `decision_rows`, to `N + 1`, and add N's date to `LATE_DATES`, which `dates_ok` reads from 198 on, since the build's answers are numbered as they are folded and a later number can carry an earlier day (2026-11-06's bulk acceptance). A day no earlier entry has also needs `decision_rows`' date pattern, as 2026-11-10 was added for decision 198.
 5. In the sections, mark the question "**Decided by owner YYYY-MM-DD (owner decision N):**", or "**Amended by owner …**" for a change to an earlier answer; `assemble10.py`'s `DECIDED` and `AMENDED` patterns read the date from that mark for Appendix B's status cell. Cite "owner decision N" in every section that implements it: the validator fails any decision that no section cites. That is D-ARCH-4's assembly check, which G0 requires (§23.8).
 6. If the question's status cell changes, update it in `asm/v10/qstatus_final.json`.

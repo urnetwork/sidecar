@@ -30,7 +30,7 @@ func aclTestTeamLimits() *AclLimits {
 }
 
 // A team: dana with an invited first device and a second an admin admitted, amir with a device, an Owner, and tag
-// recurd's row.
+// sidecar's row.
 type aclTeamWorld struct {
 	world       *aclCompileWorld
 	owner       Id
@@ -59,7 +59,7 @@ func newAclTeamWorld(t testing.TB, policy string) *aclTeamWorld {
 			row.AdmissionSigners = [][]byte{self.ownerDevice.Bytes()}
 		}
 	}
-	world.tag("recurd")
+	world.tag("sidecar")
 	world.setPolicy(t, policy)
 	return self
 }
@@ -251,7 +251,7 @@ func TestAclTeamStartDialsAMembersOwnDevicesAsBefore(t *testing.T) {
 
 // The starting document with the directory rule given two approvers, the destination's owner and an admin.
 const aclTestTeamTwoApprovers = `{
-  "tagOwners": { "tag:recurd": ["autogroup:member"] },
+  "tagOwners": { "tag:sidecar": ["autogroup:member"] },
   "grants": [ { "src": ["autogroup:member", "autogroup:untagged"], "dst": ["autogroup:self"], "via": ["autogroup:self"],
                 "allow": ["dial", "route"] } ],
   "requests": [

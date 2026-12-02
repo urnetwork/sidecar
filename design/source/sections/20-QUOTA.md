@@ -9,7 +9,7 @@ This section owns tiers, prices, limits with their enforcement points and counte
 | id | requirement | source |
 |---|---|---|
 | R-QUOTA-1 | Community, Pro, and Team "$100/month+usage based overage", with 20.4's PLAN.md quotas, but Community's storage "only local storage", on its own devices, with no hosted GiB | PLAN.md:348-358; owner decisions 27, 122, 816 |
-| R-QUOTA-2 | Forwarding unlimited; recURd on every tier; SSO and custom domains Team only | PLAN.md:359-364; owner decision 66 |
+| R-QUOTA-2 | Forwarding unlimited; the sidecar product on every tier; SSO and custom domains Team only | PLAN.md:359-364; owner decision 66 |
 | R-QUOTA-3 | "all of these count towards transfer balance", file transfer included | PLAN.md:353; cli/UI.md:97; owner decision 10 |
 | R-QUOTA-4 | One person runs "any number of agents", free; pitch5's "Agents are never metered" changes (20.13) | sidecar/design/pitch5.html:844, :849; owner decisions 4, 10, 27 |
 | R-QUOTA-5 | Limits and prices only via pro.yml and `model.Pro()`; unusable values never lock clients out; enforcement ships dark; networks without a feature cost no query | config/all/pro.yml:1-6, :23-30, :46-57; server/model/subscription_model.go:1727-1731; owner decision 122 |
@@ -39,7 +39,7 @@ Decided (Q-QUOTA-1); canonical for tier numbers and prices. Quotas and the limit
 | `smtp_connections_per_day` | 5/200/20000 emails | replies only, 2000 (UI:76-78) | 5/200/20,000 connections, hard (owner decision 30) |
 | `dns_entries` | 5/200/2000 | "Unlimited subdomains" (UI:105) | 5/200/2,000; edge names free |
 | `tls_endpoints` | 1/20/200 | "Team layer" (P5:695) | 1/20/200; Community: ≤7-day publishes, verified accounts (owner decision 41) |
-| recURd | all | ledger, SSO, exports Team (P5:845) | every tier; member features need Team |
+| The sidecar product | all | ledger, SSO, exports Team (P5:845) | every tier; member features need Team |
 
 ```yaml
 # config/all/pro.yml, proposed; model.Pro() reads it. Comments give Community / Pro / Team.

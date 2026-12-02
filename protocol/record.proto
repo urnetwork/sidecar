@@ -653,7 +653,7 @@ message LedgerScopeBody {                   // ledger_scope (M6)
 
 // RECORD.md section 10.1: the verifiable log's settings and checkpoints (M6).
 message LogSettingsBody {                   // log_settings
-  string origin = 1;                        // ur.io/recurd/log/<log_id hex>: a name, never dialed
+  string origin = 1;                        // ur.io/app/log/<log_id hex>: a name, never dialed
   bytes checkpointer_sidecar_id = 2;        // a device with rw on the log: an admin's device or indexer
   bytes note_public_key = 3;                // its Ed25519 log key, 32 B
   uint32 interval_seconds = 4;              // 3,600 by default; 300 to 86,400; 0 turns the log off

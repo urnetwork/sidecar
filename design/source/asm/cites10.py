@@ -5,7 +5,9 @@ Usage: python3 -I cites6.py <design_dir> <out_json>
 """
 import re, sys, json, pathlib, collections
 base = pathlib.Path(sys.argv[1])
-MAXD = 817
+MAXD = 820
+# No number is kept for a later fold (assemble10.py's RESERVED): 819 landed after 820 (2026-12-01).
+RESERVED = set()
 MAXSPAN = 10
 summary = []
 NUM = r'\d{1,3}(?!\d)(?:\s*[-–]\s*\d{1,3}(?!\d))?(?![.]\d)(?!:\d)(?!-\d)'
@@ -33,11 +35,11 @@ for f in sorted((base / 'sections').glob('*.md')):
     t = f.read_text()
     for m in CITE.finditer(t):
         for n in expand(m.group(3)):
-            if 1 <= n <= MAXD:
+            if 1 <= n <= MAXD and n not in RESERVED:
                 cited[n].add(num); count[n] += 1
             else:
                 bad.append({'file': f.name, 'match': m.group(0)})
-res = {'cited': {n: sorted(cited[n]) for n in sorted(cited)}, 'uncited': [n for n in range(1, MAXD + 1) if n not in cited],
+res = {'cited': {n: sorted(cited[n]) for n in sorted(cited)}, 'uncited': [n for n in range(1, MAXD + 1) if n not in cited and n not in RESERVED],
        'bad': bad, 'counts': dict(count), 'summary_ranges': summary}
 pathlib.Path(sys.argv[2]).write_text(json.dumps(res, indent=1))
 print('distinct cited', len(cited), 'uncited', res['uncited'], 'bad', bad[:10])

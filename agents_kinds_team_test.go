@@ -82,7 +82,7 @@ func TestAclTeamStartFeatureBlocks(t *testing.T) {
 func TestAgentReposTeamStartDeposit(t *testing.T) {
 	team := newAclTeamWorld(t, string(AclTeamStartDocumentFor(AuthFeatureAgentRepos)))
 	world := team.world
-	recurd := world.agent("amir's cloud agent", team.amir, "recurd")
+	cloudAgent := world.agent("amir's cloud agent", team.amir, "sidecar")
 	burner := world.device("amir's burner", team.amir)
 	world.ephemeral[burner] = true
 	scoutId := world.repo("agent/scout", protocol.RepoKind_REPO_KIND_AGENT, team.dana)
@@ -124,7 +124,7 @@ func TestAgentReposTeamStartDeposit(t *testing.T) {
 		{name: "dana's device", sidecarId: team.danaFirst, agent: AclEvsRead | AclEvsWrite | AclEvsDeposit},
 		{name: "amir's device", sidecarId: team.amirDevice, agent: AclEvsDeposit},
 		{name: "the Owner's device", sidecarId: team.ownerDevice, agent: AclEvsDeposit},
-		{name: "amir's cloud agent", sidecarId: recurd, agent: 0},
+		{name: "amir's cloud agent", sidecarId: cloudAgent, agent: 0},
 		{name: "amir's ephemeral device", sidecarId: burner, agent: 0},
 	} {
 		for _, repoId := range []Id{scoutId, reviewerId} {

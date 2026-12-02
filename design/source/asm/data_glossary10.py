@@ -20,3 +20,25 @@ WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
 # 5,772 to 5,831: four terms, pairing, the pairing number, paired islands and the listeners list (93 words), less
 # the store row and the receiver row (34 words), which its answer 23 removed.
 assert WORDS <= 5831, ('glossary over 5,831 words', WORDS)
+# Owner decision 818 (2026-12-01) names the product sidecar, deprecating recURd: three entries say so, and `recURd`
+# stays as an entry for its former name, which the decisions by number and the domain recurd.dev still carry. It raises
+# the cap by exactly the 8 words that adds, from 5,831 to 5,839.
+_G818 = {
+    'RECORD.md': ("The separate design of sidecar's record semantics, an M0 deliverable.",
+                  "The separate design of recURd's record semantics, an M0 deliverable."),
+    'recURd': ("The former name of the sidecar product, the private record of agent work, deprecated by owner decision "
+               "818.", "The private record of agent work, the product built on the sidecar."),
+    'RS1-RS3': (None, None),
+    'tag': ("A label such as `tag:sidecar` that policy grants on.", "A label such as `tag:recurd` that policy grants on."),
+}
+for _k, (_new, _old) in _G818.items():
+    _i = [r[0] for r in GLOSSARY].index(_k)
+    _t, _d, _s = GLOSSARY[_i]
+    if _k == 'RS1-RS3':
+        assert _d.startswith("recURd's three release stages: "), _d
+        _new = "The sidecar product's" + _d[len("recURd's"):]
+    else:
+        assert _d == _old, (_k, _d)
+    GLOSSARY[_i] = (_t, _new, _s)
+WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
+assert WORDS <= 5839, ('glossary over 5,839 words', WORDS)
