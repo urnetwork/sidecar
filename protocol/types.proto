@@ -29,6 +29,7 @@ enum MessageType {
                                               // the indexer enclave for its evidence (Appendix D's §6.6 row);
                                               // reserved for ENC by CARCH-M11-05 (CONTRACTS C-25)
   TLS_EDGE_OPEN = 0x1501; TLS_HINT = 0x1502;  // §13; StreamOpen metadata; push tls
+  TLS_CHARGE_BIND = 0x1503; TLS_CHARGE_BIND_RESULT = 0x1504; // §13.7; RPC listener to tlsedge (owner decision 812)
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge
   SMTP_STATUS = 0x1604;                       // §14; push mail
   SMTP_PROOF = 0x1605; SMTP_PROOF_RESULT = 0x1606;                            // §14; BDAT and DATA proofs, RPC to smtpedge, M9

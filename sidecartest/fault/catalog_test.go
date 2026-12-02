@@ -186,22 +186,35 @@ func section22Rows(t *testing.T) []*designRow {
 }
 
 var designGateRangePattern = regexp.MustCompile(`M([0-9]+) to M([0-9]+)`)
-var designGatePattern = regexp.MustCompile(`M([0-9]+)(-in|-out)?`)
+
+// A milestone, with DESIGN-COMPUTE.md's part letter where it has one (M13a), and its entry or exit.
+var designGatePattern = regexp.MustCompile(`M([0-9]+)([ab])?(-in|-out)?`)
+
+// The last of DESIGN.md's milestones; DESIGN-COMPUTE.md's follow from M11.
+const designLastMilestone = 10
 
 // The gates a §22.8 gate column names: "M5 to M8 per step" is M5-out to M8-out, "M3 on production" is
-// M3-out, "each Gn-out" every-out and "each next cluster" next-cluster.
+// M3-out, "each Gn-out" every-out and "each next cluster" next-cluster. A gate at one of DESIGN-COMPUTE.md's
+// milestones, M11 or later with M13a among them, is set aside: the catalog holds DESIGN.md's gates, M0 to M10, and
+// §22's plan places those cases with the compute track's suites ("Compute (M13a, M14): FS-128's page Worker island,
+// FS-133's listeners clash, FS-141's ur.io cases and FS-148's listeners session at M13a, and FS-148's Harness attach
+// and FS-142's other enclave providers at M14, each at its gate (owner decision 816), with DESIGN-COMPUTE.md §18's
+// suites").
 func designGates(text string) map[string]bool {
 	gates := map[string]bool{}
 	for _, match := range designGateRangePattern.FindAllStringSubmatch(text, -1) {
 		from, _ := strconv.Atoi(match[1])
 		to, _ := strconv.Atoi(match[2])
-		for n := from; n <= to; n += 1 {
+		for n := from; n <= min(to, designLastMilestone); n += 1 {
 			gates[fmt.Sprintf("M%d-out", n)] = true
 		}
 	}
 	for _, match := range designGatePattern.FindAllStringSubmatch(text, -1) {
+		if n, _ := strconv.Atoi(match[1]); designLastMilestone < n || match[2] != "" {
+			continue
+		}
 		kind := "-out"
-		if match[2] == "-in" {
+		if match[3] == "-in" {
 			kind = "-in"
 		}
 		gates["M"+match[1]+kind] = true
@@ -213,6 +226,22 @@ func designGates(text string) map[string]bool {
 		gates[GateNextCluster] = true
 	}
 	return gates
+}
+
+// The reader's own checks: DESIGN.md's gates read as they did, and a DESIGN-COMPUTE.md milestone's, M13a's or M14's,
+// is set aside, never misread as M13's or taken into the catalog's gates.
+func TestDesignGatesSetComputeMilestonesAside(t *testing.T) {
+	for text, want := range map[string][]string{
+		"M2-out; app hosts at M8-out; ur.io at M13a-out":                   {"M2-out", "M8-out"},
+		"M5-out; mail at M7-out; listeners at M13a-out; attach at M14-out": {"M5-out", "M7-out"},
+		"M5 to M8 per step": {"M5-out", "M6-out", "M7-out", "M8-out"},
+		"M6-in":             {"M6-in"},
+		"M9 to M12":         {"M10-out", "M9-out"},
+	} {
+		if got := sortedKeys(designGates(text)); !slices.Equal(got, want) {
+			t.Errorf("%q reads as %v, want %v", text, got, want)
+		}
+	}
 }
 
 // The catalog holds §22.8's rows as the design writes them: ids in order, sections, checks and tiers,
@@ -280,7 +309,7 @@ func sortedKeys(set map[string]bool) []string {
 // "FI-15  file-mode CAS (I-EVS-8): ...", the name without the id in parentheses.
 var designInvariantPattern = regexp.MustCompile(`^FI-([0-9]+)\s+([^:(]+?)\s*(?:\([^)]*\))?:`)
 
-// FI-1 to FI-30 with §22.8's names, and §22.8's unknown list.
+// FI-1 to FI-35 with §22.8's names, and §22.8's unknown list.
 func TestCatalogInvariantsAndUnknownListMatchSection22(t *testing.T) {
 	catalog := DefaultCatalog()
 	lines := designSection(t, "22-TEST.md")
@@ -292,9 +321,10 @@ func TestCatalogInvariantsAndUnknownListMatchSection22(t *testing.T) {
 			names[n] = strings.TrimSpace(match[2])
 		}
 		if strings.HasPrefix(line, "unknown     ApplyThenDrop") {
+			// the list ends at "also runs with it", which the design may wrap across two lines
 			for _, next := range lines[index:] {
-				unknownText += " " + next
-				if strings.Contains(next, "also runs with it") {
+				unknownText += " " + strings.TrimSpace(next)
+				if strings.Contains(unknownText, "also runs with it") {
 					break
 				}
 			}
@@ -313,7 +343,7 @@ func TestCatalogInvariantsAndUnknownListMatchSection22(t *testing.T) {
 		unknownRowIds = append(unknownRowIds, row.Id)
 	}
 	want := sortedRowIds(designRowIds(unknownText))
-	if len(want) != 12 || !slices.Equal(unknownRowIds, want) {
+	if len(want) != 16 || !slices.Equal(unknownRowIds, want) {
 		t.Errorf("unknown rows %v, §22.8 %v", unknownRowIds, want)
 	}
 }
@@ -488,17 +518,17 @@ func TestCatalogMatchesGateMap(t *testing.T) {
 	}
 }
 
-func TestCatalogHolds126RowsAnd30Invariants(t *testing.T) {
+func TestCatalogHolds149RowsAnd35Invariants(t *testing.T) {
 	catalog := DefaultCatalog()
-	if len(catalog.Rows) != 126 || len(catalog.Invariants) != 30 {
+	if len(catalog.Rows) != 149 || len(catalog.Invariants) != 35 {
 		t.Fatalf("%d rows, %d invariants", len(catalog.Rows), len(catalog.Invariants))
 	}
-	for n := 1; n <= 126; n += 1 {
+	for n := 1; n <= 149; n += 1 {
 		if row := catalog.Row(fmt.Sprintf("FS-%d", n)); row == nil || row.Number != n {
 			t.Errorf("FS-%d: %v", n, row)
 		}
 	}
-	for _, rowId := range []string{"FS-0", "FS-127", "FS-01", "FS-x", "fs-1"} {
+	for _, rowId := range []string{"FS-0", "FS-150", "FS-01", "FS-x", "fs-1"} {
 		if catalog.Row(rowId) != nil {
 			t.Errorf("%s resolved", rowId)
 		}
@@ -533,6 +563,28 @@ func TestCatalogHoldsQd1008sRows(t *testing.T) {
 	}
 }
 
+// §22.8's cadence rule as owner decision 816 extends it to a Community store's holder and the host of its volume: the
+// forging clauses of FS-129, FS-142 and FS-148 are each a case of their own on T2 alone, flagged, while the rows' honest
+// cases run on T3 too, and FS-140, a holder that lies, is a forged T2 row whose twin runs on T3.
+func TestCatalogHoldsOwnerDecision816sForgedCases(t *testing.T) {
+	catalog := DefaultCatalog()
+	for rowId, gate := range map[string]string{"FS-129": "M5-out", "FS-142": "M8-out", "FS-148": "M5-out"} {
+		forged := catalog.Case(rowId, "forged")
+		if forged == nil || !forged.Forged() || !slices.Equal(forged.Tiers(), []Tier{TierT2}) || !slices.Equal(forged.Gates, []string{gate}) {
+			t.Errorf("%s's forged case: %+v", rowId, forged)
+			continue
+		}
+		for _, testCase := range catalog.Row(rowId).Cases {
+			if testCase != forged && (testCase.Forged() || !slices.Contains(testCase.Tiers(), TierT3)) {
+				t.Errorf("%s is forged or runs off T3", testCase)
+			}
+		}
+	}
+	if fs140 := catalog.Row("FS-140"); fs140 == nil || !fs140.Forged || !slices.Equal(fs140.Cases[0].TwinTiers(), []Tier{TierT2, TierT3}) {
+		t.Errorf("FS-140: %+v", fs140)
+	}
+}
+
 // One planted fault per kind: each is a catalog no gate may read.
 func TestCatalogRefusesWhatItCannotHold(t *testing.T) {
 	plant := func(old string, new string) []byte {
@@ -545,7 +597,7 @@ func TestCatalogRefusesWhatItCannotHold(t *testing.T) {
 		data []byte
 		want string
 	}{
-		{data: plant("checks: [FI-9], tiers: [T3]", "checks: [FI-31], tiers: [T3]"), want: "FI-31, which §22.8 does not hold"},
+		{data: plant("checks: [FI-9], tiers: [T3]", "checks: [FI-36], tiers: [T3]"), want: "FI-36, which §22.8 does not hold"},
 		{data: plant("checks: [FI-9], tiers: [T3]", "checks: [FI-9x], tiers: [T3]"), want: "which is no FI"},
 		{data: plant("{name: share, gates: [M4-out]}", "{name: grant, gates: [M4-out]}"), want: "two cases named \"grant\""},
 		{data: plant("  - {id: FS-2,", "  - {id: FS-1,"), want: "row 2 is \"FS-1\""},
@@ -578,7 +630,7 @@ func TestRegistrationRefusesWhatTheCatalogDoesNotHold(t *testing.T) {
 		builder  Builder
 		want     string
 	}{
-		{rowId: "FS-127", tiers: both, builder: build, want: "no such row"},
+		{rowId: "FS-150", tiers: both, builder: build, want: "no such row"},
 		{rowId: "FS-25", caseName: "dns-route", tiers: []Tier{TierT2}, builder: build, want: "the case runs on [T3]"},
 		{rowId: "FS-19", caseName: "", tiers: both, builder: build, want: "no case \"\""},
 		{rowId: "FS-19", caseName: "grnat", tiers: both, builder: build, want: "no case \"grnat\""},
@@ -685,10 +737,10 @@ func TestMissingListsWhatNoBuilderCovers(t *testing.T) {
 func TestAnUnknownFiPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Error("FI(31) passed")
+			t.Error("FI(36) passed")
 		}
 	}()
-	FI(31)
+	FI(36)
 }
 
 // What a forged case's twin runs on, and what a case reports as.

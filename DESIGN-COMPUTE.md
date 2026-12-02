@@ -455,7 +455,7 @@ Support (§28) adds the directive's one disclosed exception, by CO-46: the suppo
 | The refusal | any other caller gets `disclosure_required`, naming the id, its summary line and the fix (the app's settings, or `ur disclosures ack <id>`), and nothing leaves the device; a Harness run then stops, its stop reason naming the disclosure, so the person can acknowledge it and resume the run (§7.7, §21.6), but for a message to support, whose refusal fails only its call, the run going on, since support never blocks work (§28.14). Such callers are a child agent, a run its inbox woke, an enclave's agent with no session attached, an MCP call (§15.2), a gateway call (§8), `ur` without a terminal, an sdk call outside the Harness such as `Enclaves().Create`, which the app precedes with the text and `AckDisclosure` (§15.3), and a tagged or cloud sidecar whose network has not acknowledged the id (above), whose error names the fix for an Owner or Admin: the network's settings, or `ur disclosures ack <id> --network` |
 | Where it is checked | on the device that would send: the router before a call (§6.4), the search tool before a search (§21.6), the connection client before a connection and before each call (§25.12), the device that files and runs a kind 19 (§11.7), the device or enclave daemon that would approve automatically (§27.9), the support client before a message (§28.6); in an enclave its daemon, from its sponsor's acknowledgments; on a tagged or cloud sidecar its daemon, from the network's. Not the broker (Q-CTRUST-2) |
 | Always shown | every card of the service carries the summary line, which opens the full text: each search card; each model's badge in the selector and on each assistant message (§7.6); each enclave's card; kind 19's approval card (§16.3); the Connected services screen, the connect sheet and each kind-26 card (§25.12); each automatic approval's note, the day's digest and the Approvals settings (§27.11); the support conversation's composer, each kind-27 card and the support settings (§28.13). Settings list every disclosure with its version and the version acknowledged, and for an Owner or Admin the network's and who gave it (§15.4); at a new version, every line of the disclosure, one that asks nothing included, is marked "changed" until the person opens it |
-| A new version | a revision changes words alone (a fix, a clearer sentence, a translation): it asks no one, acknowledgments stand, and the lines change with no mark. A version changes a fact, and asks again: the person at their next attended use, the `disclosure` request marking what changed, and each Owner and Admin, by a notice in the apps, for the network's entry. So that a changed text stops no work, the previous version's acknowledgment counts on through the new version's grace, 14 days unless the policy's signers set 0, which they do when the change widens who reads or keeps what is sent; meanwhile the lines are marked "changed", and a "Not now" fails only the call it answers. When the grace ends, a caller with only the old acknowledgment gets `disclosure_required`, as before a first use. A running enclave is not stopped by a version at all (Q-ENC-8) |
+| A new version | a revision changes words alone (a fix, a clearer sentence, a translation): it asks no one, acknowledgments stand, and the lines change with no mark. A version changes a fact, and asks again: the person at their next attended use, the `disclosure` request marking what changed, and each Owner and Admin, by a notice in the apps, for the network's entry. So that a changed text stops no work, the previous version's acknowledgment counts on through the new version's grace, 14 days unless the policy's signers set 0, which they do when the change widens who reads or keeps what is sent; meanwhile the lines are marked "changed", and a "Not now" fails only the call it answers. When the grace ends, a caller with only the old acknowledgment gets `disclosure_required`, as before a first use. A running enclave is not stopped by a version at all (Q-ENC-8). Until a release first shows a text, its version 1 is a draft and changes in place: no one has acknowledged it, so nothing asks again |
 
 | Id | Covers | Asks before | Its line shows on |
 |---|---|---|---|
@@ -471,7 +471,7 @@ Support (§28) adds the directive's one disclosed exception, by CO-46: the suppo
 | `approvals:auto` | automatic approvals of tainted runs' actions (§27) | the first automatic approval, once per network (CO-33, CO-40) | each automatic approval's note, the day's digest, the Approvals settings |
 | `support:urnetwork` | the support conversation with URnetwork's support, read in full by its platform and by the subprocessors it names, which the person's agents join (§28) | the first message the person or one of their agents sends, once per network (CO-33, CO-45); for the network's tagged sidecars, an Owner's or Admin's for the network | the support conversation's composer, each kind-27 card, the bot tab's support cards, the support settings |
 
-The texts, version 1, follow; search's is §21.6's (CO-31), the listeners' §26.6's, automatic approvals' §27.11's, and support's §28.13's. Each fact comes from §2.3, §2.6, §4.4, §4.5, §6.6, §11, §14.6 or §24.11; an enclave provider's text is checked again against its gate's findings before it ships (§4.7), and G-PROV-any re-reads every text against its provider each 90 days. The three enclave texts share one form, each filled with its provider's line.
+The texts, version 1, follow; search's is §21.6's (CO-31), the listeners' §26.6's, automatic approvals' §27.11's, and support's §28.13's. Each fact comes from §2.3, §2.6, §4.4, §4.5, §6.6, §11, §14.6 or §24.11; an enclave provider's text is checked again against its gate's findings before it ships (§4.7), and G-PROV-any re-reads every text against its provider each 90 days. The three Bittensor providers' texts share one form, each filled with its provider's line, and the two clouds' texts share a second, each filled with its cloud's lines.
 
 ```text
 inference:local · version 1 · asks nothing
@@ -630,13 +630,81 @@ Private
 - Lium (GPU, Intel TDX with NVIDIA GPUs in confidential mode, whole machines): Lium's node software
   and the container it starts for you, which its evidence does not cover.
 - Cathedral (CPU, AMD SEV-SNP sandboxes): Cathedral's sandbox platform, as its gate documents it.
-- Google Cloud, in your own project (Intel TDX): Google's firmware, which the check measures; (AMD
-  SEV-SNP): Google's firmware and its virtual TPM, which vouches for what booted.
-- AWS, in your own account (AMD SEV-SNP): AWS's firmware, and the boot volume it attaches, which the
-  check does not cover, so AWS and whoever holds the account are trusted for what booted.
+
+enclave:<cloud> · version 1 · <label> · asks before creating one there
+Summary: A TEE on a machine held by <cloud>'s own staff, not a miner, and billed to your own <cloud>
+account, never to your compute balance. Your own enclave is one of your devices and holds what they
+hold, so <cloud>, a physical attack or a breach there could expose all of it.
+
+Could be exposed
+- Everything your devices hold, while it runs: your vault and the record of every run, your mail, your
+  calendar links and your connected accounts' tokens, and every repo you read. For now your enclave is
+  one of your devices, with their access; a later version may narrow it.
+- <cloud> itself: <inside>
+- The machine's holder, <cloud>'s own staff, by a physical attack on its memory that no check
+  detects, or anyone who breaks the TEE or escapes its agents' container: all of the above, and the keys
+  to act as this device until it stops, reading and writing your repos and calling your accounts.
+  Tokens taken then work until you replace them at their providers.
+- A holder who has done such an attack once can fake the check on every machine they run, this
+  enclave's among them.
+- Agents you run in it act as root on the internet through its egress: the sites they reach see what
+  they send, and the exit that carries it sees where it goes and anything not encrypted.
+- Its agents read every repo you read, and an agent in it that a page misleads can send out what it
+  read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools
+  unless you approve, and a run's writes after it read mail, a page or another outside source wait
+  until you release them before its root tools see them.
+- Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not
+  SSH's port 22; an exit of your own network carries the rest.
+- If it is your network's mail indexer, it is no device of yours: it holds each member's incoming
+  mail, in plaintext as it arrives, whether or not they granted it anything, and every mailbox a
+  member grants it, which <cloud>, or the machine's holder by a physical attack, could read. It
+  then runs no agents and admits no login. If it was set up over SSH, your device cannot check what
+  the setup installed and relies on the word of the Owner or Admin whose device did, whom your mail
+  settings name. In a Team it starts taking mail a day after every member is told.
+- On Community, if it is your network's store indexer, your network's storage lives on a disk in your
+  own <account> beside it, not on your own devices: encrypted, so <cloud> and the machine's holder see
+  its sizes and timing, never its contents, and your devices catch a disk rolled back. The disk
+  outlives the machine, and deleting it without moving your storage first loses your storage. It then
+  receives your network's mail. Otherwise it reads and writes your storage through the device that
+  holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on
+  its own disk, where they end with it, and on Community takes no mail.
+- Services that listen in it on every interface are listed to every device of your network, which
+  can connect to them unless its policy narrows that; its agents' own services stay in your view
+  until you map one.
+- The machine's holder sees its traffic's size and timing, and, under direct egress, which you
+  approve, where it goes and anything not encrypted.
+- URnetwork's servers see it only as one of your network's devices, and how much it sends through
+  URnetwork's network: never its shape, state or charges.
+
+Private
+- Its files, keys and agents' work are encrypted in memory and on disk: the machine's holder cannot read
+  them short of that attack, and URnetwork's servers never see them or its commands.
+- Its keys are made inside it and never leave it; your device checked its evidence before admitting
+  it as yours.
+- Its agents never hold your keys, tokens or links: its sidecar uses them for them, outside their
+  container. It cannot add a device, consent, share, approve for you, or change your settings.
+- When it stops, its keys end with it, and your repos move to keys it never held.
+- By default its traffic leaves through URnetwork's network, so sites see an exit's address, not the
+  machine's.
+
+<label>, by cloud:
+- Google Cloud: in a TEE: A1 on Intel TDX, or AP on AMD SEV-SNP with Google Cloud trusted
+- AWS: AP: in a TEE, AWS trusted
+
+<account>, by cloud:
+- Google Cloud: project
+- AWS: account
+
+<inside>, by cloud:
+- Google Cloud: on Intel TDX, its firmware, which the check measures; on AMD SEV-SNP, its firmware and
+  its virtual TPM, which vouches for what booted. These sit inside the boundary and could read all of
+  it.
+- AWS: its firmware and the boot volume it attaches sit inside the boundary and could read all of it.
+  The check does not cover the boot volume, so AWS and whoever holds your AWS account are trusted for
+  what booted.
 ```
 
-For `enclave:gcp` and `enclave:aws` the form's lines read for the person's own cloud ([owner decision 817](DESIGN.md#od-817)): the machine's holder is that cloud's own staff, not a miner; the cloud bills the person's own account, never the compute balance; URnetwork's servers see the enclave only as one of the network's devices, with no shape, state or charge; and on Google's TDX the check covers what booted.
+`enclave:gcp` and `enclave:aws` take the fence's second form, `enclave:<cloud>`, whose lines read for the person's own cloud ([owner decision 817](DESIGN.md#od-817)).
 
 ### 2.9 Decisions proposed
 
@@ -647,6 +715,8 @@ For `enclave:gcp` and `enclave:aws` the form's lines read for the person's own c
 **D-CTRUST-3 (proposed).** Every web search, inference provider and enclave provider has a disclosure, by id, its versioned text in the signed policy and its summary line on every card of the service; web search, providers labeled `none` and enclave providers ask before first use, and again at each version that changes a fact, once its grace ends, refusing with `disclosure_required` until acknowledged on an approval-capable device, in the app's UI or on /dev/tty, never by an agent, a run, MCP, an RPC answer or a server; local and TEE models ask nothing; the acknowledgment is the person's harness config key `compute.disclosures`, which an enclave takes from its sponsor, and for the network's tagged and cloud sidecars an Owner's or Admin's signed statement in the `compute` block, which each such sidecar's card names. *Why:* CO-31, CO-33, CO-34, CO-41; a breached broker must not soften a text, and no run may consent for the person.
 
 **D-CTRUST-4 (proposed).** Version 1 of the texts is 2.8's, each fact taken from §2.3, §2.6, §4.4, §6.6 and §11 and checked again at each gate and by G-PROV-any; a changed fact is a new version, which asks again while the previous acknowledgment carries running work through its grace, 14 days unless the policy's signers set 0 for a change that widens who reads or keeps what is sent; a change of words alone, or a translation, is a revision, which asks no one. *Why:* CO-33's "honest"; D-CTRUST-2's rule against hiding behind "TEE"; a fix of wording must not stop a network's agents.
+
+**D-CTRUST-5 (proposed).** A text's version 1 is a draft until a release first shows it. *Why:* versions exist for acknowledgments, and before a release there are none.
 
 ### 2.10 Questions
 
@@ -8370,6 +8440,7 @@ Every D- item, 251 in all, all proposed; each stands as the design unless the ow
 | D-CTRUST-2 | §2 | Physical attacks are disclosed, answered by A2 where custody registries reach, never hidden behind "TEE". |
 | D-CTRUST-3 | §2 | Every web search, inference provider and enclave provider has a disclosure, by id, its versioned text in the signed policy and its summary line on every card of the service; web search, providers labeled `none` and enclave providers ask before first use, and again at each version that changes a fact, once its grace ends, refusing with `disclosure_required` until acknowledged on an approval-capable device, in the app's UI or on /dev/tty, never by an agent, a run, MCP, an RPC answer or a server; local and TEE models ask nothing; the acknowledgment is the person's harness config key `compute.disclosures`, which an enclave takes from its sponsor, and for the network's tagged and cloud sidecars an Owner's or Admin's signed statement in the `compute` block, which each such sidecar's card names. |
 | D-CTRUST-4 | §2 | Version 1 of the texts is 2.8's, each fact taken from §2.3, §2.6, §4.4, §6.6 and §11 and checked again at each gate and by G-PROV-any; a changed fact is a new version, which asks again while the previous acknowledgment carries running work through its grace, 14 days unless the policy's signers set 0 for a change that widens who reads or keeps what is sent; a change of words alone, or a translation, is a revision, which asks no one. |
+| D-CTRUST-5 | §2 | A text's version 1 is a draft until a release first shows it. |
 | D-PROV-1 | §4 | Eligibility is E1-E7 for a TEE label (A1, A2, AP) and N1-N5 for the label `none`; a network's floor and provider list choose among them, every label allowed by default. |
 | D-PROV-2 | §4 | Chutes, through its E2E path only, each catalog model pinned to its `chute_id`, is the TEE inference provider, labeled AP, gated by G-PROV-chutes, which needs SN64's gamma: without it Chutes is dropped from launch (CO-32) and joins when SN64 takes gamma, or through SayGM's pass-through (Q-PROV-1). |
 | D-PROV-3 | §4 | The enclave providers are Hippius (CPU, AP), Lium (GPU, AP) and Cathedral (CPU, AP), each by its gate, Hippius expected first; Targon and the rest are not integrated. |

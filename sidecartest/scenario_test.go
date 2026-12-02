@@ -198,14 +198,14 @@ func TestARegisteredScenarioMissingAtItsGateReadsMissing(t *testing.T) {
 	}{
 		{id: "S3a", clause: "no-such-clause", tier: ScenarioTierT2},
 		{id: "S1", clause: "code-create-403", tier: ScenarioTierT2},
-		{id: "S14", clause: "", tier: ScenarioTierT2},
+		{id: "S15", clause: "", tier: ScenarioTierT2},
 		{id: "S3a", clause: "readerkey-valid-over-7-days-refused", tier: ScenarioTierT2},
 	} {
 		if err := registry.Register(refused.id, refused.clause, refused.tier, test); err == nil {
 			t.Errorf("registered %s's %q on %s", refused.id, refused.clause, refused.tier)
 		}
 	}
-	if len(registry.Rows()) != 15 || registry.Row("S13").Flow != "F13" || registry.Row("S4a").Flow != "F9" {
+	if len(registry.Rows()) != 16 || registry.Row("S14").Flow != "F14" || registry.Row("S4a").Flow != "F9" {
 		t.Errorf("the rows: %d", len(registry.Rows()))
 	}
 }
@@ -213,7 +213,7 @@ func TestARegisteredScenarioMissingAtItsGateReadsMissing(t *testing.T) {
 // Every scenario row names its flow by D-ARCH-3's map, every tier is a tier, and S1 runs on T3 alone.
 func TestScenarioRowsFollowTheFlowMap(t *testing.T) {
 	flows := map[string]string{"S1": "F1", "S2": "F2", "S3a": "F3", "S3b": "F3", "S4a": "F9", "S4b": "F9", "S5": "F4", "S6": "F5",
-		"S7": "F6", "S8": "F7", "S9": "F8", "S10": "F10", "S11": "F11", "S12": "F12", "S13": "F13"}
+		"S7": "F6", "S8": "F7", "S9": "F8", "S10": "F10", "S11": "F11", "S12": "F12", "S13": "F13", "S14": "F14"}
 	for _, row := range NewScenarioRegistry().Rows() {
 		if flows[row.Id] != row.Flow {
 			t.Errorf("%s runs %s", row.Id, row.Flow)

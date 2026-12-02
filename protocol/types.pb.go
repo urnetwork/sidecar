@@ -62,18 +62,20 @@ const (
 	MessageType_EVIDENCE_RESULT        MessageType = 5127 // DESIGN-COMPUTE §11.6, §11.10; peer RPC, a member's device asking
 	// the indexer enclave for its evidence (Appendix D's §6.6 row);
 	// reserved for ENC by CARCH-M11-05 (CONTRACTS C-25)
-	MessageType_TLS_EDGE_OPEN         MessageType = 5377
-	MessageType_TLS_HINT              MessageType = 5378 // §13; StreamOpen metadata; push tls
-	MessageType_SMTP_PREAMBLE         MessageType = 5633
-	MessageType_SMTP_PREAMBLE_RESULT  MessageType = 5634
-	MessageType_SMTP_OUTCOME          MessageType = 5635 // §14; stream to smtpedge
-	MessageType_SMTP_STATUS           MessageType = 5636 // §14; push mail
-	MessageType_SMTP_PROOF            MessageType = 5637
-	MessageType_SMTP_PROOF_RESULT     MessageType = 5638 // §14; BDAT and DATA proofs, RPC to smtpedge, M9
-	MessageType_SMTP_HANDSHAKE        MessageType = 5639
-	MessageType_SMTP_HANDSHAKE_RESULT MessageType = 5640 // §14; TLS 1.3's disclosed SHTS, RPC to smtpedge, M9
-	MessageType_MAIL_INGRESS          MessageType = 5889
-	MessageType_MAIL_HINT             MessageType = 5890 // §15; StreamOpen metadata; push mail
+	MessageType_TLS_EDGE_OPEN          MessageType = 5377
+	MessageType_TLS_HINT               MessageType = 5378 // §13; StreamOpen metadata; push tls
+	MessageType_TLS_CHARGE_BIND        MessageType = 5379
+	MessageType_TLS_CHARGE_BIND_RESULT MessageType = 5380 // §13.7; RPC listener to tlsedge (owner decision 812)
+	MessageType_SMTP_PREAMBLE          MessageType = 5633
+	MessageType_SMTP_PREAMBLE_RESULT   MessageType = 5634
+	MessageType_SMTP_OUTCOME           MessageType = 5635 // §14; stream to smtpedge
+	MessageType_SMTP_STATUS            MessageType = 5636 // §14; push mail
+	MessageType_SMTP_PROOF             MessageType = 5637
+	MessageType_SMTP_PROOF_RESULT      MessageType = 5638 // §14; BDAT and DATA proofs, RPC to smtpedge, M9
+	MessageType_SMTP_HANDSHAKE         MessageType = 5639
+	MessageType_SMTP_HANDSHAKE_RESULT  MessageType = 5640 // §14; TLS 1.3's disclosed SHTS, RPC to smtpedge, M9
+	MessageType_MAIL_INGRESS           MessageType = 5889
+	MessageType_MAIL_HINT              MessageType = 5890 // §15; StreamOpen metadata; push mail
 	// 0x18 §16 MCP: the directory's notices ride §11's hints (§16.11); DESIGN-COMPUTE's support hint takes the first
 	MessageType_SUPPORT_HINT MessageType = 6145 // DESIGN-COMPUTE §28.9; push support (support-push-topic-hint-bytes)
 	// 0x19 §17: bridge rules ride the config repo (owner decision 5); listeners' live ask is DESIGN-COMPUTE's
@@ -121,6 +123,8 @@ var (
 		5127: "EVIDENCE_RESULT",
 		5377: "TLS_EDGE_OPEN",
 		5378: "TLS_HINT",
+		5379: "TLS_CHARGE_BIND",
+		5380: "TLS_CHARGE_BIND_RESULT",
 		5633: "SMTP_PREAMBLE",
 		5634: "SMTP_PREAMBLE_RESULT",
 		5635: "SMTP_OUTCOME",
@@ -172,6 +176,8 @@ var (
 		"EVIDENCE_RESULT":          5127,
 		"TLS_EDGE_OPEN":            5377,
 		"TLS_HINT":                 5378,
+		"TLS_CHARGE_BIND":          5379,
+		"TLS_CHARGE_BIND_RESULT":   5380,
 		"SMTP_PREAMBLE":            5633,
 		"SMTP_PREAMBLE_RESULT":     5634,
 		"SMTP_OUTCOME":             5635,
@@ -223,7 +229,7 @@ var File_protocol_types_proto protoreflect.FileDescriptor
 
 const file_protocol_types_proto_rawDesc = "" +
 	"\n" +
-	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\xec\a\n" +
+	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\x9f\b\n" +
 	"\vMessageType\x12\x15\n" +
 	"\x11MESSAGE_TYPE_NONE\x10\x00\x12\t\n" +
 	"\x05HELLO\x10\x01\x12\x10\n" +
@@ -260,7 +266,9 @@ const file_protocol_types_proto_rawDesc = "" +
 	"\bEVIDENCE\x10\x86(\x12\x14\n" +
 	"\x0fEVIDENCE_RESULT\x10\x87(\x12\x12\n" +
 	"\rTLS_EDGE_OPEN\x10\x81*\x12\r\n" +
-	"\bTLS_HINT\x10\x82*\x12\x12\n" +
+	"\bTLS_HINT\x10\x82*\x12\x14\n" +
+	"\x0fTLS_CHARGE_BIND\x10\x83*\x12\x1b\n" +
+	"\x16TLS_CHARGE_BIND_RESULT\x10\x84*\x12\x12\n" +
 	"\rSMTP_PREAMBLE\x10\x81,\x12\x19\n" +
 	"\x14SMTP_PREAMBLE_RESULT\x10\x82,\x12\x11\n" +
 	"\fSMTP_OUTCOME\x10\x83,\x12\x10\n" +

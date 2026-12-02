@@ -1,4 +1,4 @@
-// FI-1 to FI-30 (§22.8). An invariant reads every store through an Oracle and says whether the state
+// FI-1 to FI-35 (§22.8). An invariant reads every store through an Oracle and says whether the state
 // holds. Most need the engine whose state they read, so its owner writes the check in fi<n>.go beside
 // this file and registers it. Until then Check on that FI fails, naming what is missing: a schedule
 // that asks for a check nobody wrote must not pass.

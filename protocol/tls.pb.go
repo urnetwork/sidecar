@@ -4,7 +4,9 @@
 // StreamOpen.metadata, and a listener trusts it only as §9.6's admission step 3 allows. §13 gives TlsHint and
 // TlsKeyAttestation no field list, so theirs are plan-TLS-small-readings' first two, every field inside connect-4 or
 // cert-1. TlsEdgeLogin and TlsLinkToken reach no server: each travels between the visitor and the front inside TLS,
-// TlsEdgeLogin from the member's app or extension.
+// TlsEdgeLogin from the member's app or extension. TlsChargeBind is the front's RPC to the tlsedge client that opened a
+// connection, on the pair's Service contract, and TlsChargeBindResult its answer (§13.7; owner decisions 812, 813),
+// whose statuses §13.7 numbers in a comment without names, so TlsChargeBindStatus's names are this file's.
 //
 // No oneof: TlsHint rides PushHint.hint and TlsEdgeOpen StreamOpen.metadata (§6.11).
 
@@ -81,6 +83,67 @@ func (x TlsHintKind) Number() protoreflect.EnumNumber {
 // Deprecated: Use TlsHintKind.Descriptor instead.
 func (TlsHintKind) EnumDescriptor() ([]byte, []int) {
 	return file_protocol_tls_proto_rawDescGZIP(), []int{0}
+}
+
+type TlsChargeBindStatus int32
+
+const (
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_UNSPECIFIED    TlsChargeBindStatus = 0
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND          TlsChargeBindStatus = 1
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BAD_GRANT      TlsChargeBindStatus = 2
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT TlsChargeBindStatus = 3 // another endpoint's
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX TlsChargeBindStatus = 4 // the visitor's address outside the grant's prefix
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_REVOKED        TlsChargeBindStatus = 5
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY  TlsChargeBindStatus = 6 // the visitor's balance is empty
+)
+
+// Enum value maps for TlsChargeBindStatus.
+var (
+	TlsChargeBindStatus_name = map[int32]string{
+		0: "TLS_CHARGE_BIND_STATUS_UNSPECIFIED",
+		1: "TLS_CHARGE_BIND_STATUS_BOUND",
+		2: "TLS_CHARGE_BIND_STATUS_BAD_GRANT",
+		3: "TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT",
+		4: "TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX",
+		5: "TLS_CHARGE_BIND_STATUS_REVOKED",
+		6: "TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY",
+	}
+	TlsChargeBindStatus_value = map[string]int32{
+		"TLS_CHARGE_BIND_STATUS_UNSPECIFIED":    0,
+		"TLS_CHARGE_BIND_STATUS_BOUND":          1,
+		"TLS_CHARGE_BIND_STATUS_BAD_GRANT":      2,
+		"TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT": 3,
+		"TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX": 4,
+		"TLS_CHARGE_BIND_STATUS_REVOKED":        5,
+		"TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY":  6,
+	}
+)
+
+func (x TlsChargeBindStatus) Enum() *TlsChargeBindStatus {
+	p := new(TlsChargeBindStatus)
+	*p = x
+	return p
+}
+
+func (x TlsChargeBindStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TlsChargeBindStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_tls_proto_enumTypes[1].Descriptor()
+}
+
+func (TlsChargeBindStatus) Type() protoreflect.EnumType {
+	return &file_protocol_tls_proto_enumTypes[1]
+}
+
+func (x TlsChargeBindStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TlsChargeBindStatus.Descriptor instead.
+func (TlsChargeBindStatus) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_tls_proto_rawDescGZIP(), []int{1}
 }
 
 type TlsEdgeOpen struct {
@@ -429,6 +492,102 @@ func (x *TlsLinkToken) GetNonce() []byte {
 	return nil
 }
 
+type TlsChargeBind struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId  []byte                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"` // TlsEdgeOpen's connection id
+	Grant         string                 `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`                                   // api's TlsChargeGrant, a compact JWS under the chg- key set (§7.8)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TlsChargeBind) Reset() {
+	*x = TlsChargeBind{}
+	mi := &file_protocol_tls_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TlsChargeBind) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TlsChargeBind) ProtoMessage() {}
+
+func (x *TlsChargeBind) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_tls_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TlsChargeBind.ProtoReflect.Descriptor instead.
+func (*TlsChargeBind) Descriptor() ([]byte, []int) {
+	return file_protocol_tls_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *TlsChargeBind) GetConnectionId() []byte {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return nil
+}
+
+func (x *TlsChargeBind) GetGrant() string {
+	if x != nil {
+		return x.Grant
+	}
+	return ""
+}
+
+type TlsChargeBindResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        TlsChargeBindStatus    `protobuf:"varint,1,opt,name=status,proto3,enum=urnetwork.sidecar.TlsChargeBindStatus" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TlsChargeBindResult) Reset() {
+	*x = TlsChargeBindResult{}
+	mi := &file_protocol_tls_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TlsChargeBindResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TlsChargeBindResult) ProtoMessage() {}
+
+func (x *TlsChargeBindResult) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_tls_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TlsChargeBindResult.ProtoReflect.Descriptor instead.
+func (*TlsChargeBindResult) Descriptor() ([]byte, []int) {
+	return file_protocol_tls_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *TlsChargeBindResult) GetStatus() TlsChargeBindStatus {
+	if x != nil {
+		return x.Status
+	}
+	return TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_UNSPECIFIED
+}
+
 var File_protocol_tls_proto protoreflect.FileDescriptor
 
 const file_protocol_tls_proto_rawDesc = "" +
@@ -463,12 +622,25 @@ const file_protocol_tls_proto_rawDesc = "" +
 	"\bgrant_id\x18\x01 \x01(\fR\agrantId\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12,\n" +
 	"\x12expire_time_millis\x18\x03 \x01(\x04R\x10expireTimeMillis\x12\x14\n" +
-	"\x05nonce\x18\x04 \x01(\fR\x05nonce*k\n" +
+	"\x05nonce\x18\x04 \x01(\fR\x05nonce\"J\n" +
+	"\rTlsChargeBind\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\fR\fconnectionId\x12\x14\n" +
+	"\x05grant\x18\x02 \x01(\tR\x05grant\"U\n" +
+	"\x13TlsChargeBindResult\x12>\n" +
+	"\x06status\x18\x01 \x01(\x0e2&.urnetwork.sidecar.TlsChargeBindStatusR\x06status*k\n" +
 	"\vTlsHintKind\x12\x1d\n" +
 	"\x19TLS_HINT_KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eTLS_HINT_ORDER\x10\x01\x12\x13\n" +
 	"\x0fTLS_HINT_ISSUED\x10\x02\x12\x14\n" +
-	"\x10TLS_HINT_REVOKED\x10\x03B'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
+	"\x10TLS_HINT_REVOKED\x10\x03*\xa9\x02\n" +
+	"\x13TlsChargeBindStatus\x12&\n" +
+	"\"TLS_CHARGE_BIND_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cTLS_CHARGE_BIND_STATUS_BOUND\x10\x01\x12$\n" +
+	" TLS_CHARGE_BIND_STATUS_BAD_GRANT\x10\x02\x12)\n" +
+	"%TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT\x10\x03\x12)\n" +
+	"%TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX\x10\x04\x12\"\n" +
+	"\x1eTLS_CHARGE_BIND_STATUS_REVOKED\x10\x05\x12(\n" +
+	"$TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY\x10\x06B'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
 
 var (
 	file_protocol_tls_proto_rawDescOnce sync.Once
@@ -482,23 +654,27 @@ func file_protocol_tls_proto_rawDescGZIP() []byte {
 	return file_protocol_tls_proto_rawDescData
 }
 
-var file_protocol_tls_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_protocol_tls_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_protocol_tls_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_protocol_tls_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_protocol_tls_proto_goTypes = []any{
-	(TlsHintKind)(0),          // 0: urnetwork.sidecar.TlsHintKind
-	(*TlsEdgeOpen)(nil),       // 1: urnetwork.sidecar.TlsEdgeOpen
-	(*TlsHint)(nil),           // 2: urnetwork.sidecar.TlsHint
-	(*TlsKeyAttestation)(nil), // 3: urnetwork.sidecar.TlsKeyAttestation
-	(*TlsEdgeLogin)(nil),      // 4: urnetwork.sidecar.TlsEdgeLogin
-	(*TlsLinkToken)(nil),      // 5: urnetwork.sidecar.TlsLinkToken
+	(TlsHintKind)(0),            // 0: urnetwork.sidecar.TlsHintKind
+	(TlsChargeBindStatus)(0),    // 1: urnetwork.sidecar.TlsChargeBindStatus
+	(*TlsEdgeOpen)(nil),         // 2: urnetwork.sidecar.TlsEdgeOpen
+	(*TlsHint)(nil),             // 3: urnetwork.sidecar.TlsHint
+	(*TlsKeyAttestation)(nil),   // 4: urnetwork.sidecar.TlsKeyAttestation
+	(*TlsEdgeLogin)(nil),        // 5: urnetwork.sidecar.TlsEdgeLogin
+	(*TlsLinkToken)(nil),        // 6: urnetwork.sidecar.TlsLinkToken
+	(*TlsChargeBind)(nil),       // 7: urnetwork.sidecar.TlsChargeBind
+	(*TlsChargeBindResult)(nil), // 8: urnetwork.sidecar.TlsChargeBindResult
 }
 var file_protocol_tls_proto_depIdxs = []int32{
 	0, // 0: urnetwork.sidecar.TlsHint.kind:type_name -> urnetwork.sidecar.TlsHintKind
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	1, // 1: urnetwork.sidecar.TlsChargeBindResult.status:type_name -> urnetwork.sidecar.TlsChargeBindStatus
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_protocol_tls_proto_init() }
@@ -511,8 +687,8 @@ func file_protocol_tls_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_tls_proto_rawDesc), len(file_protocol_tls_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   5,
+			NumEnums:      2,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

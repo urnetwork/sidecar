@@ -111,9 +111,12 @@ func TestGateM5NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 		}
 	}
 
-	// every other case keeps the convention: the hold cases, each open on M10's exit
+	// every other case keeps the convention: the hold cases, each open on M10's exit, and owner decision 816's network
+	// store, pairing and listeners list rows, whose tasks are not cut yet, until a sweep names where their tests run
+	storeRows := []string{"FS-127", "FS-129", "FS-130", "FS-132", "FS-135", "FS-136", "FS-138", "FS-139", "FS-140", "FS-141", "FS-148", "FS-149"}
 	swept := gateM5Cases(catalog)
 	conventional := []string{}
+	storeCases := 0
 	for _, row := range GateRows(catalog, "M5") {
 		if row.Row == "" {
 			continue
@@ -125,6 +128,10 @@ func TestGateM5NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 		if tests := gateConventionWithClausesForTest(testCase); !reflect.DeepEqual(row.Tests, tests) {
 			t.Errorf("%s at M5 runs %s, the convention %s", testCase, gateTestsStringForTest(row.Tests), gateTestsStringForTest(tests))
 		}
+		if slices.Contains(storeRows, row.Row) {
+			storeCases += 1
+			continue
+		}
 		if !testCase.LaterOf || !strings.Contains(row.External, "M10-out") {
 			t.Errorf("%s at M5 keeps the convention and is no later-of case open on M10's exit: %+v", testCase, row)
 		}
@@ -135,7 +142,7 @@ func TestGateM5NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 	if !slices.Equal(conventional, gateM5HoldRows) {
 		t.Errorf("the rows M5 leaves to the convention are %v, the hold rows %v", conventional, gateM5HoldRows)
 	}
-	if len(swept)+5 != len(catalog.GateCases(gateM5OutGate)) {
+	if len(swept)+5+storeCases != len(catalog.GateCases(gateM5OutGate)) {
 		t.Errorf("M5's sweep names %d cases of the catalog's %d", len(swept), len(catalog.GateCases(gateM5OutGate)))
 	}
 }

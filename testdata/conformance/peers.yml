@@ -133,6 +133,75 @@ rows:
         unpinned: "EVSB-M2-17 pins the minio fork's sidecar commit each build runs; every build, upgrade and new cluster is a run"
         runs: []
 
+  - row: Local backend
+    design: "owner decision 816; APFS, ext4, xfs, NTFS and a NAS's btrfs; the iOS and Android app containers; from M13a the browsers' storage in Chrome, Firefox and Safari; from M8 the customer's cloud's persistent data disks on GCP and AWS, and each other enclave provider's persistent volume once one qualifies"
+    owners: [TEST-M2-20, TEST-M8-02]
+    milestone: M2
+    tests: []
+    peers:
+      - peer: APFS
+        unpinned: "TEST-M2-20 pins the macOS release its runner has"
+        runs: []
+      - peer: ext4
+        unpinned: "TEST-M2-20 pins the kernel and e2fsprogs its runner has"
+        runs: []
+      - peer: xfs
+        unpinned: "TEST-M2-20 pins the kernel and xfsprogs its runner has"
+        runs: []
+      - peer: NTFS
+        unpinned: "TEST-M2-20 pins the Windows build its runner has"
+        runs: []
+      - peer: a NAS's btrfs
+        unpinned: "TEST-M2-20 pins the NAS's system release and kernel it runs on"
+        runs: []
+      - peer: the iOS app container
+        unpinned: "TEST-M8-02 pins the iOS release it runs, from M8"
+        runs: []
+      - peer: the Android app container
+        unpinned: "TEST-M8-02 pins the Android release it runs, from M8"
+        runs: []
+      - peer: the browsers' storage in Chrome, Firefox and Safari
+        unpinned: "from M13a, with DESIGN-COMPUTE.md §18's suites, which pin the browser releases they run"
+        runs: []
+      - peer: the customer's cloud's persistent data disks on GCP and AWS
+        unpinned: "TEST-M8-02 pins each cloud's disk type and image it runs, from M8"
+        runs: []
+      - peer: each other enclave provider's persistent volume
+        unpinned: "no provider's volume qualifies yet; its gate pins the volume once one does"
+        runs: []
+
+  - row: Clouds
+    design: "owner decision 817; a GCP project and an AWS account kept for tests, at M8's exit and before each release"
+    owners: [TEST-M8-02]
+    milestone: M8
+    tests: []
+    peers:
+      - peer: a GCP project kept for tests
+        unpinned: "a cloud's API has no release to pin: TEST-M8-02 records each run, at M8's exit and before each release, with the images and machine types it made"
+        runs: []
+      - peer: an AWS account kept for tests
+        unpinned: "a cloud's API has no release to pin: TEST-M8-02 records each run, at M8's exit and before each release, with the images and instance types it made"
+        runs: []
+
+  - row: OS backups
+    design: "owner decision 816's answer 16; iOS's backup exclusion in the simulator, Android's Auto Backup through bmgr's local transport, and once before M8's exit a physical iPhone and Android phone through iCloud and Google backup"
+    owners: [TEST-M8-02]
+    milestone: M8
+    tests: []
+    peers:
+      - peer: iOS's backup exclusion in the simulator
+        unpinned: "TEST-M8-02 pins the Xcode release and simulator runtime it runs"
+        runs: []
+      - peer: Android's Auto Backup through bmgr's local transport
+        unpinned: "TEST-M8-02 pins the emulator's system image it runs"
+        runs: []
+      - peer: a physical iPhone through iCloud backup
+        unpinned: "TEST-M8-02 pins the iOS release on the phone, run once before M8's exit"
+        runs: []
+      - peer: a physical Android phone through Google backup
+        unpinned: "TEST-M8-02 pins the Android release on the phone, run once before M8's exit"
+        runs: []
+
   - row: MTAs
     design: "Postfix (may, dane), Exim; Gmail, Outlook.com, Microsoft 365, Yahoo, iCloud, SES, Proton, Fastmail"
     owners: [MAIL-M7-26, SMTP-M9-31]

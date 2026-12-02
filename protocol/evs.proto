@@ -130,6 +130,13 @@ message EvsReseed {                     // §6 Signed, purpose evs-reseed, by a 
   uint64 version = 3; bytes chain = 4;  // the re-seeded head: v and C_v
   bytes incident_id = 5;                // the recovery's identity (§19.10)
 }
+message EvsMoved {                      // §6 Signed, purpose evs-moved, by a repo admin in the destination
+                                        // (§8.8): a merged repo's boundary (11.13.1; owner decision 816)
+  bytes repo_id = 1; bytes ref_id = 2;
+  uint64 version = 3; bytes chain = 4;  // the moved head: v and C_v as the source held them
+  bytes migration_id = 5;               // the migration's identity, 16 random bytes
+  bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
+}
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it
   uint32 action = 2;                    // 1 drop, 2 cancel
