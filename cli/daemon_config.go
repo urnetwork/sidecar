@@ -147,6 +147,8 @@ type urBridgeBuildArgs struct {
 	// The settings the daemon's Sidecars run on, whose connect settings a link's generator dials with.
 	Settings *sidecar.SidecarSettings
 	Log      sidecar.Logger
+	// The daemon's forwards for a network, which its listeners list (cmd_listeners_wire.go). Nil lists none.
+	Forwards func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus
 }
 
 // A builder of a network's bridge over the daemon's config follower for it (urBridgeDaemonArgs.Build): the follower's
@@ -193,8 +195,44 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		if err != nil {
 			return nil, err
 		}
-		return newUrBridgeFilingNetwork(wire, running, follower, client)
+		network, err := newUrBridgeFilingNetwork(wire, running, follower, client)
+		if err != nil {
+			return nil, err
+		}
+		// the network's listeners beside its bridge, unbound with it (cmd_listeners_wire.go)
+		unbindListeners := startUrListeners(args.listenersArgs(wire, network, running))
+		closeNetwork := network.close
+		network.close = func() {
+			unbindListeners()
+			if closeNetwork != nil {
+				closeNetwork()
+			}
+		}
+		return network, nil
 	}
+}
+
+// What a network's listeners are bound over beside its bridge: its device role, its discovery and its filer's claim,
+// that claim only where ur tun ip auto may claim an address (§22.9's check).
+func (self *urBridgeBuildArgs) listenersArgs(wire *urBridgeWire, network *urBridgeNetwork, running *sidecar.Sidecar) *urListenersArgs {
+	args := &urListenersArgs{Running: running, Bridge: wire.bridge, Log: self.Log}
+	if self.Settings != nil {
+		args.Settings = self.Settings.Listeners
+	}
+	if discovery := network.discovery; discovery != nil {
+		args.Discovery = discovery.component
+		args.Viewing = discovery.viewing.Load
+	}
+	if self.Forwards != nil {
+		networkId := wire.args.NetworkId
+		args.Forwards = func() []*sidecar.DaemonBridgeForwardStatus { return self.Forwards(networkId) }
+	}
+	if network.componentSettings != nil && network.componentSettings.AutoAddressEnabled && network.config != nil {
+		if claimer, ok := network.config.Filer.(urListenersClaimer); ok {
+			args.Claimer = claimer
+		}
+	}
+	return args
 }
 
 // Rule 0's input: each bind of the daemon's local listeners, host:port.

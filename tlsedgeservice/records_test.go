@@ -4,9 +4,14 @@
 package tlsedgeservice_test
 
 import (
+	"bytes"
+	"fmt"
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/tlsedgeservice"
 )
@@ -72,5 +77,53 @@ func TestTlsEdgeRecordsQueueBoundDropsOnlyRecords(t *testing.T) {
 	testAwaitCount(t, world.service.RecordFlushCountForTest(), flushCount+1)
 	if got := len(world.store.Records()); got != 1 {
 		t.Fatalf("%d records written", got)
+	}
+}
+
+// tls-3's payer (§13.6; owner decisions 812 and 813): a connection a visitor's grant bound names the grant, the
+// visitor's network and the bytes that network paid for, both ways, from the bind on; a connection never bound
+// names none of the three, and neither record holds an address.
+func TestTlsEdgeRecordsNameTheChargeGrantAndPayer(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	bound := world.open(t, "blog", "192.0.2.10")
+	unbound := world.open(t, "shop", "192.0.2.20")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.roundTrip(t, bound, 7)
+	world.mustBind(t, bound, claims)
+	world.roundTrip(t, bound, 300)
+	world.visitorSend(t, bound, 200)
+	world.roundTrip(t, unbound, 50)
+	world.closeClean(t, bound, 1)
+	world.closeClean(t, unbound, 2)
+	flushCount := world.service.RecordFlushCountForTest().Value()
+	world.clock.Advance(world.settings.RecordFlushInterval)
+	testAwaitCount(t, world.service.RecordFlushCountForTest(), flushCount+1)
+	records := world.store.Records()
+	if len(records) != 2 {
+		t.Fatalf("%d records", len(records))
+	}
+	for _, record := range records {
+		switch record.Host {
+		case "blog":
+			if record.GrantId != claims.GrantId || record.PayerNetworkId != world.visitorNetworkId || record.BoundByteCount != 500 ||
+				record.ByteCount != int64(bound.helloLength+507) || record.NetworkId != world.networkId {
+				t.Errorf("the bound record is %+v", record)
+			}
+		case "shop":
+			if record.GrantId != (sidecar.Id{}) || record.PayerNetworkId != (sidecar.Id{}) || record.BoundByteCount != 0 ||
+				record.ByteCount != int64(unbound.helloLength+50) {
+				t.Errorf("the unbound record is %+v", record)
+			}
+		default:
+			t.Errorf("a record of %q", record.Host)
+		}
+		for _, visitor := range []string{"192.0.2.10", "192.0.2.20"} {
+			if strings.Contains(fmt.Sprintf("%+v", record), visitor) {
+				t.Errorf("a record holds the visitor's address %s", visitor)
+			}
+		}
+		if bytes.Contains(record.VisitorHash, netip.MustParseAddr("192.0.2.10").AsSlice()) {
+			t.Error("the visitor hash holds the address")
+		}
 	}
 }
