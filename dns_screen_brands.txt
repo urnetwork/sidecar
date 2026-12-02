@@ -11,12 +11,12 @@
 # A seed of the brands public phishing reports name most often. Choosing and keeping the full list
 # is the abuse desk's (§21.6), outside this repository; a product's line may name its maker's domain.
 
-# URnetwork's own, from §12.5's block
+# URnetwork's own, from §12.5's block, all but sidecar, which is reserved as a name only and so is a
+# network's to use in its own zone (owner decision 818)
 ur
 urnetwork
 bringyour
 recurd
-sidecar
 burner
 
 # the seed

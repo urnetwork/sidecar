@@ -101,11 +101,11 @@
  {
   "num": 12,
   "code": "DNS",
-  "words": 9672,
+  "words": 9705,
   "code_words": 3068,
   "ceiling": 3000,
-  "over": 6672,
-  "over_pct": 222.4
+  "over": 6705,
+  "over_pct": 223.5
  },
  {
   "num": 13,

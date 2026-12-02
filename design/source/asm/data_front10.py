@@ -3535,3 +3535,14 @@ _a = "moves to ur.io/app/."
 assert INDEX[_i][2].endswith(_a), 820
 INDEX[_i] = (820, INDEX[_i][1], INDEX[_i][2][:-len(_a)] + "moves to ur.io/app/; signed out, the page is sign-in plus "
              "install.")
+
+# Owner decision 818's answer of 2026-12-02, which follows up its fifth statement: `sidecar` is reserved as a network name
+# only and is on no brand list, so a network may publish sidecar.<net>.<root> in its own zone; `recurd` stays in both.
+_i = [r[0] for r in INDEX].index(818)
+_a = "both names reserved, and recurd.dev is deprecated."
+assert INDEX[_i][2].count(_a) == 1, '818 moved'
+INDEX[_i] = (818, INDEX[_i][1], INDEX[_i][2].replace(_a, "both names reserved, `sidecar` as a network name only, and "
+                                                      "recurd.dev is deprecated."))
+_a = "and keep both names reserved as labels (818). "
+assert DECISIONS_INTRO.count(_a) == 1, _a
+DECISIONS_INTRO = DECISIONS_INTRO.replace(_a, "and keep both names reserved as labels, `sidecar` on no brand list (818). ")

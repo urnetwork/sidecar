@@ -6,12 +6,12 @@
 # This is the list's data and not its policy: ABUSE-M5-01's screen extends it with each brand's
 # domains, and choosing and keeping the curated list is the abuse desk's (§21.6).
 
-# URnetwork's own, from §12.5's block
+# URnetwork's own, from §12.5's block, all but sidecar, which is reserved as a name only and so is a
+# network's to use in its own zone (owner decision 818)
 ur
 urnetwork
 bringyour
 recurd
-sidecar
 burner
 
 # a seed of the brands public phishing reports name most often, for the curated list §12.5 asks for

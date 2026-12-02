@@ -44,6 +44,9 @@
     {"name": "my-burner-site", "facts": {"verified_brands": ["*"], "review_allowed": true}, "verdict": "deny", "why": "URnetwork's as a token"},
     {"name": "bringyour-support", "facts": {"review_allowed": true}, "verdict": "deny", "why": "URnetwork's never goes to review"},
     {"name": "ursecure", "facts": {"review_allowed": true}, "verdict": "deny", "why": "URnetwork's ur written together with a keyword"},
+    {"name": "sidecar", "facts": {"verified_brands": ["*"], "review_allowed": true}, "verdict": "deny", "why": "URnetwork's, reserved as a name, whatever the facts (owner decision 818)"},
+    {"name": "my-sidecar", "facts": {}, "verdict": "allow", "why": "sidecar is no brand, so a token of it is free"},
+    {"name": "my-recurd", "facts": {"verified_brands": ["*"], "review_allowed": true}, "verdict": "deny", "why": "sidecar's twin: recurd stays a brand, so a token of it is denied"},
     {"name": "secure-files", "facts": {}, "verdict": "allow", "why": "ur inside secure is no brand"},
 
     {"name": "otter-4821", "facts": {}, "verdict": "deny", "why": "a word-number name stays a burner's"},
@@ -139,6 +142,10 @@
     {"name": "urnetwork", "screen": "host", "facts": {"verified_brands": ["*"], "review_allowed": true}, "verdict": "deny", "why": "URnetwork's own, which nothing unlocks, in a zone too"},
     {"name": "burner", "screen": "host", "facts": {"verified_brands": ["*"], "review_allowed": true}, "verdict": "deny", "why": "URnetwork's own, though also a word of §12.5's block"},
     {"name": "ur-login", "screen": "host", "facts": {"review_allowed": true}, "verdict": "deny", "why": "URnetwork's never goes to review"},
+    {"name": "recurd", "screen": "host", "facts": {"verified_brands": ["*"], "review_allowed": true}, "verdict": "deny", "why": "URnetwork's own, a brand in a zone too"},
+    {"name": "sidecar", "screen": "host", "facts": {}, "verdict": "allow", "why": "owner decision 818: reserved as a name only, so a host in a network's own zone may be it"},
+    {"name": "sidecar", "screen": "host", "facts": null, "verdict": "allow", "why": "nothing known of the network"},
+    {"name": "sidecar-login", "screen": "host", "facts": {"probation": true}, "verdict": "allow", "why": "a keyword beside a name that is no brand"},
 
     {"name": "", "screen": "host", "facts": {}, "verdict": "deny", "why": "empty"},
     {"name": "WWW", "screen": "host", "facts": {}, "verdict": "deny", "why": "uppercase: a gate stores names lowercase"},
