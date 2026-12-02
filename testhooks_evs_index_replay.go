@@ -36,10 +36,9 @@ type SearchTestEvsReplayFile struct {
 	ContentSha256 []byte
 }
 
-// Reads the current signed main-ref commit and
-// its raw index files through the ordinary verifying client. Callers must
-// observe each commit while it is current, before any versionless overwrite.
-// previousPaths holds the prior verified index tree, including directories.
+// Reads the current signed main-ref commit and its raw index files through the ordinary verifying client. Callers
+// must observe each commit while it is current, before any versionless overwrite. previousPaths holds the prior
+// verified index tree, including directories.
 func ReadSearchTestEvsReplayCommit(ctx context.Context, repo *EvsRepo, expectedVersion uint64, previousPaths map[string]protocol.EvsEntryKind) (*SearchTestEvsReplayCommit, error) {
 	refId, err := repo.RefIdOf(ctx, EvsMainRefName)
 	if err != nil {
@@ -210,8 +209,8 @@ func searchTestIndexPathsByToken(key *EvsPathKey, paths map[string]protocol.EvsE
 	return tokens, nil
 }
 
-// One index file of commit, opened from its signed entry and read at its exact verified commit, with its signed
-// content hash.
+// The index file at path as commit's entry opens it through the verifying client, refused where it opens under another
+// commit or version; its content hash is the entry's signed one, which a format-2 entry always has.
 func searchTestReadIndexReplayFile(ctx context.Context, repo *EvsRepo, refId Id, commit *SearchTestEvsReplayCommit, path string, entry *protocol.EvsEntryVersion, manifest *EvsManifestKey) (*SearchTestEvsReplayFile, error) {
 	var fields *protocol.EvsSealedFields
 	var err error

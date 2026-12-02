@@ -182,10 +182,17 @@ func (self *testRecordStreamsTap) Append(ctx context.Context, repoId sidecar.Id,
 }
 
 func (self *testRecordStreamsTap) Deposit(ctx context.Context, repoId sidecar.Id, deposit *sidecar.RecordStreamDeposit) (*sidecar.RecordStreamCommit, error) {
+	// the batch is lent for this call alone, so what the tap keeps is a copy of it
+	batch, err := sidecar.RecordStreamBytes(deposit.Batch)
+	if err != nil {
+		return nil, err
+	}
+	kept := *deposit
+	kept.Batch = sidecar.BlobOf(batch)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.deposits = append(self.deposits, deposit)
+		self.deposits = append(self.deposits, &kept)
 	}()
 	if self.isDown() {
 		return nil, errTestRecordEvsDown
@@ -461,7 +468,7 @@ func (self *testRecordWorld) storedEntries(writerId sidecar.Id) []*testRecordSto
 		}
 		for _, streamEntry := range version.Entries {
 			entry := &protocol.RecordEntry{}
-			if err := proto.Unmarshal(streamEntry.Entry, entry); err != nil {
+			if err := proto.Unmarshal(recordEvsWorldEntryBytes(self.t, streamEntry), entry); err != nil {
 				self.t.Fatal(err)
 			}
 			header, err := sidecar.ParseStoredRecordHeader(entry.GetHeader().GetBody())
@@ -734,7 +741,15 @@ func TestRecordWriterResendsAPlannedPushUnchangedAfterAKill(t *testing.T) {
 		t.Fatalf("the resent push changed: %s/%s, %s/%s", first.PushId, second.PushId, first.SlotId, second.SlotId)
 	}
 	for index := range first.Entries {
-		if first.Entries[index].Path != second.Entries[index].Path || !bytes.Equal(first.Entries[index].Entry, second.Entries[index].Entry) {
+		firstBytes, err := sidecar.RecordStreamBytes(first.Entries[index].Entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secondBytes, err := sidecar.RecordStreamBytes(second.Entries[index].Entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.Entries[index].Path != second.Entries[index].Path || !bytes.Equal(firstBytes, secondBytes) {
 			t.Errorf("entry %d changed between attempts", index)
 		}
 	}

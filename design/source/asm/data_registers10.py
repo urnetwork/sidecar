@@ -588,9 +588,47 @@ assert Q['Q-MAIL-2'][1].startswith('Always-on receivers, apps only while open; o
 Q['Q-MAIL-2'] = (Q['Q-MAIL-2'][0], "Always-on receivers, apps only while open; on Community the `smtp/25/mx` listener, "
                  "paired devices reading live.")
 
+# Owner decision 818's third statement (2026-12-01): the product named recURd is named sidecar, in the summaries of the
+# items whose section text the rename changed; Q-DNS-3's recurd.dev is deprecated, its redirect standing.
+for _k, _a, _b in [
+        ('D-PHASE-1', 'each recURd stage releases once whole.', 'each sidecar stage releases once whole.'),
+        ('D-PHASE-8', 'no recURd stage waits for it.', 'no sidecar stage waits for it.'),
+]:
+    assert D[_k].count(_a) == 1, _k
+    D[_k] = D[_k].replace(_a, _b)
+for _k, _row in [
+        ('Q-CTX-3', ('What is a sidecar team in URnetwork terms?', Q['Q-CTX-3'][1])),
+        ('Q-TRUST-6', ('Should the sidecar product get its own issuer and keys (X17)?',
+                       'Not initially; the sidecar product uses the main services.')),
+        ('Q-DNS-3', ('[X17] Which roots and keys does the sidecar product use?',
+                     'ur.io/recurd on the main bringyour.com services; recurd.dev, deprecated, redirects; no dedicated '
+                     'keys.')),
+        ('Q-PHASE-2', ("Does the sidecar product's second stage wait for email approvals?", Q['Q-PHASE-2'][1])),
+]:
+    assert 'recURd' in Q[_k][0], _k
+    Q[_k] = _row
+
+# Owner decision 820 (2026-12-01): recurd.dev redirects to https://ur.io/app, which Q-DNS-3's amended answer names.
+_a = 'recurd.dev, deprecated, redirects; no dedicated keys.'
+assert Q['Q-DNS-3'][1].count(_a) == 1, 'Q-DNS-3 row moved'
+Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], Q['Q-DNS-3'][1].replace(_a, 'recurd.dev, deprecated, redirects to ur.io/app; no dedicated keys.'))
+
+# Owner decision 819 (2026-12-01): `ur install` installs integration skills for every capability (§16.7) and grows to
+# agy, gemini and copilot; `evs_repos` names each repo's `ur://` URL and ref mode; skills directories join the
+# agent-config O rule; the server's instructions point at the skills (§16.4); `ur uninstall` is new.
+assert 'D-MCP-42' not in D, ('D-MCP-42', 'row exists')
+D['D-MCP-42'] = ("`ur install` installs sealed core and area skills; `evs_repos` names URLs and ref modes; instructions "
+                 "point at skills.")
+
+# Owner decision 820's second and third statements (2026-12-01): the page is ur.io/app, where recurd.dev redirects.
+_a = 'ur.io/recurd on the main bringyour.com services; recurd.dev, deprecated, redirects to ur.io/app; no dedicated keys.'
+assert Q['Q-DNS-3'][1] == _a, Q['Q-DNS-3'][1]
+Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], 'ur.io/app on the main bringyour.com services; recurd.dev, deprecated, redirects there; '
+                'no dedicated keys.')
+
 # Owner decisions 827-854 (2026-11-25 to 2026-11-30): DESIGN-UI.md's rows for this design, folded by the nineteenth
-# fold: roles as RBAC (D-TEAM-3), the conversion in place (D-TEAM-2, Q-TEAM-2), Team's plans and price (Q-QUOTA-1),
-# and recurd.dev redirecting to ur.io/bot (Q-DNS-3).
+# fold: roles as RBAC (D-TEAM-3), the conversion in place (D-TEAM-2, Q-TEAM-2) and Team's plans and price (Q-QUOTA-1).
+# Q-DNS-3's recurd.dev is owner decision 820's, above, which supersedes 851's ur.io/bot.
 assert D['D-TEAM-2'].startswith('admin_user_id stays immutable'), 'D-TEAM-2 row moved'
 D['D-TEAM-2'] = "admin_user_id moves once, at a team's creation or a conversion, to a synthetic owner-of-record, then stays."
 assert D['D-TEAM-3'].startswith('Seven roles'), 'D-TEAM-3 row moved'
@@ -600,8 +638,6 @@ assert Q['Q-TEAM-2'][1].startswith('(a) no'), 'Q-TEAM-2 row moved'
 Q['Q-TEAM-2'] = (Q['Q-TEAM-2'][0], "(a) no, amended by owner decision 854: yes, a personal network converts in place.")
 assert Q['Q-QUOTA-1'][1].startswith("PLAN's quotas"), 'Q-QUOTA-1 row moved'
 Q['Q-QUOTA-1'] = (Q['Q-QUOTA-1'][0], "Local on Community, 100 GB, Pro's a Team seat; three seats $10; existing overage rates.")
-assert Q['Q-DNS-3'][1].startswith('ur.io/recurd on the main'), 'Q-DNS-3 row moved'
-Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], "ur.io/recurd on the main services, no dedicated keys; recurd.dev redirects to ur.io/bot.")
 # The fold's third piece: Q-CTX-3's team was a new network (owner decision 55), which owner decision 854 supersedes.
 assert Q['Q-CTX-3'][1].startswith('A new team network'), 'Q-CTX-3 row moved'
 Q['Q-CTX-3'] = (Q['Q-CTX-3'][0], "Its creator's personal network converted in place (owner decision 854), beside members' "

@@ -1,10 +1,11 @@
 //go:build !sidecar_http && !ios_extension
 
 // Opening.version (QD-864, question record-m6-03-opening-entry-version) at every opener and every consumer that
-// reads an opening's body, on sidecartest's streams and authorization state: an Opening of a version-2 entry states
-// 2 and its reader shows the kind's message from inside the AgentSignedBody, the agent verified; a version-1 Opening
-// is written without the field, as it always was, and bytes from before the field read as 1; a wrong version fails
-// to read and passes nothing; a later version stands on its commitment alone. For a copy in the author's vault, a
+// reads an opening's body, on sidecartest's streams and authorization state: an Opening of an agent-signed entry,
+// which a writer seals at version 3 (D-RECORD-17), states 3 and its reader shows the kind's message from inside the
+// AgentSignedBody, the agent verified; a version-1 Opening is written without the field, as it always was, and bytes
+// from before the field read as 1; a wrong version fails to read and passes nothing, 3 stated as 2 failing the agent
+// signature under version 2's tag; a later version stands on its commitment alone. For a copy in the author's vault, a
 // disclosure packet and its verifier's reading of an approval request and decision, an author's opening carried as
 // content, and an export line with bodies, whose entry_version key is the same answer. External, as
 // record_agent_body_test.go, whose subkeys these use.
@@ -74,9 +75,10 @@ func testVerifyChangedPacket(t *testing.T, world *testDiscloseWorld, packetBytes
 	return testVerifyPacket(t, changed, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
 }
 
-// An opening reads by the version it states, and by nothing else: a version-2 entry's as the AgentSignedBody
+// An opening reads by the version it states, and by nothing else: a version-3 entry's as the AgentSignedBody
 // holding its kind's message, a version-1 entry's as the message, bytes from before the field as version 1, a wrong
-// version as nothing, and a later version as its commitment alone.
+// version as nothing, the version-3 signature stated as 2 never attributed, and a later version as its commitment
+// alone.
 func TestRecordOpeningVersionReadsTheBodyItStates(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device := world.device(true)
@@ -96,14 +98,14 @@ func TestRecordOpeningVersionReadsTheBodyItStates(t *testing.T) {
 	if agentEntry.EntryId != ref.EntryId {
 		agentEntry, daemonEntry = entries[1], entries[0]
 	}
-	if agentEntry.Version != 2 || daemonEntry.Version != 1 {
+	if agentEntry.Version != 3 || daemonEntry.Version != 1 {
 		t.Fatalf("versions %d and %d", agentEntry.Version, daemonEntry.Version)
 	}
 	identityKey := device.key.Public().(ed25519.PublicKey)
 
-	// version 2: the opening states it, and its reader shows the note from inside the AgentSignedBody, verified
+	// version 3: the opening states it, and its reader shows the note from inside the AgentSignedBody, verified
 	opened, err := sidecar.VerifyRecordOpening(testOpeningOf(agentEntry))
-	if err != nil || opened.Version != 2 {
+	if err != nil || opened.Version != 3 {
 		t.Fatalf("the agent entry's opening reads version %d: %v", opened.Version, err)
 	}
 	message, provenance, err := opened.KindBody(identityKey, nil)
@@ -162,7 +164,7 @@ func TestRecordOpeningVersionReadsTheBodyItStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := copyBody.GetEntries(); got[0].GetVersion() != 2 || got[1].GetVersion() != 0 || got[2].GetVersion() != 0 {
+	if got := copyBody.GetEntries(); got[0].GetVersion() != 3 || got[1].GetVersion() != 0 || got[2].GetVersion() != 0 {
 		t.Errorf("a copy's openings state versions %d, %d and %d", got[0].GetVersion(), got[1].GetVersion(), got[2].GetVersion())
 	}
 
@@ -171,7 +173,7 @@ func TestRecordOpeningVersionReadsTheBodyItStates(t *testing.T) {
 	wrongDown.Version = 0
 	opened, err = sidecar.VerifyRecordOpening(wrongDown)
 	if err != nil {
-		t.Fatalf("a version-2 entry's opening stating 1 no longer opens its commitment: %v", err)
+		t.Fatalf("a version-3 entry's opening stating 1 no longer opens its commitment: %v", err)
 	}
 	if message, _, err := opened.KindBody(identityKey, nil); !errors.Is(err, sidecar.ErrRecordBodyInvalid) || message != nil {
 		t.Errorf("an AgentSignedBody read as its kind's message: %q, %v", message, err)
@@ -186,18 +188,31 @@ func TestRecordOpeningVersionReadsTheBodyItStates(t *testing.T) {
 		t.Errorf("a kind's message read as an AgentSignedBody: %q, %q", message, provenance)
 	}
 
+	// the version-3 signature stated as 2: the AgentSignedBody parses, and its signature, over the body's SHA-256 under
+	// record-agent-hash, is checked as version 2's over the body under record-agent, so it never verifies and the agent
+	// is never attributed (D-RECORD-17)
+	wrongVersion := testOpeningOf(agentEntry)
+	wrongVersion.Version = 2
+	opened, err = sidecar.VerifyRecordOpening(wrongVersion)
+	if err != nil {
+		t.Fatalf("a version-3 entry's opening stating 2 no longer opens its commitment: %v", err)
+	}
+	if _, provenance, err := opened.KindBody(identityKey, nil); err != nil || provenance != sidecar.RecordAgentProvenanceInvalid {
+		t.Errorf("a version-3 signature read as version 2's: %q, %v", provenance, err)
+	}
+
 	// a version this build does not read: the commitment, and nothing parsed
 	later := testOpeningOf(agentEntry)
-	later.Version = 3
+	later.Version = 4
 	opened, err = sidecar.VerifyRecordOpening(later)
-	if err != nil || opened.Version != 3 {
+	if err != nil || opened.Version != 4 {
 		t.Fatalf("a later version's opening: %v", err)
 	}
 	if message, _, err := opened.KindBody(identityKey, nil); !errors.Is(err, sidecar.ErrRecordOpeningVersion) || message != nil {
 		t.Errorf("a later version's body: %q, %v", message, err)
 	}
 	// a header alone holds no body, whatever version it states
-	opened, err = sidecar.VerifyRecordOpening(&protocol.Opening{Header: agentEntry.SignedBytes, Version: 2})
+	opened, err = sidecar.VerifyRecordOpening(&protocol.Opening{Header: agentEntry.SignedBytes, Version: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +221,7 @@ func TestRecordOpeningVersionReadsTheBodyItStates(t *testing.T) {
 	}
 }
 
-// The copies a member's vault keeps of what it deposited to T state each entry's version: 2 where an agent's subkey
+// The copies a member's vault keeps of what it deposited to T state each entry's version: 3 where an agent's subkey
 // signed inside the body, and then the copy's reader shows T's projection from inside it; and nothing where the
 // writer signs no agent's entries, each copy's opening being the three fields it was.
 func TestRecordOpeningVersionOfATeamCopy(t *testing.T) {
@@ -252,8 +267,8 @@ func TestRecordOpeningVersionOfATeamCopy(t *testing.T) {
 				t.Errorf("signing %t: a copy shows no %s: %v", signing, opened.Header.Kind(), err)
 			}
 			if signing {
-				if opening.GetVersion() != 2 || opened.Version != 2 || provenance != sidecar.RecordAgentProvenanceVerified {
-					t.Errorf("a copy of a version-2 entry states version %d, its agent %q", opening.GetVersion(), provenance)
+				if opening.GetVersion() != 3 || opened.Version != 3 || provenance != sidecar.RecordAgentProvenanceVerified {
+					t.Errorf("a copy of a version-3 entry states version %d, its agent %q", opening.GetVersion(), provenance)
 				}
 				signedBody := &protocol.AgentSignedBody{}
 				if err := proto.Unmarshal(opening.GetBody(), signedBody); err != nil || !bytes.Equal(signedBody.GetBody(), message) {
@@ -273,7 +288,8 @@ func TestRecordOpeningVersionOfATeamCopy(t *testing.T) {
 // A packet of a run an agent's subkey signed: each opened entry states its version, the verifier reads the approval
 // request and its decision from the kind's message each version gives, the decision still bound to the request, and
 // reports each agent signature. A version changed in the file fails the entry it is on and passes nothing: a
-// version-2 request stated as 1, a version-1 decision stated as 2, and either stated as a version no build reads.
+// version-3 request stated as 1, a version-1 decision stated as 3, the version-3 request stated as 2, whose
+// signature never verifies under version 2's tag, and either stated as a version no build reads.
 func TestRecordOpeningVersionInAPacket(t *testing.T) {
 	agentId := sidecar.NewId()
 	world := newTestDiscloseWorldWith(t, &testDiscloseOptions{
@@ -289,8 +305,8 @@ func TestRecordOpeningVersionInAPacket(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantVersions := map[sidecar.RecordKind]uint32{
-		sidecar.RecordKindApproval:         2,
-		sidecar.RecordKindApprovalUse:      2,
+		sidecar.RecordKindApproval:         3,
+		sidecar.RecordKindApprovalUse:      3,
 		sidecar.RecordKindApprovalDecision: 0,
 		// a header alone states none
 		sidecar.RecordKindCoverage: 0,
@@ -312,7 +328,7 @@ func TestRecordOpeningVersionInAPacket(t *testing.T) {
 
 	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
 	if !report.Ok || len(report.Entries) != 4 {
-		t.Fatalf("a good packet of version-2 entries: %v", testVerifyFailures(report))
+		t.Fatalf("a good packet of version-3 entries: %v", testVerifyFailures(report))
 	}
 	for _, entry := range report.Entries {
 		if !entry.Inclusion || !entry.Header || !entry.Body || !entry.Message || !entry.Content || !entry.Approval || entry.BodyGeneric {
@@ -320,7 +336,7 @@ func TestRecordOpeningVersionInAPacket(t *testing.T) {
 		}
 		switch entry.Kind {
 		case sidecar.RecordKindApproval, sidecar.RecordKindApprovalUse:
-			if entry.Version != 2 || entry.AgentProvenance != sidecar.RecordAgentProvenanceVerified {
+			if entry.Version != 3 || entry.AgentProvenance != sidecar.RecordAgentProvenanceVerified {
 				t.Errorf("the %s entry reports version %d, its agent %q", entry.Kind, entry.Version, entry.AgentProvenance)
 			}
 		default:
@@ -337,21 +353,25 @@ func TestRecordOpeningVersionInAPacket(t *testing.T) {
 		check   func(entry *sidecar.RecordVerifyEntry) bool
 	}{
 		// the AgentSignedBody is no ApprovalRequest's Signed: the request is not read
-		{name: "a version-2 request stated as 1", kind: sidecar.RecordKindApproval, version: 0, check: func(entry *sidecar.RecordVerifyEntry) bool {
+		{name: "a version-3 request stated as 1", kind: sidecar.RecordKindApproval, version: 0, check: func(entry *sidecar.RecordVerifyEntry) bool {
 			return entry.Body && !entry.Approval
 		}},
 		// the decision's Signed is no AgentSignedBody naming the header's agent: never read on
-		{name: "a version-1 decision stated as 2", kind: sidecar.RecordKindApprovalDecision, version: 2, check: func(entry *sidecar.RecordVerifyEntry) bool {
+		{name: "a version-1 decision stated as 3", kind: sidecar.RecordKindApprovalDecision, version: 3, check: func(entry *sidecar.RecordVerifyEntry) bool {
 			return entry.Body && !entry.Message && !entry.Approval
 		}},
-		{name: "a request stated as a later version", kind: sidecar.RecordKindApproval, version: 3, check: func(entry *sidecar.RecordVerifyEntry) bool {
+		// the request's signature is over its SHA-256 under record-agent-hash, which version 2's check never takes
+		{name: "a version-3 request stated as 2", kind: sidecar.RecordKindApproval, version: 2, check: func(entry *sidecar.RecordVerifyEntry) bool {
+			return entry.Body && !entry.Message && !entry.Approval && entry.AgentProvenance == sidecar.RecordAgentProvenanceInvalid
+		}},
+		{name: "a request stated as a later version", kind: sidecar.RecordKindApproval, version: 4, check: func(entry *sidecar.RecordVerifyEntry) bool {
 			return entry.Body && entry.BodyGeneric && !entry.Approval && entry.AgentProvenance == ""
 		}},
-		{name: "a decision stated as a later version", kind: sidecar.RecordKindApprovalDecision, version: 3, check: func(entry *sidecar.RecordVerifyEntry) bool {
+		{name: "a decision stated as a later version", kind: sidecar.RecordKindApprovalDecision, version: 4, check: func(entry *sidecar.RecordVerifyEntry) bool {
 			return entry.Body && entry.BodyGeneric && !entry.Approval
 		}},
 		// the use's body is read by no step, and its agent's signature is: an AgentSignedBody is no ApprovalUseBody
-		{name: "a version-2 use stated as 1", kind: sidecar.RecordKindApprovalUse, version: 0, check: func(entry *sidecar.RecordVerifyEntry) bool {
+		{name: "a version-3 use stated as 1", kind: sidecar.RecordKindApprovalUse, version: 0, check: func(entry *sidecar.RecordVerifyEntry) bool {
 			return entry.Body && !entry.Message && entry.AgentProvenance == ""
 		}},
 	}
@@ -372,7 +392,7 @@ func TestRecordOpeningVersionInAPacket(t *testing.T) {
 	}
 }
 
-// An author's opening of a version-2 vault entry states 2, rides a run's packet as content with its version, and
+// An author's opening of a version-3 vault entry states 3, rides a run's packet as content with its version, and
 // the verifier reads it by that: the same opening stated as version 1 fails step 5.
 func TestRecordOpeningVersionOfAnAuthorsOpening(t *testing.T) {
 	agentId := sidecar.NewId()
@@ -392,7 +412,7 @@ func TestRecordOpeningVersionOfAnAuthorsOpening(t *testing.T) {
 	}
 	vaultOpening := authored.GetEntries()[0].GetOpening()
 	opened, err := sidecar.VerifyRecordOpening(vaultOpening)
-	if err != nil || vaultOpening.GetVersion() != 2 || opened.Version != 2 {
+	if err != nil || vaultOpening.GetVersion() != 3 || opened.Version != 3 {
 		t.Fatalf("the author's opening states version %d: %v", vaultOpening.GetVersion(), err)
 	}
 	message, provenance, err := opened.KindBody(world.member.key.Public().(ed25519.PublicKey), nil)
@@ -418,7 +438,7 @@ func TestRecordOpeningVersionOfAnAuthorsOpening(t *testing.T) {
 	for _, entry := range packet.GetEntries() {
 		for _, content := range entry.GetContent() {
 			contentCount += 1
-			if content.GetVersion() != 2 {
+			if content.GetVersion() != 3 {
 				t.Errorf("a content opening rides the packet stating version %d", content.GetVersion())
 			}
 		}
@@ -441,7 +461,7 @@ func TestRecordOpeningVersionOfAnAuthorsOpening(t *testing.T) {
 		contentFailed = contentFailed || (!entry.Content && entry.Body)
 	}
 	if report.Ok || !contentFailed {
-		t.Fatalf("a version-2 content opening stated as 1 verified: %v", testVerifyFailures(report))
+		t.Fatalf("a version-3 content opening stated as 1 verified: %v", testVerifyFailures(report))
 	}
 }
 
@@ -479,7 +499,7 @@ func TestRecordOpeningVersionOfAnExportLine(t *testing.T) {
 		if err != nil {
 			t.Fatalf("a %s line of version %d does not read: %v", line["kind"], opened.Version, err)
 		}
-		if (opened.Version == 2) != (provenance == sidecar.RecordAgentProvenanceVerified) {
+		if (opened.Version == 3) != (provenance == sidecar.RecordAgentProvenanceVerified) {
 			t.Errorf("a %s line of version %d reads its agent %q", line["kind"], opened.Version, provenance)
 		}
 		if opened.Header.Kind() == sidecar.RecordKindApproval {
@@ -489,7 +509,7 @@ func TestRecordOpeningVersionOfAnExportLine(t *testing.T) {
 		}
 		versions[line["kind"].(string)] = opened.Version
 	}
-	if versions["approval"] != 2 || versions["approval_use"] != 2 || versions["approval_decision"] != 1 {
+	if versions["approval"] != 3 || versions["approval_use"] != 3 || versions["approval_decision"] != 1 {
 		t.Fatalf("the lines' versions: %v", versions)
 	}
 }

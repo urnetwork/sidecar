@@ -271,7 +271,7 @@ func TestGateM4ItemsSayWhatTheExitShows(t *testing.T) {
 	}
 	for prefix, external := range map[string]string{
 		"a Claude Code cloud agent reaches a granted port": "production",
-		"ur.io/recurd opens a vault record":                "production",
+		"ur.io/app opens a vault record":                   "production",
 		"trust documents drafted":                          "people",
 	} {
 		if row := find(prefix); !nothingToRun(row) || !strings.HasPrefix(row.External, external) {

@@ -4,10 +4,11 @@
 // refuses, each version's trust by its push's sealed provenance (QD-042, QD-851): a tainted run's write reading back
 // untrusted in a clean run and tainting it before its bytes return, an untainted run's reading as own, another
 // sidecar's as member, an import's and one with no provenance untrusted, and every write sealing its run's bit; an
-// owner-bound repo's read going through its receipt gate and nothing returning when the gate refuses,
-// writes by path CAS with a conflict answering FAILED_PRECONDITION, git-mode writes through the local tier or
-// EVS_GIT_REF and each of the local tier's refusals answering a constant text, agent-config writes outward through the
-// gate, and shared writes refused on a secret. Every write and outward action carries the session's agent_id (owner
+// owner-bound repo's read going through its receipt gate and nothing returning when the gate refuses, a read taking a
+// file only up to ResourceByteCount and never reading one past it (owner decision 815), writes by path CAS with a
+// conflict answering FAILED_PRECONDITION, git-mode writes through the local tier or EVS_GIT_REF and each of the local
+// tier's refusals answering a constant text, agent-config writes outward through the gate, and shared writes refused
+// on a secret. Every write and outward action carries the session's agent_id (owner
 // decision 470), and on a T2 sidecar a session's write reads back with that id, signed by the agent's subkey and
 // verified. ur://evs is resources_evs_test.go's and resources_test.go's. The receipt-before-decrypt of FS-30,
 // WriteAtTip's count of tries and the effect's Lookup are EVS1-M3-01's, on the engine.
@@ -46,6 +47,28 @@ type fakeEvsFile struct {
 	// format 2: its entry's versioning, and the pending drop a read names (MCP-M10-01)
 	versioning uint32
 	drop       *sidecar.EvsDropState
+	// the bytes reads took of it, each whole before a byte reached its writer, as EvsRepo reconstructs a version
+	read atomic.Int64
+	// set for a file of stream bytes that a read writes 1,000 at a time past any bound it was asked to keep, until
+	// the writer refuses one: what the writer took, and the writes it was offered
+	stream       int64
+	streamed     atomic.Int64
+	streamWrites atomic.Int64
+}
+
+// Writes the file's stream bytes to out 1,000 at a time, as a reconstruction's copy does, until out refuses one.
+func (self *fakeEvsFile) streamTo(out io.Writer) error {
+	piece := bytes.Repeat([]byte("s"), 1000)
+	for written := int64(0); written < self.stream; {
+		n, err := out.Write(piece[:min(int64(len(piece)), self.stream-written)])
+		written += int64(n)
+		self.streamed.Add(int64(n))
+		self.streamWrites.Add(1)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // A repo's calls on maps.
@@ -61,6 +84,8 @@ type fakeMcpEvsRepo struct {
 	writeArgs  []*sidecar.EvsWritePathsArgs
 	atTips     []*sidecar.EvsWriteAtTipArgs
 	subscribed []*sidecar.EvsSubscribeArgs
+	// what each ReadHead asked
+	readArgs []*sidecar.EvsReadArgs
 	// when set, a write is kept as a file this sidecar signed, its provenance sealing the write's tainted bit, as
 	// EvsRepo's writes do
 	keepAs *sidecar.Id
@@ -123,6 +148,7 @@ func (self *fakeMcpEvsRepo) History(ctx context.Context, args *sidecar.EvsReadAr
 
 func (self *fakeMcpEvsRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
 	self.stateLock.Lock()
+	self.readArgs = append(self.readArgs, args)
 	file, ok := self.files[args.Path]
 	if len(args.RefName) != 0 {
 		file, ok = self.refs[string(args.RefName)][args.Path]
@@ -143,11 +169,23 @@ func (self *fakeMcpEvsRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadA
 	if file.readErr != nil {
 		return nil, file.readErr
 	}
-	if _, err := out.Write(file.content); err != nil {
-		return nil, err
+	size := int64(len(file.content))
+	if 0 < file.stream {
+		size = file.stream
+		if err := file.streamTo(out); err != nil {
+			return nil, err
+		}
+	} else if 0 < args.MaxByteCount && args.MaxByteCount < size {
+		// as EvsRepo refuses a file past the read's bound by its sealed size, before any of it is read
+		return nil, fmt.Errorf("%w: %d bytes, past %d", sidecar.ErrEvsReadTooLarge, size, args.MaxByteCount)
+	} else {
+		file.read.Add(size)
+		if _, err := out.Write(file.content); err != nil {
+			return nil, err
+		}
 	}
 	info := &sidecar.EvsFileInfo{
-		RefId: file.refId, Path: args.Path, Version: file.version, CommitVersion: 9, SignerSidecarId: file.signer, Size: uint64(len(file.content)),
+		RefId: file.refId, Path: args.Path, Version: file.version, CommitVersion: 9, SignerSidecarId: file.signer, Size: uint64(size),
 		Versioning: file.versioning, Drop: file.drop,
 	}
 	if args.Provenance && file.provenance != nil {
@@ -197,7 +235,11 @@ func (self *fakeMcpEvsRepo) WriteAtTip(ctx context.Context, args *sidecar.EvsWri
 	if self.atTipErr != nil {
 		return nil, self.atTipErr
 	}
-	self.keepWithLock(args.Path, args.Content, args.Remove, args.BaseVersion+1, args.Tainted)
+	var content []byte
+	if args.Content != nil {
+		content, _ = io.ReadAll(io.NewSectionReader(args.Content, 0, args.Content.Size()))
+	}
+	self.keepWithLock(args.Path, content, args.Remove, args.BaseVersion+1, args.Tainted)
 	return &sidecar.EvsWriteAtTipResult{PushId: sidecar.NewId(), Version: 11, PathVersion: args.BaseVersion + 1}, nil
 }
 
@@ -431,6 +473,51 @@ func TestVersionWithNoProvenanceReadsUntrusted(t *testing.T) {
 	}
 	if own.SignerId != env.tools.identity.SidecarId.String() || !env.taintedOnDisk(env.runId) {
 		t.Errorf("signer %s, tainted %t", own.SignerId, env.taintedOnDisk(env.runId))
+	}
+}
+
+// evs_read takes a file only up to ResourceByteCount, never the whole file (owner decision 815's item 14): every read
+// asks the repo for no more than the limit, which EvsRepo refuses a file past by its sealed size before reading any of
+// it, the call answering the constant too-large text, so a file past the limit is never read; a file at the limit
+// reads whole; and a repo that streams past the limit regardless is stopped at it, its first write past the limit
+// refused and nothing of it kept.
+func TestEvsReadTakesAFileOnlyUpToItsLimit(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	const limit = 4096
+	env.server.settings.Mcp.ResourceByteCount = limit
+	signer := env.tools.identity.SidecarId
+	env.putWith(env.general, "at.md", strings.Repeat("a", limit), signer, testEvsCleanProvenance())
+	env.putWith(env.general, "past.md", strings.Repeat("p", limit+1), signer, testEvsCleanProvenance())
+	env.putWith(env.general, "stream.md", "", signer, testEvsCleanProvenance())
+	repo := env.evs.repos[env.general]
+	stream := repo.files["stream.md"]
+	stream.stream = 1000 * limit
+	at := &mcpEvsReadOut{}
+	testViewData(t, env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"repo": env.general.String(), "path": "at.md"}), at)
+	if at.Content != strings.Repeat("a", limit) || at.Size != limit {
+		t.Errorf("a file at the limit read %d bytes of %d", len(at.Content), at.Size)
+	}
+	for _, path := range []string{"past.md", "stream.md"} {
+		response := env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"repo": env.general.String(), "path": path})
+		wantMcpError(t, response, McpCodeFailed, "past what a read through MCP holds")
+	}
+	repo.stateLock.Lock()
+	reads := slices.Clone(repo.readArgs)
+	repo.stateLock.Unlock()
+	if len(reads) != 3 {
+		t.Fatalf("%d reads", len(reads))
+	}
+	for _, args := range reads {
+		if args.MaxByteCount != limit {
+			t.Errorf("%s was read with a bound of %d, not the limit's %d", args.Path, args.MaxByteCount, limit)
+		}
+	}
+	if at, past := repo.files["at.md"].read.Load(), repo.files["past.md"].read.Load(); at != limit || past != 0 {
+		t.Errorf("reads took %d bytes of a file at the limit and %d of one past it", at, past)
+	}
+	if took, writes := stream.streamed.Load(), stream.streamWrites.Load(); limit < took || writes != limit/1000+1 {
+		t.Errorf("a stream past the limit gave %d bytes in %d writes", took, writes)
 	}
 }
 

@@ -21,9 +21,18 @@
 // (EvsClientArgs.ForgetServiceToken) and goes once more with a new one; a second 401, or no new token, is
 // ErrEvsUnauthorized, never an *EvsError, so no caller reads it as 403 SCOPE's state no longer granting the right.
 //
+// A segment PUT's bytes stream from their source, a blob or a mirror file, from the first byte on each attempt and on
+// any retry the transport makes itself, never held whole (R-EVS-14, owner decision 814; a staged segment's 16 KiB is
+// the one held), the request's Content-Length their exact count, since evs takes a segment's size from it and refuses a
+// body it is not told the length of. A push part's POST streams so too, the part from its blob, and a path-map part's
+// request, the part from part/<k> (owner decision 815), each as its protobuf type. A source that fails, a sealed file
+// failing its seal among them, or that ends before its count or runs past it, ends the attempt with its own error
+// (errEvsRawBodyUnread), whatever came back: it is no answer of evs's, nor the lack of one, so nothing sends it again.
+//
 // The read reply is a stream of u32be(length) | EvsReadFrame (plan-EVS1-format-bytes#8), which EvsReadFrames reads one
 // frame at a time, so a reply of 32 MiB of ranges is never held whole (R-EVS-14), a directory's delta frames folded
-// back into its path and an error frame answered as its refusal (QD-662).
+// back into its path and an error frame answered as its refusal (QD-662); for a reader that asks, every frame into one
+// buffer that each object's body is lent from, never copied (owner decision 814).
 //
 // Safe for concurrent use.
 
@@ -39,6 +48,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -79,6 +89,10 @@ type EvsForgetServiceTokenFunction func(resource string, scopes []string)
 
 // A call's token could not be had, which after a 401 ends the call as ErrEvsUnauthorized.
 var errEvsNoServiceToken = errors.New("no service token")
+
+// An upload's own bytes could not be read as their count states: a local failure, which ends its call after that one
+// attempt with the source's error beside it (the file's comment).
+var errEvsRawBodyUnread = errors.New("the upload's bytes could not be read")
 
 // Every answer of evs's but a 200 (§11.20), as EvsRefusalReply carries it. Its text names the status and code and
 // never a path, an id or a token.
@@ -154,12 +168,146 @@ type evsCall struct {
 	role   string
 	// A protobuf body, or nil for none.
 	body proto.Message
-	// Raw bytes instead, for a segment PUT.
-	rawBody []byte
+	// A segment PUT's raw bytes instead, or a push part's or a path-map part's request, streamed afresh on each attempt
+	// and never held whole (owner decisions 814 and 815).
+	rawBody *evsRawBody
 	// Whether a 429 or a 503 that refuses nothing goes again (reads only).
 	retry bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
+}
+
+// A segment PUT's raw bytes, or a push part's or a path-map part's request, as a call streams them (owner decisions 814
+// and 815): their exact count, which the request's Content-Length states, and how to open a reader of the same bytes
+// from the first, which each attempt does, and the transport again for a retry of its own (http.Request.GetBody).
+type evsRawBody struct {
+	byteCount int64
+	open      func() (io.ReadCloser, error)
+	// The request's Content-Type: a segment's application/octet-stream when empty, else a message's, whose encoding
+	// the bytes are, as a push part's POST (evs_push_parts.go) and a path-map part's request (evs_epoch_map.go) are
+	// (owner decision 815).
+	contentType string
+}
+
+// A raw body already in memory: a staged segment's, at most 16 KiB.
+func newEvsRawBodyOfBytes(body []byte) *evsRawBody {
+	return &evsRawBody{byteCount: int64(len(body)), open: func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(body)), nil
+	}}
+}
+
+// One attempt's readers of a raw body, and the first local failure one of them met, which is the attempt's answer
+// (sendOnce). Safe for concurrent use: a transport reads, opens again and closes on goroutines of its own.
+type evsRawAttempt struct {
+	body      *evsRawBody
+	stateLock sync.Mutex
+	readers   []*evsRawReader
+	failure   error
+}
+
+// A reader of the body from its first byte: the attempt's own, or one the transport asks for again.
+func (self *evsRawAttempt) open() (io.ReadCloser, error) {
+	source, err := self.body.open()
+	if err != nil {
+		return nil, self.fail(err)
+	}
+	reader := &evsRawReader{attempt: self, source: source, remaining: self.body.byteCount}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.readers = append(self.readers, reader)
+	return reader, nil
+}
+
+// Keeps err as the attempt's failure unless one came first, and gives it back.
+func (self *evsRawAttempt) fail(err error) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.failure == nil {
+		self.failure = err
+	}
+	return err
+}
+
+// The attempt's first local failure, nil for none.
+func (self *evsRawAttempt) failed() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.failure
+}
+
+// Closes every reader the attempt opened, as its end does whether or not the transport closed them.
+func (self *evsRawAttempt) close() {
+	self.stateLock.Lock()
+	readers := self.readers
+	self.stateLock.Unlock()
+	for _, reader := range readers {
+		reader.Close()
+	}
+}
+
+// One reader of an attempt's raw body: exactly its count of its source's bytes. It closes the source once the count
+// is read and the source ends there, once a read fails, or at Close. A source that fails, ends before the count or
+// runs past it fails the read, and the attempt keeps that failure; a read after Close fails with nothing kept. Safe
+// for concurrent use, as a transport may close it from another goroutine than its reads'.
+type evsRawReader struct {
+	attempt   *evsRawAttempt
+	stateLock sync.Mutex
+	// nil once closed
+	source    io.ReadCloser
+	remaining int64
+	// every read's answer once the source is closed: io.EOF past the count, else the failure or the close
+	done error
+}
+
+// The source's next bytes, at most what the count leaves; io.EOF once the count is read and the source shown to end.
+func (self *evsRawReader) Read(p []byte) (int, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.source == nil {
+		return 0, self.done
+	}
+	byteCount := self.attempt.body.byteCount
+	n := 0
+	if 0 < self.remaining {
+		var err error
+		n, err = self.source.Read(p[:min(int64(len(p)), self.remaining)])
+		self.remaining -= int64(n)
+		switch {
+		case err != nil && !errors.Is(err, io.EOF):
+			return n, self.end(self.attempt.fail(err))
+		case err != nil && 0 < self.remaining:
+			return n, self.end(self.attempt.fail(fmt.Errorf("a source %d bytes short of its %d", self.remaining, byteCount)))
+		case 0 < self.remaining:
+			return n, nil
+		}
+	}
+	// the count read: the source ends here, or runs past it
+	past := [1]byte{}
+	if _, err := io.ReadFull(self.source, past[:]); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = fmt.Errorf("a source past its %d bytes", byteCount)
+		}
+		return n, self.end(self.attempt.fail(err))
+	}
+	return n, self.end(io.EOF)
+}
+
+// Closes the source and makes err every later read's answer, giving it back.
+func (self *evsRawReader) end(err error) error {
+	self.source.Close()
+	self.source = nil
+	self.done = err
+	return err
+}
+
+// Closes the source unless a read already did. Safe to call again.
+func (self *evsRawReader) Close() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.source != nil {
+		self.end(io.ErrClosedPipe)
+	}
+	return nil
 }
 
 // The client's half of evs's HTTP surface.
@@ -276,18 +424,17 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*http
 	return response, err
 }
 
-// One attempt.
+// One attempt. A raw body goes as a fresh reader of its source, its count stated, and a local failure reading it is
+// the attempt's answer whatever came back (the file's comment); its readers close with the attempt but for a 200's,
+// which close themselves once read.
 func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Response, error) {
 	var body []byte
-	switch {
-	case call.body != nil:
+	if call.body != nil {
 		var err error
 		body, err = proto.MarshalOptions{Deterministic: true}.Marshal(call.body)
 		if err != nil {
 			return nil, fmt.Errorf("evs %s: a body that does not marshal: %w", call.route, err)
 		}
-	case call.rawBody != nil:
-		body = call.rawBody
 	}
 	token, err := self.serviceToken(ctx, self.baseUrl, evsCallScopes(call))
 	if err != nil {
@@ -301,18 +448,39 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 		cancel()
 		return nil, fmt.Errorf("evs %s: a request that does not build", call.route)
 	}
-	if body != nil {
-		if call.rawBody != nil {
-			request.Header.Set("Content-Type", "application/octet-stream")
-		} else {
-			request.Header.Set("Content-Type", evsHttpContentType)
+	var raw *evsRawAttempt
+	switch {
+	case call.rawBody != nil:
+		// http.NewRequest states a length, and reopens a body, only for bytes it holds: both set here, so nothing goes
+		// chunked and a retry of the transport's own starts from the first byte
+		raw = &evsRawAttempt{body: call.rawBody}
+		reader, err := raw.open()
+		if err != nil {
+			stop()
+			cancel()
+			return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsRawBodyUnread, err)
 		}
+		request.Body, request.ContentLength, request.GetBody = reader, call.rawBody.byteCount, raw.open
+		contentType := call.rawBody.contentType
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		request.Header.Set("Content-Type", contentType)
+	case body != nil:
+		request.Header.Set("Content-Type", evsHttpContentType)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	response, err := self.transport.RoundTrip(request)
 	if err != nil {
 		stop()
 		cancel()
+		if raw != nil {
+			raw.close()
+			if failure := raw.failed(); failure != nil {
+				// net/http answers a body's own read error as its error: a local failure, not a lost answer
+				return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsRawBodyUnread, failure)
+			}
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -326,9 +494,19 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 	}
 	defer func() {
 		response.Body.Close()
+		if raw != nil {
+			// after the answer is read: a reader closed under a body still being sent would cut the connection
+			raw.close()
+		}
 		stop()
 		cancel()
 	}()
+	if raw != nil {
+		if failure := raw.failed(); failure != nil {
+			// what evs answered was to bytes that are not the segment
+			return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsRawBodyUnread, failure)
+		}
+	}
 	if response.StatusCode == http.StatusUnauthorized {
 		// 401 UNAUTHENTICATED, as every 401 is, the lb answering none: an older evs sent it with no code, so the status
 		// decides it alone
@@ -410,7 +588,9 @@ func evsErrorOfAnswer(response *http.Response, body []byte) *EvsError {
 // path frame of its token path with continues set and that delta alone (QD-662), with its delta_proofs entry beside
 // it (QD-681), which Next folds back into the path's deltas and delta_proofs, one proof entry a delta, at most
 // ReadPathDeltaMaxCount of them, so a caller sees a path in one frame as before; a frame with error set ends the
-// reply as that refusal. Not safe for concurrent use.
+// reply as that refusal. A reader that sets borrowBodies reads every frame into one buffer, and an object frame's
+// body is left there, not copied out, so it holds only until the next frame is read (owner decision 814). Not safe
+// for concurrent use.
 type EvsReadFrames struct {
 	in     io.Reader
 	format *EvsFormatSettings
@@ -418,6 +598,10 @@ type EvsReadFrames struct {
 	// the frame read past a path's last delta frame, or the error met reading it, which the next call returns
 	held    *protocol.EvsReadFrame
 	heldErr error
+	// set by a reader that keeps no object's body past the next frame (postRead), and the buffer each frame is read
+	// into then
+	borrowBodies bool
+	buffer       []byte
 }
 
 // Reads frames from in, under the format's bounds.
@@ -518,12 +702,31 @@ func (self *EvsReadFrames) nextFrame() (*protocol.EvsReadFrame, error) {
 	if uint64(self.format.ReadFrameMaxByteCount) < uint64(length) {
 		return nil, fmt.Errorf("%w: a read frame of %d bytes", ErrEvsReplyInvalid, length)
 	}
-	frameBytes := make([]byte, length)
+	var frameBytes []byte
+	if self.borrowBodies {
+		if cap(self.buffer) < int(length) {
+			// a frame past half the bound takes a buffer of the bound, which a range's next frames fit
+			size := int(length)
+			if self.format.ReadFrameMaxByteCount/2 < size {
+				size = self.format.ReadFrameMaxByteCount
+			}
+			self.buffer = make([]byte, size)
+		}
+		frameBytes = self.buffer[:length]
+	} else {
+		frameBytes = make([]byte, length)
+	}
 	if _, err := io.ReadFull(self.in, frameBytes); err != nil {
 		return nil, fmt.Errorf("%w: a read frame cut short", ErrEvsReplyInvalid)
 	}
 	frame := &protocol.EvsReadFrame{}
-	if err := proto.Unmarshal(frameBytes, frame); err != nil {
+	var err error
+	if self.borrowBodies {
+		err = evsUnmarshalReadFrameBorrowing(frameBytes, frame)
+	} else {
+		err = proto.Unmarshal(frameBytes, frame)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("%w: a read frame that does not parse", ErrEvsReplyInvalid)
 	}
 	if refusal := frame.GetError(); refusal != nil {

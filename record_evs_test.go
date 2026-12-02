@@ -625,13 +625,23 @@ func recordEvsWorldRow(world *recordEvsWorld) (row []byte, key []byte, salt []by
 	return row, key, salt
 }
 
+// The bytes of entry, a push's or a read's.
+func recordEvsWorldEntryBytes(t *testing.T, entry *sidecar.RecordStreamEntry) []byte {
+	t.Helper()
+	entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entryBytes
+}
+
 // A push of one entry a path, each keyed by a fresh row at its index of the push's slot, at the world's pin.
 func recordEvsWorldPush(world *recordEvsWorld, writerId sidecar.Id, paths ...string) *sidecar.RecordStreamPush {
 	push := &sidecar.RecordStreamPush{PushId: sidecar.NewEvsPushId(), WriterSidecarId: writerId, SlotId: sidecar.NewEvsSlotId(), AuthPin: world.Pin()}
 	for index, path := range paths {
 		row, _, _ := recordEvsWorldRow(world)
 		push.SlotRows = append(push.SlotRows, &sidecar.RecordSlotRow{KeyIndex: uint32(index), Row: row})
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: []byte("entry " + path)})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf([]byte("entry " + path))})
 	}
 	return push
 }
@@ -808,7 +818,7 @@ func TestRecordEvsStreamsStoresRowsAsRecordSlotRowBlocks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: []byte("entry " + path)})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf([]byte("entry " + path))})
 	}
 	if _, err := world.For(writerId).Append(t.Context(), repoId, push); err != nil {
 		t.Fatal(err)
@@ -902,7 +912,7 @@ func TestRecordEvsStreamsEraseTakesARowsKeyAndSaltTogether(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: []byte("entry " + path)})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf([]byte("entry " + path))})
 	}
 	if _, err := world.For(writerId).Append(t.Context(), repoId, push); err != nil {
 		t.Fatal(err)
@@ -964,7 +974,8 @@ func TestRecordEvsStreamsEraseTakesARowsKeyAndSaltTogether(t *testing.T) {
 		t.Fatal("the ERASE took entry files")
 	}
 	for _, entry := range versions[0].Entries {
-		if bytes.Contains(entry.Entry, keys[1]) || bytes.Contains(entry.Entry, salts[1]) {
+		entryBytes := recordEvsWorldEntryBytes(t, entry)
+		if bytes.Contains(entryBytes, keys[1]) || bytes.Contains(entryBytes, salts[1]) {
 			t.Fatalf("the entry file at %s holds the erased key or salt", entry.Path)
 		}
 	}
@@ -1061,7 +1072,7 @@ func TestRecordEvsStreamsSealedEntriesOpenFromTheirRowsUntilErased(t *testing.T)
 			t.Fatal(err)
 		}
 		push.SlotRows = append(push.SlotRows, sealed.SlotRow(uint32(index)))
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sealed.EntryBytes(&push.SlotId, uint32(index))})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, uint32(index)))})
 	}
 	if _, err := world.For(writerId).Append(t.Context(), repoId, push); err != nil {
 		t.Fatal(err)
@@ -1079,7 +1090,7 @@ func TestRecordEvsStreamsSealedEntriesOpenFromTheirRowsUntilErased(t *testing.T)
 		for _, version := range versions {
 			for _, streamEntry := range version.Entries {
 				entry := &protocol.RecordEntry{}
-				if err := proto.Unmarshal(streamEntry.Entry, entry); err != nil {
+				if err := proto.Unmarshal(recordEvsWorldEntryBytes(t, streamEntry), entry); err != nil {
 					t.Fatal(err)
 				}
 				if err := bridge.VerifySigned(entry.GetHeader(), sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, signer.PublicKey()); err != nil {
@@ -1268,7 +1279,7 @@ func TestRecordEvsStreamsRetryAfterALostAnswerSendsTheSameStatement(t *testing.T
 		t.Fatalf("the stream after the retry reads %+v", versions)
 	}
 	other := *push
-	other.Entries = []*sidecar.RecordStreamEntry{{Path: "e/0/0/3", Entry: []byte("another entry")}}
+	other.Entries = []*sidecar.RecordStreamEntry{{Path: "e/0/0/3", Entry: sidecar.BlobOf([]byte("another entry"))}}
 	_, err = restarted.Append(t.Context(), repoId, &other)
 	if code, ok := sidecar.RecordStreamRefusalCode(err); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_PUSH_ID_REUSED {
 		t.Fatalf("another statement under the push id: %v", err)
@@ -1288,7 +1299,7 @@ func recordEvsWorldCounterPush(world *recordEvsWorld, writerId sidecar.Id, from 
 		if err != nil {
 			world.t.Fatal(err)
 		}
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: []byte(fmt.Sprint("entry ", n))})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf([]byte(fmt.Sprint("entry ", n)))})
 	}
 	return push
 }
@@ -1332,7 +1343,7 @@ func recordEvsStreamCounters(t *testing.T, versions []*sidecar.RecordStreamVersi
 	for _, version := range versions {
 		for _, entry := range version.Entries {
 			n, ok := sidecar.RecordStreamPathCounter(entry.Path)
-			if !ok || !bytes.Equal(entry.Entry, []byte(fmt.Sprint("entry ", n))) {
+			if !ok || !bytes.Equal(recordEvsWorldEntryBytes(t, entry), []byte(fmt.Sprint("entry ", n))) {
 				t.Fatalf("version %d reads back an entry at %s", version.Version, entry.Path)
 			}
 			counters = append(counters, n)
@@ -1444,7 +1455,7 @@ func TestRecordEvsStreamsRefusesADeltaOffTheNewestVersion(t *testing.T) {
 				}
 				return []*protocol.EvsSlotKey{{KeyIndex: 0, Generation: fek.Generation(), Wrapped: wrapped}}, nil
 			},
-			Files:   []*sidecar.EvsStreamFile{{Path: push.Entries[0].Path, Content: push.Entries[0].Entry}},
+			Files:   []*sidecar.EvsStreamFile{{Path: push.Entries[0].Path, Content: push.Entries[0].Entry.Reader(), Size: push.Entries[0].Entry.Size()}},
 			AuthPin: push.AuthPin,
 		})
 		if err != nil {
@@ -1567,7 +1578,7 @@ func TestRecordEvsStreamsRequesterDerivesADecidersStream(t *testing.T) {
 		t.Fatalf("the decider's stream reads back %d versions", len(versions))
 	}
 	read := versions[0].Entries[2]
-	if read.Path != path || !bytes.Equal(read.Entry, decision.Entries[2].Entry) {
+	if read.Path != path || !bytes.Equal(recordEvsWorldEntryBytes(t, read), recordEvsWorldEntryBytes(t, decision.Entries[2])) {
 		t.Fatalf("the decision reads back at %s", read.Path)
 	}
 }
@@ -1606,7 +1617,7 @@ func TestRecordEvsStreamsBuildRefusesAStreamNotItsOwn(t *testing.T) {
 				}
 				return []*protocol.EvsSlotKey{{KeyIndex: 0, Generation: fek.Generation(), Wrapped: wrapped}}, nil
 			},
-			Files:   []*sidecar.EvsStreamFile{{Path: push.Entries[0].Path, Content: push.Entries[0].Entry}},
+			Files:   []*sidecar.EvsStreamFile{{Path: push.Entries[0].Path, Content: push.Entries[0].Entry.Reader(), Size: push.Entries[0].Entry.Size()}},
 			AuthPin: push.AuthPin,
 		})
 		if !errors.Is(err, sidecar.ErrEvsWriteInvalid) {

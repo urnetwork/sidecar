@@ -68,7 +68,14 @@ func (self *testSessionRenderPath) add(entry *HarnessPiEntry, sender string) *Se
 	node := &SessionRenderNode{NodeId: Id{byte(len(self.nodes) + 1)}, Type: SessionNodeTypeOfPi(entry.Type()), Item: item, PartBytes: map[string][]byte{}}
 	for _, cut := range cuts {
 		node.Parts = append(node.Parts, cut.part)
-		node.PartBytes[cut.part.GetPointer()] = cut.content
+		// a kept part's bytes, read whole from the view of the item's string the cut holds; nil where omitted
+		var content []byte
+		if cut.content != nil {
+			if content, err = RecordStreamBytes(cut.content); err != nil {
+				self.t.Fatal(err)
+			}
+		}
+		node.PartBytes[cut.part.GetPointer()] = content
 	}
 	self.nodes = append(self.nodes, node)
 	self.byEntry[entry.Id()] = node

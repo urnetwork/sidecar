@@ -145,7 +145,7 @@
  {
   "family": "pg_redis_durable",
   "file": "02-TRUST.md",
-  "line": 508,
+  "line": 507,
   "col": 28,
   "match": "Redis families are named: {dns}edges:, {cmpa}t:, {cmpa}r:, {cmpa}lease",
   "snippet": "# time and reference. Seven Redis families are named: {dns}edges:, {cmpa}t:, {cmpa}r:, {cmpa}lease:, {ssg}n:,",
@@ -744,7 +744,7 @@
   "family": "owner_or_peer_pending",
   "file": "04-REPO.md",
   "line": 522,
-  "col": 693,
+  "col": 690,
   "match": "*Decider:* owner",
   "snippet": "same signed `SHA256SUMS`. *Recommendation:* (a) for v1, the owner deciding at v1's exit review whether Linux users need (b). *Blocks:* nothing before v1's channels (M6). *Decider:* owner.",
   "reading": "Q-REPO-6 is the open owner question owner decision 213 asked for; the front matter's open owner questions list it, §23.6 places it at M6, and §4.10 and §4.18 follow its recommendation, marked (proposed, Q-REPO-6); no decided question reads as open.",
@@ -2537,7 +2537,7 @@
  {
   "family": "mib64_trigger",
   "file": "16-MCP.md",
-  "line": 616,
+  "line": 624,
   "col": 458,
   "match": "64 MiB",
   "snippet": "20), on Community toward its holder's cap where one is set (owner decision 816). For Harness and gateway runs every item a model read or wrote is kept, parts whole up to 64 MiB in 8 MiB blobs, under the same 256 MiB a run-hour, the gateway's session entries beside hooks, telemetry and transcripts, and web search results the MCP tool served stub",
@@ -2550,7 +2550,7 @@
  {
   "family": "mib64_trigger",
   "file": "16-MCP.md",
-  "line": 1424,
+  "line": 1432,
   "col": 62,
   "match": "64 MiB",
   "snippet": "memory                                                     <= 64 MiB decoded a daemon, <= 8 MiB a search, masks",
@@ -2563,7 +2563,7 @@
  {
   "family": "window_14d_weekly",
   "file": "16-MCP.md",
-  "line": 1567,
+  "line": 1575,
   "col": 101,
   "match": "14 days",
   "snippet": "            decision 156's general off switch for this repo; window 7 days (7-90), so latest holds 7-14 days;",
@@ -2576,7 +2576,7 @@
  {
   "family": "window_14d_weekly",
   "file": "16-MCP.md",
-  "line": 1579,
+  "line": 1587,
   "col": 12,
   "match": "weekly",
   "snippet": "roll-up     weekly, by the directory's network-scope search indexer, else the first writer after expiry (owner",
@@ -2589,7 +2589,7 @@
  {
   "family": "window_14d_weekly",
   "file": "16-MCP.md",
-  "line": 2058,
+  "line": 2066,
   "col": 14,
   "match": "7-day window",
   "snippet": "latest index (7-day window)           ~48 MB              ~190 MB               ~480 MB",
@@ -2602,7 +2602,7 @@
  {
   "family": "device_cap_1000",
   "file": "16-MCP.md",
-  "line": 2273,
+  "line": 2281,
   "col": 86,
   "match": "1,000 member devices",
   "snippet": "| Data-repo seats for the directory | no change to owner decision 144 | members past ~1,000 member devices wait keyless | not taken (owner decision 182) |",
@@ -2850,7 +2850,7 @@
   "family": "edge_termination",
   "file": "19-OPS.md",
   "line": 99,
-  "col": 464,
+  "col": 502,
   "match": "lb as an unproxied record, never through Cloudflare, which terminates",
   "snippet": "ll answers https://ur.io/recurd (mmm/mmm/nginx/nginx.conf.j2:508-513). `sidecar.ur.io`, §18.8's key origin, joins them the same way, served under a W5 certificate at the lb as an unproxied record, never through Cloudflare, which terminates https://ur.io (mmm/mmm/nginx/nginx.conf.j2:65-66): `warpctl dns` refuses it proxied, a new name starting unproxied today (warp/warpctl/dns_cloudflare.go:259-261); its va",
   "reading": "Cloudflare terminates https://ur.io's web pages, which hold no key; the key origin is served direct (owner decision 211). No user TLS key sits at an edge, so X1's passthrough stands. The line's change is W10's redirect target (owner decision 851).",
@@ -4097,7 +4097,7 @@
  {
   "family": "pg_redis_durable",
   "file": "22-TEST.md",
-  "line": 509,
+  "line": 514,
   "col": 7,
   "match": "evs and gkm touch no Postgres and write Redis",
   "snippet": "       evs and gkm touch no Postgres and write Redis only in {scp_} hints, {wakeq_} wake",
@@ -4110,7 +4110,7 @@
  {
   "family": "device_cap_1000",
   "file": "22-TEST.md",
-  "line": 642,
+  "line": 647,
   "col": 38,
   "match": "1,001st",
   "snippet": "seats (owner decisions 144, 182): the 1,001st live member device reads the config, and from",
@@ -4123,7 +4123,7 @@
  {
   "family": "device_cap_1000",
   "file": "22-TEST.md",
-  "line": 648,
+  "line": 653,
   "col": 2,
   "match": "1,001st",
   "snippet": "  1,001st reading member device waits keyless, named in the writer's preview; 5,000",
@@ -4136,7 +4136,7 @@
  {
   "family": "device_cap_1000",
   "file": "22-TEST.md",
-  "line": 649,
+  "line": 654,
   "col": 21,
   "match": "member-device cap",
   "snippet": "  admissions meet no member-device cap; in a team's directory group, gkm hints pending",
@@ -4149,7 +4149,7 @@
  {
   "family": "window_14d_weekly",
   "file": "22-TEST.md",
-  "line": 895,
+  "line": 900,
   "col": 75,
   "match": "a week",
   "snippet": "         group on an ios32 cell within §18.4's iOS budget (22.9); a device a week behind a full group resyncs from",
@@ -4162,7 +4162,7 @@
  {
   "family": "pg_redis_durable",
   "file": "22-TEST.md",
-  "line": 1008,
+  "line": 1013,
   "col": 54,
   "match": "redis\", \"pg-commit",
   "snippet": "\tOp        string // \"put\", \"get\", \"list\", \"delete\", \"redis\", \"pg-commit\", \"http\", \"fs\" (a local store's write,",
@@ -4175,7 +4175,7 @@
  {
   "family": "pg_redis_durable",
   "file": "22-TEST.md",
-  "line": 1481,
+  "line": 1486,
   "col": 38,
   "match": "Redis key holds a Community network's EVS",
   "snippet": "       no URnetwork-run store, row or Redis key holds a Community network's EVS objects, authorization log, projection",
@@ -4188,7 +4188,7 @@
  {
   "family": "pg_redis_durable",
   "file": "22-TEST.md",
-  "line": 1828,
+  "line": 1833,
   "col": 39,
   "match": "Redis loss too, and a rotation without a commit",
   "snippet": "              unchanged epoch, after a Redis loss too, and a rotation without a commit raises",
@@ -4201,7 +4201,7 @@
  {
   "family": "pg_redis_durable",
   "file": "22-TEST.md",
-  "line": 2032,
+  "line": 2037,
   "col": 37,
   "match": "Redis loss over-admits at most as for leases",
   "snippet": "              debit per contract_id; Redis loss over-admits at most as for leases",
@@ -4214,7 +4214,7 @@
  {
   "family": "window_14d_weekly",
   "file": "22-TEST.md",
-  "line": 2088,
+  "line": 2093,
   "col": 82,
   "match": "14 days",
   "snippet": "              and on its Owners' devices (D-QUOTA-14; FS-136's lapse case); after 14 days web",
@@ -4227,7 +4227,7 @@
  {
   "family": "pools",
   "file": "22-TEST.md",
-  "line": 2217,
+  "line": 2222,
   "col": 28,
   "match": "pools",
   "snippet": "FS-63  §11,19 placement and pools (owner decision 145): two creators race at place/<repo_id>'s FI-1,2,4    T2+T3  M2-out;",
@@ -4240,7 +4240,7 @@
  {
   "family": "pools",
   "file": "22-TEST.md",
-  "line": 2224,
+  "line": 2229,
   "col": 49,
   "match": "pool",
   "snippet": "              segment cluster with more than one pool fails the suite before any write, read",
@@ -4253,7 +4253,7 @@
  {
   "family": "pools",
   "file": "22-TEST.md",
-  "line": 2226,
+  "line": 2231,
   "col": 26,
   "match": "Pools",
   "snippet": "              InfoMessage.Pools), and the one-pool twin passes",
@@ -4266,7 +4266,7 @@
  {
   "family": "pools",
   "file": "22-TEST.md",
-  "line": 2226,
+  "line": 2231,
   "col": 46,
   "match": "pool",
   "snippet": "              InfoMessage.Pools), and the one-pool twin passes",
@@ -4279,7 +4279,7 @@
  {
   "family": "offsite",
   "file": "22-TEST.md",
-  "line": 2228,
+  "line": 2233,
   "col": 38,
   "match": "R2",
   "snippet": "              streams k by ranges and R2 holds k's locators from a head read, paused; a push",
@@ -4292,7 +4292,7 @@
  {
   "family": "offsite",
   "file": "22-TEST.md",
-  "line": 2231,
+  "line": 2236,
   "col": 54,
   "match": "R2",
   "snippet": "              succeed; after it evs1 deletes the two; R2 resumes, gets collected, rereads the",
@@ -4305,7 +4305,7 @@
  {
   "family": "mib64_trigger",
   "file": "22-TEST.md",
-  "line": 2286,
+  "line": 2291,
   "col": 76,
   "match": "64 MiB",
   "snippet": "              no VersioningRules takes the platform rule, versionless above 64 MiB: an honest",
@@ -4318,7 +4318,7 @@
  {
   "family": "offsite",
   "file": "22-TEST.md",
-  "line": 2722,
+  "line": 2727,
   "col": 49,
   "match": "R2",
   "snippet": "FS-91  §11    racing reuse copies: a push on ref R2 citing a listed version as reuse source,   FI-2,27     T2+T3  M10-out",
@@ -4331,7 +4331,7 @@
  {
   "family": "offsite",
   "file": "22-TEST.md",
-  "line": 2747,
+  "line": 2752,
   "col": 70,
   "match": "R2",
   "snippet": "              Z's chain), Y to X, X edited, a copy of an old X on ref R2: dropping X keeps",
@@ -4344,7 +4344,7 @@
  {
   "family": "offsite",
   "file": "22-TEST.md",
-  "line": 2748,
+  "line": 2753,
   "col": 32,
   "match": "R2",
   "snippet": "              what Z's, Y's and R2's versions name; --follow drops X, Y and Z in one push and",
@@ -4357,7 +4357,7 @@
  {
   "family": "offsite",
   "file": "22-TEST.md",
-  "line": 2749,
+  "line": 2754,
   "col": 52,
   "match": "R2",
   "snippet": "              one job, freeing what only they name, R2's copy keeping its segments; X live",
@@ -4370,7 +4370,7 @@
  {
   "family": "window_14d_weekly",
   "file": "22-TEST.md",
-  "line": 2800,
+  "line": 2805,
   "col": 26,
   "match": "weekly",
   "snippet": "              re-enrolled weekly for a year, each evicted Worker's leaves removed as stale                        Team at",
@@ -4383,7 +4383,7 @@
  {
   "family": "device_cap_1000",
   "file": "22-TEST.md",
-  "line": 2814,
+  "line": 2819,
   "col": 38,
   "match": "1,000 member devices",
   "snippet": "              Workers, in a Team past 1,000 member devices with self_admit off: Workers no",
@@ -4396,7 +4396,7 @@
  {
   "family": "audit_gate",
   "file": "22-TEST.md",
-  "line": 2959,
+  "line": 2964,
   "col": 65,
   "match": "before the claim",
   "snippet": "              not serve for A, of a generation not the newest or before the claim, and a",
@@ -4409,7 +4409,7 @@
  {
   "family": "window_14d_weekly",
   "file": "22-TEST.md",
-  "line": 3423,
+  "line": 3428,
   "col": 26,
   "match": "a week",
   "snippet": "              cache none; a week offline with 10,000 changes queued delivers them all",
@@ -4422,7 +4422,7 @@
  {
   "family": "window_14d_weekly",
   "file": "22-TEST.md",
-  "line": 3620,
+  "line": 3625,
   "col": 49,
   "match": "a week",
   "snippet": "              changes queued and the holder away a week; the wizard's steps in order: what",
@@ -4435,7 +4435,7 @@
  {
   "family": "pools",
   "file": "22-TEST.md",
-  "line": 3855,
+  "line": 3860,
   "col": 1571,
   "match": "pool",
   "snippet": "hecksums; ranged GET; Delete, and a DELETE naming its object's LastModified refused 412 for a newer one (owner decision 225); no lifecycle rule set on either bucket; one pool per cluster (FS-63); and the build's govulncheck rule over its shipped leg, which accepts no advisory (owner decision 727).",
@@ -4448,7 +4448,7 @@
  {
   "family": "audit_gate",
   "file": "22-TEST.md",
-  "line": 3992,
+  "line": 3997,
   "col": 157,
   "match": "audited",
   "snippet": "**D-TEST-9 (proposed).** Freezes pass 22.10's gates in D-PHASE-7's two steps. *Why:* one conditional write orders storage (owner decision 2), and nothing is audited (owner decision 99).",
@@ -4461,7 +4461,7 @@
  {
   "family": "audit_gate",
   "file": "22-TEST.md",
-  "line": 3994,
+  "line": 3999,
   "col": 871,
   "match": "audited",
   "snippet": "shown under lost responses, crashes and stale processes, and the roll-up is a multi-push protocol whose lock, CAS and erasure race no schedule alone exhausts; nothing is audited (owner decision 99).",
@@ -4474,7 +4474,7 @@
  {
   "family": "kib_10_15",
   "file": "22-TEST.md",
-  "line": 3996,
+  "line": 4001,
   "col": 1266,
   "match": "10-15 KiB",
   "snippet": "oduction's 0.768, which leaves room for the bucket's 1 h of depth (§11.13); the head's If-Match overwrite alone writes ~14 KiB (owner decision 2), so the record's first ~10-15 KiB estimate was withdrawn (Q-EVS-9, decided); mkfs fixes the block size for format 2 too: at 2× year one format 1 writes ~40-43 KiB a push on 4 KiB blocks (~30-33 on 1 KiB)",
@@ -4487,7 +4487,7 @@
  {
   "family": "window_14d_weekly",
   "file": "22-TEST.md",
-  "line": 3998,
+  "line": 4003,
   "col": 316,
   "match": "14 days",
   "snippet": "askworker checks that no retained version names one; deletes turn on once FS-64 to FS-71 pass on their rows' tiers and a production soak after the final freeze (at least 14 days and 10,000 candidates) finds none that a retained version names, and until then the gate admits only internal networks and design partners (D-PHASE-10), so later network",
@@ -4500,7 +4500,7 @@
  {
   "family": "audit_gate",
   "file": "22-TEST.md",
-  "line": 4050,
+  "line": 4055,
   "col": 4,
   "match": "audited",
   "snippet": "| Unaudited novel crypto passes every test, 0x0010 having no vectors (owner decision 99) | Medium | Critical | 22.10's interop artifact; §10.4's mapping and KATs; its disclosure (ow",

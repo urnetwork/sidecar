@@ -124,7 +124,7 @@ func TestEvsWriteAtTipCommitsOnTheTip(t *testing.T) {
 	writer.publisher.writer.server.know("CLAUDE.md")
 	ctx := context.Background()
 	written, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{
-		Path: "CLAUDE.md", Content: []byte("# agents\n"), Message: "add CLAUDE.md", AgentLabel: "agent one",
+		Path: "CLAUDE.md", Content: strings.NewReader("# agents\n"), Message: "add CLAUDE.md", AgentLabel: "agent one",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestEvsWriteAtTipRetriesOnANewTipAndStopsAfterThree(t *testing.T) {
 	writer.publisher.writer.server.know("CLAUDE.md")
 	ctx := context.Background()
 	raced := writer.race(1, "")
-	written, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "CLAUDE.md", Content: []byte("one\n"), AgentLabel: "agent one"})
+	written, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "CLAUDE.md", Content: strings.NewReader("one\n"), AgentLabel: "agent one"})
 	if err != nil || *raced != 1 {
 		t.Fatalf("after one race: %+v %v, %d races", written, err, *raced)
 	}
@@ -180,7 +180,7 @@ func TestEvsWriteAtTipRetriesOnANewTipAndStopsAfterThree(t *testing.T) {
 	writer.land(map[string]string{"a.txt": "zero\n"})
 	writer.publisher.writer.server.know("CLAUDE.md")
 	raced = writer.race(writer.publisher.writer.test.client.settings.WriteAtTipTryCount, "")
-	_, err = writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "CLAUDE.md", Content: []byte("two\n"), AgentLabel: "agent one"})
+	_, err = writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "CLAUDE.md", Content: strings.NewReader("two\n"), AgentLabel: "agent one"})
 	if !errors.Is(err, ErrEvsGitWriteRefused) || !errors.Is(err, ErrEvsGitTipMoved) || *raced != 3 {
 		t.Fatalf("past three races: %v, %d races", err, *raced)
 	}
@@ -196,7 +196,7 @@ func TestEvsWriteAtTipStopsWhenThePathMoves(t *testing.T) {
 	writer.land(map[string]string{"a.txt": "zero\n"})
 	writer.publisher.writer.server.know("CLAUDE.md")
 	raced := writer.race(1, "CLAUDE.md")
-	_, err := writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "CLAUDE.md", Content: []byte("mine\n"), AgentLabel: "agent one"})
+	_, err := writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "CLAUDE.md", Content: strings.NewReader("mine\n"), AgentLabel: "agent one"})
 	if !errors.Is(err, ErrEvsPathMoved) || *raced != 1 {
 		t.Fatalf("a race on the path: %v, %d races", err, *raced)
 	}
@@ -208,14 +208,14 @@ func TestEvsWriteAtTipStopsWhenThePathMoves(t *testing.T) {
 func TestEvsWriteAtTipWithNoLocalTierAndTheEffect(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	publisher.writer.server.know("x")
-	written, err := publisher.writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "x", Content: []byte("x"), AgentLabel: "a"})
+	written, err := publisher.writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "x", Content: strings.NewReader("x"), AgentLabel: "a"})
 	if errors.Is(err, ErrEvsGitRef) || err != nil || written.PathVersion != 1 {
 		t.Fatalf("no local tier: %+v, %v", written, err)
 	}
 	writer := newEvsTestTipWriter(t)
 	writer.land(map[string]string{"a.txt": "zero\n"})
 	writer.publisher.writer.server.know("AGENTS.md")
-	effect := &EvsWriteEffect{Repo: writer.repo, Path: "AGENTS.md", Content: []byte("agents\n"), AgentLabel: "agent one", Message: "AGENTS.md"}
+	effect := &EvsWriteEffect{Repo: writer.repo, Path: "AGENTS.md", Content: strings.NewReader("agents\n"), AgentLabel: "agent one", Message: "AGENTS.md"}
 	effectRef, err := effect.Run(context.Background(), []byte("effect key"))
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestEvsWriteAtTipWithNoLocalTierAndTheEffect(t *testing.T) {
 	if err != nil || !bytes.Equal(again, effectRef) || writer.publisher.writer.server.postCount() != posts {
 		t.Fatalf("a second run %x %v, %d posts after %d", again, err, writer.publisher.writer.server.postCount(), posts)
 	}
-	if _, err := writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "AGENTS.md", BaseVersion: 2, Content: []byte("x"), AgentLabel: "bad <label>"}); !errors.Is(err, ErrEvsWriteInvalid) {
+	if _, err := writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "AGENTS.md", BaseVersion: 2, Content: strings.NewReader("x"), AgentLabel: "bad <label>"}); !errors.Is(err, ErrEvsWriteInvalid) {
 		t.Fatalf("a label git takes as no name: %v", err)
 	}
 }

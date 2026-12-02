@@ -232,7 +232,7 @@ func TestRecordVerifyExitCodes(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "record", "verify", good, "--log-key=" + vector.LogKey, "--format=json"}); code != urExitOk || !strings.Contains(stdout.String(), `"Ok": true`) {
 		t.Errorf("the json report: exit %d: %s", code, stdout.String())
 	}
-	other, err := sidecar.NewRecordLogVerifierKey("ur.io/recurd/log/another", sidecar.RecordLogKeyTypeEd25519, bytes.Repeat([]byte{3}, 32))
+	other, err := sidecar.NewRecordLogVerifierKey("ur.io/app/log/another", sidecar.RecordLogKeyTypeEd25519, bytes.Repeat([]byte{3}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}

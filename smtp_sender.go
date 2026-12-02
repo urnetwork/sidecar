@@ -112,6 +112,9 @@ type SmtpSenderArgs struct {
 	// mapped or unmapped after the message was queued moves it, and MAIL FROM away from the edge's envelope is a cut
 	// (§14.7). Nil sends at the message's own Sender. An error holds the domain's send for its next retry.
 	Envelope func(ctx context.Context, headerFromDomain string) (string, error)
+	// Where a message's assembly writes its body past its budget, made CRLF or 7-bit, never holding it whole
+	// (owner decision 815): the sender's sealed directory. Nil keeps such a body in memory, as a test's sender does.
+	Store SidecarStore
 	// The preamble frames' bound; nil is DefaultSmtpFrameSettings'.
 	Frame *SmtpFrameSettings
 	// Must have passed validate.
@@ -263,6 +266,20 @@ type smtpSendPlan struct {
 	envelopeDomain string
 }
 
+// message's header block alone, read from its first mailHeaderMaxByteCount, through its last field's line end where
+// its blank line is within them: what the header's own readers take, the message never read whole.
+func smtpOutboundHeader(message *SmtpOutboundMessage) ([]byte, error) {
+	source := message.source()
+	prefix, err := mailSourcePrefix(source, mailHeaderMaxByteCount+4)
+	if err != nil {
+		return nil, err
+	}
+	if header, _, found, _ := mailHeaderSplit(prefix, source.Size()); found {
+		return header, nil
+	}
+	return prefix, nil
+}
+
 // The domains of a header block's From and Message-ID, and the From's address, as MAIL wrote them. Assembly
 // holds each to its form; this only finds them.
 func smtpMessageDomains(message []byte) (fromAddress string, fromDomain string, messageIdDomain string) {
@@ -320,9 +337,10 @@ func smtpDsnHeaders(message []byte) []byte {
 }
 
 // Checks message and splits it by domain. An error is ErrSmtpSendInvalid's; a message assembly refuses is a plan
-// whose every domain fails.
+// whose every domain fails. The plan reads the message at offsets and its caller closes its wire message once the
+// send is done.
 func (self *SmtpSender) plan(message *SmtpOutboundMessage) (*smtpSendPlan, error) {
-	if message == nil || len(message.EffectKey) == 0 || len(message.Message) == 0 || message.Flags&^SmtpFlagsKnown != 0 {
+	if message == nil || len(message.EffectKey) == 0 || message.source().Size() == 0 || message.Flags&^SmtpFlagsKnown != 0 {
 		return nil, ErrSmtpSendInvalid
 	}
 	_, envelopeDomain, ok := SplitSmtpEnvelopeAddress(message.Sender)
@@ -351,14 +369,20 @@ func (self *SmtpSender) plan(message *SmtpOutboundMessage) (*smtpSendPlan, error
 	if len(plan.domains) == 0 {
 		return nil, fmt.Errorf("%w: no recipient", ErrSmtpSendInvalid)
 	}
-	fromAddress, fromDomain, messageIdDomain := smtpMessageDomains(message.Message)
+	// the header alone, at most mailHeaderMaxByteCount, which is all these read
+	header, err := smtpOutboundHeader(message)
+	if err != nil {
+		return nil, err
+	}
+	fromAddress, fromDomain, messageIdDomain := smtpMessageDomains(header)
 	plan.dsnTo = fromAddress
 	if plan.dsnTo == "" {
 		plan.dsnTo = message.Sender
 	}
-	plan.dsnHeaders = smtpDsnHeaders(message.Message)
+	plan.dsnHeaders = smtpDsnHeaders(header)
 	plan.wire, plan.assembleErr = AssembleSmtpMessage(&SmtpAssembleArgs{
-		Message:          message.Message,
+		Source:           message.source(),
+		Store:            self.args.Store,
 		HeaderFromDomain: fromDomain,
 		MessageIdDomain:  messageIdDomain,
 		Flags:            message.Flags,
@@ -427,6 +451,8 @@ func (self *SmtpSender) send(ctx context.Context, message *SmtpOutboundMessage, 
 	if err != nil {
 		return nil, err
 	}
+	// the wire body's blobs, which every connection of this send reads
+	defer plan.wire.Close()
 	started, closed := self.startSend(message.EffectKey)
 	if closed {
 		return nil, ErrSmtpSenderClosed

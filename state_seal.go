@@ -15,6 +15,10 @@
 // the wrong path. The key is the file class's, from the root the header names, so a file sealed under
 // another network's root or another class fails too. The format is unfrozen until M1's exit
 // (D-PHASE-7), and testdata/keychain/ pins its bytes.
+//
+// A writer and a reader each hold a chunk's plaintext and its sealed form in two buffers from pools,
+// which go back zeroed once the stream ends, is abandoned or is closed, so no plaintext outlives its
+// file in memory the pool hands on; after that the stream refuses every call and touches neither.
 
 package sidecar
 
@@ -25,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -46,6 +51,39 @@ var errSealFormat = fmt.Errorf("%w: not a sealed file", ErrSidecarStoreFailed)
 // Whatever opens a chunk failed, which is all a reader ever learns about why: a wrong key, a wrong path
 // and a bit flip are one answer.
 var errSealOpen = fmt.Errorf("%w: a sealed chunk failed", ErrSidecarStoreFailed)
+
+// A stream read after its close.
+var errSealClosed = fmt.Errorf("%w: a sealed file read after its close", ErrSidecarStoreFailed)
+
+// A chunk's plaintext, whole, and its sealed form, plaintext and tag.
+type (
+	sealPlaintextBuffer = [sealChunkByteCount]byte
+	sealSealedBuffer    = [sealChunkByteCount + sealTagByteCount]byte
+)
+
+// The buffers a stream holds a chunk in, each zeroed before it goes back (giveSealBuffers).
+var (
+	sealPlaintextPool = sync.Pool{New: func() any { return new(sealPlaintextBuffer) }}
+	sealSealedPool    = sync.Pool{New: func() any { return new(sealSealedBuffer) }}
+)
+
+// A stream's two buffers from their pools.
+func takeSealBuffers() (*sealPlaintextBuffer, *sealSealedBuffer) {
+	return sealPlaintextPool.Get().(*sealPlaintextBuffer), sealSealedPool.Get().(*sealSealedBuffer)
+}
+
+// Zeroes a stream's buffers and gives them back, either nil for none. The stream drops its every reference
+// to them first.
+func giveSealBuffers(plaintext *sealPlaintextBuffer, sealed *sealSealedBuffer) {
+	if plaintext != nil {
+		clear(plaintext[:])
+		sealPlaintextPool.Put(plaintext)
+	}
+	if sealed != nil {
+		clear(sealed[:])
+		sealSealedPool.Put(sealed)
+	}
+}
 
 // Whether class can name a file class: a lowercase word that fits the header and is safe in an HKDF
 // info string. Classes come from code, so this catches bugs rather than input.
@@ -138,18 +176,22 @@ func sealAdditionalData(encodedHeader []byte, path string, chunkIndex uint64, fi
 }
 
 // Seals a stream onto out. A full chunk waits for the next byte, since only then is it known not to be
-// the last. aead is asked for at each chunk, so a keychain that locks stops the stream.
+// the last. aead is asked for at each chunk, so a keychain that locks stops the stream. Its buffers go
+// back at finish or abandon (see the file header).
 type sealWriter struct {
 	aead          func() (cipher.AEAD, error)
 	out           io.Writer
 	header        *sealHeader
 	encodedHeader []byte
 	path          string
-	plaintext     []byte
-	sealed        []byte
-	chunkIndex    uint64
-	finished      bool
-	err           error
+	// the plaintext waiting and the chunk it is sealed into, in the pools' buffers: nil once they went back
+	plaintextBuffer *sealPlaintextBuffer
+	sealedBuffer    *sealSealedBuffer
+	plaintext       []byte
+	sealed          []byte
+	chunkIndex      uint64
+	finished        bool
+	err             error
 }
 
 // Writes the header to out. aead answers the class's key.
@@ -158,15 +200,24 @@ func newSealWriter(out io.Writer, header *sealHeader, path string, aead func() (
 	if _, err := out.Write(encodedHeader); err != nil {
 		return nil, err
 	}
+	plaintextBuffer, sealedBuffer := takeSealBuffers()
 	return &sealWriter{
-		aead:          aead,
-		out:           out,
-		header:        header,
-		encodedHeader: encodedHeader,
-		path:          path,
-		plaintext:     make([]byte, 0, sealChunkByteCount),
-		sealed:        make([]byte, 0, sealChunkByteCount+sealTagByteCount),
+		aead:            aead,
+		out:             out,
+		header:          header,
+		encodedHeader:   encodedHeader,
+		path:            path,
+		plaintextBuffer: plaintextBuffer,
+		sealedBuffer:    sealedBuffer,
+		plaintext:       plaintextBuffer[:0],
+		sealed:          sealedBuffer[:0],
 	}, nil
+}
+
+// Gives the buffers back, zeroed, holding no reference to them after.
+func (self *sealWriter) release() {
+	giveSealBuffers(self.plaintextBuffer, self.sealedBuffer)
+	self.plaintextBuffer, self.sealedBuffer, self.plaintext, self.sealed = nil, nil, nil, nil
 }
 
 // Seals the buffered plaintext as the next chunk.
@@ -211,57 +262,82 @@ func (self *sealWriter) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-// Seals the final chunk. Nothing more may be written.
+// Seals the final chunk and gives the buffers back. Nothing more may be written.
 func (self *sealWriter) finish() error {
 	if self.err != nil {
+		self.finished = true
+		self.release()
 		return self.err
 	}
 	if self.finished {
 		return nil
 	}
 	self.finished = true
-	if err := self.flushChunk(true); err != nil {
+	err := self.flushChunk(true)
+	self.release()
+	if err != nil {
 		self.err = err
 		return err
 	}
 	return nil
 }
 
-// Drops what is buffered, for a writer that will never finish.
+// Drops what is buffered, for a writer that will never finish, and gives the buffers back.
 func (self *sealWriter) abandon() {
 	self.finished = true
-	clear(self.plaintext[:cap(self.plaintext)])
-	self.plaintext = self.plaintext[:0]
+	self.release()
 }
 
 // Reads a sealed stream past its header. No plaintext leaves here until its chunk has authenticated,
 // and io.EOF comes only after a chunk flagged final did. aead is asked for at each chunk, so a keychain
-// that locks stops the stream.
+// that locks stops the stream. Its buffers go back at its end, its first failure or close (see the file
+// header).
 type sealReader struct {
 	aead          func() (cipher.AEAD, error)
 	in            *bufio.Reader
 	header        *sealHeader
 	encodedHeader []byte
 	path          string
-	sealed        []byte
-	plaintext     []byte
-	unread        []byte
-	chunkIndex    uint64
-	finished      bool
-	err           error
+	// the chunk read and its plaintext, in the pools' buffers: nil once they went back
+	sealedBuffer    *sealSealedBuffer
+	plaintextBuffer *sealPlaintextBuffer
+	sealed          []byte
+	plaintext       []byte
+	unread          []byte
+	chunkIndex      uint64
+	finished        bool
+	err             error
 }
 
 // in follows the header that was read from it.
 func newSealReader(in io.Reader, header *sealHeader, path string, aead func() (cipher.AEAD, error)) *sealReader {
+	plaintextBuffer, sealedBuffer := takeSealBuffers()
 	return &sealReader{
-		aead:          aead,
-		in:            bufio.NewReader(in),
-		header:        header,
-		encodedHeader: header.encode(),
-		path:          path,
-		sealed:        make([]byte, sealChunkByteCount+sealTagByteCount),
-		plaintext:     make([]byte, 0, sealChunkByteCount),
+		aead:            aead,
+		in:              bufio.NewReader(in),
+		header:          header,
+		encodedHeader:   header.encode(),
+		path:            path,
+		sealedBuffer:    sealedBuffer,
+		plaintextBuffer: plaintextBuffer,
+		sealed:          sealedBuffer[:],
+		plaintext:       plaintextBuffer[:0],
 	}
+}
+
+// Gives the buffers back, zeroed, holding no reference to them after.
+func (self *sealReader) release() {
+	giveSealBuffers(self.plaintextBuffer, self.sealedBuffer)
+	self.plaintextBuffer, self.sealedBuffer, self.sealed, self.plaintext, self.unread = nil, nil, nil, nil, nil
+}
+
+// Ends the stream, its buffers given back: every read after answers errSealClosed, or the end or the
+// failure that came first.
+func (self *sealReader) close() {
+	if self.err == nil {
+		self.err = errSealClosed
+	}
+	self.release()
 }
 
 // Opens the next chunk. It is the final one exactly when nothing follows it, and its additional data
@@ -298,7 +374,8 @@ func (self *sealReader) nextChunk() error {
 	return nil
 }
 
-// Hands out authenticated plaintext, and a sticky error once one comes.
+// Hands out authenticated plaintext, and a sticky error once one comes, the end among them, which gives
+// the buffers back.
 func (self *sealReader) Read(p []byte) (int, error) {
 	for len(self.unread) == 0 {
 		if self.err != nil {
@@ -306,10 +383,12 @@ func (self *sealReader) Read(p []byte) (int, error) {
 		}
 		if self.finished {
 			self.err = io.EOF
+			self.release()
 			return 0, io.EOF
 		}
 		if err := self.nextChunk(); err != nil {
 			self.err = err
+			self.release()
 			return 0, err
 		}
 	}

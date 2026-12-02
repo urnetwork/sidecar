@@ -94,7 +94,7 @@ func TestParseAclPolicyWorkedExample(t *testing.T) {
 			{Kind: AclSelectorUser, Name: "amir@acme.example"},
 		}}},
 		TagOwners: []AclTagOwner{
-			{Tag: testTag("recurd"), Owners: []AclSelector{group}},
+			{Tag: testTag("sidecar"), Owners: []AclSelector{group}},
 			{Tag: testTag("db"), Owners: []AclSelector{testAutogroupAdmin}},
 			{Tag: testTag("api"), Owners: []AclSelector{testAutogroupAdmin}},
 			{Tag: testTag("audit"), Owners: []AclSelector{testAutogroupAdmin}},
@@ -107,7 +107,7 @@ func TestParseAclPolicyWorkedExample(t *testing.T) {
 				Via:   []AclSelector{testAutogroupSelf},
 			},
 			{
-				Src:   []AclSelector{testTag("recurd")},
+				Src:   []AclSelector{testTag("sidecar")},
 				Dst:   []AclResource{testNamed(AclResourceRepo, "repo-x")},
 				Allow: []protocol.AclAction{testActionWrite},
 			},
@@ -129,14 +129,14 @@ func TestParseAclPolicyWorkedExample(t *testing.T) {
 				Expires: time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC),
 			},
 			{
-				Src:   []AclSelector{testTag("recurd")},
+				Src:   []AclSelector{testTag("sidecar")},
 				Dst:   []AclResource{testSubject(testAutogroupSelf)},
 				Allow: []protocol.AclAction{testActionDial},
 				Ip:    []AclPortRange{{Protocol: 6, First: 443, Last: 443}},
 			},
 		},
 		Requests: []AclRequest{{
-			Src:       []AclSelector{testTag("recurd")},
+			Src:       []AclSelector{testTag("sidecar")},
 			Dst:       []AclResource{testNamed(AclResourceDns, "*-preview"), testNamed(AclResourceSocket, "tls/443/*-preview")},
 			Allow:     []protocol.AclAction{testActionListen, testActionPublish},
 			Approver:  []AclSelector{testAutogroupSponsor},
@@ -373,7 +373,7 @@ func TestParseAclPolicyEveryField(t *testing.T) {
 	wantChecks := []AclPolicyCheck{
 		{Resource: testNamed(AclResourceSocket, "db"), Action: testActionDial},
 		{
-			Resource: testSubject(testTag("recurd")),
+			Resource: testSubject(testTag("sidecar")),
 			Action:   testActionDial,
 			Ports:    &AclPortRange{Protocol: 6, First: 443, Last: 443},
 		},
@@ -381,7 +381,7 @@ func TestParseAclPolicyEveryField(t *testing.T) {
 	if !reflect.DeepEqual(policy.Tests[0].Accept, wantChecks) {
 		t.Errorf("accept %+v", policy.Tests[0].Accept)
 	}
-	if got := policy.Tests[1].Src; got != testTag("recurd") {
+	if got := policy.Tests[1].Src; got != testTag("sidecar") {
 		t.Errorf("a test's src %+v", got)
 	}
 	if got := policy.Tests[1].Accept[0]; got.Resource.Cidr != netip.MustParsePrefix("192.0.2.0/24") || *got.Ports != (AclPortRange{First: 443, Last: 443}) {
@@ -630,7 +630,7 @@ var testAclPolicyRefusals = []struct {
 	{source: `{"groups": {"eng": []}}`, want: "groups[0]: invalid acl policy: not a selector"},
 	{source: `{"groups": {"tag:a": []}}`, want: "groups[0]: invalid acl policy: a groups key that is not group:<name>"},
 	{source: `{"groups": {"group:a": [], "group:B": []}}`, want: "groups[1]: invalid acl policy: not a group name"},
-	{source: `{"tagOwners": {"recurd": []}}`, want: "tagOwners[0]: invalid acl policy: not a selector"},
+	{source: `{"tagOwners": {"sidecar": []}}`, want: "tagOwners[0]: invalid acl policy: not a selector"},
 	{source: `{"tagOwners": {"group:a": []}}`, want: "tagOwners[0]: invalid acl policy: a tagOwners key that is not tag:<name>"},
 	{source: `{"tagOwners": {"tag:A": []}}`, want: "tagOwners[0]: invalid acl policy: not a tag name"},
 	{source: `{"hosts": {"Office": "192.0.2.1"}}`, want: "hosts[0]: invalid acl policy: not a hosts name"},

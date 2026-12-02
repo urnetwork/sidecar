@@ -16,7 +16,7 @@
 //	versions  each m/ path's verified entry, EntryReadCount a round, gives the version, the ref version and the signed
 //	          time of the push that wrote it, and its size; a message is written once, create-only, so the version at
 //	          the head is the one at the build's pin, and one written after the pin stands at none
-//	text      State reads one message at a time through evs's verifying reader into a spill, which the next State or
+//	text      State reads one message at a time through evs's verifying reader into a blob, which the next State or
 //	          the build's end closes; a message whose content is gone (its keys erased, its object missing, its seal
 //	          broken) is unopenable and left out, as the builder leaves out every unopenable version, and so is one
 //	          past MessageMaxByteCount, which no writer makes; any other failure fails the build, which a later call
@@ -160,7 +160,7 @@ type mailIndexContent struct {
 	loaded   bool
 	messages map[string]*mailIndexMessage
 	// The content State gave last, closed at the next State or close.
-	open *evsSpill
+	open *Blob
 	// Messages State left out unopenable since the last load.
 	leftOut int
 }
@@ -246,33 +246,35 @@ func (self *mailIndexContent) State(ctx context.Context, path string, refVersion
 		self.log.Warningf("[mail]index build %s: a message past the build's bound left out", self.repo.repoId)
 		return unopenable()
 	}
-	spill := newEvsSpill(self.repo.client.args.Store, self.repo.client.settings.DeltaBaseMemoryByteCount)
-	out := &mailIndexBoundedSpill{spill: spill, maxByteCount: max(self.settings.MessageMaxByteCount, 0)}
-	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: path, Provenance: !message.ingested}, out)
+	// held to the build's bound, past which it is dropped (ErrBlobTooLarge)
+	var info *EvsFileInfo
+	content, err := writeBlob(self.repo.client.args.Store, self.repo.client.newBlobBudget(), func(writer *BlobWriter) error {
+		writer.SetLimit(max(self.settings.MessageMaxByteCount, 0))
+		var err error
+		info, err = self.repo.ReadHead(ctx, &EvsReadArgs{Path: path, Provenance: !message.ingested}, writer)
+		return err
+	})
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
-		spill.close()
 		return &indexContentState{}, nil
-	case errors.Is(err, ErrMailStoreTooLarge), errors.Is(err, ErrEvsObjectMissing), errors.Is(err, ErrEvsSealInvalid),
-		errors.Is(err, ErrEvsErased), errors.Is(err, ErrEvsEntryRefused):
+	case errors.Is(err, ErrBlobTooLarge), errors.Is(err, ErrMailStoreTooLarge), errors.Is(err, ErrEvsObjectMissing),
+		errors.Is(err, ErrEvsSealInvalid), errors.Is(err, ErrEvsErased), errors.Is(err, ErrEvsEntryRefused):
 		// a message that does not open here, one whose key a committed ERASE destroyed among them
-		spill.close()
 		return unopenable()
 	case err != nil:
-		spill.close()
 		return nil, err
 	}
 	if info.Version != message.version || refVersion < info.CommitVersion {
 		// a version the list's read did not show: not the one at the pin, which the next attempt reads again
-		spill.close()
+		content.Close()
 		return nil, fmt.Errorf("%w: a message's version moved under the build", errIndexCollected)
 	}
 	if !message.ingested {
 		// a sent copy: its push's provenance, unknown read as tainted
 		state.tainted = info.Provenance == nil || info.Provenance.Tainted
 	}
-	self.open = spill
-	state.content, state.byteCount = spill, uint64(spill.Size())
+	self.open = content
+	state.content, state.byteCount = content, uint64(content.Size())
 	return state, nil
 }
 
@@ -290,7 +292,7 @@ func (self *mailIndexContent) messageCount() int {
 // Closes the text State gave last.
 func (self *mailIndexContent) closeOpen() {
 	if self.open != nil {
-		self.open.close()
+		self.open.Close()
 		self.open = nil
 	}
 }
@@ -418,18 +420,4 @@ func (self *mailIndexContent) readEntries(ctx context.Context, paths []string, l
 		messages[paths[index]] = &message
 	}
 	return nil
-}
-
-// A spill that refuses bytes past its bound with ErrMailStoreTooLarge.
-type mailIndexBoundedSpill struct {
-	spill        *evsSpill
-	maxByteCount int64
-}
-
-// Keeps data, or refuses all of it where it would pass the bound.
-func (self *mailIndexBoundedSpill) Write(data []byte) (int, error) {
-	if self.maxByteCount < self.spill.Size()+int64(len(data)) {
-		return 0, ErrMailStoreTooLarge
-	}
-	return self.spill.Write(data)
 }

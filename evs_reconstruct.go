@@ -1,6 +1,7 @@
 // Reconstruction (§11.7's reconstruction row): a verified file version's sealed fields opened, its chain's records read
 // and opened, the deltas applied in order to the checkpoint, and the blob's oid and size checked against the sealed
-// fields before a byte reaches the caller.
+// fields before a byte reaches the caller. A read bounded by its caller (EvsReadArgs.MaxByteCount) refuses a version
+// past the bound by its sealed size before any record is read (owner decision 815).
 //
 // A chain is at most EvsChainMaxRecordCount records (a checkpoint and 16 diffs, PLAN.md:63), or a large file's 4 MiB
 // chunk records in order. A segment record is read from two ranges, its segment's header and key block and the
@@ -10,11 +11,18 @@
 // slot no longer holds is one a committed ERASE destroyed, which reads as erased (ErrEvsErased), or one evs withheld,
 // which alarms tamper, judged on the repo's ERASEs read after the slot (evs_read_erased.go).
 //
-// Nothing holds a whole file: each record's body and each intermediate result goes to an evsSpill, in memory up to
-// EvsSettings.DeltaBaseMemoryByteCount and past it in the sealed local store in 64 KiB chunks, which serve a delta's
-// random reads of its base (R-EVS-14, about 1.5 times the file in all). A range evs did not carry in the read's reply
-// is fetched in one more round; one evs answers missing on the path's newest version raises evs_alarm
-// missing_segment.
+// Nothing holds a whole file: each range a reply carries, each record's body and each intermediate result is a blob
+// (blob.go), in memory and past its budget in the sealed local store in 64 KiB chunks, which serve a delta's random
+// reads of its base (R-EVS-14, about 1.5 times the file in all). A read's blobs share one budget,
+// EvsSettings.DeltaBaseMemoryByteCount: the ranges its replies carry, its later rounds' among them, and the results its
+// chain makes, so a chain of many records holds no more in memory than one bound in all, and a blob past what is left
+// goes to the store whole, never held twice; a range, and a delta's base, are read through a reader that keeps the
+// chunk it read last, so a frame across a chunk's end or a delta's copies from its base read each chunk once; and the
+// result's oid, and a versionless version's SHA-256, are taken as the chain writes it, so it is read back once, to the
+// caller. TestEvsReadWorkingSetStaysUnder4MiB holds a read to §11.15's 4 MiB (owner decisions 814 and 815). A range
+// evs did not carry in the read's reply is fetched in one more round; one evs answers missing on the path's newest
+// version raises evs_alarm missing_segment. A malformed delta is tampering, ErrEvsSealInvalid with evs_alarm tamper;
+// the local store failing under a blob is an error, never a refusal (evsApplyDiff).
 //
 // On every leg. Not safe for concurrent use: one reconstruction at a time per read.
 
@@ -27,6 +35,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"time"
 
@@ -41,12 +50,6 @@ const EvsFileMaxByteCount = 2 * 1024 * 1024 * 1024
 
 // The bytes a segment record's open needs ahead of the record: the public header and a general repo's key block.
 const evsSegmentKeyedHeaderByteCount = EvsSegmentHeaderByteCount + EvsWrappedKeyByteCount
-
-// The sealed store's spill directory, under the evs component's.
-const evsSpillDirectory = "spill/"
-
-// The chunk a spill's sealed files hold: one AEAD unit of the store, read whole for each ReadAt.
-const evsSpillChunkByteCount = 64 * 1024
 
 // evs answered a needed object missing.
 var ErrEvsObjectMissing = errors.New("evs: object missing")
@@ -112,122 +115,6 @@ func (self *EvsRepo) slotKeyGone(ctx context.Context, result *evsReadResult, gon
 	return gone
 }
 
-// Bytes of a known length, in memory up to a bound and past it in the sealed local store, readable at any offset:
-// an EvsGitDeltaSource.
-type evsSpill struct {
-	store       SidecarStore
-	memoryLimit int64
-	name        string
-	memory      []byte
-	// the sealed chunks written, in order, and the partial one in memory past them
-	chunkCount int
-	size       int64
-	closed     bool
-}
-
-// A spill under store's spill directory, in memory up to memoryLimit.
-func newEvsSpill(store SidecarStore, memoryLimit int64) *evsSpill {
-	return &evsSpill{store: store, memoryLimit: memoryLimit, name: evsSpillDirectory + hex.EncodeToString(NewEvsSlotId().Bytes())}
-}
-
-// Appends p, moving to the sealed store once past the memory bound.
-func (self *evsSpill) Write(p []byte) (int, error) {
-	if self.closed {
-		return 0, io.ErrClosedPipe
-	}
-	self.memory = append(self.memory, p...)
-	self.size += int64(len(p))
-	if self.chunkCount == 0 && int64(len(self.memory)) <= self.memoryLimit {
-		return len(p), nil
-	}
-	for evsSpillChunkByteCount <= len(self.memory) {
-		if err := self.writeChunk(self.memory[:evsSpillChunkByteCount]); err != nil {
-			return 0, err
-		}
-		self.memory = append([]byte{}, self.memory[evsSpillChunkByteCount:]...)
-	}
-	return len(p), nil
-}
-
-// One sealed chunk file.
-func (self *evsSpill) writeChunk(chunk []byte) error {
-	writer, err := self.store.Create(fmt.Sprintf("%s/%08d", self.name, self.chunkCount))
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(chunk); err != nil {
-		return err
-	}
-	if err := writer.Commit(); err != nil {
-		return err
-	}
-	self.chunkCount += 1
-	return nil
-}
-
-// The bytes written.
-func (self *evsSpill) Size() int64 {
-	return self.size
-}
-
-// Reads at off: memory, or the sealed chunks and the memory tail past them.
-func (self *evsSpill) ReadAt(p []byte, off int64) (int, error) {
-	if off < 0 || self.size < off {
-		return 0, io.EOF
-	}
-	read := 0
-	for read < len(p) && off+int64(read) < self.size {
-		at := off + int64(read)
-		var source []byte
-		var sourceAt int64
-		chunkBytes := int64(self.chunkCount) * evsSpillChunkByteCount
-		if at < chunkBytes {
-			chunk, err := self.readChunk(int(at / evsSpillChunkByteCount))
-			if err != nil {
-				return read, err
-			}
-			source = chunk
-			sourceAt = at % evsSpillChunkByteCount
-		} else {
-			source = self.memory
-			sourceAt = at - chunkBytes
-		}
-		read += copy(p[read:], source[sourceAt:])
-	}
-	if read < len(p) {
-		return read, io.EOF
-	}
-	return read, nil
-}
-
-// One sealed chunk's bytes, authenticated as it is read.
-func (self *evsSpill) readChunk(index int) ([]byte, error) {
-	reader, err := self.store.Open(fmt.Sprintf("%s/%08d", self.name, index))
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	return io.ReadAll(reader)
-}
-
-// A reader of the whole spill from the start.
-func (self *evsSpill) reader() io.Reader {
-	return io.NewSectionReader(self, 0, self.size)
-}
-
-// Drops the spill's sealed chunks.
-func (self *evsSpill) close() {
-	if self.closed {
-		return
-	}
-	self.closed = true
-	self.memory = nil
-	for index := 0; index < self.chunkCount; index += 1 {
-		self.store.Remove(fmt.Sprintf("%s/%08d", self.name, index))
-	}
-}
-
 // One object range a reply carried, by kind, id and the offset it starts at.
 type evsReadObjectKey struct {
 	kind   protocol.EvsReadObjectKind
@@ -236,19 +123,45 @@ type evsReadObjectKey struct {
 	offset uint32
 }
 
-// The objects a read's replies carried, each in its spill.
+// A budget of the client's for one operation's blobs (a read, a plan, a push): EvsSettings.DeltaBaseMemoryByteCount,
+// 1 MiB (BlobBudget; owner decision 814).
+func (self *EvsClient) newBlobBudget() *BlobBudget {
+	return NewBlobBudget(self.settings.DeltaBaseMemoryByteCount)
+}
+
+// The objects a read's replies carried, each a blob in the read's one budget, which the results its chains make share,
+// so a chain's many records and what they make hold no more in memory than one bound in all (R-EVS-14, owner decision
+// 814). The object a reply's frames still extend is a writer until the next object starts or the reply ends (finish).
 type evsReadObjects struct {
 	client  *EvsClient
-	objects map[evsReadObjectKey]*evsSpill
+	budget  *BlobBudget
+	objects map[evsReadObjectKey]*Blob
 	missing map[string]bool
-	// the object a continued frame extends
+	// the object continued frames extend: its key, its writer, and where it ends
 	last    evsReadObjectKey
+	writer  *BlobWriter
 	lastEnd int64
 }
 
-// An empty set of a read's objects.
+// An empty set of a read's objects, in a budget of its own.
 func newEvsReadObjects(client *EvsClient) *evsReadObjects {
-	return &evsReadObjects{client: client, objects: map[evsReadObjectKey]*evsSpill{}, missing: map[string]bool{}}
+	return newEvsReadObjectsWithin(client, nil)
+}
+
+// An empty set of a read's objects in budget, an earlier round's, so a read's rounds share one; nil for one of its own.
+func newEvsReadObjectsWithin(client *EvsClient, budget *BlobBudget) *evsReadObjects {
+	if budget == nil {
+		budget = client.newBlobBudget()
+	}
+	return &evsReadObjects{client: client, budget: budget, objects: map[evsReadObjectKey]*Blob{}, missing: map[string]bool{}}
+}
+
+// The budget the read's blobs share; nil for a result that holds no objects, whose blobs take budgets of their own.
+func (self *evsReadObjects) blobBudget() *BlobBudget {
+	if self == nil {
+		return nil
+	}
+	return self.budget
 }
 
 // Takes one object frame: a new range, the next slice of the last one, or a missing object.
@@ -259,36 +172,69 @@ func (self *evsReadObjects) add(object *protocol.EvsReadObject) error {
 		return nil
 	}
 	key := evsReadObjectKey{kind: object.GetKind(), id: id, number: object.GetNumber(), offset: object.GetOffset()}
-	if spill, ok := self.objects[self.last]; ok && self.last.kind == key.kind && self.last.id == key.id &&
-		self.last.number == key.number && int64(object.GetOffset()) == self.lastEnd {
-		if _, err := spill.Write(object.GetBody()); err != nil {
+	if self.writer != nil && self.last.kind == key.kind && self.last.id == key.id && self.last.number == key.number &&
+		int64(object.GetOffset()) == self.lastEnd {
+		if _, err := self.writer.Write(object.GetBody()); err != nil {
 			return err
 		}
 		self.lastEnd += int64(len(object.GetBody()))
 		return nil
 	}
-	spill := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-	if _, err := spill.Write(object.GetBody()); err != nil {
+	if err := self.finish(); err != nil {
 		return err
 	}
 	if held := self.objects[key]; held != nil {
-		held.close()
+		held.Close()
+		delete(self.objects, key)
 	}
-	self.objects[key] = spill
+	self.writer = NewBlobWriter(self.client.args.Store, self.budget)
+	if _, err := self.writer.Write(object.GetBody()); err != nil {
+		return err
+	}
 	self.last = key
 	self.lastEnd = int64(object.GetOffset()) + int64(len(object.GetBody()))
 	return nil
 }
 
-// The bytes [offset, offset+length) of a segment, from a range a reply carried that holds them.
+// Seals the object the last frames extended into its blob, as the next object's start does: a reply's end calls it.
+func (self *evsReadObjects) finish() error {
+	if self.writer == nil {
+		return nil
+	}
+	writer := self.writer
+	self.writer = nil
+	blob, err := writer.Blob()
+	if err != nil {
+		return err
+	}
+	self.objects[self.last] = blob
+	return nil
+}
+
+// Takes a later round's objects and missing ones, each object replacing what is held under its key.
+func (self *evsReadObjects) merge(other *evsReadObjects) {
+	for key, blob := range other.objects {
+		if held := self.objects[key]; held != nil {
+			held.Close()
+		}
+		self.objects[key] = blob
+	}
+	other.objects = map[evsReadObjectKey]*Blob{}
+	for id := range other.missing {
+		self.missing[id] = true
+	}
+}
+
+// The bytes [offset, offset+length) of a segment, from a range a reply carried that holds them, read through one chunk
+// of its blob at a time.
 func (self *evsReadObjects) segmentRange(segmentId []byte, offset uint32, length uint32) (io.Reader, bool) {
 	id := hex.EncodeToString(segmentId)
-	for key, spill := range self.objects {
+	for key, blob := range self.objects {
 		if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT || key.id != id {
 			continue
 		}
-		if key.offset <= offset && int64(offset)+int64(length) <= int64(key.offset)+spill.Size() {
-			return io.NewSectionReader(spill, int64(offset-key.offset), int64(length)), true
+		if key.offset <= offset && int64(offset)+int64(length) <= int64(key.offset)+blob.Size() {
+			return NewBlobReader(BlobSection(blob, int64(offset-key.offset), int64(length))), true
 		}
 	}
 	return nil, false
@@ -296,23 +242,27 @@ func (self *evsReadObjects) segmentRange(segmentId []byte, offset uint32, length
 
 // A slot's object bytes, when a reply carried them.
 func (self *evsReadObjects) slot(slotId []byte) ([]byte, bool) {
-	spill, ok := self.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, id: hex.EncodeToString(slotId)}]
+	blob, ok := self.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, id: hex.EncodeToString(slotId)}]
 	if !ok {
 		return nil, false
 	}
-	slotBytes, err := io.ReadAll(spill.reader())
+	slotBytes, err := io.ReadAll(blob.Reader())
 	return slotBytes, err == nil
 }
 
-// Drops every spill.
+// Drops every blob, and the object still being written.
 func (self *evsReadObjects) close() {
 	if self == nil {
 		return
 	}
-	for _, spill := range self.objects {
-		spill.close()
+	if self.writer != nil {
+		self.writer.Abort()
+		self.writer = nil
 	}
-	self.objects = map[evsReadObjectKey]*evsSpill{}
+	for _, blob := range self.objects {
+		blob.Close()
+	}
+	self.objects = map[evsReadObjectKey]*Blob{}
 }
 
 // The read path a verified reply answers, nil when the result does not hold it.
@@ -397,7 +347,8 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 		requests[0].SlotIds = slotIds
 	}
 	for _, request := range requests {
-		reply, objects, err := self.client.postRead(ctx, self.repoId, request)
+		// a round's ranges in the read's one budget
+		reply, objects, err := self.client.postReadWithin(ctx, self.repoId, request, result.objects.blobBudget())
 		if err != nil {
 			return err
 		}
@@ -411,15 +362,7 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 				}
 			}
 		}
-		for key, spill := range objects.objects {
-			if held := result.objects.objects[key]; held != nil {
-				held.close()
-			}
-			result.objects.objects[key] = spill
-		}
-		for id := range objects.missing {
-			result.objects.missing[id] = true
-		}
+		result.objects.merge(objects)
 	}
 	return nil
 }
@@ -437,11 +380,11 @@ func (self *EvsRepo) reconstruct(ctx context.Context, result *evsReadResult, ver
 	if err != nil {
 		return nil, err
 	}
-	defer content.close()
+	defer content.Close()
 	if err := self.checkMailRead(ctx, result, verified, content); err != nil {
 		return nil, err
 	}
-	if _, err := io.Copy(out, content.reader()); err != nil {
+	if _, err := io.Copy(out, content.Reader()); err != nil {
 		return nil, err
 	}
 	info.Mode = fields.GetMode()
@@ -450,71 +393,29 @@ func (self *EvsRepo) reconstruct(ctx context.Context, result *evsReadResult, ver
 	return info, nil
 }
 
-// A verified file version's content in a spill the caller closes, after the receipt gate (unless the read is exempt
-// from it, evsReadResult's receiptExempt), its size and oid checked against its sealed fields, which it gives with the
-// oid. onRecord, when set, sees each record's opened header and locator in chain order, which the write planner reads
-// the chain's facts from.
-func (self *EvsRepo) reconstructContent(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, onRecord func(header *EvsRecordHeader, locator *protocol.EvsLocator)) (*evsSpill, *protocol.EvsSealedFields, EvsGitOid, error) {
-	if verified.Collected {
-		// evs answers that it holds none of this replaced versionless version's content, which asking for would read
-		// as a missing segment: the gone row decides what that comes to
-		return nil, nil, EvsGitOid{}, self.versionlessGone(ctx, result, verified)
-	}
-	if verified.Drop.Dropped(self.client.clock.Now()) {
-		// a version a checked DROP took: nothing fetched or shown (§11.7's states row), the drop named
-		return nil, nil, EvsGitOid{}, evsDroppedError(verified.Drop)
+// A verified file version's content in a blob the caller closes, in the read's budget, after the receipt gate (unless
+// the read is exempt from it, evsReadResult's receiptExempt), its size and oid checked against its sealed fields, which
+// it gives with the oid. onRecord, when set, sees each record's opened header and locator in chain order, which the
+// write planner reads the chain's facts from.
+func (self *EvsRepo) reconstructContent(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, onRecord func(header *EvsRecordHeader, locator *protocol.EvsLocator)) (*Blob, *protocol.EvsSealedFields, EvsGitOid, error) {
+	fields, fileId, err := self.versionFields(ctx, result, verified)
+	if err != nil {
+		return nil, nil, EvsGitOid{}, err
 	}
 	entry := verified.Entry
 	push := verified.Statement.Push
-	chain := entry.GetChain()
-	if len(chain) == 0 {
-		// a gitlink's, mode 160000, size 0 and the link's oid, and no other file's (DESIGN-DETAILS 8.2.2's gitlink row)
-		return self.gitlinkContent(ctx, result, verified)
+	if len(entry.GetChain()) == 0 {
+		// a gitlink: no content, and the linked commit's oid, which EvsOpenFields held to SHA-1's 20 bytes
+		return BlobOf(nil), fields, EvsGitOid(fields.GetGitOid()), nil
 	}
-	objectIds := [][]byte{}
-	for _, locator := range chain {
-		if len(locator.GetId()) != 0 {
-			objectIds = append(objectIds, locator.GetId())
-		}
-	}
-	objectIds = append(objectIds, entry.GetSlotIds()...)
-	if result.searchReceipt != nil {
-		objectIds = [][]byte{result.searchReceipt[:]}
-	}
-	if !result.receiptExempt {
-		if err := self.client.preDecrypt(ctx, self.repoId, result.refId, objectIds); err != nil {
-			return nil, nil, EvsGitOid{}, err
-		}
-	}
-	keys := result.keys
-	manifest, err := keys.manifest(ctx, push.GetGeneration())
-	if err != nil {
-		return nil, nil, EvsGitOid{}, err
-	}
-	var fields *protocol.EvsSealedFields
-	if entry.GetVersioning() == 0 {
-		fields, err = EvsOpenFields(manifest, entry.GetSealedFields())
-	} else {
-		// a versionless version's fields carry its content_sha256
-		fields, err = EvsOpenFieldsFormat2(manifest, entry.GetSealedFields(), entry.GetVersioning())
-	}
-	if err != nil {
-		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
-		return nil, nil, EvsGitOid{}, err
-	}
-	fileId, err := IdFromBytes(fields.GetFileId())
-	if err != nil {
-		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: a file id", ErrEvsSealInvalid)
-	}
-	if fields.GetMode() == EvsGitModeGitlink {
-		// a gitlink has no content, so a chain under one is tampering
-		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
-		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: a gitlink with a chain", ErrEvsSealInvalid)
+	if 0 < result.maxByteCount && uint64(result.maxByteCount) < fields.GetSize() {
+		// past the read's bound by its sealed size: no record of its chain fetched or read (EvsReadArgs.MaxByteCount)
+		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: %d bytes, past %d", ErrEvsReadTooLarge, fields.GetSize(), result.maxByteCount)
 	}
 	if err := self.fetchVersionMissing(ctx, result, entry, verified); err != nil {
 		return nil, nil, EvsGitOid{}, err
 	}
-	content, err := self.applyChain(ctx, result, push, entry, fileId, onRecord)
+	content, hashes, err := self.applyChain(ctx, result, push, entry, fileId, fields, onRecord)
 	if err != nil {
 		var gone *evsSlotKeyGoneError
 		if errors.As(err, &gone) {
@@ -539,34 +440,92 @@ func (self *EvsRepo) reconstructContent(ctx context.Context, result *evsReadResu
 		return nil, nil, EvsGitOid{}, err
 	}
 	if uint64(content.Size()) != fields.GetSize() {
-		content.close()
+		content.Close()
 		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
 		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: content of %d bytes where its fields say %d", ErrEvsSealInvalid, content.Size(), fields.GetSize())
 	}
-	oid, err := EvsGitBlobOid(content.reader(), content.Size())
-	if err != nil {
-		content.close()
-		return nil, nil, EvsGitOid{}, err
-	}
+	// the size checked, the blob hash over it is the content's oid
+	oid := EvsGitOid(hashes.blob.Sum(nil))
 	if fields.GetOidKind() != protocol.EvsOidKind_EVS_OID_SHA1 || !bytes.Equal(oid[:], fields.GetGitOid()) {
-		content.close()
+		content.Close()
 		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
 		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: content whose oid is not its fields'", ErrEvsSealInvalid)
 	}
 	if entry.GetVersioning() != 0 {
 		// a versionless version has no chain of earlier records to hold it to: its whole plaintext's SHA-256 does
-		digest := sha256.New()
-		if _, err := io.Copy(digest, content.reader()); err != nil {
-			content.close()
-			return nil, nil, EvsGitOid{}, err
-		}
-		if !bytes.Equal(digest.Sum(nil), fields.GetContentSha256()) {
-			content.close()
+		if !bytes.Equal(hashes.content.Sum(nil), fields.GetContentSha256()) {
+			content.Close()
 			self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
 			return nil, nil, EvsGitOid{}, fmt.Errorf("%w: content whose SHA-256 is not its fields'", ErrEvsSealInvalid)
 		}
 	}
 	return content, fields, oid, nil
+}
+
+// A verified file version's sealed fields and file id, through every check reconstructContent makes before it fetches
+// a byte of the content: a replaced versionless version's gone row, a dropped version's refusal, the receipt gate
+// (unless the read is exempt), and the fields opened under the push's generation, a gitlink's held to its mode and
+// size, as an empty chain's, and no gitlink under a chain; a gitlink has no file id. Lookup confirms a write by these
+// fields' oid alone (evs_lookup.go; owner decision 815).
+func (self *EvsRepo) versionFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*protocol.EvsSealedFields, Id, error) {
+	if verified.Collected {
+		// evs answers that it holds none of this replaced versionless version's content, which asking for would read
+		// as a missing segment: the gone row decides what that comes to
+		return nil, Id{}, self.versionlessGone(ctx, result, verified)
+	}
+	if verified.Drop.Dropped(self.client.clock.Now()) {
+		// a version a checked DROP took: nothing fetched or shown (§11.7's states row), the drop named
+		return nil, Id{}, evsDroppedError(verified.Drop)
+	}
+	entry := verified.Entry
+	push := verified.Statement.Push
+	chain := entry.GetChain()
+	if len(chain) == 0 {
+		// a gitlink's, mode 160000, size 0 and the link's oid, and no other file's (DESIGN-DETAILS 8.2.2's gitlink row)
+		fields, err := self.gitlinkFields(ctx, result, verified)
+		return fields, Id{}, err
+	}
+	objectIds := [][]byte{}
+	for _, locator := range chain {
+		if len(locator.GetId()) != 0 {
+			objectIds = append(objectIds, locator.GetId())
+		}
+	}
+	objectIds = append(objectIds, entry.GetSlotIds()...)
+	if result.searchReceipt != nil {
+		objectIds = [][]byte{result.searchReceipt[:]}
+	}
+	if !result.receiptExempt {
+		if err := self.client.preDecrypt(ctx, self.repoId, result.refId, objectIds); err != nil {
+			return nil, Id{}, err
+		}
+	}
+	keys := result.keys
+	manifest, err := keys.manifest(ctx, push.GetGeneration())
+	if err != nil {
+		return nil, Id{}, err
+	}
+	var fields *protocol.EvsSealedFields
+	if entry.GetVersioning() == 0 {
+		fields, err = EvsOpenFields(manifest, entry.GetSealedFields())
+	} else {
+		// a versionless version's fields carry its content_sha256
+		fields, err = EvsOpenFieldsFormat2(manifest, entry.GetSealedFields(), entry.GetVersioning())
+	}
+	if err != nil {
+		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
+		return nil, Id{}, err
+	}
+	fileId, err := IdFromBytes(fields.GetFileId())
+	if err != nil {
+		return nil, Id{}, fmt.Errorf("%w: a file id", ErrEvsSealInvalid)
+	}
+	if fields.GetMode() == EvsGitModeGitlink {
+		// a gitlink has no content, so a chain under one is tampering
+		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
+		return nil, Id{}, fmt.Errorf("%w: a gitlink with a chain", ErrEvsSealInvalid)
+	}
+	return fields, fileId, nil
 }
 
 // What a versionless version's `collected` or missing content comes to, by the format-2 reader's gone row
@@ -580,37 +539,67 @@ func (self *EvsRepo) versionlessGone(ctx context.Context, result *evsReadResult,
 	return reader.contentGone(ctx, self, result, verified)
 }
 
-// A file version with an empty chain: a gitlink, its sealed mode 160000, size 0 and the linked commit's oid, which it
-// gives as its content's oid over an empty spill. Any other mode, or a size, under an empty chain is tampering, which
-// evs cannot see (DESIGN-DETAILS 8.2.2's gitlink row).
-func (self *EvsRepo) gitlinkContent(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*evsSpill, *protocol.EvsSealedFields, EvsGitOid, error) {
+// A file version with an empty chain: a gitlink, its sealed mode 160000, size 0 and the linked commit's oid, which
+// reconstructContent gives as its content's oid over an empty blob. Any other mode, or a size, under an empty chain is
+// tampering, which evs cannot see (DESIGN-DETAILS 8.2.2's gitlink row).
+func (self *EvsRepo) gitlinkFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*protocol.EvsSealedFields, error) {
 	manifest, err := result.keys.manifest(ctx, verified.Statement.Push.GetGeneration())
 	if err != nil {
-		return nil, nil, EvsGitOid{}, err
+		return nil, err
 	}
 	fields, err := EvsOpenFields(manifest, verified.Entry.GetSealedFields())
 	if err != nil {
 		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
-		return nil, nil, EvsGitOid{}, err
+		return nil, err
 	}
 	if fields.GetMode() != EvsGitModeGitlink || fields.GetSize() != 0 {
 		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
-		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: an empty chain under mode %o", ErrEvsSealInvalid, fields.GetMode())
+		return nil, fmt.Errorf("%w: an empty chain under mode %o", ErrEvsSealInvalid, fields.GetMode())
 	}
-	// EvsOpenFields held the oid to SHA-1's 20 bytes
-	oid := EvsGitOid(fields.GetGitOid())
-	return newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount), fields, oid, nil
+	return fields, nil
 }
 
-// Runs a chain into a spill: a checkpoint then each diff on the result before it, or chunks one after another.
-func (self *EvsRepo) applyChain(ctx context.Context, result *evsReadResult, push *protocol.EvsPush, entry *protocol.EvsEntryVersion, fileId Id, onRecord func(header *EvsRecordHeader, locator *protocol.EvsLocator)) (*evsSpill, error) {
-	store := self.client.args.Store
-	memoryLimit := self.client.settings.DeltaBaseMemoryByteCount
-	var current *evsSpill
-	closeCurrent := func() {
+// The hashes of one result of a chain, taken as it is written: its git blob hash under the size its fields give, which
+// is its oid once its size is checked to be that, and a versionless version's whole SHA-256 (nil for another).
+type evsChainHashes struct {
+	blob    hash.Hash
+	content hash.Hash
+}
+
+// A result's hashes, empty, for a version of fields.
+func newEvsChainHashes(entry *protocol.EvsEntryVersion, fields *protocol.EvsSealedFields) *evsChainHashes {
+	hashes := &evsChainHashes{blob: newEvsGitObjectHash(evsGitBlobKind, int64(fields.GetSize()))}
+	if entry.GetVersioning() != 0 {
+		hashes.content = sha256.New()
+	}
+	return hashes
+}
+
+// The hashes take what is written to out as it is written.
+func (self *evsChainHashes) writer(out io.Writer) io.Writer {
+	if self.content == nil {
+		return io.MultiWriter(out, self.blob)
+	}
+	return io.MultiWriter(out, self.blob, self.content)
+}
+
+// Runs a chain into a blob in the read's budget, its result's hashes taken as it is written (evsChainHashes), so the
+// result is read back once, to its caller: a checkpoint then each diff on the result before it, its base read through
+// one chunk at a time, or chunks one after another into one writer.
+func (self *EvsRepo) applyChain(ctx context.Context, result *evsReadResult, push *protocol.EvsPush, entry *protocol.EvsEntryVersion, fileId Id, fields *protocol.EvsSealedFields, onRecord func(header *EvsRecordHeader, locator *protocol.EvsLocator)) (*Blob, *evsChainHashes, error) {
+	store, budget := self.client.args.Store, result.objects.blobBudget()
+	// the result so far: a checkpoint's or a diff's blob, or the writer chunks go into
+	var current *Blob
+	var chunks *BlobWriter
+	var hashes *evsChainHashes
+	fail := func(err error) (*Blob, *evsChainHashes, error) {
 		if current != nil {
-			current.close()
+			current.Close()
 		}
+		if chunks != nil {
+			chunks.Abort()
+		}
+		return nil, nil, err
 	}
 	var inlineKey *EvsObjectKey
 	var previousRecordId Id
@@ -618,8 +607,7 @@ func (self *EvsRepo) applyChain(ctx context.Context, result *evsReadResult, push
 	for index, locator := range entry.GetChain() {
 		header, body, nextInlineKey, err := self.openRecord(ctx, result, push, entry, fileId, locator, index == 0, inlineKey)
 		if err != nil {
-			closeCurrent()
-			return nil, err
+			return fail(err)
 		}
 		inlineKey = nextInlineKey
 		if onRecord != nil {
@@ -628,43 +616,85 @@ func (self *EvsRepo) applyChain(ctx context.Context, result *evsReadResult, push
 		switch header.Kind {
 		case protocol.EvsRecordKind_EVS_RECORD_CHECKPOINT:
 			if index != 0 {
-				closeCurrent()
-				return nil, fmt.Errorf("%w: a checkpoint inside a chain", ErrEvsSealInvalid)
+				return fail(fmt.Errorf("%w: a checkpoint inside a chain", ErrEvsSealInvalid))
 			}
-			current = newEvsSpill(store, memoryLimit)
-			if _, err := io.Copy(current, body); err != nil {
-				closeCurrent()
-				return nil, err
+			hashes = newEvsChainHashes(entry, fields)
+			if current, err = writeBlob(store, budget, func(writer *BlobWriter) error {
+				_, err := io.Copy(hashes.writer(writer), body)
+				return err
+			}); err != nil {
+				return fail(err)
 			}
 		case protocol.EvsRecordKind_EVS_RECORD_DIFF:
 			diffCount += 1
-			if current == nil || header.BaseRecordId != previousRecordId || EvsChainMaxRecordCount <= diffCount {
-				closeCurrent()
-				return nil, fmt.Errorf("%w: a diff off its chain", ErrEvsSealInvalid)
-			}
-			next := newEvsSpill(store, memoryLimit)
-			if _, err := EvsGitDeltaApply(current, body, EvsFileMaxByteCount, next, DefaultEvsGitDeltaSettings()); err != nil {
-				next.close()
-				closeCurrent()
-				return nil, fmt.Errorf("%w: %w", ErrEvsSealInvalid, err)
-			}
-			current.close()
-			current = next
-		case protocol.EvsRecordKind_EVS_RECORD_CHUNK:
-			if current == nil {
-				if index != 0 {
-					return nil, fmt.Errorf("%w: a chunk after a checkpoint", ErrEvsSealInvalid)
+			if chunks != nil {
+				// the chunks so far are the diff's base
+				writer := chunks
+				chunks = nil
+				if current, err = writer.Blob(); err != nil {
+					return fail(err)
 				}
-				current = newEvsSpill(store, memoryLimit)
 			}
-			if _, err := io.Copy(current, body); err != nil {
-				closeCurrent()
-				return nil, err
+			if current == nil || header.BaseRecordId != previousRecordId || EvsChainMaxRecordCount <= diffCount {
+				return fail(fmt.Errorf("%w: a diff off its chain", ErrEvsSealInvalid))
+			}
+			nextHashes := newEvsChainHashes(entry, fields)
+			next, err := evsApplyDiff(store, budget, current, body, nextHashes)
+			if err != nil {
+				return fail(err)
+			}
+			current.Close()
+			current, hashes = next, nextHashes
+		case protocol.EvsRecordKind_EVS_RECORD_CHUNK:
+			if chunks == nil {
+				if current == nil && index != 0 {
+					return fail(fmt.Errorf("%w: a chunk after a checkpoint", ErrEvsSealInvalid))
+				}
+				chunks = NewBlobWriter(store, budget)
+				if current == nil {
+					hashes = newEvsChainHashes(entry, fields)
+				} else {
+					// a chunk on the result so far, which it extends: those bytes again, hashed already
+					if _, err := io.Copy(chunks, current.Reader()); err != nil {
+						return fail(err)
+					}
+					current.Close()
+					current = nil
+				}
+			}
+			if _, err := io.Copy(hashes.writer(chunks), body); err != nil {
+				return fail(err)
 			}
 		}
 		previousRecordId = header.RecordId
 	}
-	return current, nil
+	if chunks != nil {
+		writer := chunks
+		chunks = nil
+		blob, err := writer.Blob()
+		if err != nil {
+			return fail(err)
+		}
+		current = blob
+	}
+	return current, hashes, nil
+}
+
+// A diff's delta, body, applied to base, into a blob in budget whose hashes are taken as it is written. Only the
+// delta's own faults are tampering (ErrEvsSealInvalid): bytes no git delta holds, or a result past
+// EvsFileMaxByteCount. The store failing to read the base or to write the result comes back as it is, since a local
+// failure is an error, not a refusal; so does the body's own error, whose bad seal names itself (EvsRecordReader).
+func evsApplyDiff(store SidecarStore, budget *BlobBudget, base *Blob, body io.Reader, hashes *evsChainHashes) (*Blob, error) {
+	baseReader := base.Reader()
+	defer baseReader.Close()
+	next, err := writeBlob(store, budget, func(writer *BlobWriter) error {
+		_, err := EvsGitDeltaApply(baseReader, body, EvsFileMaxByteCount, hashes.writer(writer), DefaultEvsGitDeltaSettings())
+		return err
+	})
+	if errors.Is(err, ErrEvsGitDeltaInvalid) || errors.Is(err, ErrEvsGitDeltaTooLarge) {
+		return nil, fmt.Errorf("%w: %w", ErrEvsSealInvalid, err)
+	}
+	return next, err
 }
 
 // One record of a chain, its header opened and its body's reader: inline, from its locator's bytes; in a segment,

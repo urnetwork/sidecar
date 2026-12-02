@@ -1077,9 +1077,76 @@ func TestANewPassWrapCarriesTheSettingsCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pass.memoryKibiCount != testLegPassMemoryByteCount/1024 || pass.iterationCount != testLegPassIterationCount ||
-		pass.threadCount != testLegPassThreadCount {
+	memoryByteCount, iterationCount, threadCount := testLegPassCost()
+	if int64(pass.memoryKibiCount) != memoryByteCount/1024 || int(pass.iterationCount) != iterationCount ||
+		int(pass.threadCount) != threadCount {
 		t.Errorf("cost %d KiB, t=%d, p=%d", pass.memoryKibiCount, pass.iterationCount, pass.threadCount)
+	}
+}
+
+// Owner decision 815 lowers the phone and js legs' cost to §5.9's mobile and wasm one, OWASP's, for new wraps only: a
+// wrap made at RFC 9106 §4's desktop cost opens under OWASP's at its own, keeps it when the unlock writes the file
+// again for the store wrap it puts back, and only the pass's change, a new wrap, takes OWASP's cost.
+func TestAWrapKeepsItsCostUnderOwaspsCost(t *testing.T) {
+	backend := NewSidecarMemoryBackend()
+	keyStore := newFakeKeyStore()
+	desktop := cheapKeychainSettings()
+	desktop.KeychainSettings.AutoLockTimeout = 0
+	desktop.KeychainSettings.PassMemoryByteCount = 64 * 1024 * 1024
+	desktop.KeychainSettings.PassIterationCount = 3
+	desktop.KeychainSettings.PassThreadCount = 4
+	instance := openTestInstance(t, backend, keyStore, desktop, newTestClock())
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
+	made, err := decodeUnlockWrap(readBackend(t, backend, unlockWrapPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.pass == nil || made.store == nil || made.pass.memoryKibiCount != 64*1024 || made.pass.iterationCount != 3 ||
+		made.pass.threadCount != 4 {
+		t.Fatalf("made %+v", made)
+	}
+
+	// the key store lost W, so the pass opens U, and the unlock puts a store wrap back beside the pass wrap
+	keyStore.lose()
+	owasp := cheapKeychainSettings()
+	owasp.KeychainSettings.AutoLockTimeout = 0
+	owasp.KeychainSettings.PassMemoryByteCount = 19 * 1024 * 1024
+	owasp.KeychainSettings.PassIterationCount = 2
+	owasp.KeychainSettings.PassThreadCount = 1
+	reopened := openTestInstance(t, backend, keyStore, owasp, newTestClock())
+	if err := reopened.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := decodeUnlockWrap(readBackend(t, backend, unlockWrapPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.store == nil || restored.store.generation == made.store.generation {
+		t.Fatalf("no store wrap was put back: %+v", restored.store)
+	}
+	if restored.pass == nil || *restored.pass != *made.pass {
+		t.Errorf("the pass wrap moved: %+v, made %+v", restored.pass, made.pass)
+	}
+
+	next := []byte("synthetic next pass")
+	if err := reopened.ChangePass(testPass, next); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := decodeUnlockWrap(readBackend(t, backend, unlockWrapPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.pass == nil || changed.pass.memoryKibiCount != 19*1024 || changed.pass.iterationCount != 2 || changed.pass.threadCount != 1 {
+		t.Errorf("the new wrap's cost %+v", changed.pass)
+	}
+	reopened.Close()
+	keyStore.answer(SidecarKeyStoreLocked)
+	again := openTestInstance(t, backend, keyStore, owasp, newTestClock())
+	if err := again.Unlock(next); err != nil {
+		t.Fatal(err)
 	}
 }
 

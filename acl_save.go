@@ -254,9 +254,14 @@ func aclSaveNamesOf(policy *AclPolicy) *aclSaveNames {
 	return names
 }
 
-// A head file decoded into message, empty when the head holds none.
+// A head file decoded into message, empty when the head holds none: read when decoded, and let go after (owner
+// decision 815).
 func aclSaveDecode(head *ConfigHead, path string, message proto.Message) error {
-	if data := head.File(path); data != nil {
+	data, err := head.fileBytes(path)
+	if err != nil {
+		return err
+	}
+	if data != nil {
 		if err := proto.Unmarshal(data, message); err != nil {
 			return fmt.Errorf("%w: the head's %s file", ErrAclCompile, path)
 		}
@@ -401,7 +406,11 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 		random = cryptorand.Reader
 	}
 	source := input.Policy
-	if record := input.Head.File(ConfigHeadComputePath); record != nil {
+	record, err := input.Head.ReadFile(ConfigHeadComputePath)
+	if err != nil {
+		return nil, err
+	}
+	if record != nil {
 		// a network that kept its compute block alone takes it into its first document, its text unchanged, and the
 		// head drops the record (DESIGN-COMPUTE §16.4); a document naming a block of its own is the person's to reconcile
 		carried, err := AclComputeCarryRecord(input.Policy, record)
@@ -530,18 +539,26 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 // draws for new names are left out, since each plan draws its own and none changes what the head means.
 func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePreview) ([sha256.Size]byte, error) {
 	hash := sha256.New()
+	// each file streamed through the hash from where the head keeps it, never held (owner decision 815)
+	var readErr error
 	write := func(head *ConfigHead, path string) {
-		data := head.File(path)
 		hash.Write([]byte(path))
 		hash.Write([]byte{0})
-		length := uint64(len(data))
-		if data == nil {
-			length = ^uint64(0)
+		length := ^uint64(0)
+		if byteCount, held := head.fileSize(path); held {
+			length = uint64(byteCount)
 		}
 		for shift := 56; 0 <= shift; shift -= 8 {
 			hash.Write([]byte{byte(length >> shift)})
 		}
-		hash.Write(data)
+		reader, err := head.OpenFile(path)
+		if err == nil && reader != nil {
+			_, err = io.Copy(hash, reader)
+			reader.Close()
+		}
+		if err != nil && readErr == nil {
+			readErr = err
+		}
 	}
 	hash.Write([]byte("urnetwork-sidecar-v1/acl-save\x00"))
 	// The same source and an empty diff on another hosted network are a different save.
@@ -551,6 +568,9 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 	}
 	for _, path := range []string{ConfigHeadPolicyPath, ConfigHeadResolvePath} {
 		write(planned, path)
+	}
+	if readErr != nil {
+		return [sha256.Size]byte{}, readErr
 	}
 	// These slices are built in canonical order. They bind every displayed identity and
 	// reader effect even if the head files stay put. Unrelated log entries leave the same
@@ -711,14 +731,14 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
 		}
 		for _, path := range aclSaveBasePaths {
-			if !bytes.Equal(head.File(path), plan.BaseHead.File(path)) {
+			if !head.sameFile(plan.BaseHead, path) {
 				return nil, fmt.Errorf("%w: its %s file changed", ErrAclSaveStale, path)
 			}
 		}
 		next := head
 		for _, path := range aclSaveHeadPaths {
 			var err error
-			if next, err = next.WithFile(path, plan.Head.File(path)); err != nil {
+			if next, err = next.withFileOf(path, plan.Head); err != nil {
 				return nil, err
 			}
 		}
@@ -987,7 +1007,11 @@ func aclPolicyTestOver(source []byte, head *ConfigHead, state *ConfigState, now 
 				return nil, err
 			}
 		}
-		if data := head.File(ConfigHeadSocketKeyPath); data != nil {
+		data, err := head.fileBytes(ConfigHeadSocketKeyPath)
+		if err != nil {
+			return nil, err
+		}
+		if data != nil {
 			input.SocketKey = &protocol.SocketKeyFile{}
 			if err := proto.Unmarshal(data, input.SocketKey); err != nil {
 				return nil, fmt.Errorf("%w: the head's socket key", ErrAclCompile)
@@ -1155,7 +1179,7 @@ func (self *Sidecar) SaveAclTeamStart(ctx context.Context, limits *AclLimits, or
 		return nil, err
 	}
 	head := tip.Head
-	if head.File(ConfigHeadPolicyPath) != nil {
+	if head.HasFile(ConfigHeadPolicyPath) {
 		return nil, ErrAclTeamStartHasDocument
 	}
 	if !bytes.Equal(state.Genesis().GetOwnerSidecarId(), writer.args.SidecarId.Bytes()) {

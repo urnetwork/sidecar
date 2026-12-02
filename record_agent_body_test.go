@@ -1,8 +1,10 @@
 //go:build !sidecar_http && !ios_extension
 
-// record_agent_body.go's version-2 entries and record_receipt.go's audit read, on sidecartest's streams and
-// authorization state: an agent's note sealed version 2 by a writer whose subkey a reader verifies, with its
-// commitment opened by the AgentSignedBody and nothing of the subkey outside the sealed body; a body with no
+// record_agent_body.go's agent-signed entries and record_receipt.go's audit read, on sidecartest's streams and
+// authorization state: an agent's note sealed version 3 by a writer whose subkey a reader verifies over the body's
+// SHA-256, with its commitment opened by the AgentSignedBody and nothing of the subkey outside the sealed body; a
+// version-2 entry an earlier writer sealed still verifying, and each version's signature read as the other's, the
+// version-3 one over a 32-byte body equal to its hash among them, never attributed (D-RECORD-17); a body with no
 // certificate reading agent_asserted; a bad subkey signature, a certificate another key signed and a body naming
 // another agent each alarming bad_entry and never attributed, the body still shown; a revoked agent, a failing signer
 // and the setting off each sealing version 1; a version the reader does not know kept, its header verified and its
@@ -52,7 +54,7 @@ type testAgentSubkeys struct {
 	signCount    int
 }
 
-// Binds a device's record to subkeys made here, which turns version 2 on for it.
+// Binds a device's record to subkeys made here, which turns version 3 on for it.
 func newTestAgentSubkeys(t *testing.T, device *testRecordDevice) *testAgentSubkeys {
 	subkeys := &testAgentSubkeys{t: t, device: device, agentKeys: map[sidecar.Id]ed25519.PrivateKey{}}
 	device.signProvenance = subkeys.sign
@@ -150,10 +152,11 @@ func testAgentNoteText(t *testing.T, body []byte) string {
 	return note.GetText()
 }
 
-// An agent's note from a writer with a subkey seals as version 2: the stored plaintext is an AgentSignedBody naming
-// the agent, which the header's commitment opens by, as a version-1 reader finds it; this reader shows the note
-// itself, verified, with no alarm; and nothing of the subkey sits outside the sealed body in what evs was handed.
-func TestRecordAgentBodySealsVersionTwoAndVerifies(t *testing.T) {
+// An agent's note from a writer with a subkey seals as version 3: the stored plaintext is an AgentSignedBody naming
+// the agent, which the header's commitment opens by, as a version-1 reader finds it, the subkey's signature over
+// log_id || entry_id || SHA-256(body) under record-agent-hash; this reader shows the note itself, verified, with no
+// alarm; and nothing of the subkey sits outside the sealed body in what evs was handed.
+func TestRecordAgentBodySealsVersionThreeAndVerifies(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device := world.device(true)
 	subkeys := newTestAgentSubkeys(t, device)
@@ -172,7 +175,7 @@ func TestRecordAgentBodySealsVersionTwoAndVerifies(t *testing.T) {
 	if len(stored) != 2 {
 		t.Fatalf("%d entries stored", len(stored))
 	}
-	if stored[0].entry.GetVersion() != 2 || stored[1].entry.GetVersion() != 1 {
+	if stored[0].entry.GetVersion() != 3 || stored[1].entry.GetVersion() != 1 {
 		t.Fatalf("versions %d and %d", stored[0].entry.GetVersion(), stored[1].entry.GetVersion())
 	}
 	// what a version-1 reader opens: the commitment holds over the AgentSignedBody
@@ -188,9 +191,13 @@ func TestRecordAgentBodySealsVersionTwoAndVerifies(t *testing.T) {
 	if testAgentNoteText(t, signedBody.GetBody()) != "from the agent" {
 		t.Error("the sealed body holds another note")
 	}
-	message := sidecar.RecordAgentBodyMessage(world.vaultId, ref.EntryId, signedBody.GetBody())
-	if !ed25519.Verify(subkeys.publicKey(agentId), sidecar.AgentProvenanceSignedBytes(sidecar.AgentProvenancePurposeRecord, message), signedBody.GetSignature()) {
-		t.Error("the subkey did not sign log_id || entry_id || body under record-agent")
+	bodySha256 := sha256.Sum256(signedBody.GetBody())
+	message := sidecar.RecordAgentBodyHashMessage(world.vaultId, ref.EntryId, bodySha256[:])
+	if len(message) != 64 || !ed25519.Verify(subkeys.publicKey(agentId), sidecar.AgentProvenanceSignedBytes(sidecar.AgentProvenancePurposeRecordHash, message), signedBody.GetSignature()) {
+		t.Error("the subkey did not sign log_id || entry_id || SHA-256(body) under record-agent-hash")
+	}
+	if ed25519.Verify(subkeys.publicKey(agentId), sidecar.AgentProvenanceSignedBytes(sidecar.AgentProvenancePurposeRecord, message), signedBody.GetSignature()) {
+		t.Error("the version-3 signature verifies under version 2's tag")
 	}
 	if !bytes.Equal(stored[0].header.GetAgentId(), agentId.Bytes()) {
 		t.Error("the header names another agent")
@@ -199,8 +206,9 @@ func TestRecordAgentBodySealsVersionTwoAndVerifies(t *testing.T) {
 	// only the identity key signs what evs stores, and the subkey's material rides inside the sealed body alone
 	for _, push := range device.tap.pushes {
 		for _, entry := range push.Entries {
+			entryBytes := recordEvsWorldEntryBytes(t, entry)
 			stream := &protocol.RecordEntry{}
-			if err := proto.Unmarshal(entry.Entry, stream); err != nil {
+			if err := proto.Unmarshal(entryBytes, stream); err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(stream.GetHeader().GetSignerId(), device.sidecarId.Bytes()) || len(stream.GetHeader().GetKeyId()) != 0 {
@@ -210,7 +218,7 @@ func TestRecordAgentBodySealsVersionTwoAndVerifies(t *testing.T) {
 				"key id": keyId[:], "signature": signedBody.GetSignature(), "certificate": signedBody.GetAgentCert(),
 				"public key": subkeys.publicKey(agentId),
 			} {
-				if bytes.Contains(entry.Entry, secret) {
+				if bytes.Contains(entryBytes, secret) {
 					t.Errorf("an entry holds the subkey's %s outside its sealed body", name)
 				}
 			}
@@ -226,7 +234,7 @@ func TestRecordAgentBodySealsVersionTwoAndVerifies(t *testing.T) {
 	if agentEntry.EntryId != ref.EntryId {
 		agentEntry, daemonEntry = entries[1], entries[0]
 	}
-	if agentEntry.Version != 2 || agentEntry.AgentProvenance != sidecar.RecordAgentProvenanceVerified || agentEntry.BodyInvalid ||
+	if agentEntry.Version != 3 || agentEntry.AgentProvenance != sidecar.RecordAgentProvenanceVerified || agentEntry.BodyInvalid ||
 		agentEntry.BodyGeneric || agentEntry.State != sidecar.RecordEntryLive {
 		t.Fatalf("the agent's entry reads version %d, provenance %q, invalid %t", agentEntry.Version, agentEntry.AgentProvenance, agentEntry.BodyInvalid)
 	}
@@ -248,18 +256,26 @@ func TestRecordAgentBodySealsVersionTwoAndVerifies(t *testing.T) {
 		t.Errorf("the reader raised %v", reasons)
 	}
 
-	// the opened form, for a reader of an opening that knows its entry is version 2
-	opened, err := sidecar.RecordAgentBodyOpen(agentEntry.Header, agentEntry.CommittedBody(), device.key.Public().(ed25519.PublicKey), nil)
+	// the opened form, for a reader of an opening that knows its entry is version 3; read as version 2, whose tag and
+	// message differ, it is never attributed
+	opened, err := sidecar.RecordAgentBodyOpen(agentEntry.Header, agentEntry.CommittedBody(), 3, device.key.Public().(ed25519.PublicKey), nil)
 	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceVerified || !bytes.Equal(opened.AgentId, agentId.Bytes()) {
 		t.Errorf("the opening's agent body: %v", err)
 	}
-	if _, err := sidecar.RecordAgentBodyOpen(daemonEntry.Header, []byte{0xff, 0xff, 0xff}, nil, nil); !errors.Is(err, sidecar.ErrRecordBodyInvalid) {
+	opened, err = sidecar.RecordAgentBodyOpen(agentEntry.Header, agentEntry.CommittedBody(), 2, device.key.Public().(ed25519.PublicKey), nil)
+	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceInvalid {
+		t.Errorf("the version-3 body read as version 2: %v", err)
+	}
+	if _, err := sidecar.RecordAgentBodyOpen(daemonEntry.Header, []byte{0xff, 0xff, 0xff}, 3, nil, nil); !errors.Is(err, sidecar.ErrRecordBodyInvalid) {
 		t.Errorf("bytes that are no AgentSignedBody: %v", err)
+	}
+	if _, err := sidecar.RecordAgentBodyOpen(agentEntry.Header, agentEntry.CommittedBody(), 1, nil, nil); !errors.Is(err, sidecar.ErrRecordOpeningVersion) {
+		t.Errorf("version 1 opened as an AgentSignedBody: %v", err)
 	}
 }
 
-// QD-159: a version-2 body with no certificate cannot be checked, so its agent reads agent_asserted, never verified,
-// with no alarm.
+// QD-159: an agent-signed body with no certificate cannot be checked, so its agent reads agent_asserted, never
+// verified, with no alarm.
 func TestRecordAgentBodyWithoutACertReadsAsserted(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device := world.device(true)
@@ -272,7 +288,7 @@ func TestRecordAgentBodyWithoutACertReadsAsserted(t *testing.T) {
 	}
 	reader := world.newReader(nil, nil)
 	entries := reader.sync(t, world)
-	if len(entries) != 1 || entries[0].Version != 2 || entries[0].AgentProvenance != sidecar.RecordAgentProvenanceAsserted {
+	if len(entries) != 1 || entries[0].Version != 3 || entries[0].AgentProvenance != sidecar.RecordAgentProvenanceAsserted {
 		t.Fatalf("%d entries, the first %+v", len(entries), entries)
 	}
 	if testAgentNoteText(t, entries[0].Body) != "asserted" {
@@ -333,6 +349,12 @@ func TestRecordAgentBodyBadSubkeySignatureAlarms(t *testing.T) {
 // naming agentId, the chain adopting it.
 func testAgentHandSeal(t *testing.T, device *testRecordDevice, hand *testRecordHandChain, agentId sidecar.Id, stored []byte, version uint32) *sidecar.RecordSealedEntry {
 	t.Helper()
+	return testAgentHandSealFor(t, device, hand, agentId, version, func(entryId sidecar.Id) []byte { return stored })
+}
+
+// testAgentHandSeal over the stored bytes build makes for the entry's id, which a signature inside them names.
+func testAgentHandSealFor(t *testing.T, device *testRecordDevice, hand *testRecordHandChain, agentId sidecar.Id, version uint32, build func(entryId sidecar.Id) []byte) *sidecar.RecordSealedEntry {
+	t.Helper()
 	world := device.world
 	head, err := hand.env.Chain.Head(world.vaultId)
 	if err != nil {
@@ -346,11 +368,12 @@ func testAgentHandSeal(t *testing.T, device *testRecordDevice, hand *testRecordH
 			t.Fatal(err)
 		}
 	}
+	entryId := sidecar.NewId()
+	stored := build(entryId)
 	commitment, err := sidecar.RecordBodyCommitment(salt, stored)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entryId := sidecar.NewId()
 	headerBytes, err := proto.Marshal(&protocol.RecordHeader{
 		EntryId:         entryId.Bytes(),
 		LogId:           world.vaultId.Bytes(),
@@ -467,6 +490,104 @@ func TestRecordAgentBodyNamingAnotherAgentAlarms(t *testing.T) {
 	}
 }
 
+// D-RECORD-17: a version-2 entry an earlier writer sealed, its subkey's signature over log_id || entry_id || body
+// under record-agent, still verifies; and neither version's signature passes as the other's. A version-2 signature
+// over a 32-byte body rides as version 3 in a body whose SHA-256 that is, and a version-3 signature, over log_id ||
+// entry_id || SHA-256(body) under record-agent-hash, is read as version 2 in a body that is that hash: the one body
+// over which the two messages are the same bytes, so only the tags keep them apart. Each reads invalid and is never
+// attributed, the reader alarming bad_entry and still showing the body, while the same signature read at its own
+// version verifies.
+func TestRecordAgentBodyVersionTwoVerifiesAndNeitherVersionPassesAsTheOther(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	hand := device.handChain()
+	agentId := sidecar.NewId()
+	subkeys := &testAgentSubkeys{t: t, device: device, agentKeys: map[sidecar.Id]ed25519.PrivateKey{}}
+	identityKey := device.key.Public().(ed25519.PublicKey)
+	note := func(text string) []byte {
+		body, err := proto.Marshal(&protocol.CoordinationBody{Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	// an AgentSignedBody holding body, whose subkey signed message under purpose
+	signedBody := func(body []byte, purpose string, message []byte) []byte {
+		signature, err := subkeys.sign(agentId, purpose, message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := proto.Marshal(&protocol.AgentSignedBody{
+			Body: body, AgentId: agentId.Bytes(), KeyId: signature.KeyId, Signature: signature.Signature, AgentCert: signature.Cert,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	twoBody := note("sealed at version 2")
+	two := testAgentHandSealFor(t, device, hand, agentId, 2, func(entryId sidecar.Id) []byte {
+		return signedBody(twoBody, sidecar.AgentProvenancePurposeRecord, sidecar.RecordAgentBodyMessage(world.vaultId, entryId, twoBody))
+	})
+	// version 2's signature over the 32-byte body that is this note's SHA-256, carried as version 3 with the note
+	threeBody := note("a version-2 signature read as version 3")
+	threeBodySha256 := sha256.Sum256(threeBody)
+	twoAsThree := testAgentHandSealFor(t, device, hand, agentId, 3, func(entryId sidecar.Id) []byte {
+		return signedBody(threeBody, sidecar.AgentProvenancePurposeRecord, sidecar.RecordAgentBodyMessage(world.vaultId, entryId, threeBodySha256[:]))
+	})
+	device.pushHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{two, twoAsThree}, nil)
+
+	reader := world.newReader(nil, nil)
+	entries := reader.sync(t, world)
+	if len(entries) != 2 {
+		t.Fatalf("%d entries read", len(entries))
+	}
+	byId := map[sidecar.Id]*sidecar.RecordReadEntry{}
+	for _, entry := range entries {
+		byId[entry.EntryId] = entry
+	}
+	twoEntry := byId[two.EntryId]
+	if twoEntry.Version != 2 || twoEntry.AgentProvenance != sidecar.RecordAgentProvenanceVerified || twoEntry.BodyInvalid ||
+		testAgentNoteText(t, twoEntry.Body) != "sealed at version 2" {
+		t.Errorf("the version-2 entry reads %+v", twoEntry)
+	}
+	if entry := byId[twoAsThree.EntryId]; entry.Version != 3 || entry.AgentProvenance != sidecar.RecordAgentProvenanceInvalid ||
+		entry.BodyInvalid || testAgentNoteText(t, entry.Body) != "a version-2 signature read as version 3" {
+		t.Errorf("a version-2 signature read as version 3 reads %+v", entry)
+	}
+	if reasons := reader.reasons(); !slices.Equal(reasons, []sidecar.SidecarRecordAlarm{sidecar.SidecarRecordAlarmBadEntry}) {
+		t.Errorf("the reader raised %v", reasons)
+	}
+
+	// as an opening's reader reads them, under the version-2 entry's header: the version-3 signature over its note's
+	// SHA-256 verifies read at 3 with the note, and read at 2 with the note's hash as the body it is refused
+	hashMessage := sidecar.RecordAgentBodyHashMessage(world.vaultId, two.EntryId, threeBodySha256[:])
+	opened, err := sidecar.RecordAgentBodyOpen(twoEntry.Header, signedBody(threeBody, sidecar.AgentProvenancePurposeRecordHash, hashMessage), 3, identityKey, nil)
+	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceVerified {
+		t.Fatalf("a version-3 signature read at its own version: %v", err)
+	}
+	opened, err = sidecar.RecordAgentBodyOpen(twoEntry.Header, signedBody(threeBodySha256[:], sidecar.AgentProvenancePurposeRecordHash, hashMessage), 2, identityKey, nil)
+	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceInvalid {
+		t.Errorf("a version-3 signature read as version 2 over its 32-byte hash: %+v, %v", opened, err)
+	}
+	// and the version-2 signature over that hash verifies read at 2, as the body it signed
+	plainMessage := sidecar.RecordAgentBodyMessage(world.vaultId, two.EntryId, threeBodySha256[:])
+	opened, err = sidecar.RecordAgentBodyOpen(twoEntry.Header, signedBody(threeBodySha256[:], sidecar.AgentProvenancePurposeRecord, plainMessage), 2, identityKey, nil)
+	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceVerified {
+		t.Errorf("a version-2 signature over a 32-byte body read at its own version: %v", err)
+	}
+	// a body changed after signing fails at either version
+	opened, err = sidecar.RecordAgentBodyOpen(twoEntry.Header, signedBody(note("changed"), sidecar.AgentProvenancePurposeRecordHash, hashMessage), 3, identityKey, nil)
+	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceInvalid {
+		t.Errorf("a version-3 body changed after signing: %v", err)
+	}
+	twoMessage := sidecar.RecordAgentBodyMessage(world.vaultId, two.EntryId, twoBody)
+	opened, err = sidecar.RecordAgentBodyOpen(twoEntry.Header, signedBody(note("changed"), sidecar.AgentProvenancePurposeRecord, twoMessage), 2, identityKey, nil)
+	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceInvalid {
+		t.Errorf("a version-2 body changed after signing: %v", err)
+	}
+}
+
 // An agent this daemon signs nothing more for still gets its entry: a revoked subkey and a signer that fails each
 // seal version 1, the agent the writer's word, and so does a writer with no signer bound.
 func TestRecordAgentBodyUnsignedSealsVersionOne(t *testing.T) {
@@ -509,10 +630,10 @@ func TestRecordAgentBodyUnsignedSealsVersionOne(t *testing.T) {
 	}
 }
 
-// The settings default leaves version 2 off until M6's rollout sets it.
+// The settings default leaves version 3 off until M6's rollout sets it.
 func TestRecordAgentBodyOffByDefault(t *testing.T) {
 	if sidecar.DefaultSidecarSettings().AgentSubkeys.SignRecordEntries {
-		t.Fatal("version 2 seals by default")
+		t.Fatal("version 3 seals by default")
 	}
 }
 
@@ -524,7 +645,7 @@ func TestRecordReaderKeepsAnUnknownVersion(t *testing.T) {
 	hand := device.handChain()
 	first := hand.seal("first")
 	later := hand.seal("from a later version")
-	later.Version = 3
+	later.Version = 4
 	third := hand.seal("third")
 	device.pushHand([]uint64{1, 2, 3}, []*sidecar.RecordSealedEntry{first, later, third}, nil)
 
@@ -543,7 +664,7 @@ func TestRecordReaderKeepsAnUnknownVersion(t *testing.T) {
 			}
 			continue
 		}
-		if entry.Version != 3 || !entry.BodyGeneric || entry.Body != nil || entry.AgentProvenance != "" {
+		if entry.Version != 4 || !entry.BodyGeneric || entry.Body != nil || entry.AgentProvenance != "" {
 			t.Errorf("the later version's entry reads %+v", entry)
 		}
 		opening := &protocol.Opening{Header: entry.SignedBytes, Salt: entry.Salt, Body: entry.CommittedBody()}
@@ -556,7 +677,7 @@ func TestRecordReaderKeepsAnUnknownVersion(t *testing.T) {
 	}
 }
 
-// A T entry an agent filed seals version 2 as well, and its copy in the author's vault opens it by the
+// A T entry an agent filed seals version 3 as well, and its copy in the author's vault opens it by the
 // AgentSignedBody its commitment covers, whose body is T's projection.
 func TestRecordAgentBodyTeamCopyOpensByTheSignedBody(t *testing.T) {
 	world := newTestTeamWorld(t)
@@ -582,7 +703,7 @@ func TestRecordAgentBodyTeamCopyOpensByTheSignedBody(t *testing.T) {
 	}
 	teamBodies := map[sidecar.Id][]byte{}
 	for _, entry := range deposited {
-		opened, err := sidecar.RecordAgentBodyOpen(entry.header, entry.body, device.key.Public().(ed25519.PublicKey), nil)
+		opened, err := sidecar.RecordAgentBodyOpen(entry.header, entry.body, 3, device.key.Public().(ed25519.PublicKey), nil)
 		if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceVerified {
 			t.Fatalf("T's %s entry: %v", entry.header.Kind(), err)
 		}
@@ -602,7 +723,7 @@ func TestRecordAgentBodyTeamCopyOpensByTheSignedBody(t *testing.T) {
 		}
 		body := &protocol.CopyBody{}
 		stored := entry.body
-		if entry.entry.GetVersion() == 2 {
+		if entry.entry.GetVersion() == 3 {
 			signedBody := &protocol.AgentSignedBody{}
 			if err := proto.Unmarshal(stored, signedBody); err != nil {
 				t.Fatal(err)

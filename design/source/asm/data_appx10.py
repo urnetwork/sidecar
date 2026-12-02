@@ -826,6 +826,32 @@ CARRIED = _replace(CARRIED, _GENESIS,
                        "decision 816's answer 19),"),
      _GN[0][3]))
 
+# Owner decision 818's third statement (2026-12-01): the product named recURd is named sidecar. PLAN.md's own words,
+# "recurd [all]", stay as its line 360 has them; the recurd.dev redirect stands, the domain deprecated.
+_i = [k for k, r in enumerate(CARRIED) if r[2].startswith("recURd's record primitives; ")]
+assert len(_i) == 1, 'record primitives row moved'
+CARRIED[_i[0]] = (CARRIED[_i[0]][0], CARRIED[_i[0]][1],
+                  "the sidecar product's" + CARRIED[_i[0]][2][len("recURd's"):], CARRIED[_i[0]][3])
+_i = [k for k, r in enumerate(SERVICES) if r[0] == 'warp']
+assert len(_i) == 1 and SERVICES[_i[0]][2].count('the recurd.dev redirect,') == 1, 'warp row moved'
+SERVICES[_i[0]] = (SERVICES[_i[0]][0], SERVICES[_i[0]][1],
+                   SERVICES[_i[0]][2].replace('the recurd.dev redirect,',
+                                              'the recurd.dev redirect, the domain deprecated by owner decision 818,'),
+                   SERVICES[_i[0]][3])
+_i = [k for k, r in enumerate(RESEARCH) if r[0] == 'product']
+assert len(_i) == 1 and RESEARCH[_i[0]][1].startswith('What recURd and burner email require'), 'research row moved'
+RESEARCH[_i[0]] = (RESEARCH[_i[0]][0], 'What the sidecar product and burner email require'
+                   + RESEARCH[_i[0]][1][len('What recURd and burner email require'):], *RESEARCH[_i[0]][2:])
+
+# Owner decision 820 (2026-12-01): the recurd.dev redirect goes to https://ur.io/app.
+_i = [k for k, r in enumerate(SERVICES) if r[0] == 'warp']
+_a = 'the recurd.dev redirect, the domain deprecated by owner decision 818,'
+assert len(_i) == 1 and SERVICES[_i[0]][2].count(_a) == 1, 'warp row moved'
+SERVICES[_i[0]] = (SERVICES[_i[0]][0], SERVICES[_i[0]][1],
+                   SERVICES[_i[0]][2].replace(_a, 'the recurd.dev redirect to https://ur.io/app, the domain deprecated '
+                                                  '(owner decisions 818 and 820),'),
+                   SERVICES[_i[0]][3])
+
 # Owner decisions 831, 842, 849, 850 and 854 (2026-11-25 to 2026-11-30), the nineteenth fold's third piece: the owner's
 # plans replace PLAN.md's Team price and storage, a Team's sends, entries and endpoints become Pro's a paid seat, pooled
 # (§20.4, §20.9), and team-create converts the caller's personal network in place (§7.5).

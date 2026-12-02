@@ -176,9 +176,16 @@ func evsKeyIds(ids []sidecar.Id) []string {
 	return keyIds
 }
 
-// An object's bytes, over frames of at most ReadFrameByteCount, from offset.
-func (self *readStream) object(settings *EvsSettings, kind protocol.EvsReadObjectKind, id []byte, number uint64, offset uint32, body io.Reader) bool {
-	buffer := make([]byte, settings.ReadFrameByteCount)
+// An object's bytes, over frames of at most ReadFrameByteCount, from offset. length is the most body gives, or -1 where
+// it is not known: the frame buffer is that long, never ReadFrameByteCount for a smaller object, so a record or a slot
+// of a few hundred bytes takes a buffer its size rather than 1 MiB (owner decision 815), and one byte at least, which
+// an empty object's single empty frame needs.
+func (self *readStream) object(settings *EvsSettings, kind protocol.EvsReadObjectKind, id []byte, number uint64, offset uint32, body io.Reader, length int64) bool {
+	bufferByteCount := int64(settings.ReadFrameByteCount)
+	if 0 <= length {
+		bufferByteCount = max(1, min(bufferByteCount, length))
+	}
+	buffer := make([]byte, bufferByteCount)
 	at := offset
 	sent := false
 	for {
@@ -237,7 +244,7 @@ func (self *readAttempt) streamObjects(stream *readStream) bool {
 			stream.fail("log_page_read_failed", err)
 			return false
 		default:
-			if !stream.object(self.settings, protocol.EvsReadObjectKind_EVS_READ_OBJECT_LOG_PAGE, nil, page, 0, bytes.NewReader(logPage.Bytes)) {
+			if !stream.object(self.settings, protocol.EvsReadObjectKind_EVS_READ_OBJECT_LOG_PAGE, nil, page, 0, bytes.NewReader(logPage.Bytes), int64(len(logPage.Bytes))) {
 				return false
 			}
 		}
@@ -281,7 +288,12 @@ func (self *readAttempt) streamObject(stream *readStream, kind protocol.EvsReadO
 		return false
 	}
 	defer object.Body.Close()
-	return stream.object(self.settings, kind, id, number, 0, object.Body)
+	// the object's size where the store gives it, else not known
+	length := int64(-1)
+	if 0 < object.ByteCount {
+		length = object.ByteCount
+	}
+	return stream.object(self.settings, kind, id, number, 0, object.Body, length)
 }
 
 // A push's record, or one of its parts' (§11.9's request row: push records and parts by push id), at the place the
@@ -320,7 +332,7 @@ func (self *readAttempt) streamBatchRecord(stream *readStream, pushId []byte, nu
 		stream.fail("record_elide_failed", err)
 		return false
 	}
-	return stream.object(self.settings, protocol.EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD, pushId, number, 0, bytes.NewReader(recordBytes))
+	return stream.object(self.settings, protocol.EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD, pushId, number, 0, bytes.NewReader(recordBytes), int64(len(recordBytes)))
 }
 
 // A withheld segment answers missing before opening it. A streams read sends the exact range its entry needs.
@@ -359,9 +371,18 @@ func (self *readAttempt) streamRange(stream *readStream, readRange *protocol.Evs
 		return false
 	}
 	defer object.Body.Close()
+	// the range's bytes, or the rest of the segment from its offset where the store gives its size, which is the whole
+	// object's even for a range; else not known
 	var body io.Reader = object.Body
+	length := int64(-1)
+	if 0 < object.ByteCount {
+		length = max(0, object.ByteCount-from)
+	}
 	if 0 < byteCount {
 		body = io.LimitReader(body, byteCount)
+		if length < 0 || byteCount < length {
+			length = byteCount
+		}
 	}
-	return stream.object(self.settings, kind, segmentId[:], 0, uint32(from), body)
+	return stream.object(self.settings, kind, segmentId[:], 0, uint32(from), body, length)
 }

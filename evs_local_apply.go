@@ -34,9 +34,10 @@
 //
 // The replay store is the replay's view of the bare repository: reads through one git cat-file --batch, presence
 // through one --batch-check, writes into a pack sink whose flush is git index-pack --stdin, which hashes every object
-// again. A commit counts as held by the reader only when evs's tips reach it (refs/ur/evs/*) or this replay wrote
-// it: the bare repository also holds a client's unpublished commits and an import's fetched history, which no
-// replaying reader holds.
+// again. A history diff's base streams from the reader into a Blob (CopyBlob), never whole in memory (R-EVS-14,
+// §11.15's working set row; owner decision 815). A commit counts as held by the reader only when evs's tips reach it
+// (refs/ur/evs/*) or this replay wrote it: the bare repository also holds a client's unpublished commits and an
+// import's fetched history, which no replaying reader holds.
 //
 // Desktop legs only. Not safe for concurrent use but as each type says.
 
@@ -629,8 +630,8 @@ func (self *evsLocalReplayStore) present(oid EvsGitOid) bool {
 	return len(fields) == 3 && fields[0] == hexOid
 }
 
-// The object's kind and bytes: a pending tree, commit or tag from the sink; a pending blob after a flush, which a
-// history diff's base may need; else the repository's.
+// The object's kind and bytes: a pending tree, commit or tag from the sink; a pending blob after a flush; else the
+// repository's.
 func (self *evsLocalReplayStore) ReadGitObject(ctx context.Context, oid EvsGitOid) (string, []byte, error) {
 	if kind, content, ok := self.sink.PendingGitObject(oid); ok {
 		return kind, content, nil
@@ -641,6 +642,21 @@ func (self *evsLocalReplayStore) ReadGitObject(ctx context.Context, oid EvsGitOi
 		}
 	}
 	return self.objects.ReadGitObject(ctx, oid)
+}
+
+// Streams a blob to out, its oid checked once it is read, answering its size (EvsGitBlobSource): a pending one after a
+// flush, as ReadGitObject reads it, a history diff's base among them, which applyHistoryDiff copies into a Blob; a
+// pending tree, commit or tag is ErrEvsGitObjectInvalid, as the repository's own is.
+func (self *evsLocalReplayStore) CopyBlob(ctx context.Context, oid EvsGitOid, out io.Writer) (int64, error) {
+	if kind, _, ok := self.sink.PendingGitObject(oid); ok {
+		return 0, fmt.Errorf("%w: object %x is a %s, not a blob", ErrEvsGitObjectInvalid, oid[:], kind)
+	}
+	if _, pending := self.sink.pending[oid]; pending {
+		if err := self.sink.Flush(ctx); err != nil {
+			return 0, err
+		}
+	}
+	return self.objects.CopyBlob(ctx, oid, out)
 }
 
 // EvsGitObjectSink's, through the pack sink.

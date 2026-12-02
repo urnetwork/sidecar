@@ -7,7 +7,9 @@
 //
 // MailIndexWriter appends one entry to its month's newest segment, or starts the next segment once the entry would
 // pass either bound, by a path CAS on the segment (mailStore), so a racing writer's 409 makes it read and choose again.
-// A segment only ever holds what fits, so it stays under the 1,088 KiB that MAIL-M7-16's re-checkpoint may rewrite.
+// A segment only ever holds what fits, at most 1 MiB, and MAIL-M7-16's re-checkpoint only takes rows out of one, so
+// every reader takes an i/ file to that bound and refuses one past it unread (R-EVS-14, owner decision 815): no writer
+// makes one, and the writer closes such a newest segment and starts the next, as it does one that does not parse.
 // An entry already in the newest segment is not appended twice: a writer that lost its answer and writes again finds
 // its own entry there. The view keeps the first of any id it meets twice (mail_view.go).
 //
@@ -33,9 +35,9 @@ const (
 	MailIndexSegmentMaxEntryCount = 4096
 	// An entry at MAIL-FORMAT.md's caps takes under this, so a segment holds at least 64.
 	MailIndexEntryMaxByteCount = 16 * 1024
-	// The most a reader takes of an i/ file: what MAIL-M7-16's re-checkpoint may rewrite (§15.7), a little past
-	// what a writer makes, so a rewritten segment still reads.
-	mailIndexSegmentReadMaxByteCount = 1088 * 1024
+	// The most a reader takes of an i/ file: what a writer makes, since a re-checkpoint only takes rows out (R-EVS-14,
+	// owner decision 815). The 1,088 KiB §11.12 and §15.7 name is a re-key's padded upload, not a segment.
+	mailIndexSegmentReadMaxByteCount = MailIndexSegmentMaxByteCount
 )
 
 // The field every record of an i/ or f/ segment sits in: MailIndexSegment.entries and MailFlagSegment.ops.
@@ -268,6 +270,10 @@ func (self *MailIndexWriter) plan(ctx context.Context, directory string, month M
 	if errors.Is(err, ErrEvsPathAbsent) {
 		// listed, then removed: create it again, which a racing writer's creation turns into a conflict
 		return &mailStoreWrite{Path: path, Content: mailSegmentAppend(nil, record)}, false, nil
+	}
+	if errors.Is(err, ErrMailStoreTooLarge) {
+		// past the bound, which no writer makes: closed, as one that does not parse is, so it holds back no mail
+		return &mailStoreWrite{Path: MailIndexPath(month, n+1), Content: mailSegmentAppend(nil, record)}, false, nil
 	}
 	if err != nil {
 		return nil, false, err

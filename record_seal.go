@@ -1,5 +1,7 @@
-// RECORD.md section 5.2's sealing, in section 5.3's order, and its opening, on every leg: the writer's RecordSeal, and
-// RecordOpen for readers (section 5.5's body step) and ingesters (section 5.4's body step).
+// RECORD.md section 5.2's sealing, in section 5.3's order, and its opening, on every leg: the writer's RecordSeal,
+// RecordOpen for readers (section 5.5's body step), and recordOpenCheck for ingesters (section 5.4's body step), which
+// checks what RecordOpen does as the sealed body streams by, so a deposit's one entry past its batch's bound is never
+// read whole (owner decision 815).
 //
 // An entry is built in one order: the caller redacts (§16.7), then RecordSeal marshals the body once with
 // Deterministic: true and keeps those bytes, draws the entry_id, the key, the salt and the nonce, commits, seals the
@@ -12,8 +14,16 @@
 //
 // sealed_body is 24 random nonce bytes || XChaCha20-Poly1305(key, nonce, body, aad), §11.6's AEAD in one shot, aad
 // "urnetwork-sidecar-v1/record-seal" || log_id || entry_id, so a body moved to another entry or log does not open.
-// Only the identity key signs the header (§6.9): agent ids stay sealed inside it, and from M6 an agent subkey signs
-// inside the body (RecordEntry.version 2), never the header.
+// x/crypto opens and seals such a message only whole, so recordOpenCheck and recordSealBody compose the same AEAD from
+// its parts, ChaCha20 under XChaCha20's nonce and Poly1305, as x/crypto's own open and seal compose them (RFC 8439
+// §2.8).
+//
+// A body-apart kind's body past 1 MiB comes from a source (RecordSealArgs.BodySource) and is sealed a chunk at a time
+// into its own journal file beside its entry's journal record (record_chain.go), its commitment hashed as it streams
+// by, so neither it nor its sealed body is ever whole here (owner decision 815). An agent's body is no exception: its
+// subkey signs log_id || entry_id || SHA-256(body) at RecordEntry.version 3, so such a body streams through its hash
+// before it streams through the seal (owner decision 815's follow-up 17; D-RECORD-17). Only the identity key signs the
+// header (§6.9): agent ids stay sealed inside it, and from M6 an agent subkey signs inside the body, never the header.
 //
 // DESIGN-COMPUTE §24.5's session entries, kinds 54 and 55, seal as any entry and file their sealed body apart
 // (CTXH-M11-02, D-CTXH-10): EntryBytes writes the RecordEntry with sealed_body empty and body_apart set, for e/<n>, and
@@ -30,11 +40,14 @@ import (
 	"bytes"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 
+	"golang.org/x/crypto/chacha20"
 	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/crypto/poly1305"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
@@ -53,10 +66,17 @@ const (
 	RecordSealNonceByteCount = chacha20poly1305.NonceSizeX
 
 	recordSealDomain = "urnetwork-sidecar-v1/record-seal"
-	// RecordEntry.version: 1, whose sealed plaintext is the kind's body, and 2, M6's agent-signed body, whose sealed
-	// plaintext is an AgentSignedBody holding it (RECORD.md section 5.3's agent key row, record_agent_body.go).
-	recordEntryVersion      = 1
-	recordEntryVersionAgent = 2
+	// x/crypto's bound on an XChaCha20-Poly1305 message, ciphertext and tag, past which its Open panics
+	recordSealMessageMaxByteCount = 1<<38 - 48
+	// the least a sealed body holds: its nonce and its tag
+	recordSealedBodyMinByteCount = RecordSealNonceByteCount + chacha20poly1305.Overhead
+	// RecordEntry.version: 1, whose sealed plaintext is the kind's body, and 2 and 3, M6's agent-signed bodies, whose
+	// sealed plaintext is an AgentSignedBody holding it, the subkey signing the body itself at 2 and its SHA-256 at 3,
+	// each under its own tag (RECORD.md section 5.3's agent key row, record_agent_body.go). A writer seals 3, and a
+	// reader takes both (owner decision 815's follow-up 17; D-RECORD-17).
+	recordEntryVersion          = 1
+	recordEntryVersionAgent     = 2
+	recordEntryVersionAgentHash = 3
 	// RecordEntry's field numbers (§16.8), which EntryBytes writes by hand so an entry's bytes never move with how
 	// protobuf encodes (record_seal_test.go holds them to the descriptor).
 	recordEntryHeaderField     = 1
@@ -108,20 +128,25 @@ type RecordSealArgs struct {
 	// The grant the action ran under (AclGrantId, 32 bytes), or empty.
 	GrantId []byte
 	// The kind's one body message (section 6.4), marshaled once here with Deterministic: true: for approval_decision,
-	// approval_cancel and retention a Signed of the kind's own type. Exactly one of Body and StoredBody.
+	// approval_cancel and retention a Signed of the kind's own type. Exactly one of Body, StoredBody and BodySource.
 	Body proto.Message
 	// The body as stored, sealed exactly as given and never re-encoded: an ApprovalRequest, or a decision's or a
 	// cancel's Signed, whose request_sha256 and payload_sha256 bind these bytes (§16.8), and a spooled draft's body,
 	// marshaled once when it was captured. It must parse as the kind's message.
 	StoredBody []byte
+	// A body-apart kind's body as stored, past 1 MiB, from a source too large to hold whole: sealed a chunk at a time
+	// into its own journal file and never read whole, nor parsed here, so its builder answers for its encoding (the
+	// writer's session_blob, RecordDraft.BodyContent; owner decision 815). Read during RecordSeal alone.
+	BodySource BlobSource
 	// Opaque to the seal and the chain, and kept in the entry's journal record: the writer's id for a capture it
 	// replays from the spool, so a replay after a kill tells a capture it sealed from a new one. Never leaves the
 	// device.
 	CaptureId []byte
-	// Sidecar.SignProvenance, for an entry an agent filed: set with AgentId, the entry seals as version 2, its sealed
-	// plaintext an AgentSignedBody the agent's subkey signs (RECORD.md section 5.3's agent key row). Nil seals
-	// version 1, whose agent is the writer's word. ErrAgentSubkeyRevoked from it seals version 1 too, since this
-	// daemon signs nothing more for a revoked agent, as does ErrRecordAgentUnsigned; any other failure seals nothing.
+	// Sidecar.SignProvenance, for an entry an agent filed: set with AgentId, the entry seals as version 3, its sealed
+	// plaintext an AgentSignedBody whose agent's subkey signs the body's SHA-256, a body from BodySource streaming
+	// through the hash (RECORD.md section 5.3's agent key row; owner decision 815's follow-up 17). Nil seals version
+	// 1, whose agent is the writer's word. ErrAgentSubkeyRevoked from it seals version 1 too, since this daemon signs
+	// nothing more for a revoked agent, as does ErrRecordAgentUnsigned; any other failure seals nothing.
 	AgentSign RecordAgentSignFunction
 }
 
@@ -129,10 +154,38 @@ type RecordSealArgs struct {
 // answered with the certificate a reader checks it under (identity_agent.go).
 type RecordAgentSignFunction func(agentId Id, purpose string, message []byte) (*AgentProvenanceSignature, error)
 
-// A version-2 entry's sealed plaintext for body, the agent's subkey signing inside it (record_agent_body.go sets it);
-// false with no error where this daemon signs nothing more for the agent, whose entry then seals version 1. Nil on a
-// leg that links no agent provenance, the ios_extension legs, where every entry seals version 1.
-var recordAgentBodySealer func(sign RecordAgentSignFunction, agentId Id, logId Id, entryId Id, body []byte) ([]byte, bool, error)
+// A version-3 entry's sealed plaintext around body: the AgentSignedBody's bytes before and after it, the agent's
+// subkey having signed log_id || entry_id || SHA-256(body), which body streams through a chunk at a time, so it is
+// never whole here (record_agent_body.go sets it; owner decision 815's follow-up 17). False with no error where this
+// daemon signs nothing more for the agent, whose entry then seals version 1. Nil on a leg that links no agent
+// provenance, the ios_extension legs, where every entry seals version 1.
+var recordAgentBodySealer func(sign RecordAgentSignFunction, agentId Id, logId Id, entryId Id, body BlobSource) (*recordAgentFraming, bool, error)
+
+// An AgentSignedBody's bytes around its body, field 1, as proto.Marshal writes the message deterministically: before
+// it, its tag and length; after it, agent_id, key_id, signature and agent_cert, each where set. A body of any size
+// goes between them as a view, never copied (owner decision 815).
+type recordAgentFraming struct {
+	before []byte
+	after  []byte
+}
+
+// The AgentSignedBody of body, in memory: for a body held whole already.
+func (self *recordAgentFraming) around(body []byte) []byte {
+	signedBody := make([]byte, 0, len(self.before)+len(body)+len(self.after))
+	signedBody = append(signedBody, self.before...)
+	signedBody = append(signedBody, body...)
+	return append(signedBody, self.after...)
+}
+
+// The AgentSignedBody of body as a view of it.
+func (self *recordAgentFraming) aroundSource(body BlobSource) BlobSource {
+	return BlobConcat(BlobOf(self.before), body, BlobOf(self.after))
+}
+
+// Whether version seals an AgentSignedBody: 2 or 3.
+func recordEntryVersionAgentSigned(version uint32) bool {
+	return version == recordEntryVersionAgent || version == recordEntryVersionAgentHash
+}
 
 // What RecordSeal needs of its sidecar.
 type RecordSealEnv struct {
@@ -166,14 +219,84 @@ type RecordSealedEntry struct {
 	Salt []byte
 	// RecordSealArgs.CaptureId, as the journal kept it.
 	CaptureId []byte
-	// RecordEntry.version: 2 for an agent-signed body, else 1, which 0 reads as.
+	// RecordEntry.version: 3 for an agent-signed body, which this writer seals, 2 for one an earlier writer sealed,
+	// else 1, which 0 reads as.
 	Version uint32
 	// The kind files its body apart (RecordKind.BodyApart): EntryBytes leaves sealed_body out and sets body_apart, and
 	// BodyBytes is the body's own file.
 	BodyApart bool
-	// a version-2 entry's sealed plaintext, the AgentSignedBody its commitment covers, from its seal until the writer
-	// has taken what a copy of it opens by; never journaled apart from the sealed body
+	// an agent-signed entry's sealed plaintext held whole, the AgentSignedBody its commitment covers, from its seal
+	// until the writer has taken what a copy of it opens by; never journaled apart from the sealed body, and nil for a
+	// body sealed from a source, which no copy carries
 	agentBody []byte
+	// a sealed body past 1 MiB in its own file, its journal record's or a held body's, in place of SealedBody, which is
+	// then nil (owner decision 815)
+	bodyFile *recordBodyFile
+}
+
+// A sealed body in its own file of the record's store rather than in memory (owner decision 815): its name, and the
+// size and SHA-256 it is held to when read back.
+type recordBodyFile struct {
+	name      string
+	byteCount int64
+	sha256    []byte
+}
+
+// The sealed body's size, in memory or in its file.
+func (self *RecordSealedEntry) sealedBodyByteCount() int64 {
+	if self.bodyFile != nil {
+		return self.bodyFile.byteCount
+	}
+	return int64(len(self.SealedBody))
+}
+
+// A file's bytes read back into a blob of store's under budget, a chunk at a time, which the caller closes, held to the
+// size and SHA-256 the file was written with: ErrRecordChainCorrupt for one that is not.
+func recordReadFileBlob(store SidecarStore, budget *BlobBudget, file *recordBodyFile) (*Blob, error) {
+	reader, err := store.Open(file.name)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	digest := sha256.New()
+	blob, err := CopyToBlob(store, budget, io.TeeReader(reader, digest), file.byteCount)
+	if errors.Is(err, ErrBlobTooLarge) {
+		return nil, fmt.Errorf("%w: %s past its size", ErrRecordChainCorrupt, file.name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if blob.Size() != file.byteCount || !bytes.Equal(digest.Sum(nil), file.sha256) {
+		blob.Close()
+		return nil, fmt.Errorf("%w: %s is not what was written", ErrRecordChainCorrupt, file.name)
+	}
+	return blob, nil
+}
+
+// Copies file to name in store, a chunk at a time, durably, held to its size and SHA-256 as it goes: the copy's file.
+func recordCopyFile(store SidecarStore, file *recordBodyFile, name string) (*recordBodyFile, error) {
+	reader, err := store.Open(file.name)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	writer, err := store.Create(name)
+	if err != nil {
+		return nil, err
+	}
+	defer writer.Close()
+	digest := sha256.New()
+	copied, err := io.Copy(io.MultiWriter(writer, digest), io.LimitReader(reader, file.byteCount+1))
+	if err != nil {
+		return nil, err
+	}
+	if copied != file.byteCount || !bytes.Equal(digest.Sum(nil), file.sha256) {
+		return nil, fmt.Errorf("%w: %s is not what was written", ErrRecordChainCorrupt, file.name)
+	}
+	if err := writer.Commit(); err != nil {
+		return nil, err
+	}
+	return &recordBodyFile{name: name, byteCount: file.byteCount, sha256: bytes.Clone(file.sha256)}, nil
 }
 
 // The stored header, parsed from the entry's Signed with the bytes its leaf and signature cover.
@@ -209,12 +332,18 @@ func (self *RecordSealedEntry) BodyBytes() []byte {
 
 // EntryBytes' encoding, the body inline or apart.
 func (self *RecordSealedEntry) entryBytes(slotId *Id, keyIndex uint32, apart bool) []byte {
-	entry := make([]byte, 0, len(self.Signed)+len(self.SealedBody)+48)
+	return self.entryBytesWith(slotId, keyIndex, apart, self.SealedBody)
+}
+
+// entryBytes with sealedBody inline: a body journaled in its own file goes inline only so, read back whole, which a
+// deposit alone does.
+func (self *RecordSealedEntry) entryBytesWith(slotId *Id, keyIndex uint32, apart bool, sealedBody []byte) []byte {
+	entry := make([]byte, 0, len(self.Signed)+len(sealedBody)+48)
 	entry = protowire.AppendTag(entry, recordEntryHeaderField, protowire.BytesType)
 	entry = protowire.AppendBytes(entry, self.Signed)
 	if !apart {
 		entry = protowire.AppendTag(entry, recordEntrySealedBodyField, protowire.BytesType)
-		entry = protowire.AppendBytes(entry, self.SealedBody)
+		entry = protowire.AppendBytes(entry, sealedBody)
 	}
 	if slotId != nil {
 		entry = protowire.AppendTag(entry, recordEntryKeySlotIdField, protowire.BytesType)
@@ -241,6 +370,36 @@ func (self *RecordSealedEntry) Deposit() *protocol.RecordDeposit {
 		Key:   bytes.Clone(self.Key),
 		Salt:  bytes.Clone(self.Salt),
 	}
+}
+
+// The entry's bytes in a deposit batch around its sealed body of sealedBodyByteCount bytes, as proto.Marshal writes a
+// RecordDepositBatch of its Deposit deterministically (owner decision 815): before the body, the batch's entries tag
+// and length, the deposit's entry tag and length, then the entry's header and sealed_body tag and length as
+// EntryBytes writes them for a deposit; after it, the entry's version, then the deposit's key and salt. So a sealed
+// body goes between them as a view, the batch the bytes Deposit marshals. Copies of the key and salt, which the caller
+// wipes.
+func (self *RecordSealedEntry) depositFraming(sealedBodyByteCount int64) ([]byte, []byte) {
+	entryBefore := protowire.AppendTag(nil, recordEntryHeaderField, protowire.BytesType)
+	entryBefore = protowire.AppendBytes(entryBefore, self.Signed)
+	entryBefore = protowire.AppendTag(entryBefore, recordEntrySealedBodyField, protowire.BytesType)
+	entryBefore = protowire.AppendVarint(entryBefore, uint64(sealedBodyByteCount))
+	entryAfter := protowire.AppendTag(nil, recordEntryVersionField, protowire.VarintType)
+	entryAfter = protowire.AppendVarint(entryAfter, uint64(max(self.Version, recordEntryVersion)))
+	entryByteCount := int64(len(entryBefore)) + sealedBodyByteCount + int64(len(entryAfter))
+	depositAfter := protowire.AppendTag(nil, recordDepositKeyField, protowire.BytesType)
+	depositAfter = protowire.AppendBytes(depositAfter, self.Key)
+	depositAfter = protowire.AppendTag(depositAfter, recordDepositSaltField, protowire.BytesType)
+	depositAfter = protowire.AppendBytes(depositAfter, self.Salt)
+	depositByteCount := int64(protowire.SizeTag(recordDepositEntryField)+protowire.SizeVarint(uint64(entryByteCount))) + entryByteCount +
+		int64(len(depositAfter))
+	before := protowire.AppendTag(nil, recordDepositBatchEntriesField, protowire.BytesType)
+	before = protowire.AppendVarint(before, uint64(depositByteCount))
+	before = protowire.AppendTag(before, recordDepositEntryField, protowire.BytesType)
+	before = protowire.AppendVarint(before, uint64(entryByteCount))
+	before = append(before, entryBefore...)
+	after := append(entryAfter, depositAfter...)
+	clear(depositAfter)
+	return before, after
 }
 
 // Wipes the key and salt. The signed header and sealed body stay, since they are what a retry sends.
@@ -292,8 +451,21 @@ func (self *RecordSealArgs) check() error {
 			return fmt.Errorf("%w: a content ref whose ids or commitment are not their lengths", ErrRecordSealInvalid)
 		}
 	}
-	if (self.Body == nil) == (self.StoredBody == nil) {
-		return fmt.Errorf("%w: a body, either as a message or as stored", ErrRecordSealInvalid)
+	bodies := 0
+	for _, given := range []bool{self.Body != nil, self.StoredBody != nil, self.BodySource != nil} {
+		if given {
+			bodies += 1
+		}
+	}
+	if bodies != 1 {
+		return fmt.Errorf("%w: a body, either as a message, as stored or from a source", ErrRecordSealInvalid)
+	}
+	if self.BodySource != nil {
+		// a source is a body-apart kind's, built by the writer, and parsed by no one here, so it is never read whole
+		if !self.Kind.BodyApart() {
+			return fmt.Errorf("%w: a body from a source for %s, which files its body inline", ErrRecordSealInvalid, self.Kind)
+		}
+		return nil
 	}
 	wantBody, _ := self.Kind.NewBody()
 	body := self.Body
@@ -359,8 +531,12 @@ func RecordSeal(env *RecordSealEnv, args *RecordSealArgs) (*RecordSealedEntry, e
 	if err := args.check(); err != nil {
 		return nil, err
 	}
-	body := bytes.Clone(args.StoredBody)
-	if args.StoredBody == nil {
+	source := args.BodySource
+	var body []byte
+	switch {
+	case args.StoredBody != nil:
+		body = bytes.Clone(args.StoredBody)
+	case args.Body != nil:
 		marshaled, err := proto.MarshalOptions{Deterministic: true}.Marshal(args.Body)
 		if err != nil {
 			return nil, fmt.Errorf("%w: body: %v", ErrRecordSealInvalid, err)
@@ -384,19 +560,97 @@ func RecordSeal(env *RecordSealEnv, args *RecordSealArgs) (*RecordSealedEntry, e
 	testHookSecret("record_entry_key", key)
 	testHookSecret("record_entry_salt", salt)
 
-	// version 2: the agent's subkey signs inside the body, and what is committed to and sealed is the AgentSignedBody
+	// version 3: the agent's subkey signs inside the body, over its SHA-256, and what is committed to and sealed is the
+	// AgentSignedBody holding it; a body from a source streams through the hash, then through the seal as a view
+	// inside its framing, and is never whole (owner decision 815's follow-up 17; D-RECORD-17)
 	version := uint32(recordEntryVersion)
 	var agentBody []byte
 	if args.AgentSign != nil && args.AgentId != nil && recordAgentBodySealer != nil {
-		signedBody, signed, err := recordAgentBodySealer(args.AgentSign, *args.AgentId, args.LogId, entryId, body)
+		signing := source
+		if signing == nil {
+			signing = BlobOf(body)
+		}
+		framing, signed, err := recordAgentBodySealer(args.AgentSign, *args.AgentId, args.LogId, entryId, signing)
 		if err != nil {
 			return nil, fmt.Errorf("record seal: agent provenance: %w", err)
 		}
 		if signed {
-			agentBody = signedBody
-			body = signedBody
-			version = recordEntryVersionAgent
+			version = recordEntryVersionAgentHash
+			if source != nil {
+				source = framing.aroundSource(source)
+			} else {
+				agentBody = framing.around(body)
+				body = agentBody
+			}
 		}
+	}
+
+	writerSidecarId := env.Chain.WriterSidecarId()
+	// the header on its commitment, signed: the leaf and the Signed as stored
+	signHeader := func(seq uint64, prev [sha256.Size]byte, commitment [sha256.Size]byte) ([]byte, []byte, error) {
+		headerBytes, err := args.header(entryId, writerSidecarId, seq, prev, commitment)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: header: %v", ErrRecordSealInvalid, err)
+		}
+		// what every reader parses first, so a header it would refuse never reaches the signer
+		if _, err := ParseStoredRecordHeader(headerBytes); err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrRecordSealInvalid, err)
+		}
+		// nil: only the identity key signs a header, whatever agent filed the entry (§6.9)
+		signed, err := env.Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, headerBytes, nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("record seal: sign: %w", err)
+		}
+		if signed.GetType() != uint32(bridge.SignedType_SIGNED_RECORD_HEADER) || !bytes.Equal(signed.GetBody(), headerBytes) ||
+			!bytes.Equal(signed.GetSignerId(), writerSidecarId[:]) {
+			// a reader refuses a header whose signer is not its writer, so such an entry must never go out
+			return nil, nil, fmt.Errorf("%w: the signer did not sign this header as its writer", ErrRecordSealInvalid)
+		}
+		signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+		if err != nil {
+			return nil, nil, fmt.Errorf("record seal: %w", err)
+		}
+		return headerBytes, signedBytes, nil
+	}
+	sealed := func(seq uint64, headerBytes []byte, signedBytes []byte) *RecordSealedEntry {
+		return &RecordSealedEntry{
+			LogId:     args.LogId,
+			EntryId:   entryId,
+			Seq:       seq,
+			Leaf:      RecordLeafHash(headerBytes),
+			Signed:    signedBytes,
+			Key:       key,
+			Salt:      salt,
+			CaptureId: bytes.Clone(args.CaptureId),
+			Version:   version,
+			BodyApart: args.Kind.BodyApart(),
+			agentBody: agentBody,
+		}
+	}
+
+	if source != nil {
+		// once the seq is known, the sealed body goes to its journal file and the header commits to what streamed by
+		if env.stage != nil {
+			return nil, fmt.Errorf("%w: a body from a source seals into one log's journal alone", ErrRecordSealInvalid)
+		}
+		return env.Chain.append(args.LogId, func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error) {
+			name := recordJournalBodyName(args.LogId, seq)
+			file, commitment, err := recordSealBody(env.Chain.store, name, source, key, salt, nonce, recordSealAad(args.LogId[:], entryId[:]))
+			if err != nil {
+				return nil, err
+			}
+			headerBytes, signedBytes, err := signHeader(seq, prev, commitment)
+			if err != nil {
+				// the seq goes again, and its file with it
+				if removeErr := env.Chain.store.Remove(name); removeErr != nil {
+					err = errors.Join(err, removeErr)
+				}
+				return nil, err
+			}
+			entry := sealed(seq, headerBytes, signedBytes)
+			entry.bodyFile = file
+			return entry, nil
+		})
 	}
 
 	commitment, err := RecordBodyCommitment(salt, body)
@@ -409,49 +663,92 @@ func RecordSeal(env *RecordSealEnv, args *RecordSealArgs) (*RecordSealedEntry, e
 	}
 	sealedBody := aead.Seal(nonce, nonce, body, recordSealAad(args.LogId[:], entryId[:]))
 
-	writerSidecarId := env.Chain.WriterSidecarId()
 	appendEntry := env.Chain.append
 	if env.stage != nil {
 		appendEntry = env.stage
 	}
 	return appendEntry(args.LogId, func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error) {
-		headerBytes, err := args.header(entryId, writerSidecarId, seq, prev, commitment)
+		headerBytes, signedBytes, err := signHeader(seq, prev, commitment)
 		if err != nil {
-			return nil, fmt.Errorf("%w: header: %v", ErrRecordSealInvalid, err)
+			return nil, err
 		}
-		// what every reader parses first, so a header it would refuse never reaches the signer
-		if _, err := ParseStoredRecordHeader(headerBytes); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrRecordSealInvalid, err)
-		}
-		// nil: only the identity key signs a header, whatever agent filed the entry (§6.9)
-		signed, err := env.Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, headerBytes, nil)
-		if err != nil {
-			return nil, fmt.Errorf("record seal: sign: %w", err)
-		}
-		if signed.GetType() != uint32(bridge.SignedType_SIGNED_RECORD_HEADER) || !bytes.Equal(signed.GetBody(), headerBytes) ||
-			!bytes.Equal(signed.GetSignerId(), writerSidecarId[:]) {
-			// a reader refuses a header whose signer is not its writer, so such an entry must never go out
-			return nil, fmt.Errorf("%w: the signer did not sign this header as its writer", ErrRecordSealInvalid)
-		}
-		signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
-		if err != nil {
-			return nil, fmt.Errorf("record seal: %w", err)
-		}
-		return &RecordSealedEntry{
-			LogId:      args.LogId,
-			EntryId:    entryId,
-			Seq:        seq,
-			Leaf:       RecordLeafHash(headerBytes),
-			Signed:     signedBytes,
-			SealedBody: sealedBody,
-			Key:        key,
-			Salt:       salt,
-			CaptureId:  bytes.Clone(args.CaptureId),
-			Version:    version,
-			BodyApart:  args.Kind.BodyApart(),
-			agentBody:  agentBody,
-		}, nil
+		entry := sealed(seq, headerBytes, signedBytes)
+		entry.SealedBody = sealedBody
+		return entry, nil
 	})
+}
+
+// RecordSeal's body step for a body read from source a chunk at a time (owner decision 815): nonce || XChaCha20-Poly1305
+// ciphertext || tag written to name in store, durably, and body_commitment hashed as the plaintext streams by, x/crypto's
+// seal taken apart as recordOpenCheck takes its open (the file header): ChaCha20 under the key and the 24-byte nonce,
+// its first block's first 32 bytes the Poly1305 key, the rest XORed into the plaintext, and the tag over the aad and
+// the ciphertext, each padded to 16 bytes, then both lengths, little-endian. The file, with its size and SHA-256, and
+// the commitment come back; nothing of the body is kept.
+func recordSealBody(store SidecarStore, name string, source BlobSource, key []byte, salt []byte, nonce []byte, aad []byte) (*recordBodyFile, [sha256.Size]byte, error) {
+	var commitment [sha256.Size]byte
+	size := source.Size()
+	if size < 0 || recordSealMessageMaxByteCount-poly1305.TagSize < size {
+		return nil, commitment, fmt.Errorf("%w: a body of %d bytes", ErrRecordSealInvalid, size)
+	}
+	if len(salt) != RecordSaltByteCount {
+		return nil, commitment, fmt.Errorf("%w: a salt of %d bytes", ErrRecordSealInvalid, len(salt))
+	}
+	stream, err := chacha20.NewUnauthenticatedCipher(key, nonce)
+	if err != nil {
+		return nil, commitment, fmt.Errorf("record seal: %w", err)
+	}
+	var macKey [32]byte
+	stream.XORKeyStream(macKey[:], macKey[:])
+	stream.SetCounter(1)
+	mac := poly1305.New(&macKey)
+	clear(macKey[:])
+	var padding [16]byte
+	mac.Write(aad)
+	mac.Write(padding[:(16-len(aad)%16)%16])
+	hash := sha256.New()
+	hash.Write([]byte(recordBodyCommitmentDomain))
+	hash.Write(salt)
+	writer, err := store.Create(name)
+	if err != nil {
+		return nil, commitment, err
+	}
+	defer writer.Close()
+	digest := sha256.New()
+	out := io.MultiWriter(writer, digest)
+	if _, err := out.Write(nonce); err != nil {
+		return nil, commitment, err
+	}
+	reader := NewBlobReader(source)
+	defer reader.Close()
+	chunk := make([]byte, blobChunkByteCount)
+	defer clear(chunk)
+	for at := int64(0); at < size; {
+		part := chunk[:min(int64(len(chunk)), size-at)]
+		if err := recordReadFull(reader, part, at); err != nil {
+			return nil, commitment, err
+		}
+		hash.Write(part)
+		stream.XORKeyStream(part, part)
+		mac.Write(part)
+		if _, err := out.Write(part); err != nil {
+			return nil, commitment, err
+		}
+		at += int64(len(part))
+	}
+	mac.Write(padding[:(16-size%16)%16])
+	var lengths [16]byte
+	binary.LittleEndian.PutUint64(lengths[:8], uint64(len(aad)))
+	binary.LittleEndian.PutUint64(lengths[8:], uint64(size))
+	mac.Write(lengths[:])
+	if _, err := out.Write(mac.Sum(nil)); err != nil {
+		return nil, commitment, err
+	}
+	if err := writer.Commit(); err != nil {
+		return nil, commitment, err
+	}
+	hash.Sum(commitment[:0])
+	file := &recordBodyFile{name: name, byteCount: RecordSealNonceByteCount + size + poly1305.TagSize, sha256: digest.Sum(nil)}
+	return file, commitment, nil
 }
 
 // Opens an entry's sealed_body with its slot row's key and salt, from a slot the binding unwrapped or a deposit: the
@@ -489,6 +786,78 @@ func RecordOpen(header *StoredRecordHeader, sealedBody []byte, key []byte, salt 
 		return nil, fmt.Errorf("%w: its commitment is not the header's", ErrRecordBodyInvalid)
 	}
 	return body, nil
+}
+
+// RecordOpen's checks of a sealed body read as it streams by, a stored chunk at a time, keeping none of it: an
+// ingester's (section 5.4's body step). The AEAD is x/crypto's open taken apart (the file header): ChaCha20 under
+// the key and the 24-byte nonce, its first block's first 32 bytes the Poly1305 key, the tag over the aad and the
+// ciphertext, each padded to 16 bytes, then both lengths, little-endian; the plaintext, the rest of the stream XORed
+// into the ciphertext, only feeds body_commitment's hash. The body passes once the tag and the commitment both hold.
+// ErrRecordBodyInvalid as RecordOpen's; a read that fails, as itself.
+func recordOpenCheck(header *StoredRecordHeader, sealedBody BlobSource, key []byte, salt []byte) error {
+	if header == nil || header.Header == nil {
+		return fmt.Errorf("%w: no header", ErrRecordBodyInvalid)
+	}
+	if len(key) != RecordKeyByteCount || len(salt) != RecordSaltByteCount {
+		return fmt.Errorf("%w: a key of %d bytes and a salt of %d", ErrRecordBodyInvalid, len(key), len(salt))
+	}
+	testHookSecret("record_entry_key", key)
+	testHookSecret("record_entry_salt", salt)
+	size := sealedBody.Size()
+	if size < RecordSealNonceByteCount+chacha20poly1305.Overhead || recordSealMessageMaxByteCount < size-RecordSealNonceByteCount {
+		return fmt.Errorf("%w: a sealed body of %d bytes", ErrRecordBodyInvalid, size)
+	}
+	reader := NewBlobReader(sealedBody)
+	defer reader.Close()
+	nonce := make([]byte, RecordSealNonceByteCount)
+	if err := recordReadFull(reader, nonce, 0); err != nil {
+		return err
+	}
+	tag := make([]byte, poly1305.TagSize)
+	if err := recordReadFull(reader, tag, size-poly1305.TagSize); err != nil {
+		return err
+	}
+	stream, err := chacha20.NewUnauthenticatedCipher(key, nonce)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrRecordBodyInvalid, err)
+	}
+	var macKey [32]byte
+	stream.XORKeyStream(macKey[:], macKey[:])
+	stream.SetCounter(1)
+	mac := poly1305.New(&macKey)
+	clear(macKey[:])
+	var padding [16]byte
+	aad := recordSealAad(header.Header.GetLogId(), header.Header.GetEntryId())
+	mac.Write(aad)
+	mac.Write(padding[:(16-len(aad)%16)%16])
+	commitment := sha256.New()
+	commitment.Write([]byte(recordBodyCommitmentDomain))
+	commitment.Write(salt)
+	ciphertextByteCount := size - RecordSealNonceByteCount - poly1305.TagSize
+	chunk := make([]byte, blobChunkByteCount)
+	defer clear(chunk)
+	for at := int64(0); at < ciphertextByteCount; {
+		part := chunk[:min(int64(len(chunk)), ciphertextByteCount-at)]
+		if err := recordReadFull(reader, part, RecordSealNonceByteCount+at); err != nil {
+			return err
+		}
+		mac.Write(part)
+		stream.XORKeyStream(part, part)
+		commitment.Write(part)
+		at += int64(len(part))
+	}
+	mac.Write(padding[:(16-ciphertextByteCount%16)%16])
+	var lengths [16]byte
+	binary.LittleEndian.PutUint64(lengths[:8], uint64(len(aad)))
+	binary.LittleEndian.PutUint64(lengths[8:], uint64(ciphertextByteCount))
+	mac.Write(lengths[:])
+	if !mac.Verify(tag) {
+		return fmt.Errorf("%w: it does not open", ErrRecordBodyInvalid)
+	}
+	if !bytes.Equal(commitment.Sum(nil), header.Header.GetBodyCommitment()) {
+		return fmt.Errorf("%w: its commitment is not the header's", ErrRecordBodyInvalid)
+	}
+	return nil
 }
 
 // key || salt as one slot row's plaintext, for a binding to wrap. Copies.

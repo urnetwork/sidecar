@@ -304,7 +304,11 @@ func TestSessionHeldBodyLeavesItsHeaderToGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	pushes = session.streams.taken()
-	if len(pushes) != 2 || len(pushes[1].Bodies) != 1 || pushes[1].Bodies[0].Path != "s/0/0/1" || !bytes.Equal(pushes[1].Bodies[0].Body, held[0].SealedBody) {
+	var carried []byte
+	if len(pushes) == 2 && len(pushes[1].Bodies) == 1 {
+		carried, _ = RecordStreamBytes(pushes[1].Bodies[0].Body)
+	}
+	if len(pushes) != 2 || len(pushes[1].Bodies) != 1 || pushes[1].Bodies[0].Path != "s/0/0/1" || !bytes.Equal(carried, held[0].SealedBody) {
 		t.Fatalf("the held body did not ride the next push: %d pushes", len(pushes))
 	}
 	if held, err := session.writer.heldBodies(session.logId); err != nil || len(held) != 0 {

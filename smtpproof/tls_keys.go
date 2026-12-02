@@ -209,6 +209,13 @@ func tls13Nonce(iv []byte, seq uint64) []byte {
 func (self *tlsCipher) seal(recordType uint8, content []byte) ([]byte, error) {
 	seq := self.seq
 	self.seq += 1
+	return self.sealAt(seq, recordType, content)
+}
+
+// Seals a record at seq, which the caller reserved by moving seq past it (tlsClient.reserveApplication):
+// a BDAT body's records, sealed as they go out after QUIT was sealed past them, so the body is never
+// held sealed whole (owner decision 815). Each seq is sealed once.
+func (self *tlsCipher) sealAt(seq uint64, recordType uint8, content []byte) ([]byte, error) {
 	if self.version == tlsVersion13 {
 		inner := make([]byte, 0, len(content)+1)
 		inner = append(inner, content...)

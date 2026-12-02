@@ -121,7 +121,7 @@ func TestMailBurnerReplyQueuesUnderItsLabel(t *testing.T) {
 	if verified.Message.Flags&SmtpFlagBurner == 0 {
 		t.Fatal("the entry carries no BURNER flag")
 	}
-	message := string(file.Message)
+	message := string(testSmtpOutboxMessage(t, file))
 	for _, want := range []string{
 		"From: shop@" + domain + "\r\n",
 		"Message-ID: <" + MailOutboxMessageId(result.SendId, domain) + ">\r\n",

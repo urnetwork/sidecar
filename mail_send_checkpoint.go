@@ -144,10 +144,9 @@ func (self *MailClient) writeSendCheckpoint(name string, checkpoint *mailSendChe
 
 // A digest of the exact copy, the envelope and the routing chosen at the spend. Rechecking policy cannot redirect
 // an interrupted use to a new mailbox, or change its To, Cc or Bcc headers.
-func mailSendPlanDigest(message []byte, mailboxId Id, plan *mailSendPlan, targets []*mailSendTarget, queue bool) []byte {
+func mailSendPlanDigest(messageSha256 []byte, mailboxId Id, plan *mailSendPlan, targets []*mailSendTarget, queue bool) []byte {
 	digest := sha256.New()
-	messageHash := sha256.Sum256(message)
-	digest.Write(messageHash[:])
+	digest.Write(messageSha256)
 	digest.Write(mailboxId[:])
 	digest.Write(binary.AppendUvarint(nil, uint64(len(targets))))
 	binary.Write(digest, binary.BigEndian, queue)

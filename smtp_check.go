@@ -125,6 +125,7 @@ func (self *SmtpSender) Check(ctx context.Context, message *SmtpOutboundMessage)
 	if err != nil {
 		return nil, err
 	}
+	defer plan.wire.Close()
 	if plan.wire == nil {
 		return nil, plan.assembleErr
 	}

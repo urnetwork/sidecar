@@ -436,9 +436,12 @@ func TestSearchEngineSyncedCutExpiresItsCursors(t *testing.T) {
 	}
 }
 
-// §16.10's limits row: a session's third search at once waits until its wait ends, then answers busy.
+// §16.10's limits row: a session's third search at once waits until its wait ends, then answers busy. The daemon's
+// slots are more than the session's, as a desktop's are, so only the session's limit holds a search here: a phone and
+// a browser Worker take one search at a time (owner decision 815).
 func TestSearchEngineThirdSearchIsBusy(t *testing.T) {
-	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
+	world := newTestEngineWorld(t, func(settings *SidecarSearchSettings) { settings.DaemonSearchCount = settings.SessionSearchCount + 1 },
+		testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
 	session := evsTestId("session")
 	for range world.engine.args.Settings.SessionSearchCount {
 		release, err := world.engine.limits.admit(context.Background(), session, true)

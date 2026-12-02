@@ -294,12 +294,16 @@ func (self *evsPrefixJudge) repairPath(ctx context.Context, repo *EvsRepo, refId
 			// a versioned file a breach replaced: every reader walks back, so nothing yet
 			return evsPrefixRepairWaiting, 0, nil
 		}
-		content := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-		defer content.close()
-		info, err := repo.ReadHead(ctx, &EvsReadArgs{RefId: &refId, Path: path, Fresh: true}, content)
+		var info *EvsFileInfo
+		content, err := writeBlob(self.client.args.Store, self.client.newBlobBudget(), func(writer *BlobWriter) error {
+			var err error
+			info, err = repo.ReadHead(ctx, &EvsReadArgs{RefId: &refId, Path: path, Fresh: true}, writer)
+			return err
+		})
 		if err != nil {
 			return evsPrefixRepairWaiting, 0, err
 		}
+		defer content.Close()
 		if info.Version != base.version {
 			// the path moved between the two reads: the next pass
 			return evsPrefixRepairWaiting, 0, nil

@@ -2,6 +2,15 @@
 // no file: it names a place, and each call finds the network's keychain, so it answers
 // ErrSidecarStoreLocked while the instance is locked and works again once it opens. keys_keychain.go
 // does the sealing.
+//
+// Each store has a scratch twin (scratchStoreOf): the same directory and class under the network's
+// scratch directory (state_dir.go's networkScratchName), for files no restart reads, a blob's chunks
+// (blob.go) and other temporary files of a component's, a push's parts in flight or a DROP's lists
+// among them. Its files are sealed and authenticated as any, under a path no store's other files take,
+// so none passes for another; but its commits and removals make nothing durable, no fsync of a file or
+// of a directory, since an instance's start empties the scratch directory (RemoveTemp), so whatever a
+// crash or a power cut left there goes before anything reads it. A key rotation re-seals its files as it
+// does every other file of the network.
 
 package sidecar
 
@@ -19,6 +28,21 @@ type sealedStore struct {
 	class string
 	// Inside net/<network_id>, with no trailing /. Empty is the network's own directory.
 	directory string
+	// Whether the files are scratch ones, under the network's scratch directory (scratchStoreOf).
+	scratch bool
+}
+
+// store's scratch twin where it has one, a sealed store's: the same directory and class under the
+// network's scratch directory, its writes made durable nowhere (see the file header). Any other store,
+// the forwarding role's among them, is its own, its files as durable as ever.
+func scratchStoreOf(store SidecarStore) SidecarStore {
+	sealed, ok := store.(*sealedStore)
+	if !ok || sealed.scratch {
+		return store
+	}
+	scratch := *sealed
+	scratch.scratch = true
+	return &scratch
 }
 
 // Whether every segment of name is a clean one, as SidecarStore's comment states. A segment's last byte
@@ -53,6 +77,9 @@ func (self *sealedStore) networkPath(name string) (string, error) {
 	path := name
 	if self.directory != "" {
 		path = self.directory + "/" + name
+	}
+	if self.scratch {
+		return networkScratchPath(path), nil
 	}
 	if strings.EqualFold(path, keychainWrapName) || strings.EqualFold(path, keychainRecordsName) {
 		return "", ErrSidecarStoreName
@@ -93,24 +120,32 @@ func (self *sealedStore) Open(name string) (io.ReadCloser, error) {
 	return keychain.openSealed(self.class, path)
 }
 
-// Starts replacing a sealed file. See SidecarStore.
+// Starts replacing a sealed file, a scratch store's to be committed with no fsync. See SidecarStore.
 func (self *sealedStore) Create(name string) (SidecarStoreWriter, error) {
 	keychain, path, err := self.resolve(name)
 	if err != nil {
 		return nil, err
 	}
-	writer, err := keychain.createSealed(self.class, path)
+	var writer *sealedFileWriter
+	if self.scratch {
+		writer, err = keychain.createScratch(self.class, path)
+	} else {
+		writer, err = keychain.createSealed(self.class, path)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return writer, nil
 }
 
-// Takes a file away. See SidecarStore.
+// Takes a file away, a scratch store's with no directory sync. See SidecarStore.
 func (self *sealedStore) Remove(name string) error {
 	keychain, path, err := self.resolve(name)
 	if err != nil {
 		return err
+	}
+	if self.scratch {
+		return keychain.removeScratch(path)
 	}
 	return keychain.removeSealed(path)
 }
@@ -131,6 +166,9 @@ func (self *sealedStore) List(prefix string) ([]SidecarStoreEntry, error) {
 	base := ""
 	if self.directory != "" {
 		base = self.directory + "/"
+	}
+	if self.scratch {
+		base = networkScratchPath(base)
 	}
 	return keychain.listSealed(base, prefix)
 }

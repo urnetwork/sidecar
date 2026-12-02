@@ -398,6 +398,8 @@ type BridgeLedgerRows interface {
 // One ledger file's rows read from its bytes as a stream: one length-delimited row of field 1 at a time, its bytes
 // hashed as they are read.
 type bridgeLedgerStreamReader struct {
+	// what Close releases: the head's file kept on disk, nil for bytes in memory
+	closer       io.Closer
 	source       *bufio.Reader
 	digest       hash.Hash
 	wantSha256   []byte
@@ -466,8 +468,11 @@ func (self *bridgeLedgerStreamReader) Next() (proto.Message, error) {
 	return row, nil
 }
 
-// Nothing to release: the bytes are the head's.
+// Releases the head's file a stream from disk holds open; bytes in memory hold nothing.
 func (self *bridgeLedgerStreamReader) Close() {
+	if self.closer != nil {
+		self.closer.Close()
+	}
 }
 
 // Whether a message or any message it holds carries a field this build cannot name.
@@ -540,7 +545,10 @@ func NewBridgeLedgerHeadRows(head *ConfigHead, settings *BridgeLedgerSettings) (
 			held = append(held, path)
 		}
 	}
-	manifestBytes := head.File(ConfigHeadBridgeLedgerManifestPath)
+	manifestBytes, err := head.ReadFile(ConfigHeadBridgeLedgerManifestPath)
+	if err != nil {
+		return nil, err
+	}
 	if manifestBytes == nil {
 		if len(held) != 0 {
 			return nil, fmt.Errorf("%w: ledger files and no manifest", ErrBridgeLedgerMalformed)
@@ -593,13 +601,22 @@ func (self *bridgeLedgerHeadRows) FoldedThrough() uint64 {
 	return self.foldedThrough
 }
 
-// A stream over one file the manifest names.
+// A stream over one file the manifest names, from disk where the head keeps it there (owner decision 815).
 func (self *bridgeLedgerHeadRows) LedgerFile(path string) (BridgeLedgerFileReader, error) {
 	file := self.files[path]
 	if file == nil {
 		return nil, nil
 	}
-	return newBridgeLedgerStreamReader(bytes.NewReader(self.head.files[path]), file, bridgeLedgerRowOf(path), self.settings), nil
+	source, err := self.head.OpenFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if source == nil {
+		return nil, fmt.Errorf("%w: a file the manifest names and the head does not hold", ErrBridgeLedgerMalformed)
+	}
+	reader := newBridgeLedgerStreamReader(source, file, bridgeLedgerRowOf(path), self.settings)
+	reader.closer = source
+	return reader, nil
 }
 
 // Every row of every file the manifest names, in path order and file order, one decoded at a time.

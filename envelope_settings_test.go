@@ -60,9 +60,12 @@ func TestMobileProtocolBoundsAreConsistent(t *testing.T) {
 }
 
 func TestDefaultProtocolSettingsAreFreshEachCall(t *testing.T) {
+	// the desktop's 8, or the mobile 4 on the phone and js legs
+	want := testLegProtocolSettings(SidecarProtocolSettings{ReassemblyPeerCount: 8}).ReassemblyPeerCount
 	adjusted := DefaultSidecarProtocolSettings()
 	ApplyMobileSidecarProtocolSettings(adjusted)
-	if DefaultSidecarProtocolSettings().ReassemblyPeerCount != 8 {
+	adjusted.ReassemblyPeerCount = 1
+	if DefaultSidecarProtocolSettings().ReassemblyPeerCount != want {
 		t.Error("an adjustment reached the next default")
 	}
 	if *DefaultSidecarSettings().ProtocolSettings != *DefaultSidecarProtocolSettings() {

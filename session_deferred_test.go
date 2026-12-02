@@ -103,13 +103,13 @@ func (self *testRecordDevice) pushSessionHand(counters []uint64, entries []*side
 			row = rows[index]
 		}
 		push.SlotRows = append(push.SlotRows, &sidecar.RecordSlotRow{KeyIndex: uint32(index), Row: row})
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sealed.EntryBytes(&push.SlotId, uint32(index))})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, uint32(index)))})
 		if sealed.BodyApart && !slices.Contains(withhold, index) {
 			bodyPath, err := sidecar.RecordBodyPath(counters[index])
 			if err != nil {
 				self.t.Fatal(err)
 			}
-			push.Bodies = append(push.Bodies, &sidecar.RecordStreamBody{Path: bodyPath, Body: sealed.BodyBytes()})
+			push.Bodies = append(push.Bodies, &sidecar.RecordStreamBody{Path: bodyPath, Body: sidecar.BlobOf(sealed.BodyBytes())})
 		}
 	}
 	for counter, body := range bodies {
@@ -117,7 +117,7 @@ func (self *testRecordDevice) pushSessionHand(counters []uint64, entries []*side
 		if err != nil {
 			self.t.Fatal(err)
 		}
-		push.Bodies = append(push.Bodies, &sidecar.RecordStreamBody{Path: bodyPath, Body: body})
+		push.Bodies = append(push.Bodies, &sidecar.RecordStreamBody{Path: bodyPath, Body: sidecar.BlobOf(body)})
 	}
 	if _, err := self.world.streams.For(self.sidecarId).Append(self.t.Context(), self.world.vaultId, push); err != nil {
 		self.t.Fatal(err)

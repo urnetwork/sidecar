@@ -290,26 +290,26 @@ func aclEncodeRows(t testing.TB, rows *protocol.AclRows) []byte {
 // acl_audit_test.go's tests stand.
 const aclWorkedExampleSource = `{
   "groups":    { "group:eng": ["dana@acme.example", "amir@acme.example"] },
-  "tagOwners": { "tag:recurd": ["group:eng"], "tag:db": ["autogroup:admin"],
+  "tagOwners": { "tag:sidecar": ["group:eng"], "tag:db": ["autogroup:admin"],
                  "tag:api": ["autogroup:admin"], "tag:audit": ["autogroup:admin"] },
   "grants": [
     { "src": ["autogroup:member", "autogroup:untagged"], "dst": ["autogroup:self"],
       "via": ["autogroup:self"], "allow": ["dial", "route"] },
-    { "src": ["tag:recurd"], "dst": ["evs:repo-x"], "allow": ["write"] },
+    { "src": ["tag:sidecar"], "dst": ["evs:repo-x"], "allow": ["write"] },
     { "src": ["group:eng"], "dst": ["sock:db"], "allow": ["dial"] },
     { "src": ["tag:db"],    "dst": ["sock:db"], "allow": ["listen"] },
     { "src": ["network:partner-y"], "dst": ["tag:api"], "allow": ["dial"], "ip": ["tcp:443"],
       "expires": "2026-12-31T00:00:00Z" },
-    { "src": ["tag:recurd"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+    { "src": ["tag:sidecar"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
   ],
   "requests": [
-    { "src": ["tag:recurd"], "dst": ["dns:*-preview", "sock:tls/443/*-preview"], "allow": ["publish", "listen"],
+    { "src": ["tag:sidecar"], "dst": ["dns:*-preview", "sock:tls/443/*-preview"], "allow": ["publish", "listen"],
       "approver": ["autogroup:sponsor"], "maxExpiry": "24h", "evidence": ["device", "presence"] },
   ],
   "tests": [ { "src": "dana@acme.example", "accept": ["sock:db#dial"], "deny": ["evs:secrets#read"] } ],
 }`
 
-// The worked example's world: an owner, dana and amir in group:eng, their devices, a tag:db and a tag:recurd agent.
+// The worked example's world: an owner, dana and amir in group:eng, their devices, a tag:db and a tag:sidecar agent.
 type aclWorkedExample struct {
 	world        *aclCompileWorld
 	owner        Id
@@ -319,7 +319,7 @@ type aclWorkedExample struct {
 	danaPhone    Id
 	amirLaptop   Id
 	dbAgent      Id
-	recurdAgent  Id
+	sidecarAgent Id
 	repoX        Id
 	partnerY     Id
 	secretsRepo  Id
@@ -336,12 +336,12 @@ func newAclWorkedExample(t testing.TB) *aclWorkedExample {
 	example.danaLaptop = world.device("dana laptop", example.dana)
 	example.danaPhone = world.device("dana phone", example.dana)
 	example.amirLaptop = world.device("amir laptop", example.amir)
-	for _, name := range []string{"recurd", "db", "api", "audit"} {
+	for _, name := range []string{"sidecar", "db", "api", "audit"} {
 		world.tag(name)
 	}
 	world.group("eng")
 	example.dbAgent = world.agent("db agent", example.owner, "db")
-	example.recurdAgent = world.agent("recurd agent", example.dana, "recurd")
+	example.sidecarAgent = world.agent("sidecar agent", example.dana, "sidecar")
 	example.repoX = world.repo("repo-x", protocol.RepoKind_REPO_KIND_GENERAL, Id{})
 	example.secretsRepo = world.repo("secrets", protocol.RepoKind_REPO_KIND_GENERAL, Id{})
 	example.partnerY = world.network("partner-y")
@@ -496,10 +496,10 @@ func TestCompileAclWorkedExample(t *testing.T) {
 	if eng == nil || len(eng.GetMemberIds()) != 2 {
 		t.Fatalf("group:eng: %v", eng)
 	}
-	recurd := atoms[world.tag("recurd")]
-	if recurd == nil || len(recurd.GetMemberIds()) != 0 || len(recurd.GetTagOwnerMemberIds()) != 2 ||
-		!slices.ContainsFunc(recurd.GetSidecarIds(), func(id []byte) bool { return Id(id) == example.recurdAgent }) {
-		t.Fatalf("tag:recurd: %v", recurd)
+	sidecarTag := atoms[world.tag("sidecar")]
+	if sidecarTag == nil || len(sidecarTag.GetMemberIds()) != 0 || len(sidecarTag.GetTagOwnerMemberIds()) != 2 ||
+		!slices.ContainsFunc(sidecarTag.GetSidecarIds(), func(id []byte) bool { return Id(id) == example.sidecarAgent }) {
+		t.Fatalf("tag:sidecar: %v", sidecarTag)
 	}
 	if db := atoms[world.tag("db")]; db == nil || len(db.GetTagOwnerMemberIds()) != 1 || Id(db.GetTagOwnerMemberIds()[0]) != example.owner {
 		t.Fatalf("tag:db's owners: %v", db)
@@ -544,15 +544,15 @@ func TestCompileAclWorkedExample(t *testing.T) {
 		{name: "dana's laptop reaches her phone", decision: state.Reach(AclSidecarSubject(example.danaLaptop), AclSidecarSubject(example.danaPhone), aclTestNow), allowed: true},
 		{name: "amir's laptop reaches dana's phone", decision: state.Reach(AclSidecarSubject(example.amirLaptop), AclSidecarSubject(example.danaPhone), aclTestNow), allowed: false},
 		{name: "partner-y dials tag:api", decision: state.Reach(AclRemoteSubject(example.partnerY), AclSidecarSubject(example.dbAgent), aclTestNow), allowed: false},
-		{name: "the recurd agent reaches its sponsor", decision: state.Reach(AclSidecarSubject(example.recurdAgent), AclSidecarSubject(example.danaPhone), aclTestNow), allowed: true},
+		{name: "the sidecar agent reaches its sponsor", decision: state.Reach(AclSidecarSubject(example.sidecarAgent), AclSidecarSubject(example.danaPhone), aclTestNow), allowed: true},
 	}
 	for _, c := range cases {
 		if c.decision.Allowed != c.allowed {
 			t.Errorf("%s: allowed %t (%s)", c.name, c.decision.Allowed, c.decision.Reason)
 		}
 	}
-	if access := state.EvsAccess(AclSidecarSubject(example.recurdAgent), example.repoX, AclTokenAudienceEvs, aclTestNow); !access.Rights.Has(AclEvsWrite) {
-		t.Errorf("tag:recurd's write on repo-x: %b", access.Rights)
+	if access := state.EvsAccess(AclSidecarSubject(example.sidecarAgent), example.repoX, AclTokenAudienceEvs, aclTestNow); !access.Rights.Has(AclEvsWrite) {
+		t.Errorf("tag:sidecar's write on repo-x: %b", access.Rights)
 	}
 	if access := state.EvsAccess(AclSidecarSubject(example.danaLaptop), example.secretsRepo, AclTokenAudienceEvs, aclTestNow); access.Allowed {
 		t.Errorf("dana reads secrets: %b", access.Rights)

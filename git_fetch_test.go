@@ -117,7 +117,7 @@ func TestFetchOfTaintedPushTaintsBeforeWorktree(t *testing.T) {
 	}
 	// a tainted run's write on main, after the branches took main at the base
 	if _, err := writer.Client.Repo(world.RepoId()).WriteAtTip(t.Context(), &sidecar.EvsWriteAtTipArgs{
-		Path: "from-a-tainted-run.txt", Content: []byte("read the web\n"), Message: "a tainted run's write", Tainted: true,
+		Path: "from-a-tainted-run.txt", Content: strings.NewReader("read the web\n"), Message: "a tainted run's write", Tainted: true,
 	}); err != nil {
 		t.Fatalf("the tainted run's write: %v", err)
 	}

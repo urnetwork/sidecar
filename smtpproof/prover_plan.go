@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 
 	"github.com/urnetwork/sidecar"
@@ -332,7 +333,7 @@ func (self *proverRun) coverServerRecords(ctx context.Context, through uint64) (
 // the msg, hdr and body parts proven up to ProveConcurrency at once and submitted in index order, each
 // part's records written once its own answer is OK. A server record read meanwhile is covered by an env
 // part that opens no client record, submitted next, and a reply then is the MX ending the send.
-func (self *proverRun) sendMessage(ctx context.Context, headerBlock []byte, body []byte) (*sidecar.SmtpProofResult, error) {
+func (self *proverRun) sendMessage(ctx context.Context, headerBlock []byte, body sidecar.BlobSource) (*sidecar.SmtpProofResult, error) {
 	parts, quitRecord, err := self.sealMessage(headerBlock, body)
 	if err != nil {
 		return nil, err
@@ -428,6 +429,11 @@ func (self *proverRun) sendMessage(ctx context.Context, headerBlock []byte, body
 				return nil, err
 			}
 		}
+		if planned.spec.body != nil {
+			if err := self.writeBody(planned.spec.body); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return self.finish(ctx, self.mode, quitRecord)
 }
@@ -451,7 +457,7 @@ type proverPlannedPart struct {
 // what the body shape holds, the last opening the end mark and QUIT; an empty body's last part opens those
 // alone. Every carry is drawn here, in order. QUIT is returned beside the parts: it goes once the message's
 // reply is read.
-func (self *proverRun) sealMessage(headerBlock []byte, body []byte) ([]*proverPart, *tlsSealedRecord, error) {
+func (self *proverRun) sealMessage(headerBlock []byte, body sidecar.BlobSource) ([]*proverPart, *tlsSealedRecord, error) {
 	var commandRecord *tlsSealedRecord
 	command := literalBdatPrefix + strconv.FormatUint(self.preamble.messageByteCount, 10) + literalBdatSuffix
 	if self.mode == partModeBdat {
@@ -499,25 +505,23 @@ func (self *proverRun) sealMessage(headerBlock []byte, body []byte) ([]*proverPa
 	}
 
 	if self.mode == partModeBdat {
-		var bodyRecords []*tlsSealedRecord
 		recordBytes := self.settings.Proof.RecordContentMaxByteCount
 		if recordBytes <= 0 {
 			return nil, nil, errors.New("smtpproof: no record bound to cut the body at")
 		}
-		for offset := 0; offset < len(body); offset += recordBytes {
-			record, err := self.seal(body[offset:min(offset+recordBytes, len(body))])
-			if err != nil {
-				return nil, nil, err
-			}
-			bodyRecords = append(bodyRecords, record)
-		}
+		// the body's records keep their sequence numbers, and QUIT, which the last header part opens, is sealed past
+		// them now; each body record is sealed as it goes out, so the body is never held sealed whole (owner decision
+		// 815)
+		recordCount := (body.Size() + int64(recordBytes) - 1) / int64(recordBytes)
+		bodyStream := &proverBodyStream{source: body, recordBytes: recordBytes, firstSeq: self.client.reserveApplication(uint64(recordCount))}
 		quitRecord, err := self.seal([]byte(literalQuit))
 		if err != nil {
 			return nil, nil, err
 		}
 		// the body streams unopened under the last part, and QUIT waits for the chunk's reply
 		last := parts[k-1]
-		last.writes = append(append([]*tlsSealedRecord{}, last.sealed...), bodyRecords...)
+		last.writes = append([]*tlsSealedRecord{}, last.sealed...)
+		last.body = bodyStream
 		last.sealed = append(last.sealed, quitRecord)
 		last.plaintexts = append(last.plaintexts, self.opened(quitRecord, literalQuit))
 		last.last = true
@@ -528,9 +532,17 @@ func (self *proverRun) sealMessage(headerBlock []byte, body []byte) ([]*proverPa
 	if recordBytes <= 0 {
 		return nil, nil, errors.New("smtpproof: no body shape holds a DATA body record")
 	}
+	// DATA's body, each record of which a part opens: within the DATA cap, which the send held it to before MAIL
 	var bodyContents [][]byte
-	for offset := 0; offset < len(body); offset += recordBytes {
-		bodyContents = append(bodyContents, body[offset:min(offset+recordBytes, len(body))])
+	for offset := int64(0); offset < body.Size(); offset += int64(recordBytes) {
+		content := make([]byte, min(int64(recordBytes), body.Size()-offset))
+		if read, err := body.ReadAt(content, offset); read != len(content) {
+			if err == nil || errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, nil, err
+		}
+		bodyContents = append(bodyContents, content)
 	}
 	// the body scans from the start again: the gate's carry after the header block's last record
 	carry := proverStartCarry()
@@ -582,4 +594,38 @@ func (self *proverRun) sealMessage(headerBlock []byte, body []byte) ([]*proverPa
 		parts = append(parts, part)
 	}
 	return nil, nil, errors.New("smtpproof: a DATA send with no last part")
+}
+
+// A BDAT body as the last header part's records go out after it (sealMessage): unopened, cut at recordBytes, each
+// record sealed at its reserved sequence number from firstSeq as it is written, the body read forward once.
+type proverBodyStream struct {
+	source      sidecar.BlobSource
+	recordBytes int
+	firstSeq    uint64
+}
+
+// Seals and writes body's records in order, a record at a time.
+func (self *proverRun) writeBody(body *proverBodyStream) error {
+	reader := sidecar.NewBlobReader(body.source)
+	defer reader.Close()
+	content := make([]byte, body.recordBytes)
+	for seq := body.firstSeq; ; seq += 1 {
+		read, err := io.ReadFull(reader, content)
+		if read == 0 && (err == io.EOF || err == io.ErrUnexpectedEOF) {
+			return nil
+		}
+		if err != nil && err != io.ErrUnexpectedEOF {
+			return err
+		}
+		record, sealErr := self.sealAt(seq, content[:read])
+		if sealErr != nil {
+			return sealErr
+		}
+		if writeErr := self.client.writeSealed(record); writeErr != nil {
+			return writeErr
+		}
+		if err == io.ErrUnexpectedEOF {
+			return nil
+		}
+	}
 }

@@ -395,7 +395,7 @@ func TestWriteAtTipWithoutLocalTier(t *testing.T) {
 	repo := headless.Client.Repo(world.RepoId())
 	agentId := sidecar.NewId()
 	written, err := repo.WriteAtTip(t.Context(), &sidecar.EvsWriteAtTipArgs{
-		Path: "notes/agent.md", Content: []byte("an agent's note\n"), AgentLabel: "agent one", Message: "a note",
+		Path: "notes/agent.md", Content: strings.NewReader("an agent's note\n"), AgentLabel: "agent one", Message: "a note",
 		Tainted: true, AgentId: &agentId,
 	})
 	if err != nil {
@@ -432,10 +432,10 @@ func TestWriteAtTipWithoutLocalTier(t *testing.T) {
 	if removed.Version <= written.Version {
 		t.Fatalf("the removal committed at %d, after %d", removed.Version, written.Version)
 	}
-	if _, err := repo.WriteAtTip(t.Context(), &sidecar.EvsWriteAtTipArgs{Path: "notes/agent.md", BaseVersion: 0, Content: []byte("x\n"), AgentLabel: "agent one"}); !errors.Is(err, sidecar.ErrEvsPathMoved) {
+	if _, err := repo.WriteAtTip(t.Context(), &sidecar.EvsWriteAtTipArgs{Path: "notes/agent.md", BaseVersion: 0, Content: strings.NewReader("x\n"), AgentLabel: "agent one"}); !errors.Is(err, sidecar.ErrEvsPathMoved) {
 		t.Fatalf("a write on a moved path: %v", err)
 	}
-	if _, err := repo.WriteAtTip(t.Context(), &sidecar.EvsWriteAtTipArgs{Path: "docs/plan.md", BaseVersion: 1, Content: []byte("plan\n"), AgentLabel: "agent one"}); !errors.Is(err, sidecar.ErrEvsGitWriteUnchanged) {
+	if _, err := repo.WriteAtTip(t.Context(), &sidecar.EvsWriteAtTipArgs{Path: "docs/plan.md", BaseVersion: 1, Content: strings.NewReader("plan\n"), AgentLabel: "agent one"}); !errors.Is(err, sidecar.ErrEvsGitWriteUnchanged) {
 		t.Fatalf("a write that changes nothing: %v", err)
 	}
 	if err := writer.Replay("main"); err != nil {

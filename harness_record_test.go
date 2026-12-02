@@ -334,7 +334,14 @@ func TestHarnessRedactionBeforeSeal(t *testing.T) {
 		t.Fatalf("the title keeps the secret: %s", encoded)
 	}
 	for _, draft := range world.record.drafts {
-		if encoded, err := proto.Marshal(draft.Body); err == nil && strings.Contains(string(encoded), secret) {
+		encoded, err := proto.Marshal(draft.Body)
+		if err == nil && draft.BodyContent != nil {
+			// a session_blob's content rides beside its body (RecordDraft.BodyContent)
+			var content []byte
+			content, err = RecordStreamBytes(draft.BodyContent)
+			encoded = append(encoded, content...)
+		}
+		if err == nil && strings.Contains(string(encoded), secret) {
 			t.Fatalf("a %s entry keeps the secret", draft.Kind)
 		}
 	}

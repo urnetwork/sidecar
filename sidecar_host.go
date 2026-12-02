@@ -140,7 +140,8 @@ type SidecarStore interface {
 type SidecarStoreWriter interface {
 	io.Writer
 	// Seals the last chunk and swaps the file in, durably: when this returns nil, a power cut keeps
-	// it.
+	// it. A scratch store's file (state_store.go) is swapped in with nothing synced, an instance's
+	// next start sweeping it anyway.
 	Commit() error
 	// Drops what was written unless Commit took it. Safe to call again.
 	Close() error

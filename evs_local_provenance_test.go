@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -23,17 +24,17 @@ func TestEvsWriteAtTipSealsItsRunsTaintAndAgent(t *testing.T) {
 	agentId := evsTestId("tip agent")
 	ctx := context.Background()
 	tainted, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{
-		Path: "CLAUDE.md", Content: []byte("# rules\n"), AgentLabel: "agent one", Tainted: true, AgentId: &agentId,
+		Path: "CLAUDE.md", Content: strings.NewReader("# rules\n"), AgentLabel: "agent one", Tainted: true, AgentId: &agentId,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	clean, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "AGENTS.md", Content: []byte("# agents\n"), AgentLabel: "agent one"})
+	clean, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "AGENTS.md", Content: strings.NewReader("# agents\n"), AgentLabel: "agent one"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	effect := &EvsWriteEffect{
-		Repo: writer.repo, Path: "NOTES.md", Content: []byte("notes\n"), AgentLabel: "agent one", Tainted: true, AgentId: &agentId,
+		Repo: writer.repo, Path: "NOTES.md", Content: strings.NewReader("notes\n"), AgentLabel: "agent one", Tainted: true, AgentId: &agentId,
 	}
 	effectRef, err := effect.Run(ctx, []byte("effect key"))
 	if err != nil {
