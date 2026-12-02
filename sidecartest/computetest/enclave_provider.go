@@ -123,7 +123,8 @@ type FakeEnclaveProviderSettings struct {
 	// The size of the payload of the one image version a provider takes where a test gives none, drawn from the seed: 4
 	// KiB.
 	PayloadByteCount int
-	// The machines VMs land on in turn where a test places none: three.
+	// The machines VMs land on in turn where a test places none: three. A machine's name is its platform's or chip's in
+	// FakeTeeEvidence, so two providers over one Tee that use one name share that machine.
 	Machines []string
 	// The AMD family of the machines of an SEV-SNP provider: milan.
 	SnpFamily string

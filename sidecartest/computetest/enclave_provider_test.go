@@ -8,6 +8,7 @@ package computetest
 // §11.6's states held past its timeout.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -430,6 +431,9 @@ func TestFakeEnclaveProviderVmLifecycle(t *testing.T) {
 			t.Errorf("%s: %v", label, err)
 		}
 	}
+	if _, err := world.adapter.CreateVm(ctx, nil); !errors.Is(err, ErrFakeEnclaveInvalid) {
+		t.Errorf("no spec: %v", err)
+	}
 
 	creates := 0
 	for _, call := range provider.Calls() {
@@ -559,6 +563,62 @@ func TestFakeEnclaveProviderLifetimeAndCapacity(t *testing.T) {
 	}
 	if told, err := world.provider.Vm(vm.VmId); err != nil || told.RunningFor != 6*time.Hour || told.EndedAt.IsZero() {
 		t.Fatalf("the VM %+v: %v", told, err)
+	}
+}
+
+// With no boot delay a VM runs as its create or start answers, but for a hold on creating; a machine that cannot launch
+// its VM reports it lost; and the calls kept for a test to read are the newest, within their bound.
+func TestFakeEnclaveProviderBootsAtOnce(t *testing.T) {
+	ctx := context.Background()
+	settings := DefaultFakeEnclaveProviderSettings()
+	settings.BootDelay = 0
+	settings.Formats = nil
+	settings.CallKeptMaxCount = 2
+	world := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{Settings: settings})
+	spec := world.spec(1, world.bootstrap(1), nil)
+	vm, err := world.adapter.CreateVm(ctx, spec)
+	if err != nil || vm.State != computeservice.ComputeVmRunning {
+		t.Fatalf("a VM with no boot delay %+v: %v", vm, err)
+	}
+	if answer := world.evidence(vm.VmId, testEnclaveNonce("one")); len(answer.GetEvidence()) == 0 {
+		t.Fatal("no evidence")
+	}
+	if err := world.provider.StopVm(ctx, vm.VmId); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.provider.StartVm(ctx, vm.VmId); err != nil {
+		t.Fatal(err)
+	}
+	if told, err := world.provider.Vm(vm.VmId); err != nil || told.State != computeservice.ComputeVmRunning {
+		t.Fatalf("started with no boot delay %+v: %v", told, err)
+	}
+	if calls := world.provider.Calls(); len(calls) != 2 || calls[0].Method != "stop" || calls[1].Method != "start" {
+		t.Fatalf("%d calls kept", len(calls))
+	}
+	state := protocol.EnclaveState_ENCLAVE_STATE_CREATING
+	if err := world.provider.Hold(state); err != nil {
+		t.Fatal(err)
+	}
+	held, err := world.adapter.CreateVm(ctx, spec)
+	if err != nil || held.State != computeservice.ComputeVmCreating {
+		t.Fatalf("a VM held creating %+v: %v", held, err)
+	}
+	world.provider.Release(state)
+	if told, err := world.provider.Vm(held.VmId); err != nil || told.State != computeservice.ComputeVmRunning {
+		t.Fatalf("released it is %+v: %v", told, err)
+	}
+
+	// no chip of the family is made, so an SVSM's VM cannot launch on the machine
+	settings = DefaultFakeEnclaveProviderSettings()
+	settings.SnpFamily = sidecar.ComputePolicyAmdTurin
+	world = newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{Cpu: sidecar.ComputePolicyCpuSnp, Form: FakeEnclaveFormRegister, Settings: settings})
+	unlaunched, err := world.adapter.CreateVm(ctx, world.spec(1, world.bootstrap(1), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(settings.BootDelay)
+	if state := world.state(unlaunched.VmId); state != computeservice.ComputeVmLost {
+		t.Fatalf("a VM its machine cannot launch is %d", state)
 	}
 }
 
@@ -970,6 +1030,9 @@ func TestFakeProviderSetupAddressOnPort22(t *testing.T) {
 			if _, err := guest.Evidence(ctx, testEnclaveNonce("early")); !errors.Is(err, ErrFakeEnclaveNoEvidence) {
 				t.Fatalf("%s: evidence before the payload: %v", label, err)
 			}
+			if err := guest.Provision(ctx, []byte("a bundle")); !errors.Is(err, ErrFakeEnclaveNoEvidence) {
+				t.Fatalf("%s: a bundle before the payload: %v", label, err)
+			}
 			address := fakeSetupAddress(vm)
 			var conn net.Conn
 			var err error
@@ -1087,6 +1150,9 @@ func dialTestTunnel(t *testing.T, world *testEnclaveWorld, vm *computeservice.Co
 		}
 	}
 	refused(home, "an address no orchestrator admitted", string(computeservice.ComputeRefusalTunnelRefused))
+	if err := allowlist.Admit(homeId, world.enclaveId, &computeservice.ComputeVm{VmId: vm.VmId}); !errors.Is(err, ErrFakeEnclaveInvalid) {
+		t.Fatalf("a VM with no setup address admitted: %v", err)
+	}
 	if err := allowlist.Admit(homeId, world.enclaveId, vm); err != nil {
 		t.Fatal(err)
 	}
@@ -1174,6 +1240,17 @@ func TestFakeProviderTimeoutsPerState(t *testing.T) {
 	world.provider.Release(state)
 	if err := <-ended; err != nil {
 		t.Fatalf("a released create: %v", err)
+	}
+	if err := world.provider.Hold(state); err != nil {
+		t.Fatal(err)
+	}
+	ended = start(world, state, func() error { _, err := world.adapter.CreateVm(ctx, spec); return err })
+	world.provider.Close()
+	if err := <-ended; !errors.Is(err, ErrFakeEnclaveClosed) {
+		t.Fatalf("a create held as its provider closed: %v", err)
+	}
+	if err := world.provider.AwaitHeld(createCtx, state, 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a wait whose caller left: %v", err)
 	}
 
 	// creating: the VM never boots, until a release, or ends with its delete
@@ -1444,6 +1521,65 @@ func requireMeasuredInstalls(t *testing.T, world *testEnclaveWorld, quote []byte
 	}
 }
 
+// Under setup over SSH on an SVSM host, an image that measures its installs extends its vTPM's PCR at each, the enclave
+// id with them, and at no removal; no report shows a PCR, so ATTEST passes none of its profile's until ENC-M14-18's
+// check, and an image that measures none has no register.
+func TestFakeProviderMeasuresInstalledKeysInAVtpm(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{
+		Cpu: sidecar.ComputePolicyCpuSnp, Form: FakeEnclaveFormSetupSsh, SetupPort: 2222, MeasureSetupKeys: true,
+	})
+	key, late := testSetupKey("one use"), testSetupKey("late")
+	vm, guest := world.create(world.spec(1, world.bootstrap(1), key.wire))
+	requirePcr := func(installs ...[][]byte) {
+		t.Helper()
+		event := world.provider.vtpmImageEvent()
+		register := sha256.Sum256(append(make([]byte, sha256.Size), event[:]...))
+		for _, installed := range installs {
+			event, err := FakeEnclaveInstalledEvent(installed, world.enclaveId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			register = sha256.Sum256(append(slices.Clone(register[:]), event[:]...))
+		}
+		quote, err := guest.Vtpm().Quote(testEnclaveNonce("pcr"), world.provider.Settings().LaunchPcr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if quote.Pcrs[0].Value != register {
+			t.Fatalf("after %d installs the PCR is %x", len(installs), quote.Pcrs[0].Value)
+		}
+	}
+	requirePcr([][]byte{key.wire})
+	conn, err := world.provider.DialContext(ctx, "tcp", fakeSetupAddress(vm))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := openTestSetup(t, conn, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := client.exec(world.provider.Settings().SetupReportCommand, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = world.verify(report, sidecar.AttestSchemeEnclaveSshSetup, world.setupExpected(key, client.exchangeHash))
+	requireTeeRefusal(t, err, sidecar.AttestTeeCheckReplay, "")
+	world.provider.AllowLateAccess(true)
+	if err := world.provider.AddSshKey(ctx, vm.VmId, ssh.MarshalAuthorizedKey(late.signer.PublicKey())); err != nil {
+		t.Fatal(err)
+	}
+	requirePcr([][]byte{key.wire}, [][]byte{key.wire, late.wire})
+	guest.RemoveSshKey(late.wire)
+	requirePcr([][]byte{key.wire}, [][]byte{key.wire, late.wire})
+
+	unmeasured := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{Cpu: sidecar.ComputePolicyCpuSnp, Form: FakeEnclaveFormSetupSsh, SetupPort: 2222})
+	_, plain := unmeasured.create(unmeasured.spec(1, unmeasured.bootstrap(1), key.wire))
+	if plain.Vtpm() != nil || !errors.Is(plain.ExtendRegister([sha256.Size]byte{}), ErrFakeEnclaveInvalid) {
+		t.Fatal("an image that measures nothing has a register")
+	}
+}
+
 // A genuine VM of the same image holding another key answers the address the broker gave: the device's login is refused,
 // and the other key's holder, whose report passes for its own key and session, gives a device expecting its own no
 // report that passes. A second VM of the image that never took the session's secret answers no evidence the device
@@ -1519,6 +1655,18 @@ func TestFakeProviderGenuineVmHoldingOtherKeys(t *testing.T) {
 	}
 	if _, err := world.provider.DialContext(ctx, "tcp", fakeSetupAddress(vm)); !errors.Is(err, relayed) {
 		t.Fatalf("an interposed dial: %v", err)
+	}
+	// a VM that is gone answers at no address, its own or one swapped to it
+	if err := world.provider.SwapSetup(vm.VmId, other.VmId); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.adapter.DeleteVm(ctx, other.VmId); err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{fakeSetupAddress(vm), fakeSetupAddress(other)} {
+		if _, err := world.provider.DialContext(ctx, "tcp", address); !errors.Is(err, ErrFakeEnclaveVmDown) {
+			t.Errorf("%s after its VM is gone: %v", address, err)
+		}
 	}
 	// an address no VM has reaches nothing, by name or number
 	for _, address := range []string{"203.0.113.250:2222", fmt.Sprintf("%s:22", vm.SetupHost), "setup.example:2222", "setup.example:ssh"} {
@@ -1714,6 +1862,46 @@ func TestFakeEnclaveBootRunsTheTestsSoftware(t *testing.T) {
 	}
 }
 
+// A peer that never speaks is dropped at the handshake's timeout, by the provider's clock, and one whose handshake is done
+// stays, whatever the clock says.
+func TestFakeSetupServerDropsAPeerThatNeverSpeaks(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{Form: FakeEnclaveFormSetupSsh, SetupPort: 2222})
+	key := testSetupKey("one use")
+	vm, _ := world.create(world.spec(1, world.bootstrap(1), key.wire))
+	dial := func() net.Conn {
+		t.Helper()
+		conn, err := world.provider.DialContext(ctx, "tcp", fakeSetupAddress(vm))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	client, err := openTestSetup(t, dial(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a session's exec is served once its handshake is done with
+	if _, err := client.exec(world.provider.Settings().SetupReportCommand, nil); err != nil {
+		t.Fatal(err)
+	}
+	silent := dial()
+	defer silent.Close()
+	// the server's version line comes once its timeout is set
+	reader := bufio.NewReader(silent)
+	if line, err := reader.ReadString('\n'); err != nil || !strings.HasPrefix(line, "SSH-2.0-") {
+		t.Fatalf("the server's version %q: %v", line, err)
+	}
+	world.clock.Advance(world.provider.Settings().SetupHandshakeTimeout)
+	// it sends no more and ends
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatalf("the peer that never spoke: %v", err)
+	}
+	if _, err := client.exec(world.provider.Settings().SetupReportCommand, nil); err != nil {
+		t.Fatalf("the session after the timeout: %v", err)
+	}
+}
+
 // Software that refuses, as the real init does of a rewritten B, powers its VM off, its provider saying why; any other
 // error of it leaves the VM running, with nothing that answers.
 func TestFakeEnclaveBootRefusalPowersOff(t *testing.T) {
@@ -1743,6 +1931,10 @@ func TestFakeEnclaveBootRefusalPowersOff(t *testing.T) {
 		world.provider.Close()
 		if err := guest.BootErr(); !errors.Is(err, boot) {
 			t.Fatalf("the software's error is %v", err)
+		}
+		// software that served no evidence answers why
+		if _, err := guest.Evidence(ctx, testEnclaveNonce("one")); !errors.Is(err, boot) || guest.PrivateKeys() != nil {
+			t.Fatalf("evidence of it: %v", err)
 		}
 	}
 }
@@ -1779,7 +1971,19 @@ func TestFakeEnclaveProviderOfAnotherSlug(t *testing.T) {
 	if err != nil || pass.Result.GetProvider() != "hippius" {
 		t.Fatalf("its evidence under its own entry %+v: %v", pass, err)
 	}
+	if state := world.state(vm.VmId); state != computeservice.ComputeVmRunning {
+		t.Fatalf("its VM is %d", state)
+	}
+	if err := world.adapter.DeleteVm(ctx, vm.VmId); err != nil {
+		t.Fatal(err)
+	}
+	if state := world.state(vm.VmId); state != computeservice.ComputeVmDeleted {
+		t.Fatalf("deleted its VM is %d", state)
+	}
 	world.adapter = reference.Provider()
+	if _, err := world.adapter.VmStatus(ctx, vm.VmId); !errors.Is(err, ErrFakeEnclaveVmUnknown) {
+		t.Fatalf("its VM at the other provider: %v", err)
+	}
 	_, err = world.verify(answer.GetEvidence(), sidecar.AttestSchemeEnclave, expected)
 	requireTeeRefusal(t, err, sidecar.AttestTeeCheckMeasurement, "")
 }
