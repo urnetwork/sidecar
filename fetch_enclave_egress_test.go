@@ -318,8 +318,9 @@ func testFetchEnclavePolicyRoute() *ComputeRoutePolicy {
 	return &ComputeRoutePolicy{Enabled: true, Egress: AclComputeEgressExits, Exit: "tag:office"}
 }
 
-// The egress's checks on a session, before anything is looked up or dialed: a private literal, an overlay literal, a
-// name under the network's private suffix and a port the egress does not dial, each refused.
+// The egress's checks on a session, before anything is looked up or dialed: private, overlay, routed-subnet, cloud
+// metadata and v4-mapped literals, a name under the network's private suffix and a port the egress does not dial, each
+// refused, and the site's public address passed.
 func testFetchEnclaveSessionChecks(t *testing.T, mode WebFetchEnclaveMode, session FetchSession) {
 	t.Helper()
 	ctx := context.Background()
