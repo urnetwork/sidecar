@@ -3,8 +3,8 @@
 // ATTEST-M14-01's TDX verifier (DESIGN-COMPUTE §5.3) on test-root quotes this file builds with go-tdx-guest's own
 // encoders, under a test root carrying Intel's names, its collateral served by a test cache and checked by the
 // collateral client at a set clock; and on go-tdx-guest's sample quote, Intel's genuine bytes, with the collateral its
-// tests recorded. computetest.FakeTeeEvidence (CTEST-M14-01) has not landed, so this file's fixture stands in for it.
-// Each §18 negative vector refuses in its own test, naming its check.
+// tests recorded. The fixture is this file's own: an internal test cannot import computetest.FakeTeeEvidence
+// (CTEST-M14-01), which imports this package. Each §18 negative vector refuses in its own test, naming its check.
 
 package sidecar
 

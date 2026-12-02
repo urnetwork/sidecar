@@ -21,6 +21,8 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -622,6 +624,153 @@ func TestFakeEnclaveProviderBootsAtOnce(t *testing.T) {
 	}
 }
 
+// A clock whose next Now, once armed, waits until the test opens it: what stops a boot where it reads the time, with no
+// sleep.
+type testGateClock struct {
+	sidecar.Clock
+
+	stateLock sync.Mutex
+	entered   chan struct{}
+	opened    chan struct{}
+}
+
+// The time, after the wait where this is the Now armed for.
+func (self *testGateClock) Now() time.Time {
+	var opened chan struct{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.entered != nil {
+			close(self.entered)
+			self.entered = nil
+			opened = self.opened
+		}
+	}()
+	if opened != nil {
+		<-opened
+	}
+	return self.Clock.Now()
+}
+
+// Arms the next Now: entered closes as it begins to wait, and open ends the wait, safe more than once.
+func (self *testGateClock) arm() (entered chan struct{}, open func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.entered, self.opened = make(chan struct{}), make(chan struct{})
+	opened := self.opened
+	return self.entered, sync.OnceFunc(func() { close(opened) })
+}
+
+// A provider with no boot delay whose VMs' vTPMs read a gated clock as they are made, and a VM of it stopped while its
+// first boot waits there, as a suspension stops one: the provider, the settings it reads, the VM's id, what lets the boot
+// go on, and what its create comes to then.
+func newTestVmStoppedAsItBoots(t *testing.T) (provider *FakeEnclaveProvider, settings *FakeEnclaveProviderSettings, vmId string, open func(), created chan error) {
+	t.Helper()
+	ctx := context.Background()
+	settings = DefaultFakeEnclaveProviderSettings()
+	settings.BootDelay = 0
+	world := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{Cpu: sidecar.ComputePolicyCpuSnp, Form: FakeEnclaveFormRegister})
+	spec := world.spec(1, world.bootstrap(1), nil)
+	gate := &testGateClock{Clock: world.clock}
+	tee, err := NewFakeTeeEvidence(&FakeTeeEvidenceArgs{Seed: "enclave test", Clock: gate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tee.Close)
+	provider, err = NewFakeEnclaveProvider(&FakeEnclaveProviderArgs{
+		Tee:      tee,
+		Seed:     "enclave test",
+		Settings: settings,
+		Clock:    world.clock,
+		Cpu:      sidecar.ComputePolicyCpuSnp,
+		Form:     FakeEnclaveFormRegister,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(provider.Close)
+	entered, open := gate.arm()
+	t.Cleanup(open)
+	created = make(chan error, 1)
+	go func() {
+		_, err := provider.CreateVm(ctx, spec)
+		created <- err
+	}()
+	<-entered
+	vms, err := provider.ListVms(ctx)
+	if err != nil || len(vms) != 1 || vms[0].State != computeservice.ComputeVmCreating {
+		t.Fatalf("as it boots the VMs are %v: %v", vms, err)
+	}
+	vmId = vms[0].VmId
+	provider.Suspend(true)
+	provider.Unsuspend()
+	if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmStopped {
+		t.Fatalf("stopped as it boots it is %+v: %v", told, err)
+	}
+	return provider, settings, vmId, open, created
+}
+
+// A VM stopped while its boot is under way and started again boots by the start, whatever the earlier boot then comes to:
+// one that would have run launches nothing, over the newer boot or ahead of it, and one its machine cannot launch takes
+// no VM with it.
+func TestFakeEnclaveProviderStartsWhileAnEarlierBootRuns(t *testing.T) {
+	ctx := context.Background()
+	for label, change := range map[string]func(provider *FakeEnclaveProvider, settings *FakeEnclaveProviderSettings){
+		"an earlier boot that would run": func(provider *FakeEnclaveProvider, settings *FakeEnclaveProviderSettings) {},
+		// its vTPM holds no PCR of that index to extend, which it comes to once it goes on
+		"an earlier boot that fails": func(provider *FakeEnclaveProvider, settings *FakeEnclaveProviderSettings) {
+			settings.LaunchPcr = provider.Tee().Settings().VtpmPcrCount
+		},
+	} {
+		provider, settings, vmId, open, created := newTestVmStoppedAsItBoots(t)
+		if err := provider.StartVm(ctx, vmId); err != nil {
+			t.Fatal(err)
+		}
+		if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmRunning {
+			t.Fatalf("%s: started again it is %+v: %v", label, told, err)
+		}
+		guest, err := provider.Guest(vmId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(provider, settings)
+		open()
+		if err := <-created; err != nil {
+			t.Fatal(err)
+		}
+		if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmRunning {
+			t.Fatalf("%s: once it ended the VM is %+v: %v", label, told, err)
+		}
+		if after, err := provider.Guest(vmId); err != nil || after != guest {
+			t.Fatalf("%s: once it ended the guest is another: %v", label, err)
+		}
+		if _, err := guest.Quote([64]byte{}); err != nil {
+			t.Fatalf("%s: once it ended the newer boot's guest quotes %v", label, err)
+		}
+	}
+
+	// the newer boot still ahead, by the provider's clock
+	provider, settings, vmId, open, created := newTestVmStoppedAsItBoots(t)
+	settings.BootDelay = time.Minute
+	if err := provider.StartVm(ctx, vmId); err != nil {
+		t.Fatal(err)
+	}
+	open()
+	if err := <-created; err != nil {
+		t.Fatal(err)
+	}
+	if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmCreating {
+		t.Fatalf("before the newer boot it is %+v: %v", told, err)
+	}
+	if _, err := provider.Guest(vmId); !errors.Is(err, ErrFakeEnclaveVmDown) {
+		t.Fatalf("before the newer boot its guest is %v", err)
+	}
+	provider.clock.(*sidecartest.FakeClock).Advance(time.Minute)
+	if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmRunning {
+		t.Fatalf("at the newer boot it is %+v: %v", told, err)
+	}
+}
+
 // A guest's evidence for a nonce passes ATTEST's front door in each of EPC-1's first three forms: the image's own
 // measurement, launch data in MRCONFIGID and HOST_DATA, RTMR3's replay; and under an SVSM vTPM the PCR holds SHA-256(B),
 // its quote the nonce's, which ATTEST refuses to pass on the report alone until ENC-M14-07's check. Each nonce is
@@ -846,8 +995,8 @@ func TestFakeGuestRefusesARewrittenBootstrap(t *testing.T) {
 }
 
 // A bundle sealed to the evidence's P opens once, its binding B's, and erases P; another incarnation's bundle, a changed
-// one and a second are refused; and the role is ready from then on, for an agents' enclave and the indexer alike, in
-// the EVIDENCE answer's health.
+// one and a second are refused, and one for a VM that has ended is taken by nothing; and the role is ready from then on,
+// for an agents' enclave and the indexer alike, in the EVIDENCE answer's health.
 func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 	ctx := context.Background()
 	for _, role := range []protocol.EnclaveRole{protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER} {
@@ -856,7 +1005,7 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 		bootstrap := world.bootstrap(1)
 		vm, guest := world.create(world.spec(1, bootstrap, nil))
 		answer := world.evidence(vm.VmId, testEnclaveNonce("one"))
-		seal := func(bootstrap []byte) []byte {
+		seal := func(bootstrap []byte, keys *protocol.EnclavePublicKeys) []byte {
 			t.Helper()
 			parsed, err := sidecar.ParseEnclaveBootstrap(bootstrap, sidecar.DefaultEnclaveFormatSettings())
 			if err != nil {
@@ -866,7 +1015,7 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sealed, err := sidecar.SealEnclaveProvisionBundle(answer.GetKeys().GetProvisioningPublicKey(), &protocol.EnclaveProvisionBundle{
+			sealed, err := sidecar.SealEnclaveProvisionBundle(keys.GetProvisioningPublicKey(), &protocol.EnclaveProvisionBundle{
 				AuthKey:       "a synthetic auth key",
 				GenesisSha256: fakeBytes("enclave test", "genesis", 32),
 				SidecarId:     fakeBytes("enclave test", "incarnation sidecar", 16),
@@ -893,10 +1042,10 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 		if up, other := health("before"); up || other || guest.Ready() {
 			t.Fatal("a role ready before it was provisioned")
 		}
-		if err := guest.Provision(ctx, seal(world.bootstrap(2))); !errors.Is(err, ErrFakeEnclaveProvision) {
+		if err := guest.Provision(ctx, seal(world.bootstrap(2), answer.GetKeys())); !errors.Is(err, ErrFakeEnclaveProvision) {
 			t.Fatalf("another incarnation's bundle: %v", err)
 		}
-		sealed := seal(bootstrap)
+		sealed := seal(bootstrap, answer.GetKeys())
 		changed := slices.Clone(sealed)
 		changed[len(changed)-1] ^= 0x01
 		if err := guest.Provision(ctx, changed); !errors.Is(err, ErrFakeEnclaveProvision) {
@@ -923,6 +1072,20 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 		if !bytes.Equal(keys.Identity.Public().(ed25519.PublicKey), answer.GetKeys().GetIdentityPublicKey()) ||
 			!bytes.Equal(keys.Reader.PublicKey().Bytes(), answer.GetKeys().GetReaderPublicKey()) {
 			t.Fatal("the private keys are not the public ones'")
+		}
+
+		// a VM that has ended takes no bundle, its own included, whoever still holds its guest
+		bootstrap = world.bootstrap(2)
+		vm, guest = world.create(world.spec(2, bootstrap, nil))
+		answer = world.evidence(vm.VmId, testEnclaveNonce("two"))
+		if err := world.provider.Lose(vm.VmId); err != nil {
+			t.Fatal(err)
+		}
+		if err := guest.Provision(ctx, seal(bootstrap, answer.GetKeys())); !errors.Is(err, ErrFakeEnclaveVmDown) || guest.Provisioned() != nil || guest.Ready() {
+			t.Fatalf("a lost VM took its bundle: %v", err)
+		}
+		if _, err := guest.Evidence(ctx, testEnclaveNonce("three")); !errors.Is(err, ErrFakeEnclaveVmDown) {
+			t.Fatalf("evidence of a lost VM: %v", err)
 		}
 	}
 }
@@ -1806,8 +1969,10 @@ func TestFakeProviderSetupServerRefuses(t *testing.T) {
 func TestFakeEnclaveBootRunsTheTestsSoftware(t *testing.T) {
 	ctx := context.Background()
 	started := make(chan *FakeEnclaveGuest, 1)
+	var asked atomic.Int64
 	software := func(ctx context.Context, guest *FakeEnclaveGuest) error {
 		guest.ServeEvidence(func(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+			asked.Add(1)
 			var reportData [64]byte
 			copy(reportData[:], nonce)
 			quote, err := guest.Quote(reportData)
@@ -1837,6 +2002,9 @@ func TestFakeEnclaveBootRunsTheTestsSoftware(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-guest.Done()
+	if _, err := guest.Evidence(ctx, testEnclaveNonce("two")); !errors.Is(err, ErrFakeEnclaveVmDown) || asked.Load() != 1 {
+		t.Fatalf("software whose VM has ended was asked %d times: %v", asked.Load(), err)
+	}
 	world.provider.Close()
 	if err := guest.BootErr(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the software ended with %v", err)
@@ -2006,10 +2174,12 @@ func TestFakeEnclaveProviderOfAnotherSlug(t *testing.T) {
 // A test's own commands run on the setup session, with its report and run beside them.
 func TestFakeSetupExecIsTheTestsOwn(t *testing.T) {
 	ctx := context.Background()
+	sessions := make(chan *FakeSetupSession, 1)
 	exec := func(ctx context.Context, session *FakeSetupSession, command string, stdin io.Reader, stdout io.Writer) error {
 		if command != "report please" {
 			return ErrFakeSetupCommand
 		}
+		sessions <- session
 		quote, err := session.Report()
 		if err != nil {
 			return err
@@ -2037,6 +2207,19 @@ func TestFakeSetupExecIsTheTestsOwn(t *testing.T) {
 	}
 	if _, err := client.exec(world.provider.Settings().SetupReportCommand, nil); err == nil {
 		t.Fatal("a command the test's own does not run")
+	}
+
+	// a session whose VM has ended reports and runs nothing
+	session := <-sessions
+	if err := world.adapter.DeleteVm(ctx, vm.VmId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Report(); !errors.Is(err, ErrFakeEnclaveVmDown) {
+		t.Fatalf("a report of a VM that has ended: %v", err)
+	}
+	payload := world.provider.Image("computetest-1").Payload
+	if err := session.Run(world.bootstrap(1), payload, fakeBytes("enclave test", "secret", 32)); !errors.Is(err, ErrFakeEnclaveVmDown) || session.Guest.PublicKeys() != nil {
+		t.Fatalf("a payload of a VM that has ended: %v", err)
 	}
 }
 
