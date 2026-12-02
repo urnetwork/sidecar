@@ -10,8 +10,8 @@
 //	SVSM      SvsmReport: the SVSM's own SEV-SNP report, at VMPL 0, of the launch the vTPM runs in, its REPORT_DATA
 //	          SHA-512(nonce ‖ the manifest), as the SVSM's attestation protocol answers for one service
 //	AK        an ECC P-256 restricted signing key, from the seed, which signs quotes
-//	PCRs      the SHA-256 bank's, VtpmPcrCount of them, each from zeros: ExtendPcr by a digest as it stands, ExtendPcrEvent by an event's
-//	          data, its SHA-256 the digest
+//	PCRs      the SHA-256 bank's, VtpmPcrCount of them, each from zeros: ExtendPcr by a digest as it stands,
+//	          ExtendPcrEvent by an event's data, its SHA-256 the digest
 //	quote     Quote: TPMS_ATTEST of the PCRs asked, the caller's nonce as its qualifying data, and the AK's signature
 //	          over it (TPMT_SIGNATURE, ECDSA over SHA-256), with the PCRs' values
 //	credential
