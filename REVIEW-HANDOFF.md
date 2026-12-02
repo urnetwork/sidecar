@@ -390,7 +390,10 @@ list with each step's order is in the final design sweep's owner steps.
   rebuild its image and units.
 - **Key files.** Draw smtpedge's X-UR-Ref key file before M9's platform fragment. Draw the abuse mailbox's keys after
   the review phase.
-- **The competition patch validator.** Record its two digests when it is compiled (QD-874).
+- **The competition's `sidecar/1` release.** Record the patch validator's two digests when it is compiled (QD-874).
+  Before the release is qualified, cut its three producers and three preparation programs again from main's, once
+  main's team settles those and their pins (QD-1618; server's `connect/sim-latency/evaluator/container/README.md`,
+  "Releases by source graph").
 - **The Redis backup filter.** Deploy it.
 - **Postmaster tools.** Register them.
 - **The CLI's spellings.** Supply the owner's `design/UI.md` for the CLI's final spellings.
