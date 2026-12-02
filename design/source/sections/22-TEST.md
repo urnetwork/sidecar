@@ -316,7 +316,12 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       TestRecordHeldSessionBodyOutlivesItsWriter), and a deposit whose read fails kept for a later pass) in a tainted
       run harness evidence counts only where a requests
       rule names it, never through evidenceDefault (owner decision 142); other self-signed decisions refused; bare ur
-      helps on a pty and speaks MCP on a pipe; §5.8's .ur rules; pinned Claude Code, Codex and Grok Build (formerly Cursor); MCP 2024-11-05
+      helps on a pty and speaks MCP on a pipe; §5.8's .ur rules; pinned Claude Code, Codex and Grok Build (formerly Cursor),
+      and from M10's exit Antigravity, Gemini CLI and Copilot CLI; the integration skills (owner decision 819): each
+      command and tool a skill names present in ur's help and the MCP tool list, each skill's name, description and
+      word cap, its files written where each harness reads them and sealed, a changed one tainting, ur uninstall
+      removing only its own, no skill text from network content, and the server's instructions within 2,048
+      characters, their first 512 standing alone; MCP 2024-11-05
       to 2026-07-28, each version with a small and an over-limit evs_read and mail_read that a strict client validates
       against the wire schema, following the reference and finding the trust tags and markers; 22.7's approval and
       restore suites, restore's apply racing writers that take no lock: FS-115; the search tools' scopes, consent

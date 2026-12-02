@@ -6,8 +6,8 @@ Usage: python3 -I cites6.py <design_dir> <out_json>
 import re, sys, json, pathlib, collections
 base = pathlib.Path(sys.argv[1])
 MAXD = 820
-# Owner decision 819 is kept for a later fold (assemble10.py's RESERVED): a citation of it is bad until its entry lands.
-RESERVED = {819}
+# No number is kept for a later fold (assemble10.py's RESERVED): 819 landed after 820 (2026-12-01).
+RESERVED = set()
 MAXSPAN = 10
 summary = []
 NUM = r'\d{1,3}(?!\d)(?:\s*[-–]\s*\d{1,3}(?!\d))?(?![.]\d)(?!:\d)(?!-\d)'

@@ -3451,3 +3451,22 @@ for _n, _note in [
     _i = [r[0] for r in INDEX].index(_n)
     assert _note not in INDEX[_i][2], _n
     INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+
+# Owner decision 819 (2026-12-01): integration skills for all of sidecar's functionality, installed by `ur install`,
+# folded after 820 and placed before it in numeric order; assemble10.py, cites10.py and validate10.py keep no number.
+INDEX.insert([r[0] for r in INDEX].index(820), (
+    819, 'integration skills for every capability, installed by `ur install`',
+    "`ur install` installs a core `sidecar` skill and a `sidecar-<area>` skill per capability where each harness reads "
+    "them, sealed, and grows to `agy`, `gemini` and `copilot`; `evs_repos` names each repo's `ur://` URL and ref mode; "
+    "the server's instructions point at the skills."))
+assert [r[0] for r in INDEX] == list(range(1, 821))
+DATES.update({819: '2026-12-01'})
+_D820 = "(820); number 819 is kept for a later fold. "
+assert DECISIONS_INTRO.count(_D820) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D820, "(820), and a statement after it has `ur install` install integration skills for every capability of sidecar "
+    "(819). ")
+_S820 = "and 820, recurd.dev and the root redirecting to ur.io/app. "
+assert STATUS.count(_S820) == 1, 'status moved'
+STATUS = STATUS.replace(_S820, "819, integration skills for every capability, and 820, recurd.dev and the root "
+                        "redirecting to ur.io/app. ")

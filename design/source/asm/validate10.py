@@ -294,9 +294,8 @@ out['od_link_date_fragments'] = [doc[max(0, m.start() - 60):m.end() + 20] for m 
 
 # ---------------------------------------------------------------- 15. owner record: Q- ids each decision names are not open
 decs = (design / 'owner' / 'DECISIONS.md').read_text()
-# Owner decision 819 is kept for a later fold, which adds it in numeric order; 820 landed first (2026-12-01), so the
-# record and the rows run 1-820 without it until then (assemble10.py's RESERVED).
-RESERVED = {819}
+# Owner decision 819 landed after 820 (2026-12-01), in numeric order, so the record and the rows run 1-820 whole.
+RESERVED = set()
 entries = {}
 for m in re.finditer(r'^(\d{1,3})\. \*\*(.*?)\*\*', decs, re.M):
     entries[int(m.group(1))] = m.group(2)
@@ -548,7 +547,8 @@ LATE_DATES = {198: '2026-11-10', 199: '2026-11-10', 200: '2026-11-10', 201: '202
               **{_n: '2026-11-25' for _n in range(790, 802)}, 802: '2026-11-26', 803: '2026-11-26', 804: '2026-11-26', 805: '2026-11-26',
               806: '2026-11-26', 807: '2026-11-26', 808: '2026-11-27', 809: '2026-11-28', 810: '2026-11-28',
               811: '2026-11-30', 812: '2026-11-30', 813: '2026-11-30', 814: '2026-11-30', 815: '2026-11-30',
-              816: '2026-12-01', 817: '2026-12-01', 818: '2026-12-01', 820: '2026-12-01'}
+              816: '2026-12-01', 817: '2026-12-01', 818: '2026-12-01', 819: '2026-12-01',
+              820: '2026-12-01'}
 idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\d+ \| (2026-11-(?:0[34569]|1[0123456789]|2[012345678]|30)|2026-12-01) \|', doc, re.M)
 out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 821) if n not in RESERVED],
                         'dates_ok': all(d == ('2026-11-03' if int(n) <= 111 else '2026-11-04' if int(n) <= 145 else '2026-11-05' if int(n) <= 187 else '2026-11-06' if int(n) <= 196 else '2026-11-09' if int(n) == 197 else LATE_DATES.get(int(n))) for n, d in idx_rows),

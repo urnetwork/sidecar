@@ -20,9 +20,9 @@ asm = pathlib.Path(sys.argv[2])
 out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
 MAXD = 820
-# Owner decision 819 is kept for a later fold, which adds it (the integration skills) in numeric order after 820 landed
-# first (2026-12-01); until its entry lands, no row, link or citation names it.
-RESERVED = {819}
+# Owner decision 819, the integration skills, landed after 820 (2026-12-01) and stands in numeric order; no number is
+# kept for a later fold now.
+RESERVED = set()
 VDIR = asm / 'v7'
 
 
