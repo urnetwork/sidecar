@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -111,9 +112,13 @@ func (self *CalendarComponent) Reconcile(ctx context.Context, args *CalendarReco
 	}
 	event := use.stored.Action.GetCalendarEvents()[args.Index]
 	var answered *CalendarReceipt
-	if args.Applied {
+	switch {
+	case args.Applied:
 		answered, err = self.result(ledger, use, args.Index, event, CalendarReceiptDone, "", nil, CalendarReceiptAnswerApplied)
-	} else {
+	case !slices.Contains(use.selected, args.Index):
+		// a later decision left it out: nothing of it goes again
+		answered, err = self.result(ledger, use, args.Index, event, CalendarReceiptNotDone, CalendarCodeDeclined, nil, CalendarReceiptAnswerSend)
+	default:
 		var call *calendarDispatchCall
 		var changed CalendarErrorCode
 		call, changed, err = self.recheck(ctx, use)

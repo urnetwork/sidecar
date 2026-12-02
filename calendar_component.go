@@ -9,7 +9,8 @@
 //
 //	selected  the events every decision the use spends on selects (ApprovalDecision.selected; an approver's device
 //	          signs at least one), in index order; an index left out gets no receipt and is never sent, its event
-//	          answering declined
+//	          answering declined. One a later decision leaves out once it was sent is settled by its receipt, as any is,
+//	          but never sent again: what a read does not settle is uncertain
 //	recheck   before its first write, and before any it resumes, it reads the link from field 54's repo, recomputes its
 //	          target and reads the calendar's sharing and publishing again, and writes nothing, answering
 //	          destination_changed for every event still to send, unless the repo id is field 54's, the target field
@@ -243,7 +244,8 @@ type calendarUse struct {
 }
 
 // The use spend and canonical name, its key held to them: ErrCalendarComponentSpend for no spend, an action that is no
-// calendar write, a key that is not the use's, or decisions that select nothing.
+// calendar write, a key that is not the use's, or no decision that approves it. Decisions that select no event alike
+// select none, so nothing is sent.
 func calendarUseOf(spend *ApprovalSpend, canonical []byte, effectKey []byte) (*calendarUse, error) {
 	if spend == nil {
 		return nil, ErrCalendarComponentSpend
@@ -287,15 +289,28 @@ func calendarUseOf(spend *ApprovalSpend, canonical []byte, effectKey []byte) (*c
 			notAfter = decision.Decision.GetNotAfterMillis()
 		}
 	}
+	if selected == nil {
+		return nil, fmt.Errorf("%w: no decision approves it", ErrCalendarComponentSpend)
+	}
 	eventCount := len(stored.Action.GetCalendarEvents())
 	selected = slices.DeleteFunc(selected, func(index uint32) bool { return eventCount <= int(index) })
-	if len(selected) == 0 {
-		return nil, fmt.Errorf("%w: no decision selects an event", ErrCalendarComponentSpend)
-	}
 	slices.Sort(selected)
 	use.selected = slices.Compact(selected)
 	use.notAfter = time.UnixMilli(notAfter)
 	return use, nil
+}
+
+// The events a dispatch of the use takes up, in index order: the ones every decision selects, and any its receipts say
+// was sent before a later decision left it out.
+func (self *calendarUse) dispatched(receipts map[uint32]*CalendarReceipt) []uint32 {
+	indexes := slices.Clone(self.selected)
+	for index := range receipts {
+		if !slices.Contains(indexes, index) {
+			indexes = append(indexes, index)
+		}
+	}
+	slices.Sort(indexes)
+	return indexes
 }
 
 // The barrier key of use's event index.
@@ -482,7 +497,7 @@ func (self *CalendarComponent) dispatchUse(ctx context.Context, use *calendarUse
 		return nil, time.Time{}, err
 	}
 	readAt := time.Time{}
-	for _, index := range use.selected {
+	for _, index := range use.dispatched(receipts) {
 		if receipt := receipts[index]; receipt != nil && receipt.State == CalendarReceiptSending {
 			readAt = self.readAt(receipt)
 			break
@@ -521,7 +536,7 @@ func (self *CalendarComponent) dispatchWithUseLock(ctx context.Context, use *cal
 		return call, err
 	}
 	stopped := false
-	for _, index := range use.selected {
+	for _, index := range use.dispatched(receipts) {
 		if stopped {
 			break
 		}
@@ -586,20 +601,19 @@ func (self *CalendarComponent) outcome(use *calendarUse, receipts map[uint32]*Ca
 	state := ApprovalOutcomeNotDone
 	for index, event := range use.stored.Action.GetCalendarEvents() {
 		answer := &CalendarWriteAnswer{Index: uint32(index), State: calendarWriteDeclined, Uid: event.GetUid()}
-		if slices.Contains(use.selected, uint32(index)) {
+		receipt := receipts[uint32(index)]
+		switch {
+		case receipt != nil:
+			answer.State, answer.Code, answer.Revision, answer.Ref = string(receipt.State), receipt.Code, receipt.Revision, receipt.Ref
+		case slices.Contains(use.selected, uint32(index)):
 			answer.State = calendarWriteUnsent
-			if receipt := receipts[uint32(index)]; receipt != nil {
-				answer.State, answer.Code, answer.Revision, answer.Ref = string(receipt.State), receipt.Code, receipt.Revision, receipt.Ref
-			}
-			switch CalendarReceiptState(answer.State) {
-			case CalendarReceiptDone:
-				if state == ApprovalOutcomeNotDone {
-					state = ApprovalOutcomeDone
-				}
-			case CalendarReceiptNotDone, CalendarReceiptConflict:
-			default:
-				state = ApprovalOutcomeUncertain
-			}
+		}
+		switch {
+		case answer.State == calendarWriteDeclined:
+		case receipt == nil || !receipt.State.final():
+			state = ApprovalOutcomeUncertain
+		case receipt.State == CalendarReceiptDone && state == ApprovalOutcomeNotDone:
+			state = ApprovalOutcomeDone
 		}
 		answers.Events = append(answers.Events, answer)
 	}
@@ -951,6 +965,11 @@ func (self *CalendarComponent) settle(ctx context.Context, ledger *ApprovalLedge
 		case calendarSettledConflict:
 			return self.result(ledger, use, index, event, CalendarReceiptConflict, CalendarCodeConflict, nil, receipt.Answer)
 		case calendarSettledAgain:
+			if !slices.Contains(use.selected, index) {
+				// a later decision left it out: nothing of it goes again, and whether its first request applies is the
+				// person's to say
+				return self.result(ledger, use, index, event, CalendarReceiptUncertain, "", nil, receipt.Answer)
+			}
 			if sentAgain {
 				// what was sent again found it moved, and it reads as it was: still sending, for a later read
 				return receipt, nil
