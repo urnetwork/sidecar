@@ -144,6 +144,9 @@ type CalendarSettings struct {
 	MailSummaryMaxCountLow         int
 	MailSummaryMaxCountHigh        int
 	MailRunReadMaxCount            int
+	// The runs whose mail reads the Harness keeps (MAILCAL-M13-08), for the caps above and calendar_add's sources: 1,024,
+	// a reading; the oldest run's are dropped first, its sources then refused.
+	MailRunStateMaxCount int
 
 	// The one exit a link's calls leave by (§23.7, as a connection's), from its one default.
 	Egress *ServiceEgressSettings
@@ -210,6 +213,7 @@ func DefaultCalendarSettings() *CalendarSettings {
 		MailSummaryMaxCountLow:         10,
 		MailSummaryMaxCountHigh:        200,
 		MailRunReadMaxCount:            200,
+		MailRunStateMaxCount:           1024,
 
 		Egress: DefaultServiceEgressSettings(),
 	}

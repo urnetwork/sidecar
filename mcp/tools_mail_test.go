@@ -376,6 +376,16 @@ type fakeMcpMailNetwork struct {
 	*fakeMcpToolNetwork
 	mail    *fakeMcpMailClient
 	mailErr error
+	// the person's sign_in_mail; empty reads withhold
+	signInMail sidecar.HarnessSignInMail
+}
+
+// See mcpSignInMailNetwork.
+func (self *fakeMcpMailNetwork) McpSignInMail(ctx context.Context) sidecar.HarnessSignInMail {
+	if self.signInMail == "" {
+		return sidecar.HarnessSignInMailWithhold
+	}
+	return self.signInMail
 }
 
 func (self *fakeMcpMailNetwork) McpMail() (McpMailClient, error) {
@@ -1171,4 +1181,47 @@ func TestMailAddressResource(t *testing.T) {
 	}
 	env.mail.hints.Update(func(revision uint64) uint64 { return revision + 1 })
 	testAwaitResourceUpdated(t, conn, uri)
+}
+
+// MAILCAL-M13-08: mail_read takes start and max_chars, answering the window with total_chars and next_start; omitted,
+// the whole text, as before; a negative start or a zero max_chars is refused.
+func TestMcpMailReadStartMaxChars(t *testing.T) {
+	env := newTestMailToolEnv(t)
+	body := strings.Repeat("0123456789", 30)
+	_, read := env.message(testMailAddress("ana"), "Long", body, true)
+	conn := env.conn("2025-11-25")
+	window, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read),
+		"start": 10, "max_chars": 20}))
+	if window.Text != body[10:30] || window.Start != 10 || window.TotalChars != 300 || window.NextStart != 30 {
+		t.Fatalf("the window: %q start %d total %d next %d", window.Text, window.Start, window.TotalChars, window.NextStart)
+	}
+	whole, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read)}))
+	if whole.Text != body || whole.NextStart != 0 || whole.TotalChars != 300 {
+		t.Fatalf("the whole text: %d of %d, next %d", len(whole.Text), whole.TotalChars, whole.NextStart)
+	}
+	for _, args := range []map[string]any{{"id": testMailIdOf(read), "start": -1}, {"id": testMailIdOf(read), "max_chars": 0}} {
+		if response := env.callTool(conn, "2025-11-25", "mail_read", args); response.Error == nil {
+			t.Errorf("%v answered %s", args, response.Result)
+		}
+	}
+}
+
+// MAILCAL-M13-09: a message the mail component reads as sign-in mail is listed and read withheld, its sender and
+// subject kept, unless the person's sign_in_mail is allow.
+func TestMcpMailSignInWithheld(t *testing.T) {
+	env := newTestMailToolEnv(t)
+	entry, read := env.message(testMailAddress("ana"), "Your verification code", "Your verification code is 482913.", true)
+	env.mail.setPage("", entry)
+	conn := env.conn("2025-11-25")
+	page, _ := testMailData[mcpMailListOut](t, env.callTool(conn, "2025-11-25", "mail_list", map[string]any{}))
+	shown, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read)}))
+	if page.Messages[0].SignIn != "code" || strings.Contains(page.Messages[0].Snippet, "482913") || page.Messages[0].Subject != "Your verification code" ||
+		shown.SignIn != "code" || strings.Contains(shown.Text, "482913") || !strings.Contains(shown.Text, "(withheld)") {
+		t.Fatalf("withheld: %+v; %+v", page.Messages[0], shown)
+	}
+	env.mailNetwork.signInMail = sidecar.HarnessSignInMailAllow
+	allowed, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read)}))
+	if !strings.Contains(allowed.Text, "482913") || allowed.SignIn != "code" {
+		t.Fatalf("allowed: %+v", allowed)
+	}
 }

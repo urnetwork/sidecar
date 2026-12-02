@@ -30,6 +30,7 @@ var harnessParityMcpRows = map[string]string{
 	"MCP never writes the vault's harness config: run ur install-harness in your own terminal":                              "harness config",
 	"MCP never reaches a mailbox's vault entries":                                                                           "mailbox vault",
 	"MCP never reaches approved-recipient records":                                                                          "recipients",
+	"MCP never reaches a mailbox's mail through evs: use mail_list and mail_read":                                           "mail",
 	"an agents' inbox takes messages only: use agent_send, agent_broadcast and agent_close":                                 "agents' inbox",
 	"MCP never reaches a repo this network does not hold":                                                                   "unheld repo",
 	"MCP signs no authority, acl, bridge or approval statement but this sidecar's own filings: use ur in your own terminal": "statements",
@@ -85,6 +86,7 @@ func harnessParityCorpus() []*harnessParityCase {
 		"harness", "harness/", "harness/claude.json", "x/harness/y",
 		"vault", "vault/ab", "vault/ab/entry", "vaults", "x/vault",
 		"rcpt", "rcpt/ab", "rcpts", "x/rcpt",
+		"m", "m/202612/ab/x", "ms", "x/m", "r/202612/ab/x", "i", "i/202612/1", "f/202612/1", "fx",
 		"inbox", "inbox/t/m.json", "inboxes", "x/inbox/m",
 	}
 	cases := []*harnessParityCase{}

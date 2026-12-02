@@ -1,0 +1,17 @@
+{
+  "comment": "MAILCAL-M13-09's synthetic corpus of senders' shapes (DESIGN-COMPUTE §23.4's Codes and links row): every sender, host and value is made up under .example; class is code, link or none.",
+  "messages": [
+    {"from": "Service <no-reply@login.service.example>", "subject": "Your verification code", "text": "Your verification code is 482913. It expires in 10 minutes.", "class": "code"},
+    {"from": "Bank <alerts@bank.example>", "subject": "482-913 is your code", "text": "Use it to sign in.", "class": "code"},
+    {"from": "Shop <hello@shop.example>", "subject": "Reset your password", "text": "Reset it here: https://shop.example/account/password/reset?token=abc123def456 within one hour.", "class": "link"},
+    {"from": "Docs <team@docs.example>", "subject": "Sign in to Docs", "text": "Click to sign in: https://docs.example/auth/magic-link?t=Zm9vYmFy", "class": "link"},
+    {"from": "Forum <noreply@forum.example>", "subject": "Confirm your email", "text": "Confirm your account: https://forum.example/confirm/email?key=k1", "class": "link"},
+    {"from": "Chat <noreply@chat.example>", "subject": "Your login link", "text": "https://chat.example/login?login_token=t0k3n", "class": "link"},
+    {"from": "Cloud <id@cloud.example>", "subject": "Verify your address", "text": "https://cloud.example/v1/verify?code=ABCD", "class": "link"},
+    {"from": "News <letters@news.example>", "subject": "This week", "text": "Read more at https://news.example/2026/12/stories and unsubscribe at https://news.example/unsubscribe?u=1", "class": "none"},
+    {"from": "Store <orders@store.example>", "subject": "Order 123456 shipped", "text": "Your order number 123456 is on its way: https://store.example/orders/123456/track", "class": "none"},
+    {"from": "Friend <ana@mail.example>", "subject": "Lunch?", "text": "Lunch on Friday at 12:30? The place is https://maps.example/place/garden-room", "class": "none"},
+    {"from": "Events <tickets@events.example>", "subject": "Your ticket", "text": "Seat 14, gate 3. Your tickets: https://events.example/tickets/view?id=77", "class": "none"},
+    {"from": "List <list@club.example>", "subject": "Confirm unsubscribe", "text": "Confirm here: https://club.example/unsubscribe/confirm?u=9", "class": "none"}
+  ]
+}

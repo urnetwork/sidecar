@@ -104,7 +104,7 @@ func harnessSessionToolOf(node *HarnessJournalNode) *SessionToolResult {
 		return nil
 	}
 	return &SessionToolResult{Name: node.Tool.Name, BuiltIn: node.Tool.BuiltIn, KeepFalse: node.Tool.KeepFalse,
-		SearchStub: node.Tool.SearchStub}
+		SearchStub: node.Tool.SearchStub, MailReference: HarnessMailReference(node)}
 }
 
 // The run and session node of a loop's node: SessionNodeOfHarness, or for a continuation's root, the other run's node

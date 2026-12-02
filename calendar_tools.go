@@ -326,6 +326,7 @@ func newSidecarCalendarTools(sidecar *Sidecar) (*CalendarTools, error) {
 		Safety:    safety,
 		Clock:     sidecar.clock,
 		Component: sidecar.CalendarComponent,
+		MailReads: &calendarSidecarMailReads{sidecar: sidecar},
 	})
 }
 
