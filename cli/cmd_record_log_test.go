@@ -90,7 +90,7 @@ func TestRecordLogCheckpointAndStatusPrint(t *testing.T) {
 	target := &testUrRecordLogTarget{
 		checkpoint: &urRecordLogCheckpointReply{Batch: 4, Size: 91, Cosigned: []string{"auditor"}},
 		logStatus: &urRecordLogStatusReply{
-			LogId: sidecar.NewId(), On: true, Origin: "ur.io/recurd/log/00", Checkpointer: &checkpointer, LogKey: "origin+00000000+AAAA",
+			LogId: sidecar.NewId(), On: true, Origin: "ur.io/app/log/00", Checkpointer: &checkpointer, LogKey: "origin+00000000+AAAA",
 			IntervalSeconds: 3600, ThisDevice: true, Batch: 4, Size: 91, Root: "ab", WaitingLeafCount: 2,
 			Witnesses: []*urRecordLogWitnessStatus{{Name: "auditor", Url: "https://auditor.witness.example/log", MissCount: 2, Refusal: "403: it does not trust this log key", CosignedBatch: 3}},
 			Findings:  []string{"batch 5 has a second entry with another note: a fork"},

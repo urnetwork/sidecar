@@ -252,9 +252,9 @@ func TestMailDepositorRetryKeepsCommittedMailboxes(t *testing.T) {
 		name  string
 		first [2]firstOutcome
 	}{
-		{"before both commits", [2]firstOutcome{timesOutBeforeCommit, timesOutBeforeCommit}},
-		{"after one mailbox commits", [2]firstOutcome{commits, timesOutBeforeCommit}},
-		{"the second mailbox commits before its answer is lost", [2]firstOutcome{commits, timesOutAfterCommit}},
+		{name: "before both commits", first: [2]firstOutcome{timesOutBeforeCommit, timesOutBeforeCommit}},
+		{name: "after one mailbox commits", first: [2]firstOutcome{commits, timesOutBeforeCommit}},
+		{name: "the second mailbox commits before its answer is lost", first: [2]firstOutcome{commits, timesOutAfterCommit}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repos := newMailDepositTestRepos()

@@ -103,10 +103,10 @@ func newRecordAgentFraming(bodyByteCount int64, agentId []byte, keyId []byte, si
 		number protowire.Number
 		value  []byte
 	}{
-		{recordAgentBodyAgentIdField, agentId},
-		{recordAgentBodyKeyIdField, keyId},
-		{recordAgentBodySignatureField, signature},
-		{recordAgentBodyAgentCertField, agentCert},
+		{number: recordAgentBodyAgentIdField, value: agentId},
+		{number: recordAgentBodyKeyIdField, value: keyId},
+		{number: recordAgentBodySignatureField, value: signature},
+		{number: recordAgentBodyAgentCertField, value: agentCert},
 	} {
 		if len(field.value) == 0 {
 			continue

@@ -130,7 +130,7 @@ func teamM6Covered(team *sidecartest.TeamNet, bare []byte, foreign []byte, own [
 }
 
 // FS-124's team start: the Team at k = 2; admin b's first device D registers a presence key; members m and n with
-// their consented devices; m's laptop; admin c's recovery key; and a Delegation of tag:recurd the Owner declared, with
+// their consented devices; m's laptop; admin c's recovery key; and a Delegation of tag:sidecar the Owner declared, with
 // one agent admitted before the position noted and one after.
 func fs124TeamStart(world *teamM6World) *Step {
 	return world.start(func(team *sidecartest.TeamNet) error {
@@ -149,15 +149,15 @@ func fs124TeamStart(world *teamM6World) *Step {
 		keyC := team.RecoveryKey(adminC.MemberId, "admin c")
 		team.CosignCompletes(owner, team.ProposeOpen(adminC, bridge.SignedType_SIGNED_RECOVERY_BIND, team.RecoveryBind(keyC)))
 		world.recoveryKeys["admin c"] = keyC
-		tagId := team.TagAtom("recurd")
+		tagId := team.TagAtom("sidecar")
 		notAfter := team.Clock().Now().Add(30 * 24 * time.Hour).UnixMilli()
-		delegation := team.Delegate(owner, "recurd", []sidecar.Id{tagId}, 10, notAfter)
-		world.delegations["recurd"] = delegation
-		early, late := team.Device("recurd early", sidecar.Id{}), team.Device("recurd late", sidecar.Id{})
+		delegation := team.Delegate(owner, "sidecar", []sidecar.Id{tagId}, 10, notAfter)
+		world.delegations["sidecar"] = delegation
+		early, late := team.Device("sidecar early", sidecar.Id{}), team.Device("sidecar late", sidecar.Id{})
 		team.MustLand(team.SignByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.Admission(early, []sidecar.Id{tagId}, false, notAfter, 0)))
 		world.positions["before late"] = team.Tip().GetVersion() + 1
 		team.MustLand(team.SignByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.Admission(late, []sidecar.Id{tagId}, false, notAfter, 0)))
-		world.devices["recurd early"], world.devices["recurd late"] = early, late
+		world.devices["sidecar early"], world.devices["sidecar late"] = early, late
 		team.Fold(true)
 		return nil
 	})
@@ -211,9 +211,9 @@ func fs124TeamStatements(world *teamM6World, refuse bool) *Step {
 		}
 
 		// a parking DelegationRevoke, since_n > 0: the agent it admitted from since_n parks, the earlier one reads on
-		delegation := world.delegations["recurd"]
+		delegation := world.delegations["sidecar"]
 		covered(bridge.SignedType_SIGNED_DELEGATION_REVOKE, team.DelegationRevoke(delegation.Id, world.positions["before late"]))
-		if state := team.State(); !state.Parked(world.devices["recurd late"].SidecarId) || state.Parked(world.devices["recurd early"].SidecarId) {
+		if state := team.State(); !state.Parked(world.devices["sidecar late"].SidecarId) || state.Parked(world.devices["sidecar early"].SidecarId) {
 			return errors.New("the parking DelegationRevoke parked the wrong agents")
 		}
 		if _, ended := team.State().DelegationEnded(delegation.Id); !ended {
@@ -541,11 +541,11 @@ func TeamMemberRevokeStatements(net *Net) *Schedule {
 			memberX, xFirst := team.ConsentedMember("x")
 			xLaptop := team.Device("x laptop", memberX)
 			team.AdmitDevice(xFirst, xLaptop, 0)
-			// the document's autogroup:member owns tag:recurd over the folded members, x among them from this base
+			// the document's autogroup:member owns tag:sidecar over the folded members, x among them from this base
 			team.Fold(true)
 			agent := team.Device("x's agent", sidecar.Id{})
 			team.MustLand(team.Sign(xFirst, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
-				team.Admission(agent, []sidecar.Id{team.TagAtom("recurd")}, false, team.Clock().Now().Add(24*time.Hour).UnixMilli(), 0)))
+				team.Admission(agent, []sidecar.Id{team.TagAtom("sidecar")}, false, team.Clock().Now().Add(24*time.Hour).UnixMilli(), 0)))
 			_, world.devices["m first"] = team.ConsentedMember("m")
 			world.devices["x first"], world.devices["x laptop"], world.devices["x's agent"] = xFirst, xLaptop, agent
 			team.Fold(true)
@@ -639,7 +639,7 @@ var TeamMemberRevocationCheck = sidecartest.RegisterRevocationCheck(&sidecartest
 			if run.Way == sidecartest.RevocationScimInactive {
 				indexer := team.Device("the owner's indexer", sidecar.Id{})
 				team.MustLand(team.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
-					team.Admission(indexer, []sidecar.Id{team.TagAtom("recurd")}, false, team.Clock().Now().Add(30*24*time.Hour).UnixMilli(), 0)))
+					team.Admission(indexer, []sidecar.Id{team.TagAtom("sidecar")}, false, team.Clock().Now().Add(30*24*time.Hour).UnixMilli(), 0)))
 				team.MustRefuse(team.Sign(indexer, bridge.SignedType_SIGNED_MEMBER_REVOKE, team.MemberRevoke(memberX)), sidecar.ErrConfigRefused)
 				team.SetServiceSettings(&protocol.ServiceSettings{ScimSigner: indexer.SidecarId.Bytes()})
 				signer = indexer

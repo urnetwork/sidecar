@@ -3,14 +3,14 @@
 // team-create, so has_document holds from then on. A Team narrows any rule, gives one two approvers or removes it, as
 // its own document.
 {
-  "tagOwners": { "tag:recurd": ["autogroup:member"] },
+  "tagOwners": { "tag:sidecar": ["autogroup:member"] },
   "grants": [
     // §8.5's grant 1: a member's own devices and apps reach each other, and route through each other to the prefixes
     // their approved routes serve
     { "src": ["autogroup:member", "autogroup:untagged"], "dst": ["autogroup:self"], "via": ["autogroup:self"],
       "allow": ["dial", "route"] },
-    // R-ACL-3's default: a recURd agent reaches its owner's or sponsor's devices on 443
-    { "src": ["tag:recurd"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+    // R-ACL-3's default: a tag:sidecar agent reaches its owner's or sponsor's devices on 443
+    { "src": ["tag:sidecar"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
     // +agent_repos
     // DESIGN-COMPUTE §16.5's deposit into agent repos (§20.4): members' devices and the agents on them deposit into
     // every agent repo, an agent's inbox, and read nothing there; a Team narrows it per agent, naming the agent repos
@@ -34,6 +34,6 @@
     // a member dials its own devices and routes through them, and dials no other member's device or tagged one
     { "src": "autogroup:member", "accept": ["autogroup:self#dial", "autogroup:self#route"],
       "deny": ["autogroup:member#dial", "autogroup:tagged#dial"] },
-    { "src": "tag:recurd", "deny": ["autogroup:member#dial", "autogroup:tagged#dial"] },
+    { "src": "tag:sidecar", "deny": ["autogroup:member#dial", "autogroup:tagged#dial"] },
   ],
 }

@@ -46,7 +46,8 @@ func TestEvsReplaysRefuseAHistoryDiffThatDoesNotApply(t *testing.T) {
 			c1, sealed1 := history.commit(history.tree(map[string]EvsGitOid{"a": history.blob(string(base))}, nil), email)
 			world.pushGitUpdate(&evsTestGitUpdate{
 				refName: EvsMainRefName, newTip: &c1, commits: []*protocol.EvsSealedCommit{sealed1},
-				changes: []*evsTestChange{{path: "a", content: base}},
+				// the root's entry as well as a's: the sync engine holds a push to its tree's change (8.2.4)
+				changes: []*evsTestChange{{path: "", children: []string{"a"}}, {path: "a", content: base}},
 			})
 			c2a, sealed2a := history.commit(history.tree(map[string]EvsGitOid{"a": history.blob(string(middle))}, nil), email, c1)
 			c2, sealed2 := history.commit(history.tree(map[string]EvsGitOid{"a": history.blob(string(tip))}, nil), email, c2a)

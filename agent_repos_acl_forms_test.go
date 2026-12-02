@@ -82,7 +82,7 @@ func testAgentKindEngine(t *testing.T, sidecarId Id, state *AclState) *AclEngine
 func TestAgentRepoKindRuleEveryReader(t *testing.T) {
 	team := newAclTeamWorld(t, string(AclTeamStartDocumentFor(AuthFeatureAgentRepos)))
 	world := team.world
-	recurd := world.agent("amir's recurd agent", team.amir, "recurd")
+	sidecarAgent := world.agent("amir's sidecar agent", team.amir, "sidecar")
 	burner := world.device("amir's burner", team.amir)
 	world.ephemeral[burner] = true
 	scoutId := world.repo("agent/scout", protocol.RepoKind_REPO_KIND_AGENT, team.dana)
@@ -116,7 +116,7 @@ func TestAgentRepoKindRuleEveryReader(t *testing.T) {
 			{name: "dana's device that no consent names", sidecarId: team.danaSecond, deposit: true},
 			{name: "amir's device", sidecarId: team.amirDevice, deposit: true},
 			{name: "the Owner's device", sidecarId: team.ownerDevice, deposit: true},
-			{name: "amir's recurd agent", sidecarId: recurd},
+			{name: "amir's sidecar agent", sidecarId: sidecarAgent},
 			{name: "amir's ephemeral device", sidecarId: burner},
 		} {
 			testAgentKindReaders(t, c.name+" on "+repoId.String(), state, engine, c.sidecarId, repoId, aclTestNow, c.deposit, c.read)
@@ -140,14 +140,14 @@ func TestAgentRepoKindRuleEveryReader(t *testing.T) {
 func TestAgentRepoKindRuleSaveTestsAndNarrowing(t *testing.T) {
 	team := newAclTeamWorld(t, string(AclTeamStartDocumentFor(AuthFeatureAgentRepos)))
 	world := team.world
-	world.agent("amir's recurd agent", team.amir, "recurd")
+	world.agent("amir's sidecar agent", team.amir, "sidecar")
 	scoutId := world.repo("agent/scout", protocol.RepoKind_REPO_KIND_AGENT, team.dana)
 	reviewerId := world.repo("agent/reviewer", protocol.RepoKind_REPO_KIND_AGENT, team.dana)
 	testAgentsWorldRepos(world, team.danaFirst)
 	scout, reviewer := "evs:"+scoutId.String(), "evs:"+reviewerId.String()
 	document := func(destination string, tests string) string {
 		return `{
-  "tagOwners": { "tag:recurd": ["autogroup:member"] },
+  "tagOwners": { "tag:sidecar": ["autogroup:member"] },
   "grants": [ { "src": ["autogroup:member"], "dst": ["` + destination + `"], "allow": ["deposit"] } ],
   "tests": [ ` + tests + ` ],
 }`
@@ -168,7 +168,7 @@ func TestAgentRepoKindRuleSaveTestsAndNarrowing(t *testing.T) {
 
 	everyAgent := `{ "src": "amir@team.example", "accept": ["` + scout + `#deposit", "` + reviewer + `#deposit"],
       "deny": ["` + scout + `#read", "` + reviewer + `#write"] },
-    { "src": "tag:recurd", "deny": ["` + scout + `#deposit", "` + reviewer + `#deposit"] }`
+    { "src": "tag:sidecar", "deny": ["` + scout + `#deposit", "` + reviewer + `#deposit"] }`
 	if report := run(document("evs:kind:agent", everyAgent)); !report.Passed() || report.TestCount != 2 || report.CheckCount != 6 {
 		t.Fatalf("the rule over every agent repo: %+v, %v", report, report.Err())
 	}
@@ -210,7 +210,7 @@ func TestAgentRepoKindRuleSaveTestsAndNarrowing(t *testing.T) {
 func TestAgentRepoKindWildcardsReachNoAgentRepo(t *testing.T) {
 	team := newAclTeamWorld(t, string(AclTeamStartDocument()))
 	world := team.world
-	recurd := world.agent("amir's recurd agent", team.amir, "recurd")
+	sidecarAgent := world.agent("amir's sidecar agent", team.amir, "sidecar")
 	agentId := world.repo("agent/scout", protocol.RepoKind_REPO_KIND_AGENT, team.dana)
 	agentsId := world.repo("agents", protocol.RepoKind_REPO_KIND_AGENTS, team.dana)
 	generalId := world.repo("shared", protocol.RepoKind_REPO_KIND_GENERAL, Id{})
@@ -230,7 +230,7 @@ func TestAgentRepoKindWildcardsReachNoAgentRepo(t *testing.T) {
     { "src": ["autogroup:member"], "dst": ["evs:kind:agent"], "allow": ["deposit"] }`, agentDeposit: true},
 	} {
 		world.setPolicy(t, `{
-  "tagOwners": { "tag:recurd": ["autogroup:member"] },
+  "tagOwners": { "tag:sidecar": ["autogroup:member"] },
   "grants": [`+c.grants+` ],
 }`)
 		input := world.input()
@@ -248,10 +248,10 @@ func TestAgentRepoKindWildcardsReachNoAgentRepo(t *testing.T) {
 		engine := testAgentKindEngine(t, team.amirDevice, state)
 		testAgentKindReaders(t, c.name+", amir's device on the agent repo", state, engine, team.amirDevice, agentId, aclTestNow, c.agentDeposit, false)
 		testAgentKindReaders(t, c.name+", amir's device on the agents repo", state, engine, team.amirDevice, agentsId, aclTestNow, false, false)
-		testAgentKindReaders(t, c.name+", the recurd agent on the agent repo", state, engine, recurd, agentId, aclTestNow, false, false)
-		testAgentKindReaders(t, c.name+", the recurd agent on the agents repo", state, engine, recurd, agentsId, aclTestNow, false, false)
+		testAgentKindReaders(t, c.name+", the sidecar agent on the agent repo", state, engine, sidecarAgent, agentId, aclTestNow, false, false)
+		testAgentKindReaders(t, c.name+", the sidecar agent on the agents repo", state, engine, sidecarAgent, agentsId, aclTestNow, false, false)
 		testAgentKindReaders(t, c.name+", amir's device on the general repo", state, engine, team.amirDevice, generalId, aclTestNow, true, true)
-		testAgentKindReaders(t, c.name+", the recurd agent on the general repo", state, engine, recurd, generalId, aclTestNow, true, false)
+		testAgentKindReaders(t, c.name+", the sidecar agent on the general repo", state, engine, sidecarAgent, generalId, aclTestNow, true, false)
 	}
 }
 

@@ -133,11 +133,11 @@ func (self *aclM6World) start(body func(net *sidecartest.AdmissionNet) error) *S
 				return fmt.Errorf("the starting document saved %d requests rules", len(plan.Rows.GetRequests()))
 			}
 			world.requestsRuleId = bytes.Clone(plan.Rows.GetRequests()[0].GetRuleId())
-			tagId, found := sidecartest.AclTagAtom(plan, "recurd")
+			tagId, found := sidecartest.AclTagAtom(plan, "sidecar")
 			if !found {
-				return errors.New("the saved head names no tag:recurd")
+				return errors.New("the saved head names no tag:sidecar")
 			}
-			world.ids["tag recurd"] = tagId.Bytes()
+			world.ids["tag sidecar"] = tagId.Bytes()
 			directoryId := world.directoryId
 			if directoryId == (sidecar.Id{}) {
 				directoryId = team.Id("repo directory")
@@ -175,11 +175,11 @@ func aclM6Member(device *sidecartest.AdmissionDevice) sidecar.Id {
 	return device.MemberId
 }
 
-// A tagged worker (tag:recurd) the signer's member sponsors, admitted for a day.
+// A tagged worker (tag:sidecar) the signer's member sponsors, admitted for a day.
 func (self *aclM6World) admitWorker(net *sidecartest.AdmissionNet, signer *sidecartest.AdmissionDevice, name string) *sidecartest.AdmissionDevice {
 	worker := net.Device(name, sidecar.Id{})
 	net.MustLand(net.Sign(signer, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
-		net.Admission(worker, []sidecar.Id{sidecar.Id(self.ids["tag recurd"])}, false, net.Clock().Now().Add(24*time.Hour).UnixMilli(), 0)))
+		net.Admission(worker, []sidecar.Id{sidecar.Id(self.ids["tag sidecar"])}, false, net.Clock().Now().Add(24*time.Hour).UnixMilli(), 0)))
 	self.devices[name] = worker
 	return worker
 }
@@ -982,10 +982,10 @@ var (
 // the starting document's requests rule. What it cannot open is the directory, whose readers the binary fixes
 // (D-ACL-24).
 const fs19M6WidePolicy = `{
-	"tagOwners": { "tag:recurd": ["autogroup:member"] },
+	"tagOwners": { "tag:sidecar": ["autogroup:member"] },
 	"grants": [
 		{ "src": ["autogroup:member", "autogroup:untagged"], "dst": ["*"], "allow": ["*"] },
-		{ "src": ["tag:recurd"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+		{ "src": ["tag:sidecar"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
 	],
 	"requests": [
 		{ "src": ["autogroup:member", "autogroup:tagged"],
@@ -1555,10 +1555,10 @@ var Fs21TeamCase = Register("FS-21", "team", []Tier{TierT3}, Fs21Team)
 // grant is.
 func fs21TeamDialPolicy(source sidecar.Id, destination sidecar.Id) []byte {
 	return []byte(fmt.Sprintf(`{
-	"tagOwners": { "tag:recurd": ["autogroup:member"] },
+	"tagOwners": { "tag:sidecar": ["autogroup:member"] },
 	"grants": [
 		{ "src": ["autogroup:member", "autogroup:untagged"], "dst": ["autogroup:self"], "allow": ["dial", "route"] },
-		{ "src": ["tag:recurd"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+		{ "src": ["tag:sidecar"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
 		{ "src": ["sidecar:%s"], "dst": ["sidecar:%s"], "allow": ["dial"] },
 	],
 	"requests": [

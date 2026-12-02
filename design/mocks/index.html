@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>recURd / URnetwork — UX mockups</title>
+<title>sidecar / URnetwork — UX mockups</title>
 <style>
   :root{--bg:#f3f5f8;--surface:#fff;--surface-2:#eef1f5;--raised:#f8fafc;--ink:#14171c;--ink-2:#434b56;--muted:#6f7883;--rule:#e3e7ec;--accent:#0e6b73;--accent-2:#0a4a50;--accent-soft:#e2f1f1;--active:#179b53;--active-soft:#e2f4ea;--radius:14px;--radius-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.05),0 8px 24px rgba(16,24,40,.08);--font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
   @media(prefers-color-scheme:dark){:root{--bg:#0c0e11;--surface:#15181d;--surface-2:#1c2026;--raised:#1a1e24;--ink:#eceef2;--ink-2:#c2c8d1;--muted:#8a93a0;--rule:#262b33;--accent:#5bc0c8;--accent-2:#8fd6dc;--accent-soft:#102f2f;--active:#45c67c;--active-soft:#0f2e1c;--shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35)}}
@@ -40,9 +40,9 @@
 </head>
 <body>
 <div class="wrap">
-  <span class="brand"><span class="dot"></span>recURd · URnetwork</span>
+  <span class="brand"><span class="dot"></span>sidecar · URnetwork</span>
   <h1>UX mockups for review</h1>
-  <p class="lede">Clickable mockups to iterate on the experience across the URnetwork apps, ur.io, the recURd web app and the team console. Each is a self-contained HTML file — open it directly in a browser; no build, no network.</p>
+  <p class="lede">Clickable mockups to iterate on the experience across the URnetwork apps, ur.io, the sidecar web app and the team console. Each is a self-contained HTML file — open it directly in a browser; no build, no network.</p>
   <p class="meta">Design stage · updated 25 November 2026 (04, 05, toward DESIGN-UI.md) · first set 1 November 2026 · for iteration, not final UI</p>
 
   <div class="grid">
@@ -68,7 +68,7 @@
       <div class="thumb" aria-hidden="true"><svg viewBox="0 0 200 118"><rect x="0" y="0" width="200" height="16" fill="var(--accent-soft)"/><rect x="0" y="16" width="44" height="102" fill="var(--surface-2)"/><rect x="156" y="16" width="44" height="102" fill="var(--surface-2)"/><circle cx="100" cy="55" r="9" fill="var(--active)"/><circle cx="74" cy="80" r="7" fill="var(--accent)"/><circle cx="126" cy="82" r="7" fill="var(--accent)"/><line x1="100" y1="55" x2="74" y2="80" stroke="var(--rule)" stroke-width="2"/><line x1="100" y1="55" x2="126" y2="82" stroke="var(--rule)" stroke-width="2"/><rect x="8" y="26" width="28" height="5" rx="2.5" fill="var(--rule)"/><rect x="8" y="36" width="28" height="5" rx="2.5" fill="var(--rule)"/><rect x="164" y="26" width="28" height="12" rx="3" fill="var(--rule)"/></svg></div>
       <div class="body">
         <div class="num">01 · recurd.dev</div>
-        <h2>recURd web app</h2>
+        <h2>Sidecar web app</h2>
         <p>Log in with URnetwork, connect agents, agent graph + details, chat, global mic, stats & backtesting, harness editor.</p>
         <div class="go">Open mockup →</div>
       </div>
@@ -78,7 +78,7 @@
       <div class="body">
         <div class="num">02 · URnetwork app · Nov 1 · superseded by 04</div>
         <h2>Phone app redesign</h2>
-        <p>New Burner (emails + password manager) and recURd (pocket agents) tabs, Feedback as a live chat with factury, Leaderboard moved under Account.</p>
+        <p>New Burner (emails + password manager) and Sidecar (pocket agents) tabs, Feedback as a live chat with factury, Leaderboard moved under Account.</p>
         <div class="go">Open mockup →</div>
       </div>
     </a>
@@ -114,7 +114,7 @@
   <section class="notes">
     <h3>Open questions to resolve while iterating</h3>
     <ul>
-      <li><b>Activity query language.</b> The search uses a placeholder grammar (<code>harness:claude-code status:active repo:api "auth" last:1h</code>) — we should pin the real field set and operators.</li>
+      <li><b>Activity query language.</b> The search uses a placeholder grammar (<code>harness:claude status:active repo:api "auth" last:1h</code>) — we should pin the real field set and operators.</li>
       <li><b>Graph semantics.</b> What edges mean (handoffs, shared repos, agent-to-agent messages) and how they're weighted/animated is a design decision shown one way here.</li>
       <li><b>Harness injection.</b> The connect flow shows a <code>curl … | sh</code> + <code>ur connect</code> snippet; the exact binary, token flow, and global-vs-per-agent sync model are placeholders.</li>
       <li><b>Burner as password manager.</b> The autofill/OS-integration story (how URnetwork registers as a password manager) is implied, not specified.</li>
@@ -122,7 +122,7 @@
     </ul>
   </section>
 
-  <footer>recURd / URnetwork design mockups · <code>sidecar/mocks/</code> · tell me which screen to iterate on first.</footer>
+  <footer>sidecar / URnetwork design mockups · <code>sidecar/mocks/</code> · tell me which screen to iterate on first.</footer>
 </div>
 </body>
 </html>

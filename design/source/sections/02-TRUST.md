@@ -1403,7 +1403,7 @@ Principles (D-TRUST-7): abuse joins use opaque tokens that resolve only to a net
 
 ### 2.12 X17: trust consequences
 
-Decided (owner decisions 15, 108): recURd uses the main services; a dedicated issuer would need per-network binding every verifier checks (§7).
+Decided (owner decisions 15, 108): the sidecar product uses the main services; a dedicated issuer would need per-network binding every verifier checks (§7).
 
 ### 2.13 Alternatives considered
 
@@ -1453,7 +1453,7 @@ Decided (owner decisions 15, 108): recURd uses the main services; a dedicated is
 
 **Q-TRUST-5.** Does release integrity gate "end-to-end encrypted"? **Decided by owner 2026-11-03 (owner decision 77):** no; signed releases only (EX7). *Residual:* none.
 
-**Q-TRUST-6.** Should recURd get its own issuer and keys (X17)? **Decided by owner 2026-11-03 (implied by owner decision 108):** not initially (§2.12). *Residual:* none.
+**Q-TRUST-6.** Should the sidecar product get its own issuer and keys (X17)? **Decided by owner 2026-11-03 (implied by owner decision 108):** not initially (§2.12). *Residual:* none.
 
 **Q-TRUST-7.** Without an ACL document, should providers refuse loopback, LAN, link-local and overlay destinations to sidecar sources (I-10)? **Decided by owner 2026-11-04 (owner decision 120):** (a) no; allow-all stays, disclosed (§2.18), and sidecar/design/pitch5.html:689 holds once a network has a policy. **Amended by owner 2026-11-23 (owner decision 770):** under DESIGN-COMPUTE.md's listeners rule, which the implicit document, once an Owner or Admin acknowledges `listeners:publish` for the network, and every new document carry, every client of the network, agents included, reaches each listed service unless its person hides it or an admin narrows the rule, so the promise's wording changes with it (§1.7). *Residual:* none.
 
