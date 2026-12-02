@@ -132,6 +132,10 @@ barrier bridge_state.route_swap.after device/bridge_state.go
 barrier bridge_state.route_swap.before device/bridge_state.go
 barrier bridge_wire.close.join.after cli/bridge_wire.go
 barrier bridge_wire.close.join.before cli/bridge_wire.go
+barrier calendar.dispatch.receipt.before calendar_component.go
+barrier calendar.dispatch.request.after calendar_component.go
+barrier calendar.dispatch.request.before calendar_component.go
+barrier calendar.dispatch.result.after calendar_component.go
 barrier calendar_link.write.after calendar_link_store.go
 barrier calendar_link.write.before calendar_link_store.go
 barrier certs.accept.write certsservice/order.go

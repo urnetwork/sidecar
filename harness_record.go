@@ -104,7 +104,7 @@ func harnessSessionToolOf(node *HarnessJournalNode) *SessionToolResult {
 		return nil
 	}
 	return &SessionToolResult{Name: node.Tool.Name, BuiltIn: node.Tool.BuiltIn, KeepFalse: node.Tool.KeepFalse,
-		SearchStub: node.Tool.SearchStub}
+		SearchStub: node.Tool.SearchStub, MailReference: HarnessMailReference(node)}
 }
 
 // The run and session node of a loop's node: SessionNodeOfHarness, or for a continuation's root, the other run's node
@@ -214,14 +214,19 @@ func (self *harnessSessionJournal) pathWithLock(runId Id, inputKey string) ([]*h
 }
 
 // A path's nodes as a render takes them: live, the entries as the loop journaled them, each with its trust, for the
-// request sent; or as recorded, the journal's items and parts, for the request's hash.
+// request sent; or as recorded, the journal's items and parts, for the request's hash, a mail tool's result with the
+// text it carries put back, as a rebuild puts it back (§24.9).
 func harnessRenderNodes(path []*harnessSessionNode, recorded bool) ([]*SessionRenderNode, error) {
 	nodes := make([]*SessionRenderNode, 0, len(path))
 	for _, node := range path {
 		renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type()),
 			Untrusted: node.node.Untrusted, Sender: node.node.Sender}
 		if recorded {
-			renderNode.Item = node.journaled.Item
+			item, err := harnessMailRecordedItem(node.node, node.journaled.Item)
+			if err != nil {
+				return nil, err
+			}
+			renderNode.Item = item
 			renderNode.Parts = node.journaled.Parts
 		} else {
 			item, err := SessionHarnessEntryWithTrust(node.node.Entry, node.node.Untrusted, node.node.Sender).Json()

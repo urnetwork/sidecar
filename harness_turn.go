@@ -14,6 +14,8 @@
 // be journaled is not sent. A call that failed leaves its partial message journaled off the path, beside the leaf, so
 // the record keeps each retry and abort and the next call's context does not carry it.
 //
+// A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount).
+//
 // MaxTurnCount turns per prompt end the run with stop reason max_turns. On a phone the loop starts no model call and
 // no tool call while the app is in the background, settling with stop reason backgrounded at the item boundary, and
 // Resume takes it up again from what it left.
@@ -68,6 +70,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		return
 	}
 	defer self.releaseWorkSlot()
+	self.run.startPrompt()
 	self.emit(NewHarnessAgentStartEvent())
 	self.emit(NewHarnessTurnStartEvent())
 	newMessages := []*HarnessPiMessage{}
@@ -245,6 +248,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		if len(pending) == 0 {
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
+		self.run.startPrompt()
 	}
 }
 
