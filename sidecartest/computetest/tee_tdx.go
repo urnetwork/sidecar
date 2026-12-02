@@ -1,3 +1,5 @@
+//go:build !js
+
 // FakeTeeEvidence's Intel TDX half (CTEST-M14-01; DESIGN-COMPUTE §5.3's TDX block, §5.7): the test PKI under Intel's
 // names, one PCK certificate per named platform, TD quotes of version 4 and 5 encoded by go-tdx-guest's own encoders,
 // and Intel's collateral for them.
@@ -56,6 +58,7 @@ const (
 	fakeIntelTdxModuleId     = "TDX_01"
 	fakeIntelLevelDate       = "2026-01-01T00:00:00Z"
 	fakeIntelUpToDate        = "UpToDate"
+	fakeIntelOutOfDate       = "OutOfDate"
 	fakeIntelRevoked         = "Revoked"
 	fakeIntelQeIsvProdId     = 2
 	fakeIntelQeIsvSvn        = 4
@@ -602,8 +605,8 @@ func (self *FakeTeeEvidence) intelCollateral(ref *sidecar.AttestCollateralRef) (
 			issued = now.Add(-self.settings.AgedCollateralAge)
 			nextUpdate = issued.Add(self.settings.IntelCollateralLifetime)
 		}
-		if faults[FakeTeeFaultTcbStale] {
-			nextUpdate = now.Add(-self.settings.StaleCollateralOverdue)
+		if faults[FakeTeeFaultCollateralExpired] {
+			nextUpdate = now.Add(-self.settings.ExpiredCollateralOverdue)
 			issued = nextUpdate.Add(-self.settings.IntelCollateralLifetime)
 		}
 		evaluation := self.settings.TcbEvaluationDataNumber
@@ -611,8 +614,11 @@ func (self *FakeTeeEvidence) intelCollateral(ref *sidecar.AttestCollateralRef) (
 			evaluation = self.settings.LowTcbEvaluationDataNumber
 		}
 		status := fakeIntelUpToDate
-		if faults[FakeTeeFaultTcbRevoked] {
+		switch {
+		case faults[FakeTeeFaultTcbRevoked]:
 			status = fakeIntelRevoked
+		case faults[FakeTeeFaultTcbStale]:
+			status = fakeIntelOutOfDate
 		}
 		components := func(svns []byte) string {
 			entries := []string{}

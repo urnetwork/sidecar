@@ -1,3 +1,5 @@
+//go:build !js
+
 // FakeTeeEvidence's AMD SEV-SNP half (CTEST-M14-01; DESIGN-COMPUTE §5.3's SEV-SNP block, §5.7): a test PKI per family
 // under AMD's names, one VCEK per named chip at its TCB, a VLEK per family, attestation reports encoded by
 // go-sev-guest's own encoder, and AMD's collateral for them.
@@ -380,7 +382,7 @@ func (self *FakeTeeEvidence) SnpReport(args *FakeSnpReportArgs) (*FakeSnpReport,
 		args = &FakeSnpReportArgs{}
 	}
 	if err := fakeTeeCheckFaults(args.Faults, FakeTeeFaultDebug, FakeTeeFaultMeasurement, FakeTeeFaultTcbStale, FakeTeeFaultTcbRevoked,
-		FakeTeeFaultPckRevoked, FakeTeeFaultCollateralAged, FakeTeeFaultReportData, FakeTeeFaultReplayedNonce); err != nil {
+		FakeTeeFaultPckRevoked, FakeTeeFaultCollateralExpired, FakeTeeFaultCollateralAged, FakeTeeFaultReportData, FakeTeeFaultReplayedNonce); err != nil {
 		return nil, err
 	}
 	version := args.Version
@@ -573,15 +575,15 @@ func (self *FakeTeeEvidence) amdVcek(ref *sidecar.AttestCollateralRef, family st
 }
 
 // The ARK's revocation list, its ASKs' and VCEKs' and its ASVKs' and VLEKs' alike: the endorsement certificates of the
-// family's chips whose newest report asks for it, and the family's VLEK with them; aged where a chip's newest report
-// asks that.
+// family's chips whose newest report asks for it, and the family's VLEK with them; expired or aged where a chip's
+// newest report asks that.
 func (self *FakeTeeEvidence) amdCrl(pki *fakeAmdPki) (*fakeTeeCollateralAnswer, error) {
 	now := self.clock.Now().UTC()
 	issued := now.Add(-self.settings.CollateralAge)
 	nextUpdate := issued.Add(self.settings.CrlLifetime)
 	revoked := []*x509.Certificate{}
 	revokedTcbs := map[uint64]sevkds.TCBVersionV0{}
-	aged := false
+	expired, aged := false, false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -595,6 +597,7 @@ func (self *FakeTeeEvidence) amdCrl(pki *fakeAmdPki) (*fakeTeeCollateralAnswer, 
 					revokedTcbs[level] = sevkds.DecomposeTCBVersionV0(level)
 				}
 			}
+			expired = expired || chip.faults[FakeTeeFaultCollateralExpired]
 			aged = aged || chip.faults[FakeTeeFaultCollateralAged]
 		}
 	}()
@@ -609,6 +612,10 @@ func (self *FakeTeeEvidence) amdCrl(pki *fakeAmdPki) (*fakeTeeCollateralAnswer, 
 		issued = now.Add(-self.settings.AgedCollateralAge)
 		// past the policy's maximum age and still inside its own next update
 		nextUpdate = now.Add(self.settings.CrlLifetime)
+	}
+	if expired {
+		nextUpdate = now.Add(-self.settings.ExpiredCollateralOverdue)
+		issued = nextUpdate.Add(-self.settings.CrlLifetime)
 	}
 	crl, err := fakeTeeCrl(pki.ark, sevtestkeys.ARKPrivateKey, issued, nextUpdate, x509.SHA384WithRSAPSS, revoked...)
 	if err != nil {

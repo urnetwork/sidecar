@@ -1,3 +1,5 @@
+//go:build !js
+
 package computetest
 
 // CTEST-M14-01's tests (DESIGN-COMPUTE §18's Attestation row, §5.3, §5.7): the fake's TDX quotes and SEV-SNP reports pass
@@ -15,11 +17,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -349,9 +353,10 @@ func TestFakeEvidenceNegativeCasesAreRefused(t *testing.T) {
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultDebug, check: sidecar.AttestTeeCheckDebug},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckMeasurement},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultRtmr, check: sidecar.AttestTeeCheckMeasurement},
-		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTcbStale, check: sidecar.AttestTeeCheckCollateral, collateralCheck: sidecar.AttestCollateralCheckValidity},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTcbStale, check: sidecar.AttestTeeCheckTcb},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTcbRevoked, check: sidecar.AttestTeeCheckTcb},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultPckRevoked, check: sidecar.AttestTeeCheckRevocation},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultCollateralExpired, check: sidecar.AttestTeeCheckCollateral, collateralCheck: sidecar.AttestCollateralCheckValidity},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultCollateralAged, check: sidecar.AttestTeeCheckCollateral, collateralCheck: sidecar.AttestCollateralCheckAge},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTcbEvaluationLow, check: sidecar.AttestTeeCheckCollateral, collateralCheck: sidecar.AttestCollateralCheckTcbEvaluation},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultReportData, check: sidecar.AttestTeeCheckBinding},
@@ -369,6 +374,7 @@ func TestFakeEvidenceNegativeCasesAreRefused(t *testing.T) {
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultRtmr},
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultTcbStale, check: sidecar.AttestTeeCheckFirmware},
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultPckRevoked, check: sidecar.AttestTeeCheckRevocation},
+			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultCollateralExpired, check: sidecar.AttestTeeCheckCollateral, collateralCheck: sidecar.AttestCollateralCheckValidity},
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultCollateralAged, check: sidecar.AttestTeeCheckCollateral, collateralCheck: sidecar.AttestCollateralCheckAge},
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultTcbEvaluationLow},
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultReportData, check: sidecar.AttestTeeCheckBinding},
@@ -554,6 +560,55 @@ func TestFakeEvidenceChangedBytesAreRefused(t *testing.T) {
 	changed[0x90] ^= 0x01
 	_, err = world.verify(sidecar.ComputePolicyCpuSnp, changed, nil, world.expected(false))
 	requireTeeRefusal(t, err, sidecar.AttestTeeCheckSignature, "")
+}
+
+// Machines' evidence made, and verified through one device's collateral client, at once: each passes, and a machine's
+// fault is its own.
+func TestFakeTeeEvidenceAtOnce(t *testing.T) {
+	world := newTestTeeWorld(t)
+	verifier, err := world.tee.Verifier(func() (*sidecar.ComputePolicy, error) { return world.policy, nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportData := world.reportData(world.nonce)
+	expected := world.expected(false)
+	var wait sync.WaitGroup
+	for i := range 6 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			evidence := &sidecar.AttestEvidence{Provider: testTeeProvider, InstanceId: fmt.Sprintf("vm-%d", i)}
+			want := ""
+			if i%2 == 0 {
+				args := &FakeTdxQuoteArgs{Platform: fmt.Sprintf("machine-%d", i), Measurements: world.tdxImage, ReportData: reportData}
+				if i == 4 {
+					args.Faults, want = []FakeTeeFault{FakeTeeFaultTcbRevoked}, sidecar.AttestTeeCheckTcb
+				}
+				quote, err := world.tee.TdxQuote(args)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				evidence.Cpu, evidence.Quote = sidecar.ComputePolicyCpuTdx, quote
+			} else {
+				args := &FakeSnpReportArgs{Chip: fmt.Sprintf("chip-%d", i), Measurement: &world.snpImage, ReportData: reportData}
+				if i == 5 {
+					args.Faults, want = []FakeTeeFault{FakeTeeFaultDebug}, sidecar.AttestTeeCheckDebug
+				}
+				report, err := world.tee.SnpReport(args)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				evidence.Cpu, evidence.Quote, evidence.CertificateTable = sidecar.ComputePolicyCpuSnp, report.Report, report.CertificateTable
+			}
+			_, err := verifier.Verify(context.Background(), evidence, sidecar.AttestSchemeEnclave, expected)
+			if checks := sidecar.AttestChecksOf(err); (want == "" && err != nil) || (want != "" && !slices.Equal(checks, []string{want})) {
+				t.Errorf("machine %d: %v", i, err)
+			}
+		}()
+	}
+	wait.Wait()
 }
 
 // Each item of collateral carries its own issue and next-update times from the fake's clock and moves with it, the

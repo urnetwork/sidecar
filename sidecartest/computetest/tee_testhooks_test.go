@@ -1,4 +1,4 @@
-//go:build sidecar_testhooks
+//go:build sidecar_testhooks && !js
 
 package computetest
 

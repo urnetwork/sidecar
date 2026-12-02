@@ -1,3 +1,5 @@
+//go:build !js
+
 // computetest.FakeTeeEvidence (CTEST-M14-01; DESIGN-COMPUTE §18's Attestation and Enclaves rows, §5.3, §5.7): TEE
 // evidence a verifier can check, for ATTEST, INFER and ENC, made under test roots the fake holds and nothing else
 // trusts:
@@ -6,10 +8,10 @@
 //	            CA and its TCB signer, one PCK certificate per named platform with its SGX extensions (PPID, FMSPC,
 //	            TCB), the QE's report under the PCK key binding the platform's attestation key, and the TD body the
 //	            caller sets (MRTD, RTMR0-3, XFAM, MRCONFIGID, MROWNER, MROWNERCONFIG, REPORTDATA)
-//	snp         AMD SEV-SNP reports, version 3 (SnpReport, tee_sev.go): per family an ARK, an ASK and an ASVK under
-//	            AMD's names, a VCEK per named chip at its TCB, a VLEK whose certificate the extended report's table
-//	            carries; MEASUREMENT, HOST_DATA, REPORT_DATA and SINGLE_SOCKET as the caller sets them; and an SVSM
-//	            vTPM's quote where asked (FakeVtpm, tee_vtpm.go)
+//	snp         AMD SEV-SNP reports, versions 3 to 5 (SnpReport, tee_sev.go): per family an ARK, an ASK and an ASVK
+//	            under AMD's names, a VCEK per named chip at its TCB, a VLEK whose certificate the extended report's
+//	            table carries; MEASUREMENT, HOST_DATA, REPORT_DATA, VMPL and SINGLE_SOCKET as the caller sets them; and
+//	            an SVSM vTPM's quote where asked (FakeVtpm, tee_vtpm.go)
 //	collateral  what a device's collateral client reads (§5.7), each item signed under the same test roots with its
 //	            own issue and next-update times from the fake's clock: Intel's TCB info per FMSPC, the TD QE identity,
 //	            the PCK CA's CRL and the root CA's CRL; AMD's chains, VCEKs and the ARKs' CRLs. Served on one loopback
@@ -19,21 +21,26 @@
 //	            cache at it, and both ask the very urls ATTEST's format writes
 //	roots       FakeTeeRoots: the root certificates, and the policy's roots line pinning them (ApplyPolicy)
 //	faults      §18's negative vectors as options of one quote or report (FakeTeeFault): debug set, a measurement or
-//	            RTMR off the profile, a stale or revoked TCB, a PCK (or VCEK) on its CRL, collateral older than the
-//	            policy's maximum age or under its minimum TCB evaluation data number, wrong report data, a replayed
-//	            nonce. A fault of the body changes the quote; a fault of the collateral marks the quote's platform (or
-//	            chip), whose collateral carries the faults of the newest quote made on it until another says otherwise.
-//	            A collateral client keeps what it verified (§5.7), so a test that changes a platform's collateral
-//	            verifies through a new client or on another platform.
+//	            RTMR off the profile, a stale or revoked TCB, a PCK (or VCEK) on its CRL, collateral past its own next
+//	            update, older than the policy's maximum age or under its minimum TCB evaluation data number, wrong
+//	            report data, a replayed nonce. A fault of the body changes the quote; a fault of the collateral marks
+//	            the quote's platform (or chip), whose collateral carries the faults of the newest quote made on it until
+//	            another says otherwise. A collateral client keeps what it verified (§5.7), so a test that changes a
+//	            platform's collateral verifies through a new client or on another platform.
 //
 // Every quote and report is encoded by the vendored libraries' own encoders (go-tdx-guest's abi, go-sev-guest's abi)
 // and signed with crypto/ecdsa, so a field-order mistake fails in the parser, never here; nothing is laid out by hand
-// but Intel's signed JSON and the PCK certificate's SGX extension, whose bytes no vendored encoder writes.
+// but Intel's signed JSON, the PCK certificate's SGX extension and the VCEK's and VLEK's KDS extensions, whose bytes no
+// encoder the vendored libraries ship for use writes.
 //
 // The test-root seam (ATTEST C§5.3): ATTEST's verifier reads every root from the newest verified policy, so evidence
 // here passes only under a policy whose roots line pins FakeTeeRoots, and only FakeComputePolicy's test release key,
 // which only the sidecar_testhooks build pins (sidecar.NewComputePolicyVerifierForTest), signs one a device takes. A
 // production build pins the release key alone (attest_policy_root.go) and refuses every quote here.
+//
+// Built on every leg but js, whose verifiers refuse every quote and report (attest_tee_js.go): go-tdx-guest's and
+// go-sev-guest's abi log through github.com/google/logger, which builds no js target. FakeEnclaveProvider, which makes
+// its VMs' evidence here, is the same.
 //
 // Keys. Intel's and AMD's elliptic keys are drawn from the seed, so two fakes of one seed make the same keys,
 // certificates' subjects and measurements (signatures are randomized: Go ignores a caller's randomness since 1.26).
@@ -91,9 +98,8 @@ const (
 	FakeTeeFaultMeasurement FakeTeeFault = "measurement"
 	// An RTMR off the caller's: RTMR1's first byte flipped (TDX alone). Refused at measurement.
 	FakeTeeFaultRtmr FakeTeeFault = "rtmr"
-	// A stale TCB: on TDX the platform's TCB info past its own next update, as a cache serving last month's would
-	// (refused at collateral, the client's validity check); on SEV-SNP the chip's certified firmware level
-	// StaleSnpSpl, under every family's minimum (refused at firmware).
+	// A stale TCB: on TDX the platform's TCB level OutOfDate (refused at tcb); on SEV-SNP the chip's certified firmware
+	// level StaleSnpSpl, under every family's minimum (refused at firmware).
 	FakeTeeFaultTcbStale FakeTeeFault = "tcb_stale"
 	// A revoked TCB: on TDX the platform's TCB level Revoked (refused at tcb); on SEV-SNP a reported TCB above the one
 	// the chip's VCEK certifies, a TCB rollback the report claims (refused at collateral, the client's binding check,
@@ -102,6 +108,10 @@ const (
 	// The endorsement key's certificate revoked: TDX's PCK certificate on its CA's CRL, or on SEV-SNP the chip's VCEK,
 	// or the family's VLEK, on the ARK's CRL. Refused at revocation.
 	FakeTeeFaultPckRevoked FakeTeeFault = "pck_revoked"
+	// Collateral past its own next update, as a cache serving last month's would: on TDX the platform's TCB info, on
+	// SEV-SNP the family's ARK CRLs, ExpiredCollateralOverdue past it. Refused at collateral, the client's validity
+	// check.
+	FakeTeeFaultCollateralExpired FakeTeeFault = "collateral_expired"
 	// Collateral older than the policy's maximum age: on TDX the platform's TCB info, on SEV-SNP the family's ARK
 	// CRLs, issued AgedCollateralAge before now and still inside their own next update. Refused at collateral, the
 	// client's age check.
@@ -117,7 +127,7 @@ const (
 	FakeTeeFaultReplayedNonce FakeTeeFault = "replayed_nonce"
 )
 
-// Every fault, in the order §18's list gives them.
+// Every fault, in the order §18's list gives them, an expired item beside the revocations.
 var FakeTeeFaults = []FakeTeeFault{
 	FakeTeeFaultDebug,
 	FakeTeeFaultMeasurement,
@@ -125,6 +135,7 @@ var FakeTeeFaults = []FakeTeeFault{
 	FakeTeeFaultTcbStale,
 	FakeTeeFaultTcbRevoked,
 	FakeTeeFaultPckRevoked,
+	FakeTeeFaultCollateralExpired,
 	FakeTeeFaultCollateralAged,
 	FakeTeeFaultTcbEvaluationLow,
 	FakeTeeFaultReportData,
@@ -136,6 +147,7 @@ var fakeTeeCollateralFaults = []FakeTeeFault{
 	FakeTeeFaultTcbStale,
 	FakeTeeFaultTcbRevoked,
 	FakeTeeFaultPckRevoked,
+	FakeTeeFaultCollateralExpired,
 	FakeTeeFaultCollateralAged,
 	FakeTeeFaultTcbEvaluationLow,
 }
@@ -162,8 +174,8 @@ type FakeTeeEvidenceSettings struct {
 	// How long before the fake's clock FakeTeeFaultCollateralAged's item was issued: 8 days, a day past §5.7's 7, and
 	// inside the item's own next update.
 	AgedCollateralAge time.Duration
-	// How far past its own next update FakeTeeFaultTcbStale's TCB info is: an hour.
-	StaleCollateralOverdue time.Duration
+	// How far past its own next update FakeTeeFaultCollateralExpired's item is: an hour.
+	ExpiredCollateralOverdue time.Duration
 	// The TCB evaluation data number Intel's TCB info and QE identity carry: 17, the policy's minimum
 	// FakeComputePolicy writes; and the one FakeTeeFaultTcbEvaluationLow's TCB info carries: 16, under it.
 	TcbEvaluationDataNumber    uint32
@@ -178,7 +190,7 @@ type FakeTeeEvidenceSettings struct {
 	// 10 years, past any test's clock.
 	CertificateBackdate time.Duration
 	CertificateLifetime time.Duration
-	// How long a profile made by Profile passes from the fake's start: 180 days, two policies' lives.
+	// How long a profile TdxProfile or SnpProfile makes passes from the fake's start: 180 days, two policies' lives.
 	ProfileLifetime time.Duration
 	// The most quotes and reports the replay record keeps per platform or chip: the newest is all FakeTeeFaultReplayedNonce
 	// reads, so 1.
@@ -199,7 +211,7 @@ func DefaultFakeTeeEvidenceSettings() *FakeTeeEvidenceSettings {
 		IntelCollateralLifetime:    30 * 24 * time.Hour,
 		CrlLifetime:                7 * 24 * time.Hour,
 		AgedCollateralAge:          8 * 24 * time.Hour,
-		StaleCollateralOverdue:     time.Hour,
+		ExpiredCollateralOverdue:   time.Hour,
 		TcbEvaluationDataNumber:    17,
 		LowTcbEvaluationDataNumber: 16,
 		SnpTcbs: map[string]sidecar.AttestSnpTcb{

@@ -1,3 +1,5 @@
+//go:build !js
+
 // FakeVtpm, an SVSM vTPM's stand-in on FakeTeeEvidence (CTEST-M14-01; DESIGN-COMPUTE §11.3's EPC-1 third form on SEV-SNP,
 // §11.7's step 6, §18's Attestation row): what a guest above an SVSM extends and quotes, and what a device binds the
 // quote to the chip by, for ENC-M14-07's check. Every structure is TPM 2.0's, encoded by go-tpm, so a field-order mistake
