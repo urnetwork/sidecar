@@ -5,8 +5,9 @@
 // library holds a chain to, and the test-only keys go-sev-guest publishes for its own tests), each report is encoded by
 // the library's encoder and signed by those keys, and a test cache serves the chain and the ARK's revocation lists to
 // the collateral client at a set clock; and
-// go-sev-guest's sample report, a genuine Milan VM's of 2022. computetest.FakeTeeEvidence (CTEST-M14-01) has not
-// landed, so this file's fixture stands in for it. Each §18 negative vector refuses in its own test, naming its check.
+// go-sev-guest's sample report, a genuine Milan VM's of 2022. The fixture is this file's own: an internal test cannot
+// import computetest.FakeTeeEvidence (CTEST-M14-01), which imports this package. Each §18 negative vector refuses in its
+// own test, naming its check.
 
 package sidecar
 

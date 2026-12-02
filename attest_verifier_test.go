@@ -4,7 +4,8 @@
 // ATTEST-M14-02 (attest_tdx_test.go, attest_snp_test.go), whose quotes and reports are made under test roots carrying
 // the vendors' names and verified through the collateral client at testAttestNow: each world's REPORTDATA or
 // REPORT_DATA is set to the scheme's for a device's inputs, and the front door recomputes it from those inputs alone.
-// computetest.FakeTeeEvidence (CTEST-M14-01) has not landed, so the worlds stand in for it.
+// The worlds are this package's own: an internal test cannot import computetest.FakeTeeEvidence (CTEST-M14-01), which
+// imports this package.
 
 package sidecar
 
