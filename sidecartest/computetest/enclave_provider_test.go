@@ -43,6 +43,7 @@ type testEnclaveWorld struct {
 	tee       *FakeTeeEvidence
 	provider  *FakeEnclaveProvider
 	adapter   computeservice.ComputeProvider
+	policies  *FakeComputePolicy
 	policy    *sidecar.ComputePolicy
 	enclaveId sidecar.Id
 	networkId sidecar.Id
@@ -81,6 +82,7 @@ func newTestEnclaveWorld(t *testing.T, args *FakeEnclaveProviderArgs) *testEncla
 		tee:      tee,
 		provider: provider,
 		adapter:  provider.Provider(),
+		policies: policies,
 		policy:   policies.NewPolicy(1),
 		role:     protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS,
 	}
@@ -89,6 +91,14 @@ func newTestEnclaveWorld(t *testing.T, args *FakeEnclaveProviderArgs) *testEncla
 	}
 	tee.ApplyPolicy(world.policy)
 	provider.ApplyPolicy(world.policy)
+	// the policy is one a device takes once it is signed, its profiles' ids and registers in the format's own terms
+	document, err := policies.Document(world.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{Clock: clock}).CheckSignable(document); err != nil {
+		t.Fatalf("a policy listing the provider: %v", err)
+	}
 	return world
 }
 
@@ -168,7 +178,7 @@ func (self *testEnclaveWorld) verify(evidence []byte, scheme sidecar.AttestSchem
 		self.t.Fatal(err)
 	}
 	return verifier.Verify(context.Background(), &sidecar.AttestEvidence{
-		Provider:   string(computeservice.ComputeProviderIdReference),
+		Provider:   string(self.adapter.Id()),
 		Cpu:        self.provider.Cpu(),
 		Quote:      evidence,
 		InstanceId: "incarnation-1",
@@ -253,8 +263,8 @@ func TestFakeEnclaveProviderVmLifecycle(t *testing.T) {
 	if guest.Machine() != "machine-9" || !bytes.Equal(guest.Bootstrap(), bootstrap) || !bytes.Equal(guest.VmToken(), spec.VmToken) || guest.BootErr() != nil {
 		t.Fatalf("the guest on %s: %v", guest.Machine(), guest.BootErr())
 	}
-	if guest.Image() != provider.Image("computetest-1") || provider.Tee() != world.tee {
-		t.Fatal("the guest booted another image, or quotes with another fake")
+	if guest.Image() != provider.Image("computetest-1") || provider.Tee() != world.tee || guest.InstalledEnclaveId() != (sidecar.Id{}) {
+		t.Fatal("the guest booted another image, quotes with another fake, or had an enclave id installed")
 	}
 	firstKeys := guest.PublicKeys()
 	world.clock.Advance(time.Hour)
@@ -336,11 +346,28 @@ func TestFakeEnclaveProviderVmLifecycle(t *testing.T) {
 		t.Fatalf("deleted before its boot it is %d", state)
 	}
 
-	// a suspended account makes and starts nothing, and stops what runs where the provider does
+	// a suspended account makes and starts nothing, and stops what runs, and what is on its way, where the provider does
+	fourth, err := world.adapter.CreateVm(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.Suspend(false)
+	if state := world.state(vm.VmId); state != computeservice.ComputeVmRunning {
+		t.Fatalf("under a suspension that stops nothing it is %d", state)
+	}
 	provider.Suspend(true)
 	<-restarted.Done()
-	if state := world.state(vm.VmId); state != computeservice.ComputeVmStopped {
-		t.Fatalf("under a suspension it is %d", state)
+	for _, vmId := range []string{vm.VmId, fourth.VmId} {
+		if state := world.state(vmId); state != computeservice.ComputeVmStopped {
+			t.Fatalf("under a suspension it is %d", state)
+		}
+	}
+	world.clock.Advance(provider.Settings().BootDelay)
+	if state := world.state(fourth.VmId); state != computeservice.ComputeVmStopped {
+		t.Fatalf("a VM stopped on its way booted: %d", state)
+	}
+	if state := world.state(second.VmId); state != computeservice.ComputeVmDeleted {
+		t.Fatalf("a suspension took a deleted VM to %d", state)
 	}
 	if _, err := world.adapter.CreateVm(ctx, spec); !errors.Is(err, ErrFakeEnclaveSuspended) {
 		t.Fatalf("a create under a suspension: %v", err)
@@ -352,8 +379,14 @@ func TestFakeEnclaveProviderVmLifecycle(t *testing.T) {
 	if state := world.state(vm.VmId); state != computeservice.ComputeVmStopped {
 		t.Fatalf("after a suspension it is %d", state)
 	}
-	if err := provider.StartVm(ctx, vm.VmId); err != nil {
-		t.Fatal(err)
+	for _, vmId := range []string{vm.VmId, fourth.VmId} {
+		if err := provider.StartVm(ctx, vmId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.clock.Advance(provider.Settings().BootDelay)
+	if state := world.state(fourth.VmId); state != computeservice.ComputeVmRunning {
+		t.Fatalf("started after a suspension it is %d", state)
 	}
 
 	// no such VM
@@ -407,7 +440,7 @@ func TestFakeEnclaveProviderVmLifecycle(t *testing.T) {
 			}
 		}
 	}
-	if creates != 3 {
+	if creates != 4 {
 		t.Fatalf("%d creates passed", creates)
 	}
 	provider.Close()
@@ -930,6 +963,9 @@ func TestFakeProviderSetupAddressOnPort22(t *testing.T) {
 			}
 			if guest.VmToken() != nil || guest.Bootstrap() != nil || guest.PublicKeys() != nil || len(guest.HostInputs()) != 0 {
 				t.Fatalf("%s: the provider's image took an input from the host, or holds keys before its payload", label)
+			}
+			if guest.InstalledEnclaveId() != world.enclaveId || len(guest.InstalledSshKeys()) != 1 || !bytes.Equal(guest.InstalledSshKeys()[0], key.wire) {
+				t.Fatalf("%s: the channel installed %s and %d keys", label, guest.InstalledEnclaveId(), len(guest.InstalledSshKeys()))
 			}
 			if _, err := guest.Evidence(ctx, testEnclaveNonce("early")); !errors.Is(err, ErrFakeEnclaveNoEvidence) {
 				t.Fatalf("%s: evidence before the payload: %v", label, err)
@@ -1676,6 +1712,76 @@ func TestFakeEnclaveBootRunsTheTestsSoftware(t *testing.T) {
 	if len(guest.ProviderServices()) != 0 || len(guest.InstalledSshKeys()) != 0 {
 		t.Fatal("the lockdown left a service or a key")
 	}
+}
+
+// Software that refuses, as the real init does of a rewritten B, powers its VM off, its provider saying why; any other
+// error of it leaves the VM running, with nothing that answers.
+func TestFakeEnclaveBootRefusalPowersOff(t *testing.T) {
+	ctx := context.Background()
+	refused := fmt.Errorf("%w: B is not the launch data's", ErrFakeEnclaveBootRefused)
+	broken := errors.New("the software broke")
+	for _, boot := range []error{refused, broken} {
+		ended := make(chan *FakeEnclaveGuest, 1)
+		world := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{Boot: func(ctx context.Context, guest *FakeEnclaveGuest) error {
+			ended <- guest
+			return boot
+		}})
+		vm, err := world.adapter.CreateVm(ctx, world.spec(1, world.bootstrap(1), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(world.provider.Settings().BootDelay)
+		guest := <-ended
+		if boot == refused {
+			<-guest.Done()
+			if state, err := world.state(vm.VmId), world.provider.Failure(vm.VmId); state != computeservice.ComputeVmStopped || !errors.Is(err, refused) {
+				t.Fatalf("a refused boot left the VM %d: %v", state, err)
+			}
+		} else if state, err := world.state(vm.VmId), world.provider.Failure(vm.VmId); state != computeservice.ComputeVmRunning || err != nil {
+			t.Fatalf("software that broke left the VM %d: %v", state, err)
+		}
+		world.provider.Close()
+		if err := guest.BootErr(); !errors.Is(err, boot) {
+			t.Fatalf("the software's error is %v", err)
+		}
+	}
+}
+
+// Two providers at once, one of another slug than the reference provider's: each behind PROV's interface under its own
+// id, offering no inference, its VMs' evidence passing under its own entry of one policy and not under the other's.
+func TestFakeEnclaveProviderOfAnotherSlug(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{ProviderId: computeservice.ComputeProviderIdHippius, Form: FakeEnclaveFormLaunchData})
+	reference, err := NewFakeEnclaveProvider(&FakeEnclaveProviderArgs{Tee: world.tee, Seed: "enclave test reference"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reference.Close)
+	reference.ApplyPolicy(world.policy)
+	if world.adapter.Id() != computeservice.ComputeProviderIdHippius || reference.Provider().Id() != computeservice.ComputeProviderIdReference {
+		t.Fatalf("the providers are %s and %s", world.adapter.Id(), reference.Provider().Id())
+	}
+	if catalog, err := world.adapter.Catalog(ctx); err != nil || catalog.Provider != computeservice.ComputeProviderIdHippius || len(catalog.Shapes) != 3 {
+		t.Fatalf("the catalog %+v: %v", catalog, err)
+	}
+	if _, err := world.adapter.InstanceKeys(ctx, "a model"); !errors.Is(err, computeservice.ErrComputeNotOffered) {
+		t.Fatalf("an enclave provider's inference: %v", err)
+	}
+	if payment := world.adapter.Payment(); payment.Method != computeservice.ComputeProviderPaymentNone {
+		t.Fatalf("its payment %+v", payment)
+	}
+	bootstrap := world.bootstrap(1)
+	vm, _ := world.create(world.spec(1, bootstrap, nil))
+	nonce := testEnclaveNonce("one")
+	answer := world.evidence(vm.VmId, nonce)
+	expected := world.expected(nonce, bootstrap, answer.GetKeys())
+	pass, err := world.verify(answer.GetEvidence(), sidecar.AttestSchemeEnclave, expected)
+	if err != nil || pass.Result.GetProvider() != "hippius" {
+		t.Fatalf("its evidence under its own entry %+v: %v", pass, err)
+	}
+	world.adapter = reference.Provider()
+	_, err = world.verify(answer.GetEvidence(), sidecar.AttestSchemeEnclave, expected)
+	requireTeeRefusal(t, err, sidecar.AttestTeeCheckMeasurement, "")
 }
 
 // A test's own commands run on the setup session, with its report and run beside them.

@@ -8,8 +8,9 @@
 //
 //	api        the reference provider's API as PROV's reference adapter speaks it (computeservice.ComputeEnclaveSide):
 //	           the catalog of shapes, and per VM create, evidence, status and delete (EPC-5), Provider being
-//	           computeservice.NewReferenceProvider over it; and beside it what a provider's API offers that no adapter
-//	           call needs, start, stop and list, each VM's id, state, machine and time running
+//	           computeservice.NewReferenceProvider over it, or the same calls under another slug's id; and beside it what
+//	           a provider's API offers that no adapter call needs, start, stop and list, each VM's id, state, machine and
+//	           time running
 //	forms      EPC-1's four, one per provider (FakeEnclaveForm): URnetwork's image measured at launch; the provider's
 //	           image with SHA-256(B) as launch data (MRCONFIGID, HOST_DATA); the provider's image extending a register
 //	           with it (RTMR3, or an SVSM vTPM's PCR); and setup over SSH, with or without the installed key and the
@@ -22,12 +23,13 @@
 //	policy     ApplyPolicy lists the provider with its images' measurement profiles, so a device's policy passes its
 //	           evidence; FakeTeeEvidence.ApplyPolicy pins the roots
 //	failures   Hold keeps every VM at one of §11.6's states before running, until Release, whatever the clock says;
-//	           Lose takes a VM without a delete; Suspend suspends the account; FailNext fails a call and LoseNextAnswer
-//	           loses its answer; RewriteBootstrap and AddHostInput are a miner's acts on what the host hands the next
-//	           VMs; AllowLateAccess makes the provider's API give its customer a key, a console or a command into a
-//	           running guest, which a conforming provider refuses; a VM made on the same image for another key or
-//	           enclave is a genuine VM holding other keys, and SwapSetup answers one VM's setup address with another's,
-//	           Interpose with whatever a test dials; SetFaults gives a VM's evidence FakeTeeEvidence's negative vectors
+//	           Lose takes a VM without a delete; Suspend suspends the account, its VMs stopped with it where asked;
+//	           FailNext fails a call and LoseNextAnswer loses its answer; RewriteBootstrap and AddHostInput are a
+//	           miner's acts on what the host hands the next VMs; AllowLateAccess makes the provider's API give its
+//	           customer a key, a console or a command into a running guest, which a conforming provider refuses; a VM
+//	           made on the same image for another key or enclave is a genuine VM holding other keys, and SwapSetup
+//	           answers one VM's setup address with another's, Interpose with whatever a test dials; SetFaults gives a
+//	           VM's evidence FakeTeeEvidence's negative vectors
 //	placement  a statement the provider's own scheduler signs of where it put a VM, for the indexer role's Where row
 //	           (§11.10): no provider offers one and the design gives it no format, so the bytes are the fake's own
 //
@@ -118,6 +120,9 @@ type FakeEnclaveProviderSettings struct {
 	BootDelay time.Duration
 	// The longest a VM runs before the provider ends it, its customer not asked: non-positive for no bound, the default.
 	VmLifetime time.Duration
+	// The size of the payload of the one image version a provider takes where a test gives none, drawn from the seed: 4
+	// KiB.
+	PayloadByteCount int
 	// The machines VMs land on in turn where a test places none: three.
 	Machines []string
 	// The AMD family of the machines of an SEV-SNP provider: milan.
@@ -129,6 +134,8 @@ type FakeEnclaveProviderSettings struct {
 	// What binds such a guest's keys is the SVSM's own report, the report data its nonce (QD-1616, FakeVtpm.SvsmReport),
 	// once ENC-M14-07 recomputes it.
 	SvsmGuestVmpl uint32
+	// Under setup over SSH, the port of every VM's setup address where a test asks no other: 22, SSH's own.
+	SetupPort int
 	// The commands a setup session runs, until ENC-M14-18 names its own: the server-bound report's, its answer the
 	// report's bytes; and the payload's, which reads B, the payload and the secret s from its input.
 	SetupReportCommand string
@@ -168,10 +175,12 @@ func DefaultFakeEnclaveProviderSettings() *FakeEnclaveProviderSettings {
 		GammaNanoUsd:           1_000_000_000,
 		BootDelay:              20 * time.Second,
 		VmLifetime:             0,
+		PayloadByteCount:       4 * 1024,
 		Machines:               []string{"machine-1", "machine-2", "machine-3"},
 		SnpFamily:              sidecar.ComputePolicyAmdMilan,
 		LaunchPcr:              15,
 		SvsmGuestVmpl:          0,
+		SetupPort:              22,
 		SetupReportCommand:     "ur-enclave-setup-report",
 		SetupRunCommand:        "ur-enclave-setup-run",
 		SetupFrameMaxByteCount: 16 * 1024 * 1024,
@@ -196,7 +205,8 @@ func (self *FakeEnclaveImage) PayloadRootSha256() [sha256.Size]byte {
 
 // What runs in a VM in place of the guest's stand-in init: the real `ur` in enclave mode, in process. It is called on a
 // goroutine of the VM's once the VM has booted, its context ending when the VM stops, and it answers the provider's
-// evidence calls through guest.ServeEvidence. Its error is kept (FakeEnclaveGuest.BootErr).
+// evidence calls through guest.ServeEvidence. Its error is kept (FakeEnclaveGuest.BootErr), and one that wraps
+// ErrFakeEnclaveBootRefused powers the VM off, as the stand-in's refusal does (FakeEnclaveProvider.Failure).
 type FakeEnclaveBoot func(ctx context.Context, guest *FakeEnclaveGuest) error
 
 // What NewFakeEnclaveProvider builds on.
@@ -218,9 +228,9 @@ type FakeEnclaveProviderArgs struct {
 	// Under setup over SSH, whether the image measures the installed key and the enclave id into RTMR3 or a vTPM's PCR
 	// as well as binding them in its report.
 	MeasureSetupKeys bool
-	// Under setup over SSH, the port every VM's setup address is on; 0 takes 22.
+	// Under setup over SSH, the port every VM's setup address is on; 0 takes the settings'.
 	SetupPort int
-	// The image versions it takes; nil takes one, "computetest-1".
+	// The image versions it takes; nil takes one, "computetest-1", its payload drawn from the seed.
 	Images []*FakeEnclaveImage
 	// What runs in a VM; nil takes the guest's stand-in init.
 	Boot FakeEnclaveBoot
@@ -395,7 +405,7 @@ func NewFakeEnclaveProvider(args *FakeEnclaveProviderArgs) (*FakeEnclaveProvider
 		self.form = FakeEnclaveFormImage
 	}
 	if self.setupPort == 0 {
-		self.setupPort = 22
+		self.setupPort = settings.SetupPort
 	}
 	if self.setupExec == nil {
 		self.setupExec = self.defaultSetupExec
@@ -414,7 +424,7 @@ func NewFakeEnclaveProvider(args *FakeEnclaveProviderArgs) (*FakeEnclaveProvider
 	}
 	images := args.Images
 	if images == nil {
-		images = []*FakeEnclaveImage{{Version: "computetest-1", Payload: fakeBytes(self.seed, "enclave payload computetest-1", 4096)}}
+		images = []*FakeEnclaveImage{{Version: "computetest-1", Payload: fakeBytes(self.seed, "enclave payload computetest-1", settings.PayloadByteCount)}}
 	}
 	for _, image := range images {
 		if image == nil || image.Version == "" || len(image.Payload) == 0 || self.versionImages[image.Version] != nil {
@@ -466,9 +476,45 @@ func (self *FakeEnclaveProvider) Form() FakeEnclaveForm {
 	return self.form
 }
 
-// The provider behind PROV's interface: PROV's reference adapter over it.
+// The provider behind PROV's interface: PROV's reference adapter over it, or, for one of another slug, the same calls
+// under its own id, so a test holds two providers at once.
 func (self *FakeEnclaveProvider) Provider() computeservice.ComputeProvider {
-	return computeservice.NewReferenceProvider(self)
+	if self.providerId == computeservice.ComputeProviderIdReference {
+		return computeservice.NewReferenceProvider(self)
+	}
+	return &fakeEnclaveAdapter{ComputeProviderBase: computeservice.ComputeProviderBase{ProviderId: self.providerId}, enclave: self}
+}
+
+// A provider of another slug behind PROV's interface: its catalog and VM calls forwarded, every other call not offered,
+// as the reference adapter answers.
+type fakeEnclaveAdapter struct {
+	computeservice.ComputeProviderBase
+	enclave computeservice.ComputeEnclaveSide
+}
+
+// The provider's.
+func (self *fakeEnclaveAdapter) Catalog(ctx context.Context) (*computeservice.ComputeProviderCatalog, error) {
+	return self.enclave.Catalog(ctx)
+}
+
+// The provider's.
+func (self *fakeEnclaveAdapter) CreateVm(ctx context.Context, spec *computeservice.ComputeVmSpec) (*computeservice.ComputeVm, error) {
+	return self.enclave.CreateVm(ctx, spec)
+}
+
+// The provider's.
+func (self *fakeEnclaveAdapter) VmEvidence(ctx context.Context, vmId string, nonce []byte) (*computeservice.ComputeEvidence, error) {
+	return self.enclave.VmEvidence(ctx, vmId, nonce)
+}
+
+// The provider's.
+func (self *fakeEnclaveAdapter) VmStatus(ctx context.Context, vmId string) (*computeservice.ComputeVm, error) {
+	return self.enclave.VmStatus(ctx, vmId)
+}
+
+// The provider's.
+func (self *fakeEnclaveAdapter) DeleteVm(ctx context.Context, vmId string) error {
+	return self.enclave.DeleteVm(ctx, vmId)
 }
 
 // The image of version, nil for one it has none of.
@@ -1225,25 +1271,25 @@ func (self *FakeEnclaveProvider) Lose(vmId string) error {
 	return nil
 }
 
-// Suspends the account: every create and start answers ErrFakeEnclaveSuspended until Unsuspend, and, where stopRunning,
-// every VM running is stopped.
-func (self *FakeEnclaveProvider) Suspend(stopRunning bool) {
-	running := func() []*fakeEnclaveVm {
+// Suspends the account: every create and start answers ErrFakeEnclaveSuspended until Unsuspend, and, where stopVms,
+// every VM running or on its way is stopped.
+func (self *FakeEnclaveProvider) Suspend(stopVms bool) {
+	live := func() []*fakeEnclaveVm {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.suspended = true
-		running := []*fakeEnclaveVm{}
+		live := []*fakeEnclaveVm{}
 		for _, vmId := range self.vmIds {
-			if self.vms[vmId].state == computeservice.ComputeVmRunning {
-				running = append(running, self.vms[vmId])
+			if vm := self.vms[vmId]; vm.state == computeservice.ComputeVmRunning || vm.state == computeservice.ComputeVmCreating {
+				live = append(live, vm)
 			}
 		}
-		return running
+		return live
 	}()
-	if !stopRunning {
+	if !stopVms {
 		return
 	}
-	for _, vm := range running {
+	for _, vm := range live {
 		self.end(vm, computeservice.ComputeVmStopped)
 	}
 }

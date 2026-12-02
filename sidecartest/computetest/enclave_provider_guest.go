@@ -209,13 +209,18 @@ func (self *FakeEnclaveGuest) start() {
 	}
 }
 
-// Runs the test's software.
+// Runs the test's software, whose refusal powers the VM off.
 func (self *FakeEnclaveGuest) runBoot() {
 	self.provider.goRun(func() {
 		err := self.provider.boot(self.ctx, self)
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.bootErr = err
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.bootErr = err
+		}()
+		if errors.Is(err, ErrFakeEnclaveBootRefused) {
+			self.provider.fail(self, err)
+		}
 	})
 }
 
@@ -366,6 +371,15 @@ func (self *FakeEnclaveGuest) InstalledSshKeys() [][]byte {
 	return installed
 }
 
+// The enclave id the provider's channel installed beside the one-use key under setup over SSH, which its server's report
+// binds (§11.7); zero under the other forms, which install none.
+func (self *FakeEnclaveGuest) InstalledEnclaveId() sidecar.Id {
+	if self.provider.form != FakeEnclaveFormSetupSsh {
+		return sidecar.Id{}
+	}
+	return self.vm.spec.EnclaveId
+}
+
 // Removes an installed SSH key, in SSH's wire form.
 func (self *FakeEnclaveGuest) RemoveSshKey(wireKey []byte) {
 	self.stateLock.Lock()
@@ -425,8 +439,9 @@ func (self *FakeEnclaveGuest) takeLateAccess(kind FakeEnclaveLateAccessKind, dat
 	return self.measureInstalled()
 }
 
-// The event a measuring image extends its register with at each change of its installed keys: SHA-256 of the installed
-// keys' hash (AttestSshInstalledKeysSha256) and the enclave id, the fake's own reading, since §11.7 gives no bytes.
+// The event a measuring image extends its register with at each install of a key: SHA-256 of the hash of the keys
+// installed by then (AttestSshInstalledKeysSha256) and the enclave id, the fake's own reading, since §11.7 gives no
+// bytes. A removal extends nothing, so the register tells what was installed.
 func FakeEnclaveInstalledEvent(installed [][]byte, enclaveId sidecar.Id) ([sha256.Size]byte, error) {
 	installedSha256, err := sidecar.AttestSshInstalledKeysSha256(installed)
 	if err != nil {
