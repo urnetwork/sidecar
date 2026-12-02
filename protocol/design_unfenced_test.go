@@ -127,6 +127,9 @@ message AuthKeyBundle {
 }
 
 // sidecar/protocol/bridge/auth.proto
+// DESIGN-COMPUTE.md §11.4's claim of tag:enclave-<id> by its first admission, which the design names without bytes, as
+// question enc-m14-01-enclave-tag-atoms' answer (QD-1531) keeps it in rows, numbered in the order written (ENC-M14-03).
+message TagClaimRow { bytes tag_id = 1; bytes member_id = 2; bool admins = 3; bytes sidecar_id = 4; uint64 at = 5; }
 // §5.5's identity binding, as plan-CORE-binding-wire #1 numbers it.
 message SidecarIdentityBinding {
   bytes network_id = 1; bytes sidecar_id = 2; bytes client_id = 3; int64 generation = 4;
@@ -610,6 +613,56 @@ message ComputeBudgetRaiseAnswer {
   int64 expire_ms = 6; bool device_only = 7;
 }
 
+// sidecar/protocol/enclave.proto
+// DESIGN-COMPUTE.md §11.6's states, §11.7's bootstrap B, create, evidence answer and keys, step 7's bundle and the
+// setup statement, §11.11's causes and Appendix D's EVIDENCE call, which §11 writes as field lists without numbers or
+// names without bytes: compute-plan-enc-readings' answer (QD-1243), numbered in the order written (ENC-M14-01); the
+// role's and cause's numbers are record.proto's EnclaveEntryBody's.
+enum EnclaveRole { ENCLAVE_ROLE_UNSPECIFIED = 0; ENCLAVE_ROLE_AGENTS = 1; ENCLAVE_ROLE_INDEXER = 2; }
+enum EnclaveState {
+  ENCLAVE_STATE_UNSPECIFIED = 0; ENCLAVE_STATE_REQUESTED = 1; ENCLAVE_STATE_CREATING = 2; ENCLAVE_STATE_ATTESTING = 3;
+  ENCLAVE_STATE_PROVISIONED = 4; ENCLAVE_STATE_JOINING = 5; ENCLAVE_STATE_RUNNING = 6; ENCLAVE_STATE_STOPPING = 7;
+  ENCLAVE_STATE_STOPPED = 8; ENCLAVE_STATE_DELETING = 9; ENCLAVE_STATE_DELETED = 10; ENCLAVE_STATE_FAILED = 11;
+}
+enum EnclaveStopCause {
+  ENCLAVE_STOP_CAUSE_UNSPECIFIED = 0; ENCLAVE_STOP_CAUSE_PERSON = 1; ENCLAVE_STOP_CAUSE_RUN = 2;
+  ENCLAVE_STOP_CAUSE_BALANCE = 3; ENCLAVE_STOP_CAUSE_LOSS = 4; ENCLAVE_STOP_CAUSE_KEEPER = 5; ENCLAVE_STOP_CAUSE_AGE = 6;
+}
+message EnclaveBootstrap {
+  bytes enclave_id = 1; uint64 incarnation = 2; bytes network_id = 3; EnclaveRole role = 4; string image_version = 5;
+  bytes payload_root_sha256 = 6; string broker_url = 7; bytes sidecar_id = 8;
+}
+message EnclaveCreateRequest {
+  string shape = 1; repeated string provider_preference = 2; EnclaveRole role = 3; bytes bootstrap = 4;
+  bytes bootstrap_sha256 = 5; repeated bytes decisions = 6; bytes action = 7;
+}
+message EnclaveView {
+  bytes enclave_id = 1; uint64 incarnation = 2; EnclaveState state = 3; int64 state_ms = 4; string shape = 5;
+  string provider = 6; string label = 7; uint64 price_per_hour = 8; EnclaveRole role = 9; bytes bootstrap_sha256 = 10;
+  bool unreachable = 11; string failure = 12; string setup_host = 13; uint32 setup_port = 14; int64 created_ms = 15;
+}
+message EnclavePublicKeys {
+  bytes provisioning_public_key = 1; bytes ssh_host_public_key = 2; bytes identity_public_key = 3;
+  bytes client_public_key = 4; bytes reader_public_key = 5;
+}
+message EnclaveEvidenceAnswer {
+  bytes evidence = 1; repeated bytes gpu_evidence = 2; EnclavePublicKeys keys = 3; Signed setup_statement = 4;
+  bytes event_log = 5;
+}
+message EnclaveProvisionBundle {
+  string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
+  bytes sidecar_id = 6;
+}
+message EnclaveSetupStatement {
+  bytes enclave_id = 1; uint64 incarnation = 2; bytes bootstrap_sha256 = 3; bytes payload_root_sha256 = 4;
+  bytes keys_sha256 = 5; bytes evidence_sha256 = 6; bytes ssh_keys_sha256 = 7;
+}
+message EnclaveEvidenceRequest { bytes nonce = 1; }
+message EnclaveEvidenceResult {
+  EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
+  bool harness_serving = 5; bool cards_taken_over = 6;
+}
+
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:
 // GET compute/v1/catalog's deterministic protobuf answer by compute-plan-infer-wire-format's answer (QD-1246), kept per
@@ -882,6 +935,14 @@ var testFenceAdditions = []struct {
 	field    testFenceField
 	question string
 }{
+	// DESIGN-COMPUTE.md §11.10's IndexerSet naming an enclave, and the row that keeps its designation and the time its
+	// Team's reception counts from (ENC-M14-03; compute-plan-enc-readings, QD-1243), past the owner's store at 6 and 7
+	// (QD-1551)
+	{message: "IndexerSet", field: testFenceField{name: "enclave_id", number: 7, typeName: "bytes"}, question: "storage-plan-indexerset-field-numbers"},
+	{message: "IndexerRow", field: testFenceField{name: "enclave_id", number: 8, typeName: "bytes"}, question: "storage-plan-indexerset-field-numbers"},
+	{message: "IndexerRow", field: testFenceField{name: "time_ms", number: 9, typeName: "int64"}, question: "storage-plan-indexerset-field-numbers"},
+	// DESIGN-COMPUTE.md §11.4's claimed tag:enclave-<id>, kept in rows (ENC-M14-03)
+	{message: "ProjectionRows", field: testFenceField{name: "tag_claims", number: 11, typeName: "TagClaimRow", repeated: true}, question: "enc-m14-01-enclave-tag-atoms"},
 	// a publish's sign-in fields (owner decisions 811, 812), on its folded rule and its action, the action's at version 6
 	{message: "AclRule", field: testFenceField{name: "open_routes", number: 13, typeName: "bool"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 	{message: "AclRule", field: testFenceField{name: "visitor_pays", number: 14, typeName: "AclVisitorPays"}, question: "tls-signin-plan-wire-numbers (QD-1510)"},
@@ -928,6 +989,8 @@ type testFenceValueAddition struct {
 // that holds its answer. Each joins the fence it extends, as testFenceAdditions' fields do, and one the design comes
 // to write fails until its line here leaves.
 var testFenceValueAdditions = []testFenceValueAddition{
+	// DESIGN-COMPUTE.md §12.5's and §11.7's own ssh key of a sidecar, registered by itself (ENC-M14-03)
+	{enum: "KeyPurpose", name: "KEY_PURPOSE_SSH", number: 3, question: "compute-plan-enc-readings"},
 	// owner decision 811's two audiences
 	{enum: "AclAudience", name: "ACL_AUDIENCE_ACCOUNTS", number: 5, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 	{enum: "AclAudience", name: "ACL_AUDIENCE_INVITED", number: 6, question: "tls-signin-plan-wire-numbers (QD-1510)"},

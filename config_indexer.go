@@ -52,10 +52,12 @@ func init() {
 	})
 }
 
-// A designation's key: its subject and scope.
+// A designation's key: its subject and scope, or for an enclave's (DESIGN-COMPUTE §11.10) the enclave, its sidecarId
+// zero.
 type configIndexerKey struct {
 	sidecarId Id
 	scope     protocol.IndexerScope
+	enclaveId Id
 }
 
 // An IndexerSet: a known scope; a subject this state admits and has not revoked, neither ephemeral nor read_only, at
@@ -63,6 +65,9 @@ type configIndexerKey struct {
 // designate at that scope, or the subject itself retiring.
 func configCheckIndexerSet(state *ConfigState, statement *configStatement) error {
 	designation := statement.body.(*protocol.IndexerSet)
+	if len(designation.GetEnclaveId()) != 0 {
+		return configCheckEnclaveIndexerSet(state, statement)
+	}
 	subjectId, err := IdFromBytes(designation.GetSidecarId())
 	if err != nil {
 		return fmt.Errorf("%w: a sidecar_id of %d bytes", ErrConfigRule, len(designation.GetSidecarId()))
@@ -110,6 +115,9 @@ func configCheckIndexerSet(state *ConfigState, statement *configStatement) error
 // An IndexerSet's effect: the designation for (sidecar_id, scope) is this one, or none once it retires.
 func configApplyIndexerSet(next *configStateBuilder, statement *configStatement) error {
 	designation := statement.body.(*protocol.IndexerSet)
+	if len(designation.GetEnclaveId()) != 0 {
+		return configApplyEnclaveIndexerSet(next, statement)
+	}
 	subjectId, err := IdFromBytes(designation.GetSidecarId())
 	if err != nil || len(statement.signers) == 0 {
 		return fmt.Errorf("%w: a designation of no sidecar", ErrConfigRule)
@@ -235,7 +243,10 @@ func (self *ConfigState) indexerKeys() []configIndexerKey {
 		if c := a.sidecarId.Cmp(b.sidecarId); c != 0 {
 			return c
 		}
-		return cmp.Compare(a.scope, b.scope)
+		if c := cmp.Compare(a.scope, b.scope); c != 0 {
+			return c
+		}
+		return a.enclaveId.Cmp(b.enclaveId)
 	})
 	return keys
 }
@@ -256,6 +267,8 @@ func configCheckSponsorSet(state *ConfigState, statement *configStatement) error
 	switch {
 	case row == nil || row.GetRevokedAt() != 0 || len(row.GetTagIds()) == 0:
 		return fmt.Errorf("%w: a sponsor names only an admitted tagged sidecar", ErrConfigRule)
+	case configCheckEnclaveSponsorSet(row) != nil:
+		return configCheckEnclaveSponsorSet(row)
 	case state.members[sponsorId] == nil:
 		return fmt.Errorf("%w: a sponsor that is no member", ErrConfigRule)
 	case len(statement.signers) != 1:
