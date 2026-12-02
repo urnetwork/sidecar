@@ -133,6 +133,13 @@ func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal
 			}
 			return component.ListedSet().DiscoveryEntries()
 		},
+		// the listeners read this one hide set too (DESIGN-COMPUTE §26.6, D-LSTN-12): each change builds their list
+		// again, a hide's write at once, and the set's first read lets them write at all (cmd_listeners_wire.go)
+		HidesChanged: func(hidden bool) {
+			if component, err := running.Listeners(); err == nil {
+				component.HideSetChanged(hidden)
+			}
+		},
 		Gatherer:    gatherer,
 		Viewing:     self.viewing.Load,
 		OnView:      self.onView,

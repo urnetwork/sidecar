@@ -73,3 +73,25 @@ func TestTlsEdgeLeaseNoQuotaRefuses(t *testing.T) {
 		t.Fatalf("%v failed setups counted", got)
 	}
 }
+
+// A visitor whose network is the listening one binds through the lease its network's connections already share:
+// one Quota.Lease for the network, as listener and as payer both (§20.6's one lease per process and network).
+func TestTlsEdgeLeaseOneForANetworkAsListenerAndVisitor(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	claims.NetworkId = world.networkId
+	world.mustBind(t, visitor, claims)
+	world.roundTrip(t, visitor, 64)
+	if got := world.quota.leaseCount.Load(); got != 1 {
+		t.Fatalf("%d leases asked for one network", got)
+	}
+	if listening, _ := world.usedBytes(t); listening != int64(visitor.helloLength+64) {
+		t.Fatalf("the network paid %d", listening)
+	}
+	world.closeClean(t, visitor, 1)
+	records := world.flushedRecords(t)
+	if len(records) != 1 || records[0].payerNetworkId != world.networkId || records[0].boundByteCount != 64 {
+		t.Fatalf("the records are %+v", records)
+	}
+}

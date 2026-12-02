@@ -54,6 +54,10 @@ type TlsEdgeStoreSuiteHooks struct {
 	LiftSuspension func(ctx context.Context, networkId sidecar.Id, host string) error
 	// networkId's tls_connection_record rows ending at or after since, in any order.
 	ReadRecords func(ctx context.Context, networkId sidecar.Id, since time.Time) ([]*tlsedgeservice.TlsConnectionRecord, error)
+	// Whether the store keeps a record's GrantId, PayerNetworkId and BoundByteCount, tls-3's charge columns (§13.6,
+	// §13.7; owner decisions 812 and 813), and ReadRecords reads them back: until a store's table has them, its
+	// test leaves this false and the case that holds them is skipped, as for a hook not given.
+	RecordsKeepCharge bool
 	// The time a record written now may carry: near the store's clock, since a store refuses a record of
 	// an hour already retired or far ahead. Nil takes the real clock.
 	Now func() time.Time
@@ -73,17 +77,18 @@ func RunTlsEdgeStoreSuite(t testing.TB, store tlsedgeservice.TlsEdgeStore, hooks
 		hooks = &TlsEdgeStoreSuiteHooks{}
 	}
 	given := map[string]bool{
-		"AddLabel":         hooks.AddLabel != nil,
-		"AddAlias":         hooks.AddAlias != nil,
-		"AddCustomHost":    hooks.AddCustomHost != nil,
-		"RemoveCustomHost": hooks.RemoveCustomHost != nil,
-		"WithdrawNetwork":  hooks.WithdrawNetwork != nil,
-		"SuspendZone":      hooks.SuspendZone != nil,
-		"SuspendHost":      hooks.SuspendHost != nil,
-		"Restore":          hooks.Restore != nil,
-		"SetSuspension":    hooks.SetSuspension != nil,
-		"LiftSuspension":   hooks.LiftSuspension != nil,
-		"ReadRecords":      hooks.ReadRecords != nil,
+		"AddLabel":          hooks.AddLabel != nil,
+		"AddAlias":          hooks.AddAlias != nil,
+		"AddCustomHost":     hooks.AddCustomHost != nil,
+		"RemoveCustomHost":  hooks.RemoveCustomHost != nil,
+		"WithdrawNetwork":   hooks.WithdrawNetwork != nil,
+		"SuspendZone":       hooks.SuspendZone != nil,
+		"SuspendHost":       hooks.SuspendHost != nil,
+		"Restore":           hooks.Restore != nil,
+		"SetSuspension":     hooks.SetSuspension != nil,
+		"LiftSuspension":    hooks.LiftSuspension != nil,
+		"ReadRecords":       hooks.ReadRecords != nil,
+		"RecordsKeepCharge": hooks.RecordsKeepCharge,
 	}
 	for _, suiteCase := range tlsEdgeSuiteCases() {
 		missing := []string{}
@@ -120,6 +125,7 @@ func tlsEdgeSuiteCases() []tlsEdgeSuiteCase {
 		{name: "a kill row reads back field for field until lifted", needs: []string{"SetSuspension", "LiftSuspension"}, run: caseTlsEdgeKillRows},
 		{name: "a batch of records lands as given", needs: []string{"ReadRecords"}, run: caseTlsEdgeRecordsLand},
 		{name: "an empty batch answers and stores nothing", needs: []string{"ReadRecords"}, run: caseTlsEdgeEmptyBatch},
+		{name: "a bound connection's record keeps its grant, payer and bound bytes", needs: []string{"ReadRecords", "RecordsKeepCharge"}, run: caseTlsEdgeRecordsKeepCharge},
 	}
 }
 
@@ -574,4 +580,56 @@ func caseTlsEdgeEmptyBatch(ctx context.Context, store tlsedgeservice.TlsEdgeStor
 		return err
 	}
 	return store.InsertConnectionRecords(ctx, nil)
+}
+
+// tls-3's payer: a connection a visitor's grant bound keeps the grant, the visitor's network and the bytes it paid
+// for, and one never bound reads back with none of the three.
+func caseTlsEdgeRecordsKeepCharge(ctx context.Context, store tlsedgeservice.TlsEdgeStore, hooks *TlsEdgeStoreSuiteHooks) error {
+	networkId := sidecar.NewId()
+	now := tlsEdgeSuiteNow(hooks).Truncate(time.Microsecond)
+	since := now.Add(-time.Minute)
+	visitorHash := make([]byte, 16)
+	rand.Read(visitorHash)
+	bound := &tlsedgeservice.TlsConnectionRecord{
+		ConnectionId:   sidecar.NewId(),
+		NetworkId:      networkId,
+		Host:           "blog",
+		StartTime:      now.Add(-3 * time.Second),
+		EndTime:        now.Add(-time.Second),
+		ByteCount:      5000,
+		VisitorHash:    visitorHash,
+		GrantId:        sidecar.NewId(),
+		PayerNetworkId: sidecar.NewId(),
+		BoundByteCount: 4200,
+	}
+	unbound := &tlsedgeservice.TlsConnectionRecord{
+		ConnectionId: sidecar.NewId(),
+		NetworkId:    networkId,
+		Host:         "shop",
+		StartTime:    now.Add(-2 * time.Second),
+		EndTime:      now.Add(-time.Second),
+		ByteCount:    900,
+		VisitorHash:  visitorHash,
+	}
+	if err := store.InsertConnectionRecords(ctx, []*tlsedgeservice.TlsConnectionRecord{bound, unbound}); err != nil {
+		return err
+	}
+	read, err := hooks.ReadRecords(ctx, networkId, since)
+	if err != nil {
+		return err
+	}
+	if len(read) != 2 {
+		return fmt.Errorf("%d records read back, 2 written", len(read))
+	}
+	for _, record := range []*tlsedgeservice.TlsConnectionRecord{bound, unbound} {
+		found := slices.ContainsFunc(read, func(readRecord *tlsedgeservice.TlsConnectionRecord) bool {
+			return readRecord.ConnectionId == record.ConnectionId && readRecord.ByteCount == record.ByteCount &&
+				readRecord.GrantId == record.GrantId && readRecord.PayerNetworkId == record.PayerNetworkId &&
+				readRecord.BoundByteCount == record.BoundByteCount
+		})
+		if !found {
+			return fmt.Errorf("the record for %q did not keep its grant, payer and bound bytes", record.Host)
+		}
+	}
+	return nil
 }

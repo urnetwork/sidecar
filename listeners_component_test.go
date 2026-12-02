@@ -140,6 +140,12 @@ func TestListenersComponentTaggedWaitsForTheNetworksAcknowledgment(t *testing.T)
 	}
 	world.acks.set(sidecar.ListenersAck{Network: true, Stands: true})
 	world.reread()
+	// a dump at once, which the next write lists from however late the poller's first dump ran, or was cut, under load
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := world.component.DumpNow(ctx); err != nil {
+		t.Fatal(err)
+	}
 	world.advanceTo(start.Add(world.settings.PublishDelay + world.settings.PublishMinInterval))
 	published := world.expect("write")
 	if published.file.GetWithheld() != protocol.ListenersWithheld_LISTENERS_WITHHELD_UNSPECIFIED || !slices.Equal(testListenersFilePorts(published.file), []uint32{8080}) {
