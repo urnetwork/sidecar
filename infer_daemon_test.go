@@ -159,12 +159,48 @@ func TestDaemonInferRunAnswersARefusal(t *testing.T) {
 	}
 }
 
-// The pulls of a daemon over world's model for an Android phone.
+// The pulls of a daemon over world's model for an Android phone, in a context the test's cleanup ends. The cleanup
+// then waits for every pull to end, so none still writes under the test's directories when they are removed; it runs
+// before the servers close and the directories go, which were set up first.
 func newTestDaemonInferPulls(t *testing.T, world *testInferDownloadWorld) *InferPulls {
 	t.Helper()
 	device := testInferDevice("android/arm64", InferDeviceClassPhone, 8, false)
 	pull, _ := newTestInferPull(t, world, testInferPullManifest(world, nil), device, false)
-	return NewInferPulls(context.Background(), pull.Pull, world.settings)
+	ctx, cancel := context.WithCancel(context.Background())
+	pulls := NewInferPulls(ctx, pull.Pull, world.settings)
+	t.Cleanup(func() {
+		cancel()
+		testInferPullsWaitEnded(pulls)
+	})
+	return pulls
+}
+
+// Waits on each state's changed channel until every pull pulls holds has ended, answering none of them. A state ends
+// only once its pull has returned, and one is forgotten only after it ended, so nothing of a pull writes after this.
+func testInferPullsWaitEnded(pulls *InferPulls) {
+	for {
+		changed := func() chan struct{} {
+			pulls.stateLock.Lock()
+			defer pulls.stateLock.Unlock()
+			for _, state := range pulls.nameStates {
+				if !state.status.Ended() {
+					return state.changed
+				}
+			}
+			return nil
+		}()
+		if changed == nil {
+			return
+		}
+		<-changed
+	}
+}
+
+// How many pulls' states pulls keeps.
+func testInferPullsStateCount(pulls *InferPulls) int {
+	pulls.stateLock.Lock()
+	defer pulls.stateLock.Unlock()
+	return len(pulls.nameStates)
 }
 
 // A call that follows a pull, its notifications kept.
@@ -186,7 +222,7 @@ func (self *testInferDaemonFollower) call() *DaemonCall {
 }
 
 // A followed pull streams its progress by chunks and answers done once it ends; its state is answered once, so the
-// daemon keeps none after.
+// daemon keeps none after, and a call after it starts a pull again, which for the whole model ends asking nothing.
 func TestDaemonModelsPullFollowsAndAnswersOnce(t *testing.T) {
 	world := newTestInferDownloadWorld(t, 3*4096+5, 4096)
 	world.settings.ModelChunkFetchConcurrency = 1
@@ -208,13 +244,25 @@ func TestDaemonModelsPullFollowsAndAnswersOnce(t *testing.T) {
 	if !slices.IsSorted(done) || len(done) == 0 {
 		t.Errorf("chunks done heard %v", done)
 	}
-	if len(pulls.nameStates) != 0 {
-		t.Errorf("an answered pull kept %d states", len(pulls.nameStates))
+	if count := testInferPullsStateCount(pulls); count != 0 {
+		t.Errorf("an answered pull kept %d states", count)
 	}
-	// the model is whole: an unfollowed call joins a new pull, which ends at once
+	// the model is whole: an unfollowed call starts a new pull, running, and following it sees it end done, asking
+	// the api nothing; the test returns only once that pull has ended
+	requestCount := world.requestCount()
 	reply, err = daemonModelsPull(context.Background(), pulls, &DaemonCall{}, &DaemonModelsPullParams{Name: "local-test-model-off"})
-	if err != nil || (reply.State != DaemonModelsPullRunning && reply.State != DaemonModelsPullDone) {
+	if err != nil || reply.State != DaemonModelsPullRunning {
 		t.Errorf("an unfollowed pull answered %+v, %v", reply, err)
+	}
+	reply, err = daemonModelsPull(context.Background(), pulls, (&testInferDaemonFollower{}).call(), &DaemonModelsPullParams{Name: "local-test-model-off", Follow: true})
+	if err != nil || reply.State != DaemonModelsPullDone || reply.Error != nil {
+		t.Fatalf("the whole model's pull answered %+v, %v", reply, err)
+	}
+	if count := world.requestCount(); count != requestCount {
+		t.Errorf("the whole model's pull asked %d requests", count-requestCount)
+	}
+	if count := testInferPullsStateCount(pulls); count != 0 {
+		t.Errorf("the answered pulls kept %d states", count)
 	}
 }
 
