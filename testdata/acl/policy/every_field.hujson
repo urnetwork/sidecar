@@ -9,7 +9,7 @@
     "group:nobody-yet": [],
   },
   "tagOwners": {
-    "tag:recurd": ["group:eng", "autogroup:admin", "dana@acme.example", "user:mei@acme.example"],
+    "tag:sidecar": ["group:eng", "autogroup:admin", "dana@acme.example", "user:mei@acme.example"],
     "tag:nobody-applies": [],
   },
   "hosts": {
@@ -21,10 +21,10 @@
   "grants": [
     {
       "id": "rule-one", // member-chosen text, kept on devices
-      "src": ["user:dana@acme.example", "group:eng", "tag:recurd", "autogroup:member", "autogroup:public", "autogroup:ephemeral",
+      "src": ["user:dana@acme.example", "group:eng", "tag:sidecar", "autogroup:member", "autogroup:public", "autogroup:ephemeral",
               "sidecar:0190ee54-3a3e-7a1a-8d2f-0123456789ab", "client:0190ee543a3e7a1a8d2f0123456789ac",
               "role:reviewer", "principal:urn:synthetic:worker", "network:partner-y", "network:*"],
-      "dst": ["tag:recurd", "autogroup:self", "autogroup:internet", "network:partner-y", "*"],
+      "dst": ["tag:sidecar", "autogroup:self", "autogroup:internet", "network:partner-y", "*"],
       "allow": ["dial", "route"],
       "ip": ["tcp:443", "udp:53", "tcp:8000-8100", "22", "6000-6010", "udp:*", "icmp:*", "*"],
       "expires": "2026-12-31T00:00:00Z",
@@ -34,20 +34,20 @@
       "src": ["autogroup:member"],
       "dst": ["ip:192.0.2.0/24", "ip:2001:db8::/32", "ip:office", "ip:lab-v6"],
       "allow": ["route"],
-      "via": ["tag:recurd", "sidecar:0190ee54-3a3e-7a1a-8d2f-0123456789ab", "autogroup:self"],
+      "via": ["tag:sidecar", "sidecar:0190ee54-3a3e-7a1a-8d2f-0123456789ab", "autogroup:self"],
     },
     {
-      "src": ["tag:recurd"],
+      "src": ["tag:sidecar"],
       "dst": ["sock:db", "sock:db/primary", "sock:Tls/443/Blog", "sock:tls/*", "sock:tls/443/*-preview", "sock:*", "sock:@/x"],
       "allow": ["dial", "listen"],
     },
     {
-      "src": ["tag:recurd"],
+      "src": ["tag:sidecar"],
       "dst": ["evs:repo-x", "evs:repo_y", "evs:repo-*", "evs:*", "evs:0190ee54-3a3e-7a1a-8d2f-0123456789ad"],
       "allow": ["read", "write", "admin", "deposit"],
     },
     {
-      "src": ["tag:recurd"],
+      "src": ["tag:sidecar"],
       "dst": ["dns:@", "dns:blog", "dns:*-preview", "dns:*", "dns:blog.team", "dns:*.team"],
       "allow": ["publish", "admin"],
       "sock": "sock:tls/443/blog",
@@ -56,10 +56,10 @@
       "link_spki_sha256": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
       "expires": "2026-12-31T01:00:00.5+01:00",
     },
-    { "src": ["tag:recurd"], "dst": ["dns:blog"], "allow": ["publish"], "audience": "members", "app_mode": "http" },
-    { "src": ["tag:recurd"], "dst": ["dns:blog"], "allow": ["publish"], "audience": "members-device" },
-    { "src": ["tag:recurd"], "dst": ["dns:blog"], "allow": ["publish"], "audience": "public" },
-    { "src": ["tag:recurd"], "dst": ["mail:agent.one", "mail:agent-*", "mail:*"], "allow": ["send", "listen"] },
+    { "src": ["tag:sidecar"], "dst": ["dns:blog"], "allow": ["publish"], "audience": "members", "app_mode": "http" },
+    { "src": ["tag:sidecar"], "dst": ["dns:blog"], "allow": ["publish"], "audience": "members-device" },
+    { "src": ["tag:sidecar"], "dst": ["dns:blog"], "allow": ["publish"], "audience": "public" },
+    { "src": ["tag:sidecar"], "dst": ["mail:agent.one", "mail:agent-*", "mail:*"], "allow": ["send", "listen"] },
     { "src": ["autogroup:member"], "dst": ["*"], "allow": ["*", "dial"] },
   ],
   "requests": [
@@ -80,8 +80,8 @@
   "audit": { "reader": "tag:audit", "repos": ["kind:team_record", "kind:vault", "kind:mailbox", "evs:repo-x",
                                               "evs:0190ee54-3a3e-7a1a-8d2f-0123456789ad"] },
   "tests": [
-    { "src": "dana@acme.example", "accept": ["sock:db#dial", "tag:recurd#dial:tcp:443"], "deny": ["evs:secrets#read"] },
-    { "src": "tag:recurd", "accept": ["ip:office#route:443", "mail:agent.one#send"] },
+    { "src": "dana@acme.example", "accept": ["sock:db#dial", "tag:sidecar#dial:tcp:443"], "deny": ["evs:secrets#read"] },
+    { "src": "tag:sidecar", "accept": ["ip:office#route:443", "mail:agent.one#send"] },
     { "src": "user:mei@acme.example", "deny": ["ip:192.0.2.0/24#route", "*#dial:udp:53"] },
   ],
   "expiresDefault": "2h",

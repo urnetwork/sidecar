@@ -39,7 +39,7 @@ A reading appears in every row whose section it amends, and is written once, bel
 | §16 Policy, budgets and approvals | QD-1263, QD-1264; QD-1389 to QD-1392, QD-1433, QD-1436 and QD-1441, the build's | QD-1417 |
 | §17 Abuse, safety and legal process | QD-1438 and QD-1439, the build's | QD-1382 |
 | §19 Phasing and milestones | QD-1274, QD-1275; QD-1439, the build's | QD-1233, QD-1255 |
-| §20 The recURd skill | QD-1351 to QD-1355; QD-1433 to QD-1435, the build's | QD-1378, QD-1380 |
+| §20 The sidecar skill | QD-1351 to QD-1355; QD-1433 to QD-1435, the build's | QD-1378, QD-1380 |
 | §21 Web search | QD-1356 to QD-1363; QD-1452 and QD-1453, the build's | QD-1246, QD-1374, QD-1377, QD-1382, QD-1383, amended by QD-1453 |
 | §22 Web fetch | QD-1299 to QD-1303 | |
 | §23 Mail and calendar for agents | QD-1335 to QD-1343 | QD-1235, QD-1236 |
@@ -547,7 +547,7 @@ Its platform only: the image, the measurement pipeline, the CPU verifier and the
 
 Builds: nothing yet; it shapes M11's entry. Question: `compute-plan-q-cphase-3-m14-start-before-provider-commits.md`.
 
-## §20 The recURd skill: agent names, status, and inboxes
+## §20 The sidecar skill: agent names, status, and inboxes
 
 ### QD-1351 (Q-SKILL-1): Are names unique per member or per network?
 *§20.13. In Appendix G.2's open list, blocking M11's entry. The design's answer, (a).*
@@ -1037,7 +1037,7 @@ Builds: the support skill's client (support-skill: support_client.go, approval_c
 ### QD-1431: Which MessageType and message carry the `support` push hint's {product, entry, seq}?
 *§28.9 (the support topic's hint) and Appendix D's rows for DESIGN.md §6.8's registry and §6.11's `MessageType`. A question the build raised (support-push-topic), answered by the owner on 2026-11-26, one at a time. Option 1, the recommendation, as built.*
 
-The support push hint's `{product, entry, seq}` rides `SUPPORT_HINT` = 0x1801 in DESIGN.md §6.11's `MessageType`, the first value under §16's service byte, at which no `MessageType` stood, as `message SupportHint { string product = 1; string entry = 2; uint32 seq = 3; }` in a new protocol/support.proto, numbered in the order §28.9 writes the fields, as the run's rule for unnumbered field lists has them (QD-451, QD-463). The file stays off the ios_extension leg, since nothing of support runs in a VPN component (DESIGN.md's owner decision 197). The device takes the product, a hint on recURd's thread asking nothing of the apps' client, and reads the conversation from the service, a hint being a prompt. Why: it is the catalog's own shape for a hint with bytes, keeps §28.9's fields and DESIGN.md §2.8's support-2 exact, and takes a free service byte with no withdrawn history (0x1C01 to 0x1C04 were CO-47's withdrawn INFER rows); a JSON body would break DESIGN.md §6.11's codec convention, and no bytes would drop §28.9's fields and leave a device unable to tell recURd's thread's hints from the app's. DESIGN.md carries it since its fifteenth fold (track dr23-late-fold): §6.8's registry takes `support`, a clock raised past the stored value and a wake class beside `mail`, `team`, `evs` and `core`, with the sentence after it; §6.11's fence `SUPPORT_HINT`, and the paragraph after it the hint's bytes; §18.7 the class in its enqueue step, its payload's `t` and the app's `Support().Wake`; §2.8's api-6 the class, metadata_list.yml v73; and Appendix D a `SupportHint` row.
+The support push hint's `{product, entry, seq}` rides `SUPPORT_HINT` = 0x1801 in DESIGN.md §6.11's `MessageType`, the first value under §16's service byte, at which no `MessageType` stood, as `message SupportHint { string product = 1; string entry = 2; uint32 seq = 3; }` in a new protocol/support.proto, numbered in the order §28.9 writes the fields, as the run's rule for unnumbered field lists has them (QD-451, QD-463). The file stays off the ios_extension leg, since nothing of support runs in a VPN component (DESIGN.md's owner decision 197). The device takes the product, a hint on the sidecar product's thread asking nothing of the apps' client, and reads the conversation from the service, a hint being a prompt. Why: it is the catalog's own shape for a hint with bytes, keeps §28.9's fields and DESIGN.md §2.8's support-2 exact, and takes a free service byte with no withdrawn history (0x1C01 to 0x1C04 were CO-47's withdrawn INFER rows); a JSON body would break DESIGN.md §6.11's codec convention, and no bytes would drop §28.9's fields and leave a device unable to tell the sidecar product's thread's hints from the app's. DESIGN.md carries it since its fifteenth fold (track dr23-late-fold): §6.8's registry takes `support`, a clock raised past the stored value and a wake class beside `mail`, `team`, `evs` and `core`, with the sentence after it; §6.11's fence `SUPPORT_HINT`, and the paragraph after it the hint's bytes; §18.7 the class in its enqueue step, its payload's `t` and the app's `Support().Wake`; §2.8's api-6 the class, metadata_list.yml v73; and Appendix D a `SupportHint` row.
 
 Builds: the support push topic (support-push-topic: sidecar 1a3d1bc5, 9b608399 and e86eff07, sdk 90d90d06), already built, dark with the rest of the skill until its switch turns on; the feedback service's side, which hints the topic through `Push.HintSidecars`, is FB's. Question: `support-push-topic-hint-bytes.md`.
 

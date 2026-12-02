@@ -187,7 +187,7 @@ func TestCompileGrant1RoutesAMemberThroughItsOwnDevicesRoutes(t *testing.T) {
 	homeId := net.approvedRouteInForce(net.peer, net.member, "home", homePrefix)
 	net.approvedRouteInForce(net.other, net.other.memberId, "away", awayPrefix)
 	net.approvedRouteInForce(net.peer, net.member, "home exit", nil)
-	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, string(AclTeamStartDocument()), map[string]Id{"recurd": testConfigId("tag recurd")})
+	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, string(AclTeamStartDocument()), map[string]Id{"sidecar": testConfigId("tag sidecar")})
 	grant1 := policy.grantId(0)
 	if local := policy.local.Rule(grant1.Bytes()); local == nil || len(local.Cidrs) != 0 {
 		t.Fatalf("grant 1's local detail: %+v", local)
@@ -420,7 +420,7 @@ func TestCompileGrant1ReachesARemappedRouteByItsExposedPrefix(t *testing.T) {
 	if rule := net.ledgerOf(net.log).Rule(ruleId); rule == nil || !rule.Active() || rule.ApprovalId == (Id{}) {
 		t.Fatalf("the remapped route: %+v", rule)
 	}
-	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, string(AclTeamStartDocument()), map[string]Id{"recurd": testConfigId("tag recurd")})
+	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, string(AclTeamStartDocument()), map[string]Id{"sidecar": testConfigId("tag sidecar")})
 
 	_, rules := testBridgeCompile(t, net.policyView(policy), net.local())
 	if entry := testBridgeCompileEntry(rules, exposedPrefix); entry == nil || len(entry.GetLinks()) != 1 || Id(entry.GetLinks()[0].GetTargetSidecarId()) != net.peer.sidecarId {
@@ -446,7 +446,7 @@ func TestAllowRouteAnswersByTheRoutesTheCompileHoldsInForce(t *testing.T) {
 	net.approvedRouteInForce(net.peer, net.member, "home", testBridgePrefix(192, 168, 7, 0, 24))
 	net.approvedRouteInForce(net.other, net.other.memberId, "away", testBridgePrefix(192, 168, 8, 0, 24))
 	net.approvedRouteInForce(net.peer, net.member, "home exit", nil)
-	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, string(AclTeamStartDocument()), map[string]Id{"recurd": testConfigId("tag recurd")})
+	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, string(AclTeamStartDocument()), map[string]Id{"sidecar": testConfigId("tag sidecar")})
 	grant1 := policy.grantId(0)
 	view := net.policyView(policy)
 	if compiled, _ := testBridgeCompile(t, view, net.local()); compiled.ServedRoutes != nil {
@@ -512,7 +512,7 @@ func TestCheckRoutesToARangeAMembersOwnDeviceServes(t *testing.T) {
 	net := newTestBridgeRouteSelfNet(t)
 	net.approvedRouteInForce(net.peer, net.member, "home", testBridgePrefix(192, 168, 7, 0, 24))
 	net.approvedRouteInForce(net.other, net.other.memberId, "away", testBridgePrefix(192, 168, 8, 0, 24))
-	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, string(AclTeamStartDocument()), map[string]Id{"recurd": testConfigId("tag recurd")})
+	policy := testBridgeCompilePolicy(t, net.log.State(), net.networkId, string(AclTeamStartDocument()), map[string]Id{"sidecar": testConfigId("tag sidecar")})
 	grant1 := policy.grantId(0)
 	view := net.policyView(policy)
 	local := net.local()
@@ -554,7 +554,7 @@ func TestCheckRoutesToARangeAMembersOwnDeviceServes(t *testing.T) {
 func TestBridgeRouteNamesGrant1ForItsOwnDevicesRoute(t *testing.T) {
 	world := newTestBridgeFileWorld(t, false)
 	ctx := context.Background()
-	policy := testBridgeCompilePolicy(t, world.net.log.State(), world.net.networkId, string(AclTeamStartDocument()), map[string]Id{"recurd": testConfigId("tag recurd")})
+	policy := testBridgeCompilePolicy(t, world.net.log.State(), world.net.networkId, string(AclTeamStartDocument()), map[string]Id{"sidecar": testConfigId("tag sidecar")})
 	grant1 := policy.grantId(0)
 	world.net.withAclRows(func(rows *protocol.AclRows) {
 		rows.HasDocument = true

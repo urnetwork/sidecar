@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>URnetwork App Redesign</title>
-<meta name="description" content="High-fidelity mobile UI mockup for the URnetwork app redesign: burner identities, recURd agent tracking, and a live feedback chat with factury.">
+<meta name="description" content="High-fidelity mobile UI mockup for the URnetwork app redesign: burner identities, sidecar agent tracking, and a live feedback chat with factury.">
 <style>
 :root{--bg:#f3f5f8;--surface:#fff;--surface-2:#eef1f5;--raised:#f8fafc;--ink:#14171c;--ink-2:#434b56;--muted:#6f7883;--rule:#e3e7ec;--accent:#0e6b73;--accent-2:#0a4a50;--accent-soft:#e2f1f1;--active:#179b53;--active-soft:#e2f4ea;--warn:#b4540a;--danger:#c0362c;--info:#2a5bd7;--radius:12px;--radius-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.05),0 8px 24px rgba(16,24,40,.08);--font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 @media(prefers-color-scheme:dark){:root{--bg:#0c0e11;--surface:#15181d;--surface-2:#1c2026;--raised:#1a1e24;--ink:#eceef2;--ink-2:#c2c8d1;--muted:#8a93a0;--rule:#262b33;--accent:#5bc0c8;--accent-2:#8fd6dc;--accent-soft:#102f2f;--active:#45c67c;--active-soft:#0f2e1c;--shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35)}}
@@ -190,7 +190,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
 .fab{position:absolute;right:18px;bottom:92px;width:56px;height:56px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;box-shadow:0 8px 22px rgba(14,107,115,.45);z-index:8;border:none;cursor:pointer}
 .fab svg{width:27px;height:27px;stroke-width:2.1}
 
-/* agent rows (recURd) */
+/* agent rows (sidecar) */
 .arow{display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer}
 .ava{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:#fff;font-weight:700;font-size:14px;flex:0 0 auto;letter-spacing:.3px}
 .arow .ab{flex:1;min-width:0}
@@ -413,7 +413,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
 <header class="page-head">
   <div class="kick">URnetwork · product design</div>
   <h1>URnetwork app &mdash; redesign mockup</h1>
-  <p>Burner identities with a built-in password manager, <b>recURd</b> agent tracking, and a feedback tab reborn as a live chat with <b>factury</b>. Leaderboard moves under Account. New bottom tab bar across every screen.</p>
+  <p>Burner identities with a built-in password manager, <b>sidecar</b> agent tracking, and a feedback tab reborn as a live chat with <b>factury</b>. Leaderboard moves under Account. New bottom tab bar across every screen.</p>
   <div class="legend">
     <span><b>Tap the tabs</b> on the first (Live) frame to switch screens</span>
     <span>Reveal / copy / regenerate buttons are interactive</span>
@@ -474,14 +474,14 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
         </div>
       </section>
 
-      <!-- recURd (compact) -->
+      <!-- sidecar (compact) -->
       <section class="panel" data-screen="recurd" hidden>
-        <div class="hdr"><div class="hdr-top"><div><h1>recURd</h1><div class="sub">2 active &middot; 6 total</div></div><button class="icbtn"><svg class="i"><use href="#ic-search"/></svg></button></div></div>
+        <div class="hdr"><div class="hdr-top"><div><h1>Sidecar</h1><div class="sub">2 active &middot; 6 total</div></div><button class="icbtn"><svg class="i"><use href="#ic-search"/></svg></button></div></div>
         <div class="scroll">
           <div class="sec">Active now</div>
           <div class="card">
             <div class="arow"><span class="ava" style="background:#c56a3a">CC</span><span class="ab"><span class="aname"><span class="live-dot"></span><span class="nm">api-refactor</span><span class="hpill">Claude Code</span></span><span class="atask liveT">Editing connect/transfer.go</span></span><span class="aright"><span class="acost">$2.14</span><span class="albl">today</span></span></div>
-            <div class="arow"><span class="ava" style="background:#2b2f36">Cu</span><span class="ab"><span class="aname"><span class="live-dot"></span><span class="nm">docs-sync</span><span class="hpill">Cursor</span></span><span class="atask liveT">Reading 12 files in /docs</span></span><span class="aright"><span class="acost">$0.41</span><span class="albl">today</span></span></div>
+            <div class="arow"><span class="ava" style="background:#2b2f36">Cu</span><span class="ab"><span class="aname"><span class="live-dot"></span><span class="nm">docs-sync</span><span class="hpill">Grok Build</span></span><span class="atask liveT">Reading 12 files in /docs</span></span><span class="aright"><span class="acost">$0.41</span><span class="albl">today</span></span></div>
           </div>
           <div class="sec">Recent</div>
           <div class="card">
@@ -520,13 +520,13 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
     <nav class="tabbar" data-live>
       <button class="tab active" data-go="network"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab" data-go="burner"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab" data-go="recurd"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab" data-go="recurd"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab" data-go="feedback"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab" data-go="account"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>
     <div class="home-ind"></div>
   </div></div>
-  <figcaption class="cap"><span class="lab"><span class="n live">&#9654;</span>Interactive &mdash; tap the bottom tabs</span><span class="desc">The live frame. Tap Network / Burner / recURd / Feedback / Account to switch screens.</span></figcaption>
+  <figcaption class="cap"><span class="lab"><span class="n live">&#9654;</span>Interactive &mdash; tap the bottom tabs</span><span class="desc">The live frame. Tap Network / Burner / Sidecar / Feedback / Account to switch screens.</span></figcaption>
 </figure>
 
 <!-- =============== A) BURNER LIST =============== -->
@@ -562,7 +562,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
     <nav class="tabbar">
       <button class="tab"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab active"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>
@@ -608,7 +608,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
     <nav class="tabbar">
       <button class="tab"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab active"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>
@@ -659,7 +659,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
     <nav class="tabbar" style="filter:brightness(.97)">
       <button class="tab"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab active"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>
@@ -668,7 +668,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
   <figcaption class="cap"><span class="lab"><span class="n">C</span>Burner &mdash; create identity / password</span><span class="desc">Bottom sheet over the list: regenerate the email, optional site, username + generated strong password, and a note.</span></figcaption>
 </figure>
 
-<!-- =============== D) recURd LIST =============== -->
+<!-- =============== D) Sidecar LIST =============== -->
 <figure class="frame-wrap">
   <div class="phone"><div class="screen">
     <div class="statusbar"><span class="sb-time">9:41</span><span class="island"></span><span class="sb-ic"><svg class="i"><use href="#ic-signal"/></svg><svg class="i"><use href="#ic-wifi"/></svg><svg class="i"><use href="#ic-battery"/></svg></span></div>
@@ -677,7 +677,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
       <div class="sec">Active now <span class="sc">live</span></div>
       <div class="card">
         <div class="arow"><span class="ava" style="background:#c56a3a">CC</span><span class="ab"><span class="aname"><span class="live-dot"></span><span class="nm">api-refactor</span><span class="hpill">Claude Code</span></span><span class="atask liveT">Editing connect/transfer.go &middot; running go test</span></span><span class="aright"><span class="acost">$2.14</span><span class="albl">today</span></span></div>
-        <div class="arow"><span class="ava" style="background:#2b2f36">Cu</span><span class="ab"><span class="aname"><span class="live-dot"></span><span class="nm">docs-sync</span><span class="hpill">Cursor</span></span><span class="atask liveT">Reading 12 files in /docs</span></span><span class="aright"><span class="acost">$0.41</span><span class="albl">today</span></span></div>
+        <div class="arow"><span class="ava" style="background:#2b2f36">Cu</span><span class="ab"><span class="aname"><span class="live-dot"></span><span class="nm">docs-sync</span><span class="hpill">Grok Build</span></span><span class="atask liveT">Reading 12 files in /docs</span></span><span class="aright"><span class="acost">$0.41</span><span class="albl">today</span></span></div>
       </div>
 
       <div class="sec">Recent &amp; idle</div>
@@ -687,21 +687,21 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
         <div class="arow"><span class="ava" style="background:#0ea47f">Cx</span><span class="ab"><span class="aname"><span class="nm">nightly-build</span><span class="hpill">Codex CLI</span></span><span class="atask">Scheduled &middot; next run 02:00</span></span><span class="aright"><span class="acost">$0.00</span><span class="albl">today</span></span></div>
         <div class="arow"><span class="ava" style="background:#2f6bff">Ze</span><span class="ab"><span class="aname"><span class="nm">perf-audit</span><span class="hpill">Zed</span></span><span class="atask">Done yesterday &middot; 18 edits</span></span><span class="aright"><span class="acost">$0.92</span><span class="albl">Tue</span></span></div>
       </div>
-      <div class="subnote" style="margin-top:14px">Mirrors the recURd desktop app. Every agent keeps a private record you control.</div>
+      <div class="subnote" style="margin-top:14px">Mirrors the sidecar desktop app. Every agent keeps a private record you control.</div>
     </div>
     <nav class="tabbar">
       <button class="tab"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab active"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab active"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>
     <div class="home-ind"></div>
   </div></div>
-  <figcaption class="cap"><span class="lab"><span class="n">D</span>recURd &mdash; agents (active on top)</span><span class="desc">Active agents with pulsing green dots and a live task line, then idle/historical. Each row shows harness and cost today.</span></figcaption>
+  <figcaption class="cap"><span class="lab"><span class="n">D</span>Sidecar &mdash; agents (active on top)</span><span class="desc">Active agents with pulsing green dots and a live task line, then idle/historical. Each row shows harness and cost today.</span></figcaption>
 </figure>
 
-<!-- =============== E) recURd DETAIL =============== -->
+<!-- =============== E) Sidecar DETAIL =============== -->
 <figure class="frame-wrap">
   <div class="phone"><div class="screen">
     <div class="statusbar"><span class="sb-time">9:41</span><span class="island"></span><span class="sb-ic"><svg class="i"><use href="#ic-signal"/></svg><svg class="i"><use href="#ic-wifi"/></svg><svg class="i"><use href="#ic-battery"/></svg></span></div>
@@ -746,13 +746,13 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
     <nav class="tabbar">
       <button class="tab"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab active"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab active"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>
     <div class="home-ind"></div>
   </div></div>
-  <figcaption class="cap"><span class="lab"><span class="n">E</span>recURd &mdash; agent detail + message</span><span class="desc">Agent address <span class="mono">api-refactor@brien.ur.network</span>, a real-time activity stream, history, and a composer to message the agent.</span></figcaption>
+  <figcaption class="cap"><span class="lab"><span class="n">E</span>Sidecar &mdash; agent detail + message</span><span class="desc">Agent address <span class="mono">api-refactor@brien.ur.network</span>, a real-time activity stream, history, and a composer to message the agent.</span></figcaption>
 </figure>
 
 <!-- =============== F) FEEDBACK CHAT =============== -->
@@ -782,7 +782,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
     <nav class="tabbar">
       <button class="tab"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab active"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>
@@ -821,7 +821,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
     <nav class="tabbar">
       <button class="tab"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab active"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>
@@ -856,7 +856,7 @@ svg.i{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-
     <nav class="tabbar">
       <button class="tab"><svg class="i"><use href="#ic-network"/></svg><span>Network</span></button>
       <button class="tab"><svg class="i"><use href="#ic-burner"/></svg><span>Burner</span></button>
-      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>recURd</span></button>
+      <button class="tab"><svg class="i"><use href="#ic-record"/></svg><span>Sidecar</span></button>
       <button class="tab"><svg class="i"><use href="#ic-feedback"/></svg><span>Feedback</span></button>
       <button class="tab active"><svg class="i"><use href="#ic-account"/></svg><span>Account</span></button>
     </nav>

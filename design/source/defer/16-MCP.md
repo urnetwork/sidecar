@@ -1,7 +1,7 @@
 ### mcp-team-legal-holds: A team's own legal holds
 Stage: Later, with RS3's assurance stage
 - **Deferred:** A hold that a team places on its own records, which suspends retention's expiry (§16.8, §16.18; §23.4's RS3).
-- **Why:** It belongs to RS3, recURd's assurance stage, which ships whole once its assurance items land (R-PHASE-4).
+- **Why:** It belongs to RS3, the sidecar product's assurance stage, which ships whole once its assurance items land (R-PHASE-4).
 - **Launch instead:** Retention expires entries as its policy says. The only hold is §21.9's preservation hold, which URnetwork places on legal process and which pauses server-side GC.
 - **Lost:** A team under a hold of its own cannot suspend its record's expiry.
 - **Dark in code:** Nothing is built. §21.9's preservation holds are a separate, in-scope mechanism.

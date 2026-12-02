@@ -19,7 +19,10 @@ design = pathlib.Path(sys.argv[1])
 asm = pathlib.Path(sys.argv[2])
 out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
-MAXD = 817
+MAXD = 820
+# Owner decision 819, the integration skills, landed after 820 (2026-12-01) and stands in numeric order; no number is
+# kept for a later fold now.
+RESERVED = set()
 VDIR = asm / 'v7'
 
 
@@ -59,11 +62,11 @@ def link_od_segment(seg, counter):
 
         def rep_num(n):
             k = int(n.group(0))
-            if 1 <= k <= MAXD:
+            if 1 <= k <= MAXD and k not in RESERVED:
                 counter[0] += 1
                 return f"[{k}](#od-{k})"
             return n.group(0)
-        if re.fullmatch(r'\d+', lst.strip()) and 1 <= int(lst) <= MAXD:
+        if re.fullmatch(r'\d+', lst.strip()) and 1 <= int(lst) <= MAXD and int(lst) not in RESERVED:
             counter[0] += 1
             return f"[{head}{int(lst)}](#od-{int(lst)})"
         return head + re.sub(r'\d+', rep_num, lst)
@@ -287,7 +290,7 @@ od.append('### Owner decisions by number')
 od.append(gen(F['INDEX_INTRO']))
 idx_rows = []
 cited = {int(k): v for k, v in CITES['cited'].items()}
-assert [r[0] for r in F['INDEX']] == list(range(1, MAXD + 1)), 'INDEX must hold rows 1..MAXD'
+assert [r[0] for r in F['INDEX']] == [n for n in range(1, MAXD + 1) if n not in RESERVED], 'INDEX must hold rows 1..MAXD'
 for (n, settles, dec) in F['INDEX']:
     impl = ', '.join(f"§{s}" for s in cited.get(n, [])) or '—'
     idx_rows.append([f"@@ANCHOR:od-{n}@@{n}", F['DATES'][n], link_qids(gen(settles)), dec, impl])

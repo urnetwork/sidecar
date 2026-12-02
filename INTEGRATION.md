@@ -136,7 +136,7 @@ The build lands faster than it pushes. Expect origin to move about every three h
 | [DESIGN-UI.md](DESIGN-UI.md) | The apps' and ur.io's UI, which comes after the compute draft |
 | [REVIEW-HANDOFF.md](REVIEW-HANDOFF.md) | The implementation's map, the test tiers, and the review's gaps (its section 7) |
 | [HANDOFF.md](HANDOFF.md) | The design's handoff to the implementation |
-| [RECORD.md](RECORD.md), [metadata_list.yml](metadata_list.yml) | recURd's record format, and §2.8's list of every value a server sees, which `check/` holds the code to |
+| [RECORD.md](RECORD.md), [metadata_list.yml](metadata_list.yml) | The sidecar product's record format, and §2.8's list of every value a server sees, which `check/` holds the code to |
 | [CODESTYLE.md](CODESTYLE.md) | Code conventions, including the test data rule (no secret, production hostname or real IP in a test) |
 
 **The build's workspace, `.stack`, is not a repo.** It is not on origin. The plan (`.stack/plan/`), the question
@@ -180,7 +180,7 @@ The compute plan has 24 areas. Each area's plan file names its tasks, files, nee
 | INFER | §6 | names and the catalog, the router, `ur-engine`, the direct and TEE paths, disputes | 5 of 9 | 13 of 21 |
 | HARN | §7 | the Harness: events, tools, approvals and taint, agents, the renderer, attach | 3 of 12 | 11 of 26 |
 | CTXH | §24 | context history: entries, the journal, resume and fork, the gateway's recording | 4 of 5 | 10 of 11 |
-| SKILL | §20 | the recURd skill: agent repos, status, inboxes, delivery, the agent tools | 3 of 5 | 8 of 11 |
+| SKILL | §20 | the sidecar skill: agent repos, status, inboxes, delivery, the agent tools | 3 of 5 | 8 of 11 |
 | GIT | §13 | the bundled git on EVS | 1 of 4 | 2 of 9 (3 running) |
 | GW | §8 | the local gateway: listener, grants, Responses, Chat Completions and Messages | 2 of 5 | 5 of 11 (3 running) |
 | BAL | §9 | the compute balance: ledger, holds, Stripe and the stores, limits, promotion codes, refunds | 7 of 10 | 20 of 26 |
@@ -555,10 +555,10 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - Repos: sidecar
 - Size: M
 - Spec: C§18, R-CCTX-10
-- Needs: CTEST-M12-03; GW C§8.4: the Messages endpoint and count_tokens; soft: GW C§8.8: the settings `ur install-harness --gateway` writes; soft: SRCH C§21.7: the gateway's refusal of hosted search; soft: SRCH C§21.6: MCP's `web_search`
+- Needs: CTEST-M12-03; GW C§8.4: the Messages endpoint and count_tokens; soft: GW C§8.8: the settings `ur install --gateway` writes; soft: SRCH C§21.7: the gateway's refusal of hosted search; soft: SRCH C§21.6: MCP's `web_search`
 - Provides: Claude Code's transcripts; `conformance.ClaudeCode` (proposed); `TestHostedSearchIsOffInBothHarnesses` (proposed)
 - Files: sidecar/sidecartest/conformance/claude.go, sidecar/sidecartest/conformance/claude_conformance_test.go, sidecar/sidecartest/conformance/hosted_search_test.go, sidecar/sidecartest/conformance/testdata/claude/
-- Build: §18's gateway row for Claude Code and web search's per-release row: Claude Code's Messages transcripts under testdata/claude/<version>/ (`POST /v1/messages?beta=true`, SSE through `message_delta` and `message_stop`, `ping` during pauses, no empty thinking blocks, the fields it sends for unknown model ids accepted and ignored, `count_tokens`, WebSearch's side request with `web_search_20250305` answered `unavailable`), replayed as Codex's are, with its live mode (`ur claude`); and for both harnesses, the settings `ur install-harness --gateway` writes (Codex's `web_search = "disabled"`, Claude Code's WebSearch deny rule), the gateway dropping Codex's hosted search tool, and MCP's `web_search` reached from each harness's MCP session end to end, its bound run tainted. Traps: Anthropic does not support routing Claude Code to other models, so this suite is the compatibility claim (§8.3) and runs at each release.
+- Build: §18's gateway row for Claude Code and web search's per-release row: Claude Code's Messages transcripts under testdata/claude/<version>/ (`POST /v1/messages?beta=true`, SSE through `message_delta` and `message_stop`, `ping` during pauses, no empty thinking blocks, the fields it sends for unknown model ids accepted and ignored, `count_tokens`, WebSearch's side request with `web_search_20250305` answered `unavailable`), replayed as Codex's are, with its live mode (`ur claude`); and for both harnesses, the settings `ur install --gateway` writes (Codex's `web_search = "disabled"`, Claude Code's WebSearch deny rule), the gateway dropping Codex's hosted search tool, and MCP's `web_search` reached from each harness's MCP session end to end, its bound run tainted. Traps: Anthropic does not support routing Claude Code to other models, so this suite is the compatibility claim (§8.3) and runs at each release.
 - Tests: TestConformanceReplaysClaudeCode; TestHostedSearchIsOffInBothHarnesses; TestMcpWebSearchTaintsTheBoundRun.
 
 ### CTEST-M13-06: Web search end to end

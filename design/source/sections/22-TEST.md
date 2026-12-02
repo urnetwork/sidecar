@@ -316,7 +316,12 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       TestRecordHeldSessionBodyOutlivesItsWriter), and a deposit whose read fails kept for a later pass) in a tainted
       run harness evidence counts only where a requests
       rule names it, never through evidenceDefault (owner decision 142); other self-signed decisions refused; bare ur
-      helps on a pty and speaks MCP on a pipe; §5.8's .ur rules; pinned Claude Code, Codex and Cursor; MCP 2024-11-05
+      helps on a pty and speaks MCP on a pipe; §5.8's .ur rules; pinned Claude Code, Codex and Grok Build (formerly Cursor),
+      and Antigravity, Gemini CLI and Copilot CLI each from its own release, all three by M10's exit (owner
+      decision 819); the integration skills: each command and tool a skill names present in ur's help and the MCP
+      tool list, each skill's name, description and word cap, its files written where each harness reads them
+      and sealed, a changed one tainting, ur uninstall removing only its own, no skill text from network
+      content, and the server's instructions within 2,048 characters, their first 512 standing alone; MCP 2024-11-05
       to 2026-07-28, each version with a small and an over-limit evs_read and mail_read that a strict client validates
       against the wire schema, following the reference and finding the trust tags and markers; 22.7's approval and
       restore suites, restore's apply racing writers that take no lock: FS-115; the search tools' scopes, consent
@@ -794,7 +799,7 @@ restore suite (FS-26, FS-115; §16's RV1-RV4)
            sessions A and B share one worktree: B's edit of f and new g between A's start and an unrelated A hook
            stay untouched and are reported foreign; f edited through an Edit hook and then by hand is chain-broken,
            refused, and f edited by hand and then by A's hooked edit in one scan interval is not edit-attributed, so
-           restore keeps the hand edit, under Claude Code's, Codex's and Cursor's edit hooks; a file changed during
+           restore keeps the hand edit, under Claude Code's, Codex's and Grok Build's (formerly Cursor's) edit hooks; a file changed during
            the baseline walk is not exact, refused; a dirty file holding a synthetic secret is restored byte-exact
            from the local copy while the vault copy is redacted, and no marker is written; a file over the cap is
            hash-only, refused; after a daemon restart mid-run later changes are foreign; a change between preview and

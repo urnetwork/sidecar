@@ -127,7 +127,7 @@ func (self *TeamNet) DirectoryId() sidecar.Id {
 	return self.directoryId
 }
 
-// The atom of a tag Team's starting document declares: "recurd", which every member owns (§8.4's tagOwners).
+// The atom of a tag Team's starting document declares: "sidecar", which every member owns (§8.4's tagOwners).
 func (self *TeamNet) TagAtom(name string) sidecar.Id {
 	self.t.Helper()
 	tagId, found := AclTagAtom(self.startPlan, name)
@@ -484,9 +484,9 @@ func teamRowAdmissions(t testing.TB, net *TeamNet) {
 	owner := net.Owner()
 	settings := net.settings
 	net.CompareEveryEntry(false)
-	tagId := net.TagAtom("recurd")
+	tagId := net.TagAtom("sidecar")
 	notAfter := net.Clock().Now().Add(30 * 24 * time.Hour).UnixMilli()
-	delegation := net.Delegate(owner, "recurd", []sidecar.Id{tagId}, uint32(settings.AgentCount), notAfter)
+	delegation := net.Delegate(owner, "sidecar", []sidecar.Id{tagId}, uint32(settings.AgentCount), notAfter)
 	// the Owner's first device and every other member's first device stand already
 	members := []*AdmissionDevice{owner}
 	for i := 1; i < settings.MemberCount; i += 1 {

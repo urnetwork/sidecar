@@ -10,7 +10,7 @@ This section owns the access-control model and its evaluation; X3, the customer 
 |---|---|---|
 | R-ACL-1 | Specify which clients, groups and networks reach a client, group, network or abstract socket | PLAN.md:74 |
 | R-ACL-2 | Rules stored on the server; each client gets its rules in real time and decides locally | PLAN.md:119 |
-| R-ACL-3 | One deny-by-default HuJSON policy with tags, groups, autogroups and tests; default `tag:recurd` → `autogroup:self` tcp:443 | team-management.html:813-929 |
+| R-ACL-3 | One deny-by-default HuJSON policy with tags, groups, autogroups and tests; default `tag:sidecar` → `autogroup:self` tcp:443 | team-management.html:813-929 |
 | R-ACL-4 | Every reach grant names an approver and an expiry; one switch revokes an agent's forwards, addresses, names and mail | pitch5.html:680,729 |
 | R-ACL-5 | With a policy, agents reach only granted ranges; public names authenticated by default, short-lived | pitch5.html:689,698; owner decision 120 |
 | R-ACL-6 | Invite an external network to forward in; accept an invite | cli/UI.md:50-51 |
@@ -99,21 +99,21 @@ The policy is HuJSON in the config repo, parsed in-repo: `aclStandardizeHujson` 
 ```hujson
 {
   "groups":    { "group:eng": ["dana@acme.com", "amir@acme.com"] },
-  "tagOwners": { "tag:recurd": ["group:eng"], "tag:db": ["autogroup:admin"],
+  "tagOwners": { "tag:sidecar": ["group:eng"], "tag:db": ["autogroup:admin"],
                  "tag:api": ["autogroup:admin"], "tag:audit": ["autogroup:admin"] },
   "grants": [
     { "src": ["autogroup:member", "autogroup:untagged"], "dst": ["autogroup:self"],           // 1 laptop→phone
       "via": ["autogroup:self"], "allow": ["dial", "route"] },
-    { "src": ["tag:recurd"], "dst": ["evs:repo-x"], "allow": ["write"] },                     // 2
+    { "src": ["tag:sidecar"], "dst": ["evs:repo-x"], "allow": ["write"] },                    // 2
     { "src": ["group:eng"], "dst": ["sock:db"], "allow": ["dial"] },                          // 3
     { "src": ["tag:db"],    "dst": ["sock:db"], "allow": ["listen"] },
     { "src": ["network:partner-y"], "dst": ["tag:api"], "allow": ["dial"], "ip": ["tcp:443"], // 4 share over §17's
       "expires": "2026-12-31T00:00:00Z" },                                                  // IP path (owner decision 86)
-    { "src": ["tag:recurd"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+    { "src": ["tag:sidecar"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
   ],
   "requests": [ // 5: ur bridge public-tls app-preview:3000 publishes app-preview.<net>.<root> for up to
                 //    24 h, approved from a device or presence key, never a harness prompt
-    { "src": ["tag:recurd"], "dst": ["dns:*-preview", "sock:tls/443/*-preview"], "allow": ["publish", "listen"],
+    { "src": ["tag:sidecar"], "dst": ["dns:*-preview", "sock:tls/443/*-preview"], "allow": ["publish", "listen"],
       "approver": ["autogroup:sponsor"], "maxExpiry": "24h", "evidence": ["device", "presence"] },
   ],
   "audit": { "reader": "tag:audit", "repos": ["kind:team_record", "kind:vault", "kind:mailbox"] }, // 6 Team
@@ -161,7 +161,7 @@ An agents' enclave incarnation whose `SidecarAdmit` carries capability bit 3 and
 
 **Audit reader (owner decision 63; Team, v1).** Example 6's `audit` block counts only while a k-of-n `AuditOptIn` (§8.8) exists, and members see that reader in each affected reader list before it gets a key (§10.8).
 
-The **implicit document**, versioned in the sidecar repo, serves Community and Pro networks without one; writers compile it into the projection's rules whenever `has_document` is false, so gates and clients evaluate the same rows (D-ACL-20), on Community clients and the store's holder alone (8.10). Team starts from grant 1, the `tag:recurd` default and the implicit document's last rule, the team directory's reach requests (D-ACL-23), which its document may narrow, give two approvers or remove (owner decision 74); the implicit document carries that rule from its M2 version, so readers of every version compile the same rows.
+The **implicit document**, versioned in the sidecar repo, serves Community and Pro networks without one; writers compile it into the projection's rules whenever `has_document` is false, so gates and clients evaluate the same rows (D-ACL-20), on Community clients and the store's holder alone (8.10). Team starts from grant 1, the `tag:sidecar` default and the implicit document's last rule, the team directory's reach requests (D-ACL-23), which its document may narrow, give two approvers or remove (owner decision 74); the implicit document carries that rule from its M2 version, so readers of every version compile the same rows.
 
 ```hujson
 { "grants": [  // owner decision 105: untagged sidecars (autogroup:member) and app devices

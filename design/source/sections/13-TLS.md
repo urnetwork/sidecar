@@ -46,7 +46,7 @@ tlsedge ==§6 stream, Required, Service mode==> listening sidecar (TLS ends here
 # list; W1's generator refuses a custom host under <root> or a platform domain.
 map $ssl_preread_server_name $tls_split_upstream {
     hostnames;
-    ur.network        lb-https;  # the apex, which redirects to ur.io (§12.4)
+    ur.network        lb-https;  # the apex, which redirects to https://ur.io/app (§12.4; owner decision 820)
     <platform-name>   lb-https;  # generated: each name the http servers serve under <root>; none after
                                  #   §12.4's move. www is reserved (§12.5): tlsedge answers it
                                  #   unrecognized_name.

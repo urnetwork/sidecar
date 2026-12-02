@@ -21,7 +21,7 @@ This is where building the sidecar infrastructure starts. The design is finished
 
 ## 1. The short version
 
-- **What we are building.** The sidecar infrastructure is the end-to-end encrypted substrate under two products: recURd, the private record of agent work, and burner email, a consumer product in the URnetwork apps. It has these parts:
+- **What we are building.** The sidecar infrastructure is the end-to-end encrypted substrate under two products: sidecar, the private record of agent work, which takes the infrastructure's name (owner decision 818), and burner email, a consumer product in the URnetwork apps. It has these parts:
   - the `github.com/urnetwork/sidecar` module: the `sidecar.Sidecar` core, its subprotocol over connect, the stdio MCP server, the `ur` CLI and the service engines;
   - the scaled services that the server repo hosts: evs, gkm, sockets, dns with its dns edges, certs, tlsedge, smtpedge and mxedge;
   - team management and access control in server;
@@ -68,7 +68,7 @@ This is where building the sidecar infrastructure starts. The design is finished
 | [design/PLAN.md](design/PLAN.md) | The owner's starting plan | Its statements are requirements unless a D- or Q- item departs from them. [Appendix F](DESIGN.md#appendix-f-planmd-traceability) traces every line. |
 | [design/design-research/](design/design-research/) | Research fact sheets, cited in DESIGN.md as `[R:key]` | Checking a fact about existing code or an external system |
 | [design/](design/) | Business documents: pitch5, product.md, market notes, mocks and reports | Product context; the source keys P5, PM, MK2, MM, RA, TM and REC in DESIGN.md point here |
-| [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md) | The recURd feedback system spec | Out of scope for this design (DESIGN.md's opening) |
+| [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md) | The sidecar feedback system spec | Out of scope for this design (DESIGN.md's opening) |
 | `cli/UI.md` | A sketch of the `ur` command set (source key UI). It sits at `urnetwork/cli/UI.md`, outside any git repo. | Designing CLI output. It still lacks `ur devices` ([section 10](#10-open-items-risks-and-evidence-gates)). |
 
 **Reading DESIGN.md.**
@@ -165,7 +165,7 @@ These rules are hard. When a section cannot meet one, it raises a Q- item for th
 4. All work happens on a branch named `sidecar` in every repo it touches.
 5. The layout follows PLAN.md's tree. Server-only engines go in child packages (owner decision 104).
 6. The apps, console and extension UI are out of scope; only their seams are designed.
-7. recURd is not tokenized, and it uses the URnetwork network for reach.
+7. The sidecar product is not tokenized, and it uses the URnetwork network for reach.
 8. PLAN.md statements are requirements. A technical problem with one goes to the owner as a Q- item, with the PLAN position kept visible.
 
 **The security invariants** ([§2.9](DESIGN.md#29-security-invariants)) bind every section:
@@ -304,8 +304,8 @@ Each milestone is a vertical slice with an entry review, an exit review and a da
 | **M0** Foundations | <ul><li>G0</li><li>A draft of RECORD.md</li><li>§4's pre-code work</li><li>The staged auth fix's stage 1 and D-TEAM-14, log-only</li><li>The start of the MLS subset, with its X-Wing KAT</li><li>§12's domain renewal and census</li><li>The start of `smtpproof`</li></ul> | <ul><li>G0 passed</li><li>`make check` green</li><li>The lock entry on server@sidecar</li><li>P0 log-only in production</li><li>The sidecar dump running daily, its tables out of the main dump</li></ul> |
 | **M1** Core, subprotocol | <ul><li>§5, §6 and §7 v0 up to the config repo, with the narrow `ur-cli`</li><li>§20's `sidecar:` blocks and counters</li><li>C3, C11, C12 and C15</li></ul> | <ul><li>Stage 1 and D-TEAM-14 enforced</li><li>Required RPC</li><li>Push resyncs after a resident restart</li><li>The envelope fuzzed</li><li>The daemon running on darwin, linux and windows, in `preview_networks` only</li></ul> |
 | **M2** Storage | <ul><li>The config repo and key authority, with presence countersignatures, the leaf rule and `IndexerSet`</li><li>§8's projection and gates</li><li>HeadCheck</li><li>§10 v0, with agents on wraps</li><li>§11 v0a and v0b: git-mode tip CAS, placement and the write budget</li><li>Format 1, with format 2's numbers reserved</li><li>A staging cluster on the production hosts' PM9A3 set</li></ul> | <ul><li>The 0x0010 interop artifact</li><li>M2's fault schedules</li><li>Twenty agents</li><li>The storage benchmark's `nvme` gate: at twice year one's load, at most 43 KiB written per push per drive and at most 50% of rated IOPS</li><li>Servers get only §2.8's evs and gkm fields</li><li>The admission suite</li></ul> |
-| **M3** Capture pilot | <ul><li>§16 v0, with `run_restore` and tainted-run evidence</li><li>`record.proto` frozen</li><li>The production file cluster</li><li>Device revocation, with `ur devices`</li><li>The out-of-hours rota</li></ul> | <ul><li>Hook conformance for Claude Code, Codex and Cursor</li><li>Restore writes only attributed paths</li><li>Re-seed drilled</li><li>The write budget live on production, with its monitoring</li><li>Dumps on schedule, and one restore drilled</li><li>Stage 2 live</li><li>The pilot running on personal networks</li></ul> |
-| **M4** Reach; RS1 | <ul><li>Requested grants, suspension and the contract gate</li><li>§17 v0, with `ur tun`'s private names</li><li>C5, C6a, C8, C13, C14 and C16</li><li>§18's dark seam</li><li>ur.io/recurd's sign-in, downloads and page Worker</li><li>The escrow comparator, dark</li></ul> | <ul><li>Forwards, private IPs and model servers behind approved, expiring grants</li><li>Suspension within one epoch</li><li>A Claude Code cloud agent reaches a granted port</li><li>ur.io/recurd opens a vault record</li></ul> |
+| **M3** Capture pilot | <ul><li>§16 v0, with `run_restore` and tainted-run evidence</li><li>`record.proto` frozen</li><li>The production file cluster</li><li>Device revocation, with `ur devices`</li><li>The out-of-hours rota</li></ul> | <ul><li>Hook conformance for Claude Code, Codex and Grok Build (formerly Cursor)</li><li>Restore writes only attributed paths</li><li>Re-seed drilled</li><li>The write budget live on production, with its monitoring</li><li>Dumps on schedule, and one restore drilled</li><li>Stage 2 live</li><li>The pilot running on personal networks</li></ul> |
+| **M4** Reach; RS1 | <ul><li>Requested grants, suspension and the contract gate</li><li>§17 v0, with `ur tun`'s private names</li><li>C5, C6a, C8, C13, C14 and C16</li><li>§18's dark seam</li><li>ur.io/app's sign-in, downloads and page Worker</li><li>The escrow comparator, dark</li></ul> | <ul><li>Forwards, private IPs and model servers behind approved, expiring grants</li><li>Suspension within one epoch</li><li>A Claude Code cloud agent reaches a granted port</li><li>ur.io/app opens a vault record</li></ul> |
 | **M5** Names, edge | <ul><li>Streams and Service edges (C9)</li><li>§9, §12, §13 and §21 v0, with `tls/`, the dns edge and edge login</li><li>§14's report host</li></ul> | <ul><li>The dns edge serves the user root</li><li>Platform names and company MX moved off ur.network</li><li>Passthrough publish</li><li>CT and zone watches alarm</li><li>A kill switch that acts in ≤ 5 s</li></ul> |
 | **M6** Team; RS2 with M5 | v1 of §4-§13 and §16-§21, less format 2:<ul><li>SCIM and custom domains</li><li>Cross-network shares (C18)</li><li>Config wraps past a network's first 1,000 member devices</li><li>The team directory and the team console</li><li>`ur tun` on macOS and Windows</li><li>24/7 on-call</li></ul> | <ul><li>OIDC SSO</li><li>A removal blocks writes until its Remove commits</li><li>The team record</li><li>S13's schedules</li><li>A custom host turns ready only once every lb interface is current (FS-122)</li><li>Team billed</li></ul> |
 | **M7** Inbound mail | <ul><li>§9's `smtp/`</li><li>§12's mail records, TLSA and the DS</li><li>§15's receive path</li><li>mxedge on port 25</li></ul> | <ul><li>SNI inbound reaches desktop, NAS and VPS mail indexers</li><li>DANE TLSA live</li><li>Plaintext senders refused</li><li>Validated labels</li><li>D-MAIL-9's census run</li></ul> |
@@ -328,7 +328,7 @@ Each milestone is a vertical slice with an entry review, an exit review and a da
 
 **Two tracks** ([§23.5](DESIGN.md#235-x15-two-tracks-and-staffing)):
 
-- **Track A (recURd)** builds M0-M4 and M6.
+- **Track A (the sidecar product)** builds M0-M4 and M6.
 - **Track B (mail and burner)** builds M5 and M7-M9, with four engineers by M2's exit.
   - One works from M0 on `smtpproof`'s BDAT and DATA proofs and on mail's lead times.
   - Then one each for edges and DNS, mail ingress and receivers, and app seams.
@@ -470,7 +470,7 @@ M0's exit needs G0 passed, `make check` green, the lock entry on server@sidecar,
 - The local stack matches production: a 3-master Redis Cluster and erasure-coded MinIO, with a CROSSSLOT lint (Q-TEST-2).
 - Use Redis 8.10.2 and MinIO built from the `minio` fork, whose base, the final upstream source, has PR #21653's conditional-write fix: the deployed edge-5 build lacks it and proceeds when an If-Match read loses quorum ([§11.3](DESIGN.md#113-what-exists-today)). Locally, one 8-drive MinIO process at EC:4; in T3 and at the release gate, 4 × 2 drives at EC:4 and 4 × 4 at EC:8 ([§22.4](DESIGN.md#224-tiers-and-harness)).
 
-**9. Draft RECORD.md** (owner decision 25). It holds recURd's record semantics beyond the X20 primitives. It is reviewed by M2's entry, and `record.proto` freezes at M3. Its scope ([Q-MCP-1](DESIGN.md#1614-open-questions)): record semantics, the v1 kind registry with each kind's search text, exports, the verifiable log, disclosure, model receipts (D-CTX-5) and cost. It may not change DESIGN.md's semantics ([§16.8](DESIGN.md#168-record-primitives-x20)): the logs' reader and writer matrix, per-entry key slots, the source and tainted labels, and approvals bound by `request_sha256` and `payload_sha256`.
+**9. Draft RECORD.md** (owner decision 25). It holds the sidecar product's record semantics beyond the X20 primitives. It is reviewed by M2's entry, and `record.proto` freezes at M3. Its scope ([Q-MCP-1](DESIGN.md#1614-open-questions)): record semantics, the v1 kind registry with each kind's search text, exports, the verifiable log, disclosure, model receipts (D-CTX-5) and cost. It may not change DESIGN.md's semantics ([§16.8](DESIGN.md#168-record-primitives-x20)): the logs' reader and writer matrix, per-entry key slots, the source and tainted labels, and approvals bound by `request_sha256` and `payload_sha256`.
 
 **10. Start the sidecar dump.** xops runs D-OPS-18's daily dump of the sidecar tables, kept 14 days and excluded from the main dump. It also copies, in the same exported snapshot, the network, network_user (with its `network_user_auth_*` login rows) and network_client rows those tables name, each named network's admin user included, so a network, member or sidecar newer than the main dump keeps its id and rows. Pin planetoid's daily pull to 04:00 UTC, taking pg-sidecar first ([§19.6](DESIGN.md#196-the-file-cluster-x13)).
 
@@ -852,7 +852,7 @@ Outbound mail runs TLS end to end from a desktop-class sidecar through `smtpedge
 
 ### 9.12 MCP, harnesses, the record and the team directory
 
-The stdio MCP server inside `ur daemon` that gives Claude Code, Codex and Cursor agents a static tool catalog, with the approvals, use ledger, run taint, harness capture and restore behind it. It also owns `record.proto`, local search and the team directory, which is a team network's coordination log.
+The stdio MCP server inside `ur daemon` that gives Claude Code, Codex and Grok Build (formerly Cursor) agents a static tool catalog, with the approvals, use ledger, run taint, harness capture and restore behind it. It also owns `record.proto`, local search and the team directory, which is a team network's coordination log.
 
 - **Code:** sidecar repo: `mcp/` (in `ur daemon`, one go-sdk `ServerSession` per `ur mcp` relay; D-MCP-2); root `record_`, `directory_` and `search_` files; `protocol/record.proto`, `protocol/directory.proto`; `cli/` (`ur`). Server side: only api's `approval_use` table (MG5) and `POST /approval/cancel`; server/mcp stays separate (D-MCP-7).
 - **Lands:** M3 core (MCP, R/W tools, hooks, taint, approvals, restore, vault record); O tools M4-M9 with their components; M6 team record and directory on format-1 streams; M10 search tools and the directory's cards, repo files and index ([§16.18](DESIGN.md#1618-phasing)).
@@ -860,7 +860,7 @@ The stdio MCP server inside `ur daemon` that gives Claude Code, Codex and Cursor
 - **Build first:**
   1. M3 Gn-in: specify `record.proto` after RECORD.md's review, naming the hashed bytes and reserving `CanonicalAction` field 37 (D-MCP-6).
   2. M3: the `ur mcp` relay into go-sdk v1.7.0 in the daemon (only `ur` links it), `.ur`, then the R and W tools with version-aware results (D-MCP-1, D-MCP-2, D-MCP-13).
-  3. M3: `ur install-harness` and `ur hook` for the three harnesses, the redactor and encrypted spool, persisted taint, restore points and `run_restore` (D-MCP-5, D-MCP-8, D-MCP-16).
+  3. M3: `ur install` and `ur hook` for the three harnesses, the redactor and encrypted spool, persisted taint, restore points and `run_restore` (D-MCP-5, D-MCP-8, D-MCP-16).
   4. M3, before M4's first O tools: device, presence and harness approvals, the spend check and the use ledger (I-8, I-9; D-MCP-9, D-MCP-11, D-MCP-12).
 - **Easy to get wrong:**
   - Taint is write-ahead: fsync it before untrusted data returns, fail the call if that write fails, and treat a missing run file or an unbound session as tainted (D-MCP-16; TS1).
@@ -1150,7 +1150,7 @@ Most come from [Appendix C](DESIGN.md#appendix-c-glossary), which defines 330 te
 | mail indexer | A receiver its network designates for mail, the only path by which the network receives reliably (§15.6) |
 | burner | A generated address `<name>@<blabel>.<net>.<root>` under the network's wildcard MX (§15.9) |
 | announcement | A team-directory item stating who, what and where for a run, worker or repo (§16.11) |
-| RS1-RS3, BS1 | recURd's three release stages, and the burner launch (§23.4) |
+| RS1-RS3, BS1 | The sidecar product's three release stages, and the burner launch (§23.4) |
 | G0, Gn-in, Gn-out | The review gates: G0 before code, then each milestone's entry and exit reviews (§23.8) |
 | FS-n, FI-n | Fault schedules, and the invariants they check (§22.8) |
 | T1-T6, MG0-MG9 | Test tiers (§22.4); migration groups (§19.7) |

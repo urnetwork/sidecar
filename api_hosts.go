@@ -3,7 +3,7 @@
 // §18.9's host list (D-SDK-7, R-SDK-10): the hosts a sidecar reaches, what each is needed for, and the issuer SPKIs
 // a chain to each may end at. api_hosts_v1.json is the one copy of these names (QD-119): ur fills its service urls
 // from it, sdk takes each service's label from it and puts that under its NetworkSpace's host, mmm publishes it at
-// ur.io's /recurd/hosts/v1.json as PublishedJson writes it (QD-566), and ur status probes each entry. No other file
+// ur.io's /app/hosts/v1.json as PublishedJson writes it (QD-566), and ur status probes each entry. No other file
 // names a production host: tests build lists of .example names (CODESTYLE's test data rule).
 //
 // The mail prover's key sets (QD-123; DESIGN-DETAILS 3.2.7, §2.8 smtp-7) are static files under the host whose
@@ -47,7 +47,7 @@ import (
 //go:embed api_hosts_v1.json
 var sidecarHostListV1Json []byte
 
-// The list's format version, which its published path also carries (/recurd/hosts/v1.json).
+// The list's format version, which its published path also carries (/app/hosts/v1.json).
 const sidecarHostListVersion = 1
 
 // A list that does not hold to its format.
@@ -89,8 +89,8 @@ const (
 	SidecarHostServiceCompute SidecarHostService = "compute"
 )
 
-// Where the key sets sit under their host: an identifier of the published layout, as /recurd/hosts/v1.json is.
-const sidecarSmtpProofKeysPath = "/recurd/smtpproof/keys"
+// Where the key sets sit under their host: an identifier of the published layout, as /app/hosts/v1.json is.
+const sidecarSmtpProofKeysPath = "/app/smtpproof/keys"
 
 // Every service a list must name for ApplyServiceUrls, in SidecarSettings' order.
 var sidecarHostServices = []SidecarHostService{
