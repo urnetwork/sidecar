@@ -11,7 +11,7 @@
 //	         off is never read as on before it arrives
 //	egress   a session of the Sidecar's SidecarEgress (fetch_egress_sidecar.go) in the block's mode, auto or exits with
 //	         its exit, opened once the URL and the device's rate pass and closed when the fetch ends; nothing falls
-//	         back to another way out
+//	         back to another way out. On an enclave's daemon the enclave's own mode instead (fetch_enclave.go)
 //	language the host's locale as the Accept-Language (SetFetchAcceptLanguage): the desktop daemon's environment
 //	         (cli/cmd_fetch.go), the sdk host's in the apps; en until one is set
 //
@@ -109,7 +109,8 @@ func (self *Sidecar) SetFetchAcceptLanguage(tag string) error {
 }
 
 // The compute block's fetch object as this device reads it now (§22.7): fetch_off while the device has not read its
-// network's verified head, and where the block turns fetch off.
+// network's verified head, and where the block turns fetch off. On an enclave's daemon, whose fetches leave by its
+// own mode, also egress_unavailable where that mode lets nothing leave (fetch_enclave.go), so no fetch asks anyone.
 func (self *Sidecar) FetchRoute() (*ComputeRoutePolicy, error) {
 	policy, err := self.ComputePolicy()
 	if err != nil {
@@ -122,6 +123,9 @@ func (self *Sidecar) FetchRoute() (*ComputeRoutePolicy, error) {
 	if !route.Enabled {
 		return nil, fetchRefusal(FetchCodeOff, nil, "the network's policy turns web fetch off")
 	}
+	if err := self.fetchEnclaveRefusal(); err != nil {
+		return nil, err
+	}
 	return route, nil
 }
 
@@ -131,13 +135,9 @@ func (self *Sidecar) FetchPage(ctx context.Context, rawUrl string) (*FetchedPage
 	if err != nil {
 		return nil, err
 	}
-	egress, err := self.SidecarEgress()
-	if err != nil {
-		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no egress on this device")
-	}
 	client, err := self.FetchClient()
 	if err != nil {
 		return nil, fetchRefusal(FetchCodeUnreachable, err, "no fetcher on this device")
 	}
-	return client.GetOpening(ctx, rawUrl, SidecarEgressFetchOpener(egress, route))
+	return client.GetOpening(ctx, rawUrl, self.fetchSessionOpener(route))
 }

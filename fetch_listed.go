@@ -102,6 +102,10 @@ const (
 	FetchListingCounted
 	// Composed, or past the turn's count: outward kind 23 until the person's next input.
 	FetchListingOutward
+	// web_fetch's in the enclave profile on an enclave's daemon, by a run without the private mark (§22.5's In
+	// enclaves row, fetch_enclave.go): any URL at R, tainted or not, never counted, the enclave's egress mode the
+	// control. The list never answers it.
+	FetchListingEnclave
 )
 
 // A URL in text: http or https, up to whitespace, a quote or an angle bracket.
