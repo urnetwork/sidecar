@@ -3522,3 +3522,16 @@ _S820 = "and 820, recurd.dev and the root redirecting to ur.io/app, and ur.io/re
 assert STATUS.count(_S820) == 1, 'status moved'
 STATUS = STATUS.replace(_S820, "819, integration skills for every capability, and 820, recurd.dev and the root "
                         "redirecting to ur.io/app, and ur.io/recurd/ moving to ur.io/app/. ")
+
+# Owner decision 820's fourth statement (2026-12-01): signed out, ur.io/app is one page, sign-in with the apps and the
+# `ur` CLI's install below, which owner decision 223's page joins; the release files under it come before the app's routes.
+_i = [r[0] for r in INDEX].index(223)
+_a = " Amended by @@OD:820@@: the page is ur.io/app."
+assert INDEX[_i][2].count(_a) == 1, 223
+INDEX[_i] = (223, INDEX[_i][1], INDEX[_i][2].replace(_a, " Amended by @@OD:820@@: the page is part of ur.io/app's "
+                                                     "signed-out page."))
+_i = [r[0] for r in INDEX].index(820)
+_a = "moves to ur.io/app/."
+assert INDEX[_i][2].endswith(_a), 820
+INDEX[_i] = (820, INDEX[_i][1], INDEX[_i][2][:-len(_a)] + "moves to ur.io/app/; signed out, the page is sign-in plus "
+             "install.")
