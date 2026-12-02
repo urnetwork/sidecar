@@ -68,6 +68,13 @@
 //     mix-up), PKCE S256 and single-use codes, ES256 ID tokens, revocation, refused clients, stops that drop an applied
 //     answer, and every token presented logged; its access tokens are what FakeCalendarServer's TokenCheck takes
 //     (CheckAccessToken), and its Egress is the sidecar.ServiceEgressDialer CONN's ServiceEgress reaches it through.
+//   - tee.go, tee_tdx.go, tee_sev.go and tee_vtpm.go, FakeTeeEvidence: TEE evidence a verifier can check (§5.3, §5.7),
+//     under test roots (FakeTeeRoots) that pass only under a policy pinning them (ApplyPolicy): Intel TDX quotes
+//     (versions 4 and 5) and AMD SEV-SNP reports (VCEK or VLEK) of named machines, encoded by the vendored libraries'
+//     own encoders, binding the report data, launch data and measurements the caller sets; both vendors' collateral, each
+//     item with its own issue and next-update times, served at the broker's cache paths and the vendors' own; an SVSM
+//     vTPM (FakeVtpm) with its report, quote and credential activation; and §18's negative vectors as options of one
+//     quote or report (FakeTeeFault). Verifier is ATTEST's front door over it.
 //   - privacy.go, ComputePrivacy: DESIGN §22.7's guard extended to compute-1 to compute-11 (§18's Privacy row,
 //     D-CSRV-2): canaries in every compute field no server may see, and the ciphertext, hashes and addresses a request
 //     carries forbidden in what the servers keep and log; CC1 on the broker's handler, a hijacked tunnel captured at
