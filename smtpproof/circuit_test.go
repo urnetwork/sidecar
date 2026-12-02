@@ -306,12 +306,13 @@ func TestCircuitsImportNoGnarkStd(t *testing.T) {
 
 func TestGoModPinsGnarkToServersVersions(t *testing.T) {
 	// a move past v0.15.0 raises gnark-crypto, bitset, go-colorable and go-isatty past server's and
-	// sn's pins, which §4.7 forbids without a coordinated bump
+	// sn's pins, which §4.7 forbids without a coordinated bump; gnark-crypto is at v0.22.0, server's
+	// and sn's since their main merges (QD-1459, QD-1530)
 	goMod, err := os.ReadFile("go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"github.com/consensys/gnark v0.15.0", "github.com/consensys/gnark-crypto v0.20.1"} {
+	for _, line := range []string{"github.com/consensys/gnark v0.15.0", "github.com/consensys/gnark-crypto v0.22.0"} {
 		if !strings.Contains(string(goMod), line) {
 			t.Errorf("go.mod lacks %q", line)
 		}

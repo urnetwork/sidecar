@@ -577,13 +577,13 @@ What the MX stores is not quite what was proven: it deletes each line's leading 
 | Module | Version | SPDX |
 |---|---|---|
 | github.com/consensys/gnark | v0.15.0 | Apache-2.0 |
-| github.com/consensys/gnark-crypto | v0.20.1 | Apache-2.0 |
-| github.com/bits-and-blooms/bitset | v1.24.4 | BSD-3-Clause |
+| github.com/consensys/gnark-crypto | v0.22.0 | Apache-2.0 |
+| github.com/bits-and-blooms/bitset | v1.30.0 | BSD-3-Clause |
 | github.com/blang/semver/v4 | v4.0.0 | MIT |
 | github.com/fxamacker/cbor/v2 | v2.9.0 | MIT |
 | github.com/google/pprof | v0.0.0-20260202012954-cb029daf43ef | Apache-2.0 |
-| github.com/mattn/go-colorable | v0.1.14 | MIT |
-| github.com/mattn/go-isatty | v0.0.20 | MIT |
+| github.com/mattn/go-colorable | v0.1.16 | MIT |
+| github.com/mattn/go-isatty | v0.0.24 | MIT |
 | github.com/ronanh/intcomp | v1.1.1 | Apache-2.0 |
 | github.com/rs/zerolog | v1.34.0 | MIT |
 | github.com/x448/float16 | v0.8.4 | MIT |
@@ -593,7 +593,7 @@ All are on §4.7's list. Refused: ORIGO's artifact (no license, and anonymous re
 
 **Why v0.15.0, and the rule that follows from it.** Two constraints meet here.
 
-- §4.7 requires shared modules to match connect, sdk and server. server and sn pin `gnark-crypto` v0.20.1, `bitset` v1.24.4, `go-colorable` v0.1.14 and `go-isatty` v0.0.20, and gnark v0.15.0 requires exactly those. Every v0.16.x raises all four, and v0.16.4 raises `gnark-crypto` to an untagged pseudo-version.
+- §4.7 requires shared modules to match connect, sdk and server. gnark v0.15.0 requires `gnark-crypto` v0.20.1, `bitset` v1.24.4, `go-colorable` v0.1.14 and `go-isatty` v0.0.20; since their main merges (QD-1459, QD-1530) server and sn pin v0.22.0, v1.30.0, v0.1.16 and v0.0.24, and this module takes those. Every v0.16.x raises all four, and v0.16.4 raises `gnark-crypto` to an untagged pseudo-version.
 - gnark v0.15.0's `std/math/uints` is unsound. It trusts lookup results to be in range, but the log-derivative table constrains only a packed value, so a malicious prover can answer `Xor(1,0) = 1/256`, which packs to the same key as the true entry. v0.16.0 added the range check; the comment in `uints/bytes.go` there explains the collision. `std/permutation/sha2` and `std/hash/sha2` are built on `uints`, so **gnark v0.15.0's SHA-256 gadget must not be used.** Its source is byte-identical to v0.16.4's, which hides this.
 
 So this module pins v0.15.0 and **imports nothing from gnark's `std/`**. `TestCircuitsImportNoGnarkStd` enforces that, and `TestCircuitsUseNoCommitments` that no compiled circuit carries a commitment; `setup.go` also refuses one. The one `std` package still reached is `std/math/bits`, which the R1CS builder itself calls for `api.ToBinary`; it has no lookup, and between v0.15.0 and v0.16.4 it only gained an optional bound. The gadgets here are plain R1CS over boolean wires. That costs constraints (AES most: 11.2) and buys two things: the v0.15.0 bug cannot reach the relation, and the circuits have no lookups, so no BSB22 commitment, which leaves vanilla Groth16 with three-element proofs and the simple ZK argument of 10.2.

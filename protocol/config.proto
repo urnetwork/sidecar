@@ -84,6 +84,11 @@ message IndexerSet {                   // network: an Owner or Admin; member: a 
   IndexerScope scope = 3;
   bool retire = 4;
   bytes sealed_services = 5;           // IndexerServices
+  // field 6 is the owner's store (owner decisions 814 to 817), which design-merge-814 declares (QD-1551)
+  // DESIGN-COMPUTE §11.10 (compute-plan-enc-readings (4), QD-1243; ENC-M14-03; its number QD-1551's): under the
+  // enclaves feature, an enclave's 16-byte id in place of sidecar_id, which is then empty: network scope only, by an
+  // Owner's or Admin's device, readers resolving it to the enclave's running incarnation
+  bytes enclave_id = 7;
 }
 
 message IndexerServices {
