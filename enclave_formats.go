@@ -520,8 +520,8 @@ func OpenEnclaveProvisionBundle(provisioningPrivateKey hpke.PrivateKey, sealed [
 	if err := proto.Unmarshal(plaintext, bundle); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveBundleInvalid, err)
 	}
-	if bundle.GetAuthKey() == "" || len(bundle.GetGenesisSha256()) != sha256.Size {
-		return nil, fmt.Errorf("%w: no auth key or genesis anchor", ErrEnclaveBundleInvalid)
+	if bundle.GetAuthKey() == "" || len(bundle.GetGenesisSha256()) != sha256.Size || len(bundle.GetSidecarId()) != len(Id{}) {
+		return nil, fmt.Errorf("%w: no auth key, genesis anchor or sidecar", ErrEnclaveBundleInvalid)
 	}
 	testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
 	return bundle, nil

@@ -62,6 +62,9 @@ type EnclaveSettings struct {
 	// may take. 5 seconds and 30 seconds; the role not ready by joining's timeout fails.
 	ReadinessPollInterval time.Duration
 	ReadinessPollTimeout  time.Duration
+	// §11.7 step 7: how long the incarnation's client's single-use auth key lasts, from its mint to the enrollment the
+	// bundle carries it to; within api's 5 minutes to 90 days (POST /network/auth-keys). 15 minutes.
+	AuthKeyDuration time.Duration
 	// §11.13's limits by the network's tier.
 	Tiers *EnclaveTierLimits
 	// The sponsor's settings file, enclaves/<id>.json (enclave_store.go): at most this many bytes. 256 KiB.
@@ -141,6 +144,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		KeeperNewMachineMaxPerWeek:  2,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
+		AuthKeyDuration:             15 * time.Minute,
 		Tiers:                       DefaultEnclaveTierLimits(),
 		SettingsFileMaxByteCount:    256 * 1024,
 		SettingsReadVersionMaxCount: 32,

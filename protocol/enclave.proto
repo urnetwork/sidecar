@@ -132,6 +132,8 @@ message EnclaveProvisionBundle {
   bytes enclave_settings = 4;           // enclaves/<id>.json as the sponsor's vault holds it
   bytes harness_config = 5;             // an agents' enclave's: the sponsor's models, compute.disclosures and
                                         // approvals keys (§11.4), as JSON; empty for the indexer
+  bytes sidecar_id = 6;                 // the incarnation's sidecar, which the device drew and its admission names, so
+                                        // no broker chooses it; the incarnation enrolls as it (ENC-M14-09)
 }
 
 // §11.7's setup statement: the body of a §6.9 Signed of purpose enclave-setup (SIGNED_ENCLAVE_SETUP = 0x180A), by the

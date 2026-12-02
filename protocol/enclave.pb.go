@@ -749,8 +749,10 @@ type EnclaveProvisionBundle struct {
 	Head            *bridge.AuthPin        `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`                                              // the verified (n, A_n) the device admitted the incarnation at
 	EnclaveSettings []byte                 `protobuf:"bytes,4,opt,name=enclave_settings,json=enclaveSettings,proto3" json:"enclave_settings,omitempty"` // enclaves/<id>.json as the sponsor's vault holds it
 	HarnessConfig   []byte                 `protobuf:"bytes,5,opt,name=harness_config,json=harnessConfig,proto3" json:"harness_config,omitempty"`       // an agents' enclave's: the sponsor's models, compute.disclosures and
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// approvals keys (§11.4), as JSON; empty for the indexer
+	SidecarId     []byte `protobuf:"bytes,6,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // the incarnation's sidecar, which the device drew and its admission names, so
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnclaveProvisionBundle) Reset() {
@@ -814,6 +816,13 @@ func (x *EnclaveProvisionBundle) GetEnclaveSettings() []byte {
 func (x *EnclaveProvisionBundle) GetHarnessConfig() []byte {
 	if x != nil {
 		return x.HarnessConfig
+	}
+	return nil
+}
+
+func (x *EnclaveProvisionBundle) GetSidecarId() []byte {
+	if x != nil {
+		return x.SidecarId
 	}
 	return nil
 }
@@ -1104,13 +1113,15 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\fgpu_evidence\x18\x02 \x03(\fR\vgpuEvidence\x128\n" +
 	"\x04keys\x18\x03 \x01(\v2$.urnetwork.sidecar.EnclavePublicKeysR\x04keys\x12B\n" +
 	"\x0fsetup_statement\x18\x04 \x01(\v2\x19.urnetwork.sidecar.SignedR\x0esetupStatement\x12\x1b\n" +
-	"\tevent_log\x18\x05 \x01(\fR\beventLog\"\xdc\x01\n" +
+	"\tevent_log\x18\x05 \x01(\fR\beventLog\"\xfb\x01\n" +
 	"\x16EnclaveProvisionBundle\x12\x19\n" +
 	"\bauth_key\x18\x01 \x01(\tR\aauthKey\x12%\n" +
 	"\x0egenesis_sha256\x18\x02 \x01(\fR\rgenesisSha256\x12.\n" +
 	"\x04head\x18\x03 \x01(\v2\x1a.urnetwork.sidecar.AuthPinR\x04head\x12)\n" +
 	"\x10enclave_settings\x18\x04 \x01(\fR\x0fenclaveSettings\x12%\n" +
-	"\x0eharness_config\x18\x05 \x01(\fR\rharnessConfig\"\xa5\x02\n" +
+	"\x0eharness_config\x18\x05 \x01(\fR\rharnessConfig\x12\x1d\n" +
+	"\n" +
+	"sidecar_id\x18\x06 \x01(\fR\tsidecarId\"\xa5\x02\n" +
 	"\x15EnclaveSetupStatement\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\x01 \x01(\fR\tenclaveId\x12 \n" +

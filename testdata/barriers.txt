@@ -1165,6 +1165,7 @@ secret edge_client_sequence_tls_key host_edge_identity.go
 secret edge_server_handshake_iv smtpproof/edge.go
 secret edge_server_handshake_key smtpproof/edge.go
 secret edge_shts smtpproof/edge.go
+secret enclave_auth_key enclave_admit.go
 secret enclave_auth_key enclave_formats.go
 secret evs_git_ssh_host_key evs_local_ssh.go
 secret evs_git_tls_key evs_local_http.go

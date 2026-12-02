@@ -651,6 +651,7 @@ message EnclaveEvidenceAnswer {
 }
 message EnclaveProvisionBundle {
   string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
+  bytes sidecar_id = 6;
 }
 message EnclaveSetupStatement {
   bytes enclave_id = 1; uint64 incarnation = 2; bytes bootstrap_sha256 = 3; bytes payload_root_sha256 = 4;

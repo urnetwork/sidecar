@@ -606,6 +606,7 @@ func TestEnclaveProvisionBundleSeal(t *testing.T) {
 		Head:            &bridge.AuthPin{Version: 12, Chain: make([]byte, sha256.Size)},
 		EnclaveSettings: []byte(`{"name":"build"}`),
 		HarnessConfig:   []byte(`{"models":{"tee_only":true}}`),
+		SidecarId:       NewId().Bytes(),
 	}
 	sealed, err := SealEnclaveProvisionBundle(keys.ProvisioningPublicKey, bundle, binding, settings)
 	if err != nil {

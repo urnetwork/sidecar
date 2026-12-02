@@ -41,7 +41,7 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	},
 	"EnclaveProvisionBundle": {
 		"1 auth_key string", "2 genesis_sha256 bytes", "3 head AuthPin", "4 enclave_settings bytes",
-		"5 harness_config bytes",
+		"5 harness_config bytes", "6 sidecar_id bytes",
 	},
 	"EnclaveSetupStatement": {
 		"1 enclave_id bytes", "2 incarnation uint64", "3 bootstrap_sha256 bytes", "4 payload_root_sha256 bytes",
