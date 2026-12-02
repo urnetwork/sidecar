@@ -52,6 +52,35 @@ func (self *ListenersComponent) AwaitAcknowledgmentsForTest(ctx context.Context)
 	return self.SyncForTest(ctx)
 }
 
+// Waits for the bound host's first dump to be taken, then for the passes it asked (SyncForTest), so a test's schedule
+// starts from the host's sockets and from a poll whose last dump began at the clock's time, however late its goroutine
+// first ran; at once where the host lists no sockets. A test calls it only where that dump succeeds.
+func (self *ListenersComponent) AwaitDumpForTest(ctx context.Context) error {
+	binding := self.currentBinding()
+	if binding == nil {
+		return ErrListenersUnbound
+	}
+	if binding.poller == nil {
+		return nil
+	}
+	for {
+		// taken before the look at the last dump, so the build that a later dump asks for closes it
+		rebuilt := func() chan struct{} {
+			binding.publisher.stateLock.Lock()
+			defer binding.publisher.stateLock.Unlock()
+			return binding.publisher.rebuilt
+		}()
+		if binding.poller.Last() != nil {
+			return self.SyncForTest(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-rebuilt:
+		}
+	}
+}
+
 // Wakes the watch and waits for a round of it that began after the call, its reading of the acknowledgments and its
 // claim of the desktop's address both made, then for the passes it asked (SyncForTest): what a test calls after changing
 // the acknowledgments its fake answers.

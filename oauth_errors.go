@@ -78,8 +78,12 @@ func serviceRefusal(code ServiceErrorCode, cause error, format string, args ...a
 	return &ServiceError{Code: code, Message: fmt.Sprintf(format, args...), cause: cause}
 }
 
-// The code of err where it is or wraps a *ServiceError, else empty.
+// The code of err where it is or wraps a *ServiceToolError, what a model is told, or a *ServiceError, else empty.
 func ServiceErrorCodeOf(err error) ServiceErrorCode {
+	var told *ServiceToolError
+	if errors.As(err, &told) {
+		return told.Code
+	}
 	var refusal *ServiceError
 	if errors.As(err, &refusal) {
 		return refusal.Code

@@ -8,8 +8,8 @@
 //	          forwards, sock and tls entries, rule 0's binds and addresses, the hook's sink, and on a desktop the claim
 //	          of its overlay address; the daemon beside each network's bridge (LSTN-M13-13), the apps from their
 //	          bridge status (LSTN-M13-14). Until a host binds, nothing is listed and nothing is written. Bind starts
-//	          the poll (ListenersPoller), the publisher (listeners_publish.go) and the watch below, and its unbind ends
-//	          them; one host at a time
+//	          the poll (ListenersPoller), the publisher (listeners_publish.go) and the watch below before any reader or
+//	          the close can find the binding, and its unbind ends them; one host at a time
 //	build     each dump, each change the host names (Changed), each label or hide and each change of the gate's inputs
 //	          rebuild the list: BuildListenersList over the last dump and the host's own state, then the gate
 //	          (listeners_gate.go), which withholds the whole file where it must
@@ -139,13 +139,16 @@ type ListenersComponentArgs struct {
 	Ask ListenersAsker
 }
 
-// A host's binding: what Bind started.
+// A host's binding: what Bind started. Bind sets every field before it publishes the binding, and none changes after, so
+// whoever finds it (currentBinding) finds its poll, its publisher and its watch running and reads it with no lock; only
+// its end (unbound) comes later.
 type listenersBinding struct {
 	host      *ListenersHost
 	sidecarId Id
 	labels    ListenersLabelStore
 	ctx       context.Context
 	cancel    context.CancelFunc
+	// nil where the host lists no sockets
 	poller    *ListenersPoller
 	publisher *listenersPublisher
 	// woken after a Confirm, holding at most one wake
@@ -338,7 +341,8 @@ func (self *ListenersComponent) currentBinding() *listenersBinding {
 }
 
 // Binds host (the file's bind row) and starts listing; the returned function unbinds it, ending the poll, the publisher
-// and the watch. ErrListenersBound while another host is bound.
+// and the watch. ErrListenersBound while another host is bound. A refused host is left as it came: nothing of it was
+// started, and its Discoverer is its caller's to close.
 func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 	if host == nil {
 		return nil, fmt.Errorf("%w: no host", errInvalidSettings)
@@ -351,6 +355,10 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 	if labels == nil {
 		labels = self.ownLabels()
 	}
+	writer := self.args.Files
+	if writer == nil {
+		writer = listenersNoFiles{}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	binding := &listenersBinding{
 		host:      host,
@@ -361,6 +369,10 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 		watchWake: make(chan struct{}, 1),
 		watchDone: make(chan struct{}),
 	}
+	testHookBarrier("listeners_component.bind.before", sidecarId.String())
+	// the binding is started and published in one hold of the lock, so whoever finds it, a reader or the close, finds it
+	// whole. Starting it waits on nothing and calls nothing of the host's: each part runs on a goroutine of its own, which
+	// waits for the lock as it first needs the component
 	err := func() error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -370,6 +382,35 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 		case self.binding != nil:
 			return ErrListenersBound
 		}
+		if host.Discoverer != nil {
+			// first, since it alone may be refused
+			poller, err := NewListenersPoller(ctx, &ListenersPollerArgs{
+				Discoverer: host.Discoverer,
+				OnDump: func(dump *ListenersDump) {
+					// through the lock, since the first dump may end before the publisher is made
+					self.rebuild(false)
+				},
+				Clock:    self.clock,
+				Log:      self.log,
+				Settings: self.settings,
+			})
+			if err != nil {
+				return err
+			}
+			binding.poller = poller
+		}
+		binding.publisher = newListenersPublisher(ctx, &listenersPublisherArgs{
+			build: func(now time.Time) *listenersPublication {
+				return self.build(binding, now)
+			},
+			writer:   writer,
+			sink:     host.Sink,
+			onListed: host.OnListed,
+			settings: self.settings,
+			clock:    self.clock,
+			log:      self.log,
+		})
+		go self.watch(binding)
 		self.binding = binding
 		return nil
 	}()
@@ -377,43 +418,7 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 		cancel()
 		return nil, err
 	}
-	writer := self.args.Files
-	if writer == nil {
-		writer = listenersNoFiles{}
-	}
-	binding.publisher = newListenersPublisher(ctx, &listenersPublisherArgs{
-		build: func(now time.Time) *listenersPublication {
-			return self.build(binding, now)
-		},
-		writer:   writer,
-		sink:     host.Sink,
-		onListed: host.OnListed,
-		settings: self.settings,
-		clock:    self.clock,
-		log:      self.log,
-	})
-	go self.watch(binding)
-	if host.Discoverer != nil {
-		poller, err := NewListenersPoller(ctx, &ListenersPollerArgs{
-			Discoverer: host.Discoverer,
-			OnDump: func(dump *ListenersDump) {
-				binding.publisher.Rebuild(false)
-			},
-			Clock:    self.clock,
-			Log:      self.log,
-			Settings: self.settings,
-		})
-		if err != nil {
-			self.unbind(binding)
-			return nil, err
-		}
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			binding.poller = poller
-		}()
-		binding.publisher.Rebuild(false)
-	}
+	testHookBarrier("listeners_component.bind.after", sidecarId.String())
 	return func() { self.unbind(binding) }, nil
 }
 
@@ -426,16 +431,15 @@ func (self *ListenersComponent) unbind(binding *listenersBinding) {
 // unbind's work.
 func (self *ListenersComponent) unbindOnce(binding *listenersBinding) {
 	binding.cancel()
-	poller := func() *ListenersPoller {
+	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.binding == binding {
 			self.binding = nil
 		}
-		return binding.poller
 	}()
-	if poller != nil {
-		poller.Close()
+	if binding.poller != nil {
+		binding.poller.Close()
 	}
 	binding.publisher.Close()
 	<-binding.watchDone
@@ -470,15 +474,9 @@ func (self *ListenersComponent) build(binding *listenersBinding, now time.Time) 
 	inputs.Now = now
 	inputs.Labels = binding.labels
 	inputs.Dump = nil
-	var listsSockets bool
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		listsSockets = binding.host.Discoverer != nil
-		if binding.poller != nil {
-			inputs.Dump = binding.poller.Last()
-		}
-	}()
+	if binding.poller != nil {
+		inputs.Dump = binding.poller.Last()
+	}
 	list := BuildListenersList(inputs, self.settings)
 	// the acknowledgment and whether one has been read at all, in one reading, so a build never pairs a gate read
 	// before the first reading with the readiness of one after it
@@ -491,7 +489,7 @@ func (self *ListenersComponent) build(binding *listenersBinding, now time.Time) 
 	withheld := listenersGate(&listenersGateInput{
 		ack:          ack,
 		now:          now,
-		listsSockets: listsSockets,
+		listsSockets: binding.host.Discoverer != nil,
 		confirmed:    self.confirmation.Confirmed(),
 		hiddenDevice: binding.labels.HidesDevice(),
 		publishes:    publishes,
@@ -751,16 +749,11 @@ func (self *ListenersComponent) DumpNow(ctx context.Context) (*ListenersList, er
 	if binding == nil {
 		return nil, ErrListenersUnbound
 	}
-	poller := func() *ListenersPoller {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return binding.poller
-	}()
-	if poller != nil {
+	if binding.poller != nil {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-poller.Ask():
+		case <-binding.poller.Ask():
 		}
 	}
 	publication, err := binding.publisher.Rebuilt(ctx, binding.publisher.Rebuild(false))

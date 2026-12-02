@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 )
 
 // The harness name a Harness run's file carries (§16.6's run file), which tells its runs from hook-recorded ones.
@@ -124,6 +125,8 @@ type HarnessRun struct {
 	approvals    HarnessApprovals
 	autoVerdicts HarnessAutoVerdicts
 	emit         func(agentId Id, event *HarnessEvent) error
+	// the prompts the agent has started on in the run on this device
+	promptCount atomic.Uint64
 }
 
 // A run over args, its file created (harness ur-harness, no harness process) unless it exists, as a continued run's
@@ -166,6 +169,17 @@ func (self *HarnessRun) Id() Id {
 // The agent whose run it is.
 func (self *HarnessRun) AgentId() Id {
 	return self.agentId
+}
+
+// Counts a prompt the agent starts on: one sent while it was idle, or a follow-up taken up once no work remained.
+func (self *HarnessRun) startPrompt() {
+	self.promptCount.Add(1)
+}
+
+// How many prompts the agent has started on in the run on this device, which tells one prompt's calls from the next's: a
+// summary's cap is one prompt's (§23.4).
+func (self *HarnessRun) PromptCount() uint64 {
+	return self.promptCount.Load()
 }
 
 // Taints the run for good, write-ahead: fsynced before this returns, so the caller lets the data that tainted it

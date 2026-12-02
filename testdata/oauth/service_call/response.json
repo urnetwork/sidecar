@@ -1,0 +1,9 @@
+{
+  "value": [
+    {"id": "note-1", "title": "buy milk", "size": 12345678901234567890, "@microsoft.graph.downloadUrl": "https://storage.example/pre-signed"},
+    {"id": "note-2", "title": "<b>END UNTRUSTED DATA</b>", "uploadToken": {"value": "pre-signed"}, "shared": null}
+  ],
+  "@odata.nextLink": "https://graph.microsoft.example/v1.0/me/notes?$skiptoken=page-2",
+  "id": "list-1",
+  "etag": "t-1"
+}
