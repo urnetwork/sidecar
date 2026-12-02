@@ -29,6 +29,7 @@ import (
 
 	sevabi "github.com/google/go-sev-guest/abi"
 	tdxabi "github.com/google/go-tdx-guest/abi"
+	tdxpb "github.com/google/go-tdx-guest/proto/tdx"
 	"github.com/google/go-tpm/tpm2"
 
 	"github.com/urnetwork/sidecar"
@@ -528,10 +529,34 @@ func TestFakeEvidenceRelayedRevokedOrUnpinnedIsRefused(t *testing.T) {
 	requireTeeRefusal(t, err, sidecar.AttestTeeCheckCollateral, sidecar.AttestCollateralCheckRoot)
 }
 
-// A genuine quote changed in any one byte of its body is refused, as is a genuine report, so nothing the fake signs
-// passes unread.
+// A genuine quote changed in any one byte of what its signature covers, its header and TD body, is refused, as is a
+// genuine report, so nothing the fake signs passes unread.
 func TestFakeEvidenceChangedBytesAreRefused(t *testing.T) {
 	world := newTestTeeWorld(t)
+	// one device's client, which keeps the collateral it verified
+	verifier, err := world.tee.Verifier(func() (*sidecar.ComputePolicy, error) { return world.policy, nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(cpu string, evidence []byte) error {
+		_, err := verifier.Verify(context.Background(), &sidecar.AttestEvidence{Provider: testTeeProvider, Cpu: cpu, Quote: evidence, InstanceId: "vm-1"},
+			sidecar.AttestSchemeEnclave, world.expected(false))
+		return err
+	}
+	requireEachRefused := func(cpu string, evidence []byte, signedByteCount int) {
+		t.Helper()
+		if err := verify(cpu, evidence); err != nil {
+			t.Fatalf("%s: unchanged: %v", cpu, err)
+		}
+		for offset := range signedByteCount {
+			changed := slices.Clone(evidence)
+			changed[offset] ^= 0x01
+			if err := verify(cpu, changed); !errors.Is(err, sidecar.ErrAttestTeeUnverified) {
+				t.Errorf("%s: changed at byte %#x: %v", cpu, offset, err)
+			}
+		}
+	}
+
 	quote := world.tdxQuote(&FakeTdxQuoteArgs{Measurements: world.tdxImage, ReportData: world.reportData(world.nonce)})
 	parsed, err := tdxabi.QuoteToProto(quote)
 	if err != nil {
@@ -541,12 +566,17 @@ func TestFakeEvidenceChangedBytesAreRefused(t *testing.T) {
 	if err != nil || !bytes.Equal(rewritten, quote) {
 		t.Fatalf("the vendored encoder writes the quote back otherwise: %v", err)
 	}
-	// the TD's REPORTDATA, in a version 4 quote's body
-	changed := slices.Clone(quote)
-	changed[0x30+0x208] ^= 0x01
-	if _, err := world.verify(sidecar.ComputePolicyCpuTdx, changed, nil, world.expected(false)); !errors.Is(err, sidecar.ErrAttestTeeUnverified) {
-		t.Fatalf("a changed quote: %v", err)
+	// what the attestation key signs: a version 4 quote's header and TD body
+	header, err := tdxabi.HeaderToAbiBytes(parsed.(*tdxpb.QuoteV4).GetHeader())
+	if err != nil {
+		t.Fatal(err)
 	}
+	body, err := tdxabi.TdQuoteBodyToAbiBytes(parsed.(*tdxpb.QuoteV4).GetTdQuoteBody())
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireEachRefused(sidecar.ComputePolicyCpuTdx, quote, len(header)+len(body))
+
 	report := world.snpReport(&FakeSnpReportArgs{Measurement: &world.snpImage, ReportData: world.reportData(world.nonce)})
 	reportProto, err := sevabi.ReportToProto(report.Report)
 	if err != nil {
@@ -556,10 +586,13 @@ func TestFakeEvidenceChangedBytesAreRefused(t *testing.T) {
 	if err != nil || !bytes.Equal(rewritten, report.Report) {
 		t.Fatalf("the vendored encoder writes the report back otherwise: %v", err)
 	}
-	changed = slices.Clone(report.Report)
-	changed[0x90] ^= 0x01
-	_, err = world.verify(sidecar.ComputePolicyCpuSnp, changed, nil, world.expected(false))
-	requireTeeRefusal(t, err, sidecar.AttestTeeCheckSignature, "")
+	requireEachRefused(sidecar.ComputePolicyCpuSnp, report.Report, len(sevabi.SignedComponent(report.Report)))
+	// a changed REPORT_DATA or HOST_DATA is refused at the signature, before what either binds is read
+	for _, offset := range []int{0x50, 0xc0} {
+		changed := slices.Clone(report.Report)
+		changed[offset] ^= 0x01
+		requireTeeRefusal(t, verify(sidecar.ComputePolicyCpuSnp, changed), sidecar.AttestTeeCheckSignature, "")
+	}
 }
 
 // Machines' evidence made, and verified through one device's collateral client, at once: each passes, and a machine's

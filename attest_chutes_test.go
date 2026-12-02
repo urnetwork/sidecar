@@ -3,8 +3,9 @@
 // ATTEST-M15-01's Chutes wrapper (DESIGN-COMPUTE §5.3, §5.5) on test vectors in Chutes' documented shape: a TDX world's
 // quote (attest_tdx_test.go) under a provider named chutes, its REPORTDATA chutes-e2e-v1's for a device's nonce, an
 // instance's E2E key and a per-VM certificate under a test VM root CA standing in for sek8s-vm-root-ca, the attested body
-// signed by that certificate's RSA key. computetest.FakeTeeEvidence (CTEST-M14-01) has not landed, so this world stands
-// in for it. Each refusal §18 names is its own test, naming its check; none of this has met Chutes' live API.
+// signed by that certificate's RSA key. The world is this package's own: an internal test cannot import
+// computetest.FakeTeeEvidence (CTEST-M14-01), which imports this package. Each refusal §18 names is its own test, naming
+// its check; none of this has met Chutes' live API.
 
 package sidecar
 
