@@ -613,6 +613,13 @@ _a = 'recurd.dev, deprecated, redirects; no dedicated keys.'
 assert Q['Q-DNS-3'][1].count(_a) == 1, 'Q-DNS-3 row moved'
 Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], Q['Q-DNS-3'][1].replace(_a, 'recurd.dev, deprecated, redirects to ur.io/app; no dedicated keys.'))
 
+# Owner decision 819 (2026-12-01): `ur install` installs integration skills for every capability (§16.7) and grows to
+# agy, gemini and copilot; `evs_repos` names each repo's `ur://` URL and ref mode; skills directories join the
+# agent-config O rule; the server's instructions point at the skills (§16.4); `ur uninstall` is new.
+assert 'D-MCP-42' not in D, ('D-MCP-42', 'row exists')
+D['D-MCP-42'] = ("`ur install` installs sealed core and area skills; `evs_repos` names URLs and ref modes; instructions "
+                 "point at skills.")
+
 # Owner decision 820's second and third statements (2026-12-01): the page is ur.io/app, where recurd.dev redirects.
 _a = 'ur.io/recurd on the main bringyour.com services; recurd.dev, deprecated, redirects to ur.io/app; no dedicated keys.'
 assert Q['Q-DNS-3'][1] == _a, Q['Q-DNS-3'][1]

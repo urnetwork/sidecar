@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -124,7 +125,8 @@ func testDisclosureDesignFences(t *testing.T, design string, heading string) []s
 
 // A fence's disclosures, each item's wrapped lines joined with a space: by header line (a text with none under the
 // key ""), and the fill lists after them (<inside>, by provider; <label>, <account> and <inside>, by cloud;
-// <revocation>, by service), name to line, a placeholder's lists by provider and by cloud read as one.
+// <revocation>, by service; <harness>, <vendor> and <readers>, by harness), name to line, a placeholder's lists by
+// provider and by cloud read as one.
 func testDisclosureDesignParse(t *testing.T, fence string) (map[string]*testDisclosureDesignText, map[string]map[string]string) {
 	t.Helper()
 	texts := map[string]*testDisclosureDesignText{}
@@ -149,7 +151,8 @@ func testDisclosureDesignParse(t *testing.T, fence string) (map[string]*testDisc
 				texts[""] = text
 			}
 			section, last = line, nil
-		case strings.HasSuffix(line, ", by provider:") || strings.HasSuffix(line, ", by cloud:") || strings.HasSuffix(line, ", by service:"):
+		case strings.HasSuffix(line, ", by provider:") || strings.HasSuffix(line, ", by cloud:") || strings.HasSuffix(line, ", by service:") ||
+			strings.HasSuffix(line, ", by harness:"):
 			fill = strings.SplitN(line, ",", 2)[0]
 			if fills[fill] == nil {
 				fills[fill] = map[string]string{}
@@ -402,6 +405,59 @@ func TestComputeDisclosureTextsVersion1(t *testing.T) {
 		if view.AsksText != parts[len(parts)-1] {
 			t.Errorf("%s asks %q, the design's header %q", id, view.AsksText, parts[len(parts)-1])
 		}
+	}
+}
+
+// The six harnesses' texts (CO-52, §7.12): §2.8's harness:<binary> form, filled by binary from its <harness>, <vendor>
+// and <readers> lists, one for each of the six binaries, each with its summary and both lists, and each saying, as the
+// owner decided (Q-HARN-17), that the person's own plan's terms apply and are theirs to follow. They are version 1
+// drafts (D-CTRUST-5) of a family the registry does not know yet, so the fixture carries none of them until it does.
+func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
+	data, err := os.ReadFile("DESIGN-COMPUTE.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fences := testDisclosureDesignFences(t, string(data), "### 2.8 ")
+	if len(fences) != 1 {
+		t.Fatalf("§2.8 holds %d text fences, want 1", len(fences))
+	}
+	texts, fills := testDisclosureDesignParse(t, fences[0])
+	form := texts["harness:<binary>"]
+	if form == nil || !strings.Contains(form.header, " · version 1 · ") {
+		t.Fatalf("§2.8 holds no harness:<binary> form at version 1: %v", form)
+	}
+	binaries := []string{"agy", "claude", "codex", "copilot", "gemini", "grok"}
+	for _, placeholder := range []string{"<harness>", "<vendor>", "<readers>"} {
+		if names := slices.Sorted(maps.Keys(fills[placeholder])); !slices.Equal(names, binaries) {
+			t.Fatalf("§2.8's %s list names %v, want %v", placeholder, names, binaries)
+		}
+	}
+	for _, binary := range binaries {
+		text := testDisclosureFilled(form, map[string]string{
+			"<binary>": binary, "<harness>": fills["<harness>"][binary], "<vendor>": fills["<vendor>"][binary],
+			"<readers>": fills["<readers>"][binary],
+		})
+		if text.summary == "" || len(text.exposed) == 0 || len(text.private) == 0 {
+			t.Errorf("harness:%s: %+v", binary, text)
+		}
+		for _, line := range append(append([]string{text.header, text.summary}, text.exposed...), text.private...) {
+			if strings.Contains(line, "<") {
+				t.Errorf("harness:%s keeps a placeholder: %q", binary, line)
+			}
+		}
+		if !slices.ContainsFunc(text.exposed, func(item string) bool {
+			return strings.Contains(item, "terms apply") && strings.Contains(item, "up to you")
+		}) {
+			t.Errorf("harness:%s does not say that the plan's terms apply and are the person's to follow", binary)
+		}
+	}
+	for _, entry := range testDisclosureFixture(t) {
+		if strings.HasPrefix(entry.Id, "harness:") {
+			t.Errorf("the fixture carries %s, a draft the registry does not know yet", entry.Id)
+		}
+	}
+	if _, err := ParseComputeDisclosureId("harness:claude", DefaultComputeDisclosureSettings()); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
+		t.Errorf("the registry takes harness:claude (%v): carry the six in the fixture and drop this check", err)
 	}
 }
 
