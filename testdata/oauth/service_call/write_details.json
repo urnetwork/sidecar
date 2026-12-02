@@ -1,0 +1,1 @@
+{"kind":"service_call","connection":"work","repo_id":"<repo id>","service":"microsoft","class":"write","method":"POST","host":"graph.microsoft.example","path":"/v1.0/me/notes","query":"a=b","request":{"title":"buy milk"},"status":200,"etag":"W/\"e-1\"","id":"list-1","body_etag":"t-1"}
