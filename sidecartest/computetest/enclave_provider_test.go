@@ -1572,6 +1572,17 @@ func TestFakeProviderMeasuresInstalledKeysInAVtpm(t *testing.T) {
 	requirePcr([][]byte{key.wire}, [][]byte{key.wire, late.wire})
 	guest.RemoveSshKey(late.wire)
 	requirePcr([][]byte{key.wire}, [][]byte{key.wire, late.wire})
+	events := map[[sha256.Size]byte]bool{}
+	for _, enclaveId := range []sidecar.Id{world.enclaveId, world.networkId} {
+		event, err := FakeEnclaveInstalledEvent([][]byte{key.wire}, enclaveId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events[event] = true
+	}
+	if len(events) != 2 {
+		t.Fatal("two enclaves' installs of one key are one event")
+	}
 
 	unmeasured := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{Cpu: sidecar.ComputePolicyCpuSnp, Form: FakeEnclaveFormSetupSsh, SetupPort: 2222})
 	_, plain := unmeasured.create(unmeasured.spec(1, unmeasured.bootstrap(1), key.wire))
