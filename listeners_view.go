@@ -807,30 +807,69 @@ func (self *listenersSidecarViewNetwork) Config(ctx context.Context, viewerId Id
 	if state == nil || state.Base() == nil {
 		return nil, ErrListenersNoState
 	}
+	source := &ListenersViewSource{
+		State:     state,
+		AclLocal:  follower.AclLocal(),
+		RepoKeyAt: follower.RepoKeyAt,
+		// the implicit listeners rule admits under the network's acknowledgment alone, which each host's compile holds it
+		// to as the host's own does
+		NetworkAck: self.sidecar.ListenersNetworkAck(ctx),
+		Zone:       listenersSidecarZone(self.sidecar),
+	}
+	if heads := follower.Heads(); heads != nil {
+		base := state.Base()
+		head, err := heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+		if err != nil {
+			return nil, err
+		}
+		source.Head = head
+	}
+	return ListenersViewConfigOf(source, viewerId)
+}
+
+// What a viewer's config is read from (ListenersViewConfigOf): a Sidecar's standing follower, as
+// listenersSidecarViewNetwork reads it, or a test world's network.
+type ListenersViewSource struct {
+	// the newest verified state, its base standing
+	State *ConfigState
+	// the head the state's base names; nil compiles no host and names no client
+	Head *ConfigHead
+	// the document's local policy as this device compiled it, nil with none or before it compiles (AclFollower)
+	AclLocal *AclLocalPolicy
+	// the config's generation keys, nil for one not held
+	RepoKeyAt func(generation uint64) *EvsRepoKey
+	// the network's acknowledgment of listeners:publish (Sidecar.ListenersNetworkAck), nil where none stands
+	NetworkAck *BridgeListenersNetworkAck
+	// the network's name zone, <net>.<root>; empty where it is not known here
+	Zone string
+}
+
+// The config as it stands for viewerId at source: each standing sidecar of the state with its names, its member or
+// tags and the state it enforces as this viewer compiles it, its own subject's rows alone (BridgeCompileLocal.Sources)
+// and the implicit listeners rule held to source's acknowledgment as the host's own compile holds it; and the policy the
+// badges read beside the rows. ErrListenersNoState with no state, or one whose policy does not read.
+func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*ListenersViewConfig, error) {
+	state := source.State
+	if state == nil || state.Base() == nil {
+		return nil, ErrListenersNoState
+	}
 	acl, err := state.Acl()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrListenersNoState, err)
 	}
-	// the implicit listeners rule admits under the network's acknowledgment alone, which each host's compile below
-	// holds it to as the host's own does
-	networkAck := self.sidecar.ListenersNetworkAck(ctx)
+	networkAck := source.NetworkAck
 	config := &ListenersViewConfig{
-		Zone:    listenersSidecarZone(self.sidecar),
+		Zone:    source.Zone,
 		Devices: []*ListenersViewDevice{},
 		Policy:  &listenersAclBadgePolicy{acl: acl, state: state, viewer: viewerId, networkAck: networkAck},
 	}
 	if row := state.SidecarRow(viewerId); row != nil && len(row.GetTagIds()) == 0 {
 		config.ViewerMemberId, _ = IdFromBytes(row.GetMemberId())
 	}
-	base := state.Base()
 	var view BridgeConfigView
 	var labels map[Id]string
-	if heads := follower.Heads(); heads != nil {
-		head, err := heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
-		if err != nil {
-			return nil, err
-		}
-		if view, err = NewBridgeConfigView(state, head, follower.AclLocal(), follower.RepoKeyAt, nil); err != nil {
+	if head := source.Head; head != nil {
+		if view, err = NewBridgeConfigView(state, head, source.AclLocal, source.RepoKeyAt, nil); err != nil {
 			return nil, err
 		}
 		if table, err := head.Names(); err == nil {

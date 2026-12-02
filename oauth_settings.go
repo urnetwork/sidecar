@@ -56,6 +56,15 @@ type OauthSettings struct {
 	FlowLifetime          time.Duration
 	// The ID token's iat within 10 minutes of the device's clock (§25.5).
 	IdTokenIssuedSkew time.Duration
+	// A token endpoint's or userinfo's answer (§25.5's exchange, §25.7's refresh; CONN-M13-05, -06): within 20 s, as a
+	// call's (§25.8), and at most 64 KiB, a reading past the largest ID token a provider sends; past either the answer
+	// is lost, which a strict definition's refresh counts as an answer that may have been applied.
+	TokenRequestTimeout       time.Duration
+	TokenResponseMaxByteCount int
+	// The loopback's one request (§25.5's Desktops): its headers read within 10 s and at most 16 KiB, each a reading;
+	// a request past either is refused, and the flow goes on waiting for its redirect.
+	LoopbackReadTimeout        time.Duration
+	LoopbackHeaderMaxByteCount int
 
 	// A connection's label (§25.6), [a-z0-9][a-z0-9-]{0,31}: at most 32 bytes.
 	LabelMaxByteCount int
@@ -74,6 +83,9 @@ type OauthSettings struct {
 	// finds the attempt marks the connection rejected for a lost refresh.
 	RefreshAttemptIdByteCount int
 	StrictAttemptWait         time.Duration
+	// While it waits on another device's strict attempt, a device reads the record again at least every 2 s, a
+	// reading, besides each change its repo's watch reports (CONN-M13-06).
+	StrictAttemptPollInterval time.Duration
 	// A rotating definition's new refresh token (Microsoft's) is written back only once the stored one is 7 days old,
 	// so an hour of refreshes shows storage no write (§25.6).
 	RotatingWriteBackAge time.Duration
@@ -84,6 +96,11 @@ type OauthSettings struct {
 	// Use on this device (§25.7): a connection's tools in a run the person is attached to wait up to 10 minutes for
 	// the person to make the connection usable here, as connection_request waits.
 	ConnectOnDeviceWait time.Duration
+	// When an idle connection lapses, for the screen (§25.7's Idle): a rotating definition's stored token 90 days after
+	// it was issued (Microsoft's), and any other's 180 days, six months, after this device's last refresh (Google's),
+	// as their providers document them (§25.3).
+	RotatingTokenLapse time.Duration
+	UnusedTokenLapse   time.Duration
 
 	// service_call's caps (§25.8): 1 MiB a request body, 32 KiB in a tainted run, whose approval card shows it whole;
 	// 4 MiB a response; 20 s a call.
@@ -186,16 +203,24 @@ func DefaultOauthSettings() *OauthSettings {
 		FlowLifetime:          10 * time.Minute,
 		IdTokenIssuedSkew:     10 * time.Minute,
 
+		TokenRequestTimeout:        20 * time.Second,
+		TokenResponseMaxByteCount:  64 * 1024,
+		LoopbackReadTimeout:        10 * time.Second,
+		LoopbackHeaderMaxByteCount: 16 * 1024,
+
 		LabelMaxByteCount:         32,
 		ConnectionMaxCount:        16,
 		ConnectionTokenMaxCount:   8,
 		ConnectionWriteRetryCount: 3,
 		RefreshAttemptIdByteCount: 16,
 		StrictAttemptWait:         30 * time.Second,
+		StrictAttemptPollInterval: 2 * time.Second,
 		RotatingWriteBackAge:      7 * 24 * time.Hour,
 		RefreshBeforeExpiry:       2 * time.Minute,
 		AccessTokenMaxAge:         time.Hour,
 		ConnectOnDeviceWait:       10 * time.Minute,
+		RotatingTokenLapse:        90 * 24 * time.Hour,
+		UnusedTokenLapse:          180 * 24 * time.Hour,
 
 		RequestBodyMaxByteCount:        1024 * 1024,
 		TaintedRequestBodyMaxByteCount: 32 * 1024,
