@@ -308,7 +308,7 @@ type fakeEnclaveVm struct {
 	runningFrom time.Time
 	// counts boots, so a timer of an earlier one does nothing
 	bootIndex int
-	// whether a boot is under way, and whether a hold on creating keeps it from booting
+	// whether the newest boot is under way, and whether a hold on creating keeps it from booting
 	booting  bool
 	bootHeld bool
 	timers   []func() bool
@@ -883,25 +883,31 @@ func (self *FakeEnclaveProvider) bootVm(vm *fakeEnclaveVm, index int) {
 		return
 	}
 	guest, err := newFakeEnclaveGuest(self, vm, index)
-	launched := func() bool {
+	// a boot whose VM ended meanwhile launches nothing, and changes nothing of a newer one
+	current := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		vm.booting = false
-		if err != nil || vm.state != computeservice.ComputeVmCreating || vm.bootIndex != index {
+		if vm.bootIndex != index {
 			return false
 		}
-		now := self.clock.Now()
-		vm.guest = guest
-		vm.state = computeservice.ComputeVmRunning
-		vm.bootedAt = now
-		vm.runningFrom = now
+		vm.booting = false
+		if vm.state != computeservice.ComputeVmCreating {
+			return false
+		}
+		if err == nil {
+			now := self.clock.Now()
+			vm.guest = guest
+			vm.state = computeservice.ComputeVmRunning
+			vm.bootedAt = now
+			vm.runningFrom = now
+		}
 		return true
 	}()
-	if !launched {
+	if err != nil || !current {
 		if guest != nil {
 			guest.end()
 		}
-		if err != nil {
+		if current {
 			// the machine could not launch it: the provider reports it gone
 			self.end(vm, computeservice.ComputeVmLost)
 		}
@@ -1145,6 +1151,7 @@ func (self *FakeEnclaveProvider) StartVm(ctx context.Context, vmId string) error
 			vm.endedAt = time.Time{}
 			vm.failure = nil
 			vm.bootIndex += 1
+			vm.booting = false
 			return vm.bootIndex, nil
 		}()
 		if err != nil {

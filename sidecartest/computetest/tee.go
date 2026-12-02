@@ -192,6 +192,8 @@ type FakeTeeEvidenceSettings struct {
 	CertificateLifetime time.Duration
 	// How long a profile TdxProfile or SnpProfile makes passes from the fake's start: 180 days, two policies' lives.
 	ProfileLifetime time.Duration
+	// How many PCRs a vTPM's SHA-256 bank holds: 24, the PC Client platform's.
+	VtpmPcrCount uint
 	// The most quotes and reports the replay record keeps per platform or chip: the newest is all FakeTeeFaultReplayedNonce
 	// reads, so 1.
 	ReplayKeptCount int
@@ -222,6 +224,7 @@ func DefaultFakeTeeEvidenceSettings() *FakeTeeEvidenceSettings {
 		CertificateBackdate: 30 * 24 * time.Hour,
 		CertificateLifetime: 10 * 365 * 24 * time.Hour,
 		ProfileLifetime:     180 * 24 * time.Hour,
+		VtpmPcrCount:        24,
 		ReplayKeptCount:     1,
 		RequestKeptMaxCount: 4096,
 	}

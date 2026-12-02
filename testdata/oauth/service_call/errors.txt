@@ -1,0 +1,23 @@
+service: no_connection: there is no such connection: see connections_list, ask for one with connection_request, or ask the person to connect the service in the app or with ur connect
+service: feature_missing: the connection does not hold a feature this call needs: ask for it with connection_request, or ask the person to add it in the app or with ur connect
+service: connection_rejected: the service ended the connection's grant: the person must reconnect it in the app or with ur connect
+service: service_suspended: the service has stopped URnetwork's app for everyone: reconnecting will not help until the app says so
+service: connect_on_device: the person must make the connection usable on this device once, with Use on this device in the app or ur connect work --here
+service: account_mismatch: the sign-in on this device named another account: the person must make the connection usable on this device once, with Use on this device in the app or ur connect work --here
+service: scope_refused: the service refused the call for a scope the connection lacks: ask for the feature with connection_request
+service: host_refused: the host is not one of the connection's API hosts
+service: refused: the call is refused
+service: use_tool: a typed tool owns this path: use it instead
+service: approval_pending: the call waits for the person's approval: wait for it, and call again once it is decided
+service: declined: the person declined this call: do not ask again
+service: disclosure_required: the service's disclosure is not acknowledged at its current version: the person must open the service once in the app or with ur connect
+service: service_model: this service's data may not reach this run's model: use a local model, or a remote one the service's rule admits
+service: redirected: the API answered a redirect, which is not followed
+service: secret_in_request: this run has read untrusted content, and the call holds what looks like a secret, so nothing was sent
+service: invalid_path: the path is not canonical, so nothing was sent
+service: unsupported_content: the response is neither JSON nor text
+service: too_large: past what a call carries
+service: rate_limited: too many calls: wait and try again
+service: timeout: the service did not answer in time
+service: unreachable: the service did not answer
+service: address_refused: the service's address is one URnetwork's network does not reach

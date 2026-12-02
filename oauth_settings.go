@@ -118,8 +118,26 @@ type OauthSettings struct {
 	TaintedRunReadMaxCount int
 	// service_call's path argument (§25.9's schema): at most 2,048 bytes as the agent writes it.
 	CallPathMaxByteCount int
+	// A call's query as the daemon encodes it: at most 8 KiB, a reading of §25.9, which bounds none, so a request line
+	// stays within what an API takes and a card shows.
+	CallQueryMaxByteCount int
+	// The runs whose counts the rates keep on this device: the last 4,096 that called, a reading; past them the run
+	// that called least goes.
+	CallRunKeptMaxCount int
 	// What the model reads of a result's body (§25.9): at most 32,000 characters, with the total.
 	ModelBodyMaxCharacterCount int
+	// A result's JSON nested at most 256 deep, a reading; past it the body is unsupported_content.
+	ResponseMaxDepth int
+	// A header of a result the model reads (§25.9's etag, last-modified, retry-after and link): at most 8 KiB, a
+	// reading; a longer one is left out. And a write's ETag, id and etag (§25.9): at most 1 KiB each, a reading, past
+	// which one is left out, so a write's result holds tokens and never text.
+	ResponseHeaderValueMaxByteCount int
+	WriteValueMaxByteCount          int
+	// Kind 26's uses this device keeps (oauth_action.go): each 30 days, a reading well past an approval's longest life
+	// and its completion window, and at most 4,096 at once, past which a call is refused before it leaves rather than
+	// one kept use forgotten.
+	EffectEntryKeepTimeout time.Duration
+	EffectEntryMaxCount    int
 
 	// connection_request (§25.9): its reason at most 300 characters (the schema's); while a person is attached it
 	// waits up to 10 minutes for the answer, else answers pending; one pending request a run, and three a run a day.
@@ -233,7 +251,15 @@ func DefaultOauthSettings() *OauthSettings {
 		RunCallMaxCount:                300,
 		TaintedRunReadMaxCount:         50,
 		CallPathMaxByteCount:           2048,
+		CallQueryMaxByteCount:          8 * 1024,
+		CallRunKeptMaxCount:            4096,
 		ModelBodyMaxCharacterCount:     32000,
+
+		ResponseMaxDepth:                256,
+		ResponseHeaderValueMaxByteCount: 8 * 1024,
+		WriteValueMaxByteCount:          1024,
+		EffectEntryKeepTimeout:          30 * 24 * time.Hour,
+		EffectEntryMaxCount:             4096,
 
 		RequestReasonMaxCharacterCount: 300,
 		RequestWait:                    10 * time.Minute,
