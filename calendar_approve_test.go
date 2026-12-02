@@ -6,9 +6,11 @@ package sidecar
 // link a calendar write names from its own copy of the member's links, here a real CalendarLinkStore on the seal's
 // world (calendar_link_store_test.go), and signs nothing where the link is gone or now points at another calendar
 // (R2-03); it shows one card per event, every switch on, every string escaped and each attendee's domain in punycode,
-// each description whole in its own section and never in the preview; an approval names the events the person left
-// on at decision version 2, every event where they turned none off, and never none; and a build that predates
-// CanonicalAction version 5 refuses the request whole. Synthetic values only.
+// each description whole in its own section and never in the preview; the message an event cites shown on its card as
+// this device reads it, its words in no text a terminal prints, with the flags it gives the event; a write to one
+// occurrence shown as that instance; an approval names the events the person left on at decision version 2, every
+// event where they turned none off, and never none; and a build that predates CanonicalAction version 5 refuses the
+// request whole. Synthetic values only.
 
 import (
 	"context"
@@ -263,6 +265,147 @@ func TestCalendarApproveRenderEscapes(t *testing.T) {
 	}
 	if strings.Contains(text, approvalComputeCalendarCardsWithheld) || item.Render.Unshown {
 		t.Errorf("the card still withholds:\n%s", text)
+	}
+}
+
+// The messages an approver's device reads for its cards (ApprovalCalendarSources), each read counted.
+type testCalendarApproveSources struct {
+	messages map[string]*ApprovalCalendarSource
+	reads    int
+}
+
+// See ApprovalCalendarSources.
+func (self *testCalendarApproveSources) ApprovalCalendarSource(ctx context.Context, messageId string) (*ApprovalCalendarSource, error) {
+	self.reads += 1
+	if source := self.messages[messageId]; source != nil {
+		return source, nil
+	}
+	return nil, ErrMailViewEntryAbsent
+}
+
+// The message an event cites is shown on its card as this device reads it, escaped, its sender's domain in punycode,
+// read once however many events cite it; the card flags a title or a location's link the message does not hold, and a
+// message this device did not read; no text a terminal prints holds its words, and an app that may not read them gets
+// the cards without.
+func TestCalendarApproveCitedSource(t *testing.T) {
+	world := newTestCalendarApproveWorld(t)
+	entry := world.save("personal", "personal")
+	sources := &testCalendarApproveSources{messages: map[string]*ApprovalCalendarSource{
+		"202612/a": {Sender: "Ana\u202e <ana@bücher.example>", Subject: "Dinner\u200b?", Snippet: "Canary snippet",
+			Text: "Dinner on Friday, see https://rooms.calendar.example/4"},
+	}}
+	world.approver = world.approver.WithCalendarSources(sources)
+	held := testCalendarApproveAddition("dinner", 19, "")
+	held.Event.Location, held.Source = "https://rooms.calendar.example/4", "202612/a"
+	other := testCalendarApproveAddition("Payment", 20, "")
+	other.Event.Location, other.Source = "https://pay.calendar.example/9", "202612/a"
+	unread := testCalendarApproveAddition("Lunch", 12, "")
+	unread.Source = "202612/b"
+	uncited := testCalendarApproveAddition("Gym", 18, "")
+	uncited.Source = ""
+	request := world.put(world.requesterId, testCalendarApproveAction(t, entry, held, other, unread, uncited), "")
+	item := world.item(request.ApprovalId())
+	cards := item.Calendar.Events
+	if sources.reads != 2 {
+		t.Errorf("%d reads of two messages", sources.reads)
+	}
+	if cards[0].SourceSender != `Ana\u{202E} <ana@xn--bcher-kva.example>` || cards[0].SourceSubject != `Dinner\u{200B}?` ||
+		cards[0].SourceSnippet != "Canary snippet" || cards[0].Source != "202612/a" {
+		t.Errorf("the cited message: %+v", cards[0])
+	}
+	flags := func(card *CalendarActionCard) string { return strings.Join(card.Flags, "\n") }
+	if strings.Contains(flags(cards[0]), "not in the message") {
+		t.Errorf("an event its message holds: %v", cards[0].Flags)
+	}
+	if !strings.Contains(flags(cards[1]), "event 1's title is not in the message the agent cites") ||
+		!strings.Contains(flags(cards[1]), "event 1's location holds a link that is not in the message the agent cites") {
+		t.Errorf("an event its message does not hold: %v", cards[1].Flags)
+	}
+	if !strings.Contains(flags(cards[2]), "event 2 cites a message this device could not read") || cards[2].SourceSender != "" {
+		t.Errorf("a message not read: %+v", cards[2])
+	}
+	if strings.Contains(flags(cards[3]), "message") {
+		t.Errorf("an event that cites none: %v", cards[3].Flags)
+	}
+	text := item.Render.Text()
+	for _, word := range []string{"Canary snippet", "Dinner\\u", "ana@"} {
+		if strings.Contains(text, word) {
+			t.Errorf("the render holds %q:\n%s", word, text)
+		}
+	}
+	if !strings.Contains(text, "the agent says it came from message 202612/a") || !strings.Contains(text, "not in the message the agent cites") {
+		t.Errorf("the render's claim and flags:\n%s", text)
+	}
+	if !item.Calendar.showsSources() || item.Calendar.withoutSources().showsSources() || cards[0].SourceSnippet == "" ||
+		len(item.Calendar.withoutSources().Events) != len(cards) {
+		t.Error("the cards without the cited messages' words")
+	}
+	for from, want := range map[string]string{"ana@bücher.example": "ana@xn--bcher-kva.example", "Ana": "Ana", "": "",
+		"Bo <not an address>": "Bo <not an address>", "\"B, o\" <bo@mail.example>": "\"B, o\" <bo@mail.example>"} {
+		if shown := calendarApproveSender(from); shown != want {
+			t.Errorf("the sender %q shown as %q", from, shown)
+		}
+	}
+	// the message unread stops no approval: the source is the agent's claim
+	if !slices.Contains(item.Decisions, SidecarDecisionApprove) {
+		t.Errorf("the decisions: %v", item.Decisions)
+	}
+	// a call whose peer's process is not known reads none of the words
+	if daemonApprovalsAppSources(t.Context(), &DaemonCall{}, []*SidecarRequestItem{item}) {
+		t.Error("a caller with no readable process read the cited messages' words")
+	}
+	if !daemonApprovalsAppSources(t.Context(), &DaemonCall{}, []*SidecarRequestItem{{}}) {
+		t.Error("a list with no cited words is held back")
+	}
+}
+
+// The device's own read of a cited message over its mail: its sender, subject and snippet, its whole text for the
+// flags; a sign-in message's words withheld; one not in the mailbox, or no message's id, an error.
+func TestCalendarApproveSourceFromMail(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testMailIngestMessage("Dinner", strings.Repeat("Dinner on Friday. ", 20)+"In the garden room."),
+		testMailIngestMessage("482-913 is your code", "Your code is 482913."))
+	sources := &calendarApprovalSources{mail: func() (*MailClient, error) { return mail.world.client, nil }}
+	page, err := mail.world.client.List(t.Context(), &MailListArgs{Folder: MailFolderAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]*ApprovalCalendarSource{}
+	for _, entry := range page.Entries {
+		source, err := sources.ApprovalCalendarSource(t.Context(), harnessMailListedOf(entry).Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found[entry.Entry.GetSubject()] = source
+	}
+	dinner, code := found["Dinner"], found["482-913 is your code"]
+	if dinner == nil || dinner.Sender == "" || dinner.Subject != "Dinner" || dinner.Snippet == "" || !strings.Contains(dinner.Text, "garden room") {
+		t.Errorf("a message: %+v", dinner)
+	}
+	if code == nil || strings.Contains(code.Subject+code.Snippet, "482") || !strings.Contains(code.Snippet, "(withheld)") {
+		t.Errorf("a sign-in message: %+v", code)
+	}
+	for _, messageId := range []string{"202612/" + NewId().String(), "not an id", ""} {
+		if source, err := sources.ApprovalCalendarSource(t.Context(), messageId); err == nil {
+			t.Errorf("%q: %+v", messageId, source)
+		}
+	}
+}
+
+// A write to one occurrence is shown as that instance under its start, as the write leaves it and as it stood.
+func TestCalendarApproveOccurrence(t *testing.T) {
+	world := newTestCalendarApproveWorld(t)
+	entry := world.save("personal", "personal")
+	start := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	before := &CalendarEvent{Uid: "series@uid.calendar.example", Title: "Standup", Start: start, End: start.Add(time.Hour), Zone: "UTC", RecurrenceId: start}
+	after := *before
+	after.Title, after.Start, after.End = "Standup, late", start.Add(time.Hour), start.Add(2*time.Hour)
+	request := world.put(world.requesterId, testCalendarApproveAction(t, entry, &CalendarActionEvent{
+		Operation: approvalComputeEventOperationChange, Event: &after, Before: before, Occurrence: start, Expected: "e1"}), "")
+	card := world.item(request.ApprovalId()).Calendar.Events[0]
+	if card.Title != "Standup, late" || card.Occurrence != "2026-12-04T09:00:00Z" || card.Start != "2026-12-04T10:00:00Z" ||
+		card.Before == nil || card.Before.Title != "Standup" || card.Before.Start != "2026-12-04T09:00:00Z" {
+		t.Errorf("the card: %+v, before %+v", card, card.Before)
 	}
 }
 

@@ -14,7 +14,9 @@
 //
 // Each takes the network the app's pairing bound, else §5.8's rule picks it. ur native-host relays neither: its
 // allow-list holds no request method. Replies carry ids, the render's printable text and answers, never a key or a
-// token (I-7).
+// token (I-7). A calendar write's cards carry the words of the messages it cites, outside mail's, so a list that holds
+// any first taints, fsynced, each run of the network whose harness process is among the caller's ancestors
+// (Sidecar.TaintAncestorRuns; I-9), and goes without them where the caller's process cannot be read or the taint fails.
 
 package sidecar
 
@@ -81,6 +83,22 @@ type DaemonApprovalsAppDecideParams struct {
 	Selected *[]uint32 `json:"selected,omitempty"`
 }
 
+// Whether the caller may read the cited messages' words items' cards show: true where none does, or once its ancestor
+// runs are tainted (the file header's last paragraph).
+func daemonApprovalsAppSources(ctx context.Context, call *DaemonCall, items []*SidecarRequestItem) bool {
+	shows := false
+	for _, item := range items {
+		shows = shows || item.Calendar.showsSources()
+	}
+	if !shows {
+		return true
+	}
+	if call.Hello == nil || call.Hello.PeerPid <= 0 {
+		return false
+	}
+	return call.Sidecar.TaintAncestorRuns(ctx, int(call.Hello.PeerPid)) == nil
+}
+
 // The channel's name as the app shows it, empty where the app signs none.
 func daemonApprovalsAppChannel(item *SidecarRequestItem) string {
 	if item.Render == nil || len(item.Decisions) == 0 {
@@ -110,6 +128,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 					return nil, err
 				}
 				reply := &DaemonApprovalsAppReply{Items: []*DaemonApprovalsAppItem{}}
+				withSources := daemonApprovalsAppSources(ctx, call, items)
 				for _, item := range items {
 					replyItem := &DaemonApprovalsAppItem{
 						EntryId:   item.EntryId,
@@ -127,6 +146,9 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
 						replyItem.Calendar = item.Calendar
+						if !withSources {
+							replyItem.Calendar = item.Calendar.withoutSources()
+						}
 					}
 					reply.Items = append(reply.Items, replyItem)
 				}

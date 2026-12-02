@@ -179,13 +179,16 @@ type ApprovalApprover struct {
 	sockets     ApprovalSocketKeys
 	// this device's own copy of the member's calendar links, which kind 25's cards check (approval_compute_calendar.go)
 	calendars ApprovalCalendarTargets
-	host      ApprovalHost
+	// and of their mail, which the cards read a cited message from
+	sources ApprovalCalendarSources
+	host    ApprovalHost
 }
 
 // The approver side of sidecar over log, opening each action's sealed_detail on sidecar (Sidecar.OpenActionDetail,
 // and Sidecar.OpenActionDetail5 at version 5), rendering kind 19's disclosure line from the registry CTRUST registers,
 // reading a listen's application name with its K_sock ring where its leg runs sockets (Sidecar.SocketKeyRing), and a
-// calendar write's link from its own copy of the member's links where its leg keeps them (Sidecar.CalendarLinkStore).
+// calendar write's link from its own copy of the member's links, and the messages it cites from their mail, where its
+// leg keeps them (Sidecar.CalendarLinkStore, Sidecar.Mail).
 func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 	approver := &ApprovalApprover{sidecar: sidecar, log: log}
 	if sidecar != nil {
@@ -193,6 +196,7 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		approver.details5 = sidecar
 		approver.disclosures = sidecar.approvalComputeDisclosureLines()
 		approver.calendars = sidecar.approvalCalendarTargets()
+		approver.sources = sidecar.approvalCalendarSources()
 		if sockets, ok := any(sidecar).(ApprovalSocketKeys); ok {
 			approver.sockets = sockets
 		}
@@ -244,6 +248,14 @@ func (self *ApprovalApprover) WithSocketKeys(sockets ApprovalSocketKeys) *Approv
 func (self *ApprovalApprover) WithCalendarTargets(calendars ApprovalCalendarTargets) *ApprovalApprover {
 	clone := self.clone()
 	clone.calendars = calendars
+	return clone
+}
+
+// The same approver side, reading the messages a calendar write's events cite from sources, this device's own copy of
+// the member's mail; nil reads none, so each card says its message was not read. The receiver is not changed.
+func (self *ApprovalApprover) WithCalendarSources(sources ApprovalCalendarSources) *ApprovalApprover {
+	clone := self.clone()
+	clone.sources = sources
 	return clone
 }
 
@@ -304,7 +316,7 @@ func (self *ApprovalApprover) render(ctx context.Context, request *StoredApprova
 	if request.Action.Action.GetVersion() == canonicalActionVersionCompute {
 		detail, err := self.openDetail5(request)
 		render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: self.disclosures})
-		return render, approvalCalendarRender(ctx, self.calendars, request, render), err
+		return render, approvalCalendarRender(ctx, self.calendars, self.sources, request, render), err
 	}
 	detail, err := self.openDetail(request)
 	return RenderApprovalRequestDetail(request, detail), nil, err

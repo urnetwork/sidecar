@@ -10,7 +10,11 @@
 //	          will mail and to whom, its whole description line by line, a change's values before it, and the message
 //	          the agent cites, shown as the agent's claim; every string escaped as untrusted text
 //	          (ApprovalUntrustedText), so no agent's or sender's text passes for the daemon's, and no description rides
-//	          in the 2 KiB preview
+//	          in the 2 KiB preview; a write to one occurrence shows that instance, under its start
+//	source    the cited message's sender, subject and snippet as this device reads them from its own copy of the member's
+//	          mail (ApprovalCalendarSources; calendar_approve_sources.go), on the app's card alone: the text a terminal
+//	          prints names the message by its id; and a flag, naming none of the message's words, where the event's
+//	          title or a link of its location is not in the message, or where this device read none
 //	calendar  the link's label, the provider's host and the calendar's name as the action names them, the account this
 //	          device reads from its own copy of the link, and the audience: field 52's sharing or publishing, else that
 //	          anyone who can see this calendar will see this text
@@ -57,6 +61,45 @@ var (
 	// No link of the member's stands under the repo id a kind-25 request names on this device.
 	ErrCalendarApproveLinkGone = errors.New("the calendar link the request names is not among this device's")
 )
+
+// The message a kind-25 event cites, as an approver's device reads it from its own copy of the member's mail (§23.8's
+// Sources).
+type ApprovalCalendarSource struct {
+	// The From value, the subject and the snippet a card shows.
+	Sender  string
+	Subject string
+	Snippet string
+	// The message's whole text, which the event's title and its location's links are looked for in; never shown.
+	Text string
+}
+
+// What reads the messages kind-25 events cite on an approver's device: the device's own copy of the member's mail. Safe
+// for concurrent use.
+type ApprovalCalendarSources interface {
+	// The message messageId names, as mail_list names it; an error where this device reads none.
+	ApprovalCalendarSource(ctx context.Context, messageId string) (*ApprovalCalendarSource, error)
+}
+
+// What builds a Sidecar's ApprovalCalendarSources: the mail's file registers one from an init function on the legs that
+// keep mail. Nil until it does, and on the legs that keep none.
+var approvalCalendarSourcesSource func(sidecar *Sidecar) ApprovalCalendarSources
+
+// Registers what reads a Sidecar's mail for its approver's calendar cards, from an init function. A second
+// registration, or a nil one, is a build error, which panics.
+func registerApprovalCalendarSources(source func(sidecar *Sidecar) ApprovalCalendarSources) {
+	if source == nil || approvalCalendarSourcesSource != nil {
+		panic("approval calendar sources registered twice or as nil")
+	}
+	approvalCalendarSourcesSource = source
+}
+
+// This sidecar's mail as its approver's calendar cards read it, nil where this leg keeps none.
+func (self *Sidecar) approvalCalendarSources() ApprovalCalendarSources {
+	if self == nil || approvalCalendarSourcesSource == nil {
+		return nil
+	}
+	return approvalCalendarSourcesSource(self)
+}
 
 // The reasons a kind-25 card takes no approval, the person's words for each (§23.9's "saying that the link changed").
 const (
@@ -151,8 +194,12 @@ type CalendarActionCard struct {
 	Mails       []string                  `json:"mails,omitempty"`
 	Description []string                  `json:"description,omitempty"`
 	Before      *CalendarActionCardBefore `json:"before,omitempty"`
-	// The message the agent says the event came from: its claim, never checked here.
+	// The message the agent says the event came from: its claim.
 	Source string `json:"source,omitempty"`
+	// That message's sender, subject and snippet as this device read them; empty where it read none.
+	SourceSender  string `json:"source_sender,omitempty"`
+	SourceSubject string `json:"source_subject,omitempty"`
+	SourceSnippet string `json:"source_snippet,omitempty"`
 	// What the person should notice on this card, each a sentence.
 	Flags []string `json:"flags,omitempty"`
 }
@@ -362,6 +409,83 @@ func (self *CalendarActionCards) check(ctx context.Context, targets ApprovalCale
 	}
 }
 
+// A sender's From value as a card shows it: escaped, an address it ends in between < and >, or is whole, with its domain
+// in punycode.
+func calendarApproveSender(from string) string {
+	name, address := "", strings.TrimSpace(from)
+	open := strings.LastIndexByte(address, '<')
+	closed := 0 <= open && strings.HasSuffix(address, ">")
+	if closed {
+		name, address = address[:open], address[open+1:len(address)-1]
+	}
+	if !strings.Contains(address, "@") || strings.ContainsAny(address, " \t") {
+		return ApprovalUntrustedText(from)
+	}
+	shown, _ := ApprovalUntrustedAddress(address)
+	if closed {
+		return ApprovalUntrustedText(name) + "<" + shown + ">"
+	}
+	return shown
+}
+
+// The message each event cites, read once from sources and shown on its card, with the flags its text gives the event
+// (the file header's source row).
+func (self *CalendarActionCards) cite(ctx context.Context, sources ApprovalCalendarSources, action *StoredCanonicalAction) {
+	read := map[string]*ApprovalCalendarSource{}
+	for i, event := range action.Action.GetCalendarEvents() {
+		messageId := event.GetSource()
+		if messageId == "" {
+			continue
+		}
+		source, known := read[messageId]
+		if !known && sources != nil {
+			if found, err := sources.ApprovalCalendarSource(ctx, messageId); err == nil {
+				source = found
+			}
+			read[messageId] = source
+		}
+		card, what := self.Events[i], "event "+strconv.Itoa(i)
+		if source == nil {
+			calendarApproveFlag(&card.Flags, "%s cites a message this device could not read", what)
+			continue
+		}
+		card.SourceSender = calendarApproveSender(source.Sender)
+		card.SourceSubject, card.SourceSnippet = ApprovalUntrustedText(source.Subject), ApprovalUntrustedText(source.Snippet)
+		text := strings.ToLower(source.Subject + "\n" + source.Text)
+		if title := event.GetTitle(); title != "" && !strings.Contains(text, strings.ToLower(title)) {
+			calendarApproveFlag(&card.Flags, "%s's title is not in the message the agent cites", what)
+		}
+		for _, found := range calendarApproveUrlsIn(event.GetLocation()) {
+			if !strings.Contains(text, strings.ToLower(found)) {
+				calendarApproveFlag(&card.Flags, "%s's location holds a link that is not in the message the agent cites", what)
+				break
+			}
+		}
+	}
+}
+
+// Takes the cited messages' words off every card, for a caller that may not read them.
+func (self *CalendarActionCards) withoutSources() *CalendarActionCards {
+	if self == nil {
+		return nil
+	}
+	cards := *self
+	cards.Events = []*CalendarActionCard{}
+	for _, card := range self.Events {
+		copied := *card
+		copied.SourceSender, copied.SourceSubject, copied.SourceSnippet = "", "", ""
+		cards.Events = append(cards.Events, &copied)
+	}
+	return &cards
+}
+
+// Whether any card shows a cited message's words.
+func (self *CalendarActionCards) showsSources() bool {
+	return self != nil && slices.ContainsFunc(self.Events, func(card *CalendarActionCard) bool {
+		return card.SourceSender != "" || card.SourceSubject != "" || card.SourceSnippet != ""
+	})
+}
+
 // One card as one line of text: its index and switch, then the event as it will stand.
 func (self *CalendarActionCard) line() string {
 	// the title is escaped already, so it is quoted as it stands
@@ -438,14 +562,16 @@ func (self *CalendarActionCards) into(render *ApprovalRender) {
 	render.Unshown = 0 < len(render.Compute.Withheld)
 }
 
-// Kind 25's cards for request on this device, the link checked against targets, folded into render; nil for a request
-// of another kind, which render keeps as it is.
-func approvalCalendarRender(ctx context.Context, targets ApprovalCalendarTargets, request *StoredApprovalRequest, render *ApprovalRender) *CalendarActionCards {
+// Kind 25's cards for request on this device, the link checked against targets and each cited message read from
+// sources, folded into render; nil for a request of another kind, which render keeps as it is.
+func approvalCalendarRender(ctx context.Context, targets ApprovalCalendarTargets, sources ApprovalCalendarSources,
+	request *StoredApprovalRequest, render *ApprovalRender) *CalendarActionCards {
 	cards := NewCalendarActionCards(request.Action)
 	if cards == nil {
 		return nil
 	}
 	cards.check(ctx, targets, request.Action)
+	cards.cite(ctx, sources, request.Action)
 	cards.into(render)
 	return cards
 }
