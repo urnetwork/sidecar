@@ -14,7 +14,8 @@
 //     the hook at once and refuses the next flow, as a closed socket does before the next publish;
 //   - a hidden entry still reached by an admin's rule naming its host and port, at rule 3's 127.0.0.1, while the
 //     listeners rule's source is refused;
-//   - a hide ends the live flows the rule admitted, held for lstn-m13-12-listener-close-moves-no-generation (QD-1582);
+//   - a hide, a device's hide or a closed socket ends the live flows the rule admitted, those alone: a connection an
+//     admin's rule admits to the port stays open and carries on, and one the rule delivered through ur tun ends too;
 //   - a shared port is listed shared, never in the hook, and refused;
 //   - rule 0's listener and a forward are never opened by the rule, listed or not;
 //   - each viewer's badge, its own ListenersViewer's over the host's rules as it compiles them, agrees with the host's
@@ -26,10 +27,14 @@
 package sidecar_test
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 
@@ -41,6 +46,14 @@ import (
 
 // A Team's document that carries the listeners rule alone: every member's device dials every host's listed entries.
 const testListenersNetPolicy = `{"grants": [{"src": ["autogroup:member"], "dst": ["listener:*"], "allow": ["dial"]}]}`
+
+// The same, and an admin's rule naming host and port: source dials it there.
+func testListenersNetPolicyNaming(source *sidecartest.BridgeNetDevice, host *sidecartest.BridgeNetDevice, port uint16) string {
+	return fmt.Sprintf(`{"grants": [
+		{"src": ["autogroup:member"], "dst": ["listener:*"], "allow": ["dial"]},
+		{"src": ["sidecar:%s"], "dst": ["sidecar:%s"], "allow": ["dial"], "ip": ["tcp:%d"]}]}`,
+		source.SidecarId(), host.SidecarId(), port)
+}
 
 // The address the host's NAT dials a listeners flow at: its one non-loopback local address (sidecartest.ListenersNet).
 var testListenersNetLocalAddress = netip.MustParseAddr("192.0.2.80")
@@ -118,20 +131,21 @@ func (self *testListenersNetWorld) decide(window *sidecartest.BridgeNetWindow, p
 }
 
 // A live connection from window to its host's port, which the host's NAT dialed at its non-loopback address, never at
-// 127.0.0.1.
-func (self *testListenersNetWorld) connect(window *sidecartest.BridgeNetWindow, port uint16) {
+// 127.0.0.1, closed with the test.
+func (self *testListenersNetWorld) connect(window *sidecartest.BridgeNetWindow, port uint16) net.Conn {
 	self.t.Helper()
-	self.connectAt(window, port, testListenersNetLocalAddress)
+	conn := self.connectAt(window, port, testListenersNetLocalAddress)
 	loopback := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port).String()
 	for _, dial := range window.Host.Dials() {
 		if dial.Address == loopback {
 			self.t.Fatalf("a listeners flow reached 127.0.0.1: %+v", dial)
 		}
 	}
+	return conn
 }
 
-// A live connection from window to its host's port, which the host's NAT dialed at address.
-func (self *testListenersNetWorld) connectAt(window *sidecartest.BridgeNetWindow, port uint16, address netip.Addr) {
+// A live connection from window to its host's port, which the host's NAT dialed at address, closed with the test.
+func (self *testListenersNetWorld) connectAt(window *sidecartest.BridgeNetWindow, port uint16, address netip.Addr) net.Conn {
 	self.t.Helper()
 	conn, err := window.DialTcp(netip.AddrPortFrom(window.Host.Address, port))
 	if err != nil {
@@ -143,6 +157,19 @@ func (self *testListenersNetWorld) connectAt(window *sidecartest.BridgeNetWindow
 		return testListenersNetOpenDial(dials, dialed)
 	}) {
 		self.t.Fatalf("the NAT never reached the service at %s: %+v", dialed, window.Host.Dials())
+	}
+	return conn
+}
+
+// Fails unless the host ended conn, its source answered a reset: a read that fails, neither at the wait's bound, which
+// a connection that lives on runs into and the window's stack reports as a timeout of its own, nor at an orderly end.
+func (self *testListenersNetWorld) expectReset(conn net.Conn) {
+	self.t.Helper()
+	conn.SetReadDeadline(time.Now().Add(self.bridgeNet.Settings().WaitTimeout))
+	n, err := conn.Read(make([]byte, 1))
+	var netErr net.Error
+	if err == nil || n != 0 || errors.Is(err, io.EOF) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		self.t.Fatalf("the source's end read %d bytes and %v, want a reset", n, err)
 	}
 }
 
@@ -343,10 +370,7 @@ func TestListenersNetHiddenEntryStillReachedByARuleNamingItsHostAndPort(t *testi
 	listenersHost := world.start(hostDevice)
 	port := world.host.Upstream.TcpPort()
 	// the admin's rule: the desktop dials the host at the port
-	world.bridgeNet.SaveAclPolicy(fmt.Sprintf(`{"grants": [
-		{"src": ["autogroup:member"], "dst": ["listener:*"], "allow": ["dial"]},
-		{"src": ["sidecar:%s"], "dst": ["sidecar:%s"], "allow": ["dial"], "ip": ["tcp:%d"]}]}`,
-		desktop.SidecarId(), hostDevice.SidecarId(), port))
+	world.bridgeNet.SaveAclPolicy(testListenersNetPolicyNaming(desktop, hostDevice, port))
 	world.host.WaitAdopted(world.bridgeNet.Admission().Tip().GetVersion())
 	listenersHost.SetSockets(sidecartest.ListenersNetSocket(port, "postgres"))
 	testListenersNetPublish(t, listenersHost, port)
@@ -376,10 +400,75 @@ func TestListenersNetHiddenEntryStillReachedByARuleNamingItsHostAndPort(t *testi
 	}
 }
 
-// A hide ends the live connections the listeners rule admitted to the port, those alone (§26.7: "a hide or a removal,
-// swapped in first, closes those flows alone, as a revocation does").
+// remove takes the port out of the host's listed set, which ends the live connections the listeners rule admitted to it,
+// those alone (§26.7: "a hide or a removal, swapped in first, closes those flows alone, as a revocation does"): another
+// member's device's connection, dialed at the host's non-loopback address, is closed there and reset at its source,
+// while one an admin's rule naming the host and port admits, at rule 3's 127.0.0.1, stays open and carries what its
+// source sends next.
+func testListenersNetRemovalClosesTheLiveFlow(t *testing.T, remove func(listenersHost *sidecartest.ListenersNetHost, port uint16)) {
+	t.Helper()
+	world, hostDevice := newTestListenersNetWorld(t)
+	desktop := world.listeners.AddMemberDevice("desktop")
+	laptop := world.listeners.AddMemberDevice("laptop")
+	world.listeners.TurnOnListeners()
+	world.bridgeNet.SaveAclPolicy(testListenersNetPolicy)
+	listenersHost := world.start(hostDevice)
+	port := world.host.Upstream.TcpPort()
+	// the admin's rule: the laptop dials the host at the port
+	world.bridgeNet.SaveAclPolicy(testListenersNetPolicyNaming(laptop, hostDevice, port))
+	world.host.WaitAdopted(world.bridgeNet.Admission().Tip().GetVersion())
+	listenersHost.SetSockets(sidecartest.ListenersNetSocket(port, "postgres"))
+	testListenersNetPublish(t, listenersHost, port)
+	conn := world.connect(world.window(desktop, world.host), port)
+	ruled := world.connectAt(world.window(laptop, world.host), port, netip.MustParseAddr("127.0.0.1"))
+
+	remove(listenersHost, port)
+	listenerDial := netip.AddrPortFrom(testListenersNetLocalAddress, port).String()
+	if !world.host.WaitDials(func(dials []sidecartest.BridgeNetDial) bool { return !testListenersNetOpenDial(dials, listenerDial) }) {
+		t.Fatalf("the removal left a listeners flow open: %+v", world.host.Dials())
+	}
+	world.expectReset(conn)
+	const sent = "the admin's rule's connection carries on"
+	if _, err := ruled.Write([]byte(sent)); err != nil {
+		t.Fatalf("the admin's rule's connection: %v", err)
+	}
+	if !world.host.Upstream.WaitFor(world.bridgeNet.Settings().WaitTimeout, func(accepts []sidecartest.BridgeNetAccept, datagrams [][]byte) bool {
+		return slices.ContainsFunc(accepts, func(accept sidecartest.BridgeNetAccept) bool { return string(accept.Bytes) == sent && !accept.Closed })
+	}) {
+		t.Fatalf("the removal ended the admin's rule's connection: %+v, dials %+v", world.host.Upstream.Accepts(), world.host.Dials())
+	}
+}
+
+// A hide ends the live connections the listeners rule admitted to the port, those alone.
 func TestListenersNetHideClosesTheLiveFlow(t *testing.T) {
-	t.Skip("held for lstn-m13-12-listener-close-moves-no-generation (QD-1582): device's listener close moves no policy generation, so connect's CloseFlows keeps the flow; the fix lands in device/ on its own track")
+	testListenersNetRemovalClosesTheLiveFlow(t, func(listenersHost *sidecartest.ListenersNetHost, port uint16) {
+		if err := listenersHost.Component.Hide(protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP, port); err != nil {
+			t.Fatal(err)
+		}
+		listenersHost.Sync()
+	})
+}
+
+// So does a device's hide, which empties the set.
+func TestListenersNetDeviceHideClosesTheLiveFlow(t *testing.T) {
+	testListenersNetRemovalClosesTheLiveFlow(t, func(listenersHost *sidecartest.ListenersNetHost, port uint16) {
+		if err := listenersHost.Component.HideDevice(sidecar.SidecarActConfirmed, false, true); err != nil {
+			t.Fatal(err)
+		}
+		listenersHost.Sync()
+	})
+}
+
+// So does the socket's close, before any publish.
+func TestListenersNetClosedSocketClosesTheLiveFlow(t *testing.T) {
+	testListenersNetRemovalClosesTheLiveFlow(t, func(listenersHost *sidecartest.ListenersNetHost, port uint16) {
+		listenersHost.SetSockets()
+	})
+}
+
+// A hide ends a flow the listeners rule delivered through ur tun (§26.7's Delivery), whose connection no NAT dial
+// stands behind: its source is answered a reset, and the connection open in the host is reset there.
+func TestListenersNetHideClosesTheDeliveredFlow(t *testing.T) {
 	world, hostDevice := newTestListenersNetWorld(t)
 	desktop := world.listeners.AddMemberDevice("desktop")
 	world.listeners.TurnOnListeners()
@@ -387,17 +476,28 @@ func TestListenersNetHideClosesTheLiveFlow(t *testing.T) {
 	listenersHost := world.start(hostDevice)
 	port := world.host.Upstream.TcpPort()
 	listenersHost.SetSockets(sidecartest.ListenersNetSocket(port, "postgres"))
-	window := world.window(desktop, world.host)
 	testListenersNetPublish(t, listenersHost, port)
-	world.connect(window, port)
+	tun := listenersHost.InstallTun()
+	t.Cleanup(tun.Close)
+	overlay := netip.AddrPortFrom(world.host.Address, port)
+	conn, err := world.window(desktop, world.host).DialTcp(overlay)
+	if err != nil {
+		t.Fatalf("a connection over the delivery: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
 
 	if err := listenersHost.Component.Hide(protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP, port); err != nil {
 		t.Fatal(err)
 	}
 	listenersHost.Sync()
-	listenerDial := netip.AddrPortFrom(testListenersNetLocalAddress, port).String()
-	if !world.host.WaitDials(func(dials []sidecartest.BridgeNetDial) bool { return !testListenersNetOpenDial(dials, listenerDial) }) {
-		t.Fatalf("the hide left a listeners flow open: %+v", world.host.Dials())
+	world.expectReset(conn)
+	if !tun.WaitPackets(func(packets [][]byte) bool {
+		return slices.ContainsFunc(packets, func(packet []byte) bool {
+			_, destination, flags, ok := sidecartest.ListenersNetTcp(packet)
+			return ok && destination == overlay && flags&0x04 != 0
+		})
+	}) {
+		t.Fatalf("no reset reached the host's connection in %d packets", len(tun.Packets()))
 	}
 }
 

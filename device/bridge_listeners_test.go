@@ -2,8 +2,10 @@
 // a listener row and a listed port admitted under rule 3 to a non-loopback address of this device and never
 // 127.0.0.1; an unlisted port, another protocol, rule 0's port, a share's source and an ICMP echo refused; under rule 1
 // the map's target; DESIGN's allow-all and a dial row keeping 127.0.0.1; no own non-loopback address denying; a removal
-// closing those flows alone, an older set refused and a lost row closing its port's flows at the next state; the hot
-// path allocating nothing; and BridgeListenerReach agreeing with ResolveEgress over subjects, ports and sets.
+// closing those flows alone, an older set refused and a lost row closing its port's flows at the next state; at a NAT
+// that fences as connect's does, a removal ending those live flows and no other, under either key, and alone moving the
+// policy's generation; the hot path allocating nothing; and BridgeListenerReach agreeing with ResolveEgress over
+// subjects, ports and sets. bridge_listeners_barrier_test.go holds a removal's order.
 
 package device_test
 
@@ -13,6 +15,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -286,6 +289,301 @@ func TestBridgeListenersRemovalClosesListenerFlowsAlone(t *testing.T) {
 	tags, _ := test.closer.take()
 	if !slices.Contains(tags, listenersTestTag(egressTestTagged, 6, 3000)) || slices.Contains(tags, listenersTestTag(egressTestUntagged, 6, 3000)) {
 		t.Fatalf("the state that dropped the tagged rows closed %v", tags)
+	}
+}
+
+// A fake provider NAT that fences as connect's LocalUserNat does (connect/ip_egress_fence.go, D-BRIDGE-21): a flow
+// registers the decision its hook gave, CloseFlows ends the flows registered with the tag at a policy generation below
+// the one the hook publishes at the call, no others, and a flow whose dial completed meets recheck before its first
+// byte. stateTestCloser records the tags alone, so it cannot see a close that ends nothing.
+type listenersTestNat struct {
+	hook connect.EgressHook
+
+	stateLock sync.Mutex
+	flows     []*listenersTestFlow
+}
+
+// One flow of the NAT's, and its decision.
+type listenersTestFlow struct {
+	name     string
+	flow     *connect.EgressFlow
+	decision connect.EgressDecision
+	ended    bool
+}
+
+// A NAT the bridge's hook is installed on until the test ends.
+func newListenersTestNat(test *stateTest) *listenersTestNat {
+	test.t.Helper()
+	nat := &listenersTestNat{hook: test.bridge.EgressHook()}
+	test.t.Cleanup(nat.hook.(connect.EgressHookBinder).BindFlowCloser(nat))
+	return nat
+}
+
+// A flow the hook maps under tag, decided and not yet registered, its dial about to start: the gap CloseFlows cannot see.
+func (self *listenersTestNat) decide(t *testing.T, name string, flow *connect.EgressFlow, tag uint64) *listenersTestFlow {
+	t.Helper()
+	decision := self.hook.ResolveEgress(flow)
+	if decision.Verdict != connect.EgressVerdictMap || decision.RuleTag != tag || decision.PolicyGeneration != self.hook.PolicyGeneration() {
+		t.Fatalf("%s: %+v, want a map tagged %d at generation %d", name, decision, tag, self.hook.PolicyGeneration())
+	}
+	return &listenersTestFlow{name: name, flow: flow, decision: decision}
+}
+
+// Registers a decided flow, which CloseFlows reaches from here on.
+func (self *listenersTestNat) register(flow *listenersTestFlow) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.flows = append(self.flows, flow)
+}
+
+// Decides a flow the hook maps under tag, and registers it.
+func (self *listenersTestNat) open(t *testing.T, name string, flow *connect.EgressFlow, tag uint64) {
+	t.Helper()
+	self.register(self.decide(t, name, flow, tag))
+}
+
+// connect.EgressFlowCloser, the fence with it.
+func (self *listenersTestNat) CloseFlows(ruleTag uint64) int {
+	published := self.hook.PolicyGeneration()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	closedCount := 0
+	for _, flow := range self.flows {
+		if !flow.ended && flow.decision.RuleTag == ruleTag && flow.decision.PolicyGeneration < published {
+			flow.ended = true
+			closedCount += 1
+		}
+	}
+	return closedCount
+}
+
+// What a registered flow meets once its dial completed, before its first byte, whether it is kept: where the published
+// generation passed its decision's, the hook decides it again, and only the same verdict and target keep it.
+func (self *listenersTestNat) recheck(flow *listenersTestFlow) bool {
+	published := self.hook.PolicyGeneration()
+	decision := self.hook.ResolveEgress(flow.flow)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if flow.ended || published <= flow.decision.PolicyGeneration {
+		return !flow.ended
+	}
+	if decision.Verdict != flow.decision.Verdict || decision.Target != flow.decision.Target || decision.PolicyGeneration < published {
+		flow.ended = true
+		return false
+	}
+	flow.decision = decision
+	return true
+}
+
+// The names of the registered flows that stand, in the order they registered.
+func (self *listenersTestNat) live() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	names := []string{}
+	for _, flow := range self.flows {
+		if !flow.ended {
+			names = append(names, flow.name)
+		}
+	}
+	return names
+}
+
+// Gives the tagged subject a listener row of every port too, so its flow to a map's listed port is the listeners rule's,
+// under rule 1.
+func listenersTestTaggedEveryPort(rules *bridge.BridgeRules) {
+	for _, subject := range rules.GetSubjects() {
+		if subject.GetTagged() {
+			subject.Listener = []*bridge.BridgeRuleReach{{Protocol: 0}}
+		}
+	}
+}
+
+// §26.7's "closes those flows alone" at connect's fence, on every NAT the hook is installed on: a removal's closes come
+// at a generation newer than its flows', so every live flow the listeners rule admitted to a removed port ends, whatever
+// subject's it is, under rule 1 and rule 3, however many generations ago it was decided; and no other does, the rule's
+// flows to the ports still listed among them, nor a map's own or rule 3's. SetListedPorts' removal, RemoveListedPorts'
+// and a port turned shared each do; a port listed again admits flows that a later removal of another port leaves.
+func TestBridgeListenersRemovalEndsItsLiveFlowsAtConnectsFence(t *testing.T) {
+	test := newListenersStateTest(t, true)
+	listenersTestSetState(t, test, true, listenersTestTaggedEveryPort)
+	bridgeBridge := test.bridge
+	first, second := newListenersTestNat(test), newListenersTestNat(test)
+	tcp, udp := connect.IpProtocolTcp, connect.IpProtocolUdp
+	open := func(name string, seed byte, ipProtocol connect.IpProtocol, port uint16, tag uint64) {
+		t.Helper()
+		for _, nat := range []*listenersTestNat{first, second} {
+			nat.open(t, name, test.flow(seed, ipProtocol, netip.AddrPortFrom(netip.MustParseAddr("100.80.1.2"), port).String()), tag)
+		}
+	}
+	expectLive := func(step string, names ...string) {
+		t.Helper()
+		for i, nat := range []*listenersTestNat{first, second} {
+			if live := nat.live(); !slices.Equal(live, names) {
+				t.Fatalf("%s: NAT %d keeps %v, want %v", step, i, live, names)
+			}
+		}
+	}
+	ports := func(listed ...device.BridgeListedPort) []device.BridgeListedPort { return listed }
+	tcp3000, tcp4000, tcp8005 := device.BridgeListedPort{Protocol: 6, Port: 3000}, device.BridgeListedPort{Protocol: 6, Port: 4000}, device.BridgeListedPort{Protocol: 6, Port: 8005}
+	udp3001 := device.BridgeListedPort{Protocol: 17, Port: 3001}
+	if err := bridgeBridge.SetListedPorts(ports(tcp3000, tcp4000, tcp8005, udp3001), 1); err != nil {
+		t.Fatal(err)
+	}
+	open("untagged 3000", egressTestUntagged, tcp, 3000, listenersTestTag(egressTestUntagged, 6, 3000))
+	open("tagged 3000", egressTestTagged, tcp, 3000, listenersTestTag(egressTestTagged, 6, 3000))
+	open("untagged 4000", egressTestUntagged, tcp, 4000, listenersTestTag(egressTestUntagged, 6, 4000))
+	open("tagged 4000", egressTestTagged, tcp, 4000, listenersTestTag(egressTestTagged, 6, 4000))
+	open("untagged udp 3001", egressTestUntagged, udp, 3001, listenersTestTag(egressTestUntagged, 17, 3001))
+	open("tagged 8005 by the rule", egressTestTagged, tcp, 8005, listenersTestTag(egressTestTagged, 6, 8005))
+	open("untagged 8005 by the map", egressTestUntagged, tcp, 8005, egressTestTag(egressTestUntagged, sidecartest.BridgeFixtureMapId(2)))
+	open("untagged 22 by rule 3", egressTestUntagged, tcp, 22, egressTestHostedTag(egressTestUntagged, "100.80.1.2"))
+
+	if err := bridgeBridge.SetListedPorts(ports(tcp3000, tcp8005, udp3001), 2); err != nil {
+		t.Fatal(err)
+	}
+	expectLive("SetListedPorts without tcp 4000", "untagged 3000", "tagged 3000", "untagged udp 3001", "tagged 8005 by the rule",
+		"untagged 8005 by the map", "untagged 22 by rule 3")
+
+	// decided at the moved generation, so the removals below end it with the flows decided before it
+	open("untagged 3000 later", egressTestUntagged, tcp, 3000, listenersTestTag(egressTestUntagged, 6, 3000))
+	if err := bridgeBridge.RemoveListedPorts(ports(tcp8005)); err != nil {
+		t.Fatal(err)
+	}
+	expectLive("RemoveListedPorts of tcp 8005", "untagged 3000", "tagged 3000", "untagged udp 3001", "untagged 8005 by the map",
+		"untagged 22 by rule 3", "untagged 3000 later")
+
+	shared3000 := tcp3000
+	shared3000.Shared = true
+	if err := bridgeBridge.SetListedPorts(ports(tcp3000, shared3000, udp3001), 3); err != nil {
+		t.Fatal(err)
+	}
+	expectLive("tcp 3000 turned shared", "untagged udp 3001", "untagged 8005 by the map", "untagged 22 by rule 3")
+
+	if err := bridgeBridge.SetListedPorts(ports(tcp3000, udp3001), 4); err != nil {
+		t.Fatal(err)
+	}
+	open("untagged 3000 listed again", egressTestUntagged, tcp, 3000, listenersTestTag(egressTestUntagged, 6, 3000))
+	if err := bridgeBridge.RemoveListedPorts(ports(udp3001)); err != nil {
+		t.Fatal(err)
+	}
+	expectLive("RemoveListedPorts of udp 3001", "untagged 8005 by the map", "untagged 22 by rule 3", "untagged 3000 listed again")
+}
+
+// The listeners flows a subject's forwarding key admitted, which carry tags of their own (DESIGN-DETAILS 4.2.5), end at
+// the fence with those its identity key admitted.
+func TestBridgeListenersRemovalEndsAForwardingKeysLiveFlows(t *testing.T) {
+	test := newListenersStateTest(t, true)
+	test.log.Tick()
+	state, stateLog := test.log.State(listenersTestRules(t, nil), true)
+	state.Identities = stateTestIdentities(egressTestFixture())
+	forwardTestIdentities(state.Identities, egressTestFixture())
+	state.DaemonListeners = egressTestListeners
+	if err := test.bridge.SetState(state, stateLog); err != nil {
+		t.Fatal(err)
+	}
+	networkId := connect.Id(test.log.NetworkId())
+	delegation := principalTestDelegation()
+	delegation.NetworkId = networkId[:]
+	delegation.TargetSidecarId = test.bridge.Decision().SidecarId
+	delegation.NotAfterMs = egressTestTimeMs + 24*egressTestHourMs
+	contract := principalTestContractOf(1, forwardTestSigned(t, delegation))
+	principal := test.bridge.VerifyPrincipalForTest(contract.sourceId, contract.sessionKey, networkId, contract.sealedSubject, contract.delegation)
+	if principal == nil {
+		t.Fatal("the forwarding key admitted nothing")
+	}
+	forwarded := func(port string) *connect.EgressFlow {
+		flow := test.flow(egressTestUntagged, connect.IpProtocolTcp, "100.80.1.2:"+port)
+		flow.Principal = principal
+		return flow
+	}
+	if err := test.bridge.SetListedPorts([]device.BridgeListedPort{{Protocol: 6, Port: 3000}, {Protocol: 6, Port: 4000}}, 1); err != nil {
+		t.Fatal(err)
+	}
+	nat := newListenersTestNat(test)
+	// 4000 is 0x0FA0 and 3000 0x0BB8
+	nat.open(t, "forwarding key 4000", forwarded("4000"), forwardTestTag(egressTestUntagged, []byte{device.BridgeRuleListener, 6, 0x0F, 0xA0}))
+	nat.open(t, "forwarding key 3000", forwarded("3000"), forwardTestTag(egressTestUntagged, []byte{device.BridgeRuleListener, 6, 0x0B, 0xB8}))
+	nat.open(t, "identity key 4000", test.flow(egressTestUntagged, connect.IpProtocolTcp, "100.80.1.2:4000"), listenersTestTag(egressTestUntagged, 6, 4000))
+	if err := test.bridge.RemoveListedPorts([]device.BridgeListedPort{{Protocol: 6, Port: 4000}}); err != nil {
+		t.Fatal(err)
+	}
+	if live := nat.live(); !slices.Equal(live, []string{"forwarding key 3000"}) {
+		t.Fatalf("live after the removal: %v", live)
+	}
+}
+
+// A removal alone moves the policy's generation, by one, and republishes nothing: no change callback runs, and a flow
+// between its dial and its first byte keeps the verdict and target it has, at the moved generation, unless the removal
+// took its port. An addition, a set that only marks a port it never held shared, a refused set and the removal of a port
+// the set does not hold move none.
+func TestBridgeListenersOnlyARemovalMovesTheGeneration(t *testing.T) {
+	test := newListenersStateTest(t, true)
+	bridgeBridge := test.bridge
+	nat := newListenersTestNat(test)
+	generation := bridgeBridge.EgressHook().PolicyGeneration()
+	expect := func(step string, want uint64) {
+		t.Helper()
+		if got := bridgeBridge.EgressHook().PolicyGeneration(); got != want {
+			t.Fatalf("%s: generation %d, want %d", step, got, want)
+		}
+	}
+	tcp3000, tcp4000 := device.BridgeListedPort{Protocol: 6, Port: 3000}, device.BridgeListedPort{Protocol: 6, Port: 4000}
+	if err := bridgeBridge.RemoveListedPorts([]device.BridgeListedPort{tcp3000}); err != nil {
+		t.Fatal(err)
+	}
+	expect("a removal before any set", generation)
+	for i, ports := range [][]device.BridgeListedPort{{tcp3000}, {tcp3000, tcp4000}, {tcp3000, tcp4000}, {tcp3000, tcp4000, {Protocol: 6, Port: 5000, Shared: true}}} {
+		if err := bridgeBridge.SetListedPorts(ports, uint64(i)+2); err != nil {
+			t.Fatal(err)
+		}
+		expect("an addition", generation)
+	}
+	if err := bridgeBridge.SetListedPorts(nil, 1); !errors.Is(err, device.ErrBridgeListedRefused) {
+		t.Fatalf("an older set: %v", err)
+	}
+	if err := bridgeBridge.SetListedPorts([]device.BridgeListedPort{{Protocol: 1, Port: 1}}, 9); !errors.Is(err, device.ErrBridgeListedRefused) {
+		t.Fatalf("an echo's port: %v", err)
+	}
+	expect("a refused set", generation)
+	if err := bridgeBridge.RemoveListedPorts([]device.BridgeListedPort{{Protocol: 17, Port: 3000}, {Protocol: 6, Port: 5000}}); err != nil {
+		t.Fatal(err)
+	}
+	expect("a removal of ports the set does not hold", generation)
+
+	tcp := connect.IpProtocolTcp
+	removed := nat.decide(t, "removed", test.flow(egressTestUntagged, tcp, "100.80.1.2:4000"), listenersTestTag(egressTestUntagged, 6, 4000))
+	listed := nat.decide(t, "listed", test.flow(egressTestUntagged, tcp, "100.80.1.2:3000"), listenersTestTag(egressTestUntagged, 6, 3000))
+	hosted := nat.decide(t, "rule 3", test.flow(egressTestUntagged, tcp, "100.80.1.2:22"), egressTestHostedTag(egressTestUntagged, "100.80.1.2"))
+	test.drainChanges()
+	if err := bridgeBridge.SetListedPorts([]device.BridgeListedPort{tcp3000}, 9); err != nil {
+		t.Fatal(err)
+	}
+	expect("a removal", generation+1)
+	if status := bridgeBridge.Status(); status.PolicyGeneration != generation+1 || status.State != device.PostureEnforcingDocument {
+		t.Fatalf("the status after a removal: %+v", status)
+	}
+	select {
+	case <-test.changes:
+		t.Fatal("a removal ran the change callbacks, as a publish does")
+	default:
+	}
+	// each registered only now, so the removal's closes saw none of them
+	for _, flow := range []*listenersTestFlow{removed, listed, hosted} {
+		nat.register(flow)
+		kept := nat.recheck(flow)
+		if want := flow != removed; kept != want {
+			t.Errorf("%s at its recheck: kept %t, want %t", flow.name, kept, want)
+		}
+		if kept && flow.decision.PolicyGeneration != generation+1 {
+			t.Errorf("%s was kept at generation %d", flow.name, flow.decision.PolicyGeneration)
+		}
+	}
+	if err := bridgeBridge.RemoveListedPorts([]device.BridgeListedPort{tcp3000, tcp4000}); err != nil {
+		t.Fatal(err)
+	}
+	expect("the next removal", generation+2)
+	if live := nat.live(); !slices.Equal(live, []string{"rule 3"}) {
+		t.Fatalf("live after the last port left: %v", live)
 	}
 }
 
