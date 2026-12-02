@@ -142,7 +142,7 @@ func TestListenersComponentTaggedWaitsForTheNetworksAcknowledgment(t *testing.T)
 	}
 	world.acks.set(sidecar.ListenersAck{Network: true, Stands: true})
 	world.reread()
-	// a dump at once, which the next write lists from however late the poller's first dump ran, or was cut, under load
+	// a dump at once, which the next write lists from
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := world.component.DumpNow(ctx); err != nil {
@@ -310,12 +310,14 @@ func TestListenersComponentDumpNowAnswersTheListAsItWouldPublish(t *testing.T) {
 		sockets: []*sidecar.ListenersSocket{testListenersProgramSocket("0.0.0.0", 5432, "postgres"), testListenersProgramSocket("127.0.0.1", 6379, "redis-server")},
 	})
 	start := world.clock.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	if withheld := world.expect("write"); withheld.file.GetWithheld() != protocol.ListenersWithheld_LISTENERS_WITHHELD_DEVICE {
 		t.Fatalf("the first write: %v", withheld.file)
 	}
 	// past the poll's least interval since the bind's dump, so the ask dumps at once
 	world.advanceTo(start.Add(world.settings.DumpMinInterval))
-	list, err := world.component.DumpNow(t.Context())
+	list, err := world.component.DumpNow(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +334,7 @@ func TestListenersComponentDumpNowAnswersTheListAsItWouldPublish(t *testing.T) {
 	world.discoverer.set([]*sidecar.ListenersSocket{testListenersProgramSocket("0.0.0.0", 5432, "postgres"), testListenersProgramSocket("0.0.0.0", 8080, "node"),
 		testListenersProgramSocket("127.0.0.1", 6379, "redis-server")}, nil)
 	world.advanceTo(world.clock.Now().Add(world.settings.DumpMinInterval))
-	list, err = world.component.DumpNow(t.Context())
+	list, err = world.component.DumpNow(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
