@@ -26,6 +26,15 @@
     {"from": "Blog <letters@blog.example>", "subject": "How to reset a router", "text": "https://blog.example/2026/12/how-to-reset-your-home-router", "class": "none"},
     {"from": "Help <help@help.example>", "subject": "Forgotten passwords", "text": "Anyone can start at https://help.example/forgot-password", "class": "none"},
     {"from": "Desk <noreply@desk.example>", "subject": "Ticket 4821 updated", "text": "https://desk.example/tickets/482155", "class": "none"},
-    {"from": "List <list@club.example>", "subject": "News", "text": "Change what you get: https://club.example/preferences/confirm?email=1&token=abc", "class": "none"}
+    {"from": "List <list@club.example>", "subject": "News", "text": "Change what you get: https://club.example/preferences/confirm?email=1&token=abc", "class": "none"},
+    {"from": "Shop <hello@shop.example>", "subject": "Reset your password", "text": "Choose a new one: https://click.mailer.example/ls/click?upn=u001Zq8vT2x", "class": "link"},
+    {"from": "Docs <team@docs.example>", "subject": "Sign-in to Docs", "text": "https://t.mailer.example/c/9f8e7d6c5b4a3f2e", "class": "link"},
+    {"from": "Laden <service@laden.example>", "subject": "Passwort zurücksetzen", "text": "https://click.mailer.example/f/a/7Qw8Er9Ty0Ui", "class": "link"},
+    {"from": "Magasin <service@magasin.example>", "subject": "Réinitialisez votre mot de passe", "text": "https://click.mailer.example/f/a/7Qw8Er9Ty0Ui", "class": "link"},
+    {"from": "Mise <service@mise.example>", "subject": "パスワードの再設定", "text": "https://click.mailer.example/f/a/7Qw8Er9Ty0Ui", "class": "link"},
+    {"from": "Chat <noreply@chat.example>", "subject": "Your magic  link", "text": "Open it: https://click.mailer.example/ls/click?upn=u001Aa1", "class": "link"},
+    {"from": "News <letters@news.example>", "subject": "This week's stories", "text": "Read on: https://click.mailer.example/ls/click?upn=u001Zq8vT2x", "class": "none"},
+    {"from": "Shop <hello@shop.example>", "subject": "Reset your password", "text": "If you did not ask for this, see https://shop.example/help", "class": "none"},
+    {"from": "Club <list@club.example>", "subject": "Logins, plugins and more", "text": "Read on: https://click.mailer.example/ls/click?upn=u001Zq8vT2x", "class": "none"}
   ]
 }

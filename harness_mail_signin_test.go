@@ -4,11 +4,12 @@ package sidecar
 
 // MAILCAL-M13-09: sign-in mail withheld (DESIGN-COMPUTE §23.4, §23.5; Q-MAILCAL-15): the classifier on a synthetic
 // corpus of senders' shapes (testdata/calendar/signin/corpus.json), codes and reset, magic and verification links
-// classed and ordinary links, a sign-in page that carries no secret among them, not; the withholding's stand-in naming
-// the sender's domain, with the code or link masked wherever the sender, subject, header, attachment or invitation it
-// keeps repeats it; local models and A1 and A2 TEEs getting sign-in mail and AP and none not unless the person allows
-// it; a code a run's later text repeats masked however it is spaced; the Harness's tools withholding by the switch, and
-// a re-render withholding as the call did. Synthetic values only.
+// classed, a click-tracking link in a message whose subject asks for one among them, and ordinary links, a sign-in page
+// that carries no secret among them, not; the withholding's stand-in naming the sender's domain, with the code or link
+// masked wherever the sender, subject, header, attachment or invitation it keeps repeats it; local models and A1 and A2
+// TEEs getting sign-in mail and AP and none not unless the person allows it; a code a run's later text repeats masked
+// however it is spaced; the Harness's tools withholding by the switch, and a re-render withholding as the call did.
+// Synthetic values only.
 
 import (
 	"context"
@@ -59,6 +60,30 @@ func TestMailSignInCorpus(t *testing.T) {
 	// the index entry's code alone classes a message
 	if MailSignInClassify("x@id.example", "Hi", "", "771204").Class != MailSignInCode {
 		t.Error("the entry's code did not class the message")
+	}
+}
+
+// A subject asks for a sign-in by its words, whole, however they are hyphenated or spaced; then a click-tracking link in
+// the message is a sign-in link, and the stand-in and the masker take it as one.
+func TestMailSignInSubjectAsks(t *testing.T) {
+	for subject, want := range map[string]bool{"Reset your password": true, "Re: passwords": false, "SIGN\u2011IN to Docs": true,
+		"Log  in": true, "Catalog in print": false, "Blogin": false, "Forgotten passwords": false, "登录提醒": true, "Verify your email": true,
+		"Verifying things": false, "Confirm your appointment": false, "Confirm your email address": true, "": false} {
+		if mailSignInRules.asks(subject) != want {
+			t.Errorf("%q asks for a sign-in: %v", subject, !want)
+		}
+	}
+	link := "https://click.mailer.example/ls/click?upn=u001Zq8vT2x"
+	asked := MailSignInClassify("Docs <team@docs.example>", "Sign in to Docs", "Open "+link+".", "")
+	if asked.Class != MailSignInLink || len(asked.Links) != 1 || asked.Links[0] != link ||
+		MailSignInWithhold(asked) != "a sign-in link from docs.example (withheld)" {
+		t.Errorf("a tracked link in a message that asks: %+v", asked)
+	}
+	if masked, any := newMailSignInMasker(asked).Mask("it was " + link); !any || strings.Contains(masked, "upn=") {
+		t.Errorf("a repeat of it: %q", masked)
+	}
+	if plain := MailSignInClassify("Docs <team@docs.example>", "What is new in Docs", "Open "+link+".", ""); plain.Class != MailSignInNone {
+		t.Errorf("a tracked link in a message that asks for none: %+v", plain)
 	}
 }
 

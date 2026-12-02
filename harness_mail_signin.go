@@ -10,7 +10,9 @@
 //	          that finder reads as a sign-in, password-reset, verification or magic link: a word of its path, query or
 //	          fragment (MailSignInSettings' words, a rule set kept as data and tried on a synthetic corpus of senders'
 //	          shapes, testdata/calendar/signin/) beside a value that could be its secret, so a page a footer links to
-//	          ("shop.example/login") is none; its class rides in the message's reference (§23.11)
+//	          ("shop.example/login") is none; or, in a message whose subject asks for one (SubjectWords: "reset your
+//	          password"), any link that carries such a value, since a sender's click-tracking link names nothing of where
+//	          it goes; its class rides in the message's reference (§23.11)
 //	withhold  MailSignInWithhold: for a model labeled AP or none, unless the switch is allow, the message's snippet
 //	          and text become "a sign-in code from <the sender's domain> (withheld)", or "a sign-in link from <the
 //	          sender's domain> (withheld)", its sender, subject and time kept, any repeat of the code or link in them,
@@ -32,11 +34,13 @@
 package sidecar
 
 import (
+	"fmt"
 	"net/mail"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"google.golang.org/protobuf/proto"
 
@@ -72,6 +76,9 @@ type MailSignInSettings struct {
 	LinkNotWords []string
 	// A token joined by "-" into more parts than this is read whole, as an article's slug is.
 	LinkTokenPartMaxCount int
+	// The words of a subject that asks for a sign-in, a reset, a verification or a magic link: lowercase, a hyphen a
+	// space, each matched where no letter touches it.
+	SubjectWords []string
 	// Query keys that hold no secret, a key starting with one of the prefixes among them: where a link was followed
 	// from, its language, where it goes on to; but for a value that holds a query of its own.
 	PlainKeys        []string
@@ -81,6 +88,8 @@ type MailSignInSettings struct {
 	SecretMixedMinCharacterCount int
 	SecretDigitMinCharacterCount int
 	SecretRunMinCharacterCount   int
+	// The spaces and punctuation the masker reads between two of a code's characters, at most.
+	CodeSeparatorMaxCharacterCount int
 }
 
 // The rule set's defaults, the only place one is set.
@@ -107,12 +116,25 @@ func DefaultMailSignInSettings() *MailSignInSettings {
 		},
 		LinkNotWords:          []string{"unsubscribe", "optout", "opt-out", "preferences", "privacy", "terms"},
 		LinkTokenPartMaxCount: 3,
+		SubjectWords: []string{
+			"password", "passwort", "kennwort", "contraseña", "contrasena", "mot de passe", "senha", "palavra passe",
+			"wachtwoord", "lösenord", "adgangskode", "passord", "salasana", "hasło", "heslo", "jelszó", "пароль", "пароля",
+			"パスワード", "密码", "密碼", "비밀번호",
+			"sign in", "signin", "signing in", "log in", "login", "logon", "logging in", "magic link", "one time link",
+			"access link", "anmelden", "anmeldung", "connexion", "iniciar sesión", "inicia sesión", "accedi", "inloggen",
+			"logga in", "войти", "вход", "ログイン", "サインイン", "登录", "登入", "로그인",
+			"verify your", "verification", "confirm your email", "confirm your account", "confirm your address",
+			"confirm your identity", "confirm your registration", "confirm your sign up", "confirm your signup",
+			"activate your", "recover your", "account recovery", "finish signing up", "complete your registration",
+			"complete your sign up", "complete your signup",
+		},
 		PlainKeys: []string{"ref", "source", "lang", "locale", "hl", "gclid", "fbclid", "mc_cid", "mc_eid",
 			"next", "redirect", "redirect_to", "return", "return_to", "returnto", "returnurl", "continue"},
-		PlainKeyPrefixes:             []string{"utm_"},
-		SecretMixedMinCharacterCount: 6,
-		SecretDigitMinCharacterCount: 5,
-		SecretRunMinCharacterCount:   16,
+		PlainKeyPrefixes:               []string{"utm_"},
+		SecretMixedMinCharacterCount:   6,
+		SecretDigitMinCharacterCount:   5,
+		SecretRunMinCharacterCount:     16,
+		CodeSeparatorMaxCharacterCount: 6,
 	}
 }
 
@@ -219,8 +241,31 @@ func (self *MailSignInSettings) carriesSecret(link *url.URL) bool {
 		slices.ContainsFunc(strings.Split(link.EscapedPath(), "/"), self.segmentSecret)
 }
 
-// Whether link reads as a sign-in, password-reset, verification or magic link (the file header's classify row).
-func (self *MailSignInSettings) link(link string) bool {
+// Whether subject asks for a sign-in, a reset, a verification or a magic link: one of SubjectWords.
+func (self *MailSignInSettings) asks(subject string) bool {
+	lower := strings.Join(strings.FieldsFunc(mailCodeLower(subject), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.Is(unicode.Pd, r)
+	}), " ")
+	return slices.ContainsFunc(self.SubjectWords, func(word string) bool {
+		for offset := 0; offset < len(lower); {
+			index := strings.Index(lower[offset:], word)
+			if index < 0 {
+				return false
+			}
+			start, end := offset+index, offset+index+len(word)
+			// a script written without spaces sets its words beside other letters
+			if mailCodeUnspaced(word) || (!mailCodeLetterAt(lower, start, -1) && !mailCodeLetterAt(lower, end, 1)) {
+				return true
+			}
+			offset = end
+		}
+		return false
+	})
+}
+
+// Whether link reads as a sign-in, password-reset, verification or magic link (the file header's classify row), asked
+// where its message's subject asks for one.
+func (self *MailSignInSettings) link(link string, asked bool) bool {
 	parsed, err := url.Parse(link)
 	if err != nil || parsed.Host == "" {
 		return false
@@ -229,8 +274,11 @@ func (self *MailSignInSettings) link(link string) bool {
 	if slices.ContainsFunc(self.LinkNotWords, func(word string) bool { return pathWords[word] }) {
 		return false
 	}
+	if !self.carriesSecret(parsed) {
+		return false
+	}
 	words := self.words(mailSignInUnescaped(parsed.EscapedPath() + "?" + parsed.RawQuery + "#" + parsed.EscapedFragment()))
-	return self.carriesSecret(parsed) && slices.ContainsFunc(self.LinkWords, func(word string) bool {
+	return asked || slices.ContainsFunc(self.LinkWords, func(word string) bool {
 		if !words[word] {
 			return false
 		}
@@ -263,10 +311,11 @@ func MailSignInClassify(from string, subject string, text string, entryCode stri
 			signIn.Codes = append(signIn.Codes, code)
 		}
 	}
+	asked := mailSignInRules.asks(subject)
 	for _, source := range []string{subject, text} {
 		for _, found := range mailSignInUrlPattern.FindAllString(source, -1) {
 			found = strings.TrimRight(found, ".,;:!?")
-			if mailSignInRules.link(found) && !slices.Contains(signIn.Links, found) {
+			if mailSignInRules.link(found, asked) && !slices.Contains(signIn.Links, found) {
 				signIn.Links = append(signIn.Links, found)
 			}
 		}
@@ -370,9 +419,10 @@ func newMailSignInMaskedCode(code string) *mailSignInMaskedCode {
 		characters = append(characters, regexp.QuoteMeta(string(r)))
 	}
 	return &mailSignInMaskedCode{
-		code:    code,
-		pattern: regexp.MustCompile(`(?i)` + strings.Join(characters, `[^\pL\pN]{0,6}`)),
-		digits:  mailCodeAllDigits(code),
+		code: code,
+		pattern: regexp.MustCompile(`(?i)` + strings.Join(characters,
+			fmt.Sprintf(`[^\pL\pN]{0,%d}`, mailSignInRules.CodeSeparatorMaxCharacterCount))),
+		digits: mailCodeAllDigits(code),
 	}
 }
 
