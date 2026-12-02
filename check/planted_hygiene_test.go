@@ -32,6 +32,13 @@ func TestHygieneFailsOnAMissingReplace(t *testing.T) {
 	wantFindings(t, fixture.open().replaceFindings(t), ".: no replace for @glog@, which §4.7 has it repeat")
 }
 
+// The quic-go replace, URnetwork's fork of it, is a sibling's as glog's is, and connect links it on every leg.
+func TestHygieneFailsOnAMissingQuicGoReplace(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.edit("smtpproof/go.mod", "replace @quic-go@ => ../../quic-go\n", "")
+	wantFindings(t, fixture.open().replaceFindings(t), "smtpproof: no replace for @quic-go@, which §4.7 has it repeat")
+}
+
 // No module here replaces warp with its sibling checkout: sidecarctl, which did, is server's since
 // QD-750.
 func TestHygieneFailsOnAReplaceOfWarp(t *testing.T) {

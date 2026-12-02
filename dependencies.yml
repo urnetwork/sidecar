@@ -326,8 +326,8 @@ modules:
     leg: [client, engine, cli, test]
   - module: github.com/quic-go/quic-go
     spdx: MIT
-    reason: connect's H3 and QUIC transports
-    leg: [client, engine, cli, test]
+    reason: the independent QUIC peer of cli's Linux discovery test alone (cli/discovery_watch_dial_linux_test.go), beside connect's fork of it, github.com/urnetwork/quic-go, which every other leg links
+    leg: [test]
   - module: github.com/refraction-networking/utls
     spdx: BSD-3-Clause
     reason: connect's fingerprinted TLS dials
@@ -380,6 +380,10 @@ modules:
   - module: github.com/urnetwork/glog
     spdx: Apache-2.0
     reason: connect's logging fork; a sibling replace
+    leg: [client, engine, cli, test]
+  - module: github.com/urnetwork/quic-go
+    spdx: MIT
+    reason: connect's H3 and QUIC transports, URnetwork's fork; a sibling replace
     leg: [client, engine, cli, test]
   - module: github.com/urnetwork/operator-core
     spdx: MPL-2.0

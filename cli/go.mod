@@ -91,6 +91,7 @@ require (
 	github.com/theodorsm/covert-dtls v1.5.1 // indirect
 	github.com/urnetwork/glog v0.0.0 // indirect
 	github.com/urnetwork/operator-core v0.0.0 // indirect
+	github.com/urnetwork/quic-go v0.0.0 // indirect
 	github.com/veraison/go-cose v1.3.0 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
@@ -118,6 +119,11 @@ replace github.com/urnetwork/operator-core => ../../operator-core
 replace github.com/pion/sctp => ../../connect/sctp
 
 replace github.com/urnetwork/glog => ../../glog
+
+// URnetwork's quic-go, its own module (../../quic-go/URNETWORK.md).
+// Go ignores a dependency's replacements, so each main module that builds
+// connect selects the sibling checkout, as it does glog.
+replace github.com/urnetwork/quic-go => ../../quic-go
 
 replace gvisor.dev/gvisor => ../../gvisor
 

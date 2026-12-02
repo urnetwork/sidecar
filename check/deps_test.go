@@ -41,8 +41,8 @@ const (
 )
 
 // The first-party modules a sidecar module may require beside this repository's own (§4.7): connect, its
-// glog, and operator-core with coretest, whose row keeps it to the test leg.
-var allowedFirstPartyModules = []string{connectBasePath, glogBasePath, operatorCoreBasePath, operatorCoreTestBasePath}
+// glog and quic-go, and operator-core with coretest, whose row keeps it to the test leg.
+var allowedFirstPartyModules = []string{connectBasePath, glogBasePath, quicGoBasePath, operatorCoreBasePath, operatorCoreTestBasePath}
 
 // One dependencies.yml row.
 type dependencyRow struct {

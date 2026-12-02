@@ -95,6 +95,7 @@ var fixtureTokens = strings.NewReplacer(
 	"@module@", sidecarBasePath,
 	"@connect@", connectBasePath,
 	"@glog@", glogBasePath,
+	"@quic-go@", quicGoBasePath,
 	"@operator-core@", operatorCoreBasePath,
 	"@server@", serverBasePath,
 	"@sdk@", sdkBasePath,
@@ -113,6 +114,8 @@ replace github.com/pion/sctp => ../connect/sctp
 
 replace @glog@ => ../glog
 
+replace @quic-go@ => ../quic-go
+
 replace gvisor.dev/gvisor => ../gvisor
 `
 
@@ -126,6 +129,8 @@ replace github.com/pion/sctp => ../../connect/sctp
 
 replace @glog@ => ../../glog
 
+replace @quic-go@ => ../../quic-go
+
 replace gvisor.dev/gvisor => ../../gvisor
 `
 
@@ -137,6 +142,8 @@ replace github.com/pion/sctp => ../connect/sctp
 
 replace @glog@ => ../glog
 
+replace @quic-go@ => ../quic-go
+
 replace gvisor.dev/gvisor => ../gvisor
 `
 
@@ -145,6 +152,7 @@ const fixtureIndirectRequires = `
 require (
 	github.com/pion/sctp v1.0.0 // indirect
 	@glog@ v0.0.0 // indirect
+	@quic-go@ v0.0.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gvisor.dev/gvisor v0.0.0-20260909230408-9b1144b679cb // indirect
 )
@@ -165,6 +173,10 @@ modules:
     spdx: Apache-2.0
     reason: the fixture's glog
     leg: [client, engine, cli, test]
+  - module: @quic-go@
+    spdx: MIT
+    reason: the fixture's quic-go
+    leg: [client, engine, cli, test]
   - module: gvisor.dev/gvisor
     spdx: Apache-2.0
     reason: the fixture's gvisor
@@ -178,9 +190,9 @@ modules:
 
 // The clean tree, by path from the fixture's top. sidecar/ is the checkout; the rest are siblings.
 var fixtureFiles = map[string]string{
-	"connect/go.mod":               "module @connect@\n\ngo 1.27.4\n\nrequire (\n\t@glog@ v0.0.0\n\tgithub.com/pion/sctp v1.0.0\n\tgvisor.dev/gvisor v0.0.0-20260909230408-9b1144b679cb\n)\n",
+	"connect/go.mod":               "module @connect@\n\ngo 1.27.4\n\nrequire (\n\t@glog@ v0.0.0\n\t@quic-go@ v0.0.0\n\tgithub.com/pion/sctp v1.0.0\n\tgvisor.dev/gvisor v0.0.0-20260909230408-9b1144b679cb\n)\n",
 	"connect/LICENSE":              fixtureMplLicense,
-	"connect/connect.go":           "package connect\n\nimport (\n\t_ \"@glog@\"\n\t_ \"github.com/pion/sctp\"\n\t_ \"gvisor.dev/gvisor/pkg/tcpip\"\n)\n\nfunc Connect() {}\n",
+	"connect/connect.go":           "package connect\n\nimport (\n\t_ \"@glog@\"\n\t_ \"@quic-go@\"\n\t_ \"github.com/pion/sctp\"\n\t_ \"gvisor.dev/gvisor/pkg/tcpip\"\n)\n\nfunc Connect() {}\n",
 	"connect/protocol/protocol.go": "package protocol\n\nfunc Frame() {}\n",
 	"connect/sctp/go.mod":          "module github.com/pion/sctp\n\ngo 1.27.4\n",
 	"connect/sctp/LICENSE":         fixtureMitLicense,
@@ -191,6 +203,9 @@ var fixtureFiles = map[string]string{
 	"operator-core/operator.go":    "package operator\n\nimport _ \"@connect@\"\n",
 	"glog/LICENSE":                 fixtureApache,
 	"glog/glog.go":                 "package glog\n",
+	"quic-go/go.mod":               "module @quic-go@\n\ngo 1.27.4\n",
+	"quic-go/LICENSE":              fixtureMitLicense,
+	"quic-go/quic_go.go":           "package quicgo\n",
 	"gvisor/go.mod":                "module gvisor.dev/gvisor\n\ngo 1.27.4\n",
 	"gvisor/LICENSE":               fixtureApache,
 	"gvisor/pkg/tcpip/tcpip.go":    "package tcpip\n",
