@@ -219,6 +219,8 @@ type ConfigState struct {
 	proposals               map[[sha256.Size]byte]*configProposal
 	// the IndexerSet designations that hold, by subject and scope
 	indexers map[configIndexerKey]*bridge.IndexerRow
+	// each enclave tag's claim by its first admission, by tag id (DESIGN-COMPUTE §11.4; config_enclave.go)
+	tagClaims map[Id]*bridge.TagClaimRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
 	// (bridge_statement.go). Rows carry none of them, so a base empties it and its tail re-applies.
 	bridge *BridgeLog
@@ -617,7 +619,22 @@ func (self *ConfigState) Rows() *bridge.ProjectionRows {
 	for _, key := range self.indexerKeys() {
 		rows.Indexers = append(rows.Indexers, proto.Clone(self.indexers[key]).(*bridge.IndexerRow))
 	}
+	rows.TagClaims = self.tagClaimRows()
 	return rows
+}
+
+// The enclave tags' claims, in tag id order.
+func (self *ConfigState) tagClaimRows() []*bridge.TagClaimRow {
+	tagIds := make([]Id, 0, len(self.tagClaims))
+	for tagId := range self.tagClaims {
+		tagIds = append(tagIds, tagId)
+	}
+	slices.SortFunc(tagIds, Id.Cmp)
+	claims := make([]*bridge.TagClaimRow, 0, len(tagIds))
+	for _, tagId := range tagIds {
+		claims = append(claims, proto.Clone(self.tagClaims[tagId]).(*bridge.TagClaimRow))
+	}
+	return claims
 }
 
 // The replay ring as rows carry it at this state's position: each statement that took effect among the 4,096 entries
@@ -707,6 +724,7 @@ type configStateBuilder struct {
 	keysOwned        bool
 	proposalsOwned   bool
 	indexersOwned    bool
+	tagClaimsOwned   bool
 	// rows this builder already copied, so a second write changes the copy
 	membersCopied     map[Id]bool
 	sidecarsCopied    map[Id]bool
@@ -740,6 +758,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		headVersioningRules: state.headVersioningRules,
 		proposals:           state.proposals,
 		indexers:            state.indexers,
+		tagClaims:           state.tagClaims,
 		bridge:              state.bridge,
 		ring:                state.ring,
 		chains:              state.chains,
@@ -773,6 +792,7 @@ func (self *configStateBuilder) snapshot() *ConfigState {
 	snapshot := configCopyState(self.state)
 	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned, self.proposalsOwned = false, false, false, false, false
 	self.indexersOwned = false
+	self.tagClaimsOwned = false
 	clear(self.membersCopied)
 	clear(self.sidecarsCopied)
 	clear(self.delegationsCopied)
@@ -911,6 +931,15 @@ func (self *configStateBuilder) putIndexer(key configIndexerKey, row *bridge.Ind
 		return
 	}
 	self.state.indexers[key] = row
+}
+
+// Sets an enclave tag's claim, which the builder then owns.
+func (self *configStateBuilder) putTagClaim(row *bridge.TagClaimRow) {
+	if !self.tagClaimsOwned {
+		self.state.tagClaims = configCloneMap(self.state.tagClaims)
+		self.tagClaimsOwned = true
+	}
+	self.state.tagClaims[Id(row.GetTagId())] = row
 }
 
 // A proposal, open or closed, or nil.

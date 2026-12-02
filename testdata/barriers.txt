@@ -343,6 +343,8 @@ barrier edge.server_record.after smtpproof/edge.go
 barrier edge.server_record.before smtpproof/edge.go
 barrier edge.verify.after smtpproof/edge.go
 barrier edge.verify.before smtpproof/edge.go
+barrier enclave.settings.write.after enclave_store.go
+barrier enclave.settings.write.before enclave_store.go
 barrier enclave_container_socket.answer.after enclave_container_socket.go
 barrier enclave_container_socket.answer.before enclave_container_socket.go
 barrier envelope.reassembly_complete.after envelope_reassembly.go
@@ -660,6 +662,8 @@ barrier keys.rotate.after keys_rotate.go
 barrier keys.rotate.before keys_rotate.go
 barrier keys.unlock.after keys_unlock.go
 barrier keys.unlock.before keys_unlock.go
+barrier listeners_ask.dump.after listeners_ask.go
+barrier listeners_ask.dump.before listeners_ask.go
 barrier listeners_component.claim.after listeners_component.go
 barrier listeners_component.claim.before listeners_component.go
 barrier listeners_publish.hook.remove listeners_publish.go
@@ -1171,6 +1175,8 @@ secret edge_client_sequence_tls_key host_edge_identity.go
 secret edge_server_handshake_iv smtpproof/edge.go
 secret edge_server_handshake_key smtpproof/edge.go
 secret edge_shts smtpproof/edge.go
+secret enclave_auth_key enclave_admit.go
+secret enclave_auth_key enclave_formats.go
 secret evs_git_ssh_host_key evs_local_ssh.go
 secret evs_git_tls_key evs_local_http.go
 secret evs_receipt_key evsservice/upload_keys.go

@@ -91,6 +91,7 @@ config_client_store.go
 config_compile.go
 config_coverage.go
 config_delegation.go
+config_enclave.go
 config_forwarding.go
 config_head.go
 config_indexer.go

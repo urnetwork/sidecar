@@ -7,7 +7,8 @@
 //
 //	open      while a view is open, the network's listeners repo's s/ prefix is leased (DESIGN §11.10), as the
 //	          directory leases its cards, and each change calls every open view's callback, which lists again; the
-//	          lease ends with the last view, and one the repo was not there for is taken at the next List
+//	          lease ends with the last view, and one the repo was not there for is taken at the next List. Opening a
+//	          view also asks the person's other devices live, in the background (RefreshOwn, listeners_ask.go)
 //	read      List reads every file under s/: each path's newest version and its push's signer; and for a device whose
 //	          file the viewer took before and no longer finds, the removal that ended it and its signer
 //	take      a file is taken only where its push's signer is the sidecar its path names, that sidecar stands in the
@@ -112,8 +113,11 @@ type ListenersViewDevice struct {
 	// <client>.<net>.<root>, empty where the network's name zone or the client's name is not known here
 	PrivateName string
 	// an untagged admission's member; zero for a tagged sidecar
-	MemberId  Id
-	TagIds    []Id
+	MemberId Id
+	TagIds   []Id
+	// a tagged sidecar's sponsor, whose devices the live ask gives its own view (listeners_ask.go); zero for an untagged
+	// one, or once its sponsor is removed
+	SponsorId Id
 	Ephemeral bool
 	Suspended bool
 	// the device's overlay address as the config gives it; invalid where it holds none
@@ -229,6 +233,11 @@ type ListenersViewerArgs struct {
 	Own func(ctx context.Context) (*ListenersOwnList, error)
 	// Raises listeners_alarm; nil drops it.
 	Emit SidecarEventFunction
+	// Asks a host live (listeners_ask.go): the Sidecar's LISTENERS on the control class. Nil asks no one, so Refresh
+	// answers ErrListenersAskUnavailable and a view opens without asking.
+	Ask ListenersAsker
+	// Dumps this device's own tables at once, for a Refresh of this device: its component's DumpNow. Nil dumps nothing.
+	DumpOwn func(ctx context.Context) error
 }
 
 // A file the viewer took, and the version it was taken at.
@@ -274,6 +283,13 @@ type ListenersViewer struct {
 	live  map[Id]*listenersLive
 	// the version each alarm was last raised for
 	alarmed map[listenersAlarmKey]uint64
+	// an opened view's background ask of the person's other devices runs (listeners_ask.go)
+	askingOwn bool
+
+	// the background asks' context, which the close ends, and the asks it waits for
+	asksCtx    context.Context
+	cancelAsks context.CancelFunc
+	asks       sync.WaitGroup
 }
 
 // A viewer over args, with no view open.
@@ -292,21 +308,25 @@ func NewListenersViewer(args *ListenersViewerArgs) (*ListenersViewer, error) {
 	if clock == nil {
 		clock = RealClock{}
 	}
+	asksCtx, cancelAsks := context.WithCancel(context.Background())
 	return &ListenersViewer{
-		args:     args,
-		settings: settings,
-		clock:    clock,
-		log:      loggerOrDefault(args.Log),
-		views:    map[uint64]func(){},
-		taken:    map[Id]*listenersTaken{},
-		live:     map[Id]*listenersLive{},
-		alarmed:  map[listenersAlarmKey]uint64{},
+		args:       args,
+		settings:   settings,
+		clock:      clock,
+		log:        loggerOrDefault(args.Log),
+		views:      map[uint64]func(){},
+		taken:      map[Id]*listenersTaken{},
+		live:       map[Id]*listenersLive{},
+		alarmed:    map[listenersAlarmKey]uint64{},
+		asksCtx:    asksCtx,
+		cancelAsks: cancelAsks,
 	}, nil
 }
 
-// Opens a view (the file's open row): changed is called after each change of a device's file, off every lock, so the
-// caller lists again. The returned function closes the view; the lease ends with the last. A lease the repo was not
-// there for, or that failed, is taken again at the next List while a view is open.
+// Opens a view (the file's open row): changed is called after each change of a device's file, and after each live
+// answer taken, off every lock, so the caller lists again. Opening asks the person's other devices live in the
+// background (RefreshOwn), where an asker is wired. The returned function closes the view; the lease ends with the
+// last. A lease the repo was not there for, or that failed, is taken again at the next List while a view is open.
 func (self *ListenersViewer) Open(changed func()) (func(), error) {
 	if changed == nil {
 		return nil, fmt.Errorf("%w: a view without a callback", errInvalidSettings)
@@ -327,6 +347,7 @@ func (self *ListenersViewer) Open(changed func()) (func(), error) {
 	if err := self.lease(); err != nil && !errors.Is(err, ErrListenersRepoNoState) {
 		self.log.Warningf("[listeners] the view's lease was not taken; it is tried again at the next list")
 	}
+	self.refreshOwnInBackground()
 	var closeOnce sync.Once
 	return func() {
 		closeOnce.Do(func() {
@@ -349,7 +370,8 @@ func (self *ListenersViewer) Open(changed func()) (func(), error) {
 	}, nil
 }
 
-// Ends every open view's lease and refuses later views: its component's close.
+// Ends every open view's lease and its background asks, and refuses later views: its component's close. No background
+// ask starts once closed is set, so the wait sees every one that did.
 func (self *ListenersViewer) close() {
 	release := func() func() {
 		self.stateLock.Lock()
@@ -364,6 +386,8 @@ func (self *ListenersViewer) close() {
 	if release != nil {
 		release()
 	}
+	self.cancelAsks()
+	self.asks.Wait()
 }
 
 // Takes the lease where a view is open and none is held.
@@ -838,6 +862,8 @@ func (self *listenersSidecarViewNetwork) Config(ctx context.Context, viewerId Id
 		}
 		if len(device.TagIds) == 0 {
 			device.MemberId, _ = IdFromBytes(row.GetMemberId())
+		} else {
+			device.SponsorId, _ = state.Sponsor(sidecarId)
 		}
 		if view != nil {
 			device.State, device.Address = listenersCompileHost(view, sidecarId, viewerId, networkAck)

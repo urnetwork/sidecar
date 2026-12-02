@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "enclave_id": "8f0c2a4e-6b1d-3f5a-7c9e-0b2d4f6a8c1e",
+  "name": "build",
+  "shape": "cpu-2",
+  "role": "agents",
+  "provider": "reference",
+  "label": "AP",
+  "egress": "auto",
+  "harness": {
+    "agents": 2
+  },
+  "keeper": "0190b2c4-d6e8-fa0c-1e3f-5a7b9c0d2e52",
+  "chip_ids": [
+    "0a1b2c3d"
+  ],
+  "incarnations": [
+    {
+      "incarnation": 1,
+      "step": 3,
+      "tries": 1,
+      "effect_key": "create-1",
+      "bootstrap": "ChCPDCpOax0/WnyeCy1PaoweEAEaEAGQssTW6PoMHj9ae5wNLk8gASoIMjAyNy4xLjMyIF86jB6bLU9qDI4bPV96nC5LbY8KHD5bfZ8qTG6LDR86Oh9odHRwczovL2NvbXB1dGUuZXhhbXBsZS50ZXN0L3YxQhABkLLE1uj6DB4/WnucDS5Q",
+      "nonce": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "step_ms": 1800000000000
+    }
+  ]
+}

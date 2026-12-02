@@ -287,6 +287,8 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 		"settings.Search.UnusedAllAge",
 		"settings.Alarms.AdmissionCapTimeout",
 	}
+	// the compute components' own, on the legs that build them (enclave_settings_zero_test.go)
+	want = append(want, testComputeZeroSettingNames...)
 	if !reflect.DeepEqual(zeroFieldNames, want) {
 		t.Errorf("zero means something in %q, want %q", zeroFieldNames, want)
 	}

@@ -388,6 +388,7 @@ func (self *ConfigLog) stateFromBase(previous *ConfigState, kept *configKeptEntr
 	state.headSettingsRecordSha256, state.headVersioningRulesRecordSha256, state.bridgeBlockRecordSha256 = nil, nil, nil
 	next.membersOwned, next.sidecarsOwned, next.delegationsOwned, next.keysOwned, next.proposalsOwned = true, true, true, true, true
 	next.indexersOwned = true
+	next.tagClaimsOwned = true
 	// every row came from these rows, so the builder owns them all
 	for memberId := range state.members {
 		next.membersCopied[memberId] = true
@@ -540,19 +541,40 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 	}
 	state.indexers = make(map[configIndexerKey]*bridge.IndexerRow, len(rows.GetIndexers()))
 	for i, row := range rows.GetIndexers() {
-		sidecarId, err := IdFromBytes(row.GetSidecarId())
-		if err != nil {
-			return fmt.Errorf("rows: indexers[%d].sidecar_id", i)
-		}
 		scope := protocol.IndexerScope(row.GetScope())
 		if scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK && scope != protocol.IndexerScope_INDEXER_SCOPE_MEMBER {
 			return fmt.Errorf("rows: indexers[%d].scope %d", i, row.GetScope())
 		}
-		key := configIndexerKey{sidecarId: sidecarId, scope: scope}
+		key := configIndexerKey{scope: scope}
+		if len(row.GetEnclaveId()) != 0 {
+			// an enclave's designation (DESIGN-COMPUTE §11.10): network scope, no sidecar
+			enclaveId, err := IdFromBytes(row.GetEnclaveId())
+			if err != nil || len(row.GetSidecarId()) != 0 || scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+				return fmt.Errorf("rows: indexers[%d] names an enclave out of form", i)
+			}
+			key.enclaveId = enclaveId
+		} else {
+			sidecarId, err := IdFromBytes(row.GetSidecarId())
+			if err != nil {
+				return fmt.Errorf("rows: indexers[%d].sidecar_id", i)
+			}
+			key.sidecarId = sidecarId
+		}
 		if state.indexers[key] != nil {
 			return fmt.Errorf("rows: indexers[%d] repeats a designation", i)
 		}
 		state.indexers[key] = row
+	}
+	state.tagClaims = make(map[Id]*bridge.TagClaimRow, len(rows.GetTagClaims()))
+	for i, row := range rows.GetTagClaims() {
+		tagId, err := IdFromBytes(row.GetTagId())
+		if err != nil || state.tagClaims[tagId] != nil {
+			return fmt.Errorf("rows: tag_claims[%d] names no tag, or one twice", i)
+		}
+		if _, err := IdFromBytes(row.GetMemberId()); (err == nil) == row.GetAdmins() {
+			return fmt.Errorf("rows: tag_claims[%d] is claimed by a member or by the admins, not both or neither", i)
+		}
+		state.tagClaims[tagId] = row
 	}
 	return nil
 }

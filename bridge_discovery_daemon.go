@@ -378,6 +378,10 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 	if editErr != nil {
 		return editErr
 	}
+	if err == nil && setting == DaemonBridgeDiscoveryHide && self.args.HidesChanged != nil {
+		// the listeners read this one hide set (DESIGN-COMPUTE.md §26.6, D-LSTN-12): their list is built again at once
+		self.args.HidesChanged(!unhide)
+	}
 	if err == nil && setting == DaemonBridgeDiscoveryProxy {
 		// the platform's proxy reads the switch at each view: the viewer hands the view out again
 		func() {
@@ -568,4 +572,19 @@ func (self *BridgeDiscoveryComponent) HidesPort(transport string, port uint16) b
 	}
 	state := self.stateWithLock()
 	return state.HiddenDevice || state.hidesPort("_"+strings.TrimPrefix(transport, "_"), port)
+}
+
+// Whether the host's one hide set hides the device whole, and whether the sealed settings are in hand at all, which
+// they are not before the first generation reads them: the listeners hold their writes back until they are, reading
+// the device hidden meanwhile (DESIGN-COMPUTE.md §26.6, D-LSTN-12). Hidden while the settings do not read.
+func (self *BridgeDiscoveryComponent) HidesDevice() (hidden bool, ready bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.stateErr != nil {
+		return true, true
+	}
+	if self.state == nil {
+		return true, false
+	}
+	return self.state.HiddenDevice, true
 }

@@ -98,6 +98,7 @@ var failsOnRows = []failsOnRow{
 			"TestDepsFailsOnAnAdvertisingClauseUnderAnMitRow", "TestDepsFailsOnARefusedLicenseAtOneVersionOfTwo",
 			"TestDepsFailsOnAnX11RowOverPlainMit", "TestDepsFailsOnAnX11ClauseWithoutMitsText",
 			"TestDepsFailsOnASecondAdvertisingClauseUnderAnX11Row", "TestDepsFailsOnAnotherClauseUnderAnX11Row",
+			"TestDepsFailsOnAnMit0RowOverPlainMit", "TestDepsFailsOnAnMitRowOverMit0",
 			"TestDepsFailsOnABsd4ClauseUnderABsd3Row", "TestDepsFailsOnAnAddedRestrictionUnderAnMitRow",
 			"TestDepsFailsOnAGplFileBesideALinkedPackage", "TestDepsFailsOnAGplFileAboveALinkedPackage",
 			"TestDepsFailsOnANoteThatNoLongerMatches",
