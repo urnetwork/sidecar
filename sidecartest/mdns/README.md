@@ -31,3 +31,27 @@ The optional workspace argument locates the `sidecar`, `connect`, `operator-core
 Use an executable scratch filesystem outside `/run`, selected by `TMPDIR` if needed. The private namespace replaces `/run` with its own filesystem. The namespace phase requires the Linux TUN clone device, noninteractive sudo, util-linux mount and namespace tools, iproute2, D-Bus and systemd-resolved with `resolvectl`. The launcher runs the decoder check before starting the bounded private network, mount, PID and UTS namespaces. The namespace has its own resolver files and bus and creates only the loopback and veth fixtures before Sidecar opens the TUN.
 
 The launcher prints the fresh receipt directory. It holds the compiled test's logs, source pins, namespace identities and raw IP pcaps. A successful run also writes `packet-evidence.sha256`. The packet test skips in an ordinary CLI test run. Its unprivileged companion `TestLinuxMdnsCaptureUsesUdpLength` runs normally and covers complete, truncated and inconsistent-length packets.
+
+## Peer watch and OS resolver
+
+```sh
+./sidecartest/mdns/run.sh --watch-lifecycle
+```
+
+The watch profile enrolls two devices in the signed fixture network. A fixture gatherer supplies the host's synthetic LAN service and the normal CLI confirms its share. A separate approved subnet already occupies part of the network's exposed address pool. The viewer receives the share through its peer watch and asks private systemd-resolved for PTR, SRV, TXT, A and AAAA records on the receiving TUN. The test queries the IPv4 and IPv6 service endpoints separately.
+
+Each resolved address carries application traffic to a TCP port and a QUIC port chosen by the fixture service. The daemon mints child clients and signs window delegations. The private fixture supplies the contract issuer and verifies an issued delegated data contract. QUIC verifies the fixture's TLS certificate and uses a 1200-byte Initial payload on the 1280-byte TUN. Separate UDP exchanges check both addresses with 16-byte and 1200-byte payloads.
+
+The same OS browse verifies withdrawal after unshare and after a signed policy change. An independent service stays visible through both. The watch profile uses [its own source pins](watch-source-pins.txt) and writes `watch-evidence.sha256` after a pass.
+
+```sh
+./sidecartest/mdns/run.sh --watch-peer-loss
+```
+
+The peer-loss profile stops the advertiser after the viewer resolves its service over the peer watch. A third enrolled device supplies the control service, which stays visible on the same resolver and TUN after the target withdraws. The profile waits for the production watcher and can take about two minutes after compilation.
+
+```sh
+./sidecartest/mdns/run.sh --watch-partition
+```
+
+This profile drops traffic between the viewer and advertiser in the in-process exchange, including the viewer's authenticated bridge windows. It verifies a routed TCP exchange before the cut and a read timeout at the advertiser during the cut. The advertiser keeps its signed share and stays online as the native OS browse withdraws the target and still lists a third peer's control service. Healing restores both resolved addresses and the authorized TCP exchange. A full run can take about three minutes after compilation because the production watcher can hold its first request after healing.
