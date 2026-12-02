@@ -9,23 +9,27 @@
 //	          addition's events come back as proposals the person can add by hand
 //	checks    field lengths; a tainted run's title, location or description within what the approval card shows
 //	          whole (TaintedTextMaxCharacterCount), else invalid_event; §23.8's RRULE subset; reminders; attendees as
-//	          addresses; a source refused as invalid_source unless the run read it (CalendarMailRunReads, until it
-//	          lands every source), and flagged where the event's title or a location URL is not in that message's
-//	          text, nothing copied from it
+//	          addresses; a source refused as invalid_source unless the run read it (CalendarMailRunReads), and flagged
+//	          where the event's title or a location URL is not in that message's text, nothing copied from it
 //	defaults  no end: an hour, or a day for a date (EventDefaultDuration, EventDefaultAllDayCount); no zone: the
 //	          calendar's; no reminders: the calendar's own, none written
 //	add       each event's UID from the call's key and its index (CalendarEventUid); a duplicate, the same title case
 //	          folded at the same start already there, answers exists and is not written
 //	change    each event read first, its revision kept as the write's precondition; a recurring event's write names
-//	          its occurrence (a RECURRENCE-ID override, an EXDATE for a removal) or series: true, else scope_required
+//	          its occurrence (a RECURRENCE-ID override, an EXDATE for a removal) or series: true, else scope_required;
+//	          an occurrence's write is checked, flagged and approved as that instance, as it leaves it and as it stood,
+//	          and reaches people where its series or any override of it has attendees
 //	tiers     in an untainted run with no attendee before or after the write: W, written at once through the link's
 //	          client, each event one of the agent's AgentWriteMaxCount an AgentWriteWindow; in a tainted run, and for
 //	          any event with attendees in any run: kind 25, its CanonicalAction built at version 5 (CalendarWriteAction)
 //	          and filed through the run's gate before anything is written, a URL its text carries that §22.5's rule does
 //	          not admit kept and flagged. A gate that answers at once, MCP's, leaves the batch pending under its
 //	          request's id (approval_id), the same call again spending the decision. Its effect is the calendar
-//	          component's (MAILCAL-M13-07): until that registers kind 25's Lookup, an approved use is refused before its
-//	          Reserve (DESIGN §5.4), and the effect here refuses too, so nothing is written unreceipted
+//	          component's (calendar_component.go), which writes each selected event under its receipt; a Sidecar with
+//	          none writes nothing, so no event is sent unreceipted
+//	earlier   before a write, the component settles what an earlier use left sending on the link and now may read, and a
+//	          write to an event whose write waits on the person's answer, or an addition with its title and start,
+//	          answers reconcile_required (§23.9)
 //	disclosed a link reached through a connection is held to its service's disclosure before it is opened
 //
 // The model learns each event's state and code, never untrusted text: the result is trusted. The details for the UI are
@@ -195,11 +199,34 @@ type calendarWriteItem struct {
 	// what the write leaves, and a change's event as read
 	event  *CalendarEvent
 	before *CalendarEvent
-	// the instance an occurrence write names
-	occurrence time.Time
-	expected   string
-	source     string
-	answer     *CalendarEventAnswer
+	// the instance an occurrence write names, by its RECURRENCE-ID; as the write leaves it, or as a removal finds it;
+	// and as a change finds it
+	occurrence     time.Time
+	instance       *CalendarEvent
+	instanceBefore *CalendarEvent
+	expected       string
+	source         string
+	answer         *CalendarEventAnswer
+}
+
+// The event an item's checks and card are of: an occurrence write's instance, else the whole event.
+func (self *calendarWriteItem) shown() *CalendarEvent {
+	if self.instance != nil {
+		return self.instance
+	}
+	return self.event
+}
+
+// The item as its action carries it.
+func (self *calendarWriteItem) actionEvent(ownAddresses []string) *CalendarActionEvent {
+	event := &CalendarActionEvent{Operation: self.operation, Event: self.shown(), Before: self.before, Occurrence: self.occurrence,
+		Attended: calendarEventAttended(self.event) || calendarEventAttended(self.before),
+		Expected: self.expected, OwnAddresses: ownAddresses, Source: self.source}
+	if self.instance != nil {
+		event.Before = self.instanceBefore
+		event.SeriesAllDay = self.before.AllDay
+	}
+	return event
 }
 
 // The answer an item takes where it is refused with code.
@@ -325,8 +352,8 @@ func (self *CalendarTools) applyFields(event *CalendarEvent, args *calendarEvent
 	return event.Title != "" && !event.Start.IsZero() && !event.End.Before(event.Start)
 }
 
-// The source an item cites, checked: invalid_source where the run read no such message (every one until
-// MAILCAL-M13-08's reads land), else its flags where the event's title or a location URL is not in the message.
+// The source an item cites, checked: invalid_source where the run read no such message, else its flags where the
+// event's title or a location URL is not in the message.
 func (self *CalendarTools) checkSource(ctx context.Context, env *CalendarToolEnv, item *calendarWriteItem) {
 	if item.source == "" {
 		return
@@ -341,10 +368,10 @@ func (self *CalendarTools) checkSource(ctx context.Context, env *CalendarToolEnv
 		return
 	}
 	text := strings.ToLower(message.Subject + "\n" + message.Text)
-	if item.event.Title != "" && !strings.Contains(text, strings.ToLower(item.event.Title)) {
+	if title := item.shown().Title; title != "" && !strings.Contains(text, strings.ToLower(title)) {
 		item.answer.Flags = append(item.answer.Flags, CalendarFlagTitleNotInSource)
 	}
-	for _, found := range calendarTextUrls(item.event.Location) {
+	for _, found := range calendarTextUrls(item.shown().Location) {
 		if !strings.Contains(text, strings.ToLower(found)) {
 			item.answer.Flags = append(item.answer.Flags, CalendarFlagUrlNotInSource)
 			break
@@ -427,24 +454,48 @@ func (self *CalendarTools) writeItems(tool string, raw []byte) (string, []*calen
 	return calendar, items, nil
 }
 
-// The instance of series an occurrence names: its RECURRENCE-ID by the series' expansion around it; false where none
-// starts there.
-func (self *CalendarTools) occurrenceOf(series *CalendarEvent, text string, zone *time.Location) (time.Time, bool) {
+// The instance of series an occurrence names, by the series' expansion around it, as it stands (calendarSeriesInstance);
+// false where none starts there.
+func (self *CalendarTools) occurrenceOf(series *CalendarEvent, text string, zone *time.Location) (*CalendarEvent, bool) {
 	at, _, err := calendarToolTime(text, zone)
 	if err != nil {
-		return time.Time{}, false
+		return nil, false
 	}
 	expansion, err := CalendarExpand(series, &CalendarExpandArgs{Start: at.Add(-time.Second), End: at.Add(time.Second),
 		Caps: NewCalendarIcsCaps(self.settings, 0, 0)})
 	if err != nil {
-		return time.Time{}, false
+		return nil, false
 	}
 	for _, instance := range expansion.Instances {
 		if instance.Start.Equal(at) || instance.RecurrenceId.Equal(at) {
-			return instance.RecurrenceId, true
+			return calendarSeriesInstance(series, instance.RecurrenceId, instance.End), true
 		}
 	}
-	return time.Time{}, false
+	return nil, false
+}
+
+// series' instance at recurrenceId as it stands, alone: the override in its place, else the series' own values from
+// recurrenceId to end, without the series' rule, dates and overrides.
+func calendarSeriesInstance(series *CalendarEvent, recurrenceId time.Time, end time.Time) *CalendarEvent {
+	instance := *series
+	instance.Start, instance.End = recurrenceId, end
+	for _, override := range series.Overrides {
+		if override != nil && override.RecurrenceId.Equal(recurrenceId) {
+			instance = *override
+			break
+		}
+	}
+	instance.Uid, instance.Ref, instance.Revision = series.Uid, series.Ref, series.Revision
+	instance.Recurrence, instance.RecurrenceDates, instance.ExceptionDates, instance.Overrides = "", nil, nil, nil
+	instance.RecurrenceId = recurrenceId
+	return &instance
+}
+
+// series' overrides but the one in place of the instance at recurrenceId.
+func calendarSeriesOtherOverrides(series *CalendarEvent, recurrenceId time.Time) []*CalendarEvent {
+	return slices.DeleteFunc(slices.Clone(series.Overrides), func(override *CalendarEvent) bool {
+		return override == nil || override.RecurrenceId.Equal(recurrenceId)
+	})
 }
 
 // A change or removal read and planned: the event read, its revision kept, the occurrence or the series it names, the
@@ -465,40 +516,28 @@ func (self *CalendarTools) planChange(ctx context.Context, client CalendarClient
 	written := *read
 	written.Overrides = slices.Clone(read.Overrides)
 	if item.change.Occurrence != "" {
-		occurrence, ok := self.occurrenceOf(read, item.change.Occurrence, zone)
+		standing, ok := self.occurrenceOf(read, item.change.Occurrence, zone)
 		if !ok {
 			item.fail(CalendarCodeNotFound)
 			return
 		}
-		item.occurrence = occurrence
+		item.occurrence = standing.RecurrenceId
+		written.Overrides = calendarSeriesOtherOverrides(read, item.occurrence)
 		if item.operation == approvalComputeEventOperationRemove {
-			written.ExceptionDates = append(slices.Clone(read.ExceptionDates), occurrence)
-			item.event = &written
+			// an EXDATE in its series, and no override in its place
+			written.ExceptionDates = append(slices.Clone(read.ExceptionDates), item.occurrence)
+			item.event, item.instance = &written, standing
 			return
 		}
-		// a RECURRENCE-ID override of that one instance
-		override := read
-		for _, existing := range read.Overrides {
-			if existing.RecurrenceId.Equal(occurrence) {
-				override = existing
-			}
-		}
-		copied := *override
-		copied.Overrides, copied.Recurrence, copied.RecurrenceDates, copied.ExceptionDates = nil, "", nil, nil
-		copied.RecurrenceId = occurrence
-		if override == read {
-			copied.End = occurrence.Add(read.End.Sub(read.Start))
-			copied.Start = occurrence
-		}
-		if !self.fieldsValid(item.args, tainted) || !self.applyFields(&copied, item.args, zone) {
+		// a RECURRENCE-ID override of that one instance, which takes no rule of its own
+		instance := *standing
+		if item.args.Recurrence != nil && *item.args.Recurrence != "" ||
+			!self.fieldsValid(item.args, tainted) || !self.applyFields(&instance, item.args, zone) {
 			item.fail(CalendarCodeInvalidEvent)
 			return
 		}
-		written.Overrides = slices.DeleteFunc(written.Overrides, func(existing *CalendarEvent) bool {
-			return existing.RecurrenceId.Equal(occurrence)
-		})
-		written.Overrides = append(written.Overrides, &copied)
-		item.event = &written
+		written.Overrides = append(written.Overrides, &instance)
+		item.event, item.instance, item.instanceBefore = &written, &instance, standing
 		return
 	}
 	if item.operation == approvalComputeEventOperationChange {
@@ -511,14 +550,15 @@ func (self *CalendarTools) planChange(ctx context.Context, client CalendarClient
 }
 
 // Whether an addition repeats an event already there: the same title, case folded, at the same start (§23.8's
-// Duplicates row).
+// Duplicates row). One under the addition's own UID is this very write's, from an earlier try of the call: its use's
+// receipts answer it, so the same call builds the same action.
 func calendarToolDuplicate(ctx context.Context, client CalendarClient, event *CalendarEvent) (bool, error) {
 	listing, err := client.List(ctx, &CalendarListArgs{Start: event.Start.Add(-time.Second), End: event.Start.Add(time.Second)})
 	if err != nil {
 		return false, err
 	}
 	for _, standing := range listing.Events {
-		if standing.Start.Equal(event.Start) && strings.EqualFold(strings.TrimSpace(standing.Title), event.Title) {
+		if standing.Uid != event.Uid && standing.Start.Equal(event.Start) && strings.EqualFold(strings.TrimSpace(standing.Title), event.Title) {
 			return true, nil
 		}
 	}
@@ -545,21 +585,28 @@ func (self *CalendarTools) writeEffect() SidecarEffect {
 	return &calendarWriteEffect{}
 }
 
-// Whether the event an item writes waits on the person's answer to an uncertain write (§23.9): a write to its uid, or
-// an addition with its title and start, on the link repoId names; false where no component reads it.
-func (self *CalendarTools) reconcileRequired(ctx context.Context, repoId Id, item *calendarWriteItem) bool {
+// The writes on the link repoId names that wait on the person's answer (§23.9), what an earlier use left sending there
+// and a read may settle now settled first (the file header's earlier row); nil where no component reads them.
+func (self *CalendarTools) reconcileWaits(ctx context.Context, repoId Id) *CalendarReconcileWaits {
 	if self.component == nil {
-		return false
+		return nil
 	}
 	component, err := self.component()
 	if err != nil || component == nil {
-		return false
+		return nil
 	}
-	uid, title := item.event.Uid, ""
+	component.SettleDue(ctx, repoId)
+	return component.ReconcileWaits(repoId)
+}
+
+// Whether the event an item writes waits on the person's answer to an uncertain write: a write to its uid, or an
+// addition with its title and start.
+func calendarReconcileRequired(waits *CalendarReconcileWaits, item *calendarWriteItem) bool {
+	waiting := &CalendarReconcileWaiting{Uid: item.event.Uid}
 	if item.operation == approvalComputeEventOperationAdd {
-		uid, title = "", item.event.Title
+		waiting.Title, waiting.Start = item.event.Title, item.event.Start
 	}
-	required, err := component.ReconcileRequired(ctx, repoId, uid, title, item.event.Start)
+	required, err := waits.Required(waiting)
 	// a pending answer that does not read holds the write back, the closed reading
 	return err != nil || required
 }
@@ -638,6 +685,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 	if err != nil {
 		return nil, ErrCalendarToolArgs
 	}
+	waits := self.reconcileWaits(ctx, entry.RepoId)
 	for _, item := range items {
 		switch item.operation {
 		case approvalComputeEventOperationAdd:
@@ -664,7 +712,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 		if !item.live() {
 			continue
 		}
-		if self.reconcileRequired(ctx, entry.RepoId, item) {
+		if calendarReconcileRequired(waits, item) {
 			item.fail(CalendarCodeReconcileRequired)
 			continue
 		}
@@ -696,8 +744,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 		}
 	}
 	for _, item := range live {
-		actionEvents = append(actionEvents, &CalendarActionEvent{Operation: item.operation, Event: item.event, Before: item.before,
-			Occurrence: item.occurrence, Expected: item.expected, OwnAddresses: ownAddresses, Source: item.source})
+		actionEvents = append(actionEvents, item.actionEvent(ownAddresses))
 	}
 	if env.Tainted || calendarActionReachesPeople(actionEvents) {
 		return self.writeOutward(ctx, env, call, live, actionEvents, result)
@@ -753,7 +800,8 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	}
 	if env.Tainted {
 		for _, item := range live {
-			item.answer.FlaggedUrls = CalendarFlaggedUrls(self.runUrls, env.RunId, item.event.Title, item.event.Location, item.event.Description)
+			shown := item.shown()
+			item.answer.FlaggedUrls = CalendarFlaggedUrls(self.runUrls, env.RunId, shown.Title, shown.Location, shown.Description)
 			if 0 < len(item.answer.FlaggedUrls) {
 				item.answer.Flags = append(item.answer.Flags, CalendarFlagUnlistedUrl)
 			}
@@ -851,7 +899,7 @@ func calendarWriteAnswersOf(outcome *SidecarOutcome, effect SidecarEffect) *Cale
 }
 
 // One event's answer from its receipt's: added, updated or deleted where done, declined where the decision left it
-// out, uncertain where unsettled, else failed with its code.
+// out, pending where it still goes within its use's time, uncertain where unsettled, else failed with its code.
 func calendarApplyWriteAnswer(item *calendarWriteItem, answer *CalendarWriteAnswer) {
 	switch answer.State {
 	case string(CalendarReceiptDone):
@@ -866,6 +914,8 @@ func calendarApplyWriteAnswer(item *calendarWriteItem, answer *CalendarWriteAnsw
 	case calendarWriteDeclined:
 		item.answer.State = CalendarStateDeclined
 		item.answer.Code = CalendarCodeDeclined
+	case calendarWriteUnsent:
+		item.answer.State = CalendarStatePending
 	case string(CalendarReceiptConflict):
 		item.fail(CalendarCodeConflict)
 	case string(CalendarReceiptNotDone):

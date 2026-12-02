@@ -4,9 +4,11 @@
 // transport's stand (calendar_http_test.go), an approval ledger on a fake store and a use's spend as the gate passes
 // one: the recheck writing nothing where the link was repointed or the calendar shared after approval (R2-03's
 // acceptance); each receipt fsynced before its request; a recovery after a lost answer settling the event by a read,
-// sending the selected rest once and never an event the decision left out; an organizer's removal with attendees left
-// uncertain, nothing sent again; an unsent event sent within the use's expiry and not after; and a retry writing
-// nothing twice. Synthetic values only.
+// sending the selected rest once and never an event the decision left out, in the effect's own run, a later write's
+// or a Lookup's; an organizer's removal with attendees left uncertain, nothing sent again; an occurrence written as
+// the override or the EXDATE approved; a refusal the provider answered not done, and what is sent again and finds the
+// event moved read once more; an unsent event sent within the use's expiry and not after; and a retry writing nothing
+// twice. Synthetic values only.
 
 package sidecar_test
 
@@ -15,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -49,18 +52,27 @@ func newTestCalendarDispatch(t *testing.T) *testCalendarDispatch {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, client := stand.client(stand.newTransport(), stand.open(stand.caldavLink("personal"), testCalendarPassword))
+	world := &testCalendarDispatch{t: t, stand: stand, links: links, entry: links.entries[0], ledger: ledger, client: client}
+	world.open(nil)
+	return world
+}
+
+// The component built afresh over the stand, its links and the ledger, as a daemon's restart does; settings nil for the
+// defaults.
+func (self *testCalendarDispatch) open(settings *sidecar.CalendarSettings) {
+	self.t.Helper()
 	component, err := sidecar.NewCalendarComponent(&sidecar.CalendarComponentArgs{
-		Links:     func() (sidecar.CalendarToolLinks, error) { return links, nil },
-		Transport: func() (*sidecar.CalendarTransport, error) { return stand.transport, nil },
-		Ledger:    func() (*sidecar.ApprovalLedger, error) { return ledger, nil },
-		Clock:     stand.clock,
+		Settings:  settings,
+		Links:     func() (sidecar.CalendarToolLinks, error) { return self.links, nil },
+		Transport: func() (*sidecar.CalendarTransport, error) { return self.stand.transport, nil },
+		Ledger:    func() (*sidecar.ApprovalLedger, error) { return self.ledger, nil },
+		Clock:     self.stand.clock,
 	})
 	if err != nil {
-		t.Fatal(err)
+		self.t.Fatal(err)
 	}
-	_, client := stand.client(stand.newTransport(), stand.open(stand.caldavLink("personal"), testCalendarPassword))
-	return &testCalendarDispatch{t: t, stand: stand, links: links, entry: links.entries[0], ledger: ledger, component: component,
-		client: client}
+	self.component = component
 }
 
 // The calendar's audience as the provider reports it now.
@@ -133,6 +145,13 @@ func (self *testCalendarDispatch) dispatch(ctx context.Context, use *testCalenda
 	return self.component.Lookup(sidecar.WithApprovalSpendForTest(ctx, use.spend), use.stored.Bytes, use.key)
 }
 
+// The use's dispatch, as the gate runs the effect first, under ctx: its reference, its answers and its error.
+func (self *testCalendarDispatch) run(ctx context.Context, use *testCalendarUse) ([]byte, *sidecar.CalendarWriteAnswers, error) {
+	effect := self.component.Effect()
+	ref, err := effect.Run(sidecar.WithApprovalSpendForTest(ctx, use.spend), use.key)
+	return ref, effect.Answers(), err
+}
+
 // The use's latest receipts.
 func (self *testCalendarDispatch) receipts(use *testCalendarUse) map[uint32]*sidecar.CalendarReceipt {
 	self.t.Helper()
@@ -141,7 +160,7 @@ func (self *testCalendarDispatch) receipts(use *testCalendarUse) map[uint32]*sid
 		self.t.Fatal(err)
 	}
 	actionId := use.stored.ActionId(use.approvalId)
-	receipts, err := sidecar.CalendarReceiptsOf(state, actionId[:])
+	receipts, err := sidecar.CalendarReceiptsOf(state, actionId[:], len(use.stored.Action.GetCalendarEvents()))
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -195,7 +214,7 @@ func (self *testCalendarDispatch) standing(uid string, title string, hour int, a
 // nothing, each event not_done with destination_changed, and the use is not done.
 func TestCalendarDispatchDestinationChanged(t *testing.T) {
 	world := newTestCalendarDispatch(t)
-	stored := world.action(testCalendarAddition(world.stand, "aaaaaaaaaaaaaaaa1111111111111111@ur.io", "Lunch", 12))
+	stored := world.action(testCalendarAddition(world.stand, "aaaaaaaaaaaaaaaa1111111111111111@uid.calendar.example", "Lunch", 12))
 	use := world.use(stored, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
 	// the same label and host, another calendar: the link's target moves
 	moved := world.stand.caldavLink("shared")
@@ -218,7 +237,7 @@ func TestCalendarDispatchDestinationChanged(t *testing.T) {
 // The calendar shared after approval: its audience is not field 52's, so nothing is written.
 func TestCalendarDispatchAudienceChanged(t *testing.T) {
 	world := newTestCalendarDispatch(t)
-	stored := world.action(testCalendarAddition(world.stand, "aaaaaaaaaaaaaaaa2222222222222222@ur.io", "Lunch", 12))
+	stored := world.action(testCalendarAddition(world.stand, "aaaaaaaaaaaaaaaa2222222222222222@uid.calendar.example", "Lunch", 12))
 	use := world.use(stored, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
 	if err := world.stand.fake.SetSharing(testCalendarUser, "personal", &computetest.FakeCalendarSharing{
 		Dialect: computetest.FakeCalendarSharingNextcloud,
@@ -238,7 +257,7 @@ func TestCalendarDispatchAudienceChanged(t *testing.T) {
 // Each event's receipt is in the ledger, sending, before its request reaches the provider, and its result after.
 func TestCalendarReceiptBeforeRequest(t *testing.T) {
 	world := newTestCalendarDispatch(t)
-	uid := "aaaaaaaaaaaaaaaa3333333333333333@ur.io"
+	uid := "aaaaaaaaaaaaaaaa3333333333333333@uid.calendar.example"
 	stored := world.action(testCalendarAddition(world.stand, uid, "Lunch", 12))
 	use := world.use(stored, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
 	stop := world.stand.fake.StopAfterApplying(&computetest.FakeCalendarStopMatch{Uid: uid})
@@ -286,7 +305,8 @@ func TestCalendarRecoverSelectedIndexes(t *testing.T) {
 	if receipts[0].State != sidecar.CalendarReceiptSending || receipts[1] != nil || receipts[2] != nil {
 		t.Fatalf("the receipts after the lost answer: %+v", receipts)
 	}
-	// too soon to read it as lost: nothing more happens
+	// the daemon stops and starts again; too soon to read it as lost, nothing more happens
+	world.open(nil)
 	if outcome, err := world.dispatch(context.Background(), use); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain ||
 		world.receipts(use)[0].State != sidecar.CalendarReceiptSending {
 		t.Fatalf("an early recovery: %+v, %v", outcome, err)
@@ -364,8 +384,8 @@ func TestCalendarRecoverOrganizerRemovalWithAttendees(t *testing.T) {
 // An event with no receipt goes on a recovery within the use's expiry; past it, it is never sent.
 func TestCalendarLookupUnsentIndexWithinExpiry(t *testing.T) {
 	world := newTestCalendarDispatch(t)
-	first := testCalendarAddition(world.stand, "dddddddddddddddd5555555555555555@ur.io", "One", 9)
-	second := testCalendarAddition(world.stand, "dddddddddddddddd6666666666666666@ur.io", "Two", 10)
+	first := testCalendarAddition(world.stand, "dddddddddddddddd5555555555555555@uid.calendar.example", "One", 9)
+	second := testCalendarAddition(world.stand, "dddddddddddddddd6666666666666666@uid.calendar.example", "Two", 10)
 	stored := world.action(first, second)
 	notAfter := world.stand.clock.Now().Add(time.Minute)
 	use := world.use(stored, []uint32{0, 1}, notAfter)
@@ -383,8 +403,8 @@ func TestCalendarLookupUnsentIndexWithinExpiry(t *testing.T) {
 	}
 
 	// past the expiry an event never sent is not sent
-	third := testCalendarAddition(world.stand, "dddddddddddddddd7777777777777777@ur.io", "Three", 11)
-	fourth := testCalendarAddition(world.stand, "dddddddddddddddd8888888888888888@ur.io", "Four", 12)
+	third := testCalendarAddition(world.stand, "dddddddddddddddd7777777777777777@uid.calendar.example", "Three", 11)
+	fourth := testCalendarAddition(world.stand, "dddddddddddddddd8888888888888888@uid.calendar.example", "Four", 12)
 	late := world.use(world.action(third, fourth), []uint32{0, 1}, world.stand.clock.Now().Add(time.Minute))
 	lost := world.stand.fake.StopAfterApplying(&computetest.FakeCalendarStopMatch{Uid: third.Event.Uid})
 	lost.Drop()
@@ -406,7 +426,7 @@ func TestCalendarLookupUnsentIndexWithinExpiry(t *testing.T) {
 // A dispatch with no spend, a spend of another action, or a key that is not the use's sends nothing.
 func TestCalendarDispatchRefusesWithoutItsSpend(t *testing.T) {
 	world := newTestCalendarDispatch(t)
-	stored := world.action(testCalendarAddition(world.stand, "eeeeeeeeeeeeeeee9999999999999999@ur.io", "Lunch", 12))
+	stored := world.action(testCalendarAddition(world.stand, "eeeeeeeeeeeeeeee9999999999999999@uid.calendar.example", "Lunch", 12))
 	use := world.use(stored, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
 	if _, err := world.component.Lookup(context.Background(), stored.Bytes, use.key); !errors.Is(err, sidecar.ErrCalendarComponentSpend) {
 		t.Errorf("no spend: %v", err)
@@ -417,5 +437,220 @@ func TestCalendarDispatchRefusesWithoutItsSpend(t *testing.T) {
 	}
 	if 0 < len(world.stand.fake.Writes()) {
 		t.Errorf("%d writes", len(world.stand.fake.Writes()))
+	}
+}
+
+// A lost answer in the effect's own run is settled by a read once its request's time has passed, and the rest sent
+// after it, so the call answers done with nothing left uncertain.
+func TestCalendarRunSettlesLostAnswer(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	// a wait no request's own timer shares
+	settings := sidecar.DefaultCalendarSettings()
+	settings.SendingReceiptReadAfter = 2 * settings.RequestTimeout
+	world.open(settings)
+	first := testCalendarAddition(world.stand, "gggggggggggggggg1111111111111111@uid.calendar.example", "One", 9)
+	second := testCalendarAddition(world.stand, "gggggggggggggggg2222222222222222@uid.calendar.example", "Two", 10)
+	use := world.use(world.action(first, second), []uint32{0, 1}, world.stand.clock.Now().Add(time.Hour))
+	stop := world.stand.fake.StopAfterApplying(&computetest.FakeCalendarStopMatch{Uid: first.Event.Uid})
+	stop.Drop()
+	type ranAnswer struct {
+		ref     []byte
+		answers *sidecar.CalendarWriteAnswers
+		err     error
+	}
+	ran := make(chan *ranAnswer, 1)
+	go func() {
+		ref, answers, err := world.run(context.Background(), use)
+		ran <- &ranAnswer{ref: ref, answers: answers, err: err}
+	}()
+	<-stop.Reached()
+	readAt := time.UnixMilli(world.receipts(use)[0].Millis).Add(settings.SendingReceiptReadAfter)
+	for waiting := false; !waiting; {
+		pending, added := world.stand.clock.WatchTimers()
+		waiting = slices.ContainsFunc(pending, func(at time.Time) bool { return at.Equal(readAt) })
+		if !waiting {
+			<-added
+		}
+	}
+	if receipts := world.receipts(use); receipts[0].State != sidecar.CalendarReceiptSending || receipts[1] != nil {
+		t.Fatalf("the receipts as the call waits: %+v", receipts)
+	}
+	world.stand.clock.AdvanceTo(readAt)
+	answer := <-ran
+	if answer.err != nil || answer.answers == nil || answer.answers.Events[0].State != string(sidecar.CalendarReceiptDone) ||
+		answer.answers.Events[1].State != string(sidecar.CalendarReceiptDone) || len(answer.ref) == 0 {
+		t.Fatalf("the run: %+v, %v", answer.answers, answer.err)
+	}
+	if applied := world.applied(); applied[first.Event.Uid] != 1 || applied[second.Event.Uid] != 1 {
+		t.Errorf("applied %v", applied)
+	}
+}
+
+// A run whose context ends as it waits out a lost answer answers uncertain, the event left sending and the rest unsent;
+// a later write on the link settles them (SettleDue).
+func TestCalendarSettleDue(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	first := testCalendarAddition(world.stand, "gggggggggggggggg3333333333333333@uid.calendar.example", "One", 9)
+	second := testCalendarAddition(world.stand, "gggggggggggggggg4444444444444444@uid.calendar.example", "Two", 10)
+	use := world.use(world.action(first, second), []uint32{0, 1}, world.stand.clock.Now().Add(time.Hour))
+	stop := world.stand.fake.StopAfterApplying(&computetest.FakeCalendarStopMatch{Uid: first.Event.Uid})
+	stop.Drop()
+	outcome, err := world.dispatch(context.Background(), use)
+	if err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
+		t.Fatalf("the dispatch: %+v, %v", outcome, err)
+	}
+	answers := &sidecar.CalendarWriteAnswers{}
+	if err := json.Unmarshal(outcome.EffectRef, answers); err != nil || answers.Events[0].State != string(sidecar.CalendarReceiptSending) ||
+		answers.Events[1].State != "unsent" {
+		t.Fatalf("the answers %s: %v", outcome.EffectRef, err)
+	}
+	// not yet due
+	world.component.SettleDue(context.Background(), world.entry.RepoId)
+	if world.receipts(use)[0].State != sidecar.CalendarReceiptSending {
+		t.Fatal("settled before its request's time")
+	}
+	world.stand.clock.Advance(sidecar.DefaultCalendarSettings().SendingReceiptReadAfter)
+	world.component.SettleDue(context.Background(), sidecar.NewId())
+	if world.receipts(use)[0].State != sidecar.CalendarReceiptSending {
+		t.Fatal("settled by a write on another link")
+	}
+	world.component.SettleDue(context.Background(), world.entry.RepoId)
+	receipts := world.receipts(use)
+	if receipts[0].State != sidecar.CalendarReceiptDone || receipts[1] == nil || receipts[1].State != sidecar.CalendarReceiptDone {
+		t.Fatalf("the receipts after: %+v", receipts)
+	}
+	if applied := world.applied(); applied[first.Event.Uid] != 1 || applied[second.Event.Uid] != 1 {
+		t.Errorf("applied %v", applied)
+	}
+}
+
+// A refusal the provider answered proves nothing was written: not_done, never left sending; an answer it never gave
+// leaves the event sending.
+func TestCalendarRefusalIsNotDone(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	refused := testCalendarAddition(world.stand, "hhhhhhhhhhhhhhhh1111111111111111@uid.calendar.example", "Refused", 9)
+	use := world.use(world.action(refused), []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+	world.stand.fake.FailNext(&computetest.FakeCalendarFailure{Method: "PUT", Status: 423})
+	outcome, err := world.dispatch(context.Background(), use)
+	if err != nil || outcome.State != sidecar.ApprovalOutcomeNotDone {
+		t.Fatalf("a 423: %+v, %v", outcome, err)
+	}
+	if receipt := world.receipts(use)[0]; receipt.State != sidecar.CalendarReceiptNotDone || receipt.Code != sidecar.CalendarCodeUnreachable {
+		t.Errorf("a 423's receipt: %+v", receipt)
+	}
+	for _, status := range []int{503, 408} {
+		lost := testCalendarAddition(world.stand, "hhhhhhhhhhhhhhhh222222222222"+string(rune('0'+status/100))+"222@uid.calendar.example", "Lost", 10+status/100)
+		use := world.use(world.action(lost), []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+		world.stand.fake.FailNext(&computetest.FakeCalendarFailure{Method: "PUT", Status: status})
+		if outcome, err := world.dispatch(context.Background(), use); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain ||
+			world.receipts(use)[0].State != sidecar.CalendarReceiptSending {
+			t.Errorf("a %d: %+v, %v", status, outcome, err)
+		}
+	}
+}
+
+// What a settle sends again and finds moved is read once more: an addition whose PUT then answers 412 while nothing
+// stands stays sending for a later read, never a conflict the model would read as nothing written.
+func TestCalendarSettleSentAgainNeverConflicts(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	addition := testCalendarAddition(world.stand, "iiiiiiiiiiiiiiii1111111111111111@uid.calendar.example", "Lunch", 12)
+	use := world.use(world.action(addition), []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+	world.stand.fake.FailNext(&computetest.FakeCalendarFailure{Method: "PUT", Status: 503})
+	if _, err := world.dispatch(context.Background(), use); err != nil {
+		t.Fatal(err)
+	}
+	world.stand.clock.Advance(sidecar.DefaultCalendarSettings().SendingReceiptReadAfter)
+	world.stand.fake.FailNext(&computetest.FakeCalendarFailure{Method: "PUT", Status: 412})
+	if outcome, err := world.dispatch(context.Background(), use); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain ||
+		world.receipts(use)[0].State != sidecar.CalendarReceiptSending {
+		t.Fatalf("a 412 on what was sent again: %+v, %v, %+v", outcome, err, world.receipts(use)[0])
+	}
+	world.stand.clock.Advance(sidecar.DefaultCalendarSettings().SendingReceiptReadAfter)
+	if outcome, err := world.dispatch(context.Background(), use); err != nil || outcome.State != sidecar.ApprovalOutcomeDone {
+		t.Fatalf("a later read: %+v, %v", outcome, err)
+	}
+	if world.applied()[addition.Event.Uid] != 1 {
+		t.Errorf("applied %v", world.applied())
+	}
+}
+
+// A standing daily series of ten at 9, with attendees.
+func (self *testCalendarDispatch) series(uid string, attendees ...string) *sidecar.CalendarEvent {
+	self.t.Helper()
+	event := testCalendarAddition(self.stand, uid, "Standup", 9, attendees...).Event
+	event.Recurrence = "FREQ=DAILY;COUNT=10"
+	if _, err := self.client.Add(context.Background(), event, nil); err != nil {
+		self.t.Fatal(err)
+	}
+	read, err := self.client.Get(context.Background(), uid)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return read
+}
+
+// One occurrence changed is written as the override approved, in its series at the series' revision, the rest of the
+// series as it stood, and a recovery after a lost answer reads it as applied; one removed is an EXDATE, its override
+// gone with it.
+func TestCalendarDispatchOccurrence(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	series := world.series("jjjjjjjjjjjjjjjj1111111111111111@uid.calendar.example")
+	second := series.Start.AddDate(0, 0, 1)
+	before := *series
+	before.Start, before.End, before.Recurrence, before.RecurrenceId = second, second.Add(time.Hour), "", second
+	after := before
+	after.Title, after.Start, after.End = "Standup, late", second.Add(time.Hour), second.Add(2*time.Hour)
+	stored := world.action(&sidecar.CalendarActionEvent{Operation: 2, Event: &after, Before: &before, Occurrence: second,
+		Expected: series.Revision})
+	use := world.use(stored, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+	stop := world.stand.fake.StopAfterApplying(&computetest.FakeCalendarStopMatch{Uid: series.Uid})
+	stop.Drop()
+	if outcome, err := world.dispatch(context.Background(), use); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
+		t.Fatalf("the change: %+v, %v", outcome, err)
+	}
+	world.stand.clock.Advance(sidecar.DefaultCalendarSettings().SendingReceiptReadAfter)
+	if outcome, err := world.dispatch(context.Background(), use); err != nil || outcome.State != sidecar.ApprovalOutcomeDone {
+		t.Fatalf("the change's recovery: %+v, %v, %+v", outcome, err, world.receipts(use)[0])
+	}
+	read, err := world.client.Get(context.Background(), series.Uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Title != "Standup" || !read.Start.Equal(series.Start) || read.Recurrence != series.Recurrence || len(read.Overrides) != 1 {
+		t.Fatalf("the series after: %+v", read)
+	}
+	override := read.Overrides[0]
+	if override.Title != "Standup, late" || !override.Start.Equal(after.Start) || !override.End.Equal(after.End) || !override.RecurrenceId.Equal(second) {
+		t.Errorf("the override: %+v", override)
+	}
+
+	removed := *override
+	stored = world.action(&sidecar.CalendarActionEvent{Operation: 3, Event: &removed, Occurrence: second, Expected: read.Revision})
+	use = world.use(stored, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+	if outcome, err := world.dispatch(context.Background(), use); err != nil || outcome.State != sidecar.ApprovalOutcomeDone {
+		t.Fatalf("the removal: %+v, %v", outcome, err)
+	}
+	read, err = world.client.Get(context.Background(), series.Uid)
+	if err != nil || len(read.Overrides) != 0 || len(read.ExceptionDates) != 1 || !read.ExceptionDates[0].Equal(second) {
+		t.Fatalf("the series after the removal: %+v, %v", read, err)
+	}
+}
+
+// A receipt of an event past the action's fails the read: nothing is sent or settled on it.
+func TestCalendarReceiptPastEvents(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	stored := world.action(testCalendarAddition(world.stand, "kkkkkkkkkkkkkkkk1111111111111111@uid.calendar.example", "Lunch", 12))
+	use := world.use(stored, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+	actionId := stored.ActionId(use.approvalId)
+	if err := world.ledger.Append(use.approvalId, &sidecar.CalendarReceipt{ActionId: actionId[:], Index: 1, Operation: 1,
+		Uid: "x@uid.calendar.example", State: sidecar.CalendarReceiptUncertain, Millis: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.dispatch(context.Background(), use); err == nil || len(world.stand.fake.Writes()) != 0 {
+		t.Errorf("a receipt past the events: %v, %d writes", err, len(world.stand.fake.Writes()))
+	}
+	if _, err := world.component.Reconcile(context.Background(), &sidecar.CalendarReconcileArgs{ApprovalId: use.approvalId, Index: 1,
+		Applied: true, Confirmed: true}); err == nil {
+		t.Error("the person's answer to a receipt past the events")
 	}
 }

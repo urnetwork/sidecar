@@ -91,6 +91,12 @@ type CalendarSettings struct {
 	// A kind-25 receipt still sending is settled by a read no sooner than 20 s after it was sent (§23.9), so a write in
 	// flight is not read as lost.
 	SendingReceiptReadAfter time.Duration
+	// How many lost answers one write call waits out and settles by a read before it answers: 1, a reading, so a call
+	// waits at most once; past it the event answers uncertain and a later call, a restart or the person settles it.
+	SendingSettleMaxCount int
+	// How long an approver's device reads one message a kind-25 event cites for its card: 5 s, a reading, past any read
+	// of a message the device holds; past it the card says the message was not read.
+	ApprovalSourceReadTimeout time.Duration
 	// The transport's own bounds (MAILCAL-M13-03), each a reading §23.7 leaves open. The redirects one request follows,
 	// each checked again against the registrable domain the person gave: 5, as fetch's FetchRedirectMaxCount; past them
 	// the call answers unreachable. Negative follows none.
@@ -189,10 +195,14 @@ func DefaultCalendarSettings() *CalendarSettings {
 		AgentWriteMaxCount:      60,
 		AgentWriteWindow:        time.Hour,
 		SendingReceiptReadAfter: 20 * time.Second,
-		RedirectMaxCount:        5,
-		HomeCollectionMaxCount:  64,
-		AddressSetMaxCount:      16,
-		IcsCacheMaxCount:        8,
+		SendingSettleMaxCount:   1,
+
+		ApprovalSourceReadTimeout: 5 * time.Second,
+
+		RedirectMaxCount:       5,
+		HomeCollectionMaxCount: 64,
+		AddressSetMaxCount:     16,
+		IcsCacheMaxCount:       8,
 
 		SeriesInstanceMaxCount:    10000,
 		IcsComponentMaxDepth:      3,

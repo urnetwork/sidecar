@@ -19,15 +19,22 @@
 //	          decisions' not_after): its receipt fsynced as sending, then its request, then its result fsynced, done
 //	          with the revision written and the resource's reference, not_done with a code, or conflict. An addition
 //	          goes only where its UID is absent (If-None-Match: *), a change or removal only at the revision the
-//	          action names (If-Match), each rebuilt from the action as stored, never from the agent's call. A lost
-//	          answer (a timeout, a broken connection, a 5xx) leaves it sending, and the dispatch stops there, so a
-//	          crash or a loss leaves at most one sending. Past the use's expiry an unsent event gets not_done
+//	          action names (If-Match), each rebuilt from the action as stored, never from the agent's call; a write to
+//	          one occurrence is an override, or an EXDATE, in its series at the series' revision. A lost answer (a
+//	          timeout, a broken connection, a 5xx, an answer past its cap) leaves it sending, and the dispatch stops
+//	          there, so a crash or a loss leaves at most one sending; a refusal the provider answered (a 4xx) proves
+//	          nothing was written. Past the use's expiry an unsent event gets not_done
 //	settle    a receipt left sending is settled by a read no sooner than SendingReceiptReadAfter after it, by §23.9's
 //	          CalDAV row: an addition whose UID stands is done, and one absent is sent again under If-None-Match: *
 //	          where it has no attendees, uncertain where it has; a change found at the revision named is sent again
 //	          under the same If-Match, at another revision holding what was approved done, else uncertain; a removal
-//	          at the revision named sent again, at another conflict, gone uncertain. Google's and Microsoft's rows are
-//	          MAILCAL-M13-12's; a link of their forms is no client here yet, so it never reaches a write
+//	          at the revision named sent again, at another conflict, gone uncertain. What is sent again and finds the
+//	          event moved is read once more, since its first request may have applied late, never taken as a conflict
+//	          of its own. Google's and Microsoft's rows are MAILCAL-M13-12's; a link of their forms is no client here
+//	          yet, so it never reaches a write
+//	again     the effect's Run waits out a lost answer's time and settles it, at most SendingSettleMaxCount times a
+//	          call, then sends what was left; a later write call on the link settles what an earlier use left sending
+//	          (SettleDue); and a restart's or a retry's Lookup does both
 //	outcome   every selected event final: done where any was written, else not_done (ErrSidecarEffectNotDone); any
 //	          uncertain or sending: uncertain (AU3), the uncertain ones waiting for the person (calendar_reconcile.go)
 //
@@ -78,7 +85,8 @@ var (
 // One event's answer after a dispatch: its receipt's state, or declined for an event the decision left out.
 type CalendarWriteAnswer struct {
 	Index uint32 `json:"index"`
-	// done, not_done, conflict, uncertain, sending, or declined.
+	// done, not_done, conflict, uncertain, sending, unsent (it goes on a later dispatch within the use's expiry), or
+	// declined.
 	State string            `json:"state"`
 	Code  CalendarErrorCode `json:"code,omitempty"`
 	Uid   string            `json:"uid,omitempty"`
@@ -92,8 +100,12 @@ type CalendarWriteAnswers struct {
 	Events []*CalendarWriteAnswer `json:"events"`
 }
 
-// An event the decision left out.
-const calendarWriteDeclined = "declined"
+const (
+	// An event the decision left out.
+	calendarWriteDeclined = "declined"
+	// A selected event with no receipt yet, behind one whose answer was lost.
+	calendarWriteUnsent = "unsent"
+)
 
 // What the component is built on, each read at use.
 type CalendarComponentArgs struct {
@@ -322,9 +334,21 @@ func (self *CalendarWriteEffect) Run(ctx context.Context, effectKey []byte) ([]b
 	if err != nil {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}
-	outcome, err := self.component.dispatch(ctx, use)
+	outcome, readAt, err := self.component.dispatchUse(ctx, use)
 	if err != nil {
 		return nil, err
+	}
+	for settled := 0; !readAt.IsZero() && settled < self.component.settings.SendingSettleMaxCount; settled += 1 {
+		// a lost answer: settled by a read once its request's time has passed, what was left sent after it
+		if !self.component.waitUntil(ctx, readAt) {
+			break
+		}
+		next, nextReadAt, err := self.component.dispatchUse(ctx, use)
+		if err != nil {
+			// the read failed: the use stays uncertain, for a later one
+			break
+		}
+		outcome, readAt = next, nextReadAt
 	}
 	answers := &CalendarWriteAnswers{}
 	if json.Unmarshal(outcome.EffectRef, answers) == nil {
@@ -355,7 +379,23 @@ func (self *CalendarComponent) Lookup(ctx context.Context, canonical []byte, eff
 	if err != nil {
 		return nil, err
 	}
-	return self.dispatch(ctx, use)
+	outcome, _, err := self.dispatchUse(ctx, use)
+	return outcome, err
+}
+
+// Waits until at, false where ctx ends first.
+func (self *CalendarComponent) waitUntil(ctx context.Context, at time.Time) bool {
+	select {
+	case <-self.clock.After(at.Sub(self.clock.Now())):
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// When a receipt left sending may be read (the file header's settle row).
+func (self *CalendarComponent) readAt(receipt *CalendarReceipt) time.Time {
+	return time.UnixMilli(receipt.Millis).Add(self.settings.SendingReceiptReadAfter)
 }
 
 // The link opened for one dispatch after its recheck: its client and the zone events without one take.
@@ -417,13 +457,42 @@ func (self *CalendarComponent) recheck(ctx context.Context, use *calendarUse) (*
 		call.close()
 		return nil, CalendarCodeDestinationChanged, nil
 	}
+	if caldav, ok := call.client.(*CalendarCaldavClient); ok {
+		// the person's own addresses, which a write to an event with attendees names: read before any receipt, so a
+		// read that fails leaves none sending
+		if _, err := caldav.ownAddresses(ctx); err != nil {
+			call.close()
+			return nil, "", err
+		}
+	}
 	return &calendarDispatchCall{call: call, zone: calendarToolZone(entry.Link)}, "", nil
 }
 
-// One dispatch of use (see the file header): the outcome, its answers the reference where done.
-func (self *CalendarComponent) dispatch(ctx context.Context, use *calendarUse) (*SidecarOutcome, error) {
+// One dispatch of use (see the file header): the outcome, its answers the reference where done, and when the receipt it
+// left sending may be read, zero where it left none.
+func (self *CalendarComponent) dispatchUse(ctx context.Context, use *calendarUse) (*SidecarOutcome, time.Time, error) {
 	unlock := self.lockUse(use.actionId)
 	defer unlock()
+	receipts, err := self.dispatchWithUseLock(ctx, use)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	outcome, err := self.outcome(use, receipts)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	readAt := time.Time{}
+	for _, index := range use.selected {
+		if receipt := receipts[index]; receipt != nil && receipt.State == CalendarReceiptSending {
+			readAt = self.readAt(receipt)
+			break
+		}
+	}
+	return outcome, readAt, nil
+}
+
+// use's events sent and settled under its lock, held by the caller: its latest receipts.
+func (self *CalendarComponent) dispatchWithUseLock(ctx context.Context, use *calendarUse) (map[uint32]*CalendarReceipt, error) {
 	ledger, err := self.ledger()
 	if err != nil {
 		return nil, err
@@ -432,7 +501,7 @@ func (self *CalendarComponent) dispatch(ctx context.Context, use *calendarUse) (
 	if err != nil {
 		return nil, err
 	}
-	receipts, err := CalendarReceiptsOf(state, use.actionId[:])
+	receipts, err := CalendarReceiptsOf(state, use.actionId[:], len(use.stored.Action.GetCalendarEvents()))
 	if err != nil {
 		return nil, err
 	}
@@ -479,13 +548,13 @@ func (self *CalendarComponent) dispatch(ctx context.Context, use *calendarUse) (
 				}
 				continue
 			}
-			receipts[index], err = self.send(ctx, ledger, use, index, event, call, "")
+			receipts[index], _, err = self.send(ctx, ledger, use, index, event, call, "", false)
 			if err != nil {
 				return nil, err
 			}
 			stopped = receipts[index].State == CalendarReceiptSending
 		case receipt.State == CalendarReceiptSending:
-			if self.clock.Now().Before(time.UnixMilli(receipt.Millis).Add(self.settings.SendingReceiptReadAfter)) {
+			if self.clock.Now().Before(self.readAt(receipt)) {
 				// too soon to read it as lost: a retry settles it
 				stopped = true
 				continue
@@ -508,7 +577,7 @@ func (self *CalendarComponent) dispatch(ctx context.Context, use *calendarUse) (
 			stopped = receipts[index].State == CalendarReceiptSending
 		}
 	}
-	return self.outcome(use, receipts)
+	return receipts, nil
 }
 
 // The outcome of use's receipts (the file header's outcome row), its answers the reference.
@@ -518,7 +587,7 @@ func (self *CalendarComponent) outcome(use *calendarUse, receipts map[uint32]*Ca
 	for index, event := range use.stored.Action.GetCalendarEvents() {
 		answer := &CalendarWriteAnswer{Index: uint32(index), State: calendarWriteDeclined, Uid: event.GetUid()}
 		if slices.Contains(use.selected, uint32(index)) {
-			answer.State = string(CalendarReceiptSending)
+			answer.State = calendarWriteUnsent
 			if receipt := receipts[uint32(index)]; receipt != nil {
 				answer.State, answer.Code, answer.Revision, answer.Ref = string(receipt.State), receipt.Code, receipt.Revision, receipt.Ref
 			}
@@ -566,14 +635,16 @@ func (self *CalendarComponent) result(ledger *ApprovalLedger, use *calendarUse, 
 }
 
 // One event sent under its receipt (the file header's send row), answer the person's where they asked it sent once
-// more. The latest receipt: done, not_done, conflict, or sending where the answer was lost.
+// more. The latest receipt: done, not_done, conflict, or sending where the answer was lost. again is a settle's send of
+// an event an earlier request may yet have applied: where it finds the event moved or gone its receipt stays sending,
+// and the second answer is true, for the settle to read once more.
 func (self *CalendarComponent) send(ctx context.Context, ledger *ApprovalLedger, use *calendarUse, index uint32,
-	event *protocol.CalendarEventAction, call *calendarDispatchCall, answer string) (*CalendarReceipt, error) {
+	event *protocol.CalendarEventAction, call *calendarDispatchCall, answer string, again bool) (*CalendarReceipt, bool, error) {
 	key := use.barrierKey(index)
 	testHookBarrier(calendarDispatchReceiptBefore, key)
 	sending, err := self.result(ledger, use, index, event, CalendarReceiptSending, "", nil, answer)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	testHookBarrier(calendarDispatchRequestBefore, key)
 	written, writeErr := self.write(ctx, call, event)
@@ -583,25 +654,31 @@ func (self *CalendarComponent) send(ctx context.Context, ledger *ApprovalLedger,
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[calendar]event %d of a write left sending: %s", index, code)
 		}
-		return sending, nil
+		return sending, false, nil
+	}
+	if again && (code == CalendarCodeConflict || code == CalendarCodeNotFound || code == CalendarCodeDeleted) {
+		return sending, true, nil
 	}
 	receipt, err := self.result(ledger, use, index, event, state, code, written, answer)
 	testHookBarrier(calendarDispatchResultAfter, key)
-	return receipt, err
+	return receipt, false, err
 }
 
 // What a write's error makes of its receipt: done for none; conflict where the revision or the UID's absence did not
-// hold; sending where the answer may have been lost (a timeout, a broken connection, a 5xx); not_done with its code for
-// a refusal that proves nothing was written.
+// hold; sending where the answer may have been lost (a timeout, a broken connection, a 5xx, an answer past its cap);
+// not_done with its code for a refusal that proves nothing was written, a 4xx and a redirect the link does not follow
+// among them.
 func calendarDispatchResult(err error) (CalendarReceiptState, CalendarErrorCode) {
 	if err == nil {
 		return CalendarReceiptDone, ""
 	}
 	code := calendarErrorOf(err).Code
-	switch code {
-	case CalendarCodeConflict:
+	switch {
+	case code == CalendarCodeConflict:
 		return CalendarReceiptConflict, code
-	case CalendarCodeTimeout, CalendarCodeUnreachable:
+	case errors.Is(err, errCalendarHttpRefused), errors.Is(err, errCalendarHttpRedirect):
+		return CalendarReceiptNotDone, code
+	case code == CalendarCodeTimeout, code == CalendarCodeUnreachable, errors.Is(err, errCalendarHttpTooLarge):
 		return CalendarReceiptSending, code
 	}
 	return CalendarReceiptNotDone, code
@@ -650,9 +727,10 @@ func calendarEventOfAction(action *protocol.CalendarEventAction, standing *Calen
 		attendee := &CalendarAttendee{Address: address}
 		if standing != nil {
 			for _, kept := range standing.Attendees {
-				if kept != nil && strings.EqualFold(kept.Address, address) {
+				if kept != nil && strings.EqualFold(calendarActionAttendee(kept.Address), address) {
 					copied := *kept
 					attendee = &copied
+					break
 				}
 			}
 		}
@@ -662,29 +740,81 @@ func calendarEventOfAction(action *protocol.CalendarEventAction, standing *Calen
 	return event, nil
 }
 
-// Whether read holds what action approved: its title, start, end, location, description and recurrence.
+// A text as it is compared: its line endings alike, its outer space gone.
+func calendarHeldText(text string) string {
+	return strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+}
+
+// A rule as it is compared: its parts uppercase, in order.
+func calendarHeldRule(rule string) string {
+	parts := strings.Split(strings.ToUpper(strings.TrimSpace(rule)), ";")
+	slices.Sort(parts)
+	return strings.Join(parts, ";")
+}
+
+// Whether read holds what action approved: its title, times, all-day, location, description and rule; its zone where it
+// recurs, whose instances the zone places; every attendee approved, and no other but its organizer; and each reminder
+// approved, none the change took away. A value a provider wrote in another way reads as not held, the closed reading.
 func calendarEventHolds(read *CalendarEvent, action *protocol.CalendarEventAction, zone *time.Location) bool {
 	approved, err := calendarEventOfAction(action, nil, zone)
 	if err != nil || read == nil {
 		return false
 	}
-	return read.Title == approved.Title && read.Start.Equal(approved.Start) && read.End.Equal(approved.End) &&
-		read.Location == approved.Location && read.Description == approved.Description && read.Recurrence == approved.Recurrence
-}
-
-// The instance of series an occurrence names, and the override standing for it, nil for none; false where the
-// occurrence does not read.
-func calendarOccurrenceOf(series *CalendarEvent, text string, zone *time.Location) (time.Time, *CalendarEvent, bool) {
-	at, _, err := calendarToolTime(text, zone)
-	if err != nil {
-		return time.Time{}, nil, false
+	if calendarHeldText(read.Title) != calendarHeldText(approved.Title) || !read.Start.Equal(approved.Start) || !read.End.Equal(approved.End) ||
+		read.AllDay != approved.AllDay || calendarHeldText(read.Location) != calendarHeldText(approved.Location) ||
+		calendarHeldText(read.Description) != calendarHeldText(approved.Description) ||
+		calendarHeldRule(read.Recurrence) != calendarHeldRule(approved.Recurrence) ||
+		(approved.Recurrence != "" && approved.Zone != "" && read.Zone != approved.Zone) {
+		return false
 	}
-	for _, override := range series.Overrides {
-		if override != nil && override.RecurrenceId.Equal(at) {
-			return at, override, true
+	organizer := ""
+	if read.Organizer != nil {
+		organizer = strings.ToLower(calendarActionAttendee(read.Organizer.Address))
+	}
+	attendees := []string{}
+	for _, address := range calendarActionAttendees(read) {
+		attendees = append(attendees, strings.ToLower(address))
+	}
+	approvedAttendees := []string{}
+	for _, address := range action.GetAttendees() {
+		approvedAttendees = append(approvedAttendees, strings.ToLower(address))
+		if !slices.Contains(attendees, strings.ToLower(address)) {
+			return false
 		}
 	}
-	return at, nil, true
+	for _, address := range attendees {
+		if address != organizer && !slices.Contains(approvedAttendees, address) {
+			return false
+		}
+	}
+	reminders := calendarActionReminders(read.Reminders)
+	for _, reminder := range action.GetReminders() {
+		if !slices.Contains(reminders, reminder) {
+			return false
+		}
+	}
+	for _, reminder := range action.GetBefore().GetReminders() {
+		if !slices.Contains(action.GetReminders(), reminder) && slices.Contains(reminders, reminder) {
+			return false
+		}
+	}
+	return true
+}
+
+// The start of the instance of a series an occurrence names; false where it does not read.
+func calendarOccurrenceAt(text string, zone *time.Location) (time.Time, bool) {
+	at, _, err := calendarToolTime(text, zone)
+	return at, err == nil
+}
+
+// The override standing for series' instance at at; nil for none.
+func calendarOverrideAt(series *CalendarEvent, at time.Time) *CalendarEvent {
+	for _, override := range series.Overrides {
+		if override != nil && override.RecurrenceId.Equal(at) {
+			return override
+		}
+	}
+	return nil
 }
 
 // One write of event, rebuilt from the action as stored (the file header's send row): an addition where its UID is
@@ -727,92 +857,111 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 		changed.Ref, changed.Revision = read.Ref, read.Revision
 		return client.Update(ctx, changed, expected, nil)
 	}
-	occurrence, override, ok := calendarOccurrenceOf(read, event.GetOccurrence(), call.zone)
+	occurrence, ok := calendarOccurrenceAt(event.GetOccurrence(), call.zone)
 	if !ok {
 		return nil, calendarRefusal(CalendarCodeInvalidEvent, nil)
 	}
 	series := *read
+	series.Overrides = calendarSeriesOtherOverrides(read, occurrence)
 	if event.GetOperation() == approvalComputeEventOperationRemove {
-		// an occurrence's removal is an EXDATE written into its series
+		// an occurrence's removal is an EXDATE written into its series, and no override in its place
 		series.ExceptionDates = append(slices.Clone(read.ExceptionDates), occurrence)
 		return client.Update(ctx, &series, expected, nil)
 	}
-	instance, err := calendarEventOfAction(event, override, call.zone)
+	// the instance as it stands, its organizer and its attendees' answers among what the action does not name, the
+	// action's values over it
+	instance, err := calendarEventOfAction(event, calendarSeriesInstance(read, occurrence, occurrence), call.zone)
 	if err != nil {
 		return nil, err
 	}
-	instance.Recurrence, instance.RecurrenceDates, instance.ExceptionDates, instance.Overrides = "", nil, nil, nil
-	instance.RecurrenceId = occurrence
-	series.Overrides = slices.DeleteFunc(slices.Clone(read.Overrides), func(existing *CalendarEvent) bool {
-		return existing.RecurrenceId.Equal(occurrence)
-	})
+	instance.Recurrence = ""
 	series.Overrides = append(series.Overrides, instance)
 	return client.Update(ctx, &series, expected, nil)
 }
 
+// What a read makes of an event left sending (§23.9's CalDAV row).
+type calendarSettled int
+
+const (
+	// Nothing settles it: the person answers.
+	calendarSettledUncertain calendarSettled = iota
+	// It applied.
+	calendarSettledDone
+	// It did not apply, and goes again under the same precondition.
+	calendarSettledAgain
+	// It did not apply, and now cannot.
+	calendarSettledConflict
+)
+
+// What read, the event as it stands now, nil where none does, makes of event's write left sending.
+func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent, zone *time.Location) calendarSettled {
+	if event.GetOperation() == approvalComputeEventOperationAdd {
+		switch {
+		case read != nil:
+			return calendarSettledDone
+		case 0 < len(event.GetAttendees()):
+			// a person may have removed the first, and the server would invite them again
+			return calendarSettledUncertain
+		}
+		return calendarSettledAgain
+	}
+	switch {
+	case read == nil:
+		// a removal's: removed by this write or another, with nothing left to send
+		return calendarSettledUncertain
+	case read.Revision == event.GetExpected():
+		// not applied: sent again under the same If-Match, so at most one of the two applies and mails
+		return calendarSettledAgain
+	}
+	holds := false
+	switch occurrence, ok := calendarOccurrenceAt(event.GetOccurrence(), zone); {
+	case event.GetOccurrence() == "" && event.GetOperation() == approvalComputeEventOperationRemove:
+		return calendarSettledConflict
+	case event.GetOccurrence() == "":
+		holds = calendarEventHolds(read, event, zone)
+	case !ok:
+	case event.GetOperation() == approvalComputeEventOperationRemove:
+		holds = slices.ContainsFunc(read.ExceptionDates, func(excluded time.Time) bool { return excluded.Equal(occurrence) })
+	default:
+		holds = calendarEventHolds(calendarOverrideAt(read, occurrence), event, zone)
+	}
+	if holds {
+		return calendarSettledDone
+	}
+	return calendarSettledUncertain
+}
+
 // A receipt left sending settled by a read (the file header's settle row), the event sent again where the read shows
-// it did not apply and §23.9's row allows. The latest receipt.
+// it did not apply and §23.9's row allows, and read once more where that finds it moved. The latest receipt.
 func (self *CalendarComponent) settle(ctx context.Context, ledger *ApprovalLedger, use *calendarUse, index uint32,
 	event *protocol.CalendarEventAction, call *calendarDispatchCall, receipt *CalendarReceipt) (*CalendarReceipt, error) {
-	client := call.call.client
-	read, err := client.Get(ctx, event.GetUid())
-	found := err == nil
-	if err != nil && CalendarErrorCodeOf(err) != CalendarCodeNotFound {
-		// the read itself failed: still sending, for a later read
-		return receipt, nil
-	}
-	again := func() (*CalendarReceipt, error) {
-		return self.send(ctx, ledger, use, index, event, call, receipt.Answer)
-	}
-	uncertain := func() (*CalendarReceipt, error) {
-		return self.result(ledger, use, index, event, CalendarReceiptUncertain, "", nil, receipt.Answer)
-	}
-	done := func() (*CalendarReceipt, error) {
-		return self.result(ledger, use, index, event, CalendarReceiptDone, "", &CalendarWritten{Uid: read.Uid, Revision: read.Revision, Ref: read.Ref}, receipt.Answer)
-	}
-	withAttendees := 0 < len(event.GetAttendees()) || 0 < len(event.GetBefore().GetAttendees())
-	switch event.GetOperation() {
-	case approvalComputeEventOperationAdd:
-		switch {
-		case found:
-			return done()
-		case withAttendees:
-			// a person may have removed the first, and the server would invite them again
-			return uncertain()
-		}
-		return again()
-	case approvalComputeEventOperationChange:
-		switch {
-		case !found:
-			return uncertain()
-		case read.Revision == event.GetExpected():
-			// not applied: sent again under the same If-Match, so at most one of the two applies and mails
-			return again()
-		}
-		holds := calendarEventHolds(read, event, call.zone)
-		if occurrence := event.GetOccurrence(); occurrence != "" {
-			_, override, ok := calendarOccurrenceOf(read, occurrence, call.zone)
-			holds = ok && calendarEventHolds(override, event, call.zone)
-		}
-		if holds {
-			return done()
-		}
-		return uncertain()
-	default:
-		switch {
-		case !found:
-			// removed by this write or another, with nothing left to send
-			return uncertain()
-		case read.Revision == event.GetExpected():
-			return again()
-		}
-		if occurrence := event.GetOccurrence(); occurrence != "" {
-			at, _, ok := calendarOccurrenceOf(read, occurrence, call.zone)
-			if ok && slices.ContainsFunc(read.ExceptionDates, func(excluded time.Time) bool { return excluded.Equal(at) }) {
-				return done()
+	for sentAgain := false; ; {
+		read, err := call.call.client.Get(ctx, event.GetUid())
+		if err != nil {
+			if CalendarErrorCodeOf(err) != CalendarCodeNotFound {
+				// the read itself failed: still sending, for a later read
+				return receipt, nil
 			}
-			return uncertain()
+			read = nil
 		}
-		return self.result(ledger, use, index, event, CalendarReceiptConflict, CalendarCodeConflict, nil, receipt.Answer)
+		switch calendarSettledOf(event, read, call.zone) {
+		case calendarSettledDone:
+			return self.result(ledger, use, index, event, CalendarReceiptDone, "",
+				&CalendarWritten{Uid: read.Uid, Revision: read.Revision, Ref: read.Ref}, receipt.Answer)
+		case calendarSettledConflict:
+			return self.result(ledger, use, index, event, CalendarReceiptConflict, CalendarCodeConflict, nil, receipt.Answer)
+		case calendarSettledAgain:
+			if sentAgain {
+				// what was sent again found it moved, and it reads as it was: still sending, for a later read
+				return receipt, nil
+			}
+			sent, moved, err := self.send(ctx, ledger, use, index, event, call, receipt.Answer, true)
+			if err != nil || !moved {
+				return sent, err
+			}
+			receipt, sentAgain = sent, true
+		default:
+			return self.result(ledger, use, index, event, CalendarReceiptUncertain, "", nil, receipt.Answer)
+		}
 	}
 }

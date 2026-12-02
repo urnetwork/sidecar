@@ -8,10 +8,14 @@
 //	            an app's UI (SidecarCalendar.Reconcile): applied appends a done receipt, its answer applied; send runs
 //	            the recheck and, where the destination is still the action's, sends the event once more under its
 //	            receipt and the precondition the action names, a changed destination answering destination_changed
-//	            with nothing written. Only an event whose latest receipt is uncertain takes an answer
+//	            with nothing written. Only an event whose latest receipt is uncertain takes an answer; one left sending
+//	            whose read is due is read first, and takes the answer only where that leaves it uncertain
+//	due         SettleDue, which a calendar tool's write runs first: each unresolved use on the link whose sending
+//	            receipt's read is due is dispatched again, so a lost answer is settled without waiting for a restart
 //	required    until the person answers, a calendar tool's write to that event, or an addition with its title,
-//	            case folded, and its start on that calendar, answers reconcile_required (ReconcileRequired), read
-//	            from the unresolved uses' receipts
+//	            case folded, and its start on that calendar, answers reconcile_required (ReconcileWaits), read from
+//	            the unresolved uses' receipts; so does one to an event still sending, but for the very addition that
+//	            left it so, whose retry settles it
 //
 // The use's outcome stays as the ledger holds it until its next Lookup, a retry's or a restart's, which then finds
 // every event final (the component's outcome row). Safe for concurrent use.
@@ -46,6 +50,7 @@ type CalendarReconcileArgs struct {
 }
 
 // The use of approvalId's calendar write the ledger holds: its action as stored, its decisions and its key.
+// ErrCalendarReconcileNotUncertain where it holds none.
 func (self *CalendarComponent) reconcileUse(ledger *ApprovalLedger, approvalId Id) (*calendarUse, error) {
 	state, err := ledger.State(approvalId)
 	if err != nil {
@@ -89,15 +94,18 @@ func (self *CalendarComponent) Reconcile(ctx context.Context, args *CalendarReco
 	}
 	unlock := self.lockUse(use.actionId)
 	defer unlock()
-	state, err := ledger.State(use.approvalId)
-	if err != nil {
-		return nil, err
-	}
-	receipts, err := CalendarReceiptsOf(state, use.actionId[:])
+	receipts, err := self.useReceipts(ledger, use)
 	if err != nil {
 		return nil, err
 	}
 	receipt := receipts[args.Index]
+	if receipt != nil && receipt.State == CalendarReceiptSending && !self.clock.Now().Before(self.readAt(receipt)) {
+		// a read settles it, or leaves it for the person
+		if receipts, err = self.dispatchWithUseLock(ctx, use); err != nil {
+			return nil, err
+		}
+		receipt = receipts[args.Index]
+	}
 	if receipt == nil || receipt.State != CalendarReceiptUncertain {
 		return nil, ErrCalendarReconcileNotUncertain
 	}
@@ -116,7 +124,7 @@ func (self *CalendarComponent) Reconcile(ctx context.Context, args *CalendarReco
 		if changed != "" {
 			answered, err = self.result(ledger, use, args.Index, event, CalendarReceiptNotDone, changed, nil, CalendarReceiptAnswerSend)
 		} else {
-			answered, err = self.send(ctx, ledger, use, args.Index, event, call, CalendarReceiptAnswerSend)
+			answered, _, err = self.send(ctx, ledger, use, args.Index, event, call, CalendarReceiptAnswerSend, false)
 		}
 	}
 	if err != nil {
@@ -126,18 +134,24 @@ func (self *CalendarComponent) Reconcile(ctx context.Context, args *CalendarReco
 		Revision: answered.Revision, Ref: answered.Ref}, nil
 }
 
-// Whether a write to uid, or an addition with title and start, on the link repoId names waits on the person's answer
-// to an uncertain write (see the file header's required row): reconcile_required until they answer. start is the
-// event's start as field 53 writes it, compared as an instant.
-func (self *CalendarComponent) ReconcileRequired(ctx context.Context, repoId Id, uid string, title string, start time.Time) (bool, error) {
-	ledger, err := self.ledger()
+// The latest receipts of use's events.
+func (self *CalendarComponent) useReceipts(ledger *ApprovalLedger, use *calendarUse) (map[uint32]*CalendarReceipt, error) {
+	state, err := ledger.State(use.approvalId)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	return CalendarReceiptsOf(state, use.actionId[:], len(use.stored.Action.GetCalendarEvents()))
+}
+
+// Each unresolved use of a calendar write on the link repoId names, with its latest receipts. An approval's file that
+// does not read is passed over, since nothing spends from it; a calendar write's receipt that does not read is an
+// error, the rest found with it.
+func (self *CalendarComponent) unresolvedUses(ledger *ApprovalLedger, repoId Id) ([]*calendarUse, []map[uint32]*CalendarReceipt, error) {
 	unresolved, err := ledger.Unresolved()
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
+	uses, useReceipts, errs := []*calendarUse{}, []map[uint32]*CalendarReceipt{}, []error{}
 	for _, item := range unresolved {
 		if item.Err != nil || item.Reserve == nil {
 			continue
@@ -146,31 +160,98 @@ func (self *CalendarComponent) ReconcileRequired(ctx context.Context, repoId Id,
 		if err != nil || !bytes.Equal(use.stored.Action.GetCalendarLink(), repoId.Bytes()) {
 			continue
 		}
-		state, err := ledger.State(item.ApprovalId)
+		receipts, err := self.useReceipts(ledger, use)
 		if err != nil {
-			return false, err
+			errs = append(errs, err)
+			continue
 		}
-		receipts, err := CalendarReceiptsOf(state, use.actionId[:])
-		if err != nil {
-			return false, err
+		uses, useReceipts = append(uses, use), append(useReceipts, receipts)
+	}
+	return uses, useReceipts, errors.Join(errs...)
+}
+
+// Settles each unresolved use on the link repoId names whose sending receipt's read is due (see the file header's due
+// row), and sends what it left within its time. What fails stays for a later call; its failure is logged without its
+// values.
+func (self *CalendarComponent) SettleDue(ctx context.Context, repoId Id) {
+	ledger, err := self.ledger()
+	if err != nil {
+		return
+	}
+	// a use that does not read is left as it is: nothing is sent or settled on it
+	uses, useReceipts, _ := self.unresolvedUses(ledger, repoId)
+	for i, use := range uses {
+		due := false
+		for _, receipt := range useReceipts[i] {
+			due = due || (receipt.State == CalendarReceiptSending && !self.clock.Now().Before(self.readAt(receipt)))
 		}
-		for index, receipt := range receipts {
-			if receipt.State != CalendarReceiptUncertain {
+		if !due || ctx.Err() != nil {
+			continue
+		}
+		if _, _, err := self.dispatchUse(ctx, use); err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[calendar]an earlier write stays unsettled: %s", calendarErrorOf(err).Code)
+		}
+	}
+}
+
+// What a write asks of the writes on its link that wait (CalendarReconcileWaits.Required): the event it writes, and for
+// an addition its own UID, title and start.
+type CalendarReconcileWaiting struct {
+	Uid string
+	// An addition's title and start; an empty title for a change or removal.
+	Title string
+	Start time.Time
+}
+
+// The writes on one link that wait on the person's answer, or are still sending, as one call reads them: see the file
+// header's required row. The ledger is read once, so a call asks of each of its events at no further read.
+type CalendarReconcileWaits struct {
+	uses     []*calendarUse
+	receipts []map[uint32]*CalendarReceipt
+	err      error
+}
+
+// The writes on the link repoId names that wait.
+func (self *CalendarComponent) ReconcileWaits(repoId Id) *CalendarReconcileWaits {
+	waits := &CalendarReconcileWaits{}
+	ledger, err := self.ledger()
+	if err != nil {
+		waits.err = err
+		return waits
+	}
+	waits.uses, waits.receipts, waits.err = self.unresolvedUses(ledger, repoId)
+	return waits
+}
+
+// Whether the write waiting names waits on the person's answer to an uncertain one, or on one still sending:
+// reconcile_required until then. An addition's start is compared as an instant. An error where the ledger or a receipt
+// does not read, which the caller takes as required, the closed reading. Nil waits on nothing.
+func (self *CalendarReconcileWaits) Required(waiting *CalendarReconcileWaiting) (bool, error) {
+	if self == nil {
+		return false, nil
+	}
+	for i, use := range self.uses {
+		for index, receipt := range self.receipts[i] {
+			if receipt.State != CalendarReceiptUncertain && receipt.State != CalendarReceiptSending {
 				continue
 			}
-			if uid != "" && receipt.Uid == uid {
+			if receipt.Uid == waiting.Uid {
+				if waiting.Title != "" && receipt.State == CalendarReceiptSending {
+					// the very addition that left it: the same call again settles it through the gate
+					continue
+				}
 				return true, nil
 			}
 			event := use.stored.Action.GetCalendarEvents()[index]
-			if title == "" || !strings.EqualFold(strings.TrimSpace(event.GetTitle()), strings.TrimSpace(title)) {
+			if waiting.Title == "" || !strings.EqualFold(strings.TrimSpace(event.GetTitle()), strings.TrimSpace(waiting.Title)) {
 				continue
 			}
-			if at, _, err := calendarToolTime(event.GetStart(), time.UTC); err == nil && at.Equal(start) {
+			if at, _, err := calendarToolTime(event.GetStart(), time.UTC); err == nil && at.Equal(waiting.Start) {
 				return true, nil
 			}
 		}
 	}
-	return false, nil
+	return false, self.err
 }
 
 // The approval id and index of a reconcile as the person names them, for the daemon's and the sdk's params.

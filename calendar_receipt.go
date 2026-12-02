@@ -27,7 +27,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"slices"
 )
 
 // The ledger row kind of a calendar write's receipt: an identifier of the format.
@@ -104,9 +103,10 @@ func (self *CalendarReceipt) check() error {
 	return nil
 }
 
-// The latest receipt of each index of actionId's use, from state's rows in the order they landed. A receipt row that
-// does not hold to the format fails the read, so nothing is sent or settled on it.
-func CalendarReceiptsOf(state *ApprovalLedgerState, actionId []byte) (map[uint32]*CalendarReceipt, error) {
+// The latest receipt of each index of actionId's use, whose action holds eventCount events, from state's rows in the
+// order they landed. A receipt row that does not hold to the format, or of an index past the events, fails the read, so
+// nothing is sent or settled on it.
+func CalendarReceiptsOf(state *ApprovalLedgerState, actionId []byte, eventCount int) (map[uint32]*CalendarReceipt, error) {
 	receipts := map[uint32]*CalendarReceipt{}
 	if state == nil {
 		return receipts, nil
@@ -122,19 +122,13 @@ func CalendarReceiptsOf(state *ApprovalLedgerState, actionId []byte) (map[uint32
 		if err := receipt.check(); err != nil {
 			return nil, err
 		}
-		if bytes.Equal(receipt.ActionId, actionId) {
-			receipts[receipt.Index] = receipt
+		if !bytes.Equal(receipt.ActionId, actionId) {
+			continue
 		}
+		if eventCount <= int(receipt.Index) {
+			return nil, fmt.Errorf("%w: a calendar receipt's event %d of %d", errApprovalLedgerRow, receipt.Index, eventCount)
+		}
+		receipts[receipt.Index] = receipt
 	}
 	return receipts, nil
-}
-
-// The indexes of receipts, ascending.
-func calendarReceiptIndexes(receipts map[uint32]*CalendarReceipt) []uint32 {
-	indexes := []uint32{}
-	for index := range receipts {
-		indexes = append(indexes, index)
-	}
-	slices.Sort(indexes)
-	return indexes
 }

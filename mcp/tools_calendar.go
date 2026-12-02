@@ -28,10 +28,10 @@
 // (harness_evidence.go): the same call again names the same UIDs, so it builds the same action, which the gate finds,
 // and a call with other arguments is another action.
 //
-// Until MAILCAL-M13-07 registers kind 25's effect and Lookup, an approved use is refused before its Reserve, so a write
-// a person approved answers that nothing was written. Every error is a constant text by code (§23.11), never an
-// address, a title or a secret. The four rows of §16.5's design table are CSURF-M11-02's, registered here and still
-// listed unbuilt until the review phase prunes the list (CONTRACTS C-29).
+// Kind 25's effect and Lookup are the calendar component's (calendar_component.go); on a daemon with none an approved
+// use is refused before its Reserve, so a write a person approved answers that nothing was written. Every error is a
+// constant text by code (§23.11), never an address, a title or a secret. The four rows of §16.5's design table are
+// CSURF-M11-02's, registered here and still listed unbuilt until the review phase prunes the list (CONTRACTS C-29).
 
 package mcp
 

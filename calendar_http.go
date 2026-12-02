@@ -83,6 +83,8 @@ var (
 	errCalendarHttpHost = errors.New("calendar: a host or port the transport does not reach")
 	// A CalendarHttp used after Close.
 	errCalendarHttpClosed = errors.New("calendar: the call's path has ended")
+	// A 4xx with no code of its own, which answers unreachable: the provider refused the request, so it took none of it.
+	errCalendarHttpRefused = errors.New("calendar: the provider refused the request")
 )
 
 // Where a link keeps its one exit (§23.7): CalendarLinkStore, or a test's.
@@ -761,7 +763,7 @@ func (self *CalendarHttp) refusal(response *http.Response) *CalendarError {
 				}
 			}
 		}
-		return calendarRefusal(CalendarCodeUnreachable, nil)
+		return calendarRefusal(CalendarCodeUnreachable, errCalendarHttpRefused)
 	case status == http.StatusNotFound:
 		return calendarRefusal(CalendarCodeNotFound, nil)
 	case status == http.StatusGone:
@@ -774,6 +776,8 @@ func (self *CalendarHttp) refusal(response *http.Response) *CalendarError {
 		return &CalendarError{Code: CalendarCodeRateLimited, RetryAfter: self.retryAfter(response)}
 	case status == http.StatusUnsupportedMediaType || status == http.StatusBadRequest || status == http.StatusConflict:
 		return calendarRefusal(CalendarCodeInvalidEvent, nil)
+	case http.StatusBadRequest <= status && status < http.StatusInternalServerError && status != http.StatusRequestTimeout:
+		return calendarRefusal(CalendarCodeUnreachable, errCalendarHttpRefused)
 	}
 	return calendarRefusal(CalendarCodeUnreachable, nil)
 }
