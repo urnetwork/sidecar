@@ -594,7 +594,11 @@ func TestHarnessAgentConfigWriteWaitsForApproval(t *testing.T) {
 	if out.Status != "written" || out.PushId != effect.pushId.String() || out.Version != 5 || effect.runs != 1 {
 		t.Fatalf("the outward write: %+v, %d runs", out, effect.runs)
 	}
-	if effect.effect.Path != path || string(effect.effect.Content) != "be helpful" || *effect.effect.AgentId != world.run.AgentId() ||
+	content, err := io.ReadAll(NewBlobReader(effect.effect.Content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if effect.effect.Path != path || string(content) != "be helpful" || *effect.effect.AgentId != world.run.AgentId() ||
 		effect.effect.AgentLabel != "researcher" || effect.effect.Tainted {
 		t.Fatalf("the effect: %+v", effect.effect)
 	}

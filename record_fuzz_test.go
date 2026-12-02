@@ -167,7 +167,8 @@ func FuzzRecordHeader(f *testing.F) {
 // FuzzRecordEntry (RECORD-M3-11): whatever bytes arrive as a RecordEntry, reading its fields by hand never panics,
 // and what the hand decoder accepts is what proto.Unmarshal reads of the same bytes (§22.6): the header's Signed and
 // the sealed body byte for byte, the slot and the version. An accepted entry re-slots with its Signed and sealed body
-// unchanged, and a deposit batch holding the bytes parses or is refused, never more. The seeds in
+// unchanged, and a deposit batch holding the bytes parses or is refused, never more, and parses from its framing, as
+// past its bound, to what it parses to read whole (record_deposit_alone_test.go). The seeds in
 // testdata/fuzz/FuzzRecordEntry, run in every test run, hold a valid entry and the same with its fields reordered,
 // one repeated, unknown fields packed and unpacked, and a non-minimal varint; FuzzRecordHeader's hold the like of a
 // header.
@@ -184,7 +185,7 @@ func FuzzRecordEntry(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _ = RecordDepositBatchParse(batch, DefaultSidecarSettings().Record.DepositByteCount)
+		testRecordDepositPathsAgree(t, batch)
 
 		fields := &recordEntryFields{}
 		if fields.parse(entryBytes) != nil {

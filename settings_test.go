@@ -11,15 +11,16 @@ import (
 // TestDefaultSettingsTheDesignLeavesOpen.
 func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 	settings := DefaultSidecarSettings()
+	passMemoryByteCount, passIterationCount, passThreadCount := testLegPassCost()
 
 	checks := []struct {
 		name string
 		got  any
 		want any
 	}{
-		// §5.9, §18.4
+		// §5.9, §18.4, the budget the phones' and the Workers' own on their legs (TestDefaultsAreTheLegs)
 		{name: "Instance", got: settings.Instance, want: "default"},
-		{name: "MemoryBudgetByteCount", got: settings.MemoryBudgetByteCount, want: int64(128 * 1024 * 1024)},
+		{name: "MemoryBudgetByteCount", got: settings.MemoryBudgetByteCount, want: testLegMemoryBudgetByteCount()},
 		// §6.5's StreamData limit
 		{name: "StreamChunkByteCount", got: settings.StreamChunkByteCount, want: 4000},
 		{name: "Log", got: settings.Log, want: nil},
@@ -42,9 +43,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 			got:  *settings.KeychainSettings,
 			want: SidecarKeychainSettings{
 				StateJsonMaxByteCount: 1024 * 1024,
-				PassMemoryByteCount:   testLegPassMemoryByteCount,
-				PassIterationCount:    testLegPassIterationCount,
-				PassThreadCount:       testLegPassThreadCount,
+				PassMemoryByteCount:   passMemoryByteCount,
+				PassIterationCount:    passIterationCount,
+				PassThreadCount:       passThreadCount,
 				PassAttemptCount:      5,
 				PassAttemptInterval:   10 * time.Minute,
 				AutoLockTimeout:       settings.KeychainSettings.AutoLockTimeout,
@@ -203,11 +204,11 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				LeafBatchCount:       32768,
 			},
 		},
-		// §5.4's search settings
+		// §5.4's search settings, a phone's on the phone legs and a Worker's memory on js (TestDefaultsAreTheLegs)
 		{
 			name: "Search",
 			got:  *settings.Search,
-			want: SidecarSearchSettings{
+			want: testLegSearchSettings(SidecarSearchSettings{
 				CacheByteCount:         4 * 1024 * 1024 * 1024,
 				MemoryByteCount:        64 * 1024 * 1024,
 				VersionCacheByteCount:  256 * 1024,
@@ -284,7 +285,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				RemoteSeenAgainCount:       1,
 				RemoteClaimCount:           20000,
 				RemotePinWaitCount:         64,
-			},
+			}),
 		},
 		// §5.4's directory settings
 		{
@@ -386,8 +387,9 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HitFieldTextMaxByteCount: 256,
 		SnippetMaxByteCount:      200,
 	}
-	if *settings != *want {
-		t.Errorf("%+v, want %+v", *settings, *want)
+	// the mobile ones on the phone and js legs (TestMobileProtocolSettingsMatchDesign)
+	if legWant := testLegProtocolSettings(*want); *settings != legWant {
+		t.Errorf("%+v, want %+v", *settings, legWant)
 	}
 }
 
@@ -509,9 +511,12 @@ func TestAdjustingDefaultsLeavesTheNextAlone(t *testing.T) {
 	adjusted.ProtocolSettings.ReassemblyPeerCount = 1
 	adjusted.Directory.ViewCoalesce = 1
 
+	// the leg's values, a phone's on the phone legs and a Worker's on js (TestDefaultsAreTheLegs)
+	wantSearch := testLegSearchSettings(SidecarSearchSettings{MemoryByteCount: 64 * 1024 * 1024, VersionCacheByteCount: 256 * 1024})
+	wantProtocol := testLegProtocolSettings(SidecarProtocolSettings{ReassemblyPeerCount: 8})
 	settings := DefaultSidecarSettings()
-	if settings.Search.MemoryByteCount != 64*1024*1024 ||
-		settings.ProtocolSettings.ReassemblyPeerCount != 8 ||
+	if settings.Search.MemoryByteCount != wantSearch.MemoryByteCount ||
+		settings.ProtocolSettings.ReassemblyPeerCount != wantProtocol.ReassemblyPeerCount ||
 		settings.Directory.ViewCoalesce != 30*time.Second {
 		t.Errorf("an adjustment reached the next default: %+v", settings)
 	}

@@ -446,7 +446,7 @@ func (self *EvsVerifier) takeUnjudged(newest GkmAuthView, statement *EvsStatemen
 	if unsupported != nil && self.client.format2Reader() == nil {
 		return nil, unsupported
 	}
-	if err := evsCheckRefRulesUnjudged(newest, statement, statement.Changes, nil, repoId, refId, signerId); err != nil {
+	if err := evsCheckRefRulesUnjudged(newest, statement, evsChangesWalk(statement.Changes), nil, repoId, refId, signerId); err != nil {
 		return nil, err
 	}
 	return statement, nil
@@ -491,6 +491,12 @@ func EvsUnjudgedSignerKey(newest GkmAuthView, signerId Id, pin *bridge.AuthPin) 
 // own changes, to the rules that refuse it whatever rights its signer held there (evsCheckRefRulesUnjudged; QD-1178),
 // a stream's creates-only rule among them; the rest is not judged.
 func (self *EvsVerifier) VerifyPayloadRefRules(statement *EvsStatement, repoId Id, refId Id, changes []*EvsCheckedChange, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath) error {
+	return self.verifyPayloadRefRulesWalked(statement, repoId, refId, evsChangesWalk(changes), pathOf)
+}
+
+// VerifyPayloadRefRules over changes walked once, as a push in parts gives them from disk (evsPushContent.EachChange;
+// owner decision 815), with the verdict their list has in every case (evsCheckRefRulesWalked).
+func (self *EvsVerifier) verifyPayloadRefRulesWalked(statement *EvsStatement, repoId Id, refId Id, changes evsChangeWalk, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath) error {
 	push := statement.Push
 	newest, err := self.config()
 	if err != nil {
@@ -517,7 +523,7 @@ func (self *EvsVerifier) VerifyPayloadRefRules(statement *EvsStatement, repoId I
 // a statement alone cannot tell from a file's write: the replaying reader that holds the payload judges that
 // (VerifyPayloadRefRules).
 func evsCheckRefRules(state GkmAuthView, statement *EvsStatement, repoId Id, refId Id, signerId Id) error {
-	return evsCheckRefRulesOver(state, statement, statement.Changes, nil, repoId, refId, signerId)
+	return evsCheckRefRulesOver(state, statement, evsChangesWalk(statement.Changes), nil, repoId, refId, signerId)
 }
 
 // A state that names its network's genesis config writer, the Genesis's owner sidecar at S(0) (§7.9): *ConfigState.
@@ -529,7 +535,7 @@ type evsGenesisWriterState interface {
 // The refs table as evsCheckRefRules holds it, over changes: the statement's inline ones, or a push's payload's with
 // their entry versions. pathOf gives a change's path as the caller's replay holds it, nil when it holds none, as nil
 // pathOf does for every change.
-func evsCheckRefRulesOver(state GkmAuthView, statement *EvsStatement, changes []*EvsCheckedChange, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath, repoId Id, refId Id, signerId Id) error {
+func evsCheckRefRulesOver(state GkmAuthView, statement *EvsStatement, changes evsChangeWalk, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath, repoId Id, refId Id, signerId Id) error {
 	repo := state.Repo(repoId)
 	if repo == nil {
 		return fmt.Errorf("%w: a repo the state does not hold", ErrEvsStatementRefused)
@@ -566,57 +572,101 @@ type evsRefRights struct {
 // deltas, and no FORCE or DELETE. The repo's kind, which says what a stream is, is newest's: a repo's creation fixes
 // its kind and no later state changes it, as format 2's versioning context reads it for such a statement. A repo newest
 // does not hold is refused, since no state up to newest created it, so none held it at the pin.
-func evsCheckRefRulesUnjudged(newest GkmAuthView, statement *EvsStatement, changes []*EvsCheckedChange, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath, repoId Id, refId Id, signerId Id) error {
+func evsCheckRefRulesUnjudged(newest GkmAuthView, statement *EvsStatement, changes evsChangeWalk, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath, repoId Id, refId Id, signerId Id) error {
 	repo := newest.Repo(repoId)
 	if repo == nil {
 		return fmt.Errorf("%w: a repo no state the reader holds has", ErrEvsStatementRefused)
 	}
-	err := evsCheckRefTable(repo.GetKind(), evsRefRights{writer: true, admin: true}, statement, changes, pathOf, repoId, refId, signerId)
-	if err != nil && evsCheckRefTable(repo.GetKind(), evsRefRights{writer: true}, statement, changes, pathOf, repoId, refId, signerId) == nil {
+	return evsCheckRefTableUnjudged(repo.GetKind(), statement, changes, pathOf, repoId, refId, signerId)
+}
+
+// The unjudged runs of the refs table in a repo of kind, an admin's and a writer's alone, over one walk of the changes
+// (evsCheckRefRulesWalked): whether every change holds for an admin, and whether every change holds for a writer
+// alone. The admin run's refusal where both refuse, else nil.
+func evsCheckRefTableUnjudged(kind protocol.RepoKind, statement *EvsStatement, changes evsChangeWalk, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath, repoId Id, refId Id, signerId Id) error {
+	refusals, err := evsCheckRefRulesWalked(statement, changes, pathOf,
+		evsRefRuleOf(kind, evsRefRights{writer: true, admin: true}, statement, repoId, refId, signerId),
+		evsRefRuleOf(kind, evsRefRights{writer: true}, statement, repoId, refId, signerId))
+	if err != nil {
+		return err
+	}
+	if refusals[0] != nil && refusals[1] == nil {
 		return nil
 	}
-	return err
+	return refusals[0]
 }
 
 // The refs table for a signer holding rights in a repo of kind (see evsCheckRefRulesOver).
-func evsCheckRefTable(kind protocol.RepoKind, rights evsRefRights, statement *EvsStatement, changes []*EvsCheckedChange, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath, repoId Id, refId Id, signerId Id) error {
+func evsCheckRefTable(kind protocol.RepoKind, rights evsRefRights, statement *EvsStatement, changes evsChangeWalk, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath, repoId Id, refId Id, signerId Id) error {
+	refusals, err := evsCheckRefRulesWalked(statement, changes, pathOf, evsRefRuleOf(kind, rights, statement, repoId, refId, signerId))
+	if err != nil {
+		return err
+	}
+	return refusals[0]
+}
+
+// What the refs table holds a statement's changes to, for a signer holding rights in a repo of kind (evsRefRuleOf): a
+// refusal whatever they are, each change a creation, each a removal, or nothing.
+type evsRefRule struct {
+	// the refusal that stands whatever the changes are
+	refused error
+	// each change a creation, a record-class stream's directories also taking add-only deltas (deltas), and no FORCE or
+	// DELETE once every change is taken
+	createsOnly bool
+	deltas      bool
+	// each change a removal: what a change that writes is refused as
+	removalsOnly string
+}
+
+// Whether it asks anything of each change.
+func (self *evsRefRule) perChange() bool {
+	return self.refused == nil && (self.createsOnly || self.removalsOnly != "")
+}
+
+// Its refusal of change, nil for one it takes.
+func (self *evsRefRule) check(change *EvsCheckedChange, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath) error {
+	switch {
+	case self.createsOnly:
+		var path *EvsCreatesOnlyPath
+		if pathOf != nil {
+			path = pathOf(change)
+		}
+		if refusal := EvsCreatesOnlyRefusal(change, self.deltas, path); refusal != "" {
+			return fmt.Errorf("%w: a creates-only ref's change: %s", ErrEvsStatementRefused, refusal)
+		}
+	case self.removalsOnly != "" && change.WritesEntry():
+		return fmt.Errorf("%w: %s", ErrEvsStatementRefused, self.removalsOnly)
+	}
+	return nil
+}
+
+// Its refusal once every change is taken, nil for none: a creates-only ref's FORCE or DELETE, which a change it
+// refuses comes before.
+func (self *evsRefRule) finish(push *protocol.EvsPush) error {
+	if self.createsOnly && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_FORCE|protocol.EvsPushFlag_EVS_PUSH_DELETE) != 0 {
+		return fmt.Errorf("%w: FORCE or DELETE on a creates-only ref", ErrEvsStatementRefused)
+	}
+	return nil
+}
+
+// The refs table's rule for a signer holding rights in a repo of kind: who may write each ref kind, and who may FORCE,
+// DELETE, BASE, CONSUME and ERASE there.
+func evsRefRuleOf(kind protocol.RepoKind, rights evsRefRights, statement *EvsStatement, repoId Id, refId Id, signerId Id) *evsRefRule {
 	push := statement.Push
 	flags := push.GetFlags()
 	has := func(flag protocol.EvsPushFlag) bool { return flags&uint32(flag) != 0 }
 	writer, admin := rights.writer, rights.admin
 	recordClass := EvsRepoKindRecordClass(kind)
-	createsOnly := func(deltas bool) error {
-		for _, change := range changes {
-			var path *EvsCreatesOnlyPath
-			if pathOf != nil {
-				path = pathOf(change)
-			}
-			if refusal := EvsCreatesOnlyRefusal(change, deltas, path); refusal != "" {
-				return fmt.Errorf("%w: a creates-only ref's change: %s", ErrEvsStatementRefused, refusal)
-			}
-		}
-		if has(protocol.EvsPushFlag_EVS_PUSH_FORCE) || has(protocol.EvsPushFlag_EVS_PUSH_DELETE) {
-			return fmt.Errorf("%w: FORCE or DELETE on a creates-only ref", ErrEvsStatementRefused)
-		}
-		return nil
-	}
 	// a BASE re-lists a stream's live set by removals alone (plan-EVS1-v1-unspecified#6)
-	baseRemovalsOnly := func() error {
-		for _, change := range changes {
-			if len(change.Change.GetEntrySha256()) != 0 {
-				return fmt.Errorf("%w: a BASE that writes", ErrEvsStatementRefused)
-			}
-		}
-		return nil
-	}
+	baseRemovalsOnly := &evsRefRule{removalsOnly: "a BASE that writes"}
 	ownerId, ownerErr := IdFromBytes(push.GetOwnerSidecarId())
 	switch protocol.EvsRefKind(push.GetRefKind()) {
 	case protocol.EvsRefKind_EVS_REF_SHARED:
 		if !writer {
-			return fmt.Errorf("%w: a shared ref's writer the state does not list", ErrEvsStatementRefused)
+			return &evsRefRule{refused: fmt.Errorf("%w: a shared ref's writer the state does not list", ErrEvsStatementRefused)}
 		}
 		if (has(protocol.EvsPushFlag_EVS_PUSH_FORCE) || has(protocol.EvsPushFlag_EVS_PUSH_DELETE)) && !admin {
-			return fmt.Errorf("%w: FORCE or DELETE on a shared ref by a non-admin", ErrEvsStatementRefused)
+			return &evsRefRule{refused: fmt.Errorf("%w: FORCE or DELETE on a shared ref by a non-admin", ErrEvsStatementRefused)}
 		}
 	case protocol.EvsRefKind_EVS_REF_OWNED:
 		if ownerErr != nil || ownerId != signerId {
@@ -624,57 +674,95 @@ func evsCheckRefTable(kind protocol.RepoKind, rights evsRefRights, statement *Ev
 			adminPush := has(protocol.EvsPushFlag_EVS_PUSH_BASE) || has(protocol.EvsPushFlag_EVS_PUSH_CLOSURE)
 			if ownerErr == nil && adminPush && admin && recordClass {
 				if has(protocol.EvsPushFlag_EVS_PUSH_BASE) {
-					return baseRemovalsOnly()
+					return baseRemovalsOnly
 				}
-				return nil
+				return &evsRefRule{}
 			}
-			return fmt.Errorf("%w: an owned ref signed by another sidecar", ErrEvsStatementRefused)
+			return &evsRefRule{refused: fmt.Errorf("%w: an owned ref signed by another sidecar", ErrEvsStatementRefused)}
 		}
 		if !writer {
-			return fmt.Errorf("%w: an owned ref's sidecar no longer writes the repo", ErrEvsStatementRefused)
+			return &evsRefRule{refused: fmt.Errorf("%w: an owned ref's sidecar no longer writes the repo", ErrEvsStatementRefused)}
 		}
 		if recordClass {
 			if has(protocol.EvsPushFlag_EVS_PUSH_ERASE) || has(protocol.EvsPushFlag_EVS_PUSH_CLOSURE) {
-				return nil
+				return &evsRefRule{}
 			}
 			if has(protocol.EvsPushFlag_EVS_PUSH_BASE) && admin {
 				// a stream's own writer that is a repo admin may BASE it too
-				return baseRemovalsOnly()
+				return baseRemovalsOnly
 			}
 			// a stream's directories grow by add-only deltas (QD-722)
-			return createsOnly(true)
+			return &evsRefRule{createsOnly: true, deltas: true}
 		}
 	case protocol.EvsRefKind_EVS_REF_DEPOSIT:
 		if ownerErr != nil || EvsDepositRefId(repoId, ownerId) != refId {
-			return fmt.Errorf("%w: a deposit ref not its depositor's", ErrEvsStatementRefused)
+			return &evsRefRule{refused: fmt.Errorf("%w: a deposit ref not its depositor's", ErrEvsStatementRefused)}
 		}
 		if has(protocol.EvsPushFlag_EVS_PUSH_CONSUME) {
 			if !writer {
-				return fmt.Errorf("%w: a CONSUME by a sidecar that does not write the repo", ErrEvsStatementRefused)
+				return &evsRefRule{refused: fmt.Errorf("%w: a CONSUME by a sidecar that does not write the repo", ErrEvsStatementRefused)}
 			}
-			for _, change := range changes {
-				if len(change.Change.GetEntrySha256()) != 0 {
-					return fmt.Errorf("%w: a CONSUME that writes", ErrEvsStatementRefused)
-				}
-			}
-			return nil
+			return &evsRefRule{removalsOnly: "a CONSUME that writes"}
 		}
 		if ownerId != signerId {
-			return fmt.Errorf("%w: a deposit signed by another sidecar", ErrEvsStatementRefused)
+			return &evsRefRule{refused: fmt.Errorf("%w: a deposit signed by another sidecar", ErrEvsStatementRefused)}
 		}
-		return createsOnly(false)
+		return &evsRefRule{createsOnly: true}
 	case protocol.EvsRefKind_EVS_REF_ERASURE:
 		if EvsErasureRefId(repoId) != refId {
-			return fmt.Errorf("%w: an erasure ref at another id", ErrEvsStatementRefused)
+			return &evsRefRule{refused: fmt.Errorf("%w: an erasure ref at another id", ErrEvsStatementRefused)}
 		}
 		if !admin {
-			return fmt.Errorf("%w: an erasure push by a non-admin", ErrEvsStatementRefused)
+			return &evsRefRule{refused: fmt.Errorf("%w: an erasure push by a non-admin", ErrEvsStatementRefused)}
 		}
-		return createsOnly(false)
+		return &evsRefRule{createsOnly: true}
 	default:
-		return fmt.Errorf("%w: ref kind %d", ErrEvsStatementRefused, push.GetRefKind())
+		return &evsRefRule{refused: fmt.Errorf("%w: ref kind %d", ErrEvsStatementRefused, push.GetRefKind())}
 	}
-	return nil
+	return &evsRefRule{}
+}
+
+// What ends a walk of the changes once every rule holding them refused.
+var errEvsRefRulesRefused = errors.New("evs: every rule refused")
+
+// rules over the changes walked once: each rule's refusal, as a run of the table over the changes alone answers it,
+// the refusal that stands whatever they are, else the first change it refuses, else its finish; nil where it holds. The
+// walk stops once each rule that asks anything of a change has refused, and is not taken where none asks.
+func evsCheckRefRulesWalked(statement *EvsStatement, changes evsChangeWalk, pathOf func(change *EvsCheckedChange) *EvsCreatesOnlyPath, rules ...*evsRefRule) ([]error, error) {
+	refusals := make([]error, len(rules))
+	asking := func() bool {
+		for i, rule := range rules {
+			if refusals[i] == nil && rule.perChange() {
+				return true
+			}
+		}
+		return false
+	}
+	for i, rule := range rules {
+		refusals[i] = rule.refused
+	}
+	if asking() {
+		err := changes(func(change *EvsCheckedChange) error {
+			for i, rule := range rules {
+				if refusals[i] == nil {
+					refusals[i] = rule.check(change, pathOf)
+				}
+			}
+			if !asking() {
+				return errEvsRefRulesRefused
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, errEvsRefRulesRefused) {
+			return nil, err
+		}
+	}
+	for i, rule := range rules {
+		if refusals[i] == nil {
+			refusals[i] = rule.finish(statement.Push)
+		}
+	}
+	return refusals, nil
 }
 
 // Checks a head read: the pin rule against the pin the read asked at, then every statement after FromVersion and the

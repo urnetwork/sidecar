@@ -361,7 +361,8 @@ func (self *SessionCaps) dropOverflow(ctx context.Context, vaultId Id, state *Se
 	}
 	total := int64(0)
 	for _, body := range held {
-		total += int64(len(body.SealedBody))
+		// in its document or its own file (owner decision 815)
+		total += body.byteCount()
 	}
 	budget := self.heldBudget()
 	dropping := []*recordHeldBody{}
@@ -371,7 +372,7 @@ func (self *SessionCaps) dropOverflow(ctx context.Context, vaultId Id, state *Se
 			break
 		}
 		dropping = append(dropping, body)
-		total -= int64(len(body.SealedBody))
+		total -= body.byteCount()
 	}
 	state.HeldBodyCount = len(held) - len(dropping)
 	state.HeldByteCount = total

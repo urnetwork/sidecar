@@ -707,18 +707,9 @@ func (self *ConfigWriter) bridgeFold(head *ConfigHead, state *ConfigState, folde
 	return &BridgeLedgerFold{FoldedThrough: reached, Files: files}, nil
 }
 
-// Whether two heads hold the same files.
+// Whether two heads hold the same files, by size and SHA-256, reading none.
 func configHeadsEqual(a *ConfigHead, b *ConfigHead) bool {
-	aFiles, bFiles := a.Files(), b.Files()
-	if len(aFiles) != len(bFiles) {
-		return false
-	}
-	for path, data := range aFiles {
-		if other, found := bFiles[path]; !found || !bytes.Equal(other, data) {
-			return false
-		}
-	}
-	return true
+	return a.sameFiles(b)
 }
 
 // The plan's Signed ProjectionHeader at the client's tip: version tip+1, prev_chain A_tip, the tail's verdicts as this

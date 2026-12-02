@@ -26,11 +26,9 @@ func TestConnectSettingsAreEmptyOnThisLeg(t *testing.T) {
 }
 
 // §5.9's wasm cost: OWASP's 19 MiB, t=2, p=1.
-const (
-	testLegPassMemoryByteCount = 19 * 1024 * 1024
-	testLegPassIterationCount  = 2
-	testLegPassThreadCount     = 1
-)
+func testLegPassCost() (memoryByteCount int64, iterationCount int, threadCount int) {
+	return 19 * 1024 * 1024, 2, 1
+}
 
 // The page Worker's pass costs §5.9's wasm Argon2id, so a keychain open on one thread stays short.
 func TestPassCostOnThisLeg(t *testing.T) {

@@ -129,7 +129,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 		Dialer: NewSidecarSmtpEdgeDialer(sidecar, settings), Prover: prover, Policy: policy, Pins: pins, Dkim: dkim,
 		Mailbox: mailbox, MemberDevice: func(id Id) bool { return memberKey(id) != nil },
 		Measure: host.Measure, ReadyKeySets: host.ReadyKeySets, SendHold: host.HoldForSend,
-		Envelope: client.BounceSender, Events: sidecar.emitEvent, ReachGrant: client.smtpReachGrant,
+		Envelope: client.BounceSender, Events: sidecar.emitEvent, ReachGrant: client.smtpReachGrant, Store: store,
 		Reach: func(note *RecordReachNote) error {
 			record, err := sidecar.Record()
 			if err != nil {
@@ -186,7 +186,11 @@ func (self *MailClient) smtpReachGrant(outbound *SmtpOutboundMessage) *SmtpReach
 	if err != nil {
 		return nil
 	}
-	from, _, _ := smtpMessageDomains(outbound.Message)
+	header, err := smtpOutboundHeader(outbound)
+	if err != nil {
+		return nil
+	}
+	from, _, _ := smtpMessageDomains(header)
 	local, _, ok := SplitSmtpEnvelopeAddress(from)
 	if !ok {
 		return nil

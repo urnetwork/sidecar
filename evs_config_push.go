@@ -33,7 +33,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -94,12 +93,7 @@ func (self *EvsClient) PrepareConfigHead(ctx context.Context, key *EvsRepoKey, g
 	}
 
 	// every file a creation, read as a ref with no head reads it: absent, its token path in the head's epoch
-	files := head.Files()
-	paths := make([]string, 0, len(files))
-	for path := range files {
-		paths = append(paths, path)
-	}
-	slices.Sort(paths)
+	paths := head.Paths()
 	readPathOf := func(path string) (*evsReadPath, error) {
 		names, err := evsReadPathNames(path)
 		if err != nil {
@@ -120,7 +114,11 @@ func (self *EvsClient) PrepareConfigHead(ctx context.Context, key *EvsRepoKey, g
 		if len(readPath.names) == 0 {
 			return nil, fmt.Errorf("%w: a config file at the root's own path", ErrEvsWriteInvalid)
 		}
-		write := &EvsPathWrite{Path: path, Content: bytes.NewReader(files[path])}
+		data, err := head.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		write := &EvsPathWrite{Path: path, Content: bytes.NewReader(data)}
 		change, err := repo.planPath(ctx, plan, nil, readPath, &EvsVerifiedPath{Absent: true}, write)
 		if err != nil {
 			return nil, err

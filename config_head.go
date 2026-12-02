@@ -48,6 +48,15 @@
 // A head knows every path it may hold, and refuses one it does not, so a writer and a reader of one version agree on
 // what a head compiles from. Immutable once built; every accessor returns a copy. On every leg, with no connect import.
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret.
+//
+// Where the bytes are (owner decision 815): a head made from bytes (NewConfigHead, a writer's edits) holds them in
+// memory; a head the evs reader answers keeps each file on disk, in a blob that holds none of it in memory (blob.go),
+// and reads it when asked (evs_config_head.go), holding each path's size and SHA-256, the genesis and each fold's
+// range, never another file's bytes. ReadFile and OpenFile read one file at a time, which a parser holds while it
+// parses and no longer, and a read that fails is ErrConfigHeadUnavailable, never a file the head does not hold, and
+// marks the file so the reader reads it again; a head derived from another (WithFile, WithFold) shares the files it
+// does not change, reading none, and the fold records a history walk asks for are read one fold at a time
+// (eachRecord).
 
 package sidecar
 
@@ -57,10 +66,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -191,40 +204,192 @@ func configHeadPathKnown(path string) bool {
 	return false
 }
 
-// One config head.
+// One config head: see the file header for where its files' bytes are.
 type ConfigHead struct {
-	files         map[string][]byte
+	files         map[string]*configHeadFile
 	signedGenesis []byte
 	genesis       *bridge.Genesis
-	// folds[i-1] is fold i
-	folds []*protocol.ConfigFold
+	// folds[i-1] is fold i's shape; its records are read from its file when asked for
+	folds []*configHeadFoldShape
+}
+
+// One file of a head: its bytes in memory, or a blob that keeps them all on disk (owner decision 815), and its size and
+// SHA-256 either way. Never changed once made, so every head holding the same version of a path shares it.
+type configHeadFile struct {
+	data []byte
+	// the bytes on disk, nil for a file held in memory: closed once no head holds the file (newConfigHeadBlobFile)
+	blob   *Blob
+	size   int64
+	digest [sha256.Size]byte
+	// a read of the blob failed, so the evs reader reads this version again rather than answer it
+	failed atomic.Bool
+
+	// a fold's own shape, kept once read (foldShape)
+	shapeLock sync.Mutex
+	shape     *configHeadFoldShape
+	shapeErr  error
+}
+
+// What a head keeps of a fold: its range, and its newest record's time, 0 for none (aclHeadTimeMs).
+type configHeadFoldShape struct {
+	after         uint64
+	foldedThrough uint64
+	recordCount   int
+	lastTimeMs    int64
+}
+
+// A file held in memory: a copy of data.
+func newConfigHeadFile(data []byte) *configHeadFile {
+	return &configHeadFile{data: bytes.Clone(data), size: int64(len(data)), digest: sha256.Sum256(data)}
+}
+
+// A file whose bytes blob holds on disk and hash to digest (evs_config_head.go): the file takes blob, which is closed,
+// its chunks removed, once no head and no reader holds the file.
+func newConfigHeadBlobFile(blob *Blob, digest [sha256.Size]byte) *configHeadFile {
+	file := &configHeadFile{blob: blob, size: blob.Size(), digest: digest}
+	runtime.AddCleanup(file, func(blob *Blob) { blob.Close() }, blob)
+	return file
+}
+
+// Whether the file holds anything a head answers: a nil one held in memory reads as none, as it always did.
+func (self *configHeadFile) present() bool {
+	return self != nil && (self.blob != nil || self.data != nil)
+}
+
+// The file's bytes whole: its own for one held in memory, which the caller leaves unchanged, else read from its blob.
+// ErrConfigHeadUnavailable when the blob does not read.
+func (self *configHeadFile) read() ([]byte, error) {
+	if self.blob == nil {
+		return self.data, nil
+	}
+	// the file holds its blob open until the read is done
+	defer runtime.KeepAlive(self)
+	data := make([]byte, self.size)
+	n, err := self.blob.ReadAt(data, 0)
+	if n == len(data) {
+		// every byte, which ReadAt may answer with io.EOF
+		return data, nil
+	}
+	if err == nil {
+		err = io.ErrUnexpectedEOF
+	}
+	self.failed.Store(true)
+	return nil, fmt.Errorf("%w: a file kept on disk: %w", ErrConfigHeadUnavailable, err)
+}
+
+// A reader of the file's bytes from the start: over its own bytes for one held in memory, else its blob's, a read that
+// fails being ErrConfigHeadUnavailable.
+func (self *configHeadFile) open() (io.ReadCloser, error) {
+	if self.blob == nil {
+		return io.NopCloser(bytes.NewReader(self.data)), nil
+	}
+	return &configHeadFileReader{file: self, reader: self.blob.Reader()}, nil
+}
+
+// A file's bytes as they are read from its blob, which the reader holds open through the file.
+type configHeadFileReader struct {
+	file   *configHeadFile
+	reader *BlobReader
+}
+
+// The next bytes of the blob; a read that fails marks the file and is ErrConfigHeadUnavailable.
+func (self *configHeadFileReader) Read(p []byte) (int, error) {
+	n, err := self.reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		self.file.failed.Store(true)
+		err = fmt.Errorf("%w: a file kept on disk: %w", ErrConfigHeadUnavailable, err)
+	}
+	runtime.KeepAlive(self.file)
+	return n, err
+}
+
+// Gives the reader's buffer back.
+func (self *configHeadFileReader) Close() error {
+	return self.reader.Close()
+}
+
+// The fold the file holds, parsed from its bytes, which are let go once parsed.
+func (self *configHeadFile) fold() (*protocol.ConfigFold, error) {
+	data, err := self.read()
+	if err != nil {
+		return nil, err
+	}
+	fold := &protocol.ConfigFold{}
+	if err := proto.Unmarshal(data, fold); err != nil {
+		return nil, err
+	}
+	return fold, nil
+}
+
+// The fold's own shape (configCheckFoldShape), read once and kept; a read that fails is kept for no later one.
+func (self *configHeadFile) foldShape() (*configHeadFoldShape, error) {
+	self.shapeLock.Lock()
+	defer self.shapeLock.Unlock()
+	if self.shape != nil || self.shapeErr != nil {
+		return self.shape, self.shapeErr
+	}
+	fold, err := self.fold()
+	if errors.Is(err, ErrConfigHeadUnavailable) {
+		return nil, err
+	}
+	if err == nil {
+		err = configCheckFoldShape(fold)
+	}
+	if err != nil {
+		self.shapeErr = err
+		return nil, err
+	}
+	shape := &configHeadFoldShape{after: fold.GetAfter(), foldedThrough: fold.GetFoldedThrough(), recordCount: len(fold.GetRecords())}
+	if records := fold.GetRecords(); 0 < len(records) {
+		shape.lastTimeMs = records[len(records)-1].GetTimeMs()
+	}
+	self.shape = shape
+	return shape, nil
 }
 
 // The head the files make, checked: every path known, a genesis that verifies under the key it names, and folds 1..k
 // with none missing, each starting where the one before ended, its records strictly inside its range in n order,
-// statements by a 32-byte id and ticks by none.
+// statements by a 32-byte id and ticks by none. It holds a copy of each file in memory.
 func NewConfigHead(files map[string][]byte) (*ConfigHead, error) {
-	self := &ConfigHead{files: map[string][]byte{}}
-	foldIndexes := []uint64{}
+	held := make(map[string]*configHeadFile, len(files))
 	for path, data := range files {
+		held[path] = newConfigHeadFile(data)
+	}
+	return newConfigHead(held, nil)
+}
+
+// NewConfigHead over files as they are held, in memory or on disk, shared rather than copied; previous, nil for none,
+// is a head whose genesis is kept again where files hold its genesis file, read from nothing. A fold or genesis kept
+// on disk that does not read is ErrConfigHeadUnavailable, never a malformed head.
+func newConfigHead(files map[string]*configHeadFile, previous *ConfigHead) (*ConfigHead, error) {
+	self := &ConfigHead{files: files}
+	foldIndexes := []uint64{}
+	for path := range files {
 		if !configHeadPathKnown(path) {
 			return nil, fmt.Errorf("%w: a path %q no head holds", ErrConfigHeadMalformed, path)
 		}
-		self.files[path] = bytes.Clone(data)
 		if index, ok := configFoldIndex(path); ok {
 			foldIndexes = append(foldIndexes, index)
 		}
 	}
 
-	self.signedGenesis = self.files[ConfigHeadGenesisPath]
-	if len(self.signedGenesis) == 0 {
+	genesisFile := files[ConfigHeadGenesisPath]
+	if !genesisFile.present() || genesisFile.size == 0 {
 		return nil, fmt.Errorf("%w: no genesis", ErrConfigHeadMalformed)
 	}
-	genesis, err := configParseGenesis(self.signedGenesis)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrConfigHeadMalformed, err)
+	if previous != nil && previous.files[ConfigHeadGenesisPath] == genesisFile {
+		self.signedGenesis, self.genesis = previous.signedGenesis, previous.genesis
+	} else {
+		signedGenesis, err := genesisFile.read()
+		if err != nil {
+			return nil, err
+		}
+		genesis, err := configParseGenesis(signedGenesis)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrConfigHeadMalformed, err)
+		}
+		self.signedGenesis, self.genesis = bytes.Clone(signedGenesis), genesis
 	}
-	self.genesis = genesis
 
 	slices.Sort(foldIndexes)
 	after := uint64(0)
@@ -232,24 +397,24 @@ func NewConfigHead(files map[string][]byte) (*ConfigHead, error) {
 		if index != uint64(position)+1 {
 			return nil, fmt.Errorf("%w: fold %d is missing", ErrConfigHeadMalformed, position+1)
 		}
-		fold := &protocol.ConfigFold{}
-		if err := proto.Unmarshal(self.files[ConfigFoldPath(index)], fold); err != nil {
+		shape, err := files[ConfigFoldPath(index)].foldShape()
+		if errors.Is(err, ErrConfigHeadUnavailable) {
+			return nil, err
+		}
+		if err == nil && shape.after != after {
+			err = fmt.Errorf("starts after %d, not after %d", shape.after, after)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("%w: fold %d: %w", ErrConfigHeadMalformed, index, err)
 		}
-		if err := configCheckFold(fold, after); err != nil {
-			return nil, fmt.Errorf("%w: fold %d: %w", ErrConfigHeadMalformed, index, err)
-		}
-		self.folds = append(self.folds, fold)
-		after = fold.GetFoldedThrough()
+		self.folds = append(self.folds, shape)
+		after = shape.foldedThrough
 	}
 	return self, nil
 }
 
-// A fold's own shape, given where the one before it ended.
-func configCheckFold(fold *protocol.ConfigFold, after uint64) error {
-	if fold.GetAfter() != after {
-		return fmt.Errorf("starts after %d, not after %d", fold.GetAfter(), after)
-	}
+// A fold's own shape, wherever it starts: past its start, its records strictly inside its range in n order.
+func configCheckFoldShape(fold *protocol.ConfigFold) error {
 	if fold.GetFoldedThrough() <= fold.GetAfter() {
 		return fmt.Errorf("folds through %d, not past %d", fold.GetFoldedThrough(), fold.GetAfter())
 	}
@@ -275,13 +440,28 @@ func configCheckFold(fold *protocol.ConfigFold, after uint64) error {
 	return nil
 }
 
-// The head's files, path to bytes: what a writer pushes. A copy.
+// The head's files, path to bytes: a copy, every file read whole and held at once. Nil when one kept on disk does not
+// read, which ReadFiles tells apart.
 func (self *ConfigHead) Files() map[string][]byte {
-	files := make(map[string][]byte, len(self.files))
-	for path, data := range self.files {
-		files[path] = bytes.Clone(data)
+	files, err := self.ReadFiles()
+	if err != nil {
+		return nil
 	}
 	return files
+}
+
+// Every file's bytes, path to bytes, each read whole and all held at once: for a caller that keeps a head as one
+// record, as the Forwarder's store does. ErrConfigHeadUnavailable when a file kept on disk does not read.
+func (self *ConfigHead) ReadFiles() (map[string][]byte, error) {
+	files := make(map[string][]byte, len(self.files))
+	for path := range self.files {
+		data, err := self.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		files[path] = data
+	}
+	return files, nil
 }
 
 // The head's paths, sorted.
@@ -289,9 +469,115 @@ func (self *ConfigHead) Paths() []string {
 	return slices.Sorted(maps.Keys(self.files))
 }
 
-// One file's bytes, nil when the head holds none. A copy.
+// Whether the head holds a file at path, from what it keeps of it, reading nothing.
+func (self *ConfigHead) HasFile(path string) bool {
+	return self.files[path].present()
+}
+
+// One file's size, false when the head holds none, reading nothing.
+func (self *ConfigHead) fileSize(path string) (int64, bool) {
+	file := self.files[path]
+	if !file.present() {
+		return 0, false
+	}
+	return file.size, true
+}
+
+// Whether a read of a file the head keeps on disk has failed, so the evs reader answers the head no more.
+func (self *ConfigHead) unreadable() bool {
+	for _, file := range self.files {
+		if file.failed.Load() {
+			return true
+		}
+	}
+	return false
+}
+
+// The bytes the head's files hold together, reading nothing.
+func (self *ConfigHead) ByteCount() int64 {
+	byteCount := int64(0)
+	for _, file := range self.files {
+		byteCount += file.size
+	}
+	return byteCount
+}
+
+// One file's bytes, nil when the head holds none: a copy, read whole. Nil too when a file kept on disk does not read,
+// so code that acts on a head reads its files with ReadFile, which tells the two apart.
 func (self *ConfigHead) File(path string) []byte {
-	return bytes.Clone(self.files[path])
+	data, _ := self.ReadFile(path)
+	return data
+}
+
+// One file's bytes, nil and no error when the head holds none: a copy, read whole when asked, from disk where the
+// head keeps the file there (owner decision 815), for the caller to hold while it parses them and no longer.
+// ErrConfigHeadUnavailable when a file kept on disk does not read as the head holds it.
+func (self *ConfigHead) ReadFile(path string) ([]byte, error) {
+	file := self.files[path]
+	if !file.present() {
+		return nil, nil
+	}
+	data, err := file.read()
+	if err != nil {
+		return nil, err
+	}
+	if file.blob == nil {
+		return bytes.Clone(data), nil
+	}
+	return data, nil
+}
+
+// A stream of one file's bytes, nil and no error when the head holds none, for a caller that reads them through rather
+// than holds them (owner decision 815). One kept on disk ends in ErrConfigHeadUnavailable rather than io.EOF where its
+// bytes are not the file's.
+func (self *ConfigHead) OpenFile(path string) (io.ReadCloser, error) {
+	file := self.files[path]
+	if !file.present() {
+		return nil, nil
+	}
+	return file.open()
+}
+
+// A file's bytes to parse, not a copy: the caller changes none of them and keeps none past its parse. Nil and no
+// error for none.
+func (self *ConfigHead) fileBytes(path string) ([]byte, error) {
+	file := self.files[path]
+	if !file.present() {
+		return nil, nil
+	}
+	return file.read()
+}
+
+// Whether the head holds data at path, read as bytes.Equal reads the file against it, by size and SHA-256 rather
+// than its bytes: none holds only what is empty.
+func (self *ConfigHead) fileIs(path string, data []byte) bool {
+	file := self.files[path]
+	if !file.present() || file.size == 0 {
+		return len(data) == 0
+	}
+	return file.size == int64(len(data)) && file.digest == sha256.Sum256(data)
+}
+
+// Whether two heads hold the same bytes at path, as bytes.Equal reads the two files, by size and SHA-256.
+func (self *ConfigHead) sameFile(other *ConfigHead, path string) bool {
+	file, otherFile := self.files[path], other.files[path]
+	if !file.present() || file.size == 0 || !otherFile.present() || otherFile.size == 0 {
+		return (!file.present() || file.size == 0) && (!otherFile.present() || otherFile.size == 0)
+	}
+	return file.size == otherFile.size && file.digest == otherFile.digest
+}
+
+// Whether two heads hold the same paths with the same bytes at each, by size and SHA-256.
+func (self *ConfigHead) sameFiles(other *ConfigHead) bool {
+	if len(self.files) != len(other.files) {
+		return false
+	}
+	for path := range self.files {
+		if _, held := other.files[path]; !held || !self.sameFile(other, path) {
+			return false
+		}
+	}
+	return true
 }
 
 // The head's Genesis and its Signed bytes verbatim, whose SHA-256 is A_0 (plan-TEAM-genesis-custody #4), as CORE-M2-06's
@@ -310,11 +596,20 @@ func (self *ConfigHead) FoldedThrough() uint64 {
 	if len(self.folds) == 0 {
 		return 0
 	}
-	return self.folds[len(self.folds)-1].GetFoldedThrough()
+	return self.folds[len(self.folds)-1].foldedThrough
 }
 
-// The records in (after, through]: the folds that tile that range exactly, end to end. A range no folds tile, one
-// starting or ending inside a fold, is an error; an empty range holds none.
+// Fold index's records, read from its file.
+func (self *ConfigHead) foldAt(index uint64) (*protocol.ConfigFold, error) {
+	fold, err := self.files[ConfigFoldPath(index)].fold()
+	if err != nil && !errors.Is(err, ErrConfigHeadUnavailable) {
+		return nil, fmt.Errorf("%w: fold %d: %w", ErrConfigHeadMalformed, index, err)
+	}
+	return fold, err
+}
+
+// The records in (after, through]: the folds that tile that range exactly, end to end, each read from its file as it
+// is reached. A range no folds tile, one starting or ending inside a fold, is an error; an empty range holds none.
 func (self *ConfigHead) RecordsIn(after uint64, through uint64) ([]*protocol.ConfigRecord, error) {
 	if through < after {
 		return nil, fmt.Errorf("%w: the range (%d, %d]", ErrConfigHeadMismatch, after, through)
@@ -323,22 +618,41 @@ func (self *ConfigHead) RecordsIn(after uint64, through uint64) ([]*protocol.Con
 	if after == through {
 		return records, nil
 	}
-	start := slices.IndexFunc(self.folds, func(fold *protocol.ConfigFold) bool { return fold.GetAfter() == after })
+	start := slices.IndexFunc(self.folds, func(fold *configHeadFoldShape) bool { return fold.after == after })
 	if start < 0 {
 		return nil, fmt.Errorf("%w: no fold starts after %d", ErrConfigHeadMismatch, after)
 	}
-	for _, fold := range self.folds[start:] {
-		if through < fold.GetFoldedThrough() {
+	for i, shape := range self.folds[start:] {
+		if through < shape.foldedThrough {
 			break
 		}
-		for _, record := range fold.GetRecords() {
-			records = append(records, proto.Clone(record).(*protocol.ConfigRecord))
+		fold, err := self.foldAt(uint64(start+i) + 1)
+		if err != nil {
+			return nil, err
 		}
-		if fold.GetFoldedThrough() == through {
+		records = append(records, fold.GetRecords()...)
+		if shape.foldedThrough == through {
 			return records, nil
 		}
 	}
 	return nil, fmt.Errorf("%w: no folds end at %d", ErrConfigHeadMismatch, through)
+}
+
+// Calls each with every record the head's folds hold, in n order, until it answers false: one fold read from its
+// file at a time and let go before the next. ErrConfigHeadUnavailable when a fold kept on disk does not read.
+func (self *ConfigHead) eachRecord(each func(record *protocol.ConfigRecord) bool) error {
+	for i := range self.folds {
+		fold, err := self.foldAt(uint64(i) + 1)
+		if err != nil {
+			return err
+		}
+		for _, record := range fold.GetRecords() {
+			if !each(record) {
+				return nil
+			}
+		}
+	}
+	return nil
 }
 
 // The head a writer saves next: this head's files with one more fold, the given records in (FoldedThrough(),
@@ -361,34 +675,62 @@ func (self *ConfigHead) WithFold(records []ConfigFoldRecord, foldedThrough uint6
 	if err != nil {
 		return nil, err
 	}
-	files := self.Files()
-	files[ConfigFoldPath(self.FoldCount()+1)] = foldBytes
-	return NewConfigHead(files)
+	return self.withChanges(map[string][]byte{ConfigFoldPath(self.FoldCount() + 1): foldBytes})
 }
 
 // The head with one file set, or removed for nil data: a policy edit, a ServiceSettings, a K_sock rotation.
 func (self *ConfigHead) WithFile(path string, data []byte) (*ConfigHead, error) {
+	if err := configHeadFileChangeable(path); err != nil {
+		return nil, err
+	}
+	return self.withChanges(map[string][]byte{path: data})
+}
+
+// Whether WithFile may set or remove path: neither the genesis nor a fold.
+func configHeadFileChangeable(path string) error {
 	if path == ConfigHeadGenesisPath {
-		return nil, fmt.Errorf("%w: the genesis never changes", ErrConfigHeadMalformed)
+		return fmt.Errorf("%w: the genesis never changes", ErrConfigHeadMalformed)
 	}
 	if _, ok := configFoldIndex(path); ok {
-		return nil, fmt.Errorf("%w: folds change only with WithFold", ErrConfigHeadMalformed)
+		return fmt.Errorf("%w: folds change only with WithFold", ErrConfigHeadMalformed)
 	}
-	files := self.Files()
-	if data == nil {
-		delete(files, path)
+	return nil
+}
+
+// This head with each path in changes set to its bytes, or removed for nil, every other file shared with this head
+// and read from nothing (owner decision 815), checked as NewConfigHead checks a head.
+func (self *ConfigHead) withChanges(changes map[string][]byte) (*ConfigHead, error) {
+	files := maps.Clone(self.files)
+	for path, data := range changes {
+		if data == nil {
+			delete(files, path)
+		} else {
+			files[path] = newConfigHeadFile(data)
+		}
+	}
+	return newConfigHead(files, self)
+}
+
+// WithFile with other's file at path, removed where other holds none: shared, not read.
+func (self *ConfigHead) withFileOf(path string, other *ConfigHead) (*ConfigHead, error) {
+	if err := configHeadFileChangeable(path); err != nil {
+		return nil, err
+	}
+	files := maps.Clone(self.files)
+	if file := other.files[path]; file.present() {
+		files[path] = file
 	} else {
-		files[path] = bytes.Clone(data)
+		delete(files, path)
 	}
-	return NewConfigHead(files)
+	return newConfigHead(files, self)
 }
 
 // A record that rides a head alone, a Signed ServiceSettings, VersioningRules or BridgeBlock: its Signed and body,
 // parsed as the one type its path holds. Nil and no error for a path the head does not hold.
 func (self *ConfigHead) signedRecord(path string, signedType bridge.SignedType) (*bridge.Signed, proto.Message, error) {
-	data := self.files[path]
-	if data == nil {
-		return nil, nil, nil
+	data, err := self.fileBytes(path)
+	if err != nil || data == nil {
+		return nil, nil, err
 	}
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(data, signed); err != nil {
@@ -406,14 +748,13 @@ func (self *ConfigHead) signedRecord(path string, signedType bridge.SignedType) 
 }
 
 // The SHA-256 of the record a head holds alone at path, its Signed verbatim, as a state keeps it beside the parsed
-// record (QD-1207); nil for a path the head does not hold.
+// record (QD-1207); nil for a path the head does not hold. Kept with the file, so nothing is read.
 func (self *ConfigHead) recordSha256(path string) []byte {
-	data := self.files[path]
-	if data == nil {
+	file := self.files[path]
+	if !file.present() {
 		return nil
 	}
-	digest := sha256.Sum256(data)
-	return digest[:]
+	return bytes.Clone(file.digest[:])
 }
 
 // Whether a record whose Signed bytes hash to recordSha256 is the one the previous base's head held, whose hash a state
@@ -445,7 +786,11 @@ func (self *ConfigHead) VersioningRules() (*protocol.VersioningRules, *bridge.Si
 // The names file, empty when the head holds none.
 func (self *ConfigHead) Names() (*protocol.ConfigNameTable, error) {
 	table := &protocol.ConfigNameTable{}
-	if data := self.files[ConfigHeadNamesPath]; data != nil {
+	data, err := self.fileBytes(ConfigHeadNamesPath)
+	if err != nil {
+		return nil, err
+	}
+	if data != nil {
 		if err := proto.Unmarshal(data, table); err != nil {
 			return nil, fmt.Errorf("%w: names: %w", ErrConfigHeadMalformed, err)
 		}
@@ -607,7 +952,11 @@ func CheckConfigBase(head *ConfigHead, check *ConfigHeadCheck, rows *ConfigCompi
 	}
 	// the BridgeBlock readers hold from here, which no block forks (D-BRIDGE-16): the head's where they take it, its
 	// signer judged at S(n-1) only where the previous base's readers held another (QD-1205)
-	facts.bridgeBlockRecordSha256 = configBridgeBlockRecordHeld(head, check.Previous, check.Previous.bridgeBlockRecordSha256)
+	blockRecordSha256, err := configBridgeBlockRecordHeld(head, check.Previous, check.Previous.bridgeBlockRecordSha256)
+	if err != nil {
+		return nil, err
+	}
+	facts.bridgeBlockRecordSha256 = blockRecordSha256
 
 	if rows == nil {
 		return nil, fmt.Errorf("%w: no rows to compile the head with", ErrConfigHeadMismatch)
@@ -642,47 +991,73 @@ func checkConfigAnchor(head *ConfigHead, check *ConfigHeadCheck) (*ConfigHeadFac
 	if head.FoldedThrough() != foldedThrough {
 		return nil, fmt.Errorf("%w: the head folds through %d, the base through %d", ErrConfigHeadMismatch, head.FoldedThrough(), foldedThrough)
 	}
-	records, err := head.RecordsIn(0, foldedThrough)
-	if err != nil {
-		return nil, err
-	}
 	from := max(check.FoldedFrom, 1)
 	floor := check.Floor
 	if floor != nil && floor.GetVersion() == 0 && !bytes.Equal(floor.GetChain(), check.GenesisChain[:]) {
 		return nil, fmt.Errorf("%w: the reader's own pin at 0 is another genesis", ErrConfigHeadMismatch)
 	}
+	// the base's rows, whose members' recovery bodies are read from the records as they pass; a rows error answers
+	// where it always did, after the records' and the settings' checks
+	var rows *bridge.ProjectionRows
+	var rowsErr error
+	var recovery *configRecoveryWalk
+	if len(check.Rows) > 0 {
+		rows = &bridge.ProjectionRows{}
+		if rowsErr = proto.Unmarshal(check.Rows, rows); rowsErr == nil {
+			recovery = newConfigRecoveryWalk(rows.GetMembers())
+		}
+	}
+	// the head's records walked a fold at a time, each fold let go before the next (owner decision 815)
 	chain := check.GenesisChain
-	for i, record := range records {
-		n := uint64(i) + 1
+	recordCount := uint64(0)
+	var recordErr error
+	err := head.eachRecord(func(record *protocol.ConfigRecord) bool {
+		recordCount += 1
+		n := recordCount
+		if recovery != nil {
+			recovery.add(record)
+		}
 		if record.GetN() != n {
-			return nil, fmt.Errorf("%w: the head holds no record at %d, so no chain through it", ErrConfigHeadMismatch, n)
+			recordErr = fmt.Errorf("%w: the head holds no record at %d, so no chain through it", ErrConfigHeadMismatch, n)
+			return false
 		}
 		if n < from {
 			next, err := bridge.AuthChainDigest(n, chain[:], record.GetKind(), record.GetTimeMs(), record.GetBody())
 			if err != nil {
-				return nil, fmt.Errorf("%w: the record at %d: %w", ErrConfigHeadMismatch, n, err)
+				recordErr = fmt.Errorf("%w: the record at %d: %w", ErrConfigHeadMismatch, n, err)
+				return false
 			}
 			chain = next
 			if floor != nil && floor.GetVersion() == n && !bytes.Equal(floor.GetChain(), chain[:]) {
-				return nil, fmt.Errorf("%w: the reader's own pin at %d is off the chain the head gives", ErrConfigHeadMismatch, n)
+				recordErr = fmt.Errorf("%w: the reader's own pin at %d is off the chain the head gives", ErrConfigHeadMismatch, n)
+				return false
 			}
-			continue
+			return true
 		}
 		if !check.FoldedKnown {
-			continue
+			return true
 		}
 		index := n - from
 		if uint64(len(check.Folded)) <= index {
-			return nil, fmt.Errorf("%w: the reader holds no entry at %d", ErrConfigHeadMismatch, n)
+			recordErr = fmt.Errorf("%w: the reader holds no entry at %d", ErrConfigHeadMismatch, n)
+			return false
 		}
 		want := check.Folded[index]
 		if !bytes.Equal(record.GetId(), want.Id) || record.GetN() != want.N || record.GetTimeMs() != want.TimeMs ||
 			record.GetKind() != want.Kind || !bytes.Equal(record.GetBody(), want.Body) {
-			return nil, fmt.Errorf("%w: the head's record at %d is not the log's entry %d", ErrConfigHeadMismatch, n, want.N)
+			recordErr = fmt.Errorf("%w: the head's record at %d is not the log's entry %d", ErrConfigHeadMismatch, n, want.N)
+			return false
 		}
+		return true
+	})
+	if err != nil {
+		return nil, err
 	}
-	if uint64(len(records)) != foldedThrough {
-		return nil, fmt.Errorf("%w: the head holds %d records through %d", ErrConfigHeadMismatch, len(records), foldedThrough)
+	if recordErr != nil {
+		return nil, recordErr
+	}
+	if recordCount != foldedThrough {
+		return nil, fmt.Errorf("%w: the head holds %d records through %d", ErrConfigHeadMismatch, recordCount, foldedThrough)
 	}
 	if 1 < from && from-1 <= foldedThrough && chain != check.FirstPrevChain {
 		return nil, fmt.Errorf("%w: the chain the head gives does not reach the first held entry at %d", ErrConfigHeadMismatch, from)
@@ -697,11 +1072,10 @@ func checkConfigAnchor(head *ConfigHead, check *ConfigHeadCheck) (*ConfigHeadFac
 		return nil, fmt.Errorf("%w: service_settings: %w", ErrConfigHeadMismatch, err)
 	}
 	if len(check.Rows) > 0 {
-		rows := &bridge.ProjectionRows{}
-		if err := proto.Unmarshal(check.Rows, rows); err != nil {
-			return nil, fmt.Errorf("%w: binding rows: %w", ErrConfigHeadMismatch, err)
+		if rowsErr != nil {
+			return nil, fmt.Errorf("%w: binding rows: %w", ErrConfigHeadMismatch, rowsErr)
 		}
-		facts.recoveryBodies = configFoldedRecoveryBodies(rows.GetMembers(), records)
+		facts.recoveryBodies = recovery.bodies()
 		// the base's Team scopes are its head's, the one source a reader takes them from (QD-1163), which the
 		// compile a reader past its first base runs holds every later base to
 		if !slices.EqualFunc(rows.GetTeamScopes(), settings.GetTeamScopes(), func(a *bridge.TeamScopeRow, b *bridge.TeamScopeRow) bool {
@@ -724,7 +1098,9 @@ func checkConfigAnchor(head *ConfigHead, check *ConfigHeadCheck) (*ConfigHeadFac
 		facts.versioningRulesRecordSha256 = head.recordSha256(ConfigHeadVersioningRulesPath)
 	}
 	if check.AnchorState != nil {
-		facts.bridgeBlockRecordSha256 = configBridgeBlockRecordHeld(head, check.AnchorState, nil)
+		if facts.bridgeBlockRecordSha256, err = configBridgeBlockRecordHeld(head, check.AnchorState, nil); err != nil {
+			return nil, err
+		}
 	}
 	return facts, nil
 }

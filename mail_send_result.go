@@ -25,7 +25,11 @@
 //	          as SmtpSender raises one for each outcome it changes; a record that names no send raises none
 //	last read kept in the component's sealed store within SendWatchStateMaxByteCount, raised first and kept after, so a
 //	          restart raises only what changed since and a crash between repeats an event rather than losing one; a
-//	          record gone from or/ leaves it, and one that could not be read keeps its last read until it can be
+//	          record gone from or/ leaves it, and one that could not be read keeps its last read until it can be. It is
+//	          a sorted run on disk, by shard and name, which each read merges with or/ in the same order, a shard's
+//	          names and a record at a time, so neither read is held (R-EVS-14, owner decision 815, item D). A read past
+//	          the bound is kept for its own process alone; one whose run could not be written leaves the last standing,
+//	          and the next read raises again what this one raised, a cue that claims nothing more
 //	baseline  with no last read kept, as at a device's first start or once the read outgrew its bound, the first read
 //	          is kept and raises nothing, so a member's 30 days of sends do not announce themselves to a new device
 //
@@ -41,20 +45,19 @@
 package sidecar
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
+	"strings"
 	"sync"
 )
-
-// The send watch's last read in the component's sealed store (the file header's last read row).
-const mailSendWatchFileName = "sends.json"
 
 var (
 	// The dialer of a check's own sender, which dials nothing: a sender with no prover only queues.
@@ -76,7 +79,13 @@ func (self *MailClient) checkSend(ctx context.Context, args *MailSendArgs) (*Smt
 	}
 	now := self.clock.Now()
 	sendId := newMailOutboxSendId()
-	content, err := (&mailSendContent{draft: mailSendCopyArgs(args)}).message(plan, MailOutboxMessageId(sendId, plan.fromDomain), now)
+	// the message built in a blob of the check's budget and read at offsets, as a send's is (owner decision 815)
+	content, err := (&mailSendContent{draft: mailSendCopyArgs(args)}).message(self, plan, MailOutboxMessageId(sendId, plan.fromDomain), now, self.newBlobBudget())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
+	}
+	defer content.Close()
+	sendable, err := mailSendStripBcc(content)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
 	}
@@ -85,7 +94,7 @@ func (self *MailClient) checkSend(ctx context.Context, args *MailSendArgs) (*Smt
 		SendId:     sendId,
 		Sender:     MailBounceAddress(MailZone{Root: plan.row.Root, Net: plan.row.Label}, newMailBounceToken()),
 		Recipients: outside,
-		Message:    mailSendStripBcc(content),
+		Source:     sendable,
 		CreateTime: now,
 	}
 	if plan.binding.Sender != nil {
@@ -123,6 +132,8 @@ func (self *MailClient) checkSender(plan *mailSendPlan) (*SmtpSender, error) {
 		Pins:    pins,
 		Dkim:    NewSmtpDkimKeys(nil, nil, settings, self.clock, self.log),
 		Mailbox: newMailSmtpMailbox(plan.parts.store(mailboxId), nil, nil, self.outboxSettings(), self.clock),
+		// where a large check's assembly writes its body, never holding it whole (owner decision 815)
+		Store: self.store,
 		MemberDevice: func(sidecarId Id) bool {
 			return state.ConsentedFor(sidecarId, memberId)
 		},
@@ -263,7 +274,16 @@ func (self *MailClient) sendResult(ctx context.Context, sendId Id) (*SmtpSendRes
 			}
 			continue
 		}
-		verified, err := VerifySmtpOutboxEntry(file, memberDeviceKey)
+		// the entry's message hashed from the blob it was read into, which goes back once verified: only its
+		// envelope is read on
+		verified, err := verifySmtpOutboxEntry(file, memberDeviceKey)
+		file.Close()
+		if err != nil && !errors.Is(err, ErrSmtpOutboxEntryRefused) {
+			if unread == nil {
+				unread = err
+			}
+			continue
+		}
 		if err != nil || verified.Message.SendId != sendId {
 			// an entry no consented device of the member signed names none of the member's sends
 			continue
@@ -298,12 +318,16 @@ type mailSendWatch struct {
 	passLock sync.Mutex
 	// a read is due at once: buffered 1, so wakes between two reads are one
 	wake chan struct{}
+	// the client's sealed store, which holds the last read
+	store SidecarStore
 
 	stateLock sync.Mutex
 	// the component run whose goroutine follows or/
 	run *mailComponentRun
-	// the last read by effect key, in or/'s lowercase base32; nil until a read loads or makes it
-	records map[string]*mailSendWatchRecord
+	// the file this process's last read is in: mailSendWatchFileName, or mailSendWatchHereFileName past its bound;
+	// "" before this process's first read, which takes the one kept for restarts, if any, as its last
+	lastName string
+	started  bool
 }
 
 // One or/ record as the watch last read it: the send it names, and each domain's outcome but its time.
@@ -322,11 +346,6 @@ type mailSendWatchOutcome struct {
 	ReplyCode        uint32 `json:"reply_code,omitempty"`
 	RetryAfterMillis int64  `json:"retry_after_ms,omitempty"`
 	TlsLevel         uint32 `json:"tls_level,omitempty"`
-}
-
-// The last read as the store keeps it.
-type mailSendWatchFile struct {
-	Records map[string]*mailSendWatchRecord `json:"records"`
 }
 
 // outcome as the watch compares it.
@@ -373,21 +392,42 @@ func (self *mailSendWatch) wakeUp() {
 	}
 }
 
-// The effect key of the record the last read names sendId in, false for none.
-func (self *mailSendWatch) effectKeyOf(sendId Id) ([]byte, bool) {
+// The file the last read is in: this process's, else the one kept for restarts; "" for none.
+func (self *mailSendWatch) lastReadName() string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	for name, record := range self.records {
+	if self.started {
+		return self.lastName
+	}
+	return mailSendWatchFileName
+}
+
+// The effect key of the record the last read names sendId in, false for none: the run read forward until it does.
+func (self *mailSendWatch) effectKeyOf(sendId Id) ([]byte, bool) {
+	name := self.lastReadName()
+	if name == "" {
+		return nil, false
+	}
+	run, err := openMailSendWatchRun(self.store, name)
+	if err != nil || run == nil {
+		return nil, false
+	}
+	defer run.close()
+	for {
+		key, record, ok, err := run.next()
+		if err != nil || !ok {
+			return nil, false
+		}
 		if record.SendId != sendId {
 			continue
 		}
-		effectKey, err := evsTokenEncoding.DecodeString(name)
+		_, recordName, _ := strings.Cut(key, "/")
+		effectKey, err := evsTokenEncoding.DecodeString(recordName)
 		if err != nil || len(effectKey) != mailEffectKeyByteCount {
 			return nil, false
 		}
 		return effectKey, true
 	}
-	return nil, false
 }
 
 // The client's send watch, made at the first call.
@@ -396,7 +436,7 @@ func (self *MailClient) sendWatchState() *mailSendWatch {
 	defer self.stateLock.Unlock()
 	watch, ok := self.sendWatch.(*mailSendWatch)
 	if !ok {
-		watch = &mailSendWatch{wake: make(chan struct{}, 1)}
+		watch = &mailSendWatch{wake: make(chan struct{}, 1), store: self.store}
 		self.sendWatch = watch
 	}
 	return watch
@@ -522,124 +562,314 @@ func (self *MailClient) passSendWatch(ctx context.Context) (int, error) {
 	return raised, err
 }
 
-// See passSendWatch, under its pass lock.
+// See passSendWatch, under its pass lock. The read merges or/ with the last read, both in their sorted order, shard by
+// shard and name by name, raising as it goes and writing the next read as it merges (the file header's last read row),
+// so neither read is held: a shard's names at a time and a record at a time are.
 func (self *MailClient) readSendWatch(ctx context.Context, watch *mailSendWatch) (int, error) {
 	mailbox, _, err := self.sendMailbox()
 	if err != nil {
 		return 0, err
 	}
-	last := func() map[string]*mailSendWatchRecord {
-		watch.stateLock.Lock()
-		defer watch.stateLock.Unlock()
-		return watch.records
-	}()
-	baseline := false
-	if last == nil {
-		if last = self.loadSendWatch(); last == nil {
-			baseline = true
+	lastName := watch.lastReadName()
+	if !watch.isStarted() {
+		// a restart: a read past its bound was kept for the process that made it alone, and the JSON of before reads
+		// as none, so this read is a baseline where nothing else is kept
+		self.store.Remove(mailSendWatchHereFileName)
+		self.store.Remove(mailSendWatchLegacyFileName)
+	}
+	var last *mailSendWatchRun
+	if lastName != "" {
+		if last, err = openMailSendWatchRun(self.store, lastName); errors.Is(err, errMailSendWatchRunLost) {
+			last, err = nil, nil
+		}
+		if err != nil {
+			return 0, err
 		}
 	}
-	effectKeys, err := mailbox.ListOutcomes(ctx)
+	baseline := last == nil
+	defer last.close()
+	binding, _, _ := self.bound()
+	raised := 0
+	changed := baseline
+	written := int64(0)
+	next, err := self.store.Create(mailSendWatchNextFileName)
 	if err != nil {
 		return 0, err
 	}
-	read := map[string]*mailSendWatchRecord{}
-	sendIds := []Id{}
-	for _, effectKey := range effectKeys {
-		name := mailBinaryName(effectKey)
-		sendId, outcomes, err := mailbox.ReadSendOutcomes(ctx, effectKey)
-		switch {
-		case errors.Is(err, ErrSmtpMailboxNotFound):
-			continue
-		case err != nil:
-			// unread this time: its last read stands until a read can tell
-			if kept := last[name]; kept != nil {
-				read[name] = kept
+	defer next.Close()
+	out := bufio.NewWriterSize(&mailSendWatchCounter{writer: next, count: &written}, 32*1024)
+	if _, err := out.Write(mailSendWatchFileMagic); err != nil {
+		return 0, err
+	}
+	// the last read's record at lastKey, its keys taken in order as the merge reaches them
+	lastKey, lastRecord, lastOk := "", (*mailSendWatchRecord)(nil), false
+	advance := func() error {
+		if last == nil {
+			lastOk = false
+			return nil
+		}
+		var err error
+		lastKey, lastRecord, lastOk, err = last.next()
+		if errors.Is(err, errMailSendWatchRunLost) {
+			// what is left of a run that does not decode is no last read
+			lastOk = false
+			return nil
+		}
+		return err
+	}
+	if err := advance(); err != nil {
+		return 0, err
+	}
+	err = mailbox.eachSharded(ctx, mailOutcomeFamily, mailEffectKeyByteCount, func(shard string, effectKeys [][]byte) error {
+		for _, effectKey := range effectKeys {
+			key := shard + "/" + mailBinaryName(effectKey)
+			var kept *mailSendWatchRecord
+			for lastOk && lastKey <= key {
+				if lastKey == key {
+					kept = lastRecord
+				} else {
+					// gone from or/: its last read leaves with it
+					changed = true
+				}
+				if err := advance(); err != nil {
+					return err
+				}
 			}
-			continue
-		case sendId == (Id{}):
-			continue
-		}
-		record := &mailSendWatchRecord{SendId: sendId, Outcomes: []*mailSendWatchOutcome{}}
-		for _, outcome := range outcomes {
-			record.Outcomes = append(record.Outcomes, mailSendWatchOutcomeOf(outcome))
-		}
-		read[name] = record
-		if !baseline {
-			for range record.changedCount(last[name]) {
-				sendIds = append(sendIds, sendId)
+			sendId, outcomes, err := mailbox.ReadSendOutcomes(ctx, effectKey)
+			switch {
+			case errors.Is(err, ErrSmtpMailboxNotFound):
+				changed = changed || kept != nil
+				continue
+			case err != nil:
+				// unread this time: its last read stands until a read can tell
+				if kept != nil {
+					if err := writeMailSendWatchRecord(out, key, kept); err != nil {
+						return err
+					}
+				}
+				continue
+			case sendId == (Id{}):
+				changed = changed || kept != nil
+				continue
+			}
+			record := &mailSendWatchRecord{SendId: sendId, Outcomes: []*mailSendWatchOutcome{}}
+			for _, outcome := range outcomes {
+				record.Outcomes = append(record.Outcomes, mailSendWatchOutcomeOf(outcome))
+			}
+			if !record.same(kept) {
+				changed = true
+			}
+			// raised before the read is kept, so a crash between repeats an event and loses none
+			if !baseline {
+				for range record.changedCount(kept) {
+					raised += 1
+					if binding != nil && binding.Event != nil {
+						eventSendId := sendId
+						binding.Event(SidecarEvent{Kind: SidecarEventMailSend, SendId: &eventSendId})
+					}
+				}
+			}
+			if err := writeMailSendWatchRecord(out, key, record); err != nil {
+				return err
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return raised, err
 	}
-	changed := baseline || !maps.EqualFunc(read, last, func(a *mailSendWatchRecord, b *mailSendWatchRecord) bool { return a.same(b) })
-	func() {
-		watch.stateLock.Lock()
-		defer watch.stateLock.Unlock()
-		watch.records = read
-	}()
-	// raised before the read is kept, so a crash between repeats an event and loses none
-	binding, _, _ := self.bound()
-	for _, sendId := range sendIds {
-		if binding != nil && binding.Event != nil {
-			eventSendId := sendId
-			binding.Event(SidecarEvent{Kind: SidecarEventMailSend, SendId: &eventSendId})
-		}
+	// what the last read holds past every record of or/ is gone from it
+	changed = changed || lastOk
+	last.close()
+	if !changed {
+		return raised, nil
 	}
-	if changed {
-		self.storeSendWatch(read)
+	if err := out.Flush(); err != nil {
+		self.log.Warningf("[mail]the send watch's last read was not kept: %v", err)
+		return raised, nil
 	}
-	return len(sendIds), nil
+	if err := next.Commit(); err != nil {
+		self.log.Warningf("[mail]the send watch's last read was not kept: %v", err)
+		return raised, nil
+	}
+	// kept for restarts within its bound; past it, for this process alone, and a restart takes a baseline
+	keptName, dropName := mailSendWatchFileName, mailSendWatchHereFileName
+	if int64(self.outboxSettings().SendWatchStateMaxByteCount) < written {
+		keptName, dropName = mailSendWatchHereFileName, mailSendWatchFileName
+	}
+	if err := mailSendWatchReplace(self.store, mailSendWatchNextFileName, keptName); err != nil {
+		self.log.Warningf("[mail]the send watch's last read was not kept: %v", err)
+		return raised, nil
+	}
+	self.store.Remove(dropName)
+	watch.keep(keptName)
+	return raised, nil
 }
 
-// The last read the store keeps, nil where it keeps none this can read within its bound: the next read is then a
-// baseline (the file header's baseline row).
-func (self *MailClient) loadSendWatch() map[string]*mailSendWatchRecord {
-	reader, err := self.store.Open(mailSendWatchFileName)
+// Whether this process has made a read.
+func (self *mailSendWatch) isStarted() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.started
+}
+
+// The file this process's last read is in, from now on.
+func (self *mailSendWatch) keep(name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lastName, self.started = name, true
+}
+
+// The send watch's last read in the component's sealed store (the file header's last read row): the run kept for
+// restarts, the run past its bound that only its own process reads, the next run while it is written, and the JSON
+// of before, which a restart removes.
+const (
+	mailSendWatchFileName       = "sends.run"
+	mailSendWatchHereFileName   = "sends.run.here"
+	mailSendWatchNextFileName   = "sends.run.next"
+	mailSendWatchLegacyFileName = "sends.json"
+)
+
+// What leads a last read's run (a format value).
+var mailSendWatchFileMagic = []byte("URSWAT01")
+
+// The most bytes of one record's key and of its value in a run: past every key or/ names and every record it holds.
+const (
+	mailSendWatchKeyMaxByteCount    = 256
+	mailSendWatchRecordMaxByteCount = 256 * 1024
+)
+
+// A last read's run that does not decode: cut short, out of order or not of its format. It reads as no last read.
+var errMailSendWatchRunLost = errors.New("mail: a send watch run that does not decode")
+
+// A writer that counts what passes through it into count.
+type mailSendWatchCounter struct {
+	writer io.Writer
+	count  *int64
+}
+
+func (self *mailSendWatchCounter) Write(p []byte) (int, error) {
+	n, err := self.writer.Write(p)
+	*self.count += int64(n)
+	return n, err
+}
+
+// One record of a run: u16 the key's length, the key, u32 the record's JSON's length, the JSON.
+func writeMailSendWatchRecord(out io.Writer, key string, record *mailSendWatchRecord) error {
+	value, err := json.Marshal(record)
 	if err != nil {
-		return nil
+		return err
+	}
+	frame := binary.BigEndian.AppendUint16(nil, uint16(len(key)))
+	frame = append(frame, key...)
+	frame = binary.BigEndian.AppendUint32(frame, uint32(len(value)))
+	if _, err := out.Write(frame); err != nil {
+		return err
+	}
+	_, err = out.Write(value)
+	return err
+}
+
+// A last read's run read forward, a record at a time, each key past the one before.
+type mailSendWatchRun struct {
+	closer   io.Closer
+	reader   *bufio.Reader
+	previous string
+	started  bool
+}
+
+// The run name holds: nil, with no error, where none stands; errMailSendWatchRunLost where it is not of its format.
+func openMailSendWatchRun(store SidecarStore, name string) (*mailSendWatchRun, error) {
+	file, err := store.Open(name)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	run := &mailSendWatchRun{closer: file, reader: bufio.NewReaderSize(file, 32*1024)}
+	magic := make([]byte, len(mailSendWatchFileMagic))
+	if _, err := io.ReadFull(run.reader, magic); err != nil || !bytes.Equal(magic, mailSendWatchFileMagic) {
+		file.Close()
+		if err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrSidecarStoreFailed) {
+			return nil, errMailSendWatchRunLost
+		}
+		return nil, err
+	}
+	return run, nil
+}
+
+// The next record and its key, false at the run's end.
+func (self *mailSendWatchRun) next() (string, *mailSendWatchRecord, bool, error) {
+	if _, err := self.reader.Peek(1); errors.Is(err, io.EOF) {
+		return "", nil, false, nil
+	}
+	lost := func(err error) error {
+		if err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrSidecarStoreFailed) {
+			return errMailSendWatchRunLost
+		}
+		return err
+	}
+	length := [4]byte{}
+	if _, err := io.ReadFull(self.reader, length[:2]); err != nil {
+		return "", nil, false, lost(err)
+	}
+	keyByteCount := int(binary.BigEndian.Uint16(length[:2]))
+	if keyByteCount == 0 || mailSendWatchKeyMaxByteCount < keyByteCount {
+		return "", nil, false, errMailSendWatchRunLost
+	}
+	key := make([]byte, keyByteCount)
+	if _, err := io.ReadFull(self.reader, key); err != nil {
+		return "", nil, false, lost(err)
+	}
+	if _, err := io.ReadFull(self.reader, length[:]); err != nil {
+		return "", nil, false, lost(err)
+	}
+	valueByteCount := int(binary.BigEndian.Uint32(length[:]))
+	if mailSendWatchRecordMaxByteCount < valueByteCount {
+		return "", nil, false, errMailSendWatchRunLost
+	}
+	value := make([]byte, valueByteCount)
+	if _, err := io.ReadFull(self.reader, value); err != nil {
+		return "", nil, false, lost(err)
+	}
+	record := &mailSendWatchRecord{}
+	if err := json.Unmarshal(value, record); err != nil || record.SendId == (Id{}) {
+		return "", nil, false, errMailSendWatchRunLost
+	}
+	if self.started && string(key) <= self.previous {
+		return "", nil, false, errMailSendWatchRunLost
+	}
+	self.previous, self.started = string(key), true
+	return string(key), record, true, nil
+}
+
+// Closes the file; safe on nil and to call again.
+func (self *mailSendWatchRun) close() {
+	if self != nil && self.closer != nil {
+		self.closer.Close()
+		self.closer = nil
+	}
+}
+
+// Moves from's run into to's place, a buffer at a time, and removes from.
+func mailSendWatchReplace(store SidecarStore, from string, to string) error {
+	reader, err := store.Open(from)
+	if err != nil {
+		return err
 	}
 	defer reader.Close()
-	maxByteCount := self.outboxSettings().SendWatchStateMaxByteCount
-	data, err := io.ReadAll(io.LimitReader(reader, int64(maxByteCount)+1))
-	if err != nil || maxByteCount < len(data) {
-		return nil
-	}
-	file := &mailSendWatchFile{}
-	if err := json.Unmarshal(data, file); err != nil || file.Records == nil {
-		return nil
-	}
-	for name, record := range file.Records {
-		if record == nil || record.SendId == (Id{}) {
-			delete(file.Records, name)
-		}
-	}
-	return file.Records
-}
-
-// Keeps records as the last read, or, past its bound, removes what the store kept, so a restart takes a baseline
-// rather than an older read. A store that fails is logged: the read stands in memory, and the next change tries again.
-func (self *MailClient) storeSendWatch(records map[string]*mailSendWatchRecord) {
-	data, err := json.Marshal(&mailSendWatchFile{Records: records})
-	if err == nil && self.outboxSettings().SendWatchStateMaxByteCount < len(data) {
-		err = self.store.Remove(mailSendWatchFileName)
-		if err == nil {
-			return
-		}
-	}
-	if err == nil {
-		err = func() error {
-			writer, err := self.store.Create(mailSendWatchFileName)
-			if err != nil {
-				return err
-			}
-			defer writer.Close()
-			if _, err := writer.Write(data); err != nil {
-				return err
-			}
-			return writer.Commit()
-		}()
-	}
+	writer, err := store.Create(to)
 	if err != nil {
-		self.log.Warningf("[mail]the send watch's last read was not kept: %v", err)
+		return err
 	}
+	defer writer.Close()
+	if _, err := io.Copy(writer, reader); err != nil {
+		return err
+	}
+	if err := writer.Commit(); err != nil {
+		return err
+	}
+	reader.Close()
+	return store.Remove(from)
 }

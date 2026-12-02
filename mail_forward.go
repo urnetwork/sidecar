@@ -9,6 +9,9 @@
 //	         outside address (I-8); ConfirmForward takes the code within CodeLifetime and CodeAttemptMaxCount tries and
 //	         writes the mailbox's signed forward entry, MailForward{address, burners, verified_time_ms}. An address
 //	         under <root> is refused, so forwards never go back into URnetwork's own zones
+//	stream   the original is read into a blob and the forward is written into one, one budget a forward, the
+//	         rebuilt header alone held in memory and the body read on at offsets through BURNER's rules, and the
+//	         outbox queues from that blob, so no copy of the message is held whole (R-EVS-14, owner decision 815)
 //	forward  a reader that ingests mail to an opted-in burner forwards it only if it scores below the spam threshold
 //	         with no DMARC fail as received, from the sealed evidence (D-MAIL-14), and never a message that carries
 //	         X-UR-Forwarded, which stops loops. The forward is a new message From r-<token>@<blabel>.<net>.<root>
@@ -397,14 +400,19 @@ func (self *MailClient) considerForward(ctx context.Context, message *MailMessag
 	if err != nil || forward == nil || !slices.Contains(forward.GetBurners(), recipient.BurnerLabel) {
 		return mailForwardNone, err
 	}
-	original, _, err := store.Read(ctx, MailMessagePath(message.Month, message.Id), self.settings.ReadMaxByteCount)
+	original, _, err := store.ReadBlob(ctx, MailMessagePath(message.Month, message.Id), int64(self.settings.ReadMaxByteCount))
 	if err != nil {
 		return mailForwardNone, err
 	}
-	parsed, err := mail.ReadMessage(bytes.NewReader(original))
+	defer original.Close()
+	// the header alone, at most mailHeaderMaxByteCount, which net/mail reads whole
+	header := mailHeaderReader(original)
+	parsed, err := mail.ReadMessage(header)
+	header.Close()
 	if err != nil {
 		return mailForwardRefused, nil
 	}
+	budget := self.newBlobBudget()
 	fromAddresses, err := parsed.Header.AddressList("From")
 	if err != nil || len(fromAddresses) != 1 {
 		return mailForwardRefused, nil
@@ -436,10 +444,14 @@ func (self *MailClient) considerForward(ctx context.Context, message *MailMessag
 			return mailForwardNone, err
 		}
 		from := mailReverseAliasPrefix + token + "@" + recipient.Domain()
-		outgoing, err := self.forwardedMessage(original, from, forward.GetAddress(), recipient.Domain(), true)
-		if err != nil {
+		outgoing, err := self.forwardedMessage(original, from, forward.GetAddress(), recipient.Domain(), true, budget)
+		if errors.Is(err, ErrMailBurnerHeaders) {
 			return mailForwardRefused, nil
 		}
+		if err != nil {
+			return mailForwardNone, err
+		}
+		defer outgoing.Close()
 		return mailForwardForwarded, self.queueForward(ctx, mailForwardEffectKey(mailForwardEffectKeyLabel, message.Id), forward.GetAddress(), outgoing)
 	default:
 		// the relay row: from the confirmed address, passing DMARC as received, to a sender ra/ names
@@ -454,10 +466,14 @@ func (self *MailClient) considerForward(ctx context.Context, message *MailMessag
 			!strings.HasSuffix(record.GetBurnerAddress(), "@"+recipient.Domain()) {
 			return mailForwardRefused, nil
 		}
-		outgoing, err := self.forwardedMessage(original, record.GetBurnerAddress(), record.GetOriginalSender(), recipient.Domain(), false)
-		if err != nil {
+		outgoing, err := self.forwardedMessage(original, record.GetBurnerAddress(), record.GetOriginalSender(), recipient.Domain(), false, budget)
+		if errors.Is(err, ErrMailBurnerHeaders) {
 			return mailForwardRefused, nil
 		}
+		if err != nil {
+			return mailForwardNone, err
+		}
+		defer outgoing.Close()
 		return mailForwardRelayed, self.queueForward(ctx, mailForwardEffectKey(mailRelayEffectKeyLabel, message.Id), record.GetOriginalSender(), outgoing)
 	}
 }
@@ -470,9 +486,16 @@ var mailForwardKeptFields = []string{
 }
 
 // original as a forward or a relay: From from and To to, the kept fields, the body, then BURNER's rules under
-// domain's random id and, for a forward, X-UR-Forwarded.
-func (self *MailClient) forwardedMessage(original []byte, from string, to string, domain string, forwarded bool) ([]byte, error) {
-	fields, lineEnd, body, err := mailBurnerSplit(original, DefaultMailBurnerHeadersSettings().HeaderMaxByteCount)
+// domain's random id and, for a forward, X-UR-Forwarded, in a blob of budget the caller closes. Only the header is
+// rebuilt in memory: the body is the original's own, read at offsets through the rules (the file header's stream
+// row). ErrMailBurnerHeaders where the rules refuse it.
+func (self *MailClient) forwardedMessage(original BlobSource, from string, to string, domain string, forwarded bool, budget *BlobBudget) (*Blob, error) {
+	headerMaxByteCount := DefaultMailBurnerHeadersSettings().HeaderMaxByteCount
+	prefix, err := mailSourcePrefix(original, headerMaxByteCount+4)
+	if err != nil {
+		return nil, err
+	}
+	fields, lineEnd, bodyAt, err := mailBurnerSplitHead(prefix, int64(len(prefix)) == original.Size(), headerMaxByteCount)
 	if err != nil {
 		return nil, err
 	}
@@ -487,22 +510,22 @@ func (self *MailClient) forwardedMessage(original []byte, from string, to string
 		}
 	}
 	rebuilt.Write(lineEnd)
-	rebuilt.Write(body)
+	input := BlobConcat(bytes.NewReader(rebuilt.Bytes()), mailSourceFrom(original, int64(bodyAt)))
 	sendId := newMailOutboxSendId()
-	ruled, err := self.burnerHeaders().Apply(rebuilt.Bytes(), &MailBurnerHeadersArgs{MessageId: MailOutboxMessageId(sendId, domain), Now: self.clock.Now()})
-	if err != nil {
-		return nil, err
-	}
-	if !forwarded {
-		return ruled, nil
-	}
-	// after the rules, which strip every X-* field a client wrote
-	return append([]byte(MailForwardedHeader+": 1"+string(lineEnd)), ruled...), nil
+	return writeBlob(self.store, budget, func(writer *BlobWriter) error {
+		if forwarded {
+			// ahead of what the rules make, which strip every X-* field a client wrote
+			if _, err := writer.Write([]byte(MailForwardedHeader + ": 1" + string(lineEnd))); err != nil {
+				return err
+			}
+		}
+		return self.burnerHeaders().ApplyTo(writer, input, &MailBurnerHeadersArgs{MessageId: MailOutboxMessageId(sendId, domain), Now: self.clock.Now()})
+	})
 }
 
 // Queues outgoing to recipient under effectKey, flag BURNER, with no approval window: the outbox's, its standing
-// read, and the mailbox's bounce address as the envelope sender.
-func (self *MailClient) queueForward(ctx context.Context, effectKey []byte, recipient string, outgoing []byte) error {
+// read, and the mailbox's bounce address as the envelope sender. The outbox reads outgoing at offsets.
+func (self *MailClient) queueForward(ctx context.Context, effectKey []byte, recipient string, outgoing BlobSource) error {
 	binding, _, err := self.bound()
 	if err != nil {
 		return err
@@ -520,7 +543,7 @@ func (self *MailClient) queueForward(ctx context.Context, effectKey []byte, reci
 		EffectKey:  effectKey,
 		Sender:     sender,
 		Recipients: []string{recipient},
-		Message:    outgoing,
+		Source:     outgoing,
 		Flags:      SmtpFlagBurner,
 	})
 	testHookBarrier("mail.forward.queue.after", "")

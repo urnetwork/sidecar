@@ -15,6 +15,7 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -121,7 +122,11 @@ func TestEvsReadStreamsReadsSeveralStreamsInOneRequest(t *testing.T) {
 		}
 		contents := map[string]bool{}
 		for _, file := range version.Files {
-			contents[string(file.Content)] = true
+			content, err := io.ReadAll(file.Content.Reader())
+			if err != nil {
+				t.Fatal(err)
+			}
+			contents[string(content)] = true
 		}
 		for n := 1; n <= i+1; n += 1 {
 			path, _ := sidecar.RecordStreamPath(uint64(n))

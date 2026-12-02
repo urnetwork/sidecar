@@ -110,7 +110,7 @@ type testTeamDeposited struct {
 // Every entry deposited to the team record by depositorId and not consumed, in order, each body opened.
 func (self *testTeamWorld) teamDeposits(depositorId sidecar.Id, adminId sidecar.Id) []*testTeamDeposited {
 	self.t.Helper()
-	deposits, err := self.streams.For(adminId).ReadDeposits(self.t.Context(), self.teamRecordId, depositorId)
+	deposits, err := sidecartest.ReadRecordDeposits(self.t.Context(), self.streams.For(adminId), self.teamRecordId, depositorId)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func (self *testTeamWorld) teamDeposits(depositorId sidecar.Id, adminId sidecar.
 			if err != nil {
 				self.t.Fatal(err)
 			}
-			body, err := sidecar.RecordOpen(header, entry.SealedBody, entry.Key, entry.Salt)
+			body, err := sidecartest.OpenRecordDeposited(header, entry)
 			if err != nil {
 				self.t.Fatal(err)
 			}

@@ -11,9 +11,10 @@
 //	          wait while pending erasures finish, and the first ERASE does not wait: the bodies go at once
 //	documents a message's documents are one a 1 MiB chunk of its extracted text (§11.14's D4). A message whose bytes
 //	          cannot outgrow one chunk under TextGrowthFactor is one document; a larger one is extracted as the index's
-//	          writer extracted it, which counts them; one that cannot be read, and a deposit not yet consumed, is listed
-//	          to the bound its size gives, at the version an ingest writes. Listing a doc_key the index holds nothing
-//	          under costs only the set's room
+//	          writer extracted it, which counts them, read into a blob and from there in blocks, never held whole
+//	          (R-EVS-14, owner decision 815); one that cannot be read, and a deposit not yet consumed, is listed to the
+//	          bound its size gives, at the version an ingest writes. Listing a doc_key the index holds nothing under
+//	          costs only the set's room
 //	note      the first ERASE's note carries each message's version and chunk count (mail_erase_note.go), so any
 //	          admin's device rebuilds the documents once the bodies are gone, and commits a CUT that waited
 //	journal   a device killed between its CUT and its first ERASE committed nothing a resume can read as mail's, so
@@ -179,16 +180,19 @@ func mailEraseIndexOver(args *indexEraserArgs, refKey []byte) (*mailEraseIndex, 
 }
 
 // How many chunk documents extractor 1 makes of the message at path, as the index's in-ref writer counts them: one
-// past the highest chunk it emits, a chunk D6 skips included.
-func mailIndexChunkCount(path string, content []byte, format *IndexFormatSettings) (uint32, error) {
+// past the highest chunk it emits, a chunk D6 skips included. content is read forward in blocks of
+// ExtractReadByteCount, as the index's build reads a message (evs_index_build.go), each stored chunk opened once, and
+// never held.
+func mailIndexChunkCount(path string, content BlobSource, format *IndexFormatSettings) (uint32, error) {
 	normalizer, err := indexNewNormalizer(indexLinkedTables())
 	if err != nil {
 		return 0, err
 	}
 	count := uint32(0)
+	byteCount := content.Size()
 	stream := indexExtractMailStream(&indexStreamArgs{
 		template:   &IndexDocument{Kind: IndexDocMail, Name: []byte(path), Version: 1},
-		byteCount:  uint64(len(content)),
+		byteCount:  uint64(byteCount),
 		normalizer: normalizer,
 		settings:   format,
 		emit: func(document *indexStreamDocument) error {
@@ -196,11 +200,10 @@ func mailIndexChunkCount(path string, content []byte, format *IndexFormatSetting
 			return nil
 		},
 	})
-	blockByteCount := max(format.ExtractReadByteCount, 1)
-	for offset := 0; offset < len(content); offset += blockByteCount {
-		if _, err := stream.Write(content[offset:min(len(content), offset+blockByteCount)]); err != nil {
-			return 0, err
-		}
+	reader := NewBlobReader(content)
+	defer reader.Close()
+	if _, err := io.CopyBuffer(stream, reader, make([]byte, max(format.ExtractReadByteCount, 1))); err != nil {
+		return 0, err
 	}
 	if err := stream.Close(); err != nil {
 		return 0, err
@@ -248,7 +251,7 @@ func (self *MailEraser) documentOf(ctx context.Context, index *mailEraseIndex, p
 		// no m/ file yet: the version an ingest's create writes, to the bound the deposit's size gives
 		return 1, mailIndexChunkBound(depositByteCount, growthFactor, index.format), nil
 	}
-	content, _, err := self.store.Read(ctx, path, self.settings.MessageMaxByteCount)
+	content, _, err := self.store.ReadBlob(ctx, path, int64(self.settings.MessageMaxByteCount))
 	switch {
 	case errors.Is(err, ErrMailStoreTooLarge), errors.Is(err, ErrEvsObjectMissing), errors.Is(err, ErrEvsSealInvalid),
 		errors.Is(err, ErrEvsErased), errors.Is(err, ErrEvsEntryRefused), errors.Is(err, ErrEvsPathAbsent):
@@ -257,7 +260,8 @@ func (self *MailEraser) documentOf(ctx context.Context, index *mailEraseIndex, p
 	case err != nil:
 		return 0, 0, err
 	}
-	bound := mailIndexChunkBound(uint64(len(content)), growthFactor, index.format)
+	defer content.Close()
+	bound := mailIndexChunkBound(uint64(content.Size()), growthFactor, index.format)
 	if bound <= 1 {
 		return version, 1, nil
 	}

@@ -31,9 +31,11 @@
 //	         ref, MovedAfter nil, at its first sync each UTC day, since a commit whose raise a crash lost shows only at
 //	         its ref's next commit
 //
-// Contents are held in memory a file at a time, a stream's entries being small; the reply's objects spill to the
-// sealed store past DeltaBaseMemoryByteCount (QD-641). evs sees no path: the writer rules on what a stream holds stay
-// the caller's (§16.11).
+// No file is held whole in RAM, nothing bounding a stream file (owner decision 815): each file's content is the blob its
+// reconstruction made, which the answer hands on uncopied, and the reply's objects and the files share the read's one
+// budget, past DeltaBaseMemoryByteCount in the sealed store (blob.go; QD-641), so an answer holds at most that in
+// memory however many files it gives; the caller closes each answer, which closes its files. evs sees no path: the
+// writer rules on what a stream holds stay the caller's (§16.11).
 //
 // On every leg but the ios_extension legs. Safe for concurrent use.
 
@@ -81,6 +83,13 @@ type EvsStreamVersions struct {
 	ByteCount int64
 }
 
+// Closes its files' contents. Safe to call again.
+func (self *EvsStreamVersions) Close() {
+	for _, version := range self.Versions {
+		version.close()
+	}
+}
+
 // One committed push of a stream.
 type EvsStreamVersion struct {
 	Version   uint64
@@ -97,10 +106,20 @@ type EvsStreamFileRead struct {
 	TokenPath  EvsTokenPath
 	EntryBytes []byte
 	Entry      *protocol.EvsEntryVersion
-	// Its content, nil when Erased.
-	Content []byte
+	// Its content, nil when Erased: the blob its reconstruction made and checked, in the read's one budget and past
+	// it in the sealed local store, never whole in RAM, closed with its answer (owner decision 815).
+	Content *Blob
 	// Every slot its chain's keys lie in was emptied by an ERASE (§11.12): the file reads as erased, nothing to open.
 	Erased bool
+}
+
+// Closes its files' contents.
+func (self *EvsStreamVersion) close() {
+	for _, file := range self.Files {
+		if file.Content != nil {
+			file.Content.Close()
+		}
+	}
 }
 
 // A slot object a push introduced.
@@ -193,6 +212,9 @@ func (self *EvsRepo) readStreamsOnce(ctx context.Context, request *protocol.EvsR
 	for i, group := range groups {
 		answer, err := self.streamVersions(ctx, group, asks[i], erasures)
 		if err != nil {
+			for _, answer := range answers {
+				answer.Close()
+			}
 			return nil, err
 		}
 		answers = append(answers, answer)
@@ -267,6 +289,7 @@ func (self *EvsRepo) streamVersions(ctx context.Context, group *evsStreamGroup, 
 	for _, statement := range walked {
 		version, err := self.streamVersion(ctx, result, group, statement, erasures)
 		if err != nil {
+			answer.Close()
 			return nil, err
 		}
 		answer.Versions = append(answer.Versions, version)
@@ -274,7 +297,8 @@ func (self *EvsRepo) streamVersions(ctx context.Context, group *evsStreamGroup, 
 	return answer, nil
 }
 
-// One verified statement's version: its payload from the record the reply carried, its files rebuilt.
+// One verified statement's version: its payload from the record the reply carried, its files rebuilt, each a blob of
+// the version's own, which a failure closes.
 func (self *EvsRepo) streamVersion(ctx context.Context, result *evsReadResult, group *evsStreamGroup, statement *EvsVerifiedStatement, erasures *evsErasedKeys) (*EvsStreamVersion, error) {
 	push := statement.Statement.Push
 	record, ok := group.record(push.GetPushId(), 0)
@@ -323,6 +347,13 @@ func (self *EvsRepo) streamVersion(ctx context.Context, result *evsReadResult, g
 		return nil, fmt.Errorf("%w: a record of type %d for a push of %d parts", ErrEvsEntryRefused, batchRecord.Type, push.GetPartCount())
 	}
 	version := &EvsStreamVersion{Version: statement.Version, Statement: statement, Payload: payload}
+	// the files rebuilt so far, closed where the version is not given
+	given := false
+	defer func() {
+		if !given {
+			version.close()
+		}
+	}()
 	reader := self.client.format2Reader()
 	for _, change := range payload.Changes {
 		if !change.WritesEntry() {
@@ -358,14 +389,9 @@ func (self *EvsRepo) streamVersion(ctx context.Context, result *evsReadResult, g
 			TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Statement: statement.Statement,
 			CommitVersion: statement.Version,
 		}
-		content, err := func() ([]byte, error) {
-			spill, _, _, err := self.reconstructContent(ctx, result, verified, nil)
-			if err != nil {
-				return nil, err
-			}
-			defer spill.close()
-			return io.ReadAll(spill.reader())
-		}()
+		// no limit holds a stream file: the blob its reconstruction made is its content, handed on uncopied and never
+		// read whole here (the file header)
+		content, _, _, err := self.reconstructContent(ctx, result, verified, nil)
 		if errors.Is(err, ErrEvsErased) {
 			// a key a committed ERASE destroyed, in a slot the reply did not carry, which the reconstruction read
 			version.Files = append(version.Files, &EvsStreamFileRead{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Erased: true})
@@ -391,6 +417,7 @@ func (self *EvsRepo) streamVersion(ctx context.Context, result *evsReadResult, g
 		}
 		version.Slots = append(version.Slots, &EvsStreamSlot{Id: slotId, Body: body})
 	}
+	given = true
 	return version, nil
 }
 
@@ -416,9 +443,9 @@ func evsStreamFileEmptied(objects *evsReadObjects, entry *protocol.EvsEntryVersi
 
 // A record the group carried, by its push id and number: 0 the push or seal record, else a part's.
 func (self *evsStreamGroup) record(pushId []byte, number uint64) ([]byte, bool) {
-	for key, spill := range self.objects.objects {
+	for key, blob := range self.objects.objects {
 		if key.kind == protocol.EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD && key.id == hex.EncodeToString(pushId) && key.number == number {
-			recordBytes, err := io.ReadAll(spill.reader())
+			recordBytes, err := io.ReadAll(blob.Reader())
 			return recordBytes, err == nil
 		}
 	}
@@ -442,6 +469,8 @@ func (self *EvsClient) postReadStreams(ctx context.Context, repoId Id, request *
 	}
 	defer response.Body.Close()
 	groups := []*evsStreamGroup{}
+	// the reply's objects, every group's, in one budget
+	budget := self.newBlobBudget()
 	fail := func(err error) ([]*evsStreamGroup, error) {
 		for _, group := range groups {
 			group.objects.close()
@@ -466,7 +495,7 @@ func (self *EvsClient) postReadStreams(ctx context.Context, repoId Id, request *
 			if len(reads) <= len(groups) || !bytes.Equal(head.GetRefId(), reads[len(groups)].RefId.Bytes()) {
 				return fail(fmt.Errorf("%w: a head of a stream not asked for, or out of order", ErrEvsReplyInvalid))
 			}
-			groups = append(groups, &evsStreamGroup{read: reads[len(groups)], head: head, objects: newEvsReadObjects(self)})
+			groups = append(groups, &evsStreamGroup{read: reads[len(groups)], head: head, objects: newEvsReadObjectsWithin(self, budget)})
 			continue
 		}
 		if len(groups) == 0 {
@@ -495,6 +524,12 @@ func (self *EvsClient) postReadStreams(ctx context.Context, repoId Id, request *
 	}
 	if !ended || len(groups) != len(reads) {
 		return fail(fmt.Errorf("%w: a streams reply short of its end", ErrEvsReplyInvalid))
+	}
+	// each group's last object's blob, its frames all read
+	for _, group := range groups {
+		if err := group.objects.finish(); err != nil {
+			return fail(err)
+		}
 	}
 	return groups, nil
 }

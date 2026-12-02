@@ -4,12 +4,18 @@
 //	push/<log_id>     the one plan outstanding for the log: its push id, its slot id or deposit id, the pin it
 //	                  declares, and each entry's place, a stream path and key index, or a seq for a deposit
 //	stream/<log_id>   the newest counter this writer's stream holds, which a commit raises
+//	ingested/<log_id>/<counter>
+//	                  an ingested entry past DepositByteCount, as deposited, which the log's plan names at that
+//	                  counter: written before the plan, removed once it settles, and one no plan names, a kill's
+//	                  leftover, at the writer's start or when the log next journals one
 //
 // A plan names this writer's own entries by seq, whose bytes and keys the chain's journal holds until the commit is
-// acknowledged, and carries an ingested entry whole, its bytes, key and salt (RECORD-M3-04), since the deposit it came
-// from is consumed only after. Push, slot and deposit ids are random per push statement (§11.6): a retry of the plan
-// keeps them, and a plan built again after a refusal draws new ones. A slot object holds one row a key, key || salt,
-// 64 B, at its key_index, 0 for the first entry of the push, so 64 rows wrapped at 104 B stay inside 8 KiB (§16.8).
+// acknowledged, and carries an ingested entry, its bytes, key and salt (RECORD-M3-04), since the deposit it came from
+// is consumed only after: whole, or, past DepositByteCount, by its file, its header's Signed beside it, so neither the
+// writer nor its plan holds such an entry whole, and its push takes it as a blob (owner decision 815). Push, slot and
+// deposit ids are random per push statement (§11.6): a retry of the plan keeps them, and a plan built again after a
+// refusal draws new ones. A slot object holds one row a key, key || salt, 64 B, at its key_index, 0 for the first entry
+// of the push, so 64 rows wrapped at 104 B stay inside 8 KiB (§16.8).
 //
 // The stream's counter, from 1, names each entry's path (record_route.go); in a stream that holds no ingested entry it
 // equals seq. A counter the file has lost, or one evs refused the paths of, is read back from the stream itself: the
@@ -35,12 +41,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The plan and counter files' format values.
+// The plan, counter and ingested entry files' format values.
 const (
-	recordPlanDirectory    = "push"
-	recordCounterDirectory = "stream"
-	recordPlanVersion      = 1
-	recordCounterVersion   = 1
+	recordPlanDirectory     = "push"
+	recordCounterDirectory  = "stream"
+	recordIngestedDirectory = "ingested"
+	recordPlanVersion       = 1
+	recordCounterVersion    = 1
 )
 
 // One push or deposit, planned for a log.
@@ -83,18 +90,29 @@ type recordPlanBody struct {
 	Path    string `json:"path"`
 }
 
-// An ingested entry as a plan carries it: its RecordEntry bytes as deposited, its key and salt, and the deposit.
+// An ingested entry as a plan carries it: its RecordEntry bytes as deposited, or past DepositByteCount the file that
+// holds them, with their size, SHA-256 and header's Signed; its key and salt; and the deposit.
 type recordPlanIngested struct {
-	Entry       []byte `json:"entry"`
-	Key         []byte `json:"key"`
-	Salt        []byte `json:"salt"`
-	DepositorId Id     `json:"depositor_id"`
-	DepositId   Id     `json:"deposit_id"`
+	Entry          []byte `json:"entry,omitempty"`
+	EntryFile      string `json:"entry_file,omitempty"`
+	EntryByteCount int64  `json:"entry_byte_count,omitempty"`
+	EntrySha256    []byte `json:"entry_sha256,omitempty"`
+	Signed         []byte `json:"signed,omitempty"`
+	Key            []byte `json:"key"`
+	Salt           []byte `json:"salt"`
+	DepositorId    Id     `json:"depositor_id"`
+	DepositId      Id     `json:"deposit_id"`
+	// an entry past DepositByteCount in the blob this process holds it in, the plan's until it settles; nil for one
+	// a plan read back after a restart names by its file alone
+	blob *Blob
 }
 
-// One entry an ingester hands the writer (RECORD-M3-04): verified, its body opened, its bytes as deposited.
+// One entry an ingester hands the writer (RECORD-M3-04): verified, its body opened, its bytes as deposited, or past
+// DepositByteCount a blob holding them and its header's Signed (owner decision 815).
 type recordIngestedEntry struct {
 	entry       []byte
+	blob        *Blob
+	signed      []byte
 	key         []byte
 	salt        []byte
 	header      *StoredRecordHeader
@@ -102,25 +120,132 @@ type recordIngestedEntry struct {
 	depositId   Id
 }
 
-// The waiting form of a planned ingested entry, parsed again, for a plan refused before it committed. False for one
-// that no longer parses, which the caller drops: its deposit is still unconsumed, so the next ingest takes it again.
-func (self *recordPlanIngested) entry() (*recordIngestedEntry, bool) {
-	signedBytes, _, err := recordEntrySplit(self.Entry)
-	if err != nil {
-		return nil, false
+// The header of a planned ingested entry, from its bytes or, journaled apart, its Signed.
+func (self *recordPlanIngested) header() (*StoredRecordHeader, error) {
+	signedBytes := self.Signed
+	if self.EntryFile == "" {
+		split, _, err := recordEntrySplit(self.Entry)
+		if err != nil {
+			return nil, err
+		}
+		signedBytes = split
 	}
 	header, _, err := recordSignedHeader(signedBytes)
+	return header, err
+}
+
+// The waiting form of a planned ingested entry, parsed again, for a plan refused before it committed: one journaled
+// apart takes the blob the plan held, or its file read back. False for one that no longer parses or reads, which the
+// caller drops: its deposit is still unconsumed, so the next ingest takes it again.
+func (self *recordWriter) waitingIngestedOf(planned *recordPlanIngested) (*recordIngestedEntry, bool) {
+	header, err := planned.header()
 	if err != nil {
 		return nil, false
 	}
-	return &recordIngestedEntry{
-		entry:       bytes.Clone(self.Entry),
-		key:         bytes.Clone(self.Key),
-		salt:        bytes.Clone(self.Salt),
+	waiting := &recordIngestedEntry{
+		key:         bytes.Clone(planned.Key),
+		salt:        bytes.Clone(planned.Salt),
 		header:      header,
-		depositorId: self.DepositorId,
-		depositId:   self.DepositId,
-	}, true
+		depositorId: planned.DepositorId,
+		depositId:   planned.DepositId,
+	}
+	if planned.EntryFile == "" {
+		waiting.entry = bytes.Clone(planned.Entry)
+		return waiting, true
+	}
+	waiting.signed = bytes.Clone(planned.Signed)
+	waiting.blob, planned.blob = planned.blob, nil
+	if waiting.blob == nil {
+		read, err := self.readIngestedEntry(planned, nil)
+		if err != nil {
+			return nil, false
+		}
+		waiting.blob = read
+	}
+	return waiting, true
+}
+
+// An ingested entry's file name: its stream counter in 20 decimal digits.
+func recordIngestedName(logId Id, counter uint64) string {
+	return fmt.Sprintf("%s/%s/%0*d", recordIngestedDirectory, recordChainIdText(logId), recordChainSeqDigitCount, counter)
+}
+
+// Journals each ingested entry plan holds in a blob in its own file, named by the plan at its counter, a chunk at a
+// time: first taking away any file a kill left under the log, since no plan of the log stands while one is built.
+func (self *recordWriter) journalIngestedEntries(plan *recordPushPlan) error {
+	if !slices.ContainsFunc(plan.Entries, func(planEntry *recordPlanEntry) bool {
+		return planEntry.Ingested != nil && planEntry.Ingested.blob != nil
+	}) {
+		return nil
+	}
+	if err := self.removeIngestedEntries(recordIngestedDirectory+"/"+recordChainIdText(plan.LogId)+"/", nil); err != nil {
+		return err
+	}
+	for _, planEntry := range plan.Entries {
+		planned := planEntry.Ingested
+		if planned == nil || planned.blob == nil {
+			continue
+		}
+		name := recordIngestedName(plan.LogId, planEntry.Counter)
+		writer, err := self.store.Create(name)
+		if err != nil {
+			return fmt.Errorf("record: an ingested entry: %w", err)
+		}
+		digest := sha256.New()
+		reader := planned.blob.Reader()
+		_, err = io.Copy(io.MultiWriter(writer, digest), reader)
+		reader.Close()
+		if err == nil {
+			err = writer.Commit()
+		}
+		writer.Close()
+		if err != nil {
+			return fmt.Errorf("record: an ingested entry: %w", err)
+		}
+		planned.EntryFile, planned.EntryByteCount, planned.EntrySha256 = name, planned.blob.Size(), digest.Sum(nil)
+	}
+	return nil
+}
+
+// A planned ingested entry's file read back into a blob under budget (nil a private one), which the caller closes,
+// held to the size and SHA-256 the plan names: ErrRecordChainCorrupt for one that is not.
+func (self *recordWriter) readIngestedEntry(planned *recordPlanIngested, budget *BlobBudget) (*Blob, error) {
+	return recordReadFileBlob(self.store, budget, &recordBodyFile{name: planned.EntryFile, byteCount: planned.EntryByteCount, sha256: planned.EntrySha256})
+}
+
+// Removes the ingested entry files under prefix whose names keep does not hold.
+func (self *recordWriter) removeIngestedEntries(prefix string, keep map[string]bool) error {
+	entries, err := self.store.List(prefix)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if keep[entry.Name] {
+			continue
+		}
+		if err := self.store.Remove(entry.Name); err != nil {
+			return fmt.Errorf("record: an ingested entry: %w", err)
+		}
+	}
+	return nil
+}
+
+// Takes away a settled plan's ingested entry files and closes the blobs it held them in: a file that stays is a
+// leftover the writer's start or the log's next journaling takes away, so a failure here holds nothing back.
+func (self *recordWriter) settleIngestedEntries(plan *recordPushPlan) {
+	for _, planEntry := range plan.Entries {
+		planned := planEntry.Ingested
+		if planned == nil || planned.EntryFile == "" {
+			continue
+		}
+		if err := self.store.Remove(planned.EntryFile); err != nil {
+			self.log.Warningf("[record]log %s kept an ingested entry's file: %s", plan.LogId, err)
+		}
+		if planned.blob != nil {
+			planned.blob.Close()
+			planned.blob = nil
+		}
+	}
 }
 
 // The plan's own seqs, ascending.
@@ -169,6 +294,14 @@ func (self *recordWriter) readPlans() ([]*recordPushPlan, error) {
 		plan := &recordPushPlan{}
 		if err := recordChainDecode(content, plan); err != nil || plan.Version != recordPlanVersion || recordPlanName(plan.LogId) != entry.Name {
 			return nil, fmt.Errorf("%w: plan %s", ErrRecordChainCorrupt, entry.Name)
+		}
+		// an ingested entry journaled apart is at its counter's name, of the size and hash it names
+		for _, planEntry := range plan.Entries {
+			planned := planEntry.Ingested
+			if planned != nil && planned.EntryFile != "" && (planned.EntryFile != recordIngestedName(plan.LogId, planEntry.Counter) ||
+				planned.EntryByteCount <= 0 || len(planned.EntrySha256) != sha256.Size || len(planned.Entry) != 0 || len(planned.Signed) == 0) {
+				return nil, fmt.Errorf("%w: plan %s names an ingested entry's file it may not", ErrRecordChainCorrupt, entry.Name)
+			}
 		}
 		plans = append(plans, plan)
 	}
@@ -397,6 +530,10 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 				Salt:        candidate.ingested.salt,
 				DepositorId: candidate.ingested.depositorId,
 				DepositId:   candidate.ingested.depositId,
+				blob:        candidate.ingested.blob,
+			}
+			if candidate.ingested.blob != nil {
+				planEntry.Ingested.Signed = candidate.ingested.signed
 			}
 		}
 		if !deposit {
@@ -436,6 +573,11 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 			}
 			plan.Bodies = append(plan.Bodies, &recordPlanBody{Seq: body.Seq, Counter: body.Counter, Path: path})
 		}
+	}
+	// an ingested entry past DepositByteCount in its own file, written before the plan that names it
+	if err := self.journalIngestedEntries(plan); err != nil {
+		self.restoreTaken(logId, taken, takenIngested)
+		return nil, err
 	}
 	content, err := json.Marshal(plan)
 	if err == nil {
@@ -602,6 +744,65 @@ func recordEntryReslot(entryBytes []byte, slotId *Id, keyIndex uint32) ([]byte, 
 		reslotted = protowire.AppendVarint(reslotted, uint64(keyIndex))
 	}
 	return reslotted, nil
+}
+
+// recordEntryReslot of an entry too large to hold whole, from its framing in source, or with apart its
+// recordEntrySplitApart: the entry a push sends written to a blob of store's under budget a field at a time, every other
+// byte as it came, and apart its sealed body, a view of source. The fields are refused as recordEntryFields.parse refuses them
+// (recordEntryPlacesOf), as ErrRecordDepositInvalid (owner decision 815).
+func recordEntryReslotSource(store SidecarStore, budget *BlobBudget, source BlobSource, slotId *Id, keyIndex uint32, apart bool) (*Blob, BlobSource, error) {
+	reader := NewBlobReader(source)
+	defer reader.Close()
+	wire := &recordWireReader{source: reader, window: make([]byte, recordWireWindowByteCount)}
+	places, err := recordEntryPlacesOf(wire, 0, source.Size())
+	if err != nil {
+		return nil, nil, err
+	}
+	writer := NewBlobWriter(store, budget)
+	defer writer.Abort()
+	err = wire.walk(0, source.Size(), false, func(field *recordWireField) error {
+		switch field.number {
+		case recordEntryKeySlotIdField, recordEntryKeyIndexField:
+			return nil
+		case recordEntrySealedBodyField, recordEntryBodyApartField:
+			if apart {
+				return nil
+			}
+		}
+		_, err := io.Copy(writer, io.NewSectionReader(reader, field.start, field.end-field.start))
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	tail := []byte{}
+	if slotId != nil {
+		tail = protowire.AppendTag(tail, recordEntryKeySlotIdField, protowire.BytesType)
+		tail = protowire.AppendBytes(tail, slotId[:])
+	}
+	if keyIndex != 0 {
+		tail = protowire.AppendTag(tail, recordEntryKeyIndexField, protowire.VarintType)
+		tail = protowire.AppendVarint(tail, uint64(keyIndex))
+	}
+	if apart {
+		tail = protowire.AppendTag(tail, recordEntryBodyApartField, protowire.VarintType)
+		tail = protowire.AppendVarint(tail, 1)
+	}
+	if _, err := writer.Write(tail); err != nil {
+		return nil, nil, err
+	}
+	entry, err := writer.Blob()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !apart {
+		return entry, nil, nil
+	}
+	body := BlobSection(source, 0, 0)
+	if places.sealedBody != nil {
+		body = BlobSection(source, places.sealedBody.value, places.sealedBody.byteCount())
+	}
+	return entry, body, nil
 }
 
 // The header a Signed's stored bytes carry, checked as ParseStoredRecordHeader checks it, and that Signed.

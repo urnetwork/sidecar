@@ -43,11 +43,14 @@
 package sidecar
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	cryptorand "crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -188,13 +191,17 @@ func (self *EvsClient) SetDropIndexHook(hook EvsDropIndexHook) {
 	drops.indexHook = hook
 }
 
-// Keeps a completed dry run for DropHistory to name, at most DropPreviewKeepCount, the oldest out first.
+// Keeps a completed dry run for DropHistory to name, at most DropPreviewKeepCount, the oldest out first, its lists on
+// disk taken with it.
 func (self *EvsClient) keepDropPreview(preview *EvsDropPreview) {
 	drops := self.dropClient()
 	drops.stateLock.Lock()
 	defer drops.stateLock.Unlock()
 	drops.previews = append(drops.previews, preview)
 	if keep := max(1, self.settings.DropPreviewKeepCount); keep < len(drops.previews) {
+		for _, dropped := range drops.previews[:len(drops.previews)-keep] {
+			dropped.close()
+		}
 		drops.previews = slices.Delete(drops.previews, 0, len(drops.previews)-keep)
 	}
 }
@@ -212,7 +219,7 @@ func (self *EvsClient) dropPreview(repoId Id, previewId []byte) *EvsDropPreview 
 	return nil
 }
 
-// Forgets a dry run whose drop committed.
+// Forgets a dry run whose drop committed, and its lists on disk.
 func (self *EvsClient) forgetDropPreview(preview *EvsDropPreview) {
 	drops := self.dropClient()
 	drops.stateLock.Lock()
@@ -220,6 +227,7 @@ func (self *EvsClient) forgetDropPreview(preview *EvsDropPreview) {
 	drops.previews = slices.DeleteFunc(drops.previews, func(kept *EvsDropPreview) bool {
 		return kept == preview
 	})
+	preview.close()
 }
 
 // Drops the history of the dry run's paths: see the file header.
@@ -454,14 +462,18 @@ func (self *EvsRepo) dropChangeless(ctx context.Context, refName []byte, spec *e
 }
 
 // A DROP push's own part, which buildPush adds to each statement it builds (evs_push.go): the body, drawn afresh for
-// the statement, and the lists, the same for every statement of one batch. Safe for concurrent use.
+// the statement, and the lists, the same for every statement of one batch, which stay on disk and go into the parts a
+// part's slice at a time (owner decision 815): the spec is the lists' source (EvsDropListsSource). Safe for
+// concurrent use.
 type evsDropSpec struct {
 	format *EvsFormatSettings
-	// a drop's lineages in body order, with their counts and listed_sha256, and their lists joined (section 10)
-	paths     []*protocol.EvsDropPath
-	lists     []byte
-	previewId []byte
-	now       bool
+	// a drop's lineages in body order, with their counts and listed_sha256, their lists on disk in the same order
+	// (section 10), and how many values those hold
+	paths       []*protocol.EvsDropPath
+	listed      []*EvsDropListed
+	listedCount int
+	previewId   []byte
+	now         bool
 	// a cancel's target: its drop id and ref version; nil for a drop
 	cancelsDropId  []byte
 	cancelsVersion uint64
@@ -477,14 +489,19 @@ func newEvsDropSpec(lineages []*EvsDropLineage, previewId []byte, now bool) (*ev
 		return nil, fmt.Errorf("%w: a drop of no path", ErrEvsDropPath)
 	}
 	paths := make([]*protocol.EvsDropPath, 0, len(lineages))
-	listed := make([][][]byte, 0, len(lineages))
+	listed := make([]*EvsDropListed, 0, len(lineages))
+	listedCount := 0
 	for _, lineage := range lineages {
-		paths = append(paths, proto.Clone(lineage.DropPath).(*protocol.EvsDropPath))
+		path := proto.Clone(lineage.DropPath).(*protocol.EvsDropPath)
+		// each list read again from disk as EvsBuildDropLists reads one, a value at a time (owner decision 815)
+		count, listedSha256, err := evsDropListedSha256(lineage.Listed)
+		if err != nil {
+			return nil, err
+		}
+		path.Count, path.ListedSha256 = count, listedSha256
+		paths = append(paths, path)
 		listed = append(listed, lineage.Listed)
-	}
-	lists, err := EvsBuildDropLists(paths, listed)
-	if err != nil {
-		return nil, err
+		listedCount += int(count)
 	}
 	for i, path := range paths {
 		if path.GetCount() != lineages[i].DropPath.GetCount() || !bytes.Equal(path.GetListedSha256(), lineages[i].DropPath.GetListedSha256()) {
@@ -493,9 +510,51 @@ func newEvsDropSpec(lineages []*EvsDropLineage, previewId []byte, now bool) (*ev
 		}
 	}
 	return &evsDropSpec{
-		format: DefaultEvsFormatSettings(), paths: paths, lists: lists, previewId: bytes.Clone(previewId), now: now,
-		pushIdBodies: map[Id]*protocol.EvsDropHistory{},
+		format: DefaultEvsFormatSettings(), paths: paths, listed: listed, listedCount: listedCount,
+		previewId: bytes.Clone(previewId), now: now, pushIdBodies: map[Id]*protocol.EvsDropHistory{},
 	}, nil
+}
+
+// A list on disk read from its start, held as EvsBuildDropLists holds one: whole values, each once and ascending, and
+// its count and listed_sha256.
+func evsDropListedSha256(listed *EvsDropListed) (uint32, []byte, error) {
+	digest := sha256.New()
+	reader, err := listed.Open()
+	if err != nil {
+		return 0, nil, err
+	}
+	defer reader.Close()
+	buffered := bufio.NewReaderSize(reader, 64*1024)
+	count := uint32(0)
+	var previous, value [sha256.Size]byte
+	for {
+		if _, err := io.ReadFull(buffered, value[:]); errors.Is(err, io.EOF) {
+			return count, digest.Sum(nil), nil
+		} else if errors.Is(err, io.ErrUnexpectedEOF) {
+			return 0, nil, fmt.Errorf("%w: a list that ends inside a value", ErrEvsDropList)
+		} else if err != nil {
+			return 0, nil, err
+		}
+		if 0 < count && previous == value {
+			return 0, nil, fmt.Errorf("%w: a version listed twice", ErrEvsDropList)
+		}
+		if 0 < count && bytes.Compare(previous[:], value[:]) > 0 {
+			return 0, nil, fmt.Errorf("%w: a list out of order", ErrEvsDropList)
+		}
+		previous = value
+		count += 1
+		digest.Write(value[:])
+	}
+}
+
+// The lists' length: 32 bytes a value (EvsDropListsSource).
+func (self *evsDropSpec) ByteCount() int64 {
+	return int64(self.listedCount) * sha256.Size
+}
+
+// The lists from their start, each lineage's in body order (EvsDropListsSource).
+func (self *evsDropSpec) Open() (io.ReadCloser, error) {
+	return newEvsDropListsReader(self.listed), nil
 }
 
 // The spec of a cancel of the drop dropId committed at version.
@@ -537,7 +596,7 @@ func (self *evsDropSpec) fill(push *EvsPushPlan) error {
 	}
 	push.DropBody = body
 	if self.cancelsDropId == nil {
-		push.DropLists = self.lists
+		push.DropListsSource = self
 	}
 	push.Flags |= uint32(protocol.EvsPushFlag_EVS_PUSH_DROP)
 	self.stateLock.Lock()
@@ -546,9 +605,19 @@ func (self *evsDropSpec) fill(push *EvsPushPlan) error {
 	return nil
 }
 
-// Holds a built DROP statement to §11.6's checks over its body and lists, as evs and readers will.
+// Holds a built DROP statement to §11.6's checks over its body and lists, as evs and readers will, the lists streamed
+// from disk.
 func (self *evsDropSpec) check(statement *EvsStatement, push *EvsPushPlan) error {
-	_, err := EvsCheckDropPayload(statement.Push, push.DropBody, [][]byte{push.DropLists})
+	if push.DropListsSource == nil {
+		_, err := EvsCheckDropPayload(statement.Push, push.DropBody, [][]byte{push.DropLists})
+		return err
+	}
+	lists, err := push.DropListsSource.Open()
+	if err != nil {
+		return err
+	}
+	defer lists.Close()
+	_, err = EvsCheckDropPayloadFrom(statement.Push, push.DropBody, lists)
 	return err
 }
 

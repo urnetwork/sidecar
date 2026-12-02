@@ -35,7 +35,9 @@
 //	write     Authentication-Results and Received go above the message (mail_ingest_headers.go), and m/ and the
 //	          message's i/ row go in one push (MailIndexWriter.Append), m/ created only while absent. The deposit id
 //	          is the message id and <yyyymm> the sealed receive time's, so racing readers write one path: a conflict
-//	          on m/ means another reader, or this one before a crash, wrote it, and the deposit is only consumed
+//	          on m/ means another reader, or this one before a crash, wrote it, and the deposit is only consumed.
+//	          The message is never held whole (R-EVS-14, owner decision 815): it is hashed and parsed where the
+//	          deposit's blob holds it, and m/ is written from the headers and that blob (mailStoreWrite.Source)
 //	index     where the repo's search index is on (§15.7's search index row; R-MAIL-17, D-MAIL-16, I-19; MAIL-M10-01),
 //	          that push carries the message's index delta too: the client's in-ref writer (evs_index_writer.go) sees
 //	          the push's plan, extracts m/ by indexExtractMail's rule and adds this device's head to it, so one head
@@ -622,7 +624,7 @@ func (self *MailIngestor) ingestRef(ctx context.Context, depositorId Id, pass *M
 	afterVersion := uint64(0)
 	var readErr error
 	for {
-		readErr = self.repo.ReadDeposits(ctx, depositorId, afterVersion, func(deposit *EvsDeposit, body io.Reader) error {
+		readErr = self.repo.ReadDeposits(ctx, depositorId, afterVersion, func(deposit *EvsDeposit, body BlobSource) error {
 			settled, err := self.ingestDeposit(ctx, depositorId, deposit, body, pass)
 			if err != nil {
 				return err
@@ -726,9 +728,9 @@ func mailFromAddress(from string) string {
 	return dnsAsciiLower(addresses[0].Address)
 }
 
-// One opened deposit: true once it is settled and may be consumed, false where it stands for a later pass or another
-// reader. An error is a failure to write, which stops the pass.
-func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, deposit *EvsDeposit, body io.Reader, pass *MailIngestPass) (bool, error) {
+// One opened deposit, its plaintext read at offsets in body: true once it is settled and may be consumed, false where
+// it stands for a later pass or another reader. An error is a failure to read or write, which stops the pass.
+func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, deposit *EvsDeposit, body BlobSource, pass *MailIngestPass) (bool, error) {
 	messageId := Id(deposit.EntryId)
 	if _, erased := self.erased.erased(messageId); erased {
 		pass.Erased += 1
@@ -758,26 +760,30 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 		pass.Pending += 1
 		return false, nil
 	}
-	plaintext, err := mailReadDeposit(body, self.settings.DepositMaxByteCount)
-	if errors.Is(err, ErrMailDepositTooLarge) {
+	messageByteCount, sealed, err := mailOpenDeposit(body, self.settings.DepositMaxByteCount, self.settings.TrailerMaxByteCount)
+	if errors.Is(err, ErrMailDepositTooLarge) || errors.Is(err, ErrMailDepositVersion) {
 		self.alarm(MailIngestAlarmUnread, depositorId, messageId)
 		return false, nil
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrMailDepositInvalid) {
 		return false, err
-	}
-	message, sealed, err := mailSplitDeposit(plaintext, self.settings.TrailerMaxByteCount)
-	if errors.Is(err, ErrMailDepositVersion) {
-		self.alarm(MailIngestAlarmUnread, depositorId, messageId)
-		return false, nil
 	}
 	if err != nil || len(sealed.GetRecipients()) == 0 || self.settings.RecipientMaxCount < len(sealed.GetRecipients()) {
 		self.alarm(MailIngestAlarmBadDeposit, depositorId, messageId)
 		pass.Refused += 1
 		return true, nil
 	}
-	messageSha256 := sha256.Sum256(message)
-	effective := self.effectiveDeposit(depositorId, deposit, sealed, messageSha256[:])
+	// the message where the deposit holds it, each pass over it a reader of its own
+	message := BlobSection(body, 0, messageByteCount)
+	hash := sha256.New()
+	hashReader := NewBlobReader(message)
+	_, err = io.Copy(hash, hashReader)
+	hashReader.Close()
+	if err != nil {
+		return false, err
+	}
+	messageSha256 := hash.Sum(nil)
+	effective := self.effectiveDeposit(depositorId, deposit, sealed, messageSha256)
 	pushTimeMillis := uint64(max(deposit.Time.UnixMilli(), 0))
 	receiveTimeMillis := MailDepositReceiveTime(effective, pushTimeMillis)
 	month := MailYearMonthOf(receiveTimeMillis)
@@ -786,7 +792,9 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 	if parseSettings == nil {
 		parseSettings = DefaultMailParseSettings()
 	}
-	parsed, err := MailParseMessage(bytes.NewReader(message), parseSettings)
+	parseReader := NewBlobReader(message)
+	parsed, err := MailParseMessage(parseReader, parseSettings)
+	parseReader.Close()
 	if err != nil {
 		return false, err
 	}
@@ -799,7 +807,7 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 	}
 	label := MailLabelDecide(&MailLabelInput{
 		Deposit:             effective,
-		MessageSha256:       messageSha256[:],
+		MessageSha256:       messageSha256,
 		FromDomain:          parsed.FromDomain,
 		Root:                self.root,
 		SignerMaySendAsFrom: signerMaySendAsFrom,
@@ -813,7 +821,7 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 		Id:             messageId,
 		Deposit:        effective,
 		PushTimeMillis: pushTimeMillis,
-		ByteCount:      uint64(len(message)),
+		ByteCount:      uint64(messageByteCount),
 		Parsed:         parsed,
 		TlsLabel:       label.Label,
 		TlsBasis:       label.Basis,
@@ -827,9 +835,7 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 		return true, nil
 	}
 	headers := MailIngestHeaders(effective, messageId, parsed.FromDomain)
-	content := make([]byte, 0, len(headers)+len(message))
-	content = append(content, headers...)
-	content = append(content, message...)
+	content := BlobConcat(bytes.NewReader(headers), message)
 	messagePath := MailMessagePath(month, messageId)
 
 	// Skip a deposit erased since it opened. The post-commit check below and the
@@ -843,7 +849,7 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 	}
 	testHookBarrier("mail.ingest.push.before", "")
 	// the m/ write's mark: where the search index is on, its rows of the message carry the outside bit (search's)
-	_, err = self.index.Append(ctx, entry, &mailStoreWrite{Path: messagePath, Content: content, Outside: MailEntryUntrusted(entry)})
+	_, err = self.index.Append(ctx, entry, &mailStoreWrite{Path: messagePath, Source: content, Outside: MailEntryUntrusted(entry)})
 	testHookBarrier("mail.ingest.push.after", "")
 	present := mailStoreConflictOn(err, messagePath)
 	if !present && err != nil {
@@ -869,7 +875,7 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 
 	ingested := &MailMessage{
 		RepoId: self.repoId, Id: messageId, Month: month, Entry: entry, Label: label, DepositorId: depositorId,
-		Untrusted: MailEntryUntrusted(entry), ByteCount: uint64(len(message)),
+		Untrusted: MailEntryUntrusted(entry), ByteCount: uint64(messageByteCount),
 		ReceiverDeposit: mailReceiverDeposit(effective), Sni: dnsAsciiLower(effective.GetIngress().GetSni()),
 	}
 	self.noteReach(effective, ingested)

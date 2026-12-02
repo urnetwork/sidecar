@@ -42,7 +42,7 @@ func TestEvsLocalReceiveRefusesABlobPastItsBound(t *testing.T) {
 	writer := newEvsTestTipWriter(t)
 	writer.publisher.writer.test.client.settings.ReceiveBlobMaxByteCount = 16
 	_, err := writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{
-		Path: "big.txt", Content: []byte(strings.Repeat("z", 17)), Message: "past the bound", AgentLabel: "agent one",
+		Path: "big.txt", Content: strings.NewReader(strings.Repeat("z", 17)), Message: "past the bound", AgentLabel: "agent one",
 	})
 	if !errors.Is(err, ErrEvsWriteInvalid) {
 		t.Fatalf("an evs_write past the bound: %v", err)

@@ -5,7 +5,9 @@
 // EVS_GIT_REF and is written through the local tier (§11.7). Write takes a versioning setting, "", "on" or "off"
 // (§18.5), which each plan decides the version's versioning from, and a removal of a directory lists the versionless
 // files below it (evs_write_versionless.go; EVS2-M10-16); outside §19.11's format2 gate every version is versioning 0
-// and "off" is ErrEvsFormatUnsupported.
+// and "off" is ErrEvsFormatUnsupported. A write's content, its plans' reads of the paths' previous versions and its
+// diffs share the write's one blob budget, EvsSettings.DeltaBaseMemoryByteCount, past which each goes to the sealed
+// local store, so a write holds about 1 MiB of blobs beside the delta encoder (owner decision 815).
 //
 // Each attempt: GkmClient.EnsureWritable first, so nothing is sealed to a generation a non-reader holds (§8.12); a
 // plan on a verified read (evs_plan.go), the first attempt's through evs's head cache, read again fresh when the
@@ -55,7 +57,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -72,6 +73,10 @@ type EvsWritePathsArgs struct {
 	// each push's sealed provenance carries: a version so marked reads untrusted (§11.6's Records). False for a write
 	// bound to no run.
 	Tainted bool
+
+	// the write's one blob budget, which its content, its plans' reads of the previous versions and its diffs share
+	// (owner decision 815): Write's, which its content's copy took first; nil for one writePathsPlanned makes
+	budget *BlobBudget
 }
 
 // What a committed WritePaths did.
@@ -99,23 +104,29 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 		// each plan decides the version's versioning from the setting, on its own read of the path
 		write.Options = &EvsWriteOptions{Versioning: args.Versioning}
 	}
+	// the write's one blob budget: its content, its previous version's read and its diff share it, so a write holds
+	// about 1 MiB of blobs beside the delta encoder (owner decision 815)
+	budget := self.client.newBlobBudget()
 	if !args.Remove {
 		if args.Content == nil || args.Size < 0 || EvsFileMaxByteCount < args.Size {
 			return nil, fmt.Errorf("%w: content of %d bytes", ErrEvsWriteInvalid, args.Size)
 		}
-		spill := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-		defer spill.close()
-		copied, err := io.Copy(spill, io.LimitReader(args.Content, args.Size+1))
+		// the content in a blob, held to its size, which a byte past it ends
+		content, err := CopyToBlob(self.client.args.Store, budget, args.Content, args.Size)
+		if errors.Is(err, ErrBlobTooLarge) {
+			return nil, fmt.Errorf("%w: content past its %d bytes", ErrEvsWriteInvalid, args.Size)
+		}
 		if err != nil {
 			return nil, err
 		}
-		if copied != args.Size {
-			return nil, fmt.Errorf("%w: content of %d bytes, not %d", ErrEvsWriteInvalid, copied, args.Size)
+		defer content.Close()
+		if content.Size() != args.Size {
+			return nil, fmt.Errorf("%w: content of %d bytes, not %d", ErrEvsWriteInvalid, content.Size(), args.Size)
 		}
-		write.Content = spill
+		write.Content = content
 	}
 	result, err := self.WritePaths(ctx, &EvsWritePathsArgs{
-		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
+		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted, budget: budget,
 	})
 	if err != nil {
 		return nil, err
@@ -164,6 +175,12 @@ func evsWrittenConflict(err error, writes []*EvsPathWrite, plan *EvsWritePlan) e
 
 // writePaths' attempts, with the plan whose push an error answers, nil when none was made.
 func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsArgs, extras *evsPushExtras) (*EvsWritePathsResult, *EvsWritePlan, error) {
+	if args.budget == nil {
+		// the write's one blob budget, which every attempt's plan, its reads and its diffs share (owner decision 815)
+		budgeted := *args
+		budgeted.budget = self.client.newBlobBudget()
+		args = &budgeted
+	}
 	refName := args.RefName
 	if refName == nil {
 		refName = EvsMainRefName
@@ -257,7 +274,7 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	}
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
-		Tainted: args.Tainted, AgentId: args.AgentId,
+		Tainted: args.Tainted, AgentId: args.AgentId, budget: args.budget,
 	}
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)
@@ -267,6 +284,8 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	if err != nil {
 		return nil, nil, err
 	}
+	// its diffs' blobs, which nothing reads once it is sealed
+	defer plan.closeContents()
 	for _, planned := range plan.Paths {
 		if creations[planned.Path] && planned.BaseEntryVersion != 0 {
 			return nil, plan, errEvsCreationStands

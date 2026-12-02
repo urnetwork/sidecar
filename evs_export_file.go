@@ -4,6 +4,10 @@
 // git's loose objects, with no git process, so what an export writes depends only on what it reads: no local time, map
 // order or locale reaches a byte, and two exporters of one history give equal oids.
 //
+// A blob is read back streamed (CopyBlob): inflated a piece at a time into the caller's writer, its header, size and
+// oid checked as ReadGitObject checks them, so a history diff's base over 1 MiB is never whole in memory (§11's evs
+// working set row; owner decision 814). ReadGitObject reads an object whole, for commits, trees and tags.
+//
 // A tree is rebuilt from a state, each path's raw names with its mode and blob oid, nested directories written
 // first; a file-mode ref's version becomes one commit (§11.7's export column): tree the state at that version, parent
 // the previous version's commit, author and committer the signer's client as <client_id>@ur.invalid with the push's
@@ -19,6 +23,7 @@
 package sidecar
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"context"
@@ -30,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -158,7 +164,8 @@ func (self *evsGitObjectWriter) Flush(ctx context.Context) error {
 	return nil
 }
 
-// A loose object's kind and bytes, its header and its hash checked: ErrEvsGitObjectMissing for one not written.
+// A loose object's kind and bytes, its header and its hash checked: ErrEvsGitObjectMissing for one not written. It
+// holds the object whole, so a blob's content is read through CopyBlob.
 func (self *evsGitObjectWriter) ReadGitObject(ctx context.Context, oid EvsGitOid) (string, []byte, error) {
 	hexOid := hex.EncodeToString(oid[:])
 	file, err := os.Open(filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:]))
@@ -184,6 +191,74 @@ func (self *evsGitObjectWriter) ReadGitObject(ctx context.Context, oid EvsGitOid
 		return "", nil, fmt.Errorf("%w: a loose object that is not its oid", ErrEvsExport)
 	}
 	return kind, content, nil
+}
+
+// Streams a loose blob's content to out as it inflates, answering its size (EvsGitBlobSource): its header parsed and
+// stripped, its kind held to a blob, and its size and oid, SHA-1 over header and content, checked as ReadGitObject
+// checks them once the last byte is read (owner decision 814). ErrEvsGitObjectMissing for one not written,
+// ErrEvsGitObjectInvalid for an object of another kind, ErrEvsExport for one that does not inflate or is not its oid,
+// and out's own error as it is; out may hold the bytes of an object that then fails its check, which the caller drops.
+func (self *evsGitObjectWriter) CopyBlob(ctx context.Context, oid EvsGitOid, out io.Writer) (int64, error) {
+	hexOid := hex.EncodeToString(oid[:])
+	file, err := os.Open(filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:]))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, ErrEvsGitObjectMissing
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	decompressor, err := zlib.NewReader(file)
+	if err != nil {
+		return 0, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
+	}
+	defer decompressor.Close()
+	inflated := bufio.NewReader(decompressor)
+	// `<kind> <size>` and a NUL, within the reader's buffer
+	header, err := inflated.ReadSlice(0)
+	switch {
+	case errors.Is(err, bufio.ErrBufferFull), err == io.EOF:
+		return 0, fmt.Errorf("%w: a loose object that is not its oid", ErrEvsExport)
+	case err != nil:
+		return 0, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
+	}
+	kind, sizeText, sized := strings.Cut(string(header[:len(header)-1]), " ")
+	size, err := strconv.ParseInt(sizeText, 10, 64)
+	if !sized || err != nil || strconv.FormatInt(size, 10) != sizeText {
+		return 0, fmt.Errorf("%w: a loose object that is not its oid", ErrEvsExport)
+	}
+	if kind != evsGitBlobKind {
+		return 0, fmt.Errorf("%w: a loose object that is no blob", ErrEvsGitObjectInvalid)
+	}
+	blobHash, err := newEvsGitBlobHash(size)
+	if err != nil {
+		return 0, fmt.Errorf("%w: a loose object that is not its oid", ErrEvsExport)
+	}
+	piece := make([]byte, 32*1024)
+	copied := int64(0)
+	for {
+		count, readErr := inflated.Read(piece)
+		if 0 < count {
+			// a byte past the header's size is refused before out sees it
+			if _, err := blobHash.Write(piece[:count]); err != nil {
+				return copied, fmt.Errorf("%w: a loose object that is not its oid", ErrEvsExport)
+			}
+			if _, err := out.Write(piece[:count]); err != nil {
+				return copied, err
+			}
+			copied += int64(count)
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return copied, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
+		}
+	}
+	if read, err := blobHash.Oid(); err != nil || read != oid {
+		return copied, fmt.Errorf("%w: a loose object that is not its oid", ErrEvsExport)
+	}
+	return copied, nil
 }
 
 // Whether an object is in the repository.

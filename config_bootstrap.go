@@ -194,7 +194,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 			if err != nil {
 				return nil, fmt.Errorf("config bootstrap: the starting policy: %w", err)
 			}
-			if head == nil || !bytes.Equal(head.File(ConfigHeadGenesisPath), signedGenesis) {
+			if head == nil || !head.fileIs(ConfigHeadGenesisPath, signedGenesis) {
 				return nil, errors.New("config bootstrap: the starting policy did not preserve Genesis")
 			}
 		}

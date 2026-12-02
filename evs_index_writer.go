@@ -282,7 +282,7 @@ func (self *indexWriterDocuments) enter(ctx context.Context, change *indexWriter
 			self.writer.args.log.Infof("[index]a replaced version did not read: the push goes unindexed")
 			return 0, false, nil
 		}
-		defer previous.close()
+		defer previous.Close()
 		extraction, err := self.extract(planned.Path, planned.BaseEntryVersion, previous, false)
 		if err != nil {
 			return 0, false, err
@@ -384,14 +384,12 @@ func (self *indexWriterDocuments) extract(path string, version uint64, content E
 	return extraction, nil
 }
 
-// The version a change replaces or removes, read in full into a spill the caller closes: evs's reader verifies it.
-func (self *indexWriterDocuments) readReplaced(ctx context.Context, planned *EvsPlannedPath) (*evsSpill, error) {
-	client := self.writer.args.client
-	spill := newEvsSpill(client.args.Store, client.settings.DeltaBaseMemoryByteCount)
+// The version a change replaces or removes, read in full into a blob the caller closes, in the plan's budget: evs's
+// reader verifies it.
+func (self *indexWriterDocuments) readReplaced(ctx context.Context, planned *EvsPlannedPath) (*Blob, error) {
 	refId := self.plan.RefId
-	if _, err := self.repo.ReadVersion(ctx, &EvsReadArgs{RefId: &refId, Path: planned.Path, Version: planned.BaseEntryVersion}, spill); err != nil {
-		spill.close()
-		return nil, err
-	}
-	return spill, nil
+	return writeBlob(self.writer.args.client.args.Store, self.plan.budget, func(writer *BlobWriter) error {
+		_, err := self.repo.ReadVersion(ctx, &EvsReadArgs{RefId: &refId, Path: planned.Path, Version: planned.BaseEntryVersion}, writer)
+		return err
+	})
 }

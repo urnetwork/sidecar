@@ -30,7 +30,8 @@
 //	         takes the path and everything below it. Across a path epoch every standing name is tokenized again in the
 //	         push's epoch, so a change is found by the token path its statement names
 //	files    each file standing at v is rebuilt from its entry as ReadHead rebuilds one: the receipt gate, its chain
-//	         of records, and its size and oid held to its sealed fields
+//	         of records, and its size and oid held to its sealed fields; then kept on disk, a blob of the evs client's
+//	         store, and read from there when the head's reader asks for it (owner decision 815)
 //
 // What it answers (ConfigHeadReader's contract):
 //
@@ -55,9 +56,17 @@
 // withholds that base: ReadConfigHead never judges by descent. It heals by starting again at a later base, as one that
 // fell behind api's retention point does, where ReadConfigHeadAtAnchor takes the head.
 //
-// The replay is kept in memory between reads, the tree at the last version read with the bytes of the files it read,
-// so a follower checking bases in order reads each push once and each file version once; a read of an older version
-// replays from the first. The newest heads answered are kept whole, so the base a device stands on is not read twice.
+// The replay is kept in memory between reads, the tree at the last version read with each file version it read, so a
+// follower checking bases in order reads each push once and each file version once; a read of an older version
+// replays from the first. The newest heads answered are kept, so the base a device stands on is not read twice.
+//
+// No file's bytes stay in memory (owner decision 815): a version read is streamed from its reconstruction's blob into a
+// blob of its own on a budget of none (blob.go), so every byte of it is in the sealed store, and hashed as it goes;
+// the replay and every head answered from it hold its size, its SHA-256 and that blob, sharing it, and no limit holds
+// a file's size but the head's own. The replay then lets go of the version's entry, which carries a small file's
+// sealed record inline. A head reads the blob when a caller asks for the file, and a read that fails marks the version:
+// the cache no longer answers the head, and the next read replays from the first push, the entry being gone. The blob
+// is closed, its chunks removed, once nothing holds the version.
 //
 // On desktop and mobile legs, and on the ios_extension leg since QD-973 (owner decision 491), where the forwarding
 // role's reader is built over it (bridge_forward_heads.go). Safe for concurrent use; one read replays at a time. Nothing here creates, derives or
@@ -96,11 +105,11 @@ type EvsConfigHeadSettings struct {
 	// The most files a head may hold before the read is withheld: 262,144, past a bridge ledger's 65,536 rule shards
 	// and a fold a day for a century. Non-positive withholds every head.
 	HeadMaxFileCount int
-	// The most bytes a head's files may hold together before the read is withheld, since a ConfigHead holds them in
-	// memory: 256 MiB. Non-positive withholds every head.
+	// The most bytes a head's files may hold together before the read is withheld, since the store keeps them and
+	// every compile of the head reads them: 256 MiB. Non-positive withholds every head.
 	HeadMaxByteCount int64
-	// The heads kept whole after they are answered, newest first out last: 2, the bases a ConfigClient keeps rows for,
-	// its current and previous. Non-positive keeps none.
+	// The heads kept after they are answered, newest first out last, their files on disk: 2, the bases a ConfigClient
+	// keeps rows for, its current and previous. Non-positive keeps none.
 	HeadCacheCount int
 }
 
@@ -127,16 +136,15 @@ type EvsConfigHeadReaderArgs struct {
 type evsConfigHeadPath struct {
 	names     [][]byte
 	directory bool
-	// a file's standing version, nil until a push writes it: its entry as its statement signed it, the statement,
-	// the ref version it committed at and the token path its statement names it by
+	// a file's standing version, nil until a push writes it and again once it is kept (file): its entry as its
+	// statement signed it, the statement, the ref version it committed at and the token path its statement names it by
 	entry         *protocol.EvsEntryVersion
 	entryBytes    []byte
 	statement     *EvsStatement
 	commitVersion uint64
 	tokenPath     EvsTokenPath
-	// the standing version's bytes, once read
-	content     []byte
-	contentRead bool
+	// the standing version as kept on disk once read, nil before (owner decision 815)
+	file *configHeadFile
 }
 
 // The main ref's tree as its pushes through version leave it.
@@ -247,6 +255,11 @@ func (self *EvsConfigHeadReader) cachedHead(configVersion uint64, chain [sha256.
 	defer self.stateLock.Unlock()
 	for i, cached := range self.cachedHeads {
 		if cached.version == configVersion && cached.chain == chain {
+			if cached.head.unreadable() {
+				// a file it keeps on disk did not read: read again rather than answer it
+				self.cachedHeads = slices.Delete(self.cachedHeads, i, i+1)
+				return nil
+			}
 			self.cachedHeads = append(slices.Delete(self.cachedHeads, i, i+1), cached)
 			return cached.head
 		}
@@ -348,8 +361,9 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 	}
 
 	replay := self.replay
-	// a replay of another ref, past the version asked, or past a pin a reseed lowered starts again
-	if replay == nil || replay.refId != refId || version < replay.version || (pinned && pin.Version < replay.version) {
+	// a replay of another ref, past the version asked, or past a pin a reseed lowered starts again, and so does one
+	// holding a file version whose blob did not read, whose entry it let go once the version was kept
+	if replay == nil || replay.refId != refId || version < replay.version || (pinned && pin.Version < replay.version) || replay.unreadable() {
 		replay = newEvsConfigHeadReplay(repo.repoId, refId)
 	}
 
@@ -491,7 +505,13 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 			return nil, unavailable("the pushes' records", err)
 		}
 		for _, statement := range batch {
-			if err := replay.apply(ctx, keys, statement, payloads[statement.Version]); err != nil {
+			err := replay.apply(ctx, keys, statement, payloads[statement.Version])
+			payloads[statement.Version].Close()
+			if err != nil {
+				// the batch's later pushes take their changes on disk with them
+				for _, content := range payloads {
+					content.Close()
+				}
 				return nil, unavailable(fmt.Sprintf("the push at version %d", statement.Version), err)
 			}
 			replay.version, replay.chain = statement.Version, statement.Chain
@@ -507,7 +527,11 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 		}
 		return nil, unavailable("the head's files", err)
 	}
-	return NewConfigHead(files)
+	head, err := newConfigHead(files, nil)
+	if err != nil && !errors.Is(err, ErrConfigHeadMalformed) {
+		return nil, unavailable("the head's files", err)
+	}
+	return head, err
 }
 
 // The anchor's judgment (QD-814; the file header's anchor row) of statements, the pushes after the trusted point
@@ -549,9 +573,17 @@ func (self *EvsConfigHeadReader) judgeAtAnchor(anchor ConfigHeadAnchor, refId Id
 // The checked payload of each push of batch that carries one, by its version: a one-part push's record read with the
 // others in one round, a push in parts by its own rounds. A PATH_EPOCH or DELETE push changes no path by a payload,
 // and has none here.
-func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVerifiedHead, batch []*EvsVerifiedStatement) (map[uint64]*EvsCheckedPayload, error) {
+func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVerifiedHead, batch []*EvsVerifiedStatement) (read map[uint64]*evsPushContent, err error) {
 	repo := self.repo
-	payloads := map[uint64]*EvsCheckedPayload{}
+	payloads := map[uint64]*evsPushContent{}
+	defer func() {
+		// a batch that fails takes the changes it read to disk with it
+		if err != nil {
+			for _, content := range payloads {
+				content.Close()
+			}
+		}
+	}()
 	request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version}
 	single := []*EvsVerifiedStatement{}
 	for _, statement := range batch {
@@ -559,11 +591,12 @@ func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVeri
 		switch {
 		case push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH|protocol.EvsPushFlag_EVS_PUSH_DELETE) != 0:
 		case push.GetPartCount() != 0:
-			payload, err := repo.pushContent(ctx, head, statement)
+			// its changes walked from disk as the replay applies them (owner decision 815)
+			content, err := repo.pushContentWalked(ctx, head, statement)
 			if err != nil {
 				return nil, err
 			}
-			payloads[statement.Version] = payload
+			payloads[statement.Version] = content
 		default:
 			request.Pushes = append(request.Pushes, &protocol.EvsReadPush{PushId: push.GetPushId(), Version: statement.Version})
 			single = append(single, statement)
@@ -580,9 +613,9 @@ func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVeri
 	for _, statement := range single {
 		pushIdHex := hex.EncodeToString(statement.Statement.Push.GetPushId())
 		var record []byte
-		for key, spill := range objects.objects {
+		for key, blob := range objects.objects {
 			if key.kind == protocol.EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD && key.id == pushIdHex && key.number == 0 {
-				record, err = io.ReadAll(spill.reader())
+				record, err = io.ReadAll(blob.Reader())
 				if err != nil {
 					return nil, err
 				}
@@ -605,9 +638,19 @@ func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVeri
 		if err != nil {
 			return nil, err
 		}
-		payloads[statement.Version] = payload
+		payloads[statement.Version] = &evsPushContent{Payload: payload}
 	}
 	return payloads, nil
+}
+
+// Whether a file version the tree holds has a blob that did not read.
+func (self *evsConfigHeadReplay) unreadable() bool {
+	for _, path := range self.paths {
+		if path.file != nil && path.file.failed.Load() {
+			return true
+		}
+	}
+	return false
 }
 
 // Takes the path at key and everything below it out of the tree; the root stays, emptied.
@@ -630,7 +673,7 @@ func (self *evsConfigHeadReplay) remove(key string) {
 
 // Applies one push of the ref, the next after the tree's version, with its checked payload: see the file header's
 // tree row. payload is nil for a PATH_EPOCH or DELETE push.
-func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, statement *EvsVerifiedStatement, payload *EvsCheckedPayload) error {
+func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, statement *EvsVerifiedStatement, payload *evsPushContent) error {
 	push := statement.Statement.Push
 	flags := push.GetFlags()
 	switch {
@@ -669,18 +712,18 @@ func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, s
 
 	// the token paths this push took out, which a later change of it may name again
 	removedTokenPaths := []EvsTokenPath{}
-	for _, change := range payload.Changes {
+	return payload.EachChange(func(change *EvsCheckedChange) error {
 		key, named := self.tokenPathKeys[string(change.TokenPath.Bytes())]
 		if !change.WritesEntry() {
 			if !named {
 				if !slices.ContainsFunc(removedTokenPaths, change.TokenPath.HasPrefix) {
 					return fmt.Errorf("%w: a removal of a path no directory's row names", ErrEvsEntryRefused)
 				}
-				continue
+				return nil
 			}
 			self.remove(key)
 			removedTokenPaths = append(removedTokenPaths, change.TokenPath)
-			continue
+			return nil
 		}
 		if !named {
 			return fmt.Errorf("%w: a path whose name no directory's row gives", ErrEvsEntryRefused)
@@ -735,21 +778,21 @@ func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, s
 			path.entry, path.entryBytes = entry, change.EntryVersion
 			path.statement, path.commitVersion = statement.Statement, statement.Version
 			path.tokenPath = slices.Clone(change.TokenPath)
-			path.content, path.contentRead = nil, false
+			path.file = nil
 		default:
 			return fmt.Errorf("%w: entry kind %d", ErrEvsEntryRefused, entry.GetKind())
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
-// The bytes of every file standing in the tree, by its path, each version read once and kept on the tree. A file a
-// directory's row names and no push wrote is not a head's. atAnchor reads them past the receipt gate, which asks a
-// state an anchor's reader does not hold yet: the repo is the config repo the anchor's genesis names, whose kind no
-// read receipt covers (§16.8's owner-bound kinds).
-func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, replay *evsConfigHeadReplay, atAnchor bool) (map[string][]byte, error) {
+// Every file standing in the tree, by its path, each version read once and kept on disk on the tree (keep), or read
+// again where a read of its blob failed. A file a directory's row names and no push wrote is not a head's. atAnchor
+// reads them past the receipt gate, which asks a state an anchor's reader does not hold yet: the repo is the config
+// repo the anchor's genesis names, whose kind no read receipt covers (§16.8's owner-bound kinds).
+func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, replay *evsConfigHeadReplay, atAnchor bool) (map[string]*configHeadFile, error) {
 	repo := self.repo
-	files := map[string][]byte{}
+	files := map[string]*configHeadFile{}
 	byteCount := int64(0)
 	for _, path := range replay.paths {
 		if path.directory {
@@ -760,43 +803,65 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 			parts[i] = string(name)
 		}
 		filePath := strings.Join(parts, "/")
-		if path.entry == nil {
+		if path.entry == nil && path.file == nil {
 			return nil, fmt.Errorf("%w: a path %q a directory names and no push wrote", ErrConfigHeadMalformed, filePath)
 		}
 		if self.settings.HeadMaxFileCount <= len(files) {
 			return nil, fmt.Errorf("a head of more than %d files", self.settings.HeadMaxFileCount)
 		}
-		if !path.contentRead {
-			content, err := func() ([]byte, error) {
+		if path.file != nil && path.file.failed.Load() && path.entry == nil {
+			// its blob failed since this read began, its entry let go: the next read replays from the first push
+			return nil, fmt.Errorf("the record of %q did not read", filePath)
+		}
+		if path.file == nil || path.file.failed.Load() {
+			file, err := func() (*configHeadFile, error) {
 				result := &evsReadResult{refId: head.RefId, head: head, keys: keys, objects: newEvsReadObjects(repo.client), receiptExempt: atAnchor}
 				defer result.objects.close()
 				verified := &EvsVerifiedPath{
 					TokenPath: path.tokenPath, EntryBytes: path.entryBytes, Entry: path.entry,
 					Statement: path.statement, CommitVersion: path.commitVersion,
 				}
-				spill, fields, _, err := repo.reconstructContent(ctx, result, verified, nil)
+				blob, fields, _, err := repo.reconstructContent(ctx, result, verified, nil)
 				if err != nil {
 					return nil, err
 				}
-				defer spill.close()
+				defer blob.Close()
 				if fields.GetMode() == EvsGitModeGitlink {
 					return nil, fmt.Errorf("%w: a gitlink at %q", ErrConfigHeadMalformed, filePath)
 				}
-				if self.settings.HeadMaxByteCount < byteCount+spill.Size() {
+				if self.settings.HeadMaxByteCount < byteCount+blob.Size() {
 					return nil, fmt.Errorf("a head of more than %d bytes", self.settings.HeadMaxByteCount)
 				}
-				return io.ReadAll(spill.reader())
+				return self.keep(blob)
 			}()
 			if err != nil {
 				return nil, err
 			}
-			path.content, path.contentRead = content, true
+			// the version is its blob's now: its entry, which carries a file of up to EvsInlineMaxByteCount sealed
+			// inline, and its push's payload it slices are let go (owner decision 815)
+			path.file = file
+			path.entry, path.entryBytes, path.statement, path.tokenPath = nil, nil, nil, nil
 		}
-		byteCount += int64(len(path.content))
+		byteCount += path.file.size
 		if self.settings.HeadMaxByteCount < byteCount {
 			return nil, fmt.Errorf("a head of more than %d bytes", self.settings.HeadMaxByteCount)
 		}
-		files[filePath] = path.content
+		files[filePath] = path.file
 	}
 	return files, nil
+}
+
+// A file version moved out of its reconstruction's blob, which shares the read's budget, into a blob of its own on a
+// budget of none, so every byte goes to the sealed store, hashed as it goes: what the replay and its heads hold of the
+// version is that blob, its size and its SHA-256, never its bytes (owner decision 815), and no limit holds it but the
+// head's own.
+func (self *EvsConfigHeadReader) keep(content *Blob) (*configHeadFile, error) {
+	reader := content.Reader()
+	defer reader.Close()
+	digest := sha256.New()
+	blob, err := CopyToBlob(self.repo.client.args.Store, NewBlobBudget(0), io.TeeReader(reader, digest), -1)
+	if err != nil {
+		return nil, err
+	}
+	return newConfigHeadBlobFile(blob, [sha256.Size]byte(digest.Sum(nil))), nil
 }

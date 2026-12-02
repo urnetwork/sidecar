@@ -268,7 +268,11 @@ func configCompileTeamScopes(head *ConfigHead, settings *protocol.ServiceSetting
 		}
 		if tags == nil {
 			tags = map[string]bool{}
-			if data := head.File(ConfigHeadTagsPath); data != nil {
+			data, err := head.fileBytes(ConfigHeadTagsPath)
+			if err != nil {
+				return nil, err
+			}
+			if data != nil {
 				table := &protocol.ConfigAtomTable{}
 				if err := proto.Unmarshal(data, table); err != nil {
 					return nil, fmt.Errorf("%w: the head's tags file", ErrConfigHeadMalformed)

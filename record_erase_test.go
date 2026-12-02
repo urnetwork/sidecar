@@ -173,7 +173,7 @@ func TestRecordEraserErasesAnEntryEverywhere(t *testing.T) {
 	if stored[deposited.EntryId] != nil {
 		t.Fatal("the deposited entry was written after its erasure")
 	}
-	deposits, err := world.streams.For(eraser.sidecarId).ReadDeposits(ctx, world.vaultId, depositor.sidecarId)
+	deposits, err := sidecartest.ReadRecordDeposits(ctx, world.streams.For(eraser.sidecarId), world.vaultId, depositor.sidecarId)
 	if err != nil || len(deposits) != 0 {
 		t.Fatalf("%d deposits stand after the erasure: %v", len(deposits), err)
 	}

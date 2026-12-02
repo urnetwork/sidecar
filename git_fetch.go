@@ -12,6 +12,8 @@
 //	defer    a sparse worktree defers every blob, its locator kept in the promisor table (git_promisor.go), so trees and
 //	         commits are built from the changes' modes and oids and only the paths checked out are fetched; a full one
 //	         fetches every blob, so stock git opens it
+//	memory   a history diff applies to its base copied from the store into a Blob (GitObjectStore.CopyBlob), never
+//	         whole in memory, a read's blobs in one budget (R-EVS-14, §11.15's working set row; owner decision 815)
 //	taint    each push the fetch takes objects from, sources and overlay bases included, is judged by its sealed
 //	         provenance before any of its objects is written: a tainted run, an import, a refused agent signature, no
 //	         provenance this reader can read, another member, or a tagged sidecar (from M14 the member's own enclave

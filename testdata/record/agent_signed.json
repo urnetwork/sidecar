@@ -1,0 +1,44 @@
+{
+  "comment": "RecordEntry versions 2 and 3's agent signatures (RECORD.md section 5.3's agent key row; D-RECORD-17; owner decision 815's follow-up 17). The agent's subkey is Ed25519 from agent_seed, key_id its public key's SHA-256. Version 2 signs \"urnetwork-sidecar-v1/record-agent\" || 0x00 || log_id || entry_id || body; version 3 signs \"urnetwork-sidecar-v1/record-agent-hash\" || 0x00 || log_id || entry_id || SHA-256(body), v3_message being log_id || entry_id || body_sha256. Each signed body's SHA-256 is that of AgentSignedBody{body, agent_id, key_id, signature} as proto.Marshal writes it deterministically, with no agent_cert. v2_signature_over_hash is version 2's signature over a 32-byte body equal to body_sha256, whose message is v3_message's bytes: the tags alone keep the versions apart, so v3_signature does not verify as version 2 over that body and v2_signature_over_hash does not verify as version 3 over body. A body given as body_pattern is the pattern repeated to body_byte_count bytes. Ed25519 signs deterministically, so the bytes follow from the inputs, and every leg must compute them. go test -run TestRecordAgentSignedVectors -update-record-agent-vectors rewrites this file.",
+  "agent_seed": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+  "agent_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "key_id": "790901b82a89fe505b5f98e2b7bf28e3a74f9a40f1a561c9d353f85f61cc36a2",
+  "log_id": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+  "entry_id": "45454545454545454545454545454545",
+  "vectors": [
+    {
+      "name": "short",
+      "body": "616e206167656e742773206e6f7465",
+      "body_sha256": "056cabee2251b6590cb169763f7c220744524f39e8e3a8439139b625ef3b54b5",
+      "v2_signature": "b7e6c70708f709b92c87c29d6cfd3c9426b2d2ec724131938e655a814a54cea8e36dc3e598782c2cac2dfd97e947d4ca9488245fff76247c175e76fe377eca05",
+      "v2_signed_body_sha256": "34e7f856f22b422d479a6038d9ac76f1571a8c2df5817f699d5f79b898d8e67f",
+      "v3_message": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c45454545454545454545454545454545056cabee2251b6590cb169763f7c220744524f39e8e3a8439139b625ef3b54b5",
+      "v3_signature": "62cf20bce78cf5d20d747fadde6406c192be936739eac8e7b5643d8728bb6b7e747f8a76eaf67fab9e4105ed87ac2a6ef89e917886c4b6dfd7da7c85b71aef03",
+      "v3_signed_body_sha256": "80e6bf3bde9b58d5efcaa554e6b3923697c564c2baf7762ca81e854413a5513f",
+      "v2_signature_over_hash": "c3f3cfe08f5d6211cd3015c30e3864c337f68c6524841a6285be5d31163e316c14f371dc869d15e4ec644e934aa4468a2aaae5611f0fedab7ed0a5ca8d26650d"
+    },
+    {
+      "name": "empty",
+      "body": "",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "v2_signature": "04d3b084d276dfdd3fa499a45ca8f0bdb2f2d8478c54da3536a09dc124f83fd11a99cbe4725bc02d69d3241dcd27ade279c006fb7da68e302ca7ed7e8df50c0a",
+      "v2_signed_body_sha256": "1cfe488b199d187eec022e8b6e91ce94e0440cac90020d00e6cb2c9b33e64b8f",
+      "v3_message": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c45454545454545454545454545454545e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "v3_signature": "3c716bb4c7a19bbecd1a5fe8e9354f83fdcd8b42e0a8f39ceb391478f2c74fc7f04b07b17a2f37e7b74796ff0735bc694543401f650455793864d6d42021c40a",
+      "v3_signed_body_sha256": "c7d39f2874a3d514f8fa2bb3ae0490053c107dbdc31686eaa614796ba6b88469",
+      "v2_signature_over_hash": "212bede8858dbbf27bad12b6777675d32bb4a0aaea8ea650b8955753f300b55ddd166fe6f525039f30844078d7f7bc6a58dd19f7311ffb5261e0606cd0a00606"
+    },
+    {
+      "name": "chunked",
+      "body_pattern": "a piece of a part ",
+      "body_byte_count": 200000,
+      "body_sha256": "f43641c6f162119294ce01948f86e9e7523b4f92d34714bcf5f4a87f6266678a",
+      "v2_signature": "e716c7908dd40017f6869f62b40cbad0405c8af4b6e9efea7c011c67e3296a03608038473d227fe68b4e42737a85daf3391d916154a52ab56d8b7e9f47a19306",
+      "v2_signed_body_sha256": "9be8d535ca606fedafd9bb2239adf0ab37bd01393aceefb9037b216a0c919eca",
+      "v3_message": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c45454545454545454545454545454545f43641c6f162119294ce01948f86e9e7523b4f92d34714bcf5f4a87f6266678a",
+      "v3_signature": "bf73a254e6cb3078cf9fd4938775e8a9ecd36515612b2dfbcabbf958be0b427193b4f21cdecb6709931ee7df9d260609515d244e7a44f73f1521f2df1bb80504",
+      "v3_signed_body_sha256": "54e631dff0f64adae7d4da2e2b5a8d60f8cd455450555ca0f5a497d7b8c7fdc0",
+      "v2_signature_over_hash": "5f0ecec4b5bb7e775796b0adfe481615e8ac321a9d37631b2c5f47cf71b80f84ac9382b6712813d9d00759973f12cb7c9b819ad6b2483ecc9d56b162a708fc04"
+    }
+  ]
+}

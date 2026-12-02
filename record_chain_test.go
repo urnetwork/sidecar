@@ -265,7 +265,7 @@ func testChainPush(t *testing.T, streams sidecar.RecordStreams, writerId sidecar
 	push := &sidecar.RecordStreamPush{PushId: sidecar.NewId(), WriterSidecarId: writerId, SlotId: sidecar.NewId()}
 	for index, entry := range entries {
 		push.SlotRows = append(push.SlotRows, &sidecar.RecordSlotRow{KeyIndex: uint32(index), Row: bytes.Repeat([]byte{0x5a}, 64)})
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: fmt.Sprintf("e/0/0/%d", sidecar.NewId()), Entry: entry})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: fmt.Sprintf("e/0/0/%d", sidecar.NewId()), Entry: sidecar.BlobOf(entry)})
 	}
 	if _, err := streams.Append(context.Background(), logId, push); err != nil {
 		t.Fatal(err)

@@ -46,8 +46,10 @@
 // catches up at each sync from the version it stands at, so a rule set this device could not read yet holds only the
 // judging back, never the copy.
 //
-// Bulk state stays on disk (QD-641): objects stream from evs's reply spills into the sealed store, and the state file
-// names at most MissingNameCount missing objects, counting the rest. Format 2's newest-version rule and executed drops
+// Bulk state stays on disk (QD-641): objects stream from evs's reply blobs into the sealed store, and the state file
+// names at most MissingNameCount missing objects, counting the rest. A push's records and a map's parts wait in a blob
+// until they check, and the checks, the hash check's too, read a record, a segment or a part at a time, so no push's
+// parts, segment or map is whole in memory (owner decision 815). Format 2's newest-version rule and executed drops
 // are evs_mirror_format2.go's (EVS2-M10-13), on a client whose format-2 reader is installed; one of format 1 alone
 // refuses a format-2 repo. Safe for concurrent use: one sync or check runs at a time per mirror.
 
@@ -620,18 +622,26 @@ func (self *evsMirrorRun) judgeRef(ctx context.Context, summary *protocol.EvsHea
 		if err != nil {
 			return fmt.Errorf("%w: a held statement's push id", ErrEvsMirrorRecordInvalid)
 		}
-		records := make([][]byte, statement.Push.GetPartCount()+1)
+		// a record at a time (owner decision 815)
+		check := newEvsMirrorRecordCheck(statement, int(statement.Push.GetPartCount())+1, false)
 		whole := true
-		for part := range records {
-			if records[part], err = self.heldBytes(EvsMirrorRecordKey(pushId, uint32(part))); err != nil {
+		for part := uint32(0); part <= statement.Push.GetPartCount(); part += 1 {
+			recordBytes, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
+			if err != nil {
 				return err
 			}
-			whole = whole && records[part] != nil
+			if recordBytes == nil {
+				whole = false
+				continue
+			}
+			if whole {
+				check.add(recordBytes)
+			}
 		}
 		if !whole {
 			break
 		}
-		payload, err := evsMirrorCheckRecords(statement, records)
+		payload, err := check.finish()
 		if errors.Is(err, ErrEvsFormatUnsupported) {
 			// a format-2 batch record, which this mirror does not read yet (EVS2-M10-13): judged when it does
 			break
@@ -740,8 +750,10 @@ func (self *evsMirrorRun) noteGeneration(ctx context.Context, generation uint64)
 }
 
 // The push's records, read from evs and held to the statement: part 0, and for a push in parts its seal and each part,
-// then its payload checked whole. A record evs serves that holds another statement fails the sync; one it does not
-// serve is named missing.
+// then its payload checked as its stored seal is. They go a record at a time in part order through the checks
+// (evsMirrorRecordCheck), those evs served staged on disk meanwhile, and into the mirror only once the push checks
+// whole, so no more than a round's reply and one record is held (owner decision 815). A record evs serves that holds
+// another statement fails the sync; one it does not serve is named missing, and its push checked no further.
 func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, bool, error) {
 	mirror := self.mirror
 	push := statement.Statement.Push
@@ -750,72 +762,111 @@ func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHe
 		return nil, false, fmt.Errorf("%w: a push id", ErrEvsReplyInvalid)
 	}
 	partCount := push.GetPartCount()
-	records := make([][]byte, partCount+1)
+	check := newEvsMirrorRecordCheck(statement.Statement, int(partCount)+1, mirror.client.format2Reader() != nil)
+	// the rounds' replies and the records staged share one budget (owner decision 815)
+	budget := mirror.client.newBlobBudget()
+	staging := NewBlobWriter(mirror.client.args.Store, budget)
+	defer staging.Abort()
+	// where each record evs served is staged, by part
+	stagedAt := map[uint32][2]int64{}
+	stagedByteCount := int64(0)
 	whole := true
 	for start := uint32(0); start <= partCount; start += uint32(mirror.settings.ReadObjectCount) {
 		end := min(partCount, start+uint32(mirror.settings.ReadObjectCount)-1)
-		parts := []uint32{}
+		held := map[uint32]bool{}
+		request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version}
 		for part := start; part <= end; part += 1 {
-			key := EvsMirrorRecordKey(pushId, part)
-			held, err := self.heldBytes(key)
+			has, err := mirror.store.Has(EvsMirrorRecordKey(pushId, part))
 			if err != nil {
 				return nil, false, err
 			}
-			if held != nil {
-				records[part] = held
+			if has {
+				held[part] = true
 				continue
 			}
-			parts = append(parts, part)
-		}
-		if len(parts) == 0 {
-			continue
-		}
-		request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version}
-		for _, part := range parts {
 			request.Pushes = append(request.Pushes, &protocol.EvsReadPush{PushId: pushId.Bytes(), Version: statement.Version, Part: part})
 		}
 		if err := func() error {
-			_, objects, err := mirror.client.postRead(ctx, mirror.repoId, request)
-			if err != nil {
-				return err
-			}
-			defer objects.close()
-			for key, spill := range objects.objects {
-				if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD || key.id != hex.EncodeToString(pushId.Bytes()) || uint64(partCount) < key.number {
-					continue
-				}
-				recordBytes, err := io.ReadAll(spill.reader())
-				if err != nil {
+			var objects *evsReadObjects
+			if 0 < len(request.Pushes) {
+				if _, objects, err = mirror.client.postReadWithin(ctx, mirror.repoId, request, budget); err != nil {
 					return err
 				}
-				records[key.number] = recordBytes
+				defer objects.close()
+			}
+			for part := start; part <= end; part += 1 {
+				key := EvsMirrorRecordKey(pushId, part)
+				var recordBytes []byte
+				if held[part] {
+					if recordBytes, err = self.heldBytes(key); err != nil {
+						return err
+					}
+				} else if blob := evsMirrorServedRecord(objects, pushId, part); blob != nil {
+					if recordBytes, err = evsBlobBytes(blob); err != nil {
+						return err
+					}
+					if whole {
+						stagedAt[part] = [2]int64{stagedByteCount, int64(len(recordBytes))}
+						if _, err := staging.Write(recordBytes); err != nil {
+							return err
+						}
+						stagedByteCount += int64(len(recordBytes))
+					}
+				}
+				if recordBytes == nil {
+					name, _ := key.Name()
+					self.missing.add(&EvsMirrorMissing{Family: EvsMirrorRecords, Name: name, RefId: head.RefId, Version: statement.Version})
+					whole = false
+					continue
+				}
+				if whole {
+					check.add(recordBytes)
+				}
 			}
 			return nil
 		}(); err != nil {
 			return nil, false, err
 		}
-		for _, part := range parts {
-			if records[part] == nil {
-				name, _ := EvsMirrorRecordKey(pushId, part).Name()
-				self.missing.add(&EvsMirrorMissing{Family: EvsMirrorRecords, Name: name, RefId: head.RefId, Version: statement.Version})
-				whole = false
-			}
-		}
 	}
 	if !whole {
 		return nil, false, nil
 	}
-	checked, err := evsMirrorCheckRecordsOf(statement.Statement, records, mirror.client.format2Reader() != nil)
+	checked, err := check.finish()
 	if err != nil {
 		return nil, false, err
 	}
-	for part, recordBytes := range records {
-		if err := mirror.store.Put(EvsMirrorRecordKey(pushId, uint32(part)), bytes.NewReader(recordBytes)); err != nil {
-			return nil, false, err
+	staged, err := staging.Blob()
+	if err != nil {
+		return nil, false, err
+	}
+	defer staged.Close()
+	for part := uint32(0); part <= partCount; part += 1 {
+		// a record held already is the one put before
+		if at, ok := stagedAt[part]; ok {
+			if err := mirror.store.Put(EvsMirrorRecordKey(pushId, part), NewBlobReader(BlobSection(staged, at[0], at[1]))); err != nil {
+				return nil, false, err
+			}
 		}
 		self.result.ObjectCount += 1
 	}
 	return checked, true, nil
+}
+
+// The blob of the record of pushId's part a reply carried, nil for none: the one evs sent from its start, else any.
+func evsMirrorServedRecord(objects *evsReadObjects, pushId Id, part uint32) *Blob {
+	if objects == nil {
+		return nil
+	}
+	id := hex.EncodeToString(pushId.Bytes())
+	if blob, ok := objects.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD, id: id, number: uint64(part)}]; ok {
+		return blob
+	}
+	for key, blob := range objects.objects {
+		if key.kind == protocol.EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD && key.id == id && key.number == uint64(part) {
+			return blob
+		}
+	}
+	return nil
 }
 
 // A push's records held to its statement: part 0 a push or reseed record holding the statement and its payload, or
@@ -829,66 +880,135 @@ func evsMirrorCheckRecords(statement *EvsStatement, records [][]byte) (*EvsCheck
 // evsMirrorCheckRecords of either format: with format2, a format-2 record, its staged tail matched to the push's staged
 // segments, and a format-2 payload as stored (EvsCheckStoredPayload).
 func evsMirrorCheckRecordsOf(statement *EvsStatement, records [][]byte, format2 bool) (*EvsCheckedPayload, error) {
-	parse := func(recordBytes []byte) (*EvsBatchRecord, *EvsBatchRecordTail, error) {
-		if format2 {
-			return ParseEvsBatchRecordFormat2(recordBytes)
-		}
-		record, err := ParseEvsBatchRecord(recordBytes)
-		return record, nil, err
+	check := newEvsMirrorRecordCheck(statement, len(records), format2)
+	for _, recordBytes := range records {
+		check.add(recordBytes)
 	}
-	first, tail, err := parse(records[0])
+	return check.finish()
+}
+
+// evsMirrorCheckRecordsOf's checks over a push's records as they are read, one at a time in part order, so a reader of
+// the mirror holds one record and what the joined payload keeps, never a push's parts together (owner decision 815):
+// part 0 a one-part push's record, checked as it comes, or a seal record, and then each part record's part through
+// the stored seal's checks (evsSealChecker). What fails answers at finish, once the caller has read every record, as
+// the whole check answers it: the first record in part order that is not its statement's, then the seal's own
+// failure. Each record's SHA-256 is kept, for a caller that sends what was checked. Not safe for concurrent use.
+type evsMirrorRecordCheck struct {
+	statement   *EvsStatement
+	format2     bool
+	recordCount int
+	added       int
+	sha256s     [][sha256.Size]byte
+	// a one-part push's payload; a push in parts' seal, once its record checks
+	checked   *EvsCheckedPayload
+	seal      *evsSealChecker
+	recordErr error
+	sealErr   error
+}
+
+// The checks over a push's recordCount records, part 0 first.
+func newEvsMirrorRecordCheck(statement *EvsStatement, recordCount int, format2 bool) *evsMirrorRecordCheck {
+	return &evsMirrorRecordCheck{statement: statement, format2: format2, recordCount: recordCount}
+}
+
+// A record of the reader's format.
+func (self *evsMirrorRecordCheck) parse(recordBytes []byte) (*EvsBatchRecord, *EvsBatchRecordTail, error) {
+	if self.format2 {
+		return ParseEvsBatchRecordFormat2(recordBytes)
+	}
+	record, err := ParseEvsBatchRecord(recordBytes)
+	return record, nil, err
+}
+
+// The next record, in part order.
+func (self *evsMirrorRecordCheck) add(recordBytes []byte) {
+	index := self.added
+	self.added += 1
+	self.sha256s = append(self.sha256s, sha256.Sum256(recordBytes))
+	if self.recordErr != nil {
+		return
+	}
+	record, tail, err := self.parse(recordBytes)
+	if index == 0 {
+		if err != nil {
+			self.recordErr = fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
+			return
+		}
+		if self.recordCount == 1 {
+			self.checked, self.recordErr = evsMirrorCheckOnePart(self.statement, record, tail, self.format2)
+			return
+		}
+		if record.Type != protocol.EvsBatchRecordType_EVS_BATCH_SEAL {
+			self.recordErr = fmt.Errorf("%w: a sealed push's part 0 of type %d", ErrEvsMirrorRecordInvalid, record.Type)
+			return
+		}
+		statementBytes, _, err := ParseEvsSealRecordBody(record.Body)
+		if err != nil || !bytes.Equal(statementBytes, self.statement.Bytes) {
+			self.recordErr = ErrEvsMirrorRecordInvalid
+			return
+		}
+		self.seal, self.sealErr = newEvsSealChecker(self.statement, self.recordCount-1, nil, true, false, true, false, nil)
+		return
+	}
+	if err != nil {
+		self.recordErr = ErrEvsMirrorRecordInvalid
+		return
+	}
+	partStatement, partBytes, _, _, err := ParseEvsSealPartRecord(record)
+	if err != nil || !bytes.Equal(partStatement, self.statement.Bytes) {
+		self.recordErr = ErrEvsMirrorRecordInvalid
+		return
+	}
+	if self.sealErr == nil {
+		self.sealErr = self.seal.add(partBytes, nil)
+	}
+}
+
+// The push's payload, every record added.
+func (self *evsMirrorRecordCheck) finish() (*EvsCheckedPayload, error) {
+	switch {
+	case self.added != self.recordCount || self.recordCount == 0:
+		return nil, fmt.Errorf("%w: %d records of %d", ErrEvsMirrorRecordInvalid, self.added, self.recordCount)
+	case self.recordErr != nil:
+		return nil, self.recordErr
+	case self.recordCount == 1:
+		return self.checked, nil
+	case self.sealErr != nil:
+		return nil, fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, self.sealErr)
+	}
+	checked, _, err := self.seal.finish()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
 	}
-	if len(records) == 1 {
-		if first.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && first.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED {
-			return nil, fmt.Errorf("%w: a one-part push's record of type %d", ErrEvsMirrorRecordInvalid, first.Type)
-		}
-		statementBytes, payload, err := ParseEvsPushRecordBody(first.Body)
-		if err != nil || !bytes.Equal(statementBytes, statement.Bytes) {
-			return nil, ErrEvsMirrorRecordInvalid
-		}
-		if !format2 {
-			// as evs keeps it, with no slot body: the mirror takes slots from slot reads (QD-806)
-			return EvsCheckRecordPayload(statement, payload)
-		}
-		checked, err := EvsCheckStoredPayload(statement, payload)
-		if err != nil {
-			return nil, err
-		}
-		if tail != nil && len(tail.Staged) != 0 {
-			segments, err := tail.StagedSegments()
-			if err != nil {
-				return nil, err
-			}
-			if checked.Staged, err = evsMatchStaged(statement.Push, checked.NewObjects, segments); err != nil {
-				return nil, err
-			}
-		}
-		return checked, nil
+	return checked, nil
+}
+
+// A one-part push's record held to its statement: a push or reseed record holding the statement and its payload, the
+// payload checked as evs keeps it, and with format2 as stored, its staged tail matched to the push's staged segments.
+func evsMirrorCheckOnePart(statement *EvsStatement, first *EvsBatchRecord, tail *EvsBatchRecordTail, format2 bool) (*EvsCheckedPayload, error) {
+	if first.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && first.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED {
+		return nil, fmt.Errorf("%w: a one-part push's record of type %d", ErrEvsMirrorRecordInvalid, first.Type)
 	}
-	if first.Type != protocol.EvsBatchRecordType_EVS_BATCH_SEAL {
-		return nil, fmt.Errorf("%w: a sealed push's part 0 of type %d", ErrEvsMirrorRecordInvalid, first.Type)
-	}
-	statementBytes, _, err := ParseEvsSealRecordBody(first.Body)
+	statementBytes, payload, err := ParseEvsPushRecordBody(first.Body)
 	if err != nil || !bytes.Equal(statementBytes, statement.Bytes) {
 		return nil, ErrEvsMirrorRecordInvalid
 	}
-	parts := make([][]byte, len(records)-1)
-	for index, recordBytes := range records[1:] {
-		record, _, err := parse(recordBytes)
-		if err != nil {
-			return nil, ErrEvsMirrorRecordInvalid
-		}
-		partStatement, partBytes, _, _, err := ParseEvsSealPartRecord(record)
-		if err != nil || !bytes.Equal(partStatement, statement.Bytes) {
-			return nil, ErrEvsMirrorRecordInvalid
-		}
-		parts[index] = partBytes
+	if !format2 {
+		// as evs keeps it, with no slot body: the mirror takes slots from slot reads (QD-806)
+		return EvsCheckRecordPayload(statement, payload)
 	}
-	checked, _, err := EvsCheckStoredSeal(statement, parts)
+	checked, err := EvsCheckStoredPayload(statement, payload)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrEvsMirrorRecordInvalid, err)
+		return nil, err
+	}
+	if tail != nil && len(tail.Staged) != 0 {
+		segments, err := tail.StagedSegments()
+		if err != nil {
+			return nil, err
+		}
+		if checked.Staged, err = evsMatchStaged(statement.Push, checked.NewObjects, segments); err != nil {
+			return nil, err
+		}
 	}
 	return checked, nil
 }
@@ -944,7 +1064,7 @@ func (self *evsMirrorRun) mirrorSegments(ctx context.Context, head *EvsVerifiedH
 				return err
 			}
 			defer objects.close()
-			for key, spill := range objects.objects {
+			for key, blob := range objects.objects {
 				if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT || key.offset != 0 {
 					continue
 				}
@@ -952,7 +1072,7 @@ func (self *evsMirrorRun) mirrorSegments(ctx context.Context, head *EvsVerifiedH
 				if err != nil {
 					continue
 				}
-				if err := mirror.store.Put(EvsMirrorSegmentKey(segmentId), spill.reader()); err != nil {
+				if err := mirror.store.Put(EvsMirrorSegmentKey(segmentId), blob.Reader()); err != nil {
 					// a segment whose bytes are not its id is evs's lie: it stays missing
 					if errors.Is(err, ErrEvsMirrorObjectInvalid) {
 						continue
@@ -1032,7 +1152,7 @@ func (self *evsMirrorRun) readSlots(ctx context.Context, refId Id, pinVersion ui
 				return err
 			}
 			defer objects.close()
-			for key, spill := range objects.objects {
+			for key, blob := range objects.objects {
 				if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT {
 					continue
 				}
@@ -1040,10 +1160,10 @@ func (self *evsMirrorRun) readSlots(ctx context.Context, refId Id, pinVersion ui
 				if err != nil || len(slotId) != 16 {
 					continue
 				}
-				if spill.Size() == 0 {
+				if blob.Size() == 0 {
 					continue
 				}
-				if err := mirror.store.Put(EvsMirrorSlotKey(slotId), spill.reader()); err != nil {
+				if err := mirror.store.Put(EvsMirrorSlotKey(slotId), blob.Reader()); err != nil {
 					return err
 				}
 				served[key.id] = true
@@ -1057,95 +1177,128 @@ func (self *evsMirrorRun) readSlots(ctx context.Context, refId Id, pinVersion ui
 	return served, nil
 }
 
-// A PATH_EPOCH push's map: part 1 read first for its part count, then the rest in rounds, each put as received and
-// the whole held to the statement's path_map_sha256. A part evs does not serve is named missing.
+// A PATH_EPOCH push's map: part 1 read first for its part count, then the rest in rounds, each part streamed in part
+// order through the map's hash (EvsPathMapHasher) into a blob, and once the whole is held to the statement's
+// path_map_sha256, each put from there, so no part waits whole in memory and none goes into the mirror before its map
+// checks (owner decision 815). Part 1 alone is read whole, for its count. A part evs does not serve is named missing.
 func (self *evsMirrorRun) mirrorMap(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (bool, error) {
 	mirror := self.mirror
 	push := statement.Statement.Push
 	mapSha256 := push.GetPathMapSha256()
 	pathEpoch := push.GetPathEpoch()
-	readParts := func(parts []uint32) (map[uint32][]byte, error) {
+	// the rounds' replies and the parts staged share one budget
+	budget := mirror.client.newBlobBudget()
+	staging := NewBlobWriter(mirror.client.args.Store, budget)
+	defer staging.Abort()
+	hasher := NewEvsPathMapHasher()
+	// where each part is staged, part 1 first
+	stagedAt := [][2]int64{}
+	stagedByteCount := int64(0)
+	stage := func(body io.Reader) error {
+		counted := &evsCountingWriter{writer: staging}
+		if err := hasher.AddFrom(io.TeeReader(body, counted)); err != nil {
+			return err
+		}
+		stagedAt = append(stagedAt, [2]int64{stagedByteCount, counted.count})
+		stagedByteCount += counted.count
+		return nil
+	}
+	whole := true
+	missingPart := func(part uint32) {
+		name, _ := EvsMirrorMapPartKey(head.RefId, pathEpoch, mapSha256, part).Name()
+		self.missing.add(&EvsMirrorMissing{Family: EvsMirrorMapParts, Name: name, RefId: head.RefId, Version: statement.Version})
+		whole = false
+	}
+	// each part asked that a reply carried, in part order, handed to take; one it did not carry named missing
+	readParts := func(parts []uint32, take func(part uint32, blob *Blob) error) error {
 		request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version}
 		for _, part := range parts {
 			request.Maps = append(request.Maps, &protocol.EvsReadMap{PathEpoch: pathEpoch, MapSha256: mapSha256, Part: part})
 		}
-		_, objects, err := mirror.client.postRead(ctx, mirror.repoId, request)
+		_, objects, err := mirror.client.postReadWithin(ctx, mirror.repoId, request, budget)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		defer objects.close()
-		bodies := map[uint32][]byte{}
-		for key, spill := range objects.objects {
-			if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_MAP_PART || key.id != hex.EncodeToString(mapSha256) {
+		for _, part := range parts {
+			blob := evsMirrorServedMapPart(objects, mapSha256, part)
+			if blob == nil {
+				missingPart(part)
 				continue
 			}
-			body, err := io.ReadAll(spill.reader())
-			if err != nil {
-				return nil, err
+			if err := take(part, blob); err != nil {
+				return err
 			}
-			bodies[uint32(key.number)] = body
 		}
-		return bodies, nil
+		return nil
 	}
-	missingPart := func(part uint32) {
-		name, _ := EvsMirrorMapPartKey(head.RefId, pathEpoch, mapSha256, part).Name()
-		self.missing.add(&EvsMirrorMissing{Family: EvsMirrorMapParts, Name: name, RefId: head.RefId, Version: statement.Version})
-	}
-	first, err := readParts([]uint32{1})
-	if err != nil {
+	partCount := uint32(0)
+	if err := readParts([]uint32{1}, func(part uint32, blob *Blob) error {
+		firstPart, err := evsBlobBytes(blob)
+		if err != nil {
+			return err
+		}
+		pathMap, err := evsMirrorParsePathMap(firstPart)
+		if err != nil {
+			return err
+		}
+		if partCount = pathMap.GetParts(); partCount == 0 {
+			return fmt.Errorf("%w: a path map of no parts", ErrEvsReplyInvalid)
+		}
+		return stage(bytes.NewReader(firstPart))
+	}); err != nil || !whole {
 		return false, err
 	}
-	firstPart, ok := first[1]
-	if !ok {
-		missingPart(1)
-		return false, nil
-	}
-	pathMap, err := evsMirrorParsePathMap(firstPart)
-	if err != nil {
-		return false, err
-	}
-	partCount := pathMap.GetParts()
-	if partCount == 0 {
-		return false, fmt.Errorf("%w: a path map of no parts", ErrEvsReplyInvalid)
-	}
-	bodies := map[uint32][]byte{1: firstPart}
 	for start := uint32(2); start <= partCount; start += uint32(mirror.settings.ReadObjectCount) {
 		parts := []uint32{}
 		for part := start; part <= min(partCount, start+uint32(mirror.settings.ReadObjectCount)-1); part += 1 {
 			parts = append(parts, part)
 		}
-		read, err := readParts(parts)
-		if err != nil {
+		if err := readParts(parts, func(part uint32, blob *Blob) error {
+			defer blob.Close()
+			if !whole {
+				// past a part evs did not serve the map's hash cannot go on: only what is missing is named
+				return nil
+			}
+			reader := blob.Reader()
+			defer reader.Close()
+			return stage(reader)
+		}); err != nil {
 			return false, err
 		}
-		for part, body := range read {
-			bodies[part] = body
-		}
-	}
-	ordered := make([][]byte, partCount)
-	whole := true
-	for part := uint32(1); part <= partCount; part += 1 {
-		body, ok := bodies[part]
-		if !ok {
-			missingPart(part)
-			whole = false
-			continue
-		}
-		ordered[part-1] = body
 	}
 	if !whole {
 		return false, nil
 	}
-	if !bytes.Equal(EvsPathMapSha256(ordered), mapSha256) {
+	if !bytes.Equal(hasher.Sum(), mapSha256) {
 		return false, fmt.Errorf("%w: a path map that is not the one its statement names", ErrEvsReplyInvalid)
 	}
-	for part, body := range ordered {
-		if err := mirror.store.Put(EvsMirrorMapPartKey(head.RefId, pathEpoch, mapSha256, uint32(part+1)), bytes.NewReader(body)); err != nil {
+	staged, err := staging.Blob()
+	if err != nil {
+		return false, err
+	}
+	defer staged.Close()
+	for part, at := range stagedAt {
+		if err := mirror.store.Put(EvsMirrorMapPartKey(head.RefId, pathEpoch, mapSha256, uint32(part+1)), NewBlobReader(BlobSection(staged, at[0], at[1]))); err != nil {
 			return false, err
 		}
 		self.result.ObjectCount += 1
 	}
 	return true, nil
+}
+
+// The blob of a map's part a reply carried, nil for none: the one evs sent from its start, else any.
+func evsMirrorServedMapPart(objects *evsReadObjects, mapSha256 []byte, part uint32) *Blob {
+	id := hex.EncodeToString(mapSha256)
+	if blob, ok := objects.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_MAP_PART, id: id, number: uint64(part)}]; ok {
+		return blob
+	}
+	for key, blob := range objects.objects {
+		if key.kind == protocol.EvsReadObjectKind_EVS_READ_OBJECT_MAP_PART && key.id == id && key.number == uint64(part) {
+			return blob
+		}
+	}
+	return nil
 }
 
 // An ERASE taken from the erasure ref (§11.12's after row): the slot copies of its erased keys removed, each to be
@@ -1285,7 +1438,8 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 		for _, statement := range walked {
 			push := statement.Statement.Push
 			pushId, _ := IdFromBytes(push.GetPushId())
-			records := [][]byte{}
+			// a record at a time (owner decision 815)
+			check := newEvsMirrorRecordCheck(statement.Statement, int(push.GetPartCount())+1, lack != nil)
 			readable := true
 			for part := uint32(0); part <= push.GetPartCount(); part += 1 {
 				key := EvsMirrorRecordKey(pushId, part)
@@ -1297,12 +1451,12 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 					readable = false
 					break
 				}
-				records = append(records, recordBytes)
+				check.add(recordBytes)
 			}
 			if !readable {
 				continue
 			}
-			checked, err := evsMirrorCheckRecordsOf(statement.Statement, records, lack != nil)
+			checked, err := check.finish()
 			if err != nil {
 				name, _ := EvsMirrorRecordKey(pushId, 0).Name()
 				fail(name, err.Error())
@@ -1316,7 +1470,7 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				checkedSegments[hex.EncodeToString(object.Id)] = true
 				key := EvsMirrorSegmentKey(object.Id)
 				name, _ := key.Name()
-				segmentBytes, err := self.readHeld(key)
+				sum, err := self.heldSha256(key)
 				result.ObjectCount += 1
 				if err != nil {
 					if !lack.hold(name, err.Error(), statement, checked, object.Id) {
@@ -1324,7 +1478,7 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 					}
 					continue
 				}
-				if sum := sha256.Sum256(segmentBytes); !bytes.Equal(sum[:], object.Id) {
+				if !bytes.Equal(sum, object.Id) {
 					fail(name, "its bytes are not its id")
 				}
 			}
@@ -1333,21 +1487,21 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				if err != nil {
 					return nil, err
 				}
-				ordered := [][]byte{}
+				// the parts held, in part order, each streamed through the map's hash (owner decision 815)
+				hasher := NewEvsPathMapHasher()
 				for _, key := range parts {
 					if key.PathEpoch != push.GetPathEpoch() || !bytes.Equal(key.ObjectId, push.GetPathMapSha256()) {
 						continue
 					}
-					body, err := self.readHeld(key)
+					err := self.hashHeld(hasher, key)
 					result.ObjectCount += 1
 					if err != nil {
 						name, _ := key.Name()
 						fail(name, err.Error())
 						continue
 					}
-					ordered = append(ordered, body)
 				}
-				if !bytes.Equal(EvsPathMapSha256(ordered), push.GetPathMapSha256()) {
+				if !bytes.Equal(hasher.Sum(), push.GetPathMapSha256()) {
 					name, _ := EvsMirrorMapPartKey(ref.RefId, push.GetPathEpoch(), push.GetPathMapSha256(), 1).Name()
 					fail(name, "the map held is not its statement's")
 				}
@@ -1374,7 +1528,7 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 	return result, nil
 }
 
-// The whole of what the mirror holds under key, its seal checked to its end.
+// The whole of what the mirror holds under key, its seal checked to its end: a statement, a record or a slot.
 func (self *EvsMirror) readHeld(key EvsMirrorKey) ([]byte, error) {
 	reader, err := self.store.Open(key)
 	if err != nil {
@@ -1382,4 +1536,30 @@ func (self *EvsMirror) readHeld(key EvsMirrorKey) ([]byte, error) {
 	}
 	defer reader.Close()
 	return io.ReadAll(reader)
+}
+
+// The SHA-256 of what the mirror holds under key, its seal checked to its end, streamed so a segment is never held
+// whole (owner decision 815).
+func (self *EvsMirror) heldSha256(key EvsMirrorKey) ([]byte, error) {
+	reader, err := self.store.Open(key)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, reader); err != nil {
+		return nil, err
+	}
+	return hash.Sum(nil), nil
+}
+
+// What the mirror holds under key, its seal checked to its end, streamed into a map's hash as its next part, which a
+// part that fails to read leaves as it was.
+func (self *EvsMirror) hashHeld(hasher *EvsPathMapHasher, key EvsMirrorKey) error {
+	reader, err := self.store.Open(key)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	return hasher.AddFrom(reader)
 }

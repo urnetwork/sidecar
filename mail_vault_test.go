@@ -82,6 +82,11 @@ func (self *mailVaultTestStore) Read(ctx context.Context, path string, maxByteCo
 	return self.mailTestStore.Read(ctx, path, maxByteCount)
 }
 
+// Read's key check, on a streaming read too.
+func (self *mailVaultTestStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
+}
+
 func (self *mailVaultTestStore) Write(ctx context.Context, writes []*mailStoreWrite) ([]uint64, error) {
 	versions, err := self.mailTestStore.Write(ctx, writes)
 	if err != nil {

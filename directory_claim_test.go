@@ -173,7 +173,7 @@ func testStreamEntries(world *testRecordWorld, repoId sidecar.Id, writerId sidec
 		}
 		for _, streamEntry := range version.Entries {
 			entry := &protocol.RecordEntry{}
-			if err := proto.Unmarshal(streamEntry.Entry, entry); err != nil {
+			if err := proto.Unmarshal(recordEvsWorldEntryBytes(world.t, streamEntry), entry); err != nil {
 				world.t.Fatal(err)
 			}
 			header, err := sidecar.ParseStoredRecordHeader(entry.GetHeader().GetBody())

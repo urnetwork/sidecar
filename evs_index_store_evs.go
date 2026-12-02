@@ -27,6 +27,12 @@
 //	         eraser's Retained names from History carries none, and is held to what evs's reader held it to, its
 //	         entry's own sealed size, git oid and content_sha256 (QD-1110), so a writer's head file at its second
 //	         version reads its first
+//	caps     every read is held to its path's cap, a slot's or erasure set's 16,208 B and 1 MiB for any other index
+//	         file (indexPathCap; D-EVS-48), before it is read past it: a file whose sealed size passes the cap is read
+//	         not at all, the settings' listed with no hash, and one whose size the read does not know first is read
+//	         no further than the cap. Past it a read answers errIndexPastCap, which every reader takes as the format's
+//	         refusal of a file past its cap, dropping it and raising index_malformed; History lists such a settings
+//	         version with no hash and a size past the cap, which Read refuses unread (owner decision 815)
 //	Commit   one push of index files and removals through EvsRepo's sender, each write the index's reserved
 //	         writer's (versioning 2, staged under 16 KiB; the settings versioning 0) held to the version its builder
 //	         read (IfVersion, so 5g's path CAS spans the build to the commit), naming the push's index_epoch, its
@@ -247,8 +253,13 @@ func (self *indexEvsStore) fileVersion(ctx context.Context, result *evsReadResul
 		}
 		return file, nil
 	}
+	maxByteCount := self.pathCap(path)
+	if uint64(maxByteCount) < fields.GetSize() {
+		// past its path's cap by its sealed size: listed with no hash, read not at all (the file header's caps row)
+		return file, nil
+	}
 	// a versioned file, the settings: its content, verified by evs's reader, is what its hash is of
-	plaintext, err := self.readVerified(ctx, result.refId, path, file.version)
+	plaintext, err := self.readVerified(ctx, result.refId, path, file.version, maxByteCount)
 	if errors.Is(err, ErrEvsErased) {
 		// its key a committed ERASE destroyed: listed by its version, with no hash (the file header's List row)
 		return file, nil
@@ -260,17 +271,47 @@ func (self *indexEvsStore) fileVersion(ctx context.Context, result *evsReadResul
 	return file, nil
 }
 
-// One version's plaintext as evs's reader reconstructs and verifies it; errIndexCollected wrapped for a replaced
-// versionless version.
-func (self *indexEvsStore) readVerified(ctx context.Context, refId Id, path string, version uint64) ([]byte, error) {
-	buffer := &bytes.Buffer{}
+// A file past its path's cap, read no further than it (the file header's caps row): the format's refusal of one, which
+// a reader answers by dropping the file and raising index_malformed.
+var errIndexPastCap = fmt.Errorf("%w: a file past its path's cap", errIndexMalformed)
+
+// The most an index file at path holds: its path's cap, a slot's or erasure set's 16,208 B and 1 MiB for any other
+// (indexPathCap), 1 MiB for a path the index does not name (D-EVS-48).
+func (self *indexEvsStore) pathCap(path string) int {
+	if parsed, ok := indexParsePath(path, self.companion); ok {
+		return indexPathCap(parsed.kind, DefaultIndexFormatSettings())
+	}
+	return indexShardPaddedMaxByteCount
+}
+
+// What a read of an index file holds: at most maxByteCount bytes, the write past them refused with errIndexPastCap,
+// so a file is never read further than its path's cap (owner decision 815). No io.ReaderFrom, so a copy into it goes
+// through Write.
+type indexCappedBuffer struct {
+	content      []byte
+	maxByteCount int
+}
+
+// Appends p, or refuses it past the cap.
+func (self *indexCappedBuffer) Write(p []byte) (int, error) {
+	if self.maxByteCount-len(self.content) < len(p) {
+		return 0, errIndexPastCap
+	}
+	self.content = append(self.content, p...)
+	return len(p), nil
+}
+
+// One version's plaintext as evs's reader reconstructs and verifies it, read no further than maxByteCount, past which
+// it answers errIndexPastCap; errIndexCollected wrapped for a replaced versionless version.
+func (self *indexEvsStore) readVerified(ctx context.Context, refId Id, path string, version uint64, maxByteCount int) ([]byte, error) {
+	buffer := &indexCappedBuffer{maxByteCount: maxByteCount}
 	if _, err := self.repo.ReadVersion(ctx, &EvsReadArgs{RefId: &refId, Path: path, Version: version}, buffer); err != nil {
 		if errors.Is(err, ErrEvsCollected) {
 			return nil, fmt.Errorf("%w: %w", errIndexCollected, err)
 		}
 		return nil, err
 	}
-	return buffer.Bytes(), nil
+	return buffer.content, nil
 }
 
 // See indexRefStore, and the file header's History row.
@@ -292,10 +333,20 @@ func (self *indexEvsStore) History(ctx context.Context, path string, refVersion 
 			// written after the version asked for
 			continue
 		}
-		plaintext, err := self.readVerified(ctx, refId, path, version.Version)
+		maxByteCount := self.pathCap(path)
+		plaintext, err := self.readVerified(ctx, refId, path, version.Version, maxByteCount)
 		if errors.Is(err, errIndexCollected) || errors.Is(err, ErrEvsErased) {
 			// no version the ref still keeps, or one whose key a committed ERASE destroyed (the file header's History
 			// row)
+			continue
+		}
+		if errors.Is(err, errIndexPastCap) {
+			// past its path's cap, read no further: no hash, and a size past the cap, which Read refuses unread (the
+			// file header's caps row)
+			files = append(files, &indexFileVersion{
+				path: path, version: version.Version, commitVersion: version.CommitVersion, byteCount: maxByteCount + 1,
+				signerSidecarId: version.SignerSidecarId, signedTimeMs: version.Time.UnixMilli(),
+			})
 			continue
 		}
 		if err != nil {
@@ -312,11 +363,16 @@ func (self *indexEvsStore) History(ctx context.Context, path string, refVersion 
 // See indexRefStore. A version Retained named carries no hash: its history gives none, and evs's reader has held the
 // bytes to the entry's own sealed fields.
 func (self *indexEvsStore) Read(ctx context.Context, file *indexFileVersion) ([]byte, error) {
+	maxByteCount := self.pathCap(file.path)
+	if maxByteCount < file.byteCount {
+		// past its path's cap by the size its listing gave: read not at all (the file header's caps row)
+		return nil, errIndexPastCap
+	}
 	refId, err := self.refId(ctx)
 	if err != nil {
 		return nil, err
 	}
-	plaintext, err := self.readVerified(ctx, refId, file.path, file.version)
+	plaintext, err := self.readVerified(ctx, refId, file.path, file.version, maxByteCount)
 	if err != nil {
 		return nil, err
 	}

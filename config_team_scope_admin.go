@@ -121,7 +121,11 @@ func configSaveTeamScope(ctx context.Context, heads configServiceSettingsHeads, 
 			row.MemberId, scope.MemberId = binding.MemberId.Bytes(), binding.MemberId
 		} else {
 			tags := &protocol.ConfigAtomTable{}
-			if data := head.File(ConfigHeadTagsPath); data != nil {
+			data, err := head.fileBytes(ConfigHeadTagsPath)
+			if err != nil {
+				return nil, err
+			}
+			if data != nil {
 				if err := proto.Unmarshal(data, tags); err != nil {
 					return nil, fmt.Errorf("%w: the head's tags file", ErrConfigHeadMalformed)
 				}

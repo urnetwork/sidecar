@@ -623,9 +623,12 @@ func (self *computeNetworkDisclosureActor) remove(ctx context.Context, args *Com
 	if self.tip == nil || self.tip.Head == nil {
 		return nil, fmt.Errorf("%w: this device runs no config writer for the network", ErrNetworkDisclosureRefused)
 	}
-	source := self.tip.Head.File(ConfigHeadPolicyPath)
-	if source == nil {
-		source = self.tip.Head.File(ConfigHeadComputePath)
+	source, err := self.tip.Head.ReadFile(ConfigHeadPolicyPath)
+	if err == nil && source == nil {
+		source, err = self.tip.Head.ReadFile(ConfigHeadComputePath)
+	}
+	if err != nil {
+		return nil, err
 	}
 	if source == nil {
 		// neither a document nor a record: no entry to take out
@@ -650,9 +653,16 @@ func (self *computeNetworkDisclosureActor) save(ctx context.Context, edit func(s
 		return nil, fmt.Errorf("%w: this device runs no config writer for the network", ErrNetworkDisclosureRefused)
 	}
 	head := self.tip.Head
-	document := head.File(ConfigHeadPolicyPath)
+	document, err := head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return nil, err
+	}
 	if document == nil {
-		edited, err := edit(head.File(ConfigHeadComputePath))
+		record, err := head.ReadFile(ConfigHeadComputePath)
+		if err != nil {
+			return nil, err
+		}
+		edited, err := edit(record)
 		if err != nil {
 			return nil, err
 		}

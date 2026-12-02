@@ -37,9 +37,15 @@
 //	         last run sent may still commit
 //
 // §16.6 says "with content_sha256", which format 1 seals only for versionless files (format 2's): a format-1 version's
-// sealed fields hold its git oid. So a live effect, which holds the content, compares the version's oid with the
-// content's, and a restart's Lookup, which holds only the stored action, reads the version and compares SHA-256 of its
-// bytes. The action names no ref: §16.2's tools write main, and an effect may name another.
+// sealed fields hold its git oid. So a live effect, and WriteAtTip, which hold the content, compare its oid with the
+// oid in the version's authenticated sealed fields, fetching none of the version's content (owner decision 815): the
+// fields are sealed under keys evs never holds, so evs can no more pass another version off as this one than it could
+// serve other bytes for it, and the write is confirmed without a second download. A restart's Lookup, which holds only
+// the stored action, reads the version and compares SHA-256 of its bytes. The action names no ref: §16.2's tools write
+// main, and an effect may name another.
+//
+// An effect and WriteAtTip take a file's content as a reader at any offset with its size (BlobSource), never its bytes
+// whole, and read it as often as they need: once for its oid, and again for each write or try (owner decision 815).
 //
 // On every leg but the ios_extension legs. Safe for concurrent use.
 
@@ -52,8 +58,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash"
-	"io"
 
 	"google.golang.org/protobuf/proto"
 
@@ -83,8 +87,9 @@ type EvsLookupArgs struct {
 	Path    string
 	// The path version the action was made on, §16.2's base_version: 0 for a path read as absent.
 	BaseVersion uint64
-	// A removal (evs_delete); else a write, whose content one of the two hashes names: its git blob oid, which needs
-	// no read, or SHA-256 of its bytes, the stored action's content_sha256, which reads the version.
+	// A removal (evs_delete); else a write, whose content one of the two hashes names: its git blob oid, which the
+	// version's sealed fields answer with none of its content read (owner decision 815), or SHA-256 of its bytes, the
+	// stored action's content_sha256, which reads the version.
 	Remove        bool
 	GitOid        *EvsGitOid
 	ContentSha256 []byte
@@ -255,8 +260,9 @@ func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLooku
 	return result, nil
 }
 
-// Whether a file version holds the content args names: its oid from its sealed fields, or SHA-256 of its bytes, both
-// read in one reconstruction of the version.
+// Whether a file version holds the content args names: by git oid, the oid in the version's authenticated sealed
+// fields, none of its content fetched (owner decision 815; the file header); by SHA-256, its bytes, read in one
+// reconstruction of the version.
 func (self *EvsRepo) versionMatches(ctx context.Context, refId Id, args *EvsLookupArgs, version *EvsHistoryVersion) (bool, error) {
 	path := &evsReadPath{path: args.Path, version: version.Version, commitVersion: version.CommitVersion}
 	result, err := self.readPaths(ctx, refId, []*evsReadPath{path}, false)
@@ -271,20 +277,34 @@ func (self *EvsRepo) versionMatches(ctx context.Context, refId Id, args *EvsLook
 	if verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
 		return false, nil
 	}
-	var digest hash.Hash
-	out := io.Discard
-	if args.ContentSha256 != nil {
-		digest = sha256.New()
-		out = digest
+	if args.GitOid != nil {
+		oid, err := self.sealedOid(ctx, result, verified)
+		if err != nil {
+			return false, err
+		}
+		return oid == *args.GitOid, nil
 	}
-	info, err := self.reconstruct(ctx, result, verified, out)
-	if err != nil {
+	digest := sha256.New()
+	if _, err := self.reconstruct(ctx, result, verified, digest); err != nil {
 		return false, err
 	}
-	if args.GitOid != nil {
-		return info.GitOid == *args.GitOid, nil
-	}
 	return bytes.Equal(digest.Sum(nil), args.ContentSha256), nil
+}
+
+// The oid a verified file version's authenticated sealed fields give its content, through every check a read makes
+// before it fetches the content (versionFields), the receipt gate's among them, with none of it fetched: a chained
+// version's held to SHA-1's, which every full read holds its content to, else it is tampering; a gitlink's the linked
+// commit's, as a read gives it (owner decision 815).
+func (self *EvsRepo) sealedOid(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (EvsGitOid, error) {
+	fields, _, err := self.versionFields(ctx, result, verified)
+	if err != nil {
+		return EvsGitOid{}, err
+	}
+	if len(verified.Entry.GetChain()) != 0 && (fields.GetOidKind() != protocol.EvsOidKind_EVS_OID_SHA1 || len(fields.GetGitOid()) != len(EvsGitOid{})) {
+		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
+		return EvsGitOid{}, fmt.Errorf("%w: a sealed oid that is no SHA-1", ErrEvsSealInvalid)
+	}
+	return EvsGitOid(fields.GetGitOid()), nil
 }
 
 // What WriteAtTip commits (§16.2's git-mode evs_write and evs_delete; evs_local_write.go).
@@ -295,8 +315,10 @@ type EvsWriteAtTipArgs struct {
 	// The path version the write was made on: each try commits only while the path's newest version is still it,
 	// 0 for a path that does not stand.
 	BaseVersion uint64
-	// The new content, nil with Remove; git's mode, 0 keeping the path's, or a regular file's for a new one.
-	Content []byte
+	// The new content, nil with Remove: read at any offset, once for its oid and again each try, never held whole; a
+	// *Blob stays its caller's to close once WriteAtTip returns. git's mode, 0 keeping the path's, or a regular file's
+	// for a new one.
+	Content BlobSource
 	Mode    uint32
 	Remove  bool
 	// The commit's message, and the agent label its committer name carries, the mount's when empty.
@@ -318,16 +340,18 @@ type EvsWriteAtTipResult struct {
 	Commit EvsGitOid
 }
 
-// §16.2's O-tier evs_write or evs_delete as §16.6's effect: see the file header. A Run's content is held whole, as an
-// agent-config file's is.
+// §16.2's O-tier evs_write or evs_delete as §16.6's effect: see the file header. A Run reads its content from its
+// source, never holding it whole.
 type EvsWriteEffect struct {
 	Repo *EvsRepo
 	// The ref's name bytes, nil for main.
 	RefName     []byte
 	Path        string
 	BaseVersion uint64
-	// The new content, nil with Remove; git's mode, 0 keeping the path's.
-	Content []byte
+	// The new content, nil with Remove: read at any offset, once for its oid and again by each write, never held
+	// whole; a *Blob stays its caller's to close once the gate's Authorize, which runs Run, returns. git's mode, 0
+	// keeping the path's.
+	Content BlobSource
 	Mode    uint32
 	Remove  bool
 	// A git-mode ref's commit: its message, and the agent label its committer name carries (owner decision 81).
@@ -354,12 +378,19 @@ func (self *EvsWriteEffect) lookupArgs() (*EvsLookupArgs, error) {
 	if self.Content == nil {
 		return nil, fmt.Errorf("%w: a write with no content", ErrEvsLookupInvalid)
 	}
-	oid, err := EvsGitBlobOid(bytes.NewReader(self.Content), int64(len(self.Content)))
+	oid, err := evsGitBlobOidOf(self.Content)
 	if err != nil {
 		return nil, err
 	}
 	args.GitOid = &oid
 	return args, nil
+}
+
+// The git blob oid of content, read through once from its first byte (EvsGitBlobOid).
+func evsGitBlobOidOf(content BlobSource) (EvsGitOid, error) {
+	reader := NewBlobReader(content)
+	defer reader.Close()
+	return EvsGitBlobOid(reader, content.Size())
 }
 
 // Runs the write under §16.6's rule: see the file header. effectKey is not kept anywhere, since the path's versions
@@ -415,7 +446,7 @@ func (self *EvsWriteEffect) write(ctx context.Context) ([]byte, error) {
 	base := self.BaseVersion
 	write := &EvsPathWrite{Path: self.Path, Mode: self.Mode, Remove: self.Remove, IfBaseVersion: &base}
 	if !self.Remove {
-		write.Content = bytes.NewReader(self.Content)
+		write.Content = self.Content
 		// each plan takes the version's setting from the one asked, on its own read of the path
 		write.Options = &EvsWriteOptions{Versioning: self.Versioning}
 	}

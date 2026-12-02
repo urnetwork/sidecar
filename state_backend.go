@@ -8,7 +8,9 @@
 //	CreateTemp, Write..., Sync, Rename, SyncDirectory
 //
 // so a kill leaves the old file or the new one, and an fsync comes before the rename that exposes
-// the bytes. commitBackendFile runs the last three in that order.
+// the bytes. commitBackendFile runs the last three in that order. A scratch file (state_dir.go's
+// networkScratchName) takes only the Rename (commitScratchBackendFile): nothing a restart reads is in
+// it, since an instance's start empties it (RemoveTemp).
 //
 // An append-only log (state_log.go) is the one file that grows in place: OpenAppend, Write, Sync, and
 // SyncDirectory after the Sync of a file OpenAppend made, so a record a kill cut short is a short
@@ -43,8 +45,9 @@ type SidecarStoreBackend interface {
 	// Each file whose path starts with prefix, sorted by path, with Name its whole path. Temp files
 	// are never listed.
 	List(prefix string) ([]SidecarStoreEntry, error)
-	// Drops what a kill left of CreateTemp's files. An instance calls this once, on opening, while
-	// no file is being written.
+	// Drops what a kill left of CreateTemp's files, and every network's scratch directory
+	// (state_dir.go's networkScratchName), whose files no restart reads. An instance calls this once,
+	// on opening, while no file is being written.
 	RemoveTemp() error
 	// Opens the file at path to append to, making it and path's directories when it is absent, and
 	// reports whether it made the file: the caller then syncs path's directory after the file's first
@@ -87,6 +90,22 @@ func commitBackendFile(backend SidecarStoreBackend, file SidecarStoreBackendFile
 		return err
 	}
 	return backend.SyncDirectory(path)
+}
+
+// A scratch file's commit: the Rename alone, with no fsync of the file or its directory, since nothing a
+// restart reads is in it. A reader still sees the old file or this one whole.
+func commitScratchBackendFile(file SidecarStoreBackendFile, path string) error {
+	return file.Rename(path)
+}
+
+// Whether path, a backend's, is in a network's scratch directory: net/<network_id>/.scratch/...
+func isNetworkScratchPath(path string) bool {
+	tree, rest, ok := strings.Cut(path, "/")
+	if !ok || tree != networkTreeName {
+		return false
+	}
+	_, rest, ok = strings.Cut(rest, "/")
+	return ok && strings.HasPrefix(rest, networkScratchName+"/")
 }
 
 // A whole small file, by §5.9's steps.
@@ -192,8 +211,16 @@ func (self *memoryStoreBackend) List(prefix string) ([]SidecarStoreEntry, error)
 	return entries, nil
 }
 
-// No temp file outlives a process here.
+// No temp file outlives a process here, but an instance opened again on this backend in one process
+// finds the scratch files the last one left: those go.
 func (self *memoryStoreBackend) RemoveTemp() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for path := range self.pathContents {
+		if isNetworkScratchPath(path) {
+			delete(self.pathContents, path)
+		}
+	}
 	return nil
 }
 

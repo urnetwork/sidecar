@@ -134,16 +134,19 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 	if args == nil || args.Body == nil || args.Size < 0 || EvsFileMaxByteCount < args.Size {
 		return nil, fmt.Errorf("%w: a deposit of no body or past 2 GiB", ErrEvsWriteInvalid)
 	}
-	body := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-	defer body.close()
-	copied, err := io.Copy(body, io.LimitReader(args.Body, args.Size+1))
+	// the body in a blob, held to its size, which a byte past it ends
+	body, err := CopyToBlob(self.client.args.Store, self.client.newBlobBudget(), args.Body, args.Size)
+	if errors.Is(err, ErrBlobTooLarge) {
+		return nil, fmt.Errorf("%w: a body past its %d bytes", ErrEvsWriteInvalid, args.Size)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if copied != args.Size {
-		return nil, fmt.Errorf("%w: a body of %d bytes, not %d", ErrEvsWriteInvalid, copied, args.Size)
+	defer body.Close()
+	if body.Size() != args.Size {
+		return nil, fmt.Errorf("%w: a body of %d bytes, not %d", ErrEvsWriteInvalid, body.Size(), args.Size)
 	}
-	oid, err := EvsGitBlobOid(body.reader(), body.Size())
+	oid, err := EvsGitBlobOid(body.Reader(), body.Size())
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +252,7 @@ func (self *EvsRepo) waitDropKey(ctx context.Context) (*GkmDropKey, error) {
 // Seals one deposit on head under pushId: a fresh object key and slot, the body's records in slot-keyed segments, the
 // entry and the push's metadata under K_dep (see the file header). A caller that names its own push id, as the
 // record's binding does (record_evs.go), seals once under it and keeps the push for its retries.
-func (self *EvsRepo) sealDeposit(ctx context.Context, dropKey *GkmDropKey, refId Id, entryId EvsToken, body *evsSpill, oid EvsGitOid, head *protocol.EvsDepositHead, pushId Id) (*evsDepositPush, error) {
+func (self *EvsRepo) sealDeposit(ctx context.Context, dropKey *GkmDropKey, refId Id, entryId EvsToken, body BlobSource, oid EvsGitOid, head *protocol.EvsDepositHead, pushId Id) (*evsDepositPush, error) {
 	generation := dropKey.Generation
 	publicKey, err := hpke.MLKEM768X25519().NewPublicKey(dropKey.PublicKey)
 	if err != nil {
@@ -271,7 +274,7 @@ func (self *EvsRepo) sealDeposit(ctx context.Context, dropKey *GkmDropKey, refId
 	}
 	fileId := NewEvsSlotId()
 	size := uint64(body.Size())
-	sealed := &EvsSealedWrite{scope: evsScopeDeposit}
+	sealed := &EvsSealedWrite{scope: evsScopeDeposit, budget: self.client.newBlobBudget()}
 	keep := false
 	defer func() {
 		if !keep {
@@ -299,6 +302,9 @@ func (self *EvsRepo) sealDeposit(ctx context.Context, dropKey *GkmDropKey, refId
 		}
 		segmentIndex := len(sealed.Segments) - 1
 		segment := sealed.Segments[segmentIndex]
+		if err := segment.seal(); err != nil {
+			return err
+		}
 		segment.Id, segment.PaddedSize = summary.Id, summary.PaddedSize
 		for _, place := range places {
 			if place.segment == segmentIndex {
@@ -319,9 +325,9 @@ func (self *EvsRepo) sealDeposit(ctx context.Context, dropKey *GkmDropKey, refId
 			}
 		}
 		if builder == nil {
-			spill := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-			sealed.Segments = append(sealed.Segments, &EvsSealedSegment{content: spill})
-			if builder, err = NewEvsSlotKeyedSegmentBuilder(spill, depositKey); err != nil {
+			segment := newEvsSealedSegment(self.client.args.Store, sealed.budget)
+			sealed.Segments = append(sealed.Segments, segment)
+			if builder, err = NewEvsSlotKeyedSegmentBuilder(segment.writer, depositKey); err != nil {
 				return nil, err
 			}
 			builderLength = EvsSegmentHeaderByteCount
@@ -336,7 +342,11 @@ func (self *EvsRepo) sealDeposit(ctx context.Context, dropKey *GkmDropKey, refId
 		if err != nil {
 			return nil, err
 		}
-		if _, err := io.Copy(writer, io.NewSectionReader(body, piece.Offset, piece.Length)); err != nil {
+		// the piece read through one chunk of the body's blob at a time
+		pieceReader := NewBlobReader(BlobSection(body, piece.Offset, piece.Length))
+		_, err = io.Copy(writer, pieceReader)
+		pieceReader.Close()
+		if err != nil {
 			return nil, err
 		}
 		if err := writer.Close(); err != nil {

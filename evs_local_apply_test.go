@@ -2,7 +2,8 @@
 
 // Settle's table (DESIGN-DETAILS 8.2.7), a test a row, on device B's bare repository with its local ref moved by hand
 // as a client or a restored state would, and a kill at each of a flush's three points (apply.state, apply.ref,
-// apply.done) with the restart's settle finishing as an unkilled flush does.
+// apply.done) with the restart's settle finishing as an unkilled flush does. And the replay store's CopyBlob, through
+// which a history diff's base streams (owner decision 815).
 
 package sidecar
 
@@ -11,6 +12,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os/exec"
 	"strings"
 	"testing"
@@ -230,5 +232,62 @@ func TestEvsLocalGitRefRecordRoundTrips(t *testing.T) {
 		read.StuckAt != 7 || len(read.Tainted) != 1 || *read.WaitingSource != waiting || read.PathEpoch.GetCurrent() != 2 ||
 		!read.SettleStopped || read.AppliedOrder != 11 {
 		t.Fatalf("read back %+v", read)
+	}
+}
+
+// A writer whose every write fails with err, as a Blob's does when its sealed store fails.
+type evsTestFailingWriter struct {
+	err error
+}
+
+func (self evsTestFailingWriter) Write(p []byte) (int, error) {
+	return 0, self.err
+}
+
+// The replay store's CopyBlob, through which a history diff's base streams (owner decision 815): a pending tree is no
+// blob, with no flush; a pending blob streams after the flush its read makes, by its bytes; then the tree, held now,
+// is still no blob, and an oid the repository lacks is missing, each a refusal of the version as a read whole made it;
+// and out's own failure, a full disk under a Blob, comes back joined to the broken reader's, refusing nothing.
+func TestEvsLocalReplayStoreCopiesABlob(t *testing.T) {
+	ctx := context.Background()
+	mount := newEvsTestMount(t)
+	store, err := newEvsLocalReplayStore(ctx, mount.repo, DefaultEvsSettings().ObjectSinkChunkByteCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	content := []byte("a pending blob\n")
+	blob, err := store.WriteGitObjectFrom(evsGitBlobKind, bytes.NewReader(content), int64(len(content)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := (&EvsGitTree{Entries: []EvsGitTreeEntry{{Mode: EvsGitModeFile, Name: []byte("a"), Oid: blob}}}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := store.WriteGitObject(evsGitTreeKind, encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CopyBlob(ctx, tree, io.Discard); !errors.Is(err, ErrEvsGitObjectInvalid) || store.present(tree) {
+		t.Fatalf("a pending tree: %v, flushed %t", err, store.present(tree))
+	}
+	out := &bytes.Buffer{}
+	if size, err := store.CopyBlob(ctx, blob, out); err != nil || size != int64(len(content)) || !bytes.Equal(out.Bytes(), content) {
+		t.Fatalf("a pending blob: %d bytes %q, %v", size, out.Bytes(), err)
+	}
+	if !store.present(blob) || !store.present(tree) {
+		t.Fatal("a pending blob's read did not flush the sink")
+	}
+	if _, err := store.CopyBlob(ctx, tree, io.Discard); !errors.Is(err, ErrEvsGitObjectInvalid) || !evsExportRefusesVersion(err) {
+		t.Errorf("a held tree: %v", err)
+	}
+	if _, err := store.CopyBlob(ctx, evsGitObjectOid(evsGitBlobKind, []byte("never written")), io.Discard); !errors.Is(err, ErrEvsGitObjectMissing) {
+		t.Errorf("a missing blob: %v", err)
+	}
+	full := errors.New("the disk under a blob is full")
+	_, err = store.CopyBlob(ctx, blob, evsTestFailingWriter{err: full})
+	if !errors.Is(err, full) || !errors.Is(err, ErrEvsGitFailed) || evsExportRefusesVersion(err) || errors.Is(err, ErrEvsGitObjectMissing) {
+		t.Errorf("out's own failure: %v", err)
 	}
 }
