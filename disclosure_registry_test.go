@@ -5,8 +5,9 @@
 // with an entry it refuses.
 //
 // testdata/disclosure/disclosures.json is the fixture disclosures line. Its English texts are DESIGN-COMPUTE.md's
-// version 1, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line
-// and the connect form with each service's <revocation> line, connect:custom's <service> worded generically (QD-1440);
+// version 1, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line,
+// the cloud form with each customer cloud's <label>, <account> and <inside> lines (owner decision 817), and the connect
+// form with each service's <revocation> line, connect:custom's <service> worded generically (QD-1440);
 // its one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
 // design, keeping each entry's version, grace, instant and translations.
@@ -122,7 +123,8 @@ func testDisclosureDesignFences(t *testing.T, design string, heading string) []s
 }
 
 // A fence's disclosures, each item's wrapped lines joined with a space: by header line (a text with none under the
-// key ""), and the fill lists after them (<inside>, by provider; <revocation>, by service), name to line.
+// key ""), and the fill lists after them (<inside>, by provider; <label>, <account> and <inside>, by cloud;
+// <revocation>, by service), name to line, a placeholder's lists by provider and by cloud read as one.
 func testDisclosureDesignParse(t *testing.T, fence string) (map[string]*testDisclosureDesignText, map[string]map[string]string) {
 	t.Helper()
 	texts := map[string]*testDisclosureDesignText{}
@@ -147,9 +149,11 @@ func testDisclosureDesignParse(t *testing.T, fence string) (map[string]*testDisc
 				texts[""] = text
 			}
 			section, last = line, nil
-		case strings.HasSuffix(line, ", by provider:") || strings.HasSuffix(line, ", by service:"):
+		case strings.HasSuffix(line, ", by provider:") || strings.HasSuffix(line, ", by cloud:") || strings.HasSuffix(line, ", by service:"):
 			fill = strings.SplitN(line, ",", 2)[0]
-			fills[fill] = map[string]string{}
+			if fills[fill] == nil {
+				fills[fill] = map[string]string{}
+			}
 			section, last = "fill", nil
 		case line == "":
 			last = nil
@@ -221,10 +225,15 @@ func testDisclosureFilled(text *testDisclosureDesignText, replacements map[strin
 	return filled
 }
 
-// Version 1 of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts and the enclave form
-// filled for each provider, §21.6's search, §25.12's connect form for Google and Microsoft, and for connect:custom with
-// <service> worded generically (QD-1440, question ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's
-// automatic approvals and §28.13's support with the fixture's retention.
+// The clouds §2.8's cloud form names by the start of their <inside> lines' labels, and the id each takes (owner
+// decision 817): "Google Cloud, in your own project" is enclave:gcp. Every other enclave id is its label lowercased.
+var testDisclosureCloudIds = map[string]string{"Google Cloud": "gcp", "AWS": "aws"}
+
+// Version 1 of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
+// filled for each provider and the cloud form for each customer cloud, §21.6's search, §25.12's connect form for Google
+// and Microsoft, and for connect:custom with <service> worded generically (QD-1440, question
+// ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals and §28.13's support with the
+// fixture's retention.
 func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesignText {
 	t.Helper()
 	data, err := os.ReadFile("DESIGN-COMPUTE.md")
@@ -246,13 +255,26 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		version1[id] = texts[id]
 	}
 	enclave := texts["enclave:<provider>"]
-	if enclave == nil || len(fills["<inside>"]) != 3 {
-		t.Fatalf("§2.8's enclave form %v, its <inside> lines %v", enclave, fills["<inside>"])
+	cloud := texts["enclave:<cloud>"]
+	if enclave == nil || cloud == nil || len(fills["<inside>"]) != 5 {
+		t.Fatalf("§2.8's enclave forms %v and %v, their <inside> lines %v", enclave, cloud, fills["<inside>"])
 	}
 	for name, inside := range fills["<inside>"] {
 		// <inside> fills the middle of a sentence, so its list line's closing period goes
+		inside = strings.TrimSuffix(inside, ".")
+		cloudName, _, _ := strings.Cut(name, ", ")
+		if id, found := testDisclosureCloudIds[cloudName]; found {
+			label, account := fills["<label>"][cloudName], fills["<account>"][cloudName]
+			if label == "" || account == "" {
+				t.Fatalf("§2.8's cloud form has no <label> or <account> line for %s", cloudName)
+			}
+			version1["enclave:"+id] = testDisclosureFilled(cloud, map[string]string{
+				"<cloud>": cloudName, "<label>": label, "<account>": account, "<inside>": inside,
+			})
+			continue
+		}
 		version1["enclave:"+strings.ToLower(name)] = testDisclosureFilled(enclave, map[string]string{
-			"<provider>": name, "<inside>": strings.TrimSuffix(inside, "."),
+			"<provider>": name, "<inside>": inside,
 		})
 	}
 
@@ -395,7 +417,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 	// §2.8's order, then search, connect, listeners, approvals and support
 	order := []string{
 		"inference:local", "inference:chutes", "inference:engy", "inference:saygm",
-		"enclave:hippius", "enclave:lium", "enclave:cathedral",
+		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
 		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
 		"listeners:publish", "approvals:auto", "support:urnetwork",
 	}
