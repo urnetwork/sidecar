@@ -274,6 +274,23 @@ rows:
     targets:
       - {name: FuzzDirectoryDecode, package: ".", seeds: [testdata/fuzz/FuzzDirectoryDecode]}
 
+  # Owner decisions 816 and 817 (2026-12-01), under the owner's own task ids, which the fault catalog's FI-31 to FI-35
+  # and the conformance ledger's rows name too; neither target is written until its feature is (M2, M8).
+  - id: storage-import
+    bullet: "`ur storage import`'s manifest and objects"
+    owner: TEST-M2-20
+    milestone: M2
+    targets:
+      - {name: FuzzStorageImportManifest, package: "."}
+      - {name: FuzzStorageImportObject, package: "."}
+
+  - id: cloud-boot
+    bullet: "A cloud VM's first-boot input"
+    owner: TEST-M8-02
+    milestone: M8
+    targets:
+      - {name: FuzzCloudBootInvite, package: cli}
+
   # Targets §22.6's bullets do not name, each asked for by its task's Tests line or its section's decoders.
   - id: api-replies
     spec: "CORE-M1-04's Tests line: SidecarApi's error and reply decoders"
