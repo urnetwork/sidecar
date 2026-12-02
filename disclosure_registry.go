@@ -14,9 +14,10 @@
 //	         can put text here. With no verified policy every read answers ErrComputeDisclosurePolicyUnavailable and
 //	         nothing renders
 //	taken    an entry whose id is §2.8's, whose English text comes first with a one-line summary and no empty item, and
-//	         which holds none of the design's form placeholders (<provider>, <inside>, <service>, <revocation>,
-//	         <retention>), so an unfilled form never shows; a translation that fails the same rules is dropped and its
-//	         locale falls back to English. ATTEST's parse refuses most of this already; the registry holds it again
+//	         which holds none of the design's form placeholders (<provider>, <inside>, <cloud>, <account>, <label>,
+//	         <service>, <revocation>, <retention>), so an unfilled form never shows; a translation that fails the same
+//	         rules is dropped and its locale falls back to English. ATTEST's parse refuses most of this already; the
+//	         registry holds it again
 //	asks     search, enclave, connect, listeners:publish, approvals:auto and support:urnetwork ask before use;
 //	         inference:<p> asks only where the policy labels p none (its direct line), so inference:local and TEE
 //	         providers never ask, and SayGM's -tee names ask under its none label (Q-PROV-8). A provider the policy names
@@ -78,9 +79,11 @@ var computeDisclosureOpenFamilies = []ComputeDisclosureFamily{
 // The local engine's id, which never asks (§2.8's table, CO-9).
 const ComputeDisclosureIdLocal = "inference:local"
 
-// The design's form placeholders (§2.8's enclave form, §25.12's connect form, §28.13's retention): a text still holding
-// one is an unfilled form, which no surface shows.
-var computeDisclosureFormPlaceholders = []string{"<provider>", "<inside>", "<service>", "<revocation>", "<retention>"}
+// The design's form placeholders (§2.8's enclave and cloud forms, §25.12's connect form, §28.13's retention): a text
+// still holding one is an unfilled form, which no surface shows.
+var computeDisclosureFormPlaceholders = []string{
+	"<provider>", "<inside>", "<cloud>", "<account>", "<label>", "<service>", "<revocation>", "<retention>",
+}
 
 // The refusals' codes, as surfaces and the sdk name them.
 const (

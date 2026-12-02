@@ -225,8 +225,8 @@ func testDisclosureFilled(text *testDisclosureDesignText, replacements map[strin
 	return filled
 }
 
-// The clouds §2.8's cloud form names by the start of their <inside> lines' labels, and the id each takes (owner
-// decision 817): "Google Cloud, in your own project" is enclave:gcp. Every other enclave id is its label lowercased.
+// The clouds §2.8's cloud form names in its lists, and the id each takes (owner decision 817): Google Cloud's is
+// enclave:gcp. Every other enclave id is its provider's name lowercased.
 var testDisclosureCloudIds = map[string]string{"Google Cloud": "gcp", "AWS": "aws"}
 
 // Version 1 of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
@@ -260,21 +260,20 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		t.Fatalf("§2.8's enclave forms %v and %v, their <inside> lines %v", enclave, cloud, fills["<inside>"])
 	}
 	for name, inside := range fills["<inside>"] {
-		// <inside> fills the middle of a sentence, so its list line's closing period goes
-		inside = strings.TrimSuffix(inside, ".")
-		cloudName, _, _ := strings.Cut(name, ", ")
-		if id, found := testDisclosureCloudIds[cloudName]; found {
-			label, account := fills["<label>"][cloudName], fills["<account>"][cloudName]
+		// a cloud's <inside> line is the rest of its item, closing period and all
+		if id, found := testDisclosureCloudIds[name]; found {
+			label, account := fills["<label>"][name], fills["<account>"][name]
 			if label == "" || account == "" {
-				t.Fatalf("§2.8's cloud form has no <label> or <account> line for %s", cloudName)
+				t.Fatalf("§2.8's cloud form has no <label> or <account> line for %s", name)
 			}
 			version1["enclave:"+id] = testDisclosureFilled(cloud, map[string]string{
-				"<cloud>": cloudName, "<label>": label, "<account>": account, "<inside>": inside,
+				"<cloud>": name, "<label>": label, "<account>": account, "<inside>": inside,
 			})
 			continue
 		}
+		// a provider's <inside> fills the middle of a sentence, so its list line's closing period goes
 		version1["enclave:"+strings.ToLower(name)] = testDisclosureFilled(enclave, map[string]string{
-			"<provider>": name, "<inside>": inside,
+			"<provider>": name, "<inside>": strings.TrimSuffix(inside, "."),
 		})
 	}
 
@@ -648,6 +647,10 @@ func TestComputeDisclosureRefusesMissingSummary(t *testing.T) {
 		"an unfilled form":     func(entry *ComputePolicyDisclosure) { entry.Locales[0].Private[0] = "<provider> itself reads it." },
 		"version 0":            func(entry *ComputePolicyDisclosure) { entry.Version = 0 },
 		"an id outside §2.8's": func(entry *ComputePolicyDisclosure) { entry.Id = "weather:today" },
+		// the cloud form's own placeholders (owner decision 817)
+		"an unfilled cloud":   func(entry *ComputePolicyDisclosure) { entry.Locales[0].Private[0] = "<cloud> itself reads it." },
+		"an unfilled account": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "A disk in your own <account>." },
+		"an unfilled label":   func(entry *ComputePolicyDisclosure) { entry.Locales[0].Summary = "<label>: in a TEE." },
 	}
 	for name, change := range cases {
 		policy := testDisclosurePolicy(t)

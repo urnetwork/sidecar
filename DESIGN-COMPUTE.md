@@ -471,7 +471,7 @@ Support (§28) adds the directive's one disclosed exception, by CO-46: the suppo
 | `approvals:auto` | automatic approvals of tainted runs' actions (§27) | the first automatic approval, once per network (CO-33, CO-40) | each automatic approval's note, the day's digest, the Approvals settings |
 | `support:urnetwork` | the support conversation with URnetwork's support, read in full by its platform and by the subprocessors it names, which the person's agents join (§28) | the first message the person or one of their agents sends, once per network (CO-33, CO-45); for the network's tagged sidecars, an Owner's or Admin's for the network | the support conversation's composer, each kind-27 card, the bot tab's support cards, the support settings |
 
-The texts, version 1, follow; search's is §21.6's (CO-31), the listeners' §26.6's, automatic approvals' §27.11's, and support's §28.13's. Each fact comes from §2.3, §2.6, §4.4, §4.5, §6.6, §11, §14.6 or §24.11; an enclave provider's text is checked again against its gate's findings before it ships (§4.7), and G-PROV-any re-reads every text against its provider each 90 days. The three enclave texts share one form, each filled with its provider's line.
+The texts, version 1, follow; search's is §21.6's (CO-31), the listeners' §26.6's, automatic approvals' §27.11's, and support's §28.13's. Each fact comes from §2.3, §2.6, §4.4, §4.5, §6.6, §11, §14.6 or §24.11; an enclave provider's text is checked again against its gate's findings before it ships (§4.7), and G-PROV-any re-reads every text against its provider each 90 days. The three Bittensor providers' texts share one form, each filled with its provider's line, and the two clouds' texts share a second, each filled with its cloud's lines.
 
 ```text
 inference:local · version 1 · asks nothing
@@ -632,7 +632,7 @@ Private
 - Cathedral (CPU, AMD SEV-SNP sandboxes): Cathedral's sandbox platform, as its gate documents it.
 
 enclave:<cloud> · version 1 · <label> · asks before creating one there
-Summary: A TEE on a machine <cloud>'s own staff hold, not a miner, which <cloud> bills to your own
+Summary: A TEE on a machine held by <cloud>'s own staff, not a miner, and billed to your own <cloud>
 account, never to your compute balance. Your own enclave is one of your devices and holds what they
 hold, so <cloud>, a physical attack or a breach there could expose all of it.
 
@@ -640,11 +640,11 @@ Could be exposed
 - Everything your devices hold, while it runs: your vault and the record of every run, your mail, your
   calendar links and your connected accounts' tokens, and every repo you read. For now your enclave is
   one of your devices, with their access; a later version may narrow it.
-- <cloud> itself: <inside> sit inside the boundary and could read all of it.
-- The machine's holder, <cloud>'s own staff, not a miner, by a physical attack on its memory that no
-  check detects, or anyone who breaks the TEE or escapes its agents' container: all of the above, and
-  the keys to act as this device until it stops, reading and writing your repos and calling your
-  accounts. Tokens taken then work until you replace them at their providers.
+- <cloud> itself: <inside>
+- The machine's holder, <cloud>'s own staff, by a physical attack on its memory that no check
+  detects, or anyone who breaks the TEE or escapes its agents' container: all of the above, and the keys
+  to act as this device until it stops, reading and writing your repos and calling your accounts.
+  Tokens taken then work until you replace them at their providers.
 - A holder who has done such an attack once can fake the check on every machine they run, this
   enclave's among them.
 - Agents you run in it act as root on the internet through its egress: the sites they reach see what
@@ -663,18 +663,18 @@ Could be exposed
   settings name. In a Team it starts taking mail a day after every member is told.
 - On Community, if it is your network's store indexer, your network's storage lives on a disk in your
   own <account> beside it, not on your own devices: encrypted, so <cloud> and the machine's holder see
-  its sizes and timing, never its contents; your devices catch a volume rolled back, and a volume
-  neither moved nor kept once the enclave stops is lost, and your storage with it. It then receives
-  your network's mail. Otherwise it reads and writes your storage through the device that holds it,
-  keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own
-  disk, where they end with it, and on Community takes no mail.
+  its sizes and timing, never its contents, and your devices catch a disk rolled back. The disk
+  outlives the machine, and deleting it without moving your storage first loses your storage. It then
+  receives your network's mail. Otherwise it reads and writes your storage through the device that
+  holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on
+  its own disk, where they end with it, and on Community takes no mail.
 - Services that listen in it on every interface are listed to every device of your network, which
   can connect to them unless its policy narrows that; its agents' own services stay in your view
   until you map one.
 - The machine's holder sees its traffic's size and timing, and, under direct egress, which you
   approve, where it goes and anything not encrypted.
-- URnetwork's servers see it only as one of your network's devices, with no shape, state or charge,
-  and how much it sends through URnetwork's network.
+- URnetwork's servers see it only as one of your network's devices, and how much it sends through
+  URnetwork's network: never its shape, state or charges.
 
 Private
 - Its files, keys and agents' work are encrypted in memory and on disk: the machine's holder cannot read
@@ -688,7 +688,7 @@ Private
   machine's.
 
 <label>, by cloud:
-- Google Cloud: A1 on Google's TDX, AP on SEV-SNP
+- Google Cloud: in a TEE: A1 on Intel TDX, or AP on AMD SEV-SNP with Google Cloud trusted
 - AWS: AP: in a TEE, AWS trusted
 
 <account>, by cloud:
@@ -696,10 +696,12 @@ Private
 - AWS: account
 
 <inside>, by cloud:
-- Google Cloud, in your own project (Intel TDX): Google's firmware, which the check measures; (AMD
-  SEV-SNP): Google's firmware and its virtual TPM, which vouches for what booted.
-- AWS, in your own account (AMD SEV-SNP): AWS's firmware, and the boot volume it attaches, which the
-  check does not cover, so AWS and whoever holds the account are trusted for what booted.
+- Google Cloud: on Intel TDX, its firmware, which the check measures; on AMD SEV-SNP, its firmware and
+  its virtual TPM, which vouches for what booted. These sit inside the boundary and could read all of
+  it.
+- AWS: its firmware and the boot volume it attaches sit inside the boundary and could read all of it.
+  The check does not cover the boot volume, so AWS and whoever holds your AWS account are trusted for
+  what booted.
 ```
 
 `enclave:gcp` and `enclave:aws` take the fence's second form, `enclave:<cloud>`, whose lines read for the person's own cloud ([owner decision 817](DESIGN.md#od-817)).
