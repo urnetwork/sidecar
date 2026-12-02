@@ -525,13 +525,43 @@ func calendarToolDuplicate(ctx context.Context, client CalendarClient, event *Ca
 	return false, nil
 }
 
-// The calendar component's effect for kind 25 (MAILCAL-M13-07's): until it lands, a use that reached it writes
-// nothing, so no event is sent without its receipt.
+// The effect of a Sidecar with no calendar component: a use that reached it writes nothing, so no event is sent
+// without its receipt.
 type calendarWriteEffect struct{}
 
 // See SidecarEffect.
 func (self *calendarWriteEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
-	return nil, errors.Join(ErrSidecarEffectNotDone, errors.New("calendar: kind 25's receipts are not built yet (MAILCAL-M13-07)"))
+	return nil, errors.Join(ErrSidecarEffectNotDone, errors.New("calendar: no calendar component writes kind 25 here"))
+}
+
+// The effect a kind-25 write hands the gate: the calendar component's, which writes each selected event under its
+// receipt (calendar_component.go), else one that writes nothing.
+func (self *CalendarTools) writeEffect() SidecarEffect {
+	if self.component != nil {
+		if component, err := self.component(); err == nil && component != nil {
+			return component.Effect()
+		}
+	}
+	return &calendarWriteEffect{}
+}
+
+// Whether the event an item writes waits on the person's answer to an uncertain write (§23.9): a write to its uid, or
+// an addition with its title and start, on the link repoId names; false where no component reads it.
+func (self *CalendarTools) reconcileRequired(ctx context.Context, repoId Id, item *calendarWriteItem) bool {
+	if self.component == nil {
+		return false
+	}
+	component, err := self.component()
+	if err != nil || component == nil {
+		return false
+	}
+	uid, title := item.event.Uid, ""
+	if item.operation == approvalComputeEventOperationAdd {
+		uid, title = "", item.event.Title
+	}
+	required, err := component.ReconcileRequired(ctx, repoId, uid, title, item.event.Start)
+	// a pending answer that does not read holds the write back, the closed reading
+	return err != nil || required
 }
 
 // One write call (see the file header).
@@ -632,6 +662,10 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 		}
 		self.checkSource(ctx, env, item)
 		if !item.live() {
+			continue
+		}
+		if self.reconcileRequired(ctx, entry.RepoId, item) {
+			item.fail(CalendarCodeReconcileRequired)
 			continue
 		}
 		if item.operation == approvalComputeEventOperationAdd {
@@ -754,12 +788,13 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	for _, item := range live {
 		item.answer.State = CalendarStatePending
 	}
+	effect := self.writeEffect()
 	outcome, err := env.Authorize(ctx, &HarnessAuthorizeRequest{
 		Kind:           SidecarActionCalendarWrite,
 		Action:         stored,
 		PolicyRisk:     risk,
 		AgentAskedRisk: risk,
-		Effect:         &calendarWriteEffect{},
+		Effect:         effect,
 	})
 	pending := &ApprovalPendingError{}
 	if errors.As(err, &pending) {
@@ -771,7 +806,14 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range live {
+	// each event's answer from the use's receipts, as the component's dispatch left them (the action's events are the
+	// live items, in order)
+	answers := calendarWriteAnswersOf(outcome, effect)
+	for i, item := range live {
+		if answers != nil && i < len(answers.Events) {
+			calendarApplyWriteAnswer(item, answers.Events[i])
+			continue
+		}
 		switch {
 		case outcome == nil || outcome.State == ApprovalOutcomeUncertain:
 			item.answer.State = CalendarStateUncertain
@@ -789,6 +831,53 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 		}
 	}
 	return calendarToolWriteResult(result)
+}
+
+// The answers a use's dispatch left, from its outcome's reference or the effect this call ran; nil for none.
+func calendarWriteAnswersOf(outcome *SidecarOutcome, effect SidecarEffect) *CalendarWriteAnswers {
+	if ran, ok := effect.(*CalendarWriteEffect); ok {
+		if answers := ran.Answers(); answers != nil {
+			return answers
+		}
+	}
+	if outcome == nil || len(outcome.EffectRef) == 0 {
+		return nil
+	}
+	answers := &CalendarWriteAnswers{}
+	if err := json.Unmarshal(outcome.EffectRef, answers); err != nil {
+		return nil
+	}
+	return answers
+}
+
+// One event's answer from its receipt's: added, updated or deleted where done, declined where the decision left it
+// out, uncertain where unsettled, else failed with its code.
+func calendarApplyWriteAnswer(item *calendarWriteItem, answer *CalendarWriteAnswer) {
+	switch answer.State {
+	case string(CalendarReceiptDone):
+		switch item.operation {
+		case approvalComputeEventOperationAdd:
+			item.answer.State = CalendarStateAdded
+		case approvalComputeEventOperationChange:
+			item.answer.State = CalendarStateUpdated
+		default:
+			item.answer.State = CalendarStateDeleted
+		}
+	case calendarWriteDeclined:
+		item.answer.State = CalendarStateDeclined
+		item.answer.Code = CalendarCodeDeclined
+	case string(CalendarReceiptConflict):
+		item.fail(CalendarCodeConflict)
+	case string(CalendarReceiptNotDone):
+		code := answer.Code
+		if code == "" {
+			// the approval's time ran out before it was sent
+			code = CalendarCodeTimeout
+		}
+		item.fail(code)
+	default:
+		item.answer.State = CalendarStateUncertain
+	}
 }
 
 // The result as the model and the UI read it: each event's state and code, the proposals and the flags; trusted,

@@ -98,6 +98,9 @@ type CalendarToolsArgs struct {
 	Safety *SafetySettings
 	// Nil reads real time.
 	Clock Clock
+	// The calendar component, kind 25's effect and the person's pending answers (calendar_component.go); nil, or one
+	// that answers an error, leaves every outward write refused at its effect, nothing written.
+	Component func() (*CalendarComponent, error)
 }
 
 // See the file header.
@@ -111,6 +114,7 @@ type CalendarTools struct {
 	secrets   func() (SafetySecretMatcher, error)
 	safety    *SafetySettings
 	clock     Clock
+	component func() (*CalendarComponent, error)
 
 	stateLock sync.Mutex
 	// each agent's W writes within AgentWriteWindow, oldest first, one per event written
@@ -140,6 +144,7 @@ func NewCalendarTools(args *CalendarToolsArgs) (*CalendarTools, error) {
 		secrets:       secrets,
 		safety:        args.Safety,
 		clock:         clockOrReal(args.Clock),
+		component:     args.Component,
 		agentIdWrites: map[Id][]time.Time{},
 	}, nil
 }
@@ -318,8 +323,9 @@ func newSidecarCalendarTools(sidecar *Sidecar) (*CalendarTools, error) {
 		Secrets: func() (SafetySecretMatcher, error) {
 			return sidecar.SecretMatcher()
 		},
-		Safety: safety,
-		Clock:  sidecar.clock,
+		Safety:    safety,
+		Clock:     sidecar.clock,
+		Component: sidecar.CalendarComponent,
 	})
 }
 
