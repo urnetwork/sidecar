@@ -11,7 +11,7 @@
 // direct inference path dial through too, and the fetch's own. The extractor's limits are FetchExtractSettings'
 // (fetch_extract.go, FETCH-M13-02), held here as Extract. FETCH-M13-03 added the bounds the design leaves to the
 // build: a URL's length, the codings a response may stack, what robots.txt and the run cache keep, and the windows
-// the rates count in.
+// the rates count in. FETCH-M14-01 added the settings of the direct route an enclave's fetches take under direct.
 //
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
@@ -154,6 +154,13 @@ type FetchSettings struct {
 	MaxCharsMin     int
 	MaxCharsMax     int
 	MaxCharsDefault int
+
+	// The enclave leg (fetch_enclave.go; FETCH-M14-01).
+
+	// The direct route an enclave's fetches take where its sponsor turned default egress off (§11.8's Off row, kind
+	// 20): connected services' own (oauth_egress_direct.go), its sessions and bounds these, of which only the direct
+	// fields are read, its names, ports and answer bound being this object's. Nil takes DefaultServiceEgressSettings.
+	EnclaveDirect *ServiceEgressSettings
 }
 
 // The component's defaults, the only place one is set.
@@ -218,6 +225,8 @@ func DefaultFetchSettings() *FetchSettings {
 		MaxCharsMin:     1000,
 		MaxCharsMax:     100000,
 		MaxCharsDefault: 20000,
+
+		EnclaveDirect: DefaultServiceEgressSettings(),
 	}
 }
 

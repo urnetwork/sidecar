@@ -2,8 +2,8 @@
 
 // web_fetch, the Harness's tool (DESIGN-COMPUTE §22.3, §22.5, §22.7, §22.8, §7.5's table; R-FETCH-1, R-FETCH-4,
 // R-FETCH-6, D-FETCH-1, D-FETCH-3, D-FETCH-5, IC-16, IC-19, I-9, R-CCTX-22; Q-FETCH-4, Q-FETCH-5, Q-SRCH-6;
-// FETCH-M13-04), on the local profile, built into sidecar; the enclave profile's is FETCH-M14-01's. Each call, in this
-// order:
+// FETCH-M13-04), built into sidecar, on the local profile and, from FETCH-M14-01, the enclave profile, whose rule and
+// way out are fetch_enclave.go's. Each call, in this order:
 //
 //  1. arguments  §22.3's schema: url; parts of text, outline, links, tables and data, text and outline by default;
 //     start, from 0; max_chars from MaxCharsMin to MaxCharsMax, MaxCharsDefault by default
@@ -13,10 +13,12 @@
 //     and its latest search results' and last page's first links within the turn's count, at R; anything else,
 //     a URL the agent composed in a tainted run or one past the count, is outward kind 23 (fetch_action.go), filed
 //     through the run's Authorize, the agent waiting on approval_pending, the device's classifier deciding first in
-//     auto mode on a site the member has used (SAFE). The tier read here is checked again as the fetch goes, so a
-//     call whose run tainted or whose count ran out meanwhile asks again rather than going at R
+//     auto mode on a site the member has used (SAFE). In the enclave profile on an enclave's daemon, any URL at R
+//     but for a run with the private mark, which takes this rule (fetch_enclave.go). The tier read here is checked
+//     again as the fetch goes, so a call whose run tainted, took the mark or whose count ran out meanwhile asks
+//     again rather than going at R
 //  4. policy     the compute block's fetch object, read at each fetch: off answers fetch_off; its egress, auto or
-//     exits with its exit
+//     exits with its exit, but on an enclave's daemon the enclave's own mode (fetch_enclave.go)
 //  5. rates      RunFetchMaxCount a run and AgentFetchMinuteMaxCount an AgentFetchWindow an agent, rate_limited past
 //     either; the device's rate is the fetcher's
 //  6. fetch      FetchClient through the Sidecar's egress (fetch_get.go): an R call's here, an O call's as kind 23's
@@ -69,14 +71,14 @@ var (
 	ErrWebFetchAskAgain = errors.New("web_fetch: this URL now needs an approval in this run; call web_fetch again to ask for it")
 )
 
-// Registers web_fetch on the local profile, built in.
+// Registers web_fetch on the local profile and the enclave's (RegisterWebFetchEnclaveTools), built in.
 func init() {
-	RegisterHarnessTool(&HarnessToolSpec{
+	RegisterHarnessTool(RegisterWebFetchEnclaveTools(&HarnessToolSpec{
 		Name:     WebFetchToolName,
 		Profiles: []HarnessProfile{HarnessProfileLocal},
 		BuiltIn:  true,
 		New:      newWebFetchHarnessTool,
-	})
+	}))
 }
 
 // The compute block's fetch object, as the tool reads it at each fetch: Sidecar.FetchRoute.
@@ -107,6 +109,10 @@ type WebFetchToolArgs struct {
 	Secrets func() (SafetySecretMatcher, error)
 	// Nil takes DefaultSafetySettings.
 	Safety *SafetySettings
+	// Whether the Harness's host is an enclave's daemon, its egress mode installed (Sidecar.InstallWebFetchEnclaveEgress):
+	// there a call in the enclave profile by a run without the private mark is R (fetch_enclave.go). Nil answers no,
+	// so every call takes the local rule.
+	Enclave func() bool
 	// Nil reads real time.
 	Clock Clock
 	// Nil logs nothing.
@@ -124,6 +130,7 @@ type WebFetchTool struct {
 	view     func(call *HarnessCall) FetchRunView
 	secrets  func() (SafetySecretMatcher, error)
 	safety   *SafetySettings
+	enclave  func() bool
 	clock    Clock
 	log      Logger
 	schema   []byte
@@ -188,6 +195,10 @@ func NewWebFetchTool(args *WebFetchToolArgs) (*WebFetchTool, error) {
 	if secrets == nil {
 		secrets = func() (SafetySecretMatcher, error) { return nil, errors.New("no credentials to match") }
 	}
+	enclave := args.Enclave
+	if enclave == nil {
+		enclave = func() bool { return false }
+	}
 	schema, err := webFetchSchema(settings)
 	if err != nil {
 		return nil, err
@@ -202,6 +213,7 @@ func NewWebFetchTool(args *WebFetchToolArgs) (*WebFetchTool, error) {
 		view:            view,
 		secrets:         secrets,
 		safety:          args.Safety,
+		enclave:         enclave,
 		clock:           clock,
 		log:             log,
 		schema:          schema,
@@ -240,28 +252,26 @@ func newWebFetchHarnessTool(harness *Harness) (HarnessTool, error) {
 			}
 			return matcher, nil
 		},
-		Safety: sidecar.settings.Safety,
-		Clock:  harness.clock,
-		Log:    harness.log,
+		Safety:  sidecar.settings.Safety,
+		Enclave: sidecar.webFetchEnclave,
+		Clock:   harness.clock,
+		Log:     harness.log,
 	})
 }
 
-// The Sidecar's fetcher, through its egress by the route given.
+// The Sidecar's fetcher, through its egress by the route given, or on an enclave's daemon by the enclave's own mode
+// (fetch_enclave.go).
 type webFetchSidecarFetcher struct {
 	sidecar *Sidecar
 }
 
 // See WebFetchFetcher.
 func (self *webFetchSidecarFetcher) Fetch(ctx context.Context, rawUrl string, route *ComputeRoutePolicy) (*FetchedPage, error) {
-	egress, err := self.sidecar.SidecarEgress()
-	if err != nil {
-		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no egress on this device")
-	}
 	client, err := self.sidecar.FetchClient()
 	if err != nil {
 		return nil, fetchRefusal(FetchCodeUnreachable, err, "no fetcher on this device")
 	}
-	return client.GetOpening(ctx, rawUrl, SidecarEgressFetchOpener(egress, route))
+	return client.GetOpening(ctx, rawUrl, self.sidecar.fetchSessionOpener(route))
 }
 
 // See HarnessTool.
@@ -384,7 +394,8 @@ func (self *WebFetchTool) arguments(args []byte) (*webFetchArguments, error) {
 }
 
 // The tier this call runs at (HarnessRunTier): R where its URL answers from the run cache or the rule lets it go
-// without approval, O for kind 23 otherwise. Arguments that do not read are R, for Execute to refuse.
+// without approval (the enclave profile's included, fetch_enclave.go), O for kind 23 otherwise. Arguments that do not
+// read are R, for Execute to refuse.
 func (self *WebFetchTool) RunTier(call *HarnessCall, args []byte) string {
 	arguments, err := self.arguments(args)
 	if err != nil {
@@ -397,7 +408,7 @@ func (self *WebFetchTool) RunTier(call *HarnessCall, args []byte) string {
 	if _, cached := self.cache.Get(view.RunId(), arguments.Url); cached {
 		return HarnessToolTierRead
 	}
-	if self.runUrls.Decide(view, arguments.Url) == FetchListingOutward {
+	if self.listing(call, view, arguments.Url, false) == FetchListingOutward {
 		return HarnessToolTierOutward
 	}
 	return HarnessToolTierRead
@@ -492,7 +503,7 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 			page = cached
 			break
 		}
-		if self.runUrls.Take(view, arguments.Url) == FetchListingOutward {
+		if self.listing(call, view, arguments.Url, true) == FetchListingOutward {
 			return nil, ErrWebFetchAskAgain
 		}
 		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url)

@@ -116,6 +116,33 @@ type ComputeBrokerSettings struct {
 	// The operator a provider's suspension for failed receipts is recorded by in compute_provider's history (§14.10):
 	// the broker's own name, which a person's resumption after the review answers.
 	DirectReceiptSuspendBy string
+
+	// §5.6's beacon nonces (ATTEST-M15-03; broker_beacon.go). Whether the broker fetches beacon evidence at all: off,
+	// since per-device nonces serve until M15 (Q-ATTEST-1 (c)) and the Chutes path waits for G-PROV-chutes; a deployment
+	// turns it on there. Off, every beacon request is refused.
+	BeaconEnabled bool
+	// One window: 2 minutes (§5.6). The broker fetches each instance's evidence once per window, bound to the window's
+	// beacon nonce, and serves that fetch to every device. Positive.
+	BeaconWindow time.Duration
+	// drand's relays, each a base url the chain's rounds are read from as <url>/<chain hash>/public/latest, the chain
+	// hash and the chain's key being the root's (Attest): drand's own and Cloudflare's. A relay is only a source of
+	// bytes, since every round is verified under the pinned key. Hosts are settings.
+	BeaconDrandUrls []string
+	// The largest round a relay's answer may be, in bytes: 4 KiB, a reading, a round's JSON being under 300.
+	BeaconRoundMaxByteCount int
+	// The largest evidence document one fetch may keep, in bytes: 1 MiB, a reading, one instance's quote and eight
+	// GPUs' SPDM evidence with room. Larger is refused.
+	BeaconEvidenceMaxByteCount int
+	// How long one fetch, a round's or an instance's evidence, may take: 10 s, a reading. Positive.
+	BeaconFetchTimeout time.Duration
+	// How long a fetch that failed is answered with its failure before it is asked again: 10 s, a reading, so a burst of
+	// devices costs a failing provider or relay one request (connect/CODESTYLE.md's retry budget). Positive.
+	BeaconFailureHold time.Duration
+	// The most instances one window holds a fetch for: 4096, a reading. Past it a new instance is refused unavailable.
+	// Positive.
+	BeaconEntryMaxCount int
+	// The beacon chain the rounds are verified under, the device's own pin: nil, sidecar.DefaultAttestSettings.
+	Attest *sidecar.AttestSettings
 }
 
 // The defaults, the only place one is set.
@@ -152,7 +179,25 @@ func DefaultComputeBrokerSettings() *ComputeBrokerSettings {
 		DirectReceiptFailureNetworkMinCount:    3,
 		DirectReceiptCountTtl:                  48 * time.Hour,
 		DirectReceiptSuspendBy:                 "compute_direct_settle",
+
+		BeaconEnabled:              false,
+		BeaconWindow:               2 * time.Minute,
+		BeaconDrandUrls:            []string{"https://api.drand.sh", "https://api2.drand.sh", "https://api3.drand.sh", "https://drand.cloudflare.com"},
+		BeaconRoundMaxByteCount:    4 * 1024,
+		BeaconEvidenceMaxByteCount: 1024 * 1024,
+		BeaconFetchTimeout:         10 * time.Second,
+		BeaconFailureHold:          10 * time.Second,
+		BeaconEntryMaxCount:        4096,
+		Attest:                     sidecar.DefaultAttestSettings(),
 	}
+}
+
+// The beacon chain's settings, the defaults where none are set.
+func (self *ComputeBrokerSettings) attest() *sidecar.AttestSettings {
+	if self.Attest == nil {
+		return sidecar.DefaultAttestSettings()
+	}
+	return self.Attest
 }
 
 // The ledger's price rule, the defaults where none is set.
