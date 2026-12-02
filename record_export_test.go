@@ -251,7 +251,7 @@ func TestRecordExportOcsfClassAndActivityTables(t *testing.T) {
 	for _, event := range events {
 		unmapped := event["unmapped"].(map[string]any)
 		metadata := event["metadata"].(map[string]any)
-		if metadata["version"] != "1.3.0" || len(metadata["uid"].(string)) != 32 || metadata["product"].(map[string]any)["name"] != "recURd" ||
+		if metadata["version"] != "1.3.0" || len(metadata["uid"].(string)) != 32 || metadata["product"].(map[string]any)["name"] != "sidecar" ||
 			event["cloud"].(map[string]any)["provider"] != "urnetwork" || event["type_uid"] != event["class_uid"].(float64)*100+event["activity_id"].(float64) ||
 			len(event["src_endpoint"].(map[string]any)["uid"].(string)) != 32 || len(event["osint"].([]any)) != 0 {
 			t.Fatalf("an event lacks what every event sets: %v", event)
@@ -280,7 +280,7 @@ func TestRecordExportOcsfClassAndActivityTables(t *testing.T) {
 				t.Errorf("a publish of an address names it: %v", endpoint)
 			}
 		case "context":
-			if event["api"].(map[string]any)["operation"] != "recurd.context" || event["actor"].(map[string]any)["session"] == nil {
+			if event["api"].(map[string]any)["operation"] != "sidecar.context" || event["actor"].(map[string]any)["session"] == nil {
 				t.Errorf("a context's api and actor: %v %v", event["api"], event["actor"])
 			}
 		}
@@ -301,13 +301,13 @@ func TestRecordExportOcsfClassAndActivityTables(t *testing.T) {
 			typed := attribute.(map[string]any)
 			attributes[typed["key"].(string)] = typed["value"]
 		}
-		if logRecord["eventName"] != "recurd.context" {
+		if logRecord["eventName"] != "sidecar.context" {
 			continue
 		}
 		found = true
 		if attributes["gen_ai.request.model"].(map[string]any)["stringValue"] != "example-model" ||
 			attributes["gen_ai.conversation.id"].(map[string]any)["stringValue"] != bytesHex(world.runId[:]) ||
-			attributes["recurd.seq"].(map[string]any)["intValue"] == nil || len(logRecord["timeUnixNano"].(string)) < 19 {
+			attributes["sidecar.seq"].(map[string]any)["intValue"] == nil || len(logRecord["timeUnixNano"].(string)) < 19 {
 			t.Errorf("a context's log record: %v", logRecord)
 		}
 	}
