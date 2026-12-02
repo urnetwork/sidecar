@@ -53,7 +53,8 @@ type checkSettings struct {
 	normalizerOneXTextVersion string
 
 	// §4.7's allowed licenses, as SPDX ids, each with its text in licenseTextsDirectory. X11 is MIT's
-	// text plus only its no-advertising clause (QD-240).
+	// text plus only its no-advertising clause (QD-240); MIT-0 is MIT's text without its condition
+	// that the notice be kept (QD-1583).
 	allowedLicenses []string
 	// the most words a license's <<...>> part takes for one copy. A holder's name is a few words, and
 	// this bounds what such a part could hide, so it is no longer than a name needs.
@@ -153,7 +154,7 @@ func defaultCheckSettings() *checkSettings {
 		protocGenGoTool:           "google.golang.org/protobuf/cmd/protoc-gen-go",
 		normalizerOneXTextVersion: "v0.44.0",
 		allowedLicenses: []string{
-			"MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "MPL-2.0", "X11",
+			"MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "MPL-2.0", "X11", "MIT-0",
 		},
 		licenseVariableMaxWordCount: 8,
 		licenseDepartureWordCount:   12,

@@ -251,6 +251,15 @@ sealed_messages:
   ComputePolicyTicketFile: "URnetwork's own signed freshness ticket, the same bytes for every device and naming none, which ur.io serves as a static file at compute/policy/v1/tickets/<day>.bin and only devices decode; the ticket host's release step reads only its own batch's times (DESIGN-COMPUTE §5.4; compute-plan-ticket-distribution, QD-1379; ATTEST-M12-01, ATTEST-M12-02)"
   ComputePolicyTicket: "inside ComputePolicyTicketFile, URnetwork's own signed file naming no user, network or device (DESIGN-COMPUTE §5.4)"
   ComputePolicyTicketBatch: "inside ComputePolicyTicket (DESIGN-COMPUTE §5.4)"
+  # protocol/enclave.proto (ENC-M14-01): what only devices and an enclave's incarnation decode; the broker's create and
+  # view are testdata/enclave/metadata_rows.yml's roots
+  EnclaveBootstrap: "B, carried as bytes in EnclaveCreateRequest.bootstrap and to the VM, compute-5's bootstrap in transit, which the broker hashes and relays and decodes none of; only the device that made it and the incarnation read it (DESIGN-COMPUTE §11.7)"
+  EnclaveEvidenceAnswer: "step 5's answer, relayed as bytes through the broker's evidence route, compute-5's evidence bytes in transit, and inside EVIDENCE peer to peer over a Required overlay session; only devices decode it (DESIGN-COMPUTE §11.7, §11.10)"
+  EnclavePublicKeys: "inside EnclaveEvidenceAnswer (DESIGN-COMPUTE §11.7)"
+  EnclaveSetupStatement: "the body of a Signed inside EnclaveEvidenceAnswer, which only devices verify (DESIGN-COMPUTE §11.7, D-ENC-9)"
+  EnclaveProvisionBundle: "the plaintext of the bundle sealed to the incarnation's provisioning key, which the broker relays as compute-5's sealed provisioning bundle and no server opens (DESIGN-COMPUTE §11.7, IC-3)"
+  EnclaveEvidenceRequest: "EVIDENCE, peer to peer over a Required overlay session between a member's device and an enclave's incarnation, so only sizes and timing show (Appendix D's §6.6 row)"
+  EnclaveEvidenceResult: "EVIDENCE_RESULT, as EnclaveEvidenceRequest"
 
 sealed_files:
   protocol/compute_disclosure.proto: "a statement inside the ACL document's compute block, or a network's block-alone record, in the config head, which evs seals as any file of the config repo; it stays out of the projection and its rows (DESIGN-COMPUTE §2.8, §16.4, Q-CTRUST-2; CTRUST-M12-02)"

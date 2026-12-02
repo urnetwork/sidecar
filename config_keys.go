@@ -74,6 +74,10 @@ func (self *ConfigState) approvalCapableSigner(signers []ConfigSigner, memberId 
 // member's consented, approval-capable device as its one signer. Never its attestation (the file header).
 func configCheckKeyRegister(state *ConfigState, statement *configStatement) error {
 	register := statement.body.(*protocol.KeyRegister)
+	if register.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_SSH {
+		// a sidecar's own ssh key, under the enclaves feature (config_enclave.go)
+		return configCheckKeyRegisterSsh(state, statement)
+	}
 	memberId, err := IdFromBytes(register.GetMemberId())
 	if err != nil {
 		return fmt.Errorf("%w: a member_id of %d bytes", ErrConfigRule, len(register.GetMemberId()))
@@ -151,6 +155,9 @@ func configCheckKeyRevoke(state *ConfigState, statement *configStatement) error 
 	key := state.keys[string(statement.body.(*protocol.KeyRevoke).GetKeyId())]
 	if key == nil {
 		return fmt.Errorf("%w: no such key", ErrConfigRule)
+	}
+	if key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_SSH {
+		return configCheckKeyRevokeSsh(state, statement, key)
 	}
 	memberId, err := IdFromBytes(key.GetMemberId())
 	if err != nil {

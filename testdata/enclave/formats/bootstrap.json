@@ -1,0 +1,28 @@
+[
+  {
+    "name": "agents",
+    "enclave_id": "8f0c2a4e6b1d3f5a7c9e0b2d4f6a8c1e",
+    "incarnation": 1,
+    "network_id": "0190b2c4d6e8fa0c1e3f5a7b9c0d2e4f",
+    "role": "agents",
+    "image_version": "2027.1.3",
+    "payload_root_sha256": "5f3a8c1e9b2d4f6a0c8e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a",
+    "broker_url": "https://compute.example.test/v1",
+    "sidecar_id": "0190b2c4d6e8fa0c1e3f5a7b9c0d2e50",
+    "bootstrap": "0a108f0c2a4e6b1d3f5a7c9e0b2d4f6a8c1e10011a100190b2c4d6e8fa0c1e3f5a7b9c0d2e4f20012a08323032372e312e3332205f3a8c1e9b2d4f6a0c8e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a3a1f68747470733a2f2f636f6d707574652e6578616d706c652e746573742f763142100190b2c4d6e8fa0c1e3f5a7b9c0d2e50",
+    "bootstrap_sha256": "df74f4b9f6507427f09d32c93611f8675a88740058f0d1654ae6e1b3e2d64005"
+  },
+  {
+    "name": "indexer",
+    "enclave_id": "c1d2e3f405162738495a6b7c8d9eafb0",
+    "incarnation": 7,
+    "network_id": "0190b2c4d6e8fa0c1e3f5a7b9c0d2e4f",
+    "role": "indexer",
+    "image_version": "2027.2.0",
+    "payload_root_sha256": "a0b1c2d3e4f5061728394a5b6c7d8e9fa0b1c2d3e4f5061728394a5b6c7d8e9f",
+    "broker_url": "https://compute.example.test/v1",
+    "sidecar_id": "0190b2c4d6e8fa0c1e3f5a7b9c0d2e51",
+    "bootstrap": "0a10c1d2e3f405162738495a6b7c8d9eafb010071a100190b2c4d6e8fa0c1e3f5a7b9c0d2e4f20022a08323032372e322e303220a0b1c2d3e4f5061728394a5b6c7d8e9fa0b1c2d3e4f5061728394a5b6c7d8e9f3a1f68747470733a2f2f636f6d707574652e6578616d706c652e746573742f763142100190b2c4d6e8fa0c1e3f5a7b9c0d2e51",
+    "bootstrap_sha256": "f2bea2ea7b979da0036a91930d6e1d3cbbc3f4a1387998710089dddfa91dfd7d"
+  }
+]

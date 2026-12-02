@@ -132,8 +132,9 @@ type testListenersWorld struct {
 	discoverer *testListenersDiscoverer
 	events     chan *testListenersEvent
 	claims     chan struct{}
-	// the network's listeners repo as the component's viewer reads it
-	viewFiles *testListenersViewFiles
+	// the network's listeners repo and config as the component's viewer reads them
+	viewFiles   *testListenersViewFiles
+	viewNetwork *testListenersViewNetwork
 	// ends the binding, as its host's going away does; the test's cleanup calls it too
 	unbind func()
 
@@ -198,6 +199,7 @@ func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListe
 		t.Fatal(err)
 	}
 	world.component = component
+	world.viewNetwork = viewNetwork
 	host := &sidecar.ListenersHost{
 		Inputs: func() *sidecar.ListenersInputs {
 			world.stateLock.Lock()

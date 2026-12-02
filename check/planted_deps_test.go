@@ -362,6 +362,48 @@ func TestDepsFailsOnAnotherClauseUnderAnX11Row(t *testing.T) {
 		"example.com/licensed's LICENSE holds words beyond X11, so it is another license or a custom one: it leaves X11 at \"the software shall be used for good not evil\", at v1.0.0")
 }
 
+// MIT No Attribution as segmentio/asm v1.2.1 holds it: MIT's text without its condition that the
+// notice be kept.
+const fixtureMit0License = `MIT No Attribution
+
+Copyright 2026 Example Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this
+software and associated documentation files (the "Software"), to deal in the Software
+without restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+`
+
+// The control: MIT-0's text under an MIT-0 row (QD-1583).
+func TestDepsAllowsAnMit0Module(t *testing.T) {
+	wantFindings(t, newLicensedModuleFixture(t, "MIT-0", map[string]string{"LICENSE": fixtureMit0License}, "").open().licenseRowFindings(t))
+}
+
+// Plain MIT under an MIT-0 row is a claim the files do not back: its condition that the notice be
+// kept is a term MIT-0 does not have.
+func TestDepsFailsOnAnMit0RowOverPlainMit(t *testing.T) {
+	fixture := newLicensedModuleFixture(t, "MIT-0", map[string]string{"LICENSE": fixtureMitLicense}, "")
+	wantFindings(t, fixture.open().licenseRowFindings(t),
+		"example.com/licensed says MIT-0, and none of its license files holds MIT-0's text, at v1.0.0",
+		"example.com/licensed's LICENSE holds words beyond MIT-0, so it is another license or a custom one: it leaves MIT-0 at \"subject to the following conditions")
+}
+
+// MIT-0's text under an MIT row is not MIT: it is the license the row should name.
+func TestDepsFailsOnAnMitRowOverMit0(t *testing.T) {
+	fixture := newLicensedModuleFixture(t, "MIT", map[string]string{"LICENSE": fixtureMit0License}, "")
+	wantFindings(t, fixture.open().licenseRowFindings(t),
+		"example.com/licensed says MIT, and none of its license files holds MIT's text, at v1.0.0",
+		"example.com/licensed's LICENSE holds words beyond MIT, so it is another license or a custom one: it leaves MIT at \"no attribution")
+}
+
 // BSD-4-Clause's advertising clause, the clause that turned BSD's license into a custom one, and no
 // phrase a rule might list: every word of BSD-3-Clause's text is there besides it.
 func TestDepsFailsOnABsd4ClauseUnderABsd3Row(t *testing.T) {

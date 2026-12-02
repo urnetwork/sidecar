@@ -219,10 +219,6 @@ func TestEverySignedTypeHasAnIdentityPurposeOrIsRefused(t *testing.T) {
 		bridge.SignedType_SIGNED_SIDECAR_BINDING: true,
 		// the identity key signs it only through AgentSubkey, never for Sign's callers (identity_agent.go)
 		bridge.SignedType_SIGNED_AGENT_CERT: true,
-		// DESIGN-COMPUTE's, reserved by CARCH-M11-05 (CONTRACTS C-25): each owner gives its purpose with its statement,
-		// enclave-setup (ENC), and until then Sign refuses it; attach-origin is HARN-M14-01's and disclosure-ack
-		// CTRUST-M12-02's
-		bridge.SignedType_SIGNED_ENCLAVE_SETUP: true,
 	}
 	for number := range bridge.SignedType_name {
 		signedType := bridge.SignedType(number)
