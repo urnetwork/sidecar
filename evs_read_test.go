@@ -1,6 +1,7 @@
-// EVS1-M2-24's tests on the stand-in evs: reconstruction across a checkpoint and a diff of another generation, a
-// large file through the spill, chunk records, a missing segment's alarm, a removal reading absent, List's name checks
-// and its root, History's walk, format 2's read states, and the receipt gate.
+// EVS1-M2-24's tests on the stand-in evs: reconstruction across a checkpoint and a diff of another generation, a diff
+// the store fails under answering no tampering, a large file through the spill, chunk records, a missing segment's
+// alarm, a removal reading absent, List's name checks and its root, History's walk, format 2's read states, and the
+// receipt gate.
 
 package sidecar
 
@@ -9,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -24,12 +26,16 @@ func (self *evsTestWorld) pushEntry(path string, build func(pushId Id, baseVersi
 	version := baseVersion + 1
 	pushId := evsTestId(fmt.Sprint("world push ", version, " ", self.generation))
 	entryBytes := build(pushId, baseVersion, version)
+	metadata := evsTestBytes(fmt.Sprint("metadata ", version), 32)
+	if self.nextMetadata != nil {
+		metadata, self.nextMetadata = self.nextMetadata, nil
+	}
 	plan := &EvsPushPlan{
 		RepoId: self.repoId, RefId: self.refId, RefKind: protocol.EvsRefKind_EVS_REF_SHARED,
 		RefMode: protocol.EvsRefMode_EVS_REF_FILE, PushId: pushId, BaseVersion: baseVersion, BaseChain: baseChain,
 		Generation: self.generation, GroupId: evsTestId("world group"), GenerationCommitment: evsTestBytes(fmt.Sprint("commitment ", self.generation), 32),
 		PathEpoch: 1, Auth: self.config.Pin(), SignerSidecarId: self.signer.sidecarId, ClientId: evsTestId("world client"),
-		TimeMs: 1767225600000 + int64(version), SealedMetadata: evsTestBytes(fmt.Sprint("metadata ", version), 32),
+		TimeMs: 1767225600000 + int64(version), SealedMetadata: metadata,
 		Changes: []*EvsPlannedChange{{TokenPath: self.tokens(path), EntryVersion: entryBytes}},
 	}
 	built, err := NewEvsStatementBuilder(self.signer.sign).Build(plan)
@@ -112,7 +118,81 @@ func TestEvsReconstructAcrossACheckpointAndAGenerationChange(t *testing.T) {
 	}
 }
 
-// A file larger than the memory bound reads through the sealed spill, which is gone once the read is.
+// A store that fails as a disk can, its opens or its creates, once told to.
+type evsTestFailingStore struct {
+	SidecarStore
+	failOpens   bool
+	failCreates bool
+}
+
+func (self *evsTestFailingStore) Open(name string) (io.ReadCloser, error) {
+	if self.failOpens {
+		return nil, errBlobTestStore
+	}
+	return self.SidecarStore.Open(name)
+}
+
+func (self *evsTestFailingStore) Create(name string) (SidecarStoreWriter, error) {
+	if self.failCreates {
+		return nil, errBlobTestStore
+	}
+	return self.SidecarStore.Create(name)
+}
+
+// A diff the store fails under, reading its base or writing its result, answers the store's error and never
+// ErrEvsSealInvalid, since a local failure is no tampering; a delta that does not apply, or whose result is past the
+// file bound, still answers it.
+func TestEvsDiffTheStoreFailsUnderIsNoTampering(t *testing.T) {
+	store := newEvsTestStore(t)
+	base := evsTestContent("base", 3*blobChunkByteCount)
+	target := append(bytes.Clone(base[:100*1024]), append([]byte("an edit in the middle"), base[100*1024:]...)...)
+	delta := &bytes.Buffer{}
+	if err := EvsGitDeltaEncode(bytes.NewReader(base), bytes.NewReader(target), delta, DefaultEvsGitDeltaSettings()); err != nil {
+		t.Fatal(err)
+	}
+	fields := &protocol.EvsSealedFields{Size: uint64(len(target))}
+	apply := func(baseBlob *Blob, store SidecarStore, delta []byte) ([]byte, error) {
+		hashes := newEvsChainHashes(&protocol.EvsEntryVersion{}, fields)
+		result, err := evsApplyDiff(store, NewBlobBudget(0), baseBlob, bytes.NewReader(delta), hashes)
+		if err != nil {
+			return nil, err
+		}
+		defer result.Close()
+		return io.ReadAll(result.Reader())
+	}
+	// the base in the store, through one that fails once told to
+	failing := &evsTestFailingStore{SidecarStore: store}
+	baseBlob, err := CopyToBlob(failing, NewBlobBudget(0), bytes.NewReader(base), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer baseBlob.Close()
+	if read, err := apply(baseBlob, store, delta.Bytes()); err != nil || !bytes.Equal(read, target) {
+		t.Fatalf("a diff applied: %d bytes, %v", len(read), err)
+	}
+
+	failing.failOpens = true
+	if _, err := apply(baseBlob, store, delta.Bytes()); !errors.Is(err, errBlobTestStore) || errors.Is(err, ErrEvsSealInvalid) {
+		t.Errorf("a base the store cannot read: %v", err)
+	}
+	failing.failOpens, failing.failCreates = false, true
+	if _, err := apply(baseBlob, failing, delta.Bytes()); !errors.Is(err, errBlobTestStore) || errors.Is(err, ErrEvsSealInvalid) {
+		t.Errorf("a result the store cannot write: %v", err)
+	}
+	failing.failCreates = false
+
+	for name, malformed := range map[string][]byte{
+		"cut short":           delta.Bytes()[:delta.Len()/2],
+		"of another base":     evsGitDeltaAppendSize(evsGitDeltaAppendSize(nil, int64(len(base))+1), 1),
+		"past the file bound": evsGitDeltaAppendSize(evsGitDeltaAppendSize(nil, int64(len(base))), EvsFileMaxByteCount+1),
+	} {
+		if _, err := apply(baseBlob, store, malformed); !errors.Is(err, ErrEvsSealInvalid) {
+			t.Errorf("a delta %s: %v", name, err)
+		}
+	}
+}
+
+// A file larger than the memory bound reads through blobs in the sealed store, which are gone once the read is.
 func TestEvsReadSpillsPastTheMemoryBound(t *testing.T) {
 	world := newEvsTestWorld(t)
 	content := evsTestContent("large", 300*1024)
@@ -123,9 +203,9 @@ func TestEvsReadSpillsPastTheMemoryBound(t *testing.T) {
 	if err != nil || !bytes.Equal(read, content) {
 		t.Fatalf("read %d bytes: %v", len(read), err)
 	}
-	entries, err := reader.client.args.Store.List(evsSpillDirectory)
+	entries, err := blobStoreOf(reader.client.args.Store).List(blobDirectory)
 	if err != nil || len(entries) != 0 {
-		t.Errorf("spill left: %d %v", len(entries), err)
+		t.Errorf("blob chunks left: %d %v", len(entries), err)
 	}
 }
 

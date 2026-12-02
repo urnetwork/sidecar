@@ -154,14 +154,15 @@ func AclNewestRepoVersioning(head *ConfigHead, state *ConfigState, repoId Id) (*
 	}
 	foldedThrough := uint64(0)
 	if head != nil {
-		records, err := head.RecordsIn(0, head.FoldedThrough())
-		if err != nil {
-			return nil, err
-		}
-		for _, record := range records {
+		// the head's records walked a fold at a time, each fold let go before the next (owner decision 815)
+		err := head.eachRecord(func(record *protocol.ConfigRecord) bool {
 			if record.GetKind() == bridge.AuthEntryKindStatement {
 				take(record.GetBody())
 			}
+			return true
+		})
+		if err != nil {
+			return nil, err
 		}
 		foldedThrough = head.FoldedThrough()
 	}

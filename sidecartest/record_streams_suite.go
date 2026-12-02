@@ -114,13 +114,13 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 		return path
 	}
 	first := recordStreamsSuitePush(world, writerId, pathOf(1, false), pathOf(2, false))
-	first.Bodies = []*sidecar.RecordStreamBody{{Path: pathOf(1, true), Body: []byte("sealed body 1")}}
+	first.Bodies = []*sidecar.RecordStreamBody{{Path: pathOf(1, true), Body: sidecar.BlobOf([]byte("sealed body 1"))}}
 	if _, err := writer.Append(ctx, repoId, first); err != nil {
 		return fmt.Errorf("a push with a body: %w", err)
 	}
 	// the second header's body rides a later push, beside a third header
 	second := recordStreamsSuitePush(world, writerId, pathOf(3, false))
-	second.Bodies = []*sidecar.RecordStreamBody{{Path: pathOf(2, true), Body: []byte("sealed body 2")}}
+	second.Bodies = []*sidecar.RecordStreamBody{{Path: pathOf(2, true), Body: sidecar.BlobOf([]byte("sealed body 2"))}}
 	if _, err := writer.Append(ctx, repoId, second); err != nil {
 		return fmt.Errorf("a later push with an earlier header's body: %w", err)
 	}
@@ -128,6 +128,7 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 	if err != nil {
 		return err
 	}
+	defer sidecar.CloseRecordStreamVersions(versions)
 	if len(versions) != 2 || len(versions[0].Entries) != 2 || len(versions[0].Bodies) != 1 || len(versions[1].Bodies) != 1 {
 		return fmt.Errorf("the versions read: %d", len(versions))
 	}
@@ -139,13 +140,12 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 			return fmt.Errorf("a body file read as an entry")
 		}
 	}
-	body, err := reader.ReadBody(ctx, repoId, writerId, versions[0].Version, pathOf(1, true))
-	if err != nil || !bytes.Equal(body, []byte("sealed body 1")) {
-		return fmt.Errorf("the first body read %q: %v", body, err)
-	}
-	body, err = reader.ReadBody(ctx, repoId, writerId, versions[1].Version, pathOf(2, true))
-	if err != nil || !bytes.Equal(body, []byte("sealed body 2")) {
-		return fmt.Errorf("the second body read %q: %v", body, err)
+	for i, want := range []string{"sealed body 1", "sealed body 2"} {
+		body, err := reader.ReadBody(ctx, repoId, writerId, versions[i].Version, pathOf(uint64(i+1), true))
+		if err != nil || !recordStreamsSuiteHolds(body, []byte(want)) {
+			return fmt.Errorf("body %d read: %v", i+1, err)
+		}
+		body.Close()
 	}
 	if err := wantRecordStreamRefusal("a body under another version", errOf(reader.ReadBody(ctx, repoId, writerId, versions[1].Version, pathOf(1, true))),
 		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND); err != nil {
@@ -156,7 +156,7 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 		return err
 	}
 	again := recordStreamsSuitePush(world, writerId, pathOf(4, false))
-	again.Bodies = []*sidecar.RecordStreamBody{{Path: pathOf(1, true), Body: []byte("another body 1")}}
+	again.Bodies = []*sidecar.RecordStreamBody{{Path: pathOf(1, true), Body: sidecar.BlobOf([]byte("another body 1"))}}
 	if err := wantRecordStreamRefusal("a body file created twice", errOf(writer.Append(ctx, repoId, again)), protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT); err != nil {
 		return err
 	}
@@ -177,6 +177,15 @@ func recordStreamsSuitePin(world RecordStreamsWorld) *bridge.AuthPin {
 	return &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{0x07}, 32)}
 }
 
+// Whether source, an entry, a body or a batch a read gave, holds want.
+func recordStreamsSuiteHolds(source sidecar.BlobSource, want []byte) bool {
+	if source == nil {
+		return false
+	}
+	got, err := sidecar.RecordStreamBytes(source)
+	return err == nil && bytes.Equal(got, want)
+}
+
 // A push of one entry a path, each keyed by a row of RECORD.md section 5.2's 64 B at its index of a fresh slot. Push,
 // slot and deposit ids are random, as the record's writer draws them: an Id's first 8 bytes repeat within a
 // millisecond, and evs knows a refused push by its push id's first 8 bytes (§11.8's refusal row).
@@ -189,7 +198,7 @@ func recordStreamsSuitePush(world RecordStreamsWorld, writerId sidecar.Id, paths
 	}
 	for index, path := range paths {
 		push.SlotRows = append(push.SlotRows, &sidecar.RecordSlotRow{KeyIndex: uint32(index), Row: bytes.Repeat([]byte{byte(index + 1)}, sidecar.RecordSlotRowByteCount)})
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: []byte("entry " + path)})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf([]byte("entry " + path))})
 	}
 	return push
 }
@@ -200,7 +209,7 @@ func recordStreamsSuiteDeposit(world RecordStreamsWorld, depositorId sidecar.Id,
 		PushId:             sidecar.NewEvsPushId(),
 		DepositorSidecarId: depositorId,
 		DepositId:          sidecar.Id(sidecar.NewEvsRandomToken()),
-		Batch:              bytes.Repeat([]byte{0x5a}, byteCount),
+		Batch:              sidecar.BlobOf(bytes.Repeat([]byte{0x5a}, byteCount)),
 		AuthPin:            recordStreamsSuitePin(world),
 	}
 }
@@ -259,6 +268,7 @@ func caseRecordStreamsPushReadsBack(ctx context.Context, world RecordStreamsWorl
 	if err != nil {
 		return err
 	}
+	defer sidecar.CloseRecordStreamVersions(versions)
 	if len(versions) != 1 {
 		return fmt.Errorf("%d versions read back", len(versions))
 	}
@@ -275,7 +285,8 @@ func caseRecordStreamsPushReadsBack(ctx context.Context, world RecordStreamsWorl
 		return fmt.Errorf("%d entries read back", len(version.Entries))
 	}
 	for i, entry := range version.Entries {
-		if entry.Path != push.Entries[i].Path || !bytes.Equal(entry.Entry, push.Entries[i].Entry) {
+		want, err := sidecar.RecordStreamBytes(push.Entries[i].Entry)
+		if err != nil || entry.Path != push.Entries[i].Path || !recordStreamsSuiteHolds(entry.Entry, want) {
 			return fmt.Errorf("entry %d read back as %s", i, entry.Path)
 		}
 	}
@@ -347,6 +358,7 @@ func caseRecordStreamsPushesIntoOneLeaf(ctx context.Context, world RecordStreams
 	if err != nil {
 		return err
 	}
+	defer sidecar.CloseRecordStreamVersions(versions)
 	if len(versions) != len(pushes) {
 		return fmt.Errorf("%d versions read back", len(versions))
 	}
@@ -355,7 +367,7 @@ func caseRecordStreamsPushesIntoOneLeaf(ctx context.Context, world RecordStreams
 			return fmt.Errorf("version %d reads back %d entries", version.Version, len(version.Entries))
 		}
 		for j, entry := range version.Entries {
-			if entry.Path != pushes[i][j] || !bytes.Equal(entry.Entry, []byte("entry "+pushes[i][j])) {
+			if entry.Path != pushes[i][j] || !recordStreamsSuiteHolds(entry.Entry, []byte("entry "+pushes[i][j])) {
 				return fmt.Errorf("version %d's entry %d reads back as %s", version.Version, j, entry.Path)
 			}
 		}
@@ -571,19 +583,19 @@ func caseRecordStreamsDepositConsume(ctx context.Context, world RecordStreamsWor
 	if len(refs) != 1 || refs[0].SidecarId != depositorId || refs[0].Version != 2 {
 		return fmt.Errorf("the deposit refs read %+v", refs)
 	}
-	deposits, err := ingester.ReadDeposits(ctx, repoId, depositorId)
+	deposits, err := ReadRecordDeposits(ctx, ingester, repoId, depositorId)
 	if err != nil {
 		return err
 	}
 	if len(deposits) != 2 || deposits[0].DepositId != first.DepositId || deposits[1].DepositId != second.DepositId ||
-		deposits[0].Version >= deposits[1].Version || !bytes.Equal(deposits[1].Batch, second.Batch) {
+		deposits[0].Version >= deposits[1].Version || !recordStreamsSuiteHolds(deposits[1].Batch, bytes.Repeat([]byte{0x5a}, 768)) {
 		return errors.New("the deposits did not read back in version order")
 	}
 	consume := &sidecar.RecordStreamConsume{PushId: sidecar.NewEvsPushId(), DepositorSidecarId: depositorId, DepositIds: []sidecar.Id{first.DepositId}}
 	if _, err := ingester.Consume(ctx, repoId, consume); err != nil {
 		return err
 	}
-	deposits, err = ingester.ReadDeposits(ctx, repoId, depositorId)
+	deposits, err = ReadRecordDeposits(ctx, ingester, repoId, depositorId)
 	if err != nil {
 		return err
 	}
@@ -647,6 +659,7 @@ func caseRecordStreamsEraseRemovesKey(ctx context.Context, world RecordStreamsWo
 	if err != nil {
 		return err
 	}
+	defer sidecar.CloseRecordStreamVersions(versions)
 	if len(versions) != 1 || len(versions[0].Entries) != 3 {
 		return errors.New("the ERASE took entry files")
 	}

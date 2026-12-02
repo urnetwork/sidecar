@@ -801,7 +801,7 @@ type RecordEntry struct {
 	Header        *bridge.Signed         `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
 	SealedBody    []byte                 `protobuf:"bytes,2,opt,name=sealed_body,json=sealedBody,proto3" json:"sealed_body,omitempty"`
 	KeySlotId     []byte                 `protobuf:"bytes,3,opt,name=key_slot_id,json=keySlotId,proto3" json:"key_slot_id,omitempty"` // with key_index, the body key's slot object and index (Erasure)
-	Version       uint32                 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`                       // 1
+	Version       uint32                 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`                       // 1; 2 and 3 seal an AgentSignedBody, writers emitting 3 (16.8's storage)
 	KeyIndex      uint32                 `protobuf:"varint,5,opt,name=key_index,json=keyIndex,proto3" json:"key_index,omitempty"`
 	BodyApart     bool                   `protobuf:"varint,6,opt,name=body_apart,json=bodyApart,proto3" json:"body_apart,omitempty"` // a session entry's (kinds 54, 55; DESIGN-COMPUTE §24.5): sealed_body
 	unknownFields protoimpl.UnknownFields

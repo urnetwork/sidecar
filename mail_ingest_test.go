@@ -128,7 +128,7 @@ func (self *mailIngestTestRepo) Depositors(ctx context.Context) ([]Id, error) {
 	return depositorIds, nil
 }
 
-func (self *mailIngestTestRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body io.Reader) error) error {
+func (self *mailIngestTestRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body BlobSource) error) error {
 	standing := func() []*mailIngestTestDeposit {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -395,12 +395,60 @@ func TestMailSplitDepositTakesTheTrailerFromTheTail(t *testing.T) {
 			t.Errorf("version %d: %v", version, err)
 		}
 	}
-	if _, err := mailReadDeposit(bytes.NewReader(plaintext), int64(len(plaintext))-1); !errors.Is(err, ErrMailDepositTooLarge) {
+	if _, _, err := mailOpenDeposit(bytes.NewReader(plaintext), int64(len(plaintext))-1, 64*1024); !errors.Is(err, ErrMailDepositTooLarge) {
 		t.Errorf("past the bound: %v", err)
 	}
-	if read, err := mailReadDeposit(bytes.NewReader(plaintext), int64(len(plaintext))); err != nil || !bytes.Equal(read, plaintext) {
-		t.Errorf("at the bound: %v", err)
+	if messageByteCount, gotTrailer, err := mailOpenDeposit(bytes.NewReader(plaintext), int64(len(plaintext)), 64*1024); err != nil ||
+		messageByteCount != int64(len(message)) || !proto.Equal(gotTrailer, trailer) {
+		t.Errorf("at the bound: %d, %v", messageByteCount, err)
 	}
+	// a read that fails is the reader's error, never a deposit that does not split
+	failing := &mailIngestTestFailingSource{size: int64(len(plaintext)), err: errors.New("the store is away")}
+	if _, _, err := mailOpenDeposit(failing, int64(len(plaintext)), 64*1024); err == nil || errors.Is(err, ErrMailDepositInvalid) {
+		t.Errorf("a failing read: %v", err)
+	}
+}
+
+// A deposit's body is read in place where evs gives it at offsets, as the reader of its blob ReadDeposits gives, and
+// any other reader is copied to a blob of the store, gone once the visit is done.
+func TestMailIngestSourceReadsADepositInPlace(t *testing.T) {
+	store := newEvsTestStore(t)
+	plaintext := evsTestContent("deposit", 200*1024)
+	reader := NewBlobReader(BlobOf(plaintext))
+	source, done, err := mailIngestSource(reader, store, NewBlobBudget(1024))
+	if err != nil || source != BlobSource(reader) {
+		t.Fatalf("a blob's reader was not read in place: %v", err)
+	}
+	done()
+	source, done, err = mailIngestSource(io.MultiReader(bytes.NewReader(plaintext)), store, NewBlobBudget(1024))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if staged, err := blobStoreOf(store).List(blobDirectory); err != nil || len(staged) == 0 {
+		t.Errorf("a 200 KiB body held in memory past its 1 KiB budget: %d %v", len(staged), err)
+	}
+	read := make([]byte, source.Size())
+	if _, err := io.ReadFull(NewBlobReader(source), read); err != nil || !bytes.Equal(read, plaintext) {
+		t.Errorf("staged %d bytes of %d: %v", len(read), len(plaintext), err)
+	}
+	done()
+	if left, err := blobStoreOf(store).List(blobDirectory); err != nil || len(left) != 0 {
+		t.Errorf("done left %d blob files: %v", len(left), err)
+	}
+}
+
+// A deposit's plaintext whose every read fails.
+type mailIngestTestFailingSource struct {
+	size int64
+	err  error
+}
+
+func (self *mailIngestTestFailingSource) ReadAt(p []byte, off int64) (int, error) {
+	return 0, self.err
+}
+
+func (self *mailIngestTestFailingSource) Size() int64 {
+	return self.size
 }
 
 // A deposit becomes one message: m/ and its i/ row in one push, under the sealed receive time's month and the

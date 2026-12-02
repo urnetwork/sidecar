@@ -424,7 +424,7 @@ func TestRecordExportReceiptOnlyReaderFilesOnlyReceipts(t *testing.T) {
 	if !exported.ReceiptsOnly || len(exported.Lines) != 2 {
 		t.Fatalf("receipts only: %t, %d lines", exported.ReceiptsOnly, len(exported.Lines))
 	}
-	deposits, err := world.streams.For(world.admin.sidecarId).ReadDeposits(t.Context(), world.teamRecordId, reader.sidecarId)
+	deposits, err := sidecartest.ReadRecordDeposits(t.Context(), world.streams.For(world.admin.sidecarId), world.teamRecordId, reader.sidecarId)
 	if err != nil || len(deposits) == 0 {
 		t.Fatalf("%d deposits from the reader: %v", len(deposits), err)
 	}
@@ -439,7 +439,7 @@ func TestRecordExportReceiptOnlyReaderFilesOnlyReceipts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			opened, err := sidecar.RecordOpen(header, entry.SealedBody, entry.Key, entry.Salt)
+			opened, err := sidecartest.OpenRecordDeposited(header, entry)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -38,6 +38,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -134,7 +135,7 @@ func (self *recordLogQueue) flushWaitingWithLock() bool {
 func (self *recordLogQueue) waitingByteCountWithLock() int {
 	byteCount := 0
 	for _, entry := range self.waitingSeqEntries {
-		byteCount += len(entry.Signed) + len(entry.SealedBody) + RecordSlotRowByteCount
+		byteCount += len(entry.Signed) + int(entry.sealedBodyByteCount()) + RecordSlotRowByteCount
 	}
 	return byteCount
 }
@@ -545,27 +546,34 @@ func (self *recordWriter) send(ctx context.Context, plan *recordPushPlan) (*Reco
 	streams := self.boundStreams()
 	hookKey := recordChainIdText(plan.LogId)
 	if plan.Deposit {
-		deposit, err := self.depositOf(plan)
+		deposit, release, err := self.depositOf(plan)
 		if err != nil {
 			return nil, err
 		}
+		// the batch holds its entries' keys and salts, and its bodies' blobs, until the deposit has gone
+		defer release()
 		testHookBarrier("record.push.before", hookKey)
 		commit, err := streams.Deposit(ctx, plan.LogId, deposit)
 		testHookBarrier("record.push.after", hookKey)
 		return commit, err
 	}
-	push, err := self.pushOf(plan)
+	push, release, err := self.pushOf(plan)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	testHookBarrier("record.push.before", hookKey)
 	commit, err := streams.Append(ctx, plan.LogId, push)
 	testHookBarrier("record.push.after", hookKey)
 	return commit, err
 }
 
-// The push a stream plan sends: the same bytes on every attempt.
-func (self *recordWriter) pushOf(plan *recordPushPlan) (*RecordStreamPush, error) {
+// The push a stream plan sends: the same bytes on every attempt, and what releases the blobs it made for them once
+// the push has gone, all under the push's one BlobBudget, past which they spill to the sealed scratch store. An
+// ingested entry journaled apart goes from its blob, re-slotted a field at a time into a blob of its own, its body a
+// view of it; a sealed body in its journal or held file goes as a blob read back from that file; so nothing here holds
+// one whole (owner decision 815).
+func (self *recordWriter) pushOf(plan *recordPushPlan) (*RecordStreamPush, func(), error) {
 	entries := func() map[uint64]*RecordSealedEntry {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -577,59 +585,123 @@ func (self *recordWriter) pushOf(plan *recordPushPlan) (*RecordStreamPush, error
 		SlotId:          plan.SlotId,
 		AuthPin:         plan.authPin(),
 	}
+	budget := NewBlobBudget(DefaultEvsSettings().DeltaBaseMemoryByteCount)
+	made := []*Blob{}
+	release := func() {
+		for _, blob := range made {
+			blob.Close()
+		}
+	}
 	for _, planEntry := range plan.Entries {
 		var row []byte
 		var entryBytes []byte
+		if planEntry.Ingested != nil && planEntry.Ingested.EntryFile != "" {
+			source := planEntry.Ingested.blob
+			if source == nil {
+				read, err := self.readIngestedEntry(planEntry.Ingested, budget)
+				if err != nil {
+					release()
+					return nil, nil, err
+				}
+				made = append(made, read)
+				source = read
+			}
+			entry, body, err := recordEntryReslotSource(self.store, budget, source, &plan.SlotId, planEntry.KeyIndex, planEntry.BodyPath != "")
+			if err != nil {
+				release()
+				return nil, nil, err
+			}
+			made = append(made, entry)
+			joined, err := RecordSlotRowJoin(planEntry.Ingested.Key, planEntry.Ingested.Salt)
+			if err != nil {
+				release()
+				return nil, nil, err
+			}
+			if body != nil {
+				push.Bodies = append(push.Bodies, &RecordStreamBody{Path: planEntry.BodyPath, Body: body})
+			}
+			push.SlotRows = append(push.SlotRows, &RecordSlotRow{KeyIndex: planEntry.KeyIndex, Row: joined})
+			push.Entries = append(push.Entries, &RecordStreamEntry{Path: planEntry.Path, Entry: entry})
+			continue
+		}
 		if planEntry.Ingested != nil && planEntry.BodyPath != "" {
 			// DESIGN-COMPUTE §24.5: a deposited session entry, whole in its deposit, filed apart here as its
 			// writer would have
 			apart, body, err := recordEntrySplitApart(planEntry.Ingested.Entry, &plan.SlotId, planEntry.KeyIndex)
 			if err != nil {
-				return nil, err
+				release()
+				return nil, nil, err
 			}
 			joined, err := RecordSlotRowJoin(planEntry.Ingested.Key, planEntry.Ingested.Salt)
 			if err != nil {
-				return nil, err
+				release()
+				return nil, nil, err
 			}
 			entryBytes = apart
 			row = joined
-			push.Bodies = append(push.Bodies, &RecordStreamBody{Path: planEntry.BodyPath, Body: body})
+			push.Bodies = append(push.Bodies, &RecordStreamBody{Path: planEntry.BodyPath, Body: BlobOf(body)})
 		} else if planEntry.Ingested != nil {
 			reslotted, err := recordEntryReslot(planEntry.Ingested.Entry, &plan.SlotId, planEntry.KeyIndex)
 			if err != nil {
-				return nil, err
+				release()
+				return nil, nil, err
 			}
 			joined, err := RecordSlotRowJoin(planEntry.Ingested.Key, planEntry.Ingested.Salt)
 			if err != nil {
-				return nil, err
+				release()
+				return nil, nil, err
 			}
 			entryBytes = reslotted
 			row = joined
 		} else {
 			sealed := entries[planEntry.Seq]
 			if sealed == nil {
-				return nil, fmt.Errorf("%w: plan of log %s names seq %d, which it does not hold", ErrRecordChainCorrupt, plan.LogId, planEntry.Seq)
+				release()
+				return nil, nil, fmt.Errorf("%w: plan of log %s names seq %d, which it does not hold", ErrRecordChainCorrupt, plan.LogId, planEntry.Seq)
 			}
 			entryBytes = sealed.EntryBytes(&plan.SlotId, planEntry.KeyIndex)
 			row = sealed.SlotRow(planEntry.KeyIndex).Row
 			if planEntry.BodyPath != "" {
-				push.Bodies = append(push.Bodies, &RecordStreamBody{Path: planEntry.BodyPath, Body: sealed.BodyBytes()})
+				var body BlobSource = BlobOf(sealed.BodyBytes())
+				if sealed.bodyFile != nil {
+					// in its journal-body file: read back into a blob of the push's
+					read, err := recordReadFileBlob(self.store, budget, sealed.bodyFile)
+					if err != nil {
+						release()
+						return nil, nil, err
+					}
+					made = append(made, read)
+					body = read
+				}
+				push.Bodies = append(push.Bodies, &RecordStreamBody{Path: planEntry.BodyPath, Body: body})
 			}
 		}
 		push.SlotRows = append(push.SlotRows, &RecordSlotRow{KeyIndex: planEntry.KeyIndex, Row: row})
-		push.Entries = append(push.Entries, &RecordStreamEntry{Path: planEntry.Path, Entry: entryBytes})
+		push.Entries = append(push.Entries, &RecordStreamEntry{Path: planEntry.Path, Entry: BlobOf(entryBytes)})
 	}
 	for _, planBody := range plan.Bodies {
 		held, err := self.readHeldBody(plan.LogId, planBody.Counter)
 		if err != nil {
-			return nil, err
+			release()
+			return nil, nil, err
 		}
-		push.Bodies = append(push.Bodies, &RecordStreamBody{Path: planBody.Path, Body: held.SealedBody})
+		var body BlobSource = BlobOf(held.SealedBody)
+		if file := held.file(); file != nil {
+			// in its held file: read back into a blob of the push's
+			read, err := recordReadFileBlob(self.store, budget, file)
+			if err != nil {
+				release()
+				return nil, nil, err
+			}
+			made = append(made, read)
+			body = read
+		}
+		push.Bodies = append(push.Bodies, &RecordStreamBody{Path: planBody.Path, Body: body})
 	}
 	slices.SortFunc(push.SlotRows, func(a *RecordSlotRow, b *RecordSlotRow) int {
 		return cmp.Compare(a.KeyIndex, b.KeyIndex)
 	})
-	return push, nil
+	return push, release, nil
 }
 
 // What evs answered instead of a commit: the same plan again later, or, for a refusal that spends the push id, its
@@ -646,6 +718,18 @@ func (self *recordWriter) refused(plan *recordPushPlan, err error) {
 		self.backoff(plan.LogId)
 		return
 	}
+	// the ingested entries wait again, one journaled apart in the blob the plan held or its file read back, and the
+	// files go after the plan
+	ingested := []*recordIngestedEntry{}
+	for _, planEntry := range plan.Entries {
+		if planEntry.Ingested == nil {
+			continue
+		}
+		if waiting, ok := self.waitingIngestedOf(planEntry.Ingested); ok {
+			ingested = append(ingested, waiting)
+		}
+	}
+	self.settleIngestedEntries(plan)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -654,15 +738,6 @@ func (self *recordWriter) refused(plan *recordPushPlan, err error) {
 			queue.waitingSeqEntries[seq] = entry
 		}
 		queue.planSeqEntries = map[uint64]*RecordSealedEntry{}
-		ingested := []*recordIngestedEntry{}
-		for _, planEntry := range plan.Entries {
-			if planEntry.Ingested == nil {
-				continue
-			}
-			if waiting, ok := planEntry.Ingested.entry(); ok {
-				ingested = append(ingested, waiting)
-			}
-		}
 		queue.waitingIngested = append(ingested, queue.waitingIngested...)
 		queue.plan = nil
 		if code == protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE || code == protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
@@ -691,9 +766,10 @@ func (self *recordWriter) committed(plan *recordPushPlan, commit *RecordStreamCo
 }
 
 // Hands a committed deposit to the depositor's keeper (record_mirror.go): the batch as it went, kept until an
-// ingester's mark passes it. No keeper keeps nothing.
+// ingester's mark passes it, as a source the keeper reads during the call alone, a body in it never whole (owner
+// decision 815). No keeper keeps nothing.
 func (self *recordWriter) keepDeposit(plan *recordPushPlan, commit *RecordStreamCommit) error {
-	keeper := func() func(logId Id, commit *RecordStreamCommit, batch []byte) error {
+	keeper := func() func(logId Id, commit *RecordStreamCommit, batch BlobSource) error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.depositKeeper
@@ -701,12 +777,12 @@ func (self *recordWriter) keepDeposit(plan *recordPushPlan, commit *RecordStream
 	if keeper == nil {
 		return nil
 	}
-	deposit, err := self.depositOf(plan)
+	deposit, release, err := self.depositOf(plan)
 	if err != nil {
 		return err
 	}
-	// the batch holds its entries' keys and salts
-	defer clear(deposit.Batch)
+	// the batch holds its entries' keys and salts, which the release wipes
+	defer release()
 	return keeper(plan.LogId, commit, deposit.Batch)
 }
 
@@ -729,9 +805,30 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 		if err := self.store.Remove(recordHeldBodyName(plan.LogId, planBody.Counter)); err != nil {
 			return fmt.Errorf("record: a held body: %w", err)
 		}
+		// its file, where it had one, after its document: one a kill leaves goes at the writer's next load
+		if err := self.store.Remove(recordHeldBodyFileName(plan.LogId, planBody.Counter)); err != nil {
+			return fmt.Errorf("record: a held body: %w", err)
+		}
 	}
 	if err := self.store.Remove(recordPlanName(plan.LogId)); err != nil {
 		return fmt.Errorf("record: plan: %w", err)
+	}
+	self.settleIngestedEntries(plan)
+	// the plan gone, nothing sends its own entries' journaled bodies again: their files go (owner decision 815)
+	ownSeqs := plan.ownSeqs()
+	bodySeqs := func() []uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		seqs := []uint64{}
+		for seq, entry := range self.queueWithLock(plan.LogId).planSeqEntries {
+			if entry.bodyFile != nil && slices.Contains(ownSeqs, seq) {
+				seqs = append(seqs, seq)
+			}
+		}
+		return seqs
+	}()
+	if err := self.chain.removeBodies(plan.LogId, bodySeqs); err != nil {
+		self.log.Warningf("[record]log %s kept a journaled body's file: %s", plan.LogId, err)
 	}
 	hooks := func() []func(logId Id) {
 		self.stateLock.Lock()
@@ -765,10 +862,14 @@ func (self *recordPushPlan) authPin() *bridge.AuthPin {
 // The writer's held bodies (DESIGN-COMPUTE §24.5, §24.10): bodies/<log_id>/<counter>, one a session entry's sealed body
 // whose header went ahead while its log's bodies were held, in the record component's sealed directory. A body is
 // written before the journal record that held it is acknowledged, and removed once a push that carried it is settled,
-// so a kill anywhere loses none and sends one at most once more, as the same statement.
+// so a kill anywhere loses none and sends one at most once more, as the same statement. A sealed body past 1 MiB
+// stays out of its document: it is copied a chunk at a time from its journal-body file to its own file,
+// bodies-sealed/<log_id>/<counter>, which the document names by size and SHA-256, written before the document and
+// removed after it, and read back into a blob by the push that carries it (owner decision 815).
 const (
-	recordHeldBodyDirectory = "bodies"
-	recordHeldBodyVersion   = 1
+	recordHeldBodyDirectory     = "bodies"
+	recordHeldBodyFileDirectory = "bodies-sealed"
+	recordHeldBodyVersion       = 1
 )
 
 // One held body's document.
@@ -782,6 +883,30 @@ type recordHeldBody struct {
 	// its entry's run, which a drop past the spool's budget names in that run's coverage (DESIGN-COMPUTE §24.10); empty
 	// from a body held before it was kept
 	RunId []byte `json:"run_id,omitempty"`
+	// a sealed body in its held file in place of SealedBody, which is then empty: its size and SHA-256
+	SealedBodyByteCount int64  `json:"sealed_body_byte_count,omitempty"`
+	SealedBodySha256    []byte `json:"sealed_body_sha256,omitempty"`
+}
+
+// A held body's file name, beside its document's.
+func recordHeldBodyFileName(logId Id, counter uint64) string {
+	return fmt.Sprintf("%s/%s/%0*d", recordHeldBodyFileDirectory, recordChainIdText(logId), recordChainSeqDigitCount, counter)
+}
+
+// The held body's file, nil for one its document holds.
+func (self *recordHeldBody) file() *recordBodyFile {
+	if self.SealedBodyByteCount == 0 {
+		return nil
+	}
+	return &recordBodyFile{name: recordHeldBodyFileName(self.LogId, self.Counter), byteCount: self.SealedBodyByteCount, sha256: self.SealedBodySha256}
+}
+
+// The held sealed body's size, in its document or its file.
+func (self *recordHeldBody) byteCount() int64 {
+	if self.SealedBodyByteCount != 0 {
+		return self.SealedBodyByteCount
+	}
+	return int64(len(self.SealedBody))
 }
 
 // A held body's file name: its counter in 20 decimal digits, so a listing sorts by counter.
@@ -801,6 +926,10 @@ func (self *recordWriter) readHeldBody(logId Id, counter uint64) (*recordHeldBod
 	held := &recordHeldBody{}
 	if err := recordChainDecode(content, held); err != nil || held.Version != recordHeldBodyVersion || held.LogId != logId || held.Counter != counter {
 		return nil, fmt.Errorf("%w: held body %d of log %s", ErrRecordChainCorrupt, counter, logId)
+	}
+	if held.SealedBodyByteCount != 0 && (held.SealedBodyByteCount < recordSealedBodyMinByteCount ||
+		len(held.SealedBodySha256) != sha256.Size || len(held.SealedBody) != 0) {
+		return nil, fmt.Errorf("%w: held body %d of log %s names its file amiss", ErrRecordChainCorrupt, counter, logId)
 	}
 	return held, nil
 }
@@ -847,8 +976,16 @@ func (self *recordWriter) storeHeldBodies(plan *recordPushPlan) error {
 		if sealed == nil {
 			continue
 		}
-		held := &recordHeldBody{
-			Version: recordHeldBodyVersion, LogId: plan.LogId, Seq: planEntry.Seq, Counter: planEntry.Counter, SealedBody: sealed.BodyBytes(),
+		held := &recordHeldBody{Version: recordHeldBodyVersion, LogId: plan.LogId, Seq: planEntry.Seq, Counter: planEntry.Counter}
+		if sealed.bodyFile != nil {
+			// from its journal-body file to its own, a chunk at a time, before the document that names it
+			file, err := recordCopyFile(self.store, sealed.bodyFile, recordHeldBodyFileName(plan.LogId, planEntry.Counter))
+			if err != nil {
+				return fmt.Errorf("record: a held body: %w", err)
+			}
+			held.SealedBodyByteCount, held.SealedBodySha256 = file.byteCount, file.sha256
+		} else {
+			held.SealedBody = sealed.BodyBytes()
 		}
 		if header, err := sealed.Header(); err == nil {
 			held.RunId = header.Header.GetRunId()
@@ -859,6 +996,34 @@ func (self *recordWriter) storeHeldBodies(plan *recordPushPlan) error {
 		}
 		if err := self.chain.writeFile(recordHeldBodyName(plan.LogId, planEntry.Counter), content); err != nil {
 			return fmt.Errorf("record: a held body: %w", err)
+		}
+	}
+	return nil
+}
+
+// Takes away each held body's file whose document is gone, a kill's leftover between the two.
+func (self *recordWriter) removeUnheldBodyFiles() error {
+	files, err := self.store.List(recordHeldBodyFileDirectory + "/")
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	documents, err := self.store.List(recordHeldBodyDirectory + "/")
+	if err != nil {
+		return err
+	}
+	held := map[string]bool{}
+	for _, document := range documents {
+		held[strings.TrimPrefix(document.Name, recordHeldBodyDirectory+"/")] = true
+	}
+	for _, file := range files {
+		if held[strings.TrimPrefix(file.Name, recordHeldBodyFileDirectory+"/")] {
+			continue
+		}
+		if err := self.store.Remove(file.Name); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -890,6 +1055,11 @@ func (self *recordWriter) dropHeldBodies(logId Id, seqs []uint64) ([]uint64, err
 		}
 		if err := self.store.Remove(recordHeldBodyName(logId, body.Counter)); err != nil {
 			return dropped, fmt.Errorf("record: a held body: %w", err)
+		}
+		if file := body.file(); file != nil {
+			if err := self.store.Remove(file.name); err != nil {
+				return dropped, fmt.Errorf("record: a held body: %w", err)
+			}
 		}
 		dropped = append(dropped, body.Seq)
 	}

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// §6.6's table. Defaults are the desktop's; a mobile value follows a semicolon.
+// §6.6's table. Defaults are the desktop's, mobile on the phone and js legs; a mobile value follows a semicolon.
 type SidecarProtocolSettings struct {
 	// How long a peer's Hello stands: 10 min. Since connect signals no sequence exit, it ends sooner at
 	// any change of the peer's C15 key, checked per frame, or on a send's ack error
@@ -127,10 +127,11 @@ type SidecarProtocolSettings struct {
 	Search SearchWireSettings
 }
 
-// The one source of §6.6's defaults, the desktop's. A fresh value each call, as DefaultSidecarSettings's
-// is.
+// The one source of §6.6's defaults: the desktop's, and the mobile ones on the phone legs and on js/wasm,
+// which keep a browser Worker inside its 64 MiB heap (ApplyMobileSidecarProtocolSettings; owner decision
+// 815). A fresh value each call, as DefaultSidecarSettings's is.
 func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
-	return &SidecarProtocolSettings{
+	settings := &SidecarProtocolSettings{
 		HelloCacheTimeout:                10 * time.Minute,
 		DefaultCallTimeout:               15 * time.Second,
 		HelloUnknownPeerCount:            1024,
@@ -170,11 +171,18 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		EnablePeerP2p:                    false,
 		Search:                           *DefaultSearchWireSettings(),
 	}
+	switch sidecarSettingsLeg {
+	case sidecarLegIos, sidecarLegAndroid, sidecarLegWorker:
+		ApplyMobileSidecarProtocolSettings(settings)
+	}
+	return settings
 }
 
 // §6.6's values after each semicolon, for a host that runs on a phone, as sdk's
-// applyMobileLowMemoryClientSettings narrows connect's defaults (§18.4). Exported so that host keeps no
-// second copy of a number, and it leaves every field §6.6 gives one value alone.
+// applyMobileLowMemoryClientSettings narrows connect's defaults (§18.4): 2 MiB of reassembly and 8 MiB
+// of stream credit a process among them. The phone and js legs' DefaultSidecarProtocolSettings applies
+// it (owner decision 815); exported so a host keeps no second copy of a number, and it leaves every field
+// §6.6 gives one value alone.
 func ApplyMobileSidecarProtocolSettings(settings *SidecarProtocolSettings) {
 	settings.ReassemblyPeerCount = 4
 	settings.ReassemblyPeerByteCount = 512 * 1024

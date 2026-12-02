@@ -432,8 +432,9 @@ func (self *smtpConnection) runStream(
 		result.Err = err
 		return false
 	}
-	// the issued values are untrusted, so signing holds each to its exact form
-	message, err := SmtpDkimSign(args.Wire, &SmtpDkimSignArgs{
+	// the issued values are untrusted, so signing holds each to its exact form; the signed message is a view of
+	// the wire message's body, read at offsets as it goes (owner decision 815)
+	message, err := smtpDkimSignSource(args.Wire, &SmtpDkimSignArgs{
 		Signer:        selector,
 		Issued:        &SmtpIssuedHeaders{XUrRef: preambleResult.GetXUrRef(), FeedbackId: preambleResult.GetFeedbackId()},
 		SignTime:      self.clock.Now(),
@@ -463,7 +464,7 @@ func (self *smtpConnection) runStream(
 		},
 		SenderLocal:           senderLocal,
 		RecipientLocals:       args.RecipientLocals,
-		Message:               message,
+		Source:                message,
 		VerifyPeer:            authentication.VerifyPeer,
 		KeySet:                args.KeySet,
 		EnvelopeGroupMaxCount: args.EnvelopeGroupMaxCount,

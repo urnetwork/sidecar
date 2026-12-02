@@ -688,14 +688,15 @@ func spoolKeptVersion(base string) (uint64, bool) {
 
 // Keeps a deposit this depositor made to logId at pushVersion until an ingester's consumed_through mark passes it
 // (D-MCP-10; plan-RECORD-depositor-spool), so a re-seed re-uploads it verbatim. Unlocked only. Within the spool's cap,
-// the oldest kept deposits go first, each counted a drop.
-func (self *Spool) Keep(logId Id, pushVersion uint64, deposit []byte) error {
+// the oldest kept deposits go first, each counted a drop. The deposit is read a chunk at a time into its file, never
+// whole, so a batch holding a body too large to hold is kept as it is read (owner decision 815).
+func (self *Spool) Keep(logId Id, pushVersion uint64, deposit BlobSource) error {
 	self.appendLock.Lock()
 	defer self.appendLock.Unlock()
 	if _, err := self.openWithLock(); err != nil {
 		return err
 	}
-	need := int64(len(deposit) + spoolRecordOverheadByteCount)
+	need := deposit.Size() + spoolRecordOverheadByteCount
 	if self.settings.SpoolByteCount < self.byteCount+need {
 		entries, err := self.store.List(spoolKeptDirectoryName + "/")
 		if err != nil {
@@ -728,7 +729,12 @@ func (self *Spool) Keep(logId Id, pushVersion uint64, deposit []byte) error {
 		return err
 	}
 	defer writer.Close()
-	if _, err := writer.Write(deposit); err != nil {
+	reader := NewBlobReader(deposit)
+	defer reader.Close()
+	if written, err := io.CopyN(writer, reader, deposit.Size()); err != nil || written != deposit.Size() {
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
 		return err
 	}
 	if err := writer.Commit(); err != nil {
@@ -738,8 +744,11 @@ func (self *Spool) Keep(logId Id, pushVersion uint64, deposit []byte) error {
 	return nil
 }
 
-// Hands visit each deposit kept for logId, in the order kept, with its push version.
-func (self *Spool) Kept(logId Id, visit func(pushVersion uint64, deposit []byte) error) error {
+// Hands visit each deposit kept for logId, in the order kept, with its push version: a blob read from its file a chunk
+// at a time, past 1 MiB in the sealed scratch store, lent for the visit alone and wiped after it, so no kept deposit
+// is whole in memory (owner decision 815). A kept file past StoreLogRecordMaxByteCount, which Keep never wrote, stops
+// it.
+func (self *Spool) Kept(logId Id, visit func(pushVersion uint64, deposit BlobSource) error) error {
 	prefix := spoolKeptDirectoryName + "/" + logId.String() + "/"
 	entries, err := self.store.List(prefix)
 	if err != nil {
@@ -754,12 +763,14 @@ func (self *Spool) Kept(logId Id, visit func(pushVersion uint64, deposit []byte)
 		if err != nil {
 			return err
 		}
-		deposit, err := io.ReadAll(io.LimitReader(reader, StoreLogRecordMaxByteCount+1))
+		deposit, err := CopyToBlob(self.store, nil, reader, StoreLogRecordMaxByteCount)
 		reader.Close()
 		if err != nil {
-			return err
+			return fmt.Errorf("spool: kept deposit %s: %w", entry.Name, err)
 		}
-		if err := visit(version, deposit); err != nil {
+		err = visit(version, deposit)
+		deposit.Close()
+		if err != nil {
 			return err
 		}
 	}

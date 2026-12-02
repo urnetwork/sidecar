@@ -13,8 +13,10 @@
 // change carries spill into the parts' room beside the changes, and what still does not fit goes in changeless parts
 // after them (DESIGN-DETAILS 8.2.2's parts row), which carry no changes_root and are no leaf of the statement's root;
 // a push with no change past 1 MiB is every part changeless, under the root of zero parts with changes, a count of 0
-// and no prefix (QD-658). ParseEvsStatement is evs's and readers' half, holding a statement to format 1's shape before any check that needs the
-// head.
+// and no prefix (QD-658). Each part is encoded once the next is laid out, and a builder that spills (spillingTo, every
+// push's buildPush makes) writes it to a blob then and reads a DROP's lists on disk a part's slice at a time, so it
+// holds no push's parts together (owner decision 815). ParseEvsStatement is evs's and readers' half, holding a
+// statement to format 1's shape before any check that needs the head.
 //
 // A push in parts carries its new slots' bodies, payload section 7, whole in its seal request, outside every hash, and
 // in none of its parts (QD-819; question push-record-no-slot-bodies-part-slot-bodies): section 7 never spills, and
@@ -39,6 +41,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math/bits"
 	"slices"
 
@@ -342,6 +345,8 @@ type EvsPushPlan struct {
 	// (EvsBuildDropLists)
 	DropBody  []byte
 	DropLists []byte
+	// format 2, a DROP's lists on disk in place of DropLists, which the builder reads a part's slice at a time
+	DropListsSource EvsDropListsSource
 	// format 2, a CUT's and an index push's: the head's index_epoch the push was built at (§11.8's 5d), 0 for a
 	// head that holds none and for every other push
 	IndexEpoch uint64
@@ -350,20 +355,109 @@ type EvsPushPlan struct {
 // A push built and signed: its statement as signed, and its payload for one part or its parts for several, with the
 // trees its change list makes, nil while the list is inline.
 type EvsBuiltPush struct {
-	Statement  *EvsStatement
-	Payload    []byte
+	Statement *EvsStatement
+	Payload   []byte
+	// The parts in part order. A builder that spills its parts (spillingTo) keeps each in a blob as it is built,
+	// holding one nil here for each, so no push's parts are in memory together (owner decision 815): Part reads either,
+	// PartSource streams either, and Close takes the blobs away.
 	Parts      [][]byte
 	ChangeTree *EvsChangeTree
 	// A push in parts' slot bodies, payload section 7 whole (an item per new slot, in its new-objects item's order),
 	// which its seal request carries outside every hash and no part does (QD-819); nil for a one-part push, whose
 	// payload carries them, and for a push with no new slot.
 	SlotBodies []byte
+
+	// a spilling builder's parts, each a blob in its budget
+	partStore  SidecarStore
+	partBudget *BlobBudget
+	partBlobs  []*Blob
+}
+
+// A DROP's lists, section 10, on disk: what a builder reads a part's slice at a time in place of a plan's DropLists
+// (owner decision 815). Open answers them from their start, each time it is called.
+type EvsDropListsSource interface {
+	ByteCount() int64
+	Open() (io.ReadCloser, error)
+}
+
+// Part index's bytes, from Parts or read whole from its blob, at most a part's 1 MiB; ErrBlobClosed once Close took
+// it. Safe for concurrent use.
+func (self *EvsBuiltPush) Part(index int) ([]byte, error) {
+	if self.partBlobs == nil {
+		return self.Parts[index], nil
+	}
+	blob := self.partBlobs[index]
+	partBytes := make([]byte, blob.Size())
+	if _, err := blob.ReadAt(partBytes, 0); err != nil && !(errors.Is(err, io.EOF) && blob.Size() == 0) {
+		return nil, err
+	}
+	return partBytes, nil
+}
+
+// Part index as a source a post streams from (owner decision 815): its blob, read failing with ErrBlobClosed once
+// Close took it, or its bytes held. Safe for concurrent use.
+func (self *EvsBuiltPush) PartSource(index int) BlobSource {
+	if self.partBlobs == nil {
+		return bytes.NewReader(self.Parts[index])
+	}
+	return self.partBlobs[index]
+}
+
+// Keeps the next part: in Parts, or in a blob for a spilling builder.
+func (self *EvsBuiltPush) keepPart(partBytes []byte) error {
+	if self.partStore == nil {
+		self.Parts = append(self.Parts, partBytes)
+		return nil
+	}
+	blob, err := CopyToBlob(self.partStore, self.partBudget, bytes.NewReader(partBytes), -1)
+	if err != nil {
+		return err
+	}
+	self.Parts = append(self.Parts, nil)
+	self.partBlobs = append(self.partBlobs, blob)
+	return nil
+}
+
+// Reads a spilling builder's parts back into Parts and closes their blobs, for a caller that holds the push past its
+// send (evs_config_writer_ref.go).
+func (self *EvsBuiltPush) hold() error {
+	for index := range self.partBlobs {
+		partBytes, err := self.Part(index)
+		if err != nil {
+			return err
+		}
+		self.Parts[index] = partBytes
+	}
+	self.Close()
+	self.partBlobs = nil
+	return nil
+}
+
+// Takes away a spilling builder's blobs, which Part and PartSource then fail to read. Nothing for parts held in
+// memory. Safe to call again, and on nil.
+func (self *EvsBuiltPush) Close() {
+	if self == nil {
+		return
+	}
+	for _, blob := range self.partBlobs {
+		blob.Close()
+	}
 }
 
 // Builds pushes' statements and payloads and signs them through sign, within format's bounds.
 type EvsStatementBuilder struct {
 	sign   EvsSignFunction
 	format *EvsFormatSettings
+	// where a push's parts go as each is built, nil to hold them in memory, and the push's budget
+	spill       SidecarStore
+	spillBudget *BlobBudget
+}
+
+// The builder, its pushes' parts written to blobs in store past budget as each is built rather than held together
+// (owner decision 815: writers build parts in blobs).
+func (self *EvsStatementBuilder) spillingTo(store SidecarStore, budget *BlobBudget) *EvsStatementBuilder {
+	self.spill, self.spillBudget = store, budget
+	return self
 }
 
 // A builder signing through sign, which signs as the sidecar's identity key, within the protocol's bounds.
@@ -451,7 +545,7 @@ func evsStateChangeRoot(push *protocol.EvsPush, root [sha256.Size]byte, changeCo
 // Builds the push plan describes and signs its statement: its changes inline if the signed statement stays within
 // 1 KiB, else under changes_root; one payload while it stays within 1 MiB and 1,024 entry writes, else parts.
 func (self *EvsStatementBuilder) Build(plan *EvsPushPlan) (*EvsBuiltPush, error) {
-	if plan.Flags&evsFormat2PushFlags != 0 || len(plan.DropBody) != 0 || len(plan.DropLists) != 0 || plan.IndexEpoch != 0 {
+	if plan.Flags&evsFormat2PushFlags != 0 || len(plan.DropBody) != 0 || len(plan.DropLists) != 0 || plan.DropListsSource != nil || plan.IndexEpoch != 0 {
 		return nil, fmt.Errorf("%w: DROP, CUT or an index_epoch", ErrEvsFormatUnsupported)
 	}
 	return self.build(plan, false)
@@ -467,11 +561,19 @@ func (self *EvsStatementBuilder) BuildFormat2(plan *EvsPushPlan) (*EvsBuiltPush,
 		if self.format.DropMaxBodyByteCount < len(plan.DropBody) {
 			return nil, fmt.Errorf("%w: a body of %d bytes", ErrEvsDropTooLarge, len(plan.DropBody))
 		}
-		if self.format.DropMaxListedCount*sha256.Size < len(plan.DropLists) {
-			return nil, fmt.Errorf("%w: lists of %d bytes", ErrEvsDropTooLarge, len(plan.DropLists))
+		if listsByteCount := evsPlanDropListsByteCount(plan); int64(self.format.DropMaxListedCount*sha256.Size) < listsByteCount {
+			return nil, fmt.Errorf("%w: lists of %d bytes", ErrEvsDropTooLarge, listsByteCount)
 		}
 	}
 	return self.build(plan, true)
+}
+
+// The length of a plan's DROP lists, in memory or on disk.
+func evsPlanDropListsByteCount(plan *EvsPushPlan) int64 {
+	if plan.DropListsSource != nil {
+		return plan.DropListsSource.ByteCount()
+	}
+	return int64(len(plan.DropLists))
 }
 
 // Builds a push of either format.
@@ -523,6 +625,20 @@ func (self *EvsStatementBuilder) build(plan *EvsPushPlan, format2 bool) (*EvsBui
 	common.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_ERASED_LIST, evsJoinItems(erasedItems))
 	common.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_BODY, plan.DropBody)
 	common.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_LISTS, plan.DropLists)
+	// lists on disk within a payload's bound read whole, as a plan's DropLists, for a one-part push; past it they go
+	// to the parts a slice at a time, where no one-part payload could hold them (owner decision 815)
+	var lists EvsDropListsSource
+	if plan.DropListsSource != nil {
+		if int64(self.format.PayloadMaxByteCount) < plan.DropListsSource.ByteCount() {
+			lists = plan.DropListsSource
+		} else {
+			listsBytes, err := evsReadDropLists(plan.DropListsSource)
+			if err != nil {
+				return nil, err
+			}
+			common.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_LISTS, listsBytes)
+		}
+	}
 	common.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_TAIL_MOVES, evsJoinItems(plan.TailMoves))
 	reuseItems := [][]byte{}
 	for _, reuse := range plan.ReuseList {
@@ -564,13 +680,39 @@ func (self *EvsStatementBuilder) build(plan *EvsPushPlan, format2 bool) (*EvsBui
 	}
 	statePayloadHashes(sourcesSection)
 
-	if entryWriteCount <= self.format.PartMaxEntryWriteCount {
+	// sections that alone pass a payload's bound go to parts with no payload encoded to find it (owner decision 815)
+	if entryWriteCount <= self.format.PartMaxEntryWriteCount && lists == nil && evsPayloadSectionsByteCount(common) <= self.format.PayloadMaxByteCount {
 		built, err := self.buildOnePart(push, changes, common, sourcesSection, format2)
 		if err == nil || !errors.Is(err, errEvsPayloadTooLarge) {
 			return built, err
 		}
 	}
-	return self.buildParts(push, changes, common, sourcesSection, format2)
+	return self.buildParts(push, changes, common, sourcesSection, lists, format2)
+}
+
+// What a payload's sections take with their headers: no more than any payload holding them takes.
+func evsPayloadSectionsByteCount(payload *EvsPayload) int {
+	byteCount := 0
+	for _, sectionBytes := range payload.sections {
+		if len(sectionBytes) != 0 {
+			byteCount += evsPayloadSectionHeaderByteCount + len(sectionBytes)
+		}
+	}
+	return byteCount
+}
+
+// A DROP's lists on disk read whole, for a one-part payload that holds them within its bound.
+func evsReadDropLists(source EvsDropListsSource) ([]byte, error) {
+	reader, err := source.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	listsBytes := make([]byte, source.ByteCount())
+	if _, err := io.ReadFull(reader, listsBytes); err != nil {
+		return nil, fmt.Errorf("%w: a DROP's lists cut short: %w", ErrEvsPushInvalid, err)
+	}
+	return listsBytes, nil
 }
 
 // A one-part push: its payload with the change list and proofs, refused as errEvsPayloadTooLarge past 1 MiB, so the
@@ -697,7 +839,12 @@ var evsSpilledSections = []protocol.EvsPayloadSection{
 // leave it room (a first part with no change when the DROP has none); section 10's values fill each part's room
 // left in part order from part 1 on, a value never split; then parts with no change take at most
 // DropListPartValueCount values each until the lists end.
-func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*evsBuildChange, common *EvsPayload, sourcesSection []byte, format2 bool) (*EvsBuiltPush, error) {
+//
+// Each part is encoded as soon as a next one is sure to follow, before the next takes its slices, the first held back
+// while it may yet be the only one; its slices go once its sections are encoded, and a spilling builder writes it to
+// the store then. Lists on disk are read a part's slice at a time, so such a builder holds one part's slices or their
+// encoding, never a second part's beside them (owner decision 815).
+func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*evsBuildChange, common *EvsPayload, sourcesSection []byte, lists EvsDropListsSource, format2 bool) (*EvsBuiltPush, error) {
 	format := self.format
 	slotBodies := common.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_SLOT_BODIES)
 	if format.SealSlotBodiesMaxByteCount < len(slotBodies) {
@@ -757,11 +904,46 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 	type evsSpilledSection struct {
 		sectionType protocol.EvsPayloadSection
 		remaining   []byte
+		// lists on disk: their reader and how much of them is left
+		source     io.Reader
+		sourceLeft int64
+	}
+	// what is left of a section
+	leftOf := func(pending *evsSpilledSection) int64 {
+		if pending.source != nil {
+			return pending.sourceLeft
+		}
+		return int64(len(pending.remaining))
+	}
+	// the section's next take bytes
+	takeOf := func(pending *evsSpilledSection, take int) ([]byte, error) {
+		if pending.source == nil {
+			slice := pending.remaining[:take]
+			pending.remaining = pending.remaining[take:]
+			return slice, nil
+		}
+		slice := make([]byte, take)
+		if _, err := io.ReadFull(pending.source, slice); err != nil {
+			return nil, fmt.Errorf("%w: a DROP's lists cut short: %w", ErrEvsPushInvalid, err)
+		}
+		pending.sourceLeft -= int64(take)
+		return slice, nil
 	}
 	spill := []*evsSpilledSection{}
 	for _, sectionType := range evsSpilledSections {
 		if sectionType == protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_BODY {
 			// part 1's, whole, below
+			continue
+		}
+		if sectionType == protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_LISTS && lists != nil {
+			if 0 < lists.ByteCount() {
+				source, err := lists.Open()
+				if err != nil {
+					return nil, err
+				}
+				defer source.Close()
+				spill = append(spill, &evsSpilledSection{sectionType: sectionType, source: source, sourceLeft: lists.ByteCount()})
+			}
 			continue
 		}
 		if sectionBytes := common.Section(sectionType); len(sectionBytes) != 0 {
@@ -775,12 +957,12 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 			part.sections.SetSection(sectionType, slice)
 		}
 	}
-	fill := func(part *evsBuildPart, room int) {
+	fill := func(part *evsBuildPart, room int) error {
 		for _, pending := range spill {
-			if room <= evsPayloadSectionHeaderByteCount || len(pending.remaining) == 0 {
+			if room <= evsPayloadSectionHeaderByteCount || leftOf(pending) == 0 {
 				continue
 			}
-			take := min(len(pending.remaining), room-evsPayloadSectionHeaderByteCount)
+			take := int(min(leftOf(pending), int64(room-evsPayloadSectionHeaderByteCount)))
 			if pending.sectionType == protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_LISTS {
 				// whole values, and at most DropListPartValueCount in a part with no change (10.2.5's step 3)
 				if len(part.changes) == 0 {
@@ -791,13 +973,17 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 					continue
 				}
 			}
-			setSlice(part, pending.sectionType, pending.remaining[:take])
-			pending.remaining = pending.remaining[take:]
+			slice, err := takeOf(pending, take)
+			if err != nil {
+				return err
+			}
+			setSlice(part, pending.sectionType, slice)
 			room -= take + evsPayloadSectionHeaderByteCount
 		}
+		return nil
 	}
 	left := func() bool {
-		return slices.ContainsFunc(spill, func(pending *evsSpilledSection) bool { return 0 < len(pending.remaining) })
+		return slices.ContainsFunc(spill, func(pending *evsSpilledSection) bool { return 0 < leftOf(pending) })
 	}
 	if len(dropBody) != 0 {
 		// section 9 rides whole in part 1, which a DROP with no change makes changeless (10.2.5's steps 2 and 4)
@@ -806,15 +992,94 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 		}
 		parts[0].sections.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_BODY, dropBody)
 	}
+
+	built := &EvsBuiltPush{ChangeTree: tree}
+	if 0 < len(slotBodies) {
+		built.SlotBodies = bytes.Clone(slotBodies)
+	}
+	if self.spill != nil {
+		built.partStore, built.partBudget, built.partBlobs = self.spill, self.spillBudget, []*Blob{}
+	}
+	// a built push that fails takes its spilled parts with it
+	failed := func(err error) (*EvsBuiltPush, error) {
+		built.Close()
+		return nil, err
+	}
+	partHashes := []byte{}
+	paths := make([]EvsTokenPath, 0, len(changes))
+	encoded := 0
+	// encodes the next part laid out, which then lets its slices go
+	encode := func() error {
+		i := encoded
+		part := parts[i]
+		message := &protocol.EvsPushPart{PushId: push.GetPushId(), Part: uint32(i + 1), SealedMetadata: part.metadata}
+		if i < changefulCount {
+			partRoot, _ := tree.PartRoot(i)
+			message.ChangesRoot = partRoot[:]
+		}
+		sourceItems := [][]byte{}
+		for _, change := range part.changes {
+			message.Changes = append(message.Changes, change.message)
+			paths = append(paths, change.planned.TokenPath)
+			sourceItems = append(sourceItems, change.sourceItem)
+			if change.planned.EntryVersion != nil {
+				message.EntryVersions = append(message.EntryVersions, change.planned.EntryVersion)
+			}
+		}
+		if i < changefulCount {
+			proofs, err := evsEntryProofs(tree, i, part.changes)
+			if err != nil {
+				return err
+			}
+			if 0 < len(sourcesSection) {
+				part.sections.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_SOURCE_PATHS, evsJoinItems(sourceItems))
+			}
+			part.sections.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_MERKLE_PROOFS, evsJoinItems(proofs))
+		}
+		message.Sections = part.sections.Encode()
+		// the part's slices go once their encoding holds them, before the part is marshaled beside it
+		part.metadata, part.sections = nil, nil
+		partBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
+		if err != nil {
+			return fmt.Errorf("evs: part: %w", err)
+		}
+		if format.PartMaxByteCount < len(partBytes) {
+			return fmt.Errorf("%w: part %d of %d bytes", ErrEvsPushInvalid, i+1, len(partBytes))
+		}
+		digest := sha256.Sum256(partBytes)
+		partHashes = append(partHashes, digest[:]...)
+		if err := built.keepPart(partBytes); err != nil {
+			return err
+		}
+		encoded += 1
+		return nil
+	}
 	for i, part := range parts {
-		fill(part, partRoom(i)-part.byteCount)
+		// the part before this one is not the only one: encoded before this one takes its slices
+		if 0 < i {
+			if err := encode(); err != nil {
+				return failed(err)
+			}
+		}
+		if err := fill(part, partRoom(i)-part.byteCount); err != nil {
+			return failed(err)
+		}
 	}
 	for left() {
 		if EvsMaxPartCount <= len(parts) {
-			return nil, fmt.Errorf("%w: more than %d parts", ErrEvsPushInvalid, EvsMaxPartCount)
+			return failed(fmt.Errorf("%w: more than %d parts", ErrEvsPushInvalid, EvsMaxPartCount))
+		}
+		// what is left makes another part, so every part laid out is not the only one: each is encoded before the
+		// next takes its slices
+		for encoded < len(parts) {
+			if err := encode(); err != nil {
+				return failed(err)
+			}
 		}
 		changeless := &evsBuildPart{sections: &EvsPayload{}}
-		fill(changeless, partRoom(len(parts)))
+		if err := fill(changeless, partRoom(len(parts))); err != nil {
+			return failed(err)
+		}
 		parts = append(parts, changeless)
 	}
 	if len(parts) < evsMinPartCount {
@@ -830,7 +1095,7 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 		}
 		if last == protocol.EvsPayloadSection_EVS_PAYLOAD_SECTION_UNSPECIFIED || last == protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_BODY {
 			// a DROP's body never splits (10.2.5), and a DROP with lists has them after it
-			return nil, fmt.Errorf("%w: a push in parts with one change and nothing to put beside it", ErrEvsPushInvalid)
+			return failed(fmt.Errorf("%w: a push in parts with one change and nothing to put beside it", ErrEvsPushInvalid))
 		}
 		slice := first.metadata
 		if last != protocol.EvsPayloadSection_EVS_PAYLOAD_SEALED_METADATA {
@@ -850,49 +1115,10 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 		}
 		parts = append(parts, changeless)
 	}
-
-	built := &EvsBuiltPush{ChangeTree: tree}
-	if 0 < len(slotBodies) {
-		built.SlotBodies = bytes.Clone(slotBodies)
-	}
-	partHashes := []byte{}
-	paths := make([]EvsTokenPath, 0, len(changes))
-	for i, part := range parts {
-		message := &protocol.EvsPushPart{PushId: push.GetPushId(), Part: uint32(i + 1), SealedMetadata: part.metadata}
-		if i < changefulCount {
-			partRoot, _ := tree.PartRoot(i)
-			message.ChangesRoot = partRoot[:]
+	for encoded < len(parts) {
+		if err := encode(); err != nil {
+			return failed(err)
 		}
-		sourceItems := [][]byte{}
-		for _, change := range part.changes {
-			message.Changes = append(message.Changes, change.message)
-			paths = append(paths, change.planned.TokenPath)
-			sourceItems = append(sourceItems, change.sourceItem)
-			if change.planned.EntryVersion != nil {
-				message.EntryVersions = append(message.EntryVersions, change.planned.EntryVersion)
-			}
-		}
-		if i < changefulCount {
-			proofs, err := evsEntryProofs(tree, i, part.changes)
-			if err != nil {
-				return nil, err
-			}
-			if 0 < len(sourcesSection) {
-				part.sections.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_SOURCE_PATHS, evsJoinItems(sourceItems))
-			}
-			part.sections.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_MERKLE_PROOFS, evsJoinItems(proofs))
-		}
-		message.Sections = part.sections.Encode()
-		partBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
-		if err != nil {
-			return nil, fmt.Errorf("evs: part: %w", err)
-		}
-		if format.PartMaxByteCount < len(partBytes) {
-			return nil, fmt.Errorf("%w: part %d of %d bytes", ErrEvsPushInvalid, i+1, len(partBytes))
-		}
-		digest := sha256.Sum256(partBytes)
-		partHashes = append(partHashes, digest[:]...)
-		built.Parts = append(built.Parts, partBytes)
 	}
 	push.PartCount = uint32(len(parts))
 	partsDigest := sha256.Sum256(partHashes)
@@ -901,11 +1127,11 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 		root := tree.Root()
 		push.Changes, push.ChangesRoot, push.ChangeCount, push.ChangedPrefixes = nil, bytes.Clone(root[:]), 0, nil
 	} else if err := evsStateChangeRoot(push, tree.Root(), len(changes), paths); err != nil {
-		return nil, err
+		return failed(err)
 	}
 	statement, err := self.signStatementOf(push, format2)
 	if err != nil {
-		return nil, err
+		return failed(err)
 	}
 	built.Statement = statement
 	return built, nil

@@ -217,9 +217,11 @@ func TestMailImapErasureExpungesFromASelectedFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body, err := store.Body(ctx, snapshot.Messages[0]); err != nil || len(body) == 0 {
-		t.Fatalf("body %q %v", body, err)
+	body, err := store.Body(ctx, snapshot.Messages[0])
+	if err != nil || body.Size() == 0 {
+		t.Fatalf("body of %v: %v", body, err)
 	}
+	body.Close()
 	_, changed := store.Revision()
 	// the erasure's hint, while i/ still lists the message, as it does until the erasure's rewrite lands
 	if err := store.PurgeMail(ctx, testMailMailboxId, []Id{testMailId(1)}); err != nil {

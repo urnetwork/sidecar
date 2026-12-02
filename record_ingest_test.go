@@ -24,7 +24,7 @@ import (
 // The deposits waiting in depositorId's ref, read by a device with rw.
 func (self *testRecordWorld) waitingDeposits(rw *testRecordDevice, depositorId sidecar.Id) []*sidecar.RecordStreamDepositVersion {
 	self.t.Helper()
-	deposits, err := self.streams.For(rw.sidecarId).ReadDeposits(self.t.Context(), self.vaultId, depositorId)
+	deposits, err := sidecartest.ReadRecordDeposits(self.t.Context(), self.streams.For(rw.sidecarId), self.vaultId, depositorId)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func (self *testRecordWorld) depositHand(depositor *testRecordDevice, entries []
 		PushId:             sidecar.NewId(),
 		DepositorSidecarId: depositor.sidecarId,
 		DepositId:          sidecar.NewId(),
-		Batch:              batchBytes,
+		Batch:              sidecar.BlobOf(batchBytes),
 		AuthPin:            self.auth.Tip().Pin(),
 	}
 	if _, err := self.streams.For(depositor.sidecarId).Deposit(self.t.Context(), self.vaultId, deposit); err != nil {
@@ -328,7 +328,10 @@ func TestRecordIngestRecreatesNoErasedEntry(t *testing.T) {
 	if err := depositorRecord.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	batch := bytes.Clone(depositor.tap.deposits[0].Batch)
+	batch, err := sidecar.RecordStreamBytes(depositor.tap.deposits[0].Batch)
+	if err != nil {
+		t.Fatal(err)
+	}
 	record := ingester.open()
 	testRecordIngest(t, record, world)
 	if err := record.Flush(t.Context()); err != nil {
@@ -349,7 +352,7 @@ func TestRecordIngestRecreatesNoErasedEntry(t *testing.T) {
 		PushId:             sidecar.NewId(),
 		DepositorSidecarId: depositor.sidecarId,
 		DepositId:          sidecar.NewId(),
-		Batch:              batch,
+		Batch:              sidecar.BlobOf(batch),
 		AuthPin:            world.auth.Tip().Pin(),
 	}
 	if _, err := world.streams.For(depositor.sidecarId).Deposit(t.Context(), world.vaultId, reupload); err != nil {

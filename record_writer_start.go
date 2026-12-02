@@ -135,10 +135,16 @@ func (self *recordWriter) settleRestoredEntries(ctx context.Context, logId Id, t
 	if err != nil {
 		return err
 	}
+	defer CloseRecordStreamVersions(versions)
 	found := map[uint64]bool{}
 	for _, version := range versions {
 		for _, stored := range version.Entries {
-			seq, leaf, verified := recordStreamEntryOf(stored.Entry, logId, self.sidecarId, self.identityPublicKey)
+			// a small entry, parsed: read whole here, one at a time (record_seam.go's file header)
+			storedBytes, err := RecordStreamBytes(stored.Entry)
+			if err != nil {
+				return err
+			}
+			seq, leaf, verified := recordStreamEntryOf(storedBytes, logId, self.sidecarId, self.identityPublicKey)
 			if !verified {
 				continue
 			}
@@ -154,8 +160,10 @@ func (self *recordWriter) settleRestoredEntries(ctx context.Context, logId Id, t
 			if leaf != entry.Leaf {
 				return fmt.Errorf("%w: restored sequence %d", ErrRecordChainForked, seq)
 			}
-			signed, body, err := recordEntrySplit(stored.Entry)
-			if err == nil && bytes.Equal(signed, entry.Signed) && bytes.Equal(body, entry.SealedBody) {
+			// a sealed body in its journal-body file is a body-apart entry's, whose stream entry holds none to match,
+			// as an inline one's never matches either: both go again
+			signed, body, err := recordEntrySplit(storedBytes)
+			if err == nil && entry.bodyFile == nil && bytes.Equal(signed, entry.Signed) && bytes.Equal(body, entry.SealedBody) {
 				found[seq] = true
 			}
 		}

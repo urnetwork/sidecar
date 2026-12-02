@@ -163,17 +163,19 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		defer self.stateLock.Unlock()
 		return slices.Clone(self.recipients)
 	}()
-	// go-smtp's reader stops at MaxMessageBytes with its own 552, which it answers itself
-	message, err := io.ReadAll(reader)
+	// go-smtp's reader stops at MaxMessageBytes with its own 552, which it answers itself; the message goes into a
+	// blob of the submitter's, never held whole (R-EVS-14, owner decision 815)
+	message, err := mailSubmissionBlob(account.Submitter, reader)
 	if err != nil {
 		return err
 	}
+	defer message.Close()
 	if len(recipients) == 0 {
 		return mailSubmitReplyNoMail
 	}
 	ctx, done := self.server.submitContext()
 	defer done()
-	result, err := account.Submitter.SubmitMessage(ctx, &MailSubmitArgs{Message: message, Recipients: recipients})
+	result, err := account.Submitter.SubmitMessage(ctx, &MailSubmitArgs{Source: message, Recipients: recipients})
 	var pending *ApprovalPendingError
 	switch {
 	case errors.As(err, &pending):
@@ -238,13 +240,43 @@ func (self *mailSubmissionSession) Logout() error {
 type MailSubmitArgs struct {
 	// The message as its client wrote it, RFC 5322.
 	Message []byte
+	// The message in place of Message, read at offsets and never held whole (R-EVS-14, owner decision 815): the
+	// blob a session took DATA into, which its caller closes once SubmitMessage has answered.
+	Source BlobSource
 	// The envelope's recipients, RCPT TO's addresses: who gets it, Bcc included.
 	Recipients []string
 }
 
-// The one From address of message's header, lowercase: ErrMailSendInvalid where it names none or several.
-func mailSubmitFrom(message []byte) (string, error) {
-	parsed, err := mail.ReadMessage(bytes.NewReader(message))
+// A submitter that takes a session's DATA into a blob of its own sealed store: MailClient.
+type mailSubmitBlobs interface {
+	submissionBlob(reader io.Reader) (*Blob, error)
+}
+
+// DATA as reader gives it, in a blob of submitter's where it keeps one, else in memory: a test's submitter. The
+// reader's own error, go-smtp's past its bound among them, is answered as it is.
+func mailSubmissionBlob(submitter MailSubmitter, reader io.Reader) (*Blob, error) {
+	if blobs, ok := submitter.(mailSubmitBlobs); ok {
+		return blobs.submissionBlob(reader)
+	}
+	message, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	return BlobOf(message), nil
+}
+
+// A session's DATA in a blob of the submission's own budget, in this client's sealed store past it. go-smtp's reader
+// holds it to MaxMessageBytes, and SubmitMessage to MessageMaxByteCount.
+func (self *MailClient) submissionBlob(reader io.Reader) (*Blob, error) {
+	return CopyToBlob(self.store, self.newBlobBudget(), reader, -1)
+}
+
+// The one From address of message's header, lowercase: ErrMailSendInvalid where it names none or several. The header
+// alone is read, at most mailHeaderMaxByteCount.
+func mailSubmitFrom(message BlobSource) (string, error) {
+	header := mailHeaderReader(message)
+	defer header.Close()
+	parsed, err := mail.ReadMessage(header)
 	if err != nil {
 		return "", fmt.Errorf("%w: no header", ErrMailSendInvalid)
 	}
@@ -260,11 +292,25 @@ func mailSubmitFrom(message []byte) (string, error) {
 // submission is no run, so untainted (§16.6's spend step 1).
 func (self *MailClient) SubmitMessage(ctx context.Context, args *MailSubmitArgs) (*MailSendResult, error) {
 	settings := self.sendSettings()
-	if args == nil || len(args.Message) == 0 || settings.MessageMaxByteCount < len(args.Message) {
+	if args == nil {
+		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
+	}
+	// the message read at offsets wherever the send reads it, no copy of it made (owner decision 815)
+	message := args.Source
+	if message == nil {
+		message = bytes.NewReader(args.Message)
+	}
+	if message.Size() == 0 || int64(settings.MessageMaxByteCount) < message.Size() {
 		return nil, fmt.Errorf("%w: no message, or one past its bound", ErrMailSendInvalid)
 	}
+	// a header past the bound has a Bcc no bounded read strips, so it is refused before the gate, not after
+	if _, _, _, err := mailSourceHeader(message); errors.Is(err, errMailHeaderUnbounded) {
+		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
+	} else if err != nil {
+		return nil, err
+	}
 	recipients := slices.Clone(args.Recipients)
-	from, err := mailSubmitFrom(args.Message)
+	from, err := mailSubmitFrom(message)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +318,7 @@ func (self *MailClient) SubmitMessage(ctx context.Context, args *MailSubmitArgs)
 	if err != nil {
 		return nil, err
 	}
-	content := &mailSendContent{raw: bytes.Clone(args.Message)}
+	content := &mailSendContent{raw: message}
 	return self.sendPlanned(ctx, plan, content, MailConfigActionArgs{}, func(ctx context.Context) (*mailSendPlan, error) {
 		return self.planSendFrom(ctx, from, "", recipients)
 	})

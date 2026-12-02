@@ -514,6 +514,31 @@ func (self *fakeRecordStreamsClient) read(step string, repoId sidecar.Id, read f
 }
 
 func (self *fakeRecordStreamsClient) Append(ctx context.Context, repoId sidecar.Id, push *sidecar.RecordStreamPush) (*sidecar.RecordStreamCommit, error) {
+	// each entry's and body's bytes, read from its blob as a binding reads it to seal it
+	entryBytes := [][]byte{}
+	bodyBytes := [][]byte{}
+	if push != nil {
+		for _, entry := range push.Entries {
+			if entry == nil || entry.Entry == nil {
+				return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			}
+			content, err := sidecar.RecordStreamBytes(entry.Entry)
+			if err != nil {
+				return nil, err
+			}
+			entryBytes = append(entryBytes, content)
+		}
+		for _, body := range push.Bodies {
+			if body == nil || body.Body == nil {
+				return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			}
+			content, err := sidecar.RecordStreamBytes(body.Body)
+			if err != nil {
+				return nil, err
+			}
+			bodyBytes = append(bodyBytes, content)
+		}
+	}
 	return self.mutate("append", repoId, func() (*sidecar.RecordStreamCommit, error) {
 		repo, ok := self.world.repos[repoId]
 		if !ok {
@@ -526,11 +551,11 @@ func (self *fakeRecordStreamsClient) Append(ctx context.Context, repoId sidecar.
 		for _, row := range push.SlotRows {
 			parts = append(parts, binary.BigEndian.AppendUint32(nil, row.KeyIndex), row.Row)
 		}
-		for _, entry := range push.Entries {
-			parts = append(parts, []byte(entry.Path), entry.Entry)
+		for i, entry := range push.Entries {
+			parts = append(parts, []byte(entry.Path), entryBytes[i])
 		}
-		for _, body := range push.Bodies {
-			parts = append(parts, []byte("body"), []byte(body.Path), body.Body)
+		for i, body := range push.Bodies {
+			parts = append(parts, []byte("body"), []byte(body.Path), bodyBytes[i])
 		}
 		statement := fakeRecordStatement(parts...)
 		if commit, err, ok := repo.retryAnswerWithLock(push.PushId, statement); ok {
@@ -594,15 +619,15 @@ func (self *fakeRecordStreamsClient) Append(ctx context.Context, repoId sidecar.
 			SlotId:     push.SlotId,
 			Chain:      bytes.Clone(stream.chain[:]),
 		}
-		for _, entry := range push.Entries {
+		for i, entry := range push.Entries {
 			stream.paths[entry.Path] = true
-			version.Entries = append(version.Entries, &sidecar.RecordStreamEntry{Path: entry.Path, Entry: bytes.Clone(entry.Entry)})
+			version.Entries = append(version.Entries, &sidecar.RecordStreamEntry{Path: entry.Path, Entry: sidecar.BlobOf(entryBytes[i])})
 		}
 		pathBodies := map[string][]byte{}
-		for _, body := range push.Bodies {
+		for i, body := range push.Bodies {
 			stream.paths[body.Path] = true
-			version.Bodies = append(version.Bodies, &sidecar.RecordStreamBodyFile{Path: body.Path, PaddedByteCount: sidecar.EvsPadme(uint64(len(body.Body)))})
-			pathBodies[body.Path] = bytes.Clone(body.Body)
+			version.Bodies = append(version.Bodies, &sidecar.RecordStreamBodyFile{Path: body.Path, PaddedByteCount: sidecar.EvsPadme(uint64(len(bodyBytes[i])))})
+			pathBodies[body.Path] = bodyBytes[i]
 		}
 		stream.versionPathBodies[version.Version] = pathBodies
 		stream.versions = append(stream.versions, version)
@@ -657,7 +682,12 @@ func (self *fakeRecordStreamsClient) ReadStream(ctx context.Context, repoId side
 				Chain:      bytes.Clone(version.Chain),
 			}
 			for _, entry := range version.Entries {
-				copied.Entries = append(copied.Entries, &sidecar.RecordStreamEntry{Path: entry.Path, Entry: bytes.Clone(entry.Entry)})
+				// a blob of the reader's own, as a binding gives each read: its bytes are the held entry's, read again
+				content, err := sidecar.RecordStreamBytes(entry.Entry)
+				if err != nil {
+					return err
+				}
+				copied.Entries = append(copied.Entries, &sidecar.RecordStreamEntry{Path: entry.Path, Entry: sidecar.BlobOf(content)})
 			}
 			for _, body := range version.Bodies {
 				copied.Bodies = append(copied.Bodies, &sidecar.RecordStreamBodyFile{Path: body.Path, PaddedByteCount: body.PaddedByteCount})
@@ -673,7 +703,7 @@ func (self *fakeRecordStreamsClient) ReadStream(ctx context.Context, repoId side
 }
 
 // The body file at path that version of the writer's stream created, NOT_FOUND for none.
-func (self *fakeRecordStreamsClient) ReadBody(ctx context.Context, repoId sidecar.Id, writerSidecarId sidecar.Id, version uint64, path string) ([]byte, error) {
+func (self *fakeRecordStreamsClient) ReadBody(ctx context.Context, repoId sidecar.Id, writerSidecarId sidecar.Id, version uint64, path string) (*sidecar.Blob, error) {
 	var body []byte
 	err := self.read("read_body", repoId, func(repo *fakeRecordRepo, scope RecordStreamsScope) error {
 		if !scope.Read {
@@ -694,7 +724,7 @@ func (self *fakeRecordStreamsClient) ReadBody(ctx context.Context, repoId sideca
 	if err != nil {
 		return nil, err
 	}
-	return body, nil
+	return sidecar.BlobOf(body), nil
 }
 
 func (self *fakeRecordStreamsClient) ReadSlot(ctx context.Context, repoId sidecar.Id, slotId sidecar.Id) (*sidecar.RecordSlot, error) {
@@ -725,11 +755,16 @@ func (self *fakeRecordStreamsClient) Deposit(ctx context.Context, repoId sidecar
 		if !ok {
 			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 		}
-		if deposit == nil {
+		if deposit == nil || deposit.Batch == nil {
 			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
+		// an in-memory evs holds what it is given: the batch lent for this call, copied whole
+		batch, err := sidecar.RecordStreamBytes(deposit.Batch)
+		if err != nil {
+			return nil, err
+		}
 		statement := fakeRecordStatement(
-			[]byte("deposit"), deposit.DepositorSidecarId[:], deposit.DepositId[:], deposit.Batch,
+			[]byte("deposit"), deposit.DepositorSidecarId[:], deposit.DepositId[:], batch,
 			fakeRecordPinBytes(deposit.AuthPin),
 		)
 		if commit, err, ok := repo.retryAnswerWithLock(deposit.PushId, statement); ok {
@@ -745,14 +780,14 @@ func (self *fakeRecordStreamsClient) Deposit(ctx context.Context, repoId sidecar
 		if repo.gateClosed {
 			return nil, repo.refuseWithLock(deposit.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)
 		}
-		if len(deposit.Batch) == 0 {
+		if len(batch) == 0 {
 			return nil, repo.refuseWithLock(deposit.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
 		now := self.world.clock.Now()
 		receiptDay := fakeRecordReceiptDay{depositorId: self.sidecarId, day: now.UTC().Format(time.DateOnly)}
 		if scope.ReceiptOnly {
 			// §11.12's receipt budget: 429, which refuses nothing and records nothing
-			if self.world.settings.ReceiptByteCount < len(deposit.Batch) || self.world.settings.ReceiptDayCount <= repo.receiptCounts[receiptDay] {
+			if self.world.settings.ReceiptByteCount < len(batch) || self.world.settings.ReceiptDayCount <= repo.receiptCounts[receiptDay] {
 				return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED)
 			}
 		}
@@ -780,7 +815,7 @@ func (self *fakeRecordStreamsClient) Deposit(ctx context.Context, repoId sidecar
 			TimeMillis: commit.TimeMillis,
 			AuthPin:    fakeRecordClonePin(deposit.AuthPin),
 			DepositId:  deposit.DepositId,
-			Batch:      bytes.Clone(deposit.Batch),
+			Batch:      sidecar.BlobOf(batch),
 			SlotId:     slotId,
 		})
 		repo.raiseWithLock(FakeRecordRef{Kind: FakeRecordRefDeposit, SidecarId: self.sidecarId})
@@ -806,7 +841,9 @@ func (self *fakeRecordStreamsClient) DepositRefs(ctx context.Context, repoId sid
 	return heads, nil
 }
 
-func (self *fakeRecordStreamsClient) ReadDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id) ([]*sidecar.RecordStreamDepositVersion, error) {
+// Each standing deposit given to visit in version order, a copy each, visited with no lock held, as a visit may call
+// the world again.
+func (self *fakeRecordStreamsClient) ReadDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id, visit func(deposit *sidecar.RecordStreamDepositVersion) error) error {
 	deposits := []*sidecar.RecordStreamDepositVersion{}
 	err := self.read("read_deposits", repoId, func(repo *fakeRecordRepo, scope RecordStreamsScope) error {
 		if !scope.Read && !scope.Write {
@@ -819,15 +856,51 @@ func (self *fakeRecordStreamsClient) ReadDeposits(ctx context.Context, repoId si
 		for _, deposit := range ref.deposits {
 			copied := *deposit
 			copied.AuthPin = fakeRecordClonePin(deposit.AuthPin)
-			copied.Batch = bytes.Clone(deposit.Batch)
+			// the held batch, lent: a blob of bytes no one writes again
 			deposits = append(deposits, &copied)
 		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, deposit := range deposits {
+		if err := visit(deposit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Every deposit streams.ReadDeposits gives, in its order, each a copy: a test's whole view of a deposit ref, which a
+// reader of the seam takes one deposit at a time.
+func ReadRecordDeposits(ctx context.Context, streams sidecar.RecordStreams, repoId sidecar.Id, depositorSidecarId sidecar.Id) ([]*sidecar.RecordStreamDepositVersion, error) {
+	deposits := []*sidecar.RecordStreamDepositVersion{}
+	err := streams.ReadDeposits(ctx, repoId, depositorSidecarId, func(deposit *sidecar.RecordStreamDepositVersion) error {
+		// the batch is lent for the visit alone: kept as a copy of its bytes
+		batch, err := sidecar.RecordStreamBytes(deposit.Batch)
+		if err != nil {
+			return err
+		}
+		copied := *deposit
+		copied.Batch = sidecar.BlobOf(batch)
+		deposits = append(deposits, &copied)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return deposits, nil
+}
+
+// A deposited entry's body opened under header (sidecar.RecordOpen), its sealed body read whole: a test's view of
+// what an ingester checks as it streams by.
+func OpenRecordDeposited(header *sidecar.StoredRecordHeader, entry *sidecar.RecordDepositedEntry) ([]byte, error) {
+	sealedBody, err := sidecar.RecordStreamBytes(entry.SealedBody)
+	if err != nil {
+		return nil, err
+	}
+	return sidecar.RecordOpen(header, sealedBody, entry.Key, entry.Salt)
 }
 
 func (self *fakeRecordStreamsClient) Consume(ctx context.Context, repoId sidecar.Id, consume *sidecar.RecordStreamConsume) (*sidecar.RecordStreamCommit, error) {

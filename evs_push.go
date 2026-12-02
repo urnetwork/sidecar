@@ -137,7 +137,14 @@ type evsPushAttempt struct {
 	leaseAt   time.Time
 }
 
-// Builds sealed's push under pushId, its segments' receipts in hand.
+// Takes the attempt's parts' blobs away, once nothing sends it again (owner decision 815). Safe on nil, and again.
+func (self *evsPushAttempt) close() {
+	if self != nil {
+		self.built.Close()
+	}
+}
+
+// Builds sealed's push under pushId, its segments' receipts in hand. The caller closes the attempt.
 func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, pushId Id) (*evsPushAttempt, error) {
 	plan := sealed.Plan
 	repoKey := sealed.RepoKey
@@ -272,7 +279,9 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 		// a format-2 flag the plan states, as a completion ERASE's COMPLETION (QD-1137)
 		format2 = true
 	}
-	builder := NewEvsStatementBuilder(self.client.args.Sign)
+	// a push's parts go to blobs as they are built, in the push's one budget, a DROP's lists read from theirs (owner
+	// decision 815: writers build parts in blobs); the caller closes the attempt
+	builder := NewEvsStatementBuilder(self.client.args.Sign).spillingTo(self.client.args.Store, self.client.newBlobBudget())
 	var built *EvsBuiltPush
 	if format2 {
 		built, err = builder.BuildFormat2(pushPlan)
@@ -282,6 +291,12 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 	if err != nil {
 		return nil, err
 	}
+	handed := false
+	defer func() {
+		if !handed {
+			built.Close()
+		}
+	}()
 	if plan.drop != nil {
 		// the DROP's body and lists held to §11.6's checks as evs will hold them, before anything is sent
 		if err := plan.drop.check(built.Statement, pushPlan); err != nil {
@@ -293,7 +308,11 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 		attempt.staged = EvsEncodeStaged(allStaged)
 	}
 	partNamed := map[string]bool{}
-	for _, partBytes := range built.Parts {
+	for index := range built.Parts {
+		partBytes, err := built.Part(index)
+		if err != nil {
+			return nil, err
+		}
 		var checked *EvsCheckedPart
 		if format2 {
 			checked, err = EvsCheckStoredPart(built.Statement, partBytes)
@@ -330,6 +349,7 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 			}
 		}
 	}
+	handed = true
 	return attempt, nil
 }
 
@@ -464,10 +484,13 @@ func (self *EvsRepo) sendSealedNoting(ctx context.Context, sealed *EvsSealedWrit
 		if beforePost != nil {
 			// the local tier journals the attempt here, durably, before its statement's first POST (8.2.8)
 			if err := beforePost(attempt); err != nil {
+				attempt.built.Close()
 				return pushId, nil, err
 			}
 		}
 		reply, err := self.sendPush(ctx, attempt)
+		// the parts' blobs go once it is sent, whatever evs answered: a rebuild builds them again
+		attempt.built.Close()
 		if err == nil {
 			self.client.epochs.noteCommitted(self.repoId, sealed.Plan.RefId, reply.GetVersion())
 			self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})

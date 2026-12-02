@@ -30,6 +30,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -134,34 +135,6 @@ func smtpDkimRelaxedField(line string) string {
 	return strings.ToLower(strings.TrimRight(name, " \t")) + ":" + strings.Join(words, " ") + "\r\n"
 }
 
-// RFC 6376 §3.4.4 over a CRLF body: each run of WSP one space, none at a line's end, no empty line at
-// the end, and a non-empty body ending in one CRLF; an empty body is empty (erratum 1384).
-func smtpDkimRelaxedBody(body []byte) []byte {
-	lines := strings.Split(string(body), "\r\n")
-	var out bytes.Buffer
-	pendingEmpty := 0
-	for i, line := range lines {
-		if i == len(lines)-1 && line == "" {
-			break
-		}
-		words := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' })
-		canonical := strings.Join(words, " ")
-		if 0 < len(line) && (line[0] == ' ' || line[0] == '\t') && canonical != "" {
-			canonical = " " + canonical
-		}
-		if canonical == "" {
-			pendingEmpty += 1
-			continue
-		}
-		for ; 0 < pendingEmpty; pendingEmpty -= 1 {
-			out.WriteString("\r\n")
-		}
-		out.WriteString(canonical)
-		out.WriteString("\r\n")
-	}
-	return out.Bytes()
-}
-
 // b='s value folded into lines, the first continuing the tag's line.
 func smtpDkimFoldSignature(signature []byte) string {
 	encoded := base64.StdEncoding.EncodeToString(signature)
@@ -177,12 +150,13 @@ func smtpDkimFoldSignature(signature []byte) string {
 	return folded.String()
 }
 
-// The message's octets in DESIGN-DETAILS 3.2.3's order. The head first: X-UR-Ref, Feedback-ID, From,
-// Message-ID and, on a BULK message, List-Unsubscribe-Post, then the fixed signature's first line.
-// Then the fixed signature's other lines, the full signature, the message's other fields in their
-// order, the blank line and the body. Also returns the head's length, its last CRLF included, which no
-// value written after the preamble changes. sign nil writes b= as zeros of a signature's length, which
-// is all ByteCount and assembly's bounds need.
+// The message's header block in DESIGN-DETAILS 3.2.3's order, through the blank line the body follows.
+// The head first: X-UR-Ref, Feedback-ID, From, Message-ID and, on a BULK message, List-Unsubscribe-Post,
+// then the fixed signature's first line. Then the fixed signature's other lines, the full signature, the
+// message's other fields in their order and the blank line; the body, which bh= hashes as assembly
+// counted it, goes after it in place (smtpDkimSignSource). Also returns the head's length, its last CRLF
+// included, which no value written after the preamble changes. sign nil writes b= as zeros of a
+// signature's length, which is all ByteCount and assembly's bounds need.
 func (self *SmtpWireMessage) render(values *smtpDkimValues, sign func(digest []byte) ([]byte, error)) ([]byte, int, error) {
 	// every field but the two signatures, in the order written: the head's, then the message's others
 	fieldLines := []string{"X-UR-Ref: " + values.xUrRef, "Feedback-ID: " + values.feedbackId}
@@ -193,8 +167,7 @@ func (self *SmtpWireMessage) render(values *smtpDkimValues, sign func(digest []b
 	for _, field := range self.fields {
 		fieldLines = append(fieldLines, field.line())
 	}
-	bodyHash := sha256.Sum256(smtpDkimRelaxedBody(self.body))
-	encodedBodyHash := base64.StdEncoding.EncodeToString(bodyHash[:])
+	encodedBodyHash := self.bodyHash
 	domain := self.headerFromDomain
 	unsignedFull := smtpDkimFullPrefix + domain + "; s=" + values.selector + ";\r\n" +
 		"\tt=" + values.signTime + "; x=" + values.expireTime + ";\r\n" +
@@ -266,15 +239,33 @@ func (self *SmtpWireMessage) render(values *smtpDkimValues, sign func(digest []b
 		return nil, 0, err
 	}
 	out.WriteString("\r\n")
-	out.Write(self.body)
 	return out.Bytes(), headByteCount, nil
 }
 
 // The message's final octets, SmtpProofJob.Message: wire with the issued fields and both of §14.6's
 // signatures, under the selector the preamble declared. Its length is wire.ByteCount(SmtpModeBdat) and
 // its dot-stuffed length wire.ByteCount(SmtpModeData). Refuses issued values outside their exact
-// forms, a signer for another domain, and times whose t= or x= would not be ten digits.
+// forms, a signer for another domain, and times whose t= or x= would not be ten digits. The octets come
+// whole, for a caller that holds them whole anyway, a test's; a send reads smtpDkimSignSource's instead.
 func SmtpDkimSign(wire *SmtpWireMessage, args *SmtpDkimSignArgs) ([]byte, error) {
+	signed, err := smtpDkimSignSource(wire, args)
+	if err != nil {
+		return nil, err
+	}
+	message := make([]byte, signed.Size())
+	if read, err := signed.ReadAt(message, 0); read != len(message) {
+		if err == nil || errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	return message, nil
+}
+
+// SmtpDkimSign's octets as a view, read at offsets (owner decision 815): the signed header block in memory,
+// at most HeaderBlockMaxByteCount, ahead of wire's body in place. It reads wire's body, so wire stays open
+// while it is read.
+func smtpDkimSignSource(wire *SmtpWireMessage, args *SmtpDkimSignArgs) (BlobSource, error) {
 	if wire == nil || args == nil || args.Signer == nil || args.Issued == nil {
 		return nil, errors.New("smtp dkim: nothing to sign")
 	}
@@ -298,6 +289,9 @@ func SmtpDkimSign(wire *SmtpWireMessage, args *SmtpDkimSignArgs) ([]byte, error)
 		signTime:   signText,
 		expireTime: expireText,
 	}
-	message, _, err := wire.render(values, args.Signer.SignDkim)
-	return message, err
+	header, _, err := wire.render(values, args.Signer.SignDkim)
+	if err != nil {
+		return nil, err
+	}
+	return BlobConcat(bytes.NewReader(header), wire.body), nil
 }

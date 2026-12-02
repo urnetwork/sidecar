@@ -85,10 +85,28 @@ type SmtpOutboxMessage struct {
 
 // Verifies one o/ entry: its Signed is SIGNED_SMTP_OUTBOX by signerKey's sidecar, over a SmtpOutboxEntry naming
 // file's effect key and its message's SHA-256. memberDeviceKey answers the identity key of an admitted device of
-// the mailbox's member, nil for any other sidecar. Everything refused is ErrSmtpOutboxEntryRefused. The message's
-// SendId is the send its Message-ID names, the zero Id where it names none of MailOutboxMessageId's form.
+// the mailbox's member, nil for any other sidecar. Everything refused is ErrSmtpOutboxEntryRefused, and a message
+// that could not be read is the reader's error. The message's SendId is the send its Message-ID names, the zero Id
+// where it names none of MailOutboxMessageId's form, and the message comes whole, as Message: a caller that sends
+// it reads it at offsets instead (verifySmtpOutboxEntry).
 func VerifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId Id) ed25519.PublicKey) (*SmtpOutboxMessage, error) {
-	if file == nil || memberDeviceKey == nil {
+	verified, err := verifySmtpOutboxEntry(file, memberDeviceKey)
+	if err != nil {
+		return nil, err
+	}
+	message, err := file.MessageBytes()
+	if err != nil {
+		return nil, err
+	}
+	verified.Message.Message, verified.Message.Source = message, nil
+	return verified, nil
+}
+
+// VerifySmtpOutboxEntry with the message read at offsets and never held whole (R-EVS-14, owner decision 815): its
+// hash taken a chunk at a time, and the verified message's Source file's Message itself, which the caller keeps
+// open until it is done with the message.
+func verifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId Id) ed25519.PublicKey) (*SmtpOutboxMessage, error) {
+	if file == nil || file.Message == nil || memberDeviceKey == nil {
 		return nil, ErrSmtpOutboxEntryRefused
 	}
 	signed := &bridge.Signed{}
@@ -110,15 +128,21 @@ func VerifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId 
 	if err := proto.Unmarshal(signed.GetBody(), entry); err != nil {
 		return nil, ErrSmtpOutboxEntryRefused
 	}
-	messageSha256 := sha256.Sum256(file.Message)
-	if !bytes.Equal(entry.GetEffectKey(), file.EffectKey) || !bytes.Equal(entry.GetMessageSha256(), messageSha256[:]) {
+	if !bytes.Equal(entry.GetEffectKey(), file.EffectKey) {
+		return nil, ErrSmtpOutboxEntryRefused
+	}
+	messageSha256, err := mailSourceSha256(file.Message)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(entry.GetMessageSha256(), messageSha256) {
 		return nil, ErrSmtpOutboxEntryRefused
 	}
 	message := &SmtpOutboundMessage{
 		EffectKey:  bytes.Clone(file.EffectKey),
 		Sender:     entry.GetSender(),
 		Recipients: slices.Clone(entry.GetRecipients()),
-		Message:    bytes.Clone(file.Message),
+		Source:     file.Message,
 		Flags:      entry.GetFlags(),
 		Tl4Domains: slices.Clone(entry.GetTl4Domains()),
 		CreateTime: time.UnixMilli(int64(min(entry.GetCreateTimeMs(), uint64(1)<<62))),
@@ -126,7 +150,7 @@ func VerifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId 
 	if notAfter := entry.GetApprovalNotAfter(); notAfter != 0 {
 		message.ApprovalNotAfter = time.UnixMilli(int64(min(notAfter, uint64(1)<<62)))
 	}
-	if sendId, ok := MailOutboxSendIdOf(message.Message); ok {
+	if sendId, ok := mailOutboxSendIdOfSource(file.Message); ok {
 		message.SendId = sendId
 	}
 	return &SmtpOutboxMessage{Message: message, SignerId: signerId, signedBody: signed.GetBody()}, nil
@@ -153,12 +177,16 @@ func SignSmtpOutboxEntry(message *SmtpOutboundMessage, sign SmtpOutboxSigner) ([
 }
 
 // The deterministic bytes signed by the composing device. A sender also binds its encrypted
-// per-recipient progress to this envelope when another host takes over.
+// per-recipient progress to this envelope when another host takes over. The message's hash is taken a
+// chunk at a time, its source never held whole.
 func smtpOutboxEntryBody(message *SmtpOutboundMessage) ([]byte, error) {
-	messageSha256 := sha256.Sum256(message.Message)
+	messageSha256, err := mailSourceSha256(message.source())
+	if err != nil {
+		return nil, err
+	}
 	entry := &protocol.SmtpOutboxEntry{
 		EffectKey:     message.EffectKey,
-		MessageSha256: messageSha256[:],
+		MessageSha256: messageSha256,
 		Sender:        message.Sender,
 		Recipients:    message.Recipients,
 		Flags:         message.Flags,
@@ -377,55 +405,69 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 		if err := ctx.Err(); err != nil {
 			return pass, err
 		}
-		file, err := self.args.Mailbox.ReadOutbox(ctx, effectKey)
-		if errors.Is(err, ErrSmtpMailboxNotFound) {
-			continue
-		}
-		if err != nil {
+		if err := self.passEntry(ctx, effectKey, records, pass); err != nil {
 			return pass, err
 		}
-		verified, err := VerifySmtpOutboxEntry(file, self.args.MemberDeviceKey)
-		if err != nil {
-			pass.Refused += 1
-			continue
-		}
-		message := verified.Message
-		outcomes, err := self.args.Mailbox.ReadOutcomes(ctx, effectKey)
-		if err != nil && !errors.Is(err, ErrSmtpMailboxNotFound) {
-			return pass, err
-		}
-		now := self.clock.Now()
-		domainCount := smtpDomainCount(message.Recipients)
-		if smtpOutcomesEnded(outcomes, domainCount) {
-			if message.ApprovalNotAfter.IsZero() || !now.Before(message.ApprovalNotAfter) {
-				removed, err := self.removeCompleted(ctx, file, message.SendId, domainCount)
-				if err != nil {
-					return pass, err
-				}
-				if removed {
-					pass.Removed += 1
-				}
-			}
-			continue
-		}
-		if self.args.Sender.localMeasure() == nil || !self.takes(message, outcomes, records, now) {
-			pass.Left += 1
-			continue
-		}
-		result, err := self.args.Sender.send(ctx, message, verified.signedBody)
-		if err != nil {
-			if self.log.V(1).Enabled() {
-				self.log.Infof("[smtp]outbox %s: not sent: %v\n", hex.EncodeToString(effectKey), err)
-			}
-			pass.Left += 1
-			continue
-		}
-		if err := self.leaveTooLarge(ctx, message, result, records); err != nil {
-			return pass, err
-		}
-		pass.Sent += 1
 	}
 	return pass, nil
+}
+
+// One o/ entry of a pass (RunOnce), counted in pass: its message read at offsets from the blob the mailbox read the
+// entry into, verified, then sent, removed or left, the blob given back once the entry is done (owner decision 815).
+// An error is the mailbox's, which stops the pass.
+func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, records map[Id]*SmtpProverRecord, pass *SmtpOutboxPass) error {
+	file, err := self.args.Mailbox.ReadOutbox(ctx, effectKey)
+	if errors.Is(err, ErrSmtpMailboxNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	verified, err := verifySmtpOutboxEntry(file, self.args.MemberDeviceKey)
+	if errors.Is(err, ErrSmtpOutboxEntryRefused) {
+		pass.Refused += 1
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	message := verified.Message
+	outcomes, err := self.args.Mailbox.ReadOutcomes(ctx, effectKey)
+	if err != nil && !errors.Is(err, ErrSmtpMailboxNotFound) {
+		return err
+	}
+	now := self.clock.Now()
+	domainCount := smtpDomainCount(message.Recipients)
+	if smtpOutcomesEnded(outcomes, domainCount) {
+		if message.ApprovalNotAfter.IsZero() || !now.Before(message.ApprovalNotAfter) {
+			removed, err := self.removeCompleted(ctx, file, message.SendId, domainCount)
+			if err != nil {
+				return err
+			}
+			if removed {
+				pass.Removed += 1
+			}
+		}
+		return nil
+	}
+	if self.args.Sender.localMeasure() == nil || !self.takes(message, outcomes, records, now) {
+		pass.Left += 1
+		return nil
+	}
+	result, err := self.args.Sender.send(ctx, message, verified.signedBody)
+	if err != nil {
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[smtp]outbox %s: not sent: %v\n", hex.EncodeToString(effectKey), err)
+		}
+		pass.Left += 1
+		return nil
+	}
+	if err := self.leaveTooLarge(ctx, message, result, records); err != nil {
+		return err
+	}
+	pass.Sent += 1
+	return nil
 }
 
 // The recipient domains of recipients, each once.

@@ -325,9 +325,11 @@ func (self *keychain) openSealed(class string, path string) (io.ReadCloser, erro
 	return reader, err
 }
 
-// A sealed file on its way out.
+// A sealed file on its way out. Its seal's buffers go back to their pool at its end or its close, and a
+// read after its close touches none of them, whatever goroutine closed it.
 type sealedFileReader struct {
 	keychain   *keychain
+	stateLock  sync.Mutex
 	reader     *sealReader
 	in         io.Closer
 	generation uint64
@@ -336,15 +338,23 @@ type sealedFileReader struct {
 
 // Hands out authenticated plaintext.
 func (self *sealedFileReader) Read(p []byte) (int, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return 0, errSealClosed
+	}
 	return self.reader.Read(p)
 }
 
-// Ends the stream. Safe to call again.
+// Ends the stream, its seal's buffers given back. Safe to call again.
 func (self *sealedFileReader) Close() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.closed {
 		return nil
 	}
 	self.closed = true
+	self.reader.close()
 	self.keychain.releaseGeneration(self.generation)
 	return self.in.Close()
 }
@@ -361,6 +371,18 @@ func (self *keychain) createSealed(class string, path string) (*sealedFileWriter
 		self.releaseGeneration(generation)
 		return nil, err
 	}
+	return writer, nil
+}
+
+// createSealed of a scratch file at path, one under the network's scratch directory (networkScratchPath):
+// sealed and authenticated as any, its Commit the rename alone, with no fsync of the file or its directory
+// (commitScratchBackendFile).
+func (self *keychain) createScratch(class string, path string) (*sealedFileWriter, error) {
+	writer, err := self.createSealed(class, path)
+	if err != nil {
+		return nil, err
+	}
+	writer.scratch = true
 	return writer, nil
 }
 
@@ -385,26 +407,33 @@ func (self *keychain) newSealedWriter(class string, path string, generation uint
 	return &sealedFileWriter{keychain: self, file: file, seal: seal, path: path, generation: generation}, nil
 }
 
-// A sealed file on its way in.
+// A sealed file on its way in. Its seal's buffers go back to their pool at its commit or its close, and
+// a call after its close touches none of them, whatever goroutine closed it.
 type sealedFileWriter struct {
 	keychain   *keychain
+	stateLock  sync.Mutex
 	file       SidecarStoreBackendFile
 	seal       *sealWriter
 	path       string
 	generation uint64
-	committed  bool
-	closed     bool
+	// a scratch file's, committed with no fsync (createScratch)
+	scratch   bool
+	committed bool
+	closed    bool
 }
 
 // Takes plaintext, which reaches the temp file only sealed.
 func (self *sealedFileWriter) Write(p []byte) (int, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.closed || self.committed {
 		return 0, ErrSidecarStoreFailed
 	}
 	return self.seal.Write(p)
 }
 
-// Seals the end of the file and swaps it in, by §5.9's steps. Afterward only Close is left.
+// Seals the end of the file and swaps it in, by §5.9's steps, a scratch file by its rename alone.
+// Afterward only Close is left.
 func (self *sealedFileWriter) Commit() error {
 	testHookBarrier("state.commit.before", self.keychain.hookKey)
 	err := self.commitFile()
@@ -414,6 +443,8 @@ func (self *sealedFileWriter) Commit() error {
 
 // Commit without its barriers, for a caller holding a lock no barrier may stall behind.
 func (self *sealedFileWriter) commitFile() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.closed || self.committed {
 		return ErrSidecarStoreFailed
 	}
@@ -426,11 +457,13 @@ func (self *sealedFileWriter) commitFile() error {
 	if err := self.keychain.requireOpen(); err != nil {
 		return err
 	}
-	err := commitBackendFile(
-		self.keychain.instance.backend,
-		self.file,
-		networkFilePath(self.keychain.networkId, self.path),
-	)
+	backendPath := networkFilePath(self.keychain.networkId, self.path)
+	var err error
+	if self.scratch {
+		err = commitScratchBackendFile(self.file, backendPath)
+	} else {
+		err = commitBackendFile(self.keychain.instance.backend, self.file, backendPath)
+	}
 	stale := func() bool {
 		self.keychain.stateLock.Lock()
 		defer self.keychain.stateLock.Unlock()
@@ -442,8 +475,10 @@ func (self *sealedFileWriter) commitFile() error {
 	return err
 }
 
-// Drops the file unless Commit swapped it in. Safe to call again.
+// Drops the file unless Commit swapped it in, its seal's buffers given back. Safe to call again.
 func (self *sealedFileWriter) Close() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.closed {
 		return nil
 	}
@@ -456,6 +491,17 @@ func (self *sealedFileWriter) Close() error {
 // Takes the file at path away. A locked keychain deletes nothing (D-CORE-15): the open check runs under
 // the commit lock, so a close either waits this out or is seen by it.
 func (self *keychain) removeSealed(path string) error {
+	return self.removeFile(path, false)
+}
+
+// removeSealed of a scratch file (createScratch), which syncs no directory, since an instance's start
+// sweeps whatever a power cut puts back.
+func (self *keychain) removeScratch(path string) error {
+	return self.removeFile(path, true)
+}
+
+// removeSealed, a scratch file's with no directory sync.
+func (self *keychain) removeFile(path string, scratch bool) error {
 	self.instance.touch()
 	backendPath := networkFilePath(self.networkId, path)
 	// a removal not yet holding the commit lock, which a close may get ahead of
@@ -468,6 +514,9 @@ func (self *keychain) removeSealed(path string) error {
 		}
 		if err := self.instance.backend.Remove(backendPath); err != nil {
 			return err
+		}
+		if scratch {
+			return nil
 		}
 		return self.instance.backend.SyncDirectory(backendPath)
 	}()
@@ -486,7 +535,8 @@ func (self *keychain) requireOpen() error {
 }
 
 // The files under base, a directory inside the network ending in /, or empty, whose names start with
-// prefix, named relative to base. The keychain's own two files are not a store's to see.
+// prefix, named relative to base. The keychain's own two files are not a store's to see, nor, but from a
+// base inside it, the scratch directory's (networkScratchName).
 func (self *keychain) listSealed(base string, prefix string) ([]SidecarStoreEntry, error) {
 	self.instance.touch()
 	if err := self.requireOpen(); err != nil {
@@ -501,6 +551,9 @@ func (self *keychain) listSealed(base string, prefix string) ([]SidecarStoreEntr
 	for _, entry := range backendEntries {
 		name := strings.TrimPrefix(entry.Name, directory)
 		if name == keychainWrapName || name == keychainRecordsName {
+			continue
+		}
+		if base == "" && strings.HasPrefix(name, networkScratchName+"/") {
 			continue
 		}
 		entries = append(entries, SidecarStoreEntry{Name: strings.TrimPrefix(name, base), ByteCount: entry.ByteCount})

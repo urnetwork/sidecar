@@ -66,7 +66,7 @@ func TestEvsBaseReListsTheLiveSetAfterAnErasure(t *testing.T) {
 	for _, file := range versions[0].Files {
 		if file.Erased {
 			erased += 1
-		} else if len(file.Content) == 0 {
+		} else if file.Content == nil || file.Content.Size() == 0 {
 			t.Fatal("a live entry read with no content")
 		}
 	}

@@ -10,7 +10,10 @@
 //     entries and its history blobs, its tags written, and each commit it carries rebuilt through EvsGitTreeBuilder
 //     from its first parent's tree, its changes and its raw trees, the tree held to the one the commit names before
 //     the commit's exact bytes are written; the ref's tip is the sealed update's new tip. Nothing is kept per commit:
-//     memory is the builder's tree cache and one push's metadata;
+//     memory is the builder's tree cache and one push's metadata. A history diff's base streams from the store into a
+//     blob (blob.go), as an entry's is reconstructed into one, each read's blobs in one budget, so no blob is whole in
+//     memory (§11's evs working set row; owner decisions 814 and 815): export's, the local tier's and the bundled
+//     git's stores each stream one (EvsGitBlobSource);
 //   - a file-mode ref gets one deterministic commit per version (evs_export_file.go), each push's changes replayed
 //     onto the version before, every path's names opened from the rows its directories' deltas added, the root's for
 //     the top level (question evs1-m2-24-root-directory-names, option 1).
@@ -23,7 +26,8 @@
 // that reason; a set export cannot read, pending or a later release's, ends the export with EVS_PREFIX_RULE, since
 // export cannot wait. Export keeps no tainted token paths, so a re-creating push's are not judged here. Provenance goes in refs/notes/ur (evs_export_notes.go). ur/index and ur/lfs are
 // derived or stores, never exported, and .ur-index/ files are left out of every file-mode tree. A format-2 repo's
-// collected or dropped versions (M10's) refuse.
+// collected or dropped versions (M10's) refuse. A history diff that does not apply fails its version's check, in
+// export, the bundled git's fetch and the local tier's sync alike (owner decision 815).
 //
 // A file-mode version whose key a committed ERASE destroyed exports as its stub and the export goes on (§11.12's
 // retention row; evs_export_file.go, evs_export_format2.go). A git-mode version's blob so erased exports as that stub
@@ -217,11 +221,14 @@ func (self *EvsRepo) verifiedHistory(ctx context.Context, head *EvsVerifiedHead)
 	return verified, nil
 }
 
-// Where a git-mode replay holds and writes its objects: export's loose objects (evsGitObjectWriter), or a mount's bare
-// repository through cat-file and packs (the local tier's sync engine, evs_local_apply.go).
+// Where a git-mode replay holds and writes its objects: export's loose objects (evsGitObjectWriter), a mount's bare
+// repository through cat-file and packs (the local tier's sync engine, evs_local_apply.go), or the bundled git's
+// worktree (git_objects.go). Each streams a blob, so a history diff's base is never whole in memory (owner decision
+// 815).
 type evsGitReplayStore interface {
 	EvsGitObjectSource
 	EvsGitObjectSink
+	EvsGitBlobSource
 }
 
 // One file a version's entry rebuilt: its sealed mode and blob oid, which the local tier holds to the tree (G4), and,
@@ -598,10 +605,13 @@ func (self *evsGitExport) refuse(ref *evsGitExportRef, statement *EvsVerifiedSta
 	return nil
 }
 
-// Whether err is a version's own fault, which stops its ref, rather than export's, which ends the export.
+// Whether err is a version's own fault, which stops its ref, rather than the replay's, which ends it: a history diff
+// that does not apply (ErrEvsGitDeltaInvalid, ErrEvsGitDeltaTooLarge) among them, as any other malformed content is
+// (owner decision 815). Export, the bundled git's fetch and the local tier's sync (evsLocalRefusesVersion) all judge by
+// it.
 func evsExportRefusesVersion(err error) bool {
 	return errors.Is(err, ErrEvsGitUpdateRefused) || errors.Is(err, ErrEvsGitObjectInvalid) || errors.Is(err, ErrEvsSealInvalid) ||
-		errors.Is(err, ErrEvsEntryRefused)
+		errors.Is(err, ErrEvsEntryRefused) || errors.Is(err, ErrEvsGitDeltaInvalid) || errors.Is(err, ErrEvsGitDeltaTooLarge)
 }
 
 // One version of a git-mode ref: see the file header.
@@ -1167,8 +1177,8 @@ func (self *evsGitExport) historyBlobs(ctx context.Context, head *EvsVerifiedHea
 }
 
 // One history blob (DESIGN-DETAILS 8.2.3): its records, fetched into result, opened under its file_id, a checkpoint
-// whole, chunks joined, or one diff applied to the base blob the readers hold, then its size and oid checked and the
-// blob written. One held already is skipped.
+// whole, chunks joined, or one diff applied to the base blob the readers hold (applyHistoryDiff), into a blob in the
+// read's budget, then its size and oid checked and the blob written. One held already is skipped.
 func (self *evsGitExport) historyBlob(ctx context.Context, result *evsReadResult, statement *EvsVerifiedStatement, git *protocol.EvsGitUpdate, blob *protocol.EvsSealedBlob) error {
 	oid := EvsGitOid(blob.GetGitOid())
 	if self.objects.HasGitObject(oid) {
@@ -1188,9 +1198,9 @@ func (self *evsGitExport) historyBlob(ctx context.Context, result *evsReadResult
 	// the records as an entry's chain, which the reader's open takes as they are
 	entry := &protocol.EvsEntryVersion{Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), Chain: chain}
 	repo := self.repo
-	store, memoryLimit := repo.client.args.Store, repo.client.settings.DeltaBaseMemoryByteCount
-	content := newEvsSpill(store, memoryLimit)
-	defer content.close()
+	budget := result.objects.blobBudget()
+	content := NewBlobWriter(repo.client.args.Store, budget)
+	defer content.Abort()
 	push := statement.Statement.Push
 	for index, locator := range chain {
 		header, body, _, err := repo.openRecord(ctx, result, push, entry, fileId, locator, index == 0, nil)
@@ -1203,11 +1213,7 @@ func (self *evsGitExport) historyBlob(ctx context.Context, result *evsReadResult
 		}
 		switch {
 		case len(blob.GetBaseOid()) != 0 && header.Kind == protocol.EvsRecordKind_EVS_RECORD_DIFF && header.BaseRecordId == (Id{}):
-			kind, baseObject, err := self.objects.ReadGitObject(ctx, EvsGitOid(blob.GetBaseOid()))
-			if err != nil || kind != evsGitBlobKind {
-				return errors.Join(err, fmt.Errorf("%w: a history diff whose base blob is not held", ErrEvsGitUpdateRefused))
-			}
-			if _, err := EvsGitDeltaApply(bytes.NewReader(baseObject), body, EvsFileMaxByteCount, content, DefaultEvsGitDeltaSettings()); err != nil {
+			if err := self.applyHistoryDiff(ctx, budget, EvsGitOid(blob.GetBaseOid()), body, content); err != nil {
 				return err
 			}
 		case len(blob.GetBaseOid()) == 0 && header.Kind == protocol.EvsRecordKind_EVS_RECORD_CHECKPOINT && len(chain) == 1,
@@ -1219,10 +1225,15 @@ func (self *evsGitExport) historyBlob(ctx context.Context, result *evsReadResult
 			return fmt.Errorf("%w: a history blob's records of another shape", ErrEvsSealInvalid)
 		}
 	}
-	if uint64(content.Size()) != blob.GetSize() {
+	sealedContent, err := content.Blob()
+	if err != nil {
+		return err
+	}
+	defer sealedContent.Close()
+	if uint64(sealedContent.Size()) != blob.GetSize() {
 		return fmt.Errorf("%w: a history blob of another size", ErrEvsSealInvalid)
 	}
-	written, err := self.objects.WriteGitObjectFrom(evsGitBlobKind, content.reader(), content.Size())
+	written, err := self.objects.WriteGitObjectFrom(evsGitBlobKind, sealedContent.Reader(), sealedContent.Size())
 	if err != nil {
 		return err
 	}
@@ -1230,6 +1241,29 @@ func (self *evsGitExport) historyBlob(ctx context.Context, result *evsReadResult
 		return fmt.Errorf("%w: a history blob that is not its oid", ErrEvsSealInvalid)
 	}
 	return nil
+}
+
+// One history diff applied to its base blob, which the readers hold, into content: the base streamed from the store
+// (EvsGitBlobSource) into a blob in budget, past which it goes to the sealed local store, so a base over 1 MiB is never
+// whole in memory (§11's evs working set row; owner decisions 814 and 815), and read through one chunk at a time. A
+// base held as no blob, or as an object that is not its oid, refuses the version, as ever; any other failure, the
+// blob's or the file system's, ends the replay, as content's does.
+func (self *evsGitExport) applyHistoryDiff(ctx context.Context, budget *BlobBudget, baseOid EvsGitOid, delta io.Reader, content io.Writer) error {
+	baseBlob, err := writeBlob(self.repo.client.args.Store, budget, func(writer *BlobWriter) error {
+		_, err := self.objects.CopyBlob(ctx, baseOid, writer)
+		return err
+	})
+	if errors.Is(err, ErrEvsGitObjectMissing) || errors.Is(err, ErrEvsGitObjectInvalid) || errors.Is(err, ErrEvsExport) {
+		return errors.Join(err, fmt.Errorf("%w: a history diff whose base blob is not held", ErrEvsGitUpdateRefused))
+	}
+	if err != nil {
+		return err
+	}
+	defer baseBlob.Close()
+	base := baseBlob.Reader()
+	defer base.Close()
+	_, err = EvsGitDeltaApply(base, delta, EvsFileMaxByteCount, content, DefaultEvsGitDeltaSettings())
+	return err
 }
 
 // One entry of a push reconstructed into a blob written to sink, its oid checked by reconstruction, and the file's
@@ -1247,18 +1281,21 @@ func (self *EvsRepo) exportBlob(ctx context.Context, sink EvsGitObjectSink, head
 	defer result.objects.close()
 	verified := &EvsVerifiedPath{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Statement: statement.Statement, CommitVersion: statement.Version}
 	result.exportPath = path
-	spill := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-	defer spill.close()
-	info, err := self.reconstruct(ctx, result, verified, spill)
+	// reconstruct's steps, the content's blob, in the read's budget, written to sink as it is
+	content, fields, contentOid, err := self.reconstructContent(ctx, result, verified, nil)
 	if err != nil {
 		return nil, err
 	}
-	if info.Mode == EvsGitModeGitlink {
-		return &evsGitWrittenFile{mode: info.Mode, oid: info.GitOid}, nil
+	defer content.Close()
+	if err := self.checkMailRead(ctx, result, verified, content); err != nil {
+		return nil, err
 	}
-	oid, err := sink.WriteGitObjectFrom(evsGitBlobKind, spill.reader(), spill.Size())
+	if fields.GetMode() == EvsGitModeGitlink {
+		return &evsGitWrittenFile{mode: fields.GetMode(), oid: contentOid}, nil
+	}
+	oid, err := sink.WriteGitObjectFrom(evsGitBlobKind, content.Reader(), content.Size())
 	if err != nil {
 		return nil, err
 	}
-	return &evsGitWrittenFile{mode: info.Mode, oid: oid}, nil
+	return &evsGitWrittenFile{mode: fields.GetMode(), oid: oid}, nil
 }

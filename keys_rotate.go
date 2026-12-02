@@ -487,6 +487,8 @@ func (self *keychain) resealFile(path string) (bool, error) {
 	reader := newSealReader(buffered, header, path, func() (cipher.AEAD, error) {
 		return self.classAead(header.class, header.generation)
 	})
+	// its buffers back, read to its end or not
+	defer reader.close()
 	if _, err := io.Copy(writer.seal, reader); err != nil {
 		writer.seal.abandon()
 		return false, err

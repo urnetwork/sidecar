@@ -13,6 +13,8 @@
 //	       committed ERASE names, and never adds one for it
 //	month  a reference sits under the group message's month, which is its row's i/ directory; a row whose own time
 //	       names another month is passed over, since no reader would find its message there
+//	size   a segment past MailIndexSegmentMaxByteCount, which no writer makes, is passed over unread, as the view and
+//	       the index build pass it, so it holds back none of the segments after it (owner decision 815)
 //
 // What Sync read is kept in memory only: a restart reads the group's i/ again from its first month, and every
 // reference it would add is found standing. A phone that keeps this position on disk reads less (QD-641, the review
@@ -206,7 +208,7 @@ func (self *MailGroupRefs) Sync(ctx context.Context) (*MailGroupRefSync, error) 
 // One i/ segment of the group: a reference for each of its rows past those settled.
 func (self *MailGroupRefs) syncSegment(ctx context.Context, position mailGroupRefPosition, result *MailGroupRefSync) error {
 	segment, _, err := self.group.Read(ctx, MailIndexPath(position.month, position.n), mailIndexSegmentReadMaxByteCount)
-	if errors.Is(err, ErrEvsPathAbsent) {
+	if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
 		return nil
 	}
 	if err != nil {

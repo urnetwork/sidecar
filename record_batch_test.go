@@ -140,10 +140,10 @@ func TestRecordBatchRebuildAfterGateClosedDrawsNewIdsAndSignsNothing(t *testing.
 	for index := range refused.Entries {
 		before := &protocol.RecordEntry{}
 		after := &protocol.RecordEntry{}
-		if err := proto.Unmarshal(refused.Entries[index].Entry, before); err != nil {
+		if err := proto.Unmarshal(recordEvsWorldEntryBytes(t, refused.Entries[index]), before); err != nil {
 			t.Fatal(err)
 		}
-		if err := proto.Unmarshal(rebuilt.Entries[index].Entry, after); err != nil {
+		if err := proto.Unmarshal(recordEvsWorldEntryBytes(t, rebuilt.Entries[index]), after); err != nil {
 			t.Fatal(err)
 		}
 		if !proto.Equal(before.GetHeader(), after.GetHeader()) || !bytes.Equal(before.GetSealedBody(), after.GetSealedBody()) {

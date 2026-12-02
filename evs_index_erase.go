@@ -648,6 +648,9 @@ func (self *IndexEraser) history(ctx context.Context, view *indexView, own index
 				holds = true
 			case errors.Is(err, errIndexCollected):
 				readable = false
+			case isIndexMalformed(err):
+				// refused unread, past its path's cap (owner decision 815): a retained version that does not read
+				holds = true
 			case err != nil:
 				return err
 			default:

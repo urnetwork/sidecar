@@ -68,6 +68,8 @@ func (self *evsConfirmedAclRef) PrepareConfigHead(ctx context.Context, head *Con
 	if err != nil {
 		return nil, err
 	}
+	// its diffs' blobs, which nothing reads once it is sealed
+	defer plan.closeContents()
 	if plan.repoKind != protocol.RepoKind_REPO_KIND_CONFIG || plan.RefMode != protocol.EvsRefMode_EVS_REF_FILE || plan.BaseVersion != version || plan.BaseChain != tip.Chain {
 		return nil, ErrConfigHeadConflict
 	}
@@ -89,6 +91,10 @@ func (self *evsConfirmedAclRef) PrepareConfigHead(ctx context.Context, head *Con
 	}
 	attempt, err := repo.buildPush(ctx, sealed, pushId)
 	if err != nil {
+		return nil, err
+	}
+	// held to its deliver, which may come again, so its parts leave their blobs
+	if err := attempt.built.hold(); err != nil {
 		return nil, err
 	}
 	statement := attempt.built.Statement.Bytes
@@ -113,12 +119,14 @@ func (self *evsConfirmedAclRef) PrepareConfigHead(ctx context.Context, head *Con
 	}, nil
 }
 
-// A config head changes the paths whose contents differ, including creation and deletion of empty files.
+// A config head changes the paths whose contents differ, told by size and SHA-256, including creation and deletion
+// of empty files. A changed file's content is its bytes, or its blob where the head keeps it on disk, read where the
+// push plans it and held whole nowhere (owner decision 815): next holds the blob open while the push is prepared.
 func evsConfigHeadWrites(previous *ConfigHead, next *ConfigHead) []*EvsPathWrite {
 	before, after := previous.files, next.files
 	changed := map[string]bool{}
-	for path, data := range after {
-		if old, exists := before[path]; !exists || !bytes.Equal(old, data) {
+	for path := range after {
+		if _, exists := before[path]; !exists || !next.sameFile(previous, path) {
 			changed[path] = true
 		}
 	}
@@ -129,10 +137,13 @@ func evsConfigHeadWrites(previous *ConfigHead, next *ConfigHead) []*EvsPathWrite
 	}
 	writes := make([]*EvsPathWrite, 0, len(changed))
 	for _, path := range slices.Sorted(maps.Keys(changed)) {
-		data, kept := after[path]
+		file, kept := after[path]
 		write := &EvsPathWrite{Path: path, Remove: !kept}
-		if kept {
-			write.Content = bytes.NewReader(data)
+		switch {
+		case kept && file.blob != nil:
+			write.Content = file.blob
+		case kept:
+			write.Content = bytes.NewReader(file.data)
 		}
 		writes = append(writes, write)
 	}

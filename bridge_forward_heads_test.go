@@ -212,7 +212,7 @@ func TestForwarderSidecarStoreKeepsItsNamesApart(t *testing.T) {
 	if _, err := store.Directory("mirror", ""); !errors.Is(err, ErrSidecarStoreFailed) {
 		t.Errorf("a directory: %v", err)
 	}
-	// a read's spilled chunk, three segments in the evs client, is two in the forwarding store, and reads back
+	// a name of three segments, as a read's blob chunks once had, is two in the forwarding store, and reads back
 	spillChunk := "spill/0123abcd/00000001"
 	if err := testForwarderStoreWrite(store, spillChunk, []byte("a chunk")); err != nil {
 		t.Fatal(err)

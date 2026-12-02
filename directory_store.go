@@ -409,7 +409,12 @@ func (self *DirectoryStore) AppendStream(writerSidecarId Id, versions []*Directo
 			SlotId: recordVersion.SlotId,
 		}
 		for _, entry := range recordVersion.Entries {
-			document.Entries = append(document.Entries, directoryEntryDocument{Path: entry.Path, Entry: entry.Entry})
+			// kept in the version's document: read whole here (record_seam.go's file header)
+			entryBytes, err := RecordStreamBytes(entry.Entry)
+			if err != nil {
+				return err
+			}
+			document.Entries = append(document.Entries, directoryEntryDocument{Path: entry.Path, Entry: entryBytes})
 		}
 		if version.Slot != nil {
 			slot := &directorySlotDocument{Version: directoryStoreVersion, SlotId: recordVersion.SlotId}
@@ -461,7 +466,7 @@ func (self *DirectoryStore) StreamVersions(writerSidecarId Id, afterVersion uint
 			AuthPin: &bridge.AuthPin{Version: document.PinVersion, Chain: document.PinChain}, SlotId: document.SlotId,
 		}
 		for _, entry := range document.Entries {
-			version.Entries = append(version.Entries, &RecordStreamEntry{Path: entry.Path, Entry: entry.Entry})
+			version.Entries = append(version.Entries, &RecordStreamEntry{Path: entry.Path, Entry: BlobOf(entry.Entry)})
 		}
 		versions = append(versions, &DirectoryStreamVersion{Version: version})
 	}

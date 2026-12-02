@@ -19,7 +19,9 @@
 // generation GkmClient.EnsureWritable returned, which the plan was checked against (rule 4 and an inline chain's
 // generation), and each sealed path renders its entry version under one push id (evs_push.go). A large write reads
 // in batches of 64 paths, the push based on the first batch's head. Where M10's index writer joins (§11.20) is the
-// client's EvsWritePlanHook, run on every plan before it is sealed.
+// client's EvsWritePlanHook, run on every plan before it is sealed. The plan's reads of its paths and its diffs, each
+// streamed from the encoder, are blobs in the write's one budget (EvsPlanArgs; owner decision 815); a diff it keeps
+// it holds until whoever made it closes it (closeContents), one it drops it closes at once.
 //
 // Own pushes. A plan that is not fresh (EvsPlanArgs.Fresh false, a write's first; EvsGitPlanArgs.Fresh false, a git
 // update's) reads through evs's head cache, which evs fills only in step 8, after it answered a push (§11.9's cache
@@ -339,6 +341,10 @@ type EvsPlanArgs struct {
 	// The flags the push will carry, which the repo's prefix rules read: one 16.2.4's line 1 leaves outside the rules
 	// asks nothing of them.
 	Flags uint32
+
+	// the write's one blob budget (EvsWritePathsArgs), which the plan's reads of its paths and its diffs share; nil for
+	// one of the plan's own
+	budget *BlobBudget
 }
 
 // A planned push. See the file header.
@@ -397,10 +403,13 @@ type EvsWritePlan struct {
 	// the ref's name bytes and the repo's kind, which a write's versioning is decided from (evs_write_versionless.go)
 	refName  []byte
 	repoKind protocol.RepoKind
-	// a git plan's: where its writes' bytes come from, the spills they are held in until sealed, and what the push
-	// seals beside its update (evs_push.go's evsGitPushExtras)
+	// the blobs the plan holds until it is sealed, a git plan's writes' bytes and every plan's diffs, which its caller
+	// closes with it (closeContents), and the budget they share (owner decision 814)
+	contents []*Blob
+	budget   *BlobBudget
+	// a git plan's: where its writes' bytes come from, and what the push seals beside its update (evs_push.go's
+	// evsGitPushExtras)
 	blobs     EvsGitBlobSource
-	contents  []*evsSpill
 	gitExtras *evsGitPushExtras
 	// an overlay's base, the creating push's or the head's, and the entries of other refs the push cites
 	overlayBase *protocol.EvsOverlay
@@ -676,15 +685,28 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 		writes[write.Path] = write
 	}
 	var plan *EvsWritePlan
+	// the diffs a plan that fails wrote, which no caller takes
+	keep := false
+	defer func() {
+		if !keep && plan != nil {
+			plan.closeContents()
+		}
+	}()
 	planned := map[string]*EvsPlannedPath{}
 	directories := map[string]*evsDirectoryRead{}
 	// the held writes whose paths the reads did not bear out, each with its token path (IfVersion)
 	moved := map[string]EvsTokenPath{}
+	// the write's one blob budget, which the reads of the paths' previous versions and the diffs share with the write's
+	// content (owner decision 815)
+	budget := args.budget
+	if budget == nil {
+		budget = self.client.newBlobBudget()
+	}
 	// a read names at most 64 paths (§11.9), so a large write reads in batches, each verified, the push based on the
 	// first one's head; every path's own newest is what its batch read, which 5g holds it to at commit
 	readBatch := func(batch []string, fresh bool) error {
 		return func() error {
-			result, err := self.read(ctx, args.RefId, batch, 0, fresh)
+			result, err := self.readWithin(ctx, args.RefId, batch, 0, fresh, budget)
 			if err != nil {
 				return err
 			}
@@ -698,6 +720,7 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 					Generation: args.Generation, keys: result.keys, floors: map[string]uint64{},
 					slotKeyed: evsRepoSlotKeyed(repo), Tainted: args.Tainted, AgentId: args.AgentId,
 					refName: args.RefName, repoKind: repo.GetKind(), groupInbox: AclRepoIsInbox(repo),
+					budget: budget,
 				}
 				if err := plan.setRef(head, args.RefName, self.client.args.Identity().SidecarId, rekeyOnly); err != nil {
 					return err
@@ -848,6 +871,7 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 			return nil, err
 		}
 	}
+	keep = true
 	return plan, nil
 }
 
@@ -1065,7 +1089,10 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		}
 		return planned, nil
 	}
-	oid, err := EvsGitBlobOid(io.NewSectionReader(write.Content, 0, write.Content.Size()), write.Content.Size())
+	// read through one chunk of a blob at a time
+	contentReader := NewBlobReader(write.Content)
+	oid, err := EvsGitBlobOid(contentReader, write.Content.Size())
+	contentReader.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -1074,7 +1101,7 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		Size: uint64(write.Content.Size()),
 	}
 	var previous *EvsChainState
-	var previousContent *evsSpill
+	var previousContent *Blob
 	var previousKeys *evsChainKeys
 	var previousFields *protocol.EvsSealedFields
 	if stands && planned.Repair && (evsPrefixRepairDiffHook == nil || !evsPrefixRepairDiffHook()) {
@@ -1092,7 +1119,7 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 			return nil, err
 		}
 		if content != nil {
-			defer content.close()
+			defer content.Close()
 		}
 		previous, previousContent, previousKeys, previousFields = state, content, keys, fields
 		planned.Fields.FileId = fields.GetFileId()
@@ -1161,7 +1188,7 @@ func evsVerifiedNewestVersion(verified *EvsVerifiedPath) uint64 {
 
 // A file version's chain: chunks, a checkpoint, or the previous chain and a diff. In a slot-keyed repo a diff goes
 // only on a chain whose one slot key the plan opened, and nothing rides inline (see the file header).
-func (self *EvsRepo) planChain(ctx context.Context, plan *EvsWritePlan, planned *EvsPlannedPath, write *EvsPathWrite, verified *EvsVerifiedPath, previous *EvsChainState, previousContent *evsSpill, previousKeys *evsChainKeys, oid EvsGitOid) error {
+func (self *EvsRepo) planChain(ctx context.Context, plan *EvsWritePlan, planned *EvsPlannedPath, write *EvsPathWrite, verified *EvsVerifiedPath, previous *EvsChainState, previousContent *Blob, previousKeys *evsChainKeys, oid EvsGitOid) error {
 	content := write.Content
 	size := uint64(content.Size())
 	removeSince := false
@@ -1206,27 +1233,36 @@ func (self *EvsRepo) planChain(ctx context.Context, plan *EvsWritePlan, planned 
 			}
 			planned.Chain = append(planned.Chain, &EvsPlannedLink{Record: &EvsPlannedRecord{
 				Kind: protocol.EvsRecordKind_EVS_RECORD_CHUNK, RecordId: NewEvsSlotId(), Oid: oid,
-				Body: io.NewSectionReader(content, chunk.Offset, chunk.Length),
+				Body: BlobSection(content, chunk.Offset, chunk.Length),
 			}})
 		}
 		return nil
 	}
 	if reason == EvsCheckpointNone {
-		delta := &evsBoundedBuffer{limit: int(size)}
-		err := EvsGitDeltaEncode(previousContent, content, delta, DefaultEvsGitDeltaSettings())
+		// the delta in a blob of the plan's, held to the file's size, past which it outgrows its file
+		// (ErrBlobTooLarge); the base and the file read through one chunk at a time
+		base, target := NewBlobReader(previousContent), NewBlobReader(content)
+		delta, err := writeBlob(self.client.args.Store, plan.budget, func(writer *BlobWriter) error {
+			writer.SetLimit(int64(size))
+			return EvsGitDeltaEncode(base, target, writer, DefaultEvsGitDeltaSettings())
+		})
+		base.Close()
+		target.Close()
 		switch {
-		case errors.Is(err, errEvsBoundedBufferFull):
+		case errors.Is(err, ErrBlobTooLarge):
 			reason = EvsCheckpointDeltaOutgrows
 		case err != nil:
 			return err
 		default:
-			reason = EvsCheckpointAfter(previous, uint64(delta.Len()), size)
+			reason = EvsCheckpointAfter(previous, uint64(delta.Size()), size)
 		}
 		if reason == EvsCheckpointNone && previous.Inline &&
-			EvsInlineMaxByteCount < previous.InlineByteCount+int(EvsPadme(EvsRecordByteCount(uint64(delta.Len())))) {
+			EvsInlineMaxByteCount < previous.InlineByteCount+int(EvsPadme(EvsRecordByteCount(uint64(delta.Size())))) {
 			reason = EvsCheckpointInlineFull
 		}
 		if reason == EvsCheckpointNone {
+			// the plan's until it is sealed
+			plan.contents = append(plan.contents, delta)
 			for _, locator := range verified.Entry.GetChain() {
 				planned.Chain = append(planned.Chain, &EvsPlannedLink{Kept: locator})
 			}
@@ -1239,9 +1275,13 @@ func (self *EvsRepo) planChain(ctx context.Context, plan *EvsWritePlan, planned 
 			planned.Inline = previous.Inline
 			planned.Chain = append(planned.Chain, &EvsPlannedLink{Record: &EvsPlannedRecord{
 				Kind: protocol.EvsRecordKind_EVS_RECORD_DIFF, RecordId: NewEvsSlotId(), BaseRecordId: previous.LastRecordId,
-				Oid: oid, Body: bytes.NewReader(delta.Bytes()),
+				Oid: oid, Body: delta,
 			}})
 			return nil
+		}
+		if delta != nil {
+			// a delta the rules drop: its chunks and its share of the plan's budget back before the checkpoint
+			delta.Close()
 		}
 		planned.Checkpoint = reason
 	}
@@ -1250,23 +1290,6 @@ func (self *EvsRepo) planChain(ctx context.Context, plan *EvsWritePlan, planned 
 		Kind: protocol.EvsRecordKind_EVS_RECORD_CHECKPOINT, RecordId: NewEvsSlotId(), Oid: oid, Body: content,
 	}}}
 	return nil
-}
-
-// A buffer that refuses to grow past its limit, which ends a delta that outgrows its file.
-type evsBoundedBuffer struct {
-	bytes.Buffer
-	limit int
-}
-
-// The delta outgrew its file.
-var errEvsBoundedBufferFull = errors.New("evs: delta past its file")
-
-// Appends p, or refuses past the limit.
-func (self *evsBoundedBuffer) Write(p []byte) (int, error) {
-	if self.limit < self.Len()+len(p) {
-		return 0, errEvsBoundedBufferFull
-	}
-	return self.Buffer.Write(p)
 }
 
 // The keys a previous version's chain is under, in a slot-keyed repo: each record's slot by its locator, and the
@@ -1287,13 +1310,13 @@ func (self *evsChainKeys) slotOf(locator *protocol.EvsLocator) (Id, bool) {
 
 // The previous version's content, reconstructed and checked against its sealed fields' oid and size, its fields,
 // and what its chain holds: the facts the checkpoint rules read.
-func (self *EvsRepo) readBase(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*evsSpill, *EvsChainState, *protocol.EvsSealedFields, error) {
+func (self *EvsRepo) readBase(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*Blob, *EvsChainState, *protocol.EvsSealedFields, error) {
 	content, state, _, fields, err := self.readBaseKeys(ctx, result, verified)
 	return content, state, fields, err
 }
 
 // readBase, with the keys the chain is under in a slot-keyed repo.
-func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*evsSpill, *EvsChainState, *evsChainKeys, *protocol.EvsSealedFields, error) {
+func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*Blob, *EvsChainState, *evsChainKeys, *protocol.EvsSealedFields, error) {
 	state := &EvsChainState{RecordCount: len(verified.Entry.GetChain())}
 	pushGeneration := verified.Statement.Push.GetGeneration()
 	keys := &evsChainKeys{slots: map[*protocol.EvsLocator]Id{}}
@@ -1340,7 +1363,7 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 	if oneSlot && oneKey != nil {
 		objectKey, err := self.slotKey(ctx, result, oneKey)
 		if err != nil {
-			content.close()
+			content.Close()
 			return nil, nil, nil, nil, err
 		}
 		keys.chain = &evsChainKey{slotId: oneKey.SlotId, keyIndex: oneKey.KeyIndex, generation: oneKey.Generation, objectKey: objectKey}
@@ -1719,17 +1742,18 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 	pendings := []*evsGitPendingReuse{}
 	plan := (*EvsWritePlan)(nil)
 	planned := map[string]*EvsPlannedPath{}
-	contents := []*evsSpill{}
+	// the writes' bytes and diffs a plan that fails held, which no caller takes
 	keep := false
 	defer func() {
-		if !keep {
-			for _, content := range contents {
-				content.close()
-			}
+		if !keep && plan != nil {
+			plan.closeContents()
 		}
 	}()
+	// the update's one blob budget: its writes' bytes, the reads of their previous versions and its diffs share it, as a
+	// write's do (owner decision 815)
+	budget := self.client.newBlobBudget()
 	readBatch := func(batch []string, fresh bool) error {
-		result, err := self.read(ctx, args.RefId, batch, 0, fresh)
+		result, err := self.readWithin(ctx, args.RefId, batch, 0, fresh, budget)
 		if err != nil {
 			return err
 		}
@@ -1743,7 +1767,7 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 				RepoId: self.repoId, RefId: args.RefId, BaseVersion: result.head.Version, BaseChain: result.head.Chain,
 				Head: head, PathEpoch: evsCurrentEpoch(head.GetPathEpoch()), Sources: evsSourceEpochs(head.GetPathEpoch()),
 				Generation: args.Generation, keys: result.keys, floors: map[string]uint64{}, gitUpdate: args.Update,
-				blobs: args.Blobs, Tainted: args.RunTainted, AgentId: args.AgentId,
+				blobs: args.Blobs, Tainted: args.RunTainted, AgentId: args.AgentId, budget: budget,
 			}
 			if err := plan.setGitRef(head, args.RefName, self.client.args.Identity().SidecarId); err != nil {
 				return err
@@ -1782,13 +1806,13 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 			var path *EvsPlannedPath
 			var err error
 			if change.Tainted {
-				path, err = self.planGitTainted(ctx, plan, result, i, change, &contents)
+				path, err = self.planGitTainted(ctx, plan, result, i, change)
 			} else {
 				var from *evsGitRenameSource
 				if source, ok := renames[readPath.path]; ok {
 					from = &evsGitRenameSource{path: source, verified: verifieds[source]}
 				}
-				path, err = self.planGitPath(ctx, plan, result, readPath, result.replies[i], change, from, &contents, &pendings)
+				path, err = self.planGitPath(ctx, plan, result, readPath, result.replies[i], change, from, &pendings)
 			}
 			if err != nil {
 				return err
@@ -1856,7 +1880,6 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 			return nil, err
 		}
 	}
-	plan.contents = contents
 	keep = true
 	return plan, nil
 }
@@ -1896,10 +1919,11 @@ func (self *EvsWritePlan) setGitRef(head *protocol.EvsHeadSummary, refName []byt
 	return nil
 }
 
-// Closes the spills a git plan holds its writes' bytes in, once they are sealed.
+// Closes the blobs the plan holds, a git plan's writes' bytes and every plan's diffs, once it is sealed and sent: what
+// the caller of PlanWrite or PlanGitUpdate does with the plan.
 func (self *EvsWritePlan) closeContents() {
 	for _, content := range self.contents {
-		content.close()
+		content.Close()
 	}
 	self.contents = nil
 }
@@ -2021,11 +2045,11 @@ func evsNameRowBoundByteCount(name []byte, kind protocol.EvsEntryKind) int {
 }
 
 // One changed path's plan from its read on the ref: see PlanGitUpdate. from is a created file's rename source, nil for
-// none. A write's bytes are spilled into contents, which the plan closes once they are sealed; a write citing another
-// ref's entry joins pendings, its chain planned once that ref is read. nil for a change an overlay drops.
-func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result *evsReadResult, readPath *evsReadPath, verified *EvsVerifiedPath, change *EvsGitPathChange, from *evsGitRenameSource, contents *[]*evsSpill, pendings *[]*evsGitPendingReuse) (*EvsPlannedPath, error) {
+// none. A write's bytes go to a blob of the plan's (copyGitBlob), which it closes once it is sealed; a write citing
+// another ref's entry joins pendings, its chain planned once that ref is read. nil for a change an overlay drops.
+func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result *evsReadResult, readPath *evsReadPath, verified *EvsVerifiedPath, change *EvsGitPathChange, from *evsGitRenameSource, pendings *[]*evsGitPendingReuse) (*EvsPlannedPath, error) {
 	if verified.Base != nil || (plan.firstPush && plan.overlayBase != nil) {
-		return self.planGitInherited(ctx, plan, readPath, change, contents, pendings)
+		return self.planGitInherited(ctx, plan, readPath, change, pendings)
 	}
 	planned := &EvsPlannedPath{Path: change.Path, TokenPath: readPath.current, Kind: change.Kind, names: readPath.names}
 	stood := protocol.EvsEntryKind_EVS_ENTRY_KIND_UNSPECIFIED
@@ -2091,15 +2115,11 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 		planned.Checkpoint = EvsCheckpointNewFile
 		return planned, nil
 	}
-	content := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-	*contents = append(*contents, content)
-	size, err := self.copyGitBlob(ctx, plan, change.Oid, content)
+	content, err := self.copyGitBlob(ctx, plan, change.Oid)
 	if err != nil {
 		return nil, err
 	}
-	if EvsFileMaxByteCount < size {
-		return nil, fmt.Errorf("%w: %d bytes", ErrEvsFileTooLarge, size)
-	}
+	size := content.Size()
 	write := &EvsPathWrite{Path: change.Path, Content: content, Mode: change.Mode}
 	planned.Fields = &protocol.EvsSealedFields{
 		FileId: NewEvsSlotId().Bytes(), Mode: change.Mode, GitOid: bytes.Clone(change.Oid[:]), OidKind: protocol.EvsOidKind_EVS_OID_SHA1,
@@ -2119,7 +2139,7 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 		return planned, nil
 	}
 	var previous *EvsChainState
-	var previousContent *evsSpill
+	var previousContent *Blob
 	var previousVerified *EvsVerifiedPath
 	switch {
 	case writesOver:
@@ -2134,7 +2154,7 @@ func (self *EvsRepo) planGitPath(ctx context.Context, plan *EvsWritePlan, result
 		if err != nil {
 			return nil, err
 		}
-		defer previousBytes.close()
+		defer previousBytes.Close()
 		previous, previousContent = state, previousBytes
 		planned.Fields.FileId = fields.GetFileId()
 		if !writesOver {
@@ -2179,12 +2199,25 @@ func (self *EvsRepo) planGitRename(ctx context.Context, plan *EvsWritePlan, plan
 	return true, nil
 }
 
-// Streams oid's blob from the plan's source into out, its oid checked by the source, and answers its size.
-func (self *EvsRepo) copyGitBlob(ctx context.Context, plan *EvsWritePlan, oid EvsGitOid, out io.Writer) (int64, error) {
+// Streams oid's blob from the plan's source into a blob of the plan's (closeContents), held to v0's file cap, its oid
+// checked by the source.
+func (self *EvsRepo) copyGitBlob(ctx context.Context, plan *EvsWritePlan, oid EvsGitOid) (*Blob, error) {
 	if plan.blobs == nil {
-		return 0, fmt.Errorf("%w: a git plan with no blob source", ErrEvsWriteInvalid)
+		return nil, fmt.Errorf("%w: a git plan with no blob source", ErrEvsWriteInvalid)
 	}
-	return plan.blobs.CopyBlob(ctx, oid, out)
+	content, err := writeBlob(self.client.args.Store, plan.budget, func(writer *BlobWriter) error {
+		writer.SetLimit(EvsFileMaxByteCount)
+		_, err := plan.blobs.CopyBlob(ctx, oid, writer)
+		return err
+	})
+	if errors.Is(err, ErrBlobTooLarge) {
+		return nil, fmt.Errorf("%w: past %d bytes", ErrEvsFileTooLarge, int64(EvsFileMaxByteCount))
+	}
+	if err != nil {
+		return nil, err
+	}
+	plan.contents = append(plan.contents, content)
+	return content, nil
 }
 
 // A standing file's sealed fields, opened under the manifest key of the generation its push sealed to.
@@ -2206,7 +2239,7 @@ func evsGitJoin(parent string, name []byte) string {
 
 // A path an overlay holds no version of (see PlanGitUpdate's overlay row): a removal is no change, a directory whose
 // children change is created whole, a file written is a creation, its diff on the base's entry once the base is read.
-func (self *EvsRepo) planGitInherited(ctx context.Context, plan *EvsWritePlan, readPath *evsReadPath, change *EvsGitPathChange, contents *[]*evsSpill, pendings *[]*evsGitPendingReuse) (*EvsPlannedPath, error) {
+func (self *EvsRepo) planGitInherited(ctx context.Context, plan *EvsWritePlan, readPath *evsReadPath, change *EvsGitPathChange, pendings *[]*evsGitPendingReuse) (*EvsPlannedPath, error) {
 	if change.removes() {
 		// its parent's table drops it, written whole where the overlay first holds it
 		return nil, nil
@@ -2231,16 +2264,11 @@ func (self *EvsRepo) planGitInherited(ctx context.Context, plan *EvsWritePlan, r
 		planned.Checkpoint = EvsCheckpointNewFile
 		return planned, nil
 	}
-	content := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-	*contents = append(*contents, content)
-	size, err := self.copyGitBlob(ctx, plan, change.Oid, content)
+	content, err := self.copyGitBlob(ctx, plan, change.Oid)
 	if err != nil {
 		return nil, err
 	}
-	if EvsFileMaxByteCount < size {
-		return nil, fmt.Errorf("%w: %d bytes", ErrEvsFileTooLarge, size)
-	}
-	planned.Fields.Size = uint64(size)
+	planned.Fields.Size = uint64(content.Size())
 	write := &EvsPathWrite{Path: change.Path, Content: content, Mode: change.Mode}
 	if change.ReuseRefId != nil {
 		*pendings = append(*pendings, &evsGitPendingReuse{planned: planned, change: change, write: write, readPath: readPath})
@@ -2281,7 +2309,8 @@ func (self *EvsRepo) planGitReuses(ctx context.Context, plan *EvsWritePlan, pend
 				paths[i] = pending.change.Path
 			}
 			if err := func() error {
-				result, err := self.read(ctx, refId, paths, 0, false)
+				// a cited entry is a base the update's diff reads, in its one budget (owner decision 815)
+				result, err := self.readWithin(ctx, refId, paths, 0, false, plan.budget)
 				if err != nil {
 					return err
 				}
@@ -2318,7 +2347,7 @@ func (self *EvsRepo) planGitReuse(ctx context.Context, plan *EvsWritePlan, refId
 			if err != nil {
 				return err
 			}
-			defer content.close()
+			defer content.Close()
 			reuse := &EvsReuse{RefId: refId, EntryVersion: verified.Entry.GetVersion(), TokenPath: readPath.current}
 			fileId := planned.Fields.GetFileId()
 			planned.Fields.FileId = fields.GetFileId()
@@ -2607,7 +2636,7 @@ func (self *evsGitTaintNamer) listedOf(ctx context.Context, path string) (map[st
 //	           a record that holds the path left standing where evs does not, one stored before that field among them
 //
 // A path the overlay holds no version of has no entry of its own a refused version wrote, which refuses as well.
-func (self *EvsRepo) planGitTainted(ctx context.Context, plan *EvsWritePlan, result *evsReadResult, index int, change *EvsGitPathChange, contents *[]*evsSpill) (*EvsPlannedPath, error) {
+func (self *EvsRepo) planGitTainted(ctx context.Context, plan *EvsWritePlan, result *evsReadResult, index int, change *EvsGitPathChange) (*EvsPlannedPath, error) {
 	readPath, verified := result.paths[index], result.replies[index]
 	if verified.Base != nil || (plan.firstPush && plan.overlayBase != nil) {
 		return nil, fmt.Errorf("%w: a tainted token path the overlay holds no version of", ErrEvsGitTaintedPath)
@@ -2677,16 +2706,11 @@ func (self *EvsRepo) planGitTainted(ctx context.Context, plan *EvsWritePlan, res
 		planned.Checkpoint = EvsCheckpointNewFile
 		return planned, nil
 	}
-	content := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-	*contents = append(*contents, content)
-	size, err := self.copyGitBlob(ctx, plan, change.Oid, content)
+	content, err := self.copyGitBlob(ctx, plan, change.Oid)
 	if err != nil {
 		return nil, err
 	}
-	if EvsFileMaxByteCount < size {
-		return nil, fmt.Errorf("%w: %d bytes", ErrEvsFileTooLarge, size)
-	}
-	planned.Fields.Size = uint64(size)
+	planned.Fields.Size = uint64(content.Size())
 	write := &EvsPathWrite{Path: change.Path, Content: content, Mode: change.Mode, ForceCheckpoint: true}
 	if err := self.planChain(ctx, plan, planned, write, nil, nil, nil, nil, change.Oid); err != nil {
 		return nil, err
