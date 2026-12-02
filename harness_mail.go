@@ -6,9 +6,10 @@
 //
 //	mail_list    mail_list(alias?, unread?, cursor?): the member's mailbox and the group inboxes it reads, newest first,
 //	             trash left out, unread leaving out what a flag marks seen; per message its id, sender, subject, time,
-//	             snippet, attachment count, seen, flagged and spam marks, labels, trust and TLS label. A run's pages end
-//	             at the summary cap (MailSummaryMaxCount, §23.4's skill.mail_summary_max): once it has listed that many
-//	             messages, a page lists no more and names no next cursor, so the cap holds whatever the model does
+//	             snippet, attachment count, seen, flagged and spam marks, labels, trust and TLS label. A prompt's pages
+//	             end at the summary cap (MailSummaryMaxCount, §23.4's skill.mail_summary_max): once its calls have listed
+//	             that many messages, a page lists no more and names no next cursor, so the cap holds whatever the model
+//	             does; the person's next prompt asks for another summary
 //	mail_read    mail_read(id or hit, start?, max_chars?): a message by the id mail_list names, or by a mail document's
 //	             search hit of this run's own search, standing alone (DESIGN §16.10's open row), which opens only the
 //	             message the hit names in the repo it names; MailClient.ReadForAgent's header fields, its body's window
@@ -31,8 +32,9 @@
 //	             (calendar_tool_write.go), MCP's reads among them (NoteRead); each is read again from the mailbox when
 //	             asked, so nothing of a message's text is kept in memory
 //
-// The per-run state is kept for at most MailRunStateMaxCount runs, the oldest dropped first; a dropped run's reads then
-// answer as none, so a source it cited is refused (invalid_source), the closed reading. Safe for concurrent use.
+// The per-run state is kept for at most MailRunStateMaxCount runs and MailRunMessageMaxCount messages of one, the oldest
+// dropped first; what is dropped then answers as not read, so a source naming it is refused (invalid_source), the closed
+// reading. Safe for concurrent use.
 
 package sidecar
 
@@ -120,15 +122,21 @@ type harnessMailRun struct {
 	// one page at a time, held across its read, so calls side by side list no more than the cap between them
 	listLock sync.Mutex
 
+	// the prompt its calls last ran in, and the messages they listed in it
+	prompt uint64
 	listed int
 	reads  int
-	// id as mail_list names it, to whether the run read its whole text (else its list entry alone)
+	// id as mail_list names it, to whether the run read its whole text (else its list entry alone); and the ids, the
+	// oldest first
 	messages map[string]bool
+	order    []string
 }
 
 // One call as the tools see it: its run, the run's taint, write-ahead, and the hits its own searches gave.
 type HarnessMailEnv struct {
 	RunId Id
+	// Which of the run's prompts the call runs in (HarnessRun.PromptCount): the summary cap is one prompt's.
+	Prompt uint64
 	// Taints the run, fsynced before it returns. Required.
 	Taint func(ctx context.Context) error
 	// The mail document a hit id of the run's own search names; nil opens none.
@@ -233,7 +241,7 @@ type harnessMailListed struct {
 type harnessMailListOut struct {
 	Messages   []*harnessMailListed `json:"messages"`
 	NextCursor string               `json:"next_cursor,omitempty"`
-	// The run has listed the summary cap's messages: no page lists more.
+	// The prompt has listed the summary cap's messages: no page lists more until the person's next.
 	CapReached bool `json:"cap_reached,omitempty"`
 }
 
@@ -353,7 +361,11 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	remaining := func() int {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return max(0, self.settings.MailSummaryMaxCount) - self.runWithLock(env.RunId).listed
+		run := self.runWithLock(env.RunId)
+		if run.prompt < env.Prompt {
+			run.prompt, run.listed = env.Prompt, 0
+		}
+		return max(0, self.settings.MailSummaryMaxCount) - run.listed
 	}()
 	reference := &harnessMailReferenceOut{RepoId: self.mailboxHex(), MessageIds: []string{}}
 	out := &harnessMailListOut{Messages: []*harnessMailListed{}}
@@ -413,7 +425,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 		state := self.runWithLock(env.RunId)
 		state.listed += len(out.Messages)
 		for _, listed := range out.Messages {
-			state.note(listed.Id, false)
+			state.note(self.settings, listed.Id, false)
 		}
 		return max(0, self.settings.MailSummaryMaxCount) <= state.listed
 	}()
@@ -645,9 +657,18 @@ func harnessMailParseId(text string) (MailYearMonth, Id, error) {
 	return month, messageId, nil
 }
 
-// Keeps a message the run listed, or whole where it read its text.
-func (self *harnessMailRun) note(messageId string, whole bool) {
-	self.messages[messageId] = self.messages[messageId] || whole
+// Keeps a message the run listed, or whole where it read its text, the oldest dropped past MailRunMessageMaxCount.
+func (self *harnessMailRun) note(settings *CalendarSettings, messageId string, whole bool) {
+	if kept, ok := self.messages[messageId]; ok {
+		self.messages[messageId] = kept || whole
+		return
+	}
+	self.messages[messageId] = whole
+	self.order = append(self.order, messageId)
+	for max(1, settings.MailRunMessageMaxCount) < len(self.order) {
+		delete(self.messages, self.order[0])
+		self.order = self.order[1:]
+	}
 }
 
 // Keeps a message runId listed, or read whole, by its id as mail_list names it, for an event's source: the tools' own
@@ -655,7 +676,7 @@ func (self *harnessMailRun) note(messageId string, whole bool) {
 func (self *HarnessMailTools) NoteRead(runId Id, messageId string, whole bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.runWithLock(runId).note(messageId, whole)
+	self.runWithLock(runId).note(self.settings, messageId, whole)
 }
 
 // HarnessMailRunReads: a message runId listed or read, by id, read again from the mailbox for an event's source; false
@@ -773,7 +794,7 @@ func (self *harnessMailTool) Execute(ctx context.Context, callId string, args []
 		return nil, errHarnessMailUnavailable
 	}
 	run := call.Run()
-	env := &HarnessMailEnv{RunId: run.Id(), Taint: func(ctx context.Context) error {
+	env := &HarnessMailEnv{RunId: run.Id(), Prompt: run.PromptCount(), Taint: func(ctx context.Context) error {
 		return run.Taint(ctx, RunTaintUntrustedData)
 	}}
 	if self.name == HarnessToolMailList {

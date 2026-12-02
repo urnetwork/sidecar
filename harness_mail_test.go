@@ -5,8 +5,8 @@ package sidecar
 // MAILCAL-M13-08: mail in the local Harness (DESIGN-COMPUTE §23.4, §23.11), on the mail client's in-memory world
 // (mail_client_test.go): mail_list(unread) tainting its run, write-ahead, before a page holding outside mail returns,
 // and a member's mail not; no read setting a flag; mail_read's window, an HTML-only message's text through the
-// extractor, an invitation's events parsed and attachments listed, never their bytes; the summary cap and the reads a
-// run holds to; each result's reference, and a read re-rendered from the mailbox to the text the call read, an erased
+// extractor, an invitation's events parsed and attachments listed, never their bytes; the summary cap a prompt holds to
+// and the reads a run does; each result's reference, and a read re-rendered from the mailbox to the text the call read, an erased
 // message reading erased. Synthetic values only.
 
 import (
@@ -293,7 +293,8 @@ func TestHarnessMailInvitationParsed(t *testing.T) {
 	}
 }
 
-// A run lists at most the summary cap's messages, whatever its cursors, and reads at most its reads.
+// A prompt lists at most the summary cap's messages, whatever its cursors, and a run reads at most its reads; the next
+// prompt lists again, and a call of an earlier one counts against it.
 func TestHarnessMailSummaryCap(t *testing.T) {
 	settings := DefaultCalendarSettings()
 	settings.MailSummaryMaxCount = 2
@@ -313,6 +314,17 @@ func TestHarnessMailSummaryCap(t *testing.T) {
 	}
 	if _, err := mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+first.Messages[1].Id+`"}`)); !errors.Is(err, errHarnessMailReadsSpent) {
 		t.Fatalf("a read past the run's: %v", err)
+	}
+
+	run.env.Prompt = 1
+	if next := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))); len(next.Messages) != 2 || !next.CapReached {
+		t.Fatalf("the next prompt's page: %+v", next)
+	}
+	for _, prompt := range []uint64{0, 1} {
+		run.env.Prompt = prompt
+		if again := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))); len(again.Messages) != 0 {
+			t.Errorf("prompt %d's page past the cap: %+v", prompt, again)
+		}
 	}
 }
 
@@ -454,6 +466,49 @@ func TestHarnessMailRunReads(t *testing.T) {
 	mail.tools.NoteRead(session, id, true)
 	if source, ok, err = mail.tools.RunRead(context.Background(), session, id); err != nil || !ok || !strings.Contains(source.Text, "garden room") {
 		t.Errorf("an MCP session's read: %+v, %v, %v", source, ok, err)
+	}
+}
+
+// Of one run at most MailRunMessageMaxCount messages are kept, and of the runs MailRunStateMaxCount, the oldest dropped
+// first: what is dropped answers as not read, so a source naming it is refused.
+func TestHarnessMailRunReadsBounded(t *testing.T) {
+	settings := DefaultCalendarSettings()
+	settings.MailRunMessageMaxCount, settings.MailRunStateMaxCount = 2, 2
+	mail := newTestHarnessMail(t, settings)
+	mail.deposit(testMailIngestMessage("One", "1."), testMailIngestMessage("Two", "2."), testMailIngestMessage("Three", "3."))
+	page, err := mail.world.client.List(t.Context(), &MailListArgs{Folder: MailFolderAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, entry := range page.Entries {
+		ids = append(ids, harnessMailListedOf(entry).Id)
+	}
+	read := func(runId Id, id string) bool {
+		_, ok, err := mail.tools.RunRead(t.Context(), runId, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	run := NewId()
+	for _, id := range ids {
+		mail.tools.NoteRead(run, id, true)
+	}
+	if read(run, ids[0]) || !read(run, ids[1]) || !read(run, ids[2]) {
+		t.Error("the messages kept of a run")
+	}
+	// one noted again keeps its place
+	mail.tools.NoteRead(run, ids[1], false)
+	mail.tools.NoteRead(run, ids[0], false)
+	if read(run, ids[1]) || !read(run, ids[2]) || !read(run, ids[0]) {
+		t.Error("the messages kept once the oldest is dropped")
+	}
+	for range 2 {
+		mail.tools.NoteRead(NewId(), ids[0], false)
+	}
+	if read(run, ids[0]) {
+		t.Error("the oldest run's messages are still kept")
 	}
 }
 
