@@ -1783,6 +1783,10 @@ func TestFakeProviderSetupServerRefuses(t *testing.T) {
 			t.Errorf("a setup key %q: %v", key, err)
 		}
 	}
+	// and its address is on SSH's own port where a test asks no other
+	if vm, _ := world.create(world.spec(1, world.bootstrap(1), testSetupKey("one use").wire)); vm.SetupPort != 22 {
+		t.Errorf("a setup address on port %d", vm.SetupPort)
+	}
 }
 
 // A test's own software runs in the VM in the init's place, the real `ur` in enclave mode where it is what is tested: it
