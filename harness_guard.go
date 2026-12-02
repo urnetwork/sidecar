@@ -16,6 +16,9 @@
 //	mailbox vault   every evs and search call on a mailbox's vault/ family, its directory and shards as well as its
 //	                entries (QD-673)
 //	recipients      the rcpt/ family on a mailbox or a general repo mailcfg cannot rule out as a group inbox
+//	mail            every evs call but a naming on a mailbox's or a group inbox's m/, r/, i/ and f/ families
+//	                (MailAgentRefusedPath; DESIGN-COMPUTE §23.4): mail reaches an agent only through mail_list and
+//	                mail_read, which taint, and a search, which reads it through its index
 //	agents' inbox   evs_write and evs_delete of inbox or anything under it in an agent or agents repo or the Team
 //	                inbox (DESIGN-COMPUTE §20.4): only agent_send, agent_broadcast and agent_close write a message there
 //	unheld repo     every evs call but a naming on a repo this network's state does not hold
@@ -139,6 +142,7 @@ const (
 	harnessGuardRowHarnessConfig   = "harness config"
 	harnessGuardRowMailboxVault    = "mailbox vault"
 	harnessGuardRowRecipients      = "recipients"
+	harnessGuardRowMail            = "mail"
 	harnessGuardRowAgentsInbox     = "agents' inbox"
 	harnessGuardRowUnheld          = "unheld repo"
 	harnessGuardRowStatements      = "statements"
@@ -277,6 +281,14 @@ var harnessGuardRows = []harnessGuardRow{
 			return target.Kind == harnessTargetRepo && harnessGuardRecipientPath(target.Path) &&
 				(target.RepoKind == protocol.RepoKind_REPO_KIND_MAILBOX ||
 					target.RepoKind == protocol.RepoKind_REPO_KIND_GENERAL && !target.OrdinaryFileRepo)
+		},
+	},
+	{
+		refusal: newHarnessGuardRefusal(harnessGuardRowMail, "the Harness never reaches a mailbox's mail through evs: use mail_list and mail_read"),
+		refuses: func(target *harnessGuardTarget) bool {
+			// the evs tools' reach; a search reads mail through its index, and naming the repo names nothing in it
+			return target.Kind == harnessTargetRepo && target.Operation != harnessRepoSearch && target.Operation != harnessRepoName &&
+				MailAgentRefusedPath(target.RepoKind, target.Path, target.OrdinaryFileRepo)
 		},
 	},
 	{

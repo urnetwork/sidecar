@@ -17,8 +17,11 @@
 //	70 auto               basis taint, or always where an event has attendees before or after the write, with the
 //	                      action-alone rules SafetyAutoFields finds: reaches_people, hidden_text and secret
 //
-// Times are RFC 3339 with their offset, an all-day event's dates as dates; reminders are minutes before the start in
-// decimal; attendees are addresses, their domains lowercase punycode as the card shows them. CalendarFlaggedUrls names
+// A write to one occurrence carries that instance, as the write leaves it and as it stood, under the occurrence's start,
+// with its series' uid and revision. Times are RFC 3339 with their offset, an all-day event's dates as dates; reminders
+// are minutes before the start in decimal; attendees are addresses, their domains lowercase punycode as the card shows
+// them, one that reads as no address as it stands; the mails name every override's attendees too, where a write takes
+// the whole series. CalendarFlaggedUrls names
 // the URLs a tainted run's text carries that §22.5's listed-URL rule does not admit, which the card shows whole and
 // SAFE's flagged_url rule reads. Package-level functions are safe for concurrent use.
 
@@ -62,8 +65,14 @@ type CalendarActionEvent struct {
 	Event *CalendarEvent
 	// A change's event as read before it; nil otherwise.
 	Before *CalendarEvent
-	// The instance's start an occurrence write names; zero for the whole event.
+	// The instance's start an occurrence write names; zero for the whole event. Event and Before are then that instance,
+	// so the card shows the instance written, not its series.
 	Occurrence time.Time
+	// Whether the series the occurrence is of is all-day, so its start is a date.
+	SeriesAllDay bool
+	// Whether the calendar object the write changes holds attendees, in its series or any override of it, before the
+	// write or after it: a write to it reaches people whichever instance it names (§23.9's Why attendees always wait).
+	Attended bool
 	// The revision a change or removal expects; empty for an addition.
 	Expected string
 	// The person's own addresses, by which the organizer is the person's or another's.
@@ -119,6 +128,15 @@ func calendarActionReminders(reminders []int) []string {
 	return out
 }
 
+// An attendee's address as field 53 writes it: as the action keeps an address, and one that reads as none as it stands,
+// which the card flags, so no one a write reaches is left off the action.
+func calendarActionAttendee(address string) string {
+	if read, ok := calendarActionAddress(address); ok {
+		return read
+	}
+	return strings.TrimSpace(address)
+}
+
 // Attendees as field 53 writes them, each once.
 func calendarActionAttendees(event *CalendarEvent) []string {
 	out := []string{}
@@ -129,11 +147,32 @@ func calendarActionAttendees(event *CalendarEvent) []string {
 		if attendee == nil {
 			continue
 		}
-		if address, ok := calendarActionAddress(attendee.Address); ok && !slices.Contains(out, address) {
+		if address := calendarActionAttendee(attendee.Address); address != "" && !slices.Contains(out, address) {
 			out = append(out, address)
 		}
 	}
 	return out
+}
+
+// Everyone an event's provider mails for it: its attendees and those of each override its series carries, each once.
+func calendarActionMailed(event *CalendarEvent) []string {
+	out := calendarActionAttendees(event)
+	if event == nil {
+		return out
+	}
+	for _, override := range event.Overrides {
+		for _, address := range calendarActionAttendees(override) {
+			if !slices.Contains(out, address) {
+				out = append(out, address)
+			}
+		}
+	}
+	return out
+}
+
+// Whether event, its series or any override of it, has an attendee.
+func calendarEventAttended(event *CalendarEvent) bool {
+	return 0 < len(calendarActionMailed(event))
 }
 
 // Whether event's organizer is someone else than the person: an invitation they received.
@@ -149,7 +188,7 @@ func calendarActionOrganizedElsewhere(event *CalendarEvent, ownAddresses []strin
 // decline to an invitation's organizer when the person removes it.
 func calendarActionMails(event *CalendarActionEvent) []string {
 	mails := []string{}
-	after := calendarActionAttendees(event.Event)
+	after := calendarActionMailed(event.Event)
 	switch event.Operation {
 	case approvalComputeEventOperationAdd:
 		for _, address := range after {
@@ -159,7 +198,7 @@ func calendarActionMails(event *CalendarActionEvent) []string {
 		if calendarActionOrganizedElsewhere(event.Before, event.OwnAddresses) {
 			break
 		}
-		before := calendarActionAttendees(event.Before)
+		before := calendarActionMailed(event.Before)
 		for _, address := range after {
 			mails = append(mails, calendarActionMailUpdate+address)
 		}
@@ -201,7 +240,7 @@ func calendarActionFields(event *CalendarEvent) *protocol.CalendarEventFields {
 // Whether any event of the write has attendees, before the write or after it: outward in any run (§23.9).
 func calendarActionReachesPeople(events []*CalendarActionEvent) bool {
 	for _, event := range events {
-		if 0 < len(calendarActionAttendees(event.Event)) || 0 < len(calendarActionAttendees(event.Before)) {
+		if event.Attended || calendarEventAttended(event.Event) || calendarEventAttended(event.Before) {
 			return true
 		}
 	}
@@ -257,7 +296,7 @@ func CalendarWriteAction(args *CalendarWriteActionArgs) (*StoredCanonicalAction,
 		eventAction := &protocol.CalendarEventAction{
 			Operation:   event.Operation,
 			Uid:         written.Uid,
-			Occurrence:  calendarActionTime(event.Occurrence, written.AllDay),
+			Occurrence:  calendarActionTime(event.Occurrence, event.SeriesAllDay),
 			Expected:    event.Expected,
 			Title:       written.Title,
 			Start:       calendarActionTime(written.Start, written.AllDay),

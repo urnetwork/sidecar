@@ -159,7 +159,8 @@ type testListenersDevice struct {
 	sockets []*sidecar.ListenersSocket
 }
 
-// A world bound at the clock's start, the network's block leaving its device publishing.
+// A world bound at the clock's start, the network's block leaving its device publishing; its acknowledgment has been read
+// and a desktop's first dump taken.
 func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListenersWorld {
 	t.Helper()
 	world := &testListenersWorld{
@@ -230,6 +231,9 @@ func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListe
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := component.AwaitAcknowledgmentsForTest(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := component.AwaitDumpForTest(ctx); err != nil {
 		t.Fatal(err)
 	}
 	return world

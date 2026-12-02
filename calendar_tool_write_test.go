@@ -10,11 +10,14 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -166,6 +169,141 @@ func TestCalendarScopeRequired(t *testing.T) {
 	writes := stand.fake.Writes()
 	if last := writes[len(writes)-1]; last.Method != "PUT" || !strings.Contains(string(last.Body), "EXDATE") {
 		t.Errorf("the occurrence's removal: %s %s", last.Method, last.Body)
+	}
+}
+
+// A write to one occurrence is approved as that instance: its card carries the instance as the write leaves it and as
+// it stood, under the occurrence's start, and never the series' own values; attendees the write adds to it, or that its
+// series or another of its overrides has, make it outward in any run.
+func TestCalendarOccurrenceIsItsInstance(t *testing.T) {
+	stand := newTestCalendarStand(t)
+	tools, _ := stand.tools(nil)
+	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
+	series := testCalendarEvent(stand, "cccccccccccccccc3333333333333333@uid.calendar.example", "Standup", 9)
+	series.Recurrence = "FREQ=DAILY;COUNT=10"
+	if _, err := client.Add(context.Background(), series, nil); err != nil {
+		t.Fatal(err)
+	}
+	second := series.Start.AddDate(0, 0, 1)
+	occurrence := second.Format("2006-01-02T15:04:05-07:00")
+	write := func(tool string, tainted bool, args string) (*testCalendarRun, *sidecar.CalendarWriteResult) {
+		t.Helper()
+		run := &testCalendarRun{answer: sidecar.ErrApprovalNoLookup}
+		// past the device's calls a second
+		stand.clock.Advance(sidecar.DefaultCalendarSettings().DeviceCallWindow)
+		result, err := tools.Write(context.Background(), stand.env(run, tainted), tool, []byte(args))
+		if err != nil {
+			if !errors.Is(err, sidecar.ErrApprovalNoLookup) || len(run.requests) != 1 {
+				t.Fatal(err)
+			}
+			return run, nil
+		}
+		return run, testCalendarAnswers(t, result)
+	}
+
+	run, _ := write(sidecar.CalendarToolUpdate, true, `{"changes":[{"uid":"`+series.Uid+`","occurrence":"`+occurrence+
+		`","fields":{"title":"Standup, late","start":"`+second.Add(time.Hour).Format("2006-01-02T15:04:05-07:00")+`"}}]}`)
+	event := run.requests[0].Action.Action.GetCalendarEvents()[0]
+	if event.GetTitle() != "Standup, late" || event.GetStart() != second.Add(time.Hour).Format(time.RFC3339) ||
+		event.GetEnd() != second.Add(2*time.Hour).Format(time.RFC3339) || event.GetOccurrence() != second.Format(time.RFC3339) ||
+		event.GetRecurrence() != "" || event.GetBefore().GetTitle() != "Standup" || event.GetBefore().GetStart() != second.Format(time.RFC3339) {
+		t.Errorf("the change's action: %+v", event)
+	}
+	run, _ = write(sidecar.CalendarToolDelete, true, `{"items":[{"uid":"`+series.Uid+`","occurrence":"`+occurrence+`"}]}`)
+	event = run.requests[0].Action.Action.GetCalendarEvents()[0]
+	if event.GetTitle() != "Standup" || event.GetStart() != second.Format(time.RFC3339) || event.GetOccurrence() != second.Format(time.RFC3339) ||
+		event.GetBefore() != nil {
+		t.Errorf("the removal's action: %+v", event)
+	}
+	// a URL only the instance's new text carries is flagged
+	if run, _ = write(sidecar.CalendarToolUpdate, true, `{"changes":[{"uid":"`+series.Uid+`","occurrence":"`+occurrence+
+		`","fields":{"location":"https://rooms.calendar.example/4"}}]}`); len(run.requests) != 1 ||
+		run.requests[0].Action.Action.GetCalendarEvents()[0].GetLocation() != "https://rooms.calendar.example/4" {
+		t.Errorf("the change's location")
+	}
+	// an override takes no rule of its own
+	if _, answers := write(sidecar.CalendarToolUpdate, true, `{"changes":[{"uid":"`+series.Uid+`","occurrence":"`+occurrence+
+		`","fields":{"recurrence":"FREQ=DAILY"}}]}`); answers == nil || answers.Events[0].Code != sidecar.CalendarCodeInvalidEvent {
+		t.Errorf("an occurrence's rule: %+v", answers)
+	}
+
+	// attendees only the override would have: outward in an untainted run, nothing written
+	applied := testCalendarApplied(stand)
+	run, answers := write(sidecar.CalendarToolUpdate, false, `{"changes":[{"uid":"`+series.Uid+`","occurrence":"`+occurrence+
+		`","fields":{"attendees":["bo@calendar.example"]}}]}`)
+	if answers != nil || len(run.requests) != 1 || testCalendarApplied(stand) != applied {
+		t.Fatalf("attendees on one occurrence, untainted: %+v, %d requests", answers, len(run.requests))
+	}
+	event = run.requests[0].Action.Action.GetCalendarEvents()[0]
+	if !slices.Equal(event.GetAttendees(), []string{"bo@calendar.example"}) || len(event.GetMails()) != 1 {
+		t.Errorf("its attendees and mails: %v, %v", event.GetAttendees(), event.GetMails())
+	}
+
+	// without attendees anywhere, an untainted change of one occurrence is W, written as its override
+	if run, answers = write(sidecar.CalendarToolUpdate, false, `{"changes":[{"uid":"`+series.Uid+`","occurrence":"`+occurrence+
+		`","fields":{"title":"Standup, elsewhere"}}]}`); answers == nil || answers.Events[0].State != sidecar.CalendarStateUpdated || len(run.requests) != 0 {
+		t.Fatalf("an untainted change of one occurrence: %+v", answers)
+	}
+	read, err := client.Get(context.Background(), series.Uid)
+	if err != nil || len(read.Overrides) != 1 || read.Overrides[0].Title != "Standup, elsewhere" || read.Title != "Standup" {
+		t.Fatalf("the series after: %+v, %v", read, err)
+	}
+
+	// an override with attendees makes a write to another of the series' occurrences outward too
+	read.Overrides[0].Attendees = []*sidecar.CalendarAttendee{{Address: "bo@calendar.example"}}
+	if _, err := client.Update(context.Background(), read, read.Revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	third := series.Start.AddDate(0, 0, 2).Format("2006-01-02T15:04:05-07:00")
+	if run, answers = write(sidecar.CalendarToolDelete, false, `{"items":[{"uid":"`+series.Uid+`","occurrence":"`+third+`"}]}`); answers != nil || len(run.requests) != 1 {
+		t.Errorf("an occurrence of a series whose override has attendees: %+v, %d requests", answers, len(run.requests))
+	}
+	// and the whole series' removal names whom it mails
+	run, _ = write(sidecar.CalendarToolDelete, false, `{"items":[{"uid":"`+series.Uid+`","series":true}]}`)
+	if mails := run.requests[0].Action.Action.GetCalendarEvents()[0].GetMails(); !slices.Equal(mails, []string{"cancellation to bo@calendar.example"}) {
+		t.Errorf("the series' removal mails %v", mails)
+	}
+}
+
+// An attendee whose address does not read as one still makes a write to its event outward, shown as it stands.
+func TestCalendarUnreadAttendeeReachesPeople(t *testing.T) {
+	stand := newTestCalendarStand(t)
+	tools, _ := stand.tools(nil)
+	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
+	event := testCalendarEvent(stand, "dddddddddddddddd4444444444444444@uid.calendar.example", "Review", 14)
+	event.Attendees = []*sidecar.CalendarAttendee{{Address: "bo@odd_host"}}
+	if _, err := client.Add(context.Background(), event, nil); err != nil {
+		t.Fatal(err)
+	}
+	run := &testCalendarRun{answer: sidecar.ErrApprovalNoLookup}
+	_, err := tools.Write(context.Background(), stand.env(run, false), sidecar.CalendarToolUpdate,
+		[]byte(`{"changes":[{"uid":"`+event.Uid+`","fields":{"title":"Review, moved"}}]}`))
+	if !errors.Is(err, sidecar.ErrApprovalNoLookup) || len(run.requests) != 1 ||
+		!slices.Equal(run.requests[0].Action.Action.GetCalendarEvents()[0].GetAttendees(), []string{"bo@odd_host"}) {
+		t.Fatalf("%v, %d requests", err, len(run.requests))
+	}
+}
+
+// The same call again, after its event was written, is no duplicate of its own event: it builds the same action, which
+// its use's outcome answers.
+func TestCalendarRetryIsNoDuplicate(t *testing.T) {
+	stand := newTestCalendarStand(t)
+	tools, _ := stand.tools(nil)
+	run := &testCalendarRun{answer: sidecar.ErrApprovalNoLookup}
+	env := stand.env(run, true)
+	args := testCalendarAddArgs(stand, "Webinar", 15, "")
+	if _, err := tools.Write(context.Background(), env, sidecar.CalendarToolAdd, args); !errors.Is(err, sidecar.ErrApprovalNoLookup) {
+		t.Fatal(err)
+	}
+	action := run.requests[0].Action
+	_, client := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
+	event := testCalendarEvent(stand, action.Action.GetCalendarEvents()[0].GetUid(), "Webinar", 15)
+	if _, err := client.Add(context.Background(), event, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tools.Write(context.Background(), env, sidecar.CalendarToolAdd, args); !errors.Is(err, sidecar.ErrApprovalNoLookup) ||
+		len(run.requests) != 2 || !bytes.Equal(run.requests[1].Action.Bytes, action.Bytes) {
+		t.Fatalf("the same call again: %v, %d requests", err, len(run.requests))
 	}
 }
 

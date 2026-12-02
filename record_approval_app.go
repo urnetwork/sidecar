@@ -125,9 +125,12 @@ func approvalHostDecisions(host ApprovalHost, request *StoredApprovalRequest) []
 	return []string{SidecarDecisionApprove, SidecarDecisionDeny}
 }
 
-// The same approver side, deciding as host's row of the table. The receiver is not changed.
+// The same approver side, deciding as host's row of the table: every opener and reader it holds kept, a version-5
+// detail's, kind 19's disclosure lines and a calendar write's links among them. The receiver is not changed.
 func (self *ApprovalApprover) ForHost(host ApprovalHost) *ApprovalApprover {
-	return &ApprovalApprover{sidecar: self.sidecar, log: self.log, details: self.details, sockets: self.sockets, host: host}
+	clone := self.clone()
+	clone.host = host
+	return clone
 }
 
 // The row this approver side decides as.

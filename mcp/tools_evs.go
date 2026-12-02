@@ -242,7 +242,7 @@ func mcpEvsTarget(call *McpCall, repoId sidecar.Id, operation McpRepoOperation, 
 		kind = network.RepoKind(repoId)
 	}
 	target := McpTarget{Kind: McpTargetRepo, RepoKind: kind, Operation: operation, Ref: mcpEvsMainRef, Path: path}
-	if kind == protocol.RepoKind_REPO_KIND_GENERAL && mcpRecipientPath(path) && call.ordinaryFileRepo != nil {
+	if kind == protocol.RepoKind_REPO_KIND_GENERAL && (mcpRecipientPath(path) || sidecar.MailAgentGroupPath(path)) && call.ordinaryFileRepo != nil {
 		target.OrdinaryFileRepo = call.ordinaryFileRepo(repoId)
 	}
 	if kind == protocol.RepoKind_REPO_KIND_GENERAL && mcpAgentsInboxPath(path) {

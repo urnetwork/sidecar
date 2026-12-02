@@ -79,7 +79,11 @@ func TestGuardRefusesItsTable(t *testing.T) {
 		{name: "a mailbox's vault directory read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "vault"), refused: true},
 		{name: "a mailbox's vault directory listed", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoList, "", "vault"), refused: true},
 		{name: "a mailbox's vault entry written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoWrite, "", "vault/0a/m1"), refused: true},
-		{name: "a mailbox's message read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "m/1")},
+		// MAILCAL-M13-08: a mailbox's and a group inbox's mail families reach an agent through mail_list and mail_read
+		{name: "a mailbox's message read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "m/1"), refused: true},
+		{name: "a mailbox's message searched", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoSearch, "", "m/")},
+		{name: "a group inbox's flags listed", target: testRepoTarget(general, McpRepoList, "", "f"), refused: true},
+		{name: "an ordinary file repo's m/ read", target: McpTarget{Kind: McpTargetRepo, RepoKind: general, Operation: McpRepoRead, Path: "m/1", OrdinaryFileRepo: true}},
 		{name: "a mailbox's root listed", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoList, "", "")},
 		{name: "a mailbox named", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoName, "", "")},
 		{name: "a mailbox's vaults/ read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "vaults/m1")},
@@ -176,11 +180,9 @@ var (
 func testMailboxPaths() (vaultPaths []string, otherPaths []string) {
 	entry := sidecar.MailVaultPath(testVaultEntryId)
 	vaultPaths = []string{entry, entry[:strings.LastIndexByte(entry, '/')], "vault"}
-	month := sidecar.MailYearMonth(202611)
 	otherPaths = []string{
-		sidecar.MailMessagePath(month, testMessageId), sidecar.MailGroupRefPath(month, testMessageId),
-		sidecar.MailIndexPath(month, 1), sidecar.MailFlagPath(month, 1), sidecar.MailProverPath(testMessageId),
-		sidecar.MailForwardPath, sidecar.MailSpamModelPath, "vaults/x", "vault-1", "m/vault",
+		sidecar.MailProverPath(testMessageId), sidecar.MailForwardPath, sidecar.MailSpamModelPath, "vaults/x", "vault-1",
+		"ms/vault",
 	}
 	effectKey := bytes.Repeat([]byte{0x5a}, 32)
 	for _, pathOf := range []func(effectKey []byte) (string, error){sidecar.MailOutboxPath, sidecar.MailOutcomePath} {
@@ -268,8 +270,9 @@ func TestEvsListLeavesMailboxVaultOut(t *testing.T) {
 	listed := func(paths []string) []string {
 		return McpGuardOmit(paths, func(path string) McpTarget { return testRepoTarget(mailbox, McpRepoList, "", path) })
 	}
+	// the mail families are the mail row's to leave out (testMailFamilyPaths)
 	rootPaths := []string{".ur-index", "f", "forward", "i", "m", "o", "or", "p", "r", "ra", "s", "vault"}
-	if got := listed(rootPaths); !slices.Equal(got, rootPaths[:len(rootPaths)-1]) {
+	if got := listed(rootPaths); !slices.Equal(got, []string{".ur-index", "forward", "o", "or", "p", "ra", "s"}) {
 		t.Errorf("the root's listing %v", got)
 	}
 	vaultPaths, otherPaths := testMailboxPaths()
@@ -277,7 +280,7 @@ func TestEvsListLeavesMailboxVaultOut(t *testing.T) {
 		t.Fatalf("the fixture holds no outbox path: %v", otherPaths)
 	}
 	// the family's paths among the others, in a listing's order
-	allPaths := slices.Concat(otherPaths[:2], vaultPaths[:1], otherPaths[2:5], vaultPaths[1:], otherPaths[5:], []string{".ur-index/i1/b0"})
+	allPaths := slices.Concat(otherPaths[:2], vaultPaths[:1], otherPaths[2:4], vaultPaths[1:], otherPaths[4:], []string{".ur-index/i1/b0"})
 	if got := listed(allPaths); !slices.Equal(got, slices.Concat(otherPaths, []string{".ur-index/i1/b0"})) {
 		t.Errorf("every path's listing %v", got)
 	}
@@ -418,10 +421,12 @@ func TestToolsOnMailboxVaultRefusedBeforeTheirHandlers(t *testing.T) {
 	if out := testRepoOutOf(t, callRepoTool("test_repo_list", "")); !slices.Equal(out.Paths, otherPaths) {
 		t.Errorf("the mailbox's listing %v", out.Paths)
 	}
-	// a vault name below the top, as m/vault, is no vault entry
-	if out := testRepoOutOf(t, callRepoTool("test_repo_list", "m")); !slices.Equal(out.Paths, []string{otherPaths[0], "m/vault"}) {
-		t.Errorf("the listing of m: %v", out.Paths)
+	// a vault name below the top, as ms/vault, is no vault entry
+	if out := testRepoOutOf(t, callRepoTool("test_repo_list", "ms")); !slices.Equal(out.Paths, []string{"ms/vault"}) {
+		t.Errorf("the listing of ms: %v", out.Paths)
 	}
+	// and the mail families are the mail row's (MAILCAL-M13-08)
+	wantMcpError(t, callRepoTool("test_repo_list", "m"), McpCodeRefused, "mail_list and mail_read")
 
 	unknown := env.callTool(conn, "2025-06-18", "test_repo_read", map[string]any{"repo": sidecar.NewId().String(), "path": otherPaths[0]})
 	wantMcpError(t, unknown, McpCodeRefused, "does not hold")
@@ -480,4 +485,62 @@ type guardTestInboxNetwork struct {
 
 func (self *guardTestInboxNetwork) AgentsInboxRepo(repoId sidecar.Id) bool {
 	return self.inboxRepoIds[repoId]
+}
+
+// A mailbox's mail families (DESIGN-COMPUTE §23.4; MAILCAL-M13-08): its raw messages, group references, message list
+// and flags, each family's directory and what is under it.
+func testMailFamilyPaths() []string {
+	month := sidecar.MailYearMonth(202611)
+	return []string{
+		sidecar.MailMessagePath(month, testMessageId), sidecar.MailGroupRefPath(month, testMessageId),
+		sidecar.MailIndexPath(month, 1), sidecar.MailFlagPath(month, 1), "m", "r", "i", "f", "m/vault",
+	}
+}
+
+// MAILCAL-M13-08: every evs tool, search tool and ur://evs resource is refused a mailbox's and a group inbox's m/, r/,
+// i/ and f/ by the mail row's text, a general repo's while mailcfg has not ruled out a group inbox; a general repo
+// mailcfg rules out, another kind of repo, and a path that only starts with a family's letter pass; naming the repo
+// passes.
+func TestMailAgentRefusedPath(t *testing.T) {
+	const mailRefusal = "MCP never reaches a mailbox's mail through evs: use mail_list and mail_read"
+	for _, reach := range testRepoReaches {
+		if reach.operation == McpRepoName || reach.operation == McpRepoSearch {
+			// naming the repo names nothing in it, and a search reads mail through its index (§16.10)
+			if refusal := McpGuard([]McpTarget{testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, reach.operation, "", "m/202611")}); refusal != nil {
+				t.Errorf("%s of the mailbox's m/: %v", reach.reach, refusal)
+			}
+			continue
+		}
+		for _, path := range testMailFamilyPaths() {
+			for _, target := range []McpTarget{
+				testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, reach.operation, "", path),
+				testRepoTarget(protocol.RepoKind_REPO_KIND_GENERAL, reach.operation, "", path),
+			} {
+				refusal := McpGuard([]McpTarget{target})
+				if refusal == nil || refusal.Code != McpCodeRefused || (refusal.Message != mailRefusal && refusal.Message != testVaultRefusal) {
+					t.Errorf("%s of a %s's %q: %v", reach.reach, target.RepoKind, path, refusal)
+				}
+			}
+			ordinary := testRepoTarget(protocol.RepoKind_REPO_KIND_GENERAL, reach.operation, "", path)
+			ordinary.OrdinaryFileRepo = true
+			if refusal := McpGuard([]McpTarget{ordinary}); refusal != nil && refusal.Message == mailRefusal {
+				t.Errorf("%s of an ordinary repo's %q: %v", reach.reach, path, refusal)
+			}
+			if refusal := McpGuard([]McpTarget{testRepoTarget(protocol.RepoKind_REPO_KIND_RECORD, reach.operation, "", path)}); refusal != nil {
+				t.Errorf("%s of a record repo's %q: %v", reach.reach, path, refusal)
+			}
+		}
+		for _, path := range []string{"ms", "mx/1", "index", "flags/1", "rr"} {
+			if refusal := McpGuard([]McpTarget{testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, reach.operation, "", path)}); refusal != nil {
+				t.Errorf("%s of the mailbox's %q: %v", reach.reach, path, refusal)
+			}
+		}
+	}
+	if refusal := McpGuard([]McpTarget{testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoName, "", "")}); refusal != nil {
+		t.Errorf("naming the mailbox: %v", refusal)
+	}
+	if !sidecar.MailAgentRefusedPath(protocol.RepoKind_REPO_KIND_MAILBOX, "m/202611/ab/x", false) ||
+		sidecar.MailAgentRefusedPath(protocol.RepoKind_REPO_KIND_GENERAL, "m/202611/ab/x", true) {
+		t.Error("MailAgentRefusedPath")
+	}
 }

@@ -19,6 +19,10 @@
 //	                EvsShare of the mailbox, whose keys open the entries, reaches them by no path (QD-673; §15.7,
 //	                §15.8): only the owner's consented devices read them, through MailVault
 //	recipients      the rcpt/ family on a mailbox or group inbox, including a general repo mailcfg cannot classify
+//	mail            every evs tool but a naming, and the ur://evs resource, on a mailbox's or a group inbox's m/, r/,
+//	                i/ and f/ families, including a general repo mailcfg cannot classify (sidecar.MailAgentRefusedPath;
+//	                DESIGN-COMPUTE §23.4): mail reaches an agent only through mail_list and mail_read, which taint, and
+//	                the search tools, which read it through its index (§16.10)
 //	agents' inbox   evs_write and evs_delete of inbox or anything under it in an agent or agents repo or the Team
 //	                inbox (DESIGN-COMPUTE §20.4, D-SKILL-7): only agent_send, agent_broadcast and agent_close write a
 //	                message there, and the write planner refuses every other writer too (sidecar.AgentsInboxGuard)
@@ -293,6 +297,15 @@ var mcpGuardRows = []mcpGuardRow{
 			return target.Kind == McpTargetRepo && mcpRecipientPath(target.Path) &&
 				(target.RepoKind == protocol.RepoKind_REPO_KIND_MAILBOX ||
 					target.RepoKind == protocol.RepoKind_REPO_KIND_GENERAL && !target.OrdinaryFileRepo)
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "MCP never reaches a mailbox's mail through evs: use mail_list and mail_read", false),
+		refuses: func(target *McpTarget) bool {
+			// the evs tools' and ur://evs's reach; a search reads mail through its index (§16.10), and naming the repo
+			// names nothing in it
+			return target.Kind == McpTargetRepo && target.Operation != McpRepoSearch && target.Operation != McpRepoName &&
+				sidecar.MailAgentRefusedPath(target.RepoKind, target.Path, target.OrdinaryFileRepo)
 		},
 	},
 	{

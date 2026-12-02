@@ -558,15 +558,34 @@ func (self *ListenersNetHost) SetForwards(forwards ...*sidecar.ListenersForward)
 }
 
 // A dump at once and the build that takes it, whose removals reach the hook without a publish (WaitListed waits for
-// them): the list as the host would publish it.
+// them): the list as the host would publish it. The listeners clock moves past the poll's least interval first, and again
+// while the poll holds the ask's dump back by it: a dump of its own, a destruction notice's or its first, may begin at
+// the moved time ahead of the ask.
 func (self *ListenersNetHost) Sync() *sidecar.ListenersList {
 	t := self.listenersNet.bridgeNet.t
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), self.listenersNet.bridgeNet.settings.WaitTimeout)
 	defer cancel()
-	// past the poll's least interval, so the dump is at once
-	self.listenersNet.Clock.Advance(self.listenersNet.Settings.DumpMinInterval)
-	list, err := self.Component.DumpNow(ctx)
+	clock, interval := self.listenersNet.Clock, self.listenersNet.Settings.DumpMinInterval
+	clock.Advance(interval)
+	var list *sidecar.ListenersList
+	var err error
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		list, err = self.Component.DumpNow(ctx)
+	}()
+	for waiting := true; waiting; {
+		pending, added := clock.WatchTimers()
+		if 0 < len(pending) && !clock.Now().Add(interval).Before(pending[0]) {
+			clock.Advance(interval)
+		}
+		select {
+		case <-ended:
+			waiting = false
+		case <-added:
+		}
+	}
 	if err != nil {
 		t.Fatalf("a dump: %v", err)
 	}
