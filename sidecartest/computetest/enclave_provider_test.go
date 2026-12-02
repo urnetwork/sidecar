@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -619,6 +620,153 @@ func TestFakeEnclaveProviderBootsAtOnce(t *testing.T) {
 	world.clock.Advance(settings.BootDelay)
 	if state := world.state(unlaunched.VmId); state != computeservice.ComputeVmLost {
 		t.Fatalf("a VM its machine cannot launch is %d", state)
+	}
+}
+
+// A clock whose next Now, once armed, waits until the test opens it: what stops a boot where it reads the time, with no
+// sleep.
+type testGateClock struct {
+	sidecar.Clock
+
+	stateLock sync.Mutex
+	entered   chan struct{}
+	opened    chan struct{}
+}
+
+// The time, after the wait where this is the Now armed for.
+func (self *testGateClock) Now() time.Time {
+	var opened chan struct{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.entered != nil {
+			close(self.entered)
+			self.entered = nil
+			opened = self.opened
+		}
+	}()
+	if opened != nil {
+		<-opened
+	}
+	return self.Clock.Now()
+}
+
+// Arms the next Now: entered closes as it begins to wait, and open ends the wait, safe more than once.
+func (self *testGateClock) arm() (entered chan struct{}, open func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.entered, self.opened = make(chan struct{}), make(chan struct{})
+	opened := self.opened
+	return self.entered, sync.OnceFunc(func() { close(opened) })
+}
+
+// A provider with no boot delay whose VMs' vTPMs read a gated clock as they are made, and a VM of it stopped while its
+// first boot waits there, as a suspension stops one: the provider, the settings it reads, the VM's id, what lets the boot
+// go on, and what its create comes to then.
+func newTestVmStoppedAsItBoots(t *testing.T) (provider *FakeEnclaveProvider, settings *FakeEnclaveProviderSettings, vmId string, open func(), created chan error) {
+	t.Helper()
+	ctx := context.Background()
+	settings = DefaultFakeEnclaveProviderSettings()
+	settings.BootDelay = 0
+	world := newTestEnclaveWorld(t, &FakeEnclaveProviderArgs{Cpu: sidecar.ComputePolicyCpuSnp, Form: FakeEnclaveFormRegister})
+	spec := world.spec(1, world.bootstrap(1), nil)
+	gate := &testGateClock{Clock: world.clock}
+	tee, err := NewFakeTeeEvidence(&FakeTeeEvidenceArgs{Seed: "enclave test", Clock: gate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tee.Close)
+	provider, err = NewFakeEnclaveProvider(&FakeEnclaveProviderArgs{
+		Tee:      tee,
+		Seed:     "enclave test",
+		Settings: settings,
+		Clock:    world.clock,
+		Cpu:      sidecar.ComputePolicyCpuSnp,
+		Form:     FakeEnclaveFormRegister,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(provider.Close)
+	entered, open := gate.arm()
+	t.Cleanup(open)
+	created = make(chan error, 1)
+	go func() {
+		_, err := provider.CreateVm(ctx, spec)
+		created <- err
+	}()
+	<-entered
+	vms, err := provider.ListVms(ctx)
+	if err != nil || len(vms) != 1 || vms[0].State != computeservice.ComputeVmCreating {
+		t.Fatalf("as it boots the VMs are %v: %v", vms, err)
+	}
+	vmId = vms[0].VmId
+	provider.Suspend(true)
+	provider.Unsuspend()
+	if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmStopped {
+		t.Fatalf("stopped as it boots it is %+v: %v", told, err)
+	}
+	return provider, settings, vmId, open, created
+}
+
+// A VM stopped while its boot is under way and started again boots by the start, whatever the earlier boot then comes to:
+// one that would have run launches nothing, over the newer boot or ahead of it, and one its machine cannot launch takes
+// no VM with it.
+func TestFakeEnclaveProviderStartsWhileAnEarlierBootRuns(t *testing.T) {
+	ctx := context.Background()
+	for label, change := range map[string]func(provider *FakeEnclaveProvider, settings *FakeEnclaveProviderSettings){
+		"an earlier boot that would run": func(provider *FakeEnclaveProvider, settings *FakeEnclaveProviderSettings) {},
+		// its vTPM holds no PCR of that index to extend, which it comes to once it goes on
+		"an earlier boot that fails": func(provider *FakeEnclaveProvider, settings *FakeEnclaveProviderSettings) {
+			settings.LaunchPcr = provider.Tee().Settings().VtpmPcrCount
+		},
+	} {
+		provider, settings, vmId, open, created := newTestVmStoppedAsItBoots(t)
+		if err := provider.StartVm(ctx, vmId); err != nil {
+			t.Fatal(err)
+		}
+		if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmRunning {
+			t.Fatalf("%s: started again it is %+v: %v", label, told, err)
+		}
+		guest, err := provider.Guest(vmId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(provider, settings)
+		open()
+		if err := <-created; err != nil {
+			t.Fatal(err)
+		}
+		if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmRunning {
+			t.Fatalf("%s: once it ended the VM is %+v: %v", label, told, err)
+		}
+		if after, err := provider.Guest(vmId); err != nil || after != guest {
+			t.Fatalf("%s: once it ended the guest is another: %v", label, err)
+		}
+		if _, err := guest.Quote([64]byte{}); err != nil {
+			t.Fatalf("%s: once it ended the newer boot's guest quotes %v", label, err)
+		}
+	}
+
+	// the newer boot still ahead, by the provider's clock
+	provider, settings, vmId, open, created := newTestVmStoppedAsItBoots(t)
+	settings.BootDelay = time.Minute
+	if err := provider.StartVm(ctx, vmId); err != nil {
+		t.Fatal(err)
+	}
+	open()
+	if err := <-created; err != nil {
+		t.Fatal(err)
+	}
+	if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmCreating {
+		t.Fatalf("before the newer boot it is %+v: %v", told, err)
+	}
+	if _, err := provider.Guest(vmId); !errors.Is(err, ErrFakeEnclaveVmDown) {
+		t.Fatalf("before the newer boot its guest is %v", err)
+	}
+	provider.clock.(*sidecartest.FakeClock).Advance(time.Minute)
+	if told, err := provider.Vm(vmId); err != nil || told.State != computeservice.ComputeVmRunning {
+		t.Fatalf("at the newer boot it is %+v: %v", told, err)
 	}
 }
 
