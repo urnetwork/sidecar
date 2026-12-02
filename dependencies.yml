@@ -36,7 +36,7 @@ modules:
     leg: [engine, cli, test]
   - module: github.com/cloudflare/circl
     spdx: BSD-3-Clause
-    reason: through go-crypto, in go-git's commit signature checks, which mlsinterop's oracle links and never calls; and BLS12-381, for drand's beacon signatures (DESIGN-COMPUTE §5.6, ATTEST-M15-03; QD-1254), which the root requires at v1.6.5 and no shipped leg links yet, and mlsinterop now selects too (CARCH-M11-02)
+    reason: through go-crypto, in go-git's commit signature checks, which mlsinterop's oracle links and never calls; and BLS12-381, its sign/bls package, for drand's beacon signatures (DESIGN-COMPUTE §5.6; QD-1254), which the root requires at v1.6.5 (CARCH-M11-02) and links from attest_beacon.go on every compute leg and through computeservice's beacon window on the engines (ATTEST-M15-03), and mlsinterop selects too
     leg: [client, engine, cli, test]
   - module: github.com/consensys/gnark
     spdx: Apache-2.0 AND MIT
