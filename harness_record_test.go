@@ -3,9 +3,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -312,6 +314,58 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 	requests := router.made()
 	if text := requests[len(requests)-1].Messages[len(requests[len(requests)-1].Messages)-1].Text(); !strings.Contains(text, "provider result text 9c1e") {
 		t.Fatalf("the model read %q", text)
+	}
+}
+
+// A mail tool's result is journaled as its reference, its text in no session entry, and the next call, which carried
+// the text, stays exact: its request_sha256 is of the request as sent, which a rebuild reaches once the mailbox gives
+// the text back (§24.9).
+func TestHarnessMailResultRecordedByReference(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	repoId := NewId()
+	mail := &harnessTestTool{name: HarnessToolMailRead, execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		return &HarnessToolResult{Text: "the words of a message 7d2f", Details: []byte(`{"kind":"mail_read","mail_reference":{"repo_id":"` +
+			hex.EncodeToString(repoId[:]) + `","message_ids":["202612/a"],"start":0,"max_chars":16000,"sign_in_withheld":false}}`),
+			Trust: HarnessToolUntrusted}, nil
+	}}
+	world := newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{HarnessToolMailRead: harnessTestSpec(mail, true, HarnessProfileLocal)})
+	router.script(harnessToolsCall([3]string{"call_m", HarnessToolMailRead, `{"id":"202612/a"}`}), harnessTextCall("read"))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "reader"})
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(context.Background(), "read it", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sessionDrafts, _ := world.record.ofKind(RecordKindSessionEntry)
+	referenced := false
+	for _, draft := range sessionDrafts {
+		entry := harnessRecordBody(t, draft, &protocol.SessionEntryBody{})
+		if strings.Contains(string(entry.GetItem()), "7d2f") {
+			t.Fatalf("a session entry keeps the message's text: %s", entry.GetItem())
+		}
+		referenced = referenced || strings.Contains(string(entry.GetItem()), `"mail_reference"`)
+	}
+	requests := router.made()
+	last := requests[len(requests)-1]
+	if text := last.Messages[len(last.Messages)-1].Text(); !referenced || !strings.Contains(text, "7d2f") {
+		t.Fatalf("referenced %t, the model read %q", referenced, text)
+	}
+	modelCalls, _ := world.record.ofKind(RecordKindModelCall)
+	for i, modelCall := range modelCalls {
+		call := harnessRecordBody(t, modelCall, &protocol.ModelCallBody{}).GetContext()
+		sum, err := SessionRequestSha256Of(requests[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !call.GetExact() || !bytes.Equal(call.GetRequestSha256(), sum[:]) {
+			t.Errorf("call %d: exact %t, request_sha256 %x, sent %x", i, call.GetExact(), call.GetRequestSha256(), sum)
+		}
+	}
+	if len(modelCalls) != 2 {
+		t.Errorf("%d model calls", len(modelCalls))
 	}
 }
 

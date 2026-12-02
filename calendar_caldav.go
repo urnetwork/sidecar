@@ -440,12 +440,32 @@ func (self *CalendarCaldavClient) Get(ctx context.Context, uid string) (*Calenda
 	return nil, calendarRefusal(CalendarCodeNotFound, nil)
 }
 
-// event as written: with attendees and no organizer of someone else's, ORGANIZER the principal's first address with
-// SCHEDULE-AGENT=SERVER (RFC 6638 §3.1); the event itself is not changed.
+// event as written: where its series or an override of it has attendees and no organizer of someone else's, ORGANIZER
+// the principal's first address with SCHEDULE-AGENT=SERVER (RFC 6638 §3.1), the same on each that has attendees; the
+// event itself is not changed.
 func (self *CalendarCaldavClient) written(ctx context.Context, event *CalendarEvent) (*CalendarEvent, error) {
 	copied := *event
+	copied.Overrides = nil
+	for _, override := range event.Overrides {
+		if override != nil {
+			overrideCopied := *override
+			copied.Overrides = append(copied.Overrides, &overrideCopied)
+		}
+	}
+	for _, each := range append([]*CalendarEvent{&copied}, copied.Overrides...) {
+		organized, err := self.organized(ctx, each)
+		if err != nil {
+			return nil, err
+		}
+		each.Organizer = organized
+	}
+	return &copied, nil
+}
+
+// The organizer one event or override is written with: see written.
+func (self *CalendarCaldavClient) organized(ctx context.Context, event *CalendarEvent) (*CalendarAttendee, error) {
 	if len(event.Attendees) == 0 {
-		return &copied, nil
+		return event.Organizer, nil
 	}
 	addresses, err := self.ownAddresses(ctx)
 	if err != nil {
@@ -454,7 +474,7 @@ func (self *CalendarCaldavClient) written(ctx context.Context, event *CalendarEv
 	if event.Organizer != nil && event.Organizer.Address != "" &&
 		!slices.Contains(addresses, strings.ToLower(event.Organizer.Address)) {
 		// an invitation the person received keeps its organizer
-		return &copied, nil
+		return event.Organizer, nil
 	}
 	if len(addresses) == 0 {
 		// no address of the person's to send invitations from: the server could schedule nothing as theirs
@@ -464,8 +484,7 @@ func (self *CalendarCaldavClient) written(ctx context.Context, event *CalendarEv
 	if event.Organizer != nil {
 		organizer.Name = event.Organizer.Name
 	}
-	copied.Organizer = organizer
-	return &copied, nil
+	return organizer, nil
 }
 
 // event as the iCalendar object go-webdav's client writes: CalendarWriteIcs's, decoded once from its own output.

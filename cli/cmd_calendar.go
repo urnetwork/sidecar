@@ -41,7 +41,8 @@ const urCalendarUsage = "  ur calendar link set <label> --caldav=<url-or-host> -
 	"  ur calendar link set <label> (--google | --microsoft) [--connection=<label>] [--network=<net>]\n" +
 	"  ur calendar link ls [--json] [--network=<net>]\n" +
 	"  ur calendar link rm <label> [--network=<net>]\n" +
-	"  ur calendar link default <label> [--network=<net>]"
+	"  ur calendar link default <label> [--network=<net>]\n" +
+	"  ur calendar reconcile <approval-id> <index> (--applied | --send) [--network=<net>]"
 
 var (
 	// The OAuth forms, which MAILCAL-M13-12 builds.
@@ -77,6 +78,8 @@ func runUrCalendar(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrCalendarLinkRm(ctx, cli, options)
 	case urOptionBool(options, "default"):
 		return runUrCalendarLinkDefault(ctx, cli, options)
+	case urOptionBool(options, "reconcile"):
+		return runUrCalendarReconcile(ctx, cli, options)
 	}
 	return errors.New("ur calendar: a form its usage does not name")
 }

@@ -233,7 +233,7 @@ func harnessEvsShared(kind protocol.RepoKind) bool {
 func harnessEvsTarget(ctx context.Context, network harnessDesignNetwork, repoId Id, operation harnessRepoOperation, path string) harnessGuardTarget {
 	kind := network.RepoKind(repoId)
 	target := harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: kind, Operation: operation, Ref: harnessEvsMainRef, Path: path}
-	if kind == protocol.RepoKind_REPO_KIND_GENERAL && harnessGuardRecipientPath(path) {
+	if kind == protocol.RepoKind_REPO_KIND_GENERAL && (harnessGuardRecipientPath(path) || MailAgentGroupPath(path)) {
 		inboxes, err := network.MailGroupInboxes(ctx)
 		target.OrdinaryFileRepo = err == nil && inboxes != nil && !inboxes[repoId]
 	}

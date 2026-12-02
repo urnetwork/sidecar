@@ -142,6 +142,48 @@ func TestHarnessLengthStopFailsToolCalls(t *testing.T) {
 	}
 }
 
+// A prompt's calls all read one prompt count, steered or not; a follow-up taken up once no work remains is another
+// prompt, and so is the person's next.
+func TestHarnessRunPromptCount(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	counts := []uint64{}
+	var agent HarnessAgent
+	tools := map[string]*HarnessToolSpec{"count": harnessLoopTool("count", HarnessToolSequential, HarnessToolTierRead,
+		func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			call, _ := HarnessCallFromContext(ctx)
+			counts = append(counts, call.Run().PromptCount())
+			if len(counts) == 1 {
+				agent.Steer("and again")
+				agent.FollowUp("then this")
+			}
+			return &HarnessToolResult{Text: "counted", Trust: HarnessToolTrusted}, nil
+		})}
+	world := newHarnessTestWorld(t, router, tools, nil)
+	count := func() { router.script(harnessToolsCall([3]string{"call", "count", `{}`})) }
+	// the first prompt: a call, a steered one, and its close; the follow-up's call and close; the next prompt's
+	count()
+	count()
+	router.script(harnessTextCall("done"))
+	count()
+	router.script(harnessTextCall("done too"))
+	count()
+	router.script(harnessTextCall("done again"))
+	agent = world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	for _, prompt := range []string{"go", "go on"} {
+		if err := agent.Prompt(context.Background(), prompt, nil); err != nil {
+			t.Fatal(err)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(counts, []uint64{1, 1, 2, 3}) {
+		t.Errorf("the prompt counts: %v", counts)
+	}
+}
+
 // MaxTurnCount turns per prompt end the run with stop reason max_turns.
 func TestHarnessMaxTurnsStops(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
