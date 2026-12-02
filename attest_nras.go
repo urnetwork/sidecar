@@ -21,7 +21,8 @@
 //	          certificate chain valid with OCSP good, its version matched and its measurements available; the
 //	          architecture check passed; secboot true; dbgstat disabled; no attestation warning; and its serial (ueid)
 //	          not in the policy's revoked.gpu_serials
-//	count     exactly one GPU token per evidence item, and as many items as the profile names GPUs
+//	count     exactly one GPU token per evidence item, as many items as the profile names GPUs, and each GPU's serial
+//	          once, so one GPU's evidence sent twice cannot stand for two
 //
 // CC mode. NRAS's claims guide names no claim for the GPU's confidential computing mode: this file reads §5.3's "CC
 // mode on, not DevTools" as measres success against the production RIMs with every RIM claim passing, since a GPU in
@@ -199,7 +200,7 @@ type attestNrasRequestJson struct {
 	ClaimsVersion string                   `json:"claims_version"`
 }
 
-// MarshalJSON of an item as NRAS names its members.
+// An item as NRAS's evidence_list names its members.
 func (self *AttestGpuEvidenceItem) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]string{"evidence": self.Evidence, "certificate": self.Certificate})
 }
@@ -298,7 +299,7 @@ func parseAttestNrasKeySet(document []byte) (*attestNrasKeySet, error) {
 	set := &struct {
 		Keys []*attestNrasJwkJson `json:"keys"`
 	}{}
-	if err := attestChutesJson(document, set); err != nil {
+	if err := attestJsonOne(document, set); err != nil {
 		return nil, fmt.Errorf("not a key set: %w", err)
 	}
 	keys := &attestNrasKeySet{}
@@ -393,7 +394,7 @@ type attestNrasTokenArgs struct {
 // error naming every GPU check that failed.
 func attestVerifyNrasToken(args *attestNrasTokenArgs) ([]*AttestGpuClaims, error) {
 	var answer []json.RawMessage
-	if err := attestChutesJson(args.Answer, &answer); err != nil || len(answer) != 2 {
+	if err := attestJsonOne(args.Answer, &answer); err != nil || len(answer) != 2 {
 		return nil, errors.New("not NRAS's answer: two elements")
 	}
 	var platform []string
@@ -423,6 +424,7 @@ func attestVerifyNrasToken(args *attestNrasTokenArgs) ([]*AttestGpuClaims, error
 
 	gpus := []*AttestGpuClaims{}
 	failures := []error{}
+	serials := map[string]string{}
 	for index := range count {
 		name := attestNrasGpuPrefix + strconv.Itoa(index)
 		token, ok := gpuTokens[name]
@@ -445,6 +447,11 @@ func attestVerifyNrasToken(args *attestNrasTokenArgs) ([]*AttestGpuClaims, error
 			failures = append(failures, fmt.Errorf("%s: %w", name, err))
 			continue
 		}
+		if first, seen := serials[gpu.Serial]; seen {
+			failures = append(failures, fmt.Errorf("%s: the serial %s already gave, so a GPU the profile names is missing", name, first))
+			continue
+		}
+		serials[gpu.Serial] = name
 		gpus = append(gpus, gpu)
 	}
 	if 0 < len(failures) {
@@ -521,7 +528,7 @@ func attestNrasJws(token string, args *attestNrasTokenArgs) (map[string]json.Raw
 		Kid string `json:"kid"`
 	}{}
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil || attestChutesJson(headerBytes, header) != nil {
+	if err != nil || attestJsonOne(headerBytes, header) != nil {
 		return nil, errors.New("a header that does not decode")
 	}
 	if header.Alg != attestNrasAlgorithm {
@@ -546,7 +553,7 @@ func attestNrasJws(token string, args *attestNrasTokenArgs) (map[string]json.Raw
 		return nil, errors.New("a payload that does not decode")
 	}
 	claims := map[string]json.RawMessage{}
-	if err := attestChutesJson(payload, &claims); err != nil {
+	if err := attestJsonOne(payload, &claims); err != nil {
 		return nil, errors.New("claims that do not decode")
 	}
 	if attestNrasClaimString(claims, attestNrasClaimIssuer) != args.Settings.NrasIssuer {

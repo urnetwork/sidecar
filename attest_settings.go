@@ -173,6 +173,9 @@ type AttestSettings struct {
 	ChutesEvidenceMaxByteCount int
 	// The most instances one answer may list: 512, a reading, past the busiest chute's instances. More is refused.
 	ChutesEvidenceInstanceMaxCount int
+	// The longest instance id an entry may carry, in bytes: 256, a reading, room for a UUID many times over. Longer is
+	// refused.
+	ChutesInstanceIdMaxByteCount int
 	// The largest PEM certificate chain one entry carries, in bytes: 16 KiB, a reading, a leaf and its root with room.
 	ChutesCertificateMaxByteCount int
 	// The fewest bits the per-VM certificate's RSA key may have: 2048, a reading, the 256-byte signatures Chutes' VMs
@@ -272,6 +275,7 @@ func DefaultAttestSettings() *AttestSettings {
 		ChutesEvidenceTimeout:          30 * time.Second,
 		ChutesEvidenceMaxByteCount:     16 * 1024 * 1024,
 		ChutesEvidenceInstanceMaxCount: 512,
+		ChutesInstanceIdMaxByteCount:   256,
 		ChutesCertificateMaxByteCount:  16 * 1024,
 		ChutesRsaMinBitCount:           2048,
 

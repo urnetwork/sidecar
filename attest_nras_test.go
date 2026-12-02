@@ -239,6 +239,54 @@ func TestNrasTokenKeyOffPinnedRootRefused(t *testing.T) {
 	}
 }
 
+// A key set's keys that are not P-384 points with a certificate chain are skipped, never used: another type or curve,
+// a coordinate of the wrong size, no chain, a chain that does not decode.
+func TestNrasKeySetSkipsUnusableKeys(t *testing.T) {
+	world := newTestNrasWorld(t, 1)
+	parsed := &struct {
+		Keys []map[string]any `json:"keys"`
+	}{}
+	if err := json.Unmarshal(world.jwks(world.kid), parsed); err != nil || len(parsed.Keys) != 1 {
+		t.Fatalf("the test key set: %v", err)
+	}
+	good := parsed.Keys[0]
+	with := func(name string, value any) map[string]any {
+		key := map[string]any{}
+		for field, kept := range good {
+			key[field] = kept
+		}
+		key["kid"] = name
+		if value == nil {
+			delete(key, name)
+		} else {
+			key[name] = value
+		}
+		return key
+	}
+	unusable := []map[string]any{
+		with("kty", "RSA"),
+		with("crv", "P-256"),
+		with("x", base64.RawURLEncoding.EncodeToString(make([]byte, 32))),
+		with("x5c", nil),
+		with("x5c", []string{"not base64!"}),
+		with("x5c", []string{base64.StdEncoding.EncodeToString([]byte("not a certificate"))}),
+	}
+	set, err := json.Marshal(map[string]any{"keys": append(unusable, good)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := parseAttestNrasKeySet(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys.keys) != 1 || keys.keys[0].id != world.kid {
+		t.Fatalf("%d keys kept", len(keys.keys))
+	}
+	if _, err := parseAttestNrasKeySet([]byte(`{"keys":[]} trailing`)); err == nil {
+		t.Fatal("a key set with data after it")
+	}
+}
+
 // A token for another nonce, the platform's or a GPU's, is stale and refused.
 func TestNrasTokenStaleNonceRefused(t *testing.T) {
 	world := newTestNrasWorld(t, 1)
@@ -297,6 +345,16 @@ func TestNrasTokenMissingGpuRefused(t *testing.T) {
 	}
 	if _, err := attestVerifyNrasToken(&attestNrasTokenArgs{Answer: rewritten, Keys: world.keys(), Policy: world.policy, Nonce: world.nonce, Profile: world.profile, Now: testAttestNow, Settings: world.settings}); err == nil {
 		t.Fatal("an answer missing GPU-1 passed")
+	}
+}
+
+// One GPU's evidence sent twice stands for one GPU: two tokens of one serial refuse the instance whose profile names two.
+func TestNrasTokenDuplicateSerialRefused(t *testing.T) {
+	world := newTestNrasWorld(t, 2)
+	world.gpus[1][attestNrasClaimSerial] = world.gpus[0][attestNrasClaimSerial]
+	_, err := world.verify()
+	if err == nil || !strings.Contains(err.Error(), "GPU-1") {
+		t.Fatalf("one GPU's serial twice: %v", err)
 	}
 }
 

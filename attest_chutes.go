@@ -166,7 +166,7 @@ func ParseAttestChutesEvidence(document []byte, chuteId string, settings *Attest
 		return refuse("an answer of %d bytes, where at most %d are read", len(document), settings.ChutesEvidenceMaxByteCount)
 	}
 	answer := &attestChutesAnswerJson{}
-	if err := attestChutesJson(document, answer); err != nil {
+	if err := attestJsonOne(document, answer); err != nil {
 		return refuse("not an evidence answer: %s", err)
 	}
 	if answer.Evidence == nil {
@@ -223,10 +223,10 @@ func ParseAttestChutesInstanceEvidence(document []byte, settings *AttestSettings
 // One entry, its signed body decoded and read.
 func parseAttestChutesInstance(raw []byte, settings *AttestSettings) (*AttestChutesInstance, error) {
 	entry := &attestChutesInstanceJson{}
-	if err := attestChutesJson(raw, entry); err != nil {
+	if err := attestJsonOne(raw, entry); err != nil {
 		return nil, err
 	}
-	if entry.InstanceId == nil || *entry.InstanceId == "" || settings.PolicyMaxIdByteCount < len(*entry.InstanceId) {
+	if entry.InstanceId == nil || *entry.InstanceId == "" || settings.ChutesInstanceIdMaxByteCount < len(*entry.InstanceId) {
 		return nil, errors.New("no instance id, or one past its bound")
 	}
 	if entry.TeeType == nil || entry.Certificate == nil || entry.Signature == nil || entry.AttestedBody == nil {
@@ -272,7 +272,7 @@ func parseAttestChutesInstance(raw []byte, settings *AttestSettings) (*AttestChu
 	}
 
 	body := &attestChutesBodyJson{}
-	if err := attestChutesJson(instance.AttestedBody, body); err != nil {
+	if err := attestJsonOne(instance.AttestedBody, body); err != nil {
 		return nil, fmt.Errorf("instance %q: its attested body: %s", instance.InstanceId, err)
 	}
 	if body.Nonce == nil || body.Evidence == nil || body.Evidence.TdxQuote == nil {
@@ -289,7 +289,7 @@ func parseAttestChutesInstance(raw []byte, settings *AttestSettings) (*AttestChu
 		gpus := &AttestGpuEvidence{}
 		for _, raw := range body.Evidence.NvtrustEvidence {
 			gpu := &attestChutesGpuJson{}
-			if err := attestChutesJson(raw, gpu); err != nil || gpu.Evidence == nil || gpu.Certificate == nil || *gpu.Evidence == "" || *gpu.Certificate == "" {
+			if err := attestJsonOne(raw, gpu); err != nil || gpu.Evidence == nil || gpu.Certificate == nil || *gpu.Evidence == "" || *gpu.Certificate == "" {
 				return nil, fmt.Errorf("instance %q: a GPU's evidence or certificate missing", instance.InstanceId)
 			}
 			gpus.Items = append(gpus.Items, &AttestGpuEvidenceItem{Evidence: *gpu.Evidence, Certificate: *gpu.Certificate})
@@ -299,8 +299,8 @@ func parseAttestChutesInstance(raw []byte, settings *AttestSettings) (*AttestChu
 	return instance, nil
 }
 
-// One JSON value into target: exactly one, nothing after it.
-func attestChutesJson(data []byte, target any) error {
+// One JSON value into target, the answers' of Chutes and NRAS: exactly one, nothing after it.
+func attestJsonOne(data []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(target); err != nil {
 		return err
