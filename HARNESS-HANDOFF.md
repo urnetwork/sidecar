@@ -204,23 +204,12 @@ None of these gates shipping; the owner chose to ship and disclose.
   - Not run on that tip: `check` (9 of its tests failed on main before this, none from this branch), cli, the rest of sidecartest and fault, evsservice and sidecartest/model.
   - The whole root package last passed, on both legs, on the memory-work fixes (2c96c729).
 
-## Design follow-ups still open
+## Design follow-ups
 
-The design side owes these; they don't block the work above.
-- **DESIGN.md.**
-  - §16.5 lists the run tools.
-  - §16.6 refuses the vault's `offers/` path to MCP and Harness writes.
-  - §5.8's hello carries the harness.
-  - §16.7 gains `--harness`, the run hooks, the Claude Code plugin and Antigravity's App entry.
-- **DESIGN-UI.md**, CO-52's screens:
-  - harness entries in the model picker;
-  - the several-matches chooser;
-  - the run card (queued, started, result, Steer, Stop);
-  - the relayed approval card;
-  - "waiting at the prompt on <device>";
-  - the `harness:<binary>` disclosure sheet;
-  - the six disclosures in Settings.
-- **RECORD.md.** A run's context entry names the asking device and the person who asked.
-- **DECISIONS.md.** Enter CO-52 as a numbered owner decision.
-- **HANDOFF.md:863.** Add M3's core and git skills and `ur uninstall`.
-- **DESIGN-COMPUTE.md §19.4's estimate.** Count the integration skills.
+Done on 2026-12-02: DESIGN-UI.md's CO-52 screens (T4's In your harnesses and T19 to T22), RECORD.md section 21's four `ContextBody` fields with their Appendix D row, HANDOFF.md's M3 skills and `ur uninstall`, and DESIGN-COMPUTE.md §19.4's estimate, which now counts CO-52 (about 5 to 7 engineer-months in M11) and the integration skills (about 0.75 to 1 across M11, M13a and M13b).
+
+Still the design side's, and none of it blocks the work above:
+- **DESIGN-COMPUTE.md's Appendix D**, folded into DESIGN.md together with the rest of compute's amendments when a design-records fold runs:
+  - §16.5's run tools, §16.6's refusal of the vault's `offers/` path, §5.8's hello carrying the harness, and §16.7's `--harness`, run hooks, Claude Code plugin and Antigravity App entry;
+  - CO-50 to CO-52 entered in DECISIONS.md as numbered owner decisions.
+- **The mockups** of T4's In your harnesses and T19 to T22.

@@ -861,7 +861,7 @@ The stdio MCP server inside `ur daemon` that gives Claude Code, Codex and Grok B
 - **Build first:**
   1. M3 Gn-in: specify `record.proto` after RECORD.md's review, naming the hashed bytes and reserving `CanonicalAction` field 37 (D-MCP-6).
   2. M3: the `ur mcp` relay into go-sdk v1.7.0 in the daemon (only `ur` links it), `.ur`, then the R and W tools with version-aware results (D-MCP-1, D-MCP-2, D-MCP-13).
-  3. M3: `ur install` and `ur hook` for the three harnesses, the redactor and encrypted spool, persisted taint, restore points and `run_restore` (D-MCP-5, D-MCP-8, D-MCP-16).
+  3. M3: `ur install`, `ur uninstall` and `ur hook` for the three harnesses, with the core `sidecar` skill and `sidecar-git` (owner decision 819), the redactor and encrypted spool, persisted taint, restore points and `run_restore` (D-MCP-5, D-MCP-8, D-MCP-16).
   4. M3, before M4's first O tools: device, presence and harness approvals, the spend check and the use ledger (I-8, I-9; D-MCP-9, D-MCP-11, D-MCP-12).
 - **Easy to get wrong:**
   - Taint is write-ahead: fsync it before untrusted data returns, fail the call if that write fails, and treat a missing run file or an unbound session as tainted (D-MCP-16; TS1).
