@@ -8,11 +8,15 @@
 //	reference  HarnessMailReference: the reference a mail tool's result carries in its details (harness_mail.go's
 //	           mail_reference), as the journal's SessionMailReference, which the recorder hands the journal
 //	           (harness_record.go); a mail tool's result that carries none, an error among them, is given an empty one,
-//	           so the journal keeps no message's text, and its re-render reads unverifiable
+//	           so the journal keeps no message's text, and its re-render reads unverifiable. A call's request_sha256 is
+//	           of the text it carried, put back in the recorded item (harnessMailRecordedItem), so it stays exact while
+//	           the message stands
 //	re-render  HarnessMailRerender, the journal's SessionMailRestorer: a mail_read's message read again at the call's
 //	           start and max_chars and rendered as the call rendered it, its sign-in withholding as the call applied
 //	           it; an erased message answers ErrSessionMailErased. A listing is not re-rendered, its marks having changed
-//	           since, so it reads unverifiable
+//	           since, so it reads unverifiable. No rebuild is given it yet: a reference names no version of what it
+//	           renders by, and a reopened run's calls carry the reference itself (QD-1619 gives the reference both), so a
+//	           mail node reads unverifiable there meanwhile, with no alarm
 //
 // Safe for concurrent use.
 
@@ -49,6 +53,33 @@ func HarnessMailReference(node *HarnessJournalNode) *SessionMailReference {
 	reference.MessageIds = append(reference.MessageIds, kept.MessageIds...)
 	reference.Start, reference.MaxChars, reference.SignInWithheld = kept.Start, kept.MaxChars, kept.SignInWithheld
 	return reference
+}
+
+// A journaled node's recorded item as a call's request_sha256 reads it: item, but a mail tool's result, kept by its
+// reference, with the text the call carries put back as its content, as a rebuild puts back what it re-renders. A node
+// read back from the record carries its reference in the text's place, and so does its recorded item.
+func harnessMailRecordedItem(node *HarnessJournalNode, item []byte) ([]byte, error) {
+	if HarnessMailReference(node) == nil || node.Entry == nil {
+		return item, nil
+	}
+	entry, err := node.Entry.Json()
+	if err != nil {
+		return nil, err
+	}
+	live, err := sessionItemDecode(entry)
+	if err != nil {
+		return nil, err
+	}
+	recorded, err := sessionItemDecode(item)
+	if err != nil {
+		return nil, err
+	}
+	liveResult, recordedResult := sessionToolResultObject(live), sessionToolResultObject(recorded)
+	if liveResult == nil || recordedResult == nil {
+		return item, nil
+	}
+	recordedResult["content"] = []any{map[string]any{"type": "text", "text": sessionResultText(liveResult)}}
+	return sessionCanonical(recorded)
 }
 
 // The re-render of a mail tool's result from the mailbox (see the file header's re-render row).
