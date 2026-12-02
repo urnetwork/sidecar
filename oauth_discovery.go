@@ -9,11 +9,19 @@
 //	                of discovery's
 //	a person's own  ServiceDefinitionDiscover (Q-CONN-2, CO-41): on a desktop, from the issuer the person typed, its OIDC
 //	                discovery, else RFC 8414's /.well-known/oauth-authorization-server; refusing an issuer that is not
-//	                https or does not offer S256 PKCE; its endpoints' hosts taken as the definition's hosts, which ur
-//	                connect --issuer shows on /dev/tty before the flow (CONN-M13-10); its API hosts and scopes the
-//	                person's; its rules the defaults alone, so every call but a GET or HEAD is a send; strict without
-//	                grace until a refresh answers without a new refresh token; model rule any; disclosure
-//	                connect:custom; no client secret, which only its connection's record keeps (§25.6)
+//	                https, does not offer S256 PKCE or is no OpenID provider (QD-1584, below); its identity scope openid;
+//	                its endpoints' hosts taken as the definition's hosts, which ur connect --issuer shows on /dev/tty
+//	                before the flow (CONN-M13-10); its API hosts and scopes the person's; its rules the defaults alone, so
+//	                every call but a GET or HEAD is a send; strict without grace until a refresh answers without a new
+//	                refresh token; model rule any; disclosure connect:custom; no client secret, which only its
+//	                connection's record keeps (§25.6)
+//
+// A person's own issuer must be an OpenID provider (QD-1584): a connection's identity is the (iss, sub) its ID token
+// names, which every check of §25.5 and §25.7 rests on, so an issuer that answers none names no account. One with OIDC
+// discovery is an OpenID provider. RFC 8414's metadata may be any OAuth server's, so the fallback takes only metadata
+// whose scopes_supported lists openid, which it then asks for, and refuses any other here, before the browser, so that
+// no code is redeemed for nothing. An issuer that lists openid and answers no ID token is refused at its sign-in
+// (oauth_flow.go), the second guard.
 //
 // Each document is fetched through the egress by the caller's fetch (ServiceDiscoveryFetch over a session of the
 // definition's hosts), at most DiscoveryMaxByteCount, and read leniently, since a provider's metadata carries many
@@ -216,6 +224,10 @@ func ServiceDefinitionDiscover(ctx context.Context, args *ServiceDefinitionDisco
 	if !slices.Contains(metadata.CodeChallengeMethodsSupported, servicePkceS256) {
 		return nil, serviceDefinitionRefusal("an issuer that does not offer S256 PKCE")
 	}
+	// RFC 8414's metadata may be any OAuth server's, and an OpenID provider's lists openid (see the file header)
+	if kind == ServiceDiscoveryRfc8414 && !slices.Contains(metadata.ScopesSupported, serviceOpenIdScope) {
+		return nil, serviceDefinitionRefusal("the issuer must be an OpenID provider, and its metadata lists no openid in scopes_supported")
+	}
 	hosts := []string{issuer.Hostname()}
 	for _, endpoint := range []string{metadata.AuthorizationEndpoint, metadata.TokenEndpoint, metadata.RevocationEndpoint, metadata.UserinfoEndpoint} {
 		if endpoint == "" {
@@ -229,10 +241,7 @@ func ServiceDefinitionDiscover(ctx context.Context, args *ServiceDefinitionDisco
 			hosts = append(hosts, host)
 		}
 	}
-	identity := &ServiceIdentity{Scopes: []string{}, Claim: "sub"}
-	if kind == ServiceDiscoveryOidc {
-		identity.Scopes = append(identity.Scopes, serviceOpenIdScope)
-	}
+	identity := &ServiceIdentity{Scopes: []string{serviceOpenIdScope}, Claim: "sub"}
 	offline := &ServiceOffline{Kind: ServiceOfflineImplicit}
 	if slices.Contains(metadata.ScopesSupported, serviceOfflineAccessScope) {
 		offline = &ServiceOffline{Kind: ServiceOfflineScope, Scope: serviceOfflineAccessScope}
