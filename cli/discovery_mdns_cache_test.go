@@ -79,6 +79,64 @@ func TestUrMdnsCacheGathersAndForgets(t *testing.T) {
 	}
 }
 
+func TestUrMdnsCacheUpdatesOnlyTheReceivingLink(t *testing.T) {
+	settings := defaultUrMdnsSettings()
+	lan := newUrMdnsCache(settings)
+	otherLink := newUrMdnsCache(settings)
+	now := time.Date(2026, time.November, 24, 12, 0, 0, 0, time.UTC)
+	first := urMdnsTestResponse(t, 120)
+	if !lan.take(first, now) || !otherLink.take(first, now) {
+		t.Fatal("the initial announcement did not reach both link caches")
+	}
+	now = now.Add(time.Second)
+	if lan.take(first, now) {
+		t.Fatal("an unchanged announcement reported a service change")
+	}
+	// The same instance advertises a different port and print path on this link.
+	update, err := parseUrMdnsMessage(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range update.answers {
+		record := &update.answers[i]
+		switch record.rrtype {
+		case urMdnsTypeSrv:
+			record.port = 8631
+		case urMdnsTypeTxt:
+			record.txt = []byte("\x08rp=photo")
+		}
+	}
+	packed := update.pack(9000)
+	if len(packed) != 1 {
+		t.Fatalf("updated announcement packed into %d packets", len(packed))
+	}
+	if !lan.take(packed[0], now) {
+		t.Fatal("the receiving link did not report the update")
+	}
+	check := func(cache *urMdnsCache, port uint16, txt string) {
+		t.Helper()
+		instances := cache.gathered([]string{"_ipp._tcp"}, now, nil)
+		if len(instances) != 1 || instances[0].Name != "Synthetic.Printer" ||
+			instances[0].Port != port || string(instances[0].Txt) != txt ||
+			!slices.Equal(instances[0].Addresses, []netip.Addr{netip.MustParseAddr("192.168.50.20")}) {
+			t.Fatalf("gathered %v, want one printer on port %d with TXT %q", instances, port, txt)
+		}
+	}
+	check(lan, 8631, "\x08rp=photo")
+	check(otherLink, 631, "\x06rp=ipp")
+	for i := range update.answers {
+		update.answers[i].ttl = 0
+	}
+	goodbye := update.pack(9000)
+	if len(goodbye) != 1 || !lan.take(goodbye[0], now) {
+		t.Fatal("the receiving link did not report the goodbye")
+	}
+	if instances := lan.gathered([]string{"_ipp._tcp"}, now, nil); len(instances) != 0 {
+		t.Fatalf("the receiving link kept %d instances after goodbye", len(instances))
+	}
+	check(otherLink, 631, "\x06rp=ipp")
+}
+
 func TestUrMdnsCacheListsKnownAnswersAndAsksWhatIsMissing(t *testing.T) {
 	cache := newUrMdnsCache(defaultUrMdnsSettings())
 	now := time.Date(2026, time.November, 24, 12, 0, 0, 0, time.UTC)

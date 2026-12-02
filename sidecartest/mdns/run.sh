@@ -5,13 +5,34 @@ umask 077
 
 profile=packets
 sandbox_timeout=140s
-if [[ ${1:-} == --reflector-poll ]]; then
-    profile=reflector-poll
-    sandbox_timeout=170s
-    shift
-fi
+source_pins=source-pins.txt
+checksums=SHA256SUMS
+test_sources=(cli/discovery_{packet,browse,multicast,reflector}_linux_test.go)
+case ${1:-} in
+    --reflector-poll)
+        profile=reflector-poll
+        sandbox_timeout=170s
+        shift
+        ;;
+    --watch-lifecycle | --watch-peer-loss | --watch-partition)
+        profile=${1#--}
+        sandbox_timeout=170s
+        if [[ $profile == watch-partition ]]; then
+            sandbox_timeout=240s
+        fi
+        source_pins=watch-source-pins.txt
+        checksums=watch.sha256
+        test_sources=(
+            cli/daemon_config_test.go
+            cli/discovery_watch_lifecycle_linux_test.go
+            cli/discovery_watch_dial_linux_test.go
+            sidecartest/s8_bridge_window_fixture.go
+        )
+        shift
+        ;;
+esac
 if [[ $# -gt 1 || ${1:-} == -* || $(id -u) == 0 ]]; then
-    echo 'usage from an ordinary user: sidecartest/mdns/run.sh [--reflector-poll] [workspace]' >&2
+    echo 'usage from an ordinary user: sidecartest/mdns/run.sh [--reflector-poll | --watch-lifecycle | --watch-peer-loss | --watch-partition] [workspace]' >&2
     exit 2
 fi
 
@@ -24,7 +45,11 @@ if [[ $scratch == /run || $scratch == /run/* ]]; then
     exit 2
 fi
 receipt=$(mktemp -d "$scratch/sidecar-mdns.XXXXXXXX")
-printf 'Packet evidence directory %s\n' "$receipt"
+if [[ $profile == watch-* ]]; then
+    printf 'Watch evidence directory %s\n' "$receipt"
+else
+    printf 'Packet evidence directory %s\n' "$receipt"
+fi
 
 require_pass() {
     local name=$1 file=$2
@@ -44,18 +69,20 @@ trap 'rm -rf -- "$inputs" "$source_tree"; rm -f -- "$receipt/cli.test"' EXIT
 mkdir "$inputs"
 (
     cd -- "$repo"
-    tar -cf - cli/discovery_{packet,browse,multicast,reflector}_linux_test.go sidecartest/mdns/{private.sh,source-pins.txt,SHA256SUMS}
+    tar -cf - "${test_sources[@]}" sidecartest/mdns/private.sh "sidecartest/mdns/$source_pins" "sidecartest/mdns/$checksums"
 ) | tar -xf - -C "$inputs"
 (
     cd -- "$inputs"
-    sha256sum -c sidecartest/mdns/SHA256SUMS
+    sha256sum -c "sidecartest/mdns/$checksums"
 )
-for name in lo mdns-lan mdns-peer ur-mdns; do
-    touch "$receipt/$name.pcap"
-done
+if [[ $profile != watch-* ]]; then
+    for name in lo mdns-lan mdns-peer ur-mdns; do
+        touch "$receipt/$name.pcap"
+    done
+fi
 touch "$receipt/namespaces.txt"
-cp -- "$inputs/sidecartest/mdns/source-pins.txt" "$receipt/source-pins.txt"
-cp -- "$inputs/sidecartest/mdns/SHA256SUMS" "$receipt/fixture.sha256"
+cp -- "$inputs/sidecartest/mdns/$source_pins" "$receipt/source-pins.txt"
+cp -- "$inputs/sidecartest/mdns/$checksums" "$receipt/fixture.sha256"
 
 materialize_sources() {
     local module commit checkout
@@ -72,9 +99,16 @@ if ! materialize_sources > "$receipt/source.log" 2>&1; then
     exit 1
 fi
 test -f "$source_tree/sidecar/cli/go.mod"
-for source in discovery_{packet,browse,multicast,reflector}_linux_test.go; do
-    test ! -e "$source_tree/sidecar/cli/$source"
-    install -m 0644 "$inputs/cli/$source" "$source_tree/sidecar/cli/"
+for source in "${test_sources[@]}"; do
+    if [[ $source == cli/daemon_config_test.go ]]; then
+        (
+            cd -- "$source_tree/sidecar"
+            sha256sum -c --status <<< 'bbcd520f2b1edbc89355d58b1d9d72186c7f8d77ee8f541d909ae76dc6989ce6  cli/daemon_config_test.go'
+        )
+    else
+        test ! -e "$source_tree/sidecar/$source"
+    fi
+    install -m 0644 "$inputs/$source" "$source_tree/sidecar/$source"
 done
 if ! (
     cd -- "$source_tree/sidecar/cli" &&
@@ -104,6 +138,20 @@ printf '%s\n' "$status" > "$receipt/sandbox.exit"
 cat "$receipt/test.log"
 if [[ $status -ne 0 ]]; then
     exit "$status"
+fi
+if [[ $profile == watch-* ]]; then
+    selector=TestLinuxDiscoveryWatchLifecycleOnPrivateTun
+    if [[ $profile == watch-peer-loss ]]; then
+        selector=TestLinuxDiscoveryWatchWithdrawsAfterPeerLoss
+    elif [[ $profile == watch-partition ]]; then
+        selector=TestLinuxDiscoveryWatchWithdrawsDuringPeerPartition
+    fi
+    require_pass "$selector" "$receipt/test.log"
+    (
+        cd -- "$receipt"
+        sha256sum namespaces.txt source-pins.txt fixture.sha256 decoder.log test.log > watch-evidence.sha256
+    )
+    exit 0
 fi
 require_pass TestLinuxDiscoveryProxyPacketsStayOnPrivateTun "$receipt/test.log"
 awk -v profile="$profile" '

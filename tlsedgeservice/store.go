@@ -107,6 +107,13 @@ type TlsConnectionRecord struct {
 	ByteCount int64
 	// The visitor's /24 or /48 under the day's key, 16 bytes (TlsVisitorKeys).
 	VisitorHash []byte
+	// For a connection a visitor's charge grant bound (§13.6, §13.7; owner decisions 812 and 813), tls-3's
+	// payer: the grant, the visitor's network, and the bytes that network paid for, both ways, from the bind
+	// until the binding ended, which a fallback to the listening network's lease ends early. Each zero for a
+	// connection the listening network paid for whole: grant_id and payer_network_id NULL, bound_byte_count 0.
+	GrantId        sidecar.Id
+	PayerNetworkId sidecar.Id
+	BoundByteCount int64
 }
 
 // What tlsedge keeps in Postgres. Called only from the engine's own loops and record batches, off
@@ -132,6 +139,13 @@ type TlsEdgeStore interface {
 // reading, CloseWrite sends StreamClose alone, and Reset sends StreamReset with its code, so a spent
 // lease resets with RST_QUOTA (§13.6). A Read or Write after a reset fails. Safe for concurrent use, as
 // a net.Conn is.
+//
+// A stream may also say who its listener is, which a charge bind needs (§13.7; charge_rpc.go), through
+// either of two methods it may have, read once as the connection is spliced: Ticket, as
+// sidecar.SocketEdgeStream's, whose listener_client_id names it, or RemoteAddr giving a *sidecar.SocketAddr
+// or *sidecar.StreamAddr. A stream with neither has no listener a bind could come from, so every bind on
+// its connection answers BAD_GRANT, the closed direction. Neither joins this interface, so a host's
+// stream needs neither to serve.
 type TlsEdgeStream interface {
 	io.Reader
 	io.Writer

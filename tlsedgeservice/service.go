@@ -14,7 +14,9 @@
 // the process on its own key for the day.
 //
 // The connection path itself, §13.5's steps in order, is conn.go's and splice.go's, with lease.go's
-// accounting and records.go's connection records; drain.go ends the engine.
+// accounting and records.go's connection records; drain.go ends the engine. A fourth loop, charge_revoke.go's,
+// reads api's chg- keys and the revocation marks of the grants bound here, for the front's charge binds
+// (charge_rpc.go, charge_payer.go; owner decisions 812 and 813).
 //
 // Every wait is on the host's clock, never a socket deadline or a sleep. Safe for concurrent use.
 
@@ -26,6 +28,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -72,6 +75,19 @@ type TlsEdgeService struct {
 	killsLoaded *sidecar.MonitorValue[bool]
 	// Rises as each connection ends, after it is counted.
 	connectionEndCount *sidecar.MonitorValue[uint64]
+	// Rises as each connection is spliced, once the indexes hold it: what a test waits on before it names the
+	// connection in a bind.
+	spliceAddCount *sidecar.MonitorValue[uint64]
+
+	// api's chg- keys as last loaded, nil until a load answers, and what loads them, nil for none
+	// (charge_revoke.go)
+	chargeKeys     atomic.Pointer[sidecar.TlsChargeGrantKeys]
+	chargeKeysLoad func() (*sidecar.TlsChargeGrantKeys, error)
+	// Wakes the charge loop for a revocation's key event or a resync.
+	chargeWake chan struct{}
+	// Rise at each finished key load, failed or not, and at each finished pass of the charge loop.
+	chargeKeyLoadCount *sidecar.MonitorValue[uint64]
+	chargePassCount    *sidecar.MonitorValue[uint64]
 
 	loopGroup       sync.WaitGroup
 	connectionGroup sync.WaitGroup
@@ -87,11 +103,32 @@ type TlsEdgeService struct {
 	liveConnections map[net.Conn]bool
 	// connections past their setup, by listening network
 	networkIdSplices map[sidecar.Id]map[*tlsEdgeConnection]bool
+	// the same, by the network that pays for each now: the listening one, or a visitor's from a charge bind, so a
+	// spent network's walk finds what it pays for (charge_payer.go)
+	payerNetworkIdSplices map[sidecar.Id]map[*tlsEdgeConnection]bool
+	// the same, by TlsEdgeOpen's connection id, which a charge bind names
+	connectionIdSplices map[sidecar.Id]*tlsEdgeConnection
+	// charge bindings pending or live, by grant, which a revocation ends
+	grantIdBindings map[sidecar.Id]map[*tlsChargeBinding]bool
+	// grants a {tcr_} event named whose marks the charge loop reads next, and a resync of every bound grant's
+	chargePendingGrantIds map[sidecar.Id]bool
+	chargeResyncPending   bool
+}
+
+// What a host may give the engine beyond NewTlsEdgeService's arguments, each optional, so a host that gives none
+// builds and serves as before. A nil field leaves its feature closed.
+type TlsEdgeDeps struct {
+	// api's chg- public keys, which charge binds verify grants under (§7.8, §13.7): the block's
+	// oauth-jwks-chg.json through sidecar.ParseTlsChargeGrantKeys (tls-signin-plan-chg-keys-at-tlsedge). Read at
+	// start and each ChargeKeysReloadInterval on the engine's goroutine, a failed read keeping the last keys. Nil:
+	// every bind answers BAD_GRANT, and readiness is unchanged.
+	ChargeKeys func() (*sidecar.TlsChargeGrantKeys, error)
 }
 
 // Starts the engine and its loops, which run until ctx ends or Close. host needs Redis, for the {tes_}
 // keys, and Metrics. A nil store or dialer is allowed and leaves the engine not ready: with no store it
-// loads nothing, and with no dialer nothing could be routed.
+// loads nothing, and with no dialer nothing could be routed. It takes no TlsEdgeDeps, so every charge bind
+// answers BAD_GRANT.
 func NewTlsEdgeService(
 	ctx context.Context,
 	host *sidecar.ServiceHost,
@@ -99,6 +136,21 @@ func NewTlsEdgeService(
 	dialer TlsEdgeDialer,
 	settings *TlsEdgeSettings,
 ) (*TlsEdgeService, error) {
+	return NewTlsEdgeServiceWithDeps(ctx, host, store, dialer, settings, nil)
+}
+
+// NewTlsEdgeService with deps, nil for none.
+func NewTlsEdgeServiceWithDeps(
+	ctx context.Context,
+	host *sidecar.ServiceHost,
+	store TlsEdgeStore,
+	dialer TlsEdgeDialer,
+	settings *TlsEdgeSettings,
+	deps *TlsEdgeDeps,
+) (*TlsEdgeService, error) {
+	if deps == nil {
+		deps = &TlsEdgeDeps{}
+	}
 	if host == nil || host.Redis == nil || host.Metrics == nil {
 		return nil, errors.New("tlsedge needs a host with Redis and Metrics")
 	}
@@ -142,18 +194,28 @@ func NewTlsEdgeService(
 		visitorKeyRefreshCount: sidecar.NewMonitorValue(uint64(0)),
 		killsLoaded:            sidecar.NewMonitorValue(false),
 		connectionEndCount:     sidecar.NewMonitorValue(uint64(0)),
+		spliceAddCount:         sidecar.NewMonitorValue(uint64(0)),
+		chargeKeysLoad:         deps.ChargeKeys,
+		chargeWake:             make(chan struct{}, 1),
+		chargeKeyLoadCount:     sidecar.NewMonitorValue(uint64(0)),
+		chargePassCount:        sidecar.NewMonitorValue(uint64(0)),
 		killPendingNetworkIds:  map[sidecar.Id]bool{},
 		liveListeners:          map[net.Listener]bool{},
 		liveConnections:        map[net.Conn]bool{},
 		networkIdSplices:       map[sidecar.Id]map[*tlsEdgeConnection]bool{},
+		payerNetworkIdSplices:  map[sidecar.Id]map[*tlsEdgeConnection]bool{},
+		connectionIdSplices:    map[sidecar.Id]*tlsEdgeConnection{},
+		grantIdBindings:        map[sidecar.Id]map[*tlsChargeBinding]bool{},
+		chargePendingGrantIds:  map[sidecar.Id]bool{},
 	}
 	self.leases = newTlsEdgeLeases(cancelCtx, host.Quota, usage, settings, clock, self.resetSpent)
-	self.loopGroup.Add(2)
+	self.loopGroup.Add(3)
 	go func() {
 		defer self.loopGroup.Done()
 		self.limits.run(cancelCtx)
 	}()
 	go self.runVisitorKeys()
+	go self.runCharges()
 	if store != nil {
 		self.loopGroup.Add(3)
 		go self.runNames()

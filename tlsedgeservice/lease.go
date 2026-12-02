@@ -1,13 +1,16 @@
 // §13.6's accounting (X11, owner decision 10): tlsedge spends §20.6 leases on meter tls for the listening
-// network. One lease serves every connection of a network in this process: the first connection asks
-// Quota.Lease, the rest share its answer, and the last to end closes it, which settles what was not
-// spent. A chunk's Spend is the lease's own atomic count, with no I/O, so it runs inline in the splice,
-// and each spent byte is added to the process's usage window, which leaves every 60 s under producer
-// tlsedge and once more on drain.
+// network, and for the visitor's network from a charge bind on (§13.7; owner decisions 812 and 813). One
+// lease serves every connection a network pays for in this process, as the listening network or as a
+// visitor: the first connection asks Quota.Lease, the rest share its answer, and the last to let go closes
+// it, which settles what was not spent. A chunk's Spend is the lease's own atomic count, with no I/O, so it
+// runs inline in the splice, and each spent byte is added to the process's usage window, which leaves every
+// 60 s under producer tlsedge and once more on drain.
 //
-// A network whose lease is refused or runs out is spent: a new connection gets internal_error, and every
-// open one is reset with RST_QUOTA (spent). The next connection after the last one ended asks again, so
-// a network that bought more comes back by itself.
+// A network whose lease is refused or runs out is spent: a new connection gets internal_error, a bind to it
+// answers BALANCE_EMPTY, and every open connection it pays for ends as resetSpent says (charge_payer.go):
+// RST_QUOTA for its own listeners' connections, and for the connections it pays for as a visitor the
+// grant's fallback. The next connection after the last one ended asks again, so a network that bought more
+// comes back by itself.
 //
 // With no Quota the host gave nothing to spend from, so every connection is refused, the closed
 // direction. Safe for concurrent use.
@@ -160,18 +163,26 @@ func (self *tlsEdgeLeases) Release(lease *tlsEdgeLease) {
 }
 
 // Spends a chunk's bytes before they move. False when the lease has run out: the chunk is not sent, and
-// every connection of the network resets with RST_QUOTA. No I/O.
+// every connection the network pays for ends as resetSpent ends it (charge_payer.go). No I/O.
 func (self *tlsEdgeLeases) Spend(lease *tlsEdgeLease, byteCount int) bool {
+	spent, firstOut := self.spend(lease, byteCount)
+	if firstOut {
+		self.spent(lease.networkId)
+	}
+	return spent
+}
+
+// Spend's accounting without its notice: whether the bytes were spent, and whether this call found the lease
+// run out first, when the caller calls the spent function once it holds no lock (a connection's payer lock is
+// held across a visitor lease's spend, and the notice takes it). No I/O.
+func (self *tlsEdgeLeases) spend(lease *tlsEdgeLease, byteCount int) (spent bool, firstOut bool) {
 	if lease.spent.Load() {
-		return false
+		return false, false
 	}
 	if !lease.lease.Spend(int64(byteCount)) {
-		if !lease.spent.Swap(true) {
-			self.spent(lease.networkId)
-		}
-		return false
+		return false, !lease.spent.Swap(true)
 	}
 	// only a closed batcher refuses, and then the engine is ending and nothing more is billed
 	self.usage.AddTransfer(connect.Id(lease.networkId), sidecar.QuotaMeterTls, int64(byteCount))
-	return true
+	return true, false
 }
