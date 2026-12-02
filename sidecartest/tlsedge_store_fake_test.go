@@ -61,6 +61,7 @@ func testTlsEdgeSuiteHooks(store *FakeTlsEdgeStore) *TlsEdgeStoreSuiteHooks {
 			}
 			return records, nil
 		},
+		RecordsKeepCharge: true,
 	}
 }
 
@@ -110,5 +111,31 @@ func TestFakeTlsEdgeStoreRestoreAndHeldNames(t *testing.T) {
 	}
 	if after.RestoreSerial == before.RestoreSerial || len(after.Entries) != len(before.Entries) {
 		t.Fatalf("restore serial %d to %d, entries %d to %d", before.RestoreSerial, after.RestoreSerial, len(before.Entries), len(after.Entries))
+	}
+}
+
+// The fake keeps a record's charge fields as written, and a caller that reuses its batch afterwards changes none of
+// them (tls-3; owner decisions 812 and 813).
+func TestFakeTlsEdgeStoreKeepsTheChargeFields(t *testing.T) {
+	store := NewFakeTlsEdgeStore(nil)
+	grantId := sidecar.NewId()
+	payerNetworkId := sidecar.NewId()
+	record := &tlsedgeservice.TlsConnectionRecord{
+		ConnectionId:   sidecar.NewId(),
+		NetworkId:      sidecar.NewId(),
+		Host:           "blog",
+		VisitorHash:    make([]byte, 16),
+		GrantId:        grantId,
+		PayerNetworkId: payerNetworkId,
+		BoundByteCount: 77,
+	}
+	if err := store.InsertConnectionRecords(context.Background(), []*tlsedgeservice.TlsConnectionRecord{record}); err != nil {
+		t.Fatal(err)
+	}
+	record.GrantId = sidecar.NewId()
+	record.BoundByteCount = 1
+	records := store.Records()
+	if len(records) != 1 || records[0].GrantId != grantId || records[0].PayerNetworkId != payerNetworkId || records[0].BoundByteCount != 77 {
+		t.Fatalf("the fake keeps %+v", records)
 	}
 }
