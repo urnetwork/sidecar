@@ -7,9 +7,12 @@
 //	         it with one load a flow. A port an entry marks shared, a second socket binding it on a narrower address, is
 //	         never held, whatever other entry names it, so the rule admits no flow to it. A set of an older generation
 //	         than the one in force is dropped; none, or an empty one, admits nothing by the listeners rule
-//	remove   a removal swaps the smaller set in first, then closes each removed port's listener flows by their tags,
-//	         enumerated per subject of the state in force without tracking flows (§17.8's order); an addition only
-//	         adds, so the hook never opens more than the host lists
+//	remove   a removal swaps the smaller set in first, then moves the policy's generation, no rule republished
+//	         (BridgeEgressPolicy.advanceGeneration), then closes each removed port's listener flows by their tags,
+//	         enumerated per subject of the state in force without tracking flows (§17.8's order). connect's fence
+//	         (D-BRIDGE-21) ends the flows decided below the moved generation, those alone, and decides one between its
+//	         dial and its first byte again, under the smaller set. An addition only adds and moves nothing, so the hook
+//	         never opens more than the host lists
 //	admit    rules 1 and 3 (bridge_egress_rules.go): after rule 0, and only where the subject's dial rows and DESIGN's
 //	         allow-all do not already admit, which keep today's verdicts, rule 3's 127.0.0.1 among them, a flow whose
 //	         source's listener rows cover its protocol and port, the port in the listed set, is admitted by the
@@ -148,15 +151,16 @@ func bridgeListenerRuleId(protocolNumber uint32, port uint16) [4]byte {
 	return [4]byte{BridgeRuleListener, byte(protocolNumber), byte(port >> 8), byte(port)}
 }
 
-// Swaps ports in as the listed set under generation (the file's comment), then closes the listener flows of each port
-// the set in force held and this one does not. Refuses a set of an older generation than the one in force, which
-// stays, and a port the listeners rule never admits, which changes nothing. ports is not kept.
+// Swaps ports in as the listed set under generation (the file's comment), then, at a newer generation of the policy's,
+// closes the listener flows of each port the set in force held and this one does not. Refuses a set of an older
+// generation than the one in force, which stays, and a port the listeners rule never admits, which changes nothing.
+// ports is not kept.
 func (self *Bridge) SetListedPorts(ports []BridgeListedPort, generation uint64) error {
 	next, err := newBridgeListedSet(ports, generation)
 	if err != nil {
 		return err
 	}
-	var removed []BridgeListedPort
+	var closeTags []uint64
 	err = func() error {
 		self.operationLock.Lock()
 		defer self.operationLock.Unlock()
@@ -164,24 +168,21 @@ func (self *Bridge) SetListedPorts(ports []BridgeListedPort, generation uint64) 
 		if previous != nil && generation < previous.generation {
 			return fmt.Errorf("%w: generation %d below the set in force's %d", ErrBridgeListedRefused, generation, previous.generation)
 		}
-		testHookBarrier("bridge_listeners.swap.before", "")
-		self.policy.listed.Store(next)
-		testHookBarrier("bridge_listeners.swap.after", "")
-		removed = previous.removedBy(next)
+		closeTags = self.swapListedWithLock(previous, next)
 		return nil
 	}()
 	if err != nil {
 		return err
 	}
-	self.closeListenerFlows(removed)
+	self.closeListenerFlows(closeTags)
 	return nil
 }
 
-// Takes ports out of the set in force at once, under its generation, then closes their listener flows, those alone
-// (§26.6's When: a socket that closed or a port a narrower socket now shares, before the next publish). A port the set
-// does not hold changes nothing.
+// Takes ports out of the set in force at once, under its generation, then, at a newer generation of the policy's,
+// closes their listener flows, those alone (§26.6's When: a socket that closed or a port a narrower socket now shares,
+// before the next publish). A port the set does not hold changes nothing.
 func (self *Bridge) RemoveListedPorts(ports []BridgeListedPort) error {
-	var removed []BridgeListedPort
+	var closeTags []uint64
 	func() {
 		self.operationLock.Lock()
 		defer self.operationLock.Unlock()
@@ -195,12 +196,9 @@ func (self *Bridge) RemoveListedPorts(ports []BridgeListedPort) error {
 		if len(next.ports) == len(previous.ports) {
 			return
 		}
-		testHookBarrier("bridge_listeners.swap.before", "")
-		self.policy.listed.Store(next)
-		testHookBarrier("bridge_listeners.swap.after", "")
-		removed = previous.removedBy(next)
+		closeTags = self.swapListedWithLock(previous, next)
 	}()
-	self.closeListenerFlows(removed)
+	self.closeListenerFlows(closeTags)
 	return nil
 }
 
@@ -213,22 +211,37 @@ func (self *Bridge) ListedPorts() ([]BridgeListedPort, uint64) {
 	return slices.Clone(set.ports), set.generation
 }
 
-// Ends every listener flow to the ports, on every NAT the hook is installed on, the set having been swapped first: each
-// subject of the state in force's tag for each port, and its forwarding key's where it has one. Outside every lock.
-func (self *Bridge) closeListenerFlows(ports []BridgeListedPort) {
-	if len(ports) == 0 {
-		return
+// Swaps next in for previous, the set in force, and, where next drops a port, moves the policy's generation past the
+// swap. Returns the tags to close at it: for each port dropped, the listener tag of each subject of the state at the
+// moved generation, and its forwarding key's where it has one; none for a set that only adds, which moves nothing.
+// Under the operation lock, as a publish is, so no other set or state comes between the swap and the move: a set listing
+// the port again there would have its flows decided below the move, and the closes would end them.
+func (self *Bridge) swapListedWithLock(previous *bridgeListedSet, next *bridgeListedSet) []uint64 {
+	testHookBarrier("bridge_listeners.swap.before", "")
+	self.policy.listed.Store(next)
+	testHookBarrier("bridge_listeners.swap.after", "")
+	dropped := previous.removedBy(next)
+	if len(dropped) == 0 {
+		return nil
 	}
-	state := self.policy.state.Load()
+	state := self.policy.advanceGeneration()
 	tags := []uint64{}
 	for _, subject := range state.subjectBySidecarId {
-		for _, port := range ports {
+		for _, port := range dropped {
 			ruleId := bridgeListenerRuleId(port.Protocol, port.Port)
 			tags = append(tags, BridgeRuleTag(subject.sidecarId, ruleId[:]))
 			if subject.hasForward {
 				tags = append(tags, BridgeForwardRuleTag(subject.sidecarId, subject.forwardDelegationId, ruleId[:]))
 			}
 		}
+	}
+	return tags
+}
+
+// Ends the flows of swapListedWithLock's tags on every NAT the hook is installed on. Outside every lock.
+func (self *Bridge) closeListenerFlows(tags []uint64) {
+	if len(tags) == 0 {
+		return
 	}
 	testHookBarrier("bridge_listeners.close.before", "")
 	for _, closer := range self.closers.Get() {
