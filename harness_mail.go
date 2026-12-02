@@ -23,8 +23,7 @@
 //	             person has not looked at stays unread
 //	sign-in      a sign-in message's snippet and text are withheld in the result (harness_mail_signin.go), its sender,
 //	             subject and time kept with any repeat of its code or link masked, unless the person's sign_in_mail is
-//	             allow, whatever the run's model, until CTXH's renderer withholds per call by the call's model's label:
-//	             the closed reading
+//	             allow, whatever the run's model (QD-1630)
 //	records      each result's details carry its mail_reference, the mailbox (a read's, the mailbox or the group repo its
 //	             message is in), the messages and the call's start and max_chars and whether sign-in mail was withheld,
 //	             which the recorder keeps in place of the text (HarnessMailReference, harness_mail_reference.go)

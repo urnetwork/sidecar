@@ -215,9 +215,9 @@ var supportFileTypeNames = map[uint32]string{
 }
 
 // What the scan matches beyond Sidecar.SecretMatcher's: the credentials a host holds for compute (DESIGN §16.6's secrets
-// row: gateway and service tokens, connections' tokens and calendar links' secrets) and every sign-in code or link the
-// mail component withheld (§23.4). Their owners register them as they land (CONTRACTS C-41); until then a host gives
-// none, and the matcher's own patterns still hold.
+// row: gateway and service tokens, connections' tokens and calendar links' secrets). Their owners register them as they
+// land (CONTRACTS C-41); until then a host gives none, and the matcher's own patterns still hold. Sign-in mail's codes
+// and links are not among them: no model reads one unless the person allows it (QD-1630).
 type SupportSecretSource interface {
 	// Each value to refuse, raw; a caller zeroes nothing it is given.
 	SupportSecrets() [][]byte

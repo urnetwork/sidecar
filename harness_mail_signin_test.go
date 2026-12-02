@@ -6,10 +6,9 @@ package sidecar
 // corpus of senders' shapes (testdata/calendar/signin/corpus.json), codes and reset, magic and verification links
 // classed, a click-tracking link in a message whose subject asks for one among them, and ordinary links, a sign-in page
 // that carries no secret among them, not; the withholding's stand-in naming the sender's domain, with the code or link
-// masked wherever the sender, subject, header, attachment or invitation it keeps repeats it; local models and A1 and A2
-// TEEs getting sign-in mail and AP and none not unless the person allows it; a code a run's later text repeats masked
-// however it is spaced; the Harness's tools withholding by the switch, an event's source with them, and a re-render
-// withholding as the call did.
+// masked wherever the sender, subject, header, attachment or invitation it keeps repeats it, a code however it is spaced;
+// one switch for every model (QD-1630), withhold unless the person allows it; the Harness's tools withholding by it, an
+// event's source with them, and a re-render withholding as the call did.
 // Synthetic values only.
 
 import (
@@ -80,7 +79,7 @@ func TestMailSignInSubjectAsks(t *testing.T) {
 		MailSignInWithhold(asked) != "a sign-in link from docs.example (withheld)" {
 		t.Errorf("a tracked link in a message that asks: %+v", asked)
 	}
-	if masked, any := newMailSignInMasker(asked).Mask("it was " + link); !any || strings.Contains(masked, "upn=") {
+	if masked, any := newMailSignInMasker(asked).mask("it was " + link); !any || strings.Contains(masked, "upn=") {
 		t.Errorf("a repeat of it: %q", masked)
 	}
 	if plain := MailSignInClassify("Docs <team@docs.example>", "What is new in Docs", "Open "+link+".", ""); plain.Class != MailSignInNone {
@@ -88,14 +87,17 @@ func TestMailSignInSubjectAsks(t *testing.T) {
 	}
 }
 
-// For AP and none, unless the person allows it, the snippet and text become the stand-in naming the sender's domain.
-func TestMailSignInWithheldForApAndNone(t *testing.T) {
-	signIn := MailSignInClassify("Service <no-reply@login.service.example>", "Your code", "Your code is 482913.", "")
-	for _, label := range []ComputeLabel{ComputeLabelAp, ComputeLabelNone, ComputeLabel("unknown")} {
-		if MailSignInModelGets(label, HarnessSignInMailWithhold) {
-			t.Errorf("%s gets sign-in mail by default", label)
+// For every model, unless the person allows it, the snippet and text become the stand-in naming the sender's domain:
+// the tools read the switch alone, never the run's model, and only allow lets sign-in mail go.
+func TestMailSignInWithheldFromEveryModel(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	for mode, withholds := range map[HarnessSignInMail]bool{HarnessSignInMailWithhold: true, "": true, "sometimes": true, HarnessSignInMailAllow: false} {
+		mail.tools.signInMail = func(ctx context.Context) HarnessSignInMail { return mode }
+		if mail.tools.withholds(context.Background()) != withholds {
+			t.Errorf("sign_in_mail %q withholds %v", mode, !withholds)
 		}
 	}
+	signIn := MailSignInClassify("Service <no-reply@login.service.example>", "Your code", "Your code is 482913.", "")
 	if standIn := MailSignInWithhold(signIn); standIn != "a sign-in code from login.service.example (withheld)" {
 		t.Errorf("the stand-in %q", standIn)
 	}
@@ -108,47 +110,39 @@ func TestMailSignInWithheldForApAndNone(t *testing.T) {
 	}
 }
 
-// A local model and an A1 or A2 TEE get sign-in mail whatever the switch.
-func TestMailSignInShownToLocalAndA1(t *testing.T) {
-	for _, label := range []ComputeLabel{ComputeLabelLocal, ComputeLabelA1, ComputeLabelA2} {
-		if !MailSignInModelGets(label, HarnessSignInMailWithhold) {
-			t.Errorf("%s does not get sign-in mail", label)
+// A sign-in message's code and link are masked wherever what the withholding keeps of that message repeats them: a code
+// however its characters are spaced or punctuated, in either case, a link whole, without its scheme or as HTML writes
+// it; a number that holds the code's digits is another number, and ordinary text stands.
+func TestMailSignInMaskInItsMessage(t *testing.T) {
+	code := newMailSignInMasker(MailSignInClassify("no-reply@login.service.example", "Code", "Your code is 482913.", ""))
+	for _, repeat := range []string{"482913", "482 913", "482-913", "4 8 2 9 1 3", "**482**-**913**", "code482913is", "(482913)"} {
+		if masked, any := code.mask("it says " + repeat + "."); !any || strings.Contains(masked, "482") || !strings.Contains(masked, mailSignInMask) {
+			t.Errorf("the code as %q: %q", repeat, masked)
 		}
 	}
-}
-
-// A code a local model repeated is masked in the run's later text before it reaches a model that may not read it.
-func TestMailSignInMaskRepeats(t *testing.T) {
-	masker := &MailSignInMasker{}
-	masker.Add(MailSignInClassify("no-reply@login.service.example", "Code", "Your code is 482913.", ""))
-	masker.Add(MailSignInClassify("hello@shop.example", "Reset", "https://shop.example/account/password/reset?token=abc", ""))
-	answer := "Your code is 482913 and the reset link is https://shop.example/account/password/reset?token=abc."
-	masked, any := masker.Mask(answer)
-	if !any || strings.Contains(masked, "482913") || strings.Contains(masked, "token=abc") {
-		t.Errorf("masked %q", masked)
-	}
-	if plain, any := masker.Mask("Nothing to mask."); any || plain != "Nothing to mask." {
-		t.Errorf("masked ordinary text %q", plain)
-	}
-	// however the code is spaced or punctuated, and the link without its scheme or as HTML writes it
-	masker.Add(MailSignInClassify("hello@app.example", "Sign in", "https://app.example/magic?u=7&token=zz9", ""))
-	for _, repeat := range []string{"482 913", "482-913", "4 8 2 9 1 3", "**482**-**913**", "code482913is", "(482913)",
-		"shop.example/account/password/reset?token=abc", "https://app.example/magic?u=7&amp;token=zz9", "app.example/magic?u=7&token=zz9"} {
-		if masked, any := masker.Mask("it says " + repeat + "."); !any || masked != "it says "+mailSignInMask+"." &&
-			masked != "it says code"+mailSignInMask+"is." && masked != "it says ("+mailSignInMask+")." && !strings.Contains(masked, mailSignInMask) {
-			t.Errorf("a repeat as %q: %q", repeat, masked)
-		}
-	}
-	// another number that holds the code's digits is another number
 	for _, other := range []string{"1482913", "4829130"} {
-		if masked, any := masker.Mask("order " + other); any {
+		if masked, any := code.mask("order " + other); any {
 			t.Errorf("%s masked as %q", other, masked)
 		}
 	}
+	if plain, any := code.mask("Nothing to mask."); any || plain != "Nothing to mask." {
+		t.Errorf("masked ordinary text %q", plain)
+	}
+	link := newMailSignInMasker(MailSignInClassify("hello@app.example", "Sign in", "https://app.example/magic?u=7&token=zz9", ""))
+	for _, repeat := range []string{"https://app.example/magic?u=7&token=zz9", "app.example/magic?u=7&token=zz9",
+		"https://app.example/magic?u=7&amp;token=zz9"} {
+		if masked, any := link.mask("it says " + repeat + "."); !any || masked != "it says "+mailSignInMask+"." {
+			t.Errorf("the link as %q: %q", repeat, masked)
+		}
+	}
 	// a code of letters and digits, in either case
-	masker.Add(MailSignInClassify("noreply@games.example", "", "Your one-time code: QX7F2K9", ""))
-	if masked, any := masker.Mask("use qx7f2k9"); !any || masked != "use "+mailSignInMask {
+	mixed := newMailSignInMasker(MailSignInClassify("noreply@games.example", "", "Your one-time code: QX7F2K9", ""))
+	if masked, any := mixed.mask("use qx7f2k9"); !any || masked != "use "+mailSignInMask {
 		t.Errorf("a code in lowercase: %q", masked)
+	}
+	// one message's masker holds nothing of another's
+	if masked, any := code.mask("use qx7f2k9 at app.example/magic?u=7&token=zz9"); any {
+		t.Errorf("another message's code or link masked: %q", masked)
 	}
 }
 
@@ -196,12 +190,9 @@ func TestMailSignInKeepsNoRepeat(t *testing.T) {
 	}
 }
 
-// The person's switch, allow, lets sign-in mail go wherever the run's model goes: the Harness's tools then withhold
-// nothing, and by default they withhold.
+// The person's switch, allow, lets sign-in mail go to every model: the Harness's tools then withhold nothing, and by
+// default they withhold.
 func TestMailSignInAllowSwitch(t *testing.T) {
-	if !MailSignInModelGets(ComputeLabelNone, HarnessSignInMailAllow) || !MailSignInModelGets(ComputeLabelAp, HarnessSignInMailAllow) {
-		t.Error("allow does not let sign-in mail go")
-	}
 	for _, allow := range []bool{false, true} {
 		mail := newTestHarnessMail(t, nil)
 		if allow {
