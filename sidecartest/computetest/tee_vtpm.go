@@ -10,7 +10,7 @@
 //	SVSM      SvsmReport: the SVSM's own SEV-SNP report, at VMPL 0, of the launch the vTPM runs in, its REPORT_DATA
 //	          SHA-512(nonce ‖ the manifest), as the SVSM's attestation protocol answers for one service
 //	AK        an ECC P-256 restricted signing key, from the seed, which signs quotes
-//	PCRs      the SHA-256 bank's 24, each from zeros: ExtendPcr by a digest as it stands, ExtendPcrEvent by an event's
+//	PCRs      the SHA-256 bank's, VtpmPcrCount of them, each from zeros: ExtendPcr by a digest as it stands, ExtendPcrEvent by an event's
 //	          data, its SHA-256 the digest
 //	quote     Quote: TPMS_ATTEST of the PCRs asked, the caller's nonce as its qualifying data, and the AK's signature
 //	          over it (TPMT_SIGNATURE, ECDSA over SHA-256), with the PCRs' values
@@ -43,9 +43,8 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// The SHA-256 bank's PCRs, the firmware version a quote names, and TPM 2.0's credential labels: identifiers.
+// The firmware version a quote names, and TPM 2.0's credential labels: identifiers.
 const (
-	fakeVtpmPcrCount                 = 24
 	fakeVtpmFirmwareVersion          = 1
 	fakeVtpmCredentialIdentityLabel  = "IDENTITY"
 	fakeVtpmCredentialStorageLabel   = "STORAGE"
@@ -81,7 +80,7 @@ type FakeVtpm struct {
 	createdAt time.Time
 
 	stateLock sync.Mutex
-	pcrs      [fakeVtpmPcrCount][sha256.Size]byte
+	pcrs      [][sha256.Size]byte
 }
 
 // One PCR's value, as a quote's evidence carries it beside the quote.
@@ -181,6 +180,7 @@ func (self *FakeTeeEvidence) NewVtpm(args *FakeVtpmArgs) (*FakeVtpm, error) {
 		akKey:     akKey,
 		akPublic:  fakeVtpmPublic(akTemplate, akX, akY),
 		createdAt: self.clock.Now(),
+		pcrs:      make([][sha256.Size]byte, self.settings.VtpmPcrCount),
 	}, nil
 }
 
@@ -205,11 +205,11 @@ func (self *FakeVtpm) AttestationName() ([]byte, error) {
 
 // Extends PCR index by digest as it stands: PCR = SHA-256(PCR ‖ digest).
 func (self *FakeVtpm) ExtendPcr(index uint, digest [sha256.Size]byte) error {
-	if fakeVtpmPcrCount <= index {
-		return fmt.Errorf("%w: PCR %d", ErrFakeTeeInvalid, index)
-	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if uint(len(self.pcrs)) <= index {
+		return fmt.Errorf("%w: PCR %d", ErrFakeTeeInvalid, index)
+	}
 	self.pcrs[index] = sha256.Sum256(append(slices.Clone(self.pcrs[index][:]), digest[:]...))
 	return nil
 }
@@ -221,11 +221,11 @@ func (self *FakeVtpm) ExtendPcrEvent(index uint, eventData []byte) error {
 
 // PCR index's value.
 func (self *FakeVtpm) Pcr(index uint) ([sha256.Size]byte, error) {
-	if fakeVtpmPcrCount <= index {
-		return [sha256.Size]byte{}, fmt.Errorf("%w: PCR %d", ErrFakeTeeInvalid, index)
-	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if uint(len(self.pcrs)) <= index {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: PCR %d", ErrFakeTeeInvalid, index)
+	}
 	return self.pcrs[index], nil
 }
 
