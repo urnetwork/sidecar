@@ -12,6 +12,20 @@
     {"from": "Store <orders@store.example>", "subject": "Order 123456 shipped", "text": "Your order number 123456 is on its way: https://store.example/orders/123456/track", "class": "none"},
     {"from": "Friend <ana@mail.example>", "subject": "Lunch?", "text": "Lunch on Friday at 12:30? The place is https://maps.example/place/garden-room", "class": "none"},
     {"from": "Events <tickets@events.example>", "subject": "Your ticket", "text": "Seat 14, gate 3. Your tickets: https://events.example/tickets/view?id=77", "class": "none"},
-    {"from": "List <list@club.example>", "subject": "Confirm unsubscribe", "text": "Confirm here: https://club.example/unsubscribe/confirm?u=9", "class": "none"}
+    {"from": "List <list@club.example>", "subject": "Confirm unsubscribe", "text": "Confirm here: https://club.example/unsubscribe/confirm?u=9", "class": "none"},
+    {"from": "Docs <team@docs.example>", "subject": "Verify your email", "text": "Verify: https://docs.example/verify-email?t=3hG9sQ", "class": "link"},
+    {"from": "Shop <hello@shop.example>", "subject": "Choose a new password", "text": "https://shop.example/password-reset/9f8e7d6c5b4a", "class": "link"},
+    {"from": "App <noreply@app.example>", "subject": "Finish signing up", "text": "https://app.example/users/confirmEmail?oobCode=Zk3", "class": "link"},
+    {"from": "Bot <noreply@bot.example>", "subject": "Your sign-in link", "text": "https://bot.example/#access_token=eyJhbGciOiJub25lIn0", "class": "link"},
+    {"from": "Code <noreply@git.example>", "subject": "Reset your password", "text": "https://git.example/password_reset/AKq3xT19zz", "class": "link"},
+    {"from": "Desk <noreply@desk.example>", "subject": "Sign in", "text": "https://click.desk.example/login?next=https%3A%2F%2Fdesk.example%2Fmagic%3Ftoken%3Dq1w2e3", "class": "link"},
+    {"from": "Pay <noreply@pay.example>", "subject": "Your code is 771 204", "text": "Enter it to confirm the payment.", "class": "code"},
+    {"from": "Games <noreply@games.example>", "subject": "Verification", "text": "Your one-time code: QX7F2K9", "class": "code"},
+    {"from": "Store <orders@store.example>", "subject": "Your receipt", "text": "Thanks for your order. Log in any time at https://store.example/login or https://store.example/login?utm_source=receipt&utm_medium=email", "class": "none"},
+    {"from": "Store <orders@store.example>", "subject": "Invoice", "text": "View it: https://store.example/login?next=/invoices/7", "class": "none"},
+    {"from": "Blog <letters@blog.example>", "subject": "How to reset a router", "text": "https://blog.example/2026/12/how-to-reset-your-home-router", "class": "none"},
+    {"from": "Help <help@help.example>", "subject": "Forgotten passwords", "text": "Anyone can start at https://help.example/forgot-password", "class": "none"},
+    {"from": "Desk <noreply@desk.example>", "subject": "Ticket 4821 updated", "text": "https://desk.example/tickets/482155", "class": "none"},
+    {"from": "List <list@club.example>", "subject": "News", "text": "Change what you get: https://club.example/preferences/confirm?email=1&token=abc", "class": "none"}
   ]
 }

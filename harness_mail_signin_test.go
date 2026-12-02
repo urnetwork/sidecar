@@ -4,9 +4,11 @@ package sidecar
 
 // MAILCAL-M13-09: sign-in mail withheld (DESIGN-COMPUTE §23.4, §23.5; Q-MAILCAL-15): the classifier on a synthetic
 // corpus of senders' shapes (testdata/calendar/signin/corpus.json), codes and reset, magic and verification links
-// classed and ordinary links not; the withholding's stand-in naming the sender's domain; local models and A1 and A2
-// TEEs getting sign-in mail and AP and none not unless the person allows it; a code a run's later text repeats masked;
-// the Harness's tools withholding by the switch, and a re-render withholding as the call did. Synthetic values only.
+// classed and ordinary links, a sign-in page that carries no secret among them, not; the withholding's stand-in naming
+// the sender's domain, with the code or link masked wherever the sender, subject, header, attachment or invitation it
+// keeps repeats it; local models and A1 and A2 TEEs getting sign-in mail and AP and none not unless the person allows
+// it; a code a run's later text repeats masked however it is spaced; the Harness's tools withholding by the switch, and
+// a re-render withholding as the call did. Synthetic values only.
 
 import (
 	"context"
@@ -14,6 +16,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One message of the corpus and its class.
@@ -100,6 +104,70 @@ func TestMailSignInMaskRepeats(t *testing.T) {
 	if plain, any := masker.Mask("Nothing to mask."); any || plain != "Nothing to mask." {
 		t.Errorf("masked ordinary text %q", plain)
 	}
+	// however the code is spaced or punctuated, and the link without its scheme or as HTML writes it
+	masker.Add(MailSignInClassify("hello@app.example", "Sign in", "https://app.example/magic?u=7&token=zz9", ""))
+	for _, repeat := range []string{"482 913", "482-913", "4 8 2 9 1 3", "**482**-**913**", "code482913is", "(482913)",
+		"shop.example/account/password/reset?token=abc", "https://app.example/magic?u=7&amp;token=zz9", "app.example/magic?u=7&token=zz9"} {
+		if masked, any := masker.Mask("it says " + repeat + "."); !any || masked != "it says "+mailSignInMask+"." &&
+			masked != "it says code"+mailSignInMask+"is." && masked != "it says ("+mailSignInMask+")." && !strings.Contains(masked, mailSignInMask) {
+			t.Errorf("a repeat as %q: %q", repeat, masked)
+		}
+	}
+	// another number that holds the code's digits is another number
+	for _, other := range []string{"1482913", "4829130"} {
+		if masked, any := masker.Mask("order " + other); any {
+			t.Errorf("%s masked as %q", other, masked)
+		}
+	}
+	// a code of letters and digits, in either case
+	masker.Add(MailSignInClassify("noreply@games.example", "", "Your one-time code: QX7F2K9", ""))
+	if masked, any := masker.Mask("use qx7f2k9"); !any || masked != "use "+mailSignInMask {
+		t.Errorf("a code in lowercase: %q", masked)
+	}
+}
+
+// What a withheld message keeps, its sender, subject and time, its header fields, attachments' names and an
+// invitation's words, repeats no code or link: a subject that is the code's itself is masked.
+func TestMailSignInKeepsNoRepeat(t *testing.T) {
+	const link = "https://shop.example/reset?token=s3cr3t"
+	entry := &protocol.IndexEntry{From: "482-913 <no-reply@login.service.example>", Subject: "482-913 is your code", Snippet: "Use 482913.",
+		OneTimeCode: "482913", Time: 7, Attachments: []*protocol.MailAttachment{{Name: "code-482913.txt", Type: "text/plain", Size: 3}}}
+	signIn := MailSignInClassify(entry.GetFrom(), entry.GetSubject(), "Use 482913 or "+link+" to sign in.", entry.GetOneTimeCode())
+	if signIn.Class != MailSignInCode || len(signIn.Codes) != 1 || len(signIn.Links) != 1 {
+		t.Fatalf("the class %+v", signIn)
+	}
+	read := &HarnessMailRead{
+		MailReadResult: &MailReadResult{Entry: entry, Text: "Use 482913.", Headers: []*MailReadHeader{
+			{Name: "Subject", Value: "482-913 is your code"}, {Name: "X-Link", Value: link}},
+			Attachments: []*MailReadAttachment{{Name: "code-482913.txt", ByteCount: 3}}},
+		Body: "Use 482913 or " + link + " to sign in.", Window: "Use 482913", TotalChars: 60, NextStart: 10,
+		Invitation: &CalendarInvitation{Events: []*CalendarInvitationEvent{{Title: "Code 482 913", Location: link, Organizer: "482913"}}},
+	}
+	before, err := json.Marshal(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withheldEntry, withheld := MailSignInWithholdEntry(entry, signIn), MailSignInWithholdRead(read, signIn)
+	kept, err := json.Marshal([]any{withheldEntry, withheld})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"482913", "482-913", "482 913", "s3cr3t"} {
+		if strings.Contains(string(kept), secret) {
+			t.Errorf("%q kept: %s", secret, kept)
+		}
+	}
+	if withheldEntry.GetSubject() != mailSignInMask+" is your code" || withheldEntry.GetTime() != 7 ||
+		!strings.Contains(withheldEntry.GetFrom(), "no-reply@login.service.example") ||
+		withheldEntry.GetSnippet() != "a sign-in code from login.service.example (withheld)" ||
+		withheld.Window != withheldEntry.GetSnippet() || withheld.TotalChars != 0 || withheld.NextStart != 0 ||
+		withheld.Headers[0].Value != mailSignInMask+" is your code" || withheld.Invitation.Events[0].Title != "Code "+mailSignInMask {
+		t.Errorf("kept %s", kept)
+	}
+	// the read and its entry themselves are not changed
+	if after, err := json.Marshal(read); err != nil || string(after) != string(before) {
+		t.Errorf("the read changed: %s", after)
+	}
 }
 
 // The person's switch, allow, lets sign-in mail go wherever the run's model goes: the Harness's tools then withhold
@@ -113,13 +181,14 @@ func TestMailSignInAllowSwitch(t *testing.T) {
 		if allow {
 			mail.tools.signInMail = func(ctx context.Context) HarnessSignInMail { return HarnessSignInMailAllow }
 		}
-		mail.deposit(testMailIngestMessage("Your verification code", "Your verification code is 482913."))
+		mail.deposit(testMailIngestMessage("482913 is your verification code", "Your verification code is 482913."))
 		run := newTestHarnessMailRun()
-		listed := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`))))
-		read := testHarnessMailRead(t, mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+listed.Messages[0].Id+`"}`))))
-		withheld := !strings.Contains(read.Text, "482913") && !strings.Contains(listed.Messages[0].Snippet, "482913")
-		if withheld == allow || read.SignIn != string(MailSignInCode) {
-			t.Errorf("allow %v: listed %q, read %q", allow, listed.Messages[0].Snippet, read.Text)
+		listed := mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))
+		id := testHarnessMailListed(t, listed).Messages[0].Id
+		read := mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+id+`"}`)))
+		withheld := !strings.Contains(read.Text, "482913") && !strings.Contains(listed.Text, "482913")
+		if withheld == allow || testHarnessMailRead(t, read).SignIn != string(MailSignInCode) {
+			t.Errorf("allow %v: listed %s, read %s", allow, listed.Text, read.Text)
 		}
 	}
 }

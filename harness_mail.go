@@ -9,28 +9,30 @@
 //	             snippet, attachment count, seen, flagged and spam marks, labels, trust and TLS label. A run's pages end
 //	             at the summary cap (MailSummaryMaxCount, §23.4's skill.mail_summary_max): once it has listed that many
 //	             messages, a page lists no more and names no next cursor, so the cap holds whatever the model does
-//	mail_read    mail_read(id, start?, max_chars?): MailClient.ReadForAgent's header fields, its body's window from start
-//	             (MailReadChunkMaxCharacterCount at most, 16,000 characters), the total and where to read on,
+//	mail_read    mail_read(id or hit, start?, max_chars?): a message by the id mail_list names, or by a mail document's
+//	             search hit of this run's own search, standing alone (DESIGN §16.10's open row), which opens only the
+//	             message the hit names in the repo it names; MailClient.ReadForAgent's header fields, its body's window
+//	             from start (MailReadChunkMaxCharacterCount at most, 16,000 characters), the total and where to read on,
 //	             attachments by name, type and size, never their bytes, and an invitation's events parsed; at most
-//	             MailRunReadMaxCount reads a run. The read's text leaves out the message's flags, which change, so the
-//	             call re-renders exactly from the mailbox while the message stands (§23.11)
+//	             MailRunReadMaxCount reads a run. The read's text leaves out the message's flags and the person's spam
+//	             verdict, which change, so the call re-renders exactly from the mailbox while the message stands (§23.11)
 //	taint        a page or message holding outside mail taints the run, write-ahead, fsynced, before any of it is
 //	             returned, and its JSON goes between the untrusted-data markers; member mail (D-MAIL-8) does not
 //	seen         no read sets a flag, and no tool marks, files or deletes mail (Q-MAILCAL-3, Q-MAILCAL-4): mail the
 //	             person has not looked at stays unread
-//	sign-in      a sign-in message's snippet and text are withheld in the result (harness_mail_signin.go) unless the
-//	             person's sign_in_mail is allow, whatever the run's model, until CTXH's renderer withholds per call by
-//	             the call's model's label: the closed reading
-//	records      each result's details carry its mail_reference, the mailbox, the messages and the call's start and
-//	             max_chars and whether sign-in mail was withheld, which the recorder keeps in place of the text
-//	             (HarnessMailReference, harness_mail_reference.go)
+//	sign-in      a sign-in message's snippet and text are withheld in the result (harness_mail_signin.go), its sender,
+//	             subject and time kept with any repeat of its code or link masked, unless the person's sign_in_mail is
+//	             allow, whatever the run's model, until CTXH's renderer withholds per call by the call's model's label:
+//	             the closed reading
+//	records      each result's details carry its mail_reference, the mailbox (a read's, the mailbox or the group repo its
+//	             message is in), the messages and the call's start and max_chars and whether sign-in mail was withheld,
+//	             which the recorder keeps in place of the text (HarnessMailReference, harness_mail_reference.go)
 //	reads        HarnessMailRunReads: the messages a run listed or read, by id, which calendar_add's source names
-//	             (calendar_tool_write.go); each is read again from the mailbox when asked, so nothing of a message's
-//	             text is kept in memory
+//	             (calendar_tool_write.go), MCP's reads among them (NoteRead); each is read again from the mailbox when
+//	             asked, so nothing of a message's text is kept in memory
 //
-// A mail_read by a search hit is MCP's alone today: the Harness takes an id. The per-run state is kept for at most
-// MailRunStateMaxCount runs, the oldest dropped first; a dropped run's reads then answer as none, so a source it cited
-// is refused (invalid_source), the closed reading. Safe for concurrent use.
+// The per-run state is kept for at most MailRunStateMaxCount runs, the oldest dropped first; a dropped run's reads then
+// answer as none, so a source it cited is refused (invalid_source), the closed reading. Safe for concurrent use.
 
 package sidecar
 
@@ -59,7 +61,7 @@ const harnessMailComponentName = "harness-mail"
 // The tools' descriptions, fixed by the build.
 const (
 	harnessMailListDescription = "Lists the member's mail newest first, or one address's: each message's id, sender, subject, snippet, flags and label. unread leaves out what is marked read. Outside mail comes back marked untrusted, and listing it taints the run. Reading mail never marks it read."
-	harnessMailReadDescription = "Reads one message by the id mail_list names: its header fields, a window of its text from start, at most max_chars characters, with total_chars and next_start to read on, its attachments by name and size, and an invitation's events. Outside mail comes back marked untrusted, and reading it taints the run. Reading mail never marks it read."
+	harnessMailReadDescription = "Reads one message by the id mail_list names, or the message a search hit names by its hit id: its header fields, a window of its text from start, at most max_chars characters, with total_chars and next_start to read on, its attachments by name and size, and an invitation's events. Outside mail comes back marked untrusted, and reading it taints the run. Reading mail never marks it read."
 )
 
 // The tools' schemas.
@@ -69,8 +71,9 @@ var (
 		`"unread":{"type":"boolean","description":"Leaves out the messages marked read."},` +
 		`"cursor":{"type":"string","description":"An earlier page's next_cursor."}},` +
 		`"additionalProperties":false}`)
-	harnessMailReadSchema = []byte(`{"type":"object","required":["id"],"properties":{` +
+	harnessMailReadSchema = []byte(`{"type":"object","properties":{` +
 		`"id":{"type":"string","description":"A message's id as mail_list names it, <yyyymm>/<message id>."},` +
+		`"hit":{"type":"string","description":"A mail document's search hit, its hit_id, in place of id."},` +
 		`"start":{"type":"integer","minimum":0,"description":"The character to read from; omitted, 0."},` +
 		`"max_chars":{"type":"integer","minimum":1,"description":"How many characters to read; omitted, 16000."}},` +
 		`"additionalProperties":false}`)
@@ -78,7 +81,7 @@ var (
 
 var (
 	// Arguments that do not hold to the tool's schema; the text names none of them.
-	errHarnessMailArgs = errors.New("mail: the arguments do not hold to the tool's schema: id is <yyyymm>/<message id> as mail_list names it")
+	errHarnessMailArgs = errors.New("mail: the arguments do not hold to the tool's schema: id is <yyyymm>/<message id> as mail_list names it, or a hit stands in its place")
 	// The run read its MailRunReadMaxCount messages.
 	errHarnessMailReadsSpent = errors.New("mail: this run has read the most messages a run reads")
 	// The network's mail is not ready on this device.
@@ -114,17 +117,22 @@ type HarnessMailTools struct {
 
 // One run's mail: how many messages it listed and read, and each message it listed or read by id.
 type harnessMailRun struct {
+	// one page at a time, held across its read, so calls side by side list no more than the cap between them
+	listLock sync.Mutex
+
 	listed int
 	reads  int
 	// id as mail_list names it, to whether the run read its whole text (else its list entry alone)
 	messages map[string]bool
 }
 
-// One call as the tools see it: its run, and the run's taint, write-ahead.
+// One call as the tools see it: its run, the run's taint, write-ahead, and the hits its own searches gave.
 type HarnessMailEnv struct {
 	RunId Id
 	// Taints the run, fsynced before it returns. Required.
 	Taint func(ctx context.Context) error
+	// The mail document a hit id of the run's own search names; nil opens none.
+	OpenHit func(hitId string) (*SearchHitRef, error)
 }
 
 // The tools over args.
@@ -229,9 +237,10 @@ type harnessMailListOut struct {
 	CapReached bool `json:"cap_reached,omitempty"`
 }
 
-// mail_read's arguments.
+// mail_read's arguments: a message's id, or a search hit standing for it.
 type harnessMailReadIn struct {
-	Id       string `json:"id"`
+	Id       string `json:"id,omitempty"`
+	Hit      string `json:"hit,omitempty"`
 	Start    int    `json:"start,omitempty"`
 	MaxChars int    `json:"max_chars,omitempty"`
 }
@@ -264,7 +273,6 @@ type harnessMailReadOut struct {
 	FromHtml        bool                        `json:"from_html,omitempty"`
 	Attachments     []*harnessMailAttachmentOut `json:"attachments"`
 	AttachmentCount int                         `json:"attachment_count"`
-	Spam            bool                        `json:"spam"`
 	Trust           string                      `json:"trust"`
 	TlsLabel        string                      `json:"tls_label"`
 	Invitation      *CalendarInvitation         `json:"invitation,omitempty"`
@@ -335,6 +343,13 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	if err != nil {
 		return nil, errHarnessMailUnavailable
 	}
+	listLock := func() *sync.Mutex {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return &self.runWithLock(env.RunId).listLock
+	}()
+	listLock.Lock()
+	defer listLock.Unlock()
 	remaining := func() int {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -380,15 +395,15 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 	}
 	withholds := self.withholds(ctx)
 	for _, entry := range entries {
-		listed := harnessMailListedOf(entry)
 		signIn := MailSignInClassify(entry.Entry.GetFrom(), entry.Entry.GetSubject(), entry.Entry.GetSnippet(), entry.Entry.GetOneTimeCode())
-		if signIn.Class != MailSignInNone {
-			listed.SignIn = string(signIn.Class)
-			if withholds {
-				listed.Snippet = MailSignInWithhold(signIn)
-				reference.SignInWithheld = true
-			}
+		if signIn.Class != MailSignInNone && withholds {
+			withheld := *entry
+			withheld.Entry = MailSignInWithholdEntry(entry.Entry, signIn)
+			entry = &withheld
+			reference.SignInWithheld = true
 		}
+		listed := harnessMailListedOf(entry)
+		listed.SignIn = string(signIn.Class)
 		out.Messages = append(out.Messages, listed)
 		reference.MessageIds = append(reference.MessageIds, listed.Id)
 	}
@@ -398,9 +413,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 		state := self.runWithLock(env.RunId)
 		state.listed += len(out.Messages)
 		for _, listed := range out.Messages {
-			if _, read := state.messages[listed.Id]; !read {
-				state.messages[listed.Id] = false
-			}
+			state.note(listed.Id, false)
 		}
 		return max(0, self.settings.MailSummaryMaxCount) <= state.listed
 	}()
@@ -469,9 +482,9 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	if err := harnessToolArgs(raw, in); err != nil || in.Start < 0 || in.MaxChars < 0 {
 		return nil, errHarnessMailArgs
 	}
-	month, messageId, err := harnessMailParseId(in.Id)
+	month, messageId, hitRepoId, err := harnessMailReadOf(env, in)
 	if err != nil {
-		return nil, errHarnessMailArgs
+		return nil, err
 	}
 	maxChars := in.MaxChars
 	if maxChars == 0 || self.settings.MailReadChunkMaxCharacterCount < maxChars {
@@ -498,20 +511,48 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	if err != nil {
 		return nil, err
 	}
+	if hitRepoId != nil && out.Repo != hitRepoId.String() {
+		// the member's mail holds the id in another repo than the hit names: nothing of it is shown
+		return nil, errHarnessHitUnknown
+	}
 	if untrusted {
 		// taint before data: fsynced before any of the message is returned
 		if err := env.Taint(ctx); err != nil {
 			return nil, err
 		}
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.runWithLock(env.RunId).messages[out.Id] = true
-	}()
-	reference := &harnessMailReferenceOut{RepoId: self.mailboxHex(), MessageIds: []string{out.Id}, Start: in.Start, MaxChars: maxChars,
+	self.NoteRead(env.RunId, out.Id, true)
+	// the repo the message is in, the mailbox's or a group's
+	repoHex := self.mailboxHex()
+	if repoId, err := ParseId(out.Repo); err == nil {
+		repoHex = hex.EncodeToString(repoId[:])
+	}
+	reference := &harnessMailReferenceOut{RepoId: repoHex, MessageIds: []string{out.Id}, Start: in.Start, MaxChars: maxChars,
 		SignInWithheld: withheld}
 	return harnessMailResult(out, untrusted, &harnessMailDetails{Kind: HarnessToolMailRead, MailReference: reference})
+}
+
+// The message a mail_read names, by id or by hit: its month and id, and for a hit the repo the hit names.
+func harnessMailReadOf(env *HarnessMailEnv, in *harnessMailReadIn) (MailYearMonth, Id, *Id, error) {
+	if in.Hit == "" {
+		month, messageId, err := harnessMailParseId(in.Id)
+		return month, messageId, nil, err
+	}
+	if in.Id != "" {
+		return 0, Id{}, nil, errHarnessHitAlone
+	}
+	if env.OpenHit == nil {
+		return 0, Id{}, nil, errHarnessHitUnknown
+	}
+	ref, err := env.OpenHit(in.Hit)
+	if err != nil {
+		return 0, Id{}, nil, err
+	}
+	month, messageId, ok := ParseMailMessagePath(ref.Path)
+	if !ok || ref.RefName != "" {
+		return 0, Id{}, nil, errHarnessHitKind
+	}
+	return month, messageId, &ref.RepoId, nil
 }
 
 // One message read and rendered as mail_read gives it, sign-in mail withheld where withhold says: the result, whether
@@ -525,6 +566,11 @@ func (self *HarnessMailTools) renderAs(ctx context.Context, client *MailClient, 
 		return nil, false, false, err
 	}
 	untrusted := read.Trust != MailTrustMember || MailEntryUntrusted(read.Entry)
+	withheld := false
+	signIn := MailSignInClassify(read.Entry.GetFrom(), read.Entry.GetSubject(), read.Body, read.Entry.GetOneTimeCode())
+	if signIn.Class != MailSignInNone && withhold(ctx) {
+		read, withheld = MailSignInWithholdRead(read, signIn), true
+	}
 	out := &harnessMailReadOut{
 		Id:               month.String() + "/" + messageId.String(),
 		Repo:             read.RepoId.String(),
@@ -537,11 +583,11 @@ func (self *HarnessMailTools) renderAs(ctx context.Context, client *MailClient, 
 		FromHtml:         read.FromHtml,
 		Attachments:      []*harnessMailAttachmentOut{},
 		AttachmentCount:  read.AttachmentCount,
-		Spam:             read.Spam,
 		Trust:            string(MailTrustMember),
 		TlsLabel:         read.Label,
 		Invitation:       read.Invitation,
 		InvitationUnread: read.InvitationUnread,
+		SignIn:           string(signIn.Class),
 	}
 	if untrusted {
 		out.Trust = string(MailTrustUntrusted)
@@ -555,16 +601,6 @@ func (self *HarnessMailTools) renderAs(ctx context.Context, client *MailClient, 
 		if attachment != nil {
 			out.Attachments = append(out.Attachments, &harnessMailAttachmentOut{Name: attachment.Name, Type: attachment.Type,
 				ByteCount: attachment.ByteCount})
-		}
-	}
-	withheld := false
-	signIn := MailSignInClassify(read.Entry.GetFrom(), read.Entry.GetSubject(), read.Body, read.Entry.GetOneTimeCode())
-	if signIn.Class != MailSignInNone {
-		out.SignIn = string(signIn.Class)
-		if withhold(ctx) {
-			out.Text = MailSignInWithhold(signIn)
-			out.Start, out.TotalChars, out.NextStart = 0, 0, 0
-			withheld = true
 		}
 	}
 	return out, untrusted, withheld, nil
@@ -607,6 +643,19 @@ func harnessMailParseId(text string) (MailYearMonth, Id, error) {
 		return 0, Id{}, errHarnessMailArgs
 	}
 	return month, messageId, nil
+}
+
+// Keeps a message the run listed, or whole where it read its text.
+func (self *harnessMailRun) note(messageId string, whole bool) {
+	self.messages[messageId] = self.messages[messageId] || whole
+}
+
+// Keeps a message runId listed, or read whole, by its id as mail_list names it, for an event's source: the tools' own
+// calls, and MCP's, whose sessions' runs read mail through its tools.
+func (self *HarnessMailTools) NoteRead(runId Id, messageId string, whole bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.runWithLock(runId).note(messageId, whole)
 }
 
 // HarnessMailRunReads: a message runId listed or read, by id, read again from the mailbox for an event's source; false
@@ -653,6 +702,8 @@ type harnessMailTool struct {
 	description string
 	schema      []byte
 	tools       func() (*HarnessMailTools, error)
+	// what the run's hits are opened through
+	network harnessDesignNetwork
 }
 
 // The component of the Sidecar harness runs on; off on a Harness no Sidecar hosts.
@@ -682,7 +733,8 @@ func newHarnessMailReadTool(harness *Harness) (HarnessTool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &harnessMailTool{name: HarnessToolMailRead, description: harnessMailReadDescription, schema: harnessMailReadSchema, tools: tools}, nil
+	return &harnessMailTool{name: HarnessToolMailRead, description: harnessMailReadDescription, schema: harnessMailReadSchema, tools: tools,
+		network: harness.network}, nil
 }
 
 // See HarnessTool.
@@ -726,6 +778,11 @@ func (self *harnessMailTool) Execute(ctx context.Context, callId string, args []
 	}}
 	if self.name == HarnessToolMailList {
 		return tools.List(ctx, env, args)
+	}
+	if self.network != nil {
+		env.OpenHit = func(hitId string) (*SearchHitRef, error) {
+			return harnessHitOfKind(self.network, call, hitId, IndexDocMail)
+		}
 	}
 	return tools.Read(ctx, env, args)
 }

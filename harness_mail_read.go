@@ -4,8 +4,9 @@
 // R-MAILCAL-2, D-MAILCAL-1, Q-MAILCAL-14; MAILCAL-M13-08): MailClient.ReadForAgent, a method this file adds so
 // mail_read.go stays as it is, over MailClient.Read's message and one bounded walk of its parts:
 //
-//	body         the first text/plain part, decoded; else the first text/html part rendered to text by §22's extractor
-//	             (FetchExtract), which loads nothing remote, runs no script and leaves out what a page hides
+//	body         the first text/plain part, decoded, where it holds any text; else the first text/html part rendered to
+//	             text by §22's extractor (FetchExtract), which loads nothing remote, runs no script and leaves out what a
+//	             page hides
 //	window       from start, max_chars characters, with the total and where to read on (next_start), as web_fetch's
 //	             text is read; max_chars 0 reads to the end
 //	attachments  by name, type and size, never their bytes (MailClient.Read's)
@@ -187,7 +188,7 @@ func (self *MailClient) ReadForAgent(ctx context.Context, args *HarnessMailReadA
 	walked := harnessMailWalk(raw, parse, calendar.InvitationMaxByteCount)
 	agent := &HarnessMailRead{MailReadResult: read}
 	switch {
-	case walked.plain != nil:
+	case 0 < len(bytes.TrimSpace(walked.plain)) || (walked.plain != nil && walked.html == nil):
 		agent.Body = mailCleanText(walked.plain, len(walked.plain))
 	case walked.html != nil:
 		page, err := FetchExtract(walked.html, "text/html", "", args.Fetch)

@@ -20,9 +20,11 @@
 //	         fields, never its bytes, each string the sender's words fenced (Q-MAILCAL-14)
 //	sign-in  a message the mail component reads as sign-in mail, a one-time code or a sign-in, reset, verification or
 //	         magic link (sidecar.MailSignInClassify), is listed and read withheld, its snippet and text "a sign-in code
-//	         from <domain> (withheld)", unless the person's sign_in_mail is allow, since the daemon cannot see which
-//	         model reads a result (DESIGN-COMPUTE §23.4, Q-MAILCAL-15; MAILCAL-M13-09); a network that reads no models
-//	         key withholds
+//	         from <domain> (withheld)", its sender, subject and time kept with any repeat of the code or link masked,
+//	         unless the person's sign_in_mail is allow, since the daemon cannot see which model reads a result
+//	         (DESIGN-COMPUTE §23.4, Q-MAILCAL-15; MAILCAL-M13-09); a network that reads no models key withholds
+//	reads    each message a call lists or reads is kept for its run (HarnessMailTools.NoteRead), so a calendar write
+//	         may name it as an event's source (DESIGN-COMPUTE §23.8; MAILCAL-M13-08)
 //	trust    outside mail is untrusted (MailEntryUntrusted, MailReadResult.Trust): a page or a message holding any taints
 //	         the call's run, write-ahead and fsynced, before any of it is put in the result, the call failing when the
 //	         taint fails (D-MCP-16), and every string its sender wrote, header values, from, subject, snippet, its
@@ -296,6 +298,28 @@ func (self *mcpSidecarNetwork) McpSignInMail(ctx context.Context) sidecar.Harnes
 		return sidecar.HarnessSignInMailWithhold
 	}
 	return read.Key.SignInMailMode()
+}
+
+// A network that keeps the messages a run listed or read, for a calendar write's sources: the hosted Sidecar.
+type mcpMailReadsNetwork interface {
+	McpNoteMailRead(runId sidecar.Id, messageId string, whole bool)
+}
+
+// The hosted Sidecar's: its Harness mail tools', which its calendar tools read a source by; none where it has none.
+func (self *mcpSidecarNetwork) McpNoteMailRead(runId sidecar.Id, messageId string, whole bool) {
+	if tools, err := self.Sidecar.HarnessMailTools(); err == nil {
+		tools.NoteRead(runId, messageId, whole)
+	}
+}
+
+// Keeps a message the call's run listed, or read whole (the file header's reads row).
+func mcpMailNoteRead(call *McpCall, messageId string, whole bool) {
+	if call == nil || call.RunId == (sidecar.Id{}) {
+		return
+	}
+	if network, ok := call.Network.(mcpMailReadsNetwork); ok {
+		network.McpNoteMailRead(call.RunId, messageId, whole)
+	}
 }
 
 // Whether a call withholds sign-in mail (the file header's sign-in row): true unless its network reads allow.
@@ -627,14 +651,13 @@ func mcpMailPage(ctx context.Context, call *McpCall, page *sidecar.MailListPage,
 	out := &mcpMailListOut{Messages: []*mcpMailMessageOut{}, Unreadable: page.Unreadable}
 	withholds := mcpMailWithholds(ctx, call)
 	for _, entry := range entries {
-		message := mcpMailMessageOf(entry, result)
 		signIn := sidecar.MailSignInClassify(entry.Entry.GetFrom(), entry.Entry.GetSubject(), entry.Entry.GetSnippet(), entry.Entry.GetOneTimeCode())
-		if signIn.Class != sidecar.MailSignInNone {
-			message.SignIn = string(signIn.Class)
-			if withholds {
-				message.Snippet = sidecar.MailSignInWithhold(signIn)
-			}
+		shown := *entry
+		if signIn.Class != sidecar.MailSignInNone && withholds {
+			shown.Entry = sidecar.MailSignInWithholdEntry(entry.Entry, signIn)
 		}
+		message := mcpMailMessageOf(&shown, result)
+		message.SignIn = string(signIn.Class)
 		out.Messages = append(out.Messages, message)
 	}
 	if page.Next != nil {
@@ -658,6 +681,9 @@ func mcpMailPage(ctx context.Context, call *McpCall, page *sidecar.MailListPage,
 		last := entries[keep-1].Entry
 		lastId, _ := sidecar.IdFromBytes(last.GetId())
 		out.NextCursor = mcpMailCursorText(&sidecar.MailListCursor{Time: last.GetTime(), Id: lastId})
+	}
+	for _, message := range out.Messages {
+		mcpMailNoteRead(call, message.Id, false)
 	}
 	return out, nil
 }
@@ -725,24 +751,14 @@ func mcpMailRead(ctx context.Context, call *McpCall, client McpMailClient, month
 // header's window row).
 func mcpMailReadWindow(ctx context.Context, call *McpCall, client McpMailClient, month sidecar.MailYearMonth, messageId sidecar.Id,
 	repoId *sidecar.Id, mismatch error, start int, maxChars int, result *McpResult) (*mcpMailReadOut, error) {
-	var read *sidecar.MailReadResult
-	var agent *sidecar.HarnessMailRead
-	var err error
-	if reader, ok := client.(mcpMailAgentReader); ok {
-		agent, err = reader.ReadForAgent(mcpMailReadContext(ctx, call), &sidecar.HarnessMailReadArgs{Month: month, Id: messageId,
-			Start: start, MaxChars: maxChars})
-		if agent != nil {
-			read = agent.MailReadResult
-		}
-	} else {
-		read, err = client.Read(mcpMailReadContext(ctx, call), &sidecar.MailReadArgs{Month: month, Id: messageId})
-	}
+	agent, err := mcpMailAgentRead(mcpMailReadContext(ctx, call), client, month, messageId, start, maxChars)
 	if err != nil {
 		return nil, mcpMailReadError(err)
 	}
-	if read == nil || read.Entry == nil {
+	if agent == nil || agent.MailReadResult == nil || agent.Entry == nil {
 		return nil, errMcpMailAbsent
 	}
+	read := agent.MailReadResult
 	if repoId != nil && read.RepoId != *repoId {
 		// the member's mail holds the id in another repo than the one named: nothing of it is shown
 		return nil, mismatch
@@ -761,18 +777,10 @@ func mcpMailReadWindow(ctx context.Context, call *McpCall, client McpMailClient,
 	} else {
 		result.Member()
 	}
-	body := read.Text
-	text, total, next := mcpMailWindow(body, start, maxChars)
-	if agent != nil {
-		body, text, total, next = agent.Body, agent.Window, agent.TotalChars, agent.NextStart
-	}
-	signIn := sidecar.MailSignInClassify(read.Entry.GetFrom(), read.Entry.GetSubject(), body, read.Entry.GetOneTimeCode())
-	signInClass := ""
-	if signIn.Class != sidecar.MailSignInNone {
-		signInClass = string(signIn.Class)
-		if mcpMailWithholds(ctx, call) {
-			text, total, next = sidecar.MailSignInWithhold(signIn), 0, 0
-		}
+	signIn := sidecar.MailSignInClassify(read.Entry.GetFrom(), read.Entry.GetSubject(), agent.Body, read.Entry.GetOneTimeCode())
+	if signIn.Class != sidecar.MailSignInNone && mcpMailWithholds(ctx, call) {
+		agent = sidecar.MailSignInWithholdRead(agent, signIn)
+		read = agent.MailReadResult
 	}
 	out := &mcpMailReadOut{
 		Id:              mcpMailIdText(month, messageId),
@@ -780,11 +788,12 @@ func mcpMailReadWindow(ctx context.Context, call *McpCall, client McpMailClient,
 		Address:         words(read.Entry.GetAddress()),
 		TimeMillis:      read.Entry.GetTime(),
 		Headers:         []*mcpMailHeaderOut{},
-		Text:            words(text),
-		Start:           min(max(0, start), total),
-		TotalChars:      total,
-		NextStart:       next,
-		SignIn:          signInClass,
+		Text:            words(agent.Window),
+		Start:           agent.Start,
+		TotalChars:      agent.TotalChars,
+		NextStart:       agent.NextStart,
+		FromHtml:        agent.FromHtml,
+		SignIn:          string(signIn.Class),
 		Attachments:     []*mcpMailAttachmentOut{},
 		AttachmentCount: read.AttachmentCount,
 		Spam:            read.Spam,
@@ -812,25 +821,40 @@ func mcpMailReadWindow(ctx context.Context, call *McpCall, client McpMailClient,
 			Link: attachment.Link,
 		})
 	}
-	if agent != nil {
-		out.FromHtml, out.InvitationUnread = agent.FromHtml, agent.InvitationUnread
-		if invitation := agent.Invitation; invitation != nil {
-			out.Invitation = &mcpMailInvitationOut{Method: words(invitation.Method), Events: []*mcpMailInvitationEventOut{}}
-			for _, event := range invitation.Events {
-				shown := &mcpMailInvitationEventOut{
-					Title: words(event.Title), Start: event.Start.Format(time.RFC3339), End: event.End.Format(time.RFC3339),
-					Zone: words(event.Zone), AllDay: event.AllDay, Location: words(event.Location), Recurrence: event.Recurrence,
-					Organizer: words(event.Organizer), AttendeeCount: event.AttendeeCount, Status: words(event.Status),
-				}
-				if !event.Occurrence.IsZero() {
-					shown.Occurrence = event.Occurrence.Format(time.RFC3339)
-				}
-				out.Invitation.Events = append(out.Invitation.Events, shown)
+	out.InvitationUnread = agent.InvitationUnread
+	if invitation := agent.Invitation; invitation != nil {
+		out.Invitation = &mcpMailInvitationOut{Method: words(invitation.Method), Events: []*mcpMailInvitationEventOut{}}
+		for _, event := range invitation.Events {
+			shown := &mcpMailInvitationEventOut{
+				Title: words(event.Title), Start: event.Start.Format(time.RFC3339), End: event.End.Format(time.RFC3339),
+				Zone: words(event.Zone), AllDay: event.AllDay, Location: words(event.Location), Recurrence: event.Recurrence,
+				Organizer: words(event.Organizer), AttendeeCount: event.AttendeeCount, Status: words(event.Status),
 			}
+			if !event.Occurrence.IsZero() {
+				shown.Occurrence = event.Occurrence.Format(time.RFC3339)
+			}
+			out.Invitation.Events = append(out.Invitation.Events, shown)
 		}
 	}
 	McpMeter(ctx, int64(read.Entry.GetSize()))
+	mcpMailNoteRead(call, out.Id, true)
 	return out, nil
+}
+
+// A message as an agent reads it, its text's window from start: the client's own reading where it has one, else Read's
+// text windowed here.
+func mcpMailAgentRead(ctx context.Context, client McpMailClient, month sidecar.MailYearMonth, messageId sidecar.Id, start int, maxChars int) (*sidecar.HarnessMailRead, error) {
+	if reader, ok := client.(mcpMailAgentReader); ok {
+		return reader.ReadForAgent(ctx, &sidecar.HarnessMailReadArgs{Month: month, Id: messageId, Start: start, MaxChars: maxChars})
+	}
+	read, err := client.Read(ctx, &sidecar.MailReadArgs{Month: month, Id: messageId})
+	if err != nil || read == nil {
+		return nil, err
+	}
+	agent := &sidecar.HarnessMailRead{MailReadResult: read, Body: read.Text}
+	agent.Window, agent.TotalChars, agent.NextStart = mcpMailWindow(read.Text, start, maxChars)
+	agent.Start = min(max(0, start), agent.TotalChars)
+	return agent, nil
 }
 
 // What a send answered, as mail_send's data: its status by its recipients' outcomes.

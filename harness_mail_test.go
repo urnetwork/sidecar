@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -218,6 +219,47 @@ func TestHarnessMailReadHtmlOnly(t *testing.T) {
 	}
 }
 
+// A message whose text part holds nothing reads as its HTML part's text.
+func TestHarnessMailReadEmptyTextPart(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testHarnessMailMultipart("Empty text", "Content-Type: text/plain\r\n\r\n  \r\n",
+		"Content-Type: text/html; charset=utf-8\r\n\r\n<p>The words are here.</p>"))
+	run := newTestHarnessMailRun()
+	id := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))).Messages[0].Id
+	read := testHarnessMailRead(t, mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+id+`"}`))))
+	if !read.FromHtml || !strings.Contains(read.Text, "The words are here.") {
+		t.Fatalf("the message's text: %+v", read)
+	}
+}
+
+// Attachments are listed by name, type and size alone: neither a listing nor a read holds a byte of one, a text one's
+// and an HTML one's among them.
+func TestHarnessMailAttachmentsListedOnly(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testHarnessMailMultipart("Files", "Content-Type: text/plain\r\n\r\nThree files.",
+		"Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\n\r\n%PDF-attached-bytes",
+		"Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"b.txt\"\r\n\r\nattached text bytes",
+		"Content-Type: text/html\r\nContent-Disposition: attachment; filename=\"c.html\"\r\n\r\n<p>attached html bytes</p>"))
+	run := newTestHarnessMailRun()
+	listed := mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))
+	message := testHarnessMailListed(t, listed).Messages[0]
+	result := mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+message.Id+`"}`)))
+	read := testHarnessMailRead(t, result)
+	for _, text := range []string{listed.Text, result.Text, string(listed.Details), string(result.Details)} {
+		if strings.Contains(text, "attached-bytes") || strings.Contains(text, "attached text bytes") || strings.Contains(text, "attached html bytes") {
+			t.Errorf("an attachment's bytes reached the result: %s", text)
+		}
+	}
+	if message.AttachmentCount != 3 || read.AttachmentCount != 3 || len(read.Attachments) != 3 || !strings.Contains(read.Text, "Three files.") {
+		t.Fatalf("listed %d, read %d: %+v", message.AttachmentCount, read.AttachmentCount, read.Attachments)
+	}
+	for i, name := range []string{"a.pdf", "b.txt", "c.html"} {
+		if read.Attachments[i].Name != name || read.Attachments[i].ByteCount == 0 || read.Attachments[i].Type == "" {
+			t.Errorf("attachment %d: %+v", i, read.Attachments[i])
+		}
+	}
+}
+
 // An invitation's text/calendar part comes back as its events' fields, never its bytes; another attachment is listed by
 // name and size alone.
 func TestHarnessMailInvitationParsed(t *testing.T) {
@@ -274,6 +316,147 @@ func TestHarnessMailSummaryCap(t *testing.T) {
 	}
 }
 
+// Pages asked for side by side list no more than the cap between them.
+func TestHarnessMailSummaryCapSideBySide(t *testing.T) {
+	settings := DefaultCalendarSettings()
+	settings.MailSummaryMaxCount = 2
+	mail := newTestHarnessMail(t, settings)
+	mail.deposit(testMailIngestMessage("One", "1."), testMailIngestMessage("Two", "2."), testMailIngestMessage("Three", "3."))
+	run := newTestHarnessMailRun()
+	run.env.Taint = func(ctx context.Context) error { return nil }
+	counts := make(chan int, 4)
+	for range cap(counts) {
+		go func() {
+			result, err := mail.tools.List(context.Background(), run.env, []byte(`{}`))
+			if err != nil {
+				counts <- -1
+				return
+			}
+			counts <- strings.Count(result.Text, `"subject"`)
+		}()
+	}
+	total := 0
+	for range cap(counts) {
+		count := <-counts
+		if count < 0 {
+			t.Fatal("a page failed")
+		}
+		total += count
+	}
+	if total != 2 {
+		t.Errorf("%d messages listed of a cap of 2", total)
+	}
+}
+
+// A run reads at most its reads, whatever it reads, and another run has its own.
+func TestHarnessMailReadsPerRun(t *testing.T) {
+	settings := DefaultCalendarSettings()
+	settings.MailRunReadMaxCount = 3
+	mail := newTestHarnessMail(t, settings)
+	mail.deposit(testMailIngestMessage("One", "1."))
+	run := newTestHarnessMailRun()
+	id := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))).Messages[0].Id
+	read := func(run *testHarnessMailRun, id string) error {
+		_, err := mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+id+`"}`))
+		return err
+	}
+	for i := range 2 {
+		if err := read(run, id); err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+	}
+	// one that finds no message counts too
+	if err := read(run, "202612/"+NewId().String()); err == nil || errors.Is(err, errHarnessMailReadsSpent) {
+		t.Fatalf("a message not there: %v", err)
+	}
+	if err := read(run, id); !errors.Is(err, errHarnessMailReadsSpent) {
+		t.Fatalf("a read past the run's: %v", err)
+	}
+	if err := read(newTestHarnessMailRun(), id); err != nil {
+		t.Errorf("another run's read: %v", err)
+	}
+}
+
+// A mail document's search hit of the run's own search stands for an id, alone, and opens only the message it names in
+// the repo it names; any other hit opens nothing.
+func TestHarnessMailReadByHit(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testMailIngestMessage("Found", "The words a search found."))
+	run := newTestHarnessMailRun()
+	id := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))).Messages[0].Id
+	month, messageId, err := harnessMailParseId(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits := map[string]*SearchHitRef{
+		"mail":      {RepoId: mail.mailboxId, Path: MailMessagePath(month, messageId), DocKind: int(IndexDocMail)},
+		"elsewhere": {RepoId: NewId(), Path: MailMessagePath(month, messageId), DocKind: int(IndexDocMail)},
+		"no mail":   {RepoId: mail.mailboxId, Path: "plan.md", DocKind: int(IndexDocMail)},
+		"a ref's":   {RepoId: mail.mailboxId, Path: MailMessagePath(month, messageId), RefName: "draft", DocKind: int(IndexDocMail)},
+	}
+	read := func(args string) (*HarnessToolResult, error) {
+		return mail.tools.Read(context.Background(), run.env, []byte(args))
+	}
+	if _, err := read(`{"hit":"mail"}`); !errors.Is(err, errHarnessHitUnknown) {
+		t.Errorf("a run that opens no hits: %v", err)
+	}
+	run.env.OpenHit = func(hitId string) (*SearchHitRef, error) {
+		if ref := hits[hitId]; ref != nil {
+			return ref, nil
+		}
+		return nil, errHarnessHitUnknown
+	}
+	result, err := read(`{"hit":"mail"}`)
+	if err != nil || !strings.Contains(testHarnessMailRead(t, result).Text, "The words a search found.") {
+		t.Fatalf("a mail document's hit: %+v, %v", result, err)
+	}
+	for hit, want := range map[string]error{"elsewhere": errHarnessHitUnknown, "no mail": errHarnessHitKind, "a ref's": errHarnessHitKind, "none": errHarnessHitUnknown} {
+		if result, err := read(`{"hit":"` + hit + `"}`); !errors.Is(err, want) || result != nil {
+			t.Errorf("%s: %+v, %v", hit, result, err)
+		}
+	}
+	if _, err := read(`{"hit":"mail","id":"` + id + `"}`); !errors.Is(err, errHarnessHitAlone) {
+		t.Errorf("a hit with an id: %v", err)
+	}
+	if _, err := read(`{}`); !errors.Is(err, errHarnessMailArgs) {
+		t.Errorf("neither: %v", err)
+	}
+}
+
+// A run's reads back an event's source: one it listed by its snippet, one it read by its whole text, MCP's reads noted
+// for a session's run among them, and none it did neither of.
+func TestHarnessMailRunReads(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testMailIngestMessage("Dinner", strings.Repeat("Dinner on Friday. ", 20)+"In the garden room."))
+	run := newTestHarnessMailRun()
+	id := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))).Messages[0].Id
+	source, ok, err := mail.tools.RunRead(context.Background(), run.env.RunId, id)
+	if err != nil || !ok || source.Subject != "Dinner" || strings.Contains(source.Text, "garden room") {
+		t.Fatalf("a listed message: %+v, %v, %v", source, ok, err)
+	}
+	if _, err := mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+id+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if source, ok, err = mail.tools.RunRead(context.Background(), run.env.RunId, id); err != nil || !ok || !strings.Contains(source.Text, "garden room") {
+		t.Fatalf("a message read: %+v, %v, %v", source, ok, err)
+	}
+	// listing it again does not take the read away
+	if _, err := mail.tools.List(context.Background(), run.env, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if source, ok, _ = mail.tools.RunRead(context.Background(), run.env.RunId, id); !ok || !strings.Contains(source.Text, "garden room") {
+		t.Errorf("a message read, then listed: %+v", source)
+	}
+	session := NewId()
+	if _, ok, _ := mail.tools.RunRead(context.Background(), session, id); ok {
+		t.Error("a run that read nothing")
+	}
+	mail.tools.NoteRead(session, id, true)
+	if source, ok, err = mail.tools.RunRead(context.Background(), session, id); err != nil || !ok || !strings.Contains(source.Text, "garden room") {
+		t.Errorf("an MCP session's read: %+v, %v, %v", source, ok, err)
+	}
+}
+
 // Each result carries its reference; a read re-renders from the mailbox to the very text the call read, and once the
 // message is erased it reads erased; a listing is not re-rendered.
 func TestHarnessMailReferenceRerender(t *testing.T) {
@@ -294,14 +477,26 @@ func TestHarnessMailReferenceRerender(t *testing.T) {
 	if err != nil || text != result.Text {
 		t.Fatalf("the re-render: %v\n%s\nwant\n%s", err, text, result.Text)
 	}
+	// none of it a mark that changes: seen, flagged, spam, labels
+	for _, mark := range []string{`"seen"`, `"flagged"`, `"spam"`, `"labels"`} {
+		if strings.Contains(result.Text, mark) {
+			t.Errorf("a read's text holds %s", mark)
+		}
+	}
 	listReference := &SessionMailReference{RepoId: mail.mailboxId, MessageIds: []string{id, id}}
 	if _, err := rerender.Restore(context.Background(), listReference); err == nil {
 		t.Error("a listing re-rendered")
 	}
-	month, messageId, _ := harnessMailParseId(id)
+	month, _, _ := harnessMailParseId(id)
 	gone := &SessionMailReference{RepoId: mail.mailboxId, MessageIds: []string{month.String() + "/" + NewId().String()}, MaxChars: 40}
 	if _, err := rerender.Restore(context.Background(), gone); !errors.Is(err, ErrSessionMailErased) {
 		t.Errorf("a message not in the mailbox: %v", err)
 	}
-	_ = messageId
+	elsewhere := &SessionMailReference{RepoId: NewId(), MessageIds: []string{id}, Start: 10, MaxChars: 40}
+	if _, err := rerender.Restore(context.Background(), elsewhere); err == nil {
+		t.Error("a message re-rendered for a reference that names another repo")
+	}
+	if details.MailReference.RepoId != hex.EncodeToString(mail.mailboxId[:]) {
+		t.Errorf("the reference's repo %q", details.MailReference.RepoId)
+	}
 }

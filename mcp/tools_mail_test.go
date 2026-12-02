@@ -378,6 +378,16 @@ type fakeMcpMailNetwork struct {
 	mailErr error
 	// the person's sign_in_mail; empty reads withhold
 	signInMail sidecar.HarnessSignInMail
+	// each message noted for a run, by "<run>/<id>", and whether it was read whole
+	noted map[string]bool
+}
+
+// See mcpMailReadsNetwork.
+func (self *fakeMcpMailNetwork) McpNoteMailRead(runId sidecar.Id, messageId string, whole bool) {
+	if self.noted == nil {
+		self.noted = map[string]bool{}
+	}
+	self.noted[runId.String()+"/"+messageId] = whole
 }
 
 // See mcpSignInMailNetwork.
@@ -1210,18 +1220,54 @@ func TestMcpMailReadStartMaxChars(t *testing.T) {
 // subject kept, unless the person's sign_in_mail is allow.
 func TestMcpMailSignInWithheld(t *testing.T) {
 	env := newTestMailToolEnv(t)
-	entry, read := env.message(testMailAddress("ana"), "Your verification code", "Your verification code is 482913.", true)
+	entry, read := env.message(testMailAddress("ana"), "482-913 is your verification code", "Your verification code is 482913.", true)
 	env.mail.setPage("", entry)
 	conn := env.conn("2025-11-25")
-	page, _ := testMailData[mcpMailListOut](t, env.callTool(conn, "2025-11-25", "mail_list", map[string]any{}))
-	shown, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read)}))
-	if page.Messages[0].SignIn != "code" || strings.Contains(page.Messages[0].Snippet, "482913") || page.Messages[0].Subject != "Your verification code" ||
-		shown.SignIn != "code" || strings.Contains(shown.Text, "482913") || !strings.Contains(shown.Text, "(withheld)") {
+	pageResponse := env.callTool(conn, "2025-11-25", "mail_list", map[string]any{})
+	shownResponse := env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read)})
+	for _, response := range []string{string(pageResponse.Result), string(shownResponse.Result)} {
+		if strings.Contains(response, "482913") || strings.Contains(response, "482-913") {
+			t.Errorf("the code reached a result: %s", response)
+		}
+	}
+	page, _ := testMailData[mcpMailListOut](t, pageResponse)
+	shown, _ := testMailData[mcpMailReadOut](t, shownResponse)
+	if page.Messages[0].SignIn != "code" || page.Messages[0].Subject != "[withheld] is your verification code" ||
+		!strings.Contains(page.Messages[0].Snippet, "(withheld)") || shown.SignIn != "code" || !strings.Contains(shown.Text, "(withheld)") ||
+		page.Messages[0].From == "" || page.Messages[0].TimeMillis == 0 {
 		t.Fatalf("withheld: %+v; %+v", page.Messages[0], shown)
 	}
 	env.mailNetwork.signInMail = sidecar.HarnessSignInMailAllow
 	allowed, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read)}))
 	if !strings.Contains(allowed.Text, "482913") || allowed.SignIn != "code" {
 		t.Fatalf("allowed: %+v", allowed)
+	}
+}
+
+// MAILCAL-M13-08: each message a session's call lists or reads is kept for its run, so a calendar write may name it as
+// an event's source.
+func TestMcpMailReadsNoted(t *testing.T) {
+	env := newTestMailToolEnv(t)
+	entry, read := env.message(testMailAddress("ana"), "Dinner", "Dinner on Friday.", true)
+	env.mail.setPage("", entry)
+	conn := env.conn("2025-11-25")
+	if response := env.callTool(conn, "2025-11-25", "mail_list", map[string]any{}); response.Error != nil {
+		t.Fatalf("%+v", response.Error)
+	}
+	if len(env.mailNetwork.noted) != 1 {
+		t.Fatalf("noted %v", env.mailNetwork.noted)
+	}
+	for key, whole := range env.mailNetwork.noted {
+		if whole || !strings.HasSuffix(key, "/"+testMailIdOf(read)) {
+			t.Errorf("a listing noted %q whole %v", key, whole)
+		}
+	}
+	if response := env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(read)}); response.Error != nil {
+		t.Fatalf("%+v", response.Error)
+	}
+	for key, whole := range env.mailNetwork.noted {
+		if !whole || !strings.HasSuffix(key, "/"+testMailIdOf(read)) {
+			t.Errorf("a read noted %q whole %v", key, whole)
+		}
 	}
 }

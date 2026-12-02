@@ -84,6 +84,10 @@ func (self *HarnessMailRerender) Restore(ctx context.Context, reference *Session
 	if err != nil {
 		return "", err
 	}
+	if out.Repo != reference.RepoId.String() {
+		// the id now names a message of another repo: not the one the call read
+		return "", errHarnessMailNotRerendered
+	}
 	result, err := harnessMailResult(out, untrusted, &harnessMailDetails{Kind: HarnessToolMailRead})
 	if err != nil {
 		return "", err

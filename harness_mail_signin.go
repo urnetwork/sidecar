@@ -7,15 +7,18 @@
 //
 //	classify  a message is sign-in mail when the mail component finds a one-time code in it (MailExtractOneTimeCode,
 //	          the finder GetOneTimeCodes runs, or the index entry's one_time_code), or a link that the rule set beside
-//	          that finder reads as a sign-in, password-reset, verification or magic link: by its path and query words
-//	          (mailSignInLinkWords), a rule set kept as data and tried on a synthetic corpus of senders' shapes
-//	          (testdata/calendar/signin/); its class rides in the message's reference (§23.11)
+//	          that finder reads as a sign-in, password-reset, verification or magic link: a word of its path, query or
+//	          fragment (MailSignInSettings' words, a rule set kept as data and tried on a synthetic corpus of senders'
+//	          shapes, testdata/calendar/signin/) beside a value that could be its secret, so a page a footer links to
+//	          ("shop.example/login") is none; its class rides in the message's reference (§23.11)
 //	withhold  MailSignInWithhold: for a model labeled AP or none, unless the switch is allow, the message's snippet
 //	          and text become "a sign-in code from <the sender's domain> (withheld)", or "a sign-in link from <the
-//	          sender's domain> (withheld)", its sender, subject and time kept; a local model and an A1 or A2 TEE get it
-//	          (MailSignInModelGets)
+//	          sender's domain> (withheld)", its sender, subject and time kept, any repeat of the code or link in them,
+//	          a header, an attachment's name or an invitation's words masked (MailSignInWithholdEntry,
+//	          MailSignInWithholdRead); a local model and an A1 or A2 TEE get it (MailSignInModelGets)
 //	mask      MailSignInMasker: each code and link a run's sign-in mail carried, masked wherever the run's later text
-//	          repeats it, a local model's answer included, before that text reaches a model that may not read it
+//	          repeats it, a local model's answer included, before that text reaches a model that may not read it; a
+//	          code is matched however its characters are spaced or punctuated
 //	switch    read only from the person's models key, which only their own act writes (HarnessModelsKey.SignInMail);
 //	          a key that does not read, or no key, reads withhold
 //
@@ -34,6 +37,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What sign-in mail a message is: identifiers.
@@ -54,33 +61,68 @@ const (
 	mailSignInUnknownDomain = "an unknown sender"
 )
 
-// The words a link's path or query holds that read it as a sign-in, password-reset, verification or magic link, each
-// matched as a whole token of the lowercased path and query (split at / ? & = . _ - and +): the rule set, kept as
-// data and tried on the synthetic corpus.
-var mailSignInLinkWords = []string{
-	"signin", "sign-in", "login", "log-in", "logon", "auth", "authenticate", "authorize", "oauth", "sso",
-	"magic", "magiclink", "magic-link", "otp", "passwordless", "onetime", "one-time",
-	"reset", "password", "passwordreset", "reset-password", "forgot", "recover", "recovery",
-	"verify", "verification", "confirm", "confirmation", "activate", "activation", "validate", "emailverify",
-	"token", "access_token", "auth_token", "login_token", "code", "nonce", "ticket",
+// The link rule set (the file header's classify row). Every field is a pattern's own value, tried on the corpus.
+type MailSignInSettings struct {
+	// The words a link's path, query or fragment holds that read it as a sign-in, password-reset, verification or magic
+	// link: each a whole token, lowercase, or a part of a token of at most LinkTokenPartMaxCount parts joined by "-".
+	LinkWords []string
+	// A word that alone says too little, and the words one of which it must stand beside.
+	LinkWeakWords map[string][]string
+	// The words whose standing in a link's path makes it an ordinary one, whatever else it holds.
+	LinkNotWords []string
+	// A token joined by "-" into more parts than this is read whole, as an article's slug is.
+	LinkTokenPartMaxCount int
+	// Query keys that hold no secret, a key starting with one of the prefixes among them: where a link was followed
+	// from, its language, where it goes on to; but for a value that holds a query of its own.
+	PlainKeys        []string
+	PlainKeyPrefixes []string
+	// A path segment that could be a secret: letters and digits both, at least this many characters; or digits alone,
+	// or any single run, at least as many as these.
+	SecretMixedMinCharacterCount int
+	SecretDigitMinCharacterCount int
+	SecretRunMinCharacterCount   int
 }
 
-// The pairs a link's tokens must hold together for a word that alone says too little: "confirm" reads as a sign-in
-// only beside an account word, as an unsubscribe confirmation is none.
-var mailSignInLinkWeakWords = map[string][]string{
-	"confirm":      {"email", "account", "signup", "sign-up", "registration", "address"},
-	"confirmation": {"email", "account", "signup", "sign-up", "registration", "address"},
-	"code":         {"login", "signin", "sign-in", "auth", "verify", "otp"},
-	"ticket":       {"login", "auth", "sso", "signin"},
+// The rule set's defaults, the only place one is set.
+func DefaultMailSignInSettings() *MailSignInSettings {
+	return &MailSignInSettings{
+		LinkWords: []string{
+			"signin", "sign-in", "login", "log-in", "logon", "auth", "authenticate", "authentication", "authorize", "oauth", "sso",
+			"magic", "magiclink", "magic-link", "otp", "oobcode", "passwordless", "onetime", "one-time",
+			"reset", "password", "passwd", "passwordreset", "resetpassword", "forgotpassword", "changepassword", "setpassword",
+			"newpassword", "createpassword", "forgot", "recover", "recovery", "accountrecovery", "recoveraccount",
+			"verify", "verifyemail", "verifyaccount", "verifyuser", "verifylogin", "verifysignin", "verification",
+			"emailverification", "emailverify", "accountverification", "validate", "validateemail", "validation",
+			"confirm", "confirmation", "confirmemail", "confirmaccount", "emailconfirm", "emailconfirmation", "confirmlogin",
+			"activate", "activation", "activateaccount", "accountactivation",
+			"signinlink", "loginlink", "emailsignin", "emaillogin", "signinwithemail", "loginwithemail", "magiclogin", "loginmagic",
+			"completesignup", "finishsignup", "signuplink",
+			"token", "access_token", "auth_token", "login_token", "code", "nonce", "ticket",
+		},
+		LinkWeakWords: map[string][]string{
+			"confirm":      {"email", "account", "signup", "sign-up", "registration", "address"},
+			"confirmation": {"email", "account", "signup", "sign-up", "registration", "address"},
+			"code":         {"login", "signin", "sign-in", "auth", "verify", "otp"},
+			"ticket":       {"login", "auth", "sso", "signin"},
+		},
+		LinkNotWords:          []string{"unsubscribe", "optout", "opt-out", "preferences", "privacy", "terms"},
+		LinkTokenPartMaxCount: 3,
+		PlainKeys: []string{"ref", "source", "lang", "locale", "hl", "gclid", "fbclid", "mc_cid", "mc_eid",
+			"next", "redirect", "redirect_to", "return", "return_to", "returnto", "returnurl", "continue"},
+		PlainKeyPrefixes:             []string{"utm_"},
+		SecretMixedMinCharacterCount: 6,
+		SecretDigitMinCharacterCount: 5,
+		SecretRunMinCharacterCount:   16,
+	}
 }
 
-// The words a link's path holds that make it an ordinary link whatever else it holds.
-var mailSignInLinkNotWords = []string{"unsubscribe", "optout", "opt-out", "preferences", "privacy", "terms"}
+// The rule set every classification reads: fixed by the build, so a rebuild classes a message as its call did.
+var mailSignInRules = DefaultMailSignInSettings()
 
 // A URL in mail text: http or https up to a space, a quote or a bracket.
 var mailSignInUrlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'()\[\]{}]+`)
 
-// The separators a link's path and query split into tokens at.
+// The separators a link's path, query and fragment split into tokens at.
 var mailSignInTokenPattern = regexp.MustCompile(`[/?&=._+;:#%]+`)
 
 // A message's sign-in class and what it carries.
@@ -93,35 +135,108 @@ type MailSignIn struct {
 	Domain string
 }
 
-// Whether link reads as a sign-in, password-reset, verification or magic link: a token of its path or query is one of
-// the rule set's words, a weak word only beside its pair, and none says unsubscribe or the like.
-func mailSignInLink(link string) bool {
-	parsed, err := url.Parse(link)
-	if err != nil || parsed.Host == "" {
-		return false
-	}
-	tokens := mailSignInTokenPattern.Split(strings.ToLower(parsed.EscapedPath()+"?"+parsed.RawQuery), -1)
+// The words of text, a link's path, query or fragment: its tokens, and the parts of a token of few enough.
+func (self *MailSignInSettings) words(text string) map[string]bool {
 	words := map[string]bool{}
-	for _, token := range tokens {
-		if token != "" {
-			words[token] = true
-		}
-	}
-	for _, not := range mailSignInLinkNotWords {
-		if words[not] {
-			return false
-		}
-	}
-	for _, word := range mailSignInLinkWords {
-		if !words[word] {
+	for _, token := range mailSignInTokenPattern.Split(strings.ToLower(text), -1) {
+		if token == "" {
 			continue
 		}
-		pairs, weak := mailSignInLinkWeakWords[word]
-		if !weak || slices.ContainsFunc(pairs, func(pair string) bool { return words[pair] }) {
+		words[token] = true
+		if parts := strings.Split(token, "-"); len(parts) <= self.LinkTokenPartMaxCount {
+			for _, part := range parts {
+				if part != "" {
+					words[part] = true
+				}
+			}
+		}
+	}
+	return words
+}
+
+// Whether a path segment could be a secret: not an article's slug, nor a plain word.
+func (self *MailSignInSettings) segmentSecret(segment string) bool {
+	letters, digits, words := 0, 0, 0
+	parts := strings.Split(segment, "-")
+	for _, part := range parts {
+		partDigits := 0
+		for _, r := range part {
+			if '0' <= r && r <= '9' {
+				partDigits += 1
+			} else {
+				letters += 1
+			}
+		}
+		digits += partDigits
+		if partDigits == 0 && part != "" {
+			words += 1
+		}
+	}
+	if self.LinkTokenPartMaxCount < len(parts) && len(parts) < 2*words {
+		// words joined by hyphens: an article's slug
+		return false
+	}
+	switch {
+	case digits == 0:
+		return len(parts) == 1 && self.SecretRunMinCharacterCount <= letters
+	case letters == 0:
+		return self.SecretDigitMinCharacterCount <= digits
+	}
+	return self.SecretMixedMinCharacterCount <= letters+digits
+}
+
+// Whether a query or a fragment holds a value that could be a secret: any a key names that is no plain key's, a plain
+// key's that holds a query of its own, or one that stands alone and could be one.
+func (self *MailSignInSettings) querySecret(query string) bool {
+	for _, pair := range strings.FieldsFunc(query, func(r rune) bool { return r == '&' || r == ';' }) {
+		key, value, named := strings.Cut(pair, "=")
+		key = strings.ToLower(key)
+		plain := slices.Contains(self.PlainKeys, key) ||
+			slices.ContainsFunc(self.PlainKeyPrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) })
+		switch {
+		case !named:
+			if self.segmentSecret(key) {
+				return true
+			}
+		case value != "" && (!plain || strings.ContainsAny(mailSignInUnescaped(value), "?=")):
 			return true
 		}
 	}
 	return false
+}
+
+// text as a query's or a path's escapes spell it; as it stands where they do not read.
+func mailSignInUnescaped(text string) string {
+	if unescaped, err := url.QueryUnescape(text); err == nil {
+		return unescaped
+	}
+	return text
+}
+
+// Whether a link carries a value that could be its secret: a query's, a fragment's or a path segment's.
+func (self *MailSignInSettings) carriesSecret(link *url.URL) bool {
+	return self.querySecret(link.RawQuery) || self.querySecret(link.EscapedFragment()) ||
+		slices.ContainsFunc(strings.Split(link.EscapedPath(), "/"), self.segmentSecret)
+}
+
+// Whether link reads as a sign-in, password-reset, verification or magic link (the file header's classify row).
+func (self *MailSignInSettings) link(link string) bool {
+	parsed, err := url.Parse(link)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	pathWords := self.words(parsed.EscapedPath())
+	if slices.ContainsFunc(self.LinkNotWords, func(word string) bool { return pathWords[word] }) {
+		return false
+	}
+	words := self.words(mailSignInUnescaped(parsed.EscapedPath() + "?" + parsed.RawQuery + "#" + parsed.EscapedFragment()))
+	return self.carriesSecret(parsed) && slices.ContainsFunc(self.LinkWords, func(word string) bool {
+		if !words[word] {
+			return false
+		}
+		pairs, weak := self.LinkWeakWords[word]
+		return !weak || slices.ContainsFunc(pairs, func(pair string) bool { return words[pair] })
+	})
 }
 
 // The domain of a From value, lowercase; empty where it does not read.
@@ -138,21 +253,20 @@ func mailSignInDomain(from string) string {
 }
 
 // The sign-in class of a message, from its sender, subject and text, and the code its index entry found, "" for none
-// (see the file header's classify row): code where a code is found, else link where a sign-in link is.
+// (see the file header's classify row): code where a code is found, else link where a sign-in link is. Every code found
+// is among its codes: the entry's, the subject's and the text's.
 func MailSignInClassify(from string, subject string, text string, entryCode string) *MailSignIn {
 	signIn := &MailSignIn{Domain: mailSignInDomain(from)}
-	code := entryCode
-	if code == "" {
-		code = MailExtractOneTimeCode(subject, text)
-	}
-	if code != "" {
-		signIn.Class = MailSignInCode
-		signIn.Codes = append(signIn.Codes, code)
+	for _, code := range []string{entryCode, MailExtractOneTimeCode(subject, ""), MailExtractOneTimeCode("", text)} {
+		if code != "" && !slices.Contains(signIn.Codes, code) {
+			signIn.Class = MailSignInCode
+			signIn.Codes = append(signIn.Codes, code)
+		}
 	}
 	for _, source := range []string{subject, text} {
 		for _, found := range mailSignInUrlPattern.FindAllString(source, -1) {
 			found = strings.TrimRight(found, ".,;:!?")
-			if mailSignInLink(found) && !slices.Contains(signIn.Links, found) {
+			if mailSignInRules.link(found) && !slices.Contains(signIn.Links, found) {
 				signIn.Links = append(signIn.Links, found)
 			}
 		}
@@ -189,34 +303,158 @@ func MailSignInWithhold(signIn *MailSignIn) string {
 	return strings.Replace(standIn, "%s", domain, 1)
 }
 
+// A message's list entry as a model that may not read signIn gets it: its snippet the stand-in, its sender, subject and
+// attachments' names with the code and links masked, its one-time code gone. The entry itself is not changed.
+func MailSignInWithholdEntry(entry *protocol.IndexEntry, signIn *MailSignIn) *protocol.IndexEntry {
+	masker := newMailSignInMasker(signIn)
+	withheld := proto.Clone(entry).(*protocol.IndexEntry)
+	withheld.From = masker.text(entry.GetFrom())
+	withheld.Subject = masker.text(entry.GetSubject())
+	withheld.Snippet = MailSignInWithhold(signIn)
+	withheld.OneTimeCode = ""
+	for _, attachment := range withheld.GetAttachments() {
+		attachment.Name = masker.text(attachment.GetName())
+	}
+	return withheld
+}
+
+// A message as a model that may not read signIn gets it: its body and window the stand-in, its header fields, its
+// attachments' names and an invitation's words with the code and links masked. The read itself is not changed.
+func MailSignInWithholdRead(read *HarnessMailRead, signIn *MailSignIn) *HarnessMailRead {
+	masker := newMailSignInMasker(signIn)
+	withheld := *read
+	result := *read.MailReadResult
+	withheld.MailReadResult = &result
+	result.Entry = MailSignInWithholdEntry(read.Entry, signIn)
+	result.Text = MailSignInWithhold(signIn)
+	result.Headers = []*MailReadHeader{}
+	for _, header := range read.Headers {
+		if header != nil {
+			result.Headers = append(result.Headers, &MailReadHeader{Name: header.Name, Value: masker.text(header.Value)})
+		}
+	}
+	result.Attachments = []*MailReadAttachment{}
+	for _, attachment := range read.Attachments {
+		if attachment != nil {
+			copied := *attachment
+			copied.Name = masker.text(attachment.Name)
+			result.Attachments = append(result.Attachments, &copied)
+		}
+	}
+	withheld.Body, withheld.Window = result.Text, result.Text
+	withheld.Start, withheld.TotalChars, withheld.NextStart = 0, 0, 0
+	if read.Invitation != nil {
+		withheld.Invitation = &CalendarInvitation{Method: masker.text(read.Invitation.Method), Events: []*CalendarInvitationEvent{}}
+		for _, event := range read.Invitation.Events {
+			copied := *event
+			copied.Title, copied.Location, copied.Organizer = masker.text(event.Title), masker.text(event.Location), masker.text(event.Organizer)
+			copied.Zone, copied.Status = masker.text(event.Zone), masker.text(event.Status)
+			withheld.Invitation.Events = append(withheld.Invitation.Events, &copied)
+		}
+	}
+	return &withheld
+}
+
+// One code as the masker matches it: its characters in order, whatever spaces and punctuation stand between them, and
+// for one of digits alone no digit beside it, which would make it another number.
+type mailSignInMaskedCode struct {
+	code    string
+	pattern *regexp.Regexp
+	digits  bool
+}
+
+// The matcher of code.
+func newMailSignInMaskedCode(code string) *mailSignInMaskedCode {
+	characters := []string{}
+	for _, r := range code {
+		characters = append(characters, regexp.QuoteMeta(string(r)))
+	}
+	return &mailSignInMaskedCode{
+		code:    code,
+		pattern: regexp.MustCompile(`(?i)` + strings.Join(characters, `[^\pL\pN]{0,6}`)),
+		digits:  mailCodeAllDigits(code),
+	}
+}
+
+// text with each of the code's repeats masked, and whether any was.
+func (self *mailSignInMaskedCode) mask(text string) (string, bool) {
+	builder := strings.Builder{}
+	from, masked := 0, false
+	digitAt := func(index int) bool {
+		return 0 <= index && index < len(text) && '0' <= text[index] && text[index] <= '9'
+	}
+	for _, span := range self.pattern.FindAllStringIndex(text, -1) {
+		if self.digits && (digitAt(span[0]-1) || digitAt(span[1])) {
+			continue
+		}
+		builder.WriteString(text[from:span[0]])
+		builder.WriteString(mailSignInMask)
+		from, masked = span[1], true
+	}
+	if !masked {
+		return text, false
+	}
+	builder.WriteString(text[from:])
+	return builder.String(), true
+}
+
 // What a run's sign-in mail carried, masked in any later text of the run (see the file header's mask row). Not safe for
 // concurrent use; one run's loop holds it.
 type MailSignInMasker struct {
-	secrets []string
+	links []string
+	codes []*mailSignInMaskedCode
 }
 
-// Adds what signIn carries.
+// A masker of what signIn carries.
+func newMailSignInMasker(signIn *MailSignIn) *MailSignInMasker {
+	masker := &MailSignInMasker{}
+	masker.Add(signIn)
+	return masker
+}
+
+// Adds what signIn carries: each code, and each link whole, without its scheme, and as HTML writes it.
 func (self *MailSignInMasker) Add(signIn *MailSignIn) {
 	if signIn == nil {
 		return
 	}
-	for _, secret := range append(slices.Clone(signIn.Codes), signIn.Links...) {
-		if secret != "" && !slices.Contains(self.secrets, secret) {
-			self.secrets = append(self.secrets, secret)
+	for _, link := range signIn.Links {
+		_, bare, _ := strings.Cut(link, "://")
+		for _, form := range []string{link, bare} {
+			for _, written := range []string{form, strings.ReplaceAll(form, "&", "&amp;")} {
+				if written != "" && !slices.Contains(self.links, written) {
+					self.links = append(self.links, written)
+				}
+			}
 		}
 	}
-	// the longest first, so a link holding a code is masked whole
-	slices.SortFunc(self.secrets, func(a string, b string) int { return len(b) - len(a) })
+	// the longest first, so a link is masked whole, its scheme and any code it holds with it
+	slices.SortFunc(self.links, func(a string, b string) int { return len(b) - len(a) })
+	for _, code := range signIn.Codes {
+		if code != "" && !slices.ContainsFunc(self.codes, func(masked *mailSignInMaskedCode) bool { return masked.code == code }) {
+			self.codes = append(self.codes, newMailSignInMaskedCode(code))
+		}
+	}
+	slices.SortFunc(self.codes, func(a *mailSignInMaskedCode, b *mailSignInMaskedCode) int { return len(b.code) - len(a.code) })
 }
 
 // text with each code and link the run's sign-in mail carried masked, and whether any was.
 func (self *MailSignInMasker) Mask(text string) (string, bool) {
 	masked := false
-	for _, secret := range self.secrets {
-		if strings.Contains(text, secret) {
-			text = strings.ReplaceAll(text, secret, mailSignInMask)
+	for _, link := range self.links {
+		if strings.Contains(text, link) {
+			text = strings.ReplaceAll(text, link, mailSignInMask)
 			masked = true
 		}
 	}
+	for _, code := range self.codes {
+		next, any := code.mask(text)
+		text, masked = next, masked || any
+	}
 	return text, masked
+}
+
+// Mask's text alone.
+func (self *MailSignInMasker) text(text string) string {
+	masked, _ := self.Mask(text)
+	return masked
 }
