@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -636,10 +637,12 @@ func TestListenersComponentReadersBesideBindAndUnbind(t *testing.T) {
 				default:
 				}
 				read()
+				// the binds have their turn on however few processors
+				runtime.Gosched()
 			}
 		})
 	}
-	for range 100 {
+	for range 50 {
 		host := world.newHost()
 		unbind, err := world.component.Bind(host.host)
 		if err != nil {

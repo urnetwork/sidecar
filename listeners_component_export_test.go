@@ -64,7 +64,7 @@ func (self *ListenersComponent) AwaitDumpForTest(ctx context.Context) error {
 		return nil
 	}
 	for {
-		// read ahead of the last dump, so the build a dump taken after it asks for closes it
+		// taken before the look at the last dump, so the build that a later dump asks for closes it
 		rebuilt := func() chan struct{} {
 			binding.publisher.stateLock.Lock()
 			defer binding.publisher.stateLock.Unlock()
