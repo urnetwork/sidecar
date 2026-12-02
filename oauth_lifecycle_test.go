@@ -2,7 +2,7 @@
 
 // The connection lifecycle on a Sidecar (oauth_lifecycle.go; CONN-M13-09): what it reads of a real verified state, the
 // member's devices revoked since this device's admission and the member's removal; its place among the Sidecar's components;
-// and what wakes it, the authority's entries and installation, the Sidecar's state events and the seal keeper's readings.
+// and what wakes it, the authority's revocations and installation and the Sidecar's state events, and nothing else.
 
 package sidecar
 
@@ -41,8 +41,8 @@ func TestConnectionLifecycleReadsTheVerifiedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := net.log.State().SidecarRow(self.sidecarId)
-	if standing.SidecarId != self.sidecarId || standing.MemberId != net.member || standing.AdmittedAt != row.GetAdmittedAt() || standing.AdmittedAt == 0 ||
-		!standing.Consented || standing.Revoked || standing.MemberRemoved || standing.Refused || standing.Platform != DeviceSealPlatformDesktop {
+	if standing.SidecarId != self.sidecarId || standing.AdmittedAt != row.GetAdmittedAt() || standing.AdmittedAt == 0 ||
+		!standing.Consented || standing.Revoked || standing.MemberRemoved {
 		t.Fatalf("standing: %+v", standing)
 	}
 	revoked := func(after uint64) []*connectionRevokedDevice {
@@ -133,8 +133,8 @@ func testConnectionLifecycleWoken(lifecycle *connectionLifecycle) bool {
 }
 
 // A Sidecar builds its lifecycle among its components and answers its acts through it. An authority's installation wakes it,
-// and each entry that revokes, removes or deletes, and no other; so does each of the Sidecar's state events; and the seal
-// keeper hands it each record as read, the same record once.
+// and each entry that revokes a device, and no other: a member's removal and a repo's deletion ask nothing of it (QD-1629);
+// so does each of the Sidecar's state events, and no other event.
 func TestConnectionLifecycleOfASidecar(t *testing.T) {
 	running := testComputeSidecar()
 	if _, err := running.ConnectionDisconnect(); !errors.Is(err, ErrComputeComponentUnavailable) {
@@ -145,7 +145,6 @@ func TestConnectionLifecycleOfASidecar(t *testing.T) {
 	cancel()
 	running.ctx = ended
 	running.compute.Store(newSidecarComputeComponents(running, []*sidecarComputeRegistration{
-		newSidecarComputeRegistration(deviceSealComponentName, newSidecarDeviceSealKeeper, (*DeviceSealKeeper).Close),
 		newSidecarComputeRegistration(connectionLifecycleComponentName, newSidecarConnectionLifecycle, (*connectionLifecycle).close),
 	}))
 	lifecycle, err := running.connectionLifecycle()
@@ -180,8 +179,8 @@ func TestConnectionLifecycleOfASidecar(t *testing.T) {
 		wakes bool
 	}{
 		{name: "a revocation", entry: entry(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{SidecarId: id.Bytes()}), wakes: true},
-		{name: "a member's removal", entry: entry(bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{MemberId: id.Bytes()}), wakes: true},
-		{name: "a repo's deletion", entry: entry(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: id.Bytes()}), wakes: true},
+		{name: "a member's removal", entry: entry(bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{MemberId: id.Bytes()})},
+		{name: "a repo's deletion", entry: entry(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: id.Bytes()})},
 		{name: "an owner's confirmation", entry: entry(bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: id.Bytes()})},
 		{name: "a tick", entry: &SidecarAuthorityEntry{Pin: authority.Pin(), TimeMs: 1}},
 	} {
@@ -202,26 +201,6 @@ func TestConnectionLifecycleOfASidecar(t *testing.T) {
 	running.emitEvent(SidecarEvent{Kind: SidecarEventCalendarLinkReplace})
 	if testConnectionLifecycleWoken(lifecycle) {
 		t.Fatal("another event woke the lifecycle")
-	}
-
-	keeper, err := running.DeviceSealKeeper()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sidecarId := NewId()
-	connection := &Connection{Format: connectionFormat, Label: "personal", Service: &ConnectionService{Id: "google"}, Account: &ConnectionAccount{Name: "person"}}
-	keeper.noted(id, connection, sidecarId)
-	if !testConnectionLifecycleWoken(lifecycle) {
-		t.Fatal("a record the keeper read woke nothing")
-	}
-	keeper.noted(id, connection, sidecarId)
-	if testConnectionLifecycleWoken(lifecycle) {
-		t.Fatal("the same record woke the lifecycle again")
-	}
-	connection.Label = "work"
-	keeper.noted(id, connection, sidecarId)
-	if !testConnectionLifecycleWoken(lifecycle) {
-		t.Fatal("a changed record woke nothing")
 	}
 	running.closeComputeComponents()
 	running.emitEvent(SidecarEvent{Kind: SidecarEventState, State: SidecarStateOffline})

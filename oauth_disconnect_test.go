@@ -3,8 +3,9 @@
 // Disconnect and Replace (DESIGN-COMPUTE §25.7's Disconnect, A lost device and An enclave's incarnation rows, §25.13's
 // Removal; CONN-M13-09) on computetest.FakeOauthIssuer, a member's devices on the seal's test world, each with its
 // connection lifecycle (oauth_lifecycle_export_test.go): a token ended by RFC 7009 through the connection's exit or by
-// Android's revokeAccess(), Microsoft's page, the repo and the links deleted, another platform's token ended by that
-// platform's devices; and the offers a revocation leaves, replaced as the same account alone, one platform's token ended.
+// Android's revokeAccess(), Microsoft's page, the repo and the links deleted, another platform's token left to lapse, no
+// device doing anything after; and the offers a revocation leaves, replaced as the same account alone, one platform's
+// token ended.
 
 package sidecar_test
 
@@ -79,11 +80,6 @@ func TestDisconnectRevokesAtGoogleRfc7009(t *testing.T) {
 	made := connect.connectGoogle(desktop, "personal")
 	repoId := made.Entry.RepoId
 	token := testConnectCurrentToken(t, connect.google, 0)
-	lifecycle.SyncAll(ctx)
-	lifecycle.Step(ctx)
-	if holders := lifecycle.CopyHolders(repoId); !slices.Equal(holders, []sidecar.Id{desktop.Id}) {
-		t.Fatalf("the device's own copy is sealed to %v", holders)
-	}
 	access, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId})
 	if err != nil {
 		t.Fatal(err)
@@ -203,9 +199,9 @@ func TestDisconnectRevokesAtGoogleRfc7009(t *testing.T) {
 	}
 }
 
-// Only the person disconnects or replaces, confirmed on their own approval-capable device that is not read_only: an
-// unconfirmed call, an MCP session's, a hook's, a read_only device's, a tagged sidecar's and another member's connection are
-// refused before anything is read at the provider or written.
+// Only the person disconnects, replaces or leaves, confirmed on their own approval-capable device that is not read_only: an
+// unconfirmed call, an MCP session's, a hook's, a read_only device's, a tagged sidecar's, an enclave's and another member's
+// connection are refused before anything is read at the provider or written.
 func TestDisconnectOnlyByThePerson(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	desktop := connect.world.Device(nil)
@@ -222,17 +218,14 @@ func TestDisconnectOnlyByThePerson(t *testing.T) {
 		if _, err := lifecycle.Replace().Begin(ctx, &sidecar.ConnectionReplaceArgs{Origin: origin, RepoId: repoId}); err == nil {
 			t.Fatalf("%s replaced", what)
 		}
+		if _, err := lifecycle.Leave().Leave(ctx, &sidecar.ConnectionLeaveArgs{Origin: origin, Anyway: true}); !errors.Is(err, sidecar.ErrConnectRefused) {
+			t.Fatalf("%s left: %v", what, err)
+		}
 	}
 	for _, origin := range []sidecar.SidecarActOrigin{0, sidecar.SidecarActMcp, sidecar.SidecarActHook, sidecar.SidecarActUnconfirmed} {
 		refused(desktop, origin, fmt.Sprintf("an act of origin %d", origin))
 		if err := desktop.Lifecycle().Replace().Dismiss(ctx, origin, repoId); !errors.Is(err, sidecar.ErrConnectRefused) {
 			t.Fatalf("a dismissal of origin %d: %v", origin, err)
-		}
-		if _, err := desktop.Lifecycle().Leave().Leave(ctx, &sidecar.ConnectionLeaveArgs{Origin: origin}); !errors.Is(err, sidecar.ErrConnectRefused) {
-			t.Fatalf("a leaving of origin %d: %v", origin, err)
-		}
-		if err := desktop.Lifecycle().Leave().Dismiss(ctx, origin, true); !errors.Is(err, sidecar.ErrConnectRefused) {
-			t.Fatalf("a leaving's dismissal of origin %d: %v", origin, err)
 		}
 	}
 	refused(connect.world.Device(&sidecar.ConnectDeviceArgsForTest{ReadOnly: true}), sidecar.SidecarActConfirmed, "a read_only device")
@@ -289,8 +282,9 @@ func (self *testRevokingAuthorizer) taken() []*sidecar.ConnectRevokeAccessReques
 
 // An Android phone disconnects a desktop's Google connection: AuthorizationClient's revokeAccess() for the record's account
 // and the features' scopes ends the phone's grant, the next use showing Google's consent again; the desktop's token, which
-// the phone holds no copy of, is ended by the desktop, from its own copy, once it reads the repo's deletion, and nothing of
-// it is kept after. A host with no revokeAccess() leaves the connection as it was, its tools off.
+// the phone cannot open, is not ended, the plan and the result saying so, and the desktop does nothing to it as it reads the
+// repo's deletion (QD-1629), keeping nothing of it: it lapses unused. A host with no revokeAccess() leaves the connection as
+// it was, its tools off.
 func TestDisconnectAndroidRevokeAccess(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	desktop := connect.world.Device(nil)
@@ -306,9 +300,6 @@ func TestDisconnectAndroidRevokeAccess(t *testing.T) {
 	for _, lifecycle := range []*sidecar.ConnectionLifecycleForTest{desktopLifecycle, phoneLifecycle} {
 		lifecycle.SyncAll(ctx)
 		lifecycle.Step(ctx)
-	}
-	if holders := phoneLifecycle.CopyHolders(repoId); holders == nil || len(holders) != 0 {
-		t.Fatalf("the phone's copy holds entries of %v", holders)
 	}
 
 	plan, err := phoneLifecycle.Disconnect().Plan(ctx, repoId)
@@ -349,19 +340,16 @@ func TestDisconnectAndroidRevokeAccess(t *testing.T) {
 		t.Fatalf("the phone's grant stands: %+v %v", answer, err)
 	}
 	if testGrant(t, connect.google, token).Ended {
-		t.Fatal("the phone ended a token it holds no copy of")
+		t.Fatal("the phone ended a token it cannot open")
 	}
 
-	// the desktop reads the deletion in the signed log
+	// the desktop reads the deletion in the signed log, and does nothing to its token
 	desktopLifecycle.Step(ctx)
-	if grant := testGrant(t, connect.google, token); !grant.Ended || grant.EndReason != computetest.FakeOauthGrantRevoked {
-		t.Fatalf("the desktop's token after the phone's disconnection: %+v", grant)
+	if testGrant(t, connect.google, token).Ended || len(testRevocationRequests(connect.google)) != 0 {
+		t.Fatal("the desktop ended its token on reading another device's disconnection")
 	}
 	if names := desktopLifecycle.NoteNames(); len(names) != 0 {
 		t.Fatalf("the desktop keeps %v", names)
-	}
-	if taken := len(testRevocationRequests(connect.google)); taken != 1 {
-		t.Fatalf("%d revocations", taken)
 	}
 
 	// a host with no revokeAccess() ends nothing and says so
@@ -374,89 +362,6 @@ func TestDisconnectAndroidRevokeAccess(t *testing.T) {
 	failed, err := testDisconnect(ctx, plain.Lifecycle(), made.Entry.RepoId, false)
 	if !errors.Is(err, sidecar.ErrConnectionNotRevoked) || failed.Tokens[0].Code != string(sidecar.ServiceCodeConnectOnDevice) || connect.world.Deleted(made.Entry.RepoId) {
 		t.Fatalf("a host with no revokeAccess(): %+v %v", failed, err)
-	}
-}
-
-// Another platform's token is left alone where another of the member's connections now holds a grant of the same client for
-// the same account, which ending it could end; and a deleted repo that is restored is copied anew, its token standing.
-func TestDisconnectElsewhereLeavesANewerGrant(t *testing.T) {
-	connect := newTestConnect(t, nil)
-	first := connect.world.Device(nil)
-	second := connect.world.Device(nil)
-	ctx := testConnectContext(t)
-	old := connect.connectGoogle(first, "old")
-	connect.share(old.Entry.RepoId, first, second)
-	lifecycle := second.Lifecycle()
-	lifecycle.SyncAll(ctx)
-	lifecycle.Step(ctx)
-	connect.connectGoogle(first, "new")
-	connect.world.SetDeleted(old.Entry.RepoId, true)
-	lifecycle.Step(ctx)
-	if taken := testRevocationRequests(connect.google); len(taken) != 0 {
-		t.Fatalf("a newer grant of the same client and account was put at risk: %d revocations", len(taken))
-	}
-	if holders := lifecycle.CopyHolders(old.Entry.RepoId); holders != nil {
-		t.Fatalf("the old connection's copy stays: %v", holders)
-	}
-
-	// deleted while the provider does not answer, then restored: the copy is the keeper's to make anew
-	other, err := connect.connectDesktop(first, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "google", Features: []string{"calendar"}, Label: "other"},
-		connect.google, &computetest.FakeOauthConsent{User: testConnectOtherUser})
-	if err != nil {
-		t.Fatal(err)
-	}
-	connect.share(other.Entry.RepoId, first, second)
-	lifecycle.SyncAll(ctx)
-	lifecycle.Step(ctx)
-	connect.world.SetDeleted(other.Entry.RepoId, true)
-	connect.google.FailNext(&computetest.FakeOauthFailure{Endpoint: computetest.FakeOauthEndpointRevocation, Status: http.StatusBadGateway})
-	if wait := lifecycle.Step(ctx); wait != sidecar.DefaultOauthSettings().LifecycleRetryInterval {
-		t.Fatalf("a try that failed waits %s", wait)
-	}
-	lifecycle.Step(ctx)
-	if taken := testRevocationRequests(connect.google); len(taken) != 1 {
-		t.Fatalf("tried again before its time: %d revocations", len(taken))
-	}
-	connect.world.SetDeleted(other.Entry.RepoId, false)
-	lifecycle.Step(ctx)
-	lifecycle.SyncAll(ctx)
-	lifecycle.Step(ctx)
-	if holders := lifecycle.CopyHolders(other.Entry.RepoId); !slices.Equal(holders, []sidecar.Id{second.Id}) {
-		t.Fatalf("a restored connection's copy: %v", holders)
-	}
-	connect.world.Advance(sidecar.DefaultOauthSettings().LifecycleRetryInterval)
-	lifecycle.Step(ctx)
-	if taken := testRevocationRequests(connect.google); len(taken) != 1 {
-		t.Fatal("a restored connection's token was ended")
-	}
-}
-
-// A token whose provider never answers is tried each interval, across restarts, until its copy's time is up, past which the
-// copy goes and the token lapses.
-func TestDisconnectElsewhereTriesUntilItsTime(t *testing.T) {
-	connect := newTestConnect(t, nil)
-	settings := sidecar.DefaultOauthSettings()
-	settings.RemovedCopyKeepTimeout = 25 * time.Minute
-	first := connect.world.Device(nil)
-	second := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Settings: settings})
-	ctx := testConnectContext(t)
-	repoId := connect.connectGoogle(first, "personal").Entry.RepoId
-	connect.share(repoId, first, second)
-	lifecycle := second.Lifecycle()
-	lifecycle.SyncAll(ctx)
-	lifecycle.Step(ctx)
-	connect.google.FailNext(&computetest.FakeOauthFailure{Endpoint: computetest.FakeOauthEndpointRevocation, Status: http.StatusServiceUnavailable, Count: 99})
-	connect.world.SetDeleted(repoId, true)
-	for try, waits := range []bool{true, true, true, false} {
-		wait := lifecycle.Step(ctx)
-		if waits && (wait != settings.LifecycleRetryInterval || len(testRevocationRequests(connect.google)) != try+1) {
-			t.Fatalf("try %d waits %s after %d revocations", try, wait, len(testRevocationRequests(connect.google)))
-		}
-		if !waits && (wait != 0 || lifecycle.CopyHolders(repoId) != nil) {
-			t.Fatalf("past its time: waits %s, the copy %v", wait, lifecycle.CopyHolders(repoId))
-		}
-		lifecycle.Restart()
-		connect.world.Advance(settings.LifecycleRetryInterval)
 	}
 }
 
@@ -797,45 +702,36 @@ func TestDisconnectServiceNoLongerListed(t *testing.T) {
 	}
 }
 
-// A device admitted after a revocation is asked nothing for it, and a listing the store could not answer goes again at the
-// keeper's next sync.
+// A device admitted after a revocation is asked nothing for it, and a listing whose offer could not be kept raises nothing
+// and goes again at the next wake, which offers once.
 func TestRevocationOffersOnlyFromThisDevicesAdmission(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	desktop := connect.world.Device(nil)
 	ctx := testConnectContext(t)
-	repoId := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	connect.connectGoogle(desktop, "personal")
 	lost := connect.world.Device(nil)
 	connect.world.Revoke(lost, nil)
 	late := connect.world.Device(nil).Lifecycle()
-	late.SyncAll(ctx)
 	late.Step(ctx)
 	if offers := testOffers(t, ctx, late); len(offers) != 0 {
 		t.Fatalf("a device admitted since is offered %v", offers)
 	}
 
 	lifecycle := desktop.Lifecycle()
-	lifecycle.SyncAll(ctx)
-	lifecycle.TakeWake()
-	desktop.Notes.FailNoteWrites(1)
-	lifecycle.Step(ctx) // the copy's write fails, and is the keeper's next reading's
-	desktop.Notes.FailNoteWrites(0)
-	lifecycle.SyncAll(ctx)
-	if !lifecycle.TakeWake() {
-		t.Fatal("a copy that was not kept is not handed over again")
-	}
-	desktop.Notes.FailNoteWrites(2) // the copy's, then the offer's
+	desktop.Notes.FailNoteWrites(1) // the offer's
 	lifecycle.Step(ctx)
 	desktop.Notes.FailNoteWrites(0)
-	lifecycle.SyncAll(ctx)
-	if !lifecycle.TakeWake() {
-		t.Fatal("a listing that failed is not asked again")
+	if offers := testOffers(t, ctx, lifecycle); len(offers) != 0 || len(lifecycle.Events()) != 0 || len(lifecycle.CalendarRevoked()) != 0 {
+		t.Fatalf("an offer that was not kept: %v %v", offers, lifecycle.Events())
+	}
+	// the next wake, which the loop would take at the Sidecar's next state event
+	lifecycle.Step(ctx)
+	if offers := testOffers(t, ctx, lifecycle); !slices.Equal(offers, []string{"personal stood desktop+android"}) || len(lifecycle.Events()) != 1 {
+		t.Fatalf("offers: %v %v", offers, lifecycle.Events())
 	}
 	lifecycle.Step(ctx)
-	if offers := testOffers(t, ctx, lifecycle); !slices.Equal(offers, []string{"personal stood desktop+android"}) {
-		t.Fatalf("offers: %v", offers)
-	}
-	if holders := lifecycle.CopyHolders(repoId); !slices.Equal(holders, []sidecar.Id{desktop.Id}) {
-		t.Fatalf("the copy: %v", holders)
+	if len(lifecycle.Events()) != 1 || len(lifecycle.CalendarRevoked()) != 1 {
+		t.Fatalf("listed twice: %v", lifecycle.Events())
 	}
 }
 

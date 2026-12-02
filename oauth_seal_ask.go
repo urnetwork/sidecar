@@ -279,9 +279,6 @@ type deviceSealKeeperArgs struct {
 	Log Logger
 	// The keeper's lifetime: its loop syncs until it ends. Nil runs no loop, and a test calls Sync.
 	Ctx context.Context
-	// Takes note of each record a sync read, as it left it standing, for this device, sidecarId; nil for none. Called
-	// with the sync's lock held, so it must not block, and the record is its to read only until it returns.
-	Noted func(repoId Id, record DeviceSealRecord, sidecarId Id)
 }
 
 // The keeper on one device: see the file header.
@@ -292,7 +289,6 @@ type DeviceSealKeeper struct {
 	settings *DeviceSealSettings
 	clock    Clock
 	log      Logger
-	noted    func(repoId Id, record DeviceSealRecord, sidecarId Id)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -318,10 +314,6 @@ func newDeviceSealKeeper(args *deviceSealKeeperArgs) (*DeviceSealKeeper, error) 
 	if log == nil {
 		log = NewNoopLogger()
 	}
-	noted := args.Noted
-	if noted == nil {
-		noted = func(repoId Id, record DeviceSealRecord, sidecarId Id) {}
-	}
 	keeper := &DeviceSealKeeper{
 		sealer:   args.Sealer,
 		store:    args.Store,
@@ -329,7 +321,6 @@ func newDeviceSealKeeper(args *deviceSealKeeperArgs) (*DeviceSealKeeper, error) 
 		settings: settings,
 		clock:    clockOrReal(args.Clock),
 		log:      log,
-		noted:    noted,
 		pokes:    make(chan struct{}, 1),
 	}
 	if args.Ctx != nil {
@@ -807,7 +798,6 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	if len(writes) == 0 || me.ReadOnly {
 		// nothing to write, or a read_only device, which writes nothing: what it decided waits for one that writes,
 		// and its entries stand as read
-		self.noted(repoId, record, me.SidecarId)
 		if me.ReadOnly {
 			return &DeviceSealRepoSync{FileName: kind.FileName, Held: result.Held, heldKnown: true}, recipientsErr
 		}
@@ -821,7 +811,6 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	}
 	result.Wrote = true
 	result.Held = ownHeld()
-	self.noted(repoId, record, me.SidecarId)
 	return result, recipientsErr
 }
 
@@ -887,12 +876,6 @@ func newSidecarDeviceSealKeeper(sidecar *Sidecar) (*DeviceSealKeeper, error) {
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,
 		Ctx:      ctx,
-		Noted: func(repoId Id, record DeviceSealRecord, sidecarId Id) {
-			// a connection's own copy for its device's lifecycle (oauth_lifecycle.go), which may construct after this
-			if lifecycle, err := sidecar.connectionLifecycle(); err == nil {
-				lifecycle.recordRead(repoId, record, sidecarId)
-			}
-		},
 	})
 }
 

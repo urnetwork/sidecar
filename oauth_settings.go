@@ -147,25 +147,14 @@ type OauthSettings struct {
 	RunRequestDayMaxCount          int
 	RunRequestDayWindow            time.Duration
 
-	// The end of a connection's tokens (§25.7; CONN-M13-09), each a reading, since §25.7 bounds none. A token a device
-	// could not end is tried again every 10 minutes, until 30 days have passed since its end was due, past which the
-	// device's own copy of it goes and it lapses unused.
-	LifecycleRetryInterval time.Duration
-	RemovedCopyKeepTimeout time.Duration
+	// The offers to replace a lost device (§25.7's A lost device; CONN-M13-09), each a reading, since §25.7 bounds none.
 	// How far a connecting device's clock may stand from the log's: a connection made within a day of a device's
 	// revocation stood while the device was admitted, so it is offered for Replace.
 	ReplaceClockMargin time.Duration
-	// The offers to replace a device keeps: at most 256, the 16 connections a member keeps times 16 devices, each 90
-	// days, past which what the lost device held of a rotating token has lapsed (RotatingTokenLapse).
+	// The offers a device keeps: at most 256, the 16 connections a member keeps times 16 devices, each 90 days, past which
+	// what the lost device held of a rotating token has lapsed (RotatingTokenLapse).
 	ReplaceOfferMaxCount    int
 	ReplaceOfferKeepTimeout time.Duration
-	// How long a device's client stands refused, with no signed entry saying why, before the device takes it for its
-	// member's removal and ends its own copies' tokens: a day, so an outage of the api that refuses everyone ends no
-	// connection (conn-m13-08-refused-is-removal).
-	LeaveRefusedHold time.Duration
-	// Whether a removed member's device, whose client no exit serves, reaches a provider's revocation endpoint from its
-	// own address without the person's word: off until the owner says (conn-m13-08-removed-device-route).
-	LeaveRevokeDirect bool
 
 	// The one exit a connection's calls leave by, and a calendar link's (§25.8, §23.7).
 	Egress *ServiceEgressSettings
@@ -287,12 +276,9 @@ func DefaultOauthSettings() *OauthSettings {
 		RunRequestDayMaxCount:          3,
 		RunRequestDayWindow:            24 * time.Hour,
 
-		LifecycleRetryInterval:  10 * time.Minute,
-		RemovedCopyKeepTimeout:  30 * 24 * time.Hour,
 		ReplaceClockMargin:      24 * time.Hour,
 		ReplaceOfferMaxCount:    256,
 		ReplaceOfferKeepTimeout: 90 * 24 * time.Hour,
-		LeaveRefusedHold:        24 * time.Hour,
 
 		Egress: DefaultServiceEgressSettings(),
 

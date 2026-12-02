@@ -5,16 +5,16 @@
 // hold at its provider. Both are the person's, confirmed on /dev/tty or in an app's UI on an approval-capable device that is
 // not read_only (§25.5's Who), never an agent's, an MCP session's or an enclave's.
 //
-//	Disconnect  Plan shows what goes: the connection, how each of its tokens ends (here, on the provider's page, or on a
-//	            device of another platform, which alone opens it) and first the calendar links that name the connection.
-//	            Disconnect refuses a link the person was not shown, marks the record removed, so every device's tools stop at
-//	            once, ends each token this device can (oauth_revoke.go), removes the links, deletes the repo now (DESIGN
-//	            §11.12) and emits removed. A token that could not be ended keeps the repo, the record staying removed, for
-//	            the person to try again, or to go on anyway, told that it lapses unused; a Microsoft one is valid until the
-//	            person removes the app on its page. Started again on a removed record, it takes up where it stopped. Another
-//	            platform's token is ended by that platform's devices, each from its own copy as it reads the repo's deletion
-//	            in the signed log (oauth_lifecycle.go): a reading of "revoke each token the record holds", since no device opens
-//	            another platform's
+//	Disconnect  Plan shows what goes: the connection, how each of its tokens ends (here, on the provider's page, or not
+//	            from this device, which cannot open it) and first the calendar links that name the connection. Disconnect
+//	            refuses a link the person was not shown, marks the record removed, so every device's tools stop at once, ends
+//	            each token this device can (oauth_revoke.go), removes the links, deletes the repo now (DESIGN §11.12) and
+//	            emits removed. A token that could not be ended keeps the repo, the record staying removed, for the person to
+//	            try again, or to go on anyway, told that it lapses unused; a Microsoft one is valid until the person removes
+//	            the app on its page. Started again on a removed record, it takes up where it stopped. A token sealed only to
+//	            devices of another platform (§25.6) is not ended here, and no other device ends it once the repo is deleted,
+//	            none keeping a copy of the connection (QD-1629): with the repo gone no device can use it, and it lapses
+//	            unused at its provider, Google's after six months (conn-m13-08-disconnect-other-platform)
 //	Replace     offered for each connection a revoked device could read (ConnectionsToReplace): as a device of the member
 //	            applies the SidecarRevoke, for compromise or not, but an enclave incarnation's stop or loss, whose tokens
 //	            ended with its VM (§25.7). Where the record's sealed entries name the device, the tokens it held are those
@@ -65,7 +65,8 @@ const (
 	ConnectionEndRevokeAccess ConnectionEndHow = "revoke_access"
 	// The provider ends no single token: the person removes the app on its page.
 	ConnectionEndPage ConnectionEndHow = "page"
-	// Another platform's, or not sealed to this device yet: a device that holds it ends it from its own copy.
+	// Another platform's, or not sealed to this device yet: this device cannot open it, and once the repo is deleted no
+	// device ends it, so it lapses unused at its provider (see the file header's Disconnect row).
 	ConnectionEndOtherDevice ConnectionEndHow = "other_device"
 	// The policy lists the service no more, so nothing here says where it ends: it lapses unused.
 	ConnectionEndNowhere ConnectionEndHow = "nowhere"

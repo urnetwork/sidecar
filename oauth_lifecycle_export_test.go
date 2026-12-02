@@ -1,21 +1,18 @@
 //go:build !ios_extension && !sidecar_http
 
-// The bridge the tests of Disconnect, Replace and a member's leaving reach one device's connection lifecycle through
+// The bridge the tests of Disconnect, Replace and a member's Leave reach one device's connection lifecycle through
 // (CONN-M13-09): the lifecycle over a connect world's device (oauth_flow_export_test.go), its notes the device's own, its
 // calendar links a store of the same test world, and its verified state the world's (its devices' consent, the positions
-// they were admitted at, those Revoke revoked, and the standings the test sets). No loop runs: a test calls Step, which says
-// how long the loop would wait.
+// they were admitted at, those Revoke revoked, and the standings the test sets). No loop runs: a test calls Step.
 
 package sidecar
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -32,8 +29,6 @@ type ConnectionLifecycleForTest struct {
 	stateLock       sync.Mutex
 	memberRemoved   bool
 	selfRevoked     bool
-	refused         bool
-	unverified      bool
 	events          []SidecarEvent
 	calendarRevoked []*CalendarReplaceArgs
 }
@@ -106,9 +101,9 @@ func (self *ConnectionLifecycleForTest) Leave() *ConnectionLeave {
 	return self.lifecycle.leave
 }
 
-// One step of the loop: how long it would wait for a time, 0 for none.
-func (self *ConnectionLifecycleForTest) Step(ctx context.Context) time.Duration {
-	return self.lifecycle.step(ctx)
+// One step of the loop.
+func (self *ConnectionLifecycleForTest) Step(ctx context.Context) {
+	self.lifecycle.step(ctx)
 }
 
 // Whether a wake stands, taken.
@@ -135,20 +130,6 @@ func (self *ConnectionLifecycleForTest) RevokeSelf() {
 	self.selfRevoked = true
 }
 
-// Whether the device's client stands refused.
-func (self *ConnectionLifecycleForTest) SetRefused(refused bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.refused = refused
-}
-
-// Whether the device holds no verified state.
-func (self *ConnectionLifecycleForTest) SetUnverified(unverified bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.unverified = unverified
-}
-
 // The kinds of the events raised so far, each followed by the repo it names where it names one.
 func (self *ConnectionLifecycleForTest) Events() []string {
 	self.stateLock.Lock()
@@ -169,35 +150,6 @@ func (self *ConnectionLifecycleForTest) CalendarRevoked() []*CalendarReplaceArgs
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.calendarRevoked)
-}
-
-// The sidecars whose entries of any credential this device's own copy of repoId's connection holds, sorted; nil for no copy.
-func (self *ConnectionLifecycleForTest) CopyHolders(repoId Id) []Id {
-	copied := &connectionCopy{}
-	found, err := self.lifecycle.notes.read(connectionCopyName(repoId), copied)
-	if err != nil {
-		self.device.world.t.Fatal(err)
-	}
-	if !found {
-		return nil
-	}
-	holders := []Id{}
-	if copied.Record == nil {
-		return holders
-	}
-	connection, err := copied.connection()
-	if err != nil {
-		self.device.world.t.Fatal(err)
-	}
-	for _, secret := range connection.SealedSecrets() {
-		for _, holder := range secret.Holders() {
-			if !slices.Contains(holders, holder) {
-				holders = append(holders, holder)
-			}
-		}
-	}
-	slices.SortFunc(holders, Id.Cmp)
-	return holders
 }
 
 // The names of the device's notes the lifecycle keeps, sorted: every one but a strict refresh's and a kept use's.
@@ -235,18 +187,12 @@ func (self *ConnectionLifecycleForTest) standing() (*connectionStanding, error) 
 	}()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.unverified {
-		return nil, errors.New("no verified state in the test's world")
-	}
 	return &connectionStanding{
 		SidecarId:     me.SidecarId,
-		MemberId:      *me.MemberId,
-		Platform:      me.Platform,
 		AdmittedAt:    admittedAt,
 		Consented:     consented && !self.selfRevoked,
 		Revoked:       self.selfRevoked,
 		MemberRemoved: self.memberRemoved,
-		Refused:       self.refused,
 	}, nil
 }
 

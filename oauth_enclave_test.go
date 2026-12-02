@@ -414,9 +414,7 @@ func TestEnclaveStopAsksNoReplace(t *testing.T) {
 	lifecycle.SyncAll(ctx)
 	lifecycle.Step(ctx)
 	calls.testConnect.world.Revoke(calls.incarnation, &sidecar.ConnectRevokeArgsForTest{Enclave: true, KeepEntries: true})
-	if wait := lifecycle.Step(ctx); wait != 0 {
-		t.Fatalf("a stop left work: %s", wait)
-	}
+	lifecycle.Step(ctx)
 	if offers := testOffers(t, ctx, lifecycle); len(offers) != 0 || len(lifecycle.Events()) != 0 {
 		t.Fatalf("a stop asked to replace %v, with %v", offers, lifecycle.Events())
 	}

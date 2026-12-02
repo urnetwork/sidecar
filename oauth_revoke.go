@@ -2,19 +2,20 @@
 
 // A connection's tokens ended at their provider (DESIGN-COMPUTE §25.7's Disconnect, A lost device and A member who leaves
 // rows, §25.4's revocation; R-CONN-10, R-CONN-12, D-CONN-8, D-CONN-13, I-7; RFC 7009; CONN-M13-09), as Disconnect and
-// Replace (oauth_disconnect.go) and a member's leaving (oauth_leave.go) end them, each token from this device's own copy:
+// Replace (oauth_disconnect.go) end them, and the person's Leave through Disconnect (oauth_leave.go), each token from its
+// entry sealed to this device:
 //
-//	own copy   a token entry of a platform this device is of, opened from the copy sealed to this device by a ReaderKey it
-//	           keeps, whatever consent says now, since a device that was removed opens its own copy still; held opened for
-//	           the one request, in the secret matcher's custody, and cleared. No device opens another's, so a token of
-//	           another platform's devices, or one not sealed to this device yet, is elsewhere: a device that holds it ends it
+//	own entry  a token entry of a platform this device is of, opened from the copy the record seals to this device (§25.6)
+//	           by a ReaderKey it keeps; held opened for the one request, in the secret matcher's custody, and cleared. No
+//	           device opens another's, so a token of another platform's devices, or one not sealed to this device yet, is
+//	           elsewhere: this device cannot end it
 //	rfc7009    POST token, token_type_hint=refresh_token and the client's id, with a person's own client's secret or the
 //	           definition's where either has one, to the definition's revocation endpoint, else the one the record kept at
 //	           connect or the issuer's discovery gives, on the definition's hosts alone, through the connection's own route
 //	           and exit. A 200, which RFC 7009 section 2.2 answers for an unknown token too, or any other 2xx, is ended, and
-//	           so is Google's 400 invalid_token, which it answers for a token it no longer knows (§25.3). Anything else is failed, its OAuth code
-//	           kept and its description never read. Nothing is tried twice here: the caller's person, or the leaving's next
-//	           try, asks again, since ending an ended token changes nothing
+//	           so is Google's 400 invalid_token, which it answers for a token it no longer knows (§25.3). Anything else is
+//	           failed, its OAuth code kept and its description never read. Nothing is tried twice here: the person asks
+//	           again, since ending an ended token changes nothing
 //	android    AuthorizationClient's revokeAccess() through the host (ConnectAccessRevoker), which ends every scope the
 //	           account granted URnetwork's Android client; a phone keeps no Google token, so there is none to send
 //	none       nothing is sent: the pages where the person removes the app, the token valid at the provider until it is
@@ -76,8 +77,8 @@ const (
 	// The provider ends no single token: the person removes the app on its page, and the token is valid there until then
 	// or until it lapses.
 	ConnectionRevokePage ConnectionRevokeOutcome = "page"
-	// Sealed to devices of another platform, or not to this one yet, or a phone that holds no such account: a device that
-	// holds it ends it.
+	// Sealed to devices of another platform, or not to this one yet, or a phone that holds no such account: this device
+	// cannot end it, and did not.
 	ConnectionRevokeElsewhere ConnectionRevokeOutcome = "elsewhere"
 	// Not ended: the provider did not answer, or refused.
 	ConnectionRevokeFailed ConnectionRevokeOutcome = "failed"
@@ -135,7 +136,7 @@ func connectionRevokeFailed(revocations []*ConnectionTokenRevocation) bool {
 }
 
 // The entry of connection a device of platform uses, opened from the copy sealed to sidecarId, this device, with a
-// person's own client's secret where the record holds one (see the file header's own copy row): ErrDeviceSealNoEntry where
+// person's own client's secret where the record holds one (see the file header's own entry row): ErrDeviceSealNoEntry where
 // no copy of either opens here. The caller clears it.
 func (self *ConnectionStore) openOwn(repoId Id, connection *Connection, sidecarId Id, platform DeviceSealPlatform) (*ConnectionOpened, error) {
 	opened := &ConnectionOpened{RepoId: repoId, Connection: connection, Entry: connection.TokenFor(platform)}
@@ -178,13 +179,9 @@ func (self *ConnectionStore) openOwn(repoId Id, connection *Connection, sidecarI
 type connectionRevokeArgs struct {
 	RepoId     Id
 	Connection *Connection
-	// This device, whose copies are opened, and its platform.
+	// This device, whose entries are opened, and its platform.
 	SidecarId Id
 	Platform  DeviceSealPlatform
-	// The network's route; nil reads the connect key as it stands.
-	Policy *ComputeRoutePolicy
-	// The record's own choice of route and its exit; nil takes the record's.
-	Route *ServiceRoute
 	// The record's conditional write of a replaced exit; nil follows the next exit for this request alone, where the record
 	// cannot be written.
 	KeepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)
@@ -192,19 +189,12 @@ type connectionRevokeArgs struct {
 	Android bool
 }
 
-// A session on the route args give, for the definition's endpoint hosts.
+// A session on the connection's own route, under the network's connect key as it stands, for the definition's endpoint
+// hosts.
 func (self *ConnectionClient) revokeSession(args *connectionRevokeArgs, definition *ServiceDefinition) (*ServiceEgressSession, error) {
-	policy := args.Policy
-	if policy == nil {
-		connect, err := self.connector.connectPolicy()
-		if err != nil {
-			return nil, err
-		}
-		policy = &connect.ComputeRoutePolicy
-	}
-	route := args.Route
-	if route == nil {
-		route = &ServiceRoute{Egress: args.Connection.Egress, Exit: args.Connection.Exit}
+	connect, err := self.connector.connectPolicy()
+	if err != nil {
+		return nil, err
 	}
 	keepExit := args.KeepExit
 	if keepExit == nil {
@@ -217,8 +207,8 @@ func (self *ConnectionClient) revokeSession(args *connectionRevokeArgs, definiti
 		return nil, err
 	}
 	return egress.Session(&ServiceEgressSessionArgs{
-		Policy:   policy,
-		Route:    route,
+		Policy:   &connect.ComputeRoutePolicy,
+		Route:    &ServiceRoute{Egress: args.Connection.Egress, Exit: args.Connection.Exit},
 		Hosts:    definition.EgressHosts(definition.Hosts),
 		KeepExit: keepExit,
 	})

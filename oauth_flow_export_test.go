@@ -304,13 +304,8 @@ func (self *ConnectWorldForTest) Device(args *ConnectDeviceArgsForTest) *Connect
 	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
 		Sealer: device.sealer,
 		Store:  device,
-		Kinds:  []*DeviceSealRecordKind{testConnectionKind(self.t), testCalendarLinkKind(self.t)},
+		Kinds:  []*DeviceSealRecordKind{testConnectionKind(self.t)},
 		Clock:  self.world.clock,
-		Noted: func(repoId Id, record DeviceSealRecord, sidecarId Id) {
-			if connect.lifecycle != nil {
-				connect.lifecycle.lifecycle.recordRead(repoId, record, sidecarId)
-			}
-		},
 	})
 	if err != nil {
 		self.t.Fatal(err)
