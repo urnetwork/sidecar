@@ -186,6 +186,20 @@ func TestEnclaveAdmitRefusesNonSigner(t *testing.T) {
 				Subject: world.device.sidecarId.Bytes(), SuspendId: aclTestSuspendId("admitter suspended")})
 			return world
 		}},
+		{name: "a tagged sidecar", reason: ErrEnclaveAdmitSigner, world: func(t *testing.T) *testEnclaveAdmitWorld {
+			net := newTestEnclaveNet(t)
+			sidecar, _, delta := newActTestSidecar(t)
+			identity := sidecar.currentIdentity()
+			server := testConfigId("admitter's tag")
+			net.withTagOwner(server, net.member)
+			device := testConfigDevice{sidecarId: identity.SidecarId, key: testConfigDeviceKey("tagged admitter")}
+			net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, []Id{server}, false, net.timeMs+60*60*1000, 0))
+			admitter, err := NewEnclaveAdmitter(&EnclaveAdmitterArgs{Sidecar: sidecar, State: func() (*ConfigState, error) { return net.log.State(), nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &testEnclaveAdmitWorld{net: net, sidecar: sidecar, delta: delta, device: device, admitter: admitter, commands: &testEnclaveAdminCommands{}}
+		}},
 		{name: "a bit-3 incarnation", reason: ErrEnclaveAdmitSigner, world: func(t *testing.T) *testEnclaveAdmitWorld {
 			net := newTestEnclaveNet(t)
 			sidecar, _, delta := newActTestSidecar(t)

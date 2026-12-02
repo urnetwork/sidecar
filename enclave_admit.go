@@ -70,10 +70,12 @@ type EnclaveFeatureOffError struct {
 	OwnerAndAdminMemberIds []Id
 }
 
+// ErrEnclaveFeatureOff's words, with how many can turn the feature on.
 func (self *EnclaveFeatureOffError) Error() string {
 	return fmt.Sprintf("%s: %d Owners and Admins can turn it on", ErrEnclaveFeatureOff, len(self.OwnerAndAdminMemberIds))
 }
 
+// ErrEnclaveFeatureOff, so errors.Is finds it.
 func (self *EnclaveFeatureOffError) Unwrap() error {
 	return ErrEnclaveFeatureOff
 }
