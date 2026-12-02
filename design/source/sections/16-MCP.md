@@ -30,7 +30,7 @@ This section owns `sidecar/mcp`, the stdio MCP server in the §5 daemon: its cat
 ### 16.3 What exists today
 
 - **server/mcp:** stateless streamable HTTP, an OAuth 2.1 resource server for `https://mcp.bringyour.com` (scopes `mcp:read`, `mcp:fetch`) with two annotated tools (server/mcp/server.go:3-13; auth.go:15-16, :42; tools.go:29-72). It imports server, so the sidecar cannot reuse it.
-- **go-sdk v1.7.0** (server/go.mod:30; Apache-2.0 plus MIT, LICENSE:1-5) serves protocol 2026-07-28, which drops `initialize` and sessions (https://modelcontextprotocol.io/specification/2026-07-28/changelog), down to 2024-11-05 (mcp/shared.go:50-64), and has `IOTransport` (mcp/transport.go:130). Its typed handler fills `StructuredContent` and, with `Content` nil, one `TextContent` of the same JSON, and never rewrites a `resource_link` for an older session (mcp/server.go:398-442).
+- **go-sdk v1.9.0** (server/go.mod:30; Apache-2.0 plus MIT, LICENSE:1-5) serves protocol 2026-07-28, which drops `initialize` and sessions (https://modelcontextprotocol.io/specification/2026-07-28/changelog), down to 2024-11-05 (mcp/shared.go:51-65), and has `IOTransport` (mcp/transport.go:149), whose inbound lines it caps at 16 MiB, above the daemon's own 4 MiB (`LocalSettings.RequestByteCount`). Its typed handler fills `StructuredContent` and, with `Content` nil, one `TextContent` of the same JSON, and never rewrites a `resource_link` for an older session (mcp/server.go:463-511).
 - **Missing:** everything below; connect proxies only via SOCKS5 (connect/net.go:333-363), so cloud sandboxes' HTTP CONNECT proxies need §4's C8.
 
 ### 16.4 The MCP server in the daemon
@@ -1343,7 +1343,7 @@ wire        the daemon's control-mode search method (§5.8), with the MCP tool's
 ```text
 describe      each search tool's description says that results are data, that untrusted text is withheld
               unless asked for, and that asking taints the run; the server's instructions (go-sdk's
-              ServerOptions.Instructions, mcp/server.go:71, sent by server/discover and initialize, :906, :1987)
+              ServerOptions.Instructions, mcp/server.go:95, sent by server/discover and initialize, :1017, :2420)
               are 16.11's texts, one per claims value, fixed per session
 search in     query (required unless filters are set), scope, network, repos, ref, filters {agent, sidecar,
               member, run, session, kind[], since, until, path_prefix, fields{name: text}}, include ([spam,
@@ -2219,8 +2219,8 @@ mcp           16.5's directory_list and directory_requests (R) and directory_req
               above; 16.6 refuses the person acts; outside a team network, or in one whose directory does not
               exist yet, the three tools answer FAILED_PRECONDITION naming the personal network or the missing
               directory, and ur directory prints the same and exits non-zero
-instructions  go-sdk's Instructions are per Server (NewServer copies its options, mcp/server.go:182-190; a
-              ServerSessionOptions carries none, :1349-1353), so the daemon keeps one Server per text below, all
+instructions  go-sdk's Instructions are per Server (NewServer copies its options, mcp/server.go:231-239; a
+              ServerSessionOptions carries none, :1547-1551), so the daemon keeps one Server per text below, all
               with the same static tools, and connects each relay session (16.4) to the one its claims value picks
               at the session's start; <tool> is directory_list(kind: run, active_only: true, query: <task>) at M6
               and search_agents from M10 (owner decision 169)
@@ -2304,7 +2304,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 ### 16.13 Decisions proposed
 
-**D-MCP-1 (proposed).** `sidecar/mcp` uses server's pinned go-sdk (v1.7.0), bumped in lockstep (§4.7), negotiating down from 2026-07-28; only `ur` links it, never sdk, gomobile or wasm. *Why:* permissive licenses, spec churn, sdk size gates.
+**D-MCP-1 (proposed).** `sidecar/mcp` uses server's pinned go-sdk (v1.9.0), bumped in lockstep (§4.7), negotiating down from 2026-07-28; only `ur` links it, never sdk, gomobile or wasm. *Why:* permissive licenses, spec churn, sdk size gates.
 
 **D-MCP-2 (proposed).** MCP runs in the §5 daemon, one `ServerSession` per relay connection (16.4), not in each `ur` process. *Why:* one client, keychain and key set (D-CORE-9).
 

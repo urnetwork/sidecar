@@ -10,7 +10,7 @@ import (
 )
 
 // sdk/device_token_manager.go's schedule on synthetic tokens, computed by a copy of its functions over golang-jwt
-// v5.3.1, sdk's parser: each token's draw, scheduled refresh and timeouts at a fixed now, with no previous attempt
+// v5.4.0, sdk's parser: each token's draw, scheduled refresh and timeouts at a fixed now, with no previous attempt
 // and with one a minute before. The Worker leg has no file system, so the table is embedded.
 //
 //go:embed testdata/token/sdk_schedule.json

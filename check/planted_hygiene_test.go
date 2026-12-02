@@ -32,6 +32,13 @@ func TestHygieneFailsOnAMissingReplace(t *testing.T) {
 	wantFindings(t, fixture.open().replaceFindings(t), ".: no replace for @glog@, which §4.7 has it repeat")
 }
 
+// The quic-go replace, URnetwork's fork of it, is a sibling's as glog's is, and connect links it on every leg.
+func TestHygieneFailsOnAMissingQuicGoReplace(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.edit("smtpproof/go.mod", "replace @quic-go@ => ../../quic-go\n", "")
+	wantFindings(t, fixture.open().replaceFindings(t), "smtpproof: no replace for @quic-go@, which §4.7 has it repeat")
+}
+
 // No module here replaces warp with its sibling checkout: sidecarctl, which did, is server's since
 // QD-750.
 func TestHygieneFailsOnAReplaceOfWarp(t *testing.T) {
@@ -265,7 +272,7 @@ func TestHygieneFailsOnAConflictWithConnect(t *testing.T) {
 	fixture.writeSibling("connect/protocol/frame.proto", "syntax = \"proto3\";\npackage bringyour;\noption go_package = \"@connect@/protocol\";\n\nmessage Frame {\n  bytes body = 1;\n}\n")
 	generateProtos(t, filepath.Join(fixture.directory, "connect", "protocol"), "frame.proto")
 	fixture.writeSibling("connect/connect.go", "package connect\n\nimport (\n\t_ \"@connect@/protocol\"\n\t_ \"@glog@\"\n\t_ \"github.com/pion/sctp\"\n\t_ \"gvisor.dev/gvisor/pkg/tcpip\"\n)\n\nfunc Connect() {}\n")
-	fixture.writeSibling("connect/go.mod", fixtureFiles["connect/go.mod"]+"\nrequire google.golang.org/protobuf v1.36.11\n")
+	fixture.writeSibling("connect/go.mod", fixtureFiles["connect/go.mod"]+"\nrequire google.golang.org/protobuf v1.36.12\n")
 	goSum, err := realGoSum()
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +328,7 @@ func TestHygieneFailsOnAnOrphanPbGo(t *testing.T) {
 // §4.9 pins protoc-gen-go, so its header line stays compared; the protoc line does not.
 func TestHygieneFailsOnAnotherPluginVersion(t *testing.T) {
 	fixture := newProtoFixture(t)
-	fixture.edit("protocol/config.pb.go", "protoc-gen-go v1.36.11", "protoc-gen-go v1.36.12")
+	fixture.edit("protocol/config.pb.go", "protoc-gen-go v1.36.12", "protoc-gen-go v1.36.11")
 	wantFindings(t, fixture.open().staleGeneratedFindings(t), "protocol/config.pb.go is stale")
 }
 

@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"time"
@@ -43,10 +44,10 @@ func parseSidecarJwt(byJwt string) sidecarJwtParse {
 	if len(parts) != 3 {
 		return sidecarJwtParse{}
 	}
-	// golang-jwt v5.3.1 decodes each segment, the signature's included, as unpadded base64url, refusing a padded
-	// one, and its header and claims with json.Unmarshal, which refuses anything after the value and takes null
-	// claims as none
-	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	// golang-jwt v5.4.0 decodes each segment, the signature's included, as unpadded base64url, refusing a padded
+	// one and one holding a line break, and its header and claims with json.Unmarshal, which refuses anything after
+	// the value and takes null claims as none
+	headerBytes, err := decodeSidecarJwtSegment(parts[0])
 	if err != nil {
 		return sidecarJwtParse{}
 	}
@@ -58,7 +59,7 @@ func parseSidecarJwt(byJwt string) sidecarJwtParse {
 	if !ok || !sidecarJwtSigningAlgs[alg] {
 		return sidecarJwtParse{}
 	}
-	claimBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	claimBytes, err := decodeSidecarJwtSegment(parts[1])
 	if err != nil {
 		return sidecarJwtParse{}
 	}
@@ -66,10 +67,18 @@ func parseSidecarJwt(byJwt string) sidecarJwtParse {
 	if err := json.Unmarshal(claimBytes, &claims); err != nil {
 		return sidecarJwtParse{}
 	}
-	if _, err := base64.RawURLEncoding.DecodeString(parts[2]); err != nil {
+	if _, err := decodeSidecarJwtSegment(parts[2]); err != nil {
 		return sidecarJwtParse{}
 	}
 	return sidecarJwtParse{ok: true, claims: claims, signature: parts[2]}
+}
+
+// One segment's bytes, unpadded base64url with no line break, which Go's decoder alone would skip over.
+func decodeSidecarJwtSegment(segment string) ([]byte, error) {
+	if strings.ContainsAny(segment, "\r\n") {
+		return nil, errors.New("a token segment holds a line break")
+	}
+	return base64.RawURLEncoding.DecodeString(segment)
 }
 
 // A string claim, or "" when it is missing or not a string.
@@ -78,11 +87,11 @@ func (self sidecarJwtParse) stringClaim(name string) string {
 	return value
 }
 
-// A NumericDate claim as golang-jwt reads it, whole seconds, or the zero time when it is missing, zero or not a
-// number.
+// A NumericDate claim as golang-jwt reads it, whole seconds, or the zero time when it is missing or not a number. A
+// zero claim is 1970, long past: golang-jwt reads it so since v5.4.0, where v5.3.1 read it as missing.
 func (self sidecarJwtParse) timeClaim(name string) time.Time {
 	value, ok := self.claims[name].(float64)
-	if !ok || value == 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+	if !ok || math.IsNaN(value) || math.IsInf(value, 0) {
 		return time.Time{}
 	}
 	seconds, fraction := math.Modf(value)

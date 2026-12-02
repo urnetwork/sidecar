@@ -23,6 +23,7 @@ var siblingReplaces = map[string]string{
 	connectBasePath:      "../connect",
 	sctpBasePath:         "../connect/sctp",
 	glogBasePath:         "../glog",
+	quicGoBasePath:       "../quic-go",
 	gvisorBasePath:       "../gvisor",
 	operatorCoreBasePath: "../operator-core",
 }
@@ -45,7 +46,7 @@ var forkReplaces = map[string]string{
 	"github.com/mjl-/mox":            "third_party/mox",
 }
 
-// §4.7's replaces, development layout: the four siblings exactly, one level further up in a nested
+// §4.7's replaces, development layout: the five siblings exactly, one level further up in a nested
 // module, which may also point at this repository's own modules, and QD-193's forks.
 func replaceFindingsDevelopment(module *repositoryModule) []string {
 	findings := []string{}

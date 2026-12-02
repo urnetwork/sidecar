@@ -65,9 +65,9 @@ by relative path. Every repo is `github.com/urnetwork/<name>`.
 
 | Repo | Branch to start from | Why you need it |
 |---|---|---|
-| sdk | `sidecar` | The Go package the apps bind. It replaces connect, operator-core, glog, goidenticons, gvisor and sidecar (with sidecar's `third_party/` go-smtp, mox, go-tdx-guest, go-sev-guest) by `../<repo>`. |
+| sdk | `sidecar` | The Go package the apps bind. It replaces connect, operator-core, glog, quic-go, goidenticons, gvisor and sidecar (with sidecar's `third_party/` go-smtp, mox, go-tdx-guest, go-sev-guest) by `../<repo>`. |
 | sidecar | `sidecar` | DESIGN-UI.md, the mockups, DESIGN.md and DESIGN-COMPUTE.md; and the sdk links it. |
-| connect, glog, gvisor, operator-core, goidenticons | `sidecar` where one exists, else `main` | The sdk's other siblings. |
+| connect, glog, quic-go, gvisor, operator-core, goidenticons | `sidecar` where one exists, else `main` | The sdk's other siblings. |
 | apple, android, linux, extension | `main`, then your own `sidecar` | The app code. |
 | mmm | `sidecar` | ur.io (mmm/ur.io), DESIGNSTYLE.md, the brand fonts the mockups load, and mmm/outbound/PLAN.md §7 (the owner's v1 answers word for word). |
 

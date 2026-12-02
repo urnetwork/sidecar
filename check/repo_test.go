@@ -40,6 +40,7 @@ const (
 	sidecarBasePath = urnetworkPrefix + "sidecar"
 	connectBasePath = urnetworkPrefix + "connect"
 	glogBasePath    = urnetworkPrefix + "glog"
+	quicGoBasePath  = urnetworkPrefix + "quic-go"
 	serverBasePath  = urnetworkPrefix + "server"
 	sdkBasePath     = urnetworkPrefix + "sdk"
 	snBasePath      = urfoundationPrefix + "sn"

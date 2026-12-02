@@ -19,7 +19,7 @@ CARDS = [
      "Your devices hold the keys and sign your network's access policy. Agents get wrapped copies, "
      "removing anyone rotates the keys, and servers enforce only ids."),
     ('Agent record', 'mcp · record', 'terminal',
-     "One MCP server for Claude Code, Codex, Cursor and any harness. Every session and changed "
+     "One MCP server for Claude Code, Codex, Grok Build and any harness. Every session and changed "
      "file lands in your encrypted vault, every approval as a signed receipt."),
     ('Bot', 'harness · compute', 'bot',
      "Agents on your own devices with local, confidential or direct models. They search, fetch, "
