@@ -784,6 +784,8 @@ barrier mxedge.starttls.before mxedgeservice/service.go
 barrier mxedge.wake_hint.after mxedgeservice/wake_hold.go
 barrier mxedge.wake_hint.before mxedgeservice/wake_hold.go
 barrier mxedge.wake_hold.begin mxedgeservice/wake_hold.go
+barrier oauth_action.answered.before oauth_action.go
+barrier oauth_action.sending.after oauth_action.go
 barrier oauth_connection.write.after oauth_store.go
 barrier oauth_connection.write.before oauth_store.go
 barrier oauth_egress.keep_exit.after oauth_egress.go
@@ -792,6 +794,8 @@ barrier oauth_egress_direct.dial.after oauth_egress_direct.go
 barrier oauth_egress_direct.dial.before oauth_egress_direct.go
 barrier oauth_seal.write.after oauth_seal_ask.go
 barrier oauth_seal.write.before oauth_seal_ask.go
+barrier oauth_service_call.send.before oauth_service_call.go
+barrier oauth_service_call.taint.before oauth_service_call.go
 barrier oauth_strict.attempt.after oauth_strict.go
 barrier oauth_strict.present.before oauth_strict.go
 barrier posture.commit.after device/posture_apply.go
