@@ -8,6 +8,7 @@ package tlsedgeservice_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,28 +19,44 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-func TestTlsChargeRevocationRefusesAPendingBinding(t *testing.T) {
-	world := newTestChargeWorld(t, nil)
-	visitor := world.open(t, "blog", "192.0.2.10")
-	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysRequired)
-	grant := world.grant(t, claims)
-
-	reached := make(chan struct{}, 1)
-	release := make(chan struct{})
+// Holds the bind of connectionId at its commit barrier: reached fires as it arrives, and release lets it go on, as
+// the test's end does at the latest, so a test that fails first leaves nothing held.
+func testHoldChargeCommit(t *testing.T, connectionId sidecar.Id) (reached chan struct{}, release func()) {
+	t.Helper()
+	reached = make(chan struct{}, 1)
+	released := make(chan struct{})
+	var releaseOnce sync.Once
+	release = func() {
+		releaseOnce.Do(func() { close(released) })
+	}
 	remove, err := sidecartest.InstallTestHooks(nil, func(name string, key string) {
-		if name != "tlsedge.charge_bind.commit" || key != visitor.connectionId.String() {
+		if name != "tlsedge.charge_bind.commit" || key != connectionId.String() {
 			return
 		}
 		reached <- struct{}{}
 		select {
-		case <-release:
+		case <-released:
 		case <-time.After(testGuardTimeout):
+			// on the handler's goroutine, where a test may fail but not stop
+			t.Error("the bind was held at its commit and never released")
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(remove)
+	// before remove, which cleanups run last first
+	t.Cleanup(release)
+	return reached, release
+}
+
+func TestTlsChargeRevocationRefusesAPendingBinding(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysRequired)
+	grant := world.grant(t, claims)
+
+	reached, release := testHoldChargeCommit(t, visitor.connectionId)
 
 	body, err := proto.Marshal(&protocol.TlsChargeBind{ConnectionId: visitor.connectionId.Bytes(), Grant: grant})
 	if err != nil {
@@ -66,7 +83,7 @@ func TestTlsChargeRevocationRefusesAPendingBinding(t *testing.T) {
 	passes := world.service.ChargePassCountForTest().Value()
 	world.service.ChargeGrantRevoked(claims.GrantId)
 	world.awaitChargePass(t, passes)
-	close(release)
+	release()
 	select {
 	case status := <-answered:
 		if status != protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_REVOKED {
@@ -99,22 +116,7 @@ func TestTlsChargeBindAbandonedBeforeItsCommitBindsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reached := make(chan struct{}, 1)
-	release := make(chan struct{})
-	remove, err := sidecartest.InstallTestHooks(nil, func(name string, key string) {
-		if name != "tlsedge.charge_bind.commit" || key != visitor.connectionId.String() {
-			return
-		}
-		reached <- struct{}{}
-		select {
-		case <-release:
-		case <-time.After(testGuardTimeout):
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(remove)
+	reached, release := testHoldChargeCommit(t, visitor.connectionId)
 	callCtx, cancel := context.WithCancel(world.ctx)
 	defer cancel()
 	answered := make(chan error, 1)
@@ -129,7 +131,7 @@ func TestTlsChargeBindAbandonedBeforeItsCommitBindsNothing(t *testing.T) {
 		t.Fatal("the bind never reached its commit")
 	}
 	cancel()
-	close(release)
+	release()
 	select {
 	case err := <-answered:
 		if err == nil {
