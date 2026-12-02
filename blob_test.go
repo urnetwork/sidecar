@@ -247,13 +247,16 @@ func TestBlobSectionsAndConcatsReadThroughTheirSources(t *testing.T) {
 		offset, length int64
 		want           []byte
 	}{
-		{stored, blobChunkByteCount - 10, 30, first[blobChunkByteCount-10 : blobChunkByteCount+20]},
-		{stored, 5, 100, first[5:105]},
-		{stored, int64(len(first)) - 50, 1000, first[len(first)-50:]},
-		{stored, int64(len(first)) + 5, 10, []byte{}},
-		{stored, -5, 10, first[:10]},
-		{inMemory, 3, -1, []byte{}},
-		{BlobSection(stored, blobChunkByteCount, blobChunkByteCount+50), 7, blobChunkByteCount, first[blobChunkByteCount+7 : 2*blobChunkByteCount+7]},
+		{source: stored, offset: blobChunkByteCount - 10, length: 30, want: first[blobChunkByteCount-10 : blobChunkByteCount+20]},
+		{source: stored, offset: 5, length: 100, want: first[5:105]},
+		{source: stored, offset: int64(len(first)) - 50, length: 1000, want: first[len(first)-50:]},
+		{source: stored, offset: int64(len(first)) + 5, length: 10, want: []byte{}},
+		{source: stored, offset: -5, length: 10, want: first[:10]},
+		{source: inMemory, offset: 3, length: -1, want: []byte{}},
+		{
+			source: BlobSection(stored, blobChunkByteCount, blobChunkByteCount+50), offset: 7, length: blobChunkByteCount,
+			want: first[blobChunkByteCount+7 : 2*blobChunkByteCount+7],
+		},
 	}
 	for i, c := range sections {
 		section := BlobSection(c.source, c.offset, c.length)

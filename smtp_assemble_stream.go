@@ -300,6 +300,7 @@ type smtpErrReader struct {
 	err    error
 }
 
+// Reads on, keeping the first error that is not the reader's end.
 func (self *smtpErrReader) Read(p []byte) (int, error) {
 	n, err := self.reader.Read(p)
 	if err != nil && err != io.EOF && self.err == nil {
@@ -315,6 +316,7 @@ type smtpBase64StripReader struct {
 	err    error
 }
 
+// Reads the body's octets but its CR, LF, space and tab; an error the source gives past some octets is the next read's.
 func (self *smtpBase64StripReader) Read(p []byte) (int, error) {
 	if self.err != nil {
 		return 0, self.err
@@ -389,6 +391,7 @@ type smtpLineWrapWriter struct {
 	column int
 }
 
+// Writes p on, a CRLF after each lineLength octets.
 func (self *smtpLineWrapWriter) Write(p []byte) (int, error) {
 	written := len(p)
 	for 0 < len(p) {
@@ -513,6 +516,7 @@ type smtpTrackedWriter struct {
 	last  [2]byte
 }
 
+// Writes p on, counting it and keeping its last two octets.
 func (self *smtpTrackedWriter) Write(p []byte) (int, error) {
 	n, err := self.out.Write(p)
 	if 0 < n {
@@ -695,6 +699,7 @@ func newSmtpRelaxedBodyWriter(out io.Writer) *smtpRelaxedBodyWriter {
 	return &smtpRelaxedBodyWriter{out: out, lineStart: true}
 }
 
+// Writes p on to out.
 func (self *smtpRelaxedBodyWriter) emit(p []byte) error {
 	_, err := self.out.Write(p)
 	return err
@@ -732,6 +737,7 @@ func (self *smtpRelaxedBodyWriter) endLine() error {
 	return nil
 }
 
+// Takes the body an octet at a time, a CR held until the octet after it says whether it starts CRLF.
 func (self *smtpRelaxedBodyWriter) Write(p []byte) (int, error) {
 	for _, octet := range p {
 		if self.lineStart {

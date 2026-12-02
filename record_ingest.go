@@ -273,6 +273,7 @@ func (self *recordWriter) ingestedQueued(logId Id, leaf [sha256.Size]byte) bool 
 	return self.ingestedQueuedWithLock(self.queueWithLock(logId), leaf)
 }
 
+// Whether an ingested entry with leaf waits in queue or is in its plan; under stateLock.
 func (self *recordWriter) ingestedQueuedWithLock(queue *recordLogQueue, leaf [sha256.Size]byte) bool {
 	for _, waiting := range queue.waitingIngested {
 		if waiting.header.LeafHash() == leaf {

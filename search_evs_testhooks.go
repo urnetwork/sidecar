@@ -120,9 +120,8 @@ func SearchTestEvsDocKey(ctx context.Context, repo *EvsRepo, refId Id, path stri
 	return indexDocKey(refKey, refId, []byte(path), 0)
 }
 
-// WriteSearchTestEvsArchive seeds a new all partition at the head of a real
-// file-mode ref. The fixture supplies the indexed revisions, while the ref
-// store signs and commits the manifest and shards with the writer's live key.
+// Seeds a new all partition at the head of a real file-mode ref. The fixture supplies the indexed revisions, while the
+// ref store signs and commits the manifest and shards with the writer's live key.
 func WriteSearchTestEvsArchive(ctx context.Context, repo *EvsRepo, refName []byte, throughDay uint32, documents []*SearchTestDocument) error {
 	store := newIndexEvsStore(repo, refName, false)
 	refId, err := store.refId(ctx)
