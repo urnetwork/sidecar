@@ -170,10 +170,12 @@ message IndexerRow {
   uint64 at = 4;                         // the IndexerSet's entry
   bytes  sealed_services = 5;            // IndexerSet.sealed_services, verbatim
   bytes  nonce = 6;                      // the IndexerSet header's 16-byte nonce, copied at the fold
-  // DESIGN-COMPUTE §11.10 (ENC-M14-03): a designation naming an enclave, its sidecar_id empty, and the time_ms of the
-  // entry it took effect at, from which a Team's reception counts; both empty or 0 on every other row
-  bytes  enclave_id = 7;
-  int64  time_ms = 8;
+  // field 7 is the owner's store (owner decisions 814 to 817), which design-merge-814 declares (QD-1551)
+  // DESIGN-COMPUTE §11.10 (ENC-M14-03; its numbers QD-1551's): a designation naming an enclave, its sidecar_id empty,
+  // and the time_ms of the entry it took effect at, from which a Team's reception counts; both empty or 0 on every
+  // other row
+  bytes  enclave_id = 8;
+  int64  time_ms = 9;
 }
 
 // Kept for the membership's life.

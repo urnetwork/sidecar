@@ -936,10 +936,11 @@ var testFenceAdditions = []struct {
 	question string
 }{
 	// DESIGN-COMPUTE.md §11.10's IndexerSet naming an enclave, and the row that keeps its designation and the time its
-	// Team's reception counts from (ENC-M14-03)
-	{message: "IndexerSet", field: testFenceField{name: "enclave_id", number: 6, typeName: "bytes"}, question: "compute-plan-enc-readings"},
-	{message: "IndexerRow", field: testFenceField{name: "enclave_id", number: 7, typeName: "bytes"}, question: "compute-plan-enc-readings"},
-	{message: "IndexerRow", field: testFenceField{name: "time_ms", number: 8, typeName: "int64"}, question: "compute-plan-enc-readings"},
+	// Team's reception counts from (ENC-M14-03; compute-plan-enc-readings, QD-1243), past the owner's store at 6 and 7
+	// (QD-1551)
+	{message: "IndexerSet", field: testFenceField{name: "enclave_id", number: 7, typeName: "bytes"}, question: "storage-plan-indexerset-field-numbers"},
+	{message: "IndexerRow", field: testFenceField{name: "enclave_id", number: 8, typeName: "bytes"}, question: "storage-plan-indexerset-field-numbers"},
+	{message: "IndexerRow", field: testFenceField{name: "time_ms", number: 9, typeName: "int64"}, question: "storage-plan-indexerset-field-numbers"},
 	// DESIGN-COMPUTE.md §11.4's claimed tag:enclave-<id>, kept in rows (ENC-M14-03)
 	{message: "ProjectionRows", field: testFenceField{name: "tag_claims", number: 11, typeName: "TagClaimRow", repeated: true}, question: "enc-m14-01-enclave-tag-atoms"},
 	// a publish's sign-in fields (owner decisions 811, 812), on its folded rule and its action, the action's at version 6

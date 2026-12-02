@@ -1426,10 +1426,12 @@ type IndexerRow struct {
 	At             uint64                 `protobuf:"varint,4,opt,name=at,proto3" json:"at,omitempty"`                                              // the IndexerSet's entry
 	SealedServices []byte                 `protobuf:"bytes,5,opt,name=sealed_services,json=sealedServices,proto3" json:"sealed_services,omitempty"` // IndexerSet.sealed_services, verbatim
 	Nonce          []byte                 `protobuf:"bytes,6,opt,name=nonce,proto3" json:"nonce,omitempty"`                                         // the IndexerSet header's 16-byte nonce, copied at the fold
-	// DESIGN-COMPUTE §11.10 (ENC-M14-03): a designation naming an enclave, its sidecar_id empty, and the time_ms of the
-	// entry it took effect at, from which a Team's reception counts; both empty or 0 on every other row
-	EnclaveId     []byte `protobuf:"bytes,7,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
-	TimeMs        int64  `protobuf:"varint,8,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
+	// field 7 is the owner's store (owner decisions 814 to 817), which design-merge-814 declares (QD-1551)
+	// DESIGN-COMPUTE §11.10 (ENC-M14-03; its numbers QD-1551's): a designation naming an enclave, its sidecar_id empty,
+	// and the time_ms of the entry it took effect at, from which a Team's reception counts; both empty or 0 on every
+	// other row
+	EnclaveId     []byte `protobuf:"bytes,8,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
+	TimeMs        int64  `protobuf:"varint,9,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2925,8 +2927,8 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x0fsealed_services\x18\x05 \x01(\fR\x0esealedServices\x12\x14\n" +
 	"\x05nonce\x18\x06 \x01(\fR\x05nonce\x12\x1d\n" +
 	"\n" +
-	"enclave_id\x18\a \x01(\fR\tenclaveId\x12\x17\n" +
-	"\atime_ms\x18\b \x01(\x03R\x06timeMs\"\xce\x01\n" +
+	"enclave_id\x18\b \x01(\fR\tenclaveId\x12\x17\n" +
+	"\atime_ms\x18\t \x01(\x03R\x06timeMs\"\xce\x01\n" +
 	"\tMemberRow\x12\x1b\n" +
 	"\tmember_id\x18\x01 \x01(\fR\bmemberId\x121\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x1d.urnetwork.sidecar.MemberRoleR\x04role\x12.\n" +

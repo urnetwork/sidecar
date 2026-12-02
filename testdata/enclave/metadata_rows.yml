@@ -34,9 +34,9 @@ EnclaveView.created_ms: {number: 15, type: int64, row: compute-4, sees: "states 
 # enclave and its row, the enclave tags' claims in rows, and an ssh key's registration, whose KeyRow lines already take
 # purpose ssh among "SSH public keys". api-7 names none of the first three yet: question enc-m14-01-api7-enclave-rows
 # has the fold that writes QD-1531's derived atoms write them too (QD-1532).
-IndexerSet.enclave_id: {number: 6, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains an IndexerSet naming an enclave by its id", until: M14}
-IndexerRow.enclave_id: {number: 7, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains an enclave's designation folded into rows", until: M14}
-IndexerRow.time_ms: {number: 8, type: int64, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains the time of an enclave's designation's entry", until: M14}
+IndexerSet.enclave_id: {number: 7, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains an IndexerSet naming an enclave by its id", until: M14}
+IndexerRow.enclave_id: {number: 8, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains an enclave's designation folded into rows", until: M14}
+IndexerRow.time_ms: {number: 9, type: int64, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains the time of an enclave's designation's entry", until: M14}
 ProjectionRows.tag_claims: {number: 11, type: repeated TagClaimRow, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains the enclave tags' claims", until: M14}
 TagClaimRow.tag_id: {number: 1, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: a claimed enclave tag's derived atom (QD-1531)", until: M14}
 TagClaimRow.member_id: {number: 2, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: the claiming sponsor", until: M14}

@@ -876,10 +876,11 @@ type IndexerSet struct {
 	Scope          IndexerScope            `protobuf:"varint,3,opt,name=scope,proto3,enum=urnetwork.sidecar.IndexerScope" json:"scope,omitempty"`
 	Retire         bool                    `protobuf:"varint,4,opt,name=retire,proto3" json:"retire,omitempty"`
 	SealedServices []byte                  `protobuf:"bytes,5,opt,name=sealed_services,json=sealedServices,proto3" json:"sealed_services,omitempty"` // IndexerServices
-	// DESIGN-COMPUTE §11.10 (compute-plan-enc-readings (4), QD-1243; ENC-M14-03): under the enclaves feature, an
-	// enclave's 16-byte id in place of sidecar_id, which is then empty: network scope only, by an Owner's or Admin's
-	// device, readers resolving it to the enclave's running incarnation
-	EnclaveId     []byte `protobuf:"bytes,6,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
+	// field 6 is the owner's store (owner decisions 814 to 817), which design-merge-814 declares (QD-1551)
+	// DESIGN-COMPUTE §11.10 (compute-plan-enc-readings (4), QD-1243; ENC-M14-03; its number QD-1551's): under the
+	// enclaves feature, an enclave's 16-byte id in place of sidecar_id, which is then empty: network scope only, by an
+	// Owner's or Admin's device, readers resolving it to the enclave's running incarnation
+	EnclaveId     []byte `protobuf:"bytes,7,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3765,7 +3766,7 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\x06retire\x18\x04 \x01(\bR\x06retire\x12'\n" +
 	"\x0fsealed_services\x18\x05 \x01(\fR\x0esealedServices\x12\x1d\n" +
 	"\n" +
-	"enclave_id\x18\x06 \x01(\fR\tenclaveId\"P\n" +
+	"enclave_id\x18\a \x01(\fR\tenclaveId\"P\n" +
 	"\x0fIndexerServices\x12=\n" +
 	"\bservices\x18\x01 \x03(\x0e2!.urnetwork.sidecar.IndexerServiceR\bservices\"\xe4\x01\n" +
 	"\fRecoveryBind\x12:\n" +
