@@ -41,7 +41,7 @@
 //	         no K_sock to read, or one naming another socket than grant_dst does, renders so, lists deny alone and
 //	         takes no approval
 //	calendar a calendar write (kind 25, DESIGN-COMPUTE §23.9; MAILCAL-M13-06) renders as one card per event, each with
-//	         its switch, every switch on (CalendarActionCards, calendar_approve.go), the link field 54 names read from
+//	         its switch, every switch on (CalendarActionCards, approval_compute_calendar.go), the link field 54 names read from
 //	         this device's own copy (ApprovalCalendarTargets: CalendarLinkStore where the leg keeps links) and its
 //	         target recomputed: a link gone or pointed elsewhere renders so, lists deny alone and takes no approval
 //	         (ErrApprovalCalendarLinkChanged); an approval signs at decision version 2 the indexes the person left on,
@@ -177,7 +177,7 @@ type ApprovalApprover struct {
 	details5    CanonicalActionDetail5Opener
 	disclosures ApprovalComputeDisclosureLines
 	sockets     ApprovalSocketKeys
-	// this device's own copy of the member's calendar links, which kind 25's cards check (calendar_approve.go)
+	// this device's own copy of the member's calendar links, which kind 25's cards check (approval_compute_calendar.go)
 	calendars ApprovalCalendarTargets
 	host      ApprovalHost
 }

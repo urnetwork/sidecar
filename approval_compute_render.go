@@ -130,7 +130,7 @@ type ApprovalComputeRenderArgs struct {
 }
 
 // What a version-5 render withholds of kind 25, whose events the calendar's card shows, one card each with its switch
-// (MAILCAL-M13-06's calendar_approve.go), on an approver's device that builds it.
+// (MAILCAL-M13-06's approval_compute_calendar.go), on an approver's device that builds it.
 const approvalComputeCalendarCardsWithheld = "a calendar write's events are shown one card each, with its switch, only by the calendar's card"
 
 // The fields a version-5 render shows as sections, by message and field name.
@@ -407,7 +407,7 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 			self.withhold("a release's versions are shown with their writer, taint and whole text only where this device reads them")
 		}
 	case SidecarActionCalendarWrite:
-		// the calendar's card (calendar_approve.go) replaces this where the approver's device builds it
+		// the calendar's card (approval_compute_calendar.go) replaces this where the approver's device builds it
 		self.withhold(approvalComputeCalendarCardsWithheld)
 	case SidecarActionSupportSend:
 		if 0 < len(action.GetSupport().GetFiles()) {

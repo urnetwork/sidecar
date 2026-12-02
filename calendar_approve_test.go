@@ -28,6 +28,7 @@ type testCalendarApproveWorld struct {
 	links *testCalendarLinkDevice
 }
 
+// The approver world's device, reading its links from a seal world's device of a member.
 func newTestCalendarApproveWorld(t *testing.T) *testCalendarApproveWorld {
 	t.Helper()
 	approver := newTestApproverWorld(t)

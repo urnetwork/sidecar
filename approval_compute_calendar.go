@@ -29,8 +29,9 @@
 // An approver that predates CanonicalAction version 5 refuses the action whole by its request's parse (D-MCP-17,
 // CACL's check). Indexes are the call's as made, from 0, as the tool's answers, the receipts and ur calendar reconcile
 // number them. The cards are values nothing changes. Package-level functions are safe for concurrent use. On every leg
-// but the ios_extension legs; a leg that keeps no calendar links (sidecar_http) reads none, so kind 25 lists deny
-// alone there.
+// but the ios_extension legs, as the approval render is, so the file is named in the approval family, not the
+// calendar's, which the extension's Worker (sidecar_http) does not compile (DESIGN-COMPUTE §15.4): a leg that keeps no
+// calendar links reads none, so kind 25 lists deny alone there.
 
 package sidecar
 
