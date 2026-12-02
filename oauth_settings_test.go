@@ -29,6 +29,9 @@ func TestOauthSettingsDefaults(t *testing.T) {
 		{name: "connection_request's wait", got: settings.RequestWait, want: 10 * time.Minute},
 		{name: "Use on this device's wait", got: settings.ConnectOnDeviceWait, want: 10 * time.Minute},
 		{name: "an access token held", got: settings.AccessTokenMaxAge, want: time.Hour},
+		{name: "a token's end tried again", got: settings.LifecycleRetryInterval, want: 10 * time.Minute},
+		{name: "a refused client's hold", got: settings.LeaveRefusedHold, want: 24 * time.Hour},
+		{name: "a removed copy kept", got: settings.RemovedCopyKeepTimeout, want: 30 * 24 * time.Hour},
 		{name: "an exit's answer", got: settings.Egress.ExitAnswerTimeout, want: 20 * time.Second},
 		{name: "the changes counted", got: settings.Egress.ExitChangeWindow, want: 30 * 24 * time.Hour},
 		{name: "a private name's key read at save", got: settings.Egress.PrivateKeyPinTimeout, want: 20 * time.Second},
@@ -71,6 +74,9 @@ func TestOauthSettingsDefaults(t *testing.T) {
 	}
 	if ServiceUserAgentProduct != "ur-connect" {
 		t.Errorf("the User-Agent's product %q", ServiceUserAgentProduct)
+	}
+	if settings.LeaveRevokeDirect {
+		t.Error("a removed member's device goes direct without the person's word")
 	}
 	if settings.Seal == nil {
 		t.Error("no seal settings")
