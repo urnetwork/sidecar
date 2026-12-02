@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -665,4 +666,36 @@ func (self *ListenersViewer) refreshOwnInBackground() {
 			self.log.Infof("[listeners] a live ask of this person's other devices was not answered")
 		}
 	}()
+}
+
+// The standing device a person names: its sidecar id, its client name or its private name, case aside for a name.
+// ErrListenersDeviceNotFound where none is that, or a name two devices share.
+func (self *ListenersViewer) resolveDevice(ctx context.Context, name string) (Id, error) {
+	viewerId, ok := self.args.ViewerId()
+	if !ok {
+		return Id{}, ErrSidecarNoIdentity
+	}
+	config, err := self.args.Network.Config(ctx, viewerId)
+	if err != nil {
+		return Id{}, err
+	}
+	if sidecarId, err := ParseId(name); err == nil {
+		for _, device := range config.Devices {
+			if device.SidecarId == sidecarId {
+				return sidecarId, nil
+			}
+		}
+		return Id{}, ErrListenersDeviceNotFound
+	}
+	found := []Id{}
+	for _, device := range config.Devices {
+		if (device.ClientName != "" && strings.EqualFold(device.ClientName, name)) ||
+			(device.PrivateName != "" && strings.EqualFold(device.PrivateName, name)) {
+			found = append(found, device.SidecarId)
+		}
+	}
+	if len(found) != 1 {
+		return Id{}, ErrListenersDeviceNotFound
+	}
+	return found[0], nil
 }
