@@ -1262,7 +1262,7 @@ func newSidecarConnect(sidecar *Sidecar) (*connectComponent, error) {
 			if err != nil {
 				return nil, err
 			}
-			return check, nil
+			return newConnectEnclaveDisclosures(sidecar, check), nil
 		},
 		ApprovalCapable: sidecar.connectApprovalCapable,
 		Authorizer:      authorizer.installed,
