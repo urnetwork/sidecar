@@ -15,7 +15,8 @@
 //
 // which, in the parent, runs the test again in such a child and takes its verdict; in the child it answers false and
 // the test runs, evsHeapGrowthWhile then sampling exactly. The child holds one test's heap only, so its collections
-// are short. js has no processes to run, so the probe builds everywhere else.
+// are short. A test of several measured cases begins with evsHeapProbeCaseInChild, which runs each in a child of that
+// case's own. js has no processes to run, so the probe builds everywhere else.
 
 package sidecar
 
@@ -25,6 +26,7 @@ import (
 	"os/exec"
 	"runtime"
 	"runtime/metrics"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +38,9 @@ const evsTestWorkingSetByteCount = 4 * 1024 * 1024
 
 // Set in a working-set test's child, which runs under a stopped-world collector.
 const evsHeapProbeChildEnv = "SIDECAR_EVS_HEAP_PROBE_CHILD"
+
+// The case a child of evsHeapProbeCaseInChild's runs.
+const evsHeapProbeCaseEnv = "SIDECAR_EVS_HEAP_PROBE_CASE"
 
 // Set, to anything, to have each measure log how far its samples were clamped (evsHeapGrowthWhile). The child inherits
 // it from the test's environment.
@@ -53,6 +58,32 @@ func evsHeapProbeInChild(t *testing.T) bool {
 	if os.Getenv(evsHeapProbeChildEnv) != "" {
 		return false
 	}
+	evsHeapProbeRunChild(t, "")
+	return true
+}
+
+// As evsHeapProbeInChild for a test of several cases, by name: in the parent, runs the calling test once for each case,
+// in a child of that case's own, so no case's heap is another's, fails t for each child that fails, and answers true; in
+// a child, answers its case's name and false, and the test runs that case alone.
+func evsHeapProbeCaseInChild(t *testing.T, names []string) (string, bool) {
+	t.Helper()
+	if os.Getenv(evsHeapProbeChildEnv) != "" {
+		name := os.Getenv(evsHeapProbeCaseEnv)
+		if !slices.Contains(names, name) {
+			t.Fatalf("a child of %s's for the case %q, which is none of its %q", t.Name(), name, names)
+		}
+		return name, false
+	}
+	for _, name := range names {
+		evsHeapProbeRunChild(t, name)
+	}
+	return "", true
+}
+
+// Runs the calling test in a stopped-world child, caseName's where it has cases, and fails t with the child's output if
+// the child fails or runs no such test.
+func evsHeapProbeRunChild(t *testing.T, caseName string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("a working-set test streams many times the bound in a child of its own")
 	}
@@ -65,16 +96,16 @@ func evsHeapProbeInChild(t *testing.T) bool {
 		godebug = inherited + "," + godebug
 	}
 	command := exec.Command(os.Args[0], args...)
-	command.Env = append(os.Environ(), evsHeapProbeChildEnv+"=1", "GODEBUG="+godebug)
+	command.Env = append(os.Environ(), evsHeapProbeChildEnv+"=1", evsHeapProbeCaseEnv+"="+caseName, "GODEBUG="+godebug)
 	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("the stopped-world child: %v\n%s", err, output)
+	switch {
+	case err != nil:
+		t.Errorf("the stopped-world child %s: %v\n%s", caseName, err, output)
+	case !strings.Contains(string(output), "--- PASS: "+t.Name()) && !strings.Contains(string(output), "--- SKIP: "+t.Name()):
+		t.Errorf("the stopped-world child %s ran no %s:\n%s", caseName, t.Name(), output)
+	default:
+		t.Logf("the stopped-world child %s:\n%s", caseName, output)
 	}
-	if !strings.Contains(string(output), "--- PASS: "+t.Name()) && !strings.Contains(string(output), "--- SKIP: "+t.Name()) {
-		t.Fatalf("the stopped-world child ran no %s:\n%s", t.Name(), output)
-	}
-	t.Logf("the stopped-world child:\n%s", output)
-	return true
 }
 
 // The most the heap grows past its level before f while f runs, sampled at a stopped-world collection every

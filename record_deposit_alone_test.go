@@ -169,9 +169,8 @@ func TestRecordDepositBatchParseFramingIsTheWholeParse(t *testing.T) {
 			testRecordWireVarint(recordEntryBodyApartField, 1)...), key, salt)),
 	}
 	for name, batch := range built {
-		t.Run(name, func(t *testing.T) {
-			testRecordDepositPathsAgree(t, batch)
-		})
+		t.Logf("%s: a batch of %d bytes", name, len(batch))
+		testRecordDepositPathsAgree(t, batch)
 	}
 }
 

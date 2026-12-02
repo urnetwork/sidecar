@@ -204,79 +204,82 @@ func evsReadWorkingSetFiles() []*evsReadWorkingSetFile {
 // R-EVS-14 on the read path (owner decision 814): a file read through ReadHead, and through ReadVersion, from evs's
 // reply into its caller's writer never grows the heap by 4 MiB, whatever the file's size or chain.
 func TestEvsReadWorkingSetStaysUnder4MiB(t *testing.T) {
-	if evsHeapProbeInChild(t) {
+	files := evsReadWorkingSetFiles()
+	names := []string{}
+	for _, file := range files {
+		names = append(names, file.name)
+	}
+	name, ran := evsHeapProbeCaseInChild(t, names)
+	if ran {
 		return
 	}
-	for _, file := range evsReadWorkingSetFiles() {
-		t.Run(file.name, func(t *testing.T) {
-			world := newEvsTestWorld(t)
-			content := file.build(t, world, file.path)
-			byteCount, want := len(content), sha256.Sum256(content)
-			content = nil
-			version, _ := world.head()
-			replies := newEvsReadWorkingSetReplies(t, world)
-			// ReadHead, then ReadVersion of the same version by its number: one reconstruction (readFile) behind a
-			// request of its own
-			type readCall struct {
-				name string
-				read func(repo *EvsRepo, out io.Writer) (*EvsFileInfo, error)
-			}
-			calls := []*readCall{{name: "ReadHead", read: func(repo *EvsRepo, out io.Writer) (*EvsFileInfo, error) {
-				return repo.ReadHead(context.Background(), &EvsReadArgs{Path: file.path}, out)
-			}}}
-			if file.byNumber {
-				calls = append(calls, &readCall{name: "ReadVersion", read: func(repo *EvsRepo, out io.Writer) (*EvsFileInfo, error) {
-					return repo.ReadVersion(context.Background(), &EvsReadArgs{Path: file.path, Version: version}, out)
-				}})
-			}
-			// a warm-up reader renders every reply and runs each call once, so that nothing the process sets up once
-			// counts against the measured reader, which makes the same requests; it spills to a store in memory, which
-			// only saves the warm-up its disk's time
-			warm := evsReadWorkingSetReader(t, world, replies, newEvsTestStore(t))
-			for _, call := range calls {
-				digest := sha256.New()
-				if info, err := call.read(warm.client.Repo(world.repoId), digest); err != nil || info.Size != uint64(byteCount) {
-					t.Fatalf("%s warming up: %v", call.name, err)
-				}
-				if !bytes.Equal(digest.Sum(nil), want[:]) {
-					t.Fatalf("%s warming up read other bytes", call.name)
-				}
-			}
-			warm.client.Close()
-			replies.render(false)
-			measured := evsReadWorkingSetReader(t, world, replies, evsReadWorkingSetDiskStore(t))
-			stats := &runtime.MemStats{}
-			for _, call := range calls {
-				digest := sha256.New()
-				var err error
-				var allocated uint64
-				start := time.Now()
-				growth := evsHeapGrowthWhile(t, func() {
-					runtime.ReadMemStats(stats)
-					before := stats.TotalAlloc
-					_, err = call.read(measured.client.Repo(world.repoId), digest)
-					runtime.ReadMemStats(stats)
-					allocated = stats.TotalAlloc - before
-				})
-				elapsed := time.Since(start)
-				if err != nil {
-					t.Fatalf("%s: %v", call.name, err)
-				}
-				if !bytes.Equal(digest.Sum(nil), want[:]) {
-					t.Fatalf("%s read other bytes", call.name)
-				}
-				t.Logf("%s of %d bytes: the heap grew %d bytes at most; %d bytes allocated, %d a MiB read, in %v",
-					call.name, byteCount, growth, allocated, allocated*1024*1024/uint64(byteCount), elapsed.Round(time.Millisecond))
-				if evsTestWorkingSetByteCount <= growth {
-					t.Errorf("%s of %d bytes grew the heap %d bytes", call.name, byteCount, growth)
-				}
-			}
-			// what was set up before the reads stays live through them, so none of it freed meanwhile hides growth
-			runtime.KeepAlive(world)
-			runtime.KeepAlive(replies)
-			runtime.KeepAlive(warm)
-		})
+	file := files[slices.Index(names, name)]
+	world := newEvsTestWorld(t)
+	content := file.build(t, world, file.path)
+	byteCount, want := len(content), sha256.Sum256(content)
+	content = nil
+	version, _ := world.head()
+	replies := newEvsReadWorkingSetReplies(t, world)
+	// ReadHead, then ReadVersion of the same version by its number: one reconstruction (readFile) behind a
+	// request of its own
+	type readCall struct {
+		name string
+		read func(repo *EvsRepo, out io.Writer) (*EvsFileInfo, error)
 	}
+	calls := []*readCall{{name: "ReadHead", read: func(repo *EvsRepo, out io.Writer) (*EvsFileInfo, error) {
+		return repo.ReadHead(context.Background(), &EvsReadArgs{Path: file.path}, out)
+	}}}
+	if file.byNumber {
+		calls = append(calls, &readCall{name: "ReadVersion", read: func(repo *EvsRepo, out io.Writer) (*EvsFileInfo, error) {
+			return repo.ReadVersion(context.Background(), &EvsReadArgs{Path: file.path, Version: version}, out)
+		}})
+	}
+	// a warm-up reader renders every reply and runs each call once, so that nothing the process sets up once
+	// counts against the measured reader, which makes the same requests; it spills to a store in memory, which
+	// only saves the warm-up its disk's time
+	warm := evsReadWorkingSetReader(t, world, replies, newEvsTestStore(t))
+	for _, call := range calls {
+		digest := sha256.New()
+		if info, err := call.read(warm.client.Repo(world.repoId), digest); err != nil || info.Size != uint64(byteCount) {
+			t.Fatalf("%s warming up: %v", call.name, err)
+		}
+		if !bytes.Equal(digest.Sum(nil), want[:]) {
+			t.Fatalf("%s warming up read other bytes", call.name)
+		}
+	}
+	warm.client.Close()
+	replies.render(false)
+	measured := evsReadWorkingSetReader(t, world, replies, evsReadWorkingSetDiskStore(t))
+	stats := &runtime.MemStats{}
+	for _, call := range calls {
+		digest := sha256.New()
+		var err error
+		var allocated uint64
+		start := time.Now()
+		growth := evsHeapGrowthWhile(t, func() {
+			runtime.ReadMemStats(stats)
+			before := stats.TotalAlloc
+			_, err = call.read(measured.client.Repo(world.repoId), digest)
+			runtime.ReadMemStats(stats)
+			allocated = stats.TotalAlloc - before
+		})
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("%s: %v", call.name, err)
+		}
+		if !bytes.Equal(digest.Sum(nil), want[:]) {
+			t.Fatalf("%s read other bytes", call.name)
+		}
+		t.Logf("%s of %d bytes: the heap grew %d bytes at most; %d bytes allocated, %d a MiB read, in %v",
+			call.name, byteCount, growth, allocated, allocated*1024*1024/uint64(byteCount), elapsed.Round(time.Millisecond))
+		if evsTestWorkingSetByteCount <= growth {
+			t.Errorf("%s of %d bytes grew the heap %d bytes", call.name, byteCount, growth)
+		}
+	}
+	// what was set up before the reads stays live through them, so none of it freed meanwhile hides growth
+	runtime.KeepAlive(world)
+	runtime.KeepAlive(replies)
+	runtime.KeepAlive(warm)
 }
 
 // postRead's frames lend each object's body from the one buffer they read every frame into (owner decision 814):
