@@ -101,7 +101,7 @@ func (self *serviceMask) holds(text []byte) bool {
 	return false
 }
 
-// text with every credential and token form in it masked; whole where one shows only once it is percent-decoded.
+// Masks every credential and token form in text: all of it where one shows only once it is percent-decoded.
 func (self *serviceMask) text(text string) string {
 	if strings.Contains(text, "%") {
 		if decoded, err := url.PathUnescape(text); err == nil && decoded != text && self.holds([]byte(decoded)) && !self.holds([]byte(text)) {
