@@ -22,7 +22,7 @@ Keys come from §10, identity from §5, push from §6, tokens, the projection an
 | R-EVS-10 | Real-time agent branches, tip CAS on shared git refs, a twenty-agent test, plain-git export | sidecar/design/market2.md:513-531; owner decision 141 |
 | R-EVS-11 | Per-entry erasure for record-class repos and mail from the start, never deferred by a hold | REC:217-223; owner decisions 61, 133 |
 | R-EVS-12 | Every server-visible field published; signed pushes; refs pinned against rollback | sidecar/design/pitch5.html:745; I-4, I-16, I-18 |
-| R-EVS-13 | Storage quotas by tier, as §20.4 gives them (PLAN.md: 1/20/200 GB); transfer debits the balance | PLAN.md:353-355; owner decisions 10, 27, 824 |
+| R-EVS-13 | Storage quotas by tier, as §20.4 gives them (PLAN.md: 1/20/200 GB); transfer debits the balance | PLAN.md:353-355; owner decisions 10, 27, 828 |
 | R-EVS-14 | Desktop, gomobile, wasm; ≤ 4 MiB in the iOS app process | PLAN.md:28; §18.4 |
 | R-EVS-15 | No Postgres or durable Redis storage state (Redis holds only rebuildable soft state); 3-5 store round trips per push: three, one more for new slots and one when the head is not cached (11.8's costs) | owner decisions 2, 136 |
 | R-EVS-16 | Reader or writer grants, by repo or network admins; owner-bound readers need the owner's consent | owner decisions 7, 8, 126 |
