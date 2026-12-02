@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 )
 
 // Registers the approver's read of the Sidecar's mail.
@@ -53,6 +54,9 @@ func (self *calendarApprovalSources) ApprovalCalendarSource(ctx context.Context,
 	stop := clockOrReal(self.clock).AfterFunc(settings.ApprovalSourceReadTimeout, cancel)
 	defer stop()
 	read, err := client.ReadForAgent(ctx, &HarnessMailReadArgs{Month: month, Id: id, Calendar: settings})
+	if err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("%w: %w", ErrApprovalCalendarSourceTimeout, err)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -60,6 +60,8 @@ var (
 	ErrApprovalSelected = errors.New("a selection of events is a calendar write's approval alone, naming at least one of its events")
 	// No link of the member's stands under the repo id a kind-25 request names on this device.
 	ErrCalendarApproveLinkGone = errors.New("the calendar link the request names is not among this device's")
+	// The device's own mail did not answer within ApprovalSourceReadTimeout: a render asks it for no more messages.
+	ErrApprovalCalendarSourceTimeout = errors.New("the mail the request cites did not answer in time")
 )
 
 // The message a kind-25 event cites, as an approver's device reads it from its own copy of the member's mail (§23.8's
@@ -76,7 +78,8 @@ type ApprovalCalendarSource struct {
 // What reads the messages kind-25 events cite on an approver's device: the device's own copy of the member's mail. Safe
 // for concurrent use.
 type ApprovalCalendarSources interface {
-	// The message messageId names, as mail_list names it; an error where this device reads none.
+	// The message messageId names, as mail_list names it; an error where this device reads none,
+	// ErrApprovalCalendarSourceTimeout where the mail did not answer in time.
 	ApprovalCalendarSource(ctx context.Context, messageId string) (*ApprovalCalendarSource, error)
 }
 
@@ -429,19 +432,22 @@ func calendarApproveSender(from string) string {
 }
 
 // The message each event cites, read once from sources and shown on its card, with the flags its text gives the event
-// (the file header's source row).
+// (the file header's source row). Once the mail does not answer in time no more of it is read, so a render waits out one
+// timeout at most.
 func (self *CalendarActionCards) cite(ctx context.Context, sources ApprovalCalendarSources, action *StoredCanonicalAction) {
-	read := map[string]*ApprovalCalendarSource{}
+	read, timedOut := map[string]*ApprovalCalendarSource{}, false
 	for i, event := range action.Action.GetCalendarEvents() {
 		messageId := event.GetSource()
 		if messageId == "" {
 			continue
 		}
 		source, known := read[messageId]
-		if !known && sources != nil {
-			if found, err := sources.ApprovalCalendarSource(ctx, messageId); err == nil {
+		if !known && sources != nil && !timedOut {
+			found, err := sources.ApprovalCalendarSource(ctx, messageId)
+			if err == nil {
 				source = found
 			}
+			timedOut = errors.Is(err, ErrApprovalCalendarSourceTimeout)
 			read[messageId] = source
 		}
 		card, what := self.Events[i], "event "+strconv.Itoa(i)

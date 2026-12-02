@@ -272,6 +272,8 @@ func TestCalendarApproveRenderEscapes(t *testing.T) {
 type testCalendarApproveSources struct {
 	messages map[string]*ApprovalCalendarSource
 	reads    int
+	// what a message not held answers; nil answers that it is absent
+	err error
 }
 
 // See ApprovalCalendarSources.
@@ -279,6 +281,9 @@ func (self *testCalendarApproveSources) ApprovalCalendarSource(ctx context.Conte
 	self.reads += 1
 	if source := self.messages[messageId]; source != nil {
 		return source, nil
+	}
+	if self.err != nil {
+		return nil, self.err
 	}
 	return nil, ErrMailViewEntryAbsent
 }
@@ -388,6 +393,80 @@ func TestCalendarApproveSourceFromMail(t *testing.T) {
 	for _, messageId := range []string{"202612/" + NewId().String(), "not an id", ""} {
 		if source, err := sources.ApprovalCalendarSource(t.Context(), messageId); err == nil {
 			t.Errorf("%q: %+v", messageId, source)
+		}
+	}
+}
+
+// Mail whose raw messages answer only once their read ends.
+type testStalledMailParts struct {
+	mailClientParts
+	reading chan struct{}
+}
+
+// The repo's store, its raw messages' reads stalled.
+func (self *testStalledMailParts) store(repoId Id) mailStore {
+	return &testStalledMailStore{mailStore: self.mailClientParts.store(repoId), reading: self.reading}
+}
+
+// See testStalledMailParts.
+type testStalledMailStore struct {
+	mailStore
+	reading chan struct{}
+}
+
+// See mailStore.
+func (self *testStalledMailStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if !strings.HasPrefix(path, mailMessageFamily+"/") {
+		return self.mailStore.Read(ctx, path, maxByteCount)
+	}
+	self.reading <- struct{}{}
+	<-ctx.Done()
+	return nil, 0, ctx.Err()
+}
+
+// A message whose read does not answer within ApprovalSourceReadTimeout reads as none, and a render asks the mail for no
+// other: it waits out one timeout however many messages its events cite, and the request still takes its decision.
+func TestCalendarApproveSourceTimeout(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testMailIngestMessage("Dinner", "Dinner on Friday."))
+	page, err := mail.world.client.List(t.Context(), &MailListArgs{Folder: MailFolderAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled := &testStalledMailParts{mailClientParts: mail.world.client.partsOverride, reading: make(chan struct{})}
+	mail.world.client.partsOverride = stalled
+	clock := newTestEnvelopeClock()
+	clock.firesWaits = true
+	sources := &calendarApprovalSources{mail: func() (*MailClient, error) { return mail.world.client, nil }, clock: clock}
+	done := make(chan error, 1)
+	go func() {
+		_, err := sources.ApprovalCalendarSource(context.Background(), harnessMailListedOf(page.Entries[0]).Id)
+		done <- err
+	}()
+	<-stalled.reading
+	clock.Advance(DefaultCalendarSettings().ApprovalSourceReadTimeout)
+	if err := <-done; !errors.Is(err, ErrApprovalCalendarSourceTimeout) {
+		t.Fatalf("a read that does not answer: %v", err)
+	}
+
+	world := newTestCalendarApproveWorld(t)
+	entry := world.save("personal", "personal")
+	slow := &testCalendarApproveSources{err: ErrApprovalCalendarSourceTimeout}
+	world.approver = world.approver.WithCalendarSources(slow)
+	events := []*CalendarActionEvent{}
+	for i, source := range []string{"202612/a", "202612/b", "202612/c"} {
+		event := testCalendarApproveAddition("Lunch", 12+i, "")
+		event.Source = source
+		events = append(events, event)
+	}
+	request := world.put(world.requesterId, testCalendarApproveAction(t, entry, events...), "")
+	item := world.item(request.ApprovalId())
+	if slow.reads != 1 || !slices.Contains(item.Decisions, SidecarDecisionApprove) {
+		t.Errorf("%d reads, decisions %v", slow.reads, item.Decisions)
+	}
+	for i, card := range item.Calendar.Events {
+		if !strings.Contains(strings.Join(card.Flags, "\n"), "cites a message this device could not read") {
+			t.Errorf("event %d: %v", i, card.Flags)
 		}
 	}
 }
