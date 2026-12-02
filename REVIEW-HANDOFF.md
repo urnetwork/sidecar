@@ -29,7 +29,7 @@ The draft has ended, and the numbers below were true at this update.
 ## 1. The short version
 
 - **What this is.** It is a draft of DESIGN.md's milestones M0 to M10. That is the end-to-end encrypted substrate under
-  recURd and burner email, built on the `sidecar` branch of each repo it touches. The owner set the run's shape on
+  the sidecar product and burner email, built on the `sidecar` branch of each repo it touches. The owner set the run's shape on
   2026-11-07: draft the whole surface first, then a review phase for integration tests and debugging, then app UI.
   This document opens the review phase.
 - **What "drafted" means.** For each piece of work:
@@ -118,7 +118,7 @@ boundaries, the device and server pictures, the six planes and the thirteen flow
 
 | Path | What it holds |
 |---|---|
-| root package `sidecar` | The `sidecar.Sidecar` core and every client side, by file prefix: `evs_*` (push, read and the verifying reader, erase, export, drops, holds, the index store); `gkm_*` (groups, rotation, re-form, recovery, sync); `acl_*` (policy, compile, evaluation, seats, suspension); `mail_*` and `smtp_*` (receiver, sender, outbox, erasure, DKIM keys); `search_*` (engine, remote serve and ask, index writer); `directory_*` (cards, runs, workers, erasure, revocation); `record_*` (recURd's record writer and erasure); `daemon_*`, `config_*`, `bridge_*`, `tls_*` and the settings objects. |
+| root package `sidecar` | The `sidecar.Sidecar` core and every client side, by file prefix: `evs_*` (push, read and the verifying reader, erase, export, drops, holds, the index store); `gkm_*` (groups, rotation, re-form, recovery, sync); `acl_*` (policy, compile, evaluation, seats, suspension); `mail_*` and `smtp_*` (receiver, sender, outbox, erasure, DKIM keys); `search_*` (engine, remote serve and ask, index writer); `directory_*` (cards, runs, workers, erasure, revocation); `record_*` (the sidecar product's record writer and erasure); `daemon_*`, `config_*`, `bridge_*`, `tls_*` and the settings objects. |
 | `cli/` | The `ur` CLI: `ur daemon`, `ur mcp`, `ur hook`, `ur admin ...`, `ur evs ...` and the rest. `cli/UI.md` records the interim spellings, which the owner's `design/UI.md` will replace (QD-024). |
 | `mcp/` | §16's MCP server inside `ur daemon`. |
 | `protocol/` | The wire and file formats (`evs.proto`, `record.proto`, `directory.proto`, `bridge/auth.proto` and others), their generated code, and `EVS-FORMAT.md` and `MAIL-FORMAT.md`. |

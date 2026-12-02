@@ -587,3 +587,28 @@ D['D-PHASE-13'] = ("Islands and graces land at M2, network store and listeners l
 assert Q['Q-MAIL-2'][1].startswith('Always-on receivers, apps only while open; on Community one receiver'), 'Q-MAIL-2 row moved'
 Q['Q-MAIL-2'] = (Q['Q-MAIL-2'][0], "Always-on receivers, apps only while open; on Community the `smtp/25/mx` listener, "
                  "paired devices reading live.")
+
+# Owner decision 818's third statement (2026-12-01): the product named recURd is named sidecar, in the summaries of the
+# items whose section text the rename changed; Q-DNS-3's recurd.dev is deprecated, its redirect standing.
+for _k, _a, _b in [
+        ('D-PHASE-1', 'each recURd stage releases once whole.', 'each sidecar stage releases once whole.'),
+        ('D-PHASE-8', 'no recURd stage waits for it.', 'no sidecar stage waits for it.'),
+]:
+    assert D[_k].count(_a) == 1, _k
+    D[_k] = D[_k].replace(_a, _b)
+for _k, _row in [
+        ('Q-CTX-3', ('What is a sidecar team in URnetwork terms?', Q['Q-CTX-3'][1])),
+        ('Q-TRUST-6', ('Should the sidecar product get its own issuer and keys (X17)?',
+                       'Not initially; the sidecar product uses the main services.')),
+        ('Q-DNS-3', ('[X17] Which roots and keys does the sidecar product use?',
+                     'ur.io/recurd on the main bringyour.com services; recurd.dev, deprecated, redirects; no dedicated '
+                     'keys.')),
+        ('Q-PHASE-2', ("Does the sidecar product's second stage wait for email approvals?", Q['Q-PHASE-2'][1])),
+]:
+    assert 'recURd' in Q[_k][0], _k
+    Q[_k] = _row
+
+# Owner decision 820 (2026-12-01): recurd.dev redirects to https://ur.io/app, which Q-DNS-3's amended answer names.
+_a = 'recurd.dev, deprecated, redirects; no dedicated keys.'
+assert Q['Q-DNS-3'][1].count(_a) == 1, 'Q-DNS-3 row moved'
+Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], Q['Q-DNS-3'][1].replace(_a, 'recurd.dev, deprecated, redirects to ur.io/app; no dedicated keys.'))

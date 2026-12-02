@@ -3351,3 +3351,103 @@ _ID_FIX = [("FS-1 to FS-147 (", "FS-1 to FS-149 (")]
 for _a, _b in _ID_FIX:
     assert HOW.count(_a) == 1, _a
     HOW = HOW.replace(_a, _b)
+
+# Owner decision 818 (2026-12-01): the owner's naming rules, three statements of one conversation and an answer to the
+# fold's question. Every harness goes by its executable binary's name in the identifiers the design gives it, Claude
+# Code's `claude` where the design said `claude-code` and Grok Build's, formerly Cursor's, `grok` where it said
+# `cursor`; `ur install-harness` becomes `ur install`, as in `ur install claude`, its inverse `ur uninstall` by the same
+# rule; and the product named recURd is named sidecar, the name recURd deprecated.
+INDEX += [
+    (818, 'names: harnesses by their binaries, `ur install`, and sidecar for recURd',
+     "Each harness goes by its executable's name, Claude Code's `claude` and Grok Build's, formerly Cursor's, `grok`; "
+     "`ur install-harness` becomes `ur install`; the product recURd is named sidecar, and recurd.dev is deprecated."),
+]
+assert [r[0] for r in INDEX] == list(range(1, 819))
+DATES.update({818: '2026-12-01'})
+_D817 = "bringing the enclave platform into v0 at M8 (817). "
+assert DECISIONS_INTRO.count(_D817) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D817, _D817 + "The owner's rules of the same day name each harness by its executable, Claude Code's `claude` and "
+    "Grok Build's, formerly Cursor's, `grok`, shorten `ur install-harness` to `ur install`, and name the product "
+    "sidecar, deprecating recURd (818). ")
+_S817 = "and 817, cloud setup of indexers and enclaves. "
+assert STATUS.count(_S817) == 1, 'status moved'
+STATUS = STATUS.replace(_S817, "817, cloud setup of indexers and enclaves, and 818, harnesses named by their binaries, "
+                        "`ur install`, and sidecar in place of recURd. ")
+
+# Owner decision 818's third statement (2026-12-01): "also I want to deprecate the name recURd and just use sidecar".
+# The front matter names the product sidecar. What stays: the domain recurd.dev, marked deprecated where it reads as
+# current; the ur.io/recurd paths; the mocks' file names; PLAN.md's own words; and the decisions by number, which keep
+# the name each was decided under, with a note where 818 renames what it decided.
+for _a, _b in [
+        ("the shared substrate under recURd, the private record of agent work, and under burner email",
+         "the shared substrate under the sidecar product, the private record of agent work, named recURd until "
+         "@@OD:818@@, and under burner email"),
+        ("recURd's record semantics beyond the X20 primitives",
+         "the sidecar product's record semantics beyond the X20 primitives"),
+]:
+    assert SCOPE.count(_a) == 1, _a
+    SCOPE = SCOPE.replace(_a, _b)
+_a = "7. **Product facts.** recURd is not tokenized"
+assert RULES.count(_a) == 1, _a
+RULES = RULES.replace(_a, "7. **Product facts.** The sidecar product is not tokenized")
+for _a, _b in [
+        ("RS1-RS3 (recURd stages)", "RS1-RS3 (the sidecar product's stages)"),
+        ("ur.io is the web; recURd runs at ur.io/recurd, and recurd.dev redirects there (@@OD:15@@).",
+         "ur.io is the web; the sidecar product runs at ur.io/recurd, and recurd.dev, deprecated by @@OD:818@@, "
+         "redirects there (@@OD:15@@)."),
+]:
+    assert HOW.count(_a) == 1, _a
+    HOW = HOW.replace(_a, _b)
+_i = [r[0] for r in X_ROWS].index('X17')
+assert X_ROWS[_i][1] == 'Which roots and keys does recURd use?', 'X17 moved'
+assert X_ROWS[_i][2].count('recurd.dev redirects there (§12.4;') == 1, 'X17 moved'
+X_ROWS[_i] = (X_ROWS[_i][0], 'Which roots and keys does the sidecar product use?',
+              X_ROWS[_i][2].replace('recurd.dev redirects there (§12.4;',
+                                    'recurd.dev, deprecated by @@OD:818@@, redirects there (§12.4;'),
+              *X_ROWS[_i][3:])
+for _n, _note in [
+        (15, " Amended by @@OD:818@@: the product is named sidecar, and recurd.dev is deprecated."),
+        (107, " Amended by @@OD:818@@: the product is named sidecar."),
+        (108, " Amended by @@OD:818@@: the product is named sidecar."),
+        (744, " Amended by @@OD:818@@: the skill is `sidecar`, the product's name."),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+
+# Owner decision 820 (2026-12-01): the owner's statement on two redirects: recurd.dev and ur.network's root, the apex of
+# <root>, go to https://ur.io/app, the web app. Number 819 is kept for a later fold, which adds the integration skills in
+# numeric order; assemble10.py, cites10.py and validate10.py hold it in RESERVED until then.
+INDEX += [
+    (820, "recurd.dev and ur.network's root redirect to ur.io/app",
+     "recurd.dev, deprecated, and the apex of ur.network both redirect to https://ur.io/app, the web app."),
+]
+assert [r[0] for r in INDEX] == list(range(1, 819)) + [820]
+DATES.update({820: '2026-12-01'})
+_D818 = "sidecar, deprecating recURd (818). "
+assert DECISIONS_INTRO.count(_D818) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D818, _D818 + "Its last statement sends recurd.dev and ur.network's root to https://ur.io/app (820); number 819 is "
+    "kept for a later fold. ")
+_S818 = "and 818, harnesses named by their binaries, `ur install`, and sidecar in place of recURd. "
+assert STATUS.count(_S818) == 1, 'status moved'
+STATUS = STATUS.replace(_S818, "818, harnesses named by their binaries, `ur install`, and sidecar in place of recURd, "
+                        "and 820, recurd.dev and the root redirecting to ur.io/app. ")
+_a = "and recurd.dev, deprecated by @@OD:818@@, redirects there (@@OD:15@@)."
+assert HOW.count(_a) == 1, _a
+HOW = HOW.replace(_a, "and recurd.dev, deprecated by @@OD:818@@, redirects to https://ur.io/app (@@OD:15@@ and "
+                  "@@OD:820@@).")
+_i = [r[0] for r in X_ROWS].index('X17')
+_a = 'recurd.dev, deprecated by @@OD:818@@, redirects there (§12.4; @@OD:15@@, @@OD:108@@).'
+assert X_ROWS[_i][2].count(_a) == 1, 'X17 moved'
+X_ROWS[_i] = (X_ROWS[_i][0], X_ROWS[_i][1],
+              X_ROWS[_i][2].replace(_a, 'recurd.dev, deprecated by @@OD:818@@, redirects to https://ur.io/app (§12.4; '
+                                        '@@OD:15@@, @@OD:108@@ and @@OD:820@@).'),
+              *X_ROWS[_i][3:])
+for _n, _note in [
+        (15, " Amended by @@OD:820@@: recurd.dev redirects to https://ur.io/app."),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)

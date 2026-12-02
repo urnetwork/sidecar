@@ -146,7 +146,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [The drop extension's liveness on two instances](#test-drop-liveness-two-instances) | Review phase | §22.8 |
 |  | [FS-43 to FS-45 on a T3 quota tier](#test-quota-t3-tier) | Review phase | §22.8 |
 |  | [§22's v1 set](#test-v1) | v1 (M6, M10) | §22.17 |
-| [§23 Phasing, milestones, and rollout](#s23) | [RS3, recURd's assurance stage](#phase-rs3-assurance-stage) | Later | §20.16, §23.4 |
+| [§23 Phasing, milestones, and rollout](#s23) | [RS3, the sidecar product's assurance stage](#phase-rs3-assurance-stage) | Later | §20.16, §23.4 |
 |  | [Compliance mappings](#phase-compliance-mappings) | Later, with RS3 | §23.4 |
 |  | [Self-hosted and air-gapped installs](#phase-self-hosted-installs) | Later, with RS3 | §23.4 |
 
@@ -1134,7 +1134,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 *Later, with RS3's assurance stage. DESIGN.md: §16.18, §23.4.*
 
 - **Deferred.** A hold that a team places on its own records, which suspends retention's expiry (§16.8, §16.18; §23.4's RS3).
-- **Why.** It belongs to RS3, recURd's assurance stage, which ships whole once its assurance items land (R-PHASE-4).
+- **Why.** It belongs to RS3, the sidecar product's assurance stage, which ships whole once its assurance items land (R-PHASE-4).
 - **Launch instead.** Retention expires entries as its policy says. The only hold is §21.9's preservation hold, which URnetwork places on legal process and which pauses server-side GC.
 - **Lost.** A team under a hold of its own cannot suspend its record's expiry.
 - **Dark in code.** Nothing is built. §21.9's preservation holds are a separate, in-scope mechanism.
@@ -1631,11 +1631,11 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 ## §23 Phasing, milestones, and rollout
 
 <a id="phase-rs3-assurance-stage"></a>
-### RS3, recURd's assurance stage
+### RS3, the sidecar product's assurance stage
 
 *Later. DESIGN.md: §20.16, §23.4.*
 
-- **Deferred.** RS3, the third of recURd's stages, "inbox and assurance", released whole once its assurance items land (R-PHASE-4; §20.16, §23.4, §23.16). Its items are a team's own legal holds, compliance mappings, and self-hosted and air-gapped installs; each has its own entry.
+- **Deferred.** RS3, the third of the sidecar product's stages, "inbox and assurance", released whole once its assurance items land (R-PHASE-4; §20.16, §23.4, §23.16). Its items are a team's own legal holds, compliance mappings, and self-hosted and air-gapped installs; each has its own entry.
 - **Why.** R-PHASE-4: the three stages ship whole, in order. RS3's assurance items are outside M0-M10.
 - **Launch instead.** RS1 at M4 and RS2 at M6, each released once its last item lands, and BS1, the burner launch, at M8.
 - **Lost.** RS3 is not released as a stage, since a stage ships whole.

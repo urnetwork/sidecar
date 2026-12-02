@@ -702,7 +702,7 @@ tr.resolved td:first-child{position:relative}
             <tr>
               <td class="masked">ur-authkey-7p2M••••••••</td>
               <td><span class="tagrow"><span class="tag">Ephemeral</span><span class="tag">Tagged</span></span></td>
-              <td><span class="tag tag-info">tag:recurd</span></td>
+              <td><span class="tag tag-info">tag:sidecar</span></td>
               <td class="lastseen">in 6 days</td>
               <td class="lastseen">Mei Lin</td>
               <td style="text-align:right"><button class="btn btn-ghost btn-sm" data-toast="Key revoked">Revoke</button></td>
@@ -839,7 +839,7 @@ tr.resolved td:first-child{position:relative}
   <span class="ck">"tagOwners"</span><span class="cp">:</span> {
     <span class="ck">"tag:ci"</span><span class="cp">:</span>     [<span class="cs">"group:eng"</span>],
     <span class="ck">"tag:prod"</span><span class="cp">:</span>   [<span class="cs">"group:security"</span>],
-    <span class="ck">"tag:recurd"</span><span class="cp">:</span> [<span class="cs">"group:security"</span>],
+    <span class="ck">"tag:sidecar"</span><span class="cp">:</span> [<span class="cs">"group:security"</span>],
   },
 
   <span class="ck">"groups"</span><span class="cp">:</span> {
@@ -859,9 +859,9 @@ tr.resolved td:first-child{position:relative}
       <span class="ck">"ip"</span><span class="cp">:</span>         [<span class="cs">"tcp:443"</span>],
       <span class="ck">"srcPosture"</span><span class="cp">:</span> [<span class="cs">"posture:compliant"</span>],
     },
-    <span class="cc">// recURd agents reach only their own team record.</span>
+    <span class="cc">// sidecar agents reach only their own team record.</span>
     {
-      <span class="ck">"src"</span><span class="cp">:</span> [<span class="cs">"tag:recurd"</span>],
+      <span class="ck">"src"</span><span class="cp">:</span> [<span class="cs">"tag:sidecar"</span>],
       <span class="ck">"dst"</span><span class="cp">:</span> [<span class="cs">"autogroup:self"</span>],
       <span class="ck">"ip"</span><span class="cp">:</span>  [<span class="cs">"tcp:443"</span>],
     },
@@ -894,7 +894,7 @@ tr.resolved td:first-child{position:relative}
           <div class="mini-body">
             <div class="def"><div><span class="dn tag tag-accent" style="padding:2px 7px">tag:ci</span><div class="dd2">owners: group:eng</div></div><span class="cnt">12</span></div>
             <div class="def"><div><span class="dn tag" style="padding:2px 7px">tag:prod</span><div class="dd2">owners: group:security</div></div><span class="cnt">6</span></div>
-            <div class="def"><div><span class="dn tag tag-info" style="padding:2px 7px">tag:recurd</span><div class="dd2">owners: group:security</div></div><span class="cnt">34</span></div>
+            <div class="def"><div><span class="dn tag tag-info" style="padding:2px 7px">tag:sidecar</span><div class="dd2">owners: group:security</div></div><span class="cnt">34</span></div>
           </div>
         </div>
 
@@ -923,7 +923,7 @@ tr.resolved td:first-child{position:relative}
           <div class="mini-body" id="test-list">
             <div class="test-row"><span class="expr">dana@acme.com → tag:ci:443</span><span class="verdict pass">PASS</span></div>
             <div class="test-row"><span class="expr">guest@acme.com → tag:prod:22</span><span class="verdict pass">PASS</span></div>
-            <div class="test-row"><span class="expr">tag:recurd → tag:prod:443</span><span class="verdict pass">PASS</span></div>
+            <div class="test-row"><span class="expr">tag:sidecar → tag:prod:443</span><span class="verdict pass">PASS</span></div>
             <div class="test-row"><span class="expr">sofia@acme.com → tag:ci:443</span><span class="verdict fail">FAIL</span></div>
           </div>
           <div style="padding:0 14px 13px"><span class="note" style="font-size:11.5px">3 passing · 1 failing — <span style="color:var(--danger)">sofia@acme.com</span> is not in <span class="mono">group:eng</span>.</span></div>

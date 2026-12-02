@@ -132,7 +132,7 @@ The full record, with each question's options, cost and the answers not taken, i
 | Milestones | DESIGN §23.4, §23.6, §23.7 | D-PHASE-13, D-PHASE-14 |
 | Enclave stores, the customer-cloud provider, its adapters and gates | DESIGN-COMPUTE.md §4.4, §9, §11, §19 | D-ENC-19 to D-ENC-22, D-BAL-16, D-CPHASE-10, EPC-10, G-CLOUD |
 | Compute data on Community: runs, history, programs, skills, listeners | DESIGN-COMPUTE.md §7, §24, §26, §29 | D-CCTX-3, D-HARN-17, D-CACL-9, D-CTXH-13, D-LSTN-14, D-PROG-11, D-SKILL-13 |
-| recURd's logs in local stores | RECORD.md | D-RECORD-16 |
+| The sidecar product's logs in local stores | RECORD.md | D-RECORD-16 |
 | Screens: storage ST1-ST17, cloud wizard CL1-CL10, desktop menu D1-D3 | DESIGN-UI.md | UI-24 to UI-26, Q-UI-57 to Q-UI-79, D-UI-1 to D-UI-12 |
 | End-to-end use cases | DESIGN-E2E-COVERAGE.md | L1-L13, CW1-CW6 |
 | Deferred | DESIGN-DEFER.md | `evs-scheduled-local-backups`, `mail-community-receiver-gate`, `smtp-community-sealed-reports` |
