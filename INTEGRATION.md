@@ -441,6 +441,15 @@ Each item below is from a track's report, with its evidence there:
     check's rules, and pushes at the next green.
   - If the owner would rather you push to `sidecar` directly, tell the build first. Its next push will then wait for
     a green that includes your commits.
+  - Before you push to `sidecar`, run check's rules and `GOOS=linux go vet ./cli` on both legs, plain and with
+    `-tags sidecar_testhooks`. check's rules are
+    `cd check && go test -count=1 -tags sidecar_check -skip '^TestHygieneGovulncheck$' .`. The build's CODESTYLE
+    test rules (no real-time waits, no positive subtests) and the linux leg hold every test on `sidecar`, yours
+    included. check's rules also hold §4.4's layering there: a test in a client package such as `cli` imports no
+    `<svc>service`, and reaches the engines through `sidecartest/enginenet`.
+  - When the build changes one of your files to meet those rules, its commit message names each change. A checksum
+    you pinned over that file, as `sidecartest/mdns`'s `SHA256SUMS` and `watch.sha256` pin theirs, then needs
+    cutting again.
 - **Your files.** Your tests live where the build does not edit:
   - `server/sidecare2e`, which is yours now, with CTEST's `compute_*_test.go` files there;
   - any new e2e package you start.

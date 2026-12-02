@@ -15,6 +15,18 @@ case $2 in
         test_timeout=150s
         export UR_MDNS_REFLECTOR_POLL_TEST=1
         ;;
+    watch-lifecycle)
+        test_timeout=150s
+        export UR_MDNS_WATCH_LIFECYCLE_TEST=1
+        ;;
+    watch-peer-loss)
+        test_timeout=150s
+        export UR_MDNS_WATCH_PEER_LOSS_TEST=1
+        ;;
+    watch-partition)
+        test_timeout=220s
+        export UR_MDNS_WATCH_PARTITION_TEST=1
+        ;;
     *) exit 2 ;;
 esac
 shift 2
@@ -140,7 +152,15 @@ cat "$state/resolved-status"
 /usr/bin/resolvectl mdns mdns-peer yes
 export UR_MDNS_PACKET_TEST=1 UR_MDNS_CAPTURE_DIR="$out"
 status=0
+selector=TestLinuxDiscoveryProxyPacketsStayOnPrivateTun
+if [[ ${UR_MDNS_WATCH_LIFECYCLE_TEST:-} == 1 ]]; then
+    selector=TestLinuxDiscoveryWatchLifecycleOnPrivateTun
+elif [[ ${UR_MDNS_WATCH_PEER_LOSS_TEST:-} == 1 ]]; then
+    selector=TestLinuxDiscoveryWatchWithdrawsAfterPeerLoss
+elif [[ ${UR_MDNS_WATCH_PARTITION_TEST:-} == 1 ]]; then
+    selector=TestLinuxDiscoveryWatchWithdrawsDuringPeerPartition
+fi
 "$out/cli.test" -test.count=1 -test.timeout="$test_timeout" -test.v \
-    -test.run='^TestLinuxDiscoveryProxyPacketsStayOnPrivateTun$' || status=$?
+    -test.run="^$selector$" || status=$?
 # PID 1's exit reaps the private bus and resolver even on an error.
 exit "$status"
