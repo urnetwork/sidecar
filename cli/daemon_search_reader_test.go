@@ -24,6 +24,11 @@ type daemonSearchReaderDevices struct {
 // On each network the reader can join the owner or a separately invited member.
 func newDaemonSearchReaderWorld(t *testing.T, networkCount int, separateMember bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
 	t.Helper()
+	return newDaemonSearchReaderWorldInFormat(t, networkCount, separateMember, sidecar.EvsRepoFormat2)
+}
+
+func newDaemonSearchReaderWorldInFormat(t *testing.T, networkCount int, separateMember bool, format uint32) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
+	t.Helper()
 	settings := func() *sidecar.SidecarSettings {
 		settings := sidecar.DefaultSidecarSettings()
 		settings.Gkm.LateDeliverJitter = time.Nanosecond
@@ -31,7 +36,7 @@ func newDaemonSearchReaderWorld(t *testing.T, networkCount int, separateMember b
 	}
 	world := newTestUrFollowWorldWithSettings(t, networkCount, settings)
 	engineSettings := enginenet.DefaultEnginesSettings()
-	engineSettings.EvsInstanceFormat = sidecar.EvsRepoFormat2
+	engineSettings.EvsInstanceFormat = format
 	engineSettings.FollowBeforeExchange = true
 	engines := enginenet.NewEngines(t, world.net, engineSettings)
 	quotedNetworkIds := make([]string, 0, networkCount)
@@ -41,7 +46,7 @@ func newDaemonSearchReaderWorld(t *testing.T, networkCount int, separateMember b
 		quotedNetworkIds = append(quotedNetworkIds, fmt.Sprintf("%q", networkId.String()))
 	}
 	gateNetworks := strings.Join(quotedNetworkIds, ", ")
-	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%s]}\n  gkm: {enabled: true, networks: [%s]}\n  format2: {enabled: true, networks: [%s]}\n", gateNetworks, gateNetworks, gateNetworks)); err != nil {
+	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%s]}\n  gkm: {enabled: true, networks: [%s]}\n  format2: {enabled: %t, networks: [%s]}\n", gateNetworks, gateNetworks, format == sidecar.EvsRepoFormat2, gateNetworks)); err != nil {
 		t.Fatal(err)
 	}
 

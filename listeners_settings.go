@@ -119,6 +119,10 @@ type ListenersSettings struct {
 	ViewLeaseWait time.Duration
 	// The longest one read of the network's files may take: 1 min, proposed. Positive.
 	ViewReadTimeout time.Duration
+	// The longest one live ask may take at the viewer, the host's client resolved, its Hello run and the call answered:
+	// 15 s, proposed, §6.6's default call timeout, within which a host's dump at once and its build answer. Positive, and
+	// within §6.6's call cap, MaxCallTimeout (55 s), past which a call is refused.
+	AskTimeout time.Duration
 
 	// The agents' tool (§26.9).
 
@@ -163,6 +167,7 @@ func DefaultListenersSettings() *ListenersSettings {
 		AskMinInterval:  10 * time.Second,
 		ViewLeaseWait:   30 * time.Second,
 		ViewReadTimeout: 1 * time.Minute,
+		AskTimeout:      15 * time.Second,
 
 		ModelTokenMaxCharCount:       32,
 		ModelDescriptionMaxByteCount: 2 * 1024,
@@ -193,6 +198,7 @@ func (self *ListenersSettings) validate() error {
 		{name: "AskMinInterval", value: self.AskMinInterval},
 		{name: "ViewLeaseWait", value: self.ViewLeaseWait},
 		{name: "ViewReadTimeout", value: self.ViewReadTimeout},
+		{name: "AskTimeout", value: self.AskTimeout},
 	}
 	for _, duration := range durations {
 		if duration.value <= 0 {

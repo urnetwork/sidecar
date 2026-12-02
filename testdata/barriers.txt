@@ -658,6 +658,8 @@ barrier keys.rotate.after keys_rotate.go
 barrier keys.rotate.before keys_rotate.go
 barrier keys.unlock.after keys_unlock.go
 barrier keys.unlock.before keys_unlock.go
+barrier listeners_ask.dump.after listeners_ask.go
+barrier listeners_ask.dump.before listeners_ask.go
 barrier listeners_component.claim.after listeners_component.go
 barrier listeners_component.claim.before listeners_component.go
 barrier listeners_publish.hook.remove listeners_publish.go
@@ -1067,6 +1069,10 @@ barrier tls.front_target.after tls_front.go
 barrier tls.front_target.before tls_front.go
 barrier tls.handshake.after smtpproof/tls_client.go
 barrier tls.handshake.before smtpproof/tls_client.go
+barrier tlsedge.charge_bind.checks tlsedgeservice/charge_rpc.go
+barrier tlsedge.charge_bind.commit tlsedgeservice/charge_rpc.go
+barrier tlsedge.charge_end.after tlsedgeservice/charge_payer.go
+barrier tlsedge.charge_mark_read.before tlsedgeservice/charge_revoke.go
 barrier tlsedge.custom_hosts_publish.after tlsedgeservice/names.go
 barrier tlsedge.custom_hosts_publish.before tlsedgeservice/names.go
 barrier tlsedge.kill_publish.after tlsedgeservice/kill_set.go

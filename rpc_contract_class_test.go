@@ -48,6 +48,11 @@ func TestContractClassTable(t *testing.T) {
 		// SEARCH_RESULT only as a reply, and SEARCH never as one
 		{messageType: protocol.MessageType_SEARCH_RESULT, flags: request, control: contractClassRefuse, controlSearch: contractClassRefuse},
 		{messageType: protocol.MessageType_SEARCH, flags: response, control: contractClassDrop, controlSearch: contractClassDrop},
+		// the listeners' live ask passes on control at every sidecar, its result only as a reply (DESIGN-COMPUTE §26.8)
+		{messageType: protocol.MessageType_LISTENERS, flags: request, control: contractClassPass, controlSearch: contractClassPass},
+		{messageType: protocol.MessageType_LISTENERS_RESULT, flags: response, control: contractClassPass, controlSearch: contractClassPass},
+		{messageType: protocol.MessageType_LISTENERS_RESULT, flags: request, control: contractClassRefuse, controlSearch: contractClassRefuse},
+		{messageType: protocol.MessageType_LISTENERS, flags: response, control: contractClassDrop, controlSearch: contractClassDrop},
 		{messageType: protocol.MessageType_CANCEL, flags: noReply, control: contractClassDrop, controlSearch: contractClassDrop},
 		{messageType: protocol.MessageType_STREAM_OPEN, flags: request, control: contractClassRejectStream, controlSearch: contractClassRejectStream},
 		{messageType: protocol.MessageType_STREAM_DATA, flags: noReply, control: contractClassDrop, controlSearch: contractClassDrop},

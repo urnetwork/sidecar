@@ -474,3 +474,10 @@ rows:
       - {name: FuzzCalendarParseIcs, package: ".", seeds: [testdata/calendar/ics]}
       - {name: FuzzCalendarExpand, package: ".", seeds: [testdata/calendar/ics]}
       - {name: FuzzCalendarInvitation, package: ".", seeds: [testdata/calendar/ics]}
+
+  - id: tls-charge-grant
+    spec: "the tls-signin plan's tlsedge track, owner decisions 812 and 813 (§7.8, §13.7): FuzzTlsChargeGrant, the TlsChargeGrant parser and the visitor prefix check total on anything a front sends, refusing without a panic and passing nothing the format refuses"
+    owner: TLS-M6-06
+    milestone: M6
+    targets:
+      - {name: FuzzTlsChargeGrant, package: "."}

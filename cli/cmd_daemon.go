@@ -797,6 +797,13 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		Listeners:      daemon.LocalListeners,
 		Settings:       settings,
 		Log:            log,
+		// each network's listeners list the daemon's forwards for it (cmd_listeners_wire.go)
+		Forwards: func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus {
+			if bridges := network.sharedDaemonBridges(); bridges != nil {
+				return bridges.Forwards(networkId)
+			}
+			return nil
+		},
 	})
 	// sidecar.json's order of enrollment, which decides who routes a block two networks hold (§17.4)
 	bridgeArgs.JoinOrder = func() []sidecar.Id {

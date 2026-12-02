@@ -231,6 +231,42 @@ func TestEngineProcessCancelReturnsAtOnce(t *testing.T) {
 	}
 }
 
+func TestEngineProcessCloseEndsActiveCall(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*testInferWait)
+	defer cancel()
+	emitted := &testInferEmitted{first: make(chan struct{}), firstKind: InferEventText}
+	returned := make(chan error, 1)
+	go func() {
+		returned <- world.process.Generate(ctx, world.callWith("block"), emitted.emit)
+	}()
+	select {
+	case <-emitted.first:
+	case <-ctx.Done():
+		t.Fatal("the active request never reached the helper")
+	}
+	world.process.Close()
+	select {
+	case err := <-returned:
+		if code := InferErrorCodeOf(err); code != InferErrorCanceled {
+			t.Fatalf("closing the engine ended its active request with %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the active request stayed open after the engine closed")
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("request context ended during engine close: %v", err)
+	}
+	if text := testInferText(emitted.all()); text != "waiting" {
+		t.Fatalf("the interrupted request emitted %q", text)
+	}
+	after := &testInferEmitted{}
+	err := world.process.Generate(ctx, world.callWith("after close"), after.emit)
+	if InferErrorCodeOf(err) != InferErrorEngineFailed || len(after.all()) != 0 {
+		t.Fatalf("request on closed engine returned %v with events %v", err, testInferKinds(after.all()))
+	}
+}
+
 // The helper gets the environment its args name and nothing of the daemon's.
 func TestEngineProcessPassesOnlyItsEnvironment(t *testing.T) {
 	world := newTestInferEngineProcessWorld(t, true)

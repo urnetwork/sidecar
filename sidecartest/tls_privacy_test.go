@@ -8,8 +8,8 @@
 // api's kill switch share, certs' {tcb_} budget key as certs itself builds it, and the four tables. The schema guard
 // proper (schema_guard_test.go) holds the map's every line to a live row; this holds §13's own values to theirs, so a
 // tls field, family or table with no row, or a tls row nothing keeps, fails here by name. After a composed visit, every
-// Redis key it left is held to a row the same way. tls-5's table and its {tcr_} mark join with the tracks that build
-// them (tls-signin-charge-api, tls-signin-tlsedge); until then the charge bind's grant backs the row.
+// Redis key it left is held to a row the same way. tls-5's {tcr_} mark is tlsedge's to read (tls-signin-tlsedge);
+// its table joins with the track that builds it (tls-signin-charge-api).
 
 package sidecartest_test
 
@@ -86,11 +86,12 @@ func testTlsRowsNaming(list *sidecartest.MetadataList, kind sidecartest.Metadata
 }
 
 // The Redis keys §13's code builds, each from the builder that writes it: the kill switch's hash and trigger
-// (TlsKillKey, TlsKillTriggerKey) and certs' budget key, from a spend through certs' own CertsBudget on a FakeRedis.
+// (TlsKillKey, TlsKillTriggerKey), a revoked charge grant's mark tlsedge reads (TlsChargeRevokedKey) and certs'
+// budget key, from a spend through certs' own CertsBudget on a FakeRedis.
 func testTlsRedisKeys(t *testing.T) []string {
 	t.Helper()
 	networkId := sidecar.NewId()
-	keys := []string{sidecar.TlsKillKey(networkId), sidecar.TlsKillTriggerKey(networkId)}
+	keys := []string{sidecar.TlsKillKey(networkId), sidecar.TlsKillTriggerKey(networkId), sidecar.TlsChargeRevokedKey(sidecar.NewId())}
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	redis := sidecartest.NewFakeRedis(t.Context(), clock, nil, nil, nil)
 	t.Cleanup(redis.Close)
@@ -205,7 +206,7 @@ func TestTlsRowsAndFamiliesMapBothWays(t *testing.T) {
 		}
 		backed[want] = append(backed[want], field)
 	}
-	familyRows := map[string]string{"{tes_}": "tls-4", "{tes_}n": "tls-4", "{tcb_}": "cert-1"}
+	familyRows := map[string]string{"{tes_}": "tls-4", "{tes_}n": "tls-4", "{tcr_}": "tls-5", "{tcb_}": "cert-1"}
 	keys := testTlsRedisKeys(t)
 	for _, key := range keys {
 		family := testTlsRedisFamily(key)
