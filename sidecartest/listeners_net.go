@@ -59,6 +59,10 @@ import (
 // The documentation address a listeners host takes as its one non-loopback local address.
 var listenersNetLocalAddress = netip.MustParseAddr("192.0.2.80")
 
+// The listeners repo's privacy run (listeners_privacy_test.go): DESIGN-COMPUTE §26.11 under §18's Privacy row's guard,
+// at M13a's exit.
+var _ = RegisterPrivacyAssert("compute-guard", &PrivacyAssertTest{Repo: "sidecar", Package: "github.com/urnetwork/sidecar/sidecartest", Name: "TestListenersRepoLeaksNothing"})
+
 // The version of listeners:publish's text the network's acknowledgment names (DESIGN-COMPUTE §26.6's version 1).
 const listenersNetDisclosureVersion = 1
 
