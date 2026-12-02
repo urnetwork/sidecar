@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -994,8 +995,8 @@ func TestFakeGuestRefusesARewrittenBootstrap(t *testing.T) {
 }
 
 // A bundle sealed to the evidence's P opens once, its binding B's, and erases P; another incarnation's bundle, a changed
-// one and a second are refused; and the role is ready from then on, for an agents' enclave and the indexer alike, in
-// the EVIDENCE answer's health.
+// one and a second are refused, and one for a VM that has ended is taken by nothing; and the role is ready from then on,
+// for an agents' enclave and the indexer alike, in the EVIDENCE answer's health.
 func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 	ctx := context.Background()
 	for _, role := range []protocol.EnclaveRole{protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER} {
@@ -1004,7 +1005,7 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 		bootstrap := world.bootstrap(1)
 		vm, guest := world.create(world.spec(1, bootstrap, nil))
 		answer := world.evidence(vm.VmId, testEnclaveNonce("one"))
-		seal := func(bootstrap []byte) []byte {
+		seal := func(bootstrap []byte, keys *protocol.EnclavePublicKeys) []byte {
 			t.Helper()
 			parsed, err := sidecar.ParseEnclaveBootstrap(bootstrap, sidecar.DefaultEnclaveFormatSettings())
 			if err != nil {
@@ -1014,7 +1015,7 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sealed, err := sidecar.SealEnclaveProvisionBundle(answer.GetKeys().GetProvisioningPublicKey(), &protocol.EnclaveProvisionBundle{
+			sealed, err := sidecar.SealEnclaveProvisionBundle(keys.GetProvisioningPublicKey(), &protocol.EnclaveProvisionBundle{
 				AuthKey:       "a synthetic auth key",
 				GenesisSha256: fakeBytes("enclave test", "genesis", 32),
 				SidecarId:     fakeBytes("enclave test", "incarnation sidecar", 16),
@@ -1041,10 +1042,10 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 		if up, other := health("before"); up || other || guest.Ready() {
 			t.Fatal("a role ready before it was provisioned")
 		}
-		if err := guest.Provision(ctx, seal(world.bootstrap(2))); !errors.Is(err, ErrFakeEnclaveProvision) {
+		if err := guest.Provision(ctx, seal(world.bootstrap(2), answer.GetKeys())); !errors.Is(err, ErrFakeEnclaveProvision) {
 			t.Fatalf("another incarnation's bundle: %v", err)
 		}
-		sealed := seal(bootstrap)
+		sealed := seal(bootstrap, answer.GetKeys())
 		changed := slices.Clone(sealed)
 		changed[len(changed)-1] ^= 0x01
 		if err := guest.Provision(ctx, changed); !errors.Is(err, ErrFakeEnclaveProvision) {
@@ -1071,6 +1072,20 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 		if !bytes.Equal(keys.Identity.Public().(ed25519.PublicKey), answer.GetKeys().GetIdentityPublicKey()) ||
 			!bytes.Equal(keys.Reader.PublicKey().Bytes(), answer.GetKeys().GetReaderPublicKey()) {
 			t.Fatal("the private keys are not the public ones'")
+		}
+
+		// a VM that has ended takes no bundle, its own included, whoever still holds its guest
+		bootstrap = world.bootstrap(2)
+		vm, guest = world.create(world.spec(2, bootstrap, nil))
+		answer = world.evidence(vm.VmId, testEnclaveNonce("two"))
+		if err := world.provider.Lose(vm.VmId); err != nil {
+			t.Fatal(err)
+		}
+		if err := guest.Provision(ctx, seal(bootstrap, answer.GetKeys())); !errors.Is(err, ErrFakeEnclaveVmDown) || guest.Provisioned() != nil || guest.Ready() {
+			t.Fatalf("a lost VM took its bundle: %v", err)
+		}
+		if _, err := guest.Evidence(ctx, testEnclaveNonce("three")); !errors.Is(err, ErrFakeEnclaveVmDown) {
+			t.Fatalf("evidence of a lost VM: %v", err)
 		}
 	}
 }
@@ -1954,8 +1969,10 @@ func TestFakeProviderSetupServerRefuses(t *testing.T) {
 func TestFakeEnclaveBootRunsTheTestsSoftware(t *testing.T) {
 	ctx := context.Background()
 	started := make(chan *FakeEnclaveGuest, 1)
+	var asked atomic.Int64
 	software := func(ctx context.Context, guest *FakeEnclaveGuest) error {
 		guest.ServeEvidence(func(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+			asked.Add(1)
 			var reportData [64]byte
 			copy(reportData[:], nonce)
 			quote, err := guest.Quote(reportData)
@@ -1985,6 +2002,9 @@ func TestFakeEnclaveBootRunsTheTestsSoftware(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-guest.Done()
+	if _, err := guest.Evidence(ctx, testEnclaveNonce("two")); !errors.Is(err, ErrFakeEnclaveVmDown) || asked.Load() != 1 {
+		t.Fatalf("software whose VM has ended was asked %d times: %v", asked.Load(), err)
+	}
 	world.provider.Close()
 	if err := guest.BootErr(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the software ended with %v", err)
@@ -2154,10 +2174,12 @@ func TestFakeEnclaveProviderOfAnotherSlug(t *testing.T) {
 // A test's own commands run on the setup session, with its report and run beside them.
 func TestFakeSetupExecIsTheTestsOwn(t *testing.T) {
 	ctx := context.Background()
+	sessions := make(chan *FakeSetupSession, 1)
 	exec := func(ctx context.Context, session *FakeSetupSession, command string, stdin io.Reader, stdout io.Writer) error {
 		if command != "report please" {
 			return ErrFakeSetupCommand
 		}
+		sessions <- session
 		quote, err := session.Report()
 		if err != nil {
 			return err
@@ -2185,6 +2207,19 @@ func TestFakeSetupExecIsTheTestsOwn(t *testing.T) {
 	}
 	if _, err := client.exec(world.provider.Settings().SetupReportCommand, nil); err == nil {
 		t.Fatal("a command the test's own does not run")
+	}
+
+	// a session whose VM has ended reports and runs nothing
+	session := <-sessions
+	if err := world.adapter.DeleteVm(ctx, vm.VmId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Report(); !errors.Is(err, ErrFakeEnclaveVmDown) {
+		t.Fatalf("a report of a VM that has ended: %v", err)
+	}
+	payload := world.provider.Image("computetest-1").Payload
+	if err := session.Run(world.bootstrap(1), payload, fakeBytes("enclave test", "secret", 32)); !errors.Is(err, ErrFakeEnclaveVmDown) || session.Guest.PublicKeys() != nil {
+		t.Fatalf("a payload of a VM that has ended: %v", err)
 	}
 }
 

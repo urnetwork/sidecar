@@ -237,6 +237,14 @@ func (self *FakeEnclaveGuest) Done() <-chan struct{} {
 	return self.ctx.Done()
 }
 
+// ErrFakeEnclaveVmDown once the VM has ended, which answers and takes nothing from then on; nil before.
+func (self *FakeEnclaveGuest) down() error {
+	if self.ctx.Err() != nil {
+		return fmt.Errorf("%w: %s", ErrFakeEnclaveVmDown, self.vm.id)
+	}
+	return nil
+}
+
 // The provider's id for the VM.
 func (self *FakeEnclaveGuest) VmId() string {
 	return self.vm.id
@@ -309,8 +317,8 @@ func (self *FakeEnclaveGuest) Vtpm() *FakeVtpm {
 // The guest's own quote or report on reportData (EPC-2), of its machine, launch and registers, with the VM's faults
 // (FakeEnclaveProvider.SetFaults). ErrFakeEnclaveVmDown once the VM has ended.
 func (self *FakeEnclaveGuest) Quote(reportData [64]byte) (*FakeGuestQuote, error) {
-	if self.ctx.Err() != nil {
-		return nil, fmt.Errorf("%w: %s", ErrFakeEnclaveVmDown, self.vm.id)
+	if err := self.down(); err != nil {
+		return nil, err
 	}
 	faults := self.provider.faultsOf(self.vm)
 	if self.provider.cpu == sidecar.ComputePolicyCpuTdx {
@@ -557,8 +565,12 @@ func (self *FakeEnclaveGuest) makeKeys(bootstrap []byte, payload []byte, checkPa
 }
 
 // The payload's start over a verified setup session that logged in with wireKey: the stand-in's lockdown and step 4, or
-// a test's software, which finds B and s on the guest and locks the VM down itself. Once a boot.
+// a test's software, which finds B and s on the guest and locks the VM down itself. Once a boot, and
+// ErrFakeEnclaveVmDown once the VM has ended.
 func (self *FakeEnclaveGuest) runSetup(wireKey []byte, bootstrap []byte, payload []byte, secret []byte) error {
+	if err := self.down(); err != nil {
+		return err
+	}
 	again := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -637,7 +649,8 @@ func (self *FakeEnclaveGuest) SetSetupStatement(statement *bridge.Signed) {
 }
 
 // Step 5's answer to nonce: a test's software's, or the stand-in's, its quote or report on ur-enclave-v1's report data
-// and its public keys, each nonce answered once. It waits while the provider holds attesting.
+// and its public keys, each nonce answered once; what its software refused with where it did, and ErrFakeEnclaveVmDown
+// once the VM has ended. It waits while the provider holds attesting.
 func (self *FakeEnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	if err := self.provider.holds.wait(ctx, self.ctx, protocol.EnclaveState_ENCLAVE_STATE_ATTESTING); err != nil {
 		return nil, err
@@ -648,6 +661,9 @@ func (self *FakeEnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*prot
 		return self.evidenceHandler
 	}()
 	if handler != nil {
+		if err := self.down(); err != nil {
+			return nil, err
+		}
 		return handler(ctx, nonce)
 	}
 	var bootstrap, secret []byte
@@ -691,10 +707,13 @@ func (self *FakeEnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*prot
 }
 
 // Step 8's opening of the bundle sealed to P: kept for a test to read, P and s erased, and the role healthy from then
-// on. A bundle that does not open, and a second one, are ErrFakeEnclaveProvision. It waits while the provider holds
-// provisioned.
+// on. A bundle that does not open, and a second one, are ErrFakeEnclaveProvision, and any once the VM has ended is
+// ErrFakeEnclaveVmDown. It waits while the provider holds provisioned.
 func (self *FakeEnclaveGuest) Provision(ctx context.Context, sealed []byte) error {
 	if err := self.provider.holds.wait(ctx, self.ctx, protocol.EnclaveState_ENCLAVE_STATE_PROVISIONED); err != nil {
+		return err
+	}
+	if err := self.down(); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
