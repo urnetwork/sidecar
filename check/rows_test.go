@@ -298,7 +298,8 @@ var failsOnRows = []failsOnRow{
 		row: "hygiene", item: "replaces other than §4.7's",
 		rule: (*repository).replaceFindings,
 		plantedTests: []string{
-			"TestHygieneFailsOnAnExtraReplace", "TestHygieneFailsOnAMovedReplace", "TestHygieneFailsOnAMissingReplace", "TestHygieneFailsOnAReplaceOfWarp",
+			"TestHygieneFailsOnAnExtraReplace", "TestHygieneFailsOnAMovedReplace", "TestHygieneFailsOnAMissingReplace", "TestHygieneFailsOnAMissingQuicGoReplace",
+			"TestHygieneFailsOnAReplaceOfWarp",
 			"TestHygieneFailsOnANestedModuleNotRepeatingAReplace", "TestHygieneFailsOnAVersionedReplace",
 			"TestHygieneFailsOnAReleaseBranchExtraReplace", "TestHygieneFailsOnAMovedForkReplace",
 			"TestHygieneFailsOnAModuleLinkingAForkWithoutItsReplace",
