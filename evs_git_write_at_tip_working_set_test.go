@@ -62,7 +62,7 @@ func (self *evsWriteAtTipSegments) ServeHTTP(writer http.ResponseWriter, request
 	request.Body = struct {
 		io.Reader
 		io.Closer
-	}{io.TeeReader(body, kept), body}
+	}{Reader: io.TeeReader(body, kept), Closer: body}
 	self.evsWriteWorkingSetEvs.ServeHTTP(writer, request)
 	segmentId := request.URL.Path[strings.LastIndex(request.URL.Path, "/")+1:]
 	puts := self.putsOf(segmentId)

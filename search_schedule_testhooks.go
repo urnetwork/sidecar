@@ -317,6 +317,7 @@ func (self *SearchTestWorld) WriteShards(ctx context.Context, writer Id, at time
 	return self.writeShards(ctx, self.ref.store(writer), at, partition, documents, bulks)
 }
 
+// As WriteShards, on store.
 func (self *SearchTestWorld) writeShards(ctx context.Context, store indexRefStore, at time.Time, partition *SearchTestPartition, documents []*SearchTestDocument, bulks []*SearchTestBulk) error {
 	if partition == nil || partition.ShardDocumentCount <= 0 {
 		return errors.New("search test world: a partition and its shard size")

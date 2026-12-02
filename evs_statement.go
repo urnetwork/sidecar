@@ -380,8 +380,8 @@ type EvsDropListsSource interface {
 	Open() (io.ReadCloser, error)
 }
 
-// Part index's bytes, from Parts or read whole from its blob, at most a part's 1 MiB; ErrBlobClosed once Close took
-// it. Safe for concurrent use.
+// The bytes of part index, from Parts or read whole from its blob, at most a part's 1 MiB; ErrBlobClosed once Close
+// took it. Safe for concurrent use.
 func (self *EvsBuiltPush) Part(index int) ([]byte, error) {
 	if self.partBlobs == nil {
 		return self.Parts[index], nil
