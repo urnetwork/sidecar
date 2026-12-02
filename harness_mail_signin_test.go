@@ -8,7 +8,8 @@ package sidecar
 // that carries no secret among them, not; the withholding's stand-in naming the sender's domain, with the code or link
 // masked wherever the sender, subject, header, attachment or invitation it keeps repeats it; local models and A1 and A2
 // TEEs getting sign-in mail and AP and none not unless the person allows it; a code a run's later text repeats masked
-// however it is spaced; the Harness's tools withholding by the switch, and a re-render withholding as the call did.
+// however it is spaced; the Harness's tools withholding by the switch, an event's source with them, and a re-render
+// withholding as the call did.
 // Synthetic values only.
 
 import (
@@ -214,6 +215,33 @@ func TestMailSignInAllowSwitch(t *testing.T) {
 		withheld := !strings.Contains(read.Text, "482913") && !strings.Contains(listed.Text, "482913")
 		if withheld == allow || testHarnessMailRead(t, read).SignIn != string(MailSignInCode) {
 			t.Errorf("allow %v: listed %s, read %s", allow, listed.Text, read.Text)
+		}
+	}
+}
+
+// An event that cites a sign-in message is flagged by the message as its run was given it, listed or read, so no title an
+// agent tries tells it a code withheld from it; where the person allows sign-in mail, by the message's own words.
+func TestMailSignInSourceWithheld(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		mail := newTestHarnessMail(t, nil)
+		if allow {
+			mail.tools.signInMail = func(ctx context.Context) HarnessSignInMail { return HarnessSignInMailAllow }
+		}
+		mail.deposit(testMailIngestMessage("482-913 is your code", "Your code is 482913."))
+		run := newTestHarnessMailRun()
+		id := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))).Messages[0].Id
+		for _, read := range []bool{false, true} {
+			if read {
+				mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+id+`"}`)))
+			}
+			source, ok, err := mail.tools.RunRead(context.Background(), run.env.RunId, id)
+			if err != nil || !ok {
+				t.Fatalf("read %v: %+v, %v, %v", read, source, ok, err)
+			}
+			held := source.Sender + "\n" + source.Subject + "\n" + source.Snippet + "\n" + source.Text
+			if strings.Contains(source.Text, "482913") != allow || (!allow && strings.Contains(held, "482")) {
+				t.Errorf("allow %v, read %v: %q", allow, read, held)
+			}
 		}
 	}
 }
