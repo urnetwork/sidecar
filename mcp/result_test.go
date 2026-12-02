@@ -27,7 +27,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The protocol versions go-sdk v1.7.0 serves (mcp/shared.go:50-64).
+// The protocol versions go-sdk v1.9.0 serves (mcp/shared.go:51-65).
 var testMcpVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"}
 
 // A tool that returns untrusted data taints its run before the data leaves, fsynced: the run reads tainted on disk,

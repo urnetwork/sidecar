@@ -265,7 +265,7 @@ func TestHygieneFailsOnAConflictWithConnect(t *testing.T) {
 	fixture.writeSibling("connect/protocol/frame.proto", "syntax = \"proto3\";\npackage bringyour;\noption go_package = \"@connect@/protocol\";\n\nmessage Frame {\n  bytes body = 1;\n}\n")
 	generateProtos(t, filepath.Join(fixture.directory, "connect", "protocol"), "frame.proto")
 	fixture.writeSibling("connect/connect.go", "package connect\n\nimport (\n\t_ \"@connect@/protocol\"\n\t_ \"@glog@\"\n\t_ \"github.com/pion/sctp\"\n\t_ \"gvisor.dev/gvisor/pkg/tcpip\"\n)\n\nfunc Connect() {}\n")
-	fixture.writeSibling("connect/go.mod", fixtureFiles["connect/go.mod"]+"\nrequire google.golang.org/protobuf v1.36.11\n")
+	fixture.writeSibling("connect/go.mod", fixtureFiles["connect/go.mod"]+"\nrequire google.golang.org/protobuf v1.36.12\n")
 	goSum, err := realGoSum()
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +321,7 @@ func TestHygieneFailsOnAnOrphanPbGo(t *testing.T) {
 // §4.9 pins protoc-gen-go, so its header line stays compared; the protoc line does not.
 func TestHygieneFailsOnAnotherPluginVersion(t *testing.T) {
 	fixture := newProtoFixture(t)
-	fixture.edit("protocol/config.pb.go", "protoc-gen-go v1.36.11", "protoc-gen-go v1.36.12")
+	fixture.edit("protocol/config.pb.go", "protoc-gen-go v1.36.12", "protoc-gen-go v1.36.11")
 	wantFindings(t, fixture.open().staleGeneratedFindings(t), "protocol/config.pb.go is stale")
 }
 

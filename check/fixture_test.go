@@ -145,7 +145,7 @@ const fixtureIndirectRequires = `
 require (
 	github.com/pion/sctp v1.0.0 // indirect
 	@glog@ v0.0.0 // indirect
-	google.golang.org/protobuf v1.36.11 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 	gvisor.dev/gvisor v0.0.0-20260909230408-9b1144b679cb // indirect
 )
 `
