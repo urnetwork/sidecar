@@ -18,8 +18,10 @@ type ComputeTunnelSettings struct {
 	// the broker reads from the device and writes to it. nil: sidecar.DefaultAttestSettings.
 	Attest *sidecar.AttestSettings
 	// The providers' evidence hosts a sidecar may open a tunnel to, each host:port as sidecar.ParseAttestTunnelTarget
-	// writes it: api.chutes.ai:443 first (§5.7); NRAS's host joins with the Chutes path (ATTEST-M15-01). Hosts are
-	// settings, not code. An enclave's setup address is never listed here: ComputeTunnelAllowlist gives those.
+	// writes it: api.chutes.ai:443 first (§5.7), and NVIDIA's NRAS, which the device posts GPU evidence to and reads
+	// NRAS's keys from (ATTEST-M15-01, Q-ATTEST-2 (a)), so NVIDIA sees URnetwork's address. Hosts are settings, not code;
+	// the root's AttestSettings name the same hosts' urls. An enclave's setup address is never listed here:
+	// ComputeTunnelAllowlist gives those.
 	EvidenceHosts []string
 	// §5.7's bound: at most OpenMaxCount tunnels opened for one sidecar in any OpenWindow, 20 a minute, enough to check
 	// each instance of a model, so no one device spends the rest's share of a provider's limit for URnetwork's
@@ -54,7 +56,7 @@ type ComputeTunnelSettings struct {
 func DefaultComputeTunnelSettings() *ComputeTunnelSettings {
 	return &ComputeTunnelSettings{
 		Attest:               sidecar.DefaultAttestSettings(),
-		EvidenceHosts:        []string{"api.chutes.ai:443"},
+		EvidenceHosts:        []string{"api.chutes.ai:443", "nras.attestation.nvidia.com:443"},
 		OpenWindow:           time.Minute,
 		OpenMaxCount:         20,
 		ConcurrentMaxCount:   4096,

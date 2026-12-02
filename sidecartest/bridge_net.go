@@ -120,6 +120,9 @@ type BridgeNetSettings struct {
 	// How many offers a host's daemon listener takes at most before StartHost fails: one on a port of the upstream's
 	// is held open while the next is asked for, so the kernel hands out another number: 8. Under one counts as one.
 	DaemonListenAttemptCount int
+	// The compile every reader of the network runs at a base (AdmissionTier.AclCompile): nil is ACL's own,
+	// AclAdmissionCompile; the listeners' world lays a stand-in's tag owners over it (ListenersNetAclCompile).
+	AclCompile sidecar.ConfigAclCompiler
 }
 
 func DefaultBridgeNetSettings() *BridgeNetSettings {
@@ -741,6 +744,9 @@ func NewBridgeNet(t AdmissionT, net *Net, settings *BridgeNetSettings) *BridgeNe
 		t.Fatal(err)
 	}
 	tier.AclCompile = AclAdmissionCompile
+	if settings.AclCompile != nil {
+		tier.AclCompile = settings.AclCompile
+	}
 	tier.AclSpendCheck = settings.AclSpendCheck
 	admission := NewAdmissionNet(t, tier)
 	admission.StartReadersAtBases(false)
@@ -1005,6 +1011,13 @@ func (self *BridgeNet) SaveAclPolicy(source string) *sidecar.AclSavePlan {
 	self.aclLocal = plan.Local
 	self.stateLock.Unlock()
 	return plan
+}
+
+// The local policy of the newest document saved, which every host's compile takes, nil before one (SaveAclPolicy).
+func (self *BridgeNet) AclLocal() *sidecar.AclLocalPolicy {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.aclLocal
 }
 
 // The id of the document's one rule that allows route, failing the test unless there is exactly one.
@@ -1584,6 +1597,10 @@ type BridgeNetHostSettings struct {
 	// The upstream the host's flows reach, made and closed by the caller, so it can name the upstream's ports before
 	// the host starts and hand a restarted host the same one; nil is an upstream of the host's own.
 	Upstream *BridgeNetUpstream
+	// The network's acknowledgment of listeners:publish as the host's compile reads it
+	// (BridgeComponentArgs.ListenersNetworkAck): the listeners' world's (ListenersNet.HostSettings). Nil reads none
+	// standing.
+	ListenersNetworkAck func(ctx context.Context) *sidecar.BridgeListenersNetworkAck
 }
 
 // A host sidecar: its device role, the component that feeds it, its connect client and its upstream. See the file's
@@ -1743,10 +1760,11 @@ func (self *BridgeNet) StartHost(hostDevice *BridgeNetDevice, settings *BridgeNe
 			defer self.stateLock.Unlock()
 			return self.aclLocal
 		},
-		ShareRows: settings.ShareRows,
-		Clock:     self.net.Clock(),
-		Log:       sidecar.NewNoopLogger(),
-		Settings:  componentSettings,
+		ShareRows:           settings.ShareRows,
+		ListenersNetworkAck: settings.ListenersNetworkAck,
+		Clock:               self.net.Clock(),
+		Log:                 sidecar.NewNoopLogger(),
+		Settings:            componentSettings,
 	})
 	if err != nil {
 		fail("the component: %v", err)

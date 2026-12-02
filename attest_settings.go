@@ -146,6 +146,80 @@ type AttestSettings struct {
 	// that carries a VLEK, the verifier parses, in bytes: 64 KiB, a reading: a table of a VLEK, an ASVK and an ARK
 	// takes under 8 KiB. A larger one is refused before it is parsed. A format limit.
 	SnpCertificateTableMaxByteCount int
+
+	// §5.6's nonces and pass cache (ATTEST-M14-05, attest_verifier.go, attest_pass_cache.go). The random bytes a device
+	// draws for each evidence request, and the size every nonce a scheme binds must have: 32, §5.6's default, as
+	// Chutes' 64 hex characters carry it. A format limit of the schemes' report data. Non-positive draws none and
+	// refuses every nonce.
+	NonceByteCount int
+	// How long an inference pass is kept per provider, instance and key: 10 minutes, §5.6's (Q-ATTEST-3), or until the
+	// instance's key changes, whichever is first. Non-positive keeps none.
+	PassLifetime time.Duration
+	// The longest an enclave's pass waits for its one use, the provisioning it was verified for: 30 minutes, a reading,
+	// the attesting, provisioned and joining states' 10 minutes each (§11.6). Non-positive keeps none.
+	EnclavePassLifetime time.Duration
+	// The most passes kept: 4096, a reading, every instance of a large catalog's models with room. Past it the pass
+	// verified longest ago goes. Non-positive keeps none.
+	PassMaxCount int
+
+	// §5.3's Chutes wrapper (ATTEST-M15-01, attest_chutes.go). The evidence host's base url, which the device reads
+	// /chutes/<chute_id>/evidence?nonce= from over its own TLS inside the tunnel: https://api.chutes.ai, the host §5.3
+	// and the tunnel's allowlist name (computeservice's ComputeTunnelSettings.EvidenceHosts). Hosts are settings.
+	ChutesEvidenceUrl string
+	// How long one read of a chute's evidence may take: 30 s, a reading. Non-positive leaves the caller's context.
+	ChutesEvidenceTimeout time.Duration
+	// The largest answer read, in bytes: 16 MiB, a reading, a quote and eight GPUs' SPDM evidence and certificates for
+	// each of a hundred instances. Larger is refused whole.
+	ChutesEvidenceMaxByteCount int
+	// The most instances one answer may list: 512, a reading, past the busiest chute's instances. More is refused.
+	ChutesEvidenceInstanceMaxCount int
+	// The longest instance id an entry may carry, in bytes: 256, a reading, room for a UUID many times over. Longer is
+	// refused.
+	ChutesInstanceIdMaxByteCount int
+	// The largest PEM certificate chain one entry carries, in bytes: 16 KiB, a reading, a leaf and its root with room.
+	ChutesCertificateMaxByteCount int
+	// The fewest bits the per-VM certificate's RSA key may have: 2048, a reading, the 256-byte signatures Chutes' VMs
+	// make (research_notes' chutes_sn64.md). Smaller is refused.
+	ChutesRsaMinBitCount int
+
+	// §5.3's GPU evidence (ATTEST-M15-01, attest_nras.go). The most GPUs one machine's evidence may hold: 16, a
+	// reading, twice the eight a machine holds. More is refused.
+	GpuMaxCount int
+	// The architecture NRAS is asked to check each profile GPU model as, by the model's word in the policy: Hopper's
+	// h100, h200 and h800 and Blackwell's b100, b200, b300 and rtx-pro-6000, NVIDIA's HOPPER and BLACKWELL. A profile
+	// whose model this does not name is refused, so the architecture is always the policy's, never the provider's.
+	GpuArchitectures map[string]string
+	// NRAS's base url, which the device posts evidence to and reads NRAS's keys from, over its own TLS inside the
+	// tunnel: https://nras.attestation.nvidia.com. Hosts are settings.
+	NrasUrl string
+	// The issuer every NRAS token must name: https://nras.attestation.nvidia.com.
+	NrasIssuer string
+	// How long one NRAS request may take: 30 s, a reading. Non-positive leaves the caller's context.
+	NrasTimeout time.Duration
+	// The largest NRAS answer read, in bytes: 1 MiB, a reading, a platform token and sixteen GPU tokens with room.
+	NrasAnswerMaxByteCount int
+	// The largest NRAS key set read, in bytes: 256 KiB, a reading, a few keys with their certificate chains.
+	NrasKeysMaxByteCount int
+	// How long a fetched NRAS key set is used before it is fetched again: an hour, a reading. A token under a key the
+	// set does not hold fetches it again at once. Every key's chain is checked against the policy at each use.
+	NrasKeysMaxAge time.Duration
+	// How far a token's issue, not-before and expiry times may be from this device's clock: 5 minutes, a reading.
+	NrasClockSkew time.Duration
+
+	// §5.6's beacon nonces (ATTEST-M15-03, attest_beacon.go): drand's quicknet, pinned from its published chain info.
+	// Its BLS12-381 public key on G2, compressed, in hex; its genesis, in unix seconds, round 1's time; its period; and
+	// the chain hash that info hashes to, which names the chain at drand's relays (the broker's BeaconDrandUrls). The
+	// values are quicknet's, whose chain hash 52db9ba7… was recomputed from the key, the genesis, the period, its group
+	// hash and its beacon id when they were set here. An empty key refuses every round.
+	BeaconPublicKey          string
+	BeaconGenesisUnixSeconds int64
+	BeaconPeriod             time.Duration
+	BeaconChainHash          string
+	// The oldest round a device takes: 5 minutes, §5.6's. Older is refused.
+	BeaconMaxAge time.Duration
+	// How far ahead of this device's clock a round's time may be: 10 s, a reading, for a clock a little slow; a round
+	// further ahead is from the future and refused (no relay holds one before it exists).
+	BeaconFutureSkew time.Duration
 }
 
 // The component's defaults, the only place one is set.
@@ -191,5 +265,43 @@ func DefaultAttestSettings() *AttestSettings {
 
 		TdxQuoteMaxByteCount:            64 * 1024,
 		SnpCertificateTableMaxByteCount: 64 * 1024,
+
+		NonceByteCount:      32,
+		PassLifetime:        10 * time.Minute,
+		EnclavePassLifetime: 30 * time.Minute,
+		PassMaxCount:        4096,
+
+		ChutesEvidenceUrl:              "https://api.chutes.ai",
+		ChutesEvidenceTimeout:          30 * time.Second,
+		ChutesEvidenceMaxByteCount:     16 * 1024 * 1024,
+		ChutesEvidenceInstanceMaxCount: 512,
+		ChutesInstanceIdMaxByteCount:   256,
+		ChutesCertificateMaxByteCount:  16 * 1024,
+		ChutesRsaMinBitCount:           2048,
+
+		GpuMaxCount: 16,
+		GpuArchitectures: map[string]string{
+			"h100":         "HOPPER",
+			"h200":         "HOPPER",
+			"h800":         "HOPPER",
+			"b100":         "BLACKWELL",
+			"b200":         "BLACKWELL",
+			"b300":         "BLACKWELL",
+			"rtx-pro-6000": "BLACKWELL",
+		},
+		NrasUrl:                "https://nras.attestation.nvidia.com",
+		NrasIssuer:             "https://nras.attestation.nvidia.com",
+		NrasTimeout:            30 * time.Second,
+		NrasAnswerMaxByteCount: 1024 * 1024,
+		NrasKeysMaxByteCount:   256 * 1024,
+		NrasKeysMaxAge:         time.Hour,
+		NrasClockSkew:          5 * time.Minute,
+
+		BeaconPublicKey:          "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a",
+		BeaconGenesisUnixSeconds: 1692803367,
+		BeaconPeriod:             3 * time.Second,
+		BeaconChainHash:          "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971",
+		BeaconMaxAge:             5 * time.Minute,
+		BeaconFutureSkew:         10 * time.Second,
 	}
 }
