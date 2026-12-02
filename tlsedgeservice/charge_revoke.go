@@ -52,6 +52,7 @@ func (self *TlsEdgeService) ChargeRevocationsResync() {
 	self.wakeCharges()
 }
 
+// Wakes the charge loop, or leaves the wake already pending. Never blocks.
 func (self *TlsEdgeService) wakeCharges() {
 	select {
 	case self.chargeWake <- struct{}{}:

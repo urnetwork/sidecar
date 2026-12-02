@@ -471,6 +471,7 @@ func tlsChargeGrantParsePrefix(prefixText string) (netip.Prefix, bool) {
 	return netip.Prefix{}, false
 }
 
+// Whether prefixText is a prefix a grant may name (tlsChargeGrantParsePrefix).
 func tlsChargeGrantPrefixValid(prefixText string) bool {
 	_, ok := tlsChargeGrantParsePrefix(prefixText)
 	return ok

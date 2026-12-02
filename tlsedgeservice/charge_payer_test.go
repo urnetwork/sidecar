@@ -74,6 +74,7 @@ func (self *testChargeWorld) awaitChargePass(t *testing.T, before uint64) {
 	testAwaitCount(t, self.service.ChargePassCountForTest(), before+1)
 }
 
+// Early ends counted for cause and action.
 func (self *testChargeWorld) chargeEnds(cause string, action string) float64 {
 	return self.host.Metrics.Value("urnetwork_tlsedge_charge_ends_total", cause, action)
 }

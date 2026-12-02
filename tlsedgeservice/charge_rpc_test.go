@@ -36,6 +36,7 @@ type testChargeSigner struct {
 	kid        string
 }
 
+// A fresh P-256 key and its kid.
 func newTestChargeSigner(t *testing.T) *testChargeSigner {
 	t.Helper()
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
@@ -57,6 +58,7 @@ type testChargeKeySource struct {
 	loadCount int
 }
 
+// What each load from here on answers.
 func (self *testChargeKeySource) set(keys *sidecar.TlsChargeGrantKeys, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -64,6 +66,7 @@ func (self *testChargeKeySource) set(keys *sidecar.TlsChargeGrantKeys, err error
 	self.err = err
 }
 
+// TlsEdgeDeps.ChargeKeys, counting each load.
 func (self *testChargeKeySource) load() (*sidecar.TlsChargeGrantKeys, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -71,6 +74,7 @@ func (self *testChargeKeySource) load() (*sidecar.TlsChargeGrantKeys, error) {
 	return self.keys, self.err
 }
 
+// How many loads the engine made.
 func (self *testChargeKeySource) loads() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -91,6 +95,7 @@ func testChargeKeys(t *testing.T, signers ...*testChargeSigner) *sidecar.TlsChar
 	return keys
 }
 
+// How a charge world differs from the default one.
 type testChargeOptions struct {
 	// the engine takes no ChargeKeys
 	noKeys bool
@@ -100,6 +105,7 @@ type testChargeOptions struct {
 	configure        func(settings *tlsedgeservice.TlsEdgeSettings)
 }
 
+// Keys given, and a gibibyte in each network.
 func defaultTestChargeOptions() *testChargeOptions {
 	return &testChargeOptions{visitorBalance: 1024 * 1024 * 1024, listeningBalance: 1024 * 1024 * 1024}
 }
@@ -126,6 +132,7 @@ type testChargeWorld struct {
 	openCount uint64
 }
 
+// The charge world on options, nil for the defaults, closed at the test's end.
 func newTestChargeWorld(t *testing.T, options *testChargeOptions) *testChargeWorld {
 	t.Helper()
 	if options == nil {
@@ -276,11 +283,13 @@ func (self *testChargeWorld) claims(host string, prefix string, visitorPays stri
 	}
 }
 
+// claims as api mints them, under the key the engine loaded.
 func (self *testChargeWorld) grant(t *testing.T, claims *sidecar.TlsChargeGrantClaims) string {
 	t.Helper()
 	return self.grantBy(t, self.signer, claims)
 }
 
+// claims as api mints them, under signer's key.
 func (self *testChargeWorld) grantBy(t *testing.T, signer *testChargeSigner, claims *sidecar.TlsChargeGrantClaims) string {
 	t.Helper()
 	grant, err := sidecar.SignTlsChargeGrant(claims, signer.kid, signer.privateKey, nil)
@@ -300,6 +309,7 @@ func (self *testChargeWorld) bindFrom(t *testing.T, sourceId sidecar.Id, connect
 	return self.bindBody(t, sourceId, body)
 }
 
+// A bind of body as sourceId sends it, and the answer's status, or the call's error.
 func (self *testChargeWorld) bindBody(t *testing.T, sourceId sidecar.Id, body []byte) (protocol.TlsChargeBindStatus, error) {
 	t.Helper()
 	answer, err := self.service.HandleChargeBindForTest(self.ctx, sourceId, body)
@@ -343,6 +353,7 @@ func (self *testChargeWorld) usedBytes(t *testing.T) (listening int64, visitor i
 		self.host.Quota.TransferUsed(connect.Id(self.visitorNetworkId), sidecar.QuotaMeterTls)
 }
 
+// Binds counted under status.
 func (self *testChargeWorld) bindCount(status string) float64 {
 	return self.host.Metrics.Value("urnetwork_tlsedge_charge_binds_total", status)
 }
@@ -785,6 +796,7 @@ type testAddressedStream struct {
 	address net.Addr
 }
 
+// The peer this stream names.
 func (self *testAddressedStream) RemoteAddr() net.Addr {
 	return self.address
 }

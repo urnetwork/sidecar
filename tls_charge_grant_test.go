@@ -40,6 +40,7 @@ type testChargeGrantSigner struct {
 	keys       *TlsChargeGrantKeys
 }
 
+// A fresh P-256 key, its kid and a set of its own under the test issuer.
 func newTestChargeGrantSigner(t testing.TB) *testChargeGrantSigner {
 	t.Helper()
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
@@ -76,6 +77,7 @@ func testChargeGrantClaims(now time.Time) *TlsChargeGrantClaims {
 	}
 }
 
+// claims as api mints them, under this key.
 func (self *testChargeGrantSigner) sign(t testing.TB, claims *TlsChargeGrantClaims) string {
 	t.Helper()
 	grant, err := SignTlsChargeGrant(claims, self.kid, self.privateKey, nil)
@@ -101,6 +103,7 @@ func (self *testChargeGrantSigner) signRaw(t testing.TB, header []byte, payload 
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature)
 }
 
+// The header api's minting writes for this key.
 func (self *testChargeGrantSigner) header() []byte {
 	header, _ := json.Marshal(map[string]string{"alg": "ES256", "kid": self.kid, "typ": "JWT"})
 	return header

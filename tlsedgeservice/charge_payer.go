@@ -175,6 +175,7 @@ func (self *TlsEdgeService) movePayerWithLock(connection *tlsEdgeConnection, fro
 	tlsEdgeIndexAddWithLock(self.payerNetworkIdSplices, toNetworkId, connection)
 }
 
+// Puts binding under its grant, where a revocation finds it.
 func (self *TlsEdgeService) addGrantBindingWithLock(binding *tlsChargeBinding) {
 	bindings, ok := self.grantIdBindings[binding.grantId]
 	if !ok {
@@ -184,6 +185,7 @@ func (self *TlsEdgeService) addGrantBindingWithLock(binding *tlsChargeBinding) {
 	bindings[binding] = true
 }
 
+// Takes binding out from under its grant, dropping a set it empties.
 func (self *TlsEdgeService) removeGrantBindingWithLock(binding *tlsChargeBinding) {
 	bindings, ok := self.grantIdBindings[binding.grantId]
 	if !ok {
