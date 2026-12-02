@@ -184,6 +184,22 @@ func TestTlsRowsAndFamiliesMapBothWays(t *testing.T) {
 		}
 		backed[want] = append(backed[want], field)
 	}
+	// §13.7's charge bind (owner decisions 812, 813): the connection a front binds is a connection record's, and the
+	// grant tlsedge checks and its answer are what tls-5 shows tlsedge of each grant a front binds
+	bindRows := map[string]string{
+		"TlsChargeBind.connection_id": "tls-3",
+		"TlsChargeBind.grant":         "tls-5",
+		"TlsChargeBindResult.status":  "tls-5",
+	}
+	for _, message := range []protoreflect.ProtoMessage{&protocol.TlsChargeBind{}, &protocol.TlsChargeBindResult{}} {
+		for _, field := range testTlsMessageFields(message) {
+			want, known := bindRows[field]
+			if row := fieldRow(field); !known || row != want {
+				t.Errorf("the charge bind's field %s maps to %q, and this test places it in %q", field, row, want)
+			}
+			backed[want] = append(backed[want], field)
+		}
+	}
 	for _, field := range testTlsMessageFields(&protocol.TlsKeyAttestation{}) {
 		row := fieldRow(field)
 		if row != "cert-1" {

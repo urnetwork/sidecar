@@ -4,11 +4,12 @@
 # TestCatalogMatchesSection22 and TestCatalogMatchesGateMap hold this file to the design's own text, so
 # a change to §22.8 or §23.6 that this file misses fails.
 #
-# invariants  FI-1 to FI-30: §22.8's name for each, and the task whose oracle answers it (base: the
+# invariants  FI-1 to FI-35: §22.8's name for each, and the task whose oracle answers it (base: the
 #             running sidecartest base already holds it). That task binds the check with
 #             fault.RegisterInvariant, so fault.FI(n) answers its check, and until it does fault.FI(n)
-#             fails closed.
-# rows        FS-1 to FS-126, each with §22.8's owning sections, checks (FI ids with their clause letter,
+#             fails closed. Owner decisions 816's and 817's FI-31 to FI-35 name tasks minted here, as
+#             S14's EVS1-M5-01 was, each needing its ledger entry when its milestone's tasks are cut.
+# rows        FS-1 to FS-149, each with §22.8's owning sections, checks (FI ids with their clause letter,
 #             invariants, and named checks such as "hint SLO", WK1-WK4 and D-PROTO-8) and tiers, and its
 #             cases.
 # cases       the parts of a row a gate reports one by one, so a gate can report one part without
@@ -20,10 +21,11 @@
 #             has passed" at the earlier gate, "unless M5's ... exit follows" at M10.
 #   tiers     the case's tiers when narrower than its row's: a +T4 row's T4 is its app-host and wake
 #             cases' (plan-TEST-small-readings reading 10), and a forged case runs on T2 alone.
-#   forged    the server forges, withholds or forks state in the case, so it runs on T2 alone and its
-#             twin, which must succeed, also runs on T3 (§22.8's cadence rule; reading 6 for FS-38,
-#             FS-102 and FS-124, whose forging clauses are their own case). A row flag covers every
-#             case of a T2 row.
+#   forged    the server, or a Community store's holder or the host of its volume, forges, withholds or
+#             forks state in the case, so it runs on T2 alone and its twin, which must succeed, also runs
+#             on T3 (§22.8's cadence rule; reading 6 for FS-38, FS-102 and FS-124, and the rule itself for
+#             FS-129, FS-142 and FS-148, whose forging clauses are their own case). A row flag covers
+#             every case of a T2 row.
 #   open      what outside the build the case waits on: production, hardware or people. A gate reports
 #             it open, never pass and never missing.
 #   store_clock  a T3 case whose stored state ages across a clock move, so its run reads LastModified or
@@ -71,6 +73,11 @@ invariants:
   - {id: FI-28, name: "deliveries", oracle: KEYS-M2-29}
   - {id: FI-29, name: "copies", oracle: KEYS-M2-28}
   - {id: FI-30, name: "store settle", oracle: base, note: "the BlobRecorder check in fi30.go, with EVSB-M2-17 on T3"}
+  - {id: FI-31, name: "local stores", oracle: TEST-M2-20}
+  - {id: FI-32, name: "away from the holder", oracle: EVS1-M5-01}
+  - {id: FI-33, name: "store migration", oracle: TEST-M2-20}
+  - {id: FI-34, name: "log custody", oracle: TEST-M2-20}
+  - {id: FI-35, name: "cloud custody", oracle: TEST-M8-02}
 
 rows:
   - {id: FS-1, sections: [11], checks: [FI-1, FI-2, FI-9], tiers: [T2, T3], unknown: true, cases: [{gates: [M2-out]}]}
@@ -491,3 +498,130 @@ rows:
     fake_issuer: true
     cases:
       - {gates: [M6-out]}
+  # Owner decision 816's local stores, pairing and listeners list, and 817's cloud wizard. §22.8's gate column
+  # also names ur.io's part of FS-128 and FS-141 and the listeners part of FS-133 and FS-148 at M13a-out, and
+  # FS-148's attach at M14-out: DESIGN-COMPUTE.md's milestones, whose cases §22's plan puts with that document's §18
+  # suites, so this file, which holds DESIGN.md's gates, M0 to M10, carries none of them.
+  - id: FS-127
+    sections: [11]
+    checks: [FI-1, FI-2, FI-6, FI-15, FI-31]
+    tiers: [T2, T3]
+    cases:
+      - {gates: [M2-out]}
+      - {name: network-store, gates: [M5-out]}
+      - {name: purge, gates: [M10-out]}
+      - {name: drop, gates: [M10-out]}
+  - id: FS-128
+    sections: [7, 11]
+    checks: [FI-31, FI-34]
+    tiers: [T2, T3, T4]
+    cases:
+      - {gates: [M2-out], tiers: [T2, T3]}
+      - {name: app-host, gates: [M8-out]}
+  - id: FS-129
+    sections: [9, 11]
+    checks: [FI-1, FI-2, FI-3, FI-31]
+    tiers: [T2, T3]
+    fake_issuer: true
+    cases:
+      - {gates: [M5-out]}
+      - {name: forged, gates: [M5-out], tiers: [T2], forged: true}
+      - {name: search, gates: [M10-out]}
+  - id: FS-130
+    sections: [11]
+    checks: [FI-2, FI-15, FI-32]
+    tiers: [T2, T3, T4]
+    unknown: true
+    cases:
+      - {gates: [M5-out], tiers: [T2, T3]}
+      - {name: app-host, gates: [M8-out]}
+  - {id: FS-131, sections: [11, 20], checks: [FI-2, FI-31], tiers: [T2, T3], cases: [{gates: [M2-out]}]}
+  - id: FS-132
+    sections: [11]
+    checks: [FI-1, FI-2, FI-33]
+    tiers: [T2, T3]
+    unknown: true
+    cases:
+      - {gates: [M2-out]}
+      - {name: network-store, gates: [M5-out]}
+  - id: FS-133
+    sections: [11]
+    checks: [FI-33]
+    tiers: [T2, T3]
+    cases:
+      - {gates: [M2-out]}
+      - {name: mail, gates: [M7-out]}
+  - {id: FS-134, sections: [10, 11], checks: [FI-4, FI-28, FI-33], tiers: [T2, T3], cases: [{gates: [M2-out]}]}
+  - id: FS-135
+    sections: [7, 20]
+    checks: [FI-3, FI-33, FI-34]
+    tiers: [T2, T3]
+    cases:
+      - {gates: [M2-out]}
+      - {name: network-store, gates: [M5-out]}
+      - {name: team, gates: [M6-out]}
+  - id: FS-136
+    sections: [20, 19]
+    checks: [FI-5, FI-33, FI-34]
+    tiers: [T2, T3]
+    cases:
+      - {gates: [M2-out]}
+      - {name: network-store, gates: [M5-out]}
+      - {name: mail, gates: [M7-out]}
+  - id: FS-137
+    sections: [15, 11]
+    checks: [FI-2, FI-31]
+    tiers: [T2, T3]
+    cases:
+      - {gates: [M7-out]}
+      - {name: one-receiver, gates: [M7-out]}
+      - {name: send, gates: [M9-out]}
+      - {name: deposit, gates: [M9-out]}
+  - id: FS-138
+    sections: [11]
+    checks: [FI-1, FI-31, FI-33]
+    tiers: [T2, T3]
+    cases:
+      - {gates: [M2-out]}
+      - {name: network-store, gates: [M5-out]}
+  - id: FS-139
+    sections: [8]
+    checks: [I-15, FI-11, FI-34]
+    tiers: [T2, T3]
+    cases:
+      - {gates: [M2-out]}
+      - {name: flows, gates: [M4-out]}
+      - {name: sockets, gates: [M5-out]}
+  - {id: FS-140, sections: [6, 7], checks: [FI-10, FI-34], tiers: [T2], forged: true, cases: [{gates: [M5-out]}]}
+  - id: FS-141
+    sections: [18]
+    checks: [R-TEST-13]
+    tiers: [T2, T3, T4]
+    cases:
+      - {name: cli, gates: [M2-out], tiers: [T2, T3]}
+      - {name: network-store, gates: [M5-out], tiers: [T2, T3]}
+      - {name: app-host, gates: [M8-out]}
+  - id: FS-142
+    sections: [7, 11]
+    checks: [FI-10, FI-31, FI-32, FI-33]
+    tiers: [T2, T3]
+    cases:
+      - {name: cloud, gates: [M8-out]}
+      - {name: forged, gates: [M8-out], tiers: [T2], forged: true}
+  - {id: FS-143, sections: [18, 5], checks: [FI-2, FI-35], tiers: [T2, T3, T4], unknown: true, cases: [{gates: [M8-out]}]}
+  - {id: FS-144, sections: [18, 2], checks: [FI-35], tiers: [T2, T3, T4], cases: [{gates: [M8-out]}]}
+  - {id: FS-145, sections: [7, 11], checks: [FI-31, FI-33, FI-35], tiers: [T2, T3], cases: [{gates: [M8-out]}]}
+  - {id: FS-146, sections: [17, 8], checks: [I-15, FI-11], tiers: [T2, T3, T4], cases: [{gates: [M8-out]}]}
+  - {id: FS-147, sections: [11, 18], checks: [FI-31], tiers: [T2, T4], cases: [{gates: [M8-out]}]}
+  - id: FS-148
+    sections: [7, 8]
+    checks: [I-4, I-15, FI-11, FI-34]
+    tiers: [T2, T3, T4]
+    unknown: true
+    cases:
+      - {gates: [M5-out], tiers: [T2, T3]}
+      - {name: forged, gates: [M5-out], tiers: [T2], forged: true}
+      - {name: mail, gates: [M7-out], tiers: [T2, T3]}
+      - {name: app-host, gates: [M8-out]}
+      - {name: send, gates: [M9-out], tiers: [T2, T3]}
+  - {id: FS-149, sections: [9], checks: [I-4, I-13], tiers: [T2, T3], cases: [{gates: [M5-out]}]}

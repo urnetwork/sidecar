@@ -101,7 +101,7 @@ func TestGateM4NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 			t.Errorf("%s at M4 runs %s, the convention %s", testCase, gateTestsStringForTest(row.Tests), gateTestsStringForTest(want))
 		}
 	}
-	if want := []string{"FS-19's grant", "FS-19's share", "FS-21", "FS-106's page-worker"}; !slices.Equal(conventional, want) {
+	if want := []string{"FS-19's grant", "FS-19's share", "FS-21", "FS-106's page-worker", "FS-139's flows"}; !slices.Equal(conventional, want) {
 		t.Errorf("M4's convention cases are %v, want %v", conventional, want)
 	}
 	if row := gateFileRow(file, "M4", "FS-106", "page-worker"); row == nil || !row.StoreClock {
