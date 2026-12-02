@@ -207,15 +207,15 @@ func TestRecordAgentSignedVectors(t *testing.T) {
 			version   uint32
 			want      RecordAgentProvenance
 		}{
-			{"version 3 at its own version", body, vector.V3Signature, 3, RecordAgentProvenanceVerified},
-			{"version 2 at its own version", body, vector.V2Signature, 2, RecordAgentProvenanceVerified},
-			{"version 2 over the hash at its own version", vector.BodySha256, vector.V2SignatureOverHash, 2, RecordAgentProvenanceVerified},
-			{"version 3 presented as version 2 over its 32-byte hash", vector.BodySha256, vector.V3Signature, 2, RecordAgentProvenanceInvalid},
-			{"version 2 over the hash presented as version 3 over the body", body, vector.V2SignatureOverHash, 3, RecordAgentProvenanceInvalid},
-			{"version 3 read as version 2", body, vector.V3Signature, 2, RecordAgentProvenanceInvalid},
-			{"version 2 read as version 3", body, vector.V2Signature, 3, RecordAgentProvenanceInvalid},
-			{"version 3 over a body changed after signing", changed, vector.V3Signature, 3, RecordAgentProvenanceInvalid},
-			{"version 2 over a body changed after signing", changed, vector.V2Signature, 2, RecordAgentProvenanceInvalid},
+			{name: "version 3 at its own version", body: body, signature: vector.V3Signature, version: 3, want: RecordAgentProvenanceVerified},
+			{name: "version 2 at its own version", body: body, signature: vector.V2Signature, version: 2, want: RecordAgentProvenanceVerified},
+			{name: "version 2 over the hash at its own version", body: vector.BodySha256, signature: vector.V2SignatureOverHash, version: 2, want: RecordAgentProvenanceVerified},
+			{name: "version 3 presented as version 2 over its 32-byte hash", body: vector.BodySha256, signature: vector.V3Signature, version: 2, want: RecordAgentProvenanceInvalid},
+			{name: "version 2 over the hash presented as version 3 over the body", body: body, signature: vector.V2SignatureOverHash, version: 3, want: RecordAgentProvenanceInvalid},
+			{name: "version 3 read as version 2", body: body, signature: vector.V3Signature, version: 2, want: RecordAgentProvenanceInvalid},
+			{name: "version 2 read as version 3", body: body, signature: vector.V2Signature, version: 3, want: RecordAgentProvenanceInvalid},
+			{name: "version 3 over a body changed after signing", body: changed, signature: vector.V3Signature, version: 3, want: RecordAgentProvenanceInvalid},
+			{name: "version 2 over a body changed after signing", body: changed, signature: vector.V2Signature, version: 2, want: RecordAgentProvenanceInvalid},
 		} {
 			committed := testRecordAgentSignedBody(t, c.body, file.AgentId, keyId[:], c.signature, cert)
 			opened, err := RecordAgentBodyOpen(header, committed, c.version, identityPublicKey, nil)

@@ -228,7 +228,9 @@ func TestRecordOpenCheckIsRecordOpen(t *testing.T) {
 			"no header":                {&StoredRecordHeader{}, sealedBody, key, salt},
 		}
 		if 0 < byteCount {
-			checks["the last ciphertext byte changed"] = &check{header, flipped(sealedBody, len(sealedBody)-chacha20poly1305.Overhead-1), key, salt}
+			checks["the last ciphertext byte changed"] = &check{
+				header: header, sealedBody: flipped(sealedBody, len(sealedBody)-chacha20poly1305.Overhead-1), key: key, salt: salt,
+			}
 		}
 		for name, c := range checks {
 			_, openErr := RecordOpen(c.header, c.sealedBody, c.key, c.salt)

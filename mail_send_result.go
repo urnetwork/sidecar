@@ -748,6 +748,7 @@ type mailSendWatchCounter struct {
 	count  *int64
 }
 
+// Writes p on, adding what passed to count.
 func (self *mailSendWatchCounter) Write(p []byte) (int, error) {
 	n, err := self.writer.Write(p)
 	*self.count += int64(n)
