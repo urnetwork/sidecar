@@ -13,6 +13,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A newly granted reader asks for its first key when the grant reaches its follower. Relay the two real
@@ -157,6 +158,72 @@ func TestKeyDeliveryLifecycleAfterRestartAndDeviceLoss(t *testing.T) {
 	latest, heldErr := writer.Client.CurrentRepoKey(world.Ctx, world.RepoId)
 	if err != nil || heldErr != nil || !bytes.Equal(read.Commitment(), latest.Commitment()) || world.RecoveryReach(old, world.GroupId) != 0 {
 		t.Fatalf("replacement read: %v, writer: %v", err, heldErr)
+	}
+}
+
+func TestLateDeliveryRemainsReadableAcrossPolicyAdvanceAndRestart(t *testing.T) {
+	world := NewFsKeysWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) { settings.DraftMls = false })
+	writer := world.AddMember("writer", false)
+	departing := world.AddMember("departing", false)
+	world.Grant(true, writer, departing)
+	world.Creator(writer)
+	world.Advance()
+	world.Publish()
+	first := world.Create(writer)
+
+	reader := world.AddMember("reader", true)
+	world.Grant(false, reader)
+	granted := world.Advance().Pin()
+	world.Publish()
+	if _, err := departing.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil {
+		t.Fatalf("the departing writer did not open its generation: %v", err)
+	}
+	if err := departing.Client.DeliverLate(world.Ctx, world.RepoId, fsKeysRecipient(reader.SidecarId())); err != nil {
+		t.Fatal(err)
+	}
+	deliveries := world.Deliveries(first.Generation(), reader)
+	if len(deliveries) != 1 {
+		t.Fatalf("stored deliveries for the reader: %d", len(deliveries))
+	}
+	delivery := deliveries[0]
+	if !bytes.Equal(delivery.signerId(t), departing.SidecarId().Bytes()) {
+		t.Fatal("the historical delivery was signed by another device")
+	}
+	if auth := delivery.delivery(t).GetAuth(); !proto.Equal(auth, granted) {
+		t.Fatalf("delivery pin = %d, want %d", auth.GetVersion(), granted.GetVersion())
+	}
+
+	// Withdraw the signer's access and rotate before the reader opens its historical wrap.
+	world.Drop(departing)
+	dropped := world.Advance().Pin()
+	next, err := writer.Client.EnsureWritable(world.Ctx, world.RepoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Generation() != first.Generation()+1 || next.Cause() != sidecar.GkmCauseRemove {
+		t.Fatalf("write key after removal is generation %d with cause %v", next.Generation(), next.Cause())
+	}
+	rotation := world.Generation(next.Generation()).Rotate
+	if !proto.Equal(rotation.GetAuth(), dropped) {
+		t.Fatalf("new write pin = %d, want %d", rotation.GetAuth().GetVersion(), dropped.GetVersion())
+	}
+
+	reader.Restart()
+	world.Judged("restarted reader's historical delivery", delivery, sidecartest.DeliveryOracleValid, false, reader)
+	historical, err := reader.Client.RepoKey(world.Ctx, world.RepoId, first.Generation())
+	if err != nil {
+		t.Fatalf("open historical delivery after restart: %v", err)
+	}
+	if !bytes.Equal(historical.Commitment(), first.Commitment()) {
+		t.Fatal("the historical delivery opened another key")
+	}
+	current, err := reader.Client.CurrentRepoKey(world.Ctx, world.RepoId)
+	if err != nil {
+		t.Fatalf("open current delivery after restart: %v", err)
+	}
+	if current.Generation() != next.Generation() || !bytes.Equal(current.Commitment(), next.Commitment()) {
+		t.Fatal("the reader did not open the writer's new generation")
 	}
 }
 

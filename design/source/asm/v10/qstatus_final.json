@@ -64,6 +64,16 @@
   "decided (owner decision 129, 2026-11-04)",
   "owner"
  ],
+ "Q-TRUST-10": [
+  "decided",
+  "decided (owner decision 816, 2026-12-01)",
+  "owner"
+ ],
+ "Q-TRUST-11": [
+  "decided",
+  "decided (owner decision 817, 2026-12-01)",
+  "owner"
+ ],
  "Q-ARCH-1": [
   "closed",
   "closed by the 2026-11-03 design review",
@@ -239,6 +249,21 @@
   "decided (owner decision 127, 2026-11-04)",
   "owner"
  ],
+ "Q-TEAM-12": [
+  "decided",
+  "decided (owner decision 816, 2026-12-01)",
+  "owner"
+ ],
+ "Q-TEAM-13": [
+  "decided",
+  "decided (owner decision 816, answer 19, 2026-12-01)",
+  "owner"
+ ],
+ "Q-TEAM-14": [
+  "decided",
+  "decided (owner decision 816, answer 20, 2026-12-01)",
+  "owner"
+ ],
  "Q-ACL-1": [
   "decided",
   "decided (owner decisions 3, 5-8, 110)",
@@ -294,6 +319,16 @@
   "decided (owner decision 180, 2026-11-05)",
   "owner"
  ],
+ "Q-ACL-12": [
+  "decided",
+  "decided (owner decision 816, 2026-12-01)",
+  "owner"
+ ],
+ "Q-ACL-13": [
+  "decided",
+  "decided (owner decision 816, answer 24, 2026-12-01)",
+  "owner"
+ ],
  "Q-SOCK-1": [
   "decided",
   "decided (owner decision 65)",
@@ -312,6 +347,11 @@
  "Q-SOCK-4": [
   "decided",
   "decided (owner decision 67)",
+  "owner"
+ ],
+ "Q-SOCK-5": [
+  "decided",
+  "decided (owner decision 816, answer 23, 2026-12-01)",
   "owner"
  ],
  "Q-KEYS-1": [
@@ -392,6 +432,11 @@
  "Q-KEYS-16": [
   "decided",
   "decided (owner decision 182, 2026-11-05)",
+  "owner"
+ ],
+ "Q-KEYS-17": [
+  "decided",
+  "decided (owner decision 816, 2026-12-01)",
   "owner"
  ],
  "Q-EVS-1": [
@@ -631,7 +676,7 @@
  ],
  "Q-MAIL-2": [
   "decided",
-  "decided (owner decision 12); amended (owner decision 197, 2026-11-09); amended (owner decision 752, 2026-11-23)",
+  "decided (owner decision 12); amended (owner decision 197, 2026-11-09); amended (owner decision 752, 2026-11-23); amended (owner decision 816, 2026-12-01); amended (owner decision 817, 2026-12-01); amended (owner decision 816, answers 23 and 25, 2026-12-01)",
   "owner"
  ],
  "Q-MAIL-3": [

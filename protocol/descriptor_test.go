@@ -252,6 +252,7 @@ func TestEnumNumbersStable(t *testing.T) {
 				"EVS_HEAD_CHANGED": 0x1401, "SEARCH": 0x1404, "SEARCH_RESULT": 0x1405,
 				"EVIDENCE": 0x1406, "EVIDENCE_RESULT": 0x1407, // DESIGN-COMPUTE §11.6 (CARCH-M11-05)
 				"TLS_EDGE_OPEN": 0x1501, "TLS_HINT": 0x1502,
+				"TLS_CHARGE_BIND": 0x1503, "TLS_CHARGE_BIND_RESULT": 0x1504, // §13.7 (owner decision 812)
 				"SMTP_PREAMBLE": 0x1601, "SMTP_PREAMBLE_RESULT": 0x1602, "SMTP_OUTCOME": 0x1603, "SMTP_STATUS": 0x1604,
 				"SMTP_PROOF": 0x1605, "SMTP_PROOF_RESULT": 0x1606, "SMTP_HANDSHAKE": 0x1607, "SMTP_HANDSHAKE_RESULT": 0x1608,
 				"MAIL_INGRESS": 0x1701, "MAIL_HINT": 0x1702,
@@ -752,7 +753,8 @@ func TestSealedStatementsShowOnlyIds(t *testing.T) {
 		{message: "BridgeEgress", fields: []string{"header", "mode", "sealed_body", "subject"}},
 		{message: "BridgeAlias", fields: []string{"header", "sealed_body"}},
 		{message: "BridgeWithdraw", fields: []string{"header", "mode", "rule_id"}},
-		{message: "IndexerSet", fields: []string{"header", "retire", "scope", "sealed_services", "sidecar_id"}},
+		// api-7 shows a Community network's store flag in the clear (owner decision 816; D-TEAM-35)
+		{message: "IndexerSet", fields: []string{"header", "retire", "scope", "sealed_services", "sidecar_id", "store"}},
 		{
 			message: "RecoveryBind",
 			fields:  []string{"ed25519_public_key_sha256", "header", "member_id", "prev_sha256", "sealed_body"},

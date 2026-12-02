@@ -39,7 +39,7 @@ import (
 )
 
 // The §2.8 rows §13.9 names as its server-visible fields, apart from api-11's and api-7's, which other areas back.
-var testTlsRows = []string{"cert-1", "cert-2", "tls-1", "tls-2", "tls-3", "tls-4"}
+var testTlsRows = []string{"cert-1", "cert-2", "tls-1", "tls-2", "tls-3", "tls-4", "tls-5"}
 
 // fields.yml's sections this test reads, and an area file's lines.
 type testTlsFieldMap struct {
@@ -181,6 +181,22 @@ func TestTlsRowsAndFamiliesMapBothWays(t *testing.T) {
 			t.Errorf("the edge's open field %s maps to %q, and this test places it in %q", field, row, want)
 		}
 		backed[want] = append(backed[want], field)
+	}
+	// §13.7's charge bind (owner decisions 812, 813): the connection a front binds is a connection record's, and the
+	// grant tlsedge checks and its answer are what tls-5 shows tlsedge of each grant a front binds
+	bindRows := map[string]string{
+		"TlsChargeBind.connection_id": "tls-3",
+		"TlsChargeBind.grant":         "tls-5",
+		"TlsChargeBindResult.status":  "tls-5",
+	}
+	for _, message := range []protoreflect.ProtoMessage{&protocol.TlsChargeBind{}, &protocol.TlsChargeBindResult{}} {
+		for _, field := range testTlsMessageFields(message) {
+			want, known := bindRows[field]
+			if row := fieldRow(field); !known || row != want {
+				t.Errorf("the charge bind's field %s maps to %q, and this test places it in %q", field, row, want)
+			}
+			backed[want] = append(backed[want], field)
+		}
 	}
 	for _, field := range testTlsMessageFields(&protocol.TlsKeyAttestation{}) {
 		row := fieldRow(field)

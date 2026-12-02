@@ -69,6 +69,8 @@ roots:
   SignedSocketTicket: "sockets signs it, and it rides StreamOpen.ticket (§9.6)"
   # protocol/tls.proto
   TlsEdgeOpen: "tlsedge builds it from what it holds (§13.5)"
+  TlsChargeBind: "tlsedge checks a front's bind of a visitor's charge grant to a connection (§13.7; owner decision 812)"
+  TlsChargeBindResult: "tlsedge answers a bind with it (§13.7; owner decision 812)"
   # protocol/smtp.proto
   SmtpPreamble: "smtpedge reads or answers it (§14.5)"
   SmtpPreambleResult: "smtpedge reads or answers it (§14.5)"
@@ -98,6 +100,7 @@ roots:
   EvsEntryVersion: "evs folds entry versions into idx/ (§11.7, §11.8)"
   EvsPathMap: "evs stores and serves pmap/ parts (§11.6)"
   EvsReseed: "evs applies it at a re-seed (§19.10)"
+  EvsMoved: "evs keeps it at reseed/<repo>/<ref>, a merged repo's boundary, and serves it with the head (§11.13.1; owner decision 816)"
   EvsDropHistory: "evs reads a DROP push's payload (format 2; §11.7, §11.13)"
   EvsUploadReceipt: "evs MACs it and reads it back with the push (§11.13)"
   EvsPlace: "evs assigns it in the batch (§11.8)"
@@ -310,6 +313,9 @@ fields:
   TlsEdgeOpen.client_hello_byte_count: tls-1
   TlsEdgeOpen.connection_id: tls-3
   TlsEdgeOpen.expire_time_millis: sock-2
+  TlsChargeBind.connection_id: tls-3
+  TlsChargeBind.grant: tls-5
+  TlsChargeBindResult.status: tls-5
   # protocol/smtp.proto
   SmtpPreamble.recipient_domain: smtp-1
   SmtpPreamble.recipient_count: smtp-1
@@ -455,6 +461,12 @@ fields:
   EvsReseed.version: evs-12
   EvsReseed.chain: evs-12
   EvsReseed.incident_id: evs-12
+  EvsMoved.repo_id: evs-29
+  EvsMoved.ref_id: evs-29
+  EvsMoved.version: evs-29
+  EvsMoved.chain: evs-29
+  EvsMoved.migration_id: evs-29
+  EvsMoved.source_genesis_sha256: evs-29
   EvsDropHistory.drop_id: evs-12
   EvsDropHistory.action: evs-12
   EvsDropHistory.cancels_drop_id: evs-12

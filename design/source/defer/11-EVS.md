@@ -157,3 +157,13 @@ Stage: v1 (M6, M10)
 - **Dark in code:** Built in the same run on the `sidecar` branches. §19.11's `format2` gate, with its purge and drop modes, holds format 2 to internal networks and design partners first.
 - **Held:** Nothing.
 - **To bring back:** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
+
+### evs-scheduled-local-backups: Scheduled backups of local stores
+Stage: Later
+- **Deferred:** Scheduled, encrypted backups of a Community network's local stores to a folder the person picks, such as an external disk or a synced cloud-drive folder. This is the "Scheduled encrypted backup" option that owner decision 816 did not take (§11.13.1).
+- **Why:** The owner chose to say plainly where Community's data lives and to offer an export the person runs, with no automatic backups (owner decision 816's ninth answer).
+- **Launch instead:** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard restores it. Pro and Team keep hosted copies (§11.13.1).
+- **Lost:** If a Community store's holder is lost, only what its last export and other devices' caches hold survives.
+- **Dark in code:** Nothing is built. The export's sealed copy and manifest are what a schedule would write.
+- **Held:** Nothing: no task or track waits on it.
+- **To bring back:** An owner decision, then a schedule and a retention for exports, incremental by the store's objects, and a setting on the storage screen.

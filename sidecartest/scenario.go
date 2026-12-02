@@ -1,5 +1,5 @@
-// §22.7's scenarios (TEST-M2-11; D-TEST-5, R-TEST-3, R-TEST-4, D-ARCH-3): each of §3.7's flows, S1 to S13 for F1 to
-// F13, run under the privacy harness and the schema guard, which RunScenario holds every scenario to, so an area's
+// §22.7's scenarios (TEST-M2-11; D-TEST-5, R-TEST-3, R-TEST-4, D-ARCH-3): each of §3.7's flows, S1 to S14 for F1 to
+// F14, run under the privacy harness and the schema guard, which RunScenario holds every scenario to, so an area's
 // scenario cannot skip them:
 //
 //   - §7.4's route allowlist on: the Net's api refuses a strict_exp bearer every route off it, 403 "A sidecar token
@@ -122,6 +122,9 @@ func scenarioRows() []*ScenarioRow {
 		{Id: "S11", Flow: "F11", Tiers: t2t3, Gates: []string{"M10-out"}, Owners: []string{"SEARCH-M10-39"}},
 		{Id: "S12", Flow: "F12", Tiers: t2t3, Gates: []string{"M10-out"}, Owners: []string{"SEARCH-M10-39"}},
 		{Id: "S13", Flow: "F13", Tiers: t2t3, Gates: []string{"M6-out"}, Owners: []string{"RECORD-M6-26"}},
+		// S14 (owner decision 816): a Community device's write to the network store over evs/store, and the same write
+		// queued while the holder is away; the network store lands at M5 (§11.13.1, §22.7).
+		{Id: "S14", Flow: "F14", Tiers: t2t3, Gates: []string{"M5-out"}, Owners: []string{"EVS1-M5-01"}},
 	}
 }
 

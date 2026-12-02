@@ -62,6 +62,7 @@ This is where building the sidecar infrastructure starts. The design is finished
 |---|---|---|
 | [DESIGN.md](DESIGN.md) | The design: 23 sections, appendices A-H and the owner's decisions | Always. It is generated; do not edit it by hand ([section 11](#11-changing-the-design-during-implementation)). |
 | [design/source/](design/source/) | DESIGN.md's sources, the owner's full decision record, the conventions, and the build-and-validate scripts | Changing the design; reading why the owner decided something (`owner/DECISIONS.md`) |
+| [STORAGE-HANDOFF.md](STORAGE-HANDOFF.md) | Owner decisions 816 and 817: Community's storage on its own devices (islands, the store indexer, migrations) and the apps' cloud setup of indexers and enclaves | Building storage, migrations, Community mail or gates, or the cloud wizard; it says what lands at M2, M5, M7-M9 and M8 |
 | [DESIGN-REVIEW-RESPONSE.md](DESIGN-REVIEW-RESPONSE.md) | The review ledger: every finding from six peer reviews, what changed, and what reviewers re-check at which gate | Before each gate. Its §2.3, §6.6, §7.2, §7.3 and §8 are implementation inputs. |
 | [DESIGN-REVIEW1.md](DESIGN-REVIEW1.md), [1b](DESIGN-REVIEW1b.md), [2](DESIGN-REVIEW2.md), [3](DESIGN-REVIEW3.md), [3b](DESIGN-REVIEW3b.md), [META](DESIGN-REVIEW-META.md) | The peer reviews themselves | Rarely; the ledger answers each item |
 | [design/PLAN.md](design/PLAN.md) | The owner's starting plan | Its statements are requirements unless a D- or Q- item departs from them. [Appendix F](DESIGN.md#appendix-f-planmd-traceability) traces every line. |

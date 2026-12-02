@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-106 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+112 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -63,6 +63,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Edge-delegated ticket keys](#sock-edge-delegated-ticket-keys) | Later | §9.11, §9.17 |
 |  | [Registration over push](#sock-registration-over-push) | Later | §9.17 |
 |  | [§9's v1 set](#sock-v1) | v1 (M6) | §9.17 |
+|  | [IPv6-only cloud VMs](#sock-cloud-ipv6-only) | Later | §9.9, §9.17 |
 | [§10 Group keys for evs: MLS and the GKM service](#s10) | [MLS](#keys-mls) | Later | §10.4, §10.9, §10.12, §10.16, §23.4, §23.8 |
 |  | [Suite 0x0020 with hybrid authority signatures](#keys-suite-0x0020-hybrid-signatures) | Later | §10.16 |
 |  | [SafeExportSecret](#keys-safe-export-secret) | Later | §10.16 |
@@ -84,6 +85,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Per-field postings](#evs-index-per-field-postings) | Later, if §22.8 shows field-scoped queries common | §11.22 |
 |  | [A pass that collects orphaned slot objects](#evs-slot-orphan-pass) | Later | §11.22 |
 |  | [§11's v1 set](#evs-v1) | v1 (M6, M10) | §11.22 |
+|  | [Scheduled backups of local stores](#evs-scheduled-local-backups) | Later | §1.16, §3.14, §11.13, §11.16, §11.21, §23.4 |
 | [§12 DNS: the ur.network zone and per-network zones](#s12) | [The Public Suffix List listing and the mail cut-over](#dns-psl-listing) | Later, once eligible | §12.16, §13.17, §14.16, §15.17, §23.4 |
 |  | [Bring-your-own nameservers](#dns-bring-your-own-ns) | Later | §12.16 |
 |  | [HTTPS and SVCB records](#dns-https-svcb-records) | Later | §12.16 |
@@ -99,11 +101,14 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 | [§14 The SMTP edge: outbound mail and abuse attribution](#s14) | [A designated-verifier prover](#smtp-designated-verifier-prover) | Later | §14.16, §23.4 |
 |  | [DKIM2](#smtp-dkim2) | Later | §14.16 |
 |  | [§14's v1 set](#smtp-v1) | v1 (Team, from M9) | §14.16 |
+|  | [Sealed report copies for Community networks](#smtp-community-sealed-reports) | Later | §14.8, §14.16 |
 | [§15 The local email server, inbound mail, and burner email](#s15) | [Destination routing on a routed IPv6 block](#mail-destination-routing) | Later, if a routed IPv6 block is obtained | §15.17 |
 |  | [Team burners](#mail-team-burners) | Later | §15.17 |
 |  | [Edge reputation from receiver verdicts](#mail-edge-reputation) | Later | §15.17 |
 |  | [Several named mail credentials per network](#mail-named-credentials) | Later | §15.10 |
 |  | [§15's v1 set](#mail-v1) | v1 (M7, M8, M10) | §15.17 |
+|  | [A gate on a Community network's `smtp/25/mx` listeners](#mail-community-receiver-gate) | Later | §15.16, §15.17 |
+|  | [Wakes for a paired device's mail](#mail-paired-wakes) | Later | §15.17, §23.4 |
 | [§16 The local MCP server, harness integration, and record primitives](#s16) | [A team's own legal holds](#mcp-team-legal-holds) | Later, with RS3's assurance stage | §16.18, §23.4 |
 |  | [Regex queries](#mcp-regex-queries) | Later | §16.18 |
 |  | [Semantic search and embedding](#mcp-semantic-search) | Later | §3.6, §16.18, §23.4 |
@@ -121,10 +126,11 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [IPv6 subnet routes](#bridge-ipv6-subnet-routes) | Later | §17.7, §17.18, §23.4 |
 |  | [The advertising proxy on Windows, and discovery in the apps](#bridge-discovery-other-platforms) | Later | §17.7, §17.18 |
 |  | [§17's v1 set](#bridge-v1) | v1 (M6) | §17.18 |
-| [§18 SDK, apps, and extension integration](#s18) | [The extension's own Worker](#sdk-extension-worker) | Later | §4.6, §4.18, §5.17, §18.17, §22.17, §23.4 |
+| [§18 SDK, apps, and extension integration](#s18) | [The extension's own Worker](#sdk-extension-worker) | Later | §4.6, §4.18, §5.17, §9.12, §18.17, §22.17, §23.4 |
 |  | [Firefox session mode](#sdk-firefox-session-mode) | Later | §18.17 |
 |  | [Browser Workers and ephemeral CLI hosts as remote-search requesters](#sdk-remote-search-requesters) | Later | §18.17 |
 |  | [§18's v1 set](#sdk-v1) | v1 (M6, M10) | §18.17 |
+|  | [Pairing a browser island](#sdk-browser-island-pairing) | Later | §7.9, §7.14, §7.19, §23.4, §23.11 |
 | [§19 Server services: deployment, data stores, operations](#s19) | [Packing small segments on the HDD tier](#ops-small-object-packing) | Later, at its triggers | §19.18 |
 |  | [The next metadata cluster](#ops-next-metadata-cluster) | Later, a tracked item at §19.9's triggers | §19.18, §22.17 |
 |  | [The segment placement and added HDD capacity](#ops-segment-placement) | Later, a tracked item at §19.9's hdd trigger | §11.22, §19.18, §23.4 |
@@ -503,6 +509,19 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: it ships when M6's gate passes (§23.6).
 
+<a id="sock-cloud-ipv6-only"></a>
+### IPv6-only cloud VMs
+
+*Later. DESIGN.md: §9.9, §9.17.*
+
+- **Deferred.** Running the apps' cloud indexers and cloud enclaves IPv6-only, with no public IPv4 address, behind AWS's egress-only internet gateway or GCP's IPv6 path (§9.9's Cloud VMs, §9.17; D-SOCK-20; owner decision 817).
+- **Why.** An IPv6-only VM reaches only hosts that answer on IPv6, and not every host §18.9's table names does yet (§9.9).
+- **Launch instead.** Each cloud VM takes a public IPv4 address, $0.005 an hour on either cloud, and stays egress only: no ingress firewall rule on GCP, no inbound rule on AWS, never a NAT (§9.9; D-SOCK-20).
+- **Lost.** Each cloud VM's IPv4 address, $0.005 an hour, which the person's own cloud account pays.
+- **Dark in code.** Nothing is built.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** Every host §18.9's table names answering on IPv6; then the wizard's networking per cloud (§9.9) without the IPv4 address, and FS-143's egress-only case run IPv6-only.
+
 <a id="s10"></a>
 ## §10 Group keys for evs: MLS and the GKM service
 
@@ -782,6 +801,19 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
 
+<a id="evs-scheduled-local-backups"></a>
+### Scheduled backups of local stores
+
+*Later. DESIGN.md: §1.16, §3.14, §11.13, §11.16, §11.21, §23.4.*
+
+- **Deferred.** Scheduled, encrypted backups of a Community network's local stores to a folder the person picks, such as an external disk or a synced cloud-drive folder. This is the "Scheduled encrypted backup" option that owner decision 816 did not take (§11.13.1).
+- **Why.** The owner chose to say plainly where Community's data lives and to offer an export the person runs, with no automatic backups (owner decision 816's ninth answer).
+- **Launch instead.** The storage screen's export, `ur storage export <dir>`, writes a sealed copy of a store on demand, and the migration wizard restores it. Pro and Team keep hosted copies (§11.13.1).
+- **Lost.** If a Community store's holder is lost, only what its last export and other devices' caches hold survives.
+- **Dark in code.** Nothing is built. The export's sealed copy and manifest are what a schedule would write.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** An owner decision, then a schedule and a retention for exports, incremental by the store's objects, and a setting on the storage screen.
+
 <a id="s12"></a>
 ## §12 DNS: the ur.network zone and per-network zones
 
@@ -986,6 +1018,19 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: it ships with M9's gate and M6's custom domains (§23.6).
 
+<a id="smtp-community-sealed-reports"></a>
+### Sealed report copies for Community networks
+
+*Later. DESIGN.md: §14.8, §14.16.*
+
+- **Deferred.** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for Pro and Team (§14.8, §14.16).
+- **Why.** For a Community network, gkm holds none of its deliveries and api none of its log or rows (owner decision 816). So the intake can neither find the key nor check `holders_shrunk_at`.
+- **Launch instead.** A Community network's reports keep their fields only, and `GET /smtp/reports` returns no sealed copy.
+- **Lost.** A Community network cannot read the raw ARF headers or the aggregate XML of its reports.
+- **Dark in code.** Nothing is built.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** A key the intake can trust without the log, such as one that the sidecar in the receiver row posts, and the owner's acceptance of that trust.
+
 <a id="s15"></a>
 ## §15 The local email server, inbound mail, and burner email
 
@@ -1053,6 +1098,32 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Dark in code.** Built in the same run on the `sidecar` branches.
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
+
+<a id="mail-community-receiver-gate"></a>
+### A gate on a Community network's `smtp/25/mx` listeners
+
+*Later. DESIGN.md: §15.16, §15.17.*
+
+- **Deferred.** On a Community network, sockets' `ValidateListen` and §12's `/dns/key-record` would accept a client's `smtp/25/mx` registration and mail-host key only while no other client of the network listens there (D-MAIL-17; §15.4, §15.17).
+- **Why.** Owner decision 816 has gates check only that both ends are a Community network's clients, and its answer 23 keeps no receiver row at api. A gate on the live listener set goes beyond that rule, so it waits for the owner.
+- **Launch instead.** Devices hold themselves to the one-receiver rule and its race order, the serving receiver first and then the lower `sidecar_id` (§9.6, D-SOCK-22). §12 notifies owners of every mail-host key, and devices raise `mail_receiver_alarm` while the listeners list shows two devices of the network on `smtp/25/mx`.
+- **Lost.** A modified client of a Community network can register on `smtp/25/mx`, take inbound mail in transit and keep an honest receiver from starting, until the alarms it raises lead to its revocation.
+- **Dark in code.** Nothing is built.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** The owner's word, then a check of the network's live `smtp/25/mx` listeners in sockets' `smtp/` listen check and in `/dns/key-record`, and an FS case.
+
+<a id="mail-paired-wakes"></a>
+### Wakes for a paired device's mail
+
+*Later. DESIGN.md: §15.17, §23.4.*
+
+- **Deferred.** A Community network's mail receiver asking api's push sender to wake a closed app that is paired with it when new mail lands, by a content-free wake keyed to the pairing (D-MAIL-22; §15.4, §15.16, §18.16).
+- **Why.** Remote mail answers a paired device's calls while its app is open. A wake keyed to a pairing needs a design of its own: which devices a receiver may wake, under what topic and at what rate. It waits for demand (owner decision 816's answer 25).
+- **Launch instead.** A paired app polls the receiver every 30 s while its mail view is open, and shows what its sealed cache holds while the receiver is away. A store indexer, whose mail every device reads with wakes, serves mail to a closed phone.
+- **Lost.** A closed paired app hears of none of the receiver's new mail until it is opened.
+- **Dark in code.** Nothing is built.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** A receiver's hint request naming a paired device, under a topic that carries no mail metadata, through `POST /sidecar/hint` and §18.7's push sender with its rate; the paired app's resync on that wake; and an FS case.
 
 <a id="s16"></a>
 ## §16 The local MCP server, harness integration, and record primitives
@@ -1287,7 +1358,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 <a id="sdk-extension-worker"></a>
 ### The extension's own Worker
 
-*Later. DESIGN.md: §4.6, §4.18, §5.17, §18.17, §22.17, §23.4.*
+*Later. DESIGN.md: §4.6, §4.18, §5.17, §9.12, §18.17, §22.17, §23.4.*
 
 - **Deferred.** The browser extension running the sidecar itself as a web worker, with its streams over §4.6's C4 and the platform's admission of the extensions' ids and scheme, and socket dials from a browser (owner decision 26; R-CTX-5, R-ARCH-4; §4.6, §5.17, §18.4, §18.8, §18.17, §22.17, §23.4). C4 itself comes forward to M13a for ur.io's page Worker alone (owner decision 794). §22's rows for it wait with it.
 - **Why.** Owner decision 26: HTTPS-only first, and connect streams follow C4, which owner decision 794 brings forward to M13a for ur.io's page Worker alone. The extension's Worker also waits on §18.10's size spike and C17.
@@ -1335,6 +1406,19 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Dark in code.** Built in the same run on the `sidecar` branches; the `sdk.Sidecar` shell lands dark at M6.
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
+
+<a id="sdk-browser-island-pairing"></a>
+### Pairing a browser island
+
+*Later. DESIGN.md: §7.9, §7.14, §7.19, §23.4, §23.11.*
+
+- **Deferred.** Pairing for browser devices, ur.io's page Worker and the extension: a browser's Community island pairing with another island of its network for reach alone (D-SDK-40, D-TEAM-42; §7.9, §18.4, §18.5).
+- **Why.** A page Worker never listens, so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
+- **Launch instead.** A browser island pairs with none. The person reaches the network's other devices from an app or `ur daemon`, or designates a store indexer, which a browser device joins as any device does.
+- **Lost.** A browser device reaches no other island's services by pairing, and no island reaches it.
+- **Dark in code.** Nothing is built: the browser legs carry no pairing route.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** Browser listening, a Worker that registers and answers on `evs/store` over C4, then the pairing route and screens on the page Worker, and §22's pairing cases on the browser legs.
 
 <a id="s19"></a>
 ## §19 Server services: deployment, data stores, operations

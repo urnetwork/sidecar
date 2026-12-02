@@ -62,7 +62,7 @@ Not here: an eval or trace product (PM:47); compliance mappings and a team's own
 | R-RECORD-8 | Proof for a client of a person's signed statement that they reviewed, tested or approved named commits, without the code | P5:728 |
 | R-RECORD-9 | SIEM export, retention, the verifiable log and client packets | P5:898 |
 | R-RECORD-10 | A record of the weight digest, quantization and engine, each labeled by evidence level; a hosted model's record stops at harness and model name | P5:766, :779, :781; D-CTX-5 |
-| R-RECORD-11 | Per-client cost; agents are never metered, storage and traffic are | P5:845, :849 |
+| R-RECORD-11 | Per-client cost; agents are never metered, storage, on Pro and Team, and traffic are | P5:845, :849; owner decision 816 |
 | R-RECORD-12 | The entry format is open, and a person can leave with a clone | P5:576, :662 |
 | R-RECORD-13 | An open kind registry that gives each kind's search text and claim state, and a run's context entry the agent label and session ids | §16.8; §16.10; §16.16 |
 
@@ -87,6 +87,10 @@ None of the record's behavior is built. At this draft `protocol/record.proto` ho
 ### 4.1 Logs
 
 A log is a repo holding `RecordEntry` files, and `log_id` is its `repo_id`. §16.8's table gives the four logs and their readers, writers and mirrors. This document names them V (the author's vault), D (the team directory), T (the team record) and R (a `record` repo). A log holds per-writer streams, deposit refs, its `erasure` ref and `ur/index` (§11.8, §11.14). A log admin is a repo admin of the log (§8.8): in V, a consented device of its owner. A `mailbox` or `secret` repo is a log only for the `read` entries its readers deposit (§11.12).
+
+**Where a log lives** (owner decision 816). A log is in its network's current store: the hosted store on Pro and Team; on Community, whose personal networks keep every repo off URnetwork's servers, on their own devices, a VM in their own cloud among them, or on the network's indexer enclave's persistent volume, a cloud enclave's disk among them, the network store its store indexer holds or, while there is none, each device's island, whose vault holds only that device's entries and its admitted sidecars' deposits, which no other device reads until a migration gathers them (§11.12, §11.13.1). The holder runs evs's own code, so nothing in this document reads otherwise there: streams, deposits, chains, pins, erasure, retention and exports are the same, and a writer away from the holder seals and journals each entry as always, its push waiting in its write queue until the holder returns (§11.11; section 5.3). D and T, which only a Team holds, are never local.
+
+**A log in a migration** (owner decision 816; D-RECORD-16). A whole move carries a log as it carries any repo, the store's authorization log with it, its entries keeping their ids, paths, chains, key slots and erasures (§11.13.1). In a merge, a member's vault, one of its kind for its owner, is a singleton (§11.12): where it meets the destination's it is merged or skipped, never kept beside, since two vaults would leave section 4.2's routing two logs for one author; an R log is another record repo, kept beside or skipped, never merged. The merge is §11.12's for a vault: every entry from both, in time order, each of the source's, a deposit not yet ingested among them, written again into the destination's vault through a deposit by a device that may write there and its ingest (section 5.4), so it keeps its bytes, its signature and its writer's chain and takes a new key slot; each writer's chain then verifies across the destination's streams (section 5.5's step 4), an entry the source erased stays erased, since nothing opens it to deposit, and the source's runs continue on any device that reads the destination. Such an entry's signed `log_id` still names the source vault, and its right was judged in the source's log, so the destination's ingest and readers take it as §11.13.1's boundary row takes a merged repo's history below its `EvsMoved`: its signature and chain checked, the source's `log_id` accepted for it alone, and no pin judged.
 
 ### 4.2 Modes and routing
 
@@ -295,7 +299,7 @@ journal     one fsynced append holds the signed entry and its head {seq, leaf}, 
             leaves nothing any reader saw, and the draft takes that seq again; a crash after it leaves an entry that
             goes out with those bytes; so a writer's crash burns no seq, reuses none and raises no alarm
 signed      the identity key signs Signed.body, purpose record-entry, type SIGNED_RECORD_HEADER (§6.9, §16.8);
-            agent ids stay sealed; from M6 an agent subkey signs inside the body by RecordEntry.version 2 (below)
+            agent ids stay sealed; from M6 an agent subkey signs inside the body, at RecordEntry.version 3 (below)
 labels      source by section 6.3; agent_source by §5.5; policy_version is the writer's AuthPin version; grant_id the
             grant the action ran under, else empty
 tainted     by what filed the entry, failing closed (§16.6's rejoin row; D-MCP-16), and ApprovalRequest.tainted,
@@ -327,10 +331,14 @@ retry       a signed entry whose push outcome is unknown goes again with its hea
 restart     every writer first replays its journal, re-sending each entry whose push outcome it does not know; a direct
             writer then takes the higher of that head and its stream's newest entry of this chain; a depositor reads no
             log, so a device restored from an old backup forks its chain, which readers alarm on
-agent key   RecordEntry.version 2 (M6, agent subkeys, §5.5): the sealed plaintext is AgentSignedBody {body, agent_id,
-            key_id, signature, agent_cert}, the signature by the agent's subkey over "urnetwork-sidecar-v1/record-agent"
-            || 0x00 || log_id || entry_id || body, and body_commitment covers that message; a version-1 reader keeps
-            the entry, verifies its header and shows the body generically
+agent key   RecordEntry.versions 2 and 3 (M6, agent subkeys, §5.5): the sealed plaintext is AgentSignedBody {body,
+            agent_id, key_id, signature, agent_cert}, and body_commitment covers that message. Writers emit version 3,
+            whose signature by the agent's subkey is over "urnetwork-sidecar-v1/record-agent-hash" || 0x00 || log_id
+            || entry_id || SHA-256(body), so the body streams through its hash and is held whole neither to sign nor
+            to check (owner decision 815's follow-up 17; D-RECORD-17); readers accept version 3 and version 2, whose
+            signature is over "urnetwork-sidecar-v1/record-agent" || 0x00 || log_id || entry_id || body; the two
+            tags differ, so no version-3 signature verifies as a version-2 one over a 32-byte body; a reader that
+            knows neither version keeps the entry, verifies its header and shows the body generically
 agent cert  agent_cert is the Signed AgentCert{sidecar_id, agent_id, public_key, not_after_ms} by the writer's identity
             key, purpose agent-cert, SIGNED_AGENT_CERT, not_after_ms at most 30 days after signing (§5.5), carried
             only inside the sealed body it vouches for; a reader checks the certificate under the identity key of
@@ -361,13 +369,15 @@ stream      an ingested entry sits in the ingester's own stream, since an owned 
 order       per deposit ref, in version order (§11.12); per entry, no outcome holding the ref back, and one CONSUME
             covering a deposit once each of its entries is written or refused:
   1 parse   a batch or entry that does not parse: consume unrecorded, alarm
-  2 signer  VerifySigned as section 5.5; writer_sidecar_id equals the deposit ref's sidecar; log_id is this repo; any
-            failure: consume unrecorded, alarm
+  2 signer  VerifySigned as section 5.5; writer_sidecar_id equals the deposit ref's sidecar; log_id is this repo, but
+            for a merged vault's entries, whose writer and log_id are the source's (D-RECORD-16); any failure:
+            consume unrecorded, alarm
   3 right   the writer could deposit here at the auth pin of the deposit's own push, never this ingester's, since a
             member removed between deposit and ingest filed while admitted and §11.8's gate refused anything later;
             policy_version does not pass that pin; §16.11's repo file checks apply: no compromise revocation from a
             since_n at or before it (§7.10), and no log entry after it ending the right more than 10 min before that
-            push's time_ms; any failure: consume unrecorded, alarm
+            push's time_ms; a merged vault's entry, whose right its source's log judged, at no pin (D-RECORD-16); any
+            failure: consume unrecorded, alarm
   4 body    open with the deposit's key, recompute body_commitment; a body that does not open or a mismatch: consume
             unrecorded, alarm
   5 class   a receipt-only depositor: only kind read with source observed, else consume unrecorded, alarm (§11.12)
@@ -401,13 +411,15 @@ index       the ingester writes the run cards of its own stream, one a run (§16
 verify      per entry, in stream order, on every reader:
   1 push    the statement carrying it verifies (§11.8's replay); a failure: ignore and alarm
   2 header  VerifySigned(header, "record-entry", SIGNED_RECORD_HEADER, Ed25519, the writer's identity key);
-            signer_id equals writer_sidecar_id; log_id is this repo; any failure: ignore and alarm
+            signer_id equals writer_sidecar_id; log_id is this repo, or for a merged vault's history the source
+            vault's (D-RECORD-16); any failure: ignore and alarm
   3 right   the writer could write or deposit here by §16.8's matrix, §16.11's path rules in D, judged where the entry
             came in: in the writer's own stream, at that push's auth pin; in an ingester's stream, where no byte ties
             the entry to its deposit's push, at the position policy_version names, which may not pass the ingester's
             pin, so a member removed before ingest keeps what it filed while admitted; the ingester judged the
             deposit's own pin (section 5.4) and is trusted for that one judgment; no compromise revocation of the
-            writer from a since_n at or before that position (§7.10); any failure: ignore and alarm
+            writer from a since_n at or before that position (§7.10); a merged vault's history at no pin (D-RECORD-16);
+            any failure: ignore and alarm
   4 chain   per writer, across every stream of the log once this sync has read them all, since two ingesters can
             split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16); a
             leaf already held is a copy, shown once with every copy's location kept (section 5.4); a seq at or below
@@ -490,6 +502,7 @@ These checks hold, and `record_md_test.go` recomputes each figure:
 - `BASE` keeps every push statement (§11.8's Refs table), so a checkpoint batch's stream versions stay checkable after expiry (section 10).
 - A depositor learns of a `CONSUME` by its mark: the ingester's CONSUME declares `consumed_through` (`EvsPush` field 35), which evs copies to `EvsHead` field 27 and returns on the depositor's push replies, so D-MCP-10's spool prunes at it (section 5.4's `spool` row); §11.6's and §11.8's fences carry both fields (plan-RECORD-depositor-spool, beside plan-EVS1-deposit-head; QD-176).
 - A session entry's two files are format 1's (section 5.2's `body apart` row): `RecordEntry.body_apart` (field 6) and the `s/` prefix are reserved before `record.proto` freezes at M3 (D-MCP-6), so every reader lists `s/`, never refusing a stream for a file there, and reads `body_apart` at section 5.5's step 5; a reader released before M11 verifies a vault's chains whole and shows session entries generically, their bodies deferred, and M11 needs no activation point for the layout (DESIGN-COMPUTE.md 24.5).
+- Agent-signed entries' version 3 is format 1's: every reader from format 1 accepts versions 2 and 3, and writers emit 3 from M6's agent subkeys, so the change lands before `record.proto` freezes at M3 and no deployed entry migrates (section 5.3's `agent key` row; owner decision 815's follow-up 17; D-RECORD-17).
 
 These were open; the finding waits on the first, and the second has settled:
 
@@ -761,7 +774,7 @@ message InventoryAgent {
   repeated bytes repo_ids = 6; repeated string projects = 7;  // <= 64 each; a private repo's id, with no project
   uint32 runs = 8; int64 first_seen_millis = 9; int64 last_seen_millis = 10;
 }
-message AgentSignedBody {                   // the sealed plaintext of RecordEntry.version 2 (M6; section 5.3)
+message AgentSignedBody {                   // the sealed plaintext of RecordEntry.versions 2 and 3 (M6; 5.3)
   bytes body = 1; bytes agent_id = 2; bytes key_id = 3; bytes signature = 4;
   bytes agent_cert = 5;                     // the Signed AgentCert the subkey's signature checks under, by the
                                             // writer's identity key; absent, the agent reads agent_asserted (QD-159)
@@ -771,7 +784,7 @@ message Opening {                           // an entry with what opens it
   bytes salt = 2; bytes body = 3;           // both empty: the header alone
   uint32 version = 4;                       // RecordEntry.version of the entry this was made from, absent reading
                                             // 1: body is the kind's message at 1 and the AgentSignedBody holding it
-                                            // at 2; the opener's word, unsigned, since the commitment binds body
+                                            // at 2 and 3; the opener's word, unsigned, since the commitment binds body
                                             // (owner decision 466)
 }
 message CopyBody { repeated Opening entries = 1; }  // copy (M6): <= 64 entries the daemon deposited to T, or
@@ -1066,7 +1079,9 @@ target      a file or stdout, never a network address: a customer's own forwarde
             egress path for an agent to reach
 follow      a local job in the daemon, confirmed once, resumed from a cursor in the record component's state; a line
             per entry as it verifies; the job ends with the sidecar's read of the log
-cost        reads debit the transfer balance as any read does (owner decision 10)
+cost        reads debit the transfer balance as any read does (owner decision 10): on Community only what a relay
+            carries between the reader and the store's holder, never a read of a local store itself (owner
+            decision 816)
 copies      an exported line is a copy beyond recall (§11.12's residual); a later erasure does not reach it
 ```
 
@@ -1076,7 +1091,7 @@ copies      an exported line is a copy beyond recall (§11.12's residual); a lat
 {"action":"","agent":"7c1e...","agent_label":"limiter-fix","agent_source":1,"body":"CgV...","content":[{"commitment":"a590...","object":"4b7e...","repo":"e3f1..."}],"entry":"9a0c...","fields":{"path_count":3},"grant":"","header":"Cgh...","kind":"change","kind_no":17,"leaf":"1b80...","log":"aaaa...","policy_version":412,"prev":"124c...","run":"4b7e...","salt":"ERE...","seq":12,"source":1,"state":"live","tainted":false,"time":"2026-11-05T07:12:09.123Z","v":1,"writer":"d0c4..."}
 ```
 
-`header`, `salt` and `body` verify a line given its writer's public key, which no line carries: a verifier takes it from the team, as a packet's `DisclosedKey` states it. `salt`, `body`, `fields` and `agent_label`, which comes from a `context` body, appear only with `--bodies`, so a plain line holds what the header holds. `fields` is the body by proto field name, a convenience: repeated fields as arrays, bytes as lowercase hex, enumerations as numbers, unknown fields left out and kept in `body`. A line with bodies whose entry is above version 1 carries `entry_version`, the answer an `Opening`'s `version` gives (owner decision 466): `body` is then what that version seals, the `AgentSignedBody` holding the kind's message at 2 (section 5.3), and a line without the key is version 1. An erased or expired entry is §11.12's stub: `state`, `token_path` and `entry_hash`, plus the header fields while the header is held.
+`header`, `salt` and `body` verify a line given its writer's public key, which no line carries: a verifier takes it from the team, as a packet's `DisclosedKey` states it. `salt`, `body`, `fields` and `agent_label`, which comes from a `context` body, appear only with `--bodies`, so a plain line holds what the header holds. `fields` is the body by proto field name, a convenience: repeated fields as arrays, bytes as lowercase hex, enumerations as numbers, unknown fields left out and kept in `body`. A line with bodies whose entry is above version 1 carries `entry_version`, the answer an `Opening`'s `version` gives (owner decision 466): `body` is then what that version seals, the `AgentSignedBody` holding the kind's message at 2 or 3 (section 5.3; owner decision 815's follow-up 17), and a line without the key is version 1. An erased or expired entry is §11.12's stub: `state`, `token_path` and `entry_hash`, plus the header fields while the header is held.
 
 **`ur evs export`** of a log keeps §11.12's plain-git form and counts as `ur record export --bodies`: on every log, V, D, T and R alike, the `who`, `confirm`, `receipt`, `record` and `copies` rows above bind it, its `disclosure` entry saying format 4 and bodies true. This document fixes only the blob: each entry's file holds its canonical line with bodies, so a clone reads without a sidecar (R-RECORD-12). An erased entry's file holds the stub. Slot rows are never exported.
 
@@ -1298,7 +1313,7 @@ no keys     a packet holds salts and bodies of what it opens, never an entry key
 2 inclusion  leaf(opening.header) reaches the note's root at its size by the path (RFC 9162 §2.1.3.2)
 3 header     VerifySigned(record-entry) under a key in keys; log_id equals the packet's
 4 body       where opened, body_commitment recomputes, and body parses as its Opening's version says: the kind's
-             message at 1 or absent, the AgentSignedBody holding it at 2, never by how the bytes parse (owner
+             message at 1 or absent, the AgentSignedBody holding it at 2 or 3, never by how the bytes parse (owner
              decision 466)
 5 content    each content Opening's own header verifies, and its entry_id and body_commitment equal a ContentRef's
 6 approval   approval_decision: VerifySigned(approval, SIGNED_APPROVAL_DECISION) under a key in keys; beside its
@@ -1433,7 +1448,7 @@ ur record cost [--log l] [--since t] [--until t] [--by project|client|model|mont
 
 ### 13.2 What the record costs
 
-Record bytes count toward `storage` and reads toward the transfer balance (§20.6; §16.7), and agents themselves are never metered (P5:849). All figures are by inference, on §16.11's model of 10 agent runs a member-day and 5 working days in 7, until §22.8 measures them. A run writes about 20 T entries (a context, 6 changes, 8 permissions, 3 of the approval family, a coverage and a restore or route) of about 1 KiB each, Padmé included, a `change` of more than a few paths running larger, at about 80 B a path (section 6.4's hashes).
+On Pro and Team record bytes count toward `storage` and reads toward the transfer balance (§20.6; §16.7); on Community, whose logs live on the network's own devices or its indexer enclave's persistent volume (section 4.1; owner decision 816), they count toward no quota, filling the store's holder's disk or volume under any cap its person sets (§11.13.1), and only what a relay carries between a device and the holder debits transfer. Agents themselves are never metered (P5:849). All figures are by inference, on §16.11's model of 10 agent runs a member-day and 5 working days in 7, until §22.8 measures them. A run writes about 20 T entries (a context, 6 changes, 8 permissions, 3 of the approval family, a coverage and a restore or route) of about 1 KiB each, Padmé included, a `change` of more than a few paths running larger, at about 80 B a path (section 6.4's hashes).
 
 ```text
                                     5 members   150         500         2,000 (Team limit)
@@ -1459,6 +1474,7 @@ deposit, ingest, CONSUME pushes     850         25,500      85,000      340,000
 | Claim state written back into rows | one read | entries never change, and a row is encoded from its own document (§11.14) | rejected: folded when read |
 | A chain per writer across logs | one counter | a reader of one log would see gaps for the others | rejected: per (log, writer) |
 | A `copy` as a verbatim entry in a vault stream | no wrapper | a foreign `log_id` in a stream every vault reader must special-case | rejected: a `copy` kind |
+| A merged vault's entries (owner decision 816) as the union of the source's streams at their own paths, or wrapped as `copy` entries | no new ingest; or no foreign `log_id` | the first writes into streams other sidecars own and skips §11.12's merge by deposit; the second hides runs behind wrappers that DESIGN-COMPUTE.md 24.6's rebuilds and 24.7's continues would have to open | rejected: §11.12's deposit and ingest, the source's `log_id` taken only for history a merge brought, below its boundary (D-RECORD-16) |
 | A warning, not a floor, under 365 days on T | a customer's own term may be shorter | R-MCP-8 is a requirement, and per-entry erasure already serves a shorter duty | rejected: a floor |
 | Export to a network destination, or through a server | turnkey SIEM | a new egress path an agent could aim at; a server route would see plaintext (the directive) | rejected: a file or stdout |
 | One designated ingester, making §16.8's order literal | no merge rule | ingest stops when that device sleeps, and R logs have direct writers | rejected: section 10.1's batches (Q-RECORD-1; QD-203) |
@@ -1507,6 +1523,10 @@ deposit, ingest, CONSUME pushes     850         25,500      85,000      340,000
 **D-RECORD-14 (proposed).** Where entries restate one thing across writers, each writer's newest by seq stands for it, and the latest signed push time wins; a claim folds by a closing state instead. *Why:* seq counts one writer, `time_millis` is a writer's assertion, and an old entry from a higher id must not win for good.
 
 **D-RECORD-15 (proposed).** `tainted` is false only for an entry no session touched: an unbound session's entries are tainted, and an empty `run_id` proves nothing. *Why:* §16.6's rejoin row; I-9; a label that fails open taints no reader.
+
+**D-RECORD-16 (proposed).** On Community a log lives in the network's current store (owner decision 816), every rule here unchanged, a writer away from the holder pushing from its write queue. A whole move carries a log as any repo, its entries keeping their ids, paths, chains, key slots and erasures. In a merge a member's vault is a singleton, merged or skipped, never kept beside, and an R log keeps both or skips, never merged (§11.12); a vault's merge is §11.12's: every entry from both in time order, each source entry deposited into the destination's vault by a device that may write there and ingested (section 5.4), keeping its bytes, signature and writer's chain under a new key slot, an entry the source erased staying erased; ingest and readers take such an entry, whose `log_id` names the source vault and whose right was judged in the source's log, as §11.13.1 takes a merged repo's history below its `EvsMoved`, checking signature and chain and judging no pin. *Why:* owner decision 816; §11.12's merge by kind and D-EVS-82's boundary; section 4.2 routes a kind to one log, which two vaults of one member would break (section 4.1), and an entry's signed `log_id` and writer cannot change without losing its signer.
+
+**D-RECORD-17 (proposed).** Its hash signature is decided by owner decision 815, follow-up 17. Agent-signed entries are `RecordEntry.version` 3: the agent's subkey signs `"urnetwork-sidecar-v1/record-agent-hash" || 0x00 || log_id || entry_id || SHA-256(body)`, so a signed body streams through its hash and is held whole neither to sign nor to check; writers emit 3, readers accept 2 and 3, and format 1 carries both before `record.proto` freezes at M3, so no deployed entry migrates (section 5.3); version 3's tag differs from version 2's `record-agent`, so that no version-3 signature verifies as a version-2 one over a 32-byte body. *Why:* the owner's answer 17, "Sign a hash, new version (Recommended)": "Entry version 3 signs log_id + entry_id + SHA-256(body), so the body streams through the hash; readers accept v2 and v3, writers emit v3. Before record.proto freezes at M3, so no deployed data to migrate."; version 2's pure Ed25519 signs the whole body, which §11.15's 4 MiB working set cannot hold for a large one (owner decision 815); `RecordEntry.version` is outside the signed header, so the tags, not the version, keep the two messages apart.
 
 ## 16. Open questions and readings
 
@@ -1592,7 +1612,7 @@ DESIGN.md's departures stand. These are this document's, against what P5 and MK2
 - **Provides:** the kind registry, bodies and enumerations for `record.proto`; section 5.1's hashed bytes; each kind's search text and claim state for §11.14's record extractor and §16.10; filters for `record_query`, `run_coverage` and `approval_status`; retention classes; `ur record` (`export`, `retention`, `log`, `disclose`, `open`, `verify`, `model`, `cost`, `erase`, `attest`, `ledger`); the packet and checkpoint formats.
 - **Consumes:** §16.8's envelope, matrix and read receipts; §16.6's ledger, taint and `action_id`; §16.7's capture, redactor and ledger; §16.10's search surface; §16.11's `directory.proto`; §11's streams, deposits, slots, ERASE, BASE and export; §6.9's `Signed`; §7.9's `KeyRegister` and `AuthPin`; §8.5's kinds and consent; §17.9's enforcement; §20's meters.
 - **Subprotocol messages, API routes, tables:** none. Witnesses are customer services, which the checkpointer calls over HTTPS, never through a URnetwork server, a call that is no URnetwork carrier (D-ARCH-2; owner decision 214). No other part of this document reaches outside a device.
-- **Server-visible values:** none new, so §2.8 is unchanged (I-18). Every new message is sealed. evs sees only §2.8's rows for each entry, deposit and push, so a checkpointer's hourly push shows a device with `rw` pushing on a schedule, inside what evs-11 and evs-12 list.
+- **Server-visible values:** none new, so §2.8 is unchanged (I-18). Every new message is sealed. evs sees only §2.8's rows for each entry, deposit and push, so a checkpointer's hourly push shows a device with `rw` pushing on a schedule, inside what evs-11 and evs-12 list. On Community no URnetwork server holds a log: the store's holder, a device of the network, a VM in the person's own cloud among them, or its indexer enclave, whose provider's or cloud's host then sees the same sizes and timing, sees what those rows name, and relays only the `evs/store` socket's sizes and times (section 4.1; owner decision 816).
 - **Services and config:** `SidecarSettings.Record`, below; component state `<state>/net/<network_id>/record/` (§5.9): entry journal and chain heads, session rows, log key, witness lines and export cursors, under a key from R_n.
 
 ```go
@@ -1671,6 +1691,7 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 | Per-run cost becomes a per-person metric | Medium | High | no ranking in the tools, and groups under 5 members fold into `other`; a Team turns `record_cost` off, and every member's `ur status` names the setting; counsel reviews before RS2, since cost reaches T by default (owner decision 302) |
 | Model evidence is read as proof of what was served | Medium | Medium | evidence labels on every field; `measured` says what it shows; `attested` unused |
 | A 2,000-member T fills Team's storage | Medium | Medium | section 13.2's table; retention; §20's metered overage |
+| On Community, an island's vault reaches no other device, and the loss of a store's holder loses whatever no device's cache, export, phone's OS backup or migration kept (owner decision 816 and its answer 16) | High | Medium | section 4.1; the migration bar and wizard, which merge an island's vault into the network store (D-RECORD-16); a store indexer; the storage screen's plain statement and its export (§11.12) |
 | Standards move under exports and checkpoints (OCSF, OTel GenAI, C2SP, the AUDIT BoF) | High | Low | versions pinned at M6's entry; canonical JSONL stays the source |
 
 ## 20. Phasing and tests
@@ -1693,6 +1714,7 @@ Gates are §23.8's: `record.proto`'s spec at M3's entry, its bytes at M3's exit 
 
 - **Hashed bytes (M3):** each section 5.1 value over stored bytes, with a re-encoded copy failing; a `/dev/tty`-confirmed harness decision citing its `ur-tty-confirm` leaf; the vectors below.
 - **Registry (M3):** a v1 reader keeps, verifies and shows generically an unknown kind and an unknown body field (§22.6); each kind parses only as its message; `make check` holds the table's numbers to `record.proto`.
+- **Agent signatures (M3's readers, M6's writers; owner decision 815's follow-up 17):** a version-3 entry with an 8 MiB body signs and verifies with the body streamed through SHA-256, never held whole, within §11.15's 4 MiB working set; a version-2 fixture verifies; a version-3 signature presented as version 2 over its 32-byte hash, and a version-2 one presented as version 3, each fail; a body changed after signing fails at either version; a reader that knows neither version keeps the entry and shows it generically (D-RECORD-17).
 - **Projection (M6):** T's entries, from a fixture run with a known title, path, branch and tool name, hold none of them.
 - **Ingest (M3 in V, M6 in T):** two ingesters, a crash between push and CONSUME, a forged writer consumed unrecorded with an alarm, a body that will not open, a member removed between deposit and ingest keeping what it filed, a receipt-only depositor's other kind (FS-30), an erased entry refused, and a 9 MiB deposit of one 8 MiB blob.
 - **Chains (M3):** a writer's crash at each step between sign and push leaving no gap and no reused seq; two ingesters' pushes crossing, with a gap held open and closed with no alarm; a gap past `ChainGapTimeout` alarming; a chain that starts past seq 1 after a BASE raising nothing, and a BASE removing an entry early alarming a reader that held it.
@@ -1702,6 +1724,7 @@ Gates are §23.8's: `record.proto`'s spec at M3's entry, its bytes at M3's exit 
 - **Retention (M6):** class 7 survives an expiry pass and BASE; a backdated `time_millis` does not extend an entry's life; two admins' policies a year apart resolving to the later whatever their ids; `keep_days` 0 accepted on T and 364 refused.
 - **Log (M6):** a batch rebuilt by a second reader equals the first; a crash at each step, a witness at each error code, and a successor checkpointer sign no second root at one size; every note a witness holds found in the log after a crash at each step; a successor's note extending it; a witness without the successor's key answering 403, left out and named by `ur record log status`; a second entry for one batch kept once; two streams batched, by ref_id within a batch, and rebuilt equal by a second reader; a `--witness` whose url is no https submission prefix refused; the leaf list survives its entries' expiry, raising no alarm on a later reader; a tampered batch alarms.
 - **Packet (M6):** `ur record verify` passes a good packet offline and fails on each altered byte class: note, path, header, salt, body, decision, `sshsig`; a packet spanning a key rotation verifying under both keys and failing under one; a `disclosure` that cannot land refuses the file; a receipt-only reader's packet filing only receipts; a command under a harness process is refused.
+- **Migration (M2 for an island merged into the hosted store at an upgrade, M5 when DESIGN's network store lands; owner decision 816 and its answer 17):** two islands' vaults merged, into the hosted store and into a network store: each source entry lands once, in time order, a deposit not yet ingested among them, its bytes, signature and writer's chain kept under a new key slot, every writer's chain verifying across the destination's streams, its source `log_id` accepted for that history alone and its right judged at no pin, and its runs open and continue on another device; an entry the source erased stays erased; a vault offered as a clash shows merge and skip, never keep both, and an R log keep both and skip.
 - **Exports (M6):** a line verifies given its writer's key; an erased entry is a stub; a plain line holds no body field; a fixture's relay, route and action addresses appear in neither `ocsf`, `otel` nor a plain `jsonl`; a receipt that cannot land stops the export; a receipt-only reader's export files only receipts; `ur evs export` of T taints a harness ancestor's run and writes its `disclosure` first.
 
 **Vectors.** Computed for this draft, for implementers to check their first build against. `h0`, `h1` and `h2` stand for `Signed.body` bytes.

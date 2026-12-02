@@ -8,6 +8,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -196,14 +198,14 @@ func TestARegisteredScenarioMissingAtItsGateReadsMissing(t *testing.T) {
 	}{
 		{id: "S3a", clause: "no-such-clause", tier: ScenarioTierT2},
 		{id: "S1", clause: "code-create-403", tier: ScenarioTierT2},
-		{id: "S14", clause: "", tier: ScenarioTierT2},
+		{id: "S15", clause: "", tier: ScenarioTierT2},
 		{id: "S3a", clause: "readerkey-valid-over-7-days-refused", tier: ScenarioTierT2},
 	} {
 		if err := registry.Register(refused.id, refused.clause, refused.tier, test); err == nil {
 			t.Errorf("registered %s's %q on %s", refused.id, refused.clause, refused.tier)
 		}
 	}
-	if len(registry.Rows()) != 15 || registry.Row("S13").Flow != "F13" || registry.Row("S4a").Flow != "F9" {
+	if len(registry.Rows()) != 16 || registry.Row("S14").Flow != "F14" || registry.Row("S4a").Flow != "F9" {
 		t.Errorf("the rows: %d", len(registry.Rows()))
 	}
 }
@@ -211,7 +213,7 @@ func TestARegisteredScenarioMissingAtItsGateReadsMissing(t *testing.T) {
 // Every scenario row names its flow by D-ARCH-3's map, every tier is a tier, and S1 runs on T3 alone.
 func TestScenarioRowsFollowTheFlowMap(t *testing.T) {
 	flows := map[string]string{"S1": "F1", "S2": "F2", "S3a": "F3", "S3b": "F3", "S4a": "F9", "S4b": "F9", "S5": "F4", "S6": "F5",
-		"S7": "F6", "S8": "F7", "S9": "F8", "S10": "F10", "S11": "F11", "S12": "F12", "S13": "F13"}
+		"S7": "F6", "S8": "F7", "S9": "F8", "S10": "F10", "S11": "F11", "S12": "F12", "S13": "F13", "S14": "F14"}
 	for _, row := range NewScenarioRegistry().Rows() {
 		if flows[row.Id] != row.Flow {
 			t.Errorf("%s runs %s", row.Id, row.Flow)
@@ -226,6 +228,48 @@ func TestScenarioRowsFollowTheFlowMap(t *testing.T) {
 		}
 		if t6 := slices.Contains(row.Tiers, ScenarioTierT6); t6 != slices.Contains([]string{"S5", "S6", "S7", "S8", "S10"}, row.Id) {
 			t.Errorf("%s runs on T6: %t", row.Id, t6)
+		}
+	}
+}
+
+func TestEveryDesignEndToEndFlowHasAScenarioRow(t *testing.T) {
+	design, err := os.ReadFile("../DESIGN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	designText := strings.ReplaceAll(string(design), "\r\n", "\n")
+	_, flowsSection, found := strings.Cut(designText, "### 3.7 End-to-end flows\n")
+	if !found {
+		t.Fatal("DESIGN.md must contain the end-to-end flows section")
+	}
+	flowsSection, _, found = strings.Cut(flowsSection, "\n### ")
+	if !found {
+		t.Fatal("could not find the end of the end-to-end flows section")
+	}
+	flowHeading := regexp.MustCompile(`(?m)^\*\*(F[0-9]+)\. [^\n]+?\*\*`)
+	headings := flowHeading.FindAllStringSubmatch(flowsSection, -1)
+	if len(headings) == 0 {
+		t.Fatal("no end-to-end flow headings found in DESIGN.md")
+	}
+
+	designFlows := make(map[string]bool, len(headings))
+	for _, heading := range headings {
+		flow := heading[1]
+		if designFlows[flow] {
+			t.Errorf("DESIGN.md repeats flow %s", flow)
+		}
+		designFlows[flow] = true
+	}
+	registeredFlows := make(map[string]bool)
+	for _, row := range NewScenarioRegistry().Rows() {
+		if !designFlows[row.Flow] {
+			t.Errorf("scenario %s names undocumented flow %s", row.Id, row.Flow)
+		}
+		registeredFlows[row.Flow] = true
+	}
+	for _, heading := range headings {
+		if !registeredFlows[heading[1]] {
+			t.Errorf("DESIGN.md flow %s has no scenario row", heading[1])
 		}
 	}
 }

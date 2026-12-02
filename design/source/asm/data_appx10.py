@@ -629,3 +629,199 @@ TABLES = _insert_after(TABLES, '`network_tls_cert`, `network_tls_suspension`, `t
     ('`network_tls_charge_grant`', 'api, tlsedge',
      "Visitors' accept-charge grants, each bound to one published name and the visitor's address prefix (tls-5; "
      "owner decision 812)", 'MG6', '§13.15'))
+
+# Owner decision 816 (2026-12-01): Community's local stores. Appendix D takes the two statements §6.11 registers for
+# §11 (SIGNED_EVS_MOVED 0x1405, SIGNED_EVS_STORE_MANIFEST 0x1406) and §7.9's IndexerSet with its store field;
+# Appendix E the routes, the table and the columns the Interfaces subsections add (§6.16, §7.17, §11.20, §15.15,
+# §20.14), and taskworker's grace pass (§19.4).
+INTRO['E'] = INTRO['E'].replace(
+    "placed per repo on one metadata cluster (owner decision 145), and Redis holds only their soft state (owner "
+    "decision 136).",
+    "placed per repo on one metadata cluster (owner decision 145), and Redis holds only their soft state (owner "
+    "decision 136); a Community network's are objects in its local stores, off URnetwork's servers (owner decision "
+    "816).")
+assert INTRO['E'].endswith("off URnetwork's servers (owner decision 816)."), 'Appendix E lead moved'
+CARRIED = _insert_after(CARRIED, _GENESIS,
+    ('`IndexerSet`, `IndexerRow`', "authorization-log statements (`protocol/config.proto`, `SignedType` 0x12xx); "
+                                   "`IndexerRow` inside `ProjectionRows`",
+     "An indexer's designation at network or member scope, its services sealed, and the row a fold keeps of each that "
+     "holds; `store` (`IndexerSet` field 6, `IndexerRow` field 7, in the clear), signed by an Owner's device at network "
+     "scope, names a Community network's store indexer (D-TEAM-35; owner decision 816)", '§7.9'))
+CARRIED = _insert_after(CARRIED, '`EvsReseed`; ERASE pushes',
+    ('`EvsMoved`', "`POST /evs/v1/repos/<id>/migrate`; kept at `reseed/<repo>/<ref>` and served with the head as an "
+                   "`EvsReseed` is (`SignedType` 0x1405, purpose `evs-moved`)",
+     "A merged repo's boundary per ref, signed by the migration's driver as a repo admin in the destination: the moved "
+     "head (v, C_v), the migration id and the source store's Genesis SHA-256; readers check the history at or below it "
+     "judging no pin (D-EVS-82; owner decision 816)", '§11.6, §11.13.1'))
+CARRIED = _insert_after(CARRIED, '`EvsMoved`',
+    ('`EvsStoreManifest`', "a store export's manifest, beside its objects under "
+                           "`<dir>/ur-store-<network_id>-<export_id>/` (`SignedType` 0x1406, purpose `store-export`)",
+     "The exporting device's signed list: format 1, the network id, the Genesis's SHA-256, the export id and time, the "
+     "log's tip (n, A_n), per repo its id, kind and each ref's (version, C_v), per object its key, size and SHA-256; "
+     "`ur storage import` checks it whole before any write (D-EVS-79; owner decision 816)", '§11.13.1'))
+ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
+    ('`POST /network/remove-client`', "OwnClient (existing); on Community also an untagged, non-ephemeral sidecar "
+                                      "client of the network, with a Signed `SidecarRevoke` (§7.4's allowlist)",
+     "Remove a client; on Community the revoking device's removal at api of the revoked sidecar's client, the "
+     "statement verified under the caller's identity key and checked against api's member rows, kept only as the "
+     "admin event (D-TEAM-38; owner decision 816)", '§5.15, §7.10'))
+ROUTES = _insert_after(ROUTES, '`POST /network/config/reseed`',
+    ('`POST /network/config/adopt`', 'Client (a Pro or Team network with no entry 0 at api)',
+     "An upgrade's first migration uploads its Community store's log, {genesis, entries from the retention point, "
+     "their bases' rows, config_pushes from version 1}: api checks it as a new device would, as a site-loss upload "
+     "and by descent from C_0, writes entry 0 and the entries at their positions and becomes the log's writer, "
+     "refusing a second adoption (§7.9's upgrade row; owner decision 816)", '§7.9, §7.17'))
+ROUTES = _insert_after(ROUTES, '`POST /network/config/adopt`',
+    ('`PUT\\|DELETE\\|GET /network/store`', "Client (a Community network's: the designating and moving devices write "
+                                            "it, any client reads it)",
+     "A Community network's store row {holder sidecar_id, the store Genesis's SHA-256}, a routing hint naming its "
+     "network store's holder, which a device acts on only once its admission there and the store's signed "
+     "designation verify (D-TEAM-37; owner decision 816)", '§7.9, §7.17, §11.13.1'))
+ROUTES = _insert_after(ROUTES, '`POST /sidecar/wake`',
+    ('`POST /sidecar/hint`', "Client (a sidecar client of a Community network; §7.4's allowlist)",
+     "A Community store's holder asks api to hint 1 to 64 targets `{sidecar_id, topic evs:<repo_id>, version, kind}`, "
+     "with no hint bytes, as an owning service would, so a target whose app sleeps is woken; 600 items a minute per "
+     "network, then 429 (D-PROTO-24; owner decision 816)", '§6.8, §6.16'))
+ROUTES = _insert_after(ROUTES, '`POST`, `DELETE /mail/direct-mx`',
+    ('`PUT`, `DELETE /mail/receiver`', "Client (the network's client; PUT on Community only)",
+     "The mail repos' holder names itself a Community network's one receiver at the end of the migration that brought "
+     "them, the PUT retiring every other sidecar's `mail_host_key` rows in its transaction; DELETE once an upgrade's "
+     "migration has hosted them (D-MAIL-17; owner decision 816)", '§15.4, §15.15'))
+_MIGRATE = ('`PUT /evs/v1/repos/<id>?migration=<migration_id>`; `POST /evs/v1/repos/<id>/migrate`, `/move`; '
+            '`GET /evs/v1/repos/<id>/objects?after=<key>`')
+ROUTES = _insert_after(ROUTES, '`POST /evs/v1/repos/<id>/slots/delete`',
+    (_MIGRATE, "Client (evs token, `admin`; on a local store its holder judges the `evs/store` peer)",
+     "A store migration: place a repo `arriving` in the destination, take its pushes, parts, seals, slots and "
+     "`EvsMoved` one a call, list a source repo's objects with their sizes and SHA-256, and cut it over to `moving`, "
+     "`moved` or back to active; a moving repo's pushes answer 409 MOVING and every route of a moved one 409 MOVED "
+     "(owner decision 816)", '§11.12, §11.20'))
+ROUTES = _insert_after(ROUTES, _MIGRATE,
+    ('`GET /evs/v1/store/objects?after=<key>`, `/evs/v1/store/object/<key>`, `/evs/v1/store/status`',
+     "A local store's holder, over `evs/store`: objects for an Owner's consented device, status for any sidecar the "
+     "store admits",
+     "A page of up to 1,000 of the store's object keys with their sizes and SHA-256, and one object's bytes as stored, "
+     "by which a device whose store another holds exports it; the store's bytes and cap, its disk's size and free "
+     "bytes, the reserve and each running migration (D-EVS-79; owner decision 816)", '§11.12, §11.13.1, §11.20'))
+TABLES = _insert_after(TABLES, '`network_acl_head`, `network_acl_ack` (7 d); `network_client.acl_subject_client_id`',
+    ('`network_store`', 'api',
+     "A Community network's store row {holder sidecar_id, the store Genesis's SHA-256}, a routing hint the "
+     "designating and moving devices write and any client of the network reads, never policy (§7.9's Local stores; "
+     "owner decision 816)", 'MG5', '§7.9, §7.17'))
+_MAILT = '`mail_network`, `mail_host_key`, `mail_direct_mx`, `mail_connection_record` (hourly partitions, 24 h)'
+TABLES = _replace(TABLES, _MAILT,
+    (_MAILT, 'mxedge',
+     "Mail-enabled networks, `mail_network.receiver_sidecar_id` naming a Community network's one receiver, its mail "
+     "repos' holder (D-MAIL-17; owner decision 816); receiver host keys (`mx` or `mx.<scope>`); Team direct-MX "
+     "receivers; router sessions in 10 s batches, without sender address or burner label, dropped once any §21.9 hold "
+     "has copied its network's rows", 'MG7', '§15.15'))
+_QUOTAT = ('`network_quota_state`, `network_service_usage` (13 months), `service_debit_journal`, '
+           '`service_usage_batch` (24 h)')
+TABLES = _replace(TABLES, _QUOTAT,
+    (_QUOTAT, 'api',
+     "Stored bytes, `storage_over` and spent time per network, and a fall to Community's `grace_kind` (lapse or "
+     "chosen) and `grace_end_time`, which §19.4's grace pass writes and which last until the grace ends (D-QUOTA-18; "
+     "owner decision 816); daily usage per network and meter; debits until applied; usage batches by id", 'MG2',
+     '§20.14'))
+_TW = [r for r in SERVICES if r[0] == 'taskworker (existing)']
+assert len(_TW) == 1 and _TW[0][2].count('usage rollups and Stripe meters; ') == 1, 'taskworker row moved'
+SERVICES = _replace(SERVICES, 'taskworker (existing)',
+    (_TW[0][0], _TW[0][1],
+     _TW[0][2].replace('usage rollups and Stripe meters; ',
+                       "usage rollups and Stripe meters; the hourly `DowngradeGracePass`, which warns a network fallen "
+                       "to Community and at its grace's end shreds its hosted copies, one network per metadata "
+                       "cluster at a time, behind sidecar.yml's `downgrade_grace` (D-OPS-23; owner decision 816); "),
+     _TW[0][3]))
+
+# Section citations carried from before owner decision 816: these rows cite §11.19 and §16.14, which are now
+# "Departures from PLAN.md" and "Open questions", for the Interfaces subsections they name, §11.20 and §16.16.
+_n = 0
+for _name in ('MESSAGES', 'CARRIED', 'ROUTES', 'TABLES', 'SERVICES'):
+    _rows = []
+    for _r in globals()[_name]:
+        _s, _k = re.subn(r'§11\.19(?![\d.])', '§11.20', _r[-1])
+        _s, _k2 = re.subn(r'§16\.14(?![\d.])', '§16.16', _s)
+        _n += _k + _k2
+        _rows.append(tuple(_r[:-1]) + (_s,))
+    globals()[_name] = _rows
+assert _n == 11, ('cited Interfaces subsections moved', _n)
+
+# Owner decision 816's last round (answers 19-26, 2026-12-01). api keeps no store or receiver row (answer 23), so
+# Appendix E drops the `network_store` table, its `/network/store` routes, `/mail/receiver` and `mail_network`'s receiver
+# column, and takes sockets' listeners list with the registration's `store_genesis` (§9.5, §9.6), the islands' pairing
+# route (answer 19; §7.9, §9.9) and the receiver's remote mail (answer 25; §15.4's D-MAIL-22); `remove-client` refuses an
+# unpairing and the adopt route takes a grace's renewal (answer 20); Appendix D's authority records take `SidecarAdmit`'s
+# `paired` capability and `SidecarRevoke`'s `unpaired` reason, reserved at M2 and filed from M5 (D-TEAM-42).
+ROUTES = _replace(ROUTES, '`PUT\\|DELETE\\|GET /network/store`', None)
+ROUTES = _replace(ROUTES, '`PUT`, `DELETE /mail/receiver`', None)
+TABLES = _replace(TABLES, '`network_store`', None)
+_MT = [r for r in TABLES if r[0] == _MAILT]
+_RCV = ("Mail-enabled networks, `mail_network.receiver_sidecar_id` naming a Community network's one receiver, its mail "
+        "repos' holder (D-MAIL-17; owner decision 816); ")
+assert len(_MT) == 1 and _MT[0][2].count(_RCV) == 1, 'mail table row moved'
+TABLES = _replace(TABLES, _MAILT,
+    (_MT[0][0], _MT[0][1],
+     _MT[0][2].replace(_RCV, "Mail-enabled networks, with no receiver column: a Community network's one receiver is the "
+                             "sidecar listening on `smtp/25/mx`, which sockets' listeners list shows (D-MAIL-17; owner "
+                             "decision 816's answer 23); "),
+     _MT[0][3], _MT[0][4]))
+_RC = [r for r in ROUTES if r[0] == '`POST /network/remove-client`']
+assert len(_RC) == 1 and _RC[0][2].endswith('kept only as the admin event (D-TEAM-38; owner decision 816)'), 'remove-client row moved'
+ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
+    (_RC[0][0], _RC[0][1],
+     _RC[0][2].replace('kept only as the admin event (D-TEAM-38; owner decision 816)',
+                       "kept only as the admin event, and refused for an unpairing's statement (reason `unpaired`), "
+                       "whose device stays a client (D-TEAM-38, D-TEAM-42; owner decision 816)"),
+     _RC[0][3]))
+_AD = [r for r in ROUTES if r[0] == '`POST /network/config/adopt`']
+assert len(_AD) == 1 and _AD[0][2].count('refusing a second adoption (§7.9') == 1, 'adopt row moved'
+ROUTES = _replace(ROUTES, '`POST /network/config/adopt`',
+    (_AD[0][0], 'Client (a Pro or Team network with no entry 0 at api, or one inside a downgrade\'s or lapse\'s grace)',
+     _AD[0][2].replace('refusing a second adoption (§7.9',
+                       "refusing a second but for a renewal inside a grace, which returns its log's entries past api's "
+                       "tip at their positions, gates enforcing again (D-TEAM-36; owner decision 816's answer 20; §7.9"),
+     _AD[0][3]))
+_RG = [r for r in ROUTES if r[0] == '`POST /socket/registrations`']
+assert len(_RG) == 1 and _RG[0][2].endswith('returns statuses, server time, keys'), 'registrations row moved'
+ROUTES = _replace(ROUTES, '`POST /socket/registrations`',
+    (_RG[0][0], _RG[0][1],
+     _RG[0][2] + "; an `evs/store` registration carries `store_genesis`, its store Genesis's SHA-256, beside its mark in "
+                 "`app_mode`, both under its signed claim (D-SOCK-22; owner decision 816's answer 23)",
+     '§9.5, §9.15'))
+ROUTES = _insert_after(ROUTES, '`GET /socket/list`',
+    ('`POST /socket/listeners`', "Client (the caller's own network alone; one bucket token a page)",
+     "The listeners list: every live lease on one name, by name or `name_token` as the caller would dial it, with each "
+     "listener's client and sidecar ids, listen id, protocol, version, ALPN, `app_mode`, `store_genesis`, `serving`, "
+     "`draining` and Signed claim, at most 1,024 a page; a `<net>:` prefix and `ur/` names refused, no projection read; "
+     "how a Community device finds its store's holder, the islands to pair with and its mail receiver (D-SOCK-21, "
+     "D-SOCK-22; owner decision 816's answer 23)", '§9.6, §9.15'))
+ROUTES = _insert_after(ROUTES, '`GET /evs/v1/store/objects?after=<key>`, `/evs/v1/store/object/<key>`, `/evs/v1/store/status`',
+    ('`POST /evs/v1/store/pair` {`offer` \\| `confirm` \\| `cancel` \\| `unpair` \\| `reach`}',
+     "An island's holder, over `evs/store`: `offer`, `confirm` and `cancel` from another member device while the "
+     "island's person has pairing open, never a client api lists as tagged; `unpair` and `reach` from a device paired "
+     "with it",
+     "Island pairing for reach alone: both devices show §5.6's pairing number and each files a `SidecarAdmit` of the "
+     "other with capability bit 5 once both confirm, a mismatch cancelling both; `unpair` hands over its "
+     "`SidecarRevoke` with reason `unpaired`, so one unpairing ends both directions; `reach` answers the device's "
+     "derived address and i, the subnet routes it serves the asker and the token paths of the blinded names its policy "
+     "lets the asker dial (D-TEAM-42; owner decision 816's answer 19)", '§7.9, §7.17, §9.9'))
+ROUTES = _insert_after(ROUTES, '`POST`, `DELETE /mail/direct-mx`',
+    ('`POST /mail/v1/remote/<call>`',
+     "A Community network's mail receiver, over its `evs/store` http streams: a device paired with it",
+     "Remote mail: one route per mail call, lists, reads, searches, flags, sends with their checks and results, and "
+     "aliases' and burners' creation, burn or pause, each judged under the receiver's island policy for the paired "
+     "device and written into its island, a paired desktop proving its own sends and the receiver filing their copies, "
+     "bodies streamed through Blobs (D-MAIL-22; owner decision 816's answers 19 and 25)", '§9.9, §15.4, §15.15'))
+_GN = [r for r in CARRIED if r[0] == _GENESIS]
+_CAPS = ("`SidecarAdmit` carries `capabilities.read_only` (D-TEAM-24) and a not_after for agents only, never for a member "
+         "device, `SidecarRevoke` a compromise cascade from `since_ms` (D-TEAM-26),")
+assert len(_GN) == 1 and _GN[0][2].count(_CAPS) == 1, 'authority records row moved'
+CARRIED = _replace(CARRIED, _GENESIS,
+    (_GN[0][0], _GN[0][1],
+     _GN[0][2].replace(_CAPS,
+                       "`SidecarAdmit` carries `capabilities.read_only` (D-TEAM-24) and, on a Community island, "
+                       "`SIDECAR_CAPABILITY_PAIRED` = 32 (bit 5), a paired device's admission for reach alone, and a "
+                       "not_after for agents only, never for a member device, `SidecarRevoke` a compromise cascade from "
+                       "`since_ms` (D-TEAM-26) or, as `SIDECAR_REVOKE_REASON_UNPAIRED` = 5, an unpairing that rotates "
+                       "nothing and removes nothing at api, both reserved at M2 and filed from M5 (D-TEAM-42; owner "
+                       "decision 816's answer 19),"),
+     _GN[0][3]))

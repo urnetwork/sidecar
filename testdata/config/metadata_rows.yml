@@ -148,10 +148,11 @@ SponsorSet.sidecar_id: {number: 2, type: bytes, row: api-7, sees: "SponsorSets"}
 SponsorSet.sponsor_member_id: {number: 3, type: bytes, row: api-7, sees: "SponsorSets"}
 
 IndexerSet.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
-IndexerSet.sidecar_id: {number: 2, type: bytes, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire; services sealed"}
-IndexerSet.scope: {number: 3, type: IndexerScope, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire; services sealed"}
-IndexerSet.retire: {number: 4, type: bool, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire; services sealed"}
-IndexerSet.sealed_services: {number: 5, type: bytes, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire; services sealed"}
+IndexerSet.sidecar_id: {number: 2, type: bytes, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
+IndexerSet.scope: {number: 3, type: IndexerScope, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
+IndexerSet.retire: {number: 4, type: bool, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
+IndexerSet.sealed_services: {number: 5, type: bytes, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
+IndexerSet.store: {number: 6, type: bool, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
 
 RecoveryBind.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
 RecoveryBind.member_id: {number: 2, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery Ed25519 keys' hashes)"}
@@ -243,3 +244,4 @@ IndexerRow.signer: {number: 3, type: bytes, row: api-7, sees: "each indexer desi
 IndexerRow.at: {number: 4, type: uint64, row: api-7, sees: "each indexer designation folded into the projection rows while it holds, with its signer and position"}
 IndexerRow.sealed_services: {number: 5, type: bytes, row: api-7, sees: "each indexer designation folded into the projection rows while it holds, with its signer and position"}
 IndexerRow.nonce: {number: 6, type: bytes, row: api-7, sees: "its IndexerSet header's nonce, 16 random bytes the entry already shows (owner decision 634)"}
+IndexerRow.store: {number: 7, type: bool, row: api-7, sees: "its store flag (owner decision 816)"}

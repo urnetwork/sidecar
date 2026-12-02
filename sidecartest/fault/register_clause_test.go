@@ -31,7 +31,7 @@ func TestClauseRegistrationRefusesWhatTheCatalogDoesNotHold(t *testing.T) {
 		options  []ClauseOption
 		want     string
 	}{
-		{rowId: "FS-127", clause: "x", builder: build, want: "no such row"},
+		{rowId: "FS-150", clause: "x", builder: build, want: "no such row"},
 		{rowId: "FS-19", clause: "x", builder: build, want: `no case ""`},
 		{rowId: "FS-9", clause: "x", want: "no builder"},
 		{rowId: "FS-9", clause: "", builder: build, want: "names no test"},
