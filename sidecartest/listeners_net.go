@@ -14,8 +14,9 @@
 //	          (BridgeNetHost.AddLan), so a flow the listeners rule admits is dialed there, never at 127.0.0.1, and reaches
 //	          the upstream's listener; a socket is listed on the upstream's TCP port
 //
-// Waits are bounded by BridgeNetSettings.WaitTimeout: a write's on its channel, the hook's set by looking again each
-// PollInterval, since the hook raises nothing when its set changes. Safe for concurrent use.
+// Waits are bounded by BridgeNetSettings.WaitTimeout: a write's on its channel; the hook's set, and a host's first read
+// of its acknowledgments, by looking again each PollInterval, since neither raises anything when it changes. Safe for
+// concurrent use.
 
 package sidecartest
 
@@ -269,7 +270,30 @@ func (self *ListenersNet) StartHost(host *BridgeNetHost, sockets ...*sidecar.Lis
 		t.Fatalf("the listeners host: %v", err)
 	}
 	listenersHost := &ListenersNetHost{listenersNet: self, Host: host, Component: component, Discoverer: discoverer, Files: files, unbind: unbind}
+	// the acknowledgments' first read, before which every build is withheld disclosure, so no write a test waits for
+	// is one built before it, however late it runs under load
+	if !self.waitUntil(func() bool {
+		return component.Status().Withheld == sidecarprotocol.ListenersWithheld_LISTENERS_WITHHELD_UNSPECIFIED
+	}) {
+		listenersHost.Close()
+		t.Fatalf("the listeners host never came to publish: %+v", component.Status())
+	}
 	return listenersHost
+}
+
+// Whether done holds within WaitTimeout, looking again each PollInterval: what it reads raises nothing when it changes.
+func (self *ListenersNet) waitUntil(done func() bool) bool {
+	settings := self.bridgeNet.settings
+	deadline := time.Now().Add(settings.WaitTimeout)
+	for {
+		if done() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		<-time.After(settings.PollInterval)
+	}
 }
 
 // Ends the host's listeners, its listed set withdrawn from the hook.
@@ -339,17 +363,7 @@ func (self *ListenersNetHost) Publish() *sidecarprotocol.ListenersFile {
 // Waits until the device role's listed set satisfies done, looking again each PollInterval, within WaitTimeout: the
 // hook raises nothing when the publisher hands it a set.
 func (self *ListenersNetHost) WaitListed(done func(ports []device.BridgeListedPort) bool) bool {
-	settings := self.listenersNet.bridgeNet.settings
-	deadline := time.Now().Add(settings.WaitTimeout)
-	for {
-		if done(self.Listed()) {
-			return true
-		}
-		if !time.Now().Before(deadline) {
-			return false
-		}
-		<-time.After(settings.PollInterval)
-	}
+	return self.listenersNet.waitUntil(func() bool { return done(self.Listed()) })
 }
 
 // The device role's listed set in force.
