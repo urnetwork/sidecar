@@ -1,5 +1,7 @@
 // The config log's enclave rules (DESIGN-COMPUTE §11.4, §11.10, §12.5, §16.6; R-ENC-11, D-ENC-1, D-ENC-11, D-ENC-16,
-// IC-23; Appendix D's §3.6, §7.7, §7.9 rows; ENC-M14-03), each called from the shared config files by a small hook and
+// IC-23; Appendix D's §3.6, §7.7, §7.9 rows; ENC-M14-03), a file of the config family, since every reader of the log,
+// the page Worker's included, judges them alike, and no compute surface: each called from the shared config files by a
+// small hook and
 // each judged only under the network's enclaves feature at the entry's position (R2-02): before the base that turns
 // it on every reader refuses these entries alike (ConfigState.RequireAuthFeature), as a reader from before the feature
 // refuses them as a shape it does not read, and a reader without the feature holds at that base. Until CACL-M14-01

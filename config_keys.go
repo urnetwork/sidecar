@@ -75,7 +75,7 @@ func (self *ConfigState) approvalCapableSigner(signers []ConfigSigner, memberId 
 func configCheckKeyRegister(state *ConfigState, statement *configStatement) error {
 	register := statement.body.(*protocol.KeyRegister)
 	if register.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_SSH {
-		// a sidecar's own ssh key, under the enclaves feature (enclave_config_rules.go)
+		// a sidecar's own ssh key, under the enclaves feature (config_enclave.go)
 		return configCheckKeyRegisterSsh(state, statement)
 	}
 	memberId, err := IdFromBytes(register.GetMemberId())

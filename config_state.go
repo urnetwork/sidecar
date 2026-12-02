@@ -219,7 +219,7 @@ type ConfigState struct {
 	proposals               map[[sha256.Size]byte]*configProposal
 	// the IndexerSet designations that hold, by subject and scope
 	indexers map[configIndexerKey]*bridge.IndexerRow
-	// each enclave tag's claim by its first admission, by tag id (DESIGN-COMPUTE §11.4; enclave_config_rules.go)
+	// each enclave tag's claim by its first admission, by tag id (DESIGN-COMPUTE §11.4; config_enclave.go)
 	tagClaims map[Id]*bridge.TagClaimRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
 	// (bridge_statement.go). Rows carry none of them, so a base empties it and its tail re-applies.

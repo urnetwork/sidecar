@@ -195,7 +195,7 @@ type EnclaveAdmitArgs struct {
 	Check  SidecarPresenceCheck
 }
 
-// The SidecarAdmit Admit files, before it is signed: what the log's enclave rules take (enclave_config_rules.go).
+// The SidecarAdmit Admit files, before it is signed: what the log's enclave rules take (config_enclave.go).
 func (self *EnclaveAdmitter) admission(place *enclaveAdmitPlace, args *EnclaveAdmitArgs) (*protocol.SidecarAdmit, error) {
 	switch {
 	case args.SidecarId == (Id{}):

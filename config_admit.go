@@ -353,7 +353,7 @@ func (self *configAdmission) targets() ConfigTargets {
 // A SidecarAdmit's admission, refusing malformed ids, an admission naming both a member and tags without capability
 // bit 3 or neither, and a tag named twice. With bit 3, an agents' enclave's incarnation names its sponsor beside its
 // tags (§11.4), a tagged admission whose memberId is that sponsor; the enclave rules judge its shape
-// (enclave_config_rules.go).
+// (config_enclave.go).
 func configSidecarAdmission(admit *protocol.SidecarAdmit) (*configAdmission, error) {
 	sidecarId, err := IdFromBytes(admit.GetSidecarId())
 	if err != nil {
@@ -492,7 +492,7 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 		return fmt.Errorf("%w: the identity key", ErrConfigRule)
 	}
 	// capability bit 3, tag:enclave or a claimed enclave tag: the enclave rules alone judge it, under the enclaves
-	// feature (enclave_config_rules.go)
+	// feature (config_enclave.go)
 	if configAdmitEnclave(admit) || (admission.tagged && state.configNamesEnclaveTag(admission)) {
 		statement.rowSigner, err = state.checkEnclaveAdmission(statement, admit, admission)
 		return err
@@ -588,7 +588,7 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 			}
 			break
 		}
-		// an enclave's admission: its sponsor beside its tags, and its tag's claim (enclave_config_rules.go)
+		// an enclave's admission: its sponsor beside its tags, and its tag's claim (config_enclave.go)
 		if err := configApplyEnclaveAdmission(next, statement, admission, row); err != nil {
 			return err
 		}

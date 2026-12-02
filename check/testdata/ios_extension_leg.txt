@@ -91,6 +91,7 @@ config_client_store.go
 config_compile.go
 config_coverage.go
 config_delegation.go
+config_enclave.go
 config_forwarding.go
 config_head.go
 config_indexer.go
@@ -124,7 +125,6 @@ directory_rules.go
 directory_store.go
 directory_sync.go
 dns_label.go
-enclave_config_rules.go
 envelope_budget.go
 envelope_chunk.go
 envelope_codes.go

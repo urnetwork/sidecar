@@ -63,7 +63,7 @@ type ConfigCompileRows struct {
 	Ring []*bridge.RingRow
 	// Every IndexerSet designation that holds at folded_through (question team-m2-07-indexer-rows).
 	Indexers []*bridge.IndexerRow
-	// Every enclave tag's claim at folded_through (DESIGN-COMPUTE §11.4; enclave_config_rules.go).
+	// Every enclave tag's claim at folded_through (DESIGN-COMPUTE §11.4; config_enclave.go).
 	TagClaims []*bridge.TagClaimRow
 }
 
