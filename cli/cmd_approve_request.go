@@ -17,6 +17,12 @@
 // ur approve <id> without --uses approves that count, as the render shows it; --uses=<n> narrows a template's to n, 2
 // or more. A count above the request's, or a version-1 template, whose request names none, approved with no --uses,
 // is refused before the person is asked, as the daemon refuses it too (ErrApprovalUses).
+//
+// Events (DESIGN-COMPUTE §15.1, §23.9; MAILCAL-M13-06): a calendar write shows one card per event, each with its
+// switch, every switch on, and ur approve <id> approves every event; --events=0,2 approves the events of those indexes
+// alone, as the cards number them, the rest answered declined. --events on any other kind, on a deny, naming no event
+// or an index past the batch's, is refused before the person is asked, as the daemon refuses it too
+// (ErrApprovalSelected).
 
 package main
 
@@ -33,6 +39,9 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// The kind ur approve --events takes: a calendar write's.
+const urApproveEventsKind = "calendar_write"
 
 // The control methods ur approve calls for requests.
 const (
@@ -114,6 +123,8 @@ type urRequestItem struct {
 	// device or presence, empty where this device signs none
 	Channel   string   `json:"channel,omitempty"`
 	Decisions []string `json:"decisions"`
+	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
+	EventCount int `json:"event_count,omitempty"`
 }
 
 // approvals.requests' reply.
@@ -126,6 +137,9 @@ type urRequestDecideParams struct {
 	ApprovalId sidecar.Id `json:"approval_id"`
 	Decision   string     `json:"decision"`
 	Uses       uint32     `json:"uses,omitempty"`
+	// A calendar write's events left on, by index; absent approves every event as shown, and a list naming none is
+	// refused (the file's events paragraph).
+	Events *[]uint32 `json:"events,omitempty"`
 }
 
 // approvals.cancel's params.
@@ -174,6 +188,9 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
 					}
+					if item.Calendar != nil {
+						replyItem.EventCount = len(item.Calendar.Events)
+					}
 					reply.Items = append(reply.Items, replyItem)
 				}
 				return reply, nil
@@ -187,7 +204,12 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.Decision == "" {
 					return nil, errors.New("a decision takes an approval id and a decision")
 				}
-				return nil, requests.decideRequest(ctx, params.ApprovalId, &sidecar.SidecarRequestDecision{Decision: params.Decision, Uses: params.Uses})
+				decision := &sidecar.SidecarRequestDecision{Decision: params.Decision, Uses: params.Uses}
+				if params.Events != nil {
+					// an empty list stays a list, which the core refuses: it never reads as every event
+					decision.Selected = append([]uint32{}, *params.Events...)
+				}
+				return nil, requests.decideRequest(ctx, params.ApprovalId, decision)
 			},
 		},
 		{
@@ -262,6 +284,14 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		}
 		uses = uint32(parsed)
 	}
+	var events *[]uint32
+	if eventsText, named := options["--events"].(string); named {
+		selected, err := urApproveEvents(item, decision, eventsText)
+		if err != nil {
+			return err
+		}
+		events = &selected
+	}
 	if !slices.Contains(item.Decisions, decision) {
 		if len(item.Decisions) == 0 {
 			return errors.New("this request is not this device's to decide")
@@ -296,6 +326,17 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 	if decision == sidecar.SidecarDecisionApprove && 1 < covered {
 		fmt.Fprintf(tty, "The approval covers up to %d actions, each matching the template.\n", covered)
 	}
+	if decision == sidecar.SidecarDecisionApprove && item.Kind == urApproveEventsKind {
+		if events == nil {
+			fmt.Fprintf(tty, "The approval writes every one of the %d events, each card's switch on; --events=<i,...> approves some alone.\n", item.EventCount)
+		} else {
+			named := []string{}
+			for _, index := range *events {
+				named = append(named, strconv.FormatUint(uint64(index), 10))
+			}
+			fmt.Fprintf(tty, "The approval writes events %s alone; the rest are answered declined.\n", strings.Join(named, ", "))
+		}
+	}
 	tty.Close()
 	confirmed, err := confirmOnTty(cli, decision+" it?")
 	if err != nil {
@@ -305,12 +346,44 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	params := &urRequestDecideParams{ApprovalId: approvalId, Decision: decision, Uses: uses}
+	params := &urRequestDecideParams{ApprovalId: approvalId, Decision: decision, Uses: uses, Events: events}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
 		return err
 	}
 	cli.printf("%s: %s\n", approvalId, decision)
 	return nil
+}
+
+// The events --events=<i,...> leaves on for item, ascending and each once (the file's events paragraph): refused on
+// any kind but a calendar write's, on a deny, naming no event, or naming one past the batch's.
+func urApproveEvents(item *urRequestItem, decision string, text string) ([]uint32, error) {
+	if item.Kind != urApproveEventsKind {
+		return nil, errors.New("--events selects a calendar write's events, and this request is no calendar write")
+	}
+	if decision != sidecar.SidecarDecisionApprove {
+		return nil, errors.New("--events selects the events an approval writes, and a deny writes none")
+	}
+	selected := []uint32{}
+	for _, part := range strings.Split(text, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		index, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an event's index", part)
+		}
+		if item.EventCount <= int(index) {
+			return nil, fmt.Errorf("event %d is past the request's %d events, numbered from 0", index, item.EventCount)
+		}
+		selected = append(selected, uint32(index))
+	}
+	slices.Sort(selected)
+	selected = slices.Compact(selected)
+	if len(selected) == 0 {
+		return nil, errors.New("--events names no event: to write none, deny the request")
+	}
+	return selected, nil
 }
 
 // ur approve cancel <id>: after the person's yes on /dev/tty, the approval's cancel. A use already reserved still
