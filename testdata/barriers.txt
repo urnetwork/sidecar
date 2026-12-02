@@ -47,6 +47,10 @@ barrier approval.notice.after record_approval_notice.go
 barrier approval.notice.before record_approval_notice.go
 barrier attest_collateral.keep.after attest_collateral.go
 barrier attest_collateral.keep.before attest_collateral.go
+barrier attest_pass_cache.keep.after attest_pass_cache.go
+barrier attest_pass_cache.keep.before attest_pass_cache.go
+barrier attest_pass_cache.take.after attest_pass_cache.go
+barrier attest_pass_cache.take.before attest_pass_cache.go
 barrier attest_policy_store.commit.after attest_policy_store.go
 barrier attest_policy_store.commit.before attest_policy_store.go
 barrier attest_policy_store.seen.after attest_policy_store.go
