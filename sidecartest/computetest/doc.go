@@ -74,7 +74,17 @@
 //     own encoders, binding the report data, launch data and measurements the caller sets; both vendors' collateral, each
 //     item with its own issue and next-update times, served at the broker's cache paths and the vendors' own; an SVSM
 //     vTPM (FakeVtpm) with its report, quote and credential activation; and §18's negative vectors as options of one
-//     quote or report (FakeTeeFault). Verifier is ATTEST's front door over it.
+//     quote or report (FakeTeeFault). Verifier is ATTEST's front door over it. On every leg but js, where ATTEST links no
+//     CPU verifier; FakeEnclaveProvider with it.
+//   - enclave_provider.go, enclave_provider_guest.go and enclave_provider_setup.go, FakeEnclaveProvider: an enclave
+//     provider and its VMs (§11.3, §11.6, §11.7): the reference provider's API as PROV's reference adapter speaks it
+//     (computeservice.ComputeEnclaveSide), over VMs that boot in process on the test's clock, TDX or SEV-SNP, in each of
+//     EPC-1's forms. FakeEnclaveGuest is the VM as the software in it sees it, its evidence FakeTeeEvidence's, with a
+//     stand-in of the measured init where a test gives no software of its own (FakeEnclaveBoot, the real ur in enclave
+//     mode); setup over SSH at a documentation address on port 22 or any other, reached through the broker's real
+//     tunnel or a direct dial, FakeSetupAllowlist standing for the orchestrator's; its failures, each of §11.6's states
+//     held, a VM lost, the account suspended, a call failed or its answer lost, a key or console given after the report,
+//     a genuine VM holding other keys, a rewritten B; and a placement the provider's own scheduler signs.
 //   - privacy.go, ComputePrivacy: DESIGN §22.7's guard extended to compute-1 to compute-11 (§18's Privacy row,
 //     D-CSRV-2): canaries in every compute field no server may see, and the ciphertext, hashes and addresses a request
 //     carries forbidden in what the servers keep and log; CC1 on the broker's handler, a hijacked tunnel captured at
