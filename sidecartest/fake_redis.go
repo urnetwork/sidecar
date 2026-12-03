@@ -34,14 +34,15 @@ import (
 )
 
 var (
-	// What production's cluster answers. Also the lint's answer for keys that share a slot by luck.
-	ErrRedisCrossSlot = errors.New("CROSSSLOT Keys in request don't hash to the same slot")
+	// What production's cluster answers. Also the lint's answer for keys that share a slot by luck. The root's, which
+	// a holder's StorageMemory answers too, so one errors.Is holds on every store.
+	ErrRedisCrossSlot = sidecar.ErrRedisCrossSlot
 	// An operation on a key of another kind.
-	ErrRedisWrongType = errors.New("WRONGTYPE Operation against a key holding the wrong kind of value")
+	ErrRedisWrongType = sidecar.ErrRedisWrongType
 	// A read of a stream group that does not exist.
-	ErrRedisNoGroup = errors.New("NOGROUP No such consumer group for this key")
+	ErrRedisNoGroup = sidecar.ErrRedisNoGroup
 	// A script whose Name has no registered twin.
-	ErrRedisNoTwin = errors.New("no Go twin registered for this script")
+	ErrRedisNoTwin = sidecar.ErrRedisNoTwin
 	// What a client sees when a fault plan drops a call: Redis did not answer.
 	errRedisTransport = errors.New("redis connection reset by the fault plan")
 )
@@ -592,7 +593,8 @@ func (self *FakeRedis) CompareAndDelete(ctx context.Context, key string, expecte
 	return deleted, nil
 }
 
-func (self *FakeRedis) incrementWithLock(key string, ttl time.Duration) (int64, error) {
+// INCRBY of delta, then EXPIRE NX of a positive ttl.
+func (self *FakeRedis) incrementWithLock(key string, delta int64, ttl time.Duration) (int64, error) {
 	entry, err := self.stringEntryWithLock(key)
 	if err != nil {
 		return 0, err
@@ -607,7 +609,7 @@ func (self *FakeRedis) incrementWithLock(key string, ttl time.Duration) (int64, 
 		entry = &fakeRedisEntry{kind: fakeRedisString}
 		self.entries[key] = entry
 	}
-	value += 1
+	value += delta
 	entry.value = strconv.AppendInt(nil, value, 10)
 	self.subscriber.publish(key)
 	// EXPIRE NX: the first increment sets the key's life, and a later one leaves it
@@ -625,7 +627,7 @@ func (self *FakeRedis) Increment(ctx context.Context, key string, ttl time.Durat
 	var value int64
 	err := self.call(ctx, "incr", []string{key}, func() error {
 		var err error
-		value, err = self.incrementWithLock(key, ttl)
+		value, err = self.incrementWithLock(key, 1, ttl)
 		return err
 	})
 	if err != nil {

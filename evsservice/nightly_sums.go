@@ -47,9 +47,6 @@ import (
 // The closing job's name in taskworker's registry.
 const EvsNightlyCloseTaskName = "evs.nightly_close"
 
-// §2.8's ttl for {evsn_}, which no setting passes.
-const evsNightlySumsMaxTtl = 48 * time.Hour
-
 // One network in a shard's value: its id, then its stored bytes.
 const evsNightlySumsEntryByteCount = 16 + 8
 
@@ -74,7 +71,7 @@ var (
 	// Writes one field of a night and gives the key its ttl if it has none. KEYS[1] {evsn_<night>}; ARGV the field,
 	// its value, the ttl in ms. 1.
 	nightlySumsWriteScript = &sidecar.RedisScript{
-		Name: "evs_nightly_sums_write",
+		Name: sidecar.EvsNightlySumsWriteScriptName,
 		Source: `
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 redis.call('PEXPIRE', KEYS[1], ARGV[3], 'NX')
@@ -83,7 +80,7 @@ return 1
 	}
 	// The fields of ARGV the night's key lacks, in ARGV's order. KEYS[1] {evsn_<night>}; ARGV the fields expected.
 	nightlySumsMissingScript = &sidecar.RedisScript{
-		Name: "evs_nightly_sums_missing",
+		Name: sidecar.EvsNightlySumsMissingScriptName,
 		Source: `
 local missing = {}
 for index = 1, #ARGV do

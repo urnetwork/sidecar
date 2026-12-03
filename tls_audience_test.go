@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -314,21 +316,289 @@ func TestTlsPublishGrantOfCarriesTheSignInFields(t *testing.T) {
 	}
 }
 
-// Until the front signs visitors of owner decision 811's audiences in (tls-signin-front), a navigation to an accounts or
-// invited endpoint is refused, the closed direction, whatever the grant gives, and no byte reaches the service.
-func TestTlsAudienceRefusesTheSignInAudiencesForNow(t *testing.T) {
-	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED} {
+// A counted session for audience on the fixture's front: members' for memberId, members-device's for memberId on
+// deviceId, and an account's for userId signed in under accounts or invited.
+func tlsAudienceTestSession(t *testing.T, fixture *tlsFrontFixture, audience protocol.AclAudience, memberId Id, deviceId Id, userId Id) string {
+	t.Helper()
+	now := fixture.clock.Now()
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS:
+		return fixture.sealSessionOf(t, &tlsSession{kind: tlsSessionKindMembers, memberId: memberId, userId: userId, networkId: fixture.networkId,
+			networkName: "home-network", issueTime: now, expireTime: now.Add(fixture.settings.SessionLifetime)})
+	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE:
+		return fixture.sealSessionOf(t, &tlsSession{kind: tlsSessionKindMembersDevice, memberId: memberId, userId: userId, networkId: fixture.networkId,
+			deviceSidecarId: deviceId, networkName: "home-network", issueTime: now, expireTime: now.Add(fixture.settings.SessionLifetime)})
+	}
+	return fixture.sealAccountSession(t, userId, audience)
+}
+
+// A request for path on the fixture's endpoint carrying session where it is not "": a top-level navigation, or a
+// same-origin fetch, which counts the session as a navigation does but goes to no login.
+func tlsAudienceTestRequest(t *testing.T, path string, session string, navigation bool) *http.Request {
+	t.Helper()
+	request := tlsFrontTestNavigation(t, http.MethodGet, path)
+	if !navigation {
+		request.Header.Set(tlsHttpHeaderFetchSite, tlsFetchSiteSameOrigin)
+		request.Header.Set(tlsHttpHeaderFetchMode, "cors")
+		request.Header.Set(tlsHttpHeaderFetchDest, "empty")
+	}
+	if session != "" {
+		request.AddCookie(&http.Cookie{Name: tlsSessionCookieName, Value: session})
+	}
+	return request
+}
+
+// The claims of a TlsVisitorToken in an Authorization header's Bearer, unverified (tls_visitor_token_test.go verifies
+// them); nil for a header that carries none.
+func tlsAudienceTestTokenClaims(t *testing.T, authorization string) map[string]any {
+	t.Helper()
+	token, found := strings.CutPrefix(authorization, "Bearer ")
+	if !found {
+		return nil
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("a token of %d parts", len(parts))
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := map[string]any{}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatal(err)
+	}
+	return claims
+}
+
+// §13.7's routes row (owner decision 811) under each of the four sign-in audiences, with open routes: a required route
+// sends a navigation without a session to edge login and answers anything else 401, reaching nothing; an optional one
+// passes without a session, anonymous, and with one carries the visitor's token; a public one passes either way with no
+// token and the visitor's own Authorization as sent; and a counted session reaches a required route with its token.
+func TestTlsAudienceEachModeUnderEachAudience(t *testing.T) {
+	routes := []AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}, {Prefix: "/maybe", Mode: AclTlsRouteModeOptional},
+		{Prefix: "/open", Mode: AclTlsRouteModePublic}}
+	paths := []struct {
+		path string
+		mode AclTlsRouteMode
+	}{{path: "/private", mode: AclTlsRouteModeRequired}, {path: "/maybe/x", mode: AclTlsRouteModeOptional}, {path: "/open/x", mode: AclTlsRouteModePublic}}
+	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE,
+		protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED} {
+		memberId, deviceId, userId := NewId(), NewId(), NewId()
 		fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
 			grant := fixture.policy.setGrant(audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
 			grant.OpenRoutes = true
-			grant.VisitorPays = protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK
+			fixture.policy.setRules(routes, []string{"ana@example.com"})
+			fixture.policy.members[memberId] = true
+			fixture.policy.consentedDevices[[2]Id{deviceId, memberId}] = true
+		})
+		session := tlsAudienceTestSession(t, fixture, audience, memberId, deviceId, userId)
+		client := fixture.httpClient(tlsAlpnHttp11)
+		for _, c := range paths {
+			dials, _ := fixture.backend.counts()
+			navigation, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, c.path, "", true))
+			fetch, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, c.path, "", false))
+			if c.mode == AclTlsRouteModeRequired {
+				if navigation.StatusCode != http.StatusFound || !strings.HasPrefix(navigation.Header.Get("Location"), tlsFrontTestIssuer+tlsEdgeLoginAuthorizePath) {
+					t.Errorf("%s %s: a navigation with no session: %d to %q", audience, c.path, navigation.StatusCode, navigation.Header.Get("Location"))
+				}
+				if fetch.StatusCode != http.StatusUnauthorized {
+					t.Errorf("%s %s: a fetch with no session: %d", audience, c.path, fetch.StatusCode)
+				}
+				if after, _ := fixture.backend.counts(); after != dials {
+					t.Errorf("%s %s: %d dials with no session", audience, c.path, after-dials)
+				}
+			} else {
+				for _, response := range []*http.Response{navigation, fetch} {
+					if response.StatusCode != http.StatusOK {
+						t.Errorf("%s %s: with no session: %d", audience, c.path, response.StatusCode)
+						continue
+					}
+					if authorization := fixture.backend.nextRequest(t).header.Values("Authorization"); len(authorization) != 0 {
+						t.Errorf("%s %s: an anonymous request carried %q", audience, c.path, authorization)
+					}
+				}
+			}
+
+			request := tlsAudienceTestRequest(t, c.path, session, false)
+			request.Header.Set("Authorization", "Basic dmlzaXRvcjpvd24=")
+			response, _ := tlsFrontTestDo(t, client, request)
+			if response.StatusCode != http.StatusOK {
+				t.Errorf("%s %s: with a session: %d", audience, c.path, response.StatusCode)
+				continue
+			}
+			authorization := fixture.backend.nextRequest(t).header.Get("Authorization")
+			if c.mode == AclTlsRouteModePublic {
+				if authorization != "Basic dmlzaXRvcjpvd24=" {
+					t.Errorf("%s %s: a public route carried %q", audience, c.path, authorization)
+				}
+				continue
+			}
+			claims := tlsAudienceTestTokenClaims(t, authorization)
+			if claims == nil || claims["route"] != c.mode.String() || claims["sub"] != userId.String() {
+				t.Errorf("%s %s: the service got %v", audience, c.path, claims)
+			}
+		}
+	}
+}
+
+// A grant without open_routes serves every route required (§13.7; the plan's T4 reading), whatever the table says: a
+// route the table makes public still sends a navigation to edge login, answers a fetch 401 and reaches nothing.
+func TestTlsAudienceRequiredWithoutOpenRoutes(t *testing.T) {
+	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS,
+		protocol.AclAudience_ACL_AUDIENCE_INVITED} {
+		fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+			fixture.policy.setGrant(audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+			fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModePublic}}, nil)
 		})
 		client := fixture.httpClient(tlsAlpnHttp11)
-		if response, _ := tlsFrontTestDo(t, client, tlsFrontTestNavigation(t, http.MethodGet, "/")); response.StatusCode != http.StatusForbidden {
-			t.Errorf("%s: a navigation answered %d", audience, response.StatusCode)
+		if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/page", "", true)); response.StatusCode != http.StatusFound {
+			t.Errorf("%s: a navigation: %d", audience, response.StatusCode)
+		}
+		if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/page", "", false)); response.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s: a fetch: %d", audience, response.StatusCode)
 		}
 		if dials, _ := fixture.backend.counts(); dials != 0 {
-			t.Errorf("%s: the service was dialed %d times", audience, dials)
+			t.Errorf("%s: %d dials", audience, dials)
 		}
+	}
+}
+
+// The closed path rules hold at the front (the plan's section 3): under a table whose /pub is public and / required, a
+// path that reaches /pub only by an encoded slash, an encoded or sent backslash, a dot segment or an empty segment
+// reaches the service only as required, so with no session it reaches nothing; /pub itself passes.
+func TestTlsAudienceClosedPathRulesAtTheFront(t *testing.T) {
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		grant := fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		grant.OpenRoutes = true
+		fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}, {Prefix: "/pub", Mode: AclTlsRouteModePublic}}, nil)
+	})
+	for _, target := range []string{"/pub%2F..%2Fadmin", "/pub%2fadmin", "/pub%5Cadmin", "/pub\\admin", "/pub/../admin", "/pub/./x", "/pub//x",
+		"//pub/x", "/pub/%2e%2e/admin"} {
+		response := fixture.rawRequest("GET " + target + " HTTP/1.1\r\nHost: " + tlsFrontTestServerName + "\r\nSec-Fetch-Site: same-origin\r\n\r\n")
+		if response.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s: %d", target, response.StatusCode)
+		}
+	}
+	if dials, _ := fixture.backend.counts(); dials != 0 {
+		t.Fatalf("%d dials for closed paths", dials)
+	}
+	response := fixture.rawRequest("GET /pub/page HTTP/1.1\r\nHost: " + tlsFrontTestServerName + "\r\nSec-Fetch-Site: same-origin\r\n\r\n")
+	if response.StatusCode != http.StatusOK || fixture.backend.nextRequest(t).path != "/pub/page" {
+		t.Errorf("/pub/page: %d", response.StatusCode)
+	}
+}
+
+// Sessions count under their own kind's audiences alone (owner decision 811): a members session never under accounts or
+// invited, an account's never under members or members-device, an accounts session not under invited, and an invited
+// one under accounts; on a required route a session that does not count is no session.
+func TestTlsAudienceSessionKindsDoNotCross(t *testing.T) {
+	members, membersDevice := protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE
+	accounts, invited := protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED
+	cases := []struct {
+		session  protocol.AclAudience
+		endpoint protocol.AclAudience
+		counts   bool
+	}{
+		{session: members, endpoint: members, counts: true},
+		{session: membersDevice, endpoint: members, counts: true},
+		{session: members, endpoint: membersDevice},
+		{session: members, endpoint: accounts},
+		{session: members, endpoint: invited},
+		{session: membersDevice, endpoint: accounts},
+		{session: accounts, endpoint: members},
+		{session: accounts, endpoint: membersDevice},
+		{session: accounts, endpoint: accounts, counts: true},
+		{session: accounts, endpoint: invited},
+		{session: invited, endpoint: accounts, counts: true},
+		{session: invited, endpoint: invited, counts: true},
+	}
+	for _, c := range cases {
+		memberId, deviceId, userId := NewId(), NewId(), NewId()
+		fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+			fixture.policy.setGrant(c.endpoint, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+			fixture.policy.setRules(nil, []string{"ana@example.com"})
+			fixture.policy.members[memberId] = true
+			fixture.policy.consentedDevices[[2]Id{deviceId, memberId}] = true
+		})
+		session := tlsAudienceTestSession(t, fixture, c.session, memberId, deviceId, userId)
+		response, _ := tlsFrontTestDo(t, fixture.httpClient(tlsAlpnHttp11), tlsAudienceTestRequest(t, "/", session, false))
+		if counted := response.StatusCode == http.StatusOK; counted != c.counts {
+			t.Errorf("a %s session under %s: %d", c.session, c.endpoint, response.StatusCode)
+		}
+	}
+}
+
+// An invited session counts against the invite list it signed in against alone: once the list changes, by an invite
+// removed or added, it is no session, a navigation goes to edge login again, and the service is not reached.
+func TestTlsAudienceInvitedSessionEndsWithItsList(t *testing.T) {
+	userId := NewId()
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_INVITED, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		fixture.policy.setRules(nil, []string{"ana@example.com", "bo@example.com"})
+	})
+	session := fixture.sealAccountSession(t, userId, protocol.AclAudience_ACL_AUDIENCE_INVITED)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/", session, true)); response.StatusCode != http.StatusOK {
+		t.Fatalf("against its list: %d", response.StatusCode)
+	}
+	fixture.backend.nextRequest(t)
+	for _, invites := range [][]string{{"ana@example.com"}, {"ana@example.com", "bo@example.com", "cy@example.com"}} {
+		fixture.policy.setRules(nil, invites)
+		response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/", session, true))
+		if response.StatusCode != http.StatusFound || !strings.HasPrefix(response.Header.Get("Location"), tlsFrontTestIssuer+tlsEdgeLoginAuthorizePath) {
+			t.Errorf("%d invites: %d", len(invites), response.StatusCode)
+		}
+	}
+	if dials, _ := fixture.backend.counts(); dials != 1 {
+		t.Errorf("%d dials, one before the list changed", dials)
+	}
+}
+
+// A target's built-in routes override the policy's table (the seam for a system publish's fixed routes): the policy's
+// table makes / public, the target's makes it required and /about public.
+func TestTlsAudienceBuiltInRoutesOverrideTheTable(t *testing.T) {
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		grant := fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		grant.OpenRoutes = true
+		fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModePublic}}, nil)
+		fixture.target.Routes = []AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}, {Prefix: "/about", Mode: AclTlsRouteModePublic}}
+	})
+	client := fixture.httpClient(tlsAlpnHttp11)
+	if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/graph", "", false)); response.StatusCode != http.StatusUnauthorized {
+		t.Errorf("/graph: %d", response.StatusCode)
+	}
+	if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/about", "", false)); response.StatusCode != http.StatusOK {
+		t.Errorf("/about: %d", response.StatusCode)
+	}
+}
+
+// The production policy answers each endpoint's rules from the local policy it is given, the default before one
+// compiled, and NewTlsFrontConfigPolicy, which is given none, the default alone.
+func TestTlsFrontConfigPolicyAnswersEndpointRules(t *testing.T) {
+	block := &AclTlsBlock{Endpoints: []AclTlsEndpoint{{Name: "tls/443/app", Routes: []AclTlsRoute{{Prefix: "/api", Mode: AclTlsRouteModeOptional}},
+		Invites: []string{"ana@example.com"}}}}
+	var local *AclLocalPolicy
+	policy := NewTlsFrontConfigPolicyWithLocal(NewId(), func() *ConfigState { return nil }, func() *AclLocalPolicy { return local })
+	rulesPolicy, ok := policy.(TlsFrontRulesPolicy)
+	if !ok {
+		t.Fatal("the production policy answers no rules")
+	}
+	if rules := rulesPolicy.EndpointRules("tls/443/app"); len(rules.Routes) != 1 || rules.Routes[0].Prefix != "/" ||
+		rules.Routes[0].Mode != AclTlsRouteModeRequired || len(rules.Invites) != 0 {
+		t.Errorf("before a head compiled: %+v", rules)
+	}
+	local = &AclLocalPolicy{Tls: block}
+	rules := rulesPolicy.EndpointRules("tls/443/app")
+	if len(rules.Routes) != 2 || TlsRouteMode(rules.Routes, "/api/x") != AclTlsRouteModeOptional || TlsRouteMode(rules.Routes, "/x") != AclTlsRouteModeRequired ||
+		len(rules.Invites) != 1 {
+		t.Errorf("from the block: %+v", rules)
+	}
+	if rules := rulesPolicy.EndpointRules("tls/8443/app"); len(rules.Routes) != 1 || len(rules.Invites) != 0 {
+		t.Errorf("an endpoint the block does not name: %+v", rules)
+	}
+	plain := NewTlsFrontConfigPolicy(NewId(), func() *ConfigState { return nil })
+	if rules := plain.(TlsFrontRulesPolicy).EndpointRules("tls/443/app"); len(rules.Routes) != 1 || len(rules.Invites) != 0 {
+		t.Errorf("a policy given no local: %+v", rules)
 	}
 }

@@ -102,7 +102,7 @@ const (
 // ARGV[5] the key's ttl in ms. 0 past the cap, 1 when the repo is new to the set, 2 when it was there and its score
 // moved. The scores are ms since the epoch, exact in a double, and ZADD takes ARGV[1]'s own digits.
 var ClientRepoPutScript = &sidecar.RedisScript{
-	Name: "evs_client_repo_put",
+	Name: sidecar.EvsClientRepoPutScriptName,
 	Source: `
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[4])
 local held = redis.call('ZSCORE', KEYS[1], ARGV[2])
@@ -120,7 +120,7 @@ return 1
 
 // Takes a repo out of its client's count. KEYS[1] the client's repos; ARGV[1] the repo. Replies with how many went.
 var ClientRepoRemoveScript = &sidecar.RedisScript{
-	Name: "evs_client_repo_remove",
+	Name: sidecar.EvsClientRepoRemoveScriptName,
 	Source: `
 return redis.call('ZREM', KEYS[1], ARGV[1])
 `,
@@ -130,7 +130,7 @@ return redis.call('ZREM', KEYS[1], ARGV[1])
 // ARGV[2] the holder, ARGV[3] the cap, ARGV[4] the keys' ttl in ms, then field and expiry pairs. 1 when written, 0
 // past the cap. now and the expiries are ms since the epoch, exact in a double.
 var LeasePutScript = &sidecar.RedisScript{
-	Name: "evs_lease_put",
+	Name: sidecar.EvsLeasePutScriptName,
 	Source: `
 local now = tonumber(ARGV[1])
 local holder = ARGV[2]
@@ -160,7 +160,7 @@ return 1
 // Removes leases. KEYS as LeasePutScript's; ARGV[1] "exact" or "prefix", then the fields, or the field prefixes
 // whose every field goes. Replies with how many went.
 var LeaseDeleteScript = &sidecar.RedisScript{
-	Name: "evs_lease_delete",
+	Name: sidecar.EvsLeaseDeleteScriptName,
 	Source: `
 local removed = 0
 if ARGV[1] == 'prefix' then
@@ -187,7 +187,7 @@ return removed
 
 // Drops leases whose expiry has passed. KEYS as LeasePutScript's; ARGV[1] now in ms. Replies with how many went.
 var LeaseSweepScript = &sidecar.RedisScript{
-	Name: "evs_lease_sweep",
+	Name: sidecar.EvsLeaseSweepScriptName,
 	Source: `
 local now = tonumber(ARGV[1])
 local fields = redis.call('HGETALL', KEYS[1])

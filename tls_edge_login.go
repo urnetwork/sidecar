@@ -1,27 +1,40 @@
 //go:build !sidecar_http && !ios_extension
 
-// §7.8's edge login, the front's side (R-TLS-5, D-TEAM-15, R-CTX-22, §2.8 EX8): how a members endpoint signs its
-// visitors in through the issuer, whose word it checks against this device's own config and never takes alone.
+// §7.8's edge login, the front's side (R-TLS-5, D-TEAM-15, R-CTX-22, §2.8 EX8, owner decision 811): how an endpoint
+// signs its visitors in through the issuer, whose word it checks against this device's own config and never takes
+// alone. It serves the four sign-in audiences, members, members-device, accounts and invited.
 //
-//	start     a navigation with no counted session: a fresh state, nonce and PKCE verifier, sealed into
-//	          __Host-ur-pre (HttpOnly, Secure, SameSite=Lax, PreLoginLifetime), the state kept pending here; 302 to
+//	start     a navigation with no counted session on a required route: a fresh state, nonce and PKCE verifier,
+//	          sealed into __Host-ur-pre (HttpOnly, Secure, SameSite=Lax, PreLoginLifetime) and bound to the audience
+//	          it began under where that is accounts or invited, the state kept pending here; 302 to
 //	          <issuer>/oauth/authorize with client_id and redirect_uri the origin's, scope openid, the nonce, the
-//	          state and the S256 challenge, which is all the issuer accepts for an origin (TEAM-M5-01)
-//	callback  GET /.well-known/ur/callback: the counted pre-cookie opens and its state is the query's and still
-//	          pending, then leaves the pending set, so a copied pre-cookie never completes twice; the code redeems
-//	          at <issuer>/oauth/token for an ID token, which must verify under the issuer's id- key set (ES256),
-//	          with iss the issuer, aud the origin alone, the nonce the cookie's, network_id this network, a live
-//	          exp no further than IdTokenMaxLifetime past iat, and sub a member this config holds now; then
-//	          __Host-ur-session (HttpOnly, Secure, SameSite=Lax, 12 h), and 302 back to where the visitor began, or
-//	          under members-device no session yet: the device step begins (tls_members_device.go)
+//	          state and the S256 challenge, which is all the issuer accepts for an origin (TEAM-M5-01), and under
+//	          invited each of the endpoint's invites as a ur_invite, TlsInviteHash's of the origin and the email,
+//	          sorted, at most InviteMaxCount, an endpoint holding more signing no one in (503)
+//	callback  GET /.well-known/ur/callback: the counted pre-cookie opens under the endpoint's audience and its state
+//	          is the query's and still pending, then leaves the pending set, so a copied pre-cookie never completes
+//	          twice; the code redeems at <issuer>/oauth/token for an ID token, which must verify under the issuer's id-
+//	          key set (ES256), with iss the issuer, aud the origin alone, the nonce the cookie's, and a live exp no
+//	          further than IdTokenMaxLifetime past iat; then by the audience:
+//	          members, members-device  network_id this network, sub a member this config holds now, ur_user_id the
+//	                    member's user where the issuer names it (tls-signin-issuer), network_name where it names one
+//	          accounts, invited  network_id the visitor's own network, whichever it is, sub the visitor's user,
+//	                    network_name that network's, and ur_client_id the client that signed in where it names one
+//	          the token response's charge_grant, where it carries one, is kept in the session for
+//	          tls-signin-front-charge within ChargeGrantMaxByteCount, and a longer or malformed one is dropped and
+//	          counted (chargeGrantDropCount); then __Host-ur-session (HttpOnly, Secure, SameSite=Lax, 12 h), and 302
+//	          back to where the visitor began, or under members-device no session yet: the device step begins
+//	          (tls_members_device.go)
 //
 // The login path and the callback are the front's (/.well-known/ur/), so neither reaches the local service. An origin
 // is https://<sni>, with :<port> where the endpoint's port is not 443 and never :443, which is how the issuer takes
 // each of tlsedge's four ports (QD-723): every endpoint is its own origin, client and audience, so a code, an ID
 // token, a pending login and a session of the host's 443 endpoint count for nothing on its 8443 one, or the reverse.
-// With no issuer set every login answers 503.
+// With no issuer set every login answers 503. On Community, where the issuer holds no grant, the front's request does
+// not yet state the endpoint's visitors-pay mode (§13.7, D-TLS-16), so such an issuer asks no visitor to pay.
 //
-// Nothing here logs a code, a token, a cookie, a state or a name (I-7, I-13). Safe for concurrent use.
+// Nothing here logs a code, a token, a grant, a cookie, a state, an invite, a hash or a name (I-7, I-13). Safe for
+// concurrent use.
 
 package sidecar
 
@@ -39,10 +52,14 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -61,6 +78,9 @@ const (
 	tlsEdgeLoginCoordinateByteCount = 32
 	// https's own port, which an origin never writes: the issuer takes 443 bare alone (QD-723).
 	tlsEdgeLoginBarePort = 443
+	// The authorize request's repeated parameter carrying an invited endpoint's invite hashes
+	// (tls-signin-plan-invite-identity).
+	tlsEdgeLoginInviteParameter = "ur_invite"
 )
 
 var (
@@ -81,6 +101,32 @@ type tlsEdgeLogin struct {
 	jwksKeys      map[string]*ecdsa.PublicKey
 	jwksReadTime  time.Time
 	jwksTriedTime time.Time
+
+	// the token responses' charge grants dropped, past ChargeGrantMaxByteCount or malformed
+	chargeGrantDropCount atomic.Uint64
+}
+
+// Whether an audience signs its visitors in through the issuer.
+func tlsEdgeLoginAudience(audience protocol.AclAudience) bool {
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE,
+		protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return true
+	}
+	return false
+}
+
+// What a pending login's cookie binds beyond its name, network and origin (tls_session.go): the audience it began
+// under where that is accounts or invited, and under invited the digest of the invite list it sent, so a login
+// completes only under the audience and the list it began under; nothing for members and members-device, as before.
+func tlsEdgeLoginPreBinding(audience protocol.AclAudience, inviteDigest [tlsInviteDigestByteCount]byte) string {
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS:
+		return "accounts"
+	case protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return "invited\x00" + string(inviteDigest[:])
+	}
+	return ""
 }
 
 // A login against issuerUrl, through client or a client of its own.
@@ -124,13 +170,30 @@ func tlsEdgeLoginReturnPath(r *http.Request, maxByteCount int) string {
 	return returnPath
 }
 
-// Sends a navigation with no counted session to the issuer (see the file header).
-func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn) {
-	if self.issuerUrl == "" {
+// Sends a navigation with no counted session on a required route of grant's endpoint to the issuer (see the file
+// header).
+func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn, grant *TlsPublishGrant) {
+	if self.issuerUrl == "" || grant == nil || !tlsEdgeLoginAudience(grant.Audience) {
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
 		return
 	}
 	now := self.front.clock.Now()
+	origin := tlsEdgeLoginOrigin(conn)
+	inviteHashes := []string{}
+	inviteDigest := [tlsInviteDigestByteCount]byte{}
+	if grant.Audience == protocol.AclAudience_ACL_AUDIENCE_INVITED {
+		invites := self.front.endpointRules().Invites
+		if self.front.settings.InviteMaxCount < len(invites) {
+			// a list the issuer would not take whole signs no one in, rather than some of it
+			tlsHttpAnswer(w, http.StatusServiceUnavailable)
+			return
+		}
+		for _, invite := range invites {
+			inviteHashes = append(inviteHashes, TlsInviteHash(origin, invite))
+		}
+		slices.Sort(inviteHashes)
+		inviteDigest = tlsInviteListDigest(origin, invites)
+	}
 	preLogin := &tlsPreLogin{
 		expireTime: now.Add(self.front.settings.PreLoginLifetime),
 		returnPath: tlsEdgeLoginReturnPath(r, self.front.settings.ReturnPathMaxByteCount),
@@ -141,8 +204,7 @@ func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *Tl
 			return
 		}
 	}
-	origin := tlsEdgeLoginOrigin(conn)
-	value, err := self.front.sessions.sealPreLogin(origin, preLogin)
+	value, err := self.front.sessions.sealPreLogin(origin, tlsEdgeLoginPreBinding(grant.Audience, inviteDigest), preLogin)
 	if err != nil {
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
 		return
@@ -162,6 +224,9 @@ func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *Tl
 		"nonce":                 {nonce},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
 		"code_challenge_method": {"S256"},
+	}
+	if 0 < len(inviteHashes) {
+		query[tlsEdgeLoginInviteParameter] = inviteHashes
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     tlsPreLoginCookieName,
@@ -211,7 +276,7 @@ func (self *tlsEdgeLogin) takePending(state string, now time.Time) bool {
 	return ok && now.Before(expireTime)
 }
 
-// GET /.well-known/ur/callback (see the file header), under a members or members-device grant alone.
+// GET /.well-known/ur/callback (see the file header), under a grant of a sign-in audience alone.
 func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn, view *tlsHttpSessionView) {
 	if r.Method != http.MethodGet {
 		tlsHttpAnswer(w, http.StatusMethodNotAllowed)
@@ -222,13 +287,16 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 	header.Set("Referrer-Policy", "no-referrer")
 	now := self.front.clock.Now()
 	grant := self.front.audience.grant(protocol.AclAppMode_ACL_APP_MODE_HTTP, now)
-	if grant == nil || self.issuerUrl == "" || (grant.Audience != protocol.AclAudience_ACL_AUDIENCE_MEMBERS &&
-		grant.Audience != protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE) {
+	if grant == nil || self.issuerUrl == "" || !tlsEdgeLoginAudience(grant.Audience) {
 		tlsHttpAnswer(w, http.StatusNotFound)
 		return
 	}
 	origin := tlsEdgeLoginOrigin(conn)
-	preLogin := self.front.sessions.openPreLogin(view.preLogin, origin, now)
+	inviteDigest := [tlsInviteDigestByteCount]byte{}
+	if grant.Audience == protocol.AclAudience_ACL_AUDIENCE_INVITED {
+		inviteDigest = tlsInviteListDigest(origin, self.front.endpointRules().Invites)
+	}
+	preLogin := self.front.sessions.openPreLogin(view.preLogin, origin, tlsEdgeLoginPreBinding(grant.Audience, inviteDigest), now)
 	query := r.URL.Query()
 	state := query.Get("state")
 	if preLogin == nil || subtle.ConstantTimeCompare([]byte(state), []byte(base64.RawURLEncoding.EncodeToString(preLogin.state[:]))) != 1 ||
@@ -243,22 +311,27 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}
-	idToken, err := self.redeem(r.Context(), origin, code, base64.RawURLEncoding.EncodeToString(preLogin.verifier[:]))
+	answer, err := self.redeem(r.Context(), origin, code, base64.RawURLEncoding.EncodeToString(preLogin.verifier[:]))
 	if err != nil {
 		tlsHttpAnswer(w, http.StatusBadGateway)
 		return
 	}
-	memberId, err := self.verify(r.Context(), idToken, origin, base64.RawURLEncoding.EncodeToString(preLogin.nonce[:]), now)
-	if err != nil || !self.front.policy.MemberActive(memberId, now) {
+	claims, err := self.verify(r.Context(), answer.idToken, origin, base64.RawURLEncoding.EncodeToString(preLogin.nonce[:]), now)
+	if err != nil {
 		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}
-	if grant.Audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE {
-		// the member is known; the session waits for a consented device's statement
-		self.front.device.begin(w, origin, memberId, preLogin.returnPath, now)
+	session, err := self.sessionOf(claims, grant.Audience, inviteDigest, now)
+	if err != nil {
+		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}
-	session := &tlsSession{memberId: memberId, issueTime: now, expireTime: now.Add(self.front.settings.SessionLifetime)}
+	session.chargeGrant = self.chargeGrantOf(answer.chargeGrant)
+	if grant.Audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE {
+		// the member is known; the session waits for a consented device's statement
+		self.front.device.begin(w, origin, session, preLogin.returnPath, now)
+		return
+	}
 	if _, err := cryptorand.Read(session.sessionId[:]); err != nil {
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
 		return
@@ -279,6 +352,98 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 	})
 	header.Set("Location", preLogin.returnPath)
 	w.WriteHeader(http.StatusFound)
+}
+
+// The session claims, verified, sign the visitor in to under audience at now (see the file header): its kind, whom it
+// names and their network, without its id or charge grant yet; errTlsEdgeLogin for claims that do not fit the audience.
+// An invited session binds inviteDigest, the list its login began and ended against.
+func (self *tlsEdgeLogin) sessionOf(claims *tlsEdgeIdTokenClaims, audience protocol.AclAudience, inviteDigest [tlsInviteDigestByteCount]byte, now time.Time) (*tlsSession, error) {
+	settings := self.front.settings
+	networkId, err := ParseId(claims.NetworkId)
+	if err != nil {
+		return nil, errTlsEdgeLogin
+	}
+	subjectId, err := ParseId(claims.Subject)
+	if err != nil {
+		return nil, errTlsEdgeLogin
+	}
+	if settings.NetworkNameMaxByteCount < len(claims.NetworkName) || !utf8.ValidString(claims.NetworkName) ||
+		strings.IndexFunc(claims.NetworkName, unicode.IsControl) != -1 {
+		return nil, errTlsEdgeLogin
+	}
+	session := &tlsSession{
+		networkId:   networkId,
+		networkName: claims.NetworkName,
+		issueTime:   now,
+		expireTime:  now.Add(settings.SessionLifetime),
+	}
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE:
+		// a member of this network, which this config holds now (§2.8 EX8)
+		if networkId != self.front.networkId || !self.front.policy.MemberActive(subjectId, now) {
+			return nil, errTlsEdgeLogin
+		}
+		session.kind = tlsSessionKindMembers
+		session.memberId = subjectId
+		if claims.UrUserId != "" {
+			if session.userId, err = ParseId(claims.UrUserId); err != nil {
+				return nil, errTlsEdgeLogin
+			}
+		}
+	case protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		// the visitor's own network, whichever it is: the issuer admitted the account for this origin
+		if claims.NetworkName == "" {
+			return nil, errTlsEdgeLogin
+		}
+		session.kind = tlsSessionKindAccount
+		session.userId = subjectId
+		session.audience = audience
+		if claims.UrClientId != "" {
+			if session.clientId, err = ParseId(claims.UrClientId); err != nil {
+				return nil, errTlsEdgeLogin
+			}
+		}
+		if audience == protocol.AclAudience_ACL_AUDIENCE_INVITED {
+			session.inviteDigest = inviteDigest
+		}
+	default:
+		return nil, errTlsEdgeLogin
+	}
+	return session, nil
+}
+
+// The charge grant the token response carried, kept where it is a compact JWS within ChargeGrantMaxByteCount; "" for
+// none, and for one past the bound or malformed, which is dropped and counted. The front cannot verify it, which is
+// tlsedge's at the bind (owner decision 812), so it holds it opaque.
+func (self *tlsEdgeLogin) chargeGrantOf(chargeGrant string) string {
+	if chargeGrant == "" {
+		return ""
+	}
+	if self.front.settings.ChargeGrantMaxByteCount < len(chargeGrant) || !tlsEdgeLoginCompactJws(chargeGrant) {
+		self.chargeGrantDropCount.Add(1)
+		return ""
+	}
+	return chargeGrant
+}
+
+// Whether text has a compact JWS's shape: three parts of base64url's alphabet, each part not empty.
+func tlsEdgeLoginCompactJws(text string) bool {
+	parts := strings.Split(text, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for i := 0; i < len(part); i += 1 {
+			c := part[i]
+			if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // The issuer's answer to one call, bounded, within IssuerRequestTimeout on the clock.
@@ -303,8 +468,15 @@ func (self *tlsEdgeLogin) call(ctx context.Context, request func(ctx context.Con
 	return body, nil
 }
 
-// Redeems code with its verifier for the ID token (TEAM-M5-01's ExchangeEdgeCode).
-func (self *tlsEdgeLogin) redeem(ctx context.Context, origin string, code string, verifier string) (string, error) {
+// What a code's redemption answers the front: the ID token, and the charge grant where consent took accept_charge
+// (owner decision 812), "" for none or one that is no string.
+type tlsEdgeTokenAnswer struct {
+	idToken     string
+	chargeGrant string
+}
+
+// Redeems code with its verifier for the ID token and any charge grant (TEAM-M5-01's ExchangeEdgeCode).
+func (self *tlsEdgeLogin) redeem(ctx context.Context, origin string, code string, verifier string) (*tlsEdgeTokenAnswer, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {origin},
@@ -321,15 +493,25 @@ func (self *tlsEdgeLogin) redeem(ctx context.Context, origin string, code string
 		return request, nil
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	answer := struct {
-		IdToken string `json:"id_token"`
+		IdToken     string          `json:"id_token"`
+		ChargeGrant json.RawMessage `json:"charge_grant"`
 	}{}
 	if err := json.Unmarshal(body, &answer); err != nil || answer.IdToken == "" {
-		return "", errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
-	return answer.IdToken, nil
+	tokenAnswer := &tlsEdgeTokenAnswer{idToken: answer.IdToken}
+	if len(answer.ChargeGrant) != 0 {
+		chargeGrant := ""
+		if json.Unmarshal(answer.ChargeGrant, &chargeGrant) != nil {
+			// a grant that is no string is malformed: dropped and counted, as chargeGrantOf drops one
+			self.chargeGrantDropCount.Add(1)
+		}
+		tokenAnswer.chargeGrant = chargeGrant
+	}
+	return tokenAnswer, nil
 }
 
 // The id- key kid names, reading the issuer's key set when it is older than JwksLifetime or lacks kid, at most once
@@ -416,78 +598,79 @@ type tlsEdgeIdTokenClaims struct {
 	IssuedAt  int64           `json:"iat"`
 	Nonce     string          `json:"nonce"`
 	NetworkId string          `json:"network_id"`
+	// the visitor's network's name, under every audience since tls-signin-issuer
+	NetworkName string `json:"network_name"`
+	// members and members-device: the member's user, since tls-signin-issuer
+	UrUserId string `json:"ur_user_id"`
+	// accounts and invited: the client that signed in, absent for none
+	UrClientId string `json:"ur_client_id"`
 }
 
-// The member an ID token names, once it verifies for origin and nonce at now (see the file header). The member's
-// standing in this config is the caller's to check.
-func (self *tlsEdgeLogin) verify(ctx context.Context, idToken string, origin string, nonce string, now time.Time) (Id, error) {
+// The ID token's claims, once its signature and every claim but those the audience reads check out for origin and
+// nonce at now (see the file header). Whom it names is sessionOf's to check, and the member's standing the caller's.
+func (self *tlsEdgeLogin) verify(ctx context.Context, idToken string, origin string, nonce string, now time.Time) (*tlsEdgeIdTokenClaims, error) {
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
-		return Id{}, errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return Id{}, errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
 	header := struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 	}{}
 	if err := json.Unmarshal(headerBytes, &header); err != nil || header.Alg != tlsEdgeLoginAlg || !strings.HasPrefix(header.Kid, tlsEdgeLoginKidPrefix) {
-		return Id{}, errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil || len(signature) != tlsEdgeLoginSignatureByteCount {
-		return Id{}, errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
 	key := self.key(ctx, header.Kid, now)
 	if key == nil {
-		return Id{}, errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	half := tlsEdgeLoginSignatureByteCount / 2
 	if !ecdsa.Verify(key, digest[:], new(big.Int).SetBytes(signature[:half]), new(big.Int).SetBytes(signature[half:])) {
-		return Id{}, errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return Id{}, errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
 	claims := &tlsEdgeIdTokenClaims{}
 	if err := json.Unmarshal(payload, claims); err != nil {
-		return Id{}, errTlsEdgeLogin
+		return nil, errTlsEdgeLogin
 	}
-	return tlsEdgeLoginCheckClaims(claims, self.issuerUrl, origin, nonce, self.front.networkId, now, self.front.settings)
+	if err := tlsEdgeLoginCheckClaims(claims, self.issuerUrl, origin, nonce, now, self.front.settings); err != nil {
+		return nil, err
+	}
+	return claims, nil
 }
 
-// The member claims name, once every claim but the signature checks out (see the file header).
-func tlsEdgeLoginCheckClaims(claims *tlsEdgeIdTokenClaims, issuer string, origin string, nonce string, networkId Id, now time.Time, settings *TlsFrontSettings) (Id, error) {
+// Whether claims' issuer, audience, nonce and times check out (see the file header): every audience's checks.
+func tlsEdgeLoginCheckClaims(claims *tlsEdgeIdTokenClaims, issuer string, origin string, nonce string, now time.Time, settings *TlsFrontSettings) error {
 	audiences := []string{}
 	single := ""
 	if json.Unmarshal(claims.Audience, &single) == nil {
 		audiences = append(audiences, single)
 	} else if json.Unmarshal(claims.Audience, &audiences) != nil {
-		return Id{}, errTlsEdgeLogin
+		return errTlsEdgeLogin
 	}
 	if len(audiences) != 1 || audiences[0] != origin || claims.Issuer != issuer {
-		return Id{}, errTlsEdgeLogin
+		return errTlsEdgeLogin
 	}
 	if claims.Nonce == "" || subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(nonce)) != 1 {
-		return Id{}, errTlsEdgeLogin
+		return errTlsEdgeLogin
 	}
 	expireTime := time.Unix(claims.ExpiresAt, 0)
 	issueTime := time.Unix(claims.IssuedAt, 0)
 	if claims.ExpiresAt == 0 || claims.IssuedAt == 0 || !now.Before(expireTime.Add(settings.IdTokenClockSkew)) ||
 		now.Add(settings.IdTokenClockSkew).Before(issueTime) || settings.IdTokenMaxLifetime < expireTime.Sub(issueTime) {
-		return Id{}, errTlsEdgeLogin
+		return errTlsEdgeLogin
 	}
-	tokenNetworkId, err := ParseId(claims.NetworkId)
-	if err != nil || tokenNetworkId != networkId {
-		return Id{}, errTlsEdgeLogin
-	}
-	memberId, err := ParseId(claims.Subject)
-	if err != nil {
-		return Id{}, errTlsEdgeLogin
-	}
-	return memberId, nil
+	return nil
 }

@@ -206,7 +206,7 @@ func TestAScriptReachesOnlyItsDeclaredKeys(t *testing.T) {
 		return nil, err
 	})
 	_, err := fixture.redis.RunScript(t.Context(), &sidecar.RedisScript{Name: "builder"}, []string{"{a}1"}, nil)
-	if !errors.Is(err, errRedisKeyNotDeclared) {
+	if !errors.Is(err, sidecar.ErrRedisKeyNotDeclared) {
 		t.Errorf("err %v", err)
 	}
 	if len(fixture.redis.Violations()) != 1 {

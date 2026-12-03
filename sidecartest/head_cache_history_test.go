@@ -9,7 +9,7 @@ import (
 )
 
 // The head cache's put script as evsservice names it; the twin answers it by Name alone.
-var headCachePutScriptForTest = &sidecar.RedisScript{Name: evsHeadCachePutScriptName, Source: "-- the twin runs"}
+var headCachePutScriptForTest = &sidecar.RedisScript{Name: sidecar.EvsHeadCachePutScriptName, Source: "-- the twin runs"}
 
 type headCacheRecorderFixture struct {
 	clock      *FakeClock
@@ -111,7 +111,7 @@ func TestHeadCacheRecorderKeepsNothingElse(t *testing.T) {
 	if value, found, err := fixture.recorded.HashGet(t.Context(), "{evsh_r}", "v:f"); err != nil || !found || string(value) != "3" {
 		t.Fatalf("the version field answered %q %t %v", value, found, err)
 	}
-	if _, err := fixture.recorded.RunScript(t.Context(), &sidecar.RedisScript{Name: evsNightlySumsWriteScriptName}, []string{"{evsn_1}"}, []string{"f", "1", "600000"}); err != nil {
+	if _, err := fixture.recorded.RunScript(t.Context(), &sidecar.RedisScript{Name: sidecar.EvsNightlySumsWriteScriptName}, []string{"{evsn_1}"}, []string{"f", "1", "600000"}); err != nil {
 		t.Fatal(err)
 	}
 	if value, found, err := fixture.recorded.HashGet(InspectContext(t.Context()), "{evsh_r}", "f"); err != nil || !found || string(value) != "entry 3" {

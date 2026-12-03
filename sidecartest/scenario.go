@@ -535,7 +535,7 @@ func scenarioCaptureProblems(ctx context.Context, net *Net, settings *ScenarioSe
 		return append(problems, fmt.Sprintf("the Net's clusters do not read: %v", err))
 	}
 	for _, cluster := range clusters {
-		if err := schemaGuardListKeys(ctx, cluster, func(key string) { objectCount += 1 }); err != nil {
+		if err := schemaGuardListKeys(ctx, cluster, "", DefaultSchemaGuardSettings().ListPageCount, func(key string) { objectCount += 1 }); err != nil {
 			problems = append(problems, fmt.Sprintf("cluster %s does not list: %v", cluster.ClusterId(), err))
 		}
 	}
