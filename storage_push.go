@@ -48,18 +48,20 @@ import (
 // The router's tunables. HintMaxByteCount and ResetPartVersionMaxCount are §6.8's wire limits, the values
 // pushservice's PushFormatSettings carries for the hosted writer, which the root cannot import.
 type StorageHintRouterSettings struct {
-	// The most a hint's bytes hold: §6.8's 256 B. A larger hint is the caller's bug, refused.
+	// The most a hint's bytes hold: §6.8's 256 B. A larger hint is the caller's bug, refused. Positive.
 	HintMaxByteCount int
-	// The most versions one PushReset part carries: §6.8's 48.
+	// The most versions one PushReset part carries: §6.8's 48. Non-positive reads as 1.
 	ResetPartVersionMaxCount int
 	// The most topics one client's table keeps: 65,536, PushClientSettings.MaxTopicCount's, the most a client
 	// tracks. A topic past it still goes out to the client's streams and is not kept for its next reset, which its
-	// resync covers.
+	// resync covers. Positive.
 	ClientTopicMaxCount int
 	// The most clients the table keeps: 4,096, past every device and agent a Community store serves. Past it the
 	// client hinted longest ago with no open stream is forgotten, and its next stream starts from an empty reset.
+	// Positive.
 	ClientMaxCount int
-	// The most hints one stream holds unsent: 1,024. Past it the stream ends with ErrStorageHintStreamReset.
+	// The most hints one stream holds unsent: 1,024, which an in-process consumer never nears. Past it the stream
+	// ends with ErrStorageHintStreamReset. Positive.
 	StreamQueueMaxCount int
 }
 

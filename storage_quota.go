@@ -76,10 +76,10 @@ type StorageQuotaSettings struct {
 	// How long a debit id that passed answers pass again and counts nothing: §20.7's 48 h keys. Positive.
 	DebitIdLifetime time.Duration
 	// The most passed debit ids kept: 65,536. Past it the one counted longest ago is forgotten, so a retry that late
-	// may count again, which only ever refuses sooner.
+	// may count again, which only ever refuses sooner. Non-positive keeps none.
 	DebitIdMaxCount int
 	// The most rate counters kept, one per key and window: 65,536. A key past it, once every counter of a window
-	// already turned is dropped, is the call's error, counted nothing, which an engine answers unavailable.
+	// already turned is dropped, is the call's error, counted nothing, which an engine answers unavailable. Positive.
 	RateCounterMaxCount int
 	// The grammar's floors, which every Quota resolves keys under.
 	RateKeys *QuotaRateKeySettings

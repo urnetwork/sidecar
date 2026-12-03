@@ -59,7 +59,7 @@ type StorageAuthSettings struct {
 	// bounds reaches a new Principal within that. Non-positive computes them for each request.
 	ScopesCacheTimeout time.Duration
 	// The most (sidecar, audience) entries the scope cache keeps: 1,024, past every device and agent a Community
-	// network's store serves at once; past it the entry computed longest ago is dropped.
+	// network's store serves at once; past it the entry computed longest ago is dropped. Non-positive keeps none.
 	ScopesCacheMaxCount int
 }
 

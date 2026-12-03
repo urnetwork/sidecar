@@ -38,7 +38,7 @@ type StorageGatesSettings struct {
 	Format2Purge Format2Mode
 	// v1's drop mode for the store: observe until the owner turns it on.
 	Format2Drop Format2Mode
-	// §19.11's switches on for the store, by name: none.
+	// §19.11's switches on for the store, by name: none, since a holder's engines read none.
 	Switches []string
 	// What a caller a closed gate refused waits before asking again: 60 s, a hosted host's reread interval, since a
 	// held store's gates change only with its settings.

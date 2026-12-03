@@ -24,7 +24,8 @@ import (
 
 // The registry's tunables.
 type StorageMetricsSettings struct {
-	// The most series one metric keeps: 1,024. A write to another series past it is dropped and counted.
+	// The most series one metric keeps: 1,024, past any closed label set an engine writes. A write to another series
+	// past it is dropped and counted. Positive.
 	MetricSeriesMaxCount int
 }
 
