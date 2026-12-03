@@ -683,6 +683,8 @@ barrier listeners_component.bind.after listeners_component.go
 barrier listeners_component.bind.before listeners_component.go
 barrier listeners_component.claim.after listeners_component.go
 barrier listeners_component.claim.before listeners_component.go
+barrier listeners_enclave.map.after listeners_enclave.go
+barrier listeners_enclave.map.before listeners_enclave.go
 barrier listeners_publish.hook.remove listeners_publish.go
 barrier listeners_publish.hook.set listeners_publish.go
 barrier listeners_publish.hook.withdraw listeners_publish.go
