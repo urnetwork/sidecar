@@ -11,8 +11,8 @@
 //	         are refused before anything is read, so nothing of a mailbox or a calendar is opened and no run is tainted
 //	         by it; an address's lease sends no update while it is off (resources_mail.go)
 //	search   while it is off, the search tools leave out every hit in a mailbox's or a group inbox's mail families, as
-//	         their guard leaves out a hit it refuses (tools_search.go); a reading the switch's words do not name,
-//	         raised as mail-withheld-daemon-refusal-search-hits and built closed until it is answered
+//	         their guard leaves out a hit it refuses (tools_search.go): the owner's answer to
+//	         mail-withheld-daemon-refusal-search-hits (QD-1696), the switch keeping mail from every MCP harness
 //	closed   the switch reads off where the person's models key does not read, the closed reading the models gate
 //	         takes, and the call is refused where the key cannot be read now (no verified state, no evs client, a vault
 //	         read that failed) or the network reads no models key

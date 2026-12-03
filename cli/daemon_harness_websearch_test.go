@@ -44,9 +44,8 @@ func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
 	ctx := world.ctx
 	project := t.TempDir()
 	state := shortTestDirectory(t)
-	// yes to the mail and calendar ask (MAILCAL-M13-11), which keeps the MCP entry an install wrote before it asked,
-	// then yes to the diff
-	install, tty := newTestInstallHarnessCli(t, t.TempDir(), state, "y", "y")
+	// yes to the diff
+	install, tty := newTestInstallHarnessCli(t, t.TempDir(), state, "y")
 	install.cwd = func() (string, error) { return project, nil }
 	if code := install.main(ctx, []string{"ur", "install-harness", kind, "--project"}); code != urExitOk {
 		t.Fatalf("the project install exited %d: %s", code, tty.written.String())

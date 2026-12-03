@@ -17,7 +17,7 @@
 //	          which lists no secret repo; each hit is a search target too, judged on its whole path before anything
 //	          of it is shown, and one the guard refuses is left out (QD-673); while the person's mcp_mail switch is
 //	          off, a hit in a mailbox's or a group inbox's mail families is left out too (tools_mail_switch.go's search
-//	          row; QD-1658)
+//	          row; QD-1658, QD-1696)
 //	taint     include taints the run through McpResult.Untrusted, write-ahead and fsynced, before any untrusted text is
 //	          in the result, and that text sits between §16.6's markers; a failed taint fails the call (D-MCP-16)
 //	trust     the result is own until it shows another member's data, member then, and untrusted once untrusted text is
