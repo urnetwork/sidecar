@@ -131,6 +131,11 @@ enum ProposalKind {
   reserved 3, 4;                         // the restored kinds, removed before the format froze (QD-1034): a cascade's
                                          //   void of a recovery binding leaves no binding, and a row of either is
                                          //   refused
+
+  // An agents' enclave's bit-3 SidecarAdmit proposed by a config_signer device of the member it names: completes on
+  // one cosign by an Owner's, Admin's or IT admin's device, the enclave rule then judging both signatures, never a k
+  // of n; under the enclaves feature alone (DESIGN-COMPUTE §11.4; QD-1533).
+  PROPOSAL_KIND_ENCLAVE = 5;
 }
 
 message ProjectionSettings {
