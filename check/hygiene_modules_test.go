@@ -49,7 +49,7 @@ var forkReplaces = map[string]string{
 	"github.com/teambition/rrule-go": "third_party/rrule-go",
 }
 
-// §4.7's replaces, development layout: the four siblings exactly, one level further up in a nested
+// §4.7's replaces, development layout: the five siblings exactly, one level further up in a nested
 // module, which may also point at this repository's own modules, and QD-193's forks.
 func replaceFindingsDevelopment(module *repositoryModule) []string {
 	findings := []string{}

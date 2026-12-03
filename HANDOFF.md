@@ -62,6 +62,7 @@ This is where building the sidecar infrastructure starts. The design is finished
 |---|---|---|
 | [DESIGN.md](DESIGN.md) | The design: 23 sections, appendices A-H and the owner's decisions | Always. It is generated; do not edit it by hand ([section 11](#11-changing-the-design-during-implementation)). |
 | [design/source/](design/source/) | DESIGN.md's sources, the owner's full decision record, the conventions, and the build-and-validate scripts | Changing the design; reading why the owner decided something (`owner/DECISIONS.md`) |
+| [CONNECT-HANDOFF.md](CONNECT-HANDOFF.md) | Fitting sidecar to connect's merged `sidecar` branch (QD-1462, QD-1523): the 12 tests that fail beside it and why, the siblings to build beside, and what operator-core, build, server and sn still need | Building beside connect's `sidecar` branch, or working on the bridge, the test network or the egress address checks |
 | [HARNESS-HANDOFF.md](HARNESS-HANDOFF.md) | Owner decisions 818, 819 and 820 and CO-52: sidecar inside other harnesses, `ur install` and the integration skills, models in attached harnesses, and the move to the name sidecar | Building anything in the CLI's harness integration, the harness skills, attached runs, the harness or name rename, ur.io/app or the release paths; it lists the code work in order, and HARNESS-HANDOFF-RENAME.md lists the files |
 | [STORAGE-HANDOFF.md](STORAGE-HANDOFF.md) | Owner decisions 816 and 817: Community's storage on its own devices (islands, the store indexer, migrations) and the apps' cloud setup of indexers and enclaves | Building storage, migrations, Community mail or gates, or the cloud wizard; it says what lands at M2, M5, M7-M9 and M8 |
 | [DESIGN-REVIEW-RESPONSE.md](DESIGN-REVIEW-RESPONSE.md) | The review ledger: every finding from six peer reviews, what changed, and what reviewers re-check at which gate | Before each gate. Its §2.3, §6.6, §7.2, §7.3 and §8 are implementation inputs. |
@@ -281,10 +282,10 @@ github.com/urnetwork/sidecar
 
 **Toolchain and pins** ([§4.7](DESIGN.md#47-module-dependencies-enforcement-consumption), [§4.9](DESIGN.md#49-generation-targets-versions-license-style)):
 
-- **Go and protobuf.** Go 1.27.4; protobuf and protoc-gen-go v1.36.11; built with `CGO_ENABLED=0 -trimpath`.
+- **Go and protobuf.** Go 1.27.4; protobuf and protoc-gen-go v1.36.12; built with `CGO_ENABLED=0 -trimpath`.
 - **golang.org/x/text.** One version on every leg, at least v0.43.0. `make check` enforces this from M10.
-- **Libraries.** go-sdk v1.7.0 for MCP. The test leg uses tmc/mls, mls-go v1.6.0, the mlswg interop client, and go-git as the git oracle.
-- **Replaces and pins.** Replaces point connect, pion/sctp, glog and gvisor at sibling checkouts. Go does not inherit replaces, so server, sn and the four sdk modules repeat them. server's source-graph lock (`server/local/source-graph/lock.yml`) and build's submodules pin the same sidecar commits.
+- **Libraries.** go-sdk v1.9.0 for MCP. The test leg uses tmc/mls, mls-go v1.6.0, the mlswg interop client, and go-git as the git oracle.
+- **Replaces and pins.** Replaces point connect, operator-core, pion/sctp, glog, quic-go and gvisor at sibling checkouts. Go does not inherit replaces, so server, sn and the four sdk modules repeat them. server's source-graph lock (`server/local/source-graph/lock.yml`) and build's submodules pin the same sidecar commits.
 
 **Release** ([§4.9](DESIGN.md#49-generation-targets-versions-license-style), [§4.10](DESIGN.md#410-cli-distribution)):
 
@@ -860,8 +861,8 @@ The stdio MCP server inside `ur daemon` that gives Claude Code, Codex and Grok B
 - **Read first:** [§16.4](DESIGN.md#164-the-mcp-server-in-the-daemon) (sessions, limits); [§16.6](DESIGN.md#166-local-security) (refusals, approvals, spend check, ledger, taint); [§16.7](DESIGN.md#167-harness-integration-ingest-and-restore) (hooks, ingest, restore); [§16.8](DESIGN.md#168-record-primitives-x20) (`record.proto`, erasure, receipts); then [§16.11](DESIGN.md#1611-the-team-directory) before M6.
 - **Build first:**
   1. M3 Gn-in: specify `record.proto` after RECORD.md's review, naming the hashed bytes and reserving `CanonicalAction` field 37 (D-MCP-6).
-  2. M3: the `ur mcp` relay into go-sdk v1.7.0 in the daemon (only `ur` links it), `.ur`, then the R and W tools with version-aware results (D-MCP-1, D-MCP-2, D-MCP-13).
-  3. M3: `ur install` and `ur hook` for the three harnesses, the redactor and encrypted spool, persisted taint, restore points and `run_restore` (D-MCP-5, D-MCP-8, D-MCP-16).
+  2. M3: the `ur mcp` relay into go-sdk v1.9.0 in the daemon (only `ur` links it), `.ur`, then the R and W tools with version-aware results (D-MCP-1, D-MCP-2, D-MCP-13).
+  3. M3: `ur install`, `ur uninstall` and `ur hook` for the three harnesses, with the core `sidecar` skill and `sidecar-git` (owner decision 819), the redactor and encrypted spool, persisted taint, restore points and `run_restore` (D-MCP-5, D-MCP-8, D-MCP-16).
   4. M3, before M4's first O tools: device, presence and harness approvals, the spend check and the use ledger (I-8, I-9; D-MCP-9, D-MCP-11, D-MCP-12).
 - **Easy to get wrong:**
   - Taint is write-ahead: fsync it before untrusted data returns, fail the call if that write fails, and treat a missing run file or an unbound session as tainted (D-MCP-16; TS1).
