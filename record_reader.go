@@ -35,8 +35,14 @@
 // again, and the pins (record_pins.go) say whether a stream wound back meanwhile. The states expired, archived and lost wait on BASE, retention (M6) and the checkpoint log (M6);
 // nothing here sets them yet.
 //
-// Safe for concurrent use: one Sync a log at a time, and Entries any time. Barriers: record.read.before and .after
-// around a stream's read, keyed by the log.
+// A search view of a log (search_member_scan.go) opens on the log as its last sync left it, waiting out a sync or a
+// body fetch that is reading it (viewSynced), and reads on while the log's search revision stands. The revision rises
+// with each change to what such a view reads, and only then, so a sync that reads nothing new ends no view (D-MCP-25,
+// QD-1718).
+//
+// Safe for concurrent use: one Sync a log at a time, and Entries any time. Barriers, keyed by the log:
+// record.sync.before once a sync has marked the log incomplete and before it reads, record.read.before and .after
+// around a stream's read, and record.view.wait where a search view finds the log being read and waits.
 
 package sidecar
 
@@ -296,7 +302,9 @@ type RecordReadStream struct {
 
 // One log as read.
 type recordReadLog struct {
-	// Changes before the signed search view changes.
+	// Rises with each change to what a search view of the log reads (searchChangedWithLock), under the reader's state
+	// lock and with the change: an entry or a copy read, a state, body or erasure change, a stream's ref or pushes, a
+	// stream found wound back. A sync that changes none of them leaves it.
 	searchRevision uint64
 	logId          Id
 	// one Sync at a time
@@ -438,20 +446,28 @@ func (self *RecordReader) Sync(ctx context.Context, logId Id) error {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		log.searchRevision++
+		// what a view reads changes only where this sync changes it (the file header's search row)
 		log.complete = false
 	}()
+	testHookBarrier("record.sync.before", hookKey)
 	for _, head := range heads {
 		readVersion := func() uint64 {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			if head.RefId != (Id{}) {
+			if head.RefId != (Id{}) && log.streamRefIds[head.SidecarId] != head.RefId {
 				log.streamRefIds[head.SidecarId] = head.RefId
+				log.searchChangedWithLock()
 			}
 			return log.streamVersions[head.SidecarId]
 		}()
 		if head.Version < max(readVersion, log.pins.streamVersions[head.SidecarId]) {
-			// evs holds less of this stream than this device already read
+			// evs holds less of this stream than this device already read: a lost read, which ends every search view
+			// of the log (D-MCP-25)
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				log.searchChangedWithLock()
+			}()
 			streamId := head.SidecarId
 			self.raise(SidecarRecordAlarmChainFork, logId, &streamId)
 			complete = false
@@ -524,11 +540,58 @@ func (self *RecordReader) Sync(ctx context.Context, logId Id) error {
 }
 
 // Runs hook after each sync of a log that pinned, on the syncing goroutine, with that log's sync lock held: a hook
-// reads this reader and never syncs it.
+// reads this reader and never syncs it, nor opens a search view of the log (viewSynced), which would wait on that lock.
 func (self *RecordReader) addSyncHook(hook func(ctx context.Context, logId Id)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.syncHooks = append(self.syncHooks, hook)
+}
+
+// Runs view on logId as its last sync left it, nil for a log this reader has never read, with the log's sync lock and
+// the reader's state lock held: once the sync or body fetch now reading the log ends, so a search view never opens on
+// a log read halfway and takes it for one unread (the file header's search row; QD-1718). ctx's error, view unrun,
+// where ctx ends first. view only reads the log, and never calls this reader.
+func (self *RecordReader) viewSynced(ctx context.Context, logId Id, view func(log *recordReadLog)) error {
+	log := func() *recordReadLog {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.logs[logId]
+	}()
+	if log == nil {
+		view(nil)
+		return nil
+	}
+	if !log.syncLock.TryLock() {
+		testHookBarrier("record.view.wait", recordChainIdText(logId))
+		if err := recordLockContext(ctx, &log.syncLock); err != nil {
+			return err
+		}
+	}
+	defer log.syncLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	view(log)
+	return nil
+}
+
+// Takes lock once its holder lets it go, or answers ctx's error where ctx ends first; the lock, taken after that, goes
+// back at once. The goroutine waiting for it ends as the holder lets go.
+func recordLockContext(ctx context.Context, lock *sync.Mutex) error {
+	locked := make(chan struct{})
+	go func() {
+		lock.Lock()
+		close(locked)
+	}()
+	select {
+	case <-locked:
+		return nil
+	case <-ctx.Done():
+		go func() {
+			<-locked
+			lock.Unlock()
+		}()
+		return ctx.Err()
+	}
 }
 
 // The log's streams as read, by stream id, each push a copy, and whether the last sync read every stream to its
@@ -661,6 +724,7 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 				if log.erasedKeys[RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}] {
 					recordEraseEntryWithLock(entry)
 				}
+				log.searchChangedWithLock()
 			}
 			return ok
 		}()
@@ -671,6 +735,7 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 					defer self.stateLock.Unlock()
 					if entry, ok := log.leafEntries[leaf]; ok {
 						log.noteBodyApartWithLock(streamId, entryCopy, entry)
+						log.searchChangedWithLock()
 					}
 				}()
 			}
@@ -724,6 +789,7 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 			if entry.BodyApart {
 				log.noteBodyApartWithLock(streamId, entryCopy, entry)
 			}
+			log.searchChangedWithLock()
 		}()
 		if entry.Kind() == RecordKindErasure && entry.Body != nil {
 			self.applyErasureEntry(log, entry)
@@ -736,7 +802,11 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 	orphans := func() int {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return log.takeBodyFilesWithLock(streamId, version)
+		orphans := log.takeBodyFilesWithLock(streamId, version)
+		if orphans < len(version.Bodies) {
+			log.searchChangedWithLock()
+		}
+		return orphans
 	}()
 	for range orphans {
 		self.raise(SidecarRecordAlarmBadEntry, log.logId, &streamId)
@@ -745,6 +815,7 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	log.streamPushes[streamId] = append(log.streamPushes[streamId], push)
+	log.searchChangedWithLock()
 	return false, nil
 }
 
@@ -934,6 +1005,7 @@ func (self *RecordReader) applyCoverageEntry(log *recordReadLog, writerId Id, co
 		if entry.State == RecordEntryWithheld && recordIdOf(entry.Header.Header.GetWriterSidecarId()) == writerId &&
 			recordSeqInRanges(body.GetBodiesDropped(), entry.Header.Header.GetSeq()) {
 			entry.State = RecordEntryDropped
+			log.searchChangedWithLock()
 		}
 	}
 }
@@ -958,6 +1030,7 @@ func (self *RecordReader) checkBodies(auth RecordAuthView, log *recordReadLog) {
 		}
 		if removed {
 			entry.State = RecordEntryDropped
+			log.searchChangedWithLock()
 		}
 	}
 }
@@ -1030,6 +1103,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 				defer self.stateLock.Unlock()
 				if p.entry.State == RecordEntryDeferred {
 					recordEraseEntryWithLock(p.entry)
+					log.searchChangedWithLock()
 				}
 			}()
 			continue
@@ -1071,7 +1145,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 			p.entry.BodyInvalid = opened.BodyInvalid
 			p.entry.BodyGeneric = opened.BodyGeneric
 			p.entry.AgentProvenance = opened.AgentProvenance
-			log.searchRevision++
+			log.searchChangedWithLock()
 		}()
 		if !opened.BodyInvalid {
 			fetched += 1
@@ -1176,6 +1250,10 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	// with none read, each entry an erasure named was erased as it was named or read, so the passes below change nothing
+	if 0 < len(erasures) {
+		log.searchChangedWithLock()
+	}
 	for _, erasure := range erasures {
 		for _, key := range erasure.destroyedKeys() {
 			log.erasedKeys[*key] = true
@@ -1232,10 +1310,10 @@ func (self *RecordReader) setArchived(logId Id, entryIds []Id) {
 		switch {
 		case entry.State == RecordEntryLive && archived[entry.EntryId]:
 			entry.State = RecordEntryArchived
-			log.searchRevision++
+			log.searchChangedWithLock()
 		case entry.State == RecordEntryArchived && !archived[entry.EntryId]:
 			entry.State = RecordEntryLive
-			log.searchRevision++
+			log.searchChangedWithLock()
 		}
 	}
 }
@@ -1246,7 +1324,7 @@ func (self *RecordReader) noteExpired(logId Id, entryIds []Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if len(entryIds) > 0 {
-		log.searchRevision++
+		log.searchChangedWithLock()
 	}
 	for _, entryId := range entryIds {
 		log.expiredEntryIds[entryId] = true
@@ -1261,7 +1339,7 @@ func (self *RecordReader) noteErased(logId Id, entryIds []Id, keys []*RecordSlot
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if len(entryIds) > 0 || len(keys) > 0 {
-		log.searchRevision++
+		log.searchChangedWithLock()
 	}
 	for _, entryId := range entryIds {
 		log.erasedEntryIds[entryId] = true
@@ -1285,6 +1363,7 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	log.searchChangedWithLock()
 	for _, entryId := range body.GetEntryIds() {
 		if len(entryId) == len(Id{}) {
 			log.erasedEntryIds[Id(entryId)] = true
@@ -1299,6 +1378,11 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 		}
 	}
 	log.markExpiredWithLock()
+}
+
+// Ends every search view of the log opened before now (the searchRevision row), with the reader's state lock held.
+func (self *recordReadLog) searchChangedWithLock() {
+	self.searchRevision++
 }
 
 // Drops an entry's body for good: every decrypted copy goes (§16.8's erasure row).
