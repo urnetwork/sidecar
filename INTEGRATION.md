@@ -1,6 +1,7 @@
 # Sidecar: integration test handoff
 
-*2026-11-27, 18:05 (UTC−6). From the build to the developer who takes over integration testing.*
+*2026-11-27, 18:05 (UTC−6). From the build to the developer who takes over integration testing. Section 10 added
+2026-12-02.*
 
 On 2026-11-27 the owner said: "I want to hand off integration tests to another developer. The work here will only be
 implementation going forward, using opus 5.5 max." This document is that handoff. It covers four things:
@@ -9,6 +10,9 @@ implementation going forward, using opus 5.5 max." This document is that handoff
 - how it is tested today;
 - what integration testing is now yours, in the order the build suggests;
 - how to work beside the build, which keeps landing code on the same branches.
+
+Section 10, which the owner asked for on 2026-12-02, plans every end-to-end integration test of the first version. The
+rest of this document is as of 2026-11-27, except where a line is dated later.
 
 [REVIEW-HANDOFF.md](REVIEW-HANDOFF.md) maps the code of DESIGN.md's milestones M0 to M10 and lists the review's gaps.
 This document refers to it rather than repeating it.
@@ -24,12 +28,17 @@ This document refers to it rather than repeating it.
 7. [Working beside the build](#7-working-beside-the-build)
 8. [Rules that bind you](#8-rules-that-bind-you)
 9. [Gates and owner decisions that bound the testing](#9-gates-and-owner-decisions-that-bound-the-testing)
+10. [The end-to-end integration tests](#10-the-end-to-end-integration-tests)
 - [Appendix A: the compute end-to-end tasks handed to you](#appendix-a-the-compute-end-to-end-tasks-handed-to-you)
 - [Appendix B: tip-check's findings on 2026-11-27](#appendix-b-tip-checks-findings-on-2026-11-27)
 - [Appendix C: failures that come from the host, not the code](#appendix-c-failures-that-come-from-the-host-not-the-code)
 
 ## 1. The short version
 
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 115 tests. Each is one end-to-end use case of
+  DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
+  It maps every use case to its tests. None of them is written yet. The owner decided on 2026-12-02 that all of them
+  gate version 0 (section 10.9).
 - **DESIGN.md, M0 to M10.** All of it is drafted (923 plan tasks), on the `sidecar` branch of every repo it touches.
   It was peer-reviewed on 2026-11-20, and the review's fixes were merged on 2026-11-21. REVIEW-HANDOFF.md is the map.
 - **The end-to-end suite.** The suite in `server/sidecare2e` runs every server block in one process, with real
@@ -38,7 +47,8 @@ This document refers to it rather than repeating it.
   - then 24 of 24 at that day's tips, server `3c7b6ec65` and sidecar `44097a35`.
 
   About fifty fix tracks came from its findings. Nothing runs the suite regularly yet; the e2e plan's step 5, a
-  nightly leg, was never built.
+  nightly leg, was never built. *(2026-12-02: server's `sidecar` branch has the runner, `sidecar-e2e.sh`, and systemd
+  timers for a nightly and a weekly run. A worker has to be given them; section 10.7 plans on them.)*
 - **DESIGN-COMPUTE.md.** This covers secure inference, the gateway, the Harness, agents, enclaves, search and the
   compute balance. Its draft began on 2026-11-24 and is in progress:
 
@@ -72,7 +82,7 @@ This document refers to it rather than repeating it.
 **Yours from today:**
 
 - **The end-to-end suite and its harness.** `server/sidecare2e`'s World, hosts and helpers, its upkeep as the code
-  under it moves, and new scenarios.
+  under it moves, and new scenarios. Section 10 plans them.
 - **A regular e2e leg.** The e2e plan's step 5: a bounded subset nightly, the full suite on a slower beat, and the
   sidecar-related server packages' own tests (section 6.1).
 - **The compute plan's end-to-end tasks.** The build no longer places these; Appendix A has their full plan entries:
@@ -83,7 +93,7 @@ This document refers to it rather than repeating it.
   | CTEST-M12-07 | Direct calls end to end |
   | CTEST-M13-05 | Claude Code's conformance, and the harnesses' hosted search |
   | CTEST-M13-06 | Web search end to end |
-  | CTEST-M13-07 | The ur.io row: the page leg's suite under Node, and the browser suite in mmm |
+  | CTEST-M13-07 | The ur.io row: the page leg's suite under Node, and the browser suite in mmm *(2026-12-03: run from Go, section 10.9's decision 3)* |
   | CTEST-M14-03 | Enclaves end to end |
   | CTEST-M15-01 | The end-to-end half only; the build builds its fakes |
 - **The gate runs nobody has taken.** M9's, M10's and the held gate's full runs through `sidecar-gate`; T4's device
@@ -229,7 +239,7 @@ These are DESIGN.md §22's tiers, with DESIGN-COMPUTE §18 for compute:
 |---|---|---|---|
 | T2 | In-process worlds over fakes | `sidecar/sidecartest` (worlds, fakes, `fault/`'s FS schedules and FI invariants, gate sweeps), `sidecartest/computetest` | Most of the evidence |
 | T3 | The private local stack: Postgres, Redis and MinIO file clusters | `server/sidecart3`, the `*_t3_test.go` files, `sidecar-t3.sh` | Part of the evidence |
-| e2e | Every block in one process, with real sidecar clients, on T3's stores | `server/sidecare2e` | Eight cases; not run regularly |
+| e2e | Every block in one process, with real sidecar clients, on T3's stores | `server/sidecare2e` | Eight cases; not run regularly *(2026-12-02: more cases, and a runner with timers)* |
 | T4 | Physical device cells | none | Not run |
 | T5, T6 | Load, and production-like runs | none | Not run |
 
@@ -298,8 +308,10 @@ These are DESIGN.md §22's tiers, with DESIGN-COMPUTE §18 for compute:
 
 **What it does not cover yet:**
 
-- None of DESIGN-COMPUTE: there is no compute block, gateway, Harness or broker scenario in it.
-- No app, sdk or `ur daemon` client.
+- None of DESIGN-COMPUTE: there is no compute block, gateway, Harness or broker scenario in it. *(2026-12-02: the suite
+  now has compute cases: the ledger and the broker's restarts, search's booking, gateway sessions and agents' threads.)*
+- No app, sdk or `ur daemon` client. *(2026-12-02: it now has the sdk's remote search and native `ur` public TLS. No
+  whole use case is driven yet. Section 10 plans them.)*
 - Nothing past one host process.
 - Some e2e findings left open, in REVIEW-HANDOFF.md's section 7 and section 6.4 below.
 
@@ -339,6 +351,8 @@ real races showed only there.
 
 The [design use-case coverage inventory](DESIGN-E2E-COVERAGE.md) maps the named flows to test entry points and records which parts still need end-to-end evidence.
 
+[Section 10](#10-the-end-to-end-integration-tests) plans the end-to-end tests, each one use case as a person meets it. This section is the build's own list from 2026-11-27.
+
 ### 6.1 The order the build suggests
 
 1. **Make the suite run regularly.** This is the e2e plan's step 5:
@@ -349,6 +363,8 @@ The [design use-case coverage inventory](DESIGN-E2E-COVERAGE.md) maps the named 
 
    Those packages' tests are not run anywhere regularly. Controller's
    `TestTlsCertsInstallFollowsSidecarYmlAndTheConfigMount` went red unseen on 2026-11-21 for that reason.
+   *(2026-12-02: the leg is written: `sidecar-e2e.sh`, `sidecare2e/README.md` and its `scheduled-tests.txt`, which names
+   these packages' tests. A worker has to run it.)*
 2. **Rerun the eight cases at today's tips.** The last full pass was 2026-11-23, and the compute draft has since
    changed code under them:
    - record kinds 54, 55 and 57;
@@ -368,7 +384,8 @@ The [design use-case coverage inventory](DESIGN-E2E-COVERAGE.md) maps the named 
    3. Claude Code's conformance (CTEST-M13-05);
    4. enclaves (CTEST-M14-03), for G-PROV-hippius;
    5. the TEE path's end to end (CTEST-M15-01);
-   6. ur.io's page-leg suite under Node and the browser suite in mmm (CTEST-M13-07).
+   6. ur.io's page-leg suite under Node and the browser suite in mmm (CTEST-M13-07). *(2026-12-03: the browser suite
+      is run from Go, section 10.9's decision 3.)*
 
    Each depends on its feature areas landing first; section 4.2 shows where they stand.
 4. **The v1 gates' campaigns** (section 9). Raise early with the owner any gate that cannot pass by the merge.
@@ -376,6 +393,9 @@ The [design use-case coverage inventory](DESIGN-E2E-COVERAGE.md) maps the named 
    T3's layouts.
 6. **T4, T5 and T6.** Device cells (phones and desktops, the apps' VPN extension), load, and production-like runs.
    Nothing has run at these tiers.
+   *(2026-12-02: the owner decided that "end to end tests are in go only", so section 10 has no device leg.)*
+7. **Section 10's tests** *(2026-12-02)*. Its harness needs items 1 and 3. Its tests then follow in the waves of
+   section 10.7.
 
 ### 6.2 Compute scenarios beyond CTEST's entries
 
@@ -514,6 +534,4681 @@ Their gates move onto the critical path, and none goes away:
 
 If a gate cannot pass by the merge, raise it with the owner early. Either the date moves or the feature does.
 
+## 10. The end-to-end integration tests
+
+*Added 2026-12-02. The owner's request, word for word: "We need to fully plan out all end to end integration tests
+assuming DESIGN.md and DESIGN-COMPUTE.md are implemented for the first version. Each integration test should be one of
+the end to end use cases we used in the design. Map out all end to end use cases, and then update INTEGRATION.md with
+all the end to end integration tests. These tests should tie together the sdk and services as a real user would, so
+that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
+ideally even more."*
+
+This section plans **115 tests** in 21 areas: 39 P0, 67 P1 and 9 P2. It assumes the first version is all of DESIGN.md
+(M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a person's
+first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+- **[10.1](#101-what-a-test-is-and-is-not) to [10.3](#103-what-every-test-checks):** what a test is, the world it runs
+  in, and what every test checks.
+- **[10.4](#104-the-tests-at-a-glance):** the list of tests.
+- **[10.5](#105-the-map-every-use-case-and-its-tests):** every use case in the designs, with the tests that cover it.
+- **[10.6](#106-coverage-by-surface):** every sdk accessor, MCP tool, bot tool, CLI command, service, outside party
+  and screen, with its tests.
+- **[10.7](#107-order-cadence-and-gates) to [10.9](#109-the-owners-decisions):** the order to build them in, what the
+  harness still needs, and what the owner decided.
+- **[10.10](#1010-the-tests):** the tests.
+
+[DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) stays the ledger of evidence: what has run and what it proved. This
+section says what to run.
+
+The owner answered this section's questions on 2026-12-02, one at a time (10.9). One answer shapes all of it: "end to
+end tests are in go only". The owner said on 2026-12-03 what that means: "the test has to run from go. go can
+potentially spin up a headless browser but i would prefer to keep the test entirely in go".
+
+### 10.1 What a test is, and is not
+
+- **One use case, end to end.** It follows one person, or a few, from the act that starts the use case to the result
+  they see. Its failure cases ("also") are the ones the design names for that use case.
+- **Run from Go, and Go all through where it can be.** Every test is a Go test in `server/sidecare2e`. It calls the Go
+  sdk the apps bind, runs the Go `ur`, and runs the page Worker's Go build under Node. It runs no app and no phone,
+  and no test is written in JavaScript, Swift or Kotlin. Where only a browser can prove a case, the Go test may start
+  a headless one and drive it. Only [SITE-2](#site-2) does.
+- **Driven as a person drives it.** Through the sdk accessors and view controllers the apps bind, the released `ur`
+  daemon and commands, stock git, mail and SSH clients, HTTP as a browser sends it, `ur native-host` as the extension
+  speaks to it, and a harness that talks MCP. A test may set up, through helpers, only what a person would already
+  have: an account, a domain, a device, a harness.
+- **It ties the sdk to the services.** Every test uses the sdk, as an app, the page Worker or the extension does, with
+  `ur` and MCP where a person would use them, and at least one URnetwork service. 10.6 counts them.
+- **On real services.** Every URnetwork service is the real one (10.2). Only parties outside URnetwork have stand-ins,
+  and the live leg uses the real ones.
+- **It asserts what a person, an auditor or the public metadata list can see.** The data a screen shows, the file, the
+  message, the charge, the record and its evidence. It reads a server's stores only to check that they hold what the
+  design says and nothing else.
+- **It asserts the refusal too.** Each "also" case must reach the failure it names. A count of injected faults proves
+  the fault happened, so a test can't pass because nothing went wrong.
+- **What Go can't reach is outside it.** That is an app's own screens, what a phone's or a computer's system does
+  around them (a password sheet, a notification, a VPN extension, a backup), Safari and the phones' browsers, a GPU,
+  and the extension's page scripts. Each test uses the calls and views under them. The screens, and the key origin's
+  rules in a real browser (DESIGN §22.9's Browsers row), stay with the apps' and the site's own tests.
+- **It doesn't replace the layers below.** The unit tests, the T2 and T3 suites, the fault schedules and gate sweeps,
+  and §22.7's S1 to S14 in `sidecartest` keep proving the parts. A finding from a test here is first pinned by the
+  smallest test that shows it.
+- **Some statements are not tests.** Process statements (CO-13, CO-14, CO-44), the UI's umbrella answers (UI-5) and
+  marketing statements (UI-18, UI-19) have none. DESIGN-NAMES.md, a draft of its own (UI-22), is outside the two
+  designs. 10.5 marks each.
+
+### 10.2 The world they run in
+
+The proposed harness is a `UserWorld` in `server/sidecare2e` (files `user_*_test.go`, build tags `sidecar_e2e`,
+`sidecar_pending` and `sidecar_localstack`). It builds on what exists: `NewWorld`, which runs every service in one
+process on real stores; the loopback-only Linux network namespace that `TestE2eSdkSearchMoreThroughDesignatedMember`
+and the native CLI tests use; and the runner `sidecar-e2e.sh`, whose `scheduled-tests.txt` names each test.
+
+**Services.** Everything a person's device talks to runs in the namespace: the ten blocks of `NewWorld` (evs, gkm,
+sockets, tlsedge, smtpedge, the mxedge router and platform, dns and its edge, mcp), with api, connect's exchange and
+residents, and the jobs T3 runs (the taskworker's, the push sender's, quota's, certs' with Pebble). The compute broker
+runs through `computehost.RunHost`, as CTEST-M12-05 does it, and the search signer through `searchsignerhost`. One TLS
+ingress answers for the world's host names, and a resolver in the namespace points them at it. Clients trust the test
+CA through `connect.ExtraRootCAFileEnv`. A test reaches a service by its name and never by a port or a Go interface of
+it.
+
+**Names and data.** Test data is synthetic, as CODESTYLE.md says: hosts end in `.example`, as `NewWorld`'s do,
+addresses are reserved ones, and people, keys and secrets are made up. The names and addresses in 10.10 are the
+designs' examples. Only the live leg reaches a real party.
+
+**People and devices.** The same people appear throughout: **dana**, a solo developer; **sam**, on the Community plan,
+who uses Burner; and **acme**, a team: **ana** (Owner), **ben** (Admin), **cleo** (Member), with **dee**, **ed**,
+**fay**, **gil** and **hal** where a test needs them. Each device runs what a person's would:
+
+| Device | What runs | Built on |
+|---|---|---|
+| Phone | `sdk.NewSidecarLocal` with a key store, unlocked and enrolled through `NewDeviceLocal`, its app lifecycle driven by the test, its view controllers read and acted on | the sdk client pattern in `TestE2eSdkSearchMoreThroughDesignatedMember` |
+| Desktop | the released `ur daemon` in its own directory and key store, with the desktop app's `sdk.NewSidecarRemote` | the native CLI pattern, with `UR_S5_NATIVE_BINARY` |
+| Headless | `ur connect` or `ur login` in a container whose only way out is an HTTPS proxy or a LAN | DESIGN §18.9 |
+| NAS, server, exit | the released `ur daemon`, always on | the same |
+| Harness | a real or recorded harness process, with its `ur mcp` and its hooks | `sidecartest/conformance`, `NewFakeHarness` |
+| Browser, of a visitor | a Go HTTP client with a cookie jar, which follows redirects, checks certificates and sends what a browser sends (`Origin`, `Sec-Fetch-*`, same-site cookies), and speaks WebSocket | to build |
+| ur.io's page | the page Worker's Go build (js/wasm) under Node, with a Go driver that sends it what the page sends. On `headless`, the real page in a headless Chromium that the Go test starts and drives | the Makefile's Node leg, `sidecartest/cmd/pagestack`, CTEST-M13-07 |
+| Extension | a Go client of `ur native-host`, which frames its messages as a browser does | DESIGN §18.8 |
+| Enclave, cloud VM | a machine from the fake provider or cloud, booting the released image under QEMU where the hardware allows | DESIGN-COMPUTE §11 |
+
+Every approval in a test is a person's: the test decides on a device that may, or answers `ur approve` on `/dev/tty`,
+never through a Go helper that skips it. Where a rule needs the harness's own prompt, the harness process shows it.
+
+**Links, clocks and faults.** Links have latency, loss, NAT, proxies and cuts, and devices sleep, wake and move. Time
+is the world's own clock: 72 hours, 30 days and a year pass by the step. A fault is one call (kill, cut, fill, skew,
+roll back, forge) that counts where it acted. Every seed is printed, and replays.
+
+**Outside parties.** Each stand-in fails a call it was not scripted for with a named error, and logs every call:
+
+| Stands in for | Stand-in | State |
+|---|---|---|
+| MX servers and internet senders, DANE and MTA-STS | `smtp_mx_world`, `NewScriptedMta`, `NewScriptedMx` | exists |
+| a sender that retries for days | a retrying MTA | to build |
+| the certificate authority | Pebble | exists |
+| App Store, Google Play, Stripe | `computetest.NewFakeStores` | exists |
+| the model providers | `NewFakeInferenceProvider` (direct), and its TEE half, `ServeTee` | exists; the TEE half to build (CTEST-M15-01) |
+| the web search service and its chain | `NewFakeParallel`, `NewFakeBase` | exists |
+| web pages | `NewFakeWeb` | exists |
+| Google, Microsoft and any OIDC issuer | `NewFakeOauthIssuer` | exists |
+| CalDAV, ICS, Google and Microsoft calendars | `NewFakeCalendarServer` | exists |
+| enclave providers and their hardware | `FakeEnclaveProvider`, `FakeTeeEvidence` | to build (CTEST-M14-02) |
+| Google Cloud and AWS | the cloud fakes, replaying recorded answers, whose IAM refuses a call outside its grant (DESIGN §22, D-TEST-21) | to build at M8 |
+| APNs and FCM | `NewFakeWakeVendor` | exists |
+| URnetwork's support workspace (FEEDBACK-SYSTEM.md) | `FakeSupport` | to build |
+| the gamma chain, a venue and prices | `FakeGammaChain`, recordings | to build |
+| a SCIM client, an audit webhook sink, a reports feed, a SIEM | small fakes | to build |
+| a shop's sign-up form, a site that mails a code | fixture sites | to build |
+| the model itself | `NewScriptedModel`, so an agent does what the script says; the fake engine for local models | exists |
+
+**Legs.** A test lists the legs it runs on. A leg that does not exist is reported `not run` and never counts as a
+pass:
+
+| Leg | What runs |
+|---|---|
+| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
+| `live` | the same Go test against the outside party itself, in a test account, on a schedule and before a release. The world then runs where that party can reach it |
+
+### 10.3 What every test checks
+
+At each step and at the end, every test also checks these:
+
+1. **Privacy (I-2).** Each test plants canaries in what its person types, writes and receives: contents, names, paths,
+   commit messages, addresses, bodies, prompts, queries, policy text and cloud credentials. The harness scans CC1 to
+   CC5 (§22.7), push payloads and every log for them, and for every key the test hook saw, in raw, hex, base64,
+   percent and UTF-16 form. There must be no hit, except in what I-2 itself excepts: the report and role-mail
+   listener, and the support conversation. What an outside provider sees is what its disclosure says, and no more.
+2. **The metadata list (I-18).** Every value a server stored, and every value the wire carried, has its row in
+   `metadata_list.yml`, by the schema guard.
+3. **Exactly once.** Each write, message, charge and approval lands once, through every crash, retry, duplicate and
+   reordering the test injects.
+4. **The money.** The transfer and compute ledgers reconcile to the byte and the nanodollar with what the clients did.
+   There is no credit twice, no charge for a refused call, and no debit to the wrong network.
+5. **The record.** The run, the approval, the receipt and the erasure the design names are in the vault or the team
+   record, in order, with evidence that verifies, and nothing else is there.
+6. **The screen.** What each device would show (the sdk's state and views, the CLI's output) says what happened, on
+   every device of the person. An error names its cause and its next step.
+7. **No surprises.** No alarm rose that the test did not cause, no service logged an unexpected error, no watchdog
+   fired.
+8. **Nothing left.** Every process, listener, lease, key file and certificate of the test is gone and no goroutine is
+   parked. Anything left fails the test.
+9. **Bounds.** Waits are on conditions, never on sleeps. A P0 test's leg-run ends within 5 minutes on `stack`, and any
+   other's within 10. A stall dumps the world.
+10. **Replay.** The seed, each repo's tip, the `ur` build and the fixture versions are in the run's record, and a
+    failure replays from them.
+
+### 10.4 The tests at a glance
+
+Each row links to its test in 10.10. **Legs** are the run kinds of 10.2: a leg names the variants it runs in
+parentheses.
+
+**START.** Starting out: people, devices and recovery
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [START-1](#start-1) | A person starts on their phone | P0 | M2; the app at M8 | stack (hosted, island) |
+| [START-2](#start-2) | Add a laptop by comparing numbers | P0 | M2; private names at M4, the app at M8 | stack (hosted, store) |
+| [START-3](#start-3) | A CI job joins with a key, works and disappears | P1 | M4 | stack (hosted, store); live (a CI provider) |
+| [START-4](#start-4) | A lost phone is cut off | P0 | M6; the app at M8, connections and calendars at M13 | stack (hosted, store) |
+| [START-5](#start-5) | Everything is lost, and the 12 words bring it back | P0 | M2; the app at M8 | stack (hosted, island) |
+| [START-6](#start-6) | Back after a month away | P1 | M3 | stack (hosted, store) |
+| [START-7](#start-7) | Two networks on one laptop | P1 | M3; mail at M7, the app at M8, search at M10 | stack (hosted) |
+
+**STORE.** Files and git
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [STORE-1](#store-1) | Clone, commit, push, and the other device knows | P0 | M2; the app at M8 | stack (hosted, store, island) |
+| [STORE-2](#store-2) | A shared folder, its history and an undo | P1 | M2; the app at M8, versioning off at M10 | stack (hosted, store) |
+| [STORE-3](#store-3) | Bring a large repo over | P2 | M2 | stack (hosted) |
+| [STORE-4](#store-4) | Remove history and erase a secret | P1 | M10 | stack (hosted, store) |
+| [STORE-5](#store-5) | Twenty agents in one repo | P1 | M2; the app at M8 | stack (hosted, store) |
+
+**HOME.** Community: your devices hold your data
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [HOME-1](#home-1) | Everything on one device, and nothing on a server | P0 | M2; the record at M3, mail at M7, the app at M8 | stack (island) |
+| [HOME-2](#home-2) | Pair two devices and reach across | P1 | M5; mail at M7, phones at M8, remote harnesses at M14 | stack (island) |
+| [HOME-3](#home-3) | The computer that stays on holds it all | P0 | M5; phones at M8 | stack (store) |
+| [HOME-4](#home-4) | Move a store through the wizard, clashes and all | P0 | M5; phones and the extension at M8, ur.io at M13a | stack (store, hosted) |
+| [HOME-5](#home-5) | Caps, caches and full disks | P1 | M5 | stack (store, island) |
+| [HOME-6](#home-6) | Export to a disk, lose everything, restore | P1 | M5 | stack (store, island) |
+| [HOME-7](#home-7) | Upgrade, and the data moves to the plan | P1 | M8 | stack (store to hosted) |
+| [HOME-8](#home-8) | Downgrade by choice, and by a failed card | P1 | M8 | stack (hosted to store) |
+| [HOME-9](#home-9) | Community mail through one receiver | P1 | M7; phones at M8, sends at M9 | stack (island, store) |
+| [HOME-10](#home-10) | The policy holds with no server to enforce it | P1 | M5 | stack (store, island) |
+| [HOME-11](#home-11) | A phone's data comes back from its own backup | P2 | M8 | stack (island) |
+
+**TEAM.** Teams: people, roles, rules and removal
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [TEAM-1](#team-1) | Create a team and invite the first people | P0 | M6; the app at M8 | stack (hosted) |
+| [TEAM-2](#team-2) | Sign in through the company's identity provider | P1 | M6; connections at M13b | stack (hosted); live (Okta or Entra test tenants) |
+| [TEAM-3](#team-3) | Bring in devices by QR, MDM and keys | P1 | M6; the app at M8, an enclave at M14 | stack (hosted) |
+| [TEAM-4](#team-4) | Rules that two admins sign, and take effect on live connections | P0 | M6; mail at M7, the app at M8 | stack (hosted) |
+| [TEAM-5](#team-5) | Share a repo with a teammate, then remove them | P0 | M6 | stack (hosted) |
+| [TEAM-6](#team-6) | Find a teammate's agent, ask for access, get it | P1 | M6; search at M10 | stack (hosted) |
+| [TEAM-7](#team-7) | The team's own domain | P1 | M6 to M9 | stack (hosted); live (a test domain) |
+| [TEAM-8](#team-8) | What happened, for the auditor | P1 | M6 | stack (hosted); live (a SIEM sink) |
+| [TEAM-9](#team-9) | Hand a team on, or close it | P2 | M6; the compute balance at M12a, enclaves at M14 | stack (hosted) |
+
+**WEB.** Publishing, sockets and links
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [WEB-1](#web-1) | Put a local app on the web, for my people | P0 | M5 | stack (hosted, store); live (a real ACME issuer) |
+| [WEB-2](#web-2) | One switch: anyone signed in with URnetwork | P0 | M5; the app's screens at M8 | stack (hosted, store) |
+| [WEB-3](#web-3) | A blog served from several machines | P0 | M5 | stack (hosted) |
+| [WEB-4](#web-4) | Agents meet on a name instead of a port | P1 | M4 | stack (hosted, store) |
+| [WEB-5](#web-5) | A file by link, opened a set number of times | P1 | M2 | stack (hosted, store, island) |
+| [WEB-6](#web-6) | Names in the network's own zone | P1 | M5 | stack (hosted); live (a test domain) |
+
+**MAIL.** Email, burners and groups
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [MAIL-1](#mail-1) | Receive mail, awake and asleep | P0 | M7; the app at M8 | stack (hosted, store); live (internet senders) |
+| [MAIL-2](#mail-2) | Sign up to a site with a burner | P0 | M8; search at M10 | stack (hosted, store) |
+| [MAIL-3](#mail-3) | Answer, rotate, burn | P1 | M9 | stack (hosted, store) |
+| [MAIL-4](#mail-4) | Send to the internet, provably from my own device | P0 | M9 | stack (hosted); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAIL-5](#mail-5) | A shared inbox for a few people | P1 | M8; sends at M9 | stack (hosted, store) |
+| [MAIL-6](#mail-6) | Mail that tidies itself | P1 | M13a; TEE models at M15 | stack (hosted, store) |
+| [MAIL-7](#mail-7) | The mail app I already use | P1 | M7; sends at M9 | stack (hosted, store) |
+| [MAIL-8](#mail-8) | A team that runs its own mail front | P2 | M9 | stack (hosted); live (a test domain) |
+
+**NET.** The private network
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [NET-1](#net-1) | Every device has an address and a name | P0 | M4; apps at M8 | stack (hosted, store, island) |
+| [NET-2](#net-2) | Reach the office network behind a colleague's machine | P0 | M4 | stack (hosted) |
+| [NET-3](#net-3) | Forward a port, or map one | P1 | M4 | stack (hosted, store) |
+| [NET-4](#net-4) | Share one port with another company | P1 | M6 | stack (hosted) |
+| [NET-5](#net-5) | Xcode on one Mac, the iPhone at another site | P1 | M6 | stack (fixture) |
+| [NET-6](#net-6) | Open my laptop's dev server from my phone | P0 | M13a | stack (hosted, island) |
+| [NET-7](#net-7) | Leave through a machine I run | P1 | M4; `ur tun` on macOS and Windows at M6 | stack (hosted) |
+
+**REC.** Agents' work in the harness you already use
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [REC-1](#rec-1) | Install once, and every session is on record | P0 | M3 | stack (hosted, store, island); live (Claude Code, Codex) |
+| [REC-2](#rec-2) | An agent asks before it acts outside | P0 | M3; publishing at M5, mail at M7, phones at M8, sends at M9 | stack (hosted, store, island); live (Claude Code, Codex) |
+| [REC-3](#rec-3) | Put back what the agent broke | P1 | M3 | stack (hosted); live (Claude Code, Codex) |
+| [REC-4](#rec-4) | "Check out the repo and commit the fix" | P1 | M3 | stack (hosted, store); live (each harness) |
+| [REC-5](#rec-5) | Prove it to someone outside, and take one thing back | P1 | M3 | stack (hosted) |
+| [REC-6](#rec-6) | Six harnesses, one way in | P1 | M3 for three, M10 for all | stack (recorded); live (each vendor's release) |
+| [REC-7](#rec-7) | A cloud coding session records too | P1 | M3; a granted port at M4 | stack (hosted); live (Claude Code on the web, Codex cloud) |
+
+**FIND.** Search
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [FIND-1](#find-1) | Find anything, with nothing searched on a server | P0 | M10 | stack (hosted, store) |
+| [FIND-2](#find-2) | "Search more" from the phone | P1 | M10; phones at M8 | stack (hosted, store) |
+
+**MODEL.** Models
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [MODEL-1](#model-1) | Chat on the phone for free, offline | P0 | M11 | stack (fake engine) |
+| [MODEL-2](#model-2) | A local model in the terminal | P2 | M11 | stack (fake engine); live (a Linux machine with a GPU) |
+| [MODEL-3](#model-3) | A remote model, after an honest warning | P0 | M12b | stack; live (engy, SayGM) |
+| [MODEL-4](#model-4) | A model inside verified hardware | P1 | M15 | stack; live (Chutes, after its gate) |
+| [MODEL-5](#model-5) | Only the models we allow | P1 | M12a; direct models at M12b | stack |
+| [MODEL-6](#model-6) | A CI runner uses a model under the network's say-so | P1 | M12b | stack |
+
+**GATE.** The gateway for harnesses people already have
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [GATE-1](#gate-1) | Codex on any model, on one balance | P0 | M12a; direct models at M12b, TEE models at M15 | stack (recorded); live (current and previous Codex) |
+| [GATE-2](#gate-2) | Claude Code through the gateway | P1 | M13b | stack (recorded); live (Claude Code) |
+| [GATE-3](#gate-3) | Many sessions at once, each its own | P1 | M12a; Claude Code at M13b | stack |
+
+**PAY.** The compute balance and plans
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [PAY-1](#pay-1) | Buy credit, and see where it went | P0 | M12a; direct models at M12b, search at M13b, enclaves at M14 | stack; live (Stripe test mode, the App Store sandbox's test notice) |
+| [PAY-2](#pay-2) | A code, a refund, and the terms | P1 | M12a; search terms at M13b | stack; live (Stripe test mode) |
+| [PAY-3](#pay-3) | Running low, running out, coming back | P1 | M12a; enclaves at M14 | stack |
+| [PAY-4](#pay-4) | An agent hits its budget | P0 | M12a; direct models at M12b | stack |
+| [PAY-5](#pay-5) | A week of paying providers | P1 | M12b | stack; live (testnet) |
+| [PAY-6](#pay-6) | Plans, seats and limits | P1 | M8 | stack; live (Stripe test mode) |
+
+**BOT.** The bot and its agents
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [BOT-1](#bot-1) | Ask the bot to do something with my files | P0 | M11; git at M13a | stack (hosted, store, island) |
+| [BOT-2](#bot-2) | An agent hires others | P1 | M11; direct models at M12b, TEE models at M15 | stack |
+| [BOT-3](#bot-3) | "What are my agents doing?" | P0 | M11; teams at M13, enclaves at M14 | stack (hosted, store) |
+| [BOT-4](#bot-4) | Start at the desk, finish on the train | P0 | M11 | stack (hosted, store, island) |
+| [BOT-5](#bot-5) | Drive my desktop's agent from my phone | P1 | M14 | stack (Node) |
+| [BOT-6](#bot-6) | "Run on opus 5.5 max, fix the flaky test" | P0 | M11 | stack (recorded harnesses); live (each vendor's release) |
+
+**ENC.** Enclaves and machines in my own cloud
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [ENC-1](#enc-1) | A private machine for my agents, from create to delete | P0 | M14 | stack (fake provider); live (reference provider, Hippius, Cathedral, Lium, each after its gate) |
+| [ENC-2](#enc-2) | "Have the agent in build1 run the tests and tell me" | P1 | M14 | stack |
+| [ENC-3](#enc-3) | My enclave reads my mail, and its builders don't | P1 | M14 | stack |
+| [ENC-4](#enc-4) | Mail and search that never sleep | P1 | M14; in the person's own cloud from M8 | stack; live (an enclave provider) |
+| [ENC-5](#enc-5) | An indexer in my own cloud | P0 | M8 | stack (fake clouds); live (GCP and AWS test accounts) |
+| [ENC-6](#enc-6) | A confidential machine in my own cloud | P1 | M8 | stack (fake clouds); live (GCP TDX and SEV-SNP, AWS SEV-SNP) |
+
+**TOOL.** What agents can reach
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [TOOL-1](#tool-1) | Search the web privately, pay per search | P0 | M13b | stack; live (Parallel's keyless gateway) |
+| [TOOL-2](#tool-2) | Read a page, safely | P1 | M13a | stack; live (public web pages) |
+| [TOOL-3](#tool-3) | Summarize my mail and put the meetings in my calendar | P0 | M13a | stack; live (Fastmail, iCloud, Google) |
+| [TOOL-4](#tool-4) | Connect an account once, use it everywhere | P1 | M13b; an enclave at M14 | stack; live (Google, Microsoft, Keycloak) |
+
+**SAFE.** Approvals and warnings
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [SAFE-1](#safe-1) | The classifier approves the ordinary, and asks about the rest | P0 | M13a, M13b | stack |
+| [SAFE-2](#safe-2) | Told once, plainly, before anything leaves | P1 | M11 on | stack |
+
+**PROG.** Programs
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [PROG-1](#prog-1) | Share what my agents did as something others can run | P1 | M13a | stack |
+| [PROG-2](#prog-2) | A digest every morning | P1 | M13a | stack |
+
+**HELP.** Support
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [HELP-1](#help-1) | A person and their agents talk to support | P1 | M13b; an enclave's agent at M14 | stack; live (URnetwork's support workspace) |
+
+**SITE.** ur.io and the browser
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [SITE-1](#site-1) | Sign in at ur.io and get started | P0 | M4; the app's sections at M13a | stack (Node) |
+| [SITE-2](#site-2) | A private model in the browser | P1 | M13a | stack (Node, headless) |
+| [SITE-3](#site-3) | ur.io does everything the app does | P1 | M13a; remote harnesses at M14 | stack (Node) |
+| [SITE-4](#site-4) | The extension fills what the vault holds | P1 | M8 | stack (fixture) |
+| [SITE-5](#site-5) | The team, read in a browser | P1 | M6; the whole member device at M13a | stack (Node) |
+| [SITE-6](#site-6) | A throwaway address on ur.io | P2 | M8; Community at M13a | stack (Node) |
+
+**LIFE.** The long run: abuse, law, limits and disasters
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [LIFE-1](#life-1) | A reported page is taken down, reviewed and appealed | P1 | M5 | stack (hosted) |
+| [LIFE-2](#life-2) | Abuse of mail is traced to a network and never to its contents | P2 | M9 | stack (hosted) |
+| [LIFE-3](#life-3) | A legal request yields only what servers hold | P1 | M5 | stack (hosted, store) |
+| [LIFE-4](#life-4) | Leaving for good | P1 | M6; connections at M13b, enclaves at M14 | stack (hosted, store) |
+| [LIFE-5](#life-5) | A data center is lost | P1 | M2; with each later service | stack (hosted) |
+| [LIFE-6](#life-6) | Updating the servers and the apps, one by one | P0 | M3 on | stack (two versions) |
+| [LIFE-7](#life-7) | Asleep phones hear about what matters | P1 | M8 | stack |
+
+**DAY.** Days in the life: several capabilities in one story
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [DAY-1](#day-1) | A solo developer's day | P1 | M13b | stack |
+| [DAY-2](#day-2) | A small team's week | P2 | M13b; the enclave at M14 | stack |
+| [DAY-3](#day-3) | A privacy-minded person's month | P2 | M13b | stack |
+| [DAY-4](#day-4) | The bad day | P1 | M14 | stack |
+
+### 10.5 The map: every use case, and its tests
+
+Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
+tests may differ for each. A script checked on 2026-12-02 that no row lacks a test. 10.8's item 9 keeps it so.
+
+**DESIGN §3.7, the end-to-end flows.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| F1 | Enroll a sidecar | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-5](#start-5), [START-6](#start-6), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-3](#team-3), [SITE-5](#site-5), [LIFE-6](#life-6), [DAY-2](#day-2) |
+| F2 | Write a file and notify subscribers | [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [WEB-3](#web-3), [REC-4](#rec-4), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DAY-1](#day-1), [DAY-4](#day-4) |
+| F3 | Add a member to a repo | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [TEAM-1](#team-1), [TEAM-5](#team-5), [LIFE-5](#life-5), [DAY-2](#day-2) |
+| F4 | Publish a local HTTPS service | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [LIFE-1](#life-1), [DAY-1](#day-1) |
+| F5 | Send mail | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [LIFE-2](#life-2), [DAY-1](#day-1) |
+| F6 | Receive mail, online and offline | [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [LIFE-2](#life-2), [LIFE-7](#life-7), [DAY-4](#day-4) |
+| F7 | Reach a subnet behind another client | [HOME-2](#home-2), [TEAM-4](#team-4), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
+| F8 | A harness recording work through MCP | [START-7](#start-7), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-7](#life-7), [DAY-1](#day-1) |
+| F9 | Remove a member | [START-4](#start-4), [START-6](#start-6), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-9](#team-9), [LIFE-4](#life-4), [DAY-2](#day-2) |
+| F10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [SITE-4](#site-4), [SITE-6](#site-6) |
+| F11 | Search, and find agents working on a task | [FIND-1](#find-1) |
+| F12 | A phone's "search more" answered by an indexer | [FIND-2](#find-2), [ENC-4](#enc-4) |
+| F13 | Announce, find and request | [TEAM-6](#team-6), [DAY-2](#day-2) |
+| F14 | A Community device writes to the network store, and queues while the holder is away | [HOME-3](#home-3), [LIFE-7](#life-7) |
+
+**DESIGN §22.7, the scenarios.** S3 and S4 are split by device and member.
+
+| Case | What it is | Tests |
+|---|---|---|
+| S1 | Enroll | [START-1](#start-1), [HOME-1](#home-1) |
+| S2 | Write and notify | [STORE-1](#store-1), [WEB-3](#web-3) |
+| S3a | Add a device | [START-2](#start-2) |
+| S3b | Add a member | [TEAM-1](#team-1), [TEAM-5](#team-5) |
+| S4a | Remove a device | [START-4](#start-4) |
+| S4b | Remove a member | [TEAM-2](#team-2), [TEAM-5](#team-5) |
+| S5 | Publish HTTPS, every audience | [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3) |
+| S6 | Send mail | [MAIL-4](#mail-4) |
+| S7 | Receive mail | [HOME-9](#home-9), [MAIL-1](#mail-1) |
+| S8 | Subnets, port maps and discovery | [TEAM-4](#team-4), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5) |
+| S9 | Work through MCP | [REC-1](#rec-1), [REC-2](#rec-2), [REC-7](#rec-7) |
+| S10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3) |
+| S11 | Search and agents | [FIND-1](#find-1) |
+| S12 | Remote search | [FIND-2](#find-2) |
+| S13 | Announce, find and request | [TEAM-6](#team-6) |
+| S14 | A Community write while the holder is away | [HOME-3](#home-3) |
+
+**DESIGN-COMPUTE §3, the flows.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| CF-1 | Local inference | [MODEL-1](#model-1), [MODEL-2](#model-2), [BOT-2](#bot-2), [SITE-2](#site-2) |
+| CF-2 | Remote inference in a TEE | [MODEL-4](#model-4) |
+| CF-3 | Gateway call | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3) |
+| CF-4 | Buy credits | [PAY-1](#pay-1) |
+| CF-5 | Threshold top-up | [PAY-3](#pay-3) |
+| CF-6 | Pay a provider | [PAY-5](#pay-5) |
+| CF-7 | Create an enclave | [ENC-1](#enc-1) |
+| CF-8 | Attach | [BOT-5](#bot-5), [ENC-1](#enc-1) |
+| CF-9 | SSH | [ENC-1](#enc-1) |
+| CF-10 | An agent thread | [BOT-3](#bot-3) |
+| CF-11 | Stop, start, remove an enclave | [ENC-1](#enc-1) |
+| CF-12 | Low balance | [PAY-3](#pay-3), [DAY-4](#day-4) |
+| CF-13 | Web search | [TOOL-1](#tool-1) |
+| CF-14 | Web fetch | [TOOL-2](#tool-2) |
+| CF-15 | Remote inference without a TEE | [MODEL-3](#model-3), [BOT-2](#bot-2) |
+| CF-16 | Manage a remote Harness | [ENC-2](#enc-2) |
+| CF-17 | Mail summary and calendar write | [TOOL-3](#tool-3) |
+| CF-18 | Continue a run | [BOT-4](#bot-4), [SITE-3](#site-3) |
+| CF-19 | Connect a service | [TOOL-4](#tool-4) |
+| CF-20 | Listeners | [NET-6](#net-6) |
+| CF-21 | Automatic approval | [SAFE-1](#safe-1) |
+| CF-22 | A support message | [HELP-1](#help-1) |
+| CF-23 | Run on a harness model | [BOT-6](#bot-6) |
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-1 | Inference on the device or remote, through the embedded Harness, in apps and the terminal | [MODEL-1](#model-1), [MODEL-2](#model-2) |
+| CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5) |
+| CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3) |
+| CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1) |
+| CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1) |
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1) |
+| CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1) |
+| CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1) |
+| CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3) |
+| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5) |
+| CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2) |
+| CO-12 | Agents register names, write summaries and message each other | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2) |
+| CO-13 | Process: research the providers | *not a test: a process statement* |
+| CO-14 | Process: design only, every question answered | *not a test: a process statement* |
+| CO-15 | Ask what my agents are doing, message one or all, keep replying | [BOT-3](#bot-3), [DAY-2](#day-2) |
+| CO-16 | Web search, built in and charged to the balance | [TOOL-1](#tool-1) |
+| CO-17 | Fetch a page in a structured form | [TOOL-2](#tool-2) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5) |
+| CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4) |
+| CO-19 (1) | An always-on indexer offered when setting up mail | [ENC-4](#enc-4) |
+| CO-19 (2) | The bot tab offers a local model or credit and a remote one | [MODEL-1](#model-1), [MODEL-3](#model-3) |
+| CO-19 (3) | The harness selector: this device or an enclave | [BOT-5](#bot-5), [ENC-2](#enc-2) |
+| CO-19 (4) | The agent graph, and the bot finding and messaging agents | [BOT-3](#bot-3) |
+| CO-20 | One indexer enclave a network, granted a mailbox at a time | [ENC-4](#enc-4) |
+| CO-21 | Enclaves on Bittensor providers only | [ENC-1](#enc-1) |
+| CO-22 | Where credits went | [PAY-1](#pay-1) |
+| CO-23 | The local Harness manages the enclaves' Harnesses | [ENC-2](#enc-2) |
+| CO-24 | Summarize mail and add its events to a calendar | [TOOL-3](#tool-3) |
+| CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](#bot-4), [ENC-3](#enc-3), [SITE-3](#site-3) |
+| CO-26 | Search within Parallel's terms | [GATE-1](#gate-1), [GATE-2](#gate-2), [PAY-2](#pay-2), [TOOL-1](#tool-1) |
+| CO-27 | Parallel, called directly by each device | [TOOL-1](#tool-1) |
+| CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](#model-3), [MODEL-4](#model-4), [ENC-1](#enc-1) |
+| CO-28 (enclaves) | Hippius, Lium and Cathedral for enclaves | [ENC-1](#enc-1) |
+| CO-29 | A modified client's search payment still pays URnetwork its share | [TOOL-1](#tool-1) |
+| CO-30 | Failed searches are charged | [TOOL-1](#tool-1) |
+| CO-31 | An honest disclaimer before the first search | [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
+| CO-32 | A provider that takes no gamma waits | [MODEL-4](#model-4), [MODEL-5](#model-5) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2) |
+| CO-33 (enclaves, listeners) | Disclosures for enclaves and the listeners list | [NET-6](#net-6), [ENC-1](#enc-1), [SAFE-2](#safe-2) |
+| CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2) |
+| CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5) |
+| CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4) |
+| CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
+| CO-38 | Every listener listed and reachable, kept current | [NET-6](#net-6) |
+| CO-39 | Every use case supported whole | every test |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
+| CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](#model-6), [PAY-4](#pay-4), [ENC-4](#enc-4), [TOOL-4](#tool-4) |
+| CO-41 (Q-CTRUST-3) | A runner on a model by an Admin's acknowledgment | [MODEL-6](#model-6) |
+| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3) |
+| CO-43 | The enclave is a full device of its person | [ENC-3](#enc-3) |
+| CO-44 | Process: the remaining recommendations stand | *not a test: a process statement* |
+| CO-45 | The support skill: agents report with logs and hear back | [HELP-1](#help-1) |
+| CO-46 | The owner's answers on support | [SAFE-2](#safe-2), [HELP-1](#help-1) |
+| CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3) |
+| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3) |
+| CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2) |
+| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3) |
+| UI-2 | Feedback on the mockups: agents' actions visible only to you | [BOT-3](#bot-3) |
+| UI-3 | Account: Team and Bridge | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-7](#team-7), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
+| UI-4 | Each agent shows its harness, addresses, endpoints | [BOT-3](#bot-3), [BOT-5](#bot-5) |
+| UI-5 | The owner's answers (umbrella) | *not a test: the owner's answers, each taken by the test of its screen* |
+| UI-6 | Categories with an inbox and rotating addresses | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [DAY-3](#day-3) |
+| UI-7 | Open app: stores on mobile, the web app on a computer | [SITE-1](#site-1), [SITE-6](#site-6) |
+| UI-8 | Sessions: switch, resume, new, compact | [BOT-4](#bot-4) |
+| UI-9 | The session pill and screen | [BOT-4](#bot-4) |
+| UI-10 | New groups and adding people | [MAIL-5](#mail-5) |
+| UI-11 | Passkeys per site | [MAIL-2](#mail-2), [SITE-4](#site-4) |
+| UI-12 | Mail tools: unsubscribe, spam, events, reports | [MAIL-6](#mail-6), [TOOL-3](#tool-3), [DAY-3](#day-3) |
+| UI-13 | Site cards and category notes | [MAIL-2](#mail-2), [SITE-4](#site-4) |
+| UI-14 | A new team upgrades the plan | [HOME-7](#home-7), [TEAM-1](#team-1), [PAY-6](#pay-6) |
+| UI-15 | A two-seat team (revised by UI-16) | [PAY-6](#pay-6) |
+| UI-16 | Three seats for one seat's price | [PAY-6](#pay-6) |
+| UI-17 | Web search in the bot; Burner "fully searchable" | [MAIL-2](#mail-2), [FIND-1](#find-1), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
+| UI-18 | Outcome marketing and Services | *not a test: marketing* |
+| UI-19 | Trust in local models (marketing) | *not a test: marketing* |
+| UI-20 | Sign in with URnetwork on every TLS edge, in version 1 | [WEB-2](#web-2) |
+| UI-21 | Cathedral as an enclave option | [ENC-1](#enc-1) |
+| UI-22 | Names as identity: claims and reports | *not a test: DESIGN-NAMES.md, a draft of its own, outside the two designs* |
+| UI-23 | One-click sharing at the edge and of programs | [WEB-2](#web-2), [PROG-1](#prog-1) |
+| UI-24 | Community's local storage in every app | [START-5](#start-5), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-7](#home-7), [HOME-9](#home-9), [HOME-11](#home-11), [DAY-3](#day-3) |
+| UI-25 | The cloud setup wizard | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| UI-26 | The menu bar's devices and listeners | [NET-6](#net-6) |
+
+**DESIGN-E2E-COVERAGE, Community's storage and clouds.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| L1 | A device keeps its own island | [HOME-1](#home-1), [LIFE-3](#life-3) |
+| L2 | Share one store through a store indexer | [HOME-3](#home-3), [DAY-3](#day-3) |
+| L3 | Work while the store indexer is away | [HOME-3](#home-3), [DAY-4](#day-4) |
+| L4 | Cap a store or a cache | [HOME-5](#home-5) |
+| L5 | Move a store through the wizard | [HOME-4](#home-4) |
+| L6 | Upgrade to Pro or Team | [HOME-7](#home-7) |
+| L7 | Downgrade to Community, chosen or by a lapse | [HOME-8](#home-8), [LIFE-5](#life-5) |
+| L8 | Receive mail and deposits with no hosted store | [HOME-9](#home-9) |
+| L9 | Export and restore | [HOME-6](#home-6), [DAY-3](#day-3) |
+| L10 | Policy without server gates | [HOME-10](#home-10) |
+| L11 | The bar, the status and the wizard in every app | [HOME-4](#home-4) |
+| L12 | An indexer enclave holds the store | [ENC-4](#enc-4), [ENC-6](#enc-6) |
+| L13 | A phone's island in its OS backup | [HOME-11](#home-11) |
+| L14 | Pair two islands | [HOME-2](#home-2) |
+| L15 | Find a store's holder and the mail receiver through sockets' list | [HOME-3](#home-3) |
+| L16 | Read and send mail through a paired receiver | [HOME-9](#home-9) |
+| CW1 | Create a cloud indexer | [ENC-5](#enc-5) |
+| CW2 | Create a cloud enclave | [ENC-6](#enc-6) |
+| CW3 | Manage what the wizard made | [ENC-5](#enc-5) |
+| CW4 | Update an enclave image | [ENC-6](#enc-6) |
+| CW5 | Delete a store holder | [ENC-6](#enc-6) |
+| CW6 | A cloud account stops the VM | [ENC-5](#enc-5) |
+
+**Owner decisions that are use cases of their own.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| Decision 778 | Service discovery across hosts | [NET-5](#net-5) |
+| Decision 811 | Sign-in at the TLS edge with one switch | [WEB-2](#web-2), [PROG-1](#prog-1) |
+| Decision 812 | Visitors paying for their own data | [WEB-2](#web-2) |
+| Decision 813 | A visitor's grant has no cap | [WEB-2](#web-2) |
+| Decision 816 | Community's local storage | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-10](#home-10), [HOME-11](#home-11) |
+| Decision 817 | Indexers and enclaves in the person's own cloud | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| Decision 818 | Harnesses by their binaries, `ur install`, the name sidecar | [REC-6](#rec-6) |
+| Decision 819 | Integration skills for every capability | [REC-4](#rec-4), [REC-6](#rec-6), [BOT-6](#bot-6) |
+| Decision 820 | recurd.dev and ur.network's root go to ur.io/app | [SITE-1](#site-1), [SITE-5](#site-5) |
+
+**PLAN.md's services.**
+
+| Service | What it is | Tests |
+|---|---|---|
+| storage | Encrypted versioned storage | [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [WEB-5](#web-5), [REC-4](#rec-4) |
+| sockets | Abstract sockets | [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
+| net | Addresses, port forwards and subnets (bridge) | [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
+| tls | The TLS edge | [WEB-1](#web-1), [WEB-2](#web-2), [LIFE-1](#life-1) |
+| dns | DNS | [TEAM-7](#team-7), [WEB-6](#web-6) |
+| email | Email, local and through the edges | [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| record | The record, MCP and agents | [START-7](#start-7), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [FIND-1](#find-1), [LIFE-3](#life-3), [DAY-1](#day-1) |
+| team | Teams and access control | [START-1](#start-1), [START-3](#start-3), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-8](#team-8), [TEAM-9](#team-9), [SITE-5](#site-5), [LIFE-4](#life-4), [DAY-2](#day-2) |
+| tiers | Tiers and quotas | [PAY-6](#pay-6) |
+
+**DESIGN §1.4, who uses sidecar.**
+
+| Consumer | Tests |
+|---|---|
+| `ur` CLI and stdio MCP beside a harness | [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-4](#rec-4), [REC-6](#rec-6), [FIND-1](#find-1) |
+| ur.io/app and the team console | [SITE-1](#site-1), [SITE-3](#site-3), [SITE-5](#site-5) |
+| The phone tab: reading and agent chat | [FIND-2](#find-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [LIFE-7](#life-7) |
+| Burner: the app tab and the password manager | [HOME-9](#home-9), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-5](#mail-5) |
+| Burner: ur.io's quick tools | [SITE-6](#site-6) |
+| Apps: the device's address and port forwards | [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-6](#net-6), [NET-7](#net-7) |
+| Apps: the extension | [SITE-4](#site-4) |
+| Compute: a person in an app | [NET-6](#net-6), [MODEL-1](#model-1), [MODEL-3](#model-3), [PAY-1](#pay-1), [BOT-1](#bot-1), [ENC-1](#enc-1), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [HELP-1](#help-1) |
+| Compute: a person on ur.io | [SITE-2](#site-2), [SITE-3](#site-3) |
+| Compute: a developer at a terminal | [MODEL-2](#model-2), [GATE-1](#gate-1), [BOT-1](#bot-1), [ENC-1](#enc-1), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [HELP-1](#help-1) |
+| Compute: Codex, Claude Code and other harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3) |
+| Compute: an agent in an enclave | [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3) |
+| Compute: the record of Harness runs | [REC-5](#rec-5), [GATE-1](#gate-1), [BOT-1](#bot-1), [BOT-4](#bot-4) |
+
+**DESIGN §1.7's promises.**
+
+| Promise | Tests |
+|---|---|
+| "Private from us": sessions stay with their author, storage holds no key | every test (10.3, 1 and 2); [HOME-1](#home-1), [TEAM-6](#team-6), [LIFE-3](#life-3), [LIFE-4](#life-4) |
+| The relay carries only ciphertext, the certificate key stays in the sidecar, mail is encrypted on arrival | every test (10.3, 1); [WEB-1](#web-1), [MAIL-1](#mail-1), [NET-1](#net-1) |
+| The policy wording: rules in an encrypted repo, two admins sign, the server sees no rule | [HOME-10](#home-10), [TEAM-4](#team-4) |
+| "End-to-end encrypted" | every test (10.3, 1) |
+| Agents reach only granted ranges and leave only through exits the network runs | [TEAM-4](#team-4), [NET-2](#net-2), [NET-7](#net-7), [ENC-1](#enc-1) |
+
+**The compute end-to-end tasks (Appendix A) and the suite's own cases.**
+
+| Task or case | What it is | Tests |
+|---|---|---|
+| CTEST-M12-05 | The compute world, and the ledger end to end | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4) |
+| CTEST-M12-07 | Direct calls end to end | [MODEL-3](#model-3), [PAY-4](#pay-4) |
+| CTEST-M12-03 (done) | Codex against the gateway, its conformance | [GATE-1](#gate-1) |
+| CTEST-M13-05 | Claude Code's conformance, hosted search off | [GATE-2](#gate-2) |
+| CTEST-M13-06 | Web search end to end | [TOOL-1](#tool-1) |
+| CTEST-M13-07 | The ur.io page leg under Node, and its browser suite, which is run from Go in a headless Chromium (10.9, decision 3) | [SITE-1](#site-1), [SITE-2](#site-2), [SITE-3](#site-3) |
+| CTEST-M14-03 | Enclaves end to end | [PAY-3](#pay-3), [ENC-1](#enc-1) |
+| CTEST-M15-01 | The TEE path end to end | [MODEL-4](#model-4) |
+| `TestE2eBlogger` | The blogger: a site on several machines, articles in EVS, caches cleared on a change | [WEB-3](#web-3) |
+| `TestE2eItBridge` | The IT bridge: subnets joining and leaving, port forwards, gVisor clients | [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-7](#net-7) |
+
+### 10.6 Coverage by surface
+
+What each test uses, from its own "Uses" line. A count is the number of tests, and every item in a table has at least
+one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `GetApprovals` | 51 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PROG-1](#prog-1), [PROG-2](#prog-2), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7) |
+| `NewHarness` | 23 | [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [PAY-4](#pay-4), [PAY-5](#pay-5), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [PROG-1](#prog-1), [PROG-2](#prog-2), [SITE-2](#site-2), [SITE-3](#site-3) |
+| `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| `GetEvs` | 21 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5) |
+| `Storage` | 14 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4) |
+| `Compute` | 13 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4) |
+| `AckDisclosure` | 11 | [NET-6](#net-6), [MODEL-3](#model-3), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
+| `AddEventListener` | 10 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7) |
+| `GetSearch` | 9 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7) |
+| `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
+| `Models` | 8 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [BOT-6](#bot-6), [SITE-2](#site-2) |
+| `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
+| `GetDirectory` | 7 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SITE-5](#site-5) |
+| `Disclosures` | 6 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
+| `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
+| `Calendar` | 5 | [START-4](#start-4), [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SITE-3](#site-3) |
+| `SetPushToken` | 5 | [START-1](#start-1), [TEAM-6](#team-6), [MAIL-1](#mail-1), [REC-2](#rec-2), [LIFE-7](#life-7) |
+| `Agents` | 4 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3) |
+| `Listeners` | 4 | [HOME-2](#home-2), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
+| `RemoteHarnesses` | 4 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3) |
+| `AckNetworkDisclosure` | 3 | [NET-6](#net-6), [MODEL-6](#model-6), [SAFE-2](#safe-2) |
+| `Connections` | 3 | [START-4](#start-4), [ENC-3](#enc-3), [TOOL-4](#tool-4) |
+| `EnrollWithDevice` | 3 | [START-1](#start-1), [TEAM-1](#team-1), [TEAM-3](#team-3) |
+| `GetDevices` | 3 | [START-2](#start-2), [START-4](#start-4), [ENC-5](#enc-5) |
+| `NewSidecarRemote` | 3 | [START-7](#start-7), [MODEL-2](#model-2), [SITE-4](#site-4) |
+| `SetForwardingDevice` | 3 | [NET-1](#net-1), [NET-2](#net-2), [NET-7](#net-7) |
+| `AddListener` | 2 | [MODEL-1](#model-1), [BOT-2](#bot-2) |
+| `CheckClock` | 2 | [START-6](#start-6), [LIFE-6](#life-6) |
+| `CloudSetup` | 2 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| `GetDiscovery` | 2 | [NET-5](#net-5), [NET-6](#net-6) |
+| `GetState` | 2 | [START-1](#start-1), [START-6](#start-6) |
+| `Programs` | 2 | [PROG-1](#prog-1), [PROG-2](#prog-2) |
+| `Close` | 1 | [STORE-1](#store-1) |
+| `GetSidecarId` | 1 | [START-2](#start-2) |
+| `GetStateReason` | 1 | [START-1](#start-1) |
+| `HarnessRuns` | 1 | [BOT-6](#bot-6) |
+| `NewAgent` | 1 | [MODEL-1](#model-1) |
+| `NewSidecarLocal` | 1 | [START-1](#start-1) |
+| `OpenSsh` | 1 | [ENC-1](#enc-1) |
+| `Prompt` | 1 | [MODEL-1](#model-1) |
+| `SetConnectHost` | 1 | [TOOL-4](#tool-4) |
+| `SetLocalInferenceHost` | 1 | [MODEL-1](#model-1) |
+| `SetModel` | 1 | [MODEL-3](#model-3) |
+| `SetSafetyClassifierHost` | 1 | [SAFE-1](#safe-1) |
+| `SignEdgeLogin` | 1 | [WEB-1](#web-1) |
+| `Support` | 1 | [HELP-1](#help-1) |
+| `Unlock` | 1 | [START-1](#start-1) |
+
+**The MCP tools.**
+
+| Tool | Tests | Which |
+|---|---|---|
+| `acl_check` | 2 | [TEAM-4](#team-4), [MODEL-5](#model-5) |
+| `acl_grants` | 1 | [TEAM-4](#team-4) |
+| `agent_broadcast` | 1 | [BOT-3](#bot-3) |
+| `agent_close` | 1 | [BOT-3](#bot-3) |
+| `agent_find` | 1 | [BOT-3](#bot-3) |
+| `agent_inbox` | 1 | [BOT-3](#bot-3) |
+| `agent_list` | 2 | [BOT-3](#bot-3), [ENC-2](#enc-2) |
+| `agent_register` | 2 | [BOT-2](#bot-2), [BOT-3](#bot-3) |
+| `agent_send` | 3 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2) |
+| `agent_summary` | 1 | [BOT-3](#bot-3) |
+| `approval_status` | 2 | [TEAM-6](#team-6), [REC-2](#rec-2) |
+| `bridge_close` | 2 | [NET-2](#net-2), [NET-3](#net-3) |
+| `bridge_expose` | 1 | [NET-2](#net-2) |
+| `bridge_forward` | 1 | [NET-3](#net-3) |
+| `bridge_list` | 1 | [NET-1](#net-1) |
+| `calendar_add` | 2 | [TOOL-3](#tool-3), [SAFE-1](#safe-1) |
+| `calendar_delete` | 1 | [TOOL-3](#tool-3) |
+| `calendar_list` | 1 | [TOOL-3](#tool-3) |
+| `calendar_update` | 1 | [TOOL-3](#tool-3) |
+| `compute_balance` | 4 | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-3](#pay-3), [PAY-4](#pay-4) |
+| `compute_spend` | 1 | [PAY-1](#pay-1) |
+| `connections_list` | 1 | [TOOL-4](#tool-4) |
+| `directory_list` | 1 | [TEAM-6](#team-6) |
+| `directory_request` | 1 | [TEAM-6](#team-6) |
+| `directory_requests` | 1 | [TEAM-6](#team-6) |
+| `dns_delete` | 1 | [WEB-6](#web-6) |
+| `dns_records` | 2 | [TEAM-7](#team-7), [WEB-6](#web-6) |
+| `dns_set` | 2 | [TEAM-7](#team-7), [WEB-6](#web-6) |
+| `enclave_create` | 1 | [ENC-1](#enc-1) |
+| `enclave_delete` | 1 | [ENC-1](#enc-1) |
+| `enclave_exec` | 1 | [ENC-1](#enc-1) |
+| `enclave_list` | 1 | [ENC-1](#enc-1) |
+| `enclave_start` | 1 | [ENC-1](#enc-1) |
+| `enclave_status` | 1 | [ENC-1](#enc-1) |
+| `enclave_stop` | 1 | [ENC-1](#enc-1) |
+| `evs_delete` | 1 | [STORE-2](#store-2) |
+| `evs_drop_preview` | 1 | [STORE-4](#store-4) |
+| `evs_history` | 1 | [STORE-2](#store-2) |
+| `evs_list` | 1 | [REC-4](#rec-4) |
+| `evs_read` | 2 | [REC-1](#rec-1), [REC-4](#rec-4) |
+| `evs_repos` | 3 | [START-7](#start-7), [REC-4](#rec-4), [REC-6](#rec-6) |
+| `evs_write` | 2 | [STORE-2](#store-2), [REC-4](#rec-4) |
+| `harness_models` | 1 | [BOT-6](#bot-6) |
+| `harness_run` | 2 | [BOT-6](#bot-6), [SAFE-2](#safe-2) |
+| `harness_run_steer` | 1 | [BOT-6](#bot-6) |
+| `harness_run_stop` | 1 | [BOT-6](#bot-6) |
+| `harness_run_wait` | 1 | [BOT-6](#bot-6) |
+| `listeners_list` | 1 | [NET-6](#net-6) |
+| `mail_alias_create` | 1 | [MAIL-5](#mail-5) |
+| `mail_alias_delete` | 1 | [MAIL-5](#mail-5) |
+| `mail_aliases` | 2 | [MAIL-4](#mail-4), [MAIL-5](#mail-5) |
+| `mail_list` | 2 | [MAIL-1](#mail-1), [TOOL-3](#tool-3) |
+| `mail_read` | 2 | [MAIL-1](#mail-1), [TOOL-3](#tool-3) |
+| `mail_send` | 2 | [MAIL-4](#mail-4), [REC-2](#rec-2) |
+| `record_append` | 1 | [REC-1](#rec-1) |
+| `record_query` | 3 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5) |
+| `run_coverage` | 1 | [REC-1](#rec-1) |
+| `run_restore` | 1 | [REC-3](#rec-3) |
+| `search` | 2 | [START-7](#start-7), [FIND-1](#find-1) |
+| `search_agents` | 2 | [TEAM-6](#team-6), [FIND-1](#find-1) |
+| `search_status` | 1 | [FIND-1](#find-1) |
+| `service_call` | 2 | [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
+| `skill_read` | 2 | [REC-4](#rec-4), [REC-6](#rec-6) |
+| `socket_list` | 1 | [WEB-4](#web-4) |
+| `socket_listen` | 1 | [WEB-4](#web-4) |
+| `socket_status` | 1 | [WEB-4](#web-4) |
+| `socket_unlisten` | 1 | [WEB-4](#web-4) |
+| `support_list` | 1 | [HELP-1](#help-1) |
+| `support_read` | 1 | [HELP-1](#help-1) |
+| `support_send` | 1 | [HELP-1](#help-1) |
+| `team_agents` | 1 | [TEAM-5](#team-5) |
+| `team_members` | 1 | [TEAM-5](#team-5) |
+| `tls_publish` | 2 | [WEB-1](#web-1), [REC-2](#rec-2) |
+| `tls_unpublish` | 1 | [WEB-1](#web-1) |
+| `web_search` | 3 | [GATE-2](#gate-2), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
+
+**The bot's own tools** (DESIGN-COMPUTE §7.5), which its agents use in process.
+
+| Tool | Tests | Which |
+|---|---|---|
+| `agent_broadcast` | 1 | [BOT-3](#bot-3) |
+| `agent_close` | 1 | [BOT-3](#bot-3) |
+| `agent_find` | 1 | [BOT-3](#bot-3) |
+| `agent_inbox` | 1 | [BOT-3](#bot-3) |
+| `agent_launch` | 2 | [BOT-2](#bot-2), [ENC-2](#enc-2) |
+| `agent_list` | 1 | [BOT-3](#bot-3) |
+| `agent_prompt` | 2 | [BOT-2](#bot-2), [ENC-2](#enc-2) |
+| `agent_register` | 1 | [BOT-3](#bot-3) |
+| `agent_send` | 2 | [BOT-3](#bot-3), [SAFE-1](#safe-1) |
+| `agent_stop` | 2 | [BOT-2](#bot-2), [ENC-2](#enc-2) |
+| `agent_summary` | 1 | [BOT-3](#bot-3) |
+| `agent_wait` | 2 | [BOT-2](#bot-2), [ENC-2](#enc-2) |
+| `bash` | 2 | [ENC-1](#enc-1), [ENC-3](#enc-3) |
+| `calendar_add` | 3 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1) |
+| `calendar_delete` | 1 | [TOOL-3](#tool-3) |
+| `calendar_list` | 1 | [TOOL-3](#tool-3) |
+| `calendar_update` | 1 | [TOOL-3](#tool-3) |
+| `compute_balance` | 1 | [PAY-4](#pay-4) |
+| `compute_budget_raise` | 1 | [PAY-4](#pay-4) |
+| `compute_spend` | 1 | [PAY-1](#pay-1) |
+| `connection_request` | 1 | [TOOL-4](#tool-4) |
+| `connections_list` | 1 | [TOOL-4](#tool-4) |
+| `edit` | 1 | [BOT-1](#bot-1) |
+| `enclave_create` | 1 | [ENC-1](#enc-1) |
+| `enclave_delete` | 1 | [ENC-1](#enc-1) |
+| `enclave_list` | 1 | [ENC-1](#enc-1) |
+| `enclave_start` | 1 | [ENC-1](#enc-1) |
+| `enclave_stop` | 1 | [ENC-1](#enc-1) |
+| `evs_list` | 1 | [BOT-1](#bot-1) |
+| `evs_read` | 1 | [BOT-1](#bot-1) |
+| `evs_repos` | 1 | [BOT-1](#bot-1) |
+| `evs_write` | 1 | [BOT-1](#bot-1) |
+| `find` | 1 | [BOT-1](#bot-1) |
+| `git` | 2 | [BOT-1](#bot-1), [ENC-1](#enc-1) |
+| `grep` | 1 | [BOT-1](#bot-1) |
+| `harness_continue` | 1 | [ENC-3](#enc-3) |
+| `harness_list` | 1 | [ENC-2](#enc-2) |
+| `harness_models` | 1 | [BOT-6](#bot-6) |
+| `harness_run` | 1 | [BOT-6](#bot-6) |
+| `harness_run_steer` | 1 | [BOT-6](#bot-6) |
+| `harness_run_stop` | 1 | [BOT-6](#bot-6) |
+| `harness_run_wait` | 1 | [BOT-6](#bot-6) |
+| `listeners_list` | 1 | [NET-6](#net-6) |
+| `ls` | 1 | [BOT-1](#bot-1) |
+| `mail_list` | 2 | [TOOL-3](#tool-3), [PROG-2](#prog-2) |
+| `mail_read` | 3 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2) |
+| `models_list` | 1 | [BOT-2](#bot-2) |
+| `read` | 1 | [BOT-1](#bot-1) |
+| `record_append` | 1 | [BOT-3](#bot-3) |
+| `record_query` | 1 | [BOT-3](#bot-3) |
+| `search` | 1 | [BOT-3](#bot-3) |
+| `service_call` | 2 | [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
+| `ssh_exec` | 1 | [ENC-2](#enc-2) |
+| `support_list` | 1 | [HELP-1](#help-1) |
+| `support_read` | 1 | [HELP-1](#help-1) |
+| `support_send` | 1 | [HELP-1](#help-1) |
+| `web_fetch` | 3 | [BOT-2](#bot-2), [TOOL-2](#tool-2), [SAFE-1](#safe-1) |
+| `web_search` | 1 | [TOOL-1](#tool-1) |
+| `write` | 1 | [BOT-1](#bot-1) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `git-remote-ur` | 3 | [STORE-1](#store-1), [STORE-5](#store-5), [REC-4](#rec-4) |
+| `ur acl` | 3 | [HOME-10](#home-10), [TEAM-4](#team-4), [MODEL-5](#model-5) |
+| `ur admin` | 4 | [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-8](#team-8) |
+| `ur agents` | 3 | [FIND-1](#find-1), [BOT-3](#bot-3), [ENC-2](#enc-2) |
+| `ur approvals` | 1 | [SAFE-1](#safe-1) |
+| `ur approve` | 7 | [TEAM-6](#team-6), [MAIL-4](#mail-4), [NET-2](#net-2), [REC-2](#rec-2), [PAY-4](#pay-4), [TOOL-3](#tool-3), [SAFE-1](#safe-1) |
+| `ur bridge` | 9 | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
+| `ur calendar` | 1 | [TOOL-3](#tool-3) |
+| `ur compute` | 5 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [TOOL-1](#tool-1) |
+| `ur connect` | 4 | [START-3](#start-3), [TEAM-3](#team-3), [REC-7](#rec-7), [TOOL-4](#tool-4) |
+| `ur connections` | 1 | [TOOL-4](#tool-4) |
+| `ur daemon` | 3 | [MAIL-7](#mail-7), [GATE-1](#gate-1), [SITE-4](#site-4) |
+| `ur devices` | 3 | [START-2](#start-2), [START-4](#start-4), [TEAM-5](#team-5) |
+| `ur directory` | 1 | [TEAM-6](#team-6) |
+| `ur disclosures` | 4 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
+| `ur disconnect` | 1 | [TOOL-4](#tool-4) |
+| `ur enclave` | 3 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4) |
+| `ur evs` | 7 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5) |
+| `ur fetch` | 1 | [TOOL-2](#tool-2) |
+| `ur gateway` | 4 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3) |
+| `ur git` | 1 | [BOT-1](#bot-1) |
+| `ur harness` | 6 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3) |
+| `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
+| `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
+| `ur id` | 1 | [MAIL-5](#mail-5) |
+| `ur indexer` | 2 | [HOME-3](#home-3), [FIND-2](#find-2) |
+| `ur infer` | 2 | [MODEL-2](#model-2), [MODEL-3](#model-3) |
+| `ur install` | 6 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2) |
+| `ur keychain` | 2 | [START-5](#start-5), [START-6](#start-6) |
+| `ur keys` | 2 | [START-2](#start-2), [REC-2](#rec-2) |
+| `ur listeners` | 1 | [NET-6](#net-6) |
+| `ur lock` | 1 | [START-6](#start-6) |
+| `ur login` | 4 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SITE-1](#site-1) |
+| `ur logout` | 1 | [START-7](#start-7) |
+| `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
+| `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
+| `ur models` | 5 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [BOT-6](#bot-6) |
+| `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
+| `ur native-host` | 1 | [SITE-4](#site-4) |
+| `ur pair` | 1 | [HOME-2](#home-2) |
+| `ur program` | 2 | [PROG-1](#prog-1), [PROG-2](#prog-2) |
+| `ur record` | 4 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4) |
+| `ur run` | 1 | [BOT-6](#bot-6) |
+| `ur search` | 1 | [FIND-1](#find-1) |
+| `ur share` | 1 | [WEB-5](#web-5) |
+| `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
+| `ur ssh` | 1 | [ENC-1](#enc-1) |
+| `ur status` | 8 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6) |
+| `ur storage` | 5 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6) |
+| `ur support` | 1 | [HELP-1](#help-1) |
+| `ur tun` | 3 | [TEAM-3](#team-3), [NET-1](#net-1), [NET-7](#net-7) |
+| `ur uninstall` | 2 | [REC-1](#rec-1), [REC-6](#rec-6) |
+| `ur unlock` | 1 | [START-6](#start-6) |
+| `ur web-search` | 1 | [TOOL-1](#tool-1) |
+
+Names of `ur` in the designs that no test uses, and why:
+
+- `ur git-hook`, `ur harness serve` and `ur ssh-server` are run by a mount's hooks or an enclave's image, never by a
+  person. [STORE-1](#store-1) and [ENC-1](#enc-1) run them.
+- `ur install-harness` and `ur feedback` are old names. `ur install` and `ur support` replaced them.
+- `ur ssh serve` is Later (DESIGN-COMPUTE Q-SSH-1).
+- `ur proxy` has no spec in this checkout (10.9, decision 9).
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 85 |
+| evs | 78 |
+| connect | 48 |
+| gkm | 41 |
+| sockets | 31 |
+| compute | 23 |
+| mxedge | 19 |
+| push | 15 |
+| taskworker | 14 |
+| tlsedge | 12 |
+| dns | 11 |
+| quota | 11 |
+| smtpedge | 7 |
+| dnsedge | 6 |
+| auth | 5 |
+| certs | 3 |
+| lb | 3 |
+| searchsigner | 2 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
+| FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3) |
+| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2) |
+| FakeInferenceProvider's TEE half | [MODEL-4](#model-4) |
+| FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
+| FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
+| FakeStores | [HOME-7](#home-7), [HOME-8](#home-8), [TEAM-1](#team-1), [TEAM-9](#team-9), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-6](#pay-6), [LIFE-4](#life-4) |
+| FakeSupport | [HELP-1](#help-1) |
+| FakeTeeEvidence | [MODEL-4](#model-4), [ENC-1](#enc-1), [ENC-4](#enc-4) |
+| FakeWakeVendor | [REC-2](#rec-2), [LIFE-7](#life-7) |
+| FakeWeb | [BOT-2](#bot-2), [TOOL-2](#tool-2), [SAFE-1](#safe-1) |
+| Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
+| ScriptedModel | [MAIL-6](#mail-6), [BOT-1](#bot-1), [BOT-2](#bot-2), [TOOL-3](#tool-3), [PROG-2](#prog-2) |
+| a CT log | [WEB-1](#web-1) |
+| a SCIM client | [TEAM-2](#team-2) |
+| a client that speaks as the extension | [SITE-4](#site-4) |
+| a complaint feed | [LIFE-2](#life-2) |
+| a copier that follows each backup service's rules | [HOME-11](#home-11) |
+| a delegated test zone | [TEAM-7](#team-7) |
+| a fixture shop | [MAIL-2](#mail-2) |
+| a fixture site | [SITE-6](#site-6) |
+| a gamma chain | [PAY-5](#pay-5) |
+| a mail catcher for invites | [TEAM-1](#team-1) |
+| a reports feed | [LIFE-1](#life-1) |
+| a retrying MTA | [HOME-9](#home-9) |
+| a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1) |
+| a venue and price recordings | [PAY-5](#pay-5) |
+| a webhook sink | [TEAM-8](#team-8) |
+| an HTTPS proxy | [REC-7](#rec-7) |
+| an intercepting HTTPS proxy | [START-3](#start-3) |
+| every fake | [DAY-4](#day-4) |
+| the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2) |
+| the MX world with DNSSEC | [MAIL-4](#mail-4) |
+| the api's model mirror | [MODEL-1](#model-1) |
+| the cloud fakes | [ENC-5](#enc-5) |
+| the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
+| the legal tool | [LIFE-3](#life-3) |
+| the platform mailbox | [LIFE-1](#life-1) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Connect | C1 | [NET-1](#net-1) |
+| Burner | B1 | [HOME-9](#home-9), [MAIL-1](#mail-1), [MAIL-2](#mail-2) |
+| Burner | B2 | [START-1](#start-1) |
+| Burner | B3 | [MAIL-1](#mail-1), [MAIL-5](#mail-5) |
+| Burner | B4 | [MAIL-1](#mail-1) |
+| Burner | B5 | [FIND-2](#find-2) |
+| Burner | B6 | [MAIL-2](#mail-2), [MAIL-3](#mail-3) |
+| Burner | B7 | [MAIL-2](#mail-2) |
+| Burner | B8 | [MAIL-2](#mail-2) |
+| Burner | B9 | [MAIL-5](#mail-5) |
+| Burner | B10 | [HOME-3](#home-3), [ENC-4](#enc-4) |
+| Burner | B11 | [ENC-4](#enc-4) |
+| Burner | B12 | [MAIL-1](#mail-1) |
+| Burner | B13 | [MAIL-3](#mail-3) |
+| Burner | B14 | [MAIL-3](#mail-3) |
+| Burner | B15 | [MAIL-5](#mail-5) |
+| Burner | B16 | [MAIL-5](#mail-5) |
+| Burner | B17 | [MAIL-5](#mail-5) |
+| Burner | B18 | [MAIL-6](#mail-6) |
+| Burner | B19 | [MAIL-6](#mail-6) |
+| Burner | B20 | [MAIL-6](#mail-6) |
+| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4) |
+| Bot | T2 | [BOT-5](#bot-5) |
+| Bot | T3 | [ENC-1](#enc-1) |
+| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6) |
+| Bot | T5 | [BOT-3](#bot-3) |
+| Bot | T6 | [BOT-3](#bot-3) |
+| Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4) |
+| Bot | T8 | [BOT-3](#bot-3) |
+| Bot | T9 | [BOT-4](#bot-4) |
+| Bot | T10 | [BOT-4](#bot-4) |
+| Bot | T11 | [BOT-4](#bot-4) |
+| Bot | T12 | [TOOL-1](#tool-1) |
+| Bot | T13 | [PROG-1](#prog-1), [PROG-2](#prog-2) |
+| Bot | T14 | [PROG-1](#prog-1) |
+| Bot | T15 | [PROG-1](#prog-1) |
+| Bot | T16 | [PROG-1](#prog-1) |
+| Bot | T17 | [PROG-1](#prog-1) |
+| Bot | T18 | [PROG-2](#prog-2) |
+| Bot | T19 | [BOT-6](#bot-6) |
+| Bot | T20 | [BOT-6](#bot-6) |
+| Bot | T21 | [BOT-6](#bot-6) |
+| Bot | T22 | [BOT-6](#bot-6) |
+| Support | S1 | [HELP-1](#help-1) |
+| Support | S2 | [HELP-1](#help-1) |
+| Support | S3 | [HELP-1](#help-1) |
+| Account | A1 | [START-1](#start-1) |
+| Account | A3 | [START-7](#start-7), [TEAM-1](#team-1) |
+| Account | A4 | [HOME-7](#home-7), [TEAM-1](#team-1), [PAY-6](#pay-6) |
+| Account | A5 | [WEB-2](#web-2) |
+| Team | TM1 | [TEAM-1](#team-1), [TEAM-5](#team-5) |
+| Team | TM2 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3) |
+| Team | TM3 | [TEAM-2](#team-2), [TEAM-3](#team-3) |
+| Team | TM4 | [START-3](#start-3), [TEAM-3](#team-3) |
+| Team | TM5 | [TEAM-3](#team-3), [TEAM-4](#team-4) |
+| Team | TM6 | [TEAM-2](#team-2), [TEAM-4](#team-4) |
+| Team | TM7 | [TEAM-4](#team-4) |
+| Team | TM8 | [TEAM-2](#team-2) |
+| Team | TM9 | [TEAM-7](#team-7) |
+| Bridge and menu bar | BR1 | [NET-1](#net-1), [NET-2](#net-2) |
+| Bridge and menu bar | BR2 | [NET-1](#net-1), [NET-2](#net-2) |
+| Bridge and menu bar | BR3 | [NET-6](#net-6) |
+| Bridge and menu bar | BR4 | [TEAM-4](#team-4), [NET-6](#net-6) |
+| Bridge and menu bar | BR5 | [WEB-2](#web-2) |
+| Bridge and menu bar | D1 | [HOME-3](#home-3), [NET-6](#net-6) |
+| Bridge and menu bar | D2 | [NET-6](#net-6) |
+| Bridge and menu bar | D3 | [NET-6](#net-6) |
+| Storage | ST1 | [HOME-4](#home-4) |
+| Storage | ST2 | [HOME-3](#home-3) |
+| Storage | ST3 | [HOME-1](#home-1) |
+| Storage | ST4 | [HOME-5](#home-5) |
+| Storage | ST5 | [HOME-6](#home-6) |
+| Storage | ST6 | [HOME-3](#home-3) |
+| Storage | ST7 | [HOME-4](#home-4) |
+| Storage | ST8 | [HOME-4](#home-4) |
+| Storage | ST9 | [HOME-4](#home-4) |
+| Storage | ST10 | [HOME-4](#home-4) |
+| Storage | ST11 | [HOME-4](#home-4) |
+| Storage | ST12 | [HOME-4](#home-4) |
+| Storage | ST13 | [HOME-7](#home-7) |
+| Storage | ST14 | [HOME-8](#home-8) |
+| Storage | ST15 | [HOME-4](#home-4) |
+| Storage | ST16 | [HOME-6](#home-6) |
+| Storage | ST17 | [ENC-4](#enc-4) |
+| Storage | ST18 | [HOME-2](#home-2) |
+| Cloud setup | CL1 | [ENC-5](#enc-5) |
+| Cloud setup | CL2 | [ENC-5](#enc-5) |
+| Cloud setup | CL3 | [ENC-5](#enc-5) |
+| Cloud setup | CL4 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| Cloud setup | CL5 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| Cloud setup | CL6 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| Cloud setup | CL7 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| Cloud setup | CL8 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| Cloud setup | CL9 | [ENC-5](#enc-5) |
+| Cloud setup | CL10 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
+| Account | A2 | *not a test: the leaderboard, as today* |
+
+### 10.7 Order, cadence and gates
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 15 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 39 |
+| P1 | every other use case, at its milestone | 67 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 9 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 1 | M0 to M3: people, storage, git, the record | **P0** [START-1](#start-1), [START-2](#start-2), [START-5](#start-5), [STORE-1](#store-1), [HOME-1](#home-1), [REC-1](#rec-1), [REC-2](#rec-2), [LIFE-6](#life-6); **P1** [START-6](#start-6), [START-7](#start-7), [STORE-2](#store-2), [STORE-5](#store-5), [WEB-5](#web-5), [REC-3](#rec-3), [REC-4](#rec-4), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-5](#life-5); **P2** [STORE-3](#store-3) |
+| 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
+| 3 | M6 and M7: teams, receiving mail | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4); **P2** [TEAM-9](#team-9) |
+| 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [MODEL-1](#model-1), [MODEL-3](#model-3), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [MODEL-5](#model-5), [MODEL-6](#model-6), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [BOT-2](#bot-2), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2) |
+| 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4) |
+| 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
+
+Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
+milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
+A's CTEST tasks name are built with those tasks: the same world, one step earlier.
+
+**Cadence.**
+
+| When | What runs | How |
+|---|---|---|
+| each landing on `sidecar` | the smoke set, on `stack`, one variant each, at most an hour at the bounds: [START-2](#start-2), [STORE-1](#store-1), [HOME-3](#home-3), [TEAM-4](#team-4), [WEB-1](#web-1), [MAIL-1](#mail-1), [MAIL-4](#mail-4), [NET-1](#net-1), [REC-2](#rec-2), [FIND-1](#find-1), [GATE-1](#gate-1), [BOT-1](#bot-1) | a `smoke` mode of the runner |
+| nightly | every test on `stack`, on the variants its legs name | `sidecar-e2e.sh nightly`, in shards |
+| weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
+| before a release | the live legs | the live runner |
+
+All 161 `stack` leg-runs take at most 22 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 15 shards a night and 17 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when all 115 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+### 10.8 What the harness still needs
+
+Nothing here changes product code. A missing seam is asked for, as section 7 says.
+
+1. **`UserWorld`** (`server/sidecare2e/user_world_test.go`). `NewUserWorld(t, legs)` starts `NewWorld`'s services with
+   compute and the search signer, the namespace, the resolver, the ingress and the clock. It makes people, devices and
+   outside parties. The sdk and `ur` take the ingress's root and URLs and nothing else of the world.
+2. **Devices** (`user_devices_test.go`). Phone, desktop, headless, NAS, server, visitor's browser, page Worker,
+   extension and harness process, each with sleep, wake, restart, kill and move. Each runs the real binary or the real
+   sdk.
+3. **People** (`user_person_test.go`). `Person.Approve`, `Decline`, `Says`, `Sees`: a test writes what the person
+   does, and the helper finds it on a device through `GetPending`, `Decide`, the CLI's output or an app's view
+   controller. An approval by helper code is refused.
+4. **The checks of 10.3**, run by `UserWorld.Close`: the scan over `PrivacyCapture`, the schema guard, the ledger
+   reconciliation, the record reader, the `sidecar_leaktest` check and the process inventory.
+5. **The missing stand-ins of 10.2**, in `sidecartest` and `computetest`, which hold the shared seams today.
+6. **The page Worker.** Go's js/wasm runner starts the Worker's build under Node, and a Go driver plays the page: it
+   sends the frame's messages, keeps the Worker's storage, and answers where the Worker calls the browser.
+   CTEST-M13-07 proposes `computetest.PageWorld` for the same page on fakes. Here it runs against the world's real
+   services. **The headless browser** is for SITE-2 alone. The Go test starts the machine's Chromium in the namespace,
+   with a fresh profile, the world's resolver and the test CA, and drives it over the DevTools pipe, which is JSON on
+   two file descriptors, so it adds no module. connect's `fingerprint/capture` starts one from Go today, and
+   `sidecartest/cmd/pagestack` serves the staged page and key origin that it opens. The nightly, weekly and release
+   workers each need a Chromium.
+7. **The runner.** `run.py` gains a `smoke` mode, shards (`--shard i/n`), legs (`--leg`), the state `not run`, and a
+   result file with the seed, the tips and the leg. Each shard takes its own private fixture, because one fixture has
+   one lock. The inventory gains a leg column.
+8. **Live accounts.** Section 8's rule stands on every other leg: credentials there are throwaway keys. The live leg
+   alone has test accounts, in a store of its own that only its runner reads, never URnetwork's vault: Stripe test
+   mode, the App Store sandbox's server API, Google and Microsoft test tenants, an Okta or Entra tenant, Google Cloud
+   and AWS test accounts, Parallel's keyless gateway, engy and SayGM, Chutes and each enclave provider once its gate
+   opens, a delegated test domain, and test mailboxes at Gmail, Outlook and Yahoo. A purchase in an app store needs a
+   phone, so the stores' purchases stay with `NewFakeStores`. The limits are 10.9's decision 2.
+9. **The map's guard.** `TestIntegrationMapCoversTheDesign` in `check/` fails when a flow, use case or owner statement
+   of the designs has no row in 10.5, or a row names a test that 10.10 lacks (10.9, decision 8). A script checked both
+   when this section was written. sidecartest's `TestEveryDesignEndToEndFlowHasAScenarioRow`, which holds DESIGN
+   §3.7's flows to the S rows, is the pattern.
+
+### 10.9 The owner's decisions
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
+| 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
+| 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
+| 5 | `ur search` was the encrypted search in DESIGN §16.10 and the web search in DESIGN-COMPUTE §15.1. Which? | "ur web-search" | `ur search` stays the search over one's own data, and `ur web-search` searches the web, as QD-1382 had it. DESIGN-COMPUTE.md says so since 2026-12-02. |
+| 6 | Where do the tests live? | Not asked. Decision 3 settles it | `server/sidecare2e`. No new repository. |
+| 7 | Which live legs hold up version 0? | "Only what ships" | 10.7's third gate. |
+| 8 | Does a test keep 10.5's map? | "Yes, it fails the check" | 10.8, item 9. A design that adds a use case then adds its row and its test in the same change. |
+| 9 | Is `ur proxy` in version 0? DESIGN §5.6 and §20.8 name it, and §4.7 cites the owner's `ur` command sketch for it (`cli/UI.md:39-41`), which is in no checkout (owner decision 265, QD-024). | "Not until its spec is in" | No command and no test unless the sketch is added. It then gets a test beside NET-7. |
+
+### 10.10 The tests
+
+Each test has an id, a title and the same parts. *Who* are the people and devices. The steps are theirs. *Holds* is
+what must be true, beside 10.3's checks, which every test runs. *Also* are the failures the design names for the same
+use case, each a case of the test. *Uses* names the surfaces it exercises. *In* says where the code goes, and *Builds
+on* what exists already. The persons repeat: **dana**, a solo developer; **sam**, on the Community plan; **acme**, a
+team of **ana**, **ben**, **cleo**, **dee**, **ed**, **fay**, **gil** and **hal**. A statement about "the app", a
+screen or a notice is checked through the sdk's calls and views, and one about a browser or a page through what is
+sent and received (10.1).
+
+#### START. Starting out: people, devices and recovery
+
+<a id="start-1"></a>
+
+##### START-1. A person starts on their phone
+
+*P0 · M2; the app at M8 · stack (hosted, island) · from F1, S1, UI-1, PLAN-team*
+
+A new person installs the app, names a network, and their phone becomes its first device, holding the only keys.
+
+**Who:** dana, with a new phone and no account.
+
+1. Dana creates an account in the app and names the network. The app opens the sdk's sidecar, unlocks it with the
+   phone's key store and enrolls the phone.
+2. The phone signs the network's genesis. The app shows the recovery code's 12 words once, and Dana confirms them.
+3. Burner's first run makes Dana's address. The app registers its push token.
+4. Dana kills the app, opens it offline, then online.
+
+**Holds**
+
+- The phone goes from unenrolled to online in one pass, and the reopened app finds the same identity, address and
+  mailbox with no second enrollment.
+- The token is admin-refused and lasts 7 days: `POST /auth/code-create` and every administering route answer it 403.
+- No key, recovery word or token appears in any server store, log or push payload.
+
+**Also:** The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
+request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
+
+*Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
+`GetApprovals.CreateRecoveryCode`, `GetMail`; services: api, connect, evs, gkm, dns, push.
+
+*In* `user_start_test.go`, `TestE2eUserStart1`. *Builds on* `TestScenarioS1CodeCreateOnT3`,
+`TestScenarioS1GenesisOnT3`, `TestE2eWorldRealKeys`.
+
+<a id="start-2"></a>
+
+##### START-2. Add a laptop by comparing numbers
+
+*P0 · M2; private names at M4, the app at M8 · stack (hosted, store) · from F1, F3, S3a*
+
+A person adds their second device, checks the same number on both screens, and both work in the same network.
+
+**Who:** dana, the phone from START-1 and a laptop running the released `ur`.
+
+1. `ur login` on the laptop signs in through the browser and prints the safety number.
+2. The phone's approvals list shows the waiting laptop and its number. Dana compares and approves.
+3. The laptop runs `ur status`, registers a presence key and an SSH key, makes a repo and writes a file. Dana later
+   removes the SSH key. The phone lists the repo and reads the file.
+4. Dana names the laptop, and the phone resolves its private name.
+
+**Holds**
+
+- Before approval the laptop reads no config, accepts no inbound stream and is in no group. After one signature it
+  reads the config and every repo its member holds.
+- A server-forged admission, KeyPackage or ReaderKey is refused, and so is a ReaderKey past its end or valid for over
+  7 days.
+- The login token is in no MCP result, environment or log.
+
+**Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
+as its own device and is refused. `self_admit` off: an admin's signature is needed too.
+
+*Uses* sdk: `GetApprovals`, `GetDevices`, `GetEvs`, `GetSidecarId`; CLI: `ur login`, `ur status`, `ur devices`,
+`ur keys add-presence`, `ur keys ls`, `ur keys rotate`, `ur keys add-ssh`, `ur keys rm`; services: api, connect, evs,
+gkm.
+
+*In* `user_start_test.go`, `TestE2eUserStart2`. *Builds on* S3a on T2 and T3, `TestE2eGkmConcurrencySecondDevice`.
+
+<a id="start-3"></a>
+
+##### START-3. A CI job joins with a key, works and disappears
+
+*P1 · M4 · stack (hosted, store); live (a CI provider) · from F1, F3, PLAN-team*
+
+An automation joins a network with a key, through a proxy that allows only HTTPS, does its job and leaves nothing
+behind.
+
+**Who:** ana (Admin of the team network acme); a container whose only way out is an HTTPS proxy.
+
+1. Ana makes a pre-approved, ephemeral, one-use auth key for `tag:ci` in the app, and an OAuth client that mints keys
+   of at most an hour.
+2. The container writes the key to a file only it can read and runs `ur connect --token-file <path> --ephemeral`.
+3. The job clones a repo, builds, pushes a result and listens on a socket the policy allows `tag:ci`.
+4. The job ends. A second job runs where only HTTPS passes, with no WebSocket.
+
+**Holds**
+
+- The key file is unlinked after enrollment. The runner signs its own admission with exactly its tags, reads by wrap,
+  never becomes a group leaf, and reaches only what `tag:ci` may.
+- An ended job is gone at once when it closes, and 30 to 36 minutes after it goes silent otherwise.
+- On HTTPS alone, files and records work, and sockets, mail and streams say why they don't.
+
+**Also:** The key is used past its count, or its creator loses the role: refused. `ur-authkey-` sits in the
+environment: `ur` refuses to enroll. A proxy that intercepts TLS shows in `ur status`.
+
+*Uses* sdk: `GetApprovals`; CLI: `ur connect --token-file`, `ur status`, `ur socket listen`; services: api, connect,
+evs, gkm, sockets; outside: an intercepting HTTPS proxy.
+
+*In* `user_start_test.go`, `TestE2eUserStart3`. *Builds on* DESIGN §18.9's rungs, `TestE2eControlPlaneConcurrency`.
+
+<a id="start-4"></a>
+
+##### START-4. A lost phone is cut off
+
+*P0 · M6; the app at M8, connections and calendars at M13 · stack (hosted, store) · from F9, S4a*
+
+A person whose phone is stolen removes it from their laptop and knows what it held.
+
+**Who:** dana, a laptop, and the stolen phone, which the test keeps running.
+
+1. On the laptop Dana picks the phone, sees what it held, and revokes it as lost.
+2. The stolen phone, offline then online, tries to read, push, listen, send mail, approve and reach the laptop.
+3. Dana writes new content. The app lists the connections to replace and the calendar app passwords to change.
+
+**Holds**
+
+- api, sockets and the edges refuse the phone at once, its connections close within 90 s, and its tokens lapse within
+  15 minutes.
+- The next generation is not wrapped to it: it reads nothing written afterwards, and its queued writes are refused.
+  Its listeners, publishes, forwards, DKIM selectors and push token end.
+- Each connection's token is revoked at its provider, and the app passwords its calendar links hold are listed.
+
+**Also:** The server withholds the group Remove: writers alarm at 24 h and stop at 72 h. The phone belongs to an Admin
+of a team: the removal needs k of n signatures.
+
+*Uses* sdk: `GetApprovals.PreviewRevokeDevice`, `GetApprovals.RevokeDevice`, `GetDevices`, `Connections`, `Calendar`;
+CLI: `ur devices revoke`; services: api, connect, evs, gkm, sockets, push, tlsedge.
+
+*In* `user_start_test.go`, `TestE2eUserStart4`. *Builds on* S4a, server's revocation suite,
+`TestE2eEvsFileModeCheckpointAfterReaderRemoval`.
+
+<a id="start-5"></a>
+
+##### START-5. Everything is lost, and the 12 words bring it back
+
+*P0 · M2; the app at M8 · stack (hosted, island) · from F1, UI-24*
+
+A person who lost every device gets their network, mail and files back, and a thief with the words does not.
+
+**Who:** dana with a new phone; later a thief who has the words while Dana still has a laptop.
+
+1. Dana signs in on the new phone, chooses Recover and types the 12 words.
+2. The 72-hour window passes on the world's clock. Dana reads the vault, the mailbox and the repos again, and revokes
+   the old devices.
+3. In the second case the thief starts a recovery. Dana's laptop shows it, Dana vetoes it and makes a new code for a
+   compromise.
+
+**Holds**
+
+- The recovered device checks the network's history back to its genesis before it writes anything, and stops with an
+  alarm on a forked log.
+- A network of one person recovers alone after the window. In a team the recovery key counts as one signature only
+  after it.
+- The vetoed recovery admits nothing. The new code works and the old one doesn't.
+
+**Also:** A mistyped word fails its checksum before any request. The words are read only from the terminal, never from
+arguments or the environment. A Community island recovers from an export and the words (HOME-6).
+
+*Uses* sdk: `GetApprovals.CreateRecoveryCode`, `GetApprovals.GetPending`, `AddEventListener`; CLI:
+`ur login --recover`, `ur keychain recovery-rotate`; services: api, connect, evs, gkm.
+
+*In* `user_start_test.go`, `TestE2eUserStart5`. *Builds on* gkm recovery in `TestE2eGkmConcurrency`, sidecart3's
+recovery snapshot.
+
+<a id="start-6"></a>
+
+##### START-6. Back after a month away
+
+*P1 · M3 · stack (hosted, store) · from F1, F3, F9*
+
+A laptop that was closed for a month opens, catches up without losing edits, and asks for an update when it needs one.
+
+**Who:** cleo's laptop in the team acme, closed for 30 days with unsent edits.
+
+1. Meanwhile members join, one leaves, keys rotate twice, the policy changes, and a feature the laptop's version
+   doesn't know is turned on.
+2. The laptop opens with its old version, then with a new one. Its clock is two hours wrong at first.
+3. While it waits the laptop locks itself after ten idle minutes, and Cleo opens it with `ur unlock`, changes the pass
+   and rotates the keychain's keys.
+
+**Holds**
+
+- The old version holds at the change it doesn't know, says an update is needed, and signs, seals and approves
+  nothing. The new one checks that change and carries on.
+- Each late key is judged at its own point in the log, the unsent edits are delivered once, and no alarm is raised.
+- The wrong clock is shown and fixed before anything is signed.
+- The new pass opens the keychain and the old one does not. A copy of it from before the rotation opens nothing sealed
+  since, and nothing else changed.
+
+**Also:** The laptop was removed while away: it learns so and keeps only what it had decrypted. Its state directory
+was restored on other hardware: `ur` asks for `--replace`.
+
+*Uses* sdk: `CheckClock`, `AddEventListener`, `GetEvs`, `GetState`; CLI: `ur status`, `ur lock`, `ur unlock`,
+`ur keychain pass`, `ur login --replace`, `ur keychain rotate`; services: api, connect, evs, gkm.
+
+*In* `user_start_test.go`, `TestE2eUserStart6`. *Builds on* FS-104's late wraps, DESIGN-COMPUTE §18's formats and
+predicates row.
+
+<a id="start-7"></a>
+
+##### START-7. Two networks on one laptop
+
+*P1 · M3; mail at M7, the app at M8, search at M10 · stack (hosted) · from F8, PLAN-record*
+
+A person keeps their own network and their employer's on one laptop, and nothing crosses.
+
+**Who:** cleo, in a network of their own and in acme, one `ur daemon`.
+
+1. A project folder's `.ur` file names acme. A harness there works through `ur mcp`. Another session runs in a folder
+   with no `.ur`.
+2. Cleo reads mail, files and search in each network in the app, then leaves acme.
+
+**Holds**
+
+- Tools default to the folder's network, and refuse with a question where it names none and two exist.
+- No key, label, address, repo name, search hit or record entry of one network appears in the other. Leaving acme ends
+  that access and leaves Cleo's own network whole.
+
+**Also:** The two networks use one repo name and one label: each is named with its network. The daemon restarts with
+one network revoked.
+
+*Uses* sdk: `NewSidecarRemote`, `GetMail`, `GetSearch`, `GetEvs`; CLI: `ur mcp`, `ur status`, `ur logout`; MCP:
+`evs_repos`, `search`; services: api, connect, evs, gkm.
+
+*In* `user_start_test.go`, `TestE2eUserStart7`. *Builds on* owner decision 23's rules.
+
+#### STORE. Files and git
+
+<a id="store-1"></a>
+
+##### STORE-1. Clone, commit, push, and the other device knows
+
+*P0 · M2; the app at M8 · stack (hosted, store, island) · from F2, S2, CO-8, PLAN-storage*
+
+A developer works in an encrypted repo with plain git, and their other device sees each push in seconds.
+
+**Who:** dana, a laptop with the oldest stock git the design supports and a desktop with the current one.
+
+1. Dana makes a git repo in the app, clones it with `git clone ur://ravenwood/notes` on both, commits and pushes.
+2. The desktop is told and pulls. Both commit. The second push is refused as not a fast-forward, and Dana merges and
+   pushes.
+3. Branches and tags are pushed and deleted. The phone opens the file in the app.
+4. evs restarts in the middle of a push, then Redis is lost, then eight clones push at once.
+
+**Holds**
+
+- The hint arrives within 2 s at the 99th percentile, and every acknowledged commit is reachable after every restart.
+  `git fsck` is clean on both.
+- New commits carry this sidecar as committer. A commit with another committer is refused unless it is a signed
+  import. A head signed by anyone outside the writers is refused.
+- Servers see token paths, padded sizes and sidecar ids: no name, message, author or content.
+
+**Also:** The network is cut mid-push and resumed. A witness sees another head than the device: the device alarms.
+
+*Uses* sdk: `GetEvs.CreateRepo`, `GetEvs.AddRepoChangeListener`, `GetEvs.ReadHead`, `Close`; CLI: `git-remote-ur`,
+`ur mount add`; services: evs, gkm, connect, api, push.
+
+*In* `user_store_test.go`, `TestE2eUserStore1`. *Builds on* `TestE2eEvsConcurrency`, `TestE2eEvsFileModeHintLatency`,
+evshost's `TestFs5OnT3`.
+
+<a id="store-2"></a>
+
+##### STORE-2. A shared folder, its history and an undo
+
+*P1 · M2; the app at M8, versioning off at M10 · stack (hosted, store) · from F2, PLAN-storage*
+
+Two machines keep a folder in step, and a person looks back at a file and brings an older version back.
+
+**Who:** dana, a laptop and a desktop, each with the folder mounted.
+
+1. `ur mount add ~/shared` on both. Each writes different files at once, then both write the same file.
+2. Dana turns versioning off for a scratch path. The app shows a file's history with each version's time and signer,
+   and Dana brings one back.
+3. `ur mount share` serves the folder to another machine on the LAN.
+
+**Holds**
+
+- Writes to different files all land. The same-file race ends in one version and a kept copy, never a lost write.
+- The replaced versions of a versionless path are gone from the store about a minute later, after every reader that
+  needed them.
+- Plaintext is served only on loopback. Any other listener is TLS or SSH, authenticated.
+
+**Also:** The disk fills on one machine. A writer's device is revoked between its write and the other's read.
+
+*Uses* sdk: `GetEvs.Write`, `GetEvs.History`, `GetEvs.ReadVersion`, `GetEvs.VerifiedSince`; CLI: `ur mount add`,
+`ur mount share`, `ur evs log`; MCP: `evs_write`, `evs_history`, `evs_delete`; services: evs, gkm.
+
+*In* `user_store_test.go`, `TestE2eUserStore2`. *Builds on* `TestE2eEvsFileModeAcknowledgedWritesAcrossWriterRestart`.
+
+<a id="store-3"></a>
+
+##### STORE-3. Bring a large repo over
+
+*P2 · M2 · stack (hosted) · from F2, PLAN-storage*
+
+A developer moves an existing repository, with large files, into encrypted storage.
+
+**Who:** dana, a repo of 40,000 commits with 6 GB of large files, a Pro network near its storage limit.
+
+1. `ur evs import` brings it over. It is interrupted twice and resumed.
+2. A second machine clones it and fetches one large file. The import then reaches the network's storage limit.
+3. Dana exports the repo back to plain git and compares it with the original.
+
+**Holds**
+
+- Imported commits keep their original committers under a signed import, and stock git agrees on every object.
+- Memory stays within the streaming bounds on the laptop, and in the browser's Worker when it uploads a file.
+- At the limit the app says storage is full, reading and deleting still work, and usage equals the ledger.
+
+**Also:** The connection drops in every phase: nothing already sent is sent again.
+
+*Uses* sdk: `GetEvs`; CLI: `ur evs import`, `ur evs export`, `ur evs lfs`, `ur evs rules`; services: evs, gkm, quota.
+
+*In* `user_store_test.go`, `TestE2eUserStore3`. *Builds on* the working-set tests of owner decisions 814 and 815.
+
+<a id="store-4"></a>
+
+##### STORE-4. Remove history and erase a secret
+
+*P1 · M10 · stack (hosted, store) · from F2, PLAN-storage*
+
+An admin previews and drops a folder's old history, and a person erases a file that held a secret.
+
+**Who:** ana (repo admin) and cleo (member) of acme, with clones on both.
+
+1. Ana previews a drop in the app, signs it, lets its waiting time pass on the world's clock, and cancels a second one
+   in time.
+2. Cleo's clone held the old versions. Ana erases one file outright.
+
+**Holds**
+
+- The preview lists exactly what goes and how much space returns. The cancel keeps everything, and any repo admin may
+  cancel.
+- After the drop the old versions open for nobody from the store, and clones mark them collected. An erasure destroys
+  the keys, and the app shows which devices still hold a copy.
+- An agent can preview through MCP and never drop.
+
+**Also:** A legal hold stands on the network: the drop waits. A writer pushes during the drop.
+
+*Uses* sdk: `GetEvs.DropHistoryPreview`, `GetEvs.DropHistory`, `GetEvs.CancelDrop`, `GetEvs.Drops`, `GetEvs.Erasures`;
+CLI: `ur history`, `ur evs log`; MCP: `evs_drop_preview`; services: evs, gkm, api.
+
+*In* `user_store_test.go`, `TestE2eUserStore4`. *Builds on* `TestE2eEvsConcurrency`'s drops and holds.
+
+<a id="store-5"></a>
+
+##### STORE-5. Twenty agents in one repo
+
+*P1 · M2; the app at M8 · stack (hosted, store) · from F2, PLAN-storage*
+
+Twenty agents work in one repo at once, each on its own branch, and land on main every minute without losing a commit.
+
+**Who:** dana (laptop, phone), twenty agents, each its own sidecar, in containers on three machines.
+
+1. Each agent clones the repo, pushes its own branch as it works, and merges into `main` about once a minute. Dana
+   follows three branches on the phone.
+2. One machine loses the network for a minute, another is killed, and evs restarts. Dana exports the repo to plain git
+   at the end.
+
+**Holds**
+
+- Every acknowledged commit is there, and each agent's push shows on the phone within the hint's bound.
+- Two merges that meet end as stock git's not a fast-forward, which the loser merges and pushes again. No branch waits
+  for another.
+- `git fsck` and the export's object ids agree on a second device, on hosted storage and on the NAS alike.
+
+**Also:** An agent pushes to another agent's own branch: refused. An agent is removed while it pushes. The NAS's disk
+fills.
+
+*Uses* sdk: `GetEvs.AddRepoChangeListener`; CLI: `git-remote-ur`, `ur evs export`; services: evs, gkm, connect,
+sockets.
+
+*In* `user_store_test.go`, `TestE2eUserStore5`. *Builds on* DESIGN §22.8's twenty-agent runs, `TestE2eEvsConcurrency`.
+
+#### HOME. Community: your devices hold your data
+
+<a id="home-1"></a>
+
+##### HOME-1. Everything on one device, and nothing on a server
+
+*P0 · M2; the record at M3, mail at M7, the app at M8 · stack (island) · from L1, F1, S1, UI-24, PLAN-storage, D816*
+
+A person on the free plan keeps files, git and records on their own laptop, and URnetwork's servers hold none of it.
+
+**Who:** sam, a Community network, one laptop and no other device.
+
+1. Sam creates the network, writes files, pushes a repo, runs a recorded harness session and receives mail.
+2. The network cable is unplugged: everything Sam made still opens.
+3. The test inspects api's database, Redis and the object stores.
+
+**Holds**
+
+- The servers hold no log, projection, EVS object or key of the network, only what lies outside EVS: the account, the
+  network, clients, balances, names.
+- The app and `ur storage status` say "On this device", with its size and the disk's room and no quota number.
+- The gates check only that both ends are the network's clients, and the laptop's own policy decides the rest.
+
+**Also:** A phone and a browser of the same account each hold an island of their own.
+
+*Uses* sdk: `Storage.Status`, `GetEvs`, `GetMail`; CLI: `ur storage status`, `ur status`; services: api, connect,
+sockets, mxedge.
+
+*In* `user_home_test.go`, `TestE2eUserHome1`. *Builds on* FS-127, FS-128.
+
+<a id="home-2"></a>
+
+##### HOME-2. Pair two devices and reach across
+
+*P1 · M5; mail at M7, phones at M8, remote harnesses at M14 · stack (island) · from L14, F7, UI-24, D816*
+
+A person pairs their laptop and phone so each reaches the other's services, though each keeps its own storage.
+
+**Who:** sam, a laptop and a phone, each with its own island.
+
+1. Sam opens Pair a device on both. Both show the same pairing number, and Sam confirms on each.
+2. The phone opens a service on the laptop, reads the mail the laptop receives, and, once remote harnesses land, talks
+   to the laptop's agent.
+3. Sam unpairs from the phone.
+
+**Holds**
+
+- Neither device gains the other's storage. Each side admits the other for reach alone, under its own policy, and api
+  keeps no row of the pairing.
+- An unpaired device of the network may only ask for listeners. After unpairing both directions end.
+
+**Also:** The numbers differ, the five-minute window passes, or one side says no: nothing is admitted. A browser is
+not offered pairing.
+
+*Uses* sdk: `Storage.Pairings` (Candidates, Start, Confirm, List, Unpair), `GetMail.GetMailPlace`, `Listeners`,
+`RemoteHarnesses`; CLI: `ur pair add`; services: sockets, connect, api.
+
+*In* `user_home_test.go`, `TestE2eUserHome2`. *Builds on* FS-148.
+
+<a id="home-3"></a>
+
+##### HOME-3. The computer that stays on holds it all
+
+*P0 · M5; phones at M8 · stack (store) · from L2, L3, L15, F14, S14, UI-24, D816*
+
+A person makes their always-on computer the store for every device, and keeps working while it is away.
+
+**Who:** sam, a NAS-class computer running `ur daemon`, a laptop and a phone.
+
+1. Sam designates the NAS as store indexer in the app. The laptop and phone each show the bar, find the store, compare
+   the safety number and move over.
+2. The laptop writes, the sleeping phone is woken and reads, relayed and then on a direct path.
+3. The NAS is unplugged. The laptop and phone each edit the same file and others. The NAS returns.
+4. A new tablet is added while the NAS is on.
+
+**Holds**
+
+- Devices find the store only by asking sockets who listens on `evs/store`. api keeps no row of the holder and mints
+  no storage token for the network.
+- While the NAS is away the app shows "2 changes waiting for nas" and never the migration bar. What isn't cached says
+  "On nas, offline".
+- Queued writes arrive in order and once. The same-file edits settle as they would online.
+- The wake is content-free, and the relays carry only sealed frames.
+
+**Also:** The NAS answers with an older or forked head: both devices refuse it and alarm. The NAS's disk fills. Two
+devices claim to hold the store: only the one the signed config names is used.
+
+*Uses* sdk: `Storage.SetStoreIndexer`, `Storage.Migrations`, `Storage.Status`, `GetSockets`; CLI: `ur storage status`,
+`ur indexer add`; services: sockets, connect, api, push.
+
+*In* `user_home_test.go`, `TestE2eUserHome3`. *Builds on* FS-129, FS-130, FS-140, FS-149.
+
+<a id="home-4"></a>
+
+##### HOME-4. Move a store through the wizard, clashes and all
+
+*P0 · M5; phones and the extension at M8, ur.io at M13a · stack (store, hosted) · from L5, L11, UI-24, D816*
+
+A person moves their data between devices or into the plan's storage, resolves what collides, and loses nothing.
+
+**Who:** sam, a phone's island and a NAS's store that share repo names, settings, addresses and a mailbox.
+
+1. The bar opens the wizard. Sam picks what moves, resolves each clash (keep both, merge, skip), reviews the settings
+   to sign and starts.
+2. The app is killed, the network drops, the NAS restarts, and Sam resumes each time from another device.
+3. Sam later moves the store to another computer, then stops holding storage there.
+
+**Holds**
+
+- The source is freed only after the destination checks every object. A skipped repo keeps the bar, in quieter words.
+- Each clash kind ends as chosen: a kept-both copy is named for its device, mailboxes and records merge in time order,
+  settings are signed by someone who may write them.
+- The bar, the wizard and the sync line read the same from the sdk's views on every device of Sam's, and from the page
+  Worker's.
+
+**Also:** The destination runs out of room half-way. A repo changes at the source during the move.
+
+*Uses* sdk: `Storage.Migrations` (List, Start, Resolve, Pause, Resume), `Storage.SetStoreIndexer`; CLI:
+`ur storage migrate`, `ur storage status`; services: sockets, connect, evs, gkm, api.
+
+*In* `user_home_test.go`, `TestE2eUserHome4`. *Builds on* FS-132, FS-133, FS-134, FS-141.
+
+<a id="home-5"></a>
+
+##### HOME-5. Caps, caches and full disks
+
+*P1 · M5 · stack (store, island) · from L4, D816*
+
+A person limits what a device keeps, and a full disk never costs them data.
+
+**Who:** sam, a phone with its default 2 GiB cache, a NAS with a cap, a laptop with no cap.
+
+1. Sam sets a cap on the NAS and fills it, pins a repo to stay offline on the phone, and fills the phone's cache.
+
+**Holds**
+
+- At a cap, changes that add files, mail or history are refused until there is room, while reading, deleting and
+  settings still work. The app says "Storage full on nas".
+- The phone's cache drops what was used longest ago, only once it is synced and never what is pinned or waiting.
+- A disk that fills under the store loses no acknowledged write.
+
+**Also:** Mail arrives while the store is full: senders retry, and nothing is accepted and lost.
+
+*Uses* sdk: `Storage.SetCap`, `Storage.SetCacheCap`, `Storage.Status`; CLI: `ur storage cap`, `ur storage cache`;
+services: sockets, connect, mxedge.
+
+*In* `user_home_test.go`, `TestE2eUserHome5`. *Builds on* FS-131.
+
+<a id="home-6"></a>
+
+##### HOME-6. Export to a disk, lose everything, restore
+
+*P1 · M5 · stack (store, island) · from L9, D816*
+
+A person copies their sealed store to a USB disk and brings it back on a new machine.
+
+**Who:** sam, a NAS holding the store, a USB disk, then a new laptop and the 12 words.
+
+1. Sam exports from the app to the disk, interrupts it and resumes.
+2. The NAS and every device are destroyed. Sam recovers on the new laptop and imports the export through the wizard.
+
+**Holds**
+
+- The export is sealed: without the network's keys it opens for nobody, and its manifest shows any altered, missing or
+  added file.
+- Everything exported is back, kept-both copies are named for the export's date, and the export itself is unchanged.
+
+**Also:** The disk is smaller than the store. The export is from another network. A device exports through a holder it
+does not run on.
+
+*Uses* sdk: `Storage.Export`, `Storage.Import`, `Storage.Migrations`; CLI: `ur storage export`, `ur storage import`;
+services: api, connect, sockets.
+
+*In* `user_home_test.go`, `TestE2eUserHome6`. *Builds on* FS-138.
+
+<a id="home-7"></a>
+
+##### HOME-7. Upgrade, and the data moves to the plan
+
+*P1 · M8 · stack (store to hosted) · from L6, UI-24, UI-14, D816*
+
+A person upgrades to Pro, and then to a team, and their devices' data moves into hosted storage.
+
+**Who:** sam, a NAS's store of 41 GB and a phone's island.
+
+1. Sam buys Pro in the app. The bar reads "Your Pro storage is ready: move 41 GB from nas". Sam moves the NAS's store,
+   then the phone's.
+2. Later Sam creates a team, which upgrades the plan.
+
+**Holds**
+
+- The first store moved brings its devices, people and rules, and the hosted network takes its log as its own. The
+  second store's settings are a clash.
+- Each device uses its old store until its move is done, then switches by itself. From then on the gates refuse what
+  the policy denies.
+
+**Also:** The store purchase is refunded during the move. The move runs out of hosted room.
+
+*Uses* sdk: `Storage.Migrations`, `Storage.Status`; services: api, evs, gkm, connect, sockets, quota; outside:
+FakeStores.
+
+*In* `user_home_test.go`, `TestE2eUserHome7`. *Builds on* FS-135, FS-132.
+
+<a id="home-8"></a>
+
+##### HOME-8. Downgrade by choice, and by a failed card
+
+*P1 · M8 · stack (hosted to store) · from L7, D816*
+
+A person who cancels, and a person whose card fails, each get warnings and time to move their data, and mail keeps
+coming for the second.
+
+**Who:** sam on Pro, who cancels. acme, a Team whose payment fails.
+
+1. Sam cancels: hosted storage is read-only for 30 days, with notices 7 days and 1 day before the end. Sam moves the
+   data to a NAS.
+2. Acme's card fails: 90 days, with notices 30 days, 7 days and 1 day before. Mail keeps arriving. Ana pays on day 60.
+
+**Holds**
+
+- The copy on each bar is its case's own words. Hosted copies are deleted at the end and not before.
+- In a lapse evs still takes mail deposits, up to what the network had. In a chosen downgrade it takes none.
+- The payment restores everything, with the mail that came meanwhile, and the tier's quotas.
+
+**Also:** A site loss during the grace: the grace goes on while devices re-seed. A payment arrives after the store
+moved down: the log is adopted back.
+
+*Uses* sdk: `Storage.Migrations`, `Storage.Status`, `GetMail`; services: api, evs, gkm, quota, mxedge, taskworker;
+outside: FakeStores.
+
+*In* `user_home_test.go`, `TestE2eUserHome8`. *Builds on* FS-136, FS-51, `TestE2eQuotaDowngradeAndRenewal`.
+
+<a id="home-9"></a>
+
+##### HOME-9. Community mail through one receiver
+
+*P1 · M7; phones at M8, sends at M9 · stack (island, store) · from L8, L16, F6, S7, UI-24, D816*
+
+A person without hosted storage receives mail on one computer and reads and sends it from a paired phone.
+
+**Who:** sam, a laptop that receives, a paired phone, an internet sender, a sender on another URnetwork network.
+
+1. Mail arrives while the laptop is on. The phone reads, searches and answers it live, and makes a burner from its
+   password manager sheet.
+2. The laptop sleeps. Mail is sent again. The phone shows what it kept and keeps a draft unsent.
+3. The laptop wakes. Sam later designates a store indexer, which becomes the receiver.
+
+**Holds**
+
+- With the laptop asleep the edge holds nothing and the senders' own retries deliver the mail once it wakes, each
+  message once.
+- A second device's attempt to listen for mail is refused while the first holds it. An unpaired phone says "Mail is on
+  sam-laptop" and offers pairing.
+- A deposit from another of sam's sidecars waits for the holder. Mail from another URnetwork network arrives as
+  internet mail.
+
+**Also:** The receiver moves with the mail. Two devices register at once: one wins, the other says why, and
+`ur socket listeners` names the winner on both. The phone sends while the receiver is off: the draft waits.
+
+*Uses* sdk: `GetMail.SetReceiverEnabled`, `GetMail.GetMailPlace`, `GetMail.Send`, `Storage.Pairings`; CLI:
+`ur socket listeners`; services: mxedge, sockets, connect, smtpedge, push; outside: a retrying MTA.
+
+*In* `user_home_test.go`, `TestE2eUserHome9`. *Builds on* FS-137, FS-148,
+`TestE2eMailOfflineWakeAndBurnerReadAfterRestart`.
+
+<a id="home-10"></a>
+
+##### HOME-10. The policy holds with no server to enforce it
+
+*P1 · M5 · stack (store, island) · from L10, D816*
+
+On the free plan a person's rules hold because their own devices enforce them.
+
+**Who:** sam, a NAS holding the store, a laptop, a guest's phone with a narrow role, a revoked tablet.
+
+1. Sam writes a policy that narrows the guest, then narrows it more while the guest is connected, then revokes the
+   tablet.
+
+**Holds**
+
+- Every refusal comes from the devices and the holder, while the server's gates pass each client of the network.
+- The revoked tablet is cut off at once through api's client removal. A narrowing reaches a sleeping phone's
+  forwarding at the app's next run, as the trust page says.
+
+**Also:** A modified client ignores its own policy: the holder and every other device still refuse it.
+
+*Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`; services: sockets, connect, api.
+
+*In* `user_home_test.go`, `TestE2eUserHome10`. *Builds on* FS-139, FS-140, FS-146.
+
+<a id="home-11"></a>
+
+##### HOME-11. A phone's data comes back from its own backup
+
+*P2 · M8 · stack (island) · from L13, UI-24, D816*
+
+A person restores a new phone from its ordinary iCloud or Google backup, and their island comes with it.
+
+**Who:** sam, a phone whose island is in its OS backup, a new phone.
+
+1. With the switch on, the old phone's files are copied as its backup service would copy them. A new phone starts from
+   the copy, once with its keys returned by recovery or the keychain's backup and once without.
+2. The same with the switch off.
+
+**Holds**
+
+- The backup holds sealed objects only. With the keys the island opens. Without them the app says so and points to
+  recovery.
+- With the switch off the backup holds no island.
+
+**Also:** The old phone stays on: both are then one device too many, and the app says which to remove. The backup is
+older than a key change.
+
+*Uses* sdk: `Storage.SetBackup`, `Storage.SetFolders`, `GetApprovals.CreateRecoveryCode`; services: api, connect;
+outside: a copier that follows each backup service's rules.
+
+*In* `user_home_test.go`, `TestE2eUserHome11`. *Builds on* FS-147.
+
+#### TEAM. Teams: people, roles, rules and removal
+
+<a id="team-1"></a>
+
+##### TEAM-1. Create a team and invite the first people
+
+*P0 · M6; the app at M8 · stack (hosted) · from F1, F3, S3b, UI-3, UI-14, PLAN-team*
+
+A person turns their network into a team, invites two people by email with roles, and each joins from their own
+device.
+
+**Who:** ana, then ben (Admin) and cleo (Member), each with a new phone.
+
+1. Ana creates the team in the app, which upgrades the plan, and invites Ben and Cleo by email.
+2. Each opens the link, signs in, and their device joins. An admin's device admits each.
+3. Cleo's phone finds the team's shared repo and directory. Ben changes Cleo's role.
+
+**Holds**
+
+- The link's secret fragment reaches no server. The joining device checks the network's genesis from it, and a swapped
+  genesis is refused.
+- Each member's first device carries their own consent, so no admin reads their vault or mailbox.
+- The team has three seats for one seat's price, and the members table, the signed roles and the server's roles agree.
+
+**Also:** A forwarded link opened by another email, a link used twice, one past its end. A removed member invited
+again gets a new membership, and their old token and keys stay dead.
+
+*Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
+FakeStores, a mail catcher for invites.
+
+*In* `user_team_test.go`, `TestE2eUserTeam1`. *Builds on* `TestE2eWorldTeamNetwork`, S3b on T3.
+
+<a id="team-2"></a>
+
+##### TEAM-2. Sign in through the company's identity provider
+
+*P1 · M6; connections at M13b · stack (hosted); live (Okta or Entra test tenants) · from F9, S4b, UI-3, PLAN-team*
+
+An IT team connects its own identity provider: new people wait for an admin, and a leaver loses access at once.
+
+**Who:** ana (Owner), an OIDC provider with SCIM, dee (new), ed (leaver).
+
+1. Ana connects the provider, requires sign-in, sets the SCIM token and maps two groups to roles.
+2. Dee signs in and waits. An admin admits the new device. The provider moves Dee to another group, then deletes Ed.
+
+**Holds**
+
+- The identity is the provider's subject, never the email, and the provider signs people into this network alone.
+- A group change changes the signed role. Ed's tokens, clients, listeners and reads end, Ed's devices are told, and
+  the tokens of Ed's connections are revoked at their providers.
+- Without SCIM, a disabled person is cut off at the reauthentication deadline of 7 days.
+
+**Also:** The SCIM bearer is replaced: the old one is refused at once. A login that tries to link by email alone is
+refused.
+
+*Uses* sdk: `GetApprovals`, `GetDirectory`; CLI: `ur admin directory`; services: api, evs, gkm; outside:
+FakeOauthIssuer, a SCIM client.
+
+*In* `user_team_test.go`, `TestE2eUserTeam2`. *Builds on* S4b's member revocation suite.
+
+<a id="team-3"></a>
+
+##### TEAM-3. Bring in devices by QR, MDM and keys
+
+*P1 · M6; the app at M8, an enclave at M14 · stack (hosted) · from UI-3, F1, PLAN-team*
+
+An admin adopts laptops, phones and servers in bulk, each with a role and an address from its role's range.
+
+**Who:** ben (Admin), a phone, two managed laptops, a server, an enclave.
+
+1. Ben makes a QR code, an MDM profile and an auth key, each with a role. Each device enrolls with what it reads from
+   one of them. Ben approves the waiting devices one by one, and then all at once.
+2. The enclave joins under its sponsor.
+
+**Holds**
+
+- Each device's address comes from its first role's range. A role's range that fills says so, and the services' /24 is
+  never given out.
+- A pre-approved key admits only while its creator's role still holds the keys permission.
+- Refused devices get nothing, and every way in ends with an admin device's signature.
+
+**Also:** The MDM profile is copied to an unmanaged laptop. A key is shown once and never again.
+
+*Uses* sdk: `GetApprovals`, `EnrollWithDevice`, `Enclaves`; CLI: `ur connect --token`, `ur tun ip`,
+`ur admin delegations`; services: api, connect, evs, dns.
+
+*In* `user_team_test.go`, `TestE2eUserTeam3`. *Builds on* `TestE2eControlPlaneConcurrency`.
+
+<a id="team-4"></a>
+
+##### TEAM-4. Rules that two admins sign, and take effect on live connections
+
+*P0 · M6; mail at M7, the app at M8 · stack (hosted) · from F7, S8, UI-3, PLAN-team*
+
+A team writes who may reach what, checks the rule before saving, and a narrowed rule ends connections in seconds.
+
+**Who:** ana, ben, fay (all Admins, so two signatures are needed), cleo with open connections.
+
+1. Ben asks the app "can contractors reach build1's port 22?" and reads the rule named. Ben drafts a change, and Ana
+   adds the second signature.
+2. The change narrows Cleo, who holds a socket, a forward, a publish and an open mailbox at that moment.
+
+**Holds**
+
+- One signature changes nothing. The second makes it one step in the log, and devices and gates act on that step.
+- The check's answer equals what the devices do, for every subject and port of the fixture.
+- Cleo's denied flows end, the allowed ones don't blink, and a device acts on a grant within 5 s of it.
+- The server sees ids and no rule text, name, tag or group.
+
+**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count.
+
+*Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`, `ur acl log`, `ur admin`,
+`ur admin scopes`, `ur admin versioning`; MCP: `acl_check`, `acl_grants`; services: api, evs, sockets, tlsedge,
+connect.
+
+*In* `user_team_test.go`, `TestE2eUserTeam4`. *Builds on* `TestE2eGrantLag`, `TestE2eItBridgeRouteGrants`,
+`TestE2eControlPlaneConcurrency`.
+
+<a id="team-5"></a>
+
+##### TEAM-5. Share a repo with a teammate, then remove them
+
+*P0 · M6 · stack (hosted) · from F3, F9, S3b, S4b*
+
+A repo's owner gives a teammate access, they read the history and work in it, and their removal closes it.
+
+**Who:** ana (repo admin), cleo (two phones, a laptop and an agent), ben.
+
+1. Ana grants Cleo read and write in the app. Cleo's devices read the whole history. Cleo's agent reads by a wrap.
+2. Cleo adds a tablet later. Ana removes Cleo from the repo, then from the team.
+
+**Holds**
+
+- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet joins through the
+  next online writer.
+- After removal no new write is readable by any of Cleo's devices or agents. Writers hold until a new generation
+  stands, and the first write to each file is a full checkpoint.
+- Cleo keeps what was already decrypted, and the app says so.
+
+**Also:** The server withholds a Welcome, replays an old KeyPackage or splits the group: refused or alarmed. Cleo's
+agents sponsored by the team stay, reassigned.
+
+*Uses* sdk: `GetEvs`, `GetApprovals`, `GetDirectory`; CLI: `ur evs rekey`, `ur devices revoke`; MCP: `team_members`,
+`team_agents`; services: api, gkm, evs, connect.
+
+*In* `user_team_test.go`, `TestE2eUserTeam5`. *Builds on* S3b, S4b, `TestE2eGkmConcurrency`,
+`TestE2eGkmConcurrencyReform`.
+
+<a id="team-6"></a>
+
+##### TEAM-6. Find a teammate's agent, ask for access, get it
+
+*P1 · M6; search at M10 · stack (hosted) · from F13, S13, PLAN-record*
+
+An agent finds that a teammate's agent is on the same task, asks to read its repo and to reach its worker, and people
+decide.
+
+**Who:** ana with a run in a private repo, ben with an agent in a harness, the repo admin's phone.
+
+1. Ana's run is announced. Ben's agent lists active runs, then searches for agents on the task.
+2. Ben's agent requests read on the private repo. The admin's phone is woken, and the person approves. Ben's devices
+   read it.
+3. Ben's agent asks to reach Ana's worker. Ana approves, and the agent dials the announced port once.
+4. A second request is denied with a note. Ana opts out, then leaves the team.
+
+**Holds**
+
+- Ben's agent sees stubs: no title, no prose, and its run stays untainted. A private repo shows only its id.
+- The request needs a harness endorsement in a clean run and a device or presence key in a tainted one.
+- The grant is checked at its place in the log, the worker approval is spent once, and only the announced ports
+  answer.
+- Opting out stops announcements, and removal masks them at once.
+
+**Also:** A forged announcement under another writer's path is ignored with an alarm. A revoked announcement leaves no
+readable copy of its name.
+
+*Uses* sdk: `GetDirectory` (List, Get, GetRepoId, SetRuns, SetWorker, AnnounceRepo, RevokeRepo, Request, GetRequests),
+`GetApprovals`, `GetSearch`, `SetPushToken`; CLI: `ur directory`, `ur directory runs`, `ur directory worker`,
+`ur approve`; MCP: `directory_list`, `directory_request`, `directory_requests`, `search_agents`, `approval_status`;
+services: evs, gkm, api, push, sockets.
+
+*In* `user_team_test.go`, `TestE2eUserTeam6`. *Builds on* S13 on T2 and T3, FS-84 to FS-88, FS-99.
+
+<a id="team-7"></a>
+
+##### TEAM-7. The team's own domain
+
+*P1 · M6 to M9 · stack (hosted); live (a test domain) · from F4, F6, UI-3, PLAN-dns*
+
+A team verifies its domain and uses it for mail addresses, web names and sign-in.
+
+**Who:** ana, a domain the test controls, an internet sender and a web visitor.
+
+1. Ana adds the domain, sets the records the app shows, and waits for it to verify.
+2. Mail arrives at cleo@ the domain. A visitor opens an app published on it. People sign in with that domain's
+   addresses.
+3. Ana removes the records, and the daily check fails for 7 days.
+
+**Holds**
+
+- One network holds a domain at a time. A custom host goes live only after its CAA and route checks pass on every
+  edge.
+- The certificate's key is on the publishing device. The mail's TLS ends on the team's receiver.
+- After the failed days the domain is dropped, its names stop, and the app says what stopped.
+
+**Also:** Another network tries to claim the same domain. The registrar's records point elsewhere half-way.
+
+*Uses* sdk: `GetMail`, `GetApprovals`; CLI: `ur bridge public-tls`; MCP: `dns_records`, `dns_set`; services: api, dns,
+dnsedge, certs, tlsedge, mxedge; outside: Pebble, a delegated test zone.
+
+*In* `user_team_test.go`, `TestE2eUserTeam7`. *Builds on* `TestE2eDnsCertsConcurrency`.
+
+<a id="team-8"></a>
+
+##### TEAM-8. What happened, for the auditor
+
+*P1 · M6 · stack (hosted); live (a SIEM sink) · from PLAN-record, PLAN-team*
+
+An auditor sees every admin action and approval, exports it to the company's log system, and proves a record wasn't
+changed.
+
+**Who:** gil (Auditor), ana, ben's recorded runs.
+
+1. Ana and Ben change roles, rules, keys, domains and billing, approve agents' actions and revoke a device.
+2. Gil reads the admin log and the team record in the app, sets up the signed webhook, and verifies the chain.
+3. Ana sets with `ur admin settings` which work must be recorded, and Ben's next run is recorded accordingly.
+
+**Holds**
+
+- Every action appears once, in order, with who signed it, and no client IP. A changed, missing or reordered event
+  breaks the chain where it happened.
+- Gil reads settings, clients and the audit, and no member's session contents. A member's shared session leaves a
+  receipt when Gil opens it.
+- The webhook's signature verifies, and deliveries retry for 24 h.
+- Each new way in (a key, a provider, a domain, a delegation, an admin change) mails Owners and Admins one security
+  notice that names the network.
+
+**Also:** The sink is down for a day. Gil's role is removed during an export.
+
+*Uses* sdk: `GetApprovals`, `GetDirectory`; CLI: `ur admin`, `ur admin settings`, `ur record attest`; MCP:
+`record_query`; services: api, evs, taskworker; outside: a webhook sink.
+
+*In* `user_team_test.go`, `TestE2eUserTeam8`. *Builds on* RECORD.md section 9, DESIGN §7.11.
+
+<a id="team-9"></a>
+
+##### TEAM-9. Hand a team on, or close it
+
+*P2 · M6; the compute balance at M12a, enclaves at M14 · stack (hosted) · from F9, PLAN-team*
+
+The last Owner leaves safely, and a closed team leaves nothing running.
+
+**Who:** ana (last Owner), ben, agents and enclaves ana sponsors.
+
+1. Ana tries to delete the account: refused, naming the team. Ana makes Ben Owner and leaves. Later Ben deletes the
+   team.
+
+**Holds**
+
+- The refusal deletes nothing. After the hand-over Ben's devices administer, and Ana's hold nothing.
+- At deletion publishes, mail, listeners, certificates, schedules and enclaves end, unspent card credit is refunded
+  within its window, and hosted data is deleted on its clock.
+
+**Also:** A co-Owner's device is offline through the hand-over. A store subscription still bills: the app says what to
+cancel.
+
+*Uses* sdk: `GetApprovals`, `Compute`, `Enclaves`; services: api, evs, gkm, compute, tlsedge, mxedge, taskworker;
+outside: FakeStores.
+
+*In* `user_team_test.go`, `TestE2eUserTeam9`. *Builds on* owner decision 329,
+`TestClosureRefundsWithinNinetyDaysAndForfeitsTheRest`.
+
+#### WEB. Publishing, sockets and links
+
+<a id="web-1"></a>
+
+##### WEB-1. Put a local app on the web, for my people
+
+*P0 · M5 · stack (hosted, store); live (a real ACME issuer) · from F4, S5, PLAN-tls*
+
+A person publishes a local app at its own name with a certificate whose key never leaves their machine, open to their
+network's people.
+
+**Who:** dana (laptop running an app on port 3000), cleo (member, at a browser), a stranger.
+
+1. `ur bridge public-tls app:3000` asks for approval. Dana approves on the phone.
+2. Cleo opens the name, signs in and uses the app, with a WebSocket and a large download. The stranger is sent to
+   sign-in and no further.
+3. Dana changes the audience to members' devices, then to a signed link, then to public, and unpublishes.
+4. The same on port 8883 for a raw protocol behind a client certificate.
+
+**Holds**
+
+- The certificate's key is only on the laptop. tlsedge's two byte streams are identical, and it holds no key for the
+  name.
+- Each audience admits exactly who it says. Requests to another host of the same certificate get 421, and cross-site
+  requests arrive anonymous.
+- A Community publish needs a verified account and ends within 7 days. Agent control pages are refused.
+- After unpublish the name stops answering, and the record holds who visited by receipt.
+
+**Also:** The laptop sleeps and wakes. The certificate renews mid-session. The edge host restarts. A second listener
+of the name joins and drains. A certificate the laptop never ordered shows in the CT log: the laptop alarms.
+
+*Uses* sdk: `GetApprovals`, `SignEdgeLogin`, `GetSockets`; CLI: `ur bridge public-tls`; MCP: `tls_publish`,
+`tls_unpublish`; services: tlsedge, sockets, certs, dns, dnsedge, lb, api; outside: Pebble, a CT log.
+
+*In* `user_web_test.go`, `TestE2eUserWeb1`. *Builds on* `TestE2eNativeCliPublicTlsColdFirstPublish`,
+`TestE2eNativeCliPublicTlsWarmBridge`, S5.
+
+<a id="web-2"></a>
+
+##### WEB-2. One switch: anyone signed in with URnetwork
+
+*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, PLAN-tls*
+
+A person shares an app they made with one switch: visitors sign in with URnetwork, the app learns who they are, and
+visitors can pay for their own traffic.
+
+**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, a stranger.
+
+1. Dana turns the switch on, marks `/admin` invited, `/` optional and `/health` public, and has visitors pay.
+2. Vic opens the link, signs in, accepts the charge and uses the app. Wes refuses the charge. The stranger opens
+   `/health` and `/admin`.
+3. Vic closes the page, then opens Account › Connected apps and revokes it.
+
+**Holds**
+
+- The app receives plain HTTP with a token of at most 5 minutes naming Vic's account, network, network name and the
+  client that signed in, and it verifies against the published keys.
+- A visitor's own `Authorization` and `Ur-` headers never reach the app, except on public routes where they pass
+  unchanged.
+- Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
+  the page closes. Wes sees the top-up page.
+- After the revoke the session ends and the grant is gone.
+
+**Also:** Vic's address changes: the charge binding ends. Two visitors share one address. The route table changes
+while sessions are open.
+
+*Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
+
+*In* `user_web_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
+
+<a id="web-3"></a>
+
+##### WEB-3. A blog served from several machines
+
+*P0 · M5 · stack (hosted) · from F2, F4, S2, S5, PLAN-sockets*
+
+A writer runs a site on several small servers behind one name, articles live in encrypted storage, and a change shows
+at once.
+
+**Who:** three servers at two sites, a writer's laptop, twenty visitors.
+
+1. Each server listens under one name, reads articles from evs and keeps a cache that a change hint clears.
+2. The writer publishes and edits while visitors read. Servers join, drain and crash. An evs host and an edge restart.
+
+**Holds**
+
+- Every visitor sees an edit within the hint's bound, and no page that was never published.
+- New streams spread by weight and load, a draining server finishes what it has, and a crash costs only its own
+  streams.
+- The transfer balance is debited for exactly the bytes carried.
+
+**Also:** One server's clock is wrong. One holds a stale cache when its lease lapses.
+
+*Uses* sdk: `GetSockets` (Listen, Accept, GetGrantExpiresMillis), `GetEvs.AddRepoChangeListener`; CLI:
+`ur socket listen`, `ur socket drain`; services: sockets, tlsedge, evs, connect, quota.
+
+*In* `user_web_test.go`, `TestE2eUserWeb3`. *Builds on* `TestE2eBlogger`,
+`TestE2eBloggerChangeAfterTheReadersOwnRead`.
+
+<a id="web-4"></a>
+
+##### WEB-4. Agents meet on a name instead of a port
+
+*P1 · M4 · stack (hosted, store) · from PLAN-sockets*
+
+Services and agents listen on names, dial each other across machines, and each dial reaches one ready listener.
+
+**Who:** four workers in two networks' machines, an orchestrator agent through MCP, a desktop.
+
+1. Workers listen on `jobs`, with weights. The orchestrator dials a hundred times. One worker drains, one is killed,
+   one is refused by policy.
+2. The agent lists sockets through MCP and opens a listener that needs approval.
+
+**Holds**
+
+- Each dial reaches one live listener that admits it, ready ones first, in proportion to weight and load.
+- The socket's name is blinded at the servers, except the platform names the design lists. A dial the policy denies
+  never learns whether a listener exists.
+- An expired listen grant ends the listener.
+
+**Also:** Redis is lost and returns: listeners re-register and no stream drops.
+
+*Uses* sdk: `GetSockets.Dial`, `GetSockets.Listen`, `GetSockets.ListenExpires`, `GetApprovals`; CLI: `ur socket ls`,
+`ur socket listen`, `ur socket dial`; MCP: `socket_list`, `socket_listen`, `socket_status`, `socket_unlisten`;
+services: sockets, connect, api.
+
+*In* `user_web_test.go`, `TestE2eUserWeb4`. *Builds on* `TestE2eControlPlaneConcurrency`, sockets' conformance.
+
+<a id="web-5"></a>
+
+##### WEB-5. A file by link, opened a set number of times
+
+*P1 · M2 · stack (hosted, store, island) · from PLAN-sockets, PLAN-storage*
+
+A person sends a file to a device of their network by a link that works once.
+
+**Who:** dana (laptop), cleo (another machine of the network), a stranger with the link.
+
+1. `ur share add report.pdf` prints a link. Cleo runs `ur share get`, then tries again. Dana then shares with a count
+   of 3 and an end in a day.
+
+**Holds**
+
+- The file arrives whole and checked. A second use of a one-use link is refused, a count of 3 allows exactly three
+  even when two race, and the end ends it.
+- The link's secret is in its fragment and reaches no server. A stranger outside the network cannot dial it.
+- The bytes count once toward the transfer balance.
+
+**Also:** The transfer is cut half-way and retried. The sharer's machine sleeps. `ur share rm` ends it early.
+
+*Uses* sdk: `GetSockets`; CLI: `ur share add`, `ur share get`, `ur share rm`; services: sockets, connect, quota.
+
+*In* `user_web_test.go`, `TestE2eUserWeb5`. *Builds on* DESIGN §9.9's share, D-SOCK-16.
+
+<a id="web-6"></a>
+
+##### WEB-6. Names in the network's own zone
+
+*P1 · M5 · stack (hosted); live (a test domain) · from PLAN-dns*
+
+A person, or an agent with approval, sets DNS records under their network's name, signed and answered by the world's
+resolvers.
+
+**Who:** dana, an agent through MCP, an outside resolver that validates DNSSEC.
+
+1. Dana sets A, MX, TXT and SRV records in the app. An agent asks to set one more, and Dana approves.
+2. A certificate is issued through the DNS challenge. The zone is edited by two devices at once. A dns edge restarts.
+
+**Holds**
+
+- Answers validate, serials never go back, and the negative answers reveal no name that exists.
+- The agent's change waits for a person, is made once, and the record names it.
+- The record count stops at the tier's limit with a plain refusal, and the names the product makes itself never count.
+
+**Also:** A name is released and reclaimed. A suspended host stops answering and comes back. The zone answers an MX
+nobody set: the desktop's zone watch alarms.
+
+*Uses* sdk: `GetApprovals`; MCP: `dns_records`, `dns_set`, `dns_delete`; services: dns, dnsedge, certs, api,
+taskworker; outside: Pebble, a validating resolver.
+
+*In* `user_web_test.go`, `TestE2eUserWeb6`. *Builds on* `TestE2eDnsCertsConcurrency`.
+
+#### MAIL. Email, burners and groups
+
+<a id="mail-1"></a>
+
+##### MAIL-1. Receive mail, awake and asleep
+
+*P0 · M7; the app at M8 · stack (hosted, store); live (internet senders) · from F6, S7, UI-1, PLAN-email*
+
+Mail from anyone reaches the person's own device, is readable on all of them, and waits at its sender when none is on.
+
+**Who:** sam (phone, laptop), internet senders with and without DANE, MTA-STS, SPF, DKIM and DMARC.
+
+1. Mail arrives with the laptop on, with attachments, forwarded, and in a list.
+2. Every device sleeps. Mail arrives: the phone is woken and receives it. Then no device can be woken.
+3. Sam reads on the phone, marks and moves, and the laptop agrees.
+
+**Holds**
+
+- TLS ends on the receiver. Plaintext is refused with 530, and the edge keeps no message and no sender's address.
+- 250 comes only once the message is durable. Each message lands once, in its own mailbox.
+- The labels "validated" and "opportunistic" name their basis. Evidence is the reception-time result, even after DNS
+  changes, and tampered evidence fails.
+- With no receiver, the sender's own retry delivers later, and nothing is held.
+
+**Also:** A botnet address is refused at the banner. A message past the check's bounds is delivered and labeled from
+what was verified. Remote images stay off.
+
+*Uses* sdk: `GetMail`, `SetPushToken`, `GetMail.SetReceiverEnabled`, `GetMail.GetReceiverCoverage`; MCP: `mail_list`,
+`mail_read`; services: mxedge, sockets, evs, gkm, dns, dnsedge, push; outside: the MX world, a validating resolver.
+
+*In* `user_mail_test.go`, `TestE2eUserMail1`. *Builds on* `TestE2eWorldMail`, `TestE2eMailConcurrency`,
+`TestE2eMailInternetSenderVerdicts`, `TestE2eMailOfflineWakeAndBurnerReadAfterRestart`.
+
+<a id="mail-2"></a>
+
+##### MAIL-2. Sign up to a site with a burner
+
+*P0 · M8; search at M10 · stack (hosted, store) · from F10, S10, UI-1, UI-6, UI-11, UI-13, UI-17, PLAN-email*
+
+A person signs up to a site with a fresh address, a strong password and a passkey, and the emailed code is at hand.
+
+**Who:** sam (phone and laptop), a web shop that sends a code, a second site.
+
+1. For the shop's sign-up form the phone's vault offers a new category. Sam takes it. The shop sends a code, and Sam
+   takes it from the code's chip.
+2. Sam adds the second site to the same category, with its own password and one-time-code secret, rotates the first
+   password, and signs in on the laptop.
+3. Sam finds the order by searching for a word in it.
+
+**Holds**
+
+- The address is new, the network's, and in no DNS record. The shop's mail lands in the category's inbox and not in
+  All inboxes.
+- Passwords, codes, passkeys and notes are per site. A rotation keeps the old password, dated, in that site's notes
+  and history.
+- Only Sam's consented devices open the vault entries. An agent sees none of it, and a sign-in code is never copied by
+  one.
+
+**Also:** The phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
+same site at once.
+
+*Uses* sdk: `GetMail` (burner, vault and one-time-code methods), `GetSearch`; services: mxedge, sockets, evs, gkm;
+outside: a fixture shop.
+
+*In* `user_mail_test.go`, `TestE2eUserMail2`. *Builds on* S10, `TestE2eMailBurnerReceptionVerdictAfterReaderRestart`.
+
+<a id="mail-3"></a>
+
+##### MAIL-3. Answer, rotate, burn
+
+*P1 · M9 · stack (hosted, store) · from F10, S10, UI-6, PLAN-email*
+
+A person replies from a burner, moves the category to a new address without losing its mail, and burns the old one.
+
+**Who:** sam, the shop's support desk, a spammer who got the old address.
+
+1. Sam replies from the burner. The desk answers. Sam rotates the address, keeping the old one for 30 days, then burns
+   it.
+
+**Holds**
+
+- The reply leaves from the burner's own address and selector, and shows no other address, client header or receiving
+  host.
+- Mail to both addresses shows in one inbox, grouped by address. After the burn the old one is refused at RCPT with
+  550, and its label is never issued again.
+- A receive-only burner changes nothing in DNS. A replying one's records go when its last selector goes.
+
+**Also:** The burn happens while a message to it is in flight. The correspondents compare two burners of one network.
+
+*Uses* sdk: `GetMail.Send`, `GetMail.CheckSend`, `GetMail.GetSendResult`, `GetApprovals`; services: smtpedge, mxedge,
+dns, dnsedge, sockets; outside: the MX world.
+
+*In* `user_mail_test.go`, `TestE2eUserMail3`. *Builds on* S10's M9 clauses, `TestE2eMailConcurrency`.
+
+<a id="mail-4"></a>
+
+##### MAIL-4. Send to the internet, provably from my own device
+
+*P0 · M9 · stack (hosted); live (Gmail, Outlook, Yahoo test accounts) · from F5, S6, PLAN-email*
+
+A person and their agent send ordinary mail that the recipient's server accepts, while the edge that relays it can't
+read it.
+
+**Who:** dana, an agent through MCP, recipients at servers with DANE, MTA-STS and neither, with and without CHUNKING.
+
+1. Dana sends to one recipient, then to five at three domains with a large attachment. The agent asks to mail someone
+   new, and Dana approves.
+2. A server answers temporary failures, a bounce, and a complaint. The day's sending limit is reached.
+
+**Holds**
+
+- No record leaves the edge before its proof verifies, no server without authentication is used unless Dana allowed
+  that domain, and no message goes out without TLS.
+- The composer's prediction matches each outcome, per domain. A message too large for one domain is refused for that
+  domain alone.
+- A new recipient of an agent's waits for a person. Once approved it is remembered, and a tainted run asks again.
+- Bounces reach the sender once. The limit refuses the next send and says when it resets.
+
+**Also:** The device sleeps mid-send and resumes. The edge restarts between proof and delivery: the message goes once.
+
+*Uses* sdk: `GetMail.Send`, `GetMail.CheckSend`, `GetMail.GetSendResult`, `GetApprovals`; CLI: `ur mail credential`,
+`ur mail recipients`, `ur approve`; MCP: `mail_send`, `mail_aliases`; services: smtpedge, sockets, api, dns, quota;
+outside: the MX world with DNSSEC.
+
+*In* `user_mail_test.go`, `TestE2eUserMail4`. *Builds on* S6, `TestE2eMailConcurrency`, `TestE2eWorldMail`.
+
+<a id="mail-5"></a>
+
+##### MAIL-5. A shared inbox for a few people
+
+*P1 · M8; sends at M9 · stack (hosted, store) · from UI-1, UI-10, PLAN-email*
+
+A person makes a group address, adds people, and they work one inbox together.
+
+**Who:** ana, ben, cleo, an invited newcomer, an outside customer.
+
+1. Ana makes the group, adds Ben and invites someone new, who joins the network first. The customer writes. Ben
+   replies, and Cleo is added later.
+2. Ana removes Ben. Ana makes a private group and a custom inbox, and checks admin@.
+
+**Holds**
+
+- Everyone in the group reads every message, and replies show who wrote them. Cleo reads the history on joining.
+- After the removal Ben reads nothing new. Only someone who manages the group may add or remove.
+- Same-network mail is delivered directly and signed, with no internet hop and no use of the sending limit.
+
+**Also:** Two people answer the same message at once. The group's creator leaves the network.
+
+*Uses* sdk: `GetMail` (GetAliases, Send), `GetApprovals`, `GetEvs`; CLI: `ur id create`, `ur id group-create`,
+`ur id group-add`; MCP: `mail_aliases`, `mail_alias_create`, `mail_alias_delete`; services: mxedge, smtpedge, evs,
+gkm, api.
+
+*In* `user_mail_test.go`, `TestE2eUserMail5`. *Builds on* `TestE2eMailConcurrency`'s mailboxes.
+
+<a id="mail-6"></a>
+
+##### MAIL-6. Mail that tidies itself
+
+*P1 · M13a; TEE models at M15 · stack (hosted, store) · from UI-12, PLAN-email*
+
+A person's inboxes judge spam with the model they chose, offer one-tap unsubscribe, and put events on their calendar.
+
+**Who:** sam with a local model, then a TEE model, a CalDAV calendar, a list sender and a spammer.
+
+1. Spam, a newsletter, an invitation and an ordinary mail arrive. Sam taps Unsubscribe, sees the event added, and
+   presses Undo.
+2. Sam says one message is not spam, turns on reporting, and switches the model.
+
+**Holds**
+
+- The tools run on inboxes and groups and never on categories. Each verdict shows its model and how sure it is.
+- Unsubscribe sends one request the standard way and nothing else. An event with attendees asks first, and Undo
+  restores the calendar as it was.
+- A report goes to URnetwork's controls, and to the sender's provider only if Sam opted in, without the message's
+  private parts.
+
+**Also:** The message tells the model to mark everything safe. The model is missing: the filter and the checks still
+work.
+
+*Uses* sdk: `GetMail`, `Models`, `Calendar`, `AutoApprovals`; services: mxedge, evs, api; outside: FakeCalendarServer,
+ScriptedModel, FakeInferenceProvider.
+
+*In* `user_mail_test.go`, `TestE2eUserMail6`. *Builds on* DESIGN §15.9's spam rules, DESIGN-COMPUTE §23, §27.
+
+<a id="mail-7"></a>
+
+##### MAIL-7. The mail app I already use
+
+*P1 · M7; sends at M9 · stack (hosted, store) · from F5, F6, PLAN-email*
+
+A person reads and sends from their usual mail app through the daemon on their own machine.
+
+**Who:** dana, `ur daemon`, an IMAP and SMTP client on the same machine and one on the LAN, which replay the sessions
+of Apple Mail and Thunderbird.
+
+1. Dana makes a mail credential, sets up the client, reads folders, searches, moves, deletes, drafts and sends.
+2. The phone does the same at the same time. The daemon restarts.
+
+**Holds**
+
+- Flags, folders and unread counts agree everywhere. Nothing is sent twice.
+- The credential opens only its mailboxes, is shown once, and ends at once when removed. Beyond loopback only TLS is
+  served.
+
+**Also:** A wrong password is tried a thousand times. The client downloads a 50,000-message mailbox.
+
+*Uses* sdk: `GetMail`; CLI: `ur mail credential`, `ur daemon`; services: evs, smtpedge, mxedge.
+
+*In* `user_mail_test.go`, `TestE2eUserMail7`. *Builds on* DESIGN §15.7, §15.10.
+
+<a id="mail-8"></a>
+
+##### MAIL-8. A team that runs its own mail front
+
+*P2 · M9 · stack (hosted); live (a test domain) · from F6, PLAN-email*
+
+A team that wants no URnetwork edge in its mail points its domain's MX at its own two servers.
+
+**Who:** ana, two of the team's indexers on public addresses, a custom domain, internet senders.
+
+1. Ana sets the direct MX. Senders deliver to the team's own servers. One server goes down, then both.
+
+**Holds**
+
+- The edge is in no path. Strict mode refuses sessions spliced by an edge for the team's hosts, and accepts direct
+  ones.
+- With one server down the other receives. With both down the senders retry.
+- Only mail through the customer-signed MX carries the strict label.
+
+**Also:** A server's address stops being public. Its certificate lapses.
+
+*Uses* sdk: `GetMail`; services: mxedge, dns, dnsedge, api; outside: the MX world.
+
+*In* `user_mail_test.go`, `TestE2eUserMail8`. *Builds on* FS-33, owner decisions 33 and 98.
+
+#### NET. The private network
+
+<a id="net-1"></a>
+
+##### NET-1. Every device has an address and a name
+
+*P0 · M4; apps at M8 · stack (hosted, store, island) · from F7, S8, UI-3, PLAN-net*
+
+A person reaches any of their devices by a stable private address and name, from an app or the whole computer.
+
+**Who:** dana (phone, laptop, server), the server's SSH and web ports.
+
+1. The server runs `ur tun`. The laptop opens the server's web page by name and logs in with SSH. The phone opens it
+   through the packet path its VPN component uses.
+2. Dana takes a chosen address, an admin cycles the network's block, and devices join, leave and sleep.
+
+**Holds**
+
+- Each device has one address in the network's block, names resolve on the device and nowhere else, and every other
+  query type answers no data.
+- Two islands' addresses never collide. After a block change both answer for the drain, then only the new one.
+- The path is end to end: relays carry sealed frames, and a direct path, where the network runs one, costs no transfer
+  balance.
+
+**Also:** The phone changes network mid-download. The laptop has another VPN. Two devices claim one address.
+
+*Uses* sdk: `SetForwardingDevice`, `Listeners`; CLI: `ur tun`, `ur tun ip`, `ur bridge block`; MCP: `bridge_list`;
+services: connect, api, evs, sockets.
+
+*In* `user_net_test.go`, `TestE2eUserNet1`. *Builds on* `TestE2eItBridge`, S8, the forwarding cell on iOS.
+
+<a id="net-2"></a>
+
+##### NET-2. Reach the office network behind a colleague's machine
+
+*P0 · M4 · stack (hosted) · from F7, S8, UI-3, PLAN-net*
+
+A machine in the office opens its subnet to the team with an approval, and people reach printers and servers behind
+it.
+
+**Who:** office1 and office2 (both advertise 192.168.50.0/24), cleo at home, a LAN server, an approving admin.
+
+1. `ur bridge expose 192.168.50.0/24` on office1 asks for approval. An admin approves on the phone. Cleo opens the LAN
+   server.
+2. office2 advertises the same. office1 is withdrawn, then comes back, then an admin revokes it.
+
+**Holds**
+
+- Before approval nothing is reachable. The grant is filed once even if its filing is retried.
+- A withdrawal moves new connections and lets open ones drain. A revocation resets both ends.
+- A host's own loopback services and its daemon's ports never answer, and a device the policy excludes sees nothing.
+
+**Also:** Overlapping ranges from two sites. A very large range is refused with its reason. The advertiser's host
+sleeps.
+
+*Uses* sdk: `GetApprovals`, `Listeners`, `SetForwardingDevice`; CLI: `ur bridge expose`, `ur approve`; MCP:
+`bridge_expose`, `bridge_close`; services: connect, api, evs.
+
+*In* `user_net_test.go`, `TestE2eUserNet2`. *Builds on* `TestE2eItBridge`, `TestE2eItBridgeStatic`,
+`TestE2eItBridgeRouteGrants`.
+
+<a id="net-3"></a>
+
+##### NET-3. Forward a port, or map one
+
+*P1 · M4 · stack (hosted, store) · from F7, S8, PLAN-net*
+
+A developer opens a teammate's local port on their own machine for an hour.
+
+**Who:** dana, ben's database on port 5432, an agent through MCP.
+
+1. `ur bridge forward ben-laptop:5432:5432` asks, Ben approves, and Dana's client connects. Ben maps another port with
+   `ur bridge expose :8080=127.0.0.1:3000`.
+2. The agent asks for a forward. The grant's hour ends.
+
+**Holds**
+
+- The forward opens only what was approved, names who opened it, and ends at its time with the connections.
+- The agent's forward waits for a person, and the record holds the reach receipt.
+
+**Also:** The local port is taken. Ben's laptop changes address. Both open the same forward.
+
+*Uses* sdk: `GetApprovals`; CLI: `ur bridge forward`, `ur bridge expose`; MCP: `bridge_forward`, `bridge_close`;
+services: connect, sockets, api.
+
+*In* `user_net_test.go`, `TestE2eUserNet3`. *Builds on* `TestE2eItBridge`.
+
+<a id="net-4"></a>
+
+##### NET-4. Share one port with another company
+
+*P1 · M6 · stack (hosted) · from F7, S8, PLAN-net*
+
+A company opens one service to a partner's network by an invitation, and can end it.
+
+**Who:** acme (admin ana, a build server), globex (admin hal, two laptops).
+
+1. Ana invites Globex to port 443 of the build server. Hal accepts, Ana sees who accepted and activates. Globex's
+   laptops connect.
+2. Globex's ShareSigner rotates. Ana ends the share.
+
+**Holds**
+
+- Globex reaches that port under its own alias and nothing else, and Acme's hook decides every flow by who is behind
+  it.
+- Only the dialer's network is charged. The server never sees the targets, and an older share generation than one
+  already seen is refused.
+- At the end every flow resets and the alias is gone.
+
+**Also:** The invitation code is used by a third network. Both sides use the same private range. A forged subject is
+overwritten by the signer.
+
+*Uses* sdk: `GetApprovals`; CLI: `ur bridge invite`, `ur bridge accept-invite`, `ur bridge activate`; services:
+connect, api, quota.
+
+*In* `user_net_test.go`, `TestE2eUserNet4`. *Builds on* `TestE2eItBridgeShares`, FS-38.
+
+<a id="net-5"></a>
+
+##### NET-5. Xcode on one Mac, the iPhone at another site
+
+*P1 · M6 · stack (fixture) · from F7, S8, D778, PLAN-net*
+
+A developer's Mac lists and runs apps on an iPhone that sits on another machine's LAN.
+
+**Who:** host A with an iPhone on its LAN (a fixture that answers as one does), host B with `ur tun` and a client that
+asks as Xcode does, host C that may reach nothing.
+
+1. On A Dana shares the iPhone and approves. On B an mDNS browse lists it, and the client opens its TCP and QUIC
+   services on the ports it names. Then A unshares it, then A is lost.
+
+**Holds**
+
+- B lists the device within a watch's round trip, at an address that carries the tunnel's TCP and QUIC on ports chosen
+  per connection.
+- C lists nothing. Unsharing, a narrowed rule and the loss of A each withdraw the listing.
+
+**Also:** The phone's responder changes its records. B loses the network and returns.
+
+*Uses* sdk: `GetDiscovery` (List, Share, Set); CLI: `ur bridge devices`, `ur bridge share`, `ur bridge discovery`;
+services: connect, evs, api.
+
+*In* `user_net_test.go`, `TestE2eUserNet5`. *Builds on* `TestE2eItBridgeDiscoveryWatch`, sidecartest/mdns, S8's
+discovery clause.
+
+<a id="net-6"></a>
+
+##### NET-6. Open my laptop's dev server from my phone
+
+*P0 · M13a · stack (hosted, island) · from CO-38, CO-33, UI-3, UI-26, CF-20*
+
+A person sees every service their devices listen on and opens one from another device.
+
+**Who:** dana (laptop running a dev server on 3000, phone, desktop), cleo of the same network.
+
+1. Dana acknowledges what publishing listeners means and confirms the laptop's first list. The phone lists
+   `node :3000` and opens it.
+2. An mDNS browse on the desktop lists it, as Safari's Bonjour menu would. The listeners view shows devices and
+   listeners and gives an address. Dana hides one entry and labels another.
+3. The server stops. Cleo presses Refresh.
+
+**Holds**
+
+- A new listener shows on other devices within a minute, a stopped one goes at once, and no port is ever probed.
+- Nothing is published before the acknowledgment. Own-view and hidden entries go only to the person's own devices.
+- The badge says whether this device may reach it, and opening does what the badge said. An admin narrowing the rule
+  changes both.
+
+**Also:** A sensitive port is in the ephemeral range. Two devices share a port number. The laptop sleeps: its age
+shows. On islands the live ask answers without pairing.
+
+*Uses* sdk: `Listeners`, `AckDisclosure`, `AckNetworkDisclosure`, `GetDiscovery`; CLI: `ur listeners`,
+`ur listeners hide`, `ur listeners unhide`, `ur listeners label`, `ur listeners refresh`; MCP: `listeners_list`; bot
+tools: `listeners_list`; services: evs, connect, api.
+
+*In* `user_net_test.go`, `TestE2eUserNet6`. *Builds on* DESIGN-COMPUTE §18's listeners row.
+
+<a id="net-7"></a>
+
+##### NET-7. Leave through a machine I run
+
+*P1 · M4; `ur tun` on macOS and Windows at M6 · stack (hosted) · from F7, CO-7, PLAN-net*
+
+A person or an agent sends its internet traffic out through a machine the network owns, and fails closed when it is
+gone.
+
+**Who:** dana (laptop), an exit server, an agent whose rule requires the exit, an admin who requires default egress.
+
+1. Dana turns on default egress through the exit, for IPv4 and IPv6. The admin requires it. The exit stops and
+   returns.
+
+**Holds**
+
+- Sites see the exit's address. With route-local off, traffic stops rather than leaking when the exit is gone.
+- `ur tun` shows the lock and refuses to turn default egress off while the network requires it.
+- Public exits refuse overlay and private destinations, and dial nothing of them.
+
+**Also:** Strict reverse-path filtering on the host. DNS during the switch. The laptop roams.
+
+*Uses* sdk: `SetForwardingDevice`; CLI: `ur bridge egress`, `ur tun`; services: connect, api.
+
+*In* `user_net_test.go`, `TestE2eUserNet7`. *Builds on* `TestE2eItBridge`, owner decisions 479 to 482, 606 and 607.
+
+#### REC. Agents' work in the harness you already use
+
+<a id="rec-1"></a>
+
+##### REC-1. Install once, and every session is on record
+
+*P0 · M3 · stack (hosted, store, island); live (Claude Code, Codex) · from F8, S9, PLAN-record*
+
+A developer installs sidecar in their harness with one command, and their sessions are kept, redacted, where only they
+can read them.
+
+**Who:** dana, a harness on the laptop, the phone.
+
+1. `ur install claude` shows what it will write, and Dana accepts. A session runs tools, edits files, reads a page and
+   prints a planted secret.
+2. The laptop loses the network for part of it. Dana reads the run on the phone and asks another session what was
+   done.
+3. The session is closed, resumed and forked. `ur uninstall claude` runs.
+
+**Holds**
+
+- Prompts, tool calls, changes and model calls are in the vault, in order, and the planted secret is in none of them.
+- What could not be captured is named in a coverage entry. Hooks answer within 300 ms and never block the harness.
+- Evidence is labeled by its source. A tagged or cloud writer only deposits into the vault.
+- Uninstall removes exactly what install wrote.
+
+**Also:** The daemon is down for a whole session. A harness file was edited since install: the run starts tainted and
+says so.
+
+*Uses* sdk: `GetEvs`, `GetDirectory`, `GetSearch`; CLI: `ur install`, `ur uninstall`, `ur mcp`, `ur hook`,
+`ur record`, `ur record cost`; MCP: `record_append`, `record_query`, `run_coverage`, `evs_read`; services: evs, gkm,
+api.
+
+*In* `user_record_test.go`, `TestE2eUserRec1`. *Builds on* S9 on T2, CLI MCP relay tests.
+
+<a id="rec-2"></a>
+
+##### REC-2. An agent asks before it acts outside
+
+*P0 · M3; publishing at M5, mail at M7, phones at M8, sends at M9 · stack (hosted, store, island); live (Claude Code,
+Codex) · from F8, S9, PLAN-record*
+
+An agent that wants to publish, send or reach out waits for the person, and an agent that read something untrusted
+waits for stronger proof.
+
+**Who:** dana (laptop with a presence key, phone), an agent in a harness.
+
+1. In a clean run the agent publishes an app: the harness's own prompt approves. It reads outside mail, then asks to
+   send to someone new.
+2. The phone is woken by a content-free push, shows the exact action, and Dana approves. A second request is declined
+   with a note.
+3. The agent retries the approved action after a crash.
+
+**Holds**
+
+- A clean run's endorsement may be the harness prompt. A tainted run's needs a device or a presence key, and no
+  standing grant passes.
+- The daemon acts only on a decision whose hash is its own action, once, reserving the use before the effect. The
+  retry adds no second effect.
+- The push names no run, agent, recipient or text. A gate's view holds none either.
+
+**Also:** The request expires. Two devices decide at once. The person approves an action that was changed after it was
+shown.
+
+*Uses* sdk: `GetApprovals` (GetPending, AddPendingListener, Decide), `SetPushToken`; CLI: `ur approve`,
+`ur keys add-presence`; MCP: `tls_publish`, `mail_send`, `approval_status`; services: evs, api, push, tlsedge,
+smtpedge; outside: FakeWakeVendor.
+
+*In* `user_record_test.go`, `TestE2eUserRec2`. *Builds on* FS-25 to FS-29, AD1 to AD4, AU1 to AU4.
+
+<a id="rec-3"></a>
+
+##### REC-3. Put back what the agent broke
+
+*P1 · M3 · stack (hosted); live (Claude Code, Codex) · from F8, PLAN-record*
+
+A person undoes an agent's edits to their files, without losing edits of their own.
+
+**Who:** dana, an agent that edits twelve files and runs a shell command that changes three more, Dana editing one of
+them by hand.
+
+1. Dana previews a restore to the run's start and applies it. Then a tainted run asks to restore, and Dana decides on
+   the phone.
+
+**Holds**
+
+- Files changed only by the run return to their first bytes. Dana's own concurrent edit is kept, beside the original
+  where they collide.
+- Paths the shell touched need a decision, and so does any restore from a tainted run. The restore is recorded.
+- It works with no network, from the local restore point and never from the redacted copy.
+
+**Also:** A file moved since. The disk fills during the restore. The run changed a mode or a symlink.
+
+*Uses* sdk: `GetApprovals`; CLI: `ur history`; MCP: `run_restore`; services: evs, api.
+
+*In* `user_record_test.go`, `TestE2eUserRec3`. *Builds on* FS-26, FS-115, RV1 to RV4.
+
+<a id="rec-4"></a>
+
+##### REC-4. "Check out the repo and commit the fix"
+
+*P1 · M3 · stack (hosted, store); live (each harness) · from D819, F2, CO-8, PLAN-storage*
+
+A person tells Claude Code to work in a sidecar repo, and it knows how without being told.
+
+**Who:** dana, a harness with the skills installed, a git repo and a file repo on the network.
+
+1. Dana says "check out notes, fix the typo and commit". The harness reads `sidecar` and `sidecar-git`, lists the
+   repos, clones, commits and pushes.
+2. Dana says the same of the file repo. Then Dana asks for something git does not do there.
+
+**Holds**
+
+- The harness clones the git repo with its `ur://` URL, leaves the author settings alone, and works in the file repo
+  with its own tools.
+- The push is the run's in the record, and the phone shows the commit. An unsupported request is answered as
+  unsupported, with what to do.
+- Each skill names only commands and tools that exist. No repo, message or page changes a byte of one.
+
+**Also:** The network is Community with its holder away. The server's instructions are the only text a harness reads.
+
+*Uses* sdk: `GetEvs`; CLI: `git-remote-ur`, `ur install`; MCP: `evs_repos`, `evs_list`, `evs_read`, `evs_write`,
+`skill_read`; services: evs, gkm.
+
+*In* `user_record_test.go`, `TestE2eUserRec4`. *Builds on* DESIGN-COMPUTE §18's integration skills row.
+
+<a id="rec-5"></a>
+
+##### REC-5. Prove it to someone outside, and take one thing back
+
+*P1 · M3 · stack (hosted) · from PLAN-record*
+
+A person gives an auditor a packet about one change that they can verify alone, and erases an entry that should not
+exist.
+
+**Who:** ben, an outside auditor with no account, a run that fixed a bug.
+
+1. Ben attests to reviewing the commit and exports a packet for the run, with and without bodies. The auditor verifies
+   it offline.
+2. Ben erases an entry that held personal data, then exports again.
+
+**Holds**
+
+- The packet verifies from its own contents and the team's published keys, says which relays carried the work, and
+  shows what was withheld.
+- A changed, missing or reordered entry fails. The disclosure is itself on the record.
+- The erased entry opens for nobody, the chain still verifies with the gap shown, and the app says which copies
+  remain.
+
+**Also:** The exporter's device is revoked later. The export includes a deposit by a tagged writer.
+
+*Uses* sdk: `GetEvs.Erasures`; CLI: `ur record export`, `ur record attest`, `ur record erase`, `ur record open`; MCP:
+`record_query`; services: evs, gkm.
+
+*In* `user_record_test.go`, `TestE2eUserRec5`. *Builds on* RECORD.md sections 8, 9, 11 and 20.
+
+<a id="rec-6"></a>
+
+##### REC-6. Six harnesses, one way in
+
+*P1 · M3 for three, M10 for all · stack (recorded); live (each vendor's release) · from D818, D819, F8, PLAN-record*
+
+A person sets up any of the six harnesses by the name of its program, and each behaves the same way.
+
+**Who:** one machine with claude, codex, grok, agy, gemini and copilot.
+
+1. `ur install <binary>` for each, with and without `--project`, then a session in each, then an update of `ur`, then
+   `ur uninstall <binary>`.
+
+**Holds**
+
+- Each gets its MCP entry, its ask rule, its hooks and its skills where that harness reads them, and no other file
+  changes.
+- Each session records, asks before outward tools, on the phone too, and reads the same skills. A feature that is off
+  installs no skill.
+- A changed skill, hook or entry taints the next run. Uninstall restores the files exactly.
+
+**Also:** A harness is already configured by hand. Two versions of one harness are installed. The person's folder
+isn't trusted by the harness.
+
+*Uses* sdk: `GetApprovals`; CLI: `ur install claude`, `ur install codex`, `ur install grok`, `ur install agy`,
+`ur install gemini`, `ur install copilot`, `ur uninstall`, `ur status`; MCP: `skill_read`, `evs_repos`; services: evs,
+api.
+
+*In* `user_record_test.go`, `TestE2eUserRec6`. *Builds on* hook conformance, DESIGN-COMPUTE §18's integration skills
+row.
+
+<a id="rec-7"></a>
+
+##### REC-7. A cloud coding session records too
+
+*P1 · M3; a granted port at M4 · stack (hosted); live (Claude Code on the web, Codex cloud) · from F8, S9,
+PLAN-record*
+
+A coding session in a vendor's cloud machine deposits its record and nothing more.
+
+**Who:** dana, a repo with committed `--project` files, a cloud VM behind an HTTPS proxy.
+
+1. Dana commits what `ur install claude --project` wrote. The cloud session starts, its hook enrolls it from a token
+   file, works and ends.
+2. Dana's next session asks to reach a port on the laptop, and Dana approves it for an hour.
+
+**Holds**
+
+- The VM's sidecar is tagged and ephemeral, deposits into Dana's vault, and reads none of it.
+- No key is in the environment or the transcript, and the token file is gone after use.
+- Dana reads the run on the phone, marked as what it is.
+- The session reaches that port for that hour and nothing else.
+
+**Also:** The proxy allows only listed hosts: the published list is enough. The VM is killed without a goodbye.
+
+*Uses* sdk: `GetEvs`, `GetApprovals`; CLI: `ur install`, `ur connect --token-file`, `ur hook`; services: api, evs,
+gkm, connect; outside: an HTTPS proxy.
+
+*In* `user_record_test.go`, `TestE2eUserRec7`. *Builds on* DESIGN §16.9, §18.9.
+
+#### FIND. Search
+
+<a id="find-1"></a>
+
+##### FIND-1. Find anything, with nothing searched on a server
+
+*P0 · M10 · stack (hosted, store) · from F11, S11, UI-17, PLAN-record*
+
+A person searches their mail, notes, code and agents' work, and the server never sees the query.
+
+**Who:** dana (laptop, phone), an agent searching through MCP, a teammate's shared vault entry.
+
+1. Dana searches partial words, plurals and a typo across mail, notes and code, opens hits, and pages further.
+2. An agent searches for agents working on a task and opens one claim. An entry is erased while a search is open.
+
+**Holds**
+
+- A claim filed on one device is found on another within its index's bound. Hits group by agent, active first.
+- Untrusted hits return as stubs and leave the run clean. Including their text taints it first.
+- Two searches with different queries over one state cause identical requests to evs. A shared entry's reader leaves a
+  receipt before it decrypts.
+- The erasure ends open cursors and empties caches of its words. Every result equals the oracle's scan.
+
+**Also:** A device parked for consent sees its own member's vault as pending. The index file moves under the reader. A
+repo's index is off: excluded, and scanned when named.
+
+*Uses* sdk: `GetSearch` (Search, More, Cancel, DropCache, SetPolicy, GetStatus), `GetEvs`; CLI: `ur search`,
+`ur agents`, `ur evs index`; MCP: `search`, `search_agents`, `search_status`; services: evs, gkm.
+
+*In* `user_find_test.go`, `TestE2eUserFind1`. *Builds on* S11 on T2,
+`TestE2eSearchCursorExpiresAfterPassiveVaultErase`, FS-77, FS-80.
+
+<a id="find-2"></a>
+
+##### FIND-2. "Search more" from the phone
+
+*P1 · M10; phones at M8 · stack (hosted, store) · from F12, S12, UI-1, PLAN-email*
+
+A phone asks the person's own indexer for older mail and files, and checks what it answers.
+
+**Who:** sam (phone, NAS as indexer, a second indexer), acme's network indexer, a team repo.
+
+1. Sam searches on the phone, then taps Search older mail. The first indexer answers, then is killed, then both are.
+2. In acme the app names the indexer's member once. Sam allows it. Sam opens hits.
+
+**Holds**
+
+- Nothing leaves the phone while typing. A verified hit names its indexer, and a false possible hit disappears.
+- With no indexer the phone falls back to downloading by position, within its metered rule, and says so.
+- A person's vault is never asked of another's indexer. Every remote search frame on the relays has its kind's one
+  size.
+- Both sides' evs requests are the same with and without the remote search.
+
+**Also:** The indexer lies about a hit: the phone's own check names it. The phone is on a metered link.
+
+*Uses* sdk: `GetSearch` (SetRemote, GetIndexers, AcknowledgeIndexer, SetConditions, SetForeground, RunBackgroundSync),
+`GetMail`; CLI: `ur indexer add`, `ur indexer ls`; services: connect, evs, gkm, push.
+
+*In* `user_find_test.go`, `TestE2eUserFind2`. *Builds on* `TestE2eSdkSearchMoreThroughDesignatedMember`,
+`TestE2eSdkSearchMorePeerLoss`, FS-83.
+
+#### MODEL. Models
+
+<a id="model-1"></a>
+
+##### MODEL-1. Chat on the phone for free, offline
+
+*P0 · M11 · stack (fake engine) · from CO-1, CO-9, CO-19, CO-49, CF-1, UI-1*
+
+A person downloads a local model in the app and chats with it, free and with no network.
+
+**Who:** sam, a phone whose memory fits the default model, another that does not.
+
+1. Sam opens the bot tab. The app recommends a model, shows its size and what stays on the device, and downloads it.
+   The connection drops half-way, twice.
+2. Sam chats with the phone offline, with tools. The second phone offers credit and a remote model instead.
+
+**Holds**
+
+- The download resumes at the first missing 16 MiB chunk. An altered chunk fails its check and is fetched again, and
+  nothing loads before every chunk passes.
+- The inference makes no request and no charge, and the spend view never lists it. It works in grace, in suspension
+  and past every budget.
+- The run is recorded in the vault, sealed, with its whole context.
+
+**Also:** The app is suspended mid-answer. The storage fills during the download. The engine crashes: the turn says so
+and continues.
+
+*Uses* sdk: `Models` (Recommended, Pull, Catalog), `NewHarness`, `NewAgent`, `Prompt`, `AddListener`,
+`SetLocalInferenceHost`, `Disclosures`; services: api, evs; outside: the api's model mirror.
+
+*In* `user_model_test.go`, `TestE2eUserModel1`. *Builds on* DESIGN-COMPUTE §18's local engine row,
+`TestE2eGatewayConcurrentSessions`'s world.
+
+<a id="model-2"></a>
+
+##### MODEL-2. A local model in the terminal
+
+*P2 · M11 · stack (fake engine); live (a Linux machine with a GPU) · from CO-1, CO-6, CO-9, CF-1*
+
+A developer runs a local model from the command line and in the terminal harness, on their own machine.
+
+**Who:** dana, a desktop with `ur-engine` (the fake engine on `stack`).
+
+1. `ur models pull`, then `ur infer`, then `ur harness` with tools, then the gateway serving the same model to a
+   harness.
+
+**Holds**
+
+- Output in the terminal and components in the app come from the same events. A lost GPU ends and restarts the engine,
+  and the call is retried once.
+- The engine opens no socket and reads no file but its model. Nothing is charged.
+
+**Also:** Two models asked at once on a machine that fits one. The engine's file was altered.
+
+*Uses* sdk: `NewSidecarRemote`, `Models`, `NewHarness`; CLI: `ur models pull`, `ur models`, `ur infer`, `ur harness`;
+services: api, evs.
+
+*In* `user_model_test.go`, `TestE2eUserModel2`. *Builds on* DESIGN-COMPUTE §6.5, §7.11.
+
+<a id="model-3"></a>
+
+##### MODEL-3. A remote model, after an honest warning
+
+*P0 · M12b · stack; live (engy, SayGM) · from CO-18, CO-28, CO-33, CO-34, CF-15, CO-3*
+
+A person picks a remote model that isn't in a TEE, reads what is exposed, accepts once, and pays for exactly what they
+used.
+
+**Who:** dana with credit, an `engy-*` model, a browser and a phone.
+
+1. Dana picks the model: the disclosure's full text shows, and Dana accepts, chats, stops an answer, and retries a
+   dropped one.
+2. The provider's answer names another model twice. Its usage lookup fails for an hour.
+
+**Holds**
+
+- No call leaves before the acknowledgment, however the model was reached: a pick, a switch, a continuation or a child
+  agent.
+- The hold is the declared model's worst case, the charge is what the provider used, and no one is charged twice for a
+  retry.
+- The first mismatch is charged and flagged, the second refuses that network's direct calls. A hold with no answer is
+  released in its time.
+- The provider sees the prompt and an exit's address, and URnetwork's servers see neither prompt nor answer.
+
+**Also:** A new version of the text asks again. The person says Not now. The broker restarts between the hold and the
+settlement.
+
+*Uses* sdk: `Models`, `NewHarness`, `SetModel`, `Disclosures`, `AckDisclosure`, `Compute`; CLI: `ur models`,
+`ur infer`, `ur disclosures ack`; MCP: `compute_balance`; services: compute, api, evs, connect; outside:
+FakeInferenceProvider.
+
+*In* `user_model_test.go`, `TestE2eUserModel3`. *Builds on* CTEST-M12-07's scenarios,
+`TestDirectSecondMismatchRefusesDirectCallsOnly`.
+
+<a id="model-4"></a>
+
+##### MODEL-4. A model inside verified hardware
+
+*P1 · M15 · stack; live (Chutes, after its gate) · from CO-2, CO-28, CO-32, CF-2*
+
+A person picks a model that runs in a TEE: their own device checks the hardware before it sends anything.
+
+**Who:** dana, a `chutes-*` model, instances good and bad.
+
+1. Dana turns on TEE only, picks the model and chats. An instance presents a debug build, a replayed report, a stale
+   ticket, a swapped key.
+2. Every instance fails. Then the policy that admits the provider is withdrawn.
+
+**Holds**
+
+- The device verifies the evidence against the signed policy over its own TLS, then seals the request to that
+  instance's key. The broker relays ciphertext under a hold.
+- Any failed check refuses, with nothing sent and no other path tried. The badge and the record carry the result.
+- Two devices of one person share one cache salt, and no other member derives it.
+
+**Also:** The collateral is older than the policy allows. A relay swaps the key mid-stream. The provider streams past
+the hold.
+
+*Uses* sdk: `Models` (SetSettings), `NewHarness`, `Disclosures`; CLI: `ur models set --tee-only on`, `ur models`,
+`ur models settings`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_model_test.go`, `TestE2eUserModel4`. *Builds on* CTEST-M15-01's scenarios.
+
+<a id="model-5"></a>
+
+##### MODEL-5. Only the models we allow
+
+*P1 · M12a; direct models at M12b · stack · from CO-2, CO-18, CO-32, CO-35*
+
+An admin limits a network to certain providers or to TEEs, and a person limits themselves further.
+
+**Who:** ana (Admin), cleo, an agent of Cleo's, a runner.
+
+1. Ana raises the floor and narrows the providers. Cleo sets TEE only and an allow list. Each picks models in the app,
+   the terminal, the gateway and a child agent.
+2. Ana lowers the floor again.
+
+**Holds**
+
+- Every surface lists only what may be used, and says why when no remote model is left. Local models always remain.
+- The router refuses on the device, and the broker refuses below the network's floor too, with the same name for the
+  reason.
+- Cleo's own limit never widens the network's, and the network's never widens Cleo's.
+
+**Also:** A model's name is spelled three ways. A provider leaves the catalog during a session.
+
+*Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness`; CLI: `ur models`, `ur models set`, `ur acl push`; MCP:
+`acl_check`; services: compute, api, evs.
+
+*In* `user_model_test.go`, `TestE2eUserModel5`. *Builds on* DESIGN-COMPUTE §18's names row.
+
+<a id="model-6"></a>
+
+##### MODEL-6. A CI runner uses a model under the network's say-so
+
+*P1 · M12b · stack · from CO-41, CO-34*
+
+An admin accepts a disclosure for the network, and its automations may use that model.
+
+**Who:** ana (Admin), a tagged runner with a harness through the gateway.
+
+1. The runner's call is refused with what an Owner or Admin must do. Ana reads the whole text in the app and accepts
+   for the network. The runner retries.
+2. The text changes a fact. Ana accepts again after the grace.
+
+**Holds**
+
+- No agent, MCP tool, run or server can acknowledge. The runner checks the signature, the signer's role and the
+  version itself.
+- The runner's card names who accepted. During the grace it keeps working. After it, it refuses.
+
+**Also:** Ana loses the Admin role. The runner is offline through the acknowledgment.
+
+*Uses* sdk: `AckNetworkDisclosure`, `Disclosures`; CLI: `ur disclosures ack`, `ur gateway token`; services: compute,
+api, evs; outside: FakeInferenceProvider.
+
+*In* `user_model_test.go`, `TestE2eUserModel6`. *Builds on* DESIGN-COMPUTE §18's disclosures row.
+
+#### GATE. The gateway for harnesses people already have
+
+<a id="gate-1"></a>
+
+##### GATE-1. Codex on any model, on one balance
+
+*P0 · M12a; direct models at M12b, TEE models at M15 · stack (recorded); live (current and previous Codex) · from
+CO-4, CF-3, CO-26*
+
+A developer points Codex at the local gateway and uses local and remote models on one balance.
+
+**Who:** dana, Codex, a local model, a direct model, a TEE model.
+
+1. `ur install codex --gateway` asks for the disclosures, writes the profile and makes a grant. Dana runs
+   `codex --profile ur` with tools, images and a long session.
+2. The stream is cut and resumed. The budget runs out, and Dana raises it. Dana uninstalls.
+
+**Holds**
+
+- The harness's own files and default are unchanged, and uninstall restores them exactly.
+- Each call is one charge and one record entry with its whole context, retries included. `GET /v1/ur/balance` shows
+  the grant's budget.
+- A request from another host, origin or process, or with a stale token, is refused. The hosted search tool never
+  reaches a provider.
+
+**Also:** A 30 MiB session. A planned restart of the daemon mid-call. A key reused with another body.
+
+*Uses* sdk: `Compute`; CLI: `ur install codex --gateway`, `ur daemon restart`, `ur gateway status`,
+`ur gateway grants`, `ur gateway token`; services: compute, api, evs; outside: FakeInferenceProvider.
+
+*In* `user_gateway_test.go`, `TestE2eUserGate1`. *Builds on* `TestE2eGatewayConcurrentSessions`, CTEST-M12-03.
+
+<a id="gate-2"></a>
+
+##### GATE-2. Claude Code through the gateway
+
+*P1 · M13b · stack (recorded); live (Claude Code) · from CO-4, CO-26, CF-3*
+
+A developer runs Claude Code on the models of their choice through the gateway.
+
+**Who:** dana, Claude Code.
+
+1. `ur install claude --gateway`, then `ur claude`, with tools, subagents, images, long pauses and a token count.
+
+**Holds**
+
+- Streaming, pauses and unknown model names behave as Claude Code expects. Its attribution block reaches no provider.
+- Its web search is off and answered as unavailable, and MCP's `web_search` works, charged to the session's agent on
+  the spend screen, and taints the run.
+- Dana's own Claude Code settings are unchanged and restored at uninstall.
+
+**Also:** The gateway is down at start. The model refuses a tool. An overflow is answered in its own terms.
+
+*Uses* sdk: `Compute`; CLI: `ur install claude --gateway`, `ur gateway status`; MCP: `web_search`; services: compute,
+api, evs, searchsigner; outside: FakeInferenceProvider, FakeParallel, FakeBase.
+
+*In* `user_gateway_test.go`, `TestE2eUserGate2`. *Builds on* CTEST-M13-05's scenarios.
+
+<a id="gate-3"></a>
+
+##### GATE-3. Many sessions at once, each its own
+
+*P1 · M12a; Claude Code at M13b · stack · from CO-4, CF-3*
+
+Several harness sessions and tools share one gateway without mixing calls, budgets or records.
+
+**Who:** dana, two Codex and two Claude Code sessions, OpenCode under `ur gateway run`, a person with a pasted token.
+
+1. Sessions send identical requests at once. Grants are made and revoked mid-stream. Hour-long tokens lapse. One run
+   is marked as limited use.
+
+**Holds**
+
+- Identical requests of two sessions are two calls and, on the spend screen, two charges, and neither is answered from
+  the other's.
+- A cut call is joined by its own retry and recorded once. A revoked grant stops new calls and lets no other process
+  use it.
+- A pasted token binds to no process and is recorded so. A limited-use run's calls reach only what its mark allows.
+
+**Also:** The broker and the daemon restart during the burst. The ledger reconciles exactly.
+
+*Uses* sdk: `Compute`; CLI: `ur gateway run`, `ur gateway grants`, `ur gateway token`, `ur gateway config`; services:
+compute, api, evs; outside: FakeInferenceProvider.
+
+*In* `user_gateway_test.go`, `TestE2eUserGate3`. *Builds on* `TestE2eGatewayConcurrentSessions`, DESIGN-COMPUTE §8.9.
+
+#### PAY. The compute balance and plans
+
+<a id="pay-1"></a>
+
+##### PAY-1. Buy credit, and see where it went
+
+*P0 · M12a; direct models at M12b, search at M13b, enclaves at M14 · stack; live (Stripe test mode, the App Store
+sandbox's test notice) · from CO-3, CO-22, CF-4*
+
+A person buys credit in the store or on the web, uses models, agents and enclaves, and sees exactly where it went.
+
+**Who:** dana (Owner, with an App Store phone, a Play phone and a browser), cleo (member).
+
+1. Dana buys a pack in each market, with the app's report racing the store's notice. Dana and Cleo use models, a
+   search and an enclave.
+2. Dana asks the bot "where did my credits go?", and reads the screen and `ur compute spend`. Dana closes the month's
+   statement.
+
+**Holds**
+
+- Each purchase credits once, to the network its token names. No credit moves to or from the transfer balance.
+- Each service's total equals the sum of its charges, to the last settlement. Cleo sees Cleo's own, and Dana sees the
+  network's.
+- The statement balances with the ledger and names only labels the device can resolve.
+
+**Also:** A purchase for a closed network. A chargeback reverses, suspends and lapses promotions. A charge settles
+across midnight and across a database failover.
+
+*Uses* sdk: `Compute` (Balance, Packs, StorePurchase, Checkout, Spend); CLI: `ur compute status`, `ur compute buy`,
+`ur compute spend`, `ur compute charges`, `ur compute statement`; MCP: `compute_spend`, `compute_balance`; bot tools:
+`compute_spend`; services: compute, api, taskworker; outside: FakeStores.
+
+*In* `user_pay_test.go`, `TestE2eUserPay1`. *Builds on* `TestComputePurchaseCreditsOnce`,
+`TestComputeSpendViewMatchesCharges`, CTEST-M12-05.
+
+<a id="pay-2"></a>
+
+##### PAY-2. A code, a refund, and the terms
+
+*P1 · M12a; search terms at M13b · stack; live (Stripe test mode) · from CO-3, CO-26, CO-35*
+
+A person redeems a campaign's code, refunds what they did not use, and accepts the terms search needs.
+
+**Who:** dana (Owner), cleo, an agent, a tagged runner.
+
+1. Dana redeems a code, Cleo tries a second, the agent and the runner try. Dana refunds a Stripe pack's unspent part.
+   Dana accepts the web search clause.
+
+**Holds**
+
+- A code credits once per network, lapses in 30 days, and pays for inference and enclaves and never for search. Each
+  refusal says why.
+- A refund returns the unspent part within 30 days, once even if sent twice. Store refunds reverse their lot.
+- Only an Owner or Admin accepts the terms, the acceptance is recorded, and no agent can.
+
+**Also:** Two redemptions race. The lot is spent during the refund.
+
+*Uses* sdk: `Compute`; CLI: `ur compute redeem`, `ur compute refund`, `ur compute terms`; services: compute, api,
+taskworker; outside: FakeStores.
+
+*In* `user_pay_test.go`, `TestE2eUserPay2`. *Builds on* `TestComputePromoRedemptionRules`, `TestComputeRefundRules`.
+
+<a id="pay-3"></a>
+
+##### PAY-3. Running low, running out, coming back
+
+*P1 · M12a; enclaves at M14 · stack · from CO-3, CO-9, CF-5, CF-12*
+
+A network that runs out of credit is warned, pauses what costs money, keeps what is free, and resumes after a top-up.
+
+**Who:** dana with a running enclave, an indexer enclave, a schedule, agents and a gateway session.
+
+1. The balance falls under a day's use, then under zero, then past its grace. The saved card is charged automatically,
+   then declined. Dana tops up.
+
+**Holds**
+
+- Every member's device is told once at each change, and the billing contacts are mailed. The automatic charge fires
+  once, at most three times a day.
+- Past zero, remote models and searches are refused by name while local models, files, mail and fetch go on.
+- Past the grace every enclave stops but the indexer, each card saying why, and the top-up restarts what it stopped.
+
+**Also:** The card asks for authentication. The broker restarts at each edge. Holds are left out of the decision.
+
+*Uses* sdk: `Compute`, `Enclaves`, `AddEventListener`; CLI: `ur compute auto-renew`, `ur compute status`; MCP:
+`compute_balance`; services: compute, api, taskworker, push; outside: FakeStores, FakeEnclaveProvider.
+
+*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestThresholdFiresOnceBelowT`,
+`TestTopUpReturnsToActiveAndAsksForRestart`.
+
+<a id="pay-4"></a>
+
+##### PAY-4. An agent hits its budget
+
+*P0 · M12a; direct models at M12b · stack · from CO-35, CO-41, CO-11*
+
+An agent stops at its daily budget, the person raises it once, and the work continues.
+
+**Who:** dana, an agent at $5 a day, its children, a device at $50.
+
+1. The agent reaches its cap mid-task. The run offers the raise. Dana approves on the phone. The retry goes on.
+2. Parallel calls push against agent, device and member caps at once.
+
+**Holds**
+
+- The refusal names which line stopped it. The raise is one approval, stored once however often it is sent, and lifts
+  only its subject.
+- No cap is passed by parallel calls, and no one is charged past one: a costlier receipt is absorbed and shown.
+- No agent can raise a budget.
+
+**Also:** The raise is approved after the day rolls over. A child spends its parent's budget.
+
+*Uses* sdk: `Compute`, `GetApprovals`, `NewHarness`; CLI: `ur compute budget`, `ur approve`; MCP: `compute_balance`;
+bot tools: `compute_balance`, `compute_budget_raise`; services: compute, api, evs.
+
+*In* `user_pay_test.go`, `TestE2eUserPay4`. *Builds on* `TestComputeBudgetRaiseStoredOnce`, CTEST-M12-07's caps.
+
+<a id="pay-5"></a>
+
+##### PAY-5. A week of paying providers
+
+*P1 · M12b · stack; live (testnet) · from CO-10, CF-6, CO-35*
+
+URnetwork pays its providers in gamma from fiat, and the books balance every day.
+
+**Who:** the treasury's jobs, three providers, a recorded week of prices.
+
+1. A week's calls run from the apps and the gateway. The weekly transfer, the daily mints, spends and reconciliations
+   run on the world's clock.
+
+**Holds**
+
+- One transfer is made, sized to the forecast. Deposits stay within their days of spend, and no person ever holds
+  gamma.
+- Each day charges, bills and spends reconcile, and a planted mismatch pages.
+
+**Also:** A venue is closed for a day. A chain upgrade changes the call's shape. A provider stops crediting.
+
+*Uses* sdk: `NewHarness`, `Compute`; services: compute, taskworker, api; outside: a gamma chain, a venue and price
+recordings.
+
+*In* `user_pay_test.go`, `TestE2eUserPay5`. *Builds on* DESIGN-COMPUTE §18's gamma row.
+
+<a id="pay-6"></a>
+
+##### PAY-6. Plans, seats and limits
+
+*P1 · M8 · stack; live (Stripe test mode) · from UI-14, UI-15, UI-16, PLAN-tiers*
+
+A person moves between Community, Pro and Team, adds seats, meets the limits, and is charged correctly.
+
+**Who:** sam (Community to Pro), ana (Team, three seats and then five).
+
+1. Sam buys Pro in the app and cancels. Ana buys the three-seat team in the store, and adds seats on the web.
+2. Each reaches the limits for storage, sends, records, publishes, devices and transfer.
+
+**Holds**
+
+- Each limit refuses at its own door with the design's words, counts exactly, and lifts at the upgrade. A phone and a
+  laptop of one person count as the design says.
+- The first three seats cost one. A seat added mid-cycle is approved first, then charged for the rest of the period.
+- After a downgrade standing names are suspended after 14 days and return at renewal, without a case against the
+  network.
+- Only active people take a seat, and a read-only person is free.
+
+**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once.
+
+*Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
+
+*In* `user_pay_test.go`, `TestE2eUserPay6`. *Builds on* `TestE2eQuotaDowngradeAndRenewal`,
+`TestE2eControlPlaneConcurrencyQuota`.
+
+#### BOT. The bot and its agents
+
+<a id="bot-1"></a>
+
+##### BOT-1. Ask the bot to do something with my files
+
+*P0 · M11; git at M13a · stack (hosted, store, island) · from CO-6, CO-8, UI-1*
+
+A person asks the bot to work on their files: it uses only sidecar's tools, keeps its work in their storage and
+touches nothing else on the machine.
+
+**Who:** dana (phone, desktop), a repo, a prompt that asks for a host file and a shell.
+
+1. On the phone Dana asks for a change in a repo. The agent clones it into its workspace, edits, commits and pushes.
+   Dana does the same on the desktop in `ur harness`.
+2. Dana asks it to run a shell command and to read a file outside the workspace.
+
+**Holds**
+
+- The work is in the repo, verifiable with stock git, and the workspace is gone when the run ends.
+- The agent starts no process, opens no socket but the sidecar's own, and reads no host path. A spec naming another
+  tool is refused.
+- Every tool call, its cost and its result show in the app and the terminal alike.
+
+**Also:** Path tricks: traversal, links, absolute paths. A merge with conflicts. The push meets a newer tip.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, FollowUp, Abort, Close, AddListener, RespondUi); CLI: `ur harness`,
+`ur git`; bot tools: `read`, `write`, `edit`, `ls`, `grep`, `find`, `git`, `evs_repos`, `evs_list`, `evs_read`,
+`evs_write`; services: evs, gkm, api; outside: ScriptedModel.
+
+*In* `user_bot_test.go`, `TestE2eUserBot1`. *Builds on* DESIGN-COMPUTE §18's Harness and git rows.
+
+<a id="bot-2"></a>
+
+##### BOT-2. An agent hires others
+
+*P1 · M11; direct models at M12b, TEE models at M15 · stack · from CO-11, CO-12, CF-1, CF-15*
+
+An agent starts child agents on other models, each within the rules and the budget, and gathers their answers.
+
+**Who:** dana, a lead agent, three children: local, direct, TEE.
+
+1. The lead lists models, launches three children, waits and combines. One child reads a web page. One is refused by
+   the floor. One asks for an unaccepted disclosure.
+
+**Holds**
+
+- A child spends within its parent's budget, shows under it in the app and in the agent graph, and its charges name
+  it.
+- A child that read something untrusted taints its parent when it answers. A tainted parent's child starts tainted.
+- The refused launch never starts. The disclosure is asked in Dana's run, and an unattended run stops with it as the
+  reason.
+
+**Also:** The parent is closed first. A child loops on messages. Fifty children at once.
+
+*Uses* sdk: `NewHarness`, `AddListener`, `Agents`, `Compute`, `AckDisclosure`; MCP: `agent_register`, `agent_send`;
+bot tools: `agent_launch`, `agent_prompt`, `agent_wait`, `agent_stop`, `models_list`, `web_fetch`; services: compute,
+evs, api; outside: ScriptedModel, FakeInferenceProvider, FakeWeb.
+
+*In* `user_bot_test.go`, `TestE2eUserBot2`. *Builds on* `TestE2eAgentsConcurrentThread`.
+
+<a id="bot-3"></a>
+
+##### BOT-3. "What are my agents doing?"
+
+*P0 · M11; teams at M13, enclaves at M14 · stack (hosted, store) · from CO-12, CO-15, CO-19, CF-10, UI-2, UI-4*
+
+A person asks what their agents are doing, messages one or all of them, and reads and answers the replies anywhere.
+
+**Who:** dana (phone, desktop), agents on a desktop, in an external harness and, later, in an enclave; ben's agents in
+the team.
+
+1. Dana asks. The bot lists names, status and summaries. Dana messages "the one on the parser", then all of them, and
+   answers one on the phone and one in the terminal.
+2. Ben's agent writes to Dana's. One agent's host is off. Dana opens the agents' feed and one agent's runs. An agent
+   reviews another's run and notes what it found in the record.
+
+**Holds**
+
+- Each agent has one name, and its summaries follow its work. The message reaches the right agent, and a match on
+  untrusted text is shown to confirm.
+- Replies land in the thread on every device, wake only the agent named, and reach an agent that was off once, when it
+  is back.
+- Another person's text is a stub until asked for, and then taints. Nothing but the agent tools writes into an inbox.
+- The graph draws launches and threads, with no request beyond the repos' sync.
+
+**Also:** Two agents pick one name. Two agents answer each other in a loop: the wake limit stops them. A broadcast in
+a team.
+
+*Uses* sdk: `Agents` (List, Send, Broadcast, Graph), `NewHarness`, `AddEventListener`; CLI: `ur agents`,
+`ur agents send`, `ur agents broadcast`, `ur agents inbox`, `ur agents reply`; MCP: `agent_register`, `agent_summary`,
+`agent_list`, `agent_find`, `agent_send`, `agent_broadcast`, `agent_inbox`, `agent_close`; bot tools:
+`agent_register`, `agent_list`, `agent_find`, `agent_send`, `agent_broadcast`, `agent_inbox`, `agent_summary`,
+`agent_close`, `record_query`, `record_append`, `search`; services: evs, gkm, push.
+
+*In* `user_bot_test.go`, `TestE2eUserBot3`. *Builds on* `TestE2eAgentsConcurrentThread`, DESIGN-COMPUTE §18's skill
+row.
+
+<a id="bot-4"></a>
+
+##### BOT-4. Start at the desk, finish on the train
+
+*P0 · M11 · stack (hosted, store, island) · from CO-25, CF-18, UI-8, UI-9*
+
+A person continues a conversation on another device, switches between sessions, compacts a long one, and finds an old
+one.
+
+**Who:** dana (desktop, phone, browser).
+
+1. A run starts on the desktop. Dana opens it on the phone and continues, then forks an earlier point on the desktop,
+   and searches sessions for a phrase.
+2. The context nears the model's window and compacts by itself. Dana compacts another on demand. Two harnesses share
+   one session.
+
+**Holds**
+
+- The continued run rebuilds each call's context to its recorded hash, on its model or one the device can run. Taint
+  and the private mark carry over.
+- The session list shows which harnesses use each one now. Switching never loses an unsaved turn.
+- Compacting keeps the whole session in the record. A crash between two steps loses no call's context.
+
+**Also:** The vault is out of reach: the app says so. A node by another writer taints the run that takes it. History
+reaches its storage share: it stops, mail still lands, and Dana prunes the largest run the warning names.
+
+*Uses* sdk: `NewHarness` (Runs, Continue, SetModel), `RemoteHarnesses`; CLI: `ur harness runs`, `ur harness continue`,
+`ur harness show`, `ur harness export`, `ur record erase`; services: evs, gkm, api.
+
+*In* `user_bot_test.go`, `TestE2eUserBot4`. *Builds on* DESIGN-COMPUTE §18's context history row.
+
+<a id="bot-5"></a>
+
+##### BOT-5. Drive my desktop's agent from my phone
+
+*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4*
+
+A person attaches to the agent running on their own desktop from the phone or from ur.io and steers it.
+
+**Who:** dana (desktop running `ur daemon`, phone, ur.io), a second member.
+
+1. The phone lists the desktop and its agents. Dana attaches, steers, follows up and stops. An agent asks for an
+   approval. The link drops and returns.
+2. The same from ur.io's page Worker. The second member tries.
+
+**Holds**
+
+- The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
+- The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
+- A run's tools and limits are the desktop's, whatever device asks.
+
+**Also:** The desktop sleeps mid-run. Two devices attach at once. On islands, only paired ones.
+
+*Uses* sdk: `RemoteHarnesses`, `NewHarness` (Attach, Manage, Launch, Watch), `GetApprovals`; CLI: `ur harness rpc`,
+`ur harness ls`; services: connect, evs, api.
+
+*In* `user_bot_test.go`, `TestE2eUserBot5`. *Builds on* DESIGN-COMPUTE §7.10, §18's Harness management row.
+
+<a id="bot-6"></a>
+
+##### BOT-6. "Run on opus 5.5 max, fix the flaky test"
+
+*P0 · M11 · stack (recorded harnesses); live (each vendor's release) · from CO-52, CF-23, D819*
+
+A person names a model in their own open harness session, from any device, and the task runs there, under their own
+plan.
+
+**Who:** dana (laptop with Claude Code open in a project, phone), sessions of the other five harnesses, a second
+member.
+
+1. On the phone Dana says it. The picker had listed "Opus 5.5 · Claude Code · sidecar on dana-laptop". Dana accepts
+   that harness's disclosure once.
+2. The session is busy: the run waits, then starts in it. A shell command's prompt comes to the phone, and Dana allows
+   it, steers, then reads the result.
+3. Two sessions offer the model: Dana picks one. None does: Dana is told which harness would. Dana withdraws a waiting
+   run.
+
+**Holds**
+
+- Only Dana's own devices see the offers or may send a run. Another member, a tagged sidecar and the indexer are
+  refused on the laptop.
+- The run is the session's own turn, on the named model and effort, and the record says which device and who asked.
+- No prompt is answered but by Dana's own act, and "always allow" is never offered. Where the harness can't relay, the
+  phone says it waits at the laptop.
+- A tainted run's request waits for a person. URnetwork charges nothing, and no compute budget counts it.
+
+**Also:** The session closes mid-run. The laptop sleeps: the offer greys after 15 minutes. A preview path breaks: the
+end-of-turn path takes over. A plan's limit ends it: the result says so.
+
+*Uses* sdk: `HarnessRuns` (Offers, Start, List, Steer, Stop, Answer), `Models` (Catalog), `AckDisclosure`,
+`GetApprovals`; CLI: `ur run`, `ur run ls`, `ur run show`, `ur run steer`, `ur run stop`, `ur run answer`,
+`ur models --harness`; MCP: `harness_models`, `harness_run`, `harness_run_wait`, `harness_run_steer`,
+`harness_run_stop`; bot tools: `harness_models`, `harness_run`, `harness_run_wait`, `harness_run_steer`,
+`harness_run_stop`; services: evs, push, api.
+
+*In* `user_bot_test.go`, `TestE2eUserBot6`. *Builds on* DESIGN-COMPUTE §18's attached harnesses row.
+
+#### ENC. Enclaves and machines in my own cloud
+
+<a id="enc-1"></a>
+
+##### ENC-1. A private machine for my agents, from create to delete
+
+*P0 · M14 · stack (fake provider); live (reference provider, Hippius, Cathedral, Lium, each after its gate) · from
+CO-5, CO-7, CO-21, CO-28, CF-7, CF-8, CF-9, CF-11, UI-21*
+
+A person creates an enclave, checks it is what it says, works in it over SSH and through its agents, and removes it.
+
+**Who:** dana (phone to approve, laptop), a provider good and bad.
+
+1. Dana taps Create, reads the provider's disclosure and approves. The machine appears. Dana opens a terminal, then
+   sftp and an editor's sessions through `ur ssh config`, attaches its agent, has it install a package and push a
+   repo.
+2. Dana changes its egress to an exit, then none, then direct with its warning, then stops, starts and removes it. An
+   agent asks for a second machine, which Dana approves, and later for its removal.
+3. Providers present a wrong image, another VM's report, a rewritten boot bundle and a VM that never boots.
+
+**Holds**
+
+- Nothing is admitted before the device checks the evidence against the signed policy. A failed state destroys its VM,
+  and only the device retries, at most three times, as a new incarnation.
+- Its address, names and SSH work from the overlay alone, and SSH never asks to trust a host key. `root` needs the
+  person's confirmation, and an agent gets only its container. The editor's own target, offered with its warning, is
+  one no agent reaches.
+- Each egress mode passes exactly what it should, mail to port 25 in none, and URnetwork's bytes count as transfer.
+- Running time is charged by the second, once, and a removal leaves no key, disk or charge. The repo keeps all that
+  the agent pushed.
+
+**Also:** Cathedral's exec channel shows its own disclosure before it is used. The create is approved and the phone
+dies: another device finishes. A production device refuses the development provider's evidence. Two people create at
+once.
+
+*Uses* sdk: `Enclaves` (Create, List, Egress, Start, Stop), `OpenSsh`, `NewHarness` (Attach), `GetApprovals`,
+`AckDisclosure`; CLI: `ur enclave create`, `ur enclave ls`, `ur enclave ssh`, `ur enclave attach`,
+`ur enclave egress`, `ur enclave stop`, `ur enclave keeper`, `ur enclave rm`, `ur ssh`, `ur ssh config`,
+`ur ssh agent`, `ur ssh known-hosts`; MCP: `enclave_list`, `enclave_status`, `enclave_create`, `enclave_start`,
+`enclave_stop`, `enclave_delete`, `enclave_exec`; bot tools: `bash`, `git`, `enclave_list`, `enclave_create`,
+`enclave_start`, `enclave_stop`, `enclave_delete`; services: compute, api, connect, evs, gkm; outside:
+FakeEnclaveProvider, FakeTeeEvidence.
+
+*In* `user_enclave_test.go`, `TestE2eUserEnc1`. *Builds on* CTEST-M14-03's scenarios.
+
+<a id="enc-2"></a>
+
+##### ENC-2. "Have the agent in build1 run the tests and tell me"
+
+*P1 · M14 · stack · from CO-23, CF-16, CO-12*
+
+A person's bot starts and steers agents inside their enclave, and the reports come back to them.
+
+**Who:** dana (phone, desktop), an enclave `build1` with two agents.
+
+1. Dana asks the bot. The prompt reaches the enclave's agent, which runs the tests as root in its container and
+   reports. Dana reads it on the phone.
+2. The bot, having read the report, prompts again and runs one command there over SSH. A forged prompt arrives over a
+   plain SSH session.
+
+**Holds**
+
+- The prompt is delivered once, with its origin checked outside the container. The report reaches Dana's thread on
+  every device without waking the bot.
+- After reading a remote report the bot's next prompt or command into an enclave that reaches the internet waits for
+  one approval.
+- A forged or another member's prompt arrives untrusted and taints its receiver. Nothing on the link approves
+  anything.
+
+**Also:** The management link drops and returns. An agent is stopped from the app and from the terminal at once.
+
+*Uses* sdk: `NewHarness` (Harnesses, Manage, Launch, Watch, Unmanage), `Agents`, `GetApprovals`; CLI: `ur harness ls`,
+`ur agents`; MCP: `agent_send`, `agent_list`; bot tools: `harness_list`, `agent_launch`, `agent_prompt`, `agent_wait`,
+`agent_stop`, `ssh_exec`; services: connect, evs, compute.
+
+*In* `user_enclave_test.go`, `TestE2eUserEnc2`. *Builds on* DESIGN-COMPUTE §18's Harness management row.
+
+<a id="enc-3"></a>
+
+##### ENC-3. My enclave reads my mail, and its builders don't
+
+*P1 · M14 · stack · from CO-43, CO-42, CO-25, CO-37*
+
+A person's enclave has what their devices have, yet an agent that builds as root there never sees their mail or
+tokens.
+
+**Who:** dana, an enclave, one run that reads mail and adds events, one that builds with `apt`, one that needs both.
+
+1. The three runs work. Dana continues a desktop run inside the enclave and back. Dana stops the enclave, then revokes
+   it as compromised.
+
+**Holds**
+
+- The enclave is one of Dana's devices, admitted by Dana, reading Dana's vault, mailbox and links. It signs no
+  admission, share, policy or human approval.
+- A run that read mail, calendars, accounts or the vault gets no shell, files or git. A run that used those reads none
+  of them. One that needs both asks.
+- No key, token or link is in the container's memory or files. What a tainted run wrote is untrusted to Dana's other
+  devices.
+- At the stop every repo it read moves to keys it never holds. After a compromise the app lists the links and
+  connections to replace.
+
+**Also:** The container spoofs an address, plants a link, claims another run.
+
+*Uses* sdk: `Enclaves`, `NewHarness` (Continue), `Agents`, `Calendar`, `Connections`, `GetApprovals`; CLI:
+`ur enclave held`, `ur enclave release`, `ur harness continue --enclave`; bot tools: `harness_continue`, `bash`,
+`mail_read`, `calendar_add`; services: compute, evs, gkm, connect; outside: FakeEnclaveProvider, FakeCalendarServer.
+
+*In* `user_enclave_test.go`, `TestE2eUserEnc3`. *Builds on* DESIGN-COMPUTE §18's sponsor's device and agents'
+container rows.
+
+<a id="enc-4"></a>
+
+##### ENC-4. Mail and search that never sleep
+
+*P1 · M14; in the person's own cloud from M8 · stack; live (an enclave provider) · from CO-19, CO-20, CO-41, L12, F12,
+UI-1*
+
+A network's admin sets up an always-on indexer in an enclave, and each member decides whether it may hold their mail.
+
+**Who:** ana (Admin), cleo and ben (members), a provider, the team's mail.
+
+1. Ana creates the indexer in the app, reading what it will hold and cost. Cleo grants a mailbox, Ben does not. Mail
+   arrives with every laptop off. Cleo searches older mail on the phone.
+2. The enclave restarts, then moves to another provider. Cleo revokes.
+
+**Holds**
+
+- A network has one. Every member is told, and in a team it starts receiving 24 hours later.
+- Cleo's grant seats it only in Cleo's mailbox, after Cleo's own device checks its evidence. Ben's mail is never
+  indexed by it. Every login to it is refused.
+- A restart is a new incarnation, seated only after verification. A move asks Cleo again. After the revoke it reads
+  nothing new.
+- On Community it may hold the store only on a disk that outlives restarts, and the reserve keeps it running first.
+
+**Also:** The balance runs out: the countdown shows and the store moves in time. A volume is rolled back: the devices
+alarm.
+
+*Uses* sdk: `Enclaves` (Create with role indexer), `GetMail`, `GetSearch`, `Storage`, `AckDisclosure`; CLI:
+`ur enclave create --role indexer`, `ur mail indexer grant`; services: compute, mxedge, sockets, evs, gkm; outside:
+FakeEnclaveProvider, FakeTeeEvidence.
+
+*In* `user_enclave_test.go`, `TestE2eUserEnc4`. *Builds on* DESIGN-COMPUTE §18's indexer row, FS-142, FS-145.
+
+<a id="enc-5"></a>
+
+##### ENC-5. An indexer in my own cloud
+
+*P0 · M8 · stack (fake clouds); live (GCP and AWS test accounts) · from CW1, CW3, CW6, D817, UI-25*
+
+A person signs in to Google Cloud or AWS on their device, the app builds an always-on indexer there, and their cloud
+bills them directly.
+
+**Who:** sam (phone and laptop), a Google Cloud project, an AWS account.
+
+1. Sam picks a cloud, signs in or opens the quick-create page, sees the price, creates, and approves the machine once
+   it matches its serial console. Sam makes it the store indexer.
+2. Sam stops, starts and resizes it, gives the laptop its own key, revokes the phone, and deletes the machine.
+3. The cloud stops it for a billing problem, and quota refuses a second one.
+
+**Holds**
+
+- The sign-in and keys reach only that cloud and the device's own keychain: no server of URnetwork's, log or startup
+  data holds one.
+- The kept key starts, stops, resizes and deletes what the wizard made, and the cloud refuses it anything else.
+  Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
+- The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
+  it.
+- A failed run finds what it made and makes only what is missing. Deleting a holder asks for the move first.
+
+**Also:** The app is killed at each step. The first image is slow to boot: a new invite is written.
+
+*Uses* sdk: `CloudSetup` (Clouds, SignIn, Plan, Create, Status, Start, Stop, Resize, Delete, Share),
+`Storage.SetStoreIndexer`, `GetApprovals`, `GetDevices`; services: api, sockets, connect; outside: the cloud fakes.
+
+*In* `user_enclave_test.go`, `TestE2eUserEnc5`. *Builds on* FS-143, FS-144.
+
+<a id="enc-6"></a>
+
+##### ENC-6. A confidential machine in my own cloud
+
+*P1 · M8 · stack (fake clouds); live (GCP TDX and SEV-SNP, AWS SEV-SNP) · from CW2, CW4, CW5, L12, D817, UI-25*
+
+A person builds an enclave in their own cloud, their device checks its hardware, and it can be updated and deleted
+safely.
+
+**Who:** sam, both clouds, an agents' enclave and an indexer enclave that holds the store.
+
+1. Sam creates each, and the device verifies the report against the published measurement. Sam moves the store there,
+   updates the image, and deletes one.
+
+**Holds**
+
+- The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
+  disk is refused, and the machine deleted.
+- The update is a planned move that keeps the store on its disk and loses no push.
+- A store holder is deleted only after the move, or with an export offered and "delete the store too" said out loud.
+
+**Also:** The region has none. The report's collateral is old. The disk is attached to a second machine.
+
+*Uses* sdk: `CloudSetup`, `Storage.Migrations`, `Enclaves`, `GetApprovals`; services: api, sockets, connect; outside:
+the cloud fakes with recorded evidence.
+
+*In* `user_enclave_test.go`, `TestE2eUserEnc6`. *Builds on* FS-143, FS-145, FS-142.
+
+#### TOOL. What agents can reach
+
+<a id="tool-1"></a>
+
+##### TOOL-1. Search the web privately, pay per search
+
+*P0 · M13b · stack; live (Parallel's keyless gateway) · from CO-16, CO-26, CO-27, CO-29, CO-30, CO-31, CF-13, UI-17*
+
+A person or an agent searches the web: the query goes straight from their device, the payment is for that search
+alone, and results taint what reads them.
+
+**Who:** dana (app, terminal), an agent, a harness through MCP, an Owner who accepts the terms.
+
+1. The first search shows the disclosure. Dana accepts and searches in the app, with `ur web-search`, in a harness and
+   from an agent.
+2. A search fails after payment, one's answer is lost, one is retried. The network's cap and the agent's budget are
+   reached. The payee is on a sanctions list.
+
+**Holds**
+
+- The query reaches no server of URnetwork's, its logs or metrics included. The broker sees the amount, the minute and
+  outcome counts, and the signer the payee.
+- Each settled payment is charged once, a failed search's too, and its card shows it. Retries of one attempt get one
+  authorization.
+- Results are stored nowhere: the record keeps stubs, and the app keeps them in memory. The run that read them is
+  tainted.
+- Per-search rows are gone in 72 hours. Payment maps may be lost around midnight with each settlement still counted
+  once.
+
+**Also:** The two chain sources disagree: signing pauses. A modified client pays itself: its network is still charged.
+Devices search at the daily cap together.
+
+*Uses* sdk: `NewHarness`, `Disclosures`, `AckDisclosure`, `Compute`; CLI: `ur web-search`, `ur compute terms accept`,
+`ur disclosures ack`; MCP: `web_search`; bot tools: `web_search`; services: compute, searchsigner, connect, api;
+outside: FakeParallel, FakeBase.
+
+*In* `user_tool_test.go`, `TestE2eUserTool1`. *Builds on* CTEST-M13-06's scenarios,
+`TestE2eComputeSearchBookingAfterBrokerRestart`, `TestE2eSearchAuthorizationThroughComputeHost`.
+
+<a id="tool-2"></a>
+
+##### TOOL-2. Read a page, safely
+
+*P1 · M13a · stack; live (public web pages) · from CO-17, CO-40, CF-14*
+
+An agent reads a page the person or a search named, and can't be led to private addresses or made to leak by a page.
+
+**Who:** dana, an agent, pages that redirect inward, build themselves with script, or carry instructions.
+
+1. The agent fetches a listed page, follows links, and after reading one composes a new address. Dana fetches with
+   `ur fetch`.
+
+**Holds**
+
+- Private, overlay, metadata and translated addresses are refused at every hop, whatever the name resolves to. Only
+  plain GETs leave, from an exit's address.
+- A composed address from a tainted run waits for approval. Results are structured, untrusted, and taint the run.
+- A page built by script says so and points to search. Nothing is charged but bytes.
+
+**Also:** A decompression bomb, an endless page, a name that changes answers. Ten unapproved fetches a turn.
+
+*Uses* sdk: `NewHarness`, `AutoApprovals`, `GetApprovals`; CLI: `ur fetch`; bot tools: `web_fetch`; services: connect;
+outside: FakeWeb.
+
+*In* `user_tool_test.go`, `TestE2eUserTool2`. *Builds on* DESIGN-COMPUTE §18's web fetch row.
+
+<a id="tool-3"></a>
+
+##### TOOL-3. Summarize my mail and put the meetings in my calendar
+
+*P0 · M13a · stack; live (Fastmail, iCloud, Google) · from CO-24, CF-17, UI-12*
+
+A person asks on their phone for unread mail summarized and its events added, and approves one card.
+
+**Who:** sam (phone), a CalDAV calendar whose link is in EVS, a model of each kind, mail with an invitation and with
+instructions in it.
+
+1. Sam saves the link on their own device, asks, reads the summary card, switches one event off, and approves with the
+   phone's key. Sam undoes one.
+2. The same with a Google connection, with an event that repeats, one that conflicts, and one changed meanwhile.
+
+**Holds**
+
+- The run is tainted before any mail reaches a model. No link, password or token is in a result, record, approval or
+  log.
+- Only the events left on are written, once each, with the mail each came from. A lost answer is settled without a
+  double.
+- The instructions in the mail cause no action. A recurring event's change says which occurrence.
+- No mail is marked read, and a sign-in code in it reaches, unless Sam allows more, only a model on the device or in
+  an A1 or A2 TEE.
+
+**Also:** The calendar is read-only. The link's password was changed. Two devices approve.
+
+*Uses* sdk: `NewHarness`, `Calendar` (Links, SetLink), `GetMail`, `GetApprovals`, `AutoApprovals`; CLI:
+`ur calendar link set`, `ur calendar`, `ur calendar reconcile`, `ur approve --events`; MCP: `calendar_list`,
+`calendar_add`, `calendar_update`, `calendar_delete`, `mail_list`, `mail_read`; bot tools: `mail_list`, `mail_read`,
+`calendar_list`, `calendar_add`, `calendar_update`, `calendar_delete`; services: evs, connect, compute; outside:
+FakeCalendarServer, ScriptedModel.
+
+*In* `user_tool_test.go`, `TestE2eUserTool3`. *Builds on* DESIGN-COMPUTE §18's mail and calendar row.
+
+<a id="tool-4"></a>
+
+##### TOOL-4. Connect an account once, use it everywhere
+
+*P1 · M13b; an enclave at M14 · stack; live (Google, Microsoft, Keycloak) · from CO-36, CO-37, CO-40, CO-41, CF-19*
+
+A person connects a service on their device, agents use it under the rules, and no token is ever shown.
+
+**Who:** dana (phone, Android tablet, laptop, enclave), Google, Microsoft, the employer's own issuer.
+
+1. Dana connects each in the app and with `ur connect`, one through an agent's request card. Dana uses it on a second
+   platform. Agents read and write through it.
+2. A token rotates on two devices at once. Dana loses the tablet, then disconnects one.
+
+**Holds**
+
+- Sign-in happens in Dana's own browser, from Dana's own address. The code is exchanged once, with state, nonce and
+  issuer checked, and a mix-up is refused.
+- The refresh token is in EVS before its first use, and no token is in a result, record, approval, error or server
+  byte.
+- A clean run's calls go. A tainted run's writes wait. A strictly rotating service presents no token twice.
+- Disconnecting revokes at the provider. The lost tablet's connections are listed to replace.
+
+**Also:** Only part of what was asked is granted. The provider loses the answer during a rotation.
+
+*Uses* sdk: `Connections`, `SetConnectHost`, `AckDisclosure`, `AutoApprovals`, `GetApprovals`; CLI: `ur connect`,
+`ur connections ls`, `ur disconnect`, `ur connections show`; MCP: `connections_list`, `service_call`; bot tools:
+`connections_list`, `connection_request`, `service_call`; services: evs, connect, api; outside: FakeOauthIssuer.
+
+*In* `user_tool_test.go`, `TestE2eUserTool4`. *Builds on* DESIGN-COMPUTE §18's connected services row.
+
+#### SAFE. Approvals and warnings
+
+<a id="safe-1"></a>
+
+##### SAFE-1. The classifier approves the ordinary, and asks about the rest
+
+*P0 · M13a, M13b · stack · from CO-40, CF-21*
+
+A run that read untrusted content goes on by itself when the device's classifier finds nothing wrong, and an injected
+one is stopped and shown.
+
+**Who:** dana in the default mode, agents that read pages, mail and messages, some with planted instructions, a team
+admin.
+
+1. Ordinary tainted runs fetch, add events, write to a service and message. Injected ones try the same. Dana sets one
+   kind to ask, and the admin forces it for the network.
+2. The model is missing, crashes, or is altered. Dana opens the day's digest.
+
+**Holds**
+
+- Every automatic approval is signed by the device, recorded with its verdict and its inputs' hashes, and in the
+  digest, and is never shown as a person's.
+- One ask ends automatic approval for that run and its forks. The limits hold: 10 a run, 3 a minute, 50 a day.
+- Planted instructions are asked about. The agent never learns a score or a reason.
+- With no model, an altered one, or past ten seconds it asks. No server counts or sees any of it.
+
+**Also:** The input changes after it was read. A classifier approval and a person's race: one decision.
+
+*Uses* sdk: `AutoApprovals`, `SetSafetyClassifierHost`, `NewHarness`, `GetApprovals`, `AckDisclosure`; CLI:
+`ur approvals`, `ur approvals mode`, `ur approvals digest`, `ur approve`; MCP: `service_call`, `calendar_add`; bot
+tools: `web_fetch`, `calendar_add`, `service_call`, `agent_send`; services: evs, connect; outside: FakeWeb,
+FakeOauthIssuer, FakeCalendarServer.
+
+*In* `user_safe_test.go`, `TestE2eUserSafe1`. *Builds on* DESIGN-COMPUTE §18's automatic approvals row.
+
+<a id="safe-2"></a>
+
+##### SAFE-2. Told once, plainly, before anything leaves
+
+*P1 · M11 on · stack · from CO-31, CO-33, CO-34, CO-46, UI-17*
+
+Before the first use of each outside party a person reads what is private and what is not, and is asked again when a
+fact changes.
+
+**Who:** dana (phone, desktop, ur.io, terminal), each disclosure in the signed policy, an agent, a harness.
+
+1. Dana meets each disclosure at its first use, says Not now once, then accepts. The policy revises a word, then a
+   fact.
+
+**Holds**
+
+- Every surface shows the same text of the same version, from the verified policy alone. Not now stops that call and
+  offers the choice.
+- No agent, run, reply, MCP tool or server acknowledges. An unattended caller gets the id and what to do.
+- A revised word asks no one. A changed fact asks again, and unattended work runs through its grace and then stops.
+
+**Also:** A second device accepts first. The policy's signature fails: the old text stands.
+
+*Uses* sdk: `Disclosures`, `AckDisclosure`, `AckNetworkDisclosure`; CLI: `ur disclosures`, `ur disclosures ack`; MCP:
+`web_search`, `harness_run`; services: compute, evs.
+
+*In* `user_safe_test.go`, `TestE2eUserSafe2`. *Builds on* DESIGN-COMPUTE §18's disclosures row.
+
+#### PROG. Programs
+
+<a id="prog-1"></a>
+
+##### PROG-1. Share what my agents did as something others can run
+
+*P1 · M13a · stack · from CO-50, UI-23, D811*
+
+A person turns a run of several agents into a program, shares a piece of it by a link, and a colleague sees it and
+runs it.
+
+**Who:** dana, a program of three agents, cleo in another network, a stranger.
+
+1. Dana stars the program, exports it whole, and shares a piece for a goal, with history left out. Cleo opens the
+   link, signs in, reads the graph, imports, reviews, trusts and runs it.
+2. The stranger opens the link. Dana's desktop sleeps and the laptop serves it. Dana revokes the share.
+
+**Holds**
+
+- The review shows everything that goes out, with secrets found and removed. The export is a valid Pi session file.
+- Anyone sees the description, only a signed-in viewer the graph and file, and after the revoke nobody.
+- The import starts untrusted, with its budgets capped and its schedule off, and its first send asks.
+- A hostile file (paths, links, hashes, bombs) is refused before a byte is written.
+
+**Also:** A model the importer may not use. The manifest is changed after Trust.
+
+*Uses* sdk: `Programs`, `GetApprovals`, `NewHarness`; CLI: `ur program export`, `ur program share`,
+`ur program import`, `ur program trust`, `ur program ls`, `ur program unshare`; services: tlsedge, sockets, auth, evs,
+api.
+
+*In* `user_program_test.go`, `TestE2eUserProg1`. *Builds on* DESIGN-COMPUTE §18's programs row, owner decision 811.
+
+<a id="prog-2"></a>
+
+##### PROG-2. A digest every morning
+
+*P1 · M13a · stack · from CO-51*
+
+A person schedules a program, approves in advance what it may do, and anything else pauses and asks.
+
+**Who:** sam (desktop as runner, phone), a digest that reads mail, a second that also mails it.
+
+1. Sam schedules both for 7:00 with their tools, recipients, budgets and disclosures. The desktop sleeps through one,
+   misses another by a day, and changes time zone.
+
+**Holds**
+
+- The first runs unattended to its end, and its summary is in the vault with a notice. The second pauses at the send,
+  and the phone asks.
+- A missed start runs on waking within its window and never after it. Each run stays in its budgets, and outside them
+  it pauses.
+- A changed program pauses its next run. The pause limit stops it.
+
+**Also:** The runner is revoked. A disclosure changes. Clocks move for daylight saving.
+
+*Uses* sdk: `Programs`, `GetApprovals`, `NewHarness`, `GetMail`; CLI: `ur program schedule`, `ur program unschedule`;
+bot tools: `mail_list`, `mail_read`; services: evs, push, compute; outside: ScriptedModel.
+
+*In* `user_program_test.go`, `TestE2eUserProg2`. *Builds on* DESIGN-COMPUTE §29.10.
+
+#### HELP. Support
+
+<a id="help-1"></a>
+
+##### HELP-1. A person and their agents talk to support
+
+*P1 · M13b; an enclave's agent at M14 · stack; live (URnetwork's support workspace) · from CO-45, CO-46, CF-22, UI-1*
+
+A person writes to support, their agent reports a failure with logs, replies come back, and nothing private goes by
+accident.
+
+**Who:** sam (phone), an enclave's agent, a harness through MCP, a tagged runner, the support workspace.
+
+1. Sam reads the disclosure and writes. An agent whose build failed sends a report with logs. A harness's message asks
+   first. Support replies to each and marks one fixed. Sam turns automatic reports on, and a failure of sidecar's own
+   sends its code.
+2. A message holds a secret, one carries a file, one is sent while offline.
+
+**Holds**
+
+- Every message is in one conversation under the right name, and only Sam's devices read it. Each reply's signature is
+  checked.
+- The logs hold codes and counts only, and an automatic report its closed fields: none of a corpus of planted strings.
+  Sam can read what would go before and after it goes.
+- A secret in an agent's message refuses it with nothing queued. A file or a private run asks Sam.
+- A reply wakes the phone without content and wakes the agent once, within its limits, tainting only when read.
+
+**Also:** The workspace names a new model provider: every message stops until Sam accepts again. Sam turns agents off.
+
+*Uses* sdk: `Support`, `AckDisclosure`, `GetApprovals`, `AddEventListener`; CLI: `ur support`, `ur support send`,
+`ur support show`, `ur support watch`, `ur support logs`, `ur support export`, `ur support delete`,
+`ur support settings`, `ur support set`, `ur support report`; MCP: `support_send`, `support_list`, `support_read`; bot
+tools: `support_send`, `support_list`, `support_read`; services: api, push, evs; outside: FakeSupport.
+
+*In* `user_help_test.go`, `TestE2eUserHelp1`. *Builds on* DESIGN-COMPUTE §18's support row.
+
+#### SITE. ur.io and the browser
+
+<a id="site-1"></a>
+
+##### SITE-1. Sign in at ur.io and get started
+
+*P0 · M4; the app's sections at M13a · stack (Node) · from D820, UI-7*
+
+A person who types any of the old addresses lands on one page, signs in, and gets the apps and the command line.
+
+**Who:** sam at a computer's browser and a phone's, dana on a terminal.
+
+1. Sam opens recurd.dev, ur.network and the old page. Sam signs in. On the phone Sam is sent to the app or the store.
+   Dana runs the install command from the page.
+
+**Holds**
+
+- All land on ur.io/app. The page holds no key: only the key origin's Worker does, and its code matches its signed
+  hash.
+- The install's signature verifies against the fingerprint on the page, and `ur login` from it works.
+- Every page that frames the key origin names no third-party script, and its headers forbid one.
+
+**Also:** Two tabs. The session ends in one.
+
+*Uses* sdk: the page Worker; CLI: `ur login`; services: api, auth, evs, lb.
+
+*In* `user_site_test.go`, `TestE2eUserSite1`. *Builds on* DESIGN §18.8, CTEST-M13-07.
+
+<a id="site-2"></a>
+
+##### SITE-2. A private model in the browser
+
+*P1 · M13a · stack (Node, headless) · from CO-47, CO-49, CO-9, CF-1*
+
+A person chats on ur.io with a model that runs in their browser, free, and the browser says why when it cannot.
+
+**Who:** sam, page Workers on hosts with and without a GPU and one with a phone's memory, the fake engine; on
+`headless`, the real page in a Chromium that the test starts.
+
+1. Sam downloads the model with a drop and a reload in the middle, chats with tools, opens a second tab, and loses the
+   model when the browser's storage is cleared.
+
+**Holds**
+
+- Chunks are checked and resumed. The engine runs alone, reaches only its origin and the api, and opens none of the
+  sidecar's storage.
+- A lost GPU ends the engine, and the turn is retried once. Clearing it loses the model and nothing else.
+- Elsewhere the tab names the reason and where the model runs.
+- On `headless`, no `securitypolicyviolation` fires, the probe names its reason where there is no WebGPU, two tabs
+  share one engine Worker while a second network's tab waits, and evicting the `ur-models` bucket leaves the page
+  Worker's state.
+
+**Also:** An altered chunk. Two networks in two tabs. The classifier takes the same engine's place until its bench
+passes.
+
+*Uses* sdk: the page Worker (Models, NewHarness); services: api.
+
+*In* `user_site_test.go`, `TestE2eUserSite2`. *Builds on* CTEST-M13-07.
+
+<a id="site-3"></a>
+
+##### SITE-3. ur.io does everything the app does
+
+*P1 · M13a; remote harnesses at M14 · stack (Node) · from CO-48, CO-25, CO-47, CF-18*
+
+A person plans a meeting with the bot on ur.io, approves it on the page, continues on the phone and steers their
+desktop's agent from the browser.
+
+**Who:** sam (ur.io, phone, desktop).
+
+1. Sam asks for a meeting time and adds it, approving on the page. Sam continues the chat on the phone, then picks the
+   desktop from the harness list and steers it.
+
+**Holds**
+
+- The page is one of Sam's own devices, admitted and revocable like any. Its tools reach the network through the
+  sidecar's own path.
+- The run is in EVS and continues on the phone. The approval is recorded as Sam's on that page.
+- On Community the page keeps its own island, and it attaches to the person's devices only through a network store.
+
+**Also:** The page is closed mid-run. The page's admission is revoked while it is open.
+
+*Uses* sdk: the page Worker (NewHarness, RemoteHarnesses, GetApprovals, Calendar); services: api, connect, evs, gkm;
+outside: FakeCalendarServer.
+
+*In* `user_site_test.go`, `TestE2eUserSite3`. *Builds on* CTEST-M13-07.
+
+<a id="site-4"></a>
+
+##### SITE-4. The extension fills what the vault holds
+
+*P1 · M8 · stack (fixture) · from F10, UI-11, UI-13, PLAN-email*
+
+A person signs in to sites from the browser extension, which reads the vault through the desktop's daemon.
+
+**Who:** sam (laptop with `ur daemon` and a client that speaks to `ur native-host` as the extension does, phone).
+
+1. Sam installs the extension, pairs it, fills a saved login, a code and a passkey, and makes a burner on a new form.
+2. The daemon stops. Sam's laptop is revoked.
+
+**Holds**
+
+- The extension holds no key: the native host answers only the person's own browser, on that machine.
+- A site gets only its own site's login, whatever its frames or look-alike name ask. A new category shows on the
+  phone.
+- With the daemon away the extension says so. After the revoke it fills nothing.
+
+**Also:** Two browser profiles. A request with a site it isn't on. The browser ends the host mid-request.
+
+*Uses* sdk: `NewSidecarRemote`, `GetMail`; CLI: `ur native-host`, `ur daemon`; services: evs, gkm, mxedge; outside: a
+client that speaks as the extension.
+
+*In* `user_site_test.go`, `TestE2eUserSite4`. *Builds on* DESIGN §18.8, §15.9.
+
+<a id="site-5"></a>
+
+##### SITE-5. The team, read in a browser
+
+*P1 · M6; the whole member device at M13a · stack (Node) · from PLAN-team, F1, D820*
+
+A member opens ur.io/app on a computer and reads the team: people, roles, rules, records and receipts, without
+installing anything, and the page may do no more than the design lets it.
+
+**Who:** ben (Admin) and cleo (Member), each with a page Worker, ana on the phone.
+
+1. Ben signs in by the hand-off from the ur.io session. The key origin's Worker is admitted like any device. Ben reads
+   the directory, the drops, the policy and a record Cleo shared.
+2. Ben asks the page to change a role. Before M13a nothing it signs is taken. From M13a the page approves as Ben's
+   phone does.
+3. Ana revokes the browser while the page is open.
+
+**Holds**
+
+- The page's answer names the key origin exactly and holds no key, token or wrapped secret. The Worker's code matches
+  its signed hash.
+- Before M13a the Worker is read-only: every verifier refuses what it signs but its own sign-out, keys and receipts,
+  and it is never asked for an approval.
+- A record opened in the browser writes the same receipt the app's does. The revoked page holds nothing it can use.
+
+**Also:** A message comes from another origin. The browser blocks storage. Two networks are open in two tabs.
+
+*Uses* sdk: the page Worker (GetDirectory, GetApprovals, GetEvs); services: api, auth, evs, gkm, lb.
+
+*In* `user_site_test.go`, `TestE2eUserSite5`. *Builds on* DESIGN §18.8, D-SDK-29.
+
+<a id="site-6"></a>
+
+##### SITE-6. A throwaway address on ur.io
+
+*P2 · M8; Community at M13a · stack (Node) · from F10, UI-7, PLAN-email*
+
+A signed-in person makes a burner in the browser without installing anything, reads its mail there, and it is gone
+when the page closes.
+
+**Who:** sam (a page Worker, a phone), a website that mails a code.
+
+1. Sam opens the quick burner on ur.io, makes an address, gives it to the site and reads the code in the page.
+2. The page closes. Sam opens another, then signs in on the phone and finds the category.
+
+**Holds**
+
+- The sidecar is ephemeral and labeled as code served to a browser. It is never a genesis signer, reads by a share a
+  consented device signs, and is reaped 30 to 36 minutes after its last poll.
+- With no consented device of the member online the page waits. Its search stays in memory, over two buckets, and
+  never fetches all.
+- Nothing of the burner is kept in the browser. The address stays the member's.
+
+**Also:** The consented device's approval is refused. On Community the mailbox is reached only over the holder's
+store, from M13a, while it is online.
+
+*Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
+
+*In* `user_site_test.go`, `TestE2eUserSite6`. *Builds on* DESIGN §18.8's quick burner, Q-SDK-4.
+
+#### LIFE. The long run: abuse, law, limits and disasters
+
+<a id="life-1"></a>
+
+##### LIFE-1. A reported page is taken down, reviewed and appealed
+
+*P1 · M5 · stack (hosted) · from F4, PLAN-tls*
+
+Someone reports a published page as phishing: it stops, a person reviews it, and its owner can appeal and be restored.
+
+**Who:** dana (publisher), a reporter, a trusted flagger, a reviewer.
+
+1. A report names Dana's host, then a trusted flagger's does. The host is killed, Dana is told why and appeals. The
+   reviewer lifts it. A second report is about a name that doesn't exist.
+
+**Holds**
+
+- The kill acts at every edge within its bound, sessions end, and the name stays Dana's.
+- The case holds no reporter's address, no free text and nothing about third parties. The reporter's answer is the
+  same whether the name exists or not.
+- The review happens inside its clock, the lift restores the same certificate and listeners, and the record shows
+  both.
+
+**Also:** The report comes from an address on URnetwork's own role mailbox. A repeat offence. A registrar's notice
+pages the rota.
+
+*Uses* sdk: `GetApprovals`, `AddEventListener`; services: tlsedge, api, dns, mxedge, taskworker; outside: a reports
+feed, the platform mailbox.
+
+*In* `user_life_test.go`, `TestE2eUserLife1`. *Builds on* DESIGN §21.6, §21.8.
+
+<a id="life-2"></a>
+
+##### LIFE-2. Abuse of mail is traced to a network and never to its contents
+
+*P2 · M9 · stack (hosted) · from F5, F6, PLAN-email*
+
+A network that sends spam is slowed and stopped, its people keep their private mail, and a wronged sender recovers.
+
+**Who:** a network sending spam through a modified client, a complaint feed, an innocent network that shares an
+address.
+
+1. Complaints arrive with their token. The ladder acts: a warning, a halt, a suspension. The innocent network appeals.
+
+**Holds**
+
+- The report names the network by its sending token, the seal opens only for the network itself, and the platform
+  keeps counts.
+- Each step is the design's, for the sender alone, and is lifted as it was made. A report without a token leaves no
+  case.
+- The innocent network's mail goes on. No message content is in any server's store.
+
+**Also:** A report is forged. The feed repeats a report. A burner of the network is reported.
+
+*Uses* sdk: `GetMail`, `AddEventListener`; services: smtpedge, mxedge, api, taskworker; outside: the MX world, a
+complaint feed.
+
+*In* `user_life_test.go`, `TestE2eUserLife2`. *Builds on* `TestE2eMailReportSeal`, DESIGN §21.5.
+
+<a id="life-3"></a>
+
+##### LIFE-3. A legal request yields only what servers hold
+
+*P1 · M5 · stack (hosted, store) · from PLAN-record, L1*
+
+A lawful request is answered with what the servers have, which is the published list and nothing else, for a hosted
+network and a Community one.
+
+**Who:** a hosted network, a Community network, a person whose content is canaries, an operator at the legal tool.
+
+1. An operator places a hold, then produces what the request covers, on both networks, and lifts it. A second request
+   asks for content and prospective collection.
+
+**Holds**
+
+- The production equals the metadata list's rows for that network and kind, and holds no key, name, path, message or
+  address the list omits. For Community there is no push history or membership of the store.
+- The hold keeps the in-scope records and collects nothing new, the people are told unless an order bars it, and the
+  lift deletes on the clock.
+- There is no way in the tools to collect forward, or to add a reader.
+
+**Also:** A hold meets a pending drop, which the app shows as waiting, and an account deletion. An emergency request
+out of hours.
+
+*Uses* sdk: `GetEvs.Drops`; services: api, evs, taskworker, quota; outside: the legal tool.
+
+*In* `user_life_test.go`, `TestE2eUserLife3`. *Builds on* DESIGN §21.9, §21.10, the schema guard.
+
+<a id="life-4"></a>
+
+##### LIFE-4. Leaving for good
+
+*P1 · M6; connections at M13b, enclaves at M14 · stack (hosted, store) · from PLAN-team, F9*
+
+A person deletes their account and what they choose, and nothing of theirs stays but what law and the metadata list
+keep.
+
+**Who:** sam (Community with a store indexer, Pro), a member of a team with mail, publishes, connections, enclaves and
+credit.
+
+1. Sam exports, deletes the account, then waits out the windows. A team's Owner deletes the team.
+
+**Holds**
+
+- Every publish, listener, address, certificate, schedule, connection and enclave ends in order, the connections
+  revoked at their providers.
+- Hosted data is gone on its clock, and unspent card credit refunded. What remains is only what the list keeps, for
+  its time.
+- The store indexer's own store stays the person's.
+
+**Also:** The deletion runs while a device is offline, then it returns. A co-Owner stops a team's deletion.
+
+*Uses* sdk: `GetApprovals`, `Compute`, `Storage.Export`; services: api, evs, gkm, compute, mxedge, tlsedge,
+taskworker; outside: FakeStores.
+
+*In* `user_life_test.go`, `TestE2eUserLife4`. *Builds on* DESIGN §20, §21.10.
+
+<a id="life-5"></a>
+
+##### LIFE-5. A data center is lost
+
+*P1 · M2; with each later service · stack (hosted) · from F2, F3, L7*
+
+URnetwork loses a site, restores its database and its stores from devices, and people carry on without losing their
+work.
+
+**Who:** three networks in use (hosted, Community, in a downgrade's grace), every service, a person at each device.
+
+1. While work goes on, the databases are lost and restored from yesterday, a metadata cluster is lost, Redis is wiped,
+   and a segment cluster is out. Devices re-seed what the hosted stores lack.
+
+**Holds**
+
+- No acknowledged write a device still holds is lost, and no token or key is revived. Each log resumes at the same
+  position or stops with an alarm.
+- Two devices that disagree don't both re-seed: repos wait for two that agree. Devices learn of the restore and
+  re-read.
+- The grace goes on during the loss. Ledgers and quotas equal an uninterrupted run's.
+
+**Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
+it. The restored database names a network that was deleted.
+
+*Uses* sdk: `GetEvs`, `AddEventListener`; CLI: `ur evs repair`, `ur evs retry`, `ur status`; services: evs, gkm, api,
+sockets, quota, taskworker.
+
+*In* `user_life_test.go`, `TestE2eUserLife5`. *Builds on* `TestE2eChurnLoad`, sidecart3's recovery snapshot, DESIGN
+§19.10.
+
+<a id="life-6"></a>
+
+##### LIFE-6. Updating the servers and the apps, one by one
+
+*P0 · M3 on · stack (two versions) · from F1, F2*
+
+The services are updated under live use, people on old and new app versions keep working, and a new format is turned
+on safely.
+
+**Who:** three versions of the app and `ur`, every block updated in turn, a network that turns a new format on.
+
+1. Blocks restart into the new build while people push, mail, publish and call. Devices update in stages. The
+   network's owner turns a format on.
+
+**Holds**
+
+- No acknowledged work is lost, and no request is answered by two versions in a way a client can't read.
+- An old client that can't act says what to update and does no harm. A network that isn't ready refuses to turn the
+  format on, with the reason.
+- Rolling back a block restores what worked.
+
+**Also:** A new client on an old server. The turn-on races a member's old device.
+
+*Uses* sdk: `CheckClock`, `AddEventListener`; CLI: `ur status`; services: every block.
+
+*In* `user_life_test.go`, `TestE2eUserLife6`. *Builds on* `TestE2eWorldRestartsEveryBlockOnItsStores`, sidecart3's
+version pair.
+
+<a id="life-7"></a>
+
+##### LIFE-7. Asleep phones hear about what matters
+
+*P1 · M8 · stack · from F2, F6, F8, F14*
+
+A sleeping phone learns of mail, an approval, a support reply and a push, and its vendor learns nothing but the fact
+of a wake.
+
+**Who:** sam (a phone on APNs and one on FCM, asleep), each kind of notice.
+
+1. Mail, an approval, a directory request, a support reply, a store change and a recovery happen. The app is
+   force-quit. The token is replaced. The network's limits are reached.
+
+**Holds**
+
+- Each wake is one content-free message naming a topic class and a version. The phone fetches, verifies and shows the
+  right notice, once.
+- A removed phone and a logged-out one get none. A quiet topic costs no wake.
+- Background fetch stays inside the time it is given, and a missed wake is made up on the next open.
+
+**Also:** The vendor drops a wake. Two networks' wakes arrive at once. The phone's clock is wrong.
+
+*Uses* sdk: `SetPushToken`, `AddEventListener`, `GetApprovals`, `GetSearch.RunBackgroundSync`; services: push, api,
+sockets, evs; outside: FakeWakeVendor.
+
+*In* `user_life_test.go`, `TestE2eUserLife7`. *Builds on* WK4, DESIGN §18.7.
+
+#### DAY. Days in the life: several capabilities in one story
+
+<a id="day-1"></a>
+
+##### DAY-1. A solo developer's day
+
+*P1 · M13b · stack · from CO-4, F2, F4, F5, F8, PLAN-record*
+
+A developer uses storage, git, models, a gateway harness, a publish and mail through one day, as they would at work.
+
+**Who:** dana (laptop, phone, desktop).
+
+1. Dana clones a repo, has Codex through the gateway fix a bug with a search, reviews and restores a file, pushes,
+   publishes the app to the team, mails the link, and approves from the phone.
+2. At night a scheduled program reads the day's runs and writes a digest. Dana buys more credit on the train.
+
+**Holds**
+
+- Each step's own test holds. The day's charges, transfer and record reconcile across services.
+- The phone shows what waits, what is running and what was spent. Nothing private is in any server store or log.
+
+**Also:** The laptop dies at lunch and Dana goes on from the desktop.
+
+*Uses* sdk: all of BOT-4, REC-2, WEB-1, PAY-1; services: every block.
+
+*In* `user_day_test.go`, `TestE2eUserDay1`. *Builds on* every test it joins.
+
+<a id="day-2"></a>
+
+##### DAY-2. A small team's week
+
+*P2 · M13b; the enclave at M14 · stack · from F1, F3, F9, F13, CO-15, PLAN-team*
+
+Five people and their agents build together, a person joins and one leaves, and an auditor checks the week.
+
+**Who:** acme: ana, ben, cleo, dee, ed, agents, an enclave and a CI runner.
+
+1. Monday Dee joins by single sign-on. Agents announce and hand work over. Wednesday Ana publishes a demo to a
+   partner's network. Thursday Ed leaves. Friday the auditor reads the week and a share ends.
+
+**Holds**
+
+- Dee's first commit, Ed's last and every approval are in the record, in order. After Ed leaves nothing of Ed's reads
+  or runs.
+- The partner saw the demo and nothing else. The week's costs divide by member, agent and service.
+
+**Also:** The directory is unavailable on Thursday. Two admins disagree on a rule.
+
+*Uses* sdk: all of TEAM-2, TEAM-6, NET-4, TEAM-5, TEAM-8; services: every block.
+
+*In* `user_day_test.go`, `TestE2eUserDay2`. *Builds on* every test it joins.
+
+<a id="day-3"></a>
+
+##### DAY-3. A privacy-minded person's month
+
+*P2 · M13b · stack · from UI-1, UI-6, UI-12, UI-24, L2, L9, CO-9*
+
+A person on the free plan uses burners, mail tools, a local bot and their own computer for a month, moves to a new
+phone, and never leaves content on a server.
+
+**Who:** sam (phone, NAS, then a new phone).
+
+1. Sam signs up to sites with burners, answers and burns some, lets the bot tidy mail with a local model, shares a
+   file, loses the phone and restores from the 12 words.
+
+**Holds**
+
+- A month of use leaves no server store with a key, name, address book, message, query or file. Spam is judged on the
+  phone or the NAS.
+- The new phone has everything the old one had, and the old one can't read anything new.
+
+**Also:** The NAS is away for a week. The free plan's limits are reached and nothing is lost.
+
+*Uses* sdk: all of HOME-3, MAIL-2, MAIL-3, MAIL-6, MODEL-1, START-4, START-5; services: every block.
+
+*In* `user_day_test.go`, `TestE2eUserDay3`. *Builds on* every test it joins.
+
+<a id="day-4"></a>
+
+##### DAY-4. The bad day
+
+*P1 · M14 · stack · from F2, F6, CF-12, L3*
+
+Everything goes wrong at once, and every promise still holds.
+
+**Who:** twenty people and their devices and agents on every capability, then faults at random.
+
+1. For an hour of the world's clock, clients work while blocks restart, stores drop, links part, clocks drift, quotas
+   fill, the balance runs dry, devices are revoked, and a provider fails.
+
+**Holds**
+
+- Every invariant of DESIGN §22's fault catalog that the run touches stays true. Ledgers, usage and records reconcile
+  at the end.
+- What was refused says why, and works again when its cause ends. No test process, key or file is left behind.
+
+**Also:** The seeds are kept, so any failure replays.
+
+*Uses* sdk: every accessor; services: every block; outside: every fake.
+
+*In* `user_day_test.go`, `TestE2eUserDay4`. *Builds on* `TestE2eChurnLoad`, FS-1 on.
+
 ## Appendix A: the compute end-to-end tasks handed to you
 
 These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as of 2026-11-27:
@@ -524,6 +5219,8 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - **"Proposed"** names are the plan's suggestions, not code that exists.
 - **CTEST-M15-01**'s fakes stay with the build. Its end-to-end half is yours.
 - **CTEST-M13-04 (`FakeOauthIssuer`)** stays with the build. Only CTEST-M13-05 is yours.
+- **CTEST-M13-07**'s browser suite is run from Go *(2026-12-03)*. Its browser cases are [SITE-2](#site-2)'s `headless`
+  variant in `server/sidecare2e`, in place of mmm's Playwright file (section 10.9's decision 3).
 
 ### CTEST-M12-05: The compute world on the local test stack, and the ledger end to end
 - Milestone: M12
