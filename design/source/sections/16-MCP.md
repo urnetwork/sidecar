@@ -558,8 +558,8 @@ rejoin      after a daemon or relay restart a session rejoins its run by (harnes
             decision 448)
 monotone    tainted never returns to false within a run; a new run starts untainted unless a run of its
             harness process is tainted
-compute     DESIGN-COMPUTE.md adds triggers: a web search's result, read by MCP or by ur search from a bound
-            run, the gateway running no search or fetch for a harness (owner decisions 748, 758); the events
+compute     DESIGN-COMPUTE.md adds triggers: a web search's result, read by MCP or by ur web-search from a
+            bound run, the gateway running no search or fetch for a harness (owner decisions 748, 758); the events
             a calendar tool or ur calendar reads, whoever wrote them (owner decision 756); what service_call
             and a connected service's typed tools read (owner decision 768); support's replies' text, read by
             support_read, ur support show or ur support watch --notes, each tainting the run first, a support
