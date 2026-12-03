@@ -215,9 +215,10 @@ func TestComputeDefaultBudgetLinesFollowSection165(t *testing.T) {
 	}
 }
 
-// What each call refuses before Redis: the paths not built, a kind a path does not hold, amounts past Lua's exact
-// integers or below zero, a direct call's costliest worst case below its hold or a charge past its reservation, a
-// shortfall on any other path, a malformed budget name, a run's period, too many lines, a negative version.
+// What each call refuses before Redis: the paths not built, a kind a path does not hold or settle, amounts past Lua's
+// exact integers or below zero, a direct call's costliest worst case below its hold, a shortfall on any other path, a
+// malformed budget name, a run's period, too many lines, a negative version. A direct charge past its reservation is
+// not among them: its network is charged it whole (QD-1678).
 func TestComputeProjectionRefusesBeforeRedis(t *testing.T) {
 	env := newTestProjectionEnv()
 	ctx := context.Background()
