@@ -2,8 +2,9 @@
 
 // Step 7's acts (ENC-M14-09) on a sidecar with an identity whose posts the test reads, judged by a config state of the
 // test's own with the enclaves feature on: the agents' and the indexer's admission shapes, accepted by a reader with
-// the feature; the refusal of a device that is no config_signer; self_admit off; the auth key's kinds; the bundle that
-// opens with P alone; and the auth key erased once sealed.
+// the feature; the refusal of a device that is no config_signer; self_admit off, where the admission goes as an
+// enclave's proposal an Admin's cosign completes; the auth key's kinds; the bundle that opens with P alone; and the auth
+// key erased once sealed.
 
 package sidecar
 
@@ -14,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,12 +119,16 @@ func TestEnclaveAdmitAgentsShape(t *testing.T) {
 	enclaveId := testConfigId("admitted agents enclave")
 	incarnation := world.net.incarnation("admitted agents incarnation")
 	expiresMs := world.net.timeMs + 30*24*60*60*1000
-	err := world.admitter.Admit(context.Background(), &EnclaveAdmitArgs{
+	admission, err := world.admitter.Admit(context.Background(), &EnclaveAdmitArgs{
 		Bootstrap: world.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, enclaveId), SidecarId: incarnation.sidecarId,
 		IdentityPublicKey: incarnation.publicKey(), ProfileExpiresMs: expiresMs, Origin: SidecarActConfirmed,
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// with self_admit on it went alone, so nothing waits
+	if admission.ProposalId != nil || admission.Waiting != "" || !admission.NotAfter.IsZero() {
+		t.Errorf("a plain admission answered %+v", admission)
 	}
 	admit := world.posted(t)
 	if !bytes.Equal(admit.GetMemberId(), world.net.member.Bytes()) || admit.GetCapabilities() != configCapabilityEnclave ||
@@ -141,7 +147,7 @@ func TestEnclaveAdmitIndexerShape(t *testing.T) {
 	world := newTestEnclaveAdmitWorld(t, true, 0)
 	enclaveId := testConfigId("admitted indexer enclave")
 	incarnation := world.net.incarnation("admitted indexer incarnation")
-	err := world.admitter.Admit(context.Background(), &EnclaveAdmitArgs{
+	_, err := world.admitter.Admit(context.Background(), &EnclaveAdmitArgs{
 		Bootstrap: world.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, enclaveId), SidecarId: incarnation.sidecarId,
 		IdentityPublicKey: incarnation.publicKey(), ProfileExpiresMs: world.net.timeMs + 60*60*1000, Origin: SidecarActConfirmed,
 	})
@@ -160,7 +166,7 @@ func TestEnclaveAdmitIndexerShape(t *testing.T) {
 
 	// a member who is no Owner or Admin admits no indexer
 	member := newTestEnclaveAdmitWorld(t, false, 0)
-	err = member.admitter.Admit(context.Background(), &EnclaveAdmitArgs{
+	_, err = member.admitter.Admit(context.Background(), &EnclaveAdmitArgs{
 		Bootstrap: member.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, enclaveId), SidecarId: incarnation.sidecarId,
 		IdentityPublicKey: incarnation.publicKey(), ProfileExpiresMs: member.net.timeMs + 60*60*1000, Origin: SidecarActConfirmed,
 	})
@@ -217,7 +223,7 @@ func TestEnclaveAdmitRefusesNonSigner(t *testing.T) {
 		world := c.world(t)
 		incarnation := world.net.incarnation("refused incarnation " + c.name)
 		bootstrap := world.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, testConfigId("refused enclave "+c.name))
-		err := world.admitter.Admit(context.Background(), &EnclaveAdmitArgs{Bootstrap: bootstrap, SidecarId: incarnation.sidecarId,
+		_, err := world.admitter.Admit(context.Background(), &EnclaveAdmitArgs{Bootstrap: bootstrap, SidecarId: incarnation.sidecarId,
 			IdentityPublicKey: incarnation.publicKey(), ProfileExpiresMs: world.net.timeMs + 60*60*1000, Origin: SidecarActConfirmed})
 		if !errors.Is(err, c.reason) {
 			t.Errorf("%s: admitted %v", c.name, err)
@@ -239,7 +245,7 @@ func TestEnclaveAdmitRefusesNonSigner(t *testing.T) {
 	}
 	world := &testEnclaveAdmitWorld{sidecar: sidecar}
 	incarnation := net.incarnation("too early")
-	err = admitter.Admit(context.Background(), &EnclaveAdmitArgs{Bootstrap: world.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, testConfigId("too early")),
+	_, err = admitter.Admit(context.Background(), &EnclaveAdmitArgs{Bootstrap: world.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, testConfigId("too early")),
 		SidecarId: incarnation.sidecarId, IdentityPublicKey: incarnation.publicKey(), ProfileExpiresMs: net.timeMs + 60*60*1000, Origin: SidecarActConfirmed})
 	var off *EnclaveFeatureOffError
 	if !errors.As(err, &off) || len(off.OwnerAndAdminMemberIds) != 1 || off.OwnerAndAdminMemberIds[0] != net.ownerMemberId || len(delta.postsSoFar()) != 0 {
@@ -247,10 +253,12 @@ func TestEnclaveAdmitRefusesNonSigner(t *testing.T) {
 	}
 }
 
-// With self_admit off, the sponsor's admission waits for an Owner's or Admin's cosign, which is not built: nothing is
-// signed.
+// With self_admit off, the sponsor's device files its admission inside an AuthorityProposal (QD-1533) and answers its
+// proposal_id with the words that name it; the log opens it as PROPOSAL_KIND_ENCLAVE, and an Admin's cosign admits
+// the incarnation. An MCP call files nothing.
 func TestEnclaveAdmitSelfAdmitOffWaitsForCosign(t *testing.T) {
 	world := newTestEnclaveAdmitWorld(t, false, 0)
+	admin := world.net.admitAdmin("cosigning")
 	state := world.net.log.State()
 	configVersion := state.Base().GetConfigVersion() + 1
 	world.net.source.settings[[32]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{
@@ -259,13 +267,69 @@ func TestEnclaveAdmitSelfAdmitOffWaitsForCosign(t *testing.T) {
 	if verdict := world.net.fold(world.net.owner, world.net.n, configVersion); !verdict.Accepted() {
 		t.Fatal(verdict.Refusal)
 	}
+	enclaveId := testConfigId("waiting enclave")
 	incarnation := world.net.incarnation("waiting incarnation")
-	err := world.admitter.Admit(context.Background(), &EnclaveAdmitArgs{
-		Bootstrap: world.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, testConfigId("waiting enclave")), SidecarId: incarnation.sidecarId,
-		IdentityPublicKey: incarnation.publicKey(), ProfileExpiresMs: world.net.timeMs + 60*60*1000, Origin: SidecarActConfirmed,
-	})
-	if !errors.Is(err, ErrEnclaveAdmitCosign) || len(world.delta.postsSoFar()) != 0 {
-		t.Fatalf("self_admit off: %v, %d posts", err, len(world.delta.postsSoFar()))
+	args := &EnclaveAdmitArgs{
+		Bootstrap: world.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, enclaveId), SidecarId: incarnation.sidecarId,
+		IdentityPublicKey: incarnation.publicKey(), ProfileExpiresMs: world.net.timeMs + 60*60*1000, Origin: SidecarActMcp,
+	}
+	if admission, err := world.admitter.Admit(context.Background(), args); !errors.Is(err, ErrSidecarActMode) || admission != nil || len(world.delta.postsSoFar()) != 0 {
+		t.Fatalf("an MCP call: %v, %d posts", err, len(world.delta.postsSoFar()))
+	}
+
+	args.Origin = SidecarActConfirmed
+	admission, err := world.admitter.Admit(context.Background(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posts := world.delta.postsSoFar()
+	if len(posts) != 1 {
+		t.Fatalf("%d posts", len(posts))
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(posts[0], signed); err != nil {
+		t.Fatal(err)
+	}
+	proposal := &protocol.AuthorityProposal{}
+	if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL || proto.Unmarshal(signed.GetBody(), proposal) != nil ||
+		bridge.SignedType(proposal.GetStatementType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT {
+		t.Fatalf("posted a %s proposing %d", bridge.SignedType(signed.GetType()), proposal.GetStatementType())
+	}
+	proposalId := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, signed.GetBody())
+	if !bytes.Equal(admission.ProposalId, proposalId[:]) || admission.NotAfter.UnixMilli() != proposal.GetHeader().GetNotAfterMs() {
+		t.Errorf("the answer names %x until %v, the post %x until %d", admission.ProposalId, admission.NotAfter, proposalId, proposal.GetHeader().GetNotAfterMs())
+	}
+	// the card's words name the proposal, the enclave, the incarnation and who cosigns
+	for _, want := range []string{hex.EncodeToString(proposalId[:]), hex.EncodeToString(enclaveId.Bytes()), hex.EncodeToString(incarnation.sidecarId.Bytes()),
+		"an Owner's, Admin's or IT admin's device", "self_admit is off"} {
+		if !strings.Contains(admission.Waiting, want) {
+			t.Errorf("the waiting words %q do not name %q", admission.Waiting, want)
+		}
+	}
+	admit := &protocol.SidecarAdmit{}
+	if err := proto.Unmarshal(proposal.GetStatement(), admit); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(admit.GetMemberId(), world.net.member.Bytes()) || admit.GetCapabilities() != configCapabilityEnclave || len(admit.GetHeader().GetNonce()) == 0 ||
+		len(admit.GetTagIds()) != 2 || !bytes.Equal(admit.GetTagIds()[1], EnclaveIdTagAtom(enclaveId).Bytes()) {
+		t.Fatalf("the proposed admission: %v", admit)
+	}
+
+	// the same proposal, as the log takes it from this device in the test's network: open as an enclave's, then
+	// admitted at the Admin's cosign
+	admit.Header, admit.NetworkId = world.net.header(), world.net.networkId.Bytes()
+	verdict, netProposalId := world.net.propose(world.device, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	if !verdict.Accepted() || verdict.CompletedProposalId != nil {
+		t.Fatalf("the proposal: %v", verdict.Refusal)
+	}
+	if row := testConfigProposalRow(world.net.log.State(), netProposalId); row == nil || bridge.ProposalKind(row.GetKind()) != bridge.ProposalKind_PROPOSAL_KIND_ENCLAVE {
+		t.Fatalf("the open row: %v", row)
+	}
+	if verdict := world.net.cosign(admin, netProposalId); !verdict.Accepted() || !bytes.Equal(verdict.CompletedProposalId, netProposalId) {
+		t.Fatalf("the Admin's cosign: %v", verdict.Refusal)
+	}
+	if row := world.net.log.State().SidecarRow(incarnation.sidecarId); row == nil || !configRowEnclave(row) || !bytes.Equal(row.GetSponsor(), world.net.member.Bytes()) {
+		t.Errorf("the incarnation's row: %v", row)
 	}
 }
 

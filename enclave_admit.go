@@ -12,8 +12,10 @@
 //	           that is no enclave (config_signer); for the network's indexer enclave the two tags alone, no member and
 //	           no bit, by an Owner's or Admin's device, the tagged sidecar it then sponsors (Q-ENC-13). Both only once
 //	           the network has turned on enclaves (§11.7 step 7), else ErrEnclaveFeatureOff naming who can turn it on.
-//	           Where self_admit is off an agents' admission needs an Owner's or Admin's cosign (Appendix D's §7.9 row),
-//	           whose proposal path the log does not carry yet: Admit refuses ErrEnclaveAdmitCosign, signing nothing
+//	           Where self_admit is off an agents' admission needs an Owner's or Admin's cosign (Appendix D's §7.9 row):
+//	           this device files it inside an AuthorityProposal, which the log fixes as PROPOSAL_KIND_ENCLAVE and one
+//	           cosign by an Owner's, Admin's or IT admin's device completes (QD-1533; enclave_admit_cosign.go), and
+//	           Admit answers its proposal_id with what the person is shown while it waits (EnclaveAdmission)
 //	auth key   POST /network/auth-keys as an AdminCommand the host runs with a one-command admin token: for agents an
 //	           untagged single-use key, minted on the sponsor's live membership so the client ends with it; for the
 //	           indexer a single-use key tagged with the enclave's two tags, minted on the owner of record (owner
@@ -56,9 +58,6 @@ var (
 	// The network has not turned on the enclaves feature (§16.6), so every reader would refuse the admission. Nothing
 	// was signed or minted; EnclaveFeatureOffError names who can turn it on.
 	ErrEnclaveFeatureOff = errors.New("enclave admission: the network has not turned on enclaves")
-	// self_admit is off, so the admission waits for an Owner's or Admin's cosign, which the log's proposals do not
-	// carry for an enclave yet. Nothing was signed.
-	ErrEnclaveAdmitCosign = errors.New("enclave admission: self_admit is off and an Owner's or Admin's cosign is not built yet")
 	// What the admission or bundle would be made from is not of its form. Nothing was signed, minted or sealed.
 	ErrEnclaveAdmitInvalid = errors.New("enclave admission: malformed")
 	// api did not mint the auth key, or answered no key. Nothing was kept.
@@ -220,23 +219,70 @@ func (self *EnclaveAdmitter) admission(place *enclaveAdmitPlace, args *EnclaveAd
 	return admit, nil
 }
 
-// Files the incarnation's SidecarAdmit (§11.7 step 7). See the file header.
-func (self *EnclaveAdmitter) Admit(ctx context.Context, args *EnclaveAdmitArgs) error {
+// What Admit filed.
+type EnclaveAdmission struct {
+	// The 32-byte proposal_id of the AuthorityProposal filed where self_admit is off (PROPOSAL_KIND_ENCLAVE), which the
+	// cosign of an Owner's, Admin's or IT admin's device names; nil where the SidecarAdmit went alone and took effect at
+	// its own entry.
+	ProposalId []byte
+	// When the proposal expires with no cosign: its own header's not_after. Zero where none was filed.
+	NotAfter time.Time
+	// What the person is shown while the admission waits, naming the proposal and who may cosign it; empty where
+	// nothing waits.
+	Waiting string
+}
+
+// Files the incarnation's SidecarAdmit (§11.7 step 7), or for an agents' enclave where self_admit is off the
+// AuthorityProposal carrying it, and answers what it filed. See the file header. With ErrSidecarActPending the
+// admission comes back too: its statements are signed and go again with the same bytes, under the same proposal_id.
+func (self *EnclaveAdmitter) Admit(ctx context.Context, args *EnclaveAdmitArgs) (*EnclaveAdmission, error) {
 	if args == nil {
-		return fmt.Errorf("%w: no admission", ErrEnclaveAdmitInvalid)
+		return nil, fmt.Errorf("%w: no admission", ErrEnclaveAdmitInvalid)
 	}
 	place, err := self.place(args.Bootstrap)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	admit, err := self.admission(place, args)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if place.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && !place.state.SelfAdmit() {
-		return ErrEnclaveAdmitCosign
+		return self.proposeAdmission(ctx, args, place, admit)
 	}
-	return self.args.Sidecar.runAdmissionAct(ctx, args.Origin, args.Check, place.memberId, nil, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, nil)
+	if err := self.args.Sidecar.runAdmissionAct(ctx, args.Origin, args.Check, place.memberId, nil, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, nil); err != nil {
+		return nil, err
+	}
+	return &EnclaveAdmission{}, nil
+}
+
+// Files admit inside an AuthorityProposal this device signs as the sponsor's config_signer device, which the log fixes
+// as PROPOSAL_KIND_ENCLAVE (QD-1533), never a k of n, under the act's one presence check where the log covers it; and
+// answers its proposal_id, its expiry and the words that name it while it waits for its one cosign.
+func (self *EnclaveAdmitter) proposeAdmission(ctx context.Context, args *EnclaveAdmitArgs, place *enclaveAdmitPlace, admit *protocol.SidecarAdmit) (*EnclaveAdmission, error) {
+	act, err := self.args.Sidecar.newAct(args.Origin)
+	if err != nil {
+		return nil, err
+	}
+	if err := act.addProposal(bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, nil); err != nil {
+		return nil, err
+	}
+	proposalId := act.proposalId(0)
+	notAfter := time.UnixMilli(act.statements[0].notAfterMs)
+	admission := &EnclaveAdmission{
+		ProposalId: proposalId,
+		NotAfter:   notAfter,
+		Waiting: fmt.Sprintf("self_admit is off: enclave %s's incarnation %s is admitted once an Owner's, Admin's or IT admin's device cosigns proposal %s, before %s",
+			hex.EncodeToString(place.enclaveId.Bytes()), hex.EncodeToString(args.SidecarId.Bytes()), hex.EncodeToString(proposalId),
+			notAfter.UTC().Format(time.RFC3339)),
+	}
+	if _, err := act.Run(ctx, args.Check); err != nil {
+		if errors.Is(err, ErrSidecarActPending) {
+			return admission, err
+		}
+		return nil, err
+	}
+	return admission, nil
 }
 
 // The admin command MintAuthKey runs: one use, AuthKeyDuration, untagged for agents and tagged with the enclave's two
