@@ -18,13 +18,15 @@
 //	aad                 the ReaderKey's SHA-256, of its xwing_public_key, so an entry relabeled to another key opens
 //	                    under none
 //
-// Who holds an entry: only a device consented for the repo's owner (AclState.ConsentedFor, §8.5's one predicate), of a
-// platform the value serves, to a ReaderKey gkm serves for it, signed by its admitted identity key and valid now
-// (§10.5's readerkey row). From M14 the member's agents' enclaves' incarnations join them, once the enclaves feature
-// makes them consented through the same predicate. So a Team's audit reader that holds the repo, a tagged sidecar and
-// a device of another platform open none. The platform is the device's own word (DeviceSealPlatformOfGoos), since
-// SidecarRow names none: the rule binds an honest device, and only a device the member already consented to can lie
-// its way to another platform's copy (a residual the area's report states).
+// Who holds an entry: every device consented for the repo's owner (AclState.ConsentedFor, §8.5's one predicate), whatever
+// its platform (QD-1659, the owner's simplification of §25.6's per-platform rule), to a ReaderKey gkm serves for it,
+// signed by its admitted identity key and valid now (§10.5's readerkey row). From M14 the member's agents' enclaves'
+// incarnations join them, once the enclaves feature makes them consented through the same predicate. So a Team's audit
+// reader that holds the repo and a tagged sidecar open none, and each device of the member holds every value, so that the
+// person's Disconnect or Replace on any of them ends every token. A device uses a value, opening it to call with it or
+// sealing it anew, only where the value serves its platform (Open, Seal): a Google desktop token on desktops and
+// enclaves, an iOS one on iPhones and iPads. The platform is the device's own word (DeviceSealPlatformOfGoos), since
+// SidecarRow names none.
 //
 // Seal writes a new value: sealed for this device and again for every device that holds an entry, each to its newest
 // ReaderKey, while the entries of devices no longer consented, or with no ReaderKey a seal may go to, are dropped, so
@@ -598,9 +600,9 @@ func (self *DeviceSealer) openEntry(repoId Id, purpose string, entry *DeviceSeal
 // Seals value anew for repoId, as a writer of a new token or secret does (§25.6: "the device that writes a token seals
 // it for itself and for every device that has an entry"): one entry for this device, to its newest ReaderKey, and one
 // for every device that holds an entry now and is still consented for the repo's owner, each to the ReaderKey gkm
-// serves for it, checked. A holder with no such key, or no longer consented, loses its entry and asks again; one of
-// another platform never had one. The secret's Purpose and Platform must be set, and this device's platform served:
-// ErrDeviceSealPlatform otherwise. On an error the secret is unchanged.
+// serves for it, checked. A holder with no such key, or no longer consented, loses its entry and asks again. The
+// secret's Purpose and Platform must be set, and this device's platform served, since only a device that uses a value
+// writes it anew: ErrDeviceSealPlatform otherwise. On an error the secret is unchanged.
 func (self *DeviceSealedSecret) Seal(ctx context.Context, sealer *DeviceSealer, repoId Id, value []byte) error {
 	if len(value) == 0 || sealer.settings.ValueMaxByteCount < len(value) {
 		return fmt.Errorf("%w: a value of %d bytes", errDeviceSealFormat, len(value))

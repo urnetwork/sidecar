@@ -25,6 +25,8 @@
 //     caller drops its own token unused. The token is sealed anew for this device and every device that held an entry.
 //   - Update: any other change of the record (its state, the refresh attempt, features, the exit, the generic switch),
 //     never its tokens or client secret, which only WriteToken and Save write.
+//   - DropTokens: the token entries a Replace ended at their provider, each only at the generation it ended (§25.7's A
+//     lost device as QD-1659 amends it), so their platforms' devices make the connection usable again.
 //   - Open: this device's token and the client secret opened for one refresh and its calls, the caller clearing them;
 //     an entry sealed to an older ReaderKey of this device re-sealed and written back as it opens (§25.6).
 //   - KeepExit: the egress's conditional write of the connection's exit (§25.8, ServiceEgressSessionArgs.KeepExit).
@@ -669,6 +671,33 @@ func (self *ConnectionStore) Update(ctx context.Context, repoId Id, change func(
 			return nil, fmt.Errorf("%w: a change of a token or the client secret, which only WriteToken writes", ErrConnectionInvalid)
 		}
 		return next, nil
+	})
+	return entry, err
+}
+
+// Takes out of repoId's connection the token entries ended at their provider, by client id, each only while it still
+// holds the generation ended (see the file header's DropTokens row), with a refresh attempt on one of them: an entry
+// written anew since stays, its token never ended. The entry as it stands after.
+func (self *ConnectionStore) DropTokens(ctx context.Context, repoId Id, ended map[string]uint64) (*ConnectionEntry, error) {
+	me, _, err := self.member(true)
+	if err != nil {
+		return nil, err
+	}
+	entry, _, err := self.change(ctx, repoId, me, func(entry *ConnectionEntry, connection *Connection) (*Connection, error) {
+		dropped := func(token *ConnectionTokenEntry) bool {
+			generation, found := ended[token.ClientId]
+			return found && token.Generation == generation
+		}
+		if !slices.ContainsFunc(connection.Tokens, dropped) {
+			return nil, nil
+		}
+		if refresh := connection.Refresh; refresh != nil {
+			if token := connection.Token(refresh.ClientId); token != nil && dropped(token) {
+				connection.Refresh = nil
+			}
+		}
+		connection.Tokens = slices.DeleteFunc(connection.Tokens, dropped)
+		return connection, nil
 	})
 	return entry, err
 }

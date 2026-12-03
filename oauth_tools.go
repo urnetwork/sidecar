@@ -12,8 +12,9 @@
 //	service_call      W as its tool's tier, so a batch's calls run in order, its reads R, its outward calls filed through
 //	                  the run's gate before anything leaves, as the calendar's writes are (calendar_tools.go)
 //
-// Both are registered for the local profile, in the daemon and the apps; a Harness no Sidecar hosts has neither. The
-// descriptions and schemas are §25.9's, constants of this build, the path's bound the settings'.
+// Both are registered for the local profile, in the daemon and the apps, and for the person's enclave (oauth_enclave.go); a
+// Harness no Sidecar hosts has neither. The descriptions and schemas are §25.9's, constants of this build, the path's bound
+// the settings'.
 
 package sidecar
 
@@ -243,8 +244,10 @@ func (self *ServiceComponent) connections(ctx context.Context, env *ServiceToolE
 
 // Registers the two tools.
 func init() {
-	RegisterHarnessTool(&HarnessToolSpec{Name: ServiceToolConnectionsList, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newServiceConnectionsListHarnessTool})
-	RegisterHarnessTool(&HarnessToolSpec{Name: ServiceToolCall, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newServiceCallHarnessTool})
+	RegisterHarnessTool(ConnectionEnclaveTools(&HarnessToolSpec{Name: ServiceToolConnectionsList, Profiles: []HarnessProfile{HarnessProfileLocal},
+		BuiltIn: true, New: newServiceConnectionsListHarnessTool}))
+	RegisterHarnessTool(ConnectionEnclaveTools(&HarnessToolSpec{Name: ServiceToolCall, Profiles: []HarnessProfile{HarnessProfileLocal},
+		BuiltIn: true, New: newServiceCallHarnessTool}))
 }
 
 // One of the two tools as the Harness runs it, over its Sidecar's component.
@@ -328,6 +331,9 @@ func (self *serviceHarnessTool) Execute(ctx context.Context, callId string, args
 	if !ok || call.Run() == nil {
 		return nil, errServiceToolNoRun
 	}
+	if err := connectionEnclaveAdmit(ctx, call); err != nil {
+		return nil, err
+	}
 	component, err := self.component()
 	if err != nil {
 		return nil, err
@@ -360,6 +366,9 @@ func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 	}
 	if call.Attached() {
 		env.Ask = call.Ask
+	}
+	if call.Profile() == HarnessProfileEnclave {
+		env.Ask = connectionEnclaveAsk(env.Ask)
 	}
 	return env
 }

@@ -33,12 +33,11 @@
 // writes, so it takes no exporter settings and loses the [otel] table an earlier install wrote (QD-835), and Cursor
 // documents no exporter setting; the install says which.
 //
-// Where the harness calls its own model outside the gateway, every install but one whose gateway is the harness's
-// default, the install names that model and its label and asks once on /dev/tty whether the harness may read mail and
-// calendars (DESIGN-COMPUTE §23.5, R-MAILCAL-3; mcp's harness_install_mail.go), after the arguments plan and before the
-// diff: on no, its MCP entry leaves out mail_list, mail_read and calendar_list, in Claude Code's and Codex's settings
-// alike, and since Cursor's settings cannot, a no for Cursor installs nothing. The answer is sealed with the harness's
-// entry, so a later install of it asks nothing, and a new install asks again.
+// In place of the per-install mail and calendar question the person's mcp_mail switch replaced (QD-1658, S-REACH-4;
+// CA-156), the install says in one line, once the plan stands, that the harness reads the mail and calendar items ur's
+// tools return, that where it calls its own model that model's provider reads them, naming it, and how the person keeps
+// them from every MCP harness: ur models set --mcp-mail=off, which the daemon holds every MCP session to (mcp's
+// tools_mail_switch.go). Nothing is asked, nothing of it is written into the harness's files, and nothing is sealed.
 //
 // --gateway adds the local gateway's settings (DESIGN-COMPUTE §8.8; GW-M12-07; cmd_gateway_install.go): the person's
 // models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
@@ -199,34 +198,8 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 		gatewayInstall.undo(ctx, cli)
 		return err
 	}
-	// the mail and calendar ask, once the arguments plan, where the harness calls its own model outside the gateway
-	ask, err := mcp.HarnessMailAskOf(args)
-	if err != nil {
-		gatewayInstall.undo(ctx, cli)
-		return err
-	}
-	if ask != nil {
-		allowed, err := confirmOnTty(cli, ask.Question())
-		if err != nil {
-			gatewayInstall.undo(ctx, cli)
-			return err
-		}
-		if !allowed && !ask.LeavesOut {
-			gatewayInstall.undo(ctx, cli)
-			cli.printf("nothing written: %s's settings cannot leave ur's mail and calendar tools out of its MCP entry, so ur is installed in it only where it may read them\n", ask.Name)
-			return nil
-		}
-		args.Mail = mcp.McpHarnessMailWithhold
-		if allowed {
-			args.Mail = mcp.McpHarnessMailAllow
-		}
-		plan, err = mcp.PlanHarnessInstall(args)
-		if err != nil {
-			gatewayInstall.undo(ctx, cli)
-			return err
-		}
-	}
 	cli.printf("%s", requiredNote)
+	cli.printf("%s", urInstallHarnessMailLine(harness))
 	changed, err := plan.Changed()
 	if err != nil {
 		return err
@@ -316,4 +289,23 @@ func urInstallHarnessReload(ctx context.Context, cli *urCli, telemetry *mcp.Harn
 	default:
 		cli.printf("its telemetry goes to 127.0.0.1:%d, which the daemon does not serve: %s\n", telemetry.Port, status.Reason)
 	}
+}
+
+// Each harness's name as a person reads it, and the models it calls by itself.
+var urInstallHarnessOwnModels = map[string]struct{ name, provider string }{
+	"claude-code": {name: "Claude Code", provider: "Anthropic's models"},
+	"codex":       {name: "Codex", provider: "OpenAI's models, or the provider its own settings name,"},
+	"cursor":      {name: "Cursor", provider: "the models of Cursor's cloud"},
+}
+
+// The line ur install-harness shows of mail and calendars (the file header's mcp_mail paragraph), "" for a harness it
+// names no model of.
+func urInstallHarnessMailLine(harness string) string {
+	model, ok := urInstallHarnessOwnModels[harness]
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%s reads the mail and calendar items ur's tools return; where it calls %s outside the ur gateway, they "+
+		"reach that provider in plaintext. To keep mail and calendars from every MCP harness, run ur models set --mcp-mail=off "+
+		"in your own terminal\n", model.name, model.provider)
 }

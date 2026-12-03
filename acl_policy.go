@@ -113,6 +113,9 @@ type AclPolicy struct {
 	// whose devices publish their listeners, which compile under the network's listeners feature into the local policy
 	// alone, since every reader holds the sealed policy.
 	Listeners *AclListenersBlock
+	// §13.7's tls block (acl_tls_block.go; owner decision 811), nil without one: each tls/ endpoint's route table and
+	// invite list. It stays on devices and enters no row, since no server reads it.
+	Tls *AclTlsBlock
 }
 
 // The discovery block (§8.5; owner decision 778): {"allow": [...], "deny": [...]}, each a service type, `_<name>._tcp`
@@ -598,6 +601,11 @@ func (self *aclPolicyReader) readPolicy(policy *AclPolicy) error {
 		case "listeners":
 			return func() (err error) {
 				policy.Listeners, err = self.readListeners()
+				return err
+			}
+		case "tls":
+			return func() (err error) {
+				policy.Tls, err = self.readTlsBlock()
 				return err
 			}
 		}
