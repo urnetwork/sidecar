@@ -328,7 +328,10 @@ func bridgeDiscoveryHideOf(value string) (device bool, portKey string, instanceK
 }
 
 // Sets one switch (the file's bridge.discovery and bridge.discovery.unhide rows): own or proxy on or off, a hide, or,
-// with unhide, the person's unhide of what value names.
+// with unhide, the person's unhide of what value names. A hide that would take the set past HideCount is refused and
+// changes nothing: the sealed set stays as it was and the listeners are not told, so their list and hook keep what
+// they hold. An unhide, the device's hide and a hide the set holds already add nothing to it, so each is taken whatever
+// the set holds, one past a limit since lowered included.
 func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide bool) error {
 	var edit func(state *bridgeDiscoveryState) error
 	switch {
@@ -351,6 +354,7 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 			return err
 		}
 		edit = func(state *bridgeDiscoveryState) error {
+			heldCount := len(state.HiddenPorts) + len(state.HiddenInstances)
 			switch {
 			case device:
 				state.HiddenDevice = !unhide
@@ -359,7 +363,8 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 			default:
 				state.HiddenInstances = bridgeDiscoveryToggle(state.HiddenInstances, instanceKey, !unhide)
 			}
-			if self.settings.HideCount < len(state.HiddenPorts)+len(state.HiddenInstances) {
+			// the limit bounds what a hide adds: a refusal here writes nothing (commitStateIf)
+			if nextCount := len(state.HiddenPorts) + len(state.HiddenInstances); heldCount < nextCount && self.settings.HideCount < nextCount {
 				return fmt.Errorf("%w: the hide set holds its limit", ErrBridgeDiscoveryRefused)
 			}
 			return nil
@@ -370,19 +375,19 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 	if _, err := self.editableState(); err != nil {
 		return err
 	}
-	var editErr error
-	err := self.commitState(func(state *bridgeDiscoveryState) {
+	err := self.commitState(func(state *bridgeDiscoveryState) error {
 		state.NoticeSeen = true
-		editErr = edit(state)
+		return edit(state)
 	})
-	if editErr != nil {
-		return editErr
+	if err != nil {
+		// nothing was written, so there is nothing for the listeners to read again
+		return err
 	}
-	if err == nil && setting == DaemonBridgeDiscoveryHide && self.args.HidesChanged != nil {
+	if setting == DaemonBridgeDiscoveryHide && self.args.HidesChanged != nil {
 		// the listeners read this one hide set (DESIGN-COMPUTE.md §26.6, D-LSTN-12): their list is built again at once
 		self.args.HidesChanged(!unhide)
 	}
-	if err == nil && setting == DaemonBridgeDiscoveryProxy {
+	if setting == DaemonBridgeDiscoveryProxy {
 		// the platform's proxy reads the switch at each view: the viewer hands the view out again
 		func() {
 			self.stateLock.Lock()
@@ -391,7 +396,7 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 		}()
 		self.viewWake.NotifyAll()
 	}
-	return err
+	return nil
 }
 
 // keys with key in where on, and without it otherwise, sorted.
@@ -555,7 +560,10 @@ func (self *BridgeDiscoveryComponent) Devices() *DaemonBridgeDevicesReply {
 	// the person has seen the notice once ur bridge devices showed it
 	if reply.Notice != "" {
 		seen := true
-		self.commitStateIf(func(state *bridgeDiscoveryState) { state.NoticeSeen = true }, &seen)
+		self.commitStateIf(func(state *bridgeDiscoveryState) error {
+			state.NoticeSeen = true
+			return nil
+		}, &seen)
 	}
 	return reply
 }
