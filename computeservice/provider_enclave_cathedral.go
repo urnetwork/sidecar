@@ -18,9 +18,11 @@
 //	            room image by the digest the settings pin for B's image version, the room build of ur-enclave
 //	            (ENC-M14-16); network internet with network_capability tun, the one egress ur tun can own, any other
 //	            refused (EPC-4); lifetime_policy until_delete; the shape's template and disk; a spend cap of the
-//	            shape's price over MaxSpendDays; and env_vars carrying the per-VM token and B, the room's launch input
-//	            (`ur enclave boot --launch=env --evidence=none --scratch=none`). Nothing else rides: no label, name or
-//	            network id beside B's own ids
+//	            shape's price over MaxSpendDays; and env_vars carrying the per-VM token, the enclave's id and B's
+//	            broker url, the room's launch input (`ur enclave boot --launch=env --evidence=none --scratch=none`), the
+//	            room taking B from the broker's answer to its first post (QD-1703), so B's network and device ids never
+//	            cross Cathedral's API, which reads env values in plaintext. Nothing else rides: no label, name or
+//	            network id
 //	shapes      cpu-2 on sealed-4x8 and cpu-4 on sealed-8x16, no cpu-8 (Q-CATH-7), at the guide's per-hour prices in
 //	            dollars, Cathedral's "gamma" its dollar, the catalog adding the 1.20 markup; their disk is Cathedral's
 //	            budget, 10 GiB on the dedicated host today, 64 GiB asked
@@ -48,7 +50,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -136,6 +137,9 @@ type CathedralEnclaveProviderSettings struct {
 	AnswerMaxByteCount int
 	// The most of Cathedral's own words on a failure an error carries, in bytes: 256.
 	ErrorTextMaxByteCount int
+	// The enclave formats' limits, B's among them, which the device that made B reads alike. Nil is
+	// sidecar.DefaultEnclaveFormatSettings.
+	Formats *sidecar.EnclaveFormatSettings
 }
 
 // The guide's values: cpu-2 and cpu-4 on sealed-4x8 and sealed-8x16 at $0.02 and $0.04 an hour, 10 GiB of disk.
@@ -163,6 +167,7 @@ func DefaultCathedralEnclaveProviderSettings() *CathedralEnclaveProviderSettings
 		CallTimeout:           30 * time.Second,
 		AnswerMaxByteCount:    1024 * 1024,
 		ErrorTextMaxByteCount: 256,
+		Formats:               sidecar.DefaultEnclaveFormatSettings(),
 	}
 }
 
@@ -414,6 +419,15 @@ func (self *CathedralEnclaveProvider) CreateVm(ctx context.Context, spec *Comput
 	if !bytes.Equal(bootstrapSha256[:], spec.BootstrapSha256) {
 		return nil, fmt.Errorf("%w: B's hash is not the spec's", ErrCathedralRefused)
 	}
+	formats := self.settings.Formats
+	if formats == nil {
+		formats = sidecar.DefaultEnclaveFormatSettings()
+	}
+	// the room's environment names B's enclave and broker, which the room's init holds the B it fetches to
+	bootstrap, err := sidecar.ParseEnclaveBootstrap(spec.Bootstrap, formats)
+	if err != nil || !bytes.Equal(bootstrap.GetEnclaveId(), spec.EnclaveId.Bytes()) {
+		return nil, fmt.Errorf("%w: a B that does not parse or names another enclave", ErrCathedralRefused)
+	}
 	template := self.template(spec.ShapeId)
 	if template == nil {
 		return nil, fmt.Errorf("%w: the shape %q", ErrCathedralRefused, spec.ShapeId)
@@ -436,8 +450,9 @@ func (self *CathedralEnclaveProvider) CreateVm(ctx context.Context, spec *Comput
 		Resources:         &computeCathedralResource{DiskGib: template.DiskGib},
 		MaxSpendUsd:       computeCathedralUsd(maxSpendNanoUsd),
 		EnvVars: map[string]string{
-			sidecar.EnclaveLaunchBootstrapVariable: base64.StdEncoding.EncodeToString(spec.Bootstrap),
 			sidecar.EnclaveLaunchVmTokenVariable:   string(spec.VmToken),
+			sidecar.EnclaveLaunchEnclaveIdVariable: hex.EncodeToString(spec.EnclaveId.Bytes()),
+			sidecar.EnclaveLaunchBrokerUrlVariable: bootstrap.GetBrokerUrl(),
 		},
 	}
 	key := computeCathedralIdempotencyKey(computeCathedralCreateKeyDomain, spec.EnclaveId, spec.Incarnation)

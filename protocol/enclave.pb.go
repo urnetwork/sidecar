@@ -671,8 +671,10 @@ type EnclaveEvidenceAnswer struct {
 	Keys           *EnclavePublicKeys     `protobuf:"bytes,3,opt,name=keys,proto3" json:"keys,omitempty"`
 	SetupStatement *bridge.Signed         `protobuf:"bytes,4,opt,name=setup_statement,json=setupStatement,proto3" json:"setup_statement,omitempty"` // an incarnation set up over SSH, once its device signed it
 	EventLog       []byte                 `protobuf:"bytes,5,opt,name=event_log,json=eventLog,proto3" json:"event_log,omitempty"`                   // EPC-1's third form: the provider's event log, whose register the device
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// replays with SHA-256(B) as its event
+	CertificateTable []byte `protobuf:"bytes,6,opt,name=certificate_table,json=certificateTable,proto3" json:"certificate_table,omitempty"` // SEV-SNP's extended report's certificate table as the host gave it, which a
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *EnclaveEvidenceAnswer) Reset() {
@@ -736,6 +738,13 @@ func (x *EnclaveEvidenceAnswer) GetSetupStatement() *bridge.Signed {
 func (x *EnclaveEvidenceAnswer) GetEventLog() []byte {
 	if x != nil {
 		return x.EventLog
+	}
+	return nil
+}
+
+func (x *EnclaveEvidenceAnswer) GetCertificateTable() []byte {
+	if x != nil {
+		return x.CertificateTable
 	}
 	return nil
 }
@@ -1113,11 +1122,13 @@ func (x *EnclaveVmEvidencePost) GetAnswer() []byte {
 
 // POST …/{id}/evidence's answer, at its long poll's end: a nonce a device put (GET …/{id}/evidence?nonce=), or the
 // bundle a device posted (POST …/{id}/provision), relayed once; neither where the poll ended with nothing to give, and
-// the VM posts again.
+// the VM posts again. A VM whose launch input carries no B (a Cathedral room, QD-1703) takes B from the answer to its
+// first post.
 type EnclaveVmEvidencePoll struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Nonce         []byte                 `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`                                   // 32 bytes to answer once
 	SealedBundle  []byte                 `protobuf:"bytes,2,opt,name=sealed_bundle,json=sealedBundle,proto3" json:"sealed_bundle,omitempty"` // step 7's bundle sealed to P, as the device sealed it
+	Bootstrap     []byte                 `protobuf:"bytes,3,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`                           // B as the device encoded it, answering the first post of a VM launched with
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1162,6 +1173,13 @@ func (x *EnclaveVmEvidencePoll) GetNonce() []byte {
 func (x *EnclaveVmEvidencePoll) GetSealedBundle() []byte {
 	if x != nil {
 		return x.SealedBundle
+	}
+	return nil
+}
+
+func (x *EnclaveVmEvidencePoll) GetBootstrap() []byte {
+	if x != nil {
+		return x.Bootstrap
 	}
 	return nil
 }
@@ -1218,13 +1236,14 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\x13ssh_host_public_key\x18\x02 \x01(\fR\x10sshHostPublicKey\x12.\n" +
 	"\x13identity_public_key\x18\x03 \x01(\fR\x11identityPublicKey\x12*\n" +
 	"\x11client_public_key\x18\x04 \x01(\fR\x0fclientPublicKey\x12*\n" +
-	"\x11reader_public_key\x18\x05 \x01(\fR\x0freaderPublicKey\"\xf1\x01\n" +
+	"\x11reader_public_key\x18\x05 \x01(\fR\x0freaderPublicKey\"\x9e\x02\n" +
 	"\x15EnclaveEvidenceAnswer\x12\x1a\n" +
 	"\bevidence\x18\x01 \x01(\fR\bevidence\x12!\n" +
 	"\fgpu_evidence\x18\x02 \x03(\fR\vgpuEvidence\x128\n" +
 	"\x04keys\x18\x03 \x01(\v2$.urnetwork.sidecar.EnclavePublicKeysR\x04keys\x12B\n" +
 	"\x0fsetup_statement\x18\x04 \x01(\v2\x19.urnetwork.sidecar.SignedR\x0esetupStatement\x12\x1b\n" +
-	"\tevent_log\x18\x05 \x01(\fR\beventLog\"\xfb\x01\n" +
+	"\tevent_log\x18\x05 \x01(\fR\beventLog\x12+\n" +
+	"\x11certificate_table\x18\x06 \x01(\fR\x10certificateTable\"\xfb\x01\n" +
 	"\x16EnclaveProvisionBundle\x12\x19\n" +
 	"\bauth_key\x18\x01 \x01(\tR\aauthKey\x12%\n" +
 	"\x0egenesis_sha256\x18\x02 \x01(\fR\rgenesisSha256\x12.\n" +
@@ -1254,10 +1273,11 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\x10cards_taken_over\x18\x06 \x01(\bR\x0ecardsTakenOver\"E\n" +
 	"\x15EnclaveVmEvidencePost\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12\x16\n" +
-	"\x06answer\x18\x02 \x01(\fR\x06answer\"R\n" +
+	"\x06answer\x18\x02 \x01(\fR\x06answer\"p\n" +
 	"\x15EnclaveVmEvidencePoll\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12#\n" +
-	"\rsealed_bundle\x18\x02 \x01(\fR\fsealedBundle*^\n" +
+	"\rsealed_bundle\x18\x02 \x01(\fR\fsealedBundle\x12\x1c\n" +
+	"\tbootstrap\x18\x03 \x01(\fR\tbootstrap*^\n" +
 	"\vEnclaveRole\x12\x1c\n" +
 	"\x18ENCLAVE_ROLE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13ENCLAVE_ROLE_AGENTS\x10\x01\x12\x18\n" +

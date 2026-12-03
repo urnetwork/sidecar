@@ -7,7 +7,9 @@
 //	ur enclave boot [--launch=<source>] [--evidence=<source>] [--scratch=<device>]
 //
 //	--launch     where B and the per-VM token come from: dir:<path>, the launch directory the image mounts from the
-//	             provider's launch input (the settings' by default), or env, a room's environment (Cathedral as offered)
+//	             provider's launch input (the settings' by default), or env, a room's environment (Cathedral as
+//	             offered), which carries the token with the enclave's id and broker's url, B then coming from the
+//	             broker (QD-1703)
 //	--evidence   tee, this TEE's own quotes (configfs-tsm, then the guest devices), the default; or none, a room's, whose
 //	             provider gives it no TEE interface: its answers carry its keys alone (CO-54)
 //	--scratch    the VM's scratch disk, formatted under dm-integrity and dm-crypt at each incarnation (the settings' by
@@ -40,7 +42,6 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The launch and evidence sources' words, and the scratch's none: identifiers of the command line's.
@@ -159,8 +160,8 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		Image:    image,
 		Launch:   launch,
 		Quoter:   quoter,
-		Broker: func(bootstrap *protocol.EnclaveBootstrap, vmToken []byte) (sidecar.EnclaveGuestBroker, error) {
-			return sidecar.NewEnclaveGuestBrokerHttp(bootstrap, vmToken, brokerClient, guestSettings)
+		Broker: func(target *sidecar.EnclaveGuestBrokerTarget, vmToken []byte) (sidecar.EnclaveGuestBroker, error) {
+			return sidecar.NewEnclaveGuestBrokerHttp(target, vmToken, brokerClient, guestSettings)
 		},
 		Firewall:     firewall,
 		TunInterface: urTunDeviceName(cli.instance, defaultUrTunSettings().DeviceNameByteCount),
@@ -188,7 +189,7 @@ func urEnclaveBootLaunch(source string, settings *sidecar.EnclaveGuestSettings) 
 		return &sidecar.EnclaveLaunchDirectory{Path: settings.LaunchPath, Settings: settings}, nil
 	case source == urEnclaveBootLaunchEnv:
 		environ := os.Environ()
-		// read once: nothing the daemon starts inherits B or the token
+		// read once: nothing the daemon starts inherits the token or the enclave's id
 		for _, variable := range environ {
 			if name, _, _ := strings.Cut(variable, "="); strings.HasPrefix(name, sidecar.EnclaveLaunchVariablePrefix) {
 				if err := os.Unsetenv(name); err != nil {
