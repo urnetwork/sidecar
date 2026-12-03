@@ -1172,6 +1172,7 @@ secret close api_routes_core.go
 secret commit_secret mls_treekem.go
 secret compute_payer_hash_key controller/compute_payer.go
 secret compute_promo_hash_key controller/compute_payer.go
+secret computeservice.provider_credentials computeservice/provider_enclave_cathedral.go
 secret computeservice.provider_credentials computeservice/provider_registry.go
 secret computeservice.settlement_epoch_key computeservice/broker_btauth.go
 secret computeservice.settlement_key computeservice/broker_btauth.go

@@ -470,12 +470,13 @@ func (self *CathedralEnclaveProvider) state(word string) (ComputeVmState, error)
 	return state, nil
 }
 
-// The adapter's clock's time.
+// The adapter's clock's time: the registry's clock, else the real one.
 func (self *CathedralEnclaveProvider) now() time.Time {
-	if self.args.Clock == nil {
-		return time.Now()
+	clock := self.args.Clock
+	if clock == nil {
+		clock = sidecar.RealClock{}
 	}
-	return self.args.Clock.Now()
+	return clock.Now()
 }
 
 // A room's path, its id refused where it could leave the route.
