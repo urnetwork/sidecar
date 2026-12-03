@@ -5,9 +5,10 @@
 // builds no mailbox path itself and a path's <h> shard and its sealing stay MAIL's (smtp_mailbox.go).
 //
 //	o/       o/<h>/<effect_key>: u32be(length) ‖ Signed ‖ the message (plan-SMTP-wire-gaps#4), which MailOutbox.Queue
-//	         writes, created only if absent; here it is listed, read back whole and removed. A file whose length runs
-//	         past its end, or names a Signed past OutboxSignedMaxByteCount, reads as no entry of this format and is
-//	         refused, never handed on in part
+//	         writes, created only if absent; here it is listed, read back into a blob, its Signed taken whole and its
+//	         message handed on as a view of the blob, never held whole (R-EVS-14, owner decision 815), and removed at
+//	         the version it was read at, its content unread. A file whose length runs past its end, or names a Signed
+//	         past OutboxSignedMaxByteCount, reads as no entry of this format and is refused, never handed on in part
 //	or/      or/<h>/<effect_key>: MailOutcomeRecord, replaced at each write, its last writer winning over the version
 //	         it read; a write racing another reads again, at most WriteRetryCount times. An outcome the wire cannot
 //	         carry is refused before anything is written. The record names its send (send_id, QD-1122): the write
@@ -35,7 +36,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net/mail"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -66,26 +69,46 @@ var (
 
 // An o/ file's bytes: u32be(len(signed)) ‖ signed ‖ message.
 func mailOutboxFileBytes(signed []byte, message []byte) []byte {
-	content := make([]byte, 0, mailOutboxLengthByteCount+len(signed)+len(message))
-	content = binary.BigEndian.AppendUint32(content, uint32(len(signed)))
-	content = append(content, signed...)
-	return append(content, message...)
+	return append(mailOutboxFilePrefix(signed), message...)
 }
 
-// An o/ file taken apart, not verified: ErrMailOutboxFileInvalid where it is not of its format within settings.
-func mailOutboxFileParse(effectKey []byte, content []byte, settings *MailOutboxSettings) (*SmtpOutboxFile, error) {
-	if len(content) < mailOutboxLengthByteCount {
+// What leads an o/ file's message: u32be(len(signed)) ‖ signed.
+func mailOutboxFilePrefix(signed []byte) []byte {
+	prefix := make([]byte, 0, mailOutboxLengthByteCount+len(signed))
+	prefix = binary.BigEndian.AppendUint32(prefix, uint32(len(signed)))
+	return append(prefix, signed...)
+}
+
+// An o/ file taken apart from the blob it was read into at version, not verified: its Signed whole, at most
+// OutboxSignedMaxByteCount, and its message a view of content, which the file's Close closes. ErrMailOutboxFileInvalid,
+// content closed, where it is not of its format within settings.
+func mailOutboxFileOf(effectKey []byte, content *Blob, version uint64, settings *MailOutboxSettings) (*SmtpOutboxFile, error) {
+	length := [mailOutboxLengthByteCount]byte{}
+	if read, _ := content.ReadAt(length[:], 0); read != len(length) {
+		content.Close()
 		return nil, ErrMailOutboxFileInvalid
 	}
-	signedByteCount := uint64(binary.BigEndian.Uint32(content))
-	rest := content[mailOutboxLengthByteCount:]
-	if signedByteCount == 0 || uint64(settings.OutboxSignedMaxByteCount) < signedByteCount || uint64(len(rest)) < signedByteCount {
+	signedByteCount := int64(binary.BigEndian.Uint32(length[:]))
+	rest := content.Size() - mailOutboxLengthByteCount
+	if signedByteCount == 0 || int64(settings.OutboxSignedMaxByteCount) < signedByteCount || rest < signedByteCount {
+		content.Close()
 		return nil, ErrMailOutboxFileInvalid
 	}
+	signed := make([]byte, signedByteCount)
+	if read, err := content.ReadAt(signed, mailOutboxLengthByteCount); read != len(signed) {
+		content.Close()
+		if err == nil || errors.Is(err, io.EOF) {
+			err = ErrMailOutboxFileInvalid
+		}
+		return nil, err
+	}
+	messageAt := mailOutboxLengthByteCount + signedByteCount
 	return &SmtpOutboxFile{
 		EffectKey: bytes.Clone(effectKey),
-		Signed:    bytes.Clone(rest[:signedByteCount]),
-		Message:   bytes.Clone(rest[signedByteCount:]),
+		Signed:    signed,
+		Message:   BlobSection(content, messageAt, content.Size()-messageAt),
+		version:   version,
+		release:   func() { content.Close() },
 	}, nil
 }
 
@@ -111,14 +134,28 @@ func newMailSmtpMailbox(store mailStore, deposit mailSendDepositRepo, dsnRecipie
 // The binary names under family's 256 shards, each decoded, those of byteCount bytes alone. An absent family or
 // shard holds none.
 func (self *mailSmtpMailbox) listSharded(ctx context.Context, family string, byteCount int) ([][]byte, error) {
-	shards, err := self.store.List(ctx, family)
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return [][]byte{}, nil
-	}
+	keys := [][]byte{}
+	err := self.eachSharded(ctx, family, byteCount, func(shard string, shardKeys [][]byte) error {
+		keys = append(keys, shardKeys...)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	keys := [][]byte{}
+	return keys, nil
+}
+
+// listSharded a shard at a time, shards in their names' order and each shard's names sorted: what a merge with a
+// sorted run reads beside it, holding one shard's names at a time (mail_send_result.go's send watch).
+func (self *mailSmtpMailbox) eachSharded(ctx context.Context, family string, byteCount int, visit func(shard string, keys [][]byte) error) error {
+	shards, err := self.store.List(ctx, family)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	slices.Sort(shards)
 	for _, shard := range shards {
 		if len(shard) != 2 || strings.Trim(shard, "0123456789abcdef") != "" {
 			continue
@@ -128,8 +165,10 @@ func (self *mailSmtpMailbox) listSharded(ctx context.Context, family string, byt
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
+		slices.Sort(names)
+		keys := [][]byte{}
 		for _, name := range names {
 			key, err := evsTokenEncoding.DecodeString(name)
 			// a name of another shape, or one filed under another shard, is no entry of this family
@@ -138,8 +177,11 @@ func (self *mailSmtpMailbox) listSharded(ctx context.Context, family string, byt
 			}
 			keys = append(keys, key)
 		}
+		if err := visit(shard, keys); err != nil {
+			return err
+		}
 	}
-	return keys, nil
+	return nil
 }
 
 // Replaces path with content, whatever stands there: read its version, write over it, read again when another
@@ -195,32 +237,94 @@ func (self *mailSmtpMailbox) ListOutbox(ctx context.Context) ([][]byte, error) {
 	return self.listSharded(ctx, mailOutboxFamily, mailEffectKeyByteCount)
 }
 
-// See SmtpMailbox.
+// See SmtpMailbox: the entry read into a blob (the file header's o/ row), which the file's Close gives back.
 func (self *mailSmtpMailbox) ReadOutbox(ctx context.Context, effectKey []byte) (*SmtpOutboxFile, error) {
 	path, err := MailOutboxPath(effectKey)
 	if err != nil {
 		return nil, ErrSmtpMailboxNotFound
 	}
-	content, _, err := self.store.Read(ctx, path, self.settings.OutboxFileMaxByteCount)
+	content, version, err := self.store.ReadBlob(ctx, path, int64(self.settings.OutboxFileMaxByteCount))
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, ErrSmtpMailboxNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return mailOutboxFileParse(effectKey, content, self.settings)
+	return mailOutboxFileOf(effectKey, content, version, self.settings)
 }
 
-// See SmtpMailbox.
+// See SmtpMailbox. The entry is removed at the version that stands, which a read into a blob learns and drops, its
+// bytes never held (owner decision 815).
 func (self *mailSmtpMailbox) RemoveOutbox(ctx context.Context, effectKey []byte) error {
 	path, err := MailOutboxPath(effectKey)
 	if err != nil {
 		return nil
 	}
 	testHookBarrier("mail.outbox.remove.before", "")
-	_, err = self.removeIf(ctx, path, self.settings.OutboxFileMaxByteCount, nil)
+	_, err = self.removeStanding(ctx, path, int64(self.settings.OutboxFileMaxByteCount))
 	testHookBarrier("mail.outbox.remove.after", "")
 	return err
+}
+
+// Removes the version that stands at path, whatever it holds: its version learned through a read into a blob, closed
+// unread, checking its replacement's again after a conflict. An absent file does not count as a removal.
+func (self *mailSmtpMailbox) removeStanding(ctx context.Context, path string, maxByteCount int64) (bool, error) {
+	for attempt := 0; ; attempt += 1 {
+		standing, version, err := self.store.ReadBlob(ctx, path, maxByteCount)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		standing.Close()
+		_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Remove: true, IfVersion: version}})
+		if err == nil {
+			return true, nil
+		}
+		if !mailStoreConflictOn(err, path) || self.settings.WriteRetryCount <= attempt {
+			return false, err
+		}
+	}
+}
+
+// The version of the o/ entry at path that is file: the version this mailbox read file at, else, for a file it did
+// not read, the standing entry's where it holds file's Signed and message, by SHA-256 and never two copies in memory;
+// 0 where something else stands there or nothing does.
+func (self *mailSmtpMailbox) outboxVersionOf(ctx context.Context, path string, file *SmtpOutboxFile) (uint64, error) {
+	if file.version != 0 {
+		return file.version, nil
+	}
+	standing, version, err := self.store.ReadBlob(ctx, path, int64(self.settings.OutboxFileMaxByteCount))
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	held, err := mailOutboxFileOf(file.EffectKey, standing, version, self.settings)
+	if errors.Is(err, ErrMailOutboxFileInvalid) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer held.Close()
+	if !bytes.Equal(held.Signed, file.Signed) || file.Message == nil || held.Message.Size() != file.Message.Size() {
+		return 0, nil
+	}
+	heldSum, err := mailSourceSha256(held.Message)
+	if err != nil {
+		return 0, err
+	}
+	fileSum, err := mailSourceSha256(file.Message)
+	if err != nil {
+		return 0, err
+	}
+	if !bytes.Equal(heldSum, fileSum) {
+		return 0, nil
+	}
+	return version, nil
 }
 
 // The runner has verified the signature and message in file. Keep an older receipt's outcomes and unknown
@@ -234,19 +338,11 @@ func (self *mailSmtpMailbox) removeVerifiedOutbox(ctx context.Context, file *Smt
 	if err != nil {
 		return false, err
 	}
-	standing, outboxVersion, err := self.store.Read(ctx, path, self.settings.OutboxFileMaxByteCount)
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return false, nil
-	}
-	if err != nil {
+	// the entry verified is the one removed: the removal is held to the version it was read at, which no other
+	// entry's bytes stand at, so nothing of it is read again
+	outboxVersion, err := self.outboxVersionOf(ctx, path, file)
+	if err != nil || outboxVersion == 0 {
 		return false, err
-	}
-	if len(standing) < mailOutboxLengthByteCount || int(binary.BigEndian.Uint32(standing)) != len(file.Signed) {
-		return false, nil
-	}
-	message, ok := bytes.CutPrefix(standing[mailOutboxLengthByteCount:], file.Signed)
-	if !ok || !bytes.Equal(message, file.Message) {
-		return false, nil
 	}
 	for attempt := 0; ; attempt += 1 {
 		content, version, err := self.store.Read(ctx, outcomePath, self.settings.OutcomeRecordMaxByteCount)
@@ -350,7 +446,8 @@ func (self *mailSmtpMailbox) outboxSendId(ctx context.Context, effectKey []byte)
 	case err != nil:
 		return nil, err
 	}
-	sendId, ok := MailOutboxSendIdOf(file.Message)
+	defer file.Close()
+	sendId, ok := mailOutboxSendIdOfSource(file.Message)
 	if !ok {
 		return nil, nil
 	}

@@ -1270,7 +1270,9 @@ func (self *aclPrefixRefresh) body(at uint64, signer Id) (*aclPrefixBody, error)
 	return self.parse(at, signer, record.GetBody(), record.GetTimeMs())
 }
 
-// The fold records of the state's newest base's head by position, nil where there is no head to read.
+// The fold records of the state's newest base's head at the positions the repo's rows name, the only ones body asks
+// for, by position; nil where there is no head to read. The folds are walked one at a time, each let go before the next
+// (owner decision 815).
 func (self *aclPrefixRefresh) readHead() map[uint64]*protocol.ConfigRecord {
 	base := self.args.State.Base()
 	if self.args.Heads == nil || base == nil {
@@ -1280,13 +1282,19 @@ func (self *aclPrefixRefresh) readHead() map[uint64]*protocol.ConfigRecord {
 	if err != nil || head == nil {
 		return nil
 	}
-	records, err := head.RecordsIn(0, head.FoldedThrough())
+	named := map[uint64]bool{}
+	for _, row := range self.args.State.Repo(self.args.RepoId).GetPrefixRules() {
+		named[row.GetAt()] = true
+	}
+	byPosition := map[uint64]*protocol.ConfigRecord{}
+	err = head.eachRecord(func(record *protocol.ConfigRecord) bool {
+		if named[record.GetN()] {
+			byPosition[record.GetN()] = record
+		}
+		return true
+	})
 	if err != nil {
 		return nil
-	}
-	byPosition := make(map[uint64]*protocol.ConfigRecord, len(records))
-	for _, record := range records {
-		byPosition[record.GetN()] = record
 	}
 	return byPosition
 }

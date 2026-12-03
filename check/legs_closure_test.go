@@ -101,7 +101,7 @@ var iosExtensionLegSeams = []*closureSeam{
 	},
 	{
 		name:   "record_agent_body.go",
-		reason: "init sets record_seal.go's recordAgentBodySealer, record_reader.go's recordAgentBodyOpener and record_writer.go's recordSidecarAgentSigner (QD-1065): on the legs every record entry seals version 1, and a version-2 entry reads generically, its agent body unopened",
+		reason: "init sets record_seal.go's recordAgentBodySealer, record_reader.go's recordAgentBodyOpener and record_writer.go's recordSidecarAgentSigner (QD-1065): on the legs every record entry seals version 1, and an agent-signed entry, version 2 or 3, reads generically, its agent body unopened",
 	},
 	{
 		name:   "evs_read_erased.go",

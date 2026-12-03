@@ -15,7 +15,7 @@ import (
 )
 
 // Checks only canonical mailbox message and segment paths on the main ref.
-func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *evsSpill) error {
+func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *Blob) error {
 	path := result.exportPath
 	if read := result.pathOf(verified); read != nil {
 		path = read.path
@@ -52,7 +52,7 @@ func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, v
 	if content.Size() > int64(mailIndexSegmentReadMaxByteCount) {
 		return ErrMailStoreTooLarge
 	}
-	data, err := io.ReadAll(content.reader())
+	data, err := io.ReadAll(content.Reader())
 	if err != nil {
 		return err
 	}

@@ -842,7 +842,7 @@ func TestMailEraseFormat2ListsEveryChunkOfALargeMessage(t *testing.T) {
 	body := strings.Repeat(line, 2*format.ChunkByteCount/len(line)+16)
 	message := []byte("From: a@example.test\r\nTo: b@example.test\r\nSubject: Large\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body)
 	path := MailMessagePath(MailYearMonthOf(testMailIngestReceiveMillis), NewId())
-	count, err := mailIndexChunkCount(path, message, format)
+	count, err := mailIndexChunkCount(path, bytes.NewReader(message), format)
 	if err != nil || count != uint32(len(indexExtractMail([]byte(path), message, format))) || count != 3 {
 		t.Fatalf("%d chunks, %v", count, err)
 	}
@@ -998,6 +998,11 @@ func (self *mailEraseRacingSegmentTestStore) Read(ctx context.Context, path stri
 		hook()
 	}
 	return self.mailEraseStore.Read(ctx, path, maxByteCount)
+}
+
+// Read's interleaving, on a streaming read too.
+func (self *mailEraseRacingSegmentTestStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
 }
 
 // The last mail row moves after Resume reads the erasure ref. The search index cannot end the erasure while the

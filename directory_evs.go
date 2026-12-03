@@ -17,7 +17,9 @@
 //	          newest version is the record chain's to hold), each file it creates is named by its counter in its push
 //	          epoch, RECORD.md section 5.2's e/<a>/<b>/<n> (record_evs.go's counter row), and its own slot, the new slot
 //	          no file's chain names, is opened row by row under fek of each key's generation. Every version is
-//	          answered, one creating no entry too, so a copy keeps its stream's versions with no gap
+//	          answered, one creating no entry too, so a copy keeps its stream's versions with no gap. Nothing bounds a
+//	          stream file: each comes as the blob the read made, which its entry takes uncopied and its reader closes
+//	          (DirectoryStreamVersions.Close; owner decision 815)
 //	log       GET .../log?ref=&since= for a stream past the window: one page, LogPageVersionCount versions at most,
 //	          verified from the version before it, its pin raised as far as it reaches (the pins row), each version's
 //	          push record read ReadObjectCount to a read and each file rebuilt as the streams read rebuilds it. A page
@@ -38,7 +40,10 @@
 //	          copy's own paths (DirectoryCardsCopyPaths), and for a token no known name gives the listing of the
 //	          directory above it at the head (EvsRepo.List). A change no name places is no file the copy holds or will
 //	          hold: its path was never one the copy kept, and it stands nowhere at the head, so it is left out. A
-//	          removed directory removes each file the names hold below it
+//	          removed directory removes each file the names hold below it. A file whose sealed size passes its kind's
+//	          limit, a card's 16 KiB, a repo file's 4 KiB or a notice's 256 B (§16.11's sizes), is read not at all: its
+//	          version stands with no content, which the copy refuses as it refuses a file past its bound, a card or a
+//	          repo file alarming over_cap, as a phone's plan leaves one (owner decision 815)
 //	format 2  a format-2 repo's push records are read as format 2 keeps them (ParseEvsBatchRecordFormat2: the record
 //	          and its tail, whose staged segments answer the payload's new objects), each payload checked as stored
 //	          (EvsCheckStoredPayload). A versionless file's version names its path to evs's reader in its push's
@@ -377,6 +382,11 @@ func (self *DirectoryEvsCards) ReadStreams(ctx context.Context, repoId Id, reads
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
+	defer func() {
+		for _, answer := range answers {
+			answer.Close()
+		}
+	}()
 	if len(answers) != len(reads) {
 		return nil, fmt.Errorf("%w: %d streams answered for %d read", ErrEvsReplyInvalid, len(answers), len(reads))
 	}
@@ -394,7 +404,7 @@ func (self *DirectoryEvsCards) ReadStreams(ctx context.Context, repoId Id, reads
 				slotBodies[slot.Id] = slot.Body
 			}
 			streamRead := &directoryEvsStreamRead{
-				refId: evsReads[i].RefId, statement: version.Statement, payload: version.Payload, files: version.Files,
+				refId: evsReads[i].RefId, statement: version.Statement, content: &evsPushContent{Payload: version.Payload}, files: version.Files,
 				slotBodies: slotBodies, result: result,
 			}
 			streamReads = append(streamReads, streamRead)
@@ -417,12 +427,21 @@ func (self *DirectoryEvsCards) ReadStreams(ctx context.Context, repoId Id, reads
 type directoryEvsStreamRead struct {
 	refId     Id
 	statement *EvsVerifiedStatement
-	payload   *EvsCheckedPayload
+	content   *evsPushContent
 	// the files it creates, rebuilt
 	files []*EvsStreamFileRead
 	// the slot bodies the read carried, by id
 	slotBodies map[Id][]byte
 	result     *DirectoryStreamVersions
+}
+
+// Closes the contents its files still hold, those streamVersions did not hand on to an entry.
+func (self *directoryEvsStreamRead) close() {
+	for _, file := range self.files {
+		if file.Content != nil {
+			file.Content.Close()
+		}
+	}
 }
 
 // Each read version as the directory keeps it, appended to its answer in order: see the file header's streams row.
@@ -442,7 +461,7 @@ func (self *DirectoryEvsCards) streamVersions(ctx context.Context, repo *EvsRepo
 	for i, streamRead := range streamReads {
 		statement := streamRead.statement
 		push := statement.Statement.Push
-		if err := self.client.verifier.VerifyPayloadRefRules(statement.Statement, repoId, streamRead.refId, streamRead.payload.Changes, nil); err != nil {
+		if err := self.client.verifier.verifyPayloadRefRulesWalked(statement.Statement, repoId, streamRead.refId, streamRead.content.EachChange, nil); err != nil {
 			// a config or pin this device cannot judge at proves nothing against the signer, as a walk holds it
 			quiet := errors.Is(err, ErrEvsNoConfig) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmAuthNotRetained)
 			if !quiet {
@@ -494,6 +513,7 @@ func (self *DirectoryEvsCards) streamVersions(ctx context.Context, repo *EvsRepo
 			if err != nil {
 				return err
 			}
+			// the entry is the file's blob, uncopied, handed on below once every version stands
 			version.Entries = append(version.Entries, &RecordStreamEntry{Path: path, Entry: file.Content})
 		}
 		// the push's order is its counters', which the statement's token order is not
@@ -502,7 +522,7 @@ func (self *DirectoryEvsCards) streamVersions(ctx context.Context, repo *EvsRepo
 			m, _ := RecordStreamPathCounter(b.Path)
 			return cmp.Compare(n, m)
 		})
-		for _, object := range streamRead.payload.NewObjects {
+		for _, object := range streamRead.content.Payload.NewObjects {
 			if object.Kind != protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT || named[recordIdOf(object.Id)] {
 				continue
 			}
@@ -535,6 +555,12 @@ func (self *DirectoryEvsCards) streamVersions(ctx context.Context, repo *EvsRepo
 			}
 		}
 		streamRead.result.Versions = append(streamRead.result.Versions, versions[i])
+	}
+	// the results' entries hold the files' blobs now, which their reader closes (DirectoryStreamVersions.Close)
+	for _, streamRead := range streamReads {
+		for _, file := range streamRead.files {
+			file.Content = nil
+		}
 	}
 	return nil
 }
@@ -659,24 +685,31 @@ func (self *DirectoryEvsCards) readStreamLogOnce(ctx context.Context, repo *EvsR
 		return nil, err
 	}
 	head := &EvsVerifiedHead{RepoId: repoId, RefId: refId, Head: &protocol.EvsHeadSummary{RefId: refId.Bytes()}, Version: through}
-	payloads, err := self.pushPayloads(ctx, repo, head, walked)
+	contents, err := self.pushPayloads(ctx, repo, head, walked)
 	if err != nil {
 		return nil, err
 	}
+	defer evsClosePushContents(contents)
 	keys := newEvsReadKeys(repo)
 	readResult := &evsReadResult{refId: refId, head: head, keys: keys, objects: newEvsReadObjects(self.client)}
 	defer readResult.objects.close()
 	streamReads := []*directoryEvsStreamRead{}
+	// the files rebuilt, each a blob in the page's budget, closed where streamVersions did not hand them on
+	defer func() {
+		for _, streamRead := range streamReads {
+			streamRead.close()
+		}
+	}()
 	// the page's one judge of emptied slots, which its versions' slot reads, a statement at a time, may pass: a slot
 	// read after the ERASEs were is judged on them read again (evs_read_erased.go)
 	erasures := evsErasedKeysOf(keys)
 	for i, statement := range walked {
-		files, err := self.rebuildStreamFiles(ctx, repo, readResult, statement, payloads[i], erasures)
+		files, err := self.rebuildStreamFiles(ctx, repo, readResult, statement, contents[i], erasures)
 		if err != nil {
 			return nil, err
 		}
 		streamReads = append(streamReads, &directoryEvsStreamRead{
-			refId: refId, statement: statement, payload: payloads[i], files: files, slotBodies: map[Id][]byte{}, result: result,
+			refId: refId, statement: statement, content: contents[i], files: files, slotBodies: map[Id][]byte{}, result: result,
 		})
 	}
 	if err := self.streamVersions(ctx, repo, keys, streamReads); err != nil {
@@ -692,30 +725,41 @@ func (self *DirectoryEvsCards) readStreamLogOnce(ctx context.Context, repo *EvsR
 	return result, nil
 }
 
-// Each file a stream's push creates, rebuilt from the record the page read: as the streams read gives it, a file
-// whose every chain slot came back emptied reading as erased only where a committed ERASE names each slot, on the
-// ERASEs read after the slots (evs_read_erased.go), and one whose rebuild met a key an ERASE destroyed reading so too.
-func (self *DirectoryEvsCards) rebuildStreamFiles(ctx context.Context, repo *EvsRepo, readResult *evsReadResult, statement *EvsVerifiedStatement, payload *EvsCheckedPayload, erasures *evsErasedKeys) ([]*EvsStreamFileRead, error) {
+// Each file a stream's push creates, rebuilt from the record the page read, each a blob of the page's budget that a
+// failure closes: as the streams read gives it, a file whose every chain slot came back emptied reading as erased only
+// where a committed ERASE names each slot, on the ERASEs read after the slots (evs_read_erased.go), and one whose
+// rebuild met a key an ERASE destroyed reading so too.
+func (self *DirectoryEvsCards) rebuildStreamFiles(ctx context.Context, repo *EvsRepo, readResult *evsReadResult, statement *EvsVerifiedStatement, content *evsPushContent, erasures *evsErasedKeys) ([]*EvsStreamFileRead, error) {
 	entries := []*protocol.EvsEntryVersion{}
 	changes := []*EvsCheckedChange{}
-	for _, change := range payload.Changes {
+	err := content.EachChange(func(change *EvsCheckedChange) error {
 		if !change.WritesEntry() {
-			continue
+			return nil
 		}
 		entry := &protocol.EvsEntryVersion{}
 		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
-			return nil, fmt.Errorf("%w: a stream entry that does not parse", ErrEvsEntryRefused)
+			return fmt.Errorf("%w: a stream entry that does not parse", ErrEvsEntryRefused)
 		}
 		if entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
-			continue
+			return nil
 		}
 		entries = append(entries, entry)
 		changes = append(changes, change)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if err := self.prefetchVersions(ctx, readResult, entries); err != nil {
 		return nil, err
 	}
 	files := []*EvsStreamFileRead{}
+	given := false
+	defer func() {
+		if !given {
+			(&directoryEvsStreamRead{files: files}).close()
+		}
+	}()
 	for i, entry := range entries {
 		change := changes[i]
 		if evsStreamFileEmptied(readResult.objects, entry) {
@@ -731,6 +775,7 @@ func (self *DirectoryEvsCards) rebuildStreamFiles(ctx context.Context, repo *Evs
 			files = append(files, &EvsStreamFileRead{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Erased: true})
 			continue
 		}
+		// no limit holds a stream file: its rebuild's blob is its content, uncopied (owner decision 815)
 		content, err := self.rebuild(ctx, repo, readResult, statement, change, entry, "")
 		if errors.Is(err, ErrEvsErased) {
 			// a key of its chain a committed ERASE destroyed, in a slot the prefetch did not carry
@@ -742,15 +787,16 @@ func (self *DirectoryEvsCards) rebuildStreamFiles(ctx context.Context, repo *Evs
 		}
 		files = append(files, &EvsStreamFileRead{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Content: content})
 	}
+	given = true
 	return files, nil
 }
 
-// One file version's content, rebuilt and checked against its sealed fields. path is the file's plaintext path where
-// the binding knows it, a cards ref file's: a versionless version's rounds name its path at that version, which is how
-// evs finds a staged segment in its push's record and answers a replaced version collected (§11.7's reads row;
-// evs_read_versionless.go), so the read result is given the path the version answers, in its push's epoch. A replaced
-// version answers ErrEvsCollected, after the fresh read that shows its replacement.
-func (self *DirectoryEvsCards) rebuild(ctx context.Context, repo *EvsRepo, readResult *evsReadResult, statement *EvsVerifiedStatement, change *EvsCheckedChange, entry *protocol.EvsEntryVersion, path string) ([]byte, error) {
+// One file version's content, rebuilt and checked against its sealed fields, in a blob the caller closes. path is
+// the file's plaintext path where the binding knows it, a cards ref file's: a versionless version's rounds name its
+// path at that version, which is how evs finds a staged segment in its push's record and answers a replaced version
+// collected (§11.7's reads row; evs_read_versionless.go), so the read result is given the path the version answers, in
+// its push's epoch. A replaced version answers ErrEvsCollected, after the fresh read that shows its replacement.
+func (self *DirectoryEvsCards) rebuild(ctx context.Context, repo *EvsRepo, readResult *evsReadResult, statement *EvsVerifiedStatement, change *EvsCheckedChange, entry *protocol.EvsEntryVersion, path string) (*Blob, error) {
 	verified := &EvsVerifiedPath{
 		TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Statement: statement.Statement,
 		CommitVersion: statement.Version,
@@ -766,12 +812,44 @@ func (self *DirectoryEvsCards) rebuild(ctx context.Context, repo *EvsRepo, readR
 		})
 		readResult.replies = append(readResult.replies, verified)
 	}
-	spill, _, _, err := repo.reconstructContent(ctx, readResult, verified, nil)
+	content, _, _, err := repo.reconstructContent(ctx, readResult, verified, nil)
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
-	defer spill.close()
-	return io.ReadAll(spill.reader())
+	return content, nil
+}
+
+// The most a cards ref file at path holds by its kind's format, a card's, a repo file's or a notice's (§16.11's
+// sizes): directoryCardPathKept's paths alone reach here.
+func directoryCardFileMaxByteCount(path string) uint64 {
+	settings := DefaultDirectoryCardSettings()
+	if _, card := directoryCardPathSidecar(path); card {
+		return uint64(settings.CardFileByteCount)
+	}
+	if _, repo := directoryRepoPathRepo(path); repo {
+		return uint64(settings.RepoFileByteCount)
+	}
+	return DirectoryNoticeByteCount
+}
+
+// A file version's sealed fields, opened under its push's generation as a rebuild opens them, before anything of its
+// content is read.
+func directoryEvsSealedFields(ctx context.Context, keys *evsReadKeys, push *protocol.EvsPush, entry *protocol.EvsEntryVersion) (*protocol.EvsSealedFields, error) {
+	manifest, err := keys.manifest(ctx, push.GetGeneration())
+	if err != nil {
+		return nil, err
+	}
+	if entry.GetVersioning() == 0 {
+		return EvsOpenFields(manifest, entry.GetSealedFields())
+	}
+	return EvsOpenFieldsFormat2(manifest, entry.GetSealedFields(), entry.GetVersioning())
+}
+
+// Whether a cards ref file's version passes its kind's limit by its sealed size, so it is read not at all (the file
+// header's cards row; owner decision 815). Fields that do not open are its rebuild's to judge, which alarms them.
+func directoryCardFileOverLimit(ctx context.Context, keys *evsReadKeys, push *protocol.EvsPush, entry *protocol.EvsEntryVersion, path string) bool {
+	fields, err := directoryEvsSealedFields(ctx, keys, push, entry)
+	return err == nil && directoryCardFileMaxByteCount(path) < fields.GetSize()
 }
 
 // Reads what the entries' rebuilds need that the read result does not hold yet, together: each format-1 version's
@@ -838,36 +916,34 @@ func (self *DirectoryEvsCards) prefetchVersions(ctx context.Context, readResult 
 		requests[i].SlotIds = slotIds[start:min(len(slotIds), start+count)]
 	}
 	for _, request := range requests {
-		_, objects, err := self.client.postRead(ctx, readResult.head.RepoId, request)
+		// in the read's one budget
+		_, objects, err := self.client.postReadWithin(ctx, readResult.head.RepoId, request, readResult.objects.blobBudget())
 		if err != nil {
 			return recordEvsRefusal(err)
 		}
-		for key, spill := range objects.objects {
-			if held := readResult.objects.objects[key]; held != nil {
-				held.close()
-			}
-			readResult.objects.objects[key] = spill
-		}
-		for id := range objects.missing {
-			readResult.objects.missing[id] = true
-		}
+		readResult.objects.merge(objects)
 	}
 	return nil
 }
 
 // Each walked statement's checked payload, in order: a one-part push's record read by push id ReadObjectCount to a
 // read, each held to its statement as a replaying reader holds it (§11.6's checks row), and a sealed push's parts as
-// EvsRepo.pushContent reads them.
-func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, head *EvsVerifiedHead, walked []*EvsVerifiedStatement) ([]*EvsCheckedPayload, error) {
-	payloads := make([]*EvsCheckedPayload, len(walked))
+// EvsRepo.pushContentWalked reads them, its changes on disk (owner decision 815). The caller closes them.
+func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, head *EvsVerifiedHead, walked []*EvsVerifiedStatement) (read []*evsPushContent, err error) {
+	payloads := make([]*evsPushContent, len(walked))
+	defer func() {
+		if err != nil {
+			evsClosePushContents(payloads)
+		}
+	}()
 	onePart := []int{}
 	for i, statement := range walked {
 		if 0 < statement.Statement.Push.GetPartCount() {
-			payload, err := repo.pushContent(ctx, head, statement)
+			content, err := repo.pushContentWalked(ctx, head, statement)
 			if err != nil {
 				return nil, recordEvsRefusal(err)
 			}
-			payloads[i] = payload
+			payloads[i] = content
 			continue
 		}
 		onePart = append(onePart, i)
@@ -887,11 +963,11 @@ func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, 
 			}
 			defer objects.close()
 			pushIdRecords := map[string][]byte{}
-			for key, spill := range objects.objects {
+			for key, blob := range objects.objects {
 				if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD || key.number != 0 {
 					continue
 				}
-				record, err := io.ReadAll(spill.reader())
+				record, err := io.ReadAll(blob.Reader())
 				if err != nil {
 					return err
 				}
@@ -938,7 +1014,7 @@ func (self *DirectoryEvsCards) pushPayloads(ctx context.Context, repo *EvsRepo, 
 					// as evs keeps it, with no slot body: keys come from slot reads alone (QD-806)
 					return err
 				}
-				payloads[i] = payload
+				payloads[i] = &evsPushContent{Payload: payload}
 			}
 			return nil
 		}()
@@ -1227,7 +1303,9 @@ func (self *DirectoryEvsCards) PlanCards(ctx context.Context, repoId Id, afterVe
 	return self.readCards(ctx, repoId, afterVersion, true)
 }
 
-// Opens the exact version a phone budgeted. A replacement triggers another listing.
+// Opens the exact version a phone budgeted. A replacement triggers another listing. A version past its kind's limit
+// by its sealed size answers no bytes, read not at all, which the copy refuses as the phone's own plan leaves one
+// (the file header's cards row; owner decision 815).
 func (self *DirectoryEvsCards) ReadPlannedCard(ctx context.Context, repoId Id, file *DirectoryCardFile) ([]byte, error) {
 	repo := self.client.Repo(repoId)
 	ref, err := repo.RefIdOf(ctx, DirectoryCardsRefName())
@@ -1256,6 +1334,9 @@ func (self *DirectoryEvsCards) ReadPlannedCard(ctx context.Context, repoId Id, f
 		if ignored {
 			return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailRefused, Path: file.Path}
 		}
+	}
+	if directoryCardFileOverLimit(ctx, result.keys, verified.Statement.Push, verified.Entry, file.Path) {
+		return nil, nil
 	}
 	var body bytes.Buffer
 	if _, err = repo.reconstruct(ctx, result, verified, &body); err != nil {
@@ -1295,7 +1376,7 @@ func (self *DirectoryEvsCards) readCardsOnce(ctx context.Context, repo *EvsRepo,
 	// newer version (§11.9's cache row), and asked again fresh when the cache served a head below this device's own last
 	// push, as every read's is (evs_read.go's own pushes row), so a card this device wrote reads at once
 	fresh = fresh || afterVersion < self.client.hintedVersion(repoId, refId)
-	reply, objects, err := repo.postReadSeeingOwnPushes(ctx, refId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: afterVersion, Fresh: fresh})
+	reply, objects, err := repo.postReadSeeingOwnPushes(ctx, refId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: afterVersion, Fresh: fresh}, nil)
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
@@ -1362,17 +1443,18 @@ func (self *DirectoryEvsCards) readCardsOnce(ctx context.Context, repo *EvsRepo,
 		return nil, err
 	}
 	head := &EvsVerifiedHead{RepoId: repoId, RefId: refId, Head: reply.head, Version: headVersion, Chain: headChain}
-	payloads, err := self.pushPayloads(ctx, repo, head, walked)
+	contents, err := self.pushPayloads(ctx, repo, head, walked)
 	if err != nil {
 		return nil, err
 	}
+	defer evsClosePushContents(contents)
 	keys := newEvsReadKeys(repo)
 	read := &directoryEvsCardsRead{
 		repo: repo, refId: refId, keys: keys, listed: map[string]bool{},
 		readResult: &evsReadResult{refId: refId, head: head, keys: keys, objects: newEvsReadObjects(self.client)},
 	}
 	defer read.readResult.objects.close()
-	files, err := self.cardFiles(ctx, read, walked, payloads, plan)
+	files, err := self.cardFiles(ctx, read, walked, contents, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -1390,13 +1472,15 @@ type directoryEvsCardChange struct {
 }
 
 // The files the walked statements wrote and removed, in commit order: see the file header's cards row.
-func (self *DirectoryEvsCards) cardFiles(ctx context.Context, read *directoryEvsCardsRead, walked []*EvsVerifiedStatement, payloads []*EvsCheckedPayload, plan bool) ([]*DirectoryCardFile, error) {
+func (self *DirectoryEvsCards) cardFiles(ctx context.Context, read *directoryEvsCardsRead, walked []*EvsVerifiedStatement, contents []*evsPushContent, plan bool) ([]*DirectoryCardFile, error) {
 	repoId := read.repo.repoId
 	// each statement's file changes, by path, after its deltas taught their names
 	type placedChange struct {
 		statement *EvsVerifiedStatement
 		change    *directoryEvsCardChange
 		path      string
+		// past its kind's limit by its sealed size, read not at all (the file header's cards row)
+		overLimit bool
 	}
 	placed := []*placedChange{}
 	written := []*protocol.EvsEntryVersion{}
@@ -1406,53 +1490,75 @@ func (self *DirectoryEvsCards) cardFiles(ctx context.Context, read *directoryEvs
 		if id, err := IdFromBytes(push.GetSignerSidecarId()); err == nil {
 			signerId = &id
 		}
-		deltas := []*directoryEvsCardChange{}
-		fileChanges := []*directoryEvsCardChange{}
-		for _, change := range payloads[i].Changes {
+		// each change's entry, nil for a removal's, and whether it is a directory's delta
+		cardChangeOf := func(change *EvsCheckedChange) (*directoryEvsCardChange, bool, error) {
 			if !change.WritesEntry() {
-				fileChanges = append(fileChanges, &directoryEvsCardChange{change: change})
-				continue
+				return &directoryEvsCardChange{change: change}, false, nil
 			}
 			entry := &protocol.EvsEntryVersion{}
 			if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
-				return nil, fmt.Errorf("%w: a cards entry that does not parse", ErrEvsEntryRefused)
+				return nil, false, fmt.Errorf("%w: a cards entry that does not parse", ErrEvsEntryRefused)
 			}
-			if entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY) {
-				deltas = append(deltas, &directoryEvsCardChange{change: change, entry: entry})
-			} else {
-				fileChanges = append(fileChanges, &directoryEvsCardChange{change: change, entry: entry})
-			}
+			return &directoryEvsCardChange{change: change, entry: entry}, entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY), nil
 		}
-		// the shallowest first, so each directory is placed before its own rows name its children
-		slices.SortStableFunc(deltas, func(a *directoryEvsCardChange, b *directoryEvsCardChange) int {
-			return cmp.Compare(len(a.change.TokenPath), len(b.change.TokenPath))
+		// the shallowest first, so each directory is placed before its own rows name its children: the deltas sorted
+		// by depth on disk, a push in parts' changes walked from there, and the files walked again after (owner
+		// decision 815)
+		deltas := newEvsChangeDepthSorter(self.client.args.Store, read.readResult.objects.blobBudget())
+		err := contents[i].EachChange(func(change *EvsCheckedChange) error {
+			_, delta, err := cardChangeOf(change)
+			if err != nil || !delta {
+				return err
+			}
+			return deltas.add(change)
 		})
-		for _, delta := range deltas {
-			if err := self.learnDelta(ctx, read, delta.change, delta.entry, push.GetPathEpoch(), signerId); err != nil {
-				return nil, err
-			}
+		if err == nil {
+			err = deltas.each(func(change *EvsCheckedChange) error {
+				delta, _, err := cardChangeOf(change)
+				if err != nil {
+					return err
+				}
+				return self.learnDelta(ctx, read, delta.change, delta.entry, push.GetPathEpoch(), signerId)
+			})
 		}
-		for _, fileChange := range fileChanges {
+		deltas.close()
+		if err != nil {
+			return nil, err
+		}
+		err = contents[i].EachChange(func(change *EvsCheckedChange) error {
+			fileChange, delta, err := cardChangeOf(change)
+			if err != nil || delta {
+				return err
+			}
 			path, ok, err := self.resolvePath(ctx, read, fileChange.change.TokenPath, push.GetPathEpoch())
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if !ok {
-				continue
+				return nil
 			}
+			placedOne := &placedChange{statement: statement, change: fileChange, path: path}
 			if fileChange.entry != nil {
 				self.withNames(repoId, func(names *directoryEvsNames) error {
 					names.learn(path, protocol.EvsEntryKind_EVS_ENTRY_FILE)
 					return nil
 				})
 				if !directoryCardPathKept(path) {
-					continue
+					return nil
 				}
 				if !plan {
-					written = append(written, fileChange.entry)
+					// a file past its kind's limit is read not at all, its ranges and slots left unfetched too
+					placedOne.overLimit = directoryCardFileOverLimit(ctx, read.keys, push, fileChange.entry, path)
+					if !placedOne.overLimit {
+						written = append(written, fileChange.entry)
+					}
 				}
 			}
-			placed = append(placed, &placedChange{statement: statement, change: fileChange, path: path})
+			placed = append(placed, placedOne)
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 	if err := self.prefetchVersions(ctx, read.readResult, written); err != nil {
@@ -1499,20 +1605,17 @@ func (self *DirectoryEvsCards) cardFiles(ctx context.Context, read *directoryEvs
 			if !directoryCardRemovalKept(placedChange.path) {
 				continue
 			}
-			key, err := read.keys.manifest(ctx, push.GetGeneration())
-			if err != nil {
-				return nil, err
-			}
-			var fields *protocol.EvsSealedFields
-			if change.entry.GetVersioning() == 0 {
-				fields, err = EvsOpenFields(key, change.entry.GetSealedFields())
-			} else {
-				fields, err = EvsOpenFieldsFormat2(key, change.entry.GetSealedFields(), change.entry.GetVersioning())
-			}
+			fields, err := directoryEvsSealedFields(ctx, read.keys, push, change.entry)
 			if err != nil {
 				return nil, err
 			}
 			files = append(files, stamp(&DirectoryCardFile{Path: placedChange.path, Version: change.entry.GetVersion(), StoredByteCount: DirectoryFileStoredByteCount(fields.GetSize())}))
+			continue
+		}
+		if placedChange.overLimit {
+			// past its kind's limit by its sealed size: the statement stands with no content, read not at all, which
+			// the copy refuses as a file past its bound (owner decision 815)
+			files = append(files, stamp(&DirectoryCardFile{Path: placedChange.path, Version: change.entry.GetVersion()}))
 			continue
 		}
 		if evsStreamFileEmptied(read.readResult.objects, change.entry) {
@@ -1532,7 +1635,19 @@ func (self *DirectoryEvsCards) cardFiles(ctx context.Context, read *directoryEvs
 			}
 			continue
 		}
-		content, err := self.rebuild(ctx, read.repo, read.readResult, statement, change.change, change.entry, placedChange.path)
+		content, err := func() ([]byte, error) {
+			blob, err := self.rebuild(ctx, read.repo, read.readResult, statement, change.change, change.entry, placedChange.path)
+			if err != nil {
+				return nil, err
+			}
+			defer blob.Close()
+			if directoryCardFileMaxByteCount(placedChange.path) < uint64(blob.Size()) {
+				// past its limit where its sealed fields did not open before: no content, as overLimit's
+				return nil, nil
+			}
+			// within its kind's limit: read whole, as the copy keeps it
+			return RecordStreamBytes(blob)
+		}()
 		if errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsErased) {
 			// a versionless file's replaced version, its content purged, or a version a key of which a committed ERASE
 			// destroyed: the statement stands with no content, which the copy reads as a version it holds nothing of

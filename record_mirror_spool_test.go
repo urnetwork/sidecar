@@ -16,7 +16,7 @@ var _ RecordDepositSpool = (*Spool)(nil)
 func testSpoolKeptKeys(t *testing.T, spool *Spool, logId Id) []uint64 {
 	t.Helper()
 	keys := []uint64{}
-	err := spool.Kept(logId, func(key uint64, deposit []byte) error {
+	err := spool.Kept(logId, func(key uint64, deposit BlobSource) error {
 		keys = append(keys, key)
 		return nil
 	})
@@ -38,7 +38,7 @@ func TestRecordMirrorKeysSurviveTheSpoolsNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []uint64{earlier, later} {
-		if err := spool.Keep(logId, key, []byte("a deposit")); err != nil {
+		if err := spool.Keep(logId, key, BlobOf([]byte("a deposit"))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -71,7 +71,7 @@ func TestSpoolAtItsCapDropsTheOldestKeptDepositAndCountsIt(t *testing.T) {
 	logId := Id{0x4c}
 	deposit := bytes.Repeat([]byte{0x5a}, 300)
 	for version := uint64(1); version <= 5; version += 1 {
-		if err := spool.Keep(logId, version, deposit); err != nil {
+		if err := spool.Keep(logId, version, BlobOf(deposit)); err != nil {
 			t.Fatalf("deposit %d: %v", version, err)
 		}
 	}
@@ -87,7 +87,7 @@ func TestSpoolAtItsCapDropsTheOldestKeptDepositAndCountsIt(t *testing.T) {
 	if dropped := spool.TakeDropCount(); dropped != 5-len(keys) {
 		t.Fatalf("%d drops counted for %d deposits gone", dropped, 5-len(keys))
 	}
-	if err := spool.Keep(logId, 6, bytes.Repeat([]byte{0x5a}, 2048)); !errors.Is(err, ErrSpoolFull) {
+	if err := spool.Keep(logId, 6, BlobOf(bytes.Repeat([]byte{0x5a}, 2048))); !errors.Is(err, ErrSpoolFull) {
 		t.Fatalf("a deposit past the whole cap: %v", err)
 	}
 	if dropped := spool.TakeDropCount(); dropped == 0 {

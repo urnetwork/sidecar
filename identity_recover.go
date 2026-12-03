@@ -881,7 +881,10 @@ func checkRecoveryCodeAnchor(args *recoveryCodeAnchorArgs) error {
 		FoldedFrom:     log.HeldFrom,
 		FirstPrevChain: log.HeldPrevChain,
 	}
-	if _, err := CheckConfigBase(args.head, check, nil); err != nil {
+	if _, err := CheckConfigBase(args.head, check, nil); errors.Is(err, ErrConfigHeadUnavailable) {
+		// a head file kept on disk that did not read (owner decision 815): the check did not run
+		return fmt.Errorf("recovery anchor: %w", err)
+	} else if err != nil {
 		return failed("the config head is not the verified log's", err)
 	}
 	genesis, signedGenesis := args.head.Genesis()
@@ -890,22 +893,29 @@ func checkRecoveryCodeAnchor(args *recoveryCodeAnchorArgs) error {
 	}
 	genesisSha256 := sha256.Sum256(signedGenesis)
 
-	// 3 the code's binding on that chain, the newest record of it, and its genesis_sig over that genesis
-	headRecords, err := args.head.RecordsIn(0, foldedThrough)
-	if err != nil {
-		return failed("the config head's records", err)
-	}
+	// 3 the code's binding on that chain, the newest record of it, and its genesis_sig over that genesis: the head's
+	// records through foldedThrough, which the check held its folds to, walked a fold at a time, each fold let go
+	// before the next (owner decision 815), then the log's tail
 	keySha256 := RecoveryKeySha256(args.ed25519PublicKey)
 	binding := log.Bindings[args.memberId]
+	member := &bridge.MemberRow{MemberId: args.memberId.Bytes(), RecoveryKeySha256: keySha256, Bindings: []*bridge.RecoveryBindingRow{binding}}
+	recovery := newConfigRecoveryWalk([]*bridge.MemberRow{member})
+	err := args.head.eachRecord(func(record *protocol.ConfigRecord) bool {
+		recovery.add(record)
+		return true
+	})
+	if errors.Is(err, ErrConfigHeadUnavailable) {
+		return fmt.Errorf("recovery anchor: %w", err)
+	} else if err != nil {
+		return failed("the config head's records", err)
+	}
 	if binding == nil || !bytes.Equal(binding.GetKeySha256(), keySha256) {
 		return failed("the code is no longer the member's current binding", nil)
 	}
-	records := append([]*protocol.ConfigRecord(nil), headRecords...)
 	for _, r := range tail {
-		records = append(records, &protocol.ConfigRecord{N: r.N, Kind: r.Kind, Body: r.Body})
+		recovery.add(&protocol.ConfigRecord{N: r.N, Kind: r.Kind, Body: r.Body})
 	}
-	member := &bridge.MemberRow{MemberId: args.memberId.Bytes(), RecoveryKeySha256: keySha256, Bindings: []*bridge.RecoveryBindingRow{binding}}
-	statement := configFoldedRecoveryBodies([]*bridge.MemberRow{member}, records)[args.memberId]
+	statement := recovery.bodies()[args.memberId]
 	if statement == nil {
 		return failed("the effective binding is missing from the verified chain", nil)
 	}

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>recURd open pitch</title>
-<meta name="description" content="A six-page pitch for recURd, URnetwork's agent record and reach layer: one write, three readers, open source and self-hostable, with one promise for developers, one for security buyers, a fit for mixed open-weight fleets, and a plan to prove it.">
+<title>sidecar open pitch</title>
+<meta name="description" content="A six-page pitch for sidecar, URnetwork's agent record and reach layer: one write, three readers, open source and self-hostable, with one promise for developers, one for security buyers, a fit for mixed open-weight fleets, and a plan to prove it.">
 <style>
   :root {
     --bg: #eceff3;
@@ -263,7 +263,7 @@
   .use .why { color: var(--muted); font-size: 7.8pt; margin-top: 1px; }
 
   /* Page 3 */
-  .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 11px; }
+  .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 9px; }
   .tool {
     border: 1px solid var(--rule);
     border-top: 3px solid var(--accent);
@@ -304,7 +304,7 @@
   .ends td:first-child { width: 17%; }
   .ends td:nth-child(2) { width: 22%; }
   .ends td:nth-child(3) { width: 25%; }
-  .boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 11px 12px; margin-top: 12px; }
+  .boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 12px; margin-top: 12px; }
   .box { border: 1px solid var(--rule); border-radius: 8px; padding: 9px 12px 8px; }
   .box.accent { background: var(--accent-soft); border-color: transparent; }
   .box h2 { margin-bottom: 5px; }
@@ -427,14 +427,14 @@
   .callouts.three .callout.quote p { font-size: 10pt; }
   .callout.open { background: var(--chip); border-color: transparent; }
   .callout.open h2 { color: var(--accent); }
-  .mine td:first-child { width: 30%; }
+  .mine td:first-child { width: 28%; }
   .mine td:nth-child(2) { width: 30%; }
   .mine td:nth-child(3) { color: var(--ink); }
-  .fit { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0; }
+  .fit { display: grid; grid-template-columns: 1.04fr 0.96fr; gap: 14px; margin: 12px 0; }
   .seg { margin-bottom: 8px; padding-left: 10px; border-left: 2px solid var(--rule); }
   .seg b { display: block; color: var(--ink); font-size: 9.2pt; margin-bottom: 1px; line-height: 1.3; }
   .seg p { margin: 0; font-size: 8.7pt; line-height: 1.38; }
-  .opentools td:first-child { width: 17%; }
+  .opentools td:first-child { width: 16%; }
   .opentools td:nth-child(2) { width: 55%; }
   .opentools tr.us td { color: var(--ink); background: var(--accent-soft); }
   .opentools tr.us td:first-child { color: var(--accent); }
@@ -449,7 +449,7 @@
 
 <!-- PAGE 1: THE IDEA -->
 <section class="page" aria-label="Page 1: The idea">
-  <header class="page-head"><span class="brand">URnetwork · recURd</span><span>1 / 6 · The idea</span></header>
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>1 / 6 · The idea</span></header>
 
   <h1>One write, three readers</h1>
   <p class="lede">Every agent leaves a trail. Only your team can read it, and anyone can read the code.</p>
@@ -483,7 +483,7 @@
   </div>
 
   <h2>How it works</h2>
-  <p>recURd runs a small open-source sidecar beside any harness. It captures each action once — from the harness's hooks, the filesystem, and its own traffic — and writes it once: the raw session to the developer's vault, a signed entry to the team's ledger. Agents coordinate, developers continue, admins answer.</p>
+  <p>sidecar is a small open-source program that runs beside any harness. It captures each action once — from the harness's hooks, the filesystem, and its own traffic — and writes it once: the raw session to the developer's vault, a signed entry to the team's ledger. Agents coordinate, developers continue, admins answer.</p>
 
   <figure class="fig-narrow" aria-label="Diagram: harnesses feed the open-source sidecar's one write, three readers read it, and every way out, including your own model servers, passes through it as a scoped grant">
     <svg viewBox="0 0 720 290" role="img">
@@ -516,7 +516,7 @@
       <path class="svg-line" d="M124,163 C152,163 148,97 174,97"/>
 
       <rect class="svg-sidecar" x="176" y="18" width="316" height="158" rx="12"/>
-      <text class="svg-title svg-accent" x="334" y="40" text-anchor="middle">recURd · one write per action</text>
+      <text class="svg-title svg-accent" x="334" y="40" text-anchor="middle">sidecar · one write per action</text>
       <rect class="svg-dom" x="192" y="52" width="284" height="50" rx="8"/>
       <text class="svg-title" x="334" y="73" text-anchor="middle">Developer's vault</text>
       <text class="svg-sub" x="334" y="91" text-anchor="middle">sessions and edits · the developer's keys</text>
@@ -573,22 +573,22 @@
     </div>
     <div class="callout open">
       <h2>Open source</h2>
-      <p>You don't have to trust us. recURd, its relay, and the entry format are open; self-host any part, air-gapped if needed. It is plain git underneath.</p>
+      <p>You don't have to trust us. sidecar, its relay, and the entry format are open; self-host any part, air-gapped if needed. It is plain git underneath.</p>
     </div>
     <div class="callout quote">
       <p>Private from us. Actions and approvals complete for your admins. Session contents stay with their author unless shared; in teams, run titles are visible by default.</p>
     </div>
   </div>
 
-  <footer class="page-foot"><span>recURd is a product in design. Figures as of 1 November 2026.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
+  <footer class="page-foot"><span>sidecar is a product in design. Figures as of 1 November 2026.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
 </section>
 
 <!-- PAGE 2: FOR DEVELOPERS -->
 <section class="page" aria-label="Page 2: For developers">
-  <header class="page-head"><span class="brand">URnetwork · recURd</span><span>2 / 6 · For developers</span></header>
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>2 / 6 · For developers</span></header>
 
   <h1>Never lose a session or an edit</h1>
-  <p class="lede">Whichever harness made it. This is why a developer installs recURd.</p>
+  <p class="lede">Whichever harness made it. This is why a developer installs sidecar.</p>
 
   <div class="stats">
     <div class="stat">
@@ -644,7 +644,7 @@
   <h2>A day without losing anything</h2>
   <div class="tw">
   <table class="day" aria-label="A developer's day with the sidecar">
-    <thead><tr><th>Time</th><th>What happens</th><th>What recURd keeps</th></tr></thead>
+    <thead><tr><th>Time</th><th>What happens</th><th>What sidecar keeps</th></tr></thead>
     <tbody>
       <tr><td>09:10</td><td>A Claude Code session runs on a laptop.</td><td>The full session, in the developer's vault</td></tr>
       <tr><td>10:20</td><td>A shell command edits files that the harness's checkpoints miss.</td><td>Every changed file, in the run's change set</td></tr>
@@ -662,12 +662,12 @@
     <div><b>Plain git underneath</b>Back up the vault, host it yourself, or leave with a clone.</div>
   </div>
 
-  <footer class="page-foot"><span>recURd is in design. Counts are distinct people, October 2026.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
+  <footer class="page-foot"><span>sidecar is in design. Counts are distinct people, October 2026.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
 </section>
 
 <!-- PAGE 3: FOR SECURITY BUYERS -->
 <section class="page" aria-label="Page 3: For security buyers">
-  <header class="page-head"><span class="brand">URnetwork · recURd</span><span>3 / 6 · For security buyers</span></header>
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>3 / 6 · For security buyers</span></header>
 
   <h1>Govern every way out</h1>
   <p class="lede">Every way your agents reach the outside world is private, approved, and on a record only your team can read.</p>
@@ -731,26 +731,26 @@
     </div>
     <div class="box">
       <h2>Safe by default</h2>
-      <p>recURd holds the three legs of the <a href="https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/">lethal trifecta</a> — private data, untrusted input, the way out — apart.</p>
+      <p>sidecar holds the three legs of the <a href="https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/">lethal trifecta</a> — private data, untrusted input, the way out — apart.</p>
       <ul class="tight">
         <li>Untrusted mail cuts off send, forward, and publish until a person approves.</li>
         <li>Edits to <code>CLAUDE.md</code>, hooks, and <code>.mcp.json</code> go to review.</li>
-        <li>Shared writes are scanned for secrets, and recURd keeps no long-lived ones.</li>
+        <li>Shared writes are scanned for secrets, and sidecar keeps no long-lived ones.</li>
       </ul>
     </div>
   </div>
 
-  <div class="box accent" style="margin-top:11px">
+  <div class="box accent" style="margin-top:9px">
     <h2>What encryption changes, and what it doesn't</h2>
-    <p>With customer-managed keys the vendor still decrypts and may keep records outside your key. recURd's relay and storage hold no key, so a subpoena or breach yields only ciphertext and the metadata listed here; blindness shortens the review but a DPA, subprocessor list, and breach notice remain. <strong>Where it ends:</strong> a hosted model sees what the harness sends unless you run it; outside mail is ordinary SMTP; signed membership stops a breached server adding a reader.</p>
+    <p>With customer-managed keys the vendor still decrypts and may keep records outside your key. sidecar's relay and storage hold no key, so a subpoena or breach yields only ciphertext and the metadata listed here; blindness shortens the review but a DPA, subprocessor list, and breach notice remain. <strong>Where it ends:</strong> a hosted model sees what the harness sends unless you run it; outside mail is ordinary SMTP; signed membership stops a breached server adding a reader.</p>
   </div>
 
-  <footer class="page-foot"><span>recURd is in design. This page states design commitments.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
+  <footer class="page-foot"><span>sidecar is in design. This page states design commitments.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
 </section>
 
 <!-- PAGE 4: OPEN ALL THE WAY DOWN -->
 <section class="page" aria-label="Page 4: Open all the way down">
-  <header class="page-head"><span class="brand">URnetwork · recURd</span><span>4 / 6 · Open</span></header>
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>4 / 6 · Open</span></header>
 
   <h1>Open all the way down</h1>
   <p class="lede">Open source, so no one has to take our word for it. Run the models yourself, and prompts and code never leave your control.</p>
@@ -808,15 +808,15 @@
 
   <div class="box accent" style="margin-top:12px">
     <h2>Open core, hosted blind</h2>
-    <p><strong>Free and open:</strong> recURd, the admin app, relay, and entry format, and self-hosting any part, air-gapped if needed. <strong>Paid:</strong> relays, storage, and an edge we run and cannot read; names, certificates, and mail delivery; the team layer; support for your own installs. iroh, zrok, and Tailscale earn the same way.</p>
+    <p><strong>Free and open:</strong> sidecar, the admin app, relay, and entry format, and self-hosting any part, air-gapped if needed. <strong>Paid:</strong> relays, storage, and an edge we run and cannot read; names, certificates, and mail delivery; the team layer; support for your own installs. iroh, zrok, and Tailscale earn the same way.</p>
   </div>
 
-  <footer class="page-foot"><span>recURd is in design. GitHub stars fetched 1 November 2026.</span><span>Sources: sidecar/research_notes, GitHub, Stack Overflow 2026</span></footer>
+  <footer class="page-foot"><span>sidecar is in design. GitHub stars fetched 1 November 2026.</span><span>Sources: sidecar/research_notes, GitHub, Stack Overflow 2026</span></footer>
 </section>
 
 <!-- PAGE 5: WHAT'S OURS, AND WHO PAYS -->
 <section class="page" aria-label="Page 5: What's ours, and who pays">
-  <header class="page-head"><span class="brand">URnetwork · recURd</span><span>5 / 6 · Market</span></header>
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>5 / 6 · Market</span></header>
 
   <h1>What's ours, and who pays</h1>
   <p class="lede">The tools are table stakes. The record under your keys is the product.</p>
@@ -876,12 +876,12 @@
     <div class="moat"><b>The moat is service, not lock-in</b>The format is open and portable, so nothing traps the record. Teams stay because hosting, support, and coverage are good.</div>
   </div>
 
-  <footer class="page-foot"><span>recURd is in design. Prices marked * are inferences.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
+  <footer class="page-foot"><span>sidecar is in design. Prices marked * are inferences.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
 </section>
 
 <!-- PAGE 6: PROOF BEFORE SCALE -->
 <section class="page" aria-label="Page 6: Proof before scale">
-  <header class="page-head"><span class="brand">URnetwork · recURd</span><span>6 / 6 · The plan</span></header>
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>6 / 6 · The plan</span></header>
 
   <h1>Proof before scale</h1>
   <p class="lede">One open-source capture engine, ten to fifteen design partners, and published trust documents come before the rest of the build.</p>
@@ -917,7 +917,7 @@
       <tr><td>Does coordination earn its place?</td><td>Duplicate work and conflicting edits, with and without claims</td><td>Keep claims as a free feature, not a selling point</td></tr>
       <tr><td>Is reach a wedge?</td><td>Cloud-agent grants approved and used each week</td><td>Keep reach as a feature, and lead with the record</td></tr>
       <tr><td>Will teams pay?</td><td>Paid conversions at $20–40 a seat</td><td>Re-price before launch</td></tr>
-      <tr><td>Do mixed-fleet teams adopt it, and pay?</td><td>Model calls recorded through recURd; hosted versus self-hosted relays</td><td>Sell the team layer and support, not hosting</td></tr>
+      <tr><td>Do mixed-fleet teams adopt it, and pay?</td><td>Model calls recorded through sidecar; hosted versus self-hosted relays</td><td>Sell the team layer and support, not hosting</td></tr>
     </tbody>
   </table>
   </div>
@@ -927,11 +927,11 @@
       <h2>Trust documents first</h2>
       <p>Before "end-to-end encrypted" appears in public:</p>
       <ul class="tight">
-        <li>recURd, the admin app, relay, and entry format ship open source, with signed releases.</li>
+        <li>sidecar, the admin app, relay, and entry format ship open source, with signed releases.</li>
         <li>The security page discloses that the cryptography is not yet independently audited.</li>
         <li>A threat model assumes a malicious server and lists all metadata our servers see.</li>
         <li>A data-flow diagram and subprocessor list, a self-service DPA, and a dated warrant canary.</li>
-        <li>A plain statement: recURd has no token, and uses URnetwork's network only for worldwide reach.</li>
+        <li>A plain statement: sidecar has no token, and uses URnetwork's network only for worldwide reach.</li>
       </ul>
     </div>
     <div class="box">
@@ -946,7 +946,7 @@
     </div>
   </div>
 
-  <footer class="page-foot"><span>recURd is in design. The metrics are the pilot plan, not results.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
+  <footer class="page-foot"><span>sidecar is in design. The metrics are the pilot plan, not results.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
 </section>
 
 </body>

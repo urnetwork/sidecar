@@ -47,3 +47,13 @@ Stage: v1 (M6)
 - **Dark in code:** Built in the same run on the `sidecar` branches.
 - **Held:** Nothing.
 - **To bring back:** Nothing to bring back: it ships when M6's gate passes (§23.6).
+
+### sock-cloud-ipv6-only: IPv6-only cloud VMs
+Stage: Later
+- **Deferred:** Running the apps' cloud indexers and cloud enclaves IPv6-only, with no public IPv4 address, behind AWS's egress-only internet gateway or GCP's IPv6 path (§9.9's Cloud VMs, §9.17; D-SOCK-20; owner decision 817).
+- **Why:** An IPv6-only VM reaches only hosts that answer on IPv6, and not every host §18.9's table names does yet (§9.9).
+- **Launch instead:** Each cloud VM takes a public IPv4 address, $0.005 an hour on either cloud, and stays egress only: no ingress firewall rule on GCP, no inbound rule on AWS, never a NAT (§9.9; D-SOCK-20).
+- **Lost:** Each cloud VM's IPv4 address, $0.005 an hour, which the person's own cloud account pays.
+- **Dark in code:** Nothing is built.
+- **Held:** Nothing: no task or track waits on it.
+- **To bring back:** Every host §18.9's table names answering on IPv6; then the wizard's networking per cloud (§9.9) without the IPv4 address, and FS-143's egress-only case run IPv6-only.

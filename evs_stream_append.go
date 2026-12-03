@@ -18,6 +18,10 @@
 //	          creation or, standing, its delta on its newest version, adding the new names' rows, which the rule takes
 //	          on a stream (QD-722), so §16.8's 2,048-entry directories grow one push after another; a directory
 //	          change removing a name, which no stream push makes, is the same 409
+//	files     each file's Size bytes read once from its Content into a blob held to that size, as Write takes its
+//	          content, the push's files sharing one budget, EvsSettings.DeltaBaseMemoryByteCount, and past it in the
+//	          sealed local store (blob.go): nothing bounds a stream file, so none is held whole in RAM (owner decision
+//	          815)
 //	slots     each entry file is a record-class file, its chain under a fresh key in a new slot of its own
 //	          (evs_upload.go), which an ERASE of a body row never touches; the caller's slot object follows them in
 //	          the new-objects list, its keys from SlotKeys under fek_g of the generation EnsureWritable gave
@@ -35,10 +39,10 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -48,10 +52,12 @@ import (
 // The newest verified config state is below the pin the push must declare, or off its chain: nothing was built.
 var ErrEvsStreamPinBehind = errors.New("evs: the verified state is behind the stream push's pin")
 
-// One entry file of a stream push: its plaintext path, raw names joined by /, and its bytes.
+// One entry file of a stream push: its plaintext path, raw names joined by /, and its content, Size bytes, which
+// BuildStreamPush reads once (the file header's files row), as EvsWriteArgs' Content and Size.
 type EvsStreamFile struct {
 	Path    string
-	Content []byte
+	Content io.Reader
+	Size    int64
 }
 
 // What BuildStreamPush builds.
@@ -98,11 +104,30 @@ func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArg
 	}
 	sidecarId := self.client.args.Identity().SidecarId
 	writes := make([]*EvsPathWrite, 0, len(args.Files))
-	for _, file := range args.Files {
-		if file == nil {
-			return nil, fmt.Errorf("%w: a stream push's file is nil", ErrEvsWriteInvalid)
+	// each file's content in a blob of the push's one budget, held to its size (the file header's files row)
+	budget := self.client.newBlobBudget()
+	contents := make([]*Blob, 0, len(args.Files))
+	defer func() {
+		for _, content := range contents {
+			content.Close()
 		}
-		writes = append(writes, &EvsPathWrite{Path: file.Path, Content: bytes.NewReader(file.Content)})
+	}()
+	for _, file := range args.Files {
+		if file == nil || file.Content == nil || file.Size < 0 || EvsFileMaxByteCount < file.Size {
+			return nil, fmt.Errorf("%w: a stream push's file is nil or past its bound", ErrEvsWriteInvalid)
+		}
+		content, err := CopyToBlob(self.client.args.Store, budget, file.Content, file.Size)
+		if errors.Is(err, ErrBlobTooLarge) {
+			return nil, fmt.Errorf("%w: a stream push's file past its %d bytes", ErrEvsWriteInvalid, file.Size)
+		}
+		if err != nil {
+			return nil, err
+		}
+		contents = append(contents, content)
+		if content.Size() != file.Size {
+			return nil, fmt.Errorf("%w: a stream push's file of %d bytes, not %d", ErrEvsWriteInvalid, content.Size(), file.Size)
+		}
+		writes = append(writes, &EvsPathWrite{Path: file.Path, Content: content})
 	}
 	refId, err := self.resolveRefId(ctx, args.RefName, nil)
 	if err != nil {
@@ -127,6 +152,8 @@ func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArg
 	if err != nil {
 		return nil, err
 	}
+	// its diffs' blobs, which nothing reads once it is sealed
+	defer plan.closeContents()
 	if !plan.slotKeyed {
 		return nil, fmt.Errorf("%w: a stream outside a record-class repo", ErrEvsWriteInvalid)
 	}
@@ -185,6 +212,7 @@ func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArg
 	if err != nil {
 		return nil, err
 	}
+	attempt.close()
 	if 0 < len(attempt.built.Parts) {
 		return nil, fmt.Errorf("%w: a stream push past one part", ErrEvsWriteInvalid)
 	}

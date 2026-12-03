@@ -198,6 +198,10 @@ func (self *mailOutboxTestBrokenStore) Read(ctx context.Context, path string, ma
 	return nil, 0, errors.New("the mailbox is not readable")
 }
 
+func (self *mailOutboxTestBrokenStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return nil, 0, errors.New("the mailbox is not readable")
+}
+
 func (self *mailOutboxTestBrokenStore) List(ctx context.Context, directory string) ([]string, error) {
 	return nil, errors.New("the mailbox is not readable")
 }
@@ -334,6 +338,11 @@ func (self *mailOutcomeTestReadFailure) Read(ctx context.Context, path string, m
 		return nil, 0, err
 	}
 	return self.mailStore.Read(ctx, path, maxByteCount)
+}
+
+// Read's failure, on a streaming read too.
+func (self *mailOutcomeTestReadFailure) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
 }
 
 // A completed send's durable identity survives a sweep that could not read its receipt and a process restart.
@@ -565,6 +574,16 @@ func testMailSendBindOutbox(world *mailClientTestWorld, signer *testMailOutboxSi
 	world.client.Bind(&copied)
 }
 
+// An o/ entry's message whole, as a test compares it: the mailbox's file reads it from the blob it was read into.
+func testSmtpOutboxMessage(t *testing.T, file *SmtpOutboxFile) []byte {
+	t.Helper()
+	message, err := file.MessageBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return message
+}
+
 // The o/ entries the world's mailbox holds, by key.
 func testMailSendOutbox(t *testing.T, world *mailClientTestWorld) map[string]*SmtpOutboxFile {
 	t.Helper()
@@ -623,9 +642,10 @@ func TestMailSubmitSelectsAndRechecksAVerifiedCustomFrom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	queuedMessage := testSmtpOutboxMessage(t, file)
 	if !strings.HasSuffix(verified.Message.Sender, "@b.brand.example") ||
-		!bytes.Contains(file.Message, []byte("From: ann@brand.example\r\n")) ||
-		!bytes.Contains(file.Message, []byte("Message-ID: <"+MailOutboxMessageId(result.SendId, "brand.example")+">\r\n")) {
+		!bytes.Contains(queuedMessage, []byte("From: ann@brand.example\r\n")) ||
+		!bytes.Contains(queuedMessage, []byte("Message-ID: <"+MailOutboxMessageId(result.SendId, "brand.example")+">\r\n")) {
 		t.Fatal("the signed outbox did not preserve the custom header and envelope identities")
 	}
 	gate := &mailSubmitTestGate{beforeEffect: func() { setDomains(true) }}
@@ -684,10 +704,11 @@ func TestMailSendQueuesTheInternetPartAtTheOutbox(t *testing.T) {
 	if !strings.HasPrefix(verified.Message.Sender, "bounces+") || !strings.HasSuffix(verified.Message.Sender, "@b.acme.root.example") {
 		t.Fatal("the envelope sender is not the mailbox's bounce address")
 	}
-	if bytes.Contains(file.Message, []byte("hidden@")) {
+	queuedMessage := testSmtpOutboxMessage(t, file)
+	if bytes.Contains(queuedMessage, []byte("hidden@")) {
 		t.Fatal("the queued message names its Bcc")
 	}
-	if sendId, ok := MailOutboxSendIdOf(file.Message); !ok || sendId != result.SendId {
+	if sendId, ok := MailOutboxSendIdOf(queuedMessage); !ok || sendId != result.SendId {
 		t.Fatal("the message's id is not the send's")
 	}
 	deposits := parts.snapshot()

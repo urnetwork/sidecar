@@ -82,7 +82,7 @@ func TestMailSendResumesAnAcceptedDepositBeforeQueue(t *testing.T) {
 		t.Fatalf("resumed send left %d deposits and %d queue entries", len(parts.snapshot()), len(queued))
 	}
 	for _, file := range queued {
-		if !bytes.Equal(file.Message, deposits[0].message) {
+		if !bytes.Equal(testSmtpOutboxMessage(t, file), deposits[0].message) {
 			t.Fatal("the member and internet recipients got different bytes")
 		}
 	}

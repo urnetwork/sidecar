@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -66,16 +67,53 @@ func (self *EvsCheckedDrop) Cancel() bool {
 // section, and one with it carries a body and, for a drop, lists. The body hashes to drop_sha256 and holds its shape,
 // else ErrEvsPushInvalid; not_before_ms holds, else ErrEvsDropState; each list holds, else ErrEvsDropList.
 func EvsCheckDropPayload(push *protocol.EvsPush, body []byte, listSlices [][]byte) (*EvsCheckedDrop, error) {
+	return evsCheckDropPayloadOf(push, body, func(write func(slice []byte) error) error {
+		for _, slice := range listSlices {
+			if err := write(slice); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// EvsCheckDropPayload's checks over lists read from their start rather than held, a buffer's worth at a time, so a
+// DROP's lists on disk are checked as they stream (owner decision 815). A list that fails to read is the error.
+func EvsCheckDropPayloadFrom(push *protocol.EvsPush, body []byte, lists io.Reader) (*EvsCheckedDrop, error) {
+	return evsCheckDropPayloadOf(push, body, func(write func(slice []byte) error) error {
+		buffer := make([]byte, 64*1024)
+		for {
+			n, err := lists.Read(buffer)
+			if 0 < n {
+				if err := write(buffer[:n]); err != nil {
+					return err
+				}
+			}
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+	})
+}
+
+// The DROP checks over a body and the lists feed hands to write, a slice at a time in order.
+func evsCheckDropPayloadOf(push *protocol.EvsPush, body []byte, feed func(write func(slice []byte) error) error) (*EvsCheckedDrop, error) {
 	format := DefaultEvsFormatSettings()
 	history, err := evsCheckDropBody(format, push, body)
 	if err != nil {
 		return nil, err
 	}
 	if history.GetAction() == evsDropActionCancel {
-		for _, slice := range listSlices {
+		if err := feed(func(slice []byte) error {
 			if len(slice) != 0 {
-				return nil, fmt.Errorf("%w: a cancel carrying lists", ErrEvsPushInvalid)
+				return fmt.Errorf("%w: a cancel carrying lists", ErrEvsPushInvalid)
 			}
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 		return &EvsCheckedDrop{Body: body, History: history}, nil
 	}
@@ -83,10 +121,8 @@ func EvsCheckDropPayload(push *protocol.EvsPush, body []byte, listSlices [][]byt
 	if err != nil {
 		return nil, err
 	}
-	for _, slice := range listSlices {
-		if err := checker.write(slice); err != nil {
-			return nil, err
-		}
+	if err := feed(checker.write); err != nil {
+		return nil, err
 	}
 	if err := checker.close(); err != nil {
 		return nil, err

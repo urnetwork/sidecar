@@ -237,7 +237,7 @@ func (self *memberIndexSource) checkpoint(ctx context.Context, repo *EvsRepo, re
 	if err != nil {
 		return nil, err
 	}
-	defer content.close()
+	defer content.Close()
 	if fields.Size != uint64(file.byteCount) || !bytes.Equal(fields.ContentSha256, file.contentSha256[:]) {
 		return nil, ErrSearchCacheContent
 	}
@@ -462,11 +462,11 @@ func (self *memberIndexSource) readProtectedSettings(ctx context.Context, ref Id
 	if err != nil {
 		return nil, err
 	}
-	defer content.close()
+	defer content.Close()
 	if content.Size() != int64(file.byteCount) || content.Size() > self.member.syncer.args.readByteCount {
 		return nil, ErrSearchCacheContent
 	}
-	data, err := io.ReadAll(content.reader())
+	data, err := io.ReadAll(content.Reader())
 	if err != nil {
 		return nil, err
 	}

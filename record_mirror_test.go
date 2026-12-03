@@ -89,7 +89,12 @@ func (self *testRecordDepositSpool) heldByteCountWithLock() int {
 	return held
 }
 
-func (self *testRecordDepositSpool) Keep(logId sidecar.Id, pushVersion uint64, deposit []byte) error {
+func (self *testRecordDepositSpool) Keep(logId sidecar.Id, pushVersion uint64, source sidecar.BlobSource) error {
+	// lent for this call alone: an in-memory spool keeps a copy
+	deposit, err := sidecar.RecordStreamBytes(source)
+	if err != nil {
+		return err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if 0 < self.byteCount {
@@ -102,11 +107,11 @@ func (self *testRecordDepositSpool) Keep(logId sidecar.Id, pushVersion uint64, d
 			return sidecar.ErrSpoolFull
 		}
 	}
-	self.kept = append(self.kept, &testRecordKept{logId: logId, key: pushVersion, deposit: bytes.Clone(deposit)})
+	self.kept = append(self.kept, &testRecordKept{logId: logId, key: pushVersion, deposit: deposit})
 	return nil
 }
 
-func (self *testRecordDepositSpool) Kept(logId sidecar.Id, visit func(pushVersion uint64, deposit []byte) error) error {
+func (self *testRecordDepositSpool) Kept(logId sidecar.Id, visit func(pushVersion uint64, deposit sidecar.BlobSource) error) error {
 	kept := func() []*testRecordKept {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -116,7 +121,7 @@ func (self *testRecordDepositSpool) Kept(logId sidecar.Id, visit func(pushVersio
 		if one.logId != logId {
 			continue
 		}
-		if err := visit(one.key, bytes.Clone(one.deposit)); err != nil {
+		if err := visit(one.key, sidecar.BlobOf(bytes.Clone(one.deposit))); err != nil {
 			return err
 		}
 	}
@@ -151,7 +156,7 @@ func testRecordBatchSigned(t *testing.T, device *testRecordDevice, batches [][]b
 	t.Helper()
 	signed := [][]byte{}
 	for _, batch := range batches {
-		entries, err := sidecar.RecordDepositBatchParse(batch, device.settings.DepositByteCount)
+		entries, err := sidecar.RecordDepositBatchParse(bytes.NewReader(batch), device.settings.DepositByteCount)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -341,7 +346,7 @@ func TestRecordMirrorsKeepDepositsUntilTheMark(t *testing.T) {
 	if len(kept) != 1 {
 		t.Fatalf("%d deposits kept after the mark passed two", len(kept))
 	}
-	entries, err := sidecar.RecordDepositBatchParse(kept[0], depositor.settings.DepositByteCount)
+	entries, err := sidecar.RecordDepositBatchParse(bytes.NewReader(kept[0]), depositor.settings.DepositByteCount)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("the kept deposit: %v", err)
 	}
@@ -441,7 +446,11 @@ func TestRecordMirrorsRedepositAfterASiteLoss(t *testing.T) {
 	}
 	redeposited := [][]byte{}
 	for _, deposit := range deposits {
-		redeposited = append(redeposited, deposit.Batch)
+		batch, err := sidecar.RecordStreamBytes(deposit.Batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		redeposited = append(redeposited, batch)
 	}
 	signedAfter := testRecordBatchSigned(t, depositor, redeposited)
 	if len(signedAfter) != len(signedBefore) {

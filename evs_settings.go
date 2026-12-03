@@ -1,7 +1,8 @@
 // The client's evs settings (§11.9, §11.11, §11.15), SidecarSettings.Evs: what an EvsClient, its verifying reader and
-// its local tier read. DefaultEvsSettings is the only source of a default (connect/CODESTYLE.md:144), and a host
-// adjusts what it returns per class rather than keeping a second copy, as a phone does for CatchUpByteCount. Format
-// values every reader applies alike stay constants beside their formats: the 64 repo scopes a token carries
+// its local tier read. DefaultEvsSettings is the only source of a default (connect/CODESTYLE.md:144): the desktop
+// daemon's, which ApplyMobileEvsSettings adjusts for a phone and ApplyWorkerEvsSettings for a browser Worker rather
+// than keeping a second copy, and which the phone and js legs return adjusted (sidecarSettingsLeg; owner decision 815).
+// Format values every reader applies alike stay constants beside their formats: the 64 repo scopes a token carries
 // (sidecarExchangeMaxRepoScopeCount), a chain's 17 records (EvsChainMaxRecordCount) and git's 2.34 floor
 // (evsLocalGitMinVersion).
 //
@@ -36,8 +37,9 @@ type EvsSettings struct {
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
 	HeadReadRecordCount int
-	// The most of a delta base a reconstruction holds in memory: 1 MiB (§11.7); a larger base spills to the sealed
-	// local store, so a whole path streams within R-EVS-14's 4 MiB on phones.
+	// The in-memory bytes the blobs of one operation share, a read's, a plan's, a push's or an export's (BlobBudget;
+	// owner decision 814), a delta base's among them: 1 MiB (§11.7). Past it a blob goes to the sealed local store, so
+	// a whole path streams within R-EVS-14's 4 MiB on phones.
 	DeltaBaseMemoryByteCount int64
 	// The parts of a sealed push one read asks for at once, as a replaying reader takes its record (evs_push_record.go):
 	// 64, the most one read names (§11.9's request row). Non-positive reads a part a round.
@@ -118,12 +120,15 @@ type EvsSettings struct {
 	// What git gc prunes: unreachable objects older than this, 14 days, so a push refused or a replay stopped can
 	// still be fetched again or resumed within it (DESIGN-DETAILS 8.2.11).
 	GcPruneAge time.Duration
-	// The largest file, and the largest base, a write diffs: 8 MiB, past which a file is chunks anyway (§11.7). A phone
-	// sets 1 MiB, since it never diffs a file over 1 MiB (§11.7's traps).
+	// The largest file, and the largest base, a write diffs: 8 MiB, past which a file is chunks anyway (§11.7); 1 MiB on
+	// a phone, which never diffs a file over 1 MiB (§11.7's traps; ApplyMobileEvsSettings).
 	DiffMaxByteCount int64
-	// Segments one push uploads at once: 4 (§11.8's client step 2). A phone sets 2, running at most 2 transfers.
+	// Segments one push uploads at once: 4 (§11.8's client step 2); 2 on a phone, which runs at most 2 transfers
+	// (§11.11's mobile row; ApplyMobileEvsSettings), and 1 on a browser Worker, whose fetch transport holds each
+	// upload's whole body (ApplyWorkerEvsSettings).
 	UploadConcurrency int
-	// Parts one push posts at once: 4 (§11.8's parts row). A phone sets 2.
+	// Parts one push posts at once: 4 (§11.8's parts row); 2 on a phone (ApplyMobileEvsSettings), 1 on a browser Worker
+	// (ApplyWorkerEvsSettings).
 	PartConcurrency int
 	// The new slots' bodies, framed as payload section 7, past which WritePaths splits a write into pushes each
 	// within them (evs_write_split.go): the format's SealSlotBodiesMaxByteCount, 1 MiB, past which a push in parts'
@@ -189,9 +194,10 @@ type EvsSettings struct {
 	MapperSpread time.Duration
 	// A batched epoch is mapped this long before its due_by_ms: 2 h.
 	MapperBatchedLead time.Duration
-	// A map's part closes at this size: 7 MiB, under evs's 8 MiB; a phone sets 2 MiB, within R-EVS-14's 4 MiB.
+	// A map's part closes at this size: 7 MiB, under evs's 8 MiB; 1 MiB on a phone, whose signing holds a part about
+	// twice within R-EVS-14's 4 MiB (ApplyMobileEvsSettings).
 	MapPartFillByteCount int
-	// Parts uploaded at once: 4; a phone sets 2.
+	// Parts uploaded at once: 4; 2 on a phone (ApplyMobileEvsSettings), 1 on a browser Worker (ApplyWorkerEvsSettings).
 	MapUploadCount int
 	// A map whose oldest part is older than this is abandoned: 20 h, as evs takes parts under 24 h old.
 	MapMaxAge time.Duration
@@ -202,7 +208,8 @@ type EvsSettings struct {
 	// A phone maps only while its index holds at most this many names, §11.6's bound: 100,000. Read only where
 	// MapperMobile is set.
 	MobileMapNameCount int
-	// Whether this host is a phone, which maps only within MobileMapNameCount: the desktop daemon is not.
+	// Whether this host is a phone, which maps only within MobileMapNameCount (ApplyMobileEvsSettings): the desktop
+	// daemon is not.
 	MapperMobile bool
 	// The most listings a listed index takes for one verified head to stand through a whole one: 8.
 	ListedIndexRoundCount int
@@ -259,7 +266,7 @@ type EvsSettings struct {
 	// trying: 8.
 	SubscribeRetryCount int
 	// Whether this host is a background daemon, which waits out SubscribeResetMaxWait after an incomplete reset: the
-	// desktop daemon is; an app in the foreground is not.
+	// desktop daemon is; an app in the foreground, a phone's (ApplyMobileEvsSettings), is not.
 	SubscribeBackground bool
 	// The paths one Subscribe takes, each a lease's token prefix: the format's bound on a lease request
 	// (EvsFormatSettings.SubscriptionMaxPrefixCount), 16.
@@ -358,9 +365,10 @@ type EvsSettings struct {
 	StatusPathCount int
 }
 
-// The desktop daemon's evs settings.
+// The leg's evs settings: the desktop daemon's, a phone's on the phone legs (ApplyMobileEvsSettings) and a browser
+// Worker's on js/wasm (ApplyWorkerEvsSettings; owner decision 815).
 func DefaultEvsSettings() *EvsSettings {
-	return &EvsSettings{
+	settings := &EvsSettings{
 		RequestTimeout:           55 * time.Second,
 		ReadRetryCount:           3,
 		ReadRetryMaxWait:         30 * time.Second,
@@ -488,4 +496,37 @@ func DefaultEvsSettings() *EvsSettings {
 
 		SubscribeHeldStatementCount: 1024,
 	}
+	switch sidecarSettingsLeg {
+	case sidecarLegIos, sidecarLegAndroid:
+		ApplyMobileEvsSettings(settings)
+	case sidecarLegWorker:
+		ApplyWorkerEvsSettings(settings)
+	}
+	return settings
+}
+
+// What a browser Worker takes over the desktop daemon's (owner decision 815): segments, parts and the mapper's parts
+// uploaded one at a time, since Go's fetch transport on js/wasm reads a request's whole body into memory before it
+// sends it (net/http's roundtrip_js.go), so each upload holds its body, at most a segment's 8 MiB, within §18.4's 64
+// MiB heap. The js legs' DefaultEvsSettings applies it.
+func ApplyWorkerEvsSettings(settings *EvsSettings) {
+	settings.UploadConcurrency = 1
+	settings.PartConcurrency = 1
+	settings.MapUploadCount = 1
+}
+
+// What the design gives a phone over the desktop daemon's (owner decision 815): no diff past 1 MiB (§11.7's traps);
+// segments and parts 2 at a time, as a phone runs at most 2 transfers (§11.11's mobile row); the mapper's parts closed
+// at 1 MiB, as signing one holds it about twice, within R-EVS-14's 4 MiB, and uploaded 2 at a time (DESIGN-DETAILS
+// 9.2.2), and held to §11.6's 100,000 names; and no wait after an incomplete reset, which only a background daemon
+// takes (§11.10's gap row). The phone legs' DefaultEvsSettings applies it; exported so a host keeps no second copy of a
+// number.
+func ApplyMobileEvsSettings(settings *EvsSettings) {
+	settings.DiffMaxByteCount = 1024 * 1024
+	settings.UploadConcurrency = 2
+	settings.PartConcurrency = 2
+	settings.MapPartFillByteCount = 1024 * 1024
+	settings.MapUploadCount = 2
+	settings.MapperMobile = true
+	settings.SubscribeBackground = false
 }

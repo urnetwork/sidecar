@@ -30,9 +30,11 @@
 // reply evs forged below the push is refused and lowers no floor, so it cannot hold this device's reads below its own
 // pushes. Another device's reads are held only to its own pushes.
 //
-// Objects the reply carries (segment ranges, slots) stream into spills (evs_reconstruct.go), never a whole reply in
-// memory. Nothing is decrypted before the head and the path verify and the head is pinned, and nothing at all of an
-// owner-bound repo this sidecar does not write until EVS1-M2-29's receipt gate deposits a read receipt: until that
+// Objects the reply carries (segment ranges, slots) stream into blobs (blob.go; evs_reconstruct.go), never a whole
+// reply in memory, each body from the frame buffer it arrived in (EvsReadFrames.borrowBodies), and share one budget,
+// EvsSettings.DeltaBaseMemoryByteCount, with a read's later rounds and the results its reconstruction makes (owner
+// decision 814). Nothing is decrypted before the head and the path verify and the head is pinned, and nothing at all of
+// an owner-bound repo this sidecar does not write until EVS1-M2-29's receipt gate deposits a read receipt: until that
 // gate is wired such reads are refused, as §8.19's owner-bound shares stay closed.
 //
 // Under a repo's prefix write rules (DESIGN-DETAILS 16.2.5) the version a read shows is the effective one: the round
@@ -50,6 +52,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -59,6 +62,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -71,6 +77,8 @@ var (
 	ErrEvsPathAbsent = errors.New("evs: path absent")
 	// An overlay's path the overlay holds no version of: its base ref answers it, which head mode does not read.
 	ErrEvsOverlayBase = errors.New("evs: path on the overlay's base")
+	// A file past the read's bound (EvsReadArgs.MaxByteCount) by its sealed size, refused before it is read.
+	ErrEvsReadTooLarge = errors.New("evs: a file past what the read takes")
 )
 
 // A repo's prefix write rules as a client's reads follow them (DESIGN-DETAILS 16.2.5), once its composition enables
@@ -440,6 +448,9 @@ type evsReadResult struct {
 	searchReceipt *[sha256.Size]byte
 	mailSegment   bool
 	exportPath    string
+	// set only by ReadHead and ReadVersion (EvsReadArgs.MaxByteCount): a file past it by its sealed size is refused
+	// before its chain is read, 0 for any size
+	maxByteCount int64
 }
 
 // One round's reply: its parts as they arrived and their objects, its head verified but not pinned, and the ref pin
@@ -456,25 +467,30 @@ type evsReadRound struct {
 // the head and every path, checks the read records, pins the head and raises the records, all before the caller
 // decrypts anything. A path's own failure fails the read: the caller asked for it.
 func (self *EvsRepo) read(ctx context.Context, refId Id, paths []string, version uint64, fresh bool) (*evsReadResult, error) {
+	return self.readWithin(ctx, refId, paths, version, fresh, nil)
+}
+
+// read, the result's blobs in budget, a write's one (owner decision 815), nil for one of the read's own.
+func (self *EvsRepo) readWithin(ctx context.Context, refId Id, paths []string, version uint64, fresh bool, budget *BlobBudget) (*evsReadResult, error) {
 	readPaths := make([]*evsReadPath, 0, len(paths))
 	for _, path := range paths {
 		readPaths = append(readPaths, &evsReadPath{path: path, version: version})
 	}
-	return self.readPaths(ctx, refId, readPaths, fresh)
+	return self.readPathsWithin(ctx, refId, readPaths, fresh, budget)
 }
 
 // One round: the request naming each path in the epochs the loop chose, its framed reply, asked again fresh where
 // evs's cache served a head below this device's own last push (postReadSeeingOwnPushes), and the head's check from
 // the pin, or from the oldest read record's pin of the paths asked, so every statement since is walked. The paths'
-// checks, the pin and the records are the loop's.
-func (self *EvsRepo) readRound(ctx context.Context, refId Id, keys *evsReadKeys, paths []*evsReadPath, fresh bool) (*evsReadRound, error) {
-	return self.readRoundFromPin(ctx, refId, keys, paths, fresh, true)
+// checks, the pin and the records are the loop's. The reply's blobs are in budget, nil for one of the reply's own.
+func (self *EvsRepo) readRound(ctx context.Context, refId Id, keys *evsReadKeys, paths []*evsReadPath, fresh bool, budget *BlobBudget) (*evsReadRound, error) {
+	return self.readRoundFromPin(ctx, refId, keys, paths, fresh, true, budget)
 }
 
 // readRound, taking a head below the pin under the ref's EvsReseed at most once (reseed): the round after one reads
 // from the lowered pin, fresh, and refuses a head below that. The round asks at the pin it holds now, which its answer
 // is judged against whatever another read of this client raises meanwhile (VerifyHead; evs_pin_store.go's header).
-func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsReadKeys, paths []*evsReadPath, fresh bool, reseed bool) (*evsReadRound, error) {
+func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsReadKeys, paths []*evsReadPath, fresh bool, reseed bool, budget *BlobBudget) (*evsReadRound, error) {
 	fromVersion := uint64(0)
 	fromChain := EvsChainStart(self.repoId, refId)
 	ask, err := self.client.pins.ask(self.repoId, refId)
@@ -507,7 +523,7 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 		}
 		request.Paths = append(request.Paths, readPath)
 	}
-	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, request)
+	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, request, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +538,7 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 			// since a head below the pin that was no reseed is a cached one, which asking from an older record's pin
 			// may meet again
 			objects.close()
-			return self.readRoundFromPin(ctx, refId, keys, paths, true, false)
+			return self.readRoundFromPin(ctx, refId, keys, paths, true, false, budget)
 		}
 	}
 	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask)
@@ -538,11 +554,12 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 // (evsClientEpochs.ownFloor) was served from evs's head cache before step 8 of this device's own push, and is asked
 // for once more, request.Fresh set. A fresh request is never sent again. Nothing here judges a reply or notes what it
 // shows: the reply keeps whether it was asked fresh and the version this device's push had committed at when it was
-// sent, and the caller verifies it and only then notes its head (noteOwnPushesShown).
-func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, request *protocol.EvsReadRequest) (*evsReadReply, *evsReadObjects, error) {
+// sent, and the caller verifies it and only then notes its head (noteOwnPushesShown). The reply's blobs are in budget,
+// nil for one of the reply's own.
+func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	epochs := self.client.epochs
 	committed := epochs.committedVersion(self.repoId, refId)
-	reply, objects, err := self.client.postRead(ctx, self.repoId, request)
+	reply, objects, err := self.client.postReadWithin(ctx, self.repoId, request, budget)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -550,7 +567,7 @@ func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, requ
 		objects.close()
 		request.Fresh = true
 		committed = epochs.committedVersion(self.repoId, refId)
-		if reply, objects, err = self.client.postRead(ctx, self.repoId, request); err != nil {
+		if reply, objects, err = self.client.postReadWithin(ctx, self.repoId, request, budget); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -651,8 +668,13 @@ type evsReadReply struct {
 }
 
 // POST /evs/v1/repos/<id>/read, its frames read one at a time: the head first, then statements, paths and objects,
-// each object's bytes into a spill as they come.
+// each object's bytes into a blob as they come, the blobs in one budget of the reply's own.
 func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protocol.EvsReadRequest) (*evsReadReply, *evsReadObjects, error) {
+	return self.postReadWithin(ctx, repoId, request, nil)
+}
+
+// postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own.
+func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	response, err := self.http.send(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
@@ -666,9 +688,11 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 		return nil, nil, err
 	}
 	defer response.Body.Close()
-	objects := newEvsReadObjects(self)
+	objects := newEvsReadObjectsWithin(self, budget)
 	reply := &evsReadReply{}
 	frames := NewEvsReadFrames(response.Body)
+	// each object's body is in its blob before the next frame is read, so the frames lend it rather than copy it
+	frames.borrowBodies = true
 	for {
 		frame, err := frames.Next()
 		if err == io.EOF {
@@ -695,13 +719,13 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 			reply.paths = append(reply.paths, frame.GetPath())
 		}
 		if object := frame.GetObject(); object != nil && object.GetKind() == protocol.EvsReadObjectKind_EVS_READ_OBJECT_RESEED {
-			// one frame, whole, within the statement's bound: never spilled, and never read as a path's object
+			// one frame, whole, within the statement's bound: never a blob, and never read as a path's object
 			if reply.reseed != nil || object.GetMissing() || object.GetOffset() != 0 || len(object.GetBody()) == 0 ||
 				frames.format.ReseedStatementMaxByteCount < len(object.GetBody()) {
 				objects.close()
 				return nil, nil, fmt.Errorf("%w: a reseed frame", ErrEvsReplyInvalid)
 			}
-			reply.reseed = object.GetBody()
+			reply.reseed = bytes.Clone(object.GetBody())
 		} else if object != nil {
 			if err := objects.add(object); err != nil {
 				objects.close()
@@ -713,7 +737,83 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 		objects.close()
 		return nil, nil, fmt.Errorf("%w: a read reply with no head", ErrEvsReplyInvalid)
 	}
+	// the last object's blob, its frames all read
+	if err := objects.finish(); err != nil {
+		objects.close()
+		return nil, nil, err
+	}
 	return reply, objects, nil
+}
+
+// The field numbers a lent body is found at: EvsReadFrame's object and EvsReadObject's body.
+var (
+	evsReadFrameObjectNumber = (&protocol.EvsReadFrame{}).ProtoReflect().Descriptor().Fields().ByName("object").Number()
+	evsReadObjectBodyNumber  = (&protocol.EvsReadObject{}).ProtoReflect().Descriptor().Fields().ByName("body").Number()
+)
+
+// One protobuf field at the start of b: its number, its wire type, its bytes and its value's; false where it does not
+// parse.
+func evsWireField(b []byte) (protowire.Number, protowire.Type, []byte, []byte, bool) {
+	number, wireType, tagLength := protowire.ConsumeTag(b)
+	if tagLength < 0 {
+		return 0, 0, nil, nil, false
+	}
+	valueLength := protowire.ConsumeFieldValue(number, wireType, b[tagLength:])
+	if valueLength < 0 {
+		return 0, 0, nil, nil, false
+	}
+	return number, wireType, b[:tagLength+valueLength], b[tagLength : tagLength+valueLength], true
+}
+
+// proto.Unmarshal of a read frame, but an object's body left in frameBytes rather than copied out
+// (EvsReadFrames.borrowBodies): the frame's other fields unmarshal from a copy of them, its object's without the body,
+// and the body, the last one as proto takes it, is its bytes in frameBytes. A frame with no body, or that does not
+// parse, is proto.Unmarshal's.
+func evsUnmarshalReadFrameBorrowing(frameBytes []byte, frame *protocol.EvsReadFrame) error {
+	var rest, body []byte
+	lending := false
+	for at := 0; at < len(frameBytes); {
+		number, wireType, field, value, ok := evsWireField(frameBytes[at:])
+		if !ok {
+			return proto.Unmarshal(frameBytes, frame)
+		}
+		object := number == evsReadFrameObjectNumber && wireType == protowire.BytesType
+		if object && !lending {
+			// the fields before the first object, as they came
+			rest, lending = append([]byte{}, frameBytes[:at]...), true
+		}
+		at += len(field)
+		if !lending {
+			continue
+		}
+		if !object {
+			rest = append(rest, field...)
+			continue
+		}
+		objectBytes, _ := protowire.ConsumeBytes(value)
+		kept := []byte{}
+		for 0 < len(objectBytes) {
+			objectNumber, objectWireType, objectField, objectValue, ok := evsWireField(objectBytes)
+			if !ok {
+				return proto.Unmarshal(frameBytes, frame)
+			}
+			objectBytes = objectBytes[len(objectField):]
+			if objectNumber == evsReadObjectBodyNumber && objectWireType == protowire.BytesType {
+				body, _ = protowire.ConsumeBytes(objectValue)
+			} else {
+				kept = append(kept, objectField...)
+			}
+		}
+		rest = protowire.AppendBytes(protowire.AppendTag(rest, evsReadFrameObjectNumber, protowire.BytesType), kept)
+	}
+	if body == nil {
+		return proto.Unmarshal(frameBytes, frame)
+	}
+	if err := proto.Unmarshal(rest, frame); err != nil {
+		return err
+	}
+	frame.Object.Body = body
+	return nil
 }
 
 // The ref's path epoch as the last verified head gave it, nil when this client has read none.
@@ -725,7 +825,8 @@ func (self *EvsClient) refEpoch(repoId Id, refId Id) *protocol.EvsPathEpoch {
 }
 
 // Reads the newest committed version of a file, or an older one (args.Version), verified and pinned, then
-// reconstructed, its oid checked, and only then written to out (§11.7's reconstruction row). A versionless file
+// reconstructed, its oid checked, and only then written to out (§11.7's reconstruction row); one past
+// args.MaxByteCount by its sealed size is refused, ErrEvsReadTooLarge, before it is read. A versionless file
 // replaced mid-read is read again from the new head (§18.5), a fresh one, at most
 // EvsSettings.ReadReplacedRestartCount times; an older version that was replaced answers ErrEvsCollected.
 func (self *EvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
@@ -800,6 +901,7 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 		return nil, fmt.Errorf("%w: a directory, which List reads", ErrEvsTokenInvalid)
 	}
 	result.mailSegment = mailSegment
+	result.maxByteCount = args.MaxByteCount
 	if !args.Provenance || evsProvenanceRead == nil {
 		info, err := self.reconstruct(ctx, result, verified, out)
 		if err != nil {
@@ -816,14 +918,14 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 	if err != nil {
 		return nil, err
 	}
-	defer content.close()
+	defer content.Close()
 	if info.Provenance, err = evsProvenanceRead(ctx, self, result, verified); err != nil {
 		return nil, err
 	}
 	if err := self.checkMailRead(ctx, result, verified, content); err != nil {
 		return nil, err
 	}
-	if _, err := io.Copy(out, content.reader()); err != nil {
+	if _, err := io.Copy(out, content.Reader()); err != nil {
 		return nil, err
 	}
 	info.Mode, info.GitOid, info.Size = fields.GetMode(), oid, fields.GetSize()

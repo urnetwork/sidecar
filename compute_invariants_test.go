@@ -14,8 +14,10 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-24, IC-24 coming with the support skill (CO-45, CO-46), while D-CTRUST-1 and the plan still say
-// IC-23: the matrix follows §2.4, which TestComputeInvariantsEachNamed reads. Where §2.4's text names support (IC-2,
+// §2.4 lists IC-1 to IC-25, IC-24 coming with the support skill (CO-45, CO-46) and IC-25 with models in attached
+// harnesses (CO-52), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
+// TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
+// SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
 
 package sidecar
@@ -1280,6 +1282,48 @@ var computeInvariantMatrix = []*computeInvariant{
 				tests:     []string{"TestComputeCustodyInSupportScan", "TestComputeCustodyCredentialMatched"},
 				milestone: computeMilestoneM13a,
 				task:      "CTRUST-M13-01",
+			},
+		},
+	},
+	{
+		id:      "IC-25",
+		summary: "a run for an attached session travels only between its member's own devices as §20.7 thread messages and its offers live only in their vault; the session's daemon takes it only from their untagged devices or agents' enclave; a tainted run's request is kind 24; only the person answers its prompts; the harness's plan pays",
+		areas:   []string{"HARN", "SKILL", "CACL"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "HARN",
+				point:     "a request, steer, stop or answer taken only from a push of the session's member's untagged device or agents' enclave, every other writer refused",
+				pkg:       ".",
+				milestone: computeMilestoneM11,
+				task:      "HARN-M11-11",
+			},
+			{
+				area:      "HARN",
+				point:     "a session's offers written only to its member's vault, by its daemon",
+				pkg:       ".",
+				milestone: computeMilestoneM11,
+				task:      "HARN-M11-11",
+			},
+			{
+				area:      "HARN",
+				point:     "a relayed prompt answered only through the person's input path, one answer a prompt, never always-allow",
+				pkg:       ".",
+				milestone: computeMilestoneM11,
+				task:      "HARN-M11-12",
+			},
+			{
+				area:      "SKILL",
+				point:     "a run's request, updates and result only as run messages in a thread with the session's agent",
+				pkg:       ".",
+				milestone: computeMilestoneM11,
+				task:      "SKILL-M11-09",
+			},
+			{
+				area:      "CACL",
+				point:     "a tainted run's run or steer files kind 24, which the classifier never decides",
+				pkg:       ".",
+				milestone: computeMilestoneM11,
+				task:      "CACL-M11-06",
 			},
 		},
 	},

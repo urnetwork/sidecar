@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // GIT-M13-01's object store tests: loose objects round-trip with stock git's cat-file and hash-object where the host
-// has git, and a loose object that is not its oid, holds trailing bytes or passes a limit is refused.
+// has git, and a loose object that is not its oid, holds trailing bytes or passes a limit is refused, whole or
+// streamed through CopyBlob, whose own writer's failure is no refusal (owner decision 815).
 
 package sidecar
 
@@ -12,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,5 +189,76 @@ func TestLooseObjectRefusals(t *testing.T) {
 	view, err := objects.ReadCommit(ctx, oid)
 	if err != nil || view.Commit != nil || view.TreeOid != EvsGitEmptyTreeOid {
 		t.Fatalf("a lenient commit reads %+v, %v", view, err)
+	}
+}
+
+// A writer whose every write fails with err, as a Blob's does when its sealed store fails.
+type gitTestFailingWriter struct {
+	err error
+}
+
+func (self gitTestFailingWriter) Write(p []byte) (int, error) {
+	return 0, self.err
+}
+
+// CopyBlob streams a blob with the checks ReadGitObject makes of it whole, each failed one ErrEvsGitObjectInvalid too,
+// on which a replay refuses a history diff's base: a tree, which is no blob; a blob past the limit; and a loose file
+// with other content than its oid's, trailing bytes, no header git writes, a padded size or too few bytes. An oid
+// neither held nor promised is ErrEvsGitObjectMissing, and out's own failure comes back as it is, never as a check's,
+// so a full disk under a Blob ends a replay rather than refusing its version (owner decision 815).
+func TestLooseBlobCopyChecksAsReadDoes(t *testing.T) {
+	repository, dir := gitTestInitDirectory(t)
+	objects := repository.Objects()
+	ctx := context.Background()
+	content := []byte("hello, a copied blob\n")
+	blob, err := objects.WriteBlob(bytes.NewReader(content), int64(len(content)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &bytes.Buffer{}
+	if size, err := objects.CopyBlob(ctx, blob, out); err != nil || size != int64(len(content)) || !bytes.Equal(out.Bytes(), content) {
+		t.Fatalf("the blob: %d bytes %q, %v", size, out.Bytes(), err)
+	}
+	tree, err := objects.WriteTree(&EvsGitTree{Entries: []EvsGitTreeEntry{{Mode: EvsGitModeFile, Name: []byte("a"), Oid: blob}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := objects.CopyBlob(ctx, tree, io.Discard); !errors.Is(err, ErrEvsGitObjectInvalid) {
+		t.Errorf("a tree: %v", err)
+	}
+	if _, err := objects.CopyBlob(ctx, gitBlobOid([]byte("never written")), io.Discard); !errors.Is(err, ErrEvsGitObjectMissing) {
+		t.Errorf("a missing blob: %v", err)
+	}
+	full := errors.New("the disk under a blob is full")
+	if _, err := objects.CopyBlob(ctx, blob, gitTestFailingWriter{err: full}); !errors.Is(err, full) || errors.Is(err, ErrEvsGitObjectInvalid) {
+		t.Errorf("out's own failure: %v", err)
+	}
+	settings := DefaultGitSettings()
+	settings.FileByteCount = 4
+	small := newGitObjectStore(repository.FileSystem(), settings)
+	if _, err := small.CopyBlob(ctx, blob, io.Discard); !errors.Is(err, ErrGitFileTooLarge) || !errors.Is(err, ErrEvsGitObjectInvalid) {
+		t.Errorf("a blob past the limit: %v", err)
+	}
+	name := filepath.Join(dir, filepath.FromSlash(gitObjectName(blob)))
+	for label, raw := range map[string]string{
+		"another content": "blob 21\x00hello, a copied blob?",
+		"trailing bytes":  "blob 21\x00hello, a copied blob\nTRAILING",
+		"no header":       strings.Repeat("x", 64),
+		"a padded size":   "blob 021\x00hello, a copied blob\n",
+		"too few bytes":   "blob 22\x00hello, a copied blob\n",
+	} {
+		deflated := &bytes.Buffer{}
+		compressor := zlib.NewWriter(deflated)
+		compressor.Write([]byte(raw))
+		compressor.Close()
+		if err := os.WriteFile(name, deflated.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := objects.ReadGitObject(ctx, blob); !errors.Is(err, ErrGitObjectCorrupt) {
+			t.Errorf("%s: ReadGitObject: %v", label, err)
+		}
+		if _, err := objects.CopyBlob(ctx, blob, io.Discard); !errors.Is(err, ErrGitObjectCorrupt) || !errors.Is(err, ErrEvsGitObjectInvalid) {
+			t.Errorf("%s: CopyBlob: %v", label, err)
+		}
 	}
 }

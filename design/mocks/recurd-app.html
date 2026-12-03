@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>recURd</title>
-<meta name="description" content="recurd.dev — the private record of agent work. One write, three readers.">
+<title>sidecar</title>
+<meta name="description" content="sidecar — the private record of agent work. One write, three readers.">
 <style>
 /* ======== DESIGN TOKENS (verbatim) ======== */
 :root{--bg:#f3f5f8;--surface:#fff;--surface-2:#eef1f5;--raised:#f8fafc;--ink:#14171c;--ink-2:#434b56;--muted:#6f7883;--rule:#e3e7ec;--accent:#0e6b73;--accent-2:#0a4a50;--accent-soft:#e2f1f1;--active:#179b53;--active-soft:#e2f4ea;--warn:#b4540a;--danger:#c0362c;--info:#2a5bd7;--agent-a:#2457d6;--agent-b:#a8540a;--agent-c:#6d3fd6;--agent-d:#0e6b73;--agent-e:#b4540a;--radius:12px;--radius-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.05),0 8px 24px rgba(16,24,40,.08);--font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -711,7 +711,7 @@ svg.ei{width:1em;height:1em;display:inline-block;vertical-align:-.14em;flex:none
     <button class="btn btn-primary" id="loginBtn" onclick="login()">
       <span class="ic" id="loginIc"></span><span id="loginTxt">Log in with URnetwork</span>
     </button>
-    <div class="login-note">recURd uses your URnetwork identity. No password.</div>
+    <div class="login-note">Sidecar uses your URnetwork identity. No password.</div>
     <div class="login-foot">
       <span><span class="ic" id="f1"></span>Open source</span>
       <span><span class="ic" id="f2"></span>Self-hostable</span>
@@ -727,7 +727,7 @@ svg.ei{width:1em;height:1em;display:inline-block;vertical-align:-.14em;flex:none
     <div class="wm"><span class="glyph" id="glyphTop"></span><span class="txt">rec<b>UR</b>d</span></div>
     <label class="tb-search">
       <span class="ic" id="searchIc"></span>
-      <input type="text" placeholder='harness:claude-code status:active repo:api "auth" last:1h' aria-label="Activity search">
+      <input type="text" placeholder='harness:claude status:active repo:api "auth" last:1h' aria-label="Activity search">
       <span class="kbd">/</span>
     </label>
     <div class="chips" id="chips"></div>
@@ -855,12 +855,12 @@ svg.ei{width:1em;height:1em;display:inline-block;vertical-align:-.14em;flex:none
     <div class="dock-panel">
       <div class="dock-head">
         <span class="dh-ic" id="dockHeadIc"></span>
-        <div class="dock-tt"><b>Product updates</b><small><span class="livedot"></span>live · recURd team</small></div>
+        <div class="dock-tt"><b>Product updates</b><small><span class="livedot"></span>live · sidecar team</small></div>
         <button class="dock-min" onclick="toggleDock()" aria-label="Collapse"><span class="ic" id="dockMinIc"></span></button>
       </div>
       <div class="dock-body" id="dockBody"></div>
       <div class="dock-composer">
-        <div class="box"><textarea id="dockInput" rows="1" placeholder="Share feedback with the recURd team…" onkeydown="dockKey(event)"></textarea></div>
+        <div class="box"><textarea id="dockInput" rows="1" placeholder="Share feedback with the sidecar team…" onkeydown="dockKey(event)"></textarea></div>
         <button class="dock-send" onclick="sendFeedback()" aria-label="Send feedback"><span class="ic" id="dockSendIc"></span></button>
       </div>
     </div>
@@ -927,7 +927,7 @@ svg.ei{width:1em;height:1em;display:inline-block;vertical-align:-.14em;flex:none
       <div class="field-lbl">Injected setup</div>
       <div class="codeblock" id="connCode"><button class="copy" onclick="copyCode(this,'install')"><span class="ic" id="copyIc1"></span>Copy</button><span class="cm"># run beside the agent, or let the harness run it</span>
 <span class="pr">curl</span> -fsSL https://recurd.dev/install.sh | sh
-<span class="pr">ur</span> connect --token <span class="fl">urn_••••••••••••</span> --harness <span class="str" id="snipHarness">claude-code</span></div>
+<span class="pr">ur</span> connect --token <span class="fl">urn_••••••••••••</span> --harness <span class="str" id="snipHarness">claude</span></div>
 
       <div class="note"><span class="ic" id="connNoteIc"></span><div>The agent reads this harness and self-integrates; it re-syncs whenever the harness changes. Nothing leaves the machine unencrypted — the raw session goes to your vault, a signed entry to the team ledger.</div></div>
     </div>
@@ -1069,7 +1069,7 @@ function ic(n){return (ICON[n]||'').replace('<svg ','<svg class="ei" ')}
 const H={
  claude:{label:'Claude Code',ini:'CC',v:'var(--h-claude)',s:'var(--h-claude-s)'},
  codex:{label:'Codex',ini:'Cx',v:'var(--h-codex)',s:'var(--h-codex-s)'},
- cursor:{label:'Cursor',ini:'Cu',v:'var(--h-cursor)',s:'var(--h-cursor-s)'},
+ grok:{label:'Grok Build',ini:'GB',v:'var(--h-cursor)',s:'var(--h-cursor-s)'},
  opencode:{label:'OpenCode',ini:'OC',v:'var(--h-opencode)',s:'var(--h-opencode-s)'},
  goose:{label:'Goose',ini:'Go',v:'var(--h-goose)',s:'var(--h-goose-s)'},
  copilot:{label:'Copilot',ini:'Co',v:'var(--h-copilot)',s:'var(--h-copilot-s)'}
@@ -1174,7 +1174,7 @@ const AGENTS=[
   files:[{p:'web/settings/Profile.tsx',s:'mod',a:62,d:8},{p:'web/settings/Appearance.tsx',s:'add',a:48,d:0},{p:'web/settings/index.tsx',s:'mod',a:10,d:10}],
   chat:[{f:'user',x:"Keep the appearance toggle in sync with prefers-color-scheme.",t:'13:20'},{f:'agent',x:"Done — Auto/Light/Dark, defaulting to Auto which follows the OS. Persisted to the workspace profile.",t:'13:20'}]
  },
- {id:'docs-sync',name:'docs-sync',h:'cursor',status:'idle',repo:'docs',task:'Synced API reference',last:'14m ago',
+ {id:'docs-sync',name:'docs-sync',h:'grok',status:'idle',repo:'docs',task:'Synced API reference',last:'14m ago',
   stats:{cost:'$1.14',cost30:'$34.60',tin:'820K',tout:'150K',req:'520',lat:'1.4s',dreq:'-3%',dcost:'-6%',dlat:'0.0s',
    sCost:[1.2,1.3,1.25,1.1,1.2,1.15,1.1,1.2,1.1,1.15,1.1,1.14],sLat:[1.5,1.4,1.5,1.4,1.4,1.5,1.4,1.3,1.4,1.4,1.3,1.4],sReq:[30,36,34,40,38,34,42,40,46,44,42,44]},
   mix:[{n:'claude-sonnet',p:54,c:'var(--m-sonnet)'},{n:'cursor-fast',p:46,c:'var(--m-llama)'}],
@@ -1204,7 +1204,7 @@ const AGENTS=[
   files:[{p:'reports/q3-rounding.md',s:'add',a:210,d:0}],
   chat:[{f:'agent',x:"Audit complete. 11 invoices off by one cent from legacy rounding; report filed to the ledger.",t:'Oct 29'}]
  },
- {id:'infra-plan',name:'infra-plan',h:'cursor',status:'historical',repo:'infra',task:'Drafted Terraform for staging',last:'12d ago',
+ {id:'infra-plan',name:'infra-plan',h:'grok',status:'historical',repo:'infra',task:'Drafted Terraform for staging',last:'12d ago',
   stats:{cost:'$0.00',cost30:'$8.90',tin:'180K',tout:'30K',req:'96',lat:'1.7s',dreq:'—',dcost:'—',dlat:'—',
    sCost:[0.4,0.5,0.45,0.5,0.4,0.3,0.25,0.2,0.1,0.05,0,0],sLat:[1.8,1.7,1.8,1.7,1.7,1.8,1.7,1.7,1.7,1.7,1.7,1.7],sReq:[16,14,12,10,8,8,6,4,4,2,0,0]},
   mix:[{n:'claude-sonnet',p:100,c:'var(--m-sonnet)'}],
@@ -1294,7 +1294,7 @@ const FLEET={
   {sys:1,who:'identity conflict',ic:'shield',c:'warn',txt:'<b>api-refactor</b> and a second instance both claim <code>api-refactor@brien.ur.network</code> <button class="feed-resolve" onclick="openConflict()">Resolve</button>',meta:'2 claimants · newer on ci-runner-7',time:'just now'},
   {h:'codex',who:'payments-tests',ic:'bolt',c:'',txt:'ran <b>12 tool calls</b>',meta:'pytest -k refund',time:'2s'},
   {h:'claude',who:'api-refactor',ic:'shield',c:'accent',txt:'requested reach: <code>db:5432</code> — <b>approved by @brien</b>',meta:'forward · expires 42m',time:'18s'},
-  {h:'cursor',who:'docs-sync',ic:'cpu',c:'info',txt:'model call → <b>llama-3.1-70b</b> (self-hosted)',meta:'no prompt left the machine',time:'41s'},
+  {h:'grok',who:'docs-sync',ic:'cpu',c:'info',txt:'model call → <b>llama-3.1-70b</b> (self-hosted)',meta:'no prompt left the machine',time:'41s'},
   {h:'goose',who:'sec-scan',ic:'shield',c:'warn',txt:'flagged <b>2 findings</b> in lodash@4.17.20',meta:'prototype pollution · high',time:'1m'},
   {h:'claude',who:'frontend-build',ic:'file',c:'',txt:'edited <b>4 files</b> in web/settings',meta:'+120 −18',time:'1m'},
   {h:'claude',who:'api-refactor',ic:'handoff',c:'accent',txt:'→ <b>payments-tests</b> handoff',meta:'"refund path ready for tests"',time:'2m'},
@@ -1465,7 +1465,7 @@ function renderGraph(){
  if(cs) cs.innerHTML=conflict?'<button class="pill pill-danger cfl-pill" onclick="openConflict()">'+ic('shield')+'1 identity conflict · Resolve</button>':'';
  $('#graph').innerHTML='<svg viewBox="0 0 '+W+' '+Hh+'" role="img" aria-label="Agent interconnection graph with loop clusters">'+boxes+e+g+'</svg>';
  // legend
- const hs=[['claude','Claude Code'],['codex','Codex'],['cursor','Cursor'],['opencode','OpenCode'],['goose','Goose']];
+ const hs=[['claude','Claude Code'],['codex','Codex'],['grok','Grok Build'],['opencode','OpenCode'],['goose','Goose']];
  let lg='<div class="grp">';
  hs.forEach(([k,l])=>{lg+='<span class="lg"><span class="sw round" style="background:'+H[k].v+'"></span>'+l+'</span>';});
  lg+='</div><div class="div"></div><div class="grp">'
@@ -1519,7 +1519,7 @@ function renderDetail(a){
   +'<h3 style="margin-left:4px">Injected harness config</h3>'
   +'<span class="pill '+(a.id==='api-refactor'?'pill-accent':'pill-idle')+'" style="margin-left:6px">'+(a.id==='api-refactor'?'Per-agent override':'Global harness')+'</span>'
   +'<span class="sp"></span><button class="btn btn-ghost btn-sm" onclick="openHarness(\''+(a.id==='api-refactor'?'override':'global')+'\')">'+ic('edit')+'Edit harness</button></div>'
-  +'<div class="code-prev"><span class="cm"># recURd harness — '+esc(a.name)+'</span>\n'
+  +'<div class="code-prev"><span class="cm"># sidecar harness — '+esc(a.name)+'</span>\n'
   +'<span class="k">record</span>: <span class="v">{ vault: author, ledger: team }</span>\n'
   +'<span class="k">reach</span>:  <span class="v">{ default: deny, approve: owner, expiry: 1h }</span>\n'
   +'<span class="k">models</span>: <span class="v">{ claude-* → anthropic, llama-* → vllm://gpu-box-2 }</span>\n'
@@ -1713,7 +1713,7 @@ function openConnect(){$('#connectModal').classList.add('open');}
 function closeConnect(){$('#connectModal').classList.remove('open');}
 function pickChoice(el){$$('.choice label').forEach(l=>l.classList.remove('sel'));el.classList.add('sel');el.querySelector('input').checked=true;}
 function buildHarnessPick(){
- const ks=['claude','codex','cursor','copilot','opencode','goose'];
+ const ks=['claude','codex','grok','copilot','opencode','goose'];
  $('#harnessPick').innerHTML=ks.map((k,i)=>'<button class="hpk'+(i===0?' on':'')+'" data-h="'+k+'" onclick="pickHarness(this)"><span class="d" style="background:'+H[k].v+'"></span>'+H[k].label+'</button>').join('');
 }
 function pickHarness(el){$$('.hpk').forEach(x=>x.classList.remove('on'));el.classList.add('on');
@@ -1725,7 +1725,7 @@ function copyCode(btn,which){
 }
 
 /* ============ harness editor ============ */
-const HARNESS_TEXT=`# recURd harness — global
+const HARNESS_TEXT=`# sidecar harness — global
 # The config each connected agent reads and self-integrates against.
 # Connected agents re-sync whenever this file changes.
 
@@ -1908,7 +1908,7 @@ function renderDock(){
    return '<div class="upd'+(it.fresh?' fresh':'')+'"><div class="u-top"><span class="pill '+tc+'">'+esc(it.tag)+'</span><span class="u-date">'+esc(it.date)+'</span></div>'
     +'<div class="u-title">'+esc(it.title)+'</div>'+(it.detail?'<div class="u-detail">'+esc(it.detail)+'</div>':'')+'</div>';}
   if(it.k==='fb') return '<div class="fb"><div class="bub">'+esc(it.text)+'</div>'+fbChip(it.status)+'</div>';
-  if(it.k==='reply') return '<div class="reply"><div class="r-who"><span class="ic">'+ic('megaphone')+'</span>recURd team</div><div class="r-bub">'+esc(it.text)+'</div></div>';
+  if(it.k==='reply') return '<div class="reply"><div class="r-who"><span class="ic">'+ic('megaphone')+'</span>sidecar team</div><div class="r-bub">'+esc(it.text)+'</div></div>';
   return '';
  }).join('');
 }

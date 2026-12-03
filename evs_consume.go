@@ -378,11 +378,11 @@ func (self *EvsRepo) openDeposit(ctx context.Context, refId Id, deposit *EvsDepo
 	if err != nil {
 		return err
 	}
-	defer content.close()
+	defer content.Close()
 	deposit.EntryVersion = entry.GetVersion()
 	deposit.Size = fields.GetSize()
 	deposit.SlotId = slotId
-	return visit(deposit, content.reader())
+	return visit(deposit, content.Reader())
 }
 
 // Commits a CONSUME of args.EntryIds on the deposit ref args.DepositRefId: see the file header's consume row. Each

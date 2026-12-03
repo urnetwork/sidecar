@@ -1,9 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // Sign-in mail withheld (DESIGN-COMPUTE §23.4's Codes and links row, §23.5; R-MAILCAL-9, D-MAILCAL-10; Q-MAILCAL-15,
-// answered option (b), QD-1339; MAILCAL-M13-09): a one-time code, a password-reset link or a sign-in link in mail
-// reaches only a model on the device or in an A1 or A2 TEE, by the daemon's rule, not the skill's word, unless the
-// person's sign_in_mail is allow:
+// answered option (b), QD-1339, as the owner's S-REACH-1 narrows it, QD-1630; MAILCAL-M13-09): a one-time code, a
+// password-reset link or a sign-in link in mail reaches no model, on the device, in a TEE or anywhere else, by the
+// daemon's rule, not the skill's word, unless the person's sign_in_mail is allow, and then every model reads it:
 //
 //	classify  a message is sign-in mail when the mail component finds a one-time code in it (MailExtractOneTimeCode,
 //	          the finder GetOneTimeCodes runs, or the index entry's one_time_code), or a link that the rule set beside
@@ -13,23 +13,18 @@
 //	          ("shop.example/login") is none; or, in a message whose subject asks for one (SubjectWords: "reset your
 //	          password"), any link that carries such a value, since a sender's click-tracking link names nothing of where
 //	          it goes; its class rides in the message's reference (§23.11)
-//	withhold  MailSignInWithhold: for a model labeled AP or none, unless the switch is allow, the message's snippet
-//	          and text become "a sign-in code from <the sender's domain> (withheld)", or "a sign-in link from <the
-//	          sender's domain> (withheld)", its sender, subject and time kept, any repeat of the code or link in them,
-//	          a header, an attachment's name or an invitation's words masked (MailSignInWithholdEntry,
-//	          MailSignInWithholdRead); a local model and an A1 or A2 TEE get it (MailSignInModelGets)
-//	mask      MailSignInMasker: each code and link a run's sign-in mail carried, masked wherever the run's later text
-//	          repeats it, a local model's answer included, before that text reaches a model that may not read it; a
-//	          code is matched however its characters are spaced or punctuated
+//	withhold  MailSignInWithhold: unless the switch is allow, the message's snippet and text become "a sign-in code
+//	          from <the sender's domain> (withheld)", or "a sign-in link from <the sender's domain> (withheld)", its
+//	          sender, subject and time kept, any repeat of the code or link in them, a header, an attachment's name or
+//	          an invitation's words masked (MailSignInWithholdEntry, MailSignInWithholdRead), a code however its
+//	          characters are spaced or punctuated
 //	switch    read only from the person's models key, which only their own act writes (HarnessModelsKey.SignInMail);
 //	          a key that does not read, or no key, reads withhold
 //
-// CTXH's renderer calls the withholding per call by the call's model's label and records that it did
-// (CallContext.sign_in_withheld), so a rebuild renders as the call did. Until it does, the Harness's mail tools
-// withhold in their own results whatever the model, unless the switch is allow (harness_mail.go), the closed reading,
-// and MCP's mail_list and mail_read do the same, since the daemon cannot see which model reads their results. The
-// skill names a code and never copies one (SKILL's text). Package-level functions are safe for concurrent use; a
-// masker is not.
+// The tools that hand mail to an agent withhold at that boundary, whatever the run's model: the Harness's mail_list and
+// mail_read and the messages an event's source names (harness_mail.go), and MCP's mail_list and mail_read
+// (mcp/tools_mail.go). No code so withheld enters a run's context, so no later text of the run is masked. The skill names
+// a code and never copies one (SKILL's text). Safe for concurrent use.
 
 package sidecar
 
@@ -326,16 +321,6 @@ func MailSignInClassify(from string, subject string, text string, entryCode stri
 	return signIn
 }
 
-// Whether a call to a model of label may read sign-in mail (see the file header's withhold row): local, A1 and A2 do;
-// AP, none and a label this build does not know do only where the person's switch is allow.
-func MailSignInModelGets(label ComputeLabel, switchMode HarnessSignInMail) bool {
-	switch label {
-	case ComputeLabelLocal, ComputeLabelA1, ComputeLabelA2:
-		return true
-	}
-	return switchMode == HarnessSignInMailAllow
-}
-
 // What a withheld sign-in message's snippet and text become; "" for one that is no sign-in mail.
 func MailSignInWithhold(signIn *MailSignIn) string {
 	if signIn == nil || signIn.Class == MailSignInNone {
@@ -352,7 +337,7 @@ func MailSignInWithhold(signIn *MailSignIn) string {
 	return strings.Replace(standIn, "%s", domain, 1)
 }
 
-// A message's list entry as a model that may not read signIn gets it: its snippet the stand-in, its sender, subject and
+// A message's list entry as the withholding gives it to a model: its snippet the stand-in, its sender, subject and
 // attachments' names with the code and links masked, its one-time code gone. The entry itself is not changed.
 func MailSignInWithholdEntry(entry *protocol.IndexEntry, signIn *MailSignIn) *protocol.IndexEntry {
 	masker := newMailSignInMasker(signIn)
@@ -367,7 +352,7 @@ func MailSignInWithholdEntry(entry *protocol.IndexEntry, signIn *MailSignIn) *pr
 	return withheld
 }
 
-// A message as a model that may not read signIn gets it: its body and window the stand-in, its header fields, its
+// A message as the withholding gives it to a model: its body and window the stand-in, its header fields, its
 // attachments' names and an invitation's words with the code and links masked. The read itself is not changed.
 func MailSignInWithholdRead(read *HarnessMailRead, signIn *MailSignIn) *HarnessMailRead {
 	masker := newMailSignInMasker(signIn)
@@ -448,47 +433,43 @@ func (self *mailSignInMaskedCode) mask(text string) (string, bool) {
 	return builder.String(), true
 }
 
-// What a run's sign-in mail carried, masked in any later text of the run (see the file header's mask row). Not safe for
-// concurrent use; one run's loop holds it.
-type MailSignInMasker struct {
+// What one sign-in message carries, masked wherever what the withholding keeps of that message repeats it (see the file
+// header's withhold row): each code, and each link whole, without its scheme, and as HTML writes it. One message's
+// withholding makes and drops it; it holds nothing of any other message.
+type mailSignInMasker struct {
 	links []string
 	codes []*mailSignInMaskedCode
 }
 
 // A masker of what signIn carries.
-func newMailSignInMasker(signIn *MailSignIn) *MailSignInMasker {
-	masker := &MailSignInMasker{}
-	masker.Add(signIn)
-	return masker
-}
-
-// Adds what signIn carries: each code, and each link whole, without its scheme, and as HTML writes it.
-func (self *MailSignInMasker) Add(signIn *MailSignIn) {
+func newMailSignInMasker(signIn *MailSignIn) *mailSignInMasker {
+	masker := &mailSignInMasker{}
 	if signIn == nil {
-		return
+		return masker
 	}
 	for _, link := range signIn.Links {
 		_, bare, _ := strings.Cut(link, "://")
 		for _, form := range []string{link, bare} {
 			for _, written := range []string{form, strings.ReplaceAll(form, "&", "&amp;")} {
-				if written != "" && !slices.Contains(self.links, written) {
-					self.links = append(self.links, written)
+				if written != "" && !slices.Contains(masker.links, written) {
+					masker.links = append(masker.links, written)
 				}
 			}
 		}
 	}
 	// the longest first, so a link is masked whole, its scheme and any code it holds with it
-	slices.SortFunc(self.links, func(a string, b string) int { return len(b) - len(a) })
+	slices.SortFunc(masker.links, func(a string, b string) int { return len(b) - len(a) })
 	for _, code := range signIn.Codes {
-		if code != "" && !slices.ContainsFunc(self.codes, func(masked *mailSignInMaskedCode) bool { return masked.code == code }) {
-			self.codes = append(self.codes, newMailSignInMaskedCode(code))
+		if code != "" && !slices.ContainsFunc(masker.codes, func(masked *mailSignInMaskedCode) bool { return masked.code == code }) {
+			masker.codes = append(masker.codes, newMailSignInMaskedCode(code))
 		}
 	}
-	slices.SortFunc(self.codes, func(a *mailSignInMaskedCode, b *mailSignInMaskedCode) int { return len(b.code) - len(a.code) })
+	slices.SortFunc(masker.codes, func(a *mailSignInMaskedCode, b *mailSignInMaskedCode) int { return len(b.code) - len(a.code) })
+	return masker
 }
 
-// text with each code and link the run's sign-in mail carried masked, and whether any was.
-func (self *MailSignInMasker) Mask(text string) (string, bool) {
+// text with each code and link of the message masked, and whether any was.
+func (self *mailSignInMasker) mask(text string) (string, bool) {
 	masked := false
 	for _, link := range self.links {
 		if strings.Contains(text, link) {
@@ -503,8 +484,8 @@ func (self *MailSignInMasker) Mask(text string) (string, bool) {
 	return text, masked
 }
 
-// Mask's text alone.
-func (self *MailSignInMasker) text(text string) string {
-	masked, _ := self.Mask(text)
+// mask's text alone.
+func (self *mailSignInMasker) text(text string) string {
+	masked, _ := self.mask(text)
 	return masked
 }

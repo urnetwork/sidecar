@@ -58,18 +58,19 @@ type BridgeLedgerFold struct {
 	Voided []*BridgeLedgerEntry
 }
 
-// The head with the fold's ledger: each of its files set, and every other bridge/ledger/ file removed.
+// The head with the fold's ledger: each of its files set, and every other bridge/ledger/ file removed; the head's other
+// files shared, read from nothing.
 func (self *BridgeLedgerFold) Apply(head *ConfigHead) (*ConfigHead, error) {
-	files := head.Files()
-	for path := range files {
+	changes := map[string][]byte{}
+	for _, path := range head.Paths() {
 		if bridgeLedgerPath(path) {
-			delete(files, path)
+			changes[path] = nil
 		}
 	}
 	for path, data := range self.Files {
-		files[path] = bytes.Clone(data)
+		changes[path] = data
 	}
-	return NewConfigHead(files)
+	return head.withChanges(changes)
 }
 
 // The time of the entry at n: what the reader answers, else the state's window.
@@ -184,7 +185,11 @@ func bridgeLedgerRowsFiles(rows BridgeLedgerRows) (map[string][]byte, error) {
 	}
 	for _, path := range headRows.head.Paths() {
 		if bridgeLedgerPath(path) {
-			files[path] = headRows.head.File(path)
+			data, err := headRows.head.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			files[path] = data
 		}
 	}
 	return files, nil
@@ -371,17 +376,18 @@ func CheckBridgeLedgerFold(head *ConfigHead, previous *ConfigHead, reader *Bridg
 	if fold.FoldedThrough < foldedThrough {
 		return false, nil
 	}
-	held := map[string][]byte{}
+	// the head's files held to the fold by size and SHA-256, read from nothing
+	held := 0
 	for _, path := range head.Paths() {
 		if bridgeLedgerPath(path) {
-			held[path] = head.File(path)
+			held += 1
 		}
 	}
-	if len(held) != len(fold.Files) {
-		return false, fmt.Errorf("%w: the head holds %d bridge ledger files, the reader's fold %d", ErrConfigHeadMismatch, len(held), len(fold.Files))
+	if held != len(fold.Files) {
+		return false, fmt.Errorf("%w: the head holds %d bridge ledger files, the reader's fold %d", ErrConfigHeadMismatch, held, len(fold.Files))
 	}
 	for path, data := range fold.Files {
-		if !bytes.Equal(held[path], data) {
+		if !head.fileIs(path, data) {
 			return false, fmt.Errorf("%w: the head's %s is not the reader's fold", ErrConfigHeadMismatch, path)
 		}
 	}

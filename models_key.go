@@ -68,9 +68,9 @@ var harnessModelsTiers = map[string][]string{
 type HarnessSignInMail string
 
 const (
-	// The default: sign-in mail's codes and links go to no model outside the device and A1 or A2 TEEs.
+	// The default: sign-in mail's codes and links go to no model, on the device or off it (QD-1630).
 	HarnessSignInMailWithhold HarnessSignInMail = "withhold"
-	// They go where the run's model goes.
+	// They go to every model.
 	HarnessSignInMailAllow HarnessSignInMail = "allow"
 )
 

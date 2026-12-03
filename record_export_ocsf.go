@@ -6,7 +6,7 @@
 //	route, publish       Network Activity 4001 (4): action_id 1, dst_endpoint.uid the target or host; opened 1 Open,
 //	                     or 7 Listen for publish; closed 2 Close
 //	reach                Network Activity 4001 (4): action_id 1, dst_endpoint.uid the peer; 6 Traffic
-//	every other kind     API Activity 6003 (6): api.operation recurd.<kind>, api.service.name the log; 1 Create; 3
+//	every other kind     API Activity 6003 (6): api.operation sidecar.<kind>, api.service.name the log; 1 Create; 3
 //	                     Update for coverage, retention and a stage 2 context; 4 Delete for erasure; 2 Read for read
 //	                     and disclosure
 //
@@ -30,7 +30,7 @@ import (
 // OCSF's values for the events an export writes.
 const (
 	recordOcsfVersion         = "1.3.0"
-	recordOcsfProductName     = "recURd"
+	recordOcsfProductName     = "sidecar"
 	recordOcsfVendorName      = "URnetwork"
 	recordOcsfCloudProvider   = "urnetwork"
 	recordOcsfClassAccount    = 3001
@@ -43,7 +43,7 @@ const (
 	recordOcsfSeverityMedium  = 3
 	recordOcsfActivityOther   = 99
 	recordOcsfActionAllowed   = 1
-	recordOcsfOperationPrefix = "recurd."
+	recordOcsfOperationPrefix = "sidecar."
 	recordOcsfActivityCreate  = 1
 	recordOcsfActivityRead    = 2
 	recordOcsfActivityUpdate  = 3
@@ -56,7 +56,7 @@ const (
 	recordOcsfAccountDelete   = 6
 )
 
-// Body fields whose strings are identifiers: the only strings unmapped and the recurd.* attributes carry.
+// Body fields whose strings are identifiers: the only strings unmapped and the sidecar.* attributes carry.
 var recordExportIdentifierFields = []string{
 	"harness", "harness_version", "version", "model", "provider", "agent_label", "request_id", "tool_name", "tool_use_id", "sources", "gaps",
 }

@@ -50,7 +50,7 @@ api app web connect mcp gossip grafana taskworker proxy alt monitor mmm lb auth 
   status abuse postmaster security support billing evs gkm sockets tlsedge smtpedge mxedge certs
 fuji cosmic fireside crisp gala snow jazz honey, plus every services.yml host label (a release check)
 *-lb *-v4 *-v6 main-* beta-* canary-* community-* local-* by-*
-ur urnetwork bringyour recurd burner, plus a curated list of the most-phished brands
+ur urnetwork bringyour recurd sidecar burner, plus a curated list of the most-phished brands
 `
 
 // The network label's grammar.

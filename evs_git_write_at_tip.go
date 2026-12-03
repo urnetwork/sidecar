@@ -14,7 +14,9 @@
 //	         git's update-index --replace does, and a directory left empty dropped), built through the strict codecs
 //	         on the tip: author and committer the agent label as name and <client_id>@ur.invalid as email, so the
 //	         commit is one of this sidecar's new commits by 8.2.3's rule, dated by the client's clock, as the local
-//	         tier's commit is (evs_local_write.go)
+//	         tier's commit is (evs_local_write.go); the file's blob streamed into the store from the content's reader,
+//	         its size checked against ReceiveBlobMaxByteCount before a byte is read, never held whole (owner decision
+//	         815)
 //	publish  the bundled git's push (git_push.go), the publish's core under the tip CAS, its sealed provenance the
 //	         writing run's tainted bit and agent
 //	answers  ok: the version Lookup then finds; the tip moved: the commit built again on the newer one, at most
@@ -64,7 +66,10 @@ func evsCheckWriteAtTip(settings *EvsSettings, args *EvsWriteAtTipArgs) ([]byte,
 		return nil, fmt.Errorf("%w: a removal with content", ErrEvsWriteInvalid)
 	case !args.Remove && args.Content == nil:
 		return nil, fmt.Errorf("%w: a write with no content", ErrEvsWriteInvalid)
-	case settings.ReceiveBlobMaxByteCount < int64(len(args.Content)):
+	case args.Content != nil && args.Content.Size() < 0:
+		return nil, fmt.Errorf("%w: content of a negative size", ErrEvsWriteInvalid)
+	case args.Content != nil && settings.ReceiveBlobMaxByteCount < args.Content.Size():
+		// by the content's size alone, before a byte of it is read
 		return nil, fmt.Errorf("%w: content past §11.19's file bound", ErrEvsWriteInvalid)
 	case args.Mode != 0 && !evsFileModeValid(args.Mode):
 		return nil, fmt.Errorf("%w: mode %o is no file's", ErrEvsWriteInvalid, args.Mode)
@@ -126,7 +131,7 @@ func (self *EvsRepo) writeAtTipBundled(ctx context.Context, args *EvsWriteAtTipA
 	}
 	lookupArgs := &EvsLookupArgs{RefName: refName, Path: args.Path, BaseVersion: args.BaseVersion, Remove: args.Remove}
 	if !args.Remove {
-		oid, err := EvsGitBlobOid(bytes.NewReader(args.Content), int64(len(args.Content)))
+		oid, err := evsGitBlobOidOf(args.Content)
 		if err != nil {
 			return nil, err
 		}
@@ -294,7 +299,10 @@ func gitTreeWithPath(ctx context.Context, store *GitObjectStore, root EvsGitOid,
 						mode = entries[at].CanonMode
 					}
 				}
-				oid, err := store.WriteBlob(bytes.NewReader(args.Content), int64(len(args.Content)))
+				// streamed from the content's first byte, held to its size
+				content := NewBlobReader(args.Content)
+				oid, err := store.WriteBlob(content, args.Content.Size())
+				content.Close()
 				if err != nil {
 					return nil, err
 				}

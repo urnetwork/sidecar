@@ -170,6 +170,7 @@ func (self *EvsRepo) Erase(ctx context.Context, args *EvsEraseArgs) (*EvsEraseRe
 			return nil, err
 		}
 		reply, err := self.postErase(ctx, attempt)
+		attempt.close()
 		switch {
 		case err == nil:
 			// the next ERASE's first build, through evs's head cache, is held to it (the file header's erase row)

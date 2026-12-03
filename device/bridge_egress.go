@@ -22,7 +22,10 @@
 //	every profile   pending, legacy at a host and rules that did not parse deny every Network flow (§17.8)
 //
 // Beside the state, the listeners rule's listed set and whether a deliverer stands are each one atomic load a flow
-// (bridge_listeners.go), so a set change or ur tun's coming and going republishes no rules.
+// (bridge_listeners.go), so a set change or ur tun's coming and going republishes no rules. A removal from the set also
+// moves the state's generation, once the smaller set is in (advanceGeneration), since connect's fence ends only the
+// flows decided below the generation it reads: a decision loads the state before the set, so one at the moved
+// generation has read the smaller set.
 //
 // The sdk provider skips the principal and Sealed rows and rules 1 to 3 and 6 until C16, keeping rules 0, 4, 5, 7 and 8
 // and the block deny (§17.6's sdk exit NAT). Its subject is C13's sealed client id resolved through
@@ -246,6 +249,24 @@ func (self *BridgeEgressPolicy) Publish(input *BridgePolicyInput) uint64 {
 	}
 }
 
+// Moves the state in force to the generation one above it, every rule, row and id as it was and nothing rebuilt, and
+// returns the state at the moved generation: what a change beside the state swaps in before its closes, so connect's
+// fence (D-BRIDGE-21) ends the flows decided before the change and none decided after it. A flow between its dial and
+// its first byte is decided once more, with the same verdict and target unless the change took them. Takes no lock: a
+// copy swapped in as Publish's state is.
+func (self *BridgeEgressPolicy) advanceGeneration() *bridgePolicyState {
+	for {
+		previous := self.state.Load()
+		next := *previous
+		next.generation = previous.generation + 1
+		testHookBarrier("bridge_egress.advance.before", "")
+		if self.state.CompareAndSwap(previous, &next) {
+			testHookBarrier("bridge_egress.advance.after", "")
+			return &next
+		}
+	}
+}
+
 // connect.EgressHook: the published generation, one atomic load.
 func (self *BridgeEgressPolicy) PolicyGeneration() uint64 {
 	return self.state.Load().generation
@@ -268,6 +289,7 @@ func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.
 	if delegationId, ok := self.forwardPrincipals.delegationId(flow.Principal); ok {
 		forwardDelegationId = &delegationId
 	}
+	// after the state, never before it: a removal swaps the set and then moves the generation (the file's comment)
 	listed, delivers := self.listed.Load(), self.delivers.Load()
 	if self.reach == nil {
 		return state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), nil, listed, delivers)

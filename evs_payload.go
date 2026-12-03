@@ -9,7 +9,9 @@
 // and is strictly sorted by token path, changed_prefixes cover it, each listed section matches its statement hash,
 // and every item parses to what format 1 writes. What needs the head or the store (5a and 5c to 5h) is evs's. A push
 // in parts is checked part by part as each arrives (EvsCheckPart), and whole at its seal (EvsCheckSeal), which joins
-// the parts' slices, with the seal request's slot bodies as section 7, into the one-part payload they spell.
+// the parts' slices, with the seal request's slot bodies as section 7, into the one-part payload they spell; a seal
+// takes its parts one at a time (evsSealChecker), and a reader's may put the changes and source paths in blobs rather
+// than the payload (evs_change_spool.go; owner decision 815).
 //
 // An inline record travels only inside its entry version's kind-2 locator, as the locator's inline bytes, so
 // entry_sha256 covers it and a push carries it once (QD-735; question evs1-m2-01-inline-record-home). A kind-2
@@ -53,6 +55,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"hash"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -514,14 +517,19 @@ func evsPrefixesCover(changedPrefixes []EvsTokenPath, changes []*EvsCheckedChang
 
 // A hashed section matches its statement field: present exactly when the field is set, and hashing to it.
 func checkEvsHashedSection(name string, sectionBytes []byte, statementHash []byte) error {
+	digest := sha256.Sum256(sectionBytes)
+	return checkEvsHashedSectionDigest(name, int64(len(sectionBytes)), digest[:], statementHash)
+}
+
+// checkEvsHashedSection over a section's length and SHA-256, for one held where it streamed to (evsChangeSpool).
+func checkEvsHashedSectionDigest(name string, byteCount int64, digest []byte, statementHash []byte) error {
 	if len(statementHash) == 0 {
-		if len(sectionBytes) != 0 {
+		if byteCount != 0 {
 			return fmt.Errorf("%w: %s with no hash in the statement", ErrEvsPushInvalid, name)
 		}
 		return nil
 	}
-	digest := sha256.Sum256(sectionBytes)
-	if len(sectionBytes) == 0 || !bytes.Equal(digest[:], statementHash) {
+	if byteCount == 0 || !bytes.Equal(digest, statementHash) {
 		return fmt.Errorf("%w: %s does not match its hash", ErrEvsPushInvalid, name)
 	}
 	return nil
@@ -586,6 +594,62 @@ func evsEntryVersionIsDirectory(entryBytes []byte) bool {
 // new-objects items. A DROP's sections are the callers', through evsCheckDropSlices. stored reads them as a record
 // keeps them, whose section 7 may be absent beside new slots (QD-806, QD-819), SlotBodies then nil.
 func checkEvsSectionsOf(statement *EvsStatement, payload *EvsPayload, checked *EvsCheckedPayload, partRoots func(change int) ([]byte, uint64), format2 bool, stored bool) error {
+	if err := checkEvsSectionsButProofs(statement, payload, checked, format2, stored); err != nil {
+		return err
+	}
+	proofBytes := payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_MERKLE_PROOFS)
+	if len(statement.Push.GetChangesRoot()) == 0 {
+		if len(proofBytes) != 0 {
+			return fmt.Errorf("%w: Merkle proofs beside an inline change list", ErrEvsPushInvalid)
+		}
+		return nil
+	}
+	proofItems, err := EvsPayloadItems(proofBytes)
+	if err != nil {
+		return err
+	}
+	next := 0
+	for i, change := range checked.Changes {
+		if !change.WritesEntry() {
+			continue
+		}
+		if len(proofItems) <= next {
+			return fmt.Errorf("%w: an entry version with no Merkle proof", ErrEvsPushInvalid)
+		}
+		root, size := partRoots(i)
+		if err := checkEvsEntryProof(proofItems[next], change, root, size); err != nil {
+			return err
+		}
+		next += 1
+	}
+	if next != len(proofItems) {
+		return fmt.Errorf("%w: more Merkle proofs than entry versions", ErrEvsPushInvalid)
+	}
+	return nil
+}
+
+// One entry version's Merkle proof item against its change: the leaf it lists, the size of the change's tree, and its
+// path to that tree's root.
+func checkEvsEntryProof(proofItem []byte, change *EvsCheckedChange, root []byte, size uint64) error {
+	proof := &protocol.EvsMerkleProof{}
+	if err := proto.Unmarshal(proofItem, proof); err != nil {
+		return fmt.Errorf("%w: a Merkle proof that does not parse", ErrEvsPushInvalid)
+	}
+	if !bytes.Equal(proof.GetLeaf(), change.Leaf) || proof.GetSize() != size {
+		return fmt.Errorf("%w: a Merkle proof of another change or tree", ErrEvsPushInvalid)
+	}
+	return EvsVerifyMerkleProof(root, proof)
+}
+
+// checkEvsSectionsOf's checks but section 14's proofs, which a seal checked part by part takes as they arrive
+// (evsSealChecker).
+func checkEvsSectionsButProofs(statement *EvsStatement, payload *EvsPayload, checked *EvsCheckedPayload, format2 bool, stored bool) error {
+	return checkEvsSectionsWith(statement, payload, checked, format2, stored, nil)
+}
+
+// checkEvsSectionsButProofs with section 6's checks, the source paths, run by sources in their place where they are
+// not in payload: a checker whose changes are on disk checks them there (evsChangeSpool). nil checks payload's.
+func checkEvsSectionsWith(statement *EvsStatement, payload *EvsPayload, checked *EvsCheckedPayload, format2 bool, stored bool, sources func() error) error {
 	push := statement.Push
 	if len(payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_INLINE_RECORDS)) != 0 {
 		return fmt.Errorf("%w: inline records in the payload, which format 1 carries only in their locators (QD-735)", ErrEvsPushInvalid)
@@ -672,42 +736,13 @@ func checkEvsSectionsOf(statement *EvsStatement, payload *EvsPayload, checked *E
 	}
 	checked.TailMoves = tailItems
 
-	sourceBytes := payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_SOURCE_PATHS)
-	if err := checkEvsHashedSection("the source paths", sourceBytes, push.GetSourcePathsSha256()); err != nil {
-		return err
+	if sources == nil {
+		sources = func() error {
+			return checkEvsSourcePathsSection(push, payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_SOURCE_PATHS), checked.Changes)
+		}
 	}
-	if len(sourceBytes) != 0 {
-		sourceItems, err := EvsPayloadItems(sourceBytes)
-		if err != nil {
-			return err
-		}
-		if len(sourceItems) != len(checked.Changes) {
-			return fmt.Errorf("%w: %d source path items for %d changes", ErrEvsPushInvalid, len(sourceItems), len(checked.Changes))
-		}
-		for i, item := range sourceItems {
-			sourcePaths, err := EvsPayloadItems(item)
-			if err != nil {
-				return err
-			}
-			for _, encoded := range sourcePaths {
-				sourcePath := &protocol.EvsSourcePath{}
-				if err := proto.Unmarshal(encoded, sourcePath); err != nil {
-					return fmt.Errorf("%w: a source path that does not parse", ErrEvsPushInvalid)
-				}
-				if sourcePath.GetEpoch() == 0 || push.GetPathEpoch() <= sourcePath.GetEpoch() {
-					return fmt.Errorf("%w: a source path of epoch %d", ErrEvsPushInvalid, sourcePath.GetEpoch())
-				}
-				sourceTokenPath, err := ParseEvsChangedTokenPath(sourcePath.GetTokenPath())
-				if err != nil {
-					return err
-				}
-				if (len(sourceTokenPath) == 0) != (len(checked.Changes[i].TokenPath) == 0) {
-					// the root's source path is the root, in every epoch, and no other path's is
-					return fmt.Errorf("%w: a source path of the root for another path, or another for the root", ErrEvsPushInvalid)
-				}
-			}
-			checked.Changes[i].SourcePaths = sourcePaths
-		}
+	if err := sources(); err != nil {
+		return err
 	}
 
 	if refName := payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_REF_NAME); len(refName) != 0 {
@@ -738,43 +773,60 @@ func checkEvsSectionsOf(statement *EvsStatement, payload *EvsPayload, checked *E
 		}
 		checked.ReuseList = append(checked.ReuseList, reuse)
 	}
+	return nil
+}
 
-	proofBytes := payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_MERKLE_PROOFS)
-	if len(push.GetChangesRoot()) == 0 {
-		if len(proofBytes) != 0 {
-			return fmt.Errorf("%w: Merkle proofs beside an inline change list", ErrEvsPushInvalid)
-		}
+// Section 6 over changes, the source paths: its hash, then an item per change, each change's source paths held to it
+// and kept on it.
+func checkEvsSourcePathsSection(push *protocol.EvsPush, sourceBytes []byte, changes []*EvsCheckedChange) error {
+	if err := checkEvsHashedSection("the source paths", sourceBytes, push.GetSourcePathsSha256()); err != nil {
+		return err
+	}
+	if len(sourceBytes) == 0 {
 		return nil
 	}
-	proofItems, err := EvsPayloadItems(proofBytes)
+	sourceItems, err := EvsPayloadItems(sourceBytes)
 	if err != nil {
 		return err
 	}
-	next := 0
-	for i, change := range checked.Changes {
-		if !change.WritesEntry() {
-			continue
-		}
-		if len(proofItems) <= next {
-			return fmt.Errorf("%w: an entry version with no Merkle proof", ErrEvsPushInvalid)
-		}
-		proof := &protocol.EvsMerkleProof{}
-		if err := proto.Unmarshal(proofItems[next], proof); err != nil {
-			return fmt.Errorf("%w: a Merkle proof that does not parse", ErrEvsPushInvalid)
-		}
-		next += 1
-		root, size := partRoots(i)
-		if !bytes.Equal(proof.GetLeaf(), change.Leaf) || proof.GetSize() != size {
-			return fmt.Errorf("%w: a Merkle proof of another change or tree", ErrEvsPushInvalid)
-		}
-		if err := EvsVerifyMerkleProof(root, proof); err != nil {
+	if len(sourceItems) != len(changes) {
+		return fmt.Errorf("%w: %d source path items for %d changes", ErrEvsPushInvalid, len(sourceItems), len(changes))
+	}
+	for i, item := range sourceItems {
+		sourcePaths, err := checkEvsSourcePathItem(push, item, changes[i].TokenPath)
+		if err != nil {
 			return err
 		}
-	}
-	if next != len(proofItems) {
-		return fmt.Errorf("%w: more Merkle proofs than entry versions", ErrEvsPushInvalid)
+		changes[i].SourcePaths = sourcePaths
 	}
 	return nil
+}
+
+// One change's item of section 6: its source paths, each of an older epoch than the push's and the root exactly where
+// the change's path is.
+func checkEvsSourcePathItem(push *protocol.EvsPush, item []byte, tokenPath EvsTokenPath) ([][]byte, error) {
+	sourcePaths, err := EvsPayloadItems(item)
+	if err != nil {
+		return nil, err
+	}
+	for _, encoded := range sourcePaths {
+		sourcePath := &protocol.EvsSourcePath{}
+		if err := proto.Unmarshal(encoded, sourcePath); err != nil {
+			return nil, fmt.Errorf("%w: a source path that does not parse", ErrEvsPushInvalid)
+		}
+		if sourcePath.GetEpoch() == 0 || push.GetPathEpoch() <= sourcePath.GetEpoch() {
+			return nil, fmt.Errorf("%w: a source path of epoch %d", ErrEvsPushInvalid, sourcePath.GetEpoch())
+		}
+		sourceTokenPath, err := ParseEvsChangedTokenPath(sourcePath.GetTokenPath())
+		if err != nil {
+			return nil, err
+		}
+		if (len(sourceTokenPath) == 0) != (len(tokenPath) == 0) {
+			// the root's source path is the root, in every epoch, and no other path's is
+			return nil, fmt.Errorf("%w: a source path of the root for another path, or another for the root", ErrEvsPushInvalid)
+		}
+	}
+	return sourcePaths, nil
 }
 
 // A path move held to format 1: a new token path, sources of older epochs each with a token path, and a sealed
@@ -1136,130 +1188,398 @@ func EvsCheckStoredSeal(statement *EvsStatement, parts [][]byte) (*EvsCheckedPay
 
 // A seal's checks, of either format; format 2 with no staged bytes is a stored seal's (EvsCheckStoredSeal), which
 // matches none. A record seal's (EvsCheckRecordSeal, EvsCheckStoredSeal) takes section 7 absent; any other's is
-// slotBodies, the seal request's.
+// slotBodies, the seal request's. The parts go through an evsSealChecker in part order, as a reader's go one at a time.
 func evsCheckSealOf(statement *EvsStatement, parts [][]byte, partStaged [][]byte, slotBodies []byte, format2 bool, record bool) (*EvsCheckedPayload, []*EvsCheckedPart, error) {
+	check, err := newEvsSealChecker(statement, len(parts), slotBodies, format2, partStaged != nil, record, true, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, partBytes := range parts {
+		var stagedBytes []byte
+		if partStaged != nil {
+			stagedBytes = partStaged[i]
+		}
+		if err := check.add(partBytes, stagedBytes); err != nil {
+			return nil, nil, err
+		}
+	}
+	return check.finish()
+}
+
+// §11.8's seal over a push's parts added one at a time in part order, so a reader holds one part at a time (owner
+// decision 815): each part checked as it is added, as the whole seal checks every part first, and past it only what
+// the joined payload keeps: its hash, its root, its changes and its slices of the sections the payload keeps. Section
+// 14's Merkle proofs are checked as each arrives against its change, one that comes before its change, or a change
+// before its proof, held until the other does, and section 10's DROP lists stream through the list checker, so
+// neither is held. finish runs the rest of the seal's checks in the whole seal's order, so it answers what
+// evsCheckSealOf answers on the same parts: parts_sha256, changes_root and change_count, changed_prefixes, a DROP's
+// body whole in part 1, the sections, the proofs, the DROP and the staged segments. A checker that keeps no checked
+// part clones each change's leaf, so no part's bytes outlive its add; one given a spool puts each change and the
+// source paths' slices there instead of in the payload, for a reader that walks them (owner decision 815's answer:
+// stream changes). Spent once add or finish answers an error. Not safe for concurrent use.
+type evsSealChecker struct {
+	statement  *EvsStatement
+	format2    bool
+	record     bool
+	stored     bool
+	slotBodies []byte
+	partCount  int
+	keepParts  bool
+	// where the changes and section 6's slices go, nil for the payload
+	spool *evsChangeSpool
+
+	added        int
+	checkedParts []*EvsCheckedPart
+	partHashes   hash.Hash
+	changeless   bool
+	// the parts that hold changes: each one's root and its change count; the last change's token path, and the first
+	// break of the strict order across parts, which the tree of every part refuses
+	partRoots     [][]byte
+	partSizes     []uint64
+	lastTokenPath EvsTokenPath
+	orderErr      error
+	changeCount   int
+	// every change under a changed prefix, and (format 2) a DROP's body whole in part 1 and in no other
+	covered bool
+	placed  bool
+
+	checked        *EvsCheckedPayload
+	joined         *EvsPayload
+	metadata       []byte
+	stagedSegments [][]byte
+	proofs         evsSealProofs
+	drop           evsSealDrop
+}
+
+// A seal's checker over partCount parts: evsCheckSealOf's arguments, staged for a format-2 seal as received, whose
+// parts come with their staged bytes, keepParts for its answer's checked parts, which a reader leaves out, and the
+// spool its changes go to, nil for the payload's Changes.
+func newEvsSealChecker(statement *EvsStatement, partCount int, slotBodies []byte, format2 bool, staged bool, record bool, keepParts bool, spool *evsChangeSpool) (*evsSealChecker, error) {
 	push := statement.Push
-	if push.GetPartCount() == 0 || uint32(len(parts)) != push.GetPartCount() {
-		return nil, nil, fmt.Errorf("%w: %d parts for a count of %d", ErrEvsPushInvalid, len(parts), push.GetPartCount())
+	if push.GetPartCount() == 0 || uint32(partCount) != push.GetPartCount() {
+		return nil, fmt.Errorf("%w: %d parts for a count of %d", ErrEvsPushInvalid, partCount, push.GetPartCount())
 	}
 	if record && len(slotBodies) != 0 {
-		return nil, nil, fmt.Errorf("%w: slot bodies beside a sealed push's records, which keep none", ErrEvsPushInvalid)
+		return nil, fmt.Errorf("%w: slot bodies beside a sealed push's records, which keep none", ErrEvsPushInvalid)
 	}
 	if DefaultEvsFormatSettings().SealSlotBodiesMaxByteCount < len(slotBodies) {
 		// on the received length, before any part is read (QD-819)
-		return nil, nil, fmt.Errorf("%w: slot bodies of %d bytes, past a seal's bound", ErrEvsPushInvalid, len(slotBodies))
+		return nil, fmt.Errorf("%w: slot bodies of %d bytes, past a seal's bound", ErrEvsPushInvalid, len(slotBodies))
 	}
-	stored := format2 && partStaged == nil
-	checkedParts := make([]*EvsCheckedPart, len(parts))
-	partHashes := make([]byte, 0, len(parts)*sha256.Size)
-	// the leaves of the parts that hold changes, which alone the statement's root is over
-	partLeaves := [][][]byte{}
-	changeless := false
-	for i, partBytes := range parts {
-		var checkedPart *EvsCheckedPart
-		var err error
-		switch {
-		case stored:
-			checkedPart, err = EvsCheckStoredPart(statement, partBytes)
-		case format2:
-			checkedPart, err = EvsCheckPartFormat2(statement, partBytes, partStaged[i])
-		default:
-			checkedPart, err = EvsCheckPart(statement, partBytes)
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if checkedPart.Part != uint32(i+1) {
-			return nil, nil, fmt.Errorf("%w: part %d where %d belongs", ErrEvsPushInvalid, checkedPart.Part, i+1)
-		}
-		checkedParts[i] = checkedPart
-		partHashes = append(partHashes, checkedPart.Sha256[:]...)
-		switch {
-		case !checkedPart.HoldsChanges():
-			changeless = true
-		case changeless:
-			return nil, nil, fmt.Errorf("%w: part %d holds a change after a part with none", ErrEvsPushInvalid, i+1)
-		default:
-			partLeaves = append(partLeaves, checkedPart.changeLeaves)
-		}
-	}
-	partsDigest := sha256.Sum256(partHashes)
-	if !bytes.Equal(partsDigest[:], push.GetPartsSha256()) {
-		return nil, nil, fmt.Errorf("%w: the parts do not match parts_sha256", ErrEvsPushInvalid)
-	}
-	tree, err := NewEvsPartedChangeTree(partLeaves)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrEvsPushInvalid, err)
-	}
-	treeRoot := tree.Root()
-	if !bytes.Equal(treeRoot[:], push.GetChangesRoot()) || uint64(tree.ChangeCount()) != uint64(push.GetChangeCount()) {
-		return nil, nil, fmt.Errorf("%w: the parts do not match changes_root and change_count", ErrEvsPushInvalid)
-	}
+	return &evsSealChecker{
+		statement: statement, format2: format2, record: record, stored: format2 && !staged, slotBodies: slotBodies,
+		partCount: partCount, keepParts: keepParts, spool: spool, partHashes: sha256.New(), covered: true, placed: true,
+		checked: &EvsCheckedPayload{}, joined: &EvsPayload{}, metadata: []byte{}, stagedSegments: [][]byte{},
+	}, nil
+}
 
-	checked := &EvsCheckedPayload{}
-	joined := &EvsPayload{}
-	metadata := []byte{}
-	changeParts := []int{}
-	stagedSegments := [][]byte{}
-	for i, checkedPart := range checkedParts {
-		checked.Changes = append(checked.Changes, checkedPart.Changes...)
-		checked.CreatesPath = checked.CreatesPath || checkedPart.CreatesPath
-		metadata = append(metadata, checkedPart.metadata...)
-		for range checkedPart.Changes {
-			changeParts = append(changeParts, i)
+// The next part, with its staged bytes for a seal as received: its own checks, then what the seal keeps of it.
+func (self *evsSealChecker) add(partBytes []byte, stagedBytes []byte) error {
+	statement := self.statement
+	push := statement.Push
+	index := self.added
+	if self.partCount <= index {
+		return fmt.Errorf("%w: %d parts for a count of %d", ErrEvsPushInvalid, index+1, push.GetPartCount())
+	}
+	var checkedPart *EvsCheckedPart
+	var err error
+	switch {
+	case self.stored:
+		checkedPart, err = EvsCheckStoredPart(statement, partBytes)
+	case self.format2:
+		checkedPart, err = EvsCheckPartFormat2(statement, partBytes, stagedBytes)
+	default:
+		checkedPart, err = EvsCheckPart(statement, partBytes)
+	}
+	if err != nil {
+		return err
+	}
+	if checkedPart.Part != uint32(index+1) {
+		return fmt.Errorf("%w: part %d where %d belongs", ErrEvsPushInvalid, checkedPart.Part, index+1)
+	}
+	self.added += 1
+	self.partHashes.Write(checkedPart.Sha256[:])
+	switch {
+	case !checkedPart.HoldsChanges():
+		self.changeless = true
+	case self.changeless:
+		return fmt.Errorf("%w: part %d holds a change after a part with none", ErrEvsPushInvalid, index+1)
+	default:
+		// the order NewEvsPartedChangeTree holds across parts, each part's own held by its checks
+		if self.orderErr == nil && self.lastTokenPath != nil && 0 <= self.lastTokenPath.Compare(checkedPart.Changes[0].TokenPath) {
+			self.orderErr = fmt.Errorf("%w: %w", ErrEvsPushInvalid, fmt.Errorf("%w: changes not in strictly ascending token path order", ErrEvsMerkleInvalid))
 		}
-		for sectionType := range joined.sections {
-			// a DROP's lists are streamed from each part's slice by evsCheckDropSlices, never joined
-			if sectionType == int(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_LISTS) {
+		self.lastTokenPath = checkedPart.Changes[len(checkedPart.Changes)-1].TokenPath
+		self.partRoots = append(self.partRoots, bytes.Clone(checkedPart.Root[:]))
+		self.partSizes = append(self.partSizes, uint64(len(checkedPart.Changes)))
+	}
+	if self.keepParts {
+		self.checkedParts = append(self.checkedParts, checkedPart)
+	}
+	for _, change := range checkedPart.Changes {
+		if !self.keepParts {
+			// the leaf alone, never the part it was sliced from
+			change.Leaf = bytes.Clone(change.Leaf)
+		}
+		if change.WritesEntry() {
+			self.proofs.changes = append(self.proofs.changes, &evsSealProofChange{leaf: change.Leaf, part: len(self.partRoots) - 1})
+		}
+		self.covered = self.covered && evsPrefixesCover(statement.ChangedPrefixes, []*EvsCheckedChange{change})
+		self.changeCount += 1
+		if self.spool != nil {
+			if err := self.spool.addChange(change); err != nil {
+				return err
+			}
+			continue
+		}
+		self.checked.Changes = append(self.checked.Changes, change)
+	}
+	self.checked.CreatesPath = self.checked.CreatesPath || checkedPart.CreatesPath
+	self.metadata = append(self.metadata, checkedPart.metadata...)
+	for sectionType, slice := range checkedPart.sections.sections {
+		switch protocol.EvsPayloadSection(sectionType) {
+		case protocol.EvsPayloadSection_EVS_PAYLOAD_MERKLE_PROOFS, protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_BODY,
+			protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_LISTS:
+			// checked as they come, below
+			continue
+		case protocol.EvsPayloadSection_EVS_PAYLOAD_SOURCE_PATHS:
+			if self.spool != nil {
+				if err := self.spool.addSources(slice); err != nil {
+					return err
+				}
 				continue
 			}
-			if slice := checkedPart.sections.sections[sectionType]; len(slice) != 0 {
-				joined.sections[sectionType] = append(joined.sections[sectionType], slice...)
-			}
 		}
-		for _, staged := range checkedPart.Staged {
-			stagedSegments = append(stagedSegments, staged.Bytes)
+		if len(slice) != 0 {
+			self.joined.sections[sectionType] = append(self.joined.sections[sectionType], slice...)
 		}
 	}
-	if !evsPrefixesCover(statement.ChangedPrefixes, checked.Changes) {
+	for _, staged := range checkedPart.Staged {
+		self.stagedSegments = append(self.stagedSegments, staged.Bytes)
+	}
+	if self.format2 {
+		// a DROP's body rides whole in part 1 (DESIGN-DETAILS 10.2.5), so a head reader and the fence read it there
+		bodySlice := checkedPart.sections.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_BODY)
+		if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0 && (index == 0) != (len(bodySlice) != 0) {
+			self.placed = false
+		}
+		self.drop.add(push, index, bodySlice, checkedPart.sections.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_LISTS))
+	}
+	self.proofs.write(self, checkedPart.sections.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_MERKLE_PROOFS))
+	return nil
+}
+
+// The seal's checks past every part's own, in the whole seal's order, and the payload they spell with the checked
+// parts kept. A spool's changes are walked from it after (evsChangeSpool.each), the payload's Changes nil.
+func (self *evsSealChecker) finish() (*EvsCheckedPayload, []*EvsCheckedPart, error) {
+	statement := self.statement
+	push := statement.Push
+	if self.added != self.partCount {
+		return nil, nil, fmt.Errorf("%w: %d parts for a count of %d", ErrEvsPushInvalid, self.added, push.GetPartCount())
+	}
+	if !bytes.Equal(self.partHashes.Sum(nil), push.GetPartsSha256()) {
+		return nil, nil, fmt.Errorf("%w: the parts do not match parts_sha256", ErrEvsPushInvalid)
+	}
+	if self.orderErr != nil {
+		return nil, nil, self.orderErr
+	}
+	// the root over the roots of the parts with changes, SHA-256 of no bytes where none holds one (QD-658)
+	treeRoot := NewEvsMerkleTree(self.partRoots).Root()
+	if !bytes.Equal(treeRoot[:], push.GetChangesRoot()) || uint64(self.changeCount) != uint64(push.GetChangeCount()) {
+		return nil, nil, fmt.Errorf("%w: the parts do not match changes_root and change_count", ErrEvsPushInvalid)
+	}
+	if !self.covered {
 		return nil, nil, fmt.Errorf("%w: changed_prefixes do not cover every change", ErrEvsPushInvalid)
 	}
-	joined.sections[protocol.EvsPayloadSection_EVS_PAYLOAD_SEALED_METADATA] = metadata
+	if self.format2 && !self.placed {
+		return nil, nil, fmt.Errorf("%w: a DROP in parts whose body is not whole in part 1", ErrEvsPushInvalid)
+	}
+	self.joined.sections[protocol.EvsPayloadSection_EVS_PAYLOAD_SEALED_METADATA] = self.metadata
 	// section 7 is the seal request's, whole, since no part holds a slice of it (QD-819); a record seal's is absent
-	joined.sections[protocol.EvsPayloadSection_EVS_PAYLOAD_SLOT_BODIES] = slotBodies
-	partRoots := func(change int) ([]byte, uint64) {
-		part := checkedParts[changeParts[change]]
-		return part.Root[:], uint64(len(part.Changes))
+	self.joined.sections[protocol.EvsPayloadSection_EVS_PAYLOAD_SLOT_BODIES] = self.slotBodies
+	var sources func() error
+	if self.spool != nil {
+		sources = func() error {
+			return self.spool.checkSources(push)
+		}
 	}
-	if format2 {
-		listSlices := [][]byte{}
-		for i, checkedPart := range checkedParts {
-			listSlices = append(listSlices, checkedPart.sections.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_LISTS))
-			// a DROP's body rides whole in part 1 (DESIGN-DETAILS 10.2.5), so a head reader and the fence read it there
-			bodySlice := checkedPart.sections.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_BODY)
-			if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0 && (i == 0) != (len(bodySlice) != 0) {
-				return nil, nil, fmt.Errorf("%w: a DROP in parts whose body is not whole in part 1", ErrEvsPushInvalid)
-			}
-		}
-		if err := checkEvsSectionsOf(statement, joined, checked, partRoots, true, record); err != nil {
-			return nil, nil, err
-		}
-		var err error
-		if checked.Drop, err = evsCheckDropSlices(statement, joined.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_DROP_BODY), listSlices); err != nil {
-			return nil, nil, err
-		}
-		if stored {
-			return checked, checkedParts, nil
-		}
-		if checked.Staged, err = evsMatchStaged(push, checked.NewObjects, stagedSegments); err != nil {
-			return nil, nil, err
-		}
-		return checked, checkedParts, nil
-	}
-	if err := checkEvsSectionsOf(statement, joined, checked, partRoots, false, record); err != nil {
+	if err := checkEvsSectionsWith(statement, self.joined, self.checked, self.format2, self.record, sources); err != nil {
 		return nil, nil, err
 	}
-	return checked, checkedParts, nil
+	if err := self.proofs.result(push); err != nil {
+		return nil, nil, err
+	}
+	if !self.format2 {
+		return self.checked, self.checkedParts, nil
+	}
+	var err error
+	if self.checked.Drop, err = self.drop.result(push); err != nil {
+		return nil, nil, err
+	}
+	if self.stored {
+		return self.checked, self.checkedParts, nil
+	}
+	if self.checked.Staged, err = evsMatchStaged(push, self.checked.NewObjects, self.stagedSegments); err != nil {
+		return nil, nil, err
+	}
+	return self.checked, self.checkedParts, nil
+}
+
+// An entry-writing change a proof is matched to: its leaf, and the part, among those with changes, it is in.
+type evsSealProofChange struct {
+	leaf []byte
+	part int
+}
+
+// Section 14 as a seal's parts bring its slices (checkEvsSectionsOf's proofs): its items framed as EvsPayloadItems
+// frames the joined section, each checked against its entry-writing change, the item and the change in order, once
+// both are in, and what the joined section's checks answer first: an item cut short, then the first item that fails,
+// then a count that differs.
+type evsSealProofs struct {
+	// any proof byte, which an inline change list may not carry
+	any bool
+	// the item being read: its length's bytes until all four are in, then its own
+	header []byte
+	inItem bool
+	length uint64
+	item   []byte
+	// the items whole and the entry-writing changes not yet matched, each in order
+	pending [][]byte
+	changes []*evsSealProofChange
+	failure error
+}
+
+// Takes a part's slice of section 14, once the part's changes are in.
+func (self *evsSealProofs) write(check *evsSealChecker, slice []byte) {
+	if len(slice) == 0 {
+		self.match(check)
+		return
+	}
+	self.any = true
+	if len(check.statement.Push.GetChangesRoot()) == 0 {
+		// refused whole at finish, so never framed
+		return
+	}
+	for 0 < len(slice) {
+		if !self.inItem {
+			take := min(4-len(self.header), len(slice))
+			self.header = append(self.header, slice[:take]...)
+			slice = slice[take:]
+			if len(self.header) < 4 {
+				continue
+			}
+			self.length = uint64(binary.BigEndian.Uint32(self.header))
+			self.header = self.header[:0]
+			self.inItem = true
+			self.item = nil
+		}
+		take := min(self.length-uint64(len(self.item)), uint64(len(slice)))
+		self.item = append(self.item, slice[:take]...)
+		slice = slice[take:]
+		if uint64(len(self.item)) == self.length {
+			self.pending = append(self.pending, self.item)
+			self.item, self.inItem = nil, false
+		}
+	}
+	self.match(check)
+}
+
+// Checks each item held against the next entry-writing change held; after a failure the two are only paired off.
+func (self *evsSealProofs) match(check *evsSealChecker) {
+	for 0 < len(self.pending) && 0 < len(self.changes) {
+		change := self.changes[0]
+		if self.failure == nil {
+			self.failure = checkEvsEntryProof(self.pending[0], &EvsCheckedChange{Leaf: change.leaf}, check.partRoots[change.part], check.partSizes[change.part])
+		}
+		self.pending[0], self.changes[0] = nil, nil
+		self.pending, self.changes = self.pending[1:], self.changes[1:]
+	}
+}
+
+// What the joined section's checks answer, every part added.
+func (self *evsSealProofs) result(push *protocol.EvsPush) error {
+	if len(push.GetChangesRoot()) == 0 {
+		if self.any {
+			return fmt.Errorf("%w: Merkle proofs beside an inline change list", ErrEvsPushInvalid)
+		}
+		return nil
+	}
+	switch {
+	case 0 < len(self.header):
+		return fmt.Errorf("%w: an item's length cut short", ErrEvsPushInvalid)
+	case self.inItem:
+		return fmt.Errorf("%w: an item of %d bytes past its section", ErrEvsPushInvalid, self.length)
+	case self.failure != nil:
+		return self.failure
+	case 0 < len(self.changes):
+		return fmt.Errorf("%w: an entry version with no Merkle proof", ErrEvsPushInvalid)
+	case 0 < len(self.pending):
+		return fmt.Errorf("%w: more Merkle proofs than entry versions", ErrEvsPushInvalid)
+	}
+	return nil
+}
+
+// A format-2 seal's DROP sections as its parts bring their slices (evsCheckDropSlices over them): part 1's body checked
+// once it is in, then each part's slice of the lists through the list checker, which holds one value at a time; what
+// it found answers at finish, where the body stood whole in part 1, which the seal checks first.
+type evsSealDrop struct {
+	anyBody  bool
+	anyLists bool
+	body     []byte
+	history  *protocol.EvsDropHistory
+	checker  *evsDropListChecker
+	failure  error
+}
+
+// Takes part index's slices of sections 9 and 10.
+func (self *evsSealDrop) add(push *protocol.EvsPush, index int, body []byte, lists []byte) {
+	self.anyBody = self.anyBody || len(body) != 0
+	self.anyLists = self.anyLists || len(lists) != 0
+	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) == 0 || self.failure != nil {
+		return
+	}
+	if index == 0 {
+		format := DefaultEvsFormatSettings()
+		self.body = bytes.Clone(body)
+		if self.history, self.failure = evsCheckDropBody(format, push, self.body); self.failure != nil {
+			return
+		}
+		if self.history.GetAction() != evsDropActionCancel {
+			if self.checker, self.failure = newEvsDropListChecker(format, self.history.GetPaths()); self.failure != nil {
+				return
+			}
+		}
+	}
+	if len(lists) == 0 {
+		return
+	}
+	if self.checker == nil {
+		self.failure = fmt.Errorf("%w: a cancel carrying lists", ErrEvsPushInvalid)
+		return
+	}
+	self.failure = self.checker.write(lists)
+}
+
+// The DROP the slices spell, as evsCheckDropSlices answers them.
+func (self *evsSealDrop) result(push *protocol.EvsPush) (*EvsCheckedDrop, error) {
+	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) == 0 {
+		if self.anyBody {
+			return nil, fmt.Errorf("%w: a DROP body without flag 256", ErrEvsPushInvalid)
+		}
+		if self.anyLists {
+			return nil, fmt.Errorf("%w: DROP lists without flag 256", ErrEvsPushInvalid)
+		}
+		return nil, nil
+	}
+	if self.failure != nil {
+		return nil, self.failure
+	}
+	if self.checker != nil {
+		if err := self.checker.close(); err != nil {
+			return nil, err
+		}
+	}
+	return &EvsCheckedDrop{Body: self.body, History: self.history}, nil
 }
 
 // An upload receipt's bytes as a push carries one back (§11.13), held to its shape: a repo and uploader id, a 32 B

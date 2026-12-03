@@ -807,6 +807,8 @@ func (self *DirectoryPhoneNotices) readEntry(ctx context.Context, heads Director
 	if err != nil || version == nil || version.Version == nil {
 		return nil, err
 	}
+	// its entries, blobs the read gave, closed once read (record_seam.go's file header)
+	defer CloseRecordStreamVersions([]*RecordStreamVersion{version.Version})
 	refuse := func(why string) (*directoryHeadEntry, error) {
 		if self.requests.raiseOnce(fmt.Sprintf("head_entry/%s/%d", recordChainIdText(writerId), seq)) {
 			self.client.raise(SidecarRecordAlarmBadEntry, directoryId, &writerId)
@@ -826,8 +828,12 @@ func (self *DirectoryPhoneNotices) readEntry(ctx context.Context, heads Director
 	if streamEntry == nil {
 		return refuse("a push that holds no entry at the seq's path")
 	}
+	entryBytes, err := RecordStreamBytes(streamEntry.Entry)
+	if err != nil {
+		return nil, err
+	}
 	fields := &recordEntryFields{}
-	if err := fields.parse(streamEntry.Entry); err != nil {
+	if err := fields.parse(entryBytes); err != nil {
 		return refuse("an entry that does not parse")
 	}
 	arrival := &RecordEntryArrival{StreamSidecarId: writerId, PushPin: version.Version.AuthPin, UnretainedAtHead: true}

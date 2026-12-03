@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -142,9 +143,17 @@ type testMailSendChecker struct {
 }
 
 func (self *testMailSendChecker) Check(ctx context.Context, message *SmtpOutboundMessage) (*SmtpSendCheck, error) {
+	// kept with its bytes read now: a send lends its message as a source for the call alone (SmtpOutboundMessage.Source)
+	source := message.source()
+	messageBytes, err := io.ReadAll(io.NewSectionReader(source, 0, source.Size()))
+	if err != nil {
+		return nil, err
+	}
+	kept := *message
+	kept.Message, kept.Source = messageBytes, nil
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.messages = append(self.messages, message)
+	self.messages = append(self.messages, &kept)
 	return &SmtpSendCheck{Domains: []*SmtpDomainCheck{{Domain: "outside.example", Mode: SmtpModeBdat, ByteCount: 1, CapByteCount: 2, Prediction: SmtpCheckOk}}}, nil
 }
 
