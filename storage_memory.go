@@ -73,8 +73,9 @@ type StorageMemorySettings struct {
 	// the storage service sets from the host's storage settings. Past it the memory evicts, and with nothing left to
 	// evict it refuses what could grow it. Non-positive bounds nothing.
 	MemoryByteCount int64
-	// What one key costs beyond its name and value: its map slot, its entry and its place in the recency list, about
-	// 160 B on a 64-bit host.
+	// What one key costs beyond its name and value: its map slot, its entry, its place in the recency list and a
+	// hash's own map, 320 B on a 64-bit host, which a child-process measure of the real heap holds the count to
+	// (storage_memory_heap_test.go).
 	KeyOverheadByteCount int64
 	// What one hash field, stream entry, stream group, pending delivery or ttl costs beyond its own bytes: about 96 B.
 	ElementOverheadByteCount int64
@@ -97,7 +98,7 @@ type StorageMemorySettings struct {
 func DefaultStorageMemorySettings() *StorageMemorySettings {
 	return &StorageMemorySettings{
 		MemoryByteCount:          64 * 1024 * 1024,
-		KeyOverheadByteCount:     160,
+		KeyOverheadByteCount:     320,
 		ElementOverheadByteCount: 96,
 		FirstEvictedKeyPatterns:  []string{"{evsh_*}", "{acl_*}e"},
 		KeptKeyPatterns:          []string{"{evsq_*}"},
