@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	quic "github.com/urnetwork/quic-go"
+	"github.com/quic-go/quic-go"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"golang.org/x/sync/errgroup"
 )

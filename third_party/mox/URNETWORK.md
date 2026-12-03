@@ -41,9 +41,13 @@ at the first `Lookup` instead, once, under a `sync.Once`. The list, the parse
 and every answer are unchanged.
 
 `go.mod` requires `github.com/mjl-/adns`, `github.com/mjl-/flate`,
-`golang.org/x/net` and `golang.org/x/text` at mox v0.0.17's versions, and no
-other module, so a consumer's module graph gains none of mox's server
-dependencies (bbolt, prometheus, sherpa and the rest).
+`golang.org/x/net` and `golang.org/x/text`, and no other module, so a
+consumer's module graph gains none of mox's server dependencies (bbolt,
+prometheus, sherpa and the rest). adns and flate are at mox v0.0.17's
+versions. x/net and x/text, with x/sys indirect, are at v0.63.0, v0.44.0 and
+v0.50.0 since the dependency upgrade of 2026-12-01, where mox v0.0.17 has
+v0.58.0, v0.41.0 and v0.47.0; those releases declare `go 1.26.0`, so the
+`go` line rose from mox's 1.25.0 to it.
 
 ## Checked here
 
