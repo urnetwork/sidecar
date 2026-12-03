@@ -40,7 +40,9 @@
 //     together, as paypalsupport is.
 //   - A token reading as one of URnetwork's own names, which the reserved block lists among its
 //     brands, denies: no verified domain or reviewer's allow lets a network use them. This is a brand
-//     rule, so it holds for hosts too: urnetwork.<label>.<root> would pass for URnetwork's.
+//     rule, so it holds for hosts too: urnetwork.<label>.<root> would pass for URnetwork's. sidecar,
+//     which the block reserves as a name only, is no brand, so sidecar.<label>.<root> is the network's
+//     to publish (owner decision 818).
 //   - A brand with a keyword (login, secure, verify, account, support, wallet, update) goes to review;
 //     it denies on probation, or with nil facts, which have no network to hold a name for, and allows
 //     once a reviewer has allowed the name (ScreenFacts.ReviewAllowed).

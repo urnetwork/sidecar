@@ -83,6 +83,12 @@ func setRecordEvsWorldDirectoryLimits(world *recordEvsWorld) {
 	}})
 }
 
+// Whether entry, one a read gave, holds want.
+func directoryEvsEntryHolds(entry *sidecar.RecordStreamEntry, want string) bool {
+	got, err := sidecar.RecordStreamBytes(entry.Entry)
+	return err == nil && string(got) == want
+}
+
 // A directory on the world, with writers and a reader, each a member device with rw on it.
 type directoryEvsWorld struct {
 	world       *recordEvsWorld
@@ -297,7 +303,7 @@ func TestDirectoryEvsCardsReadStreamsInOneRequest(t *testing.T) {
 		for n, version := range answer.Versions {
 			path, _ := sidecar.RecordStreamPath(uint64(n + 1))
 			if version.Version.Version != uint64(n+1) || len(version.Version.Entries) != 1 || version.Version.Entries[0].Path != path ||
-				!bytes.Equal(version.Version.Entries[0].Entry, []byte("entry "+path)) {
+				!directoryEvsEntryHolds(version.Version.Entries[0], "entry "+path) {
 				t.Fatalf("stream %d version %d: %+v", i, n+1, version.Version)
 			}
 			if len(version.Version.Chain) != 32 || version.Version.AuthPin.GetVersion() == 0 || pin.GetVersion() < version.Version.AuthPin.GetVersion() {
@@ -438,7 +444,7 @@ func TestDirectoryEvsCardsReadStreamLogPagesBehind(t *testing.T) {
 		for _, version := range page.Versions {
 			path, _ := sidecar.RecordStreamPath(held + 1)
 			if version.Version.Version != held+1 || len(version.Version.Entries) != 1 || version.Version.Entries[0].Path != path ||
-				!bytes.Equal(version.Version.Entries[0].Entry, []byte("entry "+path)) || version.Slot == nil || len(version.Slot.Rows) != 1 {
+				!directoryEvsEntryHolds(version.Version.Entries[0], "entry "+path) || version.Slot == nil || len(version.Slot.Rows) != 1 {
 				t.Fatalf("version %d from the log: %+v", held+1, version.Version)
 			}
 			held = version.Version.Version

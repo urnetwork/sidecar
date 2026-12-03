@@ -160,8 +160,9 @@ type mailSendTarget struct {
 
 // Deposits message to each target's repo, one deposit a repo naming its own recipients only, in order: each target's
 // outcome, delivered or failed. A definitive failure permits the next target. An ambiguous reserved deposit must
-// be reconciled first, using its saved push.
-func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) mailSendDepositRepo, message []byte, mailFrom string, targets []*mailSendTarget, checkpointName string, checkpoint *mailSendCheckpoint) ([]MailSendOutcome, error) {
+// be reconciled first, using its saved push. Each deposit's plaintext is message read again at offsets with that
+// repo's trailer after it, never a copy of the two (owner decision 815).
+func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) mailSendDepositRepo, message BlobSource, mailFrom string, targets []*mailSendTarget, checkpointName string, checkpoint *mailSendCheckpoint) ([]MailSendOutcome, error) {
 	outcomes := make([]MailSendOutcome, len(targets))
 	for index, target := range targets {
 		if checkpoint != nil && index < len(checkpoint.Deposits) {
@@ -170,9 +171,11 @@ func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) ma
 		}
 		outcomes[index] = MailSendFailed
 		depositRepo := repo(target.repoId)
-		plaintext, err := MailSameNetworkDeposit(message, mailFrom, target.recipients)
+		// the trailer alone: the plaintext of no message
+		trailer, err := MailSameNetworkDeposit(nil, mailFrom, target.recipients)
 		if depositRepo != nil && err == nil {
-			args := &EvsDepositArgs{Body: bytes.NewReader(plaintext), Size: int64(len(plaintext))}
+			plaintext := NewBlobReader(BlobConcat(message, bytes.NewReader(trailer)))
+			args := &EvsDepositArgs{Body: plaintext, Size: plaintext.Size()}
 			if checkpoint != nil {
 				args.pending = checkpoint.Pending
 				args.prepare = func(request *evsDepositRequest) error {
@@ -183,6 +186,7 @@ func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) ma
 			key := target.repoId.String()
 			testHookBarrier("mail.send.deposit.before", key)
 			_, err = depositRepo.Deposit(ctx, args)
+			plaintext.Close()
 			if err == nil {
 				outcomes[index] = MailSendDelivered
 			}

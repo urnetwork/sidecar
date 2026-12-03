@@ -8,6 +8,10 @@
 // goes by hash and size alone, omitted, and the run's coverage counts oversize. An item that holds more than
 // SessionPartCount parts' worth past the cap is refused, so nothing is sealed past what a reader takes.
 //
+// A part is never copied whole (owner decision 815): bounded by SessionPartWholeByteCount, 64 MiB, and by no fixed size
+// of 1 MiB or less, it goes on as a view of the item's own string, which the caller holds already, hashed a chunk at
+// a time and cut into pieces that are views of it, each of which the record's writer seals from its source.
+//
 // Package-level functions are safe for concurrent use.
 
 package sidecar
@@ -25,10 +29,23 @@ import (
 // A part's media type: its bytes are the UTF-8 text the string held.
 const sessionPartMediaType = "text/plain; charset=utf-8"
 
-// One part cut from an item: the node's SessionPart, and its bytes where they are kept whole, nil where omitted.
+// One part cut from an item: the node's SessionPart, and its bytes where they are kept whole, nil where omitted: a
+// view of the item's string, never a copy (owner decision 815).
 type sessionPartCut struct {
 	part    *protocol.SessionPart
-	content []byte
+	content BlobSource
+}
+
+// The SHA-256 of s's UTF-8 bytes, a chunk at a time, so no copy of s is whole (owner decision 815).
+func sessionStringSha256(s string) [sha256.Size]byte {
+	digest := sha256.New()
+	chunk := make([]byte, blobChunkByteCount)
+	for at := 0; at < len(s); {
+		n := copy(chunk, s[at:])
+		digest.Write(chunk[:n])
+		at += n
+	}
+	return [sha256.Size]byte(digest.Sum(nil))
 }
 
 // One string of an item, by its pointer.
@@ -82,9 +99,8 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 		if settings.SessionPartCount <= len(cuts) {
 			break
 		}
-		content := []byte(candidate.value)
-		digest := sha256.Sum256(content)
-		part := &protocol.SessionPart{Pointer: candidate.pointer, Sha256: digest[:], Size: uint64(len(content)), MediaType: sessionPartMediaType}
+		digest := sessionStringSha256(candidate.value)
+		part := &protocol.SessionPart{Pointer: candidate.pointer, Sha256: digest[:], Size: uint64(len(candidate.value)), MediaType: sessionPartMediaType}
 		ref := SessionPartRefOf(part)
 		if len(candidate.value) <= len(ref.Pointer)+len(ref.Sha256)+32 || !utf8.ValidString(candidate.value) {
 			continue
@@ -94,7 +110,8 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 		}
 		cut := &sessionPartCut{part: part}
 		if part.GetSize() <= settings.SessionPartWholeByteCount && keepWhole(part.GetSize()) {
-			cut.content = content
+			// a view of the string, which the caller's item holds: no copy of a part is ever made
+			cut.content = strings.NewReader(candidate.value)
 		} else {
 			part.Omitted = true
 		}
@@ -109,14 +126,16 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 	return item, cuts, nil
 }
 
-// A part's bytes in pieces of at most pieceByteCount, in order.
-func sessionPartPieces(content []byte, pieceByteCount int) [][]byte {
-	pieces := [][]byte{}
-	for start := 0; start < len(content); start += pieceByteCount {
-		pieces = append(pieces, content[start:min(start+pieceByteCount, len(content))])
+// A part's bytes in pieces of at most pieceByteCount, in order, each a view of content, so nothing is copied (owner
+// decision 815).
+func sessionPartPieces(content BlobSource, pieceByteCount int) []BlobSource {
+	pieces := []BlobSource{}
+	size := content.Size()
+	for start := int64(0); start < size; start += int64(pieceByteCount) {
+		pieces = append(pieces, BlobSection(content, start, int64(pieceByteCount)))
 	}
 	if len(pieces) == 0 {
-		pieces = append(pieces, []byte{})
+		pieces = append(pieces, BlobOf(nil))
 	}
 	return pieces
 }

@@ -45,8 +45,12 @@ func TestSessionIngestedEntryFiledApart(t *testing.T) {
 		versions[0].Entries[0].Path != "e/0/0/1" || versions[0].Bodies[0].Path != "s/0/0/1" {
 		t.Fatalf("the ingester's stream: %d versions", len(versions))
 	}
+	entryBytes, err := sidecar.RecordStreamBytes(versions[0].Entries[0].Entry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	entry := &protocol.RecordEntry{}
-	if err := proto.Unmarshal(versions[0].Entries[0].Entry, entry); err != nil {
+	if err := proto.Unmarshal(entryBytes, entry); err != nil {
 		t.Fatal(err)
 	}
 	if !entry.GetBodyApart() || len(entry.GetSealedBody()) != 0 {

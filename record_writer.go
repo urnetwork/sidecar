@@ -30,6 +30,15 @@
 // SetBodyHold holds the log's bodies (a cap, §24.10), waits in the writer's body store for a later push, and only a
 // body ever waits.
 //
+// A session_blob's content past 1 MiB comes as a source beside its body (RecordDraft.BodyContent) and is never whole
+// here (owner decision 815): sealed from it a chunk at a time into its journal-body file (record_seal.go,
+// record_chain.go), held, where held, in its own file under bodies-sealed/, and pushed as a blob read back from its
+// file (record_batch.go). Such a draft goes to the vault alone, and one that cannot seal now is refused
+// (ErrRecordDraftUnspoolable), since the spool holds bodies whole; its caller writes it again. An agent's body streams
+// through its SHA-256, which its subkey signs at version 3 (record_agent_body.go), and a depositor's batch carries
+// such a body as a blob read back from its file, a view inside the batch, which the keeper's spool keeps a chunk at
+// a time (record_deposit.go, record_spool.go), so neither holds it whole either (owner decision 815).
+//
 // The spool's drain (MCP-M3-18) hands over taint records first and delivers at least once. This writer owns the drain:
 // a taint record goes to the handler SetSpoolHandlers installs (MCP-M3-15's ingest, which applies it to the run file
 // before any capture is sealed), and so does a capture record that is no record draft. With no handler installed
@@ -54,6 +63,7 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -72,6 +82,9 @@ const (
 var (
 	// A draft breaks a rule its header or body holds: nothing was sealed or spooled.
 	ErrRecordDraftInvalid = errors.New("record draft invalid")
+	// A draft whose body comes from a source past 1 MiB (RecordDraft.BodyContent) could not seal now: the spool holds
+	// a body whole, so nothing was spooled, and its caller tries again (owner decision 815).
+	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -112,6 +125,10 @@ type RecordDraft struct {
 	Body proto.Message
 	// The body as stored, never re-encoded: the approval family's (RECORD-M3-07).
 	StoredBody []byte
+	// session_blob's content as a source rather than in Body, whose own content stays empty: the writer builds the
+	// stored body around it, and past 1 MiB seals, journals and pushes it a chunk at a time, never whole (owner
+	// decision 815). Read during Append alone. Such a body goes to the vault alone, and is never spooled.
+	BodyContent BlobSource
 	// T's projection, nil to take RecordProjectForTeam's of the body (record_team.go), which leaves the project empty
 	// for a run in an evs repo. Held to its kind, and refused holding any field record.proto marks V:.
 	Projection proto.Message
@@ -188,11 +205,11 @@ type SidecarRecordArgs struct {
 	Log    Logger
 	// Reaches the verifiable log's witnesses (record_log_witness.go); the HTTPS client when nil.
 	Witness RecordLogWitness
-	// Sidecar.SignProvenance: with it, an entry an agent filed seals as version 2, the agent's subkey signing inside
-	// its body (record_agent_body.go). Nil seals every entry version 1; Sidecar.Record leaves it nil until
-	// AgentSubkeys.SignRecordEntries is set.
+	// Sidecar.SignProvenance: with it, an entry an agent filed seals as version 3, the agent's subkey signing its
+	// body's SHA-256 inside its body (record_agent_body.go; D-RECORD-17). Nil seals every entry version 1;
+	// Sidecar.Record leaves it nil until AgentSubkeys.SignRecordEntries is set.
 	SignProvenance RecordAgentSignFunction
-	// The bound a reader holds an agent subkey's certificate to in a version-2 entry (§5.5); nil is the format's
+	// The bound a reader holds an agent subkey's certificate to in an agent-signed entry (§5.5); nil is the format's
 	// default.
 	AgentSubkeys *SidecarAgentSubkeySettings
 }
@@ -546,8 +563,9 @@ type recordWriter struct {
 	spoolOther  func(id SpoolRecordId, record *SpoolRecord) error
 	commitHooks []func(logId Id)
 	adoptedLogs map[Id]bool
-	// keeps each committed deposit until it is consumed (record_mirror.go); nil keeps none
-	depositKeeper func(logId Id, commit *RecordStreamCommit, batch []byte) error
+	// keeps each committed deposit until it is consumed (record_mirror.go), the batch a source it reads during the
+	// call alone (owner decision 815); nil keeps none
+	depositKeeper func(logId Id, commit *RecordStreamCommit, batch BlobSource) error
 	// the other ledgers a draft's team entry is copied to (record_other_ledger.go); nil copies to none
 	ledgerCopies func(kind RecordKind, runId *Id, body []byte) []Id
 	// how long a riding entry waits for a push to carry it (DESIGN-COMPUTE §24.5); non-positive sends it as any
@@ -647,7 +665,7 @@ func (self *recordWriter) setSpoolHandlers(taint func(id SpoolRecordId, record *
 }
 
 // Installs the keeper each committed deposit goes to before its plan is acknowledged (record_mirror.go).
-func (self *recordWriter) setDepositKeeper(keeper func(logId Id, commit *RecordStreamCommit, batch []byte) error) {
+func (self *recordWriter) setDepositKeeper(keeper func(logId Id, commit *RecordStreamCommit, batch BlobSource) error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.depositKeeper = keeper
@@ -705,6 +723,12 @@ func (self *RecordDraft) check() error {
 	if (self.Body == nil) == (self.StoredBody == nil) {
 		return fmt.Errorf("%w: a body, either as a message or as stored", ErrRecordDraftInvalid)
 	}
+	if self.BodyContent != nil {
+		blob, ok := self.Body.(*protocol.SessionBlobBody)
+		if self.Kind != RecordKindSessionBlob || !ok || len(blob.GetContent()) != 0 || self.Projection != nil || self.TeamOnly || self.LogId != nil {
+			return fmt.Errorf("%w: a content source is a session_blob's alone, beside its body with no content", ErrRecordDraftInvalid)
+		}
+	}
 	if self.Projection != nil {
 		if err := RecordBodyValidate(self.Kind, self.Projection); err != nil {
 			return fmt.Errorf("%w: projection: %v", ErrRecordDraftInvalid, err)
@@ -754,6 +778,45 @@ func (self *RecordDraft) bodyBytes() ([]byte, error) {
 	return body, nil
 }
 
+// A body's bytes a writer holds whole, R-EVS-14's 1 MiB: a session_blob's stored body past it is sealed, journaled and
+// pushed from files, never whole (owner decision 815).
+const recordBodyWholeByteCount = 1024 * 1024
+
+// SessionBlobBody.content's field number (record.proto), the last by number.
+const recordSessionBlobContentField = 4
+
+// A session_blob's stored body around BodyContent, past 1 MiB a source, never whole: the body's other fields as
+// proto.Marshal writes them deterministically, then its content field, the last by number, as the same marshal would
+// write it. Within 1 MiB the bytes, read whole, as bodyBytes gives every other body (owner decision 815).
+func (self *RecordDraft) bodySource() ([]byte, BlobSource, error) {
+	blob := self.Body.(*protocol.SessionBlobBody)
+	settings := DefaultRecordBodySettings()
+	contentByteCount := self.BodyContent.Size()
+	if err := recordBodyRule(0 <= contentByteCount && contentByteCount <= int64(settings.BlobByteCount), "a session blob of %d bytes", contentByteCount); err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
+	}
+	if err := RecordBodyValidate(self.Kind, self.Body); err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrRecordDraftInvalid, err)
+	}
+	prefix, err := proto.MarshalOptions{Deterministic: true}.Marshal(blob)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: body: %v", ErrRecordDraftInvalid, err)
+	}
+	if contentByteCount == 0 {
+		return prefix, nil, nil
+	}
+	prefix = protowire.AppendTag(prefix, recordSessionBlobContentField, protowire.BytesType)
+	prefix = protowire.AppendVarint(prefix, uint64(contentByteCount))
+	if int64(len(prefix))+contentByteCount <= recordBodyWholeByteCount {
+		content, err := RecordStreamBytes(self.BodyContent)
+		if err != nil {
+			return nil, nil, err
+		}
+		return append(prefix, content...), nil, nil
+	}
+	return nil, BlobConcat(BlobOf(prefix), self.BodyContent), nil
+}
+
 // A draft as the spool keeps it until it can be sealed: its body as marshaled at capture, its capture time and the
 // run's taint then.
 type recordSpoolDraft struct {
@@ -778,6 +841,9 @@ type recordSpoolDraft struct {
 	Content []*RecordContentRef `json:"content,omitempty"`
 	// RecordDraft.Rides
 	Rides bool `json:"rides,omitempty"`
+	// a session_blob's body past 1 MiB from its source in place of Body, which is then nil: never spooled
+	// (RecordDraft.BodyContent)
+	bodySource BlobSource
 }
 
 // The draft's own content refs as a header carries them.
@@ -864,8 +930,12 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 		StoredBody:    body,
 		CaptureId:     captureId,
 	}
+	if body == nil {
+		// a session_blob's body past 1 MiB, sealed from its source (owner decision 815)
+		args.BodySource = draft.bodySource
+	}
 	if draft.AgentId != nil && self.signProvenance != nil {
-		// the agent's subkey signs inside the body (RecordEntry.version 2); an agent this daemon cannot sign for now
+		// the agent's subkey signs inside the body (RecordEntry.version 3); an agent this daemon cannot sign for now
 		// still gets its entry, version 1, since the capture matters more than the stronger attribution
 		sign := self.signProvenance
 		args.AgentSign = func(agentId Id, purpose string, message []byte) (*AgentProvenanceSignature, error) {
@@ -888,7 +958,14 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 	if err := draft.check(); err != nil {
 		return nil, err
 	}
-	body, err := draft.bodyBytes()
+	var body []byte
+	var bodySource BlobSource
+	var err error
+	if draft.BodyContent != nil {
+		body, bodySource, err = draft.bodySource()
+	} else {
+		body, err = draft.bodyBytes()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -912,6 +989,7 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 		GrantId:     bytes.Clone(draft.GrantId),
 		TimeMillis:  timeMillis,
 		Body:        body,
+		bodySource:  bodySource,
 	}
 	if draft.RunId != nil {
 		spoolDraft.Tainted = self.runs.RunTainted(*draft.RunId)
@@ -978,7 +1056,8 @@ type recordSealedOpening struct {
 	ref    *RecordEntryRef
 	signed []byte
 	salt   []byte
-	// a version-2 entry's sealed plaintext, which its commitment covers in place of the kind's body; nil for version 1
+	// an agent-signed entry's sealed plaintext, which its commitment covers in place of the kind's body; nil for
+	// version 1
 	committed []byte
 	// RecordEntry.version as sealed, which a copy's Opening states
 	version uint32
@@ -1035,6 +1114,10 @@ func (self *recordWriter) backlogged() bool {
 // Spools draft unsealed, durable when this returns nil, counting gapCode against its run when one is given. A spool
 // that refuses it, full or with no key, drops it, and the run's coverage names spool_drop.
 func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([]*RecordEntryRef, error) {
+	if draft.bodySource != nil {
+		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
+		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())
+	}
 	if self.spool == nil {
 		self.countGap(draft.RunId, RecordCoverageGapSpoolDrop)
 		return nil, fmt.Errorf("record: no spool takes a draft that cannot seal now")
@@ -1222,6 +1305,22 @@ func (self *recordWriter) load() error {
 	plans, err := self.readPlans()
 	if err != nil {
 		return err
+	}
+	// an ingested entry's file no plan names is a kill's leftover (record_slot.go)
+	named := map[string]bool{}
+	for _, plan := range plans {
+		for _, planEntry := range plan.Entries {
+			if planEntry.Ingested != nil && planEntry.Ingested.EntryFile != "" {
+				named[planEntry.Ingested.EntryFile] = true
+			}
+		}
+	}
+	if err := self.removeIngestedEntries(recordIngestedDirectory+"/", named); err != nil {
+		self.log.Warningf("[record]kept a leftover ingested entry's file: %s", err)
+	}
+	// so is a held body's file whose document is gone (record_batch.go)
+	if err := self.removeUnheldBodyFiles(); err != nil {
+		self.log.Warningf("[record]kept a leftover held body's file: %s", err)
 	}
 	logIds, err := self.chain.PendingLogIds()
 	if err != nil {

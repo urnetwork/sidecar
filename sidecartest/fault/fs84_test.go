@@ -183,7 +183,7 @@ func (self *authorWorld) seal(ctx context.Context, forger *dirForger, stream *di
 		AuthPin:         pin,
 		SlotRows:        []*sidecar.RecordSlotRow{sealed.SlotRow(0)},
 	}
-	push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sealed.EntryBytes(&push.SlotId, 0)}}
+	push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, 0))}}
 	_, err = self.streams.For(stream.sidecarId).Append(ctx, self.directoryId, push)
 	return err
 }

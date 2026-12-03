@@ -36,7 +36,7 @@ Never re-open an owner decision. If a decision causes a real technical problem, 
 
 - `<root>` is the user-content root, ur.network (owner decision 13). `<net>` is the network's opaque immutable label (14), or the opt-in alias where the user chose one. `<blabel>` is a burner's generated word-number label, so a burner address is `<name>@<blabel>.<net>.<root>` (32). Burners use a wildcard MX `*.<net>.<root> MX 10 mx.<net>.<root>`, DANE TLSA at `_25._tcp.mx.<net>.<root>`, and SNI `mx.<net>.<root>`.
 - A wildcard owner name carries no CNAME (RFC 1034 §3.6.2, RFC 2181 §10.1). Wildcard A and AAAA records (the shared lb addresses) sit beside the wildcard MX.
-- Platform and service names live on bringyour.com (16). ur.io is the web. recURd runs at ur.io/recurd (15), and recurd.dev redirects to ur.io/bot (844).
+- Platform and service names live on bringyour.com (16). ur.io is the web. recURd runs at ur.io/recurd, and recurd.dev redirects there (15).
 - The bridge overlay is a random IPv4 /16 per network, drawn from 100.64.0.0/10 by default (28).
 
 ## 4. Editing rules

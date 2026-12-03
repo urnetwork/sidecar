@@ -163,6 +163,10 @@ func (self *mailConfigTestStore) Read(ctx context.Context, path string, maxByteC
 	return bytes.Clone(newest.content), newest.version, nil
 }
 
+func (self *mailConfigTestStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
+}
+
 func (self *mailConfigTestStore) List(ctx context.Context, directory string) ([]string, error) {
 	self.repo.stateLock.Lock()
 	defer self.repo.stateLock.Unlock()
@@ -222,9 +226,17 @@ func (self *mailConfigTestStore) Write(ctx context.Context, writes []*mailStoreW
 		if 0 < len(conflicts) {
 			return nil, &MailStoreConflictError{Paths: conflicts}
 		}
+		contents := make([][]byte, len(writes))
+		for i, write := range writes {
+			content, err := mailTestWriteContent(write)
+			if err != nil {
+				return nil, err
+			}
+			contents[i] = content
+		}
 		versions := []uint64{}
-		for _, write := range writes {
-			versions = append(versions, self.repo.commitWithLock(write.Path, self.sidecarId, write.Content, 0))
+		for i, write := range writes {
+			versions = append(versions, self.repo.commitWithLock(write.Path, self.sidecarId, contents[i], 0))
 		}
 		if err := self.repo.loseAnswer; err != nil {
 			self.repo.loseAnswer = nil

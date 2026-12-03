@@ -19,16 +19,23 @@
 //	         window reads LfsPruneWindow, which keeps content
 //	write    `ur evs lfs window <days>` writes it, 7 to LfsWindowMaxDays (365), as the store's reserved writer at
 //	         versioning 0
+//	read     a version is read into a blob, past its budget in the sealed store (blob.go), and decoded from it field
+//	         by field, an unknown field's bytes skipped as they are read: nothing bounds the file, which any writer of
+//	         ur/lfs may put before a reader judges its signer, so none is held whole in RAM (owner decision 815)
 //
 // Desktop legs only. Package-level functions are safe for concurrent use.
 
 package sidecar
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -52,28 +59,58 @@ func EncodeEvsLfsSettings(windowDays uint32) []byte {
 // An EvsLfsSettings body's window_days: unknown fields skipped, as any proto reader does; bytes that do not parse are
 // an error, which a prune reads as the default window.
 func DecodeEvsLfsSettings(body []byte) (uint32, error) {
+	return decodeEvsLfsSettingsFrom(bytes.NewReader(body))
+}
+
+// DecodeEvsLfsSettings over a reader, a field at a time: an unknown field's bytes, and a group's fields to its end,
+// are skipped as they are read, never held (the file header's read row).
+func decodeEvsLfsSettingsFrom(body io.Reader) (uint32, error) {
+	reader := bufio.NewReader(body)
 	windowDays := uint32(0)
-	for rest := body; 0 < len(rest); {
-		number, wireType, n := protowire.ConsumeTag(rest)
-		if n < 0 {
+	// the field numbers of the groups being skipped, innermost last
+	groups := []protowire.Number{}
+	for {
+		tag, err := binary.ReadUvarint(reader)
+		if errors.Is(err, io.EOF) && len(groups) == 0 {
+			return windowDays, nil
+		}
+		number, wireType := protowire.DecodeTag(tag)
+		if err != nil || number < protowire.MinValidNumber {
 			return 0, fmt.Errorf("%w: a git-lfs settings file's tag", ErrEvsPushInvalid)
 		}
-		rest = rest[n:]
-		if number == 1 && wireType == protowire.VarintType {
-			value, n := protowire.ConsumeVarint(rest)
-			if n < 0 || uint64(^uint32(0)) < value {
+		switch {
+		case len(groups) == 0 && number == 1 && wireType == protowire.VarintType:
+			value, err := binary.ReadUvarint(reader)
+			if err != nil || uint64(^uint32(0)) < value {
 				return 0, fmt.Errorf("%w: a git-lfs settings file's window_days", ErrEvsPushInvalid)
 			}
-			windowDays, rest = uint32(value), rest[n:]
-			continue
+			windowDays = uint32(value)
+		case wireType == protowire.VarintType:
+			_, err = binary.ReadUvarint(reader)
+		case wireType == protowire.Fixed32Type:
+			_, err = reader.Discard(4)
+		case wireType == protowire.Fixed64Type:
+			_, err = reader.Discard(8)
+		case wireType == protowire.BytesType:
+			var length uint64
+			if length, err = binary.ReadUvarint(reader); err == nil {
+				if math.MaxInt64 < length {
+					err = io.ErrUnexpectedEOF
+				} else {
+					_, err = io.CopyN(io.Discard, reader, int64(length))
+				}
+			}
+		case wireType == protowire.StartGroupType:
+			groups = append(groups, number)
+		case wireType == protowire.EndGroupType && 0 < len(groups) && groups[len(groups)-1] == number:
+			groups = groups[:len(groups)-1]
+		default:
+			err = io.ErrUnexpectedEOF
 		}
-		n = protowire.ConsumeFieldValue(number, wireType, rest)
-		if n < 0 {
+		if err != nil {
 			return 0, fmt.Errorf("%w: a git-lfs settings file's field %d", ErrEvsPushInvalid, number)
 		}
-		rest = rest[n:]
 	}
-	return windowDays, nil
 }
 
 // N for window_days: see the file header.
@@ -93,7 +130,12 @@ func EvsLfsWindow(windowDays uint32, settings *EvsSettings) time.Duration {
 // version an admin signed stands, found by the path's history (QD-258); a removal, the path's creation or History's
 // bound reached first reads the default, which keeps content.
 func (self *EvsLfsStore) Window(ctx context.Context, isAdmin func(signerId Id, signedAt time.Time) bool, alarm func(err error)) (time.Duration, error) {
-	body := &bytes.Buffer{}
+	// the version's bytes in a blob, in memory within its budget and past it in the sealed store (the file header's
+	// read row)
+	body := NewBlobWriter(self.repo.client.args.Store, nil)
+	defer func() {
+		body.Abort()
+	}()
 	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Fresh: true}, body)
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
@@ -103,7 +145,8 @@ func (self *EvsLfsStore) Window(ctx context.Context, isAdmin func(signerId Id, s
 	}
 	if isAdmin != nil && !isAdmin(info.SignerSidecarId, info.Time) {
 		evsLfsAlarmUnsigned(alarm, info.Version)
-		body.Reset()
+		body.Abort()
+		body = NewBlobWriter(self.repo.client.args.Store, nil)
 		found, err := self.readAdminSettings(ctx, info.Version, isAdmin, alarm, body)
 		if err != nil {
 			return 0, err
@@ -112,7 +155,14 @@ func (self *EvsLfsStore) Window(ctx context.Context, isAdmin func(signerId Id, s
 			return self.settings.LfsPruneWindow, nil
 		}
 	}
-	windowDays, err := DecodeEvsLfsSettings(body.Bytes())
+	content, err := body.Blob()
+	if err != nil {
+		return 0, err
+	}
+	defer content.Close()
+	reader := content.Reader()
+	defer reader.Close()
+	windowDays, err := decodeEvsLfsSettingsFrom(reader)
 	if err != nil {
 		if alarm != nil {
 			alarm(err)
@@ -124,7 +174,7 @@ func (self *EvsLfsStore) Window(ctx context.Context, isAdmin func(signerId Id, s
 
 // Reads into body the newest settings version below below that a repo admin signed by isAdmin, each newer one no admin
 // signed alarming: false when a removal, the path's creation or History's bound comes first.
-func (self *EvsLfsStore) readAdminSettings(ctx context.Context, below uint64, isAdmin func(signerId Id, signedAt time.Time) bool, alarm func(err error), body *bytes.Buffer) (bool, error) {
+func (self *EvsLfsStore) readAdminSettings(ctx context.Context, below uint64, isAdmin func(signerId Id, signedAt time.Time) bool, alarm func(err error), body io.Writer) (bool, error) {
 	history, err := self.repo.History(ctx, &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Fresh: true})
 	if err != nil {
 		return false, err

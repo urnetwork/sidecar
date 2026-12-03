@@ -121,6 +121,19 @@ type DirectoryStreamVersions struct {
 	ByteCount int64
 }
 
+// Closes its versions' entries, blobs the read gave, as its reader does once the copy keeps them (record_seam.go's
+// file header). Safe on nil and to call again.
+func (self *DirectoryStreamVersions) Close() {
+	if self == nil {
+		return
+	}
+	for _, version := range self.Versions {
+		if version != nil {
+			CloseRecordStreamVersions([]*RecordStreamVersion{version.Version})
+		}
+	}
+}
+
 // One file of the cards ref as a statement left it.
 type DirectoryCardFile struct {
 	// q/<h>/<tgt>/<rid> at M6 (directory_format.go); d/ and r/ from format 2.
@@ -374,22 +387,34 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 		if err != nil {
 			return err
 		}
-		for _, result := range results {
-			if result == nil {
-				continue
-			}
-			if 0 < result.Behind {
-				if err := self.pageStreamLog(ctx, cards, directoryId, result.WriterSidecarId); err != nil {
+		err = func() error {
+			// each result's entries closed once the store keeps them
+			defer func() {
+				for _, result := range results {
+					result.Close()
+				}
+			}()
+			for _, result := range results {
+				if result == nil {
+					continue
+				}
+				if 0 < result.Behind {
+					if err := self.pageStreamLog(ctx, cards, directoryId, result.WriterSidecarId); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := self.store.AppendStream(result.WriterSidecarId, result.Versions); err != nil {
 					return err
 				}
-				continue
+				if result.More {
+					reads = append(reads, &DirectoryStreamRead{WriterSidecarId: result.WriterSidecarId, PinVersion: self.store.State().StreamVersions[result.WriterSidecarId]})
+				}
 			}
-			if err := self.store.AppendStream(result.WriterSidecarId, result.Versions); err != nil {
-				return err
-			}
-			if result.More {
-				reads = append(reads, &DirectoryStreamRead{WriterSidecarId: result.WriterSidecarId, PinVersion: self.store.State().StreamVersions[result.WriterSidecarId]})
-			}
+			return nil
+		}()
+		if err != nil {
+			return err
 		}
 	}
 
@@ -409,7 +434,9 @@ func (self *DirectoryClient) pageStreamLog(ctx context.Context, cards DirectoryC
 		if err != nil {
 			return err
 		}
-		if err := self.store.AppendStream(writerSidecarId, page.Versions); err != nil {
+		err = self.store.AppendStream(writerSidecarId, page.Versions)
+		page.Close()
+		if err != nil {
 			return err
 		}
 		reached := self.store.State().StreamVersions[writerSidecarId]
@@ -483,7 +510,7 @@ func (self *directoryStreams) ReadSlot(ctx context.Context, repoId Id, slotId Id
 }
 
 // None: the directory holds no body filed apart, DESIGN-COMPUTE §24.5's kinds being the vault's alone.
-func (self *directoryStreams) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) ([]byte, error) {
+func (self *directoryStreams) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) (*Blob, error) {
 	return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
 }
 
@@ -498,8 +525,8 @@ func (self *directoryStreams) DepositRefs(ctx context.Context, repoId Id) ([]*Re
 }
 
 // None.
-func (self *directoryStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id) ([]*RecordStreamDepositVersion, error) {
-	return []*RecordStreamDepositVersion{}, nil
+func (self *directoryStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
+	return nil
 }
 
 // Refuses.

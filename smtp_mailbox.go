@@ -17,6 +17,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 )
 
 // No such entry. A caller that lists and then reads may meet it when another host removed the entry
@@ -26,13 +27,46 @@ var ErrSmtpMailboxNotFound = errors.New("smtp mailbox entry not found")
 // One o/<h>/<effect_key> entry as MAIL stored it (plan-SMTP-wire-gaps#4): u32be(length) ‖ Signed ‖
 // message bytes, taken apart and not verified. The reader checks the Signed's signature against an
 // admitted device of the member, and that its body names this effect key and the message's hash,
-// before it trusts anything here (SMTP-M9-09).
+// before it trusts anything here (SMTP-M9-09). The reader closes it once done with its message.
 type SmtpOutboxFile struct {
 	EffectKey []byte
 	// The bridge.Signed bytes, SIGNED_SMTP_OUTBOX over SmtpOutboxEntry, as written.
 	Signed []byte
-	// The RFC 5322 bytes after the Signed.
-	Message []byte
+	// The RFC 5322 bytes after the Signed, read at offsets: MAIL's mailbox hands a view of the blob it read
+	// the entry into, at most a budget of it in memory and the rest in the sealed store, never the message
+	// whole (R-EVS-14, owner decision 815); a fake's, a bytes.Reader.
+	Message BlobSource
+	// The entry's version where MAIL's mailbox read it, which its removal is held to; 0 for a fake's.
+	version uint64
+	// Gives back what holds Message, nil for a fake's.
+	release func()
+}
+
+// Gives back what holds the message: the blob MAIL's mailbox read the entry into. Safe to call again, and
+// a no-op for a fake's file.
+func (self *SmtpOutboxFile) Close() {
+	if self == nil || self.release == nil {
+		return
+	}
+	release := self.release
+	self.release = nil
+	release()
+}
+
+// The message whole in memory, for a caller that holds it whole anyway: a test, or a check of a fake's
+// entry. A sender reads Message at offsets instead.
+func (self *SmtpOutboxFile) MessageBytes() ([]byte, error) {
+	if self == nil || self.Message == nil {
+		return nil, nil
+	}
+	message := make([]byte, self.Message.Size())
+	if read, err := self.Message.ReadAt(message, 0); read != len(message) {
+		if err == nil || errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	return message, nil
 }
 
 // A member's mailbox, as the sender reaches it. Safe for concurrent use. A method fails with the

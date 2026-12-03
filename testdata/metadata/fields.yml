@@ -100,6 +100,7 @@ roots:
   EvsEntryVersion: "evs folds entry versions into idx/ (§11.7, §11.8)"
   EvsPathMap: "evs stores and serves pmap/ parts (§11.6)"
   EvsReseed: "evs applies it at a re-seed (§19.10)"
+  EvsMoved: "evs keeps it at reseed/<repo>/<ref>, a merged repo's boundary, and serves it with the head (§11.13.1; owner decision 816)"
   EvsDropHistory: "evs reads a DROP push's payload (format 2; §11.7, §11.13)"
   EvsUploadReceipt: "evs MACs it and reads it back with the push (§11.13)"
   EvsPlace: "evs assigns it in the batch (§11.8)"
@@ -470,6 +471,12 @@ fields:
   EvsReseed.version: evs-12
   EvsReseed.chain: evs-12
   EvsReseed.incident_id: evs-12
+  EvsMoved.repo_id: evs-29
+  EvsMoved.ref_id: evs-29
+  EvsMoved.version: evs-29
+  EvsMoved.chain: evs-29
+  EvsMoved.migration_id: evs-29
+  EvsMoved.source_genesis_sha256: evs-29
   EvsDropHistory.drop_id: evs-12
   EvsDropHistory.action: evs-12
   EvsDropHistory.cancels_drop_id: evs-12

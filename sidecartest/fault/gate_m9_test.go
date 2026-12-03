@@ -99,8 +99,8 @@ func TestGateM9NamesEachRowsTestsWhereTheyRun(t *testing.T) {
 	for _, testCase := range catalog.GateCases(gateM9OutGate) {
 		cases = append(cases, testCase.String())
 	}
-	if !slices.Equal(cases, []string{"FS-31", "FS-42's m9", "FS-123"}) {
-		t.Errorf("M9's exit holds %v, §23.6's M9 row FS-31, FS-123 and FS-42's M9 step", cases)
+	if !slices.Equal(cases, []string{"FS-31", "FS-42's m9", "FS-123", "FS-137's send", "FS-137's deposit", "FS-148's send"}) {
+		t.Errorf("M9's exit holds %v, §23.6's M9 row FS-31, FS-123, FS-42's M9 step and owner decision 816's cases", cases)
 	}
 }
 

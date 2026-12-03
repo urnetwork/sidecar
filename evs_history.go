@@ -327,10 +327,13 @@ func (self *EvsRepo) markWrittenOver(ctx context.Context, history *EvsHistory, s
 // that does not read or open, which this display does not alarm on, or a list holding an id of another width, which
 // is no list (QD-833).
 func (self *EvsRepo) writtenOverOf(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, statement *EvsVerifiedStatement) map[Id]bool {
-	payload, err := self.pushContent(ctx, head, statement)
+	// its sealed metadata alone: a push in parts' changes stay on disk, never walked (owner decision 815)
+	content, err := self.pushContentWalked(ctx, head, statement)
 	if err != nil {
 		return nil
 	}
+	defer content.Close()
+	payload := content.Payload
 	manifest, err := keys.manifest(ctx, statement.Statement.Push.GetGeneration())
 	if err != nil {
 		return nil

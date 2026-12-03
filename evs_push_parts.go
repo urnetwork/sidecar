@@ -2,7 +2,8 @@
 
 // A push in parts (§11.8's parts, lease and seal rows; D-EVS-20): past 1 MiB or 1,024 entry writes the statement
 // signs part_count, parts_sha256 and changes_root, each part posts to .../push/<P>/<k> with the receipts of the
-// segments its entry versions name, at most PartConcurrency at once, and the seal posts the statement with the
+// segments its entry versions name, its body streamed from the blob its builder put it in with its exact length
+// (owner decision 815), at most PartConcurrency at once, and the seal posts the statement with the
 // parts' places, in part order, and the push's slot bodies, which no part carries (QD-819), the same bytes on every
 // try, which evs answers as a one-part push. Git mode first takes the seal lease, after
 // its segments and before its parts, so no other push lands on its tip meanwhile; an expired lease costs only a
@@ -21,11 +22,16 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"sync"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -125,24 +131,28 @@ func (self *EvsRepo) renewLease(ctx context.Context, attempt *evsPushAttempt) er
 	return nil
 }
 
-// POST .../push/<P>/<k> for part index (k = index + 1), retried as a push is.
+// POST .../push/<P>/<k> for part index (k = index + 1), retried as a push is. Its body, an EvsPartRequest, streams:
+// the statement, receipts and staged bytes encoded, then the part's field read from its blob (owner decision 815), the
+// part's field last, which a protobuf reader takes in any order. Content-Length is the exact count, every attempt
+// sends the same bytes from the first, and a part that fails to read ends the post after that attempt.
 func (self *EvsRepo) postPart(ctx context.Context, attempt *evsPushAttempt, index int) (*protocol.EvsPlace, error) {
 	if err := self.renewLease(ctx, attempt); err != nil {
 		return nil, err
 	}
+	body, err := evsPartRequestBody(attempt.built.Statement.Bytes, attempt.built.PartSource(index), attempt.partReceipts[index], attempt.partStaged[index])
+	if err != nil {
+		return nil, err
+	}
 	call := &evsCall{
-		route:  "POST /evs/v1/repos/{repo_id}/push/{push_id}/{part}",
-		method: http.MethodPost,
-		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/push/" + evsUrlId(attempt.pushId) + "/" + strconv.Itoa(index+1),
-		repoId: self.repoId,
-		role:   attempt.scope,
-		body: &protocol.EvsPartRequest{
-			Statement: attempt.built.Statement.Bytes, Part: attempt.built.Parts[index], Receipts: attempt.partReceipts[index],
-			Staged: attempt.partStaged[index],
-		},
+		route:   "POST /evs/v1/repos/{repo_id}/push/{push_id}/{part}",
+		method:  http.MethodPost,
+		path:    "/evs/v1/repos/" + evsUrlId(self.repoId) + "/push/" + evsUrlId(attempt.pushId) + "/" + strconv.Itoa(index+1),
+		repoId:  self.repoId,
+		role:    attempt.scope,
+		rawBody: body,
 	}
 	reply := &protocol.EvsPushReply{}
-	err := self.client.retryRefusingNothing(ctx, func() error {
+	err = self.client.retryRefusingNothing(ctx, func() error {
 		reply = &protocol.EvsPushReply{}
 		return self.client.http.callMessage(ctx, call, reply)
 	})
@@ -150,6 +160,36 @@ func (self *EvsRepo) postPart(ctx context.Context, attempt *evsPushAttempt, inde
 		return nil, err
 	}
 	return reply.GetPlace(), nil
+}
+
+// An EvsPartRequest's bytes as a raw body: its statement, receipts and staged bytes encoded, and then part's field,
+// field 2, its tag and length before part's bytes, which each opening reads from part's first byte.
+func evsPartRequestBody(statement []byte, part BlobSource, receipts []*protocol.EvsUploadReceipt, staged []byte) (*evsRawBody, error) {
+	fields, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EvsPartRequest{Statement: statement, Receipts: receipts, Staged: staged})
+	if err != nil {
+		return nil, fmt.Errorf("evs: a part request: %w", err)
+	}
+	partNumber := (&protocol.EvsPartRequest{}).ProtoReflect().Descriptor().Fields().ByName("part").Number()
+	fields = protowire.AppendTag(fields, partNumber, protowire.BytesType)
+	fields = protowire.AppendVarint(fields, uint64(part.Size()))
+	return &evsRawBody{
+		byteCount: int64(len(fields)) + part.Size(), contentType: evsHttpContentType,
+		open: func() (io.ReadCloser, error) {
+			partReader := NewBlobReader(part)
+			return &evsMultiReadCloser{Reader: io.MultiReader(bytes.NewReader(fields), partReader), closer: partReader}, nil
+		},
+	}, nil
+}
+
+// A reader of several, closing the one that holds a buffer.
+type evsMultiReadCloser struct {
+	io.Reader
+	closer io.Closer
+}
+
+// Closes what holds a buffer.
+func (self *evsMultiReadCloser) Close() error {
+	return self.closer.Close()
 }
 
 // POST .../push/<P>/lease {ref_id, base_version, ms}: the seal lease of a git-mode push, retried while another push's

@@ -168,7 +168,7 @@ func TestReadStreamEndsAFailedReplyWithAnErrorFrame(t *testing.T) {
 
 	stream, recorder = newStream()
 	stream.frame(&protocol.EvsReadFrame{Head: &protocol.EvsHeadSummary{Version: 3}})
-	if stream.object(engine.settings, protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT, make([]byte, 32), 0, 0, &readTestFailingReader{}) {
+	if stream.object(engine.settings, protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT, make([]byte, 32), 0, 0, &readTestFailingReader{}, -1) {
 		t.Fatal("a failed object read answered")
 	}
 	requireErrorFrame("a failed store read", recorder)
@@ -185,6 +185,77 @@ type readTestFailingReader struct{}
 
 func (self *readTestFailingReader) Read(buffer []byte) (int, error) {
 	return 0, errors.New("the store's body failed")
+}
+
+// A reader of an object's bytes that notes the largest buffer it is handed: the frame buffer object made for it.
+type readTestBufferProbe struct {
+	reader  *bytes.Reader
+	largest int
+}
+
+func (self *readTestBufferProbe) Read(buffer []byte) (int, error) {
+	self.largest = max(self.largest, len(buffer))
+	return self.reader.Read(buffer)
+}
+
+// An object of a known length frames through a buffer its own size, never ReadFrameByteCount's, which each object took
+// before (owner decision 815): 64 slots of 100 bytes are each read into 100 bytes, an empty one into 1 and still
+// answer their one frame each, and only an object of unknown length, or one past the frame, takes the whole 1 MiB.
+// Every object reads back as it went.
+func TestReadStreamFramesAnObjectInABufferItsSize(t *testing.T) {
+	engine := &EvsEngine{
+		log: &capturingLogger{lines: &[]string{}}, settings: DefaultEvsSettings(),
+		metrics: newEvsMetrics(sidecartest.NewFakeMetrics(sidecartest.DefaultFakeMetricsSettings())),
+	}
+	recorder := httptest.NewRecorder()
+	request := &EvsRequest{engine: engine, Writer: recorder, RepoId: testId("small objects repo"), refIds: []sidecar.Id{testId("small objects ref")}}
+	stream := &readStream{request: request}
+	frameByteCount := engine.settings.ReadFrameByteCount
+	slot := bytes.Repeat([]byte{0x5a}, 100)
+	large := bytes.Repeat([]byte{0xa5}, frameByteCount+100)
+	// an object's bytes, the length object is told, and the buffer it is read into
+	type testObject struct {
+		body   []byte
+		length int64
+		buffer int
+	}
+	objects := []testObject{}
+	for range 64 {
+		objects = append(objects, testObject{body: slot, length: int64(len(slot)), buffer: len(slot)})
+	}
+	objects = append(objects,
+		testObject{body: nil, length: 0, buffer: 1},
+		testObject{body: slot, length: -1, buffer: frameByteCount},
+		testObject{body: large, length: int64(len(large)), buffer: frameByteCount},
+	)
+	for number, object := range objects {
+		probe := &readTestBufferProbe{reader: bytes.NewReader(object.body)}
+		if !stream.object(engine.settings, protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, []byte("slot"), uint64(number), 0, probe, object.length) {
+			t.Fatalf("object %d did not stream", number)
+		}
+		if probe.largest != object.buffer {
+			t.Errorf("object %d of %d bytes, its length %d, read into a buffer of %d bytes, not %d", number, len(object.body),
+				object.length, probe.largest, object.buffer)
+		}
+	}
+	// each object its frames' bodies in order, an empty one's one frame with none
+	got := map[uint64][]byte{}
+	frames := readRawFrames(t, recorder.Body.Bytes())
+	for _, frame := range frames {
+		object := frame.GetObject()
+		if object == nil {
+			t.Fatalf("a frame that is no object's: %v", frame)
+		}
+		got[object.GetNumber()] = append(got[object.GetNumber()], object.GetBody()...)
+	}
+	for number, object := range objects {
+		if !bytes.Equal(got[uint64(number)], object.body) {
+			t.Errorf("object %d read back as %d bytes, not %d", number, len(got[uint64(number)]), len(object.body))
+		}
+	}
+	if want := len(objects) + 1; len(frames) != want {
+		t.Errorf("%d frames, not %d: each object one, the one past a frame two", len(frames), want)
+	}
 }
 
 // A directory removed and created again in the window lists only its new life: no table stands, and its deltas are

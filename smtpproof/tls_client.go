@@ -869,6 +869,27 @@ func (self *tlsClient) sealApplication(content []byte) (*tlsSealedRecord, error)
 	return &tlsSealedRecord{seq: seq, raw: raw}, nil
 }
 
+// Reserves count client sequence numbers for records sealed later at them (sealApplicationAt), the first
+// of them returned: the next record sealApplication seals comes after them.
+func (self *tlsClient) reserveApplication(count uint64) uint64 {
+	first := self.clientCipher.seq
+	self.clientCipher.seq += count
+	return first
+}
+
+// sealApplication at a sequence number reserveApplication reserved, which the caller seals once, in order
+// among those it reserved, before writing it.
+func (self *tlsClient) sealApplicationAt(seq uint64, content []byte) (*tlsSealedRecord, error) {
+	if self.settings.recordContentMaxByteCount < len(content) {
+		return nil, errors.New("record content too long")
+	}
+	raw, err := self.clientCipher.sealAt(seq, tlsRecordApplicationData, content)
+	if err != nil {
+		return nil, err
+	}
+	return &tlsSealedRecord{seq: seq, raw: raw}, nil
+}
+
 // Sends a sealed record, which holds no state here beyond its bytes.
 func (self *tlsClient) writeSealed(record *tlsSealedRecord) error {
 	return self.writeAll(record.raw)

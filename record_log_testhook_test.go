@@ -19,6 +19,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -170,7 +171,8 @@ func TestRecordLogKeyReachesTheHookAndNoPush(t *testing.T) {
 	defer admin.tap.stateLock.Unlock()
 	for _, push := range admin.tap.pushes {
 		for _, entry := range push.Entries {
-			if bytes.Contains(entry.Entry, seed) {
+			entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
+			if err != nil || bytes.Contains(entryBytes, seed) {
 				t.Fatalf("an entry holds the log key")
 			}
 		}

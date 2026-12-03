@@ -109,7 +109,7 @@ func TestRecordEvsOwnStreamRecoveryVerifiesTheFreshRefAndWholeLog(t *testing.T) 
 			t.Fatal(err)
 		}
 		push := recordEvsWorldPush(world, writerId, path)
-		push.Entries[0].Entry = newest.EntryBytes(&push.SlotId, 0)
+		push.Entries[0].Entry = sidecar.BlobOf(newest.EntryBytes(&push.SlotId, 0))
 		push.SlotRows[0] = newest.SlotRow(0)
 		if _, err := world.For(writerId).Append(ctx, repoId, push); err != nil {
 			t.Fatal(err)

@@ -19,8 +19,10 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"encoding"
 	"fmt"
 	"hash"
+	"io"
 	"slices"
 	"time"
 
@@ -28,7 +30,7 @@ import (
 )
 
 // path_map_sha256 over a map's parts as they are read or built, one part at a time in part order, so neither the copy
-// nor a mapper holds more than one part to hash a map.
+// nor a mapper holds more than one part to hash a map, and a reader that streams each part (AddFrom) holds none.
 type EvsPathMapHasher struct {
 	hash      hash.Hash
 	partCount int
@@ -43,6 +45,23 @@ func NewEvsPathMapHasher() *EvsPathMapHasher {
 func (self *EvsPathMapHasher) Add(partBytes []byte) {
 	self.hash.Write(partBytes)
 	self.partCount += 1
+}
+
+// Adds the next part's signed bytes as they stream from part, so no part is held whole to hash it (owner decision
+// 815). A part that fails to read adds nothing: the hash stands as it was before it.
+func (self *EvsPathMapHasher) AddFrom(part io.Reader) error {
+	state, err := self.hash.(encoding.BinaryMarshaler).MarshalBinary()
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(self.hash, part); err != nil {
+		if restoreErr := self.hash.(encoding.BinaryUnmarshaler).UnmarshalBinary(state); restoreErr != nil {
+			return restoreErr
+		}
+		return err
+	}
+	self.partCount += 1
+	return nil
 }
 
 // How many parts it holds.

@@ -483,10 +483,17 @@ func (self *SessionJournal) writeBlobs(state *sessionJournalRun, run *SessionRun
 	}
 	blobIds := [][]byte{}
 	for index, piece := range pieces {
+		// the piece beside its body, a view of the part, itself a view of the item's string, so the writer builds,
+		// signs, seals and pushes one past 1 MiB a chunk at a time and nothing here copies it (owner decision 815)
 		refs, err := self.record.Writer().Append(&RecordDraft{
 			Kind: RecordKindSessionBlob, Source: source, RunId: &run.RunId, AgentId: run.AgentId, Rides: true,
-			Body: &protocol.SessionBlobBody{PartSha256: partSha256[:], Index: uint32(index), Count: uint32(len(pieces)), Content: piece},
+			Body:        &protocol.SessionBlobBody{PartSha256: partSha256[:], Index: uint32(index), Count: uint32(len(pieces))},
+			BodyContent: piece,
 		})
+		if errors.Is(err, ErrRecordDraftUnspoolable) {
+			// a piece that could not seal now goes as a spooled one does: it cannot be named, and the node waits
+			return nil, fmt.Errorf("%w: %s", ErrSessionJournalSpooled, cut.part.GetPointer())
+		}
 		if err != nil {
 			return nil, err
 		}

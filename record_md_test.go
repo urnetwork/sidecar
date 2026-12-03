@@ -1448,7 +1448,7 @@ func TestRecordMdExportClaimsHold(t *testing.T) {
 			t.Errorf("unmapped does not leave out %s: %q", name, left)
 		}
 	}
-	recordMdRequire(t, "section 9's unmapped row", unmapped, "`otel`'s `recurd.*` attributes are the same set")
+	recordMdRequire(t, "section 9's unmapped row", unmapped, "`otel`'s `sidecar.*` attributes are the same set")
 	recordMdRequire(t, "section 9's confirm row", doc.row(t, "9", "confirm"), "--bodies, --format ocsf and --format otel, which carry body data, and --follow")
 	tests := doc.section(t, "20")
 	recordMdForbid(t, "section 20", tests, "no IP appears in any format", "a line verifies from itself")

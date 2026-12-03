@@ -10,7 +10,7 @@
         "locale": "en",
         "summary": "On this device: the model runs here, and no server takes part in a call.",
         "exposed": [
-          "Your conversation's history, kept in EVS so your devices can continue it. URnetwork's storage holds it encrypted, and sees its sizes and when it is written and read, so it can tell when this device is in a conversation and roughly how much is said, never what.",
+          "Your conversation's history, kept in EVS so your devices can continue it. On Pro and Team URnetwork's storage holds it encrypted, and sees its sizes and when it is written and read, so it can tell when this device is in a conversation and roughly how much is said, never what. On Community it stays on your own devices, and URnetwork's relays see only the sizes and times of what passes between them; where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's storage would.",
           "What the agent's tools send out: a web search, which has its own disclosure, a page fetch or a calendar call.",
           "URnetwork's api, which serves the model file, sees the download and the address it came from, but no account.",
           "Anyone who can use this device unlocked."
@@ -131,6 +131,7 @@
           "Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run's writes after it read mail, a page or another outside source wait until you release them before its root tools see them.",
           "Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH's port 22; an exit of your own network carries the rest.",
           "If it is your network's mail indexer, it is no device of yours: it holds each member's incoming mail, in plaintext as it arrives, whether or not they granted it anything, and every mailbox a member grants it, which Hippius, or the machine's holder by a physical attack, could read. It then runs no agents and admits no login. If it was set up over SSH, your device cannot check what the setup installed and relies on the word of the Owner or Admin whose device did, whom your mail settings name. In a Team it starts taking mail a day after every member is told.",
+          "On Community, if it is your network's store indexer, your network's storage lives on Hippius's volume beside it, not on your own devices: encrypted, so Hippius and the machine's holder see its sizes and timing, never its contents; your devices catch a volume rolled back, and a volume neither moved nor kept once the enclave stops is lost, and your storage with it. It then receives your network's mail. Otherwise it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and on Community takes no mail.",
           "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
           "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
           "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
@@ -164,6 +165,7 @@
           "Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run's writes after it read mail, a page or another outside source wait until you release them before its root tools see them.",
           "Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH's port 22; an exit of your own network carries the rest.",
           "If it is your network's mail indexer, it is no device of yours: it holds each member's incoming mail, in plaintext as it arrives, whether or not they granted it anything, and every mailbox a member grants it, which Lium, or the machine's holder by a physical attack, could read. It then runs no agents and admits no login. If it was set up over SSH, your device cannot check what the setup installed and relies on the word of the Owner or Admin whose device did, whom your mail settings name. In a Team it starts taking mail a day after every member is told.",
+          "On Community, if it is your network's store indexer, your network's storage lives on Lium's volume beside it, not on your own devices: encrypted, so Lium and the machine's holder see its sizes and timing, never its contents; your devices catch a volume rolled back, and a volume neither moved nor kept once the enclave stops is lost, and your storage with it. It then receives your network's mail. Otherwise it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and on Community takes no mail.",
           "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
           "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
           "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
@@ -197,9 +199,78 @@
           "Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run's writes after it read mail, a page or another outside source wait until you release them before its root tools see them.",
           "Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH's port 22; an exit of your own network carries the rest.",
           "If it is your network's mail indexer, it is no device of yours: it holds each member's incoming mail, in plaintext as it arrives, whether or not they granted it anything, and every mailbox a member grants it, which Cathedral, or the machine's holder by a physical attack, could read. It then runs no agents and admits no login. If it was set up over SSH, your device cannot check what the setup installed and relies on the word of the Owner or Admin whose device did, whom your mail settings name. In a Team it starts taking mail a day after every member is told.",
+          "On Community, if it is your network's store indexer, your network's storage lives on Cathedral's volume beside it, not on your own devices: encrypted, so Cathedral and the machine's holder see its sizes and timing, never its contents; your devices catch a volume rolled back, and a volume neither moved nor kept once the enclave stops is lost, and your storage with it. It then receives your network's mail. Otherwise it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and on Community takes no mail.",
           "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
           "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
           "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
+        ],
+        "private": [
+          "Its files, keys and agents' work are encrypted in memory and on disk: the machine's holder cannot read them short of that attack, and URnetwork's servers never see them or its commands.",
+          "Its keys are made inside it and never leave it; your device checked its evidence before admitting it as yours.",
+          "Its agents never hold your keys, tokens or links: its sidecar uses them for them, outside their container. It cannot add a device, consent, share, approve for you, or change your settings.",
+          "When it stops, its keys end with it, and your repos move to keys it never held.",
+          "By default its traffic leaves through URnetwork's network, so sites see an exit's address, not the machine's."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "enclave:gcp",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "A TEE on a machine held by Google Cloud's own staff, not a miner, and billed to your own Google Cloud account, never to your compute balance. Your own enclave is one of your devices and holds what they hold, so Google Cloud, a physical attack or a breach there could expose all of it.",
+        "exposed": [
+          "Everything your devices hold, while it runs: your vault and the record of every run, your mail, your calendar links and your connected accounts' tokens, and every repo you read. For now your enclave is one of your devices, with their access; a later version may narrow it.",
+          "Google Cloud itself: on Intel TDX, its firmware, which the check measures; on AMD SEV-SNP, its firmware and its virtual TPM, which vouches for what booted. These sit inside the boundary and could read all of it.",
+          "The machine's holder, Google Cloud's own staff, by a physical attack on its memory that no check detects, or anyone who breaks the TEE or escapes its agents' container: all of the above, and the keys to act as this device until it stops, reading and writing your repos and calling your accounts. Tokens taken then work until you replace them at their providers.",
+          "A holder who has done such an attack once can fake the check on every machine they run, this enclave's among them.",
+          "Agents you run in it act as root on the internet through its egress: the sites they reach see what they send, and the exit that carries it sees where it goes and anything not encrypted.",
+          "Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run's writes after it read mail, a page or another outside source wait until you release them before its root tools see them.",
+          "Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH's port 22; an exit of your own network carries the rest.",
+          "If it is your network's mail indexer, it is no device of yours: it holds each member's incoming mail, in plaintext as it arrives, whether or not they granted it anything, and every mailbox a member grants it, which Google Cloud, or the machine's holder by a physical attack, could read. It then runs no agents and admits no login. If it was set up over SSH, your device cannot check what the setup installed and relies on the word of the Owner or Admin whose device did, whom your mail settings name. In a Team it starts taking mail a day after every member is told.",
+          "On Community, if it is your network's store indexer, your network's storage lives on a disk in your own project beside it, not on your own devices: encrypted, so Google Cloud and the machine's holder see its sizes and timing, never its contents, and your devices catch a disk rolled back. The disk outlives the machine, and deleting it without moving your storage first loses your storage. It then receives your network's mail. Otherwise it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and on Community takes no mail.",
+          "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
+          "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
+          "URnetwork's servers see it only as one of your network's devices, and how much it sends through URnetwork's network: never its shape, state or charges."
+        ],
+        "private": [
+          "Its files, keys and agents' work are encrypted in memory and on disk: the machine's holder cannot read them short of that attack, and URnetwork's servers never see them or its commands.",
+          "Its keys are made inside it and never leave it; your device checked its evidence before admitting it as yours.",
+          "Its agents never hold your keys, tokens or links: its sidecar uses them for them, outside their container. It cannot add a device, consent, share, approve for you, or change your settings.",
+          "When it stops, its keys end with it, and your repos move to keys it never held.",
+          "By default its traffic leaves through URnetwork's network, so sites see an exit's address, not the machine's."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "enclave:aws",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "A TEE on a machine held by AWS's own staff, not a miner, and billed to your own AWS account, never to your compute balance. Your own enclave is one of your devices and holds what they hold, so AWS, a physical attack or a breach there could expose all of it.",
+        "exposed": [
+          "Everything your devices hold, while it runs: your vault and the record of every run, your mail, your calendar links and your connected accounts' tokens, and every repo you read. For now your enclave is one of your devices, with their access; a later version may narrow it.",
+          "AWS itself: its firmware and the boot volume it attaches sit inside the boundary and could read all of it. The check does not cover the boot volume, so AWS and whoever holds your AWS account are trusted for what booted.",
+          "The machine's holder, AWS's own staff, by a physical attack on its memory that no check detects, or anyone who breaks the TEE or escapes its agents' container: all of the above, and the keys to act as this device until it stops, reading and writing your repos and calling your accounts. Tokens taken then work until you replace them at their providers.",
+          "A holder who has done such an attack once can fake the check on every machine they run, this enclave's among them.",
+          "Agents you run in it act as root on the internet through its egress: the sites they reach see what they send, and the exit that carries it sees where it goes and anything not encrypted.",
+          "Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run's writes after it read mail, a page or another outside source wait until you release them before its root tools see them.",
+          "Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH's port 22; an exit of your own network carries the rest.",
+          "If it is your network's mail indexer, it is no device of yours: it holds each member's incoming mail, in plaintext as it arrives, whether or not they granted it anything, and every mailbox a member grants it, which AWS, or the machine's holder by a physical attack, could read. It then runs no agents and admits no login. If it was set up over SSH, your device cannot check what the setup installed and relies on the word of the Owner or Admin whose device did, whom your mail settings name. In a Team it starts taking mail a day after every member is told.",
+          "On Community, if it is your network's store indexer, your network's storage lives on a disk in your own account beside it, not on your own devices: encrypted, so AWS and the machine's holder see its sizes and timing, never its contents, and your devices catch a disk rolled back. The disk outlives the machine, and deleting it without moving your storage first loses your storage. It then receives your network's mail. Otherwise it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it, and on Community takes no mail.",
+          "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
+          "The machine's holder sees its traffic's size and timing, and, under direct egress, which you approve, where it goes and anything not encrypted.",
+          "URnetwork's servers see it only as one of your network's devices, and how much it sends through URnetwork's network: never its shape, state or charges."
         ],
         "private": [
           "Its files, keys and agents' work are encrypted in memory and on disk: the machine's holder cannot read them short of that attack, and URnetwork's servers never see them or its commands.",
@@ -252,7 +323,7 @@
           "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean.",
           "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices and to providers whose written terms bar training on it, keeping it past the request and letting people read it, and never to a harness that calls its own provider.",
           "The connection's tokens, to anyone using one of your devices unlocked, and to a lost device until you replace the connection; for Google, a device holds only its own kind's token.",
-          "URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too.",
+          "On Pro and Team URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too. On Community it stays on your own devices, and URnetwork's relays see only the size and time of what passes between them; where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's storage would.",
           "Disconnect revokes the connection's tokens at Google. On Android, Google's Play services gets this phone's tokens over the phone's own network, so Google sees its address then too."
         ],
         "private": [
@@ -279,7 +350,7 @@
           "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean.",
           "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices and to providers whose written terms bar training on it, keeping it past the request and letting people read it, and never to a harness that calls its own provider.",
           "The connection's tokens, to anyone using one of your devices unlocked, and to a lost device until you replace the connection; for Google, a device holds only its own kind's token.",
-          "URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too.",
+          "On Pro and Team URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too. On Community it stays on your own devices, and URnetwork's relays see only the size and time of what passes between them; where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's storage would.",
           "No single token can be revoked; removing URnetwork's app from your Microsoft account ends them all, and an unused token lapses after 90 days."
         ],
         "private": [
@@ -306,7 +377,7 @@
           "Your agents act there as you: once you connect it, an agent that has read nothing someone else wrote reads, writes and sends there without asking you, so a mistaken agent can send what you did not mean.",
           "What your agents read there goes to the model you chose, as its label says. What they read from Google, and what they make of it, goes only to models on your devices and to providers whose written terms bar training on it, keeping it past the request and letting people read it, and never to a harness that calls its own provider.",
           "The connection's tokens, to anyone using one of your devices unlocked, and to a lost device until you replace the connection; for Google, a device holds only its own kind's token.",
-          "URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too.",
+          "On Pro and Team URnetwork's storage holds the connection encrypted, and sees when it is written: for Microsoft, at each refresh, and for a service you added yourself, at each refresh too. On Community it stays on your own devices, and URnetwork's relays see only the size and time of what passes between them; where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's storage would.",
           "No one at URnetwork reviewed it; Disconnect revokes at it where it offers revocation, and once an agent has read anything someone else wrote, every call that changes anything waits for you."
         ],
         "private": [
@@ -335,7 +406,7 @@
           "Where `ur tun` runs on your device, those connections come from the connecting device's network address and your firewall filters them. Where it does not, they come from your device's own address and your firewall does not see them: a service it keeps off your local network is open to the network's devices unless you hide it.",
           "If an Owner or Admin also acknowledges this for the network, its servers, CI runners and enclaves list their services too and, where the network has no policy, can connect to every listed service.",
           "A program names itself, so a name in the list is that program's word.",
-          "URnetwork's storage holds each list encrypted, and sees its size and when it changes: when your devices' services start and stop, never which."
+          "On Pro and Team URnetwork's storage holds each list encrypted, and sees its size and when it changes: when your devices' services start and stop, never which. On Community each list stays on your network's own devices, and URnetwork's relays see only the size and time of what passes between them; where your network's indexer enclave holds your storage, its provider's host sees what URnetwork's storage would."
         ],
         "private": [
           "Services that listen only on this device itself (127.0.0.1 or ::1), and sidecar's own mail and git servers, are not listed, and the network's default rule never reaches them.",

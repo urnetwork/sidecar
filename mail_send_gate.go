@@ -35,7 +35,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -140,22 +139,29 @@ func mailSendAction(args *MailSendArgs, plan *mailSendPlan, settings *MailSendSe
 	})
 }
 
-// The mail_send action of a submitted message (the file header's action row): its bytes hashed whole, its subject
-// and first text part previewed.
-func (self *MailClient) mailSubmitAction(message []byte, plan *mailSendPlan) (*StoredCanonicalAction, error) {
+// The mail_send action of a submitted message (the file header's action row): its bytes hashed whole, read through
+// once a chunk at a time and never held (owner decision 815), its subject and first text part previewed.
+func (self *MailClient) mailSubmitAction(message BlobSource, plan *mailSendPlan) (*StoredCanonicalAction, error) {
 	parseSettings := self.settings.Ingest.Parse
 	if parseSettings == nil {
 		parseSettings = DefaultMailParseSettings()
 	}
-	parsed, err := MailParseMessage(bytes.NewReader(message), parseSettings)
+	parsed, err := func() (*MailParsed, error) {
+		reader := NewBlobReader(message)
+		defer reader.Close()
+		return MailParseMessage(reader, parseSettings)
+	}()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
 	}
-	bodySha256 := sha256.Sum256(message)
+	bodySha256, err := mailSourceSha256(message)
+	if err != nil {
+		return nil, err
+	}
 	return NewCanonicalAction(&protocol.CanonicalAction{
 		Kind:       uint32(SidecarActionMail),
 		Recipients: slices.Clone(plan.recipients),
-		BodySha256: bodySha256[:],
+		BodySha256: bodySha256,
 		Preview:    mailSendPreview(&MailSendArgs{Subject: parsed.Subject, Text: parsed.Text}, self.sendSettings().PreviewMaxByteCount),
 		Alias:      plan.fromAddress,
 	})

@@ -56,6 +56,10 @@ func TestEvsReadStreamsUsesAdmittedFormatForStoredRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// the last object's blob, as a reply's end seals it
+		if err := group.objects.finish(); err != nil {
+			t.Fatal(err)
+		}
 		repo := client.Repo(plan.RepoId)
 		verified := &EvsVerifiedStatement{Statement: signed, Version: plan.BaseVersion + 1}
 		read := &evsReadResult{refId: plan.RefId, objects: group.objects}
