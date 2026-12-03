@@ -69,6 +69,9 @@ type ListenersSocket struct {
 	// Its owner's name, set with ListenersOwnerProgram: the OS's word, which the list cleans as a description.
 	Program string
 	Owner   ListenersOwner
+	// Where the socket is in an enclave's agents' container's network namespace, the container's address, which a map
+	// dials (§26.4's Enclaves; listeners_enclave.go); invalid for the host's own.
+	ContainerAddress netip.Addr
 }
 
 // One dump that succeeded.

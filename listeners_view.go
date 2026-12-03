@@ -115,9 +115,12 @@ type ListenersViewDevice struct {
 	// an untagged admission's member; zero for a tagged sidecar
 	MemberId Id
 	TagIds   []Id
-	// a tagged sidecar's sponsor, whose devices the live ask gives its own view (listeners_ask.go); zero for an untagged
-	// one, or once its sponsor is removed
+	// a tagged sidecar's sponsor, whose devices the live ask gives its own view (listeners_ask.go): an agents'
+	// enclave's, the member its incarnation's admission names; zero for an untagged one, or once its sponsor is removed
 	SponsorId Id
+	// an agents' enclave's incarnation (capability bit 3, §11.4), which its sponsor's devices ask with their own
+	// (RefreshOwn) for its container's sockets (LSTN-M14-01)
+	Enclave   bool
 	Ephemeral bool
 	Suspended bool
 	// the device's overlay address as the config gives it; invalid where it holds none
@@ -903,6 +906,12 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 			device.MemberId, _ = IdFromBytes(row.GetMemberId())
 		} else {
 			device.SponsorId, _ = state.Sponsor(sidecarId)
+		}
+		if sponsorId, ok := listenersRowEnclaveSponsor(row); ok && len(device.TagIds) != 0 {
+			device.Enclave = true
+			if device.SponsorId == (Id{}) {
+				device.SponsorId = sponsorId
+			}
 		}
 		if view != nil {
 			device.State, device.Address = listenersCompileHost(view, sidecarId, viewerId, networkAck)

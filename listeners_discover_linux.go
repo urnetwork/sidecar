@@ -100,13 +100,19 @@ func NewListenersDiscoverer(settings *ListenersSettings) (ListenersDiscoverer, e
 
 // A discoverer reading procRoot for owners and the port range.
 func newListenersLinuxDiscoverer(settings *ListenersSettings, procRoot string) (*listenersLinuxDiscoverer, error) {
+	return newListenersLinuxDiscovererOver(settings, procRoot, listenersOpenNetlink)
+}
+
+// newListenersLinuxDiscoverer with each of its two netlink sockets made by open: an enclave's agents' container's are
+// made in the container's network namespace (listeners_discover_netns_linux.go).
+func newListenersLinuxDiscovererOver(settings *ListenersSettings, procRoot string, open func() (*os.File, syscall.RawConn, error)) (*listenersLinuxDiscoverer, error) {
 	if settings == nil {
 		settings = DefaultListenersSettings()
 	}
 	if err := settings.validate(); err != nil {
 		return nil, err
 	}
-	dumpFile, dumpConn, err := listenersOpenNetlink()
+	dumpFile, dumpConn, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +126,7 @@ func newListenersLinuxDiscoverer(settings *ListenersSettings, procRoot string) (
 		listedCookies: map[uint64]bool{},
 	}
 	self.readPortRange()
-	if destroyFile, destroyConn, err := listenersOpenNetlink(); err == nil {
+	if destroyFile, destroyConn, err := open(); err == nil {
 		joined := true
 		destroyConn.Control(func(fd uintptr) {
 			// a connection's notice names a remote port, a listener's none: the kernel drops the connections' before
