@@ -13,6 +13,9 @@
 //   - What is true of the tree: the registered descriptors (schema_guard_proto.go) and the key
 //     literals of the engine packages (schema_guard_keys.go).
 //   - After a scenario, what the stores hold, through CheckStores.
+//   - connect's api/bringyour.yml, whose paths server's spec conformance holds api's route table to, and, through
+//     CheckCommunityStores, what the stores hold of a Community network (schema_guard_community.go: owner decision
+//     816's Community rules).
 //
 // Where a row exists only in prose no scanner parses, the map still names the value: nothing here is a
 // skip list. A value §2.8 does not name yet sits in the open section beside the question that asks for
@@ -48,8 +51,22 @@ const (
 	schemaGuardAreaFileName = "metadata_rows.yml"
 )
 
-// How many keys one List page asks for.
-const schemaGuardListPageCount = 1000
+// How a guard reads the stores.
+type SchemaGuardSettings struct {
+	// How many keys one List page asks for: 1,000, a page the clusters answer at once. Positive.
+	ListPageCount int
+	// The most bytes read of one object the guard decodes to tell whose it is, a pb/ batch or a GroupForm: 2 MiB,
+	// past evs's 1 MiB batch bound and its header and index. One past it is a finding, never read in part.
+	MaxDecodedObjectByteCount int64
+}
+
+// A new instance on every call.
+func DefaultSchemaGuardSettings() *SchemaGuardSettings {
+	return &SchemaGuardSettings{
+		ListPageCount:             1000,
+		MaxDecodedObjectByteCount: 2 * 1024 * 1024,
+	}
+}
 
 // A row whose values are not all in the tree yet, or whose way back is Postgres.
 type schemaGuardRowEntry struct {
@@ -127,6 +144,9 @@ type SchemaGuardSources struct {
 	RootDirectory string
 	// The descriptors to walk.
 	Files *protoregistry.Files
+	// connect's api/bringyour.yml, whose paths are api's routes. Empty: no spec, and Check fails rather than hold
+	// api's routes to nothing.
+	OpenApiPath string
 }
 
 // What CheckStores reads.
@@ -135,12 +155,16 @@ type SchemaGuardStores struct {
 	Blobs sidecar.BlobStore
 	// Every Redis key: a FakeRedis's Dump, or what SCAN finds on real stores.
 	RedisKeys []string
+	// Sidecar Postgres rows, which T3 gathers, read by CheckCommunityStores alone: CheckStores leaves columns to
+	// server's half.
+	Rows []*SchemaGuardStoredRow
 }
 
 // §22.7's guard over one tree.
 type SchemaGuard struct {
-	sources *SchemaGuardSources
-	list    *MetadataList
+	sources  *SchemaGuardSources
+	settings *SchemaGuardSettings
+	list     *MetadataList
 	// fields.yml with the areas' fields, each in its section
 	fieldMap *schemaGuardMapFile
 	// the lines those came from, by Message.field, with their files
@@ -164,20 +188,31 @@ func schemaGuardMilestone(text string) (int, error) {
 }
 
 // The guard over this repository, with the descriptors its protocol packages register, found as
-// LoadMetadataList finds the list.
+// LoadMetadataList finds the list, and connect's api/bringyour.yml from URNETWORK_CONNECT_OPENAPI_SPEC or else the
+// connect checkout beside this one, as sidecartest/specroutes finds it.
 func LoadSchemaGuard() (*SchemaGuard, error) {
 	listPath, err := findMetadataList()
 	if err != nil {
 		return nil, err
 	}
+	openApiPath := os.Getenv("URNETWORK_CONNECT_OPENAPI_SPEC")
+	if openApiPath == "" {
+		openApiPath = filepath.Join(filepath.Dir(listPath), "..", "connect", "api", "bringyour.yml")
+	}
 	return NewSchemaGuard(&SchemaGuardSources{
 		RootDirectory: filepath.Dir(listPath),
 		Files:         protoregistry.GlobalFiles,
+		OpenApiPath:   openApiPath,
 	})
 }
 
-// A guard over sources, or an error if the list or the map does not read.
+// A guard over sources on the default settings, or an error if the list or the map does not read.
 func NewSchemaGuard(sources *SchemaGuardSources) (*SchemaGuard, error) {
+	return NewSchemaGuardWithSettings(sources, DefaultSchemaGuardSettings())
+}
+
+// As NewSchemaGuard, reading the stores as settings say.
+func NewSchemaGuardWithSettings(sources *SchemaGuardSources, settings *SchemaGuardSettings) (*SchemaGuard, error) {
 	list, err := readMetadataList(filepath.Join(sources.RootDirectory, metadataListFileName))
 	if err != nil {
 		return nil, err
@@ -198,6 +233,7 @@ func NewSchemaGuard(sources *SchemaGuardSources) (*SchemaGuard, error) {
 	}
 	return &SchemaGuard{
 		sources:         sources,
+		settings:        settings,
 		list:            list,
 		fieldMap:        fieldMap,
 		areaFields:      areaFields,
@@ -291,10 +327,14 @@ func schemaGuardCutField(key string) (string, string, bool) {
 	return key[:separator], key[separator+1:], true
 }
 
-// Everything the guard can tell from the tree, each finding naming the value, sorted. Empty is the
-// pass.
+// Everything the guard can tell from the tree, each finding naming the value, sorted, owner decision
+// 816's Community rules among them. Empty is the pass.
 func (self *SchemaGuard) Check() ([]string, error) {
 	literals, err := self.keyLiterals()
+	if err != nil {
+		return nil, err
+	}
+	communityFindings, err := self.communityFindings()
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +342,7 @@ func (self *SchemaGuard) Check() ([]string, error) {
 	findings = append(findings, self.mapRowFindings()...)
 	findings = append(findings, self.keyLiteralFindings(literals)...)
 	findings = append(findings, self.rowFindings(literals)...)
+	findings = append(findings, communityFindings...)
 	slices.Sort(findings)
 	return slices.Compact(findings), nil
 }
@@ -421,10 +462,17 @@ func (self *SchemaGuard) Reports() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	routes, err := self.apiRoutes()
+	if err != nil {
+		return nil, err
+	}
 	reports := []string{fmt.Sprintf(
 		"metadata_list.yml %s: %d rows, %d live, %d withdrawn; %d proto fields mapped, %d never set on what a server reads, %d key literals read",
 		self.list.Version, len(self.list.Rows), len(self.list.LiveRows()), len(self.list.WithdrawnRows()),
 		len(self.fieldMap.Fields), len(self.fieldMap.Unset), len(literals),
+	), fmt.Sprintf(
+		"owner decision 816's answer 23: %d paths of api's spec read, and no live row's store or path names its refused table, column or routes",
+		len(routes),
 	)}
 
 	questionFields := map[string][]string{}
@@ -479,7 +527,7 @@ func (self *SchemaGuard) CheckStores(ctx context.Context, stores *SchemaGuardSto
 			return nil, err
 		}
 		for _, cluster := range clusters {
-			err := schemaGuardListKeys(ctx, cluster, func(key string) {
+			err := schemaGuardListKeys(ctx, cluster, "", self.settings.ListPageCount, func(key string) {
 				note(key, schemaGuardObjectFamily(key), "cluster "+cluster.ClusterId())
 			})
 			if err != nil {
@@ -514,11 +562,11 @@ func schemaGuardClusters(blobs sidecar.BlobStore) ([]sidecar.BlobCluster, error)
 	return append(clusters, segmentCluster), nil
 }
 
-// Calls see on each of a cluster's keys, a page at a time.
-func schemaGuardListKeys(ctx context.Context, cluster sidecar.BlobCluster, see func(key string)) error {
+// Calls see on each of a cluster's keys under prefix, pageCount at a time.
+func schemaGuardListKeys(ctx context.Context, cluster sidecar.BlobCluster, prefix string, pageCount int, see func(key string)) error {
 	startAfter := ""
 	for {
-		objects, more, err := cluster.List(ctx, "", startAfter, schemaGuardListPageCount)
+		objects, more, err := cluster.List(ctx, prefix, startAfter, pageCount)
 		if err != nil {
 			return fmt.Errorf("listing cluster %s: %w", cluster.ClusterId(), err)
 		}
