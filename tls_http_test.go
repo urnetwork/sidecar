@@ -4,11 +4,13 @@ package sidecar
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -125,8 +127,9 @@ func TestTlsHttpFrontCookiesNeverReachTheBackend(t *testing.T) {
 	}
 }
 
-// §13.7's visitor address row: none by default and no client-sent Forwarded or X-Forwarded- header either way; with
-// the option on, Forwarded carries the edge's visitor address.
+// §13.7's visitor address and identity rows: no visitor address by default and no client-sent Forwarded or
+// X-Forwarded- header either way, X-Forwarded-Proto https and X-Forwarded-Host the SNI the front's own (owner decision
+// 811); with the option on, Forwarded carries the edge's visitor address.
 func TestTlsHttpForwardedOnlyOnRequest(t *testing.T) {
 	for _, forwarded := range []bool{false, true} {
 		fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
@@ -136,12 +139,21 @@ func TestTlsHttpForwardedOnlyOnRequest(t *testing.T) {
 		request.Header.Set("Forwarded", `for="198.51.100.66"`)
 		request.Header.Set("X-Forwarded-For", "198.51.100.66")
 		request.Header.Set("X-Forwarded-Host", "spoofed.example")
+		request.Header.Set("X-Forwarded-Proto", "http")
+		request.Header.Set("X-Forwarded-Port", "80")
+		request.Header.Set("X-Forwarded-Prefix", "/spoofed")
 		tlsFrontTestDo(t, fixture.httpClient(tlsAlpnHttp11), request)
 		header := fixture.backend.nextRequest(t).header
-		for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Port", "X-Forwarded-Prefix"} {
 			if values := header.Values(name); 0 < len(values) {
 				t.Errorf("forwarded %t: %s %q", forwarded, name, values)
 			}
+		}
+		if values := header.Values("X-Forwarded-Proto"); !slices.Equal(values, []string{"https"}) {
+			t.Errorf("forwarded %t: X-Forwarded-Proto %q", forwarded, values)
+		}
+		if values := header.Values("X-Forwarded-Host"); !slices.Equal(values, []string{tlsFrontTestServerName}) {
+			t.Errorf("forwarded %t: X-Forwarded-Host %q", forwarded, values)
 		}
 		want := []string{}
 		if forwarded {
@@ -247,5 +259,137 @@ func TestTlsHttpTargetTransportNeedsAPass(t *testing.T) {
 	}
 	if _, err := conn.openTarget(request.Context(), &tlsAudiencePass{conn: &TlsFrontConn{}}); err != errTlsFrontNoPass {
 		t.Errorf("another connection's pass: %v", err)
+	}
+}
+
+// §13.7's identity row (owner decision 811): on a sign-in audience's required and optional routes the visitor's own
+// Authorization and every Ur- header, in any case, are stripped, a session's token going in Authorization's place, and
+// an optional route without a session carries neither; on a public route, and on a public or link endpoint, they pass as
+// sent; the front's cookies go on every route.
+func TestTlsHttpStripsTheVisitorsCredentialsPerMode(t *testing.T) {
+	userId := NewId()
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		grant := fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		grant.OpenRoutes = true
+		fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}, {Prefix: "/maybe", Mode: AclTlsRouteModeOptional},
+			{Prefix: "/open", Mode: AclTlsRouteModePublic}}, nil)
+	})
+	session := fixture.sealAccountSession(t, userId, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	send := func(path string, withSession bool) http.Header {
+		request := tlsAudienceTestRequest(t, path, "", false)
+		if withSession {
+			request.Header.Add("Cookie", tlsSessionCookieName+"="+session+"; theme=dark")
+		}
+		request.Header.Set("Authorization", "Bearer visitor-own")
+		request.Header["ur-x"] = []string{"1"}
+		request.Header["UR-Y"] = []string{"2"}
+		request.Header.Set("Ur-Network", "spoofed")
+		request.Header.Set("Urgent", "kept")
+		if response, _ := tlsFrontTestDo(t, client, request); response.StatusCode != http.StatusOK {
+			t.Fatalf("%s, session %t: %d", path, withSession, response.StatusCode)
+		}
+		return fixture.backend.nextRequest(t).header
+	}
+	urHeaders := func(header http.Header) []string {
+		names := []string{}
+		for name := range header {
+			if strings.HasPrefix(strings.ToLower(name), "ur-") {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	for _, c := range []struct {
+		path        string
+		withSession bool
+		token       bool
+	}{{path: "/x", withSession: true, token: true}, {path: "/maybe", withSession: true, token: true}, {path: "/maybe", withSession: false}} {
+		header := send(c.path, c.withSession)
+		authorization := header.Values("Authorization")
+		if c.token && (len(authorization) != 1 || tlsAudienceTestTokenClaims(t, authorization[0])["sub"] != userId.String()) {
+			t.Errorf("%s, session %t: Authorization %q", c.path, c.withSession, authorization)
+		}
+		if !c.token && len(authorization) != 0 {
+			t.Errorf("%s, session %t: Authorization %q", c.path, c.withSession, authorization)
+		}
+		if names := urHeaders(header); len(names) != 0 {
+			t.Errorf("%s, session %t: Ur- headers %q", c.path, c.withSession, names)
+		}
+		if header.Get("Urgent") != "kept" || strings.Contains(strings.Join(header.Values("Cookie"), ";"), tlsFrontCookiePrefix) {
+			t.Errorf("%s, session %t: Urgent %q, Cookie %q", c.path, c.withSession, header.Get("Urgent"), header.Values("Cookie"))
+		}
+	}
+	header := send("/open/x", true)
+	if header.Get("Authorization") != "Bearer visitor-own" || len(urHeaders(header)) != 3 {
+		t.Errorf("a public route: Authorization %q, Ur- headers %q", header.Get("Authorization"), urHeaders(header))
+	}
+	if cookies := header.Values("Cookie"); !slices.Equal(cookies, []string{"theme=dark"}) {
+		t.Errorf("a public route: Cookie %q", cookies)
+	}
+
+	// a public endpoint keeps its one rule: the visitor's headers as sent
+	public := newTlsFrontFixture(t, nil)
+	request := tlsAudienceTestRequest(t, "/", "", false)
+	request.Header.Set("Authorization", "Bearer visitor-own")
+	request.Header["ur-x"] = []string{"1"}
+	tlsFrontTestDo(t, public.httpClient(tlsAlpnHttp11), request)
+	if header := public.backend.nextRequest(t).header; header.Get("Authorization") != "Bearer visitor-own" || header.Get("Ur-X") != "1" {
+		t.Errorf("a public endpoint: %q", header)
+	}
+}
+
+// §13.9's system publish with built-in routes (the seam for DESIGN-COMPUTE §29.11's share page): its component handler
+// reads the signed-in visitor from the request's context, with no token and no Authorization header, on a required
+// route; on a public route it reads none, though the visitor is signed in; and the visitor's own Authorization never
+// reaches it on the required route.
+func TestTlsHttpComponentHandlerSeesTheVisitor(t *testing.T) {
+	userId, clientId := NewId(), NewId()
+	type seen struct {
+		visitor       *TlsVisitor
+		authorization string
+	}
+	seenRequests := make(chan seen, 8)
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		grant := fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		grant.OpenRoutes = true
+		fixture.target = &TlsFrontTarget{
+			Name:          tlsSystemPublishName,
+			ServerNames:   []string{tlsFrontTestServerName},
+			SystemPublish: true,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seenRequests <- seen{visitor: TlsVisitorOf(r.Context()), authorization: r.Header.Get("Authorization")}
+				io.WriteString(w, "component")
+			}),
+			Routes: []AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}, {Prefix: "/about", Mode: AclTlsRouteModePublic}},
+		}
+	})
+	now := fixture.clock.Now()
+	visitorNetworkId := NewId()
+	session := fixture.sealSessionOf(t, &tlsSession{kind: tlsSessionKindAccount, userId: userId, networkId: visitorNetworkId, clientId: clientId,
+		networkName: "visitor-network", audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, issueTime: now, expireTime: now.Add(time.Hour)})
+	client := fixture.httpClient(tlsAlpnHttp11)
+	request := tlsAudienceTestRequest(t, "/graph", session, false)
+	request.Header.Set("Authorization", "Bearer visitor-own")
+	if response, body := tlsFrontTestDo(t, client, request); response.StatusCode != http.StatusOK || body != "component" {
+		t.Fatalf("/graph: %d %q", response.StatusCode, body)
+	}
+	got := <-seenRequests
+	want := &TlsVisitor{UserId: userId, NetworkId: visitorNetworkId, NetworkName: "visitor-network", ClientId: clientId,
+		Audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, Route: AclTlsRouteModeRequired}
+	if got.visitor == nil || *got.visitor != *want || got.authorization != "" {
+		t.Errorf("/graph: the handler saw %+v and Authorization %q", got.visitor, got.authorization)
+	}
+	if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/about", session, false)); response.StatusCode != http.StatusOK {
+		t.Fatalf("/about: %d", response.StatusCode)
+	}
+	if got := <-seenRequests; got.visitor != nil {
+		t.Errorf("/about: the handler saw %+v", got.visitor)
+	}
+	if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/graph", "", false)); response.StatusCode != http.StatusUnauthorized {
+		t.Errorf("/graph with no session: %d", response.StatusCode)
+	}
+	if TlsVisitorOf(context.Background()) != nil {
+		t.Error("a context with no pass carried a visitor")
 	}
 }

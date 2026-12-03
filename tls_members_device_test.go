@@ -475,7 +475,7 @@ func TestTlsSessionKeepsItsDevice(t *testing.T) {
 		"a zero device":  append(bytes.Clone(plaintext), make([]byte, len(Id{}))...),
 		"a short device": append(bytes.Clone(plaintext), 1, 2, 3),
 	} {
-		value, err := restarted.seal(restarted.session, tlsSessionCookieName, tlsFrontTestOrigin, sealed)
+		value, err := restarted.seal(restarted.session, tlsFrontCookieVersion, tlsSessionCookieName, tlsFrontTestOrigin, "", sealed)
 		if err != nil {
 			t.Fatal(err)
 		}

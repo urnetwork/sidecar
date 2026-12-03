@@ -34,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -59,6 +60,10 @@ const (
 	tlsEdgeLoginOriginScheme       = "https://"
 	tlsEdgeLoginNonceByteCount     = 32
 	tlsDevicePendingFixedByteCount = tlsEdgeLoginNonceByteCount + len(Id{}) + 8
+	// A v2 pending step's version and fixed part, before its network name: the nonce, the member, the user, the end
+	// and the name's length (owner decision 811).
+	tlsDevicePendingVersion2         = 2
+	tlsDevicePendingV2FixedByteCount = tlsEdgeLoginNonceByteCount + 2*len(Id{}) + 8 + 1
 )
 
 var (
@@ -178,43 +183,100 @@ func tlsEdgeLoginVerify(value string, origin string, nonce []byte, memberId Id, 
 type tlsDevicePending struct {
 	nonce [tlsEdgeLoginNonceByteCount]byte
 	// whom the ID token named
-	memberId   Id
+	memberId Id
+	// the member's user, the ID token's ur_user_id, zero for none
+	userId     Id
 	expireTime time.Time
 	returnPath string
+	// the network's name as the ID token named it, "" for none
+	networkName string
 }
 
-// pending as origin's __Host-ur-device-pre value: nonce || member_id || expire ms || return path, under the pre-login
-// key, the cookie's name in the additional data keeping it apart from __Host-ur-pre (tls_session.go).
+// pending as origin's __Host-ur-device-pre value, under the pre-login key, the cookie's name in the additional data
+// keeping it apart from __Host-ur-pre (tls_session.go): since owner decision 811 at v2, nonce || member_id || user_id
+// || expire ms || network name length (1 B) || network name || return path, the rest, its additional data binding its
+// version, so the session the step completes names what the ID token did; v1, nonce || member_id || expire ms ||
+// return path, still opens for a step begun before. The login's charge grant waits beside its nonce
+// (tlsDevicePendingLogin).
 func (self *tlsSessionSealer) sealDevicePending(origin string, pending *tlsDevicePending) (string, error) {
-	plaintext := make([]byte, 0, tlsDevicePendingFixedByteCount+len(pending.returnPath))
+	if math.MaxUint8 < len(pending.networkName) {
+		return "", errTlsCookie
+	}
+	plaintext := make([]byte, 0, tlsDevicePendingV2FixedByteCount+len(pending.networkName)+len(pending.returnPath))
 	plaintext = append(plaintext, pending.nonce[:]...)
 	plaintext = append(plaintext, pending.memberId.Bytes()...)
+	plaintext = append(plaintext, pending.userId.Bytes()...)
 	plaintext = binary.BigEndian.AppendUint64(plaintext, uint64(pending.expireTime.UnixMilli()))
+	plaintext = append(plaintext, byte(len(pending.networkName)))
+	plaintext = append(plaintext, pending.networkName...)
 	plaintext = append(plaintext, pending.returnPath...)
-	value, err := self.seal(self.preLogin, tlsDevicePendingCookieName, origin, plaintext)
+	value, err := self.seal(self.preLogin, tlsDevicePendingVersion2, tlsDevicePendingCookieName, origin, tlsSessionV2Binding, plaintext)
 	clear(plaintext)
 	return value, err
 }
 
-// The pending step origin's __Host-ur-device-pre value holds while it is live at now, nil for any other value.
+// The pending step origin's __Host-ur-device-pre value holds while it is live at now, v1 or v2, nil for any other
+// value.
 func (self *tlsSessionSealer) openDevicePending(value string, origin string, now time.Time) *tlsDevicePending {
 	if value == "" {
 		return nil
 	}
-	plaintext, err := self.open(self.preLogin, tlsDevicePendingCookieName, origin, value)
-	if err != nil || len(plaintext) < tlsDevicePendingFixedByteCount {
+	version, plaintext, err := self.open(self.preLogin, tlsDevicePendingCookieName, origin, value, func(version byte) (string, bool) {
+		switch version {
+		case tlsFrontCookieVersion:
+			return "", true
+		case tlsDevicePendingVersion2:
+			return tlsSessionV2Binding, true
+		}
+		return "", false
+	})
+	if err != nil {
 		return nil
 	}
 	defer clear(plaintext)
 	pending := &tlsDevicePending{}
-	copy(pending.nonce[:], plaintext[:tlsEdgeLoginNonceByteCount])
-	copy(pending.memberId[:], plaintext[tlsEdgeLoginNonceByteCount:tlsEdgeLoginNonceByteCount+len(Id{})])
-	pending.expireTime = time.UnixMilli(int64(binary.BigEndian.Uint64(plaintext[tlsEdgeLoginNonceByteCount+len(Id{}) : tlsDevicePendingFixedByteCount])))
-	pending.returnPath = string(plaintext[tlsDevicePendingFixedByteCount:])
+	if version == tlsFrontCookieVersion {
+		if len(plaintext) < tlsDevicePendingFixedByteCount {
+			return nil
+		}
+		copy(pending.nonce[:], plaintext[:tlsEdgeLoginNonceByteCount])
+		copy(pending.memberId[:], plaintext[tlsEdgeLoginNonceByteCount:tlsEdgeLoginNonceByteCount+len(Id{})])
+		pending.expireTime = time.UnixMilli(int64(binary.BigEndian.Uint64(plaintext[tlsEdgeLoginNonceByteCount+len(Id{}) : tlsDevicePendingFixedByteCount])))
+		pending.returnPath = string(plaintext[tlsDevicePendingFixedByteCount:])
+	} else {
+		if len(plaintext) < tlsDevicePendingV2FixedByteCount {
+			return nil
+		}
+		cursor := plaintext
+		copy(pending.nonce[:], cursor[:tlsEdgeLoginNonceByteCount])
+		cursor = cursor[tlsEdgeLoginNonceByteCount:]
+		copy(pending.memberId[:], cursor[:len(Id{})])
+		cursor = cursor[len(Id{}):]
+		copy(pending.userId[:], cursor[:len(Id{})])
+		cursor = cursor[len(Id{}):]
+		pending.expireTime = time.UnixMilli(int64(binary.BigEndian.Uint64(cursor[:8])))
+		cursor = cursor[8:]
+		nameByteCount := int(cursor[0])
+		cursor = cursor[1:]
+		if len(cursor) < nameByteCount {
+			return nil
+		}
+		pending.networkName = string(cursor[:nameByteCount])
+		pending.returnPath = string(cursor[nameByteCount:])
+	}
 	if !now.Before(pending.expireTime) {
 		return nil
 	}
 	return pending
+}
+
+// One pending device login as the front holds it: when it ends, and the charge grant its edge login's token response
+// carried (owner decision 812), which waits here rather than in the pending cookie, so the cookie stays within a
+// browser's 4 KiB beside a return path of up to ReturnPathMaxByteCount. A restart loses it with the nonce, as it loses
+// every pending login.
+type tlsDevicePendingLogin struct {
+	expireTime  time.Time
+	chargeGrant string
 }
 
 // One front's device step: the nonces of its pending device logins.
@@ -222,52 +284,63 @@ type tlsMembersDevice struct {
 	front *TlsFront
 
 	stateLock sync.Mutex
-	// each pending device login's nonce, as base64url, to when it ends
-	pendingNonces map[string]time.Time
+	// each pending device login, by its nonce as base64url
+	nonceLogins map[string]*tlsDevicePendingLogin
 }
 
 // The device step of front.
 func newTlsMembersDevice(front *TlsFront) *tlsMembersDevice {
-	return &tlsMembersDevice{front: front, pendingNonces: map[string]time.Time{}}
+	return &tlsMembersDevice{front: front, nonceLogins: map[string]*tlsDevicePendingLogin{}}
 }
 
-// Records nonce as pending until expireTime, dropping what ended, and the oldest past PendingLoginMaxCount.
-func (self *tlsMembersDevice) addPending(nonce string, expireTime time.Time, now time.Time) {
+// Records nonce as pending until expireTime with its charge grant, dropping what ended, and the oldest past
+// PendingLoginMaxCount.
+func (self *tlsMembersDevice) addPending(nonce string, expireTime time.Time, chargeGrant string, now time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	for pendingNonce, pendingExpireTime := range self.pendingNonces {
-		if !now.Before(pendingExpireTime) {
-			delete(self.pendingNonces, pendingNonce)
+	for pendingNonce, login := range self.nonceLogins {
+		if !now.Before(login.expireTime) {
+			delete(self.nonceLogins, pendingNonce)
 		}
 	}
-	for self.front.settings.PendingLoginMaxCount <= len(self.pendingNonces) {
+	for self.front.settings.PendingLoginMaxCount <= len(self.nonceLogins) {
 		oldestNonce := ""
 		oldestExpireTime := time.Time{}
-		for pendingNonce, pendingExpireTime := range self.pendingNonces {
-			if oldestNonce == "" || pendingExpireTime.Before(oldestExpireTime) {
+		for pendingNonce, login := range self.nonceLogins {
+			if oldestNonce == "" || login.expireTime.Before(oldestExpireTime) {
 				oldestNonce = pendingNonce
-				oldestExpireTime = pendingExpireTime
+				oldestExpireTime = login.expireTime
 			}
 		}
-		delete(self.pendingNonces, oldestNonce)
+		delete(self.nonceLogins, oldestNonce)
 	}
-	self.pendingNonces[nonce] = expireTime
+	self.nonceLogins[nonce] = &tlsDevicePendingLogin{expireTime: expireTime, chargeGrant: chargeGrant}
 }
 
-// Takes nonce out of the pending set: true once, while it is live.
-func (self *tlsMembersDevice) takePending(nonce string, now time.Time) bool {
+// Takes nonce out of the pending set: its charge grant and true once, while it is live.
+func (self *tlsMembersDevice) takePending(nonce string, now time.Time) (string, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	expireTime, ok := self.pendingNonces[nonce]
-	delete(self.pendingNonces, nonce)
-	return ok && now.Before(expireTime)
+	login, ok := self.nonceLogins[nonce]
+	delete(self.nonceLogins, nonce)
+	if !ok || !now.Before(login.expireTime) {
+		return "", false
+	}
+	return login.chargeGrant, true
 }
 
-// Begins the device step for memberId at origin, the edge login's callback having checked its ID token: the pending
-// cookie, the nonce kept, and 302 to the step. The callback has set the answer's headers.
-func (self *tlsMembersDevice) begin(w http.ResponseWriter, origin string, memberId Id, returnPath string, now time.Time) {
+// Begins the device step at origin for the member signedIn names, the edge login's callback having checked its ID
+// token: the pending cookie, carrying what the token named, the nonce kept with the charge grant, and 302 to the step.
+// The callback has set the answer's headers.
+func (self *tlsMembersDevice) begin(w http.ResponseWriter, origin string, signedIn *tlsSession, returnPath string, now time.Time) {
 	settings := self.front.settings
-	pending := &tlsDevicePending{memberId: memberId, expireTime: now.Add(settings.DeviceLoginLifetime), returnPath: returnPath}
+	pending := &tlsDevicePending{
+		memberId:    signedIn.memberId,
+		userId:      signedIn.userId,
+		expireTime:  now.Add(settings.DeviceLoginLifetime),
+		returnPath:  returnPath,
+		networkName: signedIn.networkName,
+	}
 	if _, err := cryptorand.Read(pending.nonce[:]); err != nil {
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
 		return
@@ -277,7 +350,7 @@ func (self *tlsMembersDevice) begin(w http.ResponseWriter, origin string, member
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
 		return
 	}
-	self.addPending(base64.RawURLEncoding.EncodeToString(pending.nonce[:]), pending.expireTime, now)
+	self.addPending(base64.RawURLEncoding.EncodeToString(pending.nonce[:]), pending.expireTime, signedIn.chargeGrant, now)
 	http.SetCookie(w, &http.Cookie{
 		Name:     tlsDevicePendingCookieName,
 		Value:    value,
@@ -350,25 +423,31 @@ func (self *tlsMembersDevice) complete(w http.ResponseWriter, r *http.Request, c
 	}
 	value := r.PostForm.Get(tlsMembersDeviceStatementField)
 	nonce := base64.RawURLEncoding.EncodeToString(pending.nonce[:])
-	deviceSidecarId, completed := func() (Id, bool) {
+	deviceSidecarId, chargeGrant, completed := func() (Id, string, bool) {
 		testHookBarrier("tls.front_device.before", conn.barrierKey)
 		defer testHookBarrier("tls.front_device.after", conn.barrierKey)
 		deviceSidecarId, err := tlsEdgeLoginVerify(value, origin, pending.nonce[:], pending.memberId, self.front.policy, settings.EdgeLoginMaxByteCount, now)
-		// the statement checked, the nonce leaves the pending set once, so a replay or a race completes nothing
-		if err != nil || !self.takePending(nonce, now) {
-			return Id{}, false
+		if err != nil {
+			return Id{}, "", false
 		}
-		return deviceSidecarId, true
+		// the statement checked, the nonce leaves the pending set once, so a replay or a race completes nothing
+		chargeGrant, taken := self.takePending(nonce, now)
+		return deviceSidecarId, chargeGrant, taken
 	}()
 	if !completed {
 		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}
 	session := &tlsSession{
+		kind:            tlsSessionKindMembersDevice,
 		memberId:        pending.memberId,
+		userId:          pending.userId,
+		networkId:       self.front.networkId,
 		issueTime:       now,
 		expireTime:      now.Add(settings.SessionLifetime),
 		deviceSidecarId: deviceSidecarId,
+		networkName:     pending.networkName,
+		chargeGrant:     chargeGrant,
 	}
 	if _, err := cryptorand.Read(session.sessionId[:]); err != nil {
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
