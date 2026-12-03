@@ -119,6 +119,73 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry; a remembered sign-in 90 days after its last",
 	},
 	{
+		// GAMMA-M12-01 (track gamma-m12-01): compute-7 as the owner's simplification of 2026-12-02 leaves the treasury, ahead
+		// of design-records' fold of §2.8 (CONTRACTS C-49; COMPUTE-AMENDMENTS.md CA-152). simplify-s-money-1 (QD-1637), with
+		// simplify-s-money-2 (QD-1636): compute-7's jobs are the hourly balance check, the price reads and reconciliation;
+		// the mint, spend, watch and payout jobs go, gamma's top-up and the recorded payment being an operator's commands
+		question: "simplify-s-money-1",
+		block:    "compute (K_P's signer and the catalog route) and taskworker (compute_gamma_mint, compute_gamma_spend, compute_gamma_watch, compute_payout, compute_provider_prices, compute_reconcile)",
+		list:     "compute (K_P's signer and the catalog route) and taskworker (compute_provider_balance, compute_provider_prices, compute_reconcile)",
+	},
+	{
+		// simplify-s-money-2 (QD-1636): deposits stay empty between top-ups, so no compute_gamma_deposit is built
+		question: "simplify-s-money-2",
+		block:    "compute_provider_ledger, compute_gamma_deposit, compute_gamma_op and compute_payout (MG-C2)",
+		list:     "compute_provider_ledger, compute_gamma_op and compute_payout (MG-C2)",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): no capacity check, so no {cmpv_<provider_id>}
+		question: "simplify-s-money-4-6",
+		block:    "and compute_payout (MG-C2); Redis {cmpv_<provider_id>} (each provider's capacity)",
+		list:     "and compute_payout (MG-C2)",
+	},
+	{
+		// simplify-s-money-2 (QD-1636): what gamma's top-up records, each TAO buy with its venue, order and price, its withdrawal
+		// to the mint coldkey, and the mint's cap beside its mint and spend (compute_gamma_op)
+		question: "simplify-s-money-2",
+		block:    "URnetwork's provider balances, gamma deposits, mints, spends and hotkeys (public on chain);",
+		list:     "URnetwork's provider balances as each provider answers them, and its gamma deposits, mints, caps, spends and hotkeys (public on chain), with each top-up's TAO bought at the venue, its order, amount, dollars and price, and its withdrawal to the mint coldkey (QD-1636);",
+	},
+	{
+		// simplify-s-money-1 (QD-1637), which supersedes QD-1491's words: compute_payout is one recorded payment, with no rail,
+		// asset, chain, deposit address, venue ids or state
+		question: "simplify-s-money-1",
+		block:    "URnetwork's payouts to providers that take no gamma: each payout's provider, rail, asset, chain, amount and USD cost, the venue's order and withdrawal ids, the provider's deposit address and the transaction (public on chain), the credit the provider reported, and an operator's reference for a card or invoice payment (owner decision 826; QD-1491);",
+		list:     "URnetwork's payments to providers, each as the operator who made it recorded it: its provider, its method (card, TAO or USDC to a provider that takes no gamma, or gamma's top-up), the dollars paid, the payment's reference (a receipt, a venue's withdrawal or a transaction, public on chain), who recorded it and why, when it was paid and recorded, and when and for how many dollars the provider credited it, naming no user, network or device (owner decision 826; QD-1637);",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): reconciliation in dollars opens a review of a provider's day past 1%, which
+		// compute_provider_ledger keeps
+		question: "simplify-s-money-4-6",
+		block:    "(owner decision 826; QD-1637); per provider, its id",
+		list:     "(owner decision 826; QD-1637); reconciliation's reviews of a provider's UTC day in dollars, each its gap, the job's note and an operator's close (QD-1638); per provider, its id",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): with the capacity's words gone, the catalog's are the sees' last
+		question: "simplify-s-money-4-6",
+		block:    "and its hourly price reads; each published version of the remote catalog",
+		list:     "and its hourly price reads; and each published version of the remote catalog",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): no provider's capacity is kept
+		question: "simplify-s-money-4-6",
+		block:    "QD-1237); and each provider's account as last read less the cost of what it served and the holds open there since, with no network (DESIGN-COMPUTE §10.4)",
+		list:     "QD-1237)",
+	},
+	{
+		// simplify-s-money-1 (QD-1637), with simplify-s-money-2 (QD-1636) and simplify-s-money-4-6 (QD-1638): why compute-7
+		// keeps them
+		question: "simplify-s-money-1",
+		block:    "paying providers in gamma, or by a payout those that take none, and holding no call or enclave past what a provider's account can serve (DESIGN-COMPUTE §10.4, §10.5, §10.7, §10.10)",
+		list:     "paying providers, in gamma by an operator's top-up or by an operator's recorded payment those that take none, and paging the compute rota before a provider's account runs low (DESIGN-COMPUTE §10.4, §10.5, §10.7, §10.10; QD-1636, QD-1637, QD-1638)",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): no capacity, so compute-7's ttl is its 7 years alone
+		question: "simplify-s-money-4-6",
+		block:    "ttl: \"7 years; a capacity until the provider's next account read replaces it\"",
+		list:     "ttl: 7 years",
+	},
+	{
 		// compute-3's sees: compute_charge's overrun column, what of a direct call's amount ran past its budget
 		// reservation, which its network is charged with the rest (Q-BAL-16 by the owner, QD-1678; QD-1713)
 		question: "bal-overrun-charge-network-charge-past-room-figure",
