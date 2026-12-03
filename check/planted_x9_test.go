@@ -55,7 +55,7 @@ func WithSubprotocolMaxByteCount(byteCount int) SubprotocolListenerOption {
 }
 
 // C4's own file passes; another js file over a browser WebSocket is a second carrier, and fails.
-func TestX9FailsOnASecondJsCarrier(t *testing.T) {
+func TestX9FailsOnAJsCarrier(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.writeSibling("connect/"+x9BrowserCarrierFile, "package connect\n\n// C4's browser WebSocket carrier.\nfunc NewBrowserWebSocketCarrier() {}\n")
 	wantFindings(t, fixture.open().x9ShapeFindings(t))
