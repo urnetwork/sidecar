@@ -18,7 +18,8 @@
 //	           a seed from crypto/rand held in memory alone, testHookSecret at each
 //	evidence   step 5: each nonce the long poll brings is answered once with this TEE's own quote or report on
 //	           ur-enclave-v1's report data, SHA-512 over the nonce, SHA-256(B) and H (EnclaveGuestQuoter: configfs-tsm
-//	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), and the five public keys; a nonce of another size,
+//	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), the five public keys, and with a SEV-SNP report the
+//	           host's certificate table, which a VLEK-signed report needs (QD-1627); a nonce of another size,
 //	           all zeros or answered before is refused. A room that has no TEE of its own (Cathedral as offered,
 //	           CO-54) answers with its keys and no evidence (EnclaveGuestUnattested), which only a device's Cathedral
 //	           path accepts (ENC-M14-08)
@@ -82,6 +83,10 @@ const (
 // The evidence route's path under B's broker url (§14.3's POST compute/v1/enclaves/{id}/evidence, the compute host's
 // /v1/...).
 const enclaveGuestEvidenceRoute = "/v1/enclaves/%s/evidence"
+
+// SEV-SNP's provider name as configfs-tsm gives it, which the device path gives too: an identifier of the kernel's. Only
+// a quote of this provider carries a certificate table.
+const enclaveGuestProviderSnp = "sev_guest"
 
 var (
 	// The host handed the init something beside B and the token, or B or the token outside their forms: nothing was
@@ -269,8 +274,8 @@ type EnclaveGuestQuote struct {
 	// The quote or report as the TEE gave it.
 	Evidence []byte
 	// SEV-SNP's certificate table, the extended report's (configfs-tsm's auxblob), as the host gave it; empty under TDX
-	// and where the host gives none. The evidence answer carries it once its field lands (QD-1627, the answer's owner's);
-	// until then a device refuses a VLEK-signed report at its format.
+	// and where the host gives none. The evidence answer carries it as certificate_table for a SEV-SNP report alone
+	// (QD-1627), which a VLEK-signed report needs.
 	CertificateTable []byte
 }
 
@@ -730,7 +735,16 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 	if self.settings.Formats.EvidenceMaxByteCount < len(quote.Evidence) {
 		return nil, fmt.Errorf("%w: evidence of %d bytes", ErrEnclaveGuestQuote, len(quote.Evidence))
 	}
-	return &protocol.EnclaveEvidenceAnswer{Evidence: bytes.Clone(quote.Evidence), Keys: public}, nil
+	answer := &protocol.EnclaveEvidenceAnswer{Evidence: bytes.Clone(quote.Evidence), Keys: public}
+	// the host's certificate table rides with a SEV-SNP report alone, as the host gave it (QD-1627); a TDX quote carries
+	// none, whatever an interface handed beside it
+	if quote.Provider == enclaveGuestProviderSnp && 0 < len(quote.CertificateTable) {
+		if self.settings.Formats.EvidenceMaxByteCount < len(quote.CertificateTable) {
+			return nil, fmt.Errorf("%w: a certificate table of %d bytes", ErrEnclaveGuestQuote, len(quote.CertificateTable))
+		}
+		answer.CertificateTable = bytes.Clone(quote.CertificateTable)
+	}
+	return answer, nil
 }
 
 // Step 8's opening: the bundle under B's binding with P, then P erased whatever came of it, before anything else is

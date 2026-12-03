@@ -85,7 +85,7 @@ type EnclaveFormatSettings struct {
 	SshKeyMaxCount int
 	// A sealed provisioning bundle at most, its encapsulation included. 64 KiB.
 	BundleMaxByteCount int
-	// An evidence answer's evidence, event log and each GPU report at most. 1 MiB.
+	// An evidence answer's evidence, event log, certificate table and each GPU report at most. 1 MiB.
 	EvidenceMaxByteCount int
 }
 
@@ -545,12 +545,14 @@ func CheckEnclaveEvidenceRequest(request *protocol.EnclaveEvidenceRequest, setti
 }
 
 // An EVIDENCE result read for its B and keys before any verification: the answer's evidence present and in bounds, its
-// keys in their form, its B the one encoding. Returns B as parsed. Whether the evidence verifies, binds the nonce, B
-// and H, and comes from the provider and profile expected is ENC-M14-07's, which takes nothing here as verified.
+// event log and certificate table in bounds, its keys in their form, its B the one encoding. Returns B as parsed.
+// Whether the evidence verifies, binds the nonce, B and H, and comes from the provider and profile expected is
+// ENC-M14-07's, which takes nothing here as verified, the certificate table included (ATTEST's SEV-SNP verifier holds it
+// to its own bound and reads it only where the report names a VLEK).
 func CheckEnclaveEvidenceResult(result *protocol.EnclaveEvidenceResult, settings *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
 	answer := result.GetAnswer()
 	if answer == nil || len(answer.GetEvidence()) == 0 || settings.EvidenceMaxByteCount < len(answer.GetEvidence()) ||
-		settings.EvidenceMaxByteCount < len(answer.GetEventLog()) {
+		settings.EvidenceMaxByteCount < len(answer.GetEventLog()) || settings.EvidenceMaxByteCount < len(answer.GetCertificateTable()) {
 		return nil, fmt.Errorf("%w: no evidence in bounds", ErrEnclaveEvidenceInvalid)
 	}
 	for _, gpuEvidence := range answer.GetGpuEvidence() {
