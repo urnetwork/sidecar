@@ -187,7 +187,16 @@ func urEnclaveBootLaunch(source string, settings *sidecar.EnclaveGuestSettings) 
 	case source == "":
 		return &sidecar.EnclaveLaunchDirectory{Path: settings.LaunchPath, Settings: settings}, nil
 	case source == urEnclaveBootLaunchEnv:
-		return &sidecar.EnclaveLaunchEnvironment{Environ: os.Environ(), Settings: settings}, nil
+		environ := os.Environ()
+		// read once: nothing the daemon starts inherits B or the token
+		for _, variable := range environ {
+			if name, _, _ := strings.Cut(variable, "="); strings.HasPrefix(name, sidecar.EnclaveLaunchVariablePrefix) {
+				if err := os.Unsetenv(name); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return &sidecar.EnclaveLaunchEnvironment{Environ: environ, Settings: settings}, nil
 	case strings.HasPrefix(source, urEnclaveBootLaunchDirPrefix) && len(source) > len(urEnclaveBootLaunchDirPrefix):
 		return &sidecar.EnclaveLaunchDirectory{Path: strings.TrimPrefix(source, urEnclaveBootLaunchDirPrefix), Settings: settings}, nil
 	}
