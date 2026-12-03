@@ -235,6 +235,44 @@ func TestTlsChargeBindOncePerConnection(t *testing.T) {
 	}
 }
 
+// Every sign-in audience binds alike: members, members-device, accounts and invited, each by its own kind of session.
+func TestTlsChargeBindUnderEverySignInAudience(t *testing.T) {
+	const invite = "visitor@example.com"
+	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE,
+		protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED} {
+		edge := newTlsChargeTestEdge(t, protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND)
+		memberId, deviceSidecarId := NewId(), NewId()
+		fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+			grant := fixture.policy.setGrant(audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+			grant.VisitorPays = protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED
+			fixture.policy.setRules(nil, []string{invite})
+			fixture.policy.members[memberId] = true
+			fixture.policy.consentedDevices[[2]Id{deviceSidecarId, memberId}] = true
+			fixture.edge = edge.call
+		})
+		issueTime := fixture.clock.Now()
+		session := &tlsSession{networkName: "visitor-network", issueTime: issueTime, expireTime: issueTime.Add(fixture.settings.SessionLifetime), chargeGrant: tlsChargeTestGrant}
+		switch audience {
+		case protocol.AclAudience_ACL_AUDIENCE_MEMBERS:
+			session.kind, session.memberId, session.userId, session.networkId = tlsSessionKindMembers, memberId, NewId(), fixture.networkId
+		case protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE:
+			session.kind, session.memberId, session.userId, session.networkId = tlsSessionKindMembersDevice, memberId, NewId(), fixture.networkId
+			session.deviceSidecarId = deviceSidecarId
+		default:
+			session.kind, session.userId, session.networkId, session.audience = tlsSessionKindAccount, NewId(), NewId(), audience
+			if audience == protocol.AclAudience_ACL_AUDIENCE_INVITED {
+				session.inviteDigest = tlsInviteListDigest(tlsFrontTestOrigin, []string{invite})
+			}
+		}
+		if charge := fixture.serviceCharge(t, fixture.httpClient(tlsAlpnHttp11), "/a", fixture.sealSessionOf(t, session)); charge != tlsVisitorTokenChargeVisitor {
+			t.Errorf("%v: charge %v", audience, charge)
+		}
+		if calls := edge.taken(); len(calls) != 1 || calls[0].bind.GetGrant() != tlsChargeTestGrant {
+			t.Errorf("%v: %d binds", audience, len(calls))
+		}
+	}
+}
+
 // Requests of one session that arrive together on one h2 connection wait on the one bind in flight, which tlsedge
 // holds until each of them waits, and then all pass with charge visitor.
 func TestTlsChargeBindConcurrentRequestsShareOneBind(t *testing.T) {
@@ -474,6 +512,24 @@ func TestTlsChargeBindRequiredTopUpPage(t *testing.T) {
 	}
 	if dials, _ := fixture.backend.counts(); dials != 0 {
 		t.Errorf("%d dials", dials)
+	}
+}
+
+// /.well-known/ur/top-up serves on every audience, whatever the endpoint's visitors pay, and reaches nothing.
+func TestTlsChargeBindTopUpPageOnEveryAudience(t *testing.T) {
+	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE,
+		protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED, protocol.AclAudience_ACL_AUDIENCE_LINK,
+		protocol.AclAudience_ACL_AUDIENCE_PUBLIC} {
+		fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+			fixture.policy.setGrant(audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		})
+		response, body := tlsFrontTestDo(t, fixture.httpClient(tlsAlpnHttp11), tlsFrontTestNavigation(t, http.MethodGet, tlsTopUpPath))
+		if response.StatusCode != http.StatusOK || !strings.Contains(body, `href="`+tlsTopUpLinkUrl+`"`) {
+			t.Errorf("%v: %d, %q", audience, response.StatusCode, body)
+		}
+		if dials, _ := fixture.backend.counts(); dials != 0 {
+			t.Errorf("%v: %d dials", audience, dials)
+		}
 	}
 }
 

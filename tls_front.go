@@ -173,7 +173,7 @@ type TlsFrontSettings struct {
 	ChargeBindTimeout time.Duration
 	// Under required, how long a bind another try may change, BALANCE_EMPTY, an Error or no answer, stands before a
 	// request sends another on its connection: 5 s, doubled for each in a row up to 1 min, both readings. A 503 names
-	// what is left as Retry-After. Under ask no second bind goes on a connection.
+	// what is left as Retry-After. Under ask a session binds a connection once.
 	ChargeBindRetryInterval    time.Duration
 	ChargeBindRetryMaxInterval time.Duration
 	// Under required, the least age of a session the front sends to sign in again for its charge grant: 1 min, a
