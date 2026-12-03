@@ -38,7 +38,7 @@ func TestPushSequenceVectors(t *testing.T) {
 	repoId := testId("sequence repo")
 	var last uint64
 	for i := 1; i <= 1024; i += 1 {
-		sequence, err := RaisePushSequence(ctx, host.Redis, repoId)
+		sequence, err := RaisePushSequence(ctx, host.Redis, repoId, DefaultEvsHintSettings().PushSequenceTtl)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +54,7 @@ func TestPushSequenceVectors(t *testing.T) {
 		t.Fatalf("read %d %v", read, err)
 	}
 	// another repo's sequence is its own
-	other, err := RaisePushSequence(ctx, host.Redis, testId("other repo"))
+	other, err := RaisePushSequence(ctx, host.Redis, testId("other repo"), DefaultEvsHintSettings().PushSequenceTtl)
 	if err != nil || other != 1793836800123456001 {
 		t.Fatalf("another repo's first raise %d %v", other, err)
 	}
@@ -73,7 +73,7 @@ func TestPushSequenceRefusesAnIntegerReply(t *testing.T) {
 		}
 		return sidecartest.RedisIntegerReply(value), nil
 	})
-	if _, err := RaisePushSequence(ctx, host.Redis, testId("sequence repo")); err == nil {
+	if _, err := RaisePushSequence(ctx, host.Redis, testId("sequence repo"), DefaultEvsHintSettings().PushSequenceTtl); err == nil {
 		t.Fatal("an integer reply was taken as the sequence")
 	}
 }

@@ -1067,6 +1067,8 @@ barrier state.commit.after keys_keychain.go
 barrier state.commit.before keys_keychain.go
 barrier state.remove.after keys_keychain.go
 barrier state.remove.before keys_keychain.go
+barrier storage_memory.sequence_ceiling.after storage_memory_script.go
+barrier storage_memory.sequence_ceiling.before storage_memory_script.go
 barrier stream.accept.after stream_listen.go
 barrier stream.accept.before stream_listen.go
 barrier stream.keepalive_reset.after stream_keepalive.go
@@ -1306,6 +1308,7 @@ secret tls_front_reach_key tls_reach_receipt.go
 secret tls_front_session_key tls_session.go
 secret tls_front_session_root record_secret_match_components.go
 secret tls_front_session_root tls_session.go
+secret tls_front_visitor_token_key tls_visitor_token.go
 secret tls_link_client_key tls_publish.go
 secret tls_visitor_affinity tlsedgeservice/visitor_key.go
 secret tls_visitor_cap tlsedgeservice/visitor_key.go
