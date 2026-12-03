@@ -10,9 +10,13 @@
 //	once key  requests of one job and one once key coalesce while pending, at the sooner RunAt and the longer MaxTime,
 //	          the first request's args kept; a request while that key runs owns one successor, which runs once the
 //	          run ends, at its own RunAt and with its own args (server's task.RunOnce, sidecarhost/tasks.go)
-//	clock     RunAt and MaxTime are read on the injected Clock, so a test's fake clock moves every wait
-//	retry     a run that fails reruns after a backoff doubling from RetryMinTimeout to RetryMaxTimeout with each failure
-//	          of its key in a row, unless a successor already holds its key, which carries on in its place
+//	clock     RunAt and MaxTime are read on the injected Clock, so a test's fake clock moves every wait. RunAt is a time
+//	          of day, so the time a device spends asleep counts toward it; a timer does not count that time, nor see
+//	          the clock set, so the queue reads the clock again every WakeMaxInterval
+//	retry     a run that fails, by an error or a panic, is logged and reruns after a backoff doubling from
+//	          RetryMinTimeout to RetryMaxTimeout with each failure of its key in a row, unless a successor already
+//	          holds its key, which carries on in its place. A panic is one run's failure, as taskworker reads it, so
+//	          one job's bug does not end the app that holds the store
 //	classes   D-EVS-33's P0 safety work goes first: a job P0TaskNames names (shreds, erasure finishes, the reconciler's
 //	          lifecycle) starts as soon as it is due, up to P0RunConcurrency at once, and no P2 run starts while a P0
 //	          run is due or running; every other job is P2, up to P2RunConcurrency at once, behind the store's
@@ -26,9 +30,9 @@
 // run it made due has started and Running shows it. Each run is a goroutine of its own, counted while the tasks are
 // open, and CloseAndWait ends and waits for them all.
 //
-// Args are kept in memory only, ids and positions as host_tasks.go asks. The barriers storage_tasks.run.before and
-// .after sit around each run, its function and its end in the queue's state, keyed by job name. Safe for concurrent
-// use.
+// Args are kept in memory only, ids and positions as host_tasks.go asks, and PendingMaxByteCount bounds what waits. The
+// barriers storage_tasks.run.before and .after sit around each run, its function and its end in the queue's state,
+// keyed by job name. Safe for concurrent use.
 
 package sidecar
 
@@ -69,9 +73,20 @@ type StorageTasksSettings struct {
 	RetryMinTimeout time.Duration
 	// The longest such wait: 1 h. At least RetryMinTimeout.
 	RetryMaxTimeout time.Duration
-	// The most requests pending at once: 65,536. A request past it is refused, an error its owner sees, so the queue
-	// a holder keeps in memory stays bounded.
-	PendingMaxCount int
+	// How long the queue waits at most before it reads the clock again while a request waits: 1 min, so a device that
+	// slept past a RunAt, or whose clock was set, starts the job within that. Non-positive waits for the RunAt alone.
+	WakeMaxInterval time.Duration
+	// What the requests pending hold at most, each its names and args with RequestOverheadByteCount: 8 MiB on a daemon
+	// host, about 15,000 requests, past what one store's repos ask at once; the storage service sets less on an app
+	// host, within its Storage.MemoryByteCount (§5.4). A request past it is refused, an error its owner sees. Positive.
+	PendingMaxByteCount int64
+	// What one pending request costs beyond its names and args: its request, its place in the queue and its once key's
+	// map slot, about 384 B on a 64-bit host, which a child-process measure of the real heap holds the bound to
+	// (storage_host_heap_ext_test.go). Positive.
+	RequestOverheadByteCount int64
+	// Where a failed run is logged: its job's name and its error, ids and positions only (I-13). Nil is the leg's
+	// default.
+	Log Logger
 }
 
 // The defaults.
@@ -83,7 +98,10 @@ func DefaultStorageTasksSettings() *StorageTasksSettings {
 		DefaultMaxTime:   1 * time.Hour,
 		RetryMinTimeout:  1 * time.Minute,
 		RetryMaxTimeout:  1 * time.Hour,
-		PendingMaxCount:  64 * 1024,
+		WakeMaxInterval:  1 * time.Minute,
+
+		PendingMaxByteCount:      8 * 1024 * 1024,
+		RequestOverheadByteCount: 384,
 	}
 }
 
@@ -121,17 +139,20 @@ type StorageTasks struct {
 	cancel   context.CancelFunc
 	clock    Clock
 	settings *StorageTasksSettings
+	log      Logger
 	p0Names  map[string]bool
 
 	stateLock sync.Mutex
 	functions map[string]TaskFunction
 	// one request per key not yet running; a running key's successor lives here too
 	pending map[storageTaskKey]*storageTask
-	running map[storageTaskKey]*storageTaskRun
-	seq     uint64
-	inUse   bool
-	closed  bool
-	// the clock's wake for the next RunAt, and the time it is set for
+	// what pending holds (PendingMaxByteCount)
+	pendingByteCount int64
+	running          map[storageTaskKey]*storageTaskRun
+	seq              uint64
+	inUse            bool
+	closed           bool
+	// the clock's wake, the time it is set for, and which wake it is; none is set while wakeStop is nil
 	wakeStop       func() bool
 	wakeAt         time.Time
 	wakeGeneration uint64
@@ -158,6 +179,7 @@ func NewStorageTasks(ctx context.Context, clock Clock, settings *StorageTasksSet
 		cancel:    cancel,
 		clock:     clockOrReal(clock),
 		settings:  settings,
+		log:       loggerOrDefault(settings.Log),
 		p0Names:   p0Names,
 		functions: map[string]TaskFunction{},
 		pending:   map[storageTaskKey]*storageTask{},
@@ -216,21 +238,26 @@ func (self *StorageTasks) Schedule(ctx context.Context, request *TaskRequest) er
 			return ErrStorageTasksClosed
 		}
 		key := storageTaskKey{name: request.Name, onceKey: request.OnceKey}
+		// a time of day, with no monotonic reading, so a sleep counts toward it
+		runAt := request.RunAt.Round(0)
 		if existing, ok := self.pending[key]; ok {
 			// asking twice runs once: at the sooner time, for the longer max time, with the first args
-			if request.RunAt.Before(existing.request.RunAt) {
-				existing.request.RunAt = request.RunAt
+			if runAt.Before(existing.request.RunAt) {
+				existing.request.RunAt = runAt
 			}
 			existing.request.MaxTime = max(existing.request.MaxTime, request.MaxTime)
 			return nil
 		}
-		if self.settings.PendingMaxCount <= len(self.pending) {
-			return fmt.Errorf("storage tasks: %d requests pending", len(self.pending))
-		}
 		requestCopy := *request
+		requestCopy.RunAt = runAt
 		requestCopy.Args = bytes.Clone(request.Args)
+		task := &storageTask{key: key, request: &requestCopy}
+		if self.settings.PendingMaxByteCount < self.pendingByteCount+self.taskByteCount(task) {
+			return fmt.Errorf("storage tasks: %d requests pending hold %d bytes", len(self.pending), self.pendingByteCount)
+		}
 		self.seq += 1
-		self.pending[key] = &storageTask{key: key, request: &requestCopy, seq: self.seq}
+		task.seq = self.seq
+		self.addPendingWithLock(task)
 		return nil
 	}()
 	if err != nil {
@@ -238,6 +265,24 @@ func (self *StorageTasks) Schedule(ctx context.Context, request *TaskRequest) er
 	}
 	self.dispatch()
 	return nil
+}
+
+// What one pending request counts toward PendingMaxByteCount.
+func (self *StorageTasks) taskByteCount(task *storageTask) int64 {
+	return int64(len(task.request.Name)+len(task.request.OnceKey)+len(task.request.Args)) + self.settings.RequestOverheadByteCount
+}
+
+// Puts task in the queue, whose key the queue must not hold. A run going back to it is not refused, so the queue may
+// pass its bound by what was running.
+func (self *StorageTasks) addPendingWithLock(task *storageTask) {
+	self.pending[task.key] = task
+	self.pendingByteCount += self.taskByteCount(task)
+}
+
+// Takes task out of the queue.
+func (self *StorageTasks) removePendingWithLock(task *storageTask) {
+	delete(self.pending, task.key)
+	self.pendingByteCount -= self.taskByteCount(task)
 }
 
 // Whether the tasks may start runs: an app's only while it is in use (the file header). Pausing ends the runs in
@@ -290,9 +335,9 @@ func (self *StorageTasks) Running() []string {
 	return names
 }
 
-// How many runs have ended, each once its end, a rerun's or a successor's place among it, is in the state
-// PendingRequests and Running read, and a channel that closes at the next: how a status or a test waits for a run's
-// end with no clock.
+// How many runs have ended, each once its end is in the state PendingRequests and Running read, its rerun's place and
+// what its end let start among it, and a channel that closes at the next: how a status or a test waits for a run's end
+// with no clock.
 func (self *StorageTasks) EndedRunCount() (count uint64, changed chan struct{}) {
 	return self.endedRunCount.Get()
 }
@@ -306,9 +351,6 @@ func (self *StorageTasks) dispatch() {
 		runCtx   context.Context
 	}
 	starts := []*start{}
-	var stopWake func() bool
-	var armAt time.Time
-	var armGeneration uint64
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -360,7 +402,7 @@ func (self *StorageTasks) dispatch() {
 					}
 					p2Running += 1
 				}
-				delete(self.pending, task.key)
+				self.removePendingWithLock(task)
 				runCtx, cancel := context.WithCancel(self.ctx)
 				run := &storageTaskRun{task: task, class: class, cancel: cancel}
 				self.running[task.key] = run
@@ -368,51 +410,71 @@ func (self *StorageTasks) dispatch() {
 				starts = append(starts, &start{task: task, function: self.functions[task.key.name], run: run, runCtx: runCtx})
 			}
 		}
-		// the next RunAt still to come; a running key's successor and a paused queue wait for their own wake
-		nextAt := time.Time{}
-		if self.inUse {
-			for key, task := range self.pending {
-				if _, running := self.running[key]; running {
-					continue
-				}
-				if _, registered := self.functions[key.name]; !registered || !now.Before(task.request.RunAt) {
-					continue
-				}
-				if nextAt.IsZero() || task.request.RunAt.Before(nextAt) {
-					nextAt = task.request.RunAt
-				}
-			}
-		}
-		if !nextAt.Equal(self.wakeAt) {
-			stopWake = self.wakeStop
-			self.wakeStop = nil
-			self.wakeAt = nextAt
-			self.wakeGeneration += 1
-			armAt = nextAt
-			armGeneration = self.wakeGeneration
-		}
+		self.setWakeWithLock(now)
 	}()
-	if stopWake != nil {
-		stopWake()
-	}
-	if !armAt.IsZero() {
-		stop := self.clock.AfterFunc(armAt.Sub(self.clock.Now()), self.dispatch)
-		stale := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.closed || self.wakeGeneration != armGeneration {
-				return true
-			}
-			self.wakeStop = stop
-			return false
-		}()
-		if stale {
-			stop()
-		}
-	}
 	for _, started := range starts {
 		go self.runTask(started.task, started.function, started.run, started.runCtx)
 	}
+}
+
+// Sets the clock's wake for the next RunAt still to come, or for WakeMaxInterval from now when that is sooner, and
+// stops it when nothing waits for a time. A wake set as soon, its time still to come, is kept: it fires, finds nothing
+// due and sets the next.
+func (self *StorageTasks) setWakeWithLock(now time.Time) {
+	// a running key's successor waits for the run, and a paused queue for SetInUse
+	nextAt := time.Time{}
+	if self.inUse {
+		for key, task := range self.pending {
+			if _, running := self.running[key]; running {
+				continue
+			}
+			if _, registered := self.functions[key.name]; !registered || !now.Before(task.request.RunAt) {
+				continue
+			}
+			if nextAt.IsZero() || task.request.RunAt.Before(nextAt) {
+				nextAt = task.request.RunAt
+			}
+		}
+	}
+	if nextAt.IsZero() {
+		self.stopWakeWithLock()
+		return
+	}
+	wakeAt := nextAt
+	if 0 < self.settings.WakeMaxInterval {
+		if readAt := now.Add(self.settings.WakeMaxInterval).Round(0); readAt.Before(wakeAt) {
+			wakeAt = readAt
+		}
+	}
+	if self.wakeStop != nil && now.Before(self.wakeAt) && !wakeAt.Before(self.wakeAt) {
+		return
+	}
+	self.stopWakeWithLock()
+	generation := self.wakeGeneration
+	self.wakeAt = wakeAt
+	// never on this goroutine, which holds the lock the wake takes
+	self.wakeStop = ClockAfterFuncAtAsync(self.clock, wakeAt, func() {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if self.wakeGeneration == generation {
+				// fired: dispatch sets the next, the same RunAt's again when the clock was set back from it
+				self.wakeStop = nil
+				self.wakeAt = time.Time{}
+			}
+		}()
+		self.dispatch()
+	})
+}
+
+// Stops the clock's wake, when one is set.
+func (self *StorageTasks) stopWakeWithLock() {
+	self.wakeGeneration += 1
+	if self.wakeStop != nil {
+		self.wakeStop()
+		self.wakeStop = nil
+	}
+	self.wakeAt = time.Time{}
 }
 
 // One run: the function under its MaxTime, then its end.
@@ -424,37 +486,52 @@ func (self *StorageTasks) runTask(task *storageTask, function TaskFunction, run 
 	}
 	stop := self.clock.AfterFunc(maxTime, run.cancel)
 	testHookBarrier("storage_tasks.run.before", task.key.name)
-	err := function(runCtx, bytes.Clone(task.request.Args))
+	err := storageTaskCall(runCtx, function, bytes.Clone(task.request.Args))
 	stop()
 	run.cancel()
-	self.finish(task, run, err)
+	if failed := self.finish(task, run, err); failed {
+		self.log.Errorf("[storage]job %s failed: %v", task.key.name, err)
+	}
 	testHookBarrier("storage_tasks.run.after", task.key.name)
-	self.endedRunCount.Update(func(count uint64) uint64 { return count + 1 })
 	self.dispatch()
+	self.endedRunCount.Update(func(count uint64) uint64 { return count + 1 })
+}
+
+// The function's answer, a panic of its own read as its failure.
+func storageTaskCall(ctx context.Context, function TaskFunction, args []byte) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return function(ctx, args)
 }
 
 // A run's end: a successor waiting on its key is free to run; a run a pause or the close ended goes back as it was;
-// a failed one goes back after its backoff unless a successor holds its key.
-func (self *StorageTasks) finish(task *storageTask, run *storageTaskRun, err error) {
+// a failed one goes back after its backoff unless a successor holds its key. Whether it failed by its own error.
+func (self *StorageTasks) finish(task *storageTask, run *storageTaskRun, err error) (failed bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.running, task.key)
 	if self.closed {
-		return
+		return false
 	}
 	_, successor := self.pending[task.key]
 	switch {
 	case run.endedByOwner:
 		if !successor {
-			self.pending[task.key] = task
+			self.addPendingWithLock(task)
 		}
+		return false
 	case err == nil:
+		return false
 	case successor:
 	default:
 		task.failureCount += 1
-		task.request.RunAt = self.clock.Now().Add(self.backoff(task.failureCount))
-		self.pending[task.key] = task
+		task.request.RunAt = self.clock.Now().Add(self.backoff(task.failureCount)).Round(0)
+		self.addPendingWithLock(task)
 	}
+	return true
 }
 
 // The wait before a rerun after failureCount failures in a row: RetryMinTimeout doubled each failure past the first,
@@ -469,7 +546,6 @@ func (self *StorageTasks) backoff(failureCount int) time.Duration {
 
 // Stops starting runs and ends the runs in progress through their ctx, without waiting for them.
 func (self *StorageTasks) Close() {
-	var stopWake func() bool
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -477,15 +553,11 @@ func (self *StorageTasks) Close() {
 			return
 		}
 		self.closed = true
-		stopWake = self.wakeStop
-		self.wakeStop = nil
+		self.stopWakeWithLock()
 		for _, run := range self.running {
 			run.endedByOwner = true
 		}
 	}()
-	if stopWake != nil {
-		stopWake()
-	}
 	self.cancel()
 }
 
