@@ -7,8 +7,8 @@ package sidecar
 // classed, a click-tracking link in a message whose subject asks for one among them, and ordinary links, a sign-in page
 // that carries no secret among them, not; the withholding's stand-in naming the sender's domain, with the code or link
 // masked wherever the sender, subject, header, attachment or invitation it keeps repeats it, a code however it is spaced;
-// one switch for every model (QD-1630), withhold unless the person allows it; the Harness's tools withholding by it, an
-// event's source with them, and a re-render withholding as the call did.
+// one switch for every model (QD-1630), withhold unless the person allows it; the Harness's tools withholding by it, and
+// an event's source with them. No rebuild re-renders a read, so none withholds again (QD-1631).
 // Synthetic values only.
 
 import (
@@ -234,25 +234,5 @@ func TestMailSignInSourceWithheld(t *testing.T) {
 				t.Errorf("allow %v, read %v: %q", allow, read, held)
 			}
 		}
-	}
-}
-
-// A call that withheld re-renders withheld, whatever the switch says at the rebuild, so the rebuild matches the call.
-func TestMailSignInRebuildMatches(t *testing.T) {
-	mail := newTestHarnessMail(t, nil)
-	mail.deposit(testMailIngestMessage("Your verification code", "Your verification code is 482913."))
-	run := newTestHarnessMailRun()
-	id := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))).Messages[0].Id
-	result := mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+id+`"}`)))
-	details := &harnessMailDetails{}
-	if err := json.Unmarshal(result.Details, details); err != nil || !details.MailReference.SignInWithheld {
-		t.Fatalf("the reference: %s", result.Details)
-	}
-	// the person allows sign-in mail after the call: the rebuild still renders what the call sent
-	mail.tools.signInMail = func(ctx context.Context) HarnessSignInMail { return HarnessSignInMailAllow }
-	text, err := NewHarnessMailRerender(mail.tools).Restore(context.Background(), &SessionMailReference{RepoId: mail.mailboxId,
-		MessageIds: []string{id}, Start: details.MailReference.Start, MaxChars: details.MailReference.MaxChars, SignInWithheld: true})
-	if err != nil || text != result.Text || strings.Contains(text, "482913") {
-		t.Fatalf("the rebuild: %v\n%s\nwant\n%s", err, text, result.Text)
 	}
 }

@@ -34,6 +34,13 @@ type EnclaveSettings struct {
 	// The formats' limits, which the device, the incarnation and the EVIDENCE call's two ends read alike
 	// (enclave_formats.go; ENC-M14-01).
 	Formats *EnclaveFormatSettings
+	// `ur enclave boot`'s measured init: its launch input, its TEE's quotes and the evidence long poll
+	// (enclave_guest.go; ENC-M14-10).
+	Guest *EnclaveGuestSettings
+	// The host firewall's table (enclave_firewall.go; ENC-M14-11).
+	Firewall *EnclaveFirewallSettings
+	// The scratch volume under dm-crypt and dm-integrity (enclave_scratch.go; ENC-M14-11).
+	Scratch *EnclaveScratchSettings
 
 	// §11.6: how long each state before running may last before its VM is destroyed and the state is failed.
 	// requested and creating 15 minutes each, attesting, provisioned and joining 10.
@@ -126,11 +133,17 @@ func DefaultEnclaveTierLimits() *EnclaveTierLimits {
 	}
 }
 
-// The component's defaults, the only place one is set.
+// The component's defaults, the only place one is set. The guest reads the formats' one object, which the device reads.
 func DefaultEnclaveSettings() *EnclaveSettings {
+	formats := DefaultEnclaveFormatSettings()
+	guest := DefaultEnclaveGuestSettings()
+	guest.Formats = formats
 	return &EnclaveSettings{
 		Container:                   DefaultEnclaveContainerSettings(),
-		Formats:                     DefaultEnclaveFormatSettings(),
+		Formats:                     formats,
+		Guest:                       guest,
+		Firewall:                    DefaultEnclaveFirewallSettings(),
+		Scratch:                     DefaultEnclaveScratchSettings(),
 		RequestedTimeout:            15 * time.Minute,
 		CreatingTimeout:             15 * time.Minute,
 		AttestingTimeout:            10 * time.Minute,

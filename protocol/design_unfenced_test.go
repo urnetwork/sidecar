@@ -662,6 +662,10 @@ message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
   bool harness_serving = 5; bool cards_taken_over = 6;
 }
+// POST compute/v1/enclaves/{id}/evidence's body and long-poll answer, which §14.3 gives no body: the VM's post carries
+// the nonce its answer is for, and the poll a nonce or the sealed bundle (ENC-M14-10; QD-1243, QD-1246).
+message EnclaveVmEvidencePost { bytes nonce = 1; bytes answer = 2; }
+message EnclaveVmEvidencePoll { bytes nonce = 1; bytes sealed_bundle = 2; }
 
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:

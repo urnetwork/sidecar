@@ -43,3 +43,12 @@ TagClaimRow.member_id: {number: 2, type: bytes, row: api-7, pending: "QD-1532, e
 TagClaimRow.admins: {number: 3, type: bool, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: a claim for the Owners and Admins", until: M14}
 TagClaimRow.sidecar_id: {number: 4, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: the claiming admission's sidecar", until: M14}
 TagClaimRow.at: {number: 5, type: uint64, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: the claiming admission's position", until: M14}
+
+# ENC-M14-10's evidence route bodies (§14.3's POST …/{id}/evidence, which gives none: the guest's reading, QD-1243,
+# QD-1246): the VM's post, the nonce it answers and that answer as bytes, an EnclaveEvidenceAnswer the broker relays and
+# decodes none of, and the broker's poll answer, a nonce a device put or the sealed bundle a device posted. All are
+# compute-5's, in transit.
+EnclaveVmEvidencePost.nonce: {number: 1, type: bytes, row: compute-5, sees: "nonces"}
+EnclaveVmEvidencePost.answer: {number: 2, type: bytes, row: compute-5, sees: "evidence bytes"}
+EnclaveVmEvidencePoll.nonce: {number: 1, type: bytes, row: compute-5, sees: "nonces"}
+EnclaveVmEvidencePoll.sealed_bundle: {number: 2, type: bytes, row: compute-5, sees: "sealed provisioning bundles"}

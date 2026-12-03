@@ -41,6 +41,10 @@ const testCloudKey = harnessCloudKeyPrefix + "aaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbb
 // the module. A new reader is added here by the change that adds it, which is when someone looks at what it reads.
 var testCloudEnvironmentReaders = []string{
 	"cli/cmd_connect_cloud.go",
+	// ur enclave boot's launch input where the provider hands it as the guest's environment (--launch=env): B and the
+	// per-VM token under UR_ENCLAVE_, read once and taken out of the environment, so nothing the daemon starts inherits
+	// them (DESIGN-COMPUTE §11.4; ENC-M14-10)
+	"cli/cmd_enclave_boot.go",
 	// ur gateway run's runner, which passes its whole environment on to the harness it starts, less the names it sets
 	// to its own base URL and session key, reading no variable (DESIGN-COMPUTE §8.8, Q-GW-6; GW-M12-08)
 	"cli/cmd_gateway_run.go",

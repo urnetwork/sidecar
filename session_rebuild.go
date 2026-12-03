@@ -1,23 +1,33 @@
 //go:build !ios_extension && !sidecar_http
 
-// DESIGN-COMPUTE §24.6's rebuild and check (CTXH-M11-04; R-CTXH-2, D-CTXH-4): a call's context rebuilt from the record by
-// the renderer its CallContext names, and checked against its request_sha256.
+// DESIGN-COMPUTE §24.6's rebuild and check (CTXH-M11-04; R-CTXH-2, D-CTXH-4), as the owner's simplifications
+// S-RUNTIME-2 and S-REACH-6 have them (QD-1631): a call's context rebuilt from the record by the renderer its
+// CallContext names, where this release holds it, and checked against its request_sha256.
 //
 //	path       from the call's input node to its root, into another run where a parent link crosses (§24.7), that run
 //	           read through OtherRun
-//	mail       a mail tool's result kept by reference (§24.9) re-renders from its mailbox through MAILCAL's restorer
-//	           and is held to the hash of the text the model read; after DESIGN §15.7's erasure its node reads erased
-//	           and the call inexact; with no restorer it reads unverifiable
+//	renderer   this release's renderers alone (session_render.go): a call naming one this build does not hold, an
+//	           earlier release's or a later one's, reads unverifiable, Why naming it, and never alarms. No release keeps
+//	           another's renderers to check its calls again, so a call made before the last upgrade is shown but not
+//	           checked; the record's own integrity, its writers, chains and part hashes, still is (SessionReader)
+//	mail       a mail tool's result kept by reference (§24.9) renders as the record holds it: its content names the
+//	           SHA-256 of the text the model read (session_exceptions.go), which request_sha256 holds in the text's
+//	           place as it holds a part's {pointer, sha256, size} in place of its bytes, so the text is never
+//	           re-rendered from the mailbox and no renderer of mail is kept for it. In a call that sent the text, which
+//	           its recorder marks inexact, the node reads inexact, mail by reference with that hash, and erased where
+//	           MAILCAL's presence check finds a message it names gone (DESIGN §15.7's erasure), which takes nothing
+//	           from the check; a call that sent the reference itself, a continued or forked run's, is exact there
 //	check      the rebuilt request's hash against request_sha256, each part held to its own sha256 by the reader:
 //	           verified where equal with every node and part held and the call exact; unverifiable where a node is
-//	           erased or its body withheld, dropped or not fetched, a part pruned, or the renderer is one this build
-//	           does not hold, each shown at its node and none alarmed; an alarm where a part or node fails its checks
-//	           (integrity) or the hash differs with every node present (renderer); inexact where it matches and the call
-//	           was not exact, or a mail reference's message is erased: the rebuild is the recorded form, each marker,
-//	           stub or omission where the original was, counted
+//	           erased or its body withheld, dropped or not fetched, a part pruned, or the renderer is not this
+//	           release's, each shown at its node or in Why and none alarmed; an alarm where a part or node fails its
+//	           checks (integrity) or, under a renderer this release holds, the hash differs with every node present
+//	           (renderer); inexact where it matches and the call was not exact: the rebuild is the recorded form, each
+//	           marker, stub, omission or mail reference where the original was, counted
 //
-// The rebuilt request is the display form: each part held put back, a part not held as its pruned or omitted marker.
-// Nothing here reads a clock or a setting, and nothing fetches a pruned part from anywhere else.
+// The rebuilt request is the display form: each part held put back, a part not held as its pruned or omitted marker, a
+// mail result as its reference. Nothing here reads a clock or a setting, and nothing fetches a pruned part or a mail
+// message's text from anywhere else.
 //
 // Package-level functions are safe for concurrent use.
 
@@ -31,6 +41,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 )
 
 // What a rebuild found (§24.6's check row).
@@ -56,10 +70,11 @@ var (
 	ErrSessionMailErased = errors.New("session mail reference erased")
 )
 
-// MAILCAL's re-render of a mail tool's result from its mailbox (§23.11): the text the call read, or
-// ErrSessionMailErased once a message is erased. Safe for concurrent use.
-type SessionMailRestorer interface {
-	Restore(ctx context.Context, reference *SessionMailReference) (string, error)
+// MAILCAL's answer to whether the mailbox still holds each message a mail reference names (§23.11): nil where every one
+// stands, ErrSessionMailErased where one is gone, another error where it cannot tell. It reads no message's text, so no
+// rebuild depends on how a release renders mail. Safe for concurrent use.
+type SessionMailPresence interface {
+	Stands(ctx context.Context, reference *SessionMailReference) error
 }
 
 // What a rebuild reads.
@@ -70,8 +85,8 @@ type SessionRebuildArgs struct {
 	// Another run opened, where a parent link crosses into it (§24.7); nil reads none, and the path stops there
 	// unverifiable.
 	OtherRun func(ctx context.Context, runId Id) (*SessionRunView, error)
-	// MAILCAL's restorer; nil reads every mail reference unverifiable.
-	Mail SessionMailRestorer
+	// MAILCAL's presence check; nil leaves a mail node's messages unasked, the node read by its reference alone.
+	Mail SessionMailPresence
 }
 
 // One node of a rebuilt call's path, root first.
@@ -94,36 +109,52 @@ type SessionRebuilt struct {
 	Exact    bool
 	// alarm's kind: integrity or renderer
 	Fault string
+	// Why the call reads as it does where no node of its path says: a renderer this release does not hold.
+	Why string
 	// The path, root first.
 	Path []*SessionRebuiltNode
-	// The request in its display form, nil where a node of the context is not held or the renderer is unknown.
+	// The request in its display form, nil where a node of the context is not held or the renderer is not this
+	// release's.
 	Request *InferRequest
 	// The rebuilt hash, zero where it could not be computed, and the call's.
 	RequestSha256 [sha256.Size]byte
 	CallSha256    []byte
-	// The markers and stubs in the context's nodes, and its parts kept by hash and size alone.
-	Redactions int
-	Stubs      int
-	Omitted    int
+	// The markers and stubs in the context's nodes, its parts kept by hash and size alone, and its mail results kept by
+	// reference.
+	Redactions     int
+	Stubs          int
+	Omitted        int
+	MailReferences int
 }
 
 // What a rebuild's walk learned of one node.
 type sessionRebuildStep struct {
 	view *SessionRunView
 	node *SessionReadNode
-	// the item the render reads, after a mail reference's restore
-	item []byte
 }
 
-// Rebuilds args.Call's context and checks it (see the file header).
+// Rebuilds args.Call's context and checks it by this release's renderers (see the file header).
 func SessionRebuild(ctx context.Context, args *SessionRebuildArgs) (*SessionRebuilt, error) {
+	renderers := map[string]SessionRenderer{}
+	for _, id := range SessionRendererIds() {
+		renderer, err := SessionRendererOf(id)
+		if err != nil {
+			return nil, err
+		}
+		renderers[id] = renderer
+	}
+	return sessionRebuild(ctx, args, renderers)
+}
+
+// SessionRebuild by renderers, a release's renderers by id.
+func sessionRebuild(ctx context.Context, args *SessionRebuildArgs, renderers map[string]SessionRenderer) (*SessionRebuilt, error) {
 	if args == nil || args.Run == nil || args.Call == nil || args.Call.Body == nil || args.Call.Body.GetContext() == nil {
 		return nil, ErrSessionRebuildNoContext
 	}
 	call := args.Call.Body.GetContext()
 	rebuilt := &SessionRebuilt{Renderer: call.GetRenderer(), Exact: call.GetExact(), CallSha256: bytes.Clone(call.GetRequestSha256())}
-	// a node the render needs is not held, a part is not held, a node or part failed its checks, a mail message erased
-	missingNode, partUnheld, alarm, erasedMail := false, false, false, false
+	// a node the render needs is not held, a part is not held, a node or part failed its checks
+	missingNode, partUnheld, alarm := false, false, false
 	fault := func(kind string) {
 		alarm = true
 		if rebuilt.Fault == "" {
@@ -214,36 +245,79 @@ func SessionRebuild(ctx context.Context, args *SessionRebuildArgs) (*SessionRebu
 				partUnheld = true
 			}
 		}
-		step.item = itemNode.Body.GetItem()
-		restored, check, why, err := sessionRestoreMail(ctx, args.Mail, step.item)
+		reference, textSha256, err := sessionMailReferenceOf(itemNode.Body.GetItem())
 		switch {
 		case err != nil:
 			mark.Check, mark.Why = SessionCheckAlarm, err.Error()
 			fault(SessionFaultIntegrity)
-		case check == SessionCheckUnverifiable:
-			mark.Check, mark.Why = check, why
-			missingNode = true
-		case check == SessionCheckInexact:
-			mark.Check, mark.Why, mark.State = check, why, RecordEntryErased
-			erasedMail = true
+		case reference == nil:
+		case call.GetExact():
+			// sent as the record holds it, the reference in the text's place: a continued or forked run's call, whose
+			// model never read the text, so a message's erasure since changes nothing it read
+			rebuilt.MailReferences += 1
 		default:
-			step.item = restored
+			// never re-rendered: the hash of the text read stands in request_sha256 (see the file header's mail row)
+			rebuilt.MailReferences += 1
+			why := fmt.Sprintf("mail by reference: %d messages, the text read sha256 %s", len(reference.MessageIds), textSha256[:8])
+			if args.Mail != nil {
+				switch err := args.Mail.Stands(ctx, reference); {
+				case errors.Is(err, ErrSessionMailErased):
+					mark.State, why = RecordEntryErased, "a mail message erased since the call; "+why
+				case err != nil:
+					why += "; whether its messages stand is unknown: " + err.Error()
+				}
+			}
+			if mark.Check == SessionCheckVerified {
+				mark.Check, mark.Why = SessionCheckInexact, why
+			} else {
+				mark.Why += "; " + why
+			}
 		}
 	}
 	rebuilt.Path = append(marks, tail...)
 
-	renderer, err := SessionRendererOf(call.GetRenderer())
-	if err != nil {
-		missingNode = true
+	renderer, held := renderers[call.GetRenderer()]
+	if !held {
+		// an earlier release's renderer where this release renders its family at a later version, a later release's
+		// where at an earlier one: either way not checked, since no release keeps another's renderers
+		versionOf := func(id string) (string, int, bool) {
+			if !sessionRendererIdPattern.MatchString(id) {
+				return "", 0, false
+			}
+			cut := strings.LastIndexByte(id, '-')
+			version, err := strconv.Atoi(id[cut+1:])
+			return id[:cut], version, err == nil
+		}
+		id := call.GetRenderer()
+		family, version, ok := versionOf(id)
+		newestId, newest := "", 0
+		for _, heldId := range slices.Sorted(maps.Keys(renderers)) {
+			heldFamily, heldVersion, heldOk := versionOf(heldId)
+			if ok && heldOk && heldFamily == family && newest < heldVersion {
+				newestId, newest = heldId, heldVersion
+			}
+		}
+		switch {
+		case id == "":
+			rebuilt.Why = "the call names no renderer"
+		case !ok:
+			rebuilt.Why = fmt.Sprintf("the call names %q, which is no renderer's id", id)
+		case newestId == "":
+			rebuilt.Why = fmt.Sprintf("rendered by %s, a renderer this release does not hold", id)
+		case version < newest:
+			rebuilt.Why = fmt.Sprintf("rendered by an earlier release's renderer, %s; this release renders by %s and keeps no earlier one", id, newestId)
+		default:
+			rebuilt.Why = fmt.Sprintf("rendered by a later release's renderer, %s; this release renders by %s", id, newestId)
+		}
 	}
-	if !missingNode && !alarm && !erasedMail && 0 < len(steps) {
+	if held && !missingNode && !alarm && 0 < len(steps) {
 		renderNodes := []*SessionRenderNode{}
 		byId := map[Id]*SessionRenderNode{}
 		for _, step := range steps {
 			itemNode, _ := step.view.itemOf(step.node)
 			stepNodeId, _ := step.node.NodeId()
 			renderNode := &SessionRenderNode{
-				NodeId: stepNodeId, Type: SessionNodeType(step.node.Body.GetType()), Item: step.item, Parts: itemNode.Body.GetParts(),
+				NodeId: stepNodeId, Type: SessionNodeType(step.node.Body.GetType()), Item: itemNode.Body.GetItem(), Parts: itemNode.Body.GetParts(),
 				PartBytes: itemNode.PartBytes,
 			}
 			renderNodes = append(renderNodes, renderNode)
@@ -279,18 +353,15 @@ func SessionRebuild(ctx context.Context, args *SessionRebuildArgs) (*SessionRebu
 			}
 		}
 		if err != nil || !bytes.Equal(rebuilt.RequestSha256[:], call.GetRequestSha256()) {
-			// with every node held, a context the renderer cannot take, or a hash that differs, is a fault
+			// with every node held, under a renderer this release holds, a context it cannot take, or a hash that
+			// differs, is a fault
 			fault(SessionFaultRenderer)
 		}
 	}
 	switch {
 	case alarm:
 		rebuilt.Check = SessionCheckAlarm
-	case missingNode || len(steps) == 0:
-		rebuilt.Check = SessionCheckUnverifiable
-	case erasedMail:
-		rebuilt.Check = SessionCheckInexact
-	case partUnheld:
+	case !held || missingNode || partUnheld || len(steps) == 0:
 		rebuilt.Check = SessionCheckUnverifiable
 	case !call.GetExact():
 		rebuilt.Check = SessionCheckInexact
@@ -322,53 +393,40 @@ func sessionRebuildMissing(view *SessionRunView, nodeId Id) *SessionRebuiltNode 
 	return missing
 }
 
-// A mail tool's result kept by reference (§24.9), re-rendered from its mailbox: the item with the text put back as the
-// result's content, held to the hash of the text read. An item with no reference is the item as it is.
-func sessionRestoreMail(ctx context.Context, restorer SessionMailRestorer, item []byte) ([]byte, SessionCheck, string, error) {
+// The mail reference a node's item holds (§24.9), with the SHA-256 of the text read as lowercase hex; nil for an item
+// that holds none. A reference the journal could not have written, its mailbox or its text's hash not one, is
+// ErrSessionNodeInvalid.
+func sessionMailReferenceOf(item []byte) (*SessionMailReference, string, error) {
 	value, err := sessionItemDecode(item)
 	if err != nil {
-		return item, SessionCheckVerified, "", nil
+		return nil, "", nil
 	}
 	result := sessionToolResultObject(value)
 	if result == nil {
-		return item, SessionCheckVerified, "", nil
+		return nil, "", nil
 	}
 	details, _ := result["details"].(map[string]any)
 	rawReference, ok := details["mail_reference"]
 	if !ok {
-		return item, SessionCheckVerified, "", nil
+		return nil, "", nil
 	}
 	encoded, err := json.Marshal(rawReference)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("%w: a mail reference: %v", ErrSessionNodeInvalid, err)
+		return nil, "", fmt.Errorf("%w: a mail reference: %v", ErrSessionNodeInvalid, err)
 	}
 	record := &sessionMailReferenceRecord{}
 	if err := json.Unmarshal(encoded, record); err != nil {
-		return nil, "", "", fmt.Errorf("%w: a mail reference: %v", ErrSessionNodeInvalid, err)
-	}
-	if restorer == nil {
-		return item, SessionCheckUnverifiable, "a mail reference this build cannot re-render", nil
+		return nil, "", fmt.Errorf("%w: a mail reference: %v", ErrSessionNodeInvalid, err)
 	}
 	repoBytes, err := hex.DecodeString(record.RepoId)
 	if err != nil || len(repoBytes) != len(Id{}) {
-		return nil, "", "", fmt.Errorf("%w: a mail reference's mailbox", ErrSessionNodeInvalid)
+		return nil, "", fmt.Errorf("%w: a mail reference's mailbox", ErrSessionNodeInvalid)
 	}
-	reference := &SessionMailReference{RepoId: Id(repoBytes), MessageIds: record.MessageIds, Start: record.Start, MaxChars: record.MaxChars, SignInWithheld: record.SignInWithheld}
-	text, err := restorer.Restore(ctx, reference)
-	if errors.Is(err, ErrSessionMailErased) {
-		return item, SessionCheckInexact, "a mail message erased since the call", nil
+	textSha256, err := hex.DecodeString(record.TextSha256)
+	if err != nil || len(textSha256) != sha256.Size {
+		return nil, "", fmt.Errorf("%w: a mail reference's hash of the text read", ErrSessionNodeInvalid)
 	}
-	if err != nil {
-		return item, SessionCheckUnverifiable, "a mail reference that did not re-render: " + err.Error(), nil
-	}
-	digest := sha256.Sum256([]byte(text))
-	if hex.EncodeToString(digest[:]) != record.TextSha256 {
-		return nil, "", "", fmt.Errorf("%w: a mail reference whose re-rendered text is not the text read", ErrSessionNodeInvalid)
-	}
-	result["content"] = []any{map[string]any{"type": "text", "text": text}}
-	restored, err := sessionCanonical(value)
-	if err != nil {
-		return nil, "", "", err
-	}
-	return restored, SessionCheckVerified, "", nil
+	reference := &SessionMailReference{RepoId: Id(repoBytes), MessageIds: record.MessageIds, Start: record.Start, MaxChars: record.MaxChars,
+		SignInWithheld: record.SignInWithheld}
+	return reference, hex.EncodeToString(textSha256), nil
 }

@@ -1,10 +1,11 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// CTXH-M11-04's renderers (DESIGN-COMPUTE §24.6, D-CTXH-4): harness-1's goldens, frozen once shipped
-// (testdata/session/renderers/harness-1/), each a context built from Pi entries as the Harness journals them and the
-// request it renders, with request_sha256 over the request with each part's reference in place of its bytes; a pruned
-// part leaving the hash as it was; InferRequest's JSON names pinned to harness-1's; and the registry refusing a second
-// renderer of an id, an id that is no renderer's, and answering an unknown one unknown. Internal, for the part cutter.
+// CTXH-M11-04's renderers (DESIGN-COMPUTE §24.6, D-CTXH-4): harness-1's goldens, which pin what the id renders for as
+// long as a release holds it (testdata/session/renderers/harness-1/; QD-1631), each a context built from Pi entries as
+// the Harness journals them and the request it renders, with request_sha256 over the request with each part's
+// reference in place of its bytes; a pruned part leaving the hash as it was; InferRequest's JSON names pinned to
+// harness-1's; and the registry refusing a second renderer of an id, an id that is no renderer's, and answering an
+// unknown one unknown. Internal, for the part cutter.
 
 package sidecar
 
@@ -212,8 +213,9 @@ func testSessionRenderInput(t *testing.T, c *testSessionRenderCase) *SessionRend
 	return input
 }
 
-// harness-1's goldens: each case's request as sent, RFC 8785, and its request_sha256, equal to what the golden froze.
-// -update-session-renderers writes them, which a shipped renderer never takes again.
+// harness-1's goldens: each case's request as sent, RFC 8785, and its request_sha256, equal to what the golden pinned.
+// -update-session-renderers writes them, which harness-1 never takes again once a release holds it: a change to what it
+// renders is harness-2, with goldens of its own in harness-1's place.
 func TestSessionRendererGoldens(t *testing.T) {
 	renderer, err := SessionRendererOf(SessionRendererHarness1)
 	if err != nil {
