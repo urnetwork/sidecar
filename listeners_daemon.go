@@ -759,7 +759,7 @@ func (self *Sidecar) BindListenersDaemon(args *ListenersDaemonHostArgs) (func(),
 	discoverer := args.Discoverer
 	if args.Container != nil {
 		// an enclave's daemon: its own namespaces' tables and its agents' container's
-		if discoverer, err = NewListenersEnclaveDiscoverer(args.Discoverer, args.Container, component.settings); err != nil {
+		if discoverer, err = NewListenersEnclaveDiscoverer(args.Discoverer, args.Container, component.settings, component.log); err != nil {
 			return nil, err
 		}
 	}

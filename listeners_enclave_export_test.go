@@ -10,7 +10,7 @@ func NewListenersContainerDiscovererForTest(container ListenersContainer, open f
 	return newListenersContainerDiscoverer(container, open)
 }
 
-// The enclave daemon's discoverer over own and a container's discoverer.
-func NewListenersEnclaveDiscovererForTest(own ListenersDiscoverer, container ListenersDiscoverer) ListenersDiscoverer {
-	return newListenersEnclaveDiscoverer(own, container)
+// The enclave daemon's discoverer over own and a container's discoverer, logging to log.
+func NewListenersEnclaveDiscovererForTest(own ListenersDiscoverer, container ListenersDiscoverer, log Logger) ListenersDiscoverer {
+	return newListenersEnclaveDiscoverer(own, container, log)
 }

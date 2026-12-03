@@ -12,6 +12,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -185,7 +186,8 @@ func testListenersDiscovererClosed(discoverer *testListenersDiscoverer) bool {
 
 // The container's tables are dumped in its first process's namespace through the opener's seam, each socket marked
 // with the container's address; the same namespace is opened once; a restarted container's new first process is
-// opened anew, the old closed; a container that runs not holds no socket; a namespace that does not open cuts the dump.
+// opened anew, the old closed; a container that runs not holds no socket; a namespace that does not open fails the
+// container's dump, which the enclave's discoverer leaves out of its own.
 func TestListenersContainerDiscovererDumpsTheNamespace(t *testing.T) {
 	ctx := context.Background()
 	container := &testListenersContainer{pid: 100}
@@ -224,7 +226,7 @@ func TestListenersContainerDiscovererDumpsTheNamespace(t *testing.T) {
 	if _, second := namespaces.state(200); !testListenersDiscovererClosed(second) {
 		t.Fatal("a stopped container's namespace stays open")
 	}
-	// a namespace that does not open is a cut dump, which changes nothing
+	// a namespace that does not open fails the dump
 	namespaces.refused[300] = true
 	container.set(300, nil)
 	if _, err := discoverer.Dump(ctx); err == nil {
@@ -239,14 +241,17 @@ func TestListenersContainerDiscovererDumpsTheNamespace(t *testing.T) {
 }
 
 // The enclave daemon's discoverer: its own sockets and the container's in one dump, each socket's owner asked of its own
-// namespace's discoverer, the daemon's notices, and both closed with it.
+// namespace's discoverer, the daemon's notices, and both closed with it. A failed dump of the container's namespace
+// leaves the daemon's own sockets in the dump, logged once until the namespace dumps again; a cut of the daemon's own
+// tables, or of the dump's context, cuts the dump.
 func TestListenersEnclaveDiscovererJoinsTheDaemonsAndTheContainers(t *testing.T) {
 	ctx := context.Background()
 	own := newTestListenersDiscoverer()
 	own.set([]*sidecar.ListenersSocket{testListenersSocket(5432, 1)}, nil)
 	container := &testListenersContainer{pid: 100}
 	namespaces := newTestListenersNamespaces(testListenersSocket(8000, 2))
-	joined := sidecar.NewListenersEnclaveDiscovererForTest(own, sidecar.NewListenersContainerDiscovererForTest(container, namespaces.open))
+	log := &testListenersEnclaveLog{}
+	joined := sidecar.NewListenersEnclaveDiscovererForTest(own, sidecar.NewListenersContainerDiscovererForTest(container, namespaces.open), log)
 	sockets, err := joined.Dump(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +271,38 @@ func TestListenersEnclaveDiscovererJoinsTheDaemonsAndTheContainers(t *testing.T)
 	if joined.Destroyed() != own.Destroyed() || joined.EphemeralFirstPort() != 32768 {
 		t.Error("the daemon's notices or ephemeral range are not the joined discoverer's")
 	}
+	if lines := log.taken(); len(lines) != 0 {
+		t.Fatalf("dumps that read logged %q", lines)
+	}
+	// the container's namespace does not open: the daemon's own sockets alone, one line for both failures
+	namespaces.refused[300] = true
+	container.set(300, nil)
+	for range 2 {
+		sockets, err := joined.Dump(ctx)
+		if err != nil {
+			t.Fatalf("a failed dump of the container's namespace cut the daemon's own: %v", err)
+		}
+		if len(sockets) != 1 || sockets[0].Port != 5432 || sockets[0].ContainerAddress.IsValid() {
+			t.Fatalf("the dump beside a failed container's: %+v", sockets)
+		}
+	}
+	if lines := log.taken(); len(lines) != 1 || strings.Contains(lines[0], "8000") || strings.Contains(lines[0], testListenersContainerAddress.String()) {
+		t.Fatalf("the failures logged %q", lines)
+	}
+	// a context that ended cuts the dump, the container's failing in it
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := joined.Dump(ended); err == nil {
+		t.Fatal("a dump whose context ended passed")
+	}
+	// the container restarts: its sockets are back, one line for it
+	container.set(400, nil)
+	if sockets, err := joined.Dump(ctx); err != nil || len(sockets) != 2 || sockets[1].ContainerAddress != testListenersContainerAddress {
+		t.Fatalf("the dump after a restart: %+v, %v", sockets, err)
+	}
+	if lines := log.taken(); len(lines) != 1 {
+		t.Fatalf("the namespace's dumping again logged %q", lines)
+	}
 	// the daemon's own cut dump cuts the joined one
 	own.set(nil, errors.New("cut"))
 	if _, err := joined.Dump(ctx); err == nil {
@@ -274,9 +311,53 @@ func TestListenersEnclaveDiscovererJoinsTheDaemonsAndTheContainers(t *testing.T)
 	if err := joined.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !testListenersDiscovererClosed(own) || !testListenersDiscovererClosed(inner) {
-		t.Fatal("the joined discoverer left a discoverer open")
+	if !testListenersDiscovererClosed(own) {
+		t.Fatal("the joined discoverer left the daemon's own discoverer open")
 	}
+	if _, last := namespaces.state(400); !testListenersDiscovererClosed(inner) || !testListenersDiscovererClosed(last) {
+		t.Fatal("the joined discoverer left a namespace's discoverer open")
+	}
+}
+
+// A Logger that keeps its lines, for the enclave discoverer's failures.
+type testListenersEnclaveLog struct {
+	stateLock sync.Mutex
+	lines     []string
+}
+
+func (self *testListenersEnclaveLog) add(line string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lines = append(self.lines, line)
+}
+
+// The lines logged since the last take.
+func (self *testListenersEnclaveLog) taken() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	lines := self.lines
+	self.lines = nil
+	return lines
+}
+
+func (self *testListenersEnclaveLog) Info(args ...any) {
+	self.add(fmt.Sprint(args...))
+}
+
+func (self *testListenersEnclaveLog) Infof(format string, args ...any) {
+	self.add(fmt.Sprintf(format, args...))
+}
+
+func (self *testListenersEnclaveLog) Warningf(format string, args ...any) {
+	self.add(fmt.Sprintf(format, args...))
+}
+
+func (self *testListenersEnclaveLog) Errorf(format string, args ...any) {
+	self.add(fmt.Sprintf(format, args...))
+}
+
+func (self *testListenersEnclaveLog) V(level int32) sidecar.Verbose {
+	return sidecar.NewNoopLogger().V(level)
 }
 
 // A live asker as a test sets it: each host's answer, every ask recorded.

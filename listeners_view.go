@@ -909,7 +909,8 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 		}
 		if sponsorId, ok := listenersRowEnclaveSponsor(row); ok && len(device.TagIds) != 0 {
 			device.Enclave = true
-			if device.SponsorId == (Id{}) {
+			// the member stands, as the host's own judgment asks (listenersEnclaveSponsor)
+			if device.SponsorId == (Id{}) && state.Member(sponsorId) != nil {
 				device.SponsorId = sponsorId
 			}
 		}

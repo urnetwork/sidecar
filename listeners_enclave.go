@@ -11,7 +11,10 @@
 //	           lists it; a socket on the container's loopback, which no map reaches, is not listed. The container's
 //	           sockets reach its sponsor's consented devices by the live ask alone (listeners_ask.go), and a program in
 //	           the container names itself, so its description is the enclave's word. A container that runs not holds no
-//	           socket; a new first process, a restarted container, is dumped in its own namespace
+//	           socket; a new first process, a restarted container, is dumped in its own namespace. A dump of the
+//	           container's namespace that fails leaves its sockets out of that dump alone, logged once until one reads
+//	           again: the daemon's own list, which its file and the hook's listed set follow, never waits on the
+//	           container's namespace
 //	ssh        the enclave's SSH server, `ssh` at its overlay address, port 22 (§12.4), the indexer enclave's saying it
 //	           admits no one (§11.10): ListenersInputs.SshServer and SshAdmitsNone
 //	map it     the sponsor's Map runs `ur bridge expose :<port>=<container address>:<port>` on the enclave over the
@@ -212,23 +215,31 @@ type listenersEnclaveDiscoverer struct {
 	// nil where the daemon's own tables do not open
 	own       ListenersDiscoverer
 	container ListenersDiscoverer
+	log       Logger
+
+	stateLock sync.Mutex
+	// whether the container's last dump failed, so the next failure logs nothing
+	containerFailed bool
 }
 
 // The enclave daemon's discoverer over own, its own tables, and container, its agents' container: Linux's opener of the
-// container's namespace on that leg (listeners_discover_netns_linux.go), none on any other.
-func NewListenersEnclaveDiscoverer(own ListenersDiscoverer, container ListenersContainer, settings *ListenersSettings) (ListenersDiscoverer, error) {
+// container's namespace on that leg (listeners_discover_netns_linux.go), none on any other. log takes the container's
+// failed dumps, as counts and states alone.
+func NewListenersEnclaveDiscoverer(own ListenersDiscoverer, container ListenersContainer, settings *ListenersSettings, log Logger) (ListenersDiscoverer, error) {
 	if container == nil {
 		return nil, fmt.Errorf("%w: an enclave discoverer needs its container", errInvalidSettings)
 	}
-	return newListenersEnclaveDiscoverer(own, newListenersContainerDiscoverer(container, listenersOpenInNamespace(listenersSettingsOrDefault(settings)))), nil
+	return newListenersEnclaveDiscoverer(own, newListenersContainerDiscoverer(container, listenersOpenInNamespace(listenersSettingsOrDefault(settings))), log), nil
 }
 
 // The joined discoverer over own and container.
-func newListenersEnclaveDiscoverer(own ListenersDiscoverer, container ListenersDiscoverer) *listenersEnclaveDiscoverer {
-	return &listenersEnclaveDiscoverer{own: own, container: container}
+func newListenersEnclaveDiscoverer(own ListenersDiscoverer, container ListenersDiscoverer, log Logger) *listenersEnclaveDiscoverer {
+	return &listenersEnclaveDiscoverer{own: own, container: container, log: loggerOrDefault(log)}
 }
 
-// See ListenersDiscoverer: the daemon's own sockets, then the container's; either cut cuts the dump.
+// See ListenersDiscoverer: the daemon's own sockets, then the container's. A cut dump of the daemon's own tables, or a
+// dump whose context ended, cuts the dump; a failed dump of the container's namespace leaves the container's sockets
+// out of this dump alone (the file's container row), logged at the first failure and at the first read after one.
 func (self *listenersEnclaveDiscoverer) Dump(ctx context.Context) ([]*ListenersSocket, error) {
 	sockets := []*ListenersSocket{}
 	if self.own != nil {
@@ -239,8 +250,26 @@ func (self *listenersEnclaveDiscoverer) Dump(ctx context.Context) ([]*ListenersS
 		sockets = append(sockets, own...)
 	}
 	container, err := self.container.Dump(ctx)
-	if err != nil {
+	if err != nil && ctx.Err() != nil {
 		return nil, err
+	}
+	failed := err != nil
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		changed := self.containerFailed != failed
+		self.containerFailed = failed
+		return changed
+	}()
+	if changed {
+		if failed {
+			self.log.Infof("[listeners] the agents' container's namespace did not dump; its sockets are out of the list until it does")
+		} else {
+			self.log.Infof("[listeners] the agents' container's namespace dumps again")
+		}
+	}
+	if failed {
+		return sockets, nil
 	}
 	return append(sockets, container...), nil
 }
