@@ -349,6 +349,10 @@ barrier edge.server_record.after smtpproof/edge.go
 barrier edge.server_record.before smtpproof/edge.go
 barrier edge.verify.after smtpproof/edge.go
 barrier edge.verify.before smtpproof/edge.go
+barrier enclave.admit.cosign.after enclave_admit_cosign.go
+barrier enclave.admit.cosign.before enclave_admit_cosign.go
+barrier enclave.egress.direct.after enclave_egress.go
+barrier enclave.egress.direct.before enclave_egress.go
 barrier enclave.firewall.apply.after enclave_firewall.go
 barrier enclave.firewall.apply.before enclave_firewall.go
 barrier enclave.guest.enroll.after enclave_guest.go
@@ -1170,6 +1174,7 @@ secret close api_routes_core.go
 secret commit_secret mls_treekem.go
 secret compute_payer_hash_key controller/compute_payer.go
 secret compute_promo_hash_key controller/compute_payer.go
+secret computeservice.provider_credentials computeservice/provider_enclave_cathedral.go
 secret computeservice.provider_credentials computeservice/provider_registry.go
 secret computeservice.settlement_epoch_key computeservice/broker_btauth.go
 secret computeservice.settlement_key computeservice/broker_btauth.go

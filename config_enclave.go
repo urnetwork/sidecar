@@ -287,6 +287,31 @@ func (self *ConfigState) configEnclaveSponsorRevokes(signers []ConfigSigner, row
 	return ok
 }
 
+// Whether a BridgeEgress for subjectId, a claimed agents' enclave's tag, is its sponsor's to sign: one of statement's
+// signers a config_signer device of the member the claim names, under the enclaves feature at the entry's position, so
+// readers before the feature refuse it alike (DESIGN-COMPUTE §11.8: the enclave subject's BridgeEgress, which its
+// sponsor files with ur enclave egress, ENC-M14-12). The claim stands for the sponsor as a tagOwners row naming them
+// would (§11.4). The indexer enclave's claim, its Owners' and Admins', is any admin's already; an unclaimed tag, and a
+// subject that is no enclave's tag, have no sponsor here.
+func configEnclaveEgressSponsor(state *ConfigState, statement *configStatement, subjectId Id) bool {
+	claim := state.tagClaims[subjectId]
+	if claim == nil || len(claim.GetMemberId()) == 0 || state.RequireAuthFeature(AuthFeatureEnclaves, statement.n) != nil {
+		return false
+	}
+	memberId, err := IdFromBytes(claim.GetMemberId())
+	if err != nil {
+		return false
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return false
+	}
+	_, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
+		return signerMemberId == memberId && acl.ConfigSigner(signerId, memberId)
+	})
+	return ok
+}
+
 // The claim of an enclave tag at this state, nil for an unclaimed one. The caller must not change it.
 func (self *ConfigState) EnclaveTagClaim(tagId Id) *bridge.TagClaimRow {
 	return self.tagClaims[tagId]

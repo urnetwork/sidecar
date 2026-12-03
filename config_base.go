@@ -523,7 +523,8 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 		if state.proposals[proposalId] != nil {
 			return fmt.Errorf("rows: proposals[%d] repeats a proposal", i)
 		}
-		statement, err := state.proposalRowStatement(row)
+		// the rows' own features, since this state's base and settings are still the previous base's here
+		statement, err := state.proposalRowStatement(row, AuthFeature(rows.GetSettings().GetAuthFeatures()))
 		if err != nil {
 			return fmt.Errorf("rows: proposals[%d]: %w", i, err)
 		}
@@ -912,11 +913,15 @@ func configAclBodyVerdict(statement *configStatement) *AclStatementVerdict {
 }
 
 // The kind an AuthorityProposal that took effect and stayed open takes on the rebuilt state (DESIGN-DETAILS 5.2.3: fixed
-// when it takes effect, from the signer's kind and the member's AdminSet standing): a device's is k of n; a recovery
-// key's is k of n for an AdminSet member, and otherwise recovery-scoped, since outside the AdminSet a key's proposal
-// took effect only with self_admit off. Neither kind reads self_admit once fixed, so a base whose own head changes the
-// setting changes no kind in its tail (QD-1034 took out the restored kinds, which read it).
+// when it takes effect, from the signer's kind and the member's AdminSet standing): an agents' enclave's admission is
+// the enclave kind, from the statement alone (configEnclaveProposal, QD-1533); a device's other proposals are k of n; a
+// recovery key's is k of n for an AdminSet member, and otherwise recovery-scoped, since outside the AdminSet a key's
+// proposal took effect only with self_admit off. No kind reads self_admit once fixed, so a base whose own head changes
+// the setting changes no kind in its tail (QD-1034 took out the restored kinds, which read it).
 func configReapplyProposalKind(view *ConfigState, proposer ConfigSigner, proposed *configStatement) bridge.ProposalKind {
+	if configEnclaveProposal(proposed) {
+		return bridge.ProposalKind_PROPOSAL_KIND_ENCLAVE
+	}
 	if proposer.Kind != ConfigSignerRecovery {
 		return bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY
 	}
