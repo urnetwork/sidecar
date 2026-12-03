@@ -1,0 +1,35 @@
+{
+  "id": "enclave:cathedral",
+  "version": 2,
+  "revision": 0,
+  "grace_days": 0,
+  "since_ms": 1796169600000,
+  "locales": [
+    {
+      "locale": "en",
+      "summary": "A container on a machine Cathedral runs for URnetwork, shared with other members' enclaves. URnetwork's account key and Cathedral can run commands inside it and read everything it holds.",
+      "exposed": [
+        "Everything your devices hold, while it runs: your vault and the record of every run, your mail, your calendar links and your connected accounts' tokens, and every repo you read. For now your enclave is one of your devices, with their access; a later version may narrow it.",
+        "URnetwork and Cathedral: the account key with which URnetwork makes enclaves on Cathedral, and Cathedral's own API and broker, can run commands inside it while it runs, and so read all of the above and act as this device until it stops. Nothing checks what runs inside it: it has no attestation of its own, so it carries no TEE label.",
+        "Other members' enclaves on the machine run in the same virtual machine and share its software: a flaw there, or an escape from one of them, could reach yours.",
+        "The machine's holder, by a physical attack on its memory, or anyone who breaks the machine's TEE: all of the above.",
+        "When Cathedral restarts the machine, for an update or a fault, every enclave on it stops at once and starts again with new keys.",
+        "Agents you run in it act as root on the internet through its egress: the sites they reach see what they send, and the exit that carries it sees where it goes and anything not encrypted.",
+        "Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run's writes after it read mail, a page or another outside source wait until you release them before its root tools see them.",
+        "Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH's port 22; an exit of your own network carries the rest.",
+        "If it is your network's mail indexer, it is no device of yours: it holds each member's incoming mail, in plaintext as it arrives, password-reset mail among it, whether or not they granted it anything, and every mailbox a member grants it, which URnetwork's account key and Cathedral can read as above. It then runs no agents and admits no login. While Cathedral restarts the machine, mail waits on senders' retries. In a Team it starts taking mail a day after every member is told.",
+        "Its disk does not outlive it, so it is never your network's store indexer: it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it.",
+        "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
+        "Under direct egress, which you approve, its traffic leaves from the machine's own address, which every enclave on it shares, and Cathedral sees where it goes and anything not encrypted.",
+        "Cathedral sees URnetwork's account and each enclave's size, image, times and usage, and the opaque ids its launch carries, your network's among them, never your name or your network's name.",
+        "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
+      ],
+      "private": [
+        "Its agents never hold your keys, tokens or links: its sidecar uses them for them, outside their container. It cannot add a device, consent, share, approve for you, or change your settings.",
+        "When it stops, its keys end with it, and your repos move to keys it never held.",
+        "Its disk is Cathedral's, encrypted under a key made each time the machine starts, and ends with it.",
+        "By default its traffic leaves through URnetwork's network, so sites see an exit's address, not the machine's."
+      ]
+    }
+  ]
+}

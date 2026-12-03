@@ -116,8 +116,10 @@ var errComputeProviderCatalog = errors.New("catalog read refused")
 
 // Why catalog cannot be stored as id's read, or nil: it is another provider's; it holds more entries than the settings
 // allow, or an entry of the kind id does not serve; an id empty, past the bound or twice; a model's label unknown or
-// local, a shape's not a TEE's (an enclave always runs in one, R-PROV-1); an effort none of §6.3's; or a price, count
-// or capacity below zero, or a gamma of no value while it prices anything.
+// local, a shape's not a TEE's (an enclave always runs in one, R-PROV-1), but Cathedral's as offered, whose rooms run in
+// its SEV-SNP guest with no attestation of their own and carry no TEE label (CO-54, Q-CATH-8;
+// provider_enclave_cathedral.go); an effort none of §6.3's; or a price, count or capacity below zero, or a gamma of no
+// value while it prices anything.
 func computeProviderCheckCatalog(id ComputeProviderId, catalog *ComputeProviderCatalog, settings *ComputeProviderSettings) error {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s: %s", errComputeProviderCatalog, id, fmt.Sprintf(format, args...))
@@ -177,8 +179,10 @@ func computeProviderCheckCatalog(id ComputeProviderId, catalog *ComputeProviderC
 		if err := checkId(shape.ShapeId, shapeIds); err != nil {
 			return err
 		}
+		// Cathedral's rooms as offered, labeled none, the owner's exception that every surface discloses
+		asOffered := id == ComputeProviderIdCathedral && shape.Label == sidecar.ComputeLabelNone
 		switch {
-		case shape.Label != sidecar.ComputeLabelA1 && shape.Label != sidecar.ComputeLabelAp:
+		case shape.Label != sidecar.ComputeLabelA1 && shape.Label != sidecar.ComputeLabelAp && !asOffered:
 			return refuse("a shape not offered in a TEE")
 		case shape.HourNanoGamma < 0 || shape.EgressNanoGammaPerGib < 0:
 			return refuse("a price below zero")

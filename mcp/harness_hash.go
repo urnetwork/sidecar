@@ -74,7 +74,7 @@ type HarnessSeal struct {
 	// The telemetry pair's port the exporter's settings name, 0 for an install that wrote none (QD-822). The token is
 	// the pair file's alone.
 	TelemetryPort int `json:"telemetry_port,omitempty"`
-	// The recurd skill's installed-enclave rendering was installed, and support's skill beside it (SKILL-M11-06).
+	// The sidecar skill's installed-enclave rendering was installed, and support's skill beside it (SKILL-M11-06).
 	SkillEnclave bool `json:"skill_enclave,omitempty"`
 	SupportSkill bool `json:"support_skill,omitempty"`
 	// The gateway's settings the install wrote beside ur's entries, nil for none (DESIGN-COMPUTE §8.8; GW-M12-07).

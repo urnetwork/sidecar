@@ -828,9 +828,24 @@ var testHarnessSkillDirectories = map[string]string{
 	cursorHookHarness: ".cursor",
 }
 
-// SKILL-M11-06 (§20.9): the recURd skill's installed rendering goes beside the MCP entry for each harness, a person's
-// install and a project's, support's only with its switch, the enclave's rendering for a harness in an enclave; and
-// running the install again changes nothing, its config reading unchanged.
+// The skills' directories an install left under skills, sorted.
+func testHarnessSkillNames(t *testing.T, skills string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(skills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+// SKILL-M11-06 (§20.9): the sidecar skill's installed rendering goes beside the MCP entry for each harness, a person's
+// install and a project's, support's only with its switch, the enclave's rendering for a harness in an enclave; the
+// skills directory holds those skills alone, under the names §20.9 and §28.4 give them, none under an old one (owner
+// decision 818); and running the install again changes nothing, its config reading unchanged.
 func TestInstallWritesSkillPerHarness(t *testing.T) {
 	installed, err := sidecar.SkillText(sidecar.SkillProfileInstalled)
 	if err != nil {
@@ -859,6 +874,9 @@ func TestInstallWritesSkillPerHarness(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(skills, sidecar.SupportSkillName, "SKILL.md")); !os.IsNotExist(err) {
 				t.Fatalf("%s, project %t: support's skill with its switch off: %v", harness, project, err)
 			}
+			if names := testHarnessSkillNames(t, skills); !slices.Equal(names, []string{"sidecar"}) {
+				t.Fatalf("%s, project %t: the skills directory holds %q", harness, project, names)
+			}
 			again, err := PlanHarnessInstall(args)
 			if err != nil {
 				t.Fatal(err)
@@ -882,6 +900,9 @@ func TestInstallWritesSkillPerHarness(t *testing.T) {
 		}
 		if content, err := os.ReadFile(filepath.Join(skills, sidecar.SupportSkillName, "SKILL.md")); err != nil || string(content) != sidecar.SupportSkillText() {
 			t.Fatalf("%s: support's skill file: %v", harness, err)
+		}
+		if names := testHarnessSkillNames(t, skills); !slices.Equal(names, []string{"sidecar", "sidecar-support"}) {
+			t.Fatalf("%s: the enclave's skills directory holds %q", harness, names)
 		}
 		if testHarnessChanged(t, testHarnessCheck(state), harness, home) {
 			t.Errorf("%s: the enclave install reads changed", harness)

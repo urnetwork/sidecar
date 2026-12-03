@@ -75,9 +75,9 @@
     "name": "zero exp",
     "token": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJqNiIsImlhdCI6MCwiZXhwIjowfQ.c2ln",
     "draw": 0.4509088065263729,
-    "refresh_unix_nano": 1773205567000000000,
-    "timeout_no_previous": 604800000000000,
-    "timeout_after_attempt": 604800000000000
+    "refresh_unix_nano": 983632330570429696,
+    "timeout_no_previous": 0,
+    "timeout_after_attempt": 240000000000
   },
   {
     "name": "string exp",
@@ -155,6 +155,38 @@
     "name": "no alg",
     "token": "eyJ0eXAiOiJKV1QifQ.eyJqdGkiOiJqMTUifQ.c2ln",
     "draw": 0.1555195465621183,
+    "refresh_unix_nano": 1773205567000000000,
+    "timeout_no_previous": 604800000000000,
+    "timeout_after_attempt": 604800000000000
+  },
+  {
+    "name": "zero iat",
+    "token": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJqMTYiLCJpYXQiOjAsImV4cCI6MTc3MzIwMTk2N30.c2lnbmF0dXJl",
+    "draw": 0.6636360033152287,
+    "refresh_unix_nano": 826956853445058176,
+    "timeout_no_previous": 0,
+    "timeout_after_attempt": 240000000000
+  },
+  {
+    "name": "line break in the header",
+    "token": "eyJhbGci\nOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJqMTciLCJpYXQiOjE3NzI1OTcxNjcsImV4cCI6MTc3MzIwMTk2N30.c2lnbmF0dXJl",
+    "draw": 0.7168622607178847,
+    "refresh_unix_nano": 1773205567000000000,
+    "timeout_no_previous": 604800000000000,
+    "timeout_after_attempt": 604800000000000
+  },
+  {
+    "name": "line break in the claims",
+    "token": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGki\r\nOiJqMTciLCJpYXQiOjE3NzI1OTcxNjcsImV4cCI6MTc3MzIwMTk2N30.c2lnbmF0dXJl",
+    "draw": 0.5891018217381646,
+    "refresh_unix_nano": 1773205567000000000,
+    "timeout_no_previous": 604800000000000,
+    "timeout_after_attempt": 604800000000000
+  },
+  {
+    "name": "line break in the signature",
+    "token": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJqMTciLCJpYXQiOjE3NzI1OTcxNjcsImV4cCI6MTc3MzIwMTk2N30.c2ln\nbmF0dXJl",
+    "draw": 0.1344218920295276,
     "refresh_unix_nano": 1773205567000000000,
     "timeout_no_previous": 604800000000000,
     "timeout_after_attempt": 604800000000000
