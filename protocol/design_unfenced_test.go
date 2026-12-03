@@ -9,6 +9,11 @@
 // protos-services-unwritten-numbers, keys-wire-route-bodies, mail-proto-format-readings and plan-TLS-small-readings,
 // ratify as landed. They freeze with their formats, and as design-records writes each into the design as a fence, it
 // leaves this file.
+//
+// During the draft its compute entries are the exception (S-GOV-8, QD-1677): a difference in a declaration of compute's
+// own files (testComputeProtoFiles) or in what testComputeEntryNames names, and a declaration a compute file adds with no
+// line here, is reported rather than failed, until compute-amendments-fold (QD-1483) reconciles code and fences once
+// (design_fence_report_test.go). Everything else here fails as it always has.
 
 package protocol
 

@@ -27,10 +27,11 @@ import (
 // does.
 const testComputeFencesReportOnly = true
 
-// The files compute's areas alone write (CONTRACTS C-36 and the compute plans), and which no fence of DESIGN.md or
-// RECORD.md places a declaration in: what one declares that no fence writes, and a rule of a file's own it breaks, is
-// compute's wire. A declaration a fence writes is that fence's document's wherever it sits, so exit_addresses.proto,
-// whose messages DESIGN.md §6.11 fences, is not here. program.proto is PROG's (DESIGN-COMPUTE §29), before it exists.
+// The files compute's areas alone write (CONTRACTS C-36 and the compute plans): what one declares that no fence writes,
+// and a rule of a file's own it breaks, is compute's wire. A declaration a fence of DESIGN.md or RECORD.md writes stays
+// that document's wherever it sits, which is why exit_addresses.proto, whose messages DESIGN.md §6.11 fences, is not
+// here; no such fence places one in these files today. program.proto is PROG's (DESIGN-COMPUTE §29), listed before it
+// exists.
 var testComputeProtoFiles = []string{
 	"protocol/attest.proto",
 	"protocol/compute.proto",
