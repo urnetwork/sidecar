@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// The recURd skill's settings, DESIGN-COMPUTE §20's, which SKILL's tasks fill. Every limit, size, count, time,
+// The sidecar skill's settings, DESIGN-COMPUTE §20's, which SKILL's tasks fill. Every limit, size, count, time,
 // interval, threshold, retry or budget the component reads is a field here, its default set only in
 // DefaultSkillSettings, protocol and format limits included; only identifiers stay constants (QD-702). The struct is
 // created empty by the compute skeleton (CARCH-M11-01, CONTRACTS C-38), so no later task edits settings.go:
@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// DESIGN-COMPUTE §20, the recURd skill: agent names, cards, status, summaries and inboxes.
+// DESIGN-COMPUTE §20, the sidecar skill: agent names, cards, status, summaries and inboxes.
 type SkillSettings struct {
 	// The longest agent name, §20.5's [a-z0-9][a-z0-9-]{0,47}: 48 bytes, within DESIGN §5.5's 64-byte label, so a name
 	// is a label as it stands. A format limit. Positive.

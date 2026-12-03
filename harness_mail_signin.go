@@ -19,16 +19,25 @@
 //	          an invitation's words masked (MailSignInWithholdEntry, MailSignInWithholdRead), a code however its
 //	          characters are spaced or punctuated
 //	switch    read only from the person's models key, which only their own act writes (HarnessModelsKey.SignInMail);
-//	          a key that does not read, or no key, reads withhold
+//	          a key that does not read, or no key, reads withhold (Sidecar.SignInMail)
+//	search    a search hit of a mail document is withheld as mail_list withholds a listing (QD-1617): one whose text
+//	          reads as sign-in mail, MailSignInClassify on its from and subject fields and its snippet, and on its
+//	          subject and snippet as one text, so a snippet that opens with the code its subject names is one, has its
+//	          snippet the stand-in and its fields and correction masked (mailSignInWithholdHit); a field's end that
+//	          starts a code, or a link past its host, is masked too, since a field cut at its cap keeps one so; a
+//	          correction any of the withheld text holds is masked whole. The hit's own text is what is read: its i/
+//	          entry is not, since on a daemon that is a read of evs a query chose (I-19)
 //
 // The tools that hand mail to an agent withhold at that boundary, whatever the run's model: the Harness's mail_list and
-// mail_read and the messages an event's source names (harness_mail.go), and MCP's mail_list and mail_read
-// (mcp/tools_mail.go). No code so withheld enters a run's context, so no later text of the run is masked. The skill names
+// mail_read and the messages an event's source names (harness_mail.go), MCP's mail_list and mail_read
+// (mcp/tools_mail.go), and the search tools' hits in the Harness, over MCP and through the daemon's control methods
+// (search_tools.go). No code so withheld enters a run's context, so no later text of the run is masked. The skill names
 // a code and never copies one (SKILL's text). Safe for concurrent use.
 
 package sidecar
 
 import (
+	"context"
 	"fmt"
 	"net/mail"
 	"net/url"
@@ -36,6 +45,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -389,6 +399,60 @@ func MailSignInWithholdRead(read *HarnessMailRead, signIn *MailSignIn) *HarnessM
 	return &withheld
 }
 
+// The person's sign_in_mail switch as this device reads it now (the file header's switch row): their models key's,
+// withhold where the key does not read or is not there.
+func (self *Sidecar) SignInMail(ctx context.Context) HarnessSignInMail {
+	read, err := self.ModelsKey(ctx)
+	if err != nil || read == nil || read.Unreadable || read.Key == nil {
+		return HarnessSignInMailWithhold
+	}
+	return read.Key.SignInMailMode()
+}
+
+// The sign-in class of a mail document's search hit, from what the hit shows (the file header's search row).
+func mailSignInClassifyHit(hit *SearchHit) *MailSignIn {
+	subject := searchHitField(hit, indexFieldSubject)
+	signIn := MailSignInClassify(searchHitField(hit, indexFieldFrom), subject, hit.Snippet, "")
+	// "your verification code" over a snippet that opens "482913"
+	if code := MailExtractOneTimeCode("", subject+"\n"+hit.Snippet); code != "" && !slices.Contains(signIn.Codes, code) {
+		signIn.Class = MailSignInCode
+		signIn.Codes = append(signIn.Codes, code)
+	}
+	return signIn
+}
+
+// A mail document's search hit as the withholding gives it to a model (the file header's search row): its snippet the
+// stand-in, held within snippetMaxByteCount by cutting the domain it names, its display fields and correction masked,
+// each field then at most fieldMaxByteCount. The hit itself is not changed.
+func mailSignInWithholdHit(hit *SearchHit, signIn *MailSignIn, snippetMaxByteCount int, fieldMaxByteCount int) SearchHit {
+	masker := newMailSignInMasker(signIn)
+	withheld := *hit
+	withheld.Snippet = MailSignInWithhold(signIn)
+	if over := len(withheld.Snippet) - snippetMaxByteCount; 0 < over {
+		// a domain may run to 253 bytes, past what a snippet holds beside the stand-in's words
+		cut := *signIn
+		cut.Domain = indexCutUtf8(signIn.Domain, max(0, len(signIn.Domain)-over))
+		withheld.Snippet = indexCutUtf8(MailSignInWithhold(&cut), snippetMaxByteCount)
+	}
+	withheld.Fields = make([]SearchField, 0, len(hit.Fields))
+	for _, field := range hit.Fields {
+		withheld.Fields = append(withheld.Fields, SearchField{
+			Field: field.Field,
+			Text:  indexCutUtf8(masker.tail(masker.text(field.Text)), fieldMaxByteCount),
+		})
+	}
+	if hit.Correction != "" {
+		// a near hit's term is a word of the message: one the withheld snippet, a code or a link holds goes whole
+		term := mailCodeLower(hit.Correction)
+		holds := func(text string) bool { return strings.Contains(mailCodeLower(text), term) }
+		if masker.text(hit.Correction) != hit.Correction || holds(hit.Snippet) || slices.ContainsFunc(signIn.Codes, holds) ||
+			slices.ContainsFunc(signIn.Links, holds) {
+			withheld.Correction = mailSignInMask
+		}
+	}
+	return withheld
+}
+
 // One code as the masker matches it: its characters in order, whatever spaces and punctuation stand between them, and
 // for one of digits alone no digit beside it, which would make it another number.
 type mailSignInMaskedCode struct {
@@ -431,6 +495,27 @@ func (self *mailSignInMaskedCode) mask(text string) (string, bool) {
 	}
 	builder.WriteString(text[from:])
 	return builder.String(), true
+}
+
+// Whether text is a start of the code and no more: at least its first character, its characters in order whatever
+// spaces and punctuation stand between them, as mask reads the whole code.
+func (self *mailSignInMaskedCode) start(text string) bool {
+	code := []rune(mailCodeLower(self.code))
+	matched, separators := 0, 0
+	for _, r := range mailCodeLower(text) {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			separators += 1
+			if matched == 0 || mailSignInRules.CodeSeparatorMaxCharacterCount < separators {
+				return false
+			}
+			continue
+		}
+		if matched == len(code) || r != code[matched] {
+			return false
+		}
+		matched, separators = matched+1, 0
+	}
+	return 0 < matched && matched < len(code)
 }
 
 // What one sign-in message carries, masked wherever what the withholding keeps of that message repeats it (see the file
@@ -488,4 +573,35 @@ func (self *mailSignInMasker) mask(text string) (string, bool) {
 func (self *mailSignInMasker) text(text string) string {
 	masked, _ := self.mask(text)
 	return masked
+}
+
+// text with its end masked where it starts one of the message's codes, or one of its links past the link's host,
+// beginning a word: what a field cut at its cap keeps of one. A start within a link's scheme or host holds no secret.
+func (self *mailSignInMasker) tail(text string) string {
+	for start := 0; start < len(text); start += 1 {
+		if !utf8.RuneStart(text[start]) {
+			continue
+		}
+		if previous, _ := utf8.DecodeLastRuneInString(text[:start]); 0 < start && (unicode.IsLetter(previous) || unicode.IsNumber(previous)) {
+			continue
+		}
+		rest := text[start:]
+		linkStart := func(link string) bool {
+			if len(link) <= len(rest) || !strings.HasPrefix(link, rest) {
+				return false
+			}
+			past := rest
+			if _, host, schemed := strings.Cut(rest, "://"); schemed {
+				past = host
+			} else if strings.Contains(link, "://") {
+				return false
+			}
+			return strings.ContainsAny(past, "/?#")
+		}
+		codeStart := func(code *mailSignInMaskedCode) bool { return code.start(rest) }
+		if slices.ContainsFunc(self.links, linkStart) || slices.ContainsFunc(self.codes, codeStart) {
+			return text[:start] + mailSignInMask
+		}
+	}
+	return text
 }

@@ -447,7 +447,9 @@ func (self *bridgeFileView) addressOf(sidecarId Id) netip.Addr {
 
 // A statement this host signs alone, as the log's signer rules read one at the view's time.
 func (self *bridgeFileView) selfStatement() *configStatement {
-	return &configStatement{signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: self.self}}, timeMs: self.state.TimeMs()}
+	// a statement filed now takes effect past the view's position, which a rule gated on a feature reads
+	return &configStatement{signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: self.self}}, timeMs: self.state.TimeMs(),
+		n: self.state.Pin().GetVersion() + 1}
 }
 
 // Whether this host's own signature is an admin's device's at the view's state (bridgeSignerAdmin), as the log's
@@ -2138,6 +2140,10 @@ type BridgeEgressRequest struct {
 	ExitTagId      Id
 	// Under exits, whether the subject's devices must keep default egress on (QD-1053), sealed in the exits body.
 	RequireDefaultEgress bool
+	// An enclave leaving none after it took tainted input there (DESIGN-COMPUTE §7.10, §16.3's field 49), from its
+	// daemon's flag: the action is version 5's, its card saying so. Never with the requirement, which version 5 never
+	// sets.
+	TookTainted bool
 }
 
 // The statement and the body an egress spec files: the mode in the clear, and under exits only a sealed body, nil
@@ -2149,6 +2155,9 @@ func bridgeEgressStatement(request *BridgeEgressRequest, settings *BridgeLedgerS
 		return nil, nil, fmt.Errorf("%w: an egress spec names its subject", ErrBridgeFileRefused)
 	}
 	statement := &bridge.BridgeEgress{Subject: request.Subject.Bytes(), Mode: request.Mode}
+	if request.TookTainted && (request.RequireDefaultEgress || request.Mode == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE) {
+		return nil, nil, fmt.Errorf("%w: field 49 is an enclave's leaving none, never with the requirement", ErrBridgeFileRefused)
+	}
 	switch request.Mode {
 	case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE:
 		if len(request.ExitSidecarIds) != 0 || request.ExitTagId != (Id{}) {
@@ -2190,6 +2199,11 @@ func bridgeEgressAction(request *BridgeEgressRequest) (*StoredCanonicalAction, e
 		Subject:              request.Subject.Bytes(),
 		EgressMode:           uint32(request.Mode),
 		RequireDefaultEgress: request.RequireDefaultEgress,
+	}
+	if request.TookTainted {
+		// field 49 is what makes an egress_change version 5's (DESIGN-COMPUTE §16.3)
+		action.Version = canonicalActionVersionCompute
+		action.TookTainted = true
 	}
 	for _, exitId := range request.ExitSidecarIds {
 		action.GrantDst = append(action.GrantDst, "sidecar:"+hex.EncodeToString(exitId.Bytes()))
@@ -2428,6 +2442,16 @@ func (self *BridgeFiler) postAgain(ctx context.Context, signedBytes []byte) ([]b
 		return nil, fmt.Errorf("%w: %w", errBridgeStatementNeverLands, err)
 	}
 	return nil, fmt.Errorf("%w: %w", ErrBridgeFileUncertain, err)
+}
+
+// Each subject's egress spec at the newest verified state (BridgeLedger.Egress), in subject order: what an enclave's
+// default egress at create and its current mode are read from (DESIGN-COMPUTE §11.8, enclave_egress.go).
+func (self *BridgeFiler) EgressSpecs(ctx context.Context) ([]*BridgeLedgerEgress, error) {
+	view, err := self.view(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return view.ledger.Egress(), nil
 }
 
 // The bridge component's Lookup for an egress change (§16.6's step 5), from its effect key's marker: done with the
