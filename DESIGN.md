@@ -1083,7 +1083,7 @@ Consumers (PLAN.md:5-31; D-CTX-1):
 | Apps: extension worker (PLAN.md:28) | `sidecar.wasm` Worker (§18.8) | per §18 |
 | Compute: a person in an app (owner decisions [733](#od-733), [751](#od-751), [783](#od-783)) | sdk, the app process, never the VPN component ([owner decision 197](#od-197)) | the Harness as UI components on a local or remote model, each labeled; enclaves; web search and fetch; mail summaries and calendar events; connected services; the network's listeners; the compute balance; the support conversation with URnetwork's support team, which their agents join (DESIGN-COMPUTE.md §1.2) |
 | Compute: a person on ur.io (owner decisions [793](#od-793), [794](#od-794)) | the page Worker (§18.8), from M13a a full member device | the apps' Harness: a local model in a desktop browser with WebGPU, remote models and harnesses, the tools over C4, approvals on the page and its runs in EVS, as in the apps (DESIGN-COMPUTE.md §7.5, §15.4) |
-| Compute: a developer at a terminal (owner decisions [733](#od-733), [736](#od-736), [737](#od-737), [783](#od-783)) | `ur` daemon | `ur harness`, `ur enclave`, `ur ssh`, `ur git`, `ur search`, `ur fetch`, `ur calendar`, `ur connect`, `ur listeners`, `ur compute`, `ur support`, and the gateway for the harnesses they already use |
+| Compute: a developer at a terminal (owner decisions [733](#od-733), [736](#od-736), [737](#od-737), [783](#od-783)) | `ur` daemon | `ur harness`, `ur enclave`, `ur ssh`, `ur git`, `ur web-search`, `ur fetch`, `ur calendar`, `ur connect`, `ur listeners`, `ur compute`, `ur support`, and the gateway for the harnesses they already use |
 | Compute: Codex, Claude Code and other harnesses (owner decisions [736](#od-736), [750](#od-750)) | the daemon's gateway on loopback | every catalog model by its canonical name behind one provider entry, billed to the compute balance, each call recorded with its whole context; web search through MCP's `web_search` alone ([owner decision 758](#od-758)) |
 | Compute: an agent in an enclave (owner decisions [737](#od-737), [775](#od-775)) | `ur` inside a TEE VM | a full Debian with tools, a sidecar identity, an overlay address, EVS, the bundled SSH server and a Harness others attach to; for the initial version one of its sponsor's devices, with their access |
 | Compute: the sidecar product (owner decisions [744](#od-744), [757](#od-757)) | the record (§16.8, RECORD.md) | Harness runs recorded natively with their whole context history, model receipts with attested evidence, agent names, status summaries and inboxes |
@@ -18446,8 +18446,8 @@ rejoin      after a daemon or relay restart a session rejoins its run by (harnes
             decision 448)
 monotone    tainted never returns to false within a run; a new run starts untainted unless a run of its
             harness process is tainted
-compute     DESIGN-COMPUTE.md adds triggers: a web search's result, read by MCP or by ur search from a bound
-            run, the gateway running no search or fetch for a harness (owner decisions 748, 758); the events
+compute     DESIGN-COMPUTE.md adds triggers: a web search's result, read by MCP or by ur web-search from a
+            bound run, the gateway running no search or fetch for a harness (owner decisions 748, 758); the events
             a calendar tool or ur calendar reads, whoever wrote them (owner decision 756); what service_call
             and a connected service's typed tools read (owner decision 768); support's replies' text, read by
             support_read, ur support show or ur support watch --notes, each tainting the run first, a support
