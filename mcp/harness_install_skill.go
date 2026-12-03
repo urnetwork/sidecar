@@ -2,12 +2,21 @@
 
 // The skills ur install-harness writes beside the MCP entry (DESIGN-COMPUTE §20.9, §28.4, R-SKILL-1, R-MCP-2;
 // SKILL-M11-06): the recURd skill's rendering for an external harness, and the support skill's beside it once
-// G-SUP-service passes, each a SKILL.md in the harness's skills directory, a person's or a project's:
+// G-SUP-service passes, each a SKILL.md in the skills directory the harness reads, a person's or a project's (§16.7):
 //
-//	claude-code  ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md
-//	codex        ~/.codex/skills/<skill>/SKILL.md, a project's <project>/.codex/skills/<skill>/SKILL.md
-//	cursor       ~/.cursor/skills/<skill>/SKILL.md, a project's <project>/.cursor/skills/<skill>/SKILL.md
+//	claude-code  ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
+//	             reads nothing under .agents/
+//	codex        ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md, the Agent
+//	             Skills directory Codex reads. Nothing goes under ~/.codex/skills, which Codex no longer reads: no
+//	             copy, no link, no fallback. A file an earlier development install left there stays as it is (none
+//	             has shipped), and that install's seal names the old path, so it reads as a changed config until the
+//	             install runs again
+//	cursor       ~/.cursor/skills/<skill>/SKILL.md, a project's <project>/.cursor/skills/<skill>/SKILL.md, until the
+//	             harness is named grok (owner decision 818), whose skills §16.7 puts under ~/.agents/skills/ too
 //
+//	shared     ~/.agents is other tools' too: an install makes only the directories its own skills' paths need, each
+//	           missing one with a new directory's mode (harnessWriteFile), and changes no existing directory's mode
+//	           and no other tool's file
 //	profile    the installed profile, which manages no Harness, and for a harness installed in an enclave the
 //	           installed-enclave one, with the being-managed lines (HarnessInstallArgs.Enclave, a template input the
 //	           seal names)
@@ -34,8 +43,21 @@ import (
 // A skill's file name in its directory, as the Agent Skills format names it.
 const harnessSkillFileName = "SKILL.md"
 
-// The skills directory's name under a harness's own directory.
+// The skills directory's name under the directory a harness takes its skills from (skillDirectory).
 const harnessSkillsDirectoryName = "skills"
+
+// The Agent Skills directory's name under a person's home or a project, the one every harness here but Claude Code
+// reads its skills from (§16.7; DESIGN-COMPUTE §20.9).
+const harnessAgentsDirectoryName = ".agents"
+
+// <home>/.agents, or a project's <project>/.agents: the directory whose skills/ a harness reading Agent Skills there
+// takes its skills from.
+func harnessAgentsSkillDirectory(home string, projectDirectory string) string {
+	if projectDirectory != "" {
+		return filepath.Join(projectDirectory, harnessAgentsDirectoryName)
+	}
+	return filepath.Join(home, harnessAgentsDirectoryName)
+}
 
 // One skill file, ur's whole.
 type harnessSkillFile struct {

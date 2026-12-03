@@ -79,6 +79,8 @@ type ListenersSettings struct {
 	// The common web ports, by which an entry is openable in the system browser (§26.10): 80, 443, 3000, 5173, 8000,
 	// 8080, 8443 and 8888, judged by port and label and never by connecting.
 	WebPorts []uint16
+	// Those of WebPorts an entry opens by https, the rest by http (§26.8's types: 443 and 8443 _https._tcp).
+	WebHttpsPorts []uint16
 
 	// Publishing (§26.6's When).
 
@@ -153,6 +155,7 @@ func DefaultListenersSettings() *ListenersSettings {
 		FileMaxByteCount:        256 * 1024,
 		LabelMaxCount:           1024,
 		WebPorts:                []uint16{80, 443, 3000, 5173, 8000, 8080, 8443, 8888},
+		WebHttpsPorts:           []uint16{443, 8443},
 
 		PublishDelay:                  10 * time.Second,
 		PublishMinInterval:            1 * time.Minute,

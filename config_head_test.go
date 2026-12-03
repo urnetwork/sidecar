@@ -470,3 +470,53 @@ func mustConfigNames(t testing.TB, head *ConfigHead) *protocol.ConfigNameTable {
 	}
 	return table
 }
+
+// The tls block's record is a head file of its own (§13.7; tls-signin-plan-route-table-store), and every reader's
+// compile, the real one, reads it into no row: a head's projection is the same bytes with the record and without it,
+// and with a document's block and without it; and a head holding the record beside a document compiles in no reader.
+func TestConfigHeadTlsRecordEntersNoRow(t *testing.T) {
+	t.Cleanup(RegisterConfigAclCompiler(func(head *ConfigHead, rows *ConfigCompileRows) (*protocol.AclRows, error) {
+		input, err := NewAclCompileInput(head, rows)
+		if err != nil {
+			return nil, err
+		}
+		return CompileAcl(input)
+	}))
+	net := newTestConfigNet(t)
+	head := testConfigHead(t, net)
+	rows := ConfigCompileRowsOf(net.log.State())
+	compile := func(name string, head *ConfigHead) []byte {
+		t.Helper()
+		compiled, err := CompileProjectionRows(head, rows)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return compiled
+	}
+	with := func(head *ConfigHead, path string, data string) *ConfigHead {
+		t.Helper()
+		next, err := head.WithFile(path, []byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	block := `{"tls/443/wiki": {"routes": {"/": "public", "/admin": "required"}, "invites": ["dana@acme.example"]}}`
+	plain := compile("no record", head)
+	recorded := with(head, ConfigHeadTlsPath, `{"tls": `+block+`}`)
+	if !bytes.Equal(compile("a record", recorded), plain) {
+		t.Error("the record moved the projection")
+	}
+	documented := with(head, ConfigHeadPolicyPath, `{"grants": []}`)
+	if !bytes.Equal(compile("a document with a block", with(head, ConfigHeadPolicyPath, `{"grants": [], "tls": `+block+`}`)),
+		compile("a document", documented)) {
+		t.Error("a document's block moved the projection")
+	}
+	beside := with(documented, ConfigHeadTlsPath, `{"tls": {}}`)
+	if _, err := CompileProjectionRows(beside, rows); !errors.Is(err, ErrAclCompile) {
+		t.Errorf("a record beside a document: %v", err)
+	}
+	if _, err := NewConfigHead(beside.Files()); err != nil {
+		t.Errorf("the head itself: %v", err)
+	}
+}

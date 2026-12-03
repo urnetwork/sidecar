@@ -22,6 +22,9 @@
 //	policy.hujson                    the policy's source bytes (§8)
 //	compute.hujson                   a network with no document's compute block alone (DESIGN-COMPUTE §16.4), which
 //	                                 sets no reach; never beside policy.hujson, which holds its own
+//	tls.hujson                       a network with no document's tls block alone, its endpoints' route tables and
+//	                                 invite lists (§13.7; tls-signin-plan-route-table-store), which sets no reach and
+//	                                 enters no row; never beside policy.hujson, which holds its own
 //	tags groups rules names labels resolve
 //	                                 one deterministically encoded protobuf each
 //
@@ -128,6 +131,7 @@ var configHeadFilePaths = map[string]bool{
 	ConfigHeadSocketKeyPath:       true,
 	ConfigHeadPolicyPath:          true,
 	ConfigHeadComputePath:         true,
+	ConfigHeadTlsPath:             true,
 	ConfigHeadTagsPath:            true,
 	ConfigHeadGroupsPath:          true,
 	ConfigHeadRulesPath:           true,

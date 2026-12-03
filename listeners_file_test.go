@@ -352,6 +352,7 @@ func TestDefaultListenersSettings(t *testing.T) {
 		FileMaxByteCount:              256 * 1024,
 		LabelMaxCount:                 1024,
 		WebPorts:                      []uint16{80, 443, 3000, 5173, 8000, 8080, 8443, 8888},
+		WebHttpsPorts:                 []uint16{443, 8443},
 		PublishDelay:                  10 * time.Second,
 		PublishMinInterval:            time.Minute,
 		PublishRefreshInterval:        6 * time.Hour,

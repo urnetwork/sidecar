@@ -31,6 +31,9 @@
 //	scope hosts   a dns: host or a tls/ or smtp/ socket's host <label>.<scope> whose scope the network's Team scopes do
 //	              not hold, or is a glob (Q-TLS-3, ACL-M6-01); with no scopes injected, before M6's, every scope host,
 //	              so a scope label never stands for a client name (§7.7)
+//	tls           a tls block endpoint's host held as a tls/ socket's is under scope hosts, so a route table or an
+//	              invite list never stands for a scope the network does not hold (§13.7; acl_tls_block.go); a
+//	              network with no document's block-alone record takes the same check (validateAclTlsBlock)
 //
 // Row sizes are AclRowsCheckLimits', on the compiled rows. Limits judge new heads only: after a downgrade a head that
 // fit stands and keeps evaluating, and the next must fit (§20.7).
@@ -173,6 +176,7 @@ func (self *aclValidator) validate() {
 	for j := range self.policy.Requests {
 		self.request(fmt.Sprintf("requests[%d]", j), &self.policy.Requests[j])
 	}
+	self.tlsBlock(self.policy.Tls)
 	if limits != nil && 0 < self.networkCount {
 		if limits.NetworkShares == 0 {
 			self.refuse("grants", "", "this tier's documents name no other network (acl_network_shares)")
@@ -239,6 +243,30 @@ func (self *aclValidator) grant(rule string, grant *AclGrant) {
 	if grant.Sock != nil {
 		self.resource(rule, "sock", *grant.Sock, []protocol.AclAction{protocol.AclAction_ACL_ACTION_LISTEN})
 	}
+}
+
+// The tls block's checks: each endpoint's host as a tls/ socket's (scopeHost), the endpoint named by its index alone.
+func (self *aclValidator) tlsBlock(block *AclTlsBlock) {
+	if block == nil {
+		return
+	}
+	for i, endpoint := range block.Endpoints {
+		if host, ok := aclSocketHost(endpoint.Name); ok {
+			self.scopeHost("tls", fmt.Sprintf("[%d]", i), host)
+		}
+	}
+}
+
+// §8.8's tls row for a network with no document's block-alone record (ConfigHeadTlsPath), which no document carries
+// through ValidateAclPolicy: nil, or every refusal at once, wrapping ErrAclPolicyInvalid. resolveScope is as
+// AclValidateInput's: nil refuses every scope host.
+func validateAclTlsBlock(block *AclTlsBlock, resolveScope func(label string) (AclScope, bool)) error {
+	validator := &aclValidator{input: &AclValidateInput{ResolveScope: resolveScope}}
+	validator.tlsBlock(block)
+	if len(validator.refusals) == 0 {
+		return nil
+	}
+	return &AclValidationError{Refusals: validator.refusals}
 }
 
 // One requests rule's checks.
