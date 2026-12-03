@@ -15,8 +15,10 @@
 //	   registration's AppMode and never by ALPN's absence (tls_dispatch.go, D-TLS-13)
 //	4  by route: acme-tls/1 to the responder, which answers in the handshake and closes (tls_alpn_responder.go);
 //	   raw to the forward (tls_raw.go); http to the HTTP front (tls_http.go), which signs visitors in under the
-//	   four sign-in audiences, applies the endpoint's route modes (tls_audience.go, tls_edge_login.go) and hands a
-//	   signed-in visitor to the service as a TlsVisitorToken (tls_visitor_token.go; owner decision 811)
+//	   four sign-in audiences, applies the endpoint's route modes (tls_audience.go, tls_edge_login.go), binds a
+//	   consenting visitor's connection at tlsedge where the endpoint's visitors pay (tls_charge_bind.go; owner
+//	   decisions 812, 813) and hands a signed-in visitor to the service as a TlsVisitorToken (tls_visitor_token.go;
+//	   owner decision 811)
 //	5  a connection whose pass opened the target counts toward its grant's reach receipt, its bytes once it ends
 //	   (tls_reach_receipt.go)
 //
@@ -161,10 +163,26 @@ type TlsFrontSettings struct {
 	// (AclTlsBlockSettings.InviteMaxCount, the one default; tls-signin-plan-invite-identity). An endpoint holding more
 	// signs no one in.
 	InviteMaxCount int
-	// The longest charge grant a session keeps from the token response, for tls-signin-front-charge: 2 KiB, the
-	// format's own bound (TlsChargeGrantSettings.MaxByteCount, the one default). A longer one is dropped and counted,
-	// and the session holds none.
+	// The longest charge grant a session keeps from the token response, for the charge binds (tls_charge_bind.go):
+	// 2 KiB, the format's own bound (TlsChargeGrantSettings.MaxByteCount, the one default). A longer one is dropped and
+	// counted, and the session holds none.
 	ChargeGrantMaxByteCount int
+	// The longest a request waits for its connection's charge bind, and the longest the bind's call to tlsedge runs:
+	// 5 s, the plan's (tls-signin plan section 3), at most MaxCallTimeout. Past it the bind counts as unanswered: under
+	// ask the request passes unbound, under required it answers 503.
+	ChargeBindTimeout time.Duration
+	// Under required, how long a bind another try may change, BALANCE_EMPTY, an Error or no answer, stands before a
+	// request sends another on its connection: 5 s, doubled for each in a row up to 1 min, both readings. A 503 names
+	// what is left as Retry-After. Under ask no second bind goes on a connection.
+	ChargeBindRetryInterval    time.Duration
+	ChargeBindRetryMaxInterval time.Duration
+	// Under required, the least age of a session the front sends to sign in again for its charge grant: 1 min, a
+	// reading, long enough that a sign-in giving no grant tlsedge binds never loops, and short for a visitor whose
+	// address just moved. A younger session answers 503, or the top-up page where it holds no grant.
+	ChargeSignInMinInterval time.Duration
+	// The same under ask, where a visitor outside the grant's prefix renews it: 10 min, a reading. The site pays
+	// meanwhile, so a visitor whose addresses at the issuer and at the site differ is seldom sent.
+	ChargeRenewMinInterval time.Duration
 	// The longest network name a session keeps from an ID token: 128 bytes, a reading past ValidateNetworkName's 50 for
 	// names an older rule allowed, within the session format's 255. An ID token naming a longer one signs no one in.
 	NetworkNameMaxByteCount int
@@ -216,6 +234,11 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		VisitorTokenCacheMaxCount:  4096,
 		InviteMaxCount:             DefaultAclTlsBlockSettings().InviteMaxCount,
 		ChargeGrantMaxByteCount:    DefaultTlsChargeGrantSettings().MaxByteCount,
+		ChargeBindTimeout:          5 * time.Second,
+		ChargeBindRetryInterval:    5 * time.Second,
+		ChargeBindRetryMaxInterval: 1 * time.Minute,
+		ChargeSignInMinInterval:    1 * time.Minute,
+		ChargeRenewMinInterval:     10 * time.Minute,
 		NetworkNameMaxByteCount:    128,
 		NoticeLifetime:             30 * 24 * time.Hour,
 		CertifiedMargin:            1 * time.Hour,
@@ -232,6 +255,8 @@ func (self *TlsFrontSettings) validate() error {
 		self.IdTokenMaxLifetime, self.IssuerRequestTimeout, self.JwksLifetime, self.JwksRefetchMinInterval,
 		self.DeviceLoginLifetime, self.LinkCookieLifetime, self.NoticeLifetime, self.LimitsCacheTimeout,
 		self.LimitsRequestTimeout, self.CertifiedMargin, self.VisitorTokenLifetime, self.VisitorTokenReuse,
+		self.ChargeBindTimeout, self.ChargeBindRetryInterval, self.ChargeBindRetryMaxInterval, self.ChargeSignInMinInterval,
+		self.ChargeRenewMinInterval,
 	}
 	for _, positiveTime := range positiveTimes {
 		if positiveTime <= 0 {
@@ -248,6 +273,10 @@ func (self *TlsFrontSettings) validate() error {
 		return fmt.Errorf("%w: a tls front count is positive", errInvalidSettings)
 	case self.VisitorTokenLifetime < self.VisitorTokenReuse:
 		return fmt.Errorf("%w: a visitor token is reused within its life", errInvalidSettings)
+	case MaxCallTimeout < self.ChargeBindTimeout:
+		return fmt.Errorf("%w: a charge bind is a call within its maximum", errInvalidSettings)
+	case self.ChargeBindRetryMaxInterval < self.ChargeBindRetryInterval:
+		return fmt.Errorf("%w: a charge bind's retries back off from their first interval", errInvalidSettings)
 	case math.MaxUint8 < self.NetworkNameMaxByteCount, math.MaxUint16 < self.ChargeGrantMaxByteCount:
 		return fmt.Errorf("%w: a session holds what its format can", errInvalidSettings)
 	case self.VisitorIpv4PrefixBitCount < 1 || 32 < self.VisitorIpv4PrefixBitCount,
@@ -529,6 +558,7 @@ type TlsFront struct {
 	tokens    *tlsVisitorTokens
 	login     *tlsEdgeLogin
 	device    *tlsMembersDevice
+	charges   *tlsChargeBinds
 	reach     *tlsReachReceipts
 	http      *tlsHttpFront
 	// a visitor's dial failed, so the probe runs early
@@ -636,6 +666,7 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 	self.audience = &tlsAudienceCheck{front: self}
 	self.login = newTlsEdgeLogin(self, args.IssuerUrl, args.IssuerClient)
 	self.device = newTlsMembersDevice(self)
+	self.charges = &tlsChargeBinds{front: self}
 	self.http = newTlsHttpFront(self, args.Limits)
 	go self.run()
 	go self.runProbe()
@@ -1105,6 +1136,8 @@ type TlsFrontConn struct {
 	requestSeen atomic.Bool
 	// the grant the first target connection opened under, which the connection's reach counts toward
 	reachGrant atomic.Pointer[TlsPublishGrant]
+	// who pays for the connection's bytes, and its latest charge bind (tls_charge_bind.go)
+	charge tlsChargeConn
 
 	transportOnce sync.Once
 	transport     *http.Transport

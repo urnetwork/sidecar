@@ -1094,6 +1094,8 @@ barrier tls.device_key_put.after tls_key.go
 barrier tls.device_key_put.before tls_key.go
 barrier tls.front_audience.after tls_audience.go
 barrier tls.front_audience.before tls_audience.go
+barrier tls.front_charge_bind.after tls_charge_bind.go
+barrier tls.front_charge_bind.before tls_charge_bind.go
 barrier tls.front_device.after tls_members_device.go
 barrier tls.front_device.before tls_members_device.go
 barrier tls.front_target.after tls_front.go

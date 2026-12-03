@@ -121,8 +121,9 @@ func TestSocketConnCallEdgeReachesTheEdgeThatOpenedItsStream(t *testing.T) {
 	}
 }
 
-// A conn admitted for a sidecar's dial, and an edge's conn on a generation with no dispatcher, call no edge: each is
-// refused ErrSocketConnNoEdge and nothing reaches the wire.
+// A conn admitted for a sidecar's dial, an edge's conn on a generation with no dispatcher, and one whose ticket's network
+// the registrar no longer names as urnetwork-edge call no edge, nor does a stream admission did not take as an edge's
+// whatever its ticket says: each is refused ErrSocketConnNoEdge and nothing reaches the wire.
 func TestSocketConnCallEdgeRefusedBeforeAnythingIsSent(t *testing.T) {
 	world := newSocketConnEdgeWorld(t)
 	// a sidecar's own stream: an application name a sidecar of the network dials, after its Hello
@@ -141,9 +142,35 @@ func TestSocketConnCallEdgeRefusedBeforeAnythingIsSent(t *testing.T) {
 	}
 	// an edge's stream on a generation with no dispatcher
 	orphanConn := world.accept(t, world.fixture.generation, world.edgeRequest(t, world.fixture.generation.identity.ClientId))
-	for name, conn := range map[string]*SocketConn{"a sidecar's": sidecarConn, "an edge's with no dispatcher": orphanConn} {
+	// streams no open makes: an edge's ticket on a request that is not an edge's, and on one that came with a Hello
+	edgeConn := world.accept(t, world.generation, world.edgeRequest(t, world.generation.identity.ClientId))
+	edgeStream := edgeConn.stream.(*socketListenerStream)
+	streamOf := func(request *socketAdmissionRequest) *SocketConn {
+		stream := &socketListenerStream{listener: edgeStream.listener, stream: edgeStream.stream, ticket: edgeStream.ticket, request: request, generation: edgeStream.generation}
+		return newSocketConn(stream, &SocketAddr{}, &SocketAddr{}, edgeStream.ticket, nil)
+	}
+	for name, conn := range map[string]*SocketConn{
+		"a sidecar's":                  sidecarConn,
+		"an edge's with no dispatcher": orphanConn,
+		"a source that is no edge":     streamOf(&socketAdmissionRequest{sourceId: edgeStream.request.sourceId}),
+		"a source that sent a Hello":   streamOf(&socketAdmissionRequest{sourceId: edgeStream.request.sourceId, edge: true, peer: world.fixture.dialer}),
+		"a stream with no request":     streamOf(nil),
+	} {
 		if _, err := conn.CallEdge(t.Context(), protocol.MessageType_TLS_CHARGE_BIND, []byte("bind"), 0); !errors.Is(err, ErrSocketConnNoEdge) {
 			t.Errorf("%s conn: %v", name, err)
+		}
+	}
+	// the registrar names another network, and then none, as urnetwork-edge now
+	otherNetworkId := NewId()
+	for _, urnetworkEdge := range []*Id{&otherNetworkId, nil} {
+		registrar := world.fixture.component.registrar
+		func() {
+			registrar.stateLock.Lock()
+			defer registrar.stateLock.Unlock()
+			registrar.state.admission.urnetworkEdge = urnetworkEdge
+		}()
+		if _, err := edgeConn.CallEdge(t.Context(), protocol.MessageType_TLS_CHARGE_BIND, []byte("bind"), 0); !errors.Is(err, ErrSocketConnNoEdge) {
+			t.Errorf("an edge's conn once urnetwork-edge is %v: %v", urnetworkEdge, err)
 		}
 	}
 	if sent := testSentOfType(world.listenerSide, protocol.MessageType_TLS_CHARGE_BIND); len(sent) != 0 {
