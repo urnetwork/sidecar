@@ -6,7 +6,8 @@
 // so no server reads a field of this file: a local store's status route is its own, an export is the person's files,
 // the migrate/ record lives in a held store, and the stream header rides evs/store end to end (§9.9). Numbers and names
 // are the storage plan's (storage-plan-wire-numbers, QD-1580), the manifest's shape storage-plan-manifest-shape's
-// (QD-1553), and every one freezes with store format 1 at M2 (D-PHASE-7).
+// (QD-1553), the rest the owner's answer to storage-wire-readings (QD-1714), and every one freezes with store format 1
+// at M2 (D-PHASE-7).
 //
 // No oneof and no map, so a value has one deterministic encoding. EVS-FORMAT.md's store chapter gives the fixed
 // layouts beside them: §9.9's StoreOpen header and an export's object list.

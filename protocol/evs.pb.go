@@ -5767,7 +5767,8 @@ func (x *EvsReseedRequest) GetPartPlaces() []*EvsPlace {
 
 // The migration routes, which the hosted services and a holder's storage service answer alike (11.12's Migration;
 // D-EVS-77; owner decision 816), and a local store's own object route. Their numbers and names are the storage plan's
-// (storage-plan-wire-numbers, QD-1580), until design-records writes them into 11.12.
+// (storage-plan-wire-numbers, QD-1580), and what neither it nor the design writes the owner's answer to
+// storage-wire-readings (QD-1714), until design-records writes them into 11.12.
 type EvsMigrateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// push's seal, one slot, one Signed EvsReseed or one Signed EvsMoved a call, as
@@ -5992,7 +5993,7 @@ type EvsMoveRequest struct {
 	MigrationId []byte                 `protobuf:"bytes,1,opt,name=migration_id,json=migrationId,proto3" json:"migration_id,omitempty"` // the migration repo/ is moving under, or for the cut-over the one it starts
 	To          EvsRepoState           `protobuf:"varint,2,opt,name=to,proto3,enum=urnetwork.sidecar.EvsRepoState" json:"to,omitempty"` // MOVING: the cut-over from active; MOVED: the completion, once the destination
 	// answers the repo active; ACTIVE: an abort back from moving
-	MovedTo       EvsStoreMode `protobuf:"varint,3,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"` // to MOVED: the destination's mode, which repo/ keeps and MOVED names
+	MovedTo       EvsStoreMode `protobuf:"varint,3,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"` // to MOVED: the destination's mode, which repo/ keeps and MOVED names, the one way
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

@@ -357,6 +357,7 @@ enum EvsRefusalCode {
   EVS_REFUSAL_WAIT = 135; EVS_REFUSAL_UNAVAILABLE = 136; EVS_REFUSAL_UNAUTHENTICATED = 137;
   // 11.12's Migration's 409s (owner decision 816; storage-plan-wire-numbers, QD-1580): MOVED final, the next of its
   // range, and MOVING refusing nothing, the write queue keeping the same statement, the next of its
+  // (storage-wire-readings, QD-1714)
   EVS_REFUSAL_MOVED = 77; EVS_REFUSAL_MOVING = 138;
 }
 enum EvsPushOutcome { EVS_PUSH_OUTCOME_SETTLED = 0; EVS_PUSH_OUTCOME_UNKNOWN = 1; }
@@ -453,7 +454,7 @@ message EvsReseedRequest {
 // 11.12's Migration's take, list, cut and store rows (owner decision 816), the storage plan's bodies
 // (storage-plan-wire-numbers, QD-1580): take is the re-seed body with the merge's Signed EvsMoved after it, the list
 // pages logical keys hashed as served (QD-1558), and the cut is the row's {migration_id, to} with the destination's mode
-// a move to moved names.
+// a move to moved names (storage-wire-readings, QD-1714).
 message EvsMigrateRequest {
   bytes statement = 1; bytes payload = 2; repeated bytes parts = 3; bytes slot_id = 4; bytes slot = 5;
   uint32 part_number = 6; repeated EvsPlace part_places = 7; bytes moved = 8;
@@ -563,7 +564,8 @@ message SocketRegistrationClaim {
 // The storage family's wire (owner decisions 816 and 817; storage-plan-wire-numbers, QD-1580): 11.13.1's export manifest
 // in the shape storage-plan-manifest-shape gives it (QD-1553), the field list the design writes numbered in its order
 // with the object list's SHA-256 and count in the list's place; the status row's answer; the resume row's migrate/
-// record; and §9.9's StoreOpen kinds, whose header is a fixed layout EVS-FORMAT.md gives.
+// record; and §9.9's StoreOpen kinds, whose header is a fixed layout EVS-FORMAT.md gives. What the design and the plan
+// leave open the owner's answer to storage-wire-readings takes as written (QD-1714).
 message EvsStoreManifest {
   uint32 format = 1; bytes network_id = 2; bytes genesis_sha256 = 3; bytes export_id = 4; int64 time_ms = 5;
   AuthPin tip = 6; repeated EvsStoreManifestRepo repos = 7; bytes objects_sha256 = 8; uint64 object_count = 9;

@@ -99,8 +99,8 @@ const (
 	SocketStoreAppModeIsland  = "island"
 )
 
-// The protocol and version every evs/store registration carries (§9.9; the storage plan's, storage-plan-wire-numbers):
-// identifiers.
+// The protocol and version every evs/store registration carries (§9.9; the storage plan's, storage-plan-wire-numbers,
+// with the readings of storage-wire-readings, QD-1714): identifiers.
 const (
 	SocketStoreProtocol        = "evs-store"
 	SocketStoreProtocolVersion = 1

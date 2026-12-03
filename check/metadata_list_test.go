@@ -121,7 +121,8 @@ var metadataListAdditions = []metadataListAddition{
 	{
 		// storage-plan-metadata-rows (QD-1556): evs-1's repo/ during a migration (owner decision 816; §11.12's Migration),
 		// which hosted evs sees in an upgrade's move up and a grace's move down (storage-wire): the states arriving,
-		// moving and moved, each with the migration's id, and moved with the destination's mode
+		// moving and moved, each with the migration's id, and moved with the destination's mode, words the owner's answer
+		// to storage-wire-readings takes as written (QD-1714)
 		question: "storage-plan-metadata-rows",
 		block:    "state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id)",
 		list:     "state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id; arriving, moving and moved, a migration's, each with the migration's id, and moved with its destination's mode, hosted, network or island, which every route's 409 MOVED names; owner decision 816)",

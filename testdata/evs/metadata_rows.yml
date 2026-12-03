@@ -83,6 +83,7 @@ EvsMigrateRequest.slot: {number: 5, type: bytes, row: evs-5, sees: "up to 64 wra
 EvsMigrateRequest.part_number: {number: 6, type: uint32, row: evs-12, sees: "per part (up to 1,024)"}
 EvsMigrateRequest.part_places: {number: 7, type: repeated EvsPlace, row: evs-22, sees: "and offsets"}
 EvsMigrateRequest.moved: {number: 8, type: bytes, row: evs-29, sees: "its Signed EvsMoved"}
+# the list route's page shows what evs and its clusters hold of each object, evs-10's words (storage-wire-readings, QD-1714)
 EvsObjectsReply.objects: {number: 1, type: repeated EvsListedObject, row: evs-10, sees: "object key with its size, checksum"}
 EvsObjectsReply.after: {number: 2, type: string, row: evs-10, sees: "object key with its size, checksum"}
 EvsListedObject.key: {number: 1, type: string, row: evs-10, sees: "object key with its size, checksum"}
