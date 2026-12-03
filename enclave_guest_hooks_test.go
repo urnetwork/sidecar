@@ -1,16 +1,74 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http && !js
 
 // The measured init's keys on the hooks leg (ENC-M14-10): the privacy harness sees each of step 4's keys where it is
-// made, and P is erased before the enrollment it opened the bundle for begins.
+// made, P is erased before the enrollment it opened the bundle for begins, and a refused attested enrollment reaches no
+// send.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 )
+
+// A second attested enrollment of an enrolled sidecar is refused before it reaches api (§11.7 step 8): no barrier of an
+// enrollment's or a binding's send runs, whatever the generation the first enrollment started is sending meanwhile, which
+// a count of the fake api's requests cannot tell apart.
+func TestEnrollAttestedRefusalReachesNoSend(t *testing.T) {
+	keys, err := newEnclaveGuestKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keys.erase()
+	attested := func() *SidecarAttestedKeys {
+		return &SidecarAttestedKeys{
+			SidecarId:     testEnclaveAttestedSidecarId,
+			IdentitySeed:  bytes.Clone(keys.identitySeed),
+			ClientKeySeed: bytes.Clone(keys.clientKeySeed),
+			ReaderKeySeed: bytes.Clone(keys.readerKeySeed),
+		}
+	}
+	stateLock := sync.Mutex{}
+	reached := []string{}
+	taken := func() []string {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		names := reached
+		reached = []string{}
+		return names
+	}
+	SetTestHooks(&TestHooks{
+		Barrier: func(name string, key string) {
+			if !strings.HasPrefix(name, "identity.enroll.") && !strings.HasPrefix(name, "identity.bind.") {
+				return
+			}
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			reached = append(reached, name)
+		},
+	})
+	t.Cleanup(func() { SetTestHooks(nil) })
+
+	// the first enrollment's sends pass the barriers the hook watches, so their absence below is the refusal's
+	world := newTestEnrollWorld(t)
+	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), AttestedKeys: attested()}); err != nil {
+		t.Fatal(err)
+	}
+	if names := taken(); !strings.Contains(strings.Join(names, " "), "identity.enroll.before") || !strings.Contains(strings.Join(names, " "), "identity.bind.before") {
+		t.Fatalf("the first enrollment's sends passed %v", names)
+	}
+	err = world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), AttestedKeys: attested()})
+	if !errors.Is(err, ErrSidecarEnrollAttested) {
+		t.Errorf("a second attested enrollment: %v", err)
+	}
+	if names := taken(); len(names) != 0 {
+		t.Errorf("a refused attested enrollment reached %v", names)
+	}
+}
 
 // P reaches testHookSecret once, as enclave_provisioning_key, beside the identity key, ClientKey, ReaderKey and SSH host
 // key, and is erased, its seed gone from the guest, before the enrollment starts (§11.7 step 8: "opens them, erases P,
