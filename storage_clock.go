@@ -23,10 +23,11 @@
 // The deletion view's Sure is so the step check's, not Offset within §19.6's 50 ms as a hosted check's is: a holder's
 // one process orders its own fences and margins, which the 50 ms bound exists to keep across processes. The view starts
 // unsure and stays so until it has measured, two readings apart; a reading the OS refuses whole is unknown, unsure,
-// and the next is a new baseline. Each sure stretch has a channel of its own, closed the moment a sample finds the clock
-// unsure, so a DELETE in flight cancels then (host_clock.go). Samples run on the injected Clock's AfterFunc, so a
-// test's fake clock and a fake StorageOsClock drive every view; NewStorageOsClock gives this OS's, in
-// storage_clock_linux.go, storage_clock_darwin.go, storage_clock_windows.go and storage_clock_other.go.
+// and the next is a new baseline; and once the check is closed, with nothing left to see a step, it is unsure for good.
+// Each sure stretch has a channel of its own, closed the moment the clock turns unsure, so a DELETE in flight cancels
+// then (host_clock.go). Samples run on the injected Clock's AfterFunc, so a test's fake clock and a fake StorageOsClock
+// drive every view; NewStorageOsClock gives this OS's, in storage_clock_linux.go, storage_clock_android.go,
+// storage_clock_darwin.go, storage_clock_windows.go and storage_clock_other.go.
 //
 // Not judged: a step while no process held the store, which no monotonic clock spans; the first reading after open
 // is its baseline.
@@ -145,12 +146,12 @@ func (self *StorageClockCheck) RequestCheck() ClockCheck {
 	return self.request
 }
 
-// The deleting jobs' view: the OS's state, or the step check.
+// The deleting jobs' view: the step check, and the OS's word that its clock is not synchronized.
 func (self *StorageClockCheck) DeletionCheck() ClockCheck {
 	return self.deletion
 }
 
-// Stops sampling. The deletion view keeps its last answer.
+// Stops sampling. The deletion view is unsure from then on, since nothing sees a step, and a DELETE in flight cancels.
 func (self *StorageClockCheck) Close() {
 	var stop func() bool
 	func() {
@@ -166,6 +167,7 @@ func (self *StorageClockCheck) Close() {
 	if stop != nil {
 		stop()
 	}
+	self.deletion.close()
 	self.cancel()
 }
 
@@ -255,9 +257,11 @@ func (self *storageClockRequestView) UnsureChannel() <-chan struct{} {
 // The deleting jobs' view, as the last sample left it (the file header).
 type storageClockDeletionView struct {
 	stateLock sync.Mutex
-	offset    time.Duration
-	known     bool
-	sure      bool
+	// no sample changes it any more
+	closed bool
+	offset time.Duration
+	known  bool
+	sure   bool
 	// open through one sure stretch, closed at its end, and closed while unsure
 	unsureChannel chan struct{}
 }
@@ -269,10 +273,26 @@ func newStorageClockDeletionView() *storageClockDeletionView {
 	return &storageClockDeletionView{unsureChannel: unsureChannel}
 }
 
-// A sample's answer: a new channel as a sure stretch begins, the old one closed as it ends.
+// A sample's answer, a sample still running as the view closed changing nothing.
 func (self *storageClockDeletionView) set(offset time.Duration, known bool, sure bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.closed {
+		return
+	}
+	self.setWithLock(offset, known, sure)
+}
+
+// Unknown and unsure, for good.
+func (self *storageClockDeletionView) close() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.closed = true
+	self.setWithLock(0, false, false)
+}
+
+// A new channel as a sure stretch begins, the old one closed as it ends.
+func (self *storageClockDeletionView) setWithLock(offset time.Duration, known bool, sure bool) {
 	self.offset = offset
 	self.known = known
 	if sure == self.sure {

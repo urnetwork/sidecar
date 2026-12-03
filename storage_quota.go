@@ -75,11 +75,14 @@ var ErrStorageQuotaLease = errors.New("storage quota: a held store leases nothin
 type StorageQuotaSettings struct {
 	// How long a debit id that passed answers pass again and counts nothing: §20.7's 48 h keys. Positive.
 	DebitIdLifetime time.Duration
-	// The most passed debit ids kept: 65,536. Past it the one counted longest ago is forgotten, so a retry that late
-	// may count again, which only ever refuses sooner. Non-positive keeps none.
+	// The most passed debit ids kept: 16,384 on a daemon host, about 3 MiB; the storage service sets fewer on an app
+	// host, within its Storage.MemoryByteCount (§5.4). Past it the one counted longest ago is forgotten, so a retry that
+	// late may count again, which only ever refuses sooner. Non-positive keeps none.
 	DebitIdMaxCount int
-	// The most rate counters kept, one per key and window: 65,536. A key past it, once every counter of a window
-	// already turned is dropped, is the call's error, counted nothing, which an engine answers unavailable. Positive.
+	// The most rate counters kept, one per key and window: 16,384 on a daemon host, about 3 MiB, past the repos one
+	// store's devices read in a day; fewer on an app host, as DebitIdMaxCount. A key past it, once every counter of a
+	// window already turned is dropped, is the call's error, counted nothing, which an engine answers unavailable.
+	// Positive.
 	RateCounterMaxCount int
 	// The grammar's floors, which every Quota resolves keys under.
 	RateKeys *QuotaRateKeySettings
@@ -89,8 +92,8 @@ type StorageQuotaSettings struct {
 func DefaultStorageQuotaSettings() *StorageQuotaSettings {
 	return &StorageQuotaSettings{
 		DebitIdLifetime:     48 * time.Hour,
-		DebitIdMaxCount:     64 * 1024,
-		RateCounterMaxCount: 64 * 1024,
+		DebitIdMaxCount:     16 * 1024,
+		RateCounterMaxCount: 16 * 1024,
 		RateKeys:            DefaultQuotaRateKeySettings(),
 	}
 }
@@ -115,6 +118,12 @@ type storageQuotaCounter struct {
 	used        int64
 }
 
+// One debit id that passed, with when it counted.
+type storageQuotaDebit struct {
+	debitId   connect.Id
+	countTime time.Time
+}
+
 // See the file header.
 type StorageQuota struct {
 	networkId Id
@@ -125,8 +134,10 @@ type StorageQuota struct {
 
 	stateLock sync.Mutex
 	counters  map[string]*storageQuotaCounter
-	// each debit id that passed, with when it counted
+	// each debit id that passed, with when it counted, and the same in the order they counted, where an id counted
+	// again after its life has its older place too, which counts for nothing
 	debitIdCountTimes map[connect.Id]time.Time
+	debits            []storageQuotaDebit
 }
 
 var _ Quota = (*StorageQuota)(nil)
@@ -292,25 +303,21 @@ func (self *StorageQuota) counterWithLock(key string, window QuotaRateWindow, no
 
 // Keeps debitId as passed at now, forgetting lapsed ids, and the oldest past DebitIdMaxCount.
 func (self *StorageQuota) recordDebitIdWithLock(debitId connect.Id, now time.Time) {
-	if self.settings.DebitIdMaxCount <= len(self.debitIdCountTimes) {
-		maps.DeleteFunc(self.debitIdCountTimes, func(debitId connect.Id, countTime time.Time) bool {
-			return self.settings.DebitIdLifetime <= now.Sub(countTime)
-		})
+	if self.settings.DebitIdMaxCount <= 0 {
+		return
 	}
-	for self.settings.DebitIdMaxCount <= len(self.debitIdCountTimes) && 0 < len(self.debitIdCountTimes) {
-		var oldestId connect.Id
-		var oldestTime time.Time
-		first := true
-		for id, countTime := range self.debitIdCountTimes {
-			if first || countTime.Before(oldestTime) {
-				oldestId, oldestTime, first = id, countTime, false
-			}
+	for 0 < len(self.debits) {
+		oldest := self.debits[0]
+		if len(self.debitIdCountTimes) < self.settings.DebitIdMaxCount && now.Sub(oldest.countTime) < self.settings.DebitIdLifetime {
+			break
 		}
-		delete(self.debitIdCountTimes, oldestId)
+		self.debits = self.debits[1:]
+		if countTime, ok := self.debitIdCountTimes[oldest.debitId]; ok && countTime.Equal(oldest.countTime) {
+			delete(self.debitIdCountTimes, oldest.debitId)
+		}
 	}
-	if 0 < self.settings.DebitIdMaxCount {
-		self.debitIdCountTimes[debitId] = now
-	}
+	self.debits = append(self.debits, storageQuotaDebit{debitId: debitId, countTime: now})
+	self.debitIdCountTimes[debitId] = now
 }
 
 // See the file header.

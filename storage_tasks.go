@@ -82,7 +82,7 @@ type StorageTasksSettings struct {
 	PendingMaxByteCount int64
 	// What one pending request costs beyond its names and args: its request, its place in the queue and its once key's
 	// map slot, about 384 B on a 64-bit host, which a child-process measure of the real heap holds the bound to
-	// (storage_host_heap_ext_test.go). Positive.
+	// (storage_host_heap_test.go). Positive.
 	RequestOverheadByteCount int64
 	// Where a failed run is logged: its job's name and its error, ids and positions only (I-13). Nil is the leg's
 	// default.

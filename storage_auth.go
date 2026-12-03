@@ -25,8 +25,9 @@
 // A Principal lives PrincipalLifetime, a service token's 15 minutes, from the request that made it, so an engine's
 // stream rechecks it as it would a token, and its IssuedAt is that request's time. Scopes are computed once per
 // (sidecar, audience) at each log position n and kept ScopesCacheTimeout, so a grant's time bound reaches them
-// within that, the gates rechecking every right at the time of each request anyway (AclHonorScope); the scopes a
-// Principal carries are shared with the cache and must not be changed.
+// within that, the gates rechecking every right at the time of each request anyway (AclHonorScope); what the cache
+// keeps is bounded by its bytes, since one sidecar's scopes grow with the store's repos. The scopes a Principal carries
+// are shared with the cache and must not be changed.
 //
 // Check is the revocation reader evs's and gkm's AuthStates take in place of rev/'s (no token exists, so no rev/ is
 // read, §11.13.1's layout row): nil while the newest state still lets the Principal's sidecar act, and
@@ -58,17 +59,27 @@ type StorageAuthSettings struct {
 	// How long one sidecar's scopes at one log position are reused: 1 min, so a grant that starts or ends by its time
 	// bounds reaches a new Principal within that. Non-positive computes them for each request.
 	ScopesCacheTimeout time.Duration
-	// The most (sidecar, audience) entries the scope cache keeps: 1,024, past every device and agent a Community
-	// network's store serves at once; past it the entry computed longest ago is dropped. Non-positive keeps none.
-	ScopesCacheMaxCount int
+	// What the scope cache holds at most, each (sidecar, audience) entry ScopesOverheadByteCount and each of its scopes
+	// its bytes with ScopeOverheadByteCount: 4 MiB on a daemon host, about 50,000 scopes; the storage service sets less
+	// on an app host, within its Storage.MemoryByteCount (§5.4). Past it the entries computed longest ago are dropped,
+	// and one larger than all of it is computed for each request. Non-positive keeps none.
+	ScopesCacheMaxByteCount int64
+	// What one entry costs beyond its scopes: its map slot and itself, about 256 B on a 64-bit host, which a
+	// child-process measure of the real heap holds the bound to (storage_host_heap_test.go). Positive.
+	ScopesOverheadByteCount int64
+	// What one scope costs beyond its bytes: its string's header and its allocation's slack, about 32 B on a 64-bit
+	// host, measured with the entries'. Positive.
+	ScopeOverheadByteCount int64
 }
 
 // The defaults.
 func DefaultStorageAuthSettings() *StorageAuthSettings {
 	return &StorageAuthSettings{
-		PrincipalLifetime:   15 * time.Minute,
-		ScopesCacheTimeout:  1 * time.Minute,
-		ScopesCacheMaxCount: 1024,
+		PrincipalLifetime:       15 * time.Minute,
+		ScopesCacheTimeout:      1 * time.Minute,
+		ScopesCacheMaxByteCount: 4 * 1024 * 1024,
+		ScopesOverheadByteCount: 256,
+		ScopeOverheadByteCount:  32,
 	}
 }
 
@@ -88,6 +99,8 @@ type storageAuthScopes struct {
 	position   uint64
 	computedAt time.Time
 	scopes     []string
+	// what the cache counts for it (ScopesCacheMaxByteCount)
+	byteCount int64
 }
 
 // The scope cache's key: one sidecar at one audience.
@@ -105,6 +118,8 @@ type StorageAuthenticator struct {
 
 	stateLock sync.Mutex
 	scopes    map[storageAuthScopesKey]*storageAuthScopes
+	// what scopes counts together
+	scopesByteCount int64
 }
 
 var _ Authenticator = (*StorageAuthenticator)(nil)
@@ -212,25 +227,42 @@ func (self *StorageAuthenticator) admittedScopes(snapshot *AclGateSnapshot, side
 	if err != nil {
 		return nil, err
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if _, ok := self.scopes[key]; !ok && 0 < self.settings.ScopesCacheMaxCount && self.settings.ScopesCacheMaxCount <= len(self.scopes) {
-			// drop the entry computed longest ago
-			var oldestKey storageAuthScopesKey
-			var oldest *storageAuthScopes
-			for entryKey, entry := range self.scopes {
-				if oldest == nil || entry.computedAt.Before(oldest.computedAt) {
-					oldestKey, oldest = entryKey, entry
-				}
-			}
-			delete(self.scopes, oldestKey)
-		}
-		if 0 < self.settings.ScopesCacheMaxCount {
-			self.scopes[key] = &storageAuthScopes{position: position, computedAt: now, scopes: scopes}
-		}
-	}()
+	self.cacheScopes(key, &storageAuthScopes{position: position, computedAt: now, scopes: scopes})
 	return scopes, nil
+}
+
+// Keeps entry as key's newest, dropping the entries computed longest ago for its room.
+func (self *StorageAuthenticator) cacheScopes(key storageAuthScopesKey, entry *storageAuthScopes) {
+	entry.byteCount = self.settings.ScopesOverheadByteCount
+	for _, scope := range entry.scopes {
+		entry.byteCount += int64(len(scope)) + self.settings.ScopeOverheadByteCount
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.dropScopesWithLock(key)
+	if self.settings.ScopesCacheMaxByteCount < entry.byteCount {
+		return
+	}
+	for self.settings.ScopesCacheMaxByteCount < self.scopesByteCount+entry.byteCount {
+		var oldestKey storageAuthScopesKey
+		var oldest *storageAuthScopes
+		for otherKey, other := range self.scopes {
+			if oldest == nil || other.computedAt.Before(oldest.computedAt) {
+				oldestKey, oldest = otherKey, other
+			}
+		}
+		self.dropScopesWithLock(oldestKey)
+	}
+	self.scopes[key] = entry
+	self.scopesByteCount += entry.byteCount
+}
+
+// Drops key's entry, when the cache holds one.
+func (self *StorageAuthenticator) dropScopesWithLock(key storageAuthScopesKey) {
+	if entry, ok := self.scopes[key]; ok {
+		delete(self.scopes, key)
+		self.scopesByteCount -= entry.byteCount
+	}
 }
 
 // The repo scopes §7.8's exchange grants an admitted sidecar at audience when it asks every one: each of deposit, r,

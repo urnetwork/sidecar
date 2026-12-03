@@ -9,13 +9,17 @@
 //	table     per client, each topic's newest version, as {scp_<C>}ver holds it: a hint raises it and never lowers
 //	          it, a clock topic (PushTopicRaisesClock) not above it is raised one past it, and any other carries the
 //	          version stored, so a client never takes a hint below what it holds (hint_script.go's order); every hint
-//	          goes out with the version the table then holds, as the script's XADD carries it
+//	          goes out with the version the table then holds, as the script's XADD carries it. A client with no open
+//	          stream is forgotten ClientIdleLifetime after its newest hint, as {scp_<C>}ver's key lapses, and sooner,
+//	          the one hinted longest ago first, where TableMaxByteCount needs its room; its next stream then starts
+//	          from an empty reset, and its resync covers what it missed
 //	streams   a stream opened for an admitted peer (OpenStream) starts with a reset, the client's table as PushReset
 //	          parts of at most ResetPartVersionMaxCount versions under one epoch, the last complete, then carries each
 //	          later hint in order, its seq one past the last the stream sent, so the client's machine (push_state.go)
 //	          takes every one; a stream that falls StreamQueueMaxCount hints behind ends with
 //	          ErrStorageHintStreamReset, and its client opens another and starts again from a reset, a holder that
-//	          must reset closing the stream (a reading, STORAGE-814.md section 7)
+//	          must reset closing the stream (a reading, STORAGE-814.md section 7); so does a client's oldest stream
+//	          past ClientStreamMaxCount, which its client has replaced
 //	sidecars  HintSidecars, which gkm and the log's sequencer call (§7.9's rows name sidecar_ids), reaches each
 //	          sidecar's current client, the one its newest stream named; a sidecar no stream has named is lost,
 //	          counted, and its hourly resync covers it, as the hosted host's unresolved hint is
@@ -39,6 +43,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/connect"
 
@@ -52,26 +57,43 @@ type StorageHintRouterSettings struct {
 	HintMaxByteCount int
 	// The most versions one PushReset part carries: §6.8's 48. Non-positive reads as 1.
 	ResetPartVersionMaxCount int
-	// The most topics one client's table keeps: 65,536, PushClientSettings.MaxTopicCount's, the most a client
-	// tracks. A topic past it still goes out to the client's streams and is not kept for its next reset, which its
-	// resync covers. Positive.
-	ClientTopicMaxCount int
-	// The most clients the table keeps: 4,096, past every device and agent a Community store serves. Past it the
-	// client hinted longest ago with no open stream is forgotten, and its next stream starts from an empty reset.
-	// Positive.
-	ClientMaxCount int
-	// The most hints one stream holds unsent: 1,024, which an in-process consumer never nears. Past it the stream
-	// ends with ErrStorageHintStreamReset. Positive.
+	// How long a client with no open stream is kept past its newest hint: 1 h, {scp_<C>}ver's life. Non-positive keeps
+	// it while TableMaxByteCount has room.
+	ClientIdleLifetime time.Duration
+	// What the clients' tables hold at most, each topic its name with TopicOverheadByteCount and each client
+	// ClientOverheadByteCount: 8 MiB on a daemon host, about 60,000 topics; the storage service sets less on an app
+	// host, within its Storage.MemoryByteCount (§5.4). Past it clients with no open stream are forgotten, and with none
+	// left to forget a topic goes out to the client's streams and is not kept for its next reset, which its resync
+	// covers. Positive.
+	TableMaxByteCount int64
+	// What one topic costs beyond its name: its map slot and its name's header, about 96 B on a 64-bit host, which a
+	// child-process measure of the real heap holds the bound to (storage_host_heap_test.go). Positive.
+	TopicOverheadByteCount int64
+	// What one client costs beyond its topics: its table, its streams' list and its sidecar's entry, about 512 B on a
+	// 64-bit host, measured with the topics'. Positive.
+	ClientOverheadByteCount int64
+	// The most streams open at once: 1,024, the holder's evs/store max_streams (§5.4's ListenStreamCount), so a remote
+	// stream meets that first. A stream past it is refused. Positive.
+	StreamMaxCount int
+	// The most streams one client holds open: 2, its one hints stream (§9.9) and the one it opens as it reconnects,
+	// before the holder sees the old one end. Past it the client's oldest ends with ErrStorageHintStreamReset. Positive.
+	ClientStreamMaxCount int
+	// The most hints one stream holds unsent: 1,024, at most about 0.5 MiB, which an in-process consumer never nears.
+	// Past it the stream ends with ErrStorageHintStreamReset. Positive.
 	StreamQueueMaxCount int
 }
 
-// The defaults: §6.8's limits, and bounds a phone's memory holds.
+// The defaults: §6.8's limits, and a daemon host's bounds.
 func DefaultStorageHintRouterSettings() *StorageHintRouterSettings {
 	return &StorageHintRouterSettings{
 		HintMaxByteCount:         256,
 		ResetPartVersionMaxCount: 48,
-		ClientTopicMaxCount:      64 * 1024,
-		ClientMaxCount:           4 * 1024,
+		ClientIdleLifetime:       1 * time.Hour,
+		TableMaxByteCount:        8 * 1024 * 1024,
+		TopicOverheadByteCount:   96,
+		ClientOverheadByteCount:  512,
+		StreamMaxCount:           1024,
+		ClientStreamMaxCount:     2,
 		StreamQueueMaxCount:      1024,
 	}
 }
@@ -88,8 +110,13 @@ var (
 // One client's table and its open streams.
 type storageHintClient struct {
 	topicVersions map[string]uint64
-	streams       map[*StorageHintStream]bool
-	// the router's tick when a hint last reached it, for the table's bound
+	// what the table counts for it (TableMaxByteCount)
+	byteCount int64
+	// its open streams, oldest first
+	streams []*StorageHintStream
+	// when a hint last reached it or a stream of its opened or ended, and the router's tick then, for its life and the
+	// table's bound
+	touchedAt   time.Time
 	touchedTick uint64
 }
 
@@ -99,18 +126,32 @@ type StorageHintRouterStats struct {
 	HintCount uint64
 	// HintSidecars' hints for a sidecar no stream had named.
 	UnresolvedCount uint64
-	// Streams ended for falling behind.
+	// Streams ended with a reset: for falling behind, or replaced by their client's newer ones.
 	ResetCount uint64
+	// Clients forgotten, their life over or the table needing their room.
+	ForgottenCount uint64
+	// Topics the table had no room to keep.
+	UnkeptCount uint64
+	// The clients and streams there are now, and what the table counts for the clients.
+	ClientCount    int
+	StreamCount    int
+	TableByteCount int64
 }
 
 // See the file header.
 type StorageHintRouter struct {
+	clock    Clock
 	settings *StorageHintRouterSettings
 
 	stateLock sync.Mutex
 	clients   map[Id]*storageHintClient
+	// what the clients count together, and the streams they hold open
+	tableByteCount int64
+	streamCount    int
 	// each sidecar's newest stream's client
 	sidecarClientIds map[Id]Id
+	// when the clients whose life is over are next forgotten
+	sweepAt time.Time
 	// the newest reset run's epoch
 	epoch uint64
 	tick  uint64
@@ -119,12 +160,13 @@ type StorageHintRouter struct {
 
 var _ Push = (*StorageHintRouter)(nil)
 
-// A router with nothing in its table. settings may be nil for the defaults.
-func NewStorageHintRouter(settings *StorageHintRouterSettings) *StorageHintRouter {
+// A router with nothing in its table, reading time on clock (nil: real time). settings may be nil for the defaults.
+func NewStorageHintRouter(clock Clock, settings *StorageHintRouterSettings) *StorageHintRouter {
 	if settings == nil {
 		settings = DefaultStorageHintRouterSettings()
 	}
 	return &StorageHintRouter{
+		clock:            clockOrReal(clock),
 		settings:         settings,
 		clients:          map[Id]*storageHintClient{},
 		sidecarClientIds: map[Id]Id{},
@@ -151,8 +193,10 @@ func (self *StorageHintRouter) Hint(ctx context.Context, clientIds []connect.Id,
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		now := self.clock.Now()
+		self.sweepWithLock(now)
 		for _, clientId := range clientIds {
-			self.hintClientWithLock(Id(clientId), hint)
+			self.hintClientWithLock(Id(clientId), hint, now)
 		}
 	}()
 	testHookBarrier("storage_push.hint.after", hint.Topic)
@@ -168,86 +212,144 @@ func (self *StorageHintRouter) HintSidecars(ctx context.Context, sidecarIds []co
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		now := self.clock.Now()
+		self.sweepWithLock(now)
 		for _, sidecarId := range sidecarIds {
 			clientId, ok := self.sidecarClientIds[Id(sidecarId)]
 			if !ok {
 				self.stats.UnresolvedCount += 1
 				continue
 			}
-			self.hintClientWithLock(clientId, hint)
+			self.hintClientWithLock(clientId, hint, now)
 		}
 	}()
 	testHookBarrier("storage_push.hint.after", hint.Topic)
 	return nil
 }
 
-// The client's table, made when the router keeps none, forgetting the client hinted longest ago with no open stream
-// past ClientMaxCount. nil when every client kept has a stream open, and none can be forgotten.
-func (self *StorageHintRouter) clientWithLock(clientId Id) *storageHintClient {
-	if client, ok := self.clients[clientId]; ok {
-		return client
+// Forgets a client with no open stream: its table, and the sidecars whose client it was.
+func (self *StorageHintRouter) forgetClientWithLock(clientId Id, client *storageHintClient) {
+	delete(self.clients, clientId)
+	self.tableByteCount -= client.byteCount
+	maps.DeleteFunc(self.sidecarClientIds, func(sidecarId Id, id Id) bool { return id == clientId })
+	self.stats.ForgottenCount += 1
+}
+
+// Forgets each client whose life is over, at most once a ClientIdleLifetime.
+func (self *StorageHintRouter) sweepWithLock(now time.Time) {
+	if self.settings.ClientIdleLifetime <= 0 || now.Before(self.sweepAt) {
+		return
 	}
-	if self.settings.ClientMaxCount <= len(self.clients) {
+	self.sweepAt = now.Add(self.settings.ClientIdleLifetime)
+	for clientId, client := range self.clients {
+		if len(client.streams) == 0 && self.settings.ClientIdleLifetime <= now.Sub(client.touchedAt) {
+			self.forgetClientWithLock(clientId, client)
+		}
+	}
+}
+
+// Whether the table has room for byteCount more, forgetting the clients touched longest ago with no open stream, keep
+// never among them, to make it.
+func (self *StorageHintRouter) makeRoomWithLock(byteCount int64, keep *storageHintClient) bool {
+	for self.settings.TableMaxByteCount < self.tableByteCount+byteCount {
 		var oldestId Id
 		var oldest *storageHintClient
 		for id, client := range self.clients {
-			if len(client.streams) == 0 && (oldest == nil || client.touchedTick < oldest.touchedTick) {
+			if client != keep && len(client.streams) == 0 && (oldest == nil || client.touchedTick < oldest.touchedTick) {
 				oldestId, oldest = id, client
 			}
 		}
 		if oldest == nil {
+			return false
+		}
+		self.forgetClientWithLock(oldestId, oldest)
+	}
+	return true
+}
+
+// The client's table, touched at now, made when the router keeps none or its life is over. nil when the table has no
+// room for it.
+func (self *StorageHintRouter) clientWithLock(clientId Id, now time.Time) *storageHintClient {
+	client, ok := self.clients[clientId]
+	if ok && 0 < self.settings.ClientIdleLifetime && len(client.streams) == 0 && self.settings.ClientIdleLifetime <= now.Sub(client.touchedAt) {
+		self.forgetClientWithLock(clientId, client)
+		ok = false
+	}
+	if !ok {
+		if !self.makeRoomWithLock(self.settings.ClientOverheadByteCount, nil) {
 			return nil
 		}
-		delete(self.clients, oldestId)
-		maps.DeleteFunc(self.sidecarClientIds, func(sidecarId Id, id Id) bool { return id == oldestId })
+		client = &storageHintClient{
+			topicVersions: map[string]uint64{},
+			byteCount:     self.settings.ClientOverheadByteCount,
+		}
+		self.clients[clientId] = client
+		self.tableByteCount += client.byteCount
 	}
-	client := &storageHintClient{topicVersions: map[string]uint64{}, streams: map[*StorageHintStream]bool{}}
-	self.clients[clientId] = client
+	self.tick += 1
+	client.touchedTick = self.tick
+	client.touchedAt = now
 	return client
+}
+
+// Keeps version as topic's newest, a topic the client's table holds or has room for.
+func (self *StorageHintRouter) keepTopicWithLock(client *storageHintClient, topic string, version uint64) {
+	if _, ok := client.topicVersions[topic]; !ok {
+		byteCount := int64(len(topic)) + self.settings.TopicOverheadByteCount
+		if !self.makeRoomWithLock(byteCount, client) {
+			self.stats.UnkeptCount += 1
+			return
+		}
+		client.byteCount += byteCount
+		self.tableByteCount += byteCount
+	}
+	client.topicVersions[topic] = version
 }
 
 // The script's order for one client (hint_script.go): raise, or raise a clock past, or carry the stored version;
 // then every open stream of the client takes the hint at the version the table holds.
-func (self *StorageHintRouter) hintClientWithLock(clientId Id, hint *ClientHint) {
-	client := self.clientWithLock(clientId)
+func (self *StorageHintRouter) hintClientWithLock(clientId Id, hint *ClientHint, now time.Time) {
+	client := self.clientWithLock(clientId, now)
 	if client == nil {
 		return
 	}
-	self.tick += 1
-	client.touchedTick = self.tick
 	version := hint.Version
 	stored, ok := client.topicVersions[hint.Topic]
 	switch {
 	case !ok || stored < version:
-		if ok || len(client.topicVersions) < self.settings.ClientTopicMaxCount {
-			client.topicVersions[hint.Topic] = version
-		}
+		self.keepTopicWithLock(client, hint.Topic, version)
 	case PushTopicRaisesClock(hint.Topic) && stored < ^uint64(0):
 		version = stored + 1
-		client.topicVersions[hint.Topic] = version
+		self.keepTopicWithLock(client, hint.Topic, version)
 	default:
 		version = stored
 	}
 	self.stats.HintCount += 1
-	for stream := range client.streams {
+	client.streams = slices.DeleteFunc(client.streams, func(stream *StorageHintStream) bool {
 		pushHint := &protocol.PushHint{
 			Topic:   hint.Topic,
 			Version: version,
 			Kind:    hint.Kind,
 			Hint:    slices.Clone(hint.Body),
 		}
-		if !stream.enqueue(pushHint, self.settings.StreamQueueMaxCount) {
-			delete(client.streams, stream)
-			self.stats.ResetCount += 1
+		if stream.enqueue(pushHint, self.settings.StreamQueueMaxCount) {
+			return false
 		}
-	}
+		self.streamCount -= 1
+		self.stats.ResetCount += 1
+		return true
+	})
 }
 
 // What the router has counted.
 func (self *StorageHintRouter) Stats() StorageHintRouterStats {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.stats
+	stats := self.stats
+	stats.ClientCount = len(self.clients)
+	stats.StreamCount = self.streamCount
+	stats.TableByteCount = self.tableByteCount
+	return stats
 }
 
 // A hints stream for peer, an admitted peer of the store (the holder's own sidecar among them), its client's
@@ -262,31 +364,62 @@ func (self *StorageHintRouter) OpenStream(peer *StoragePeer) (*StorageHintStream
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	client := self.clientWithLock(peer.ClientId)
+	now := self.clock.Now()
+	self.sweepWithLock(now)
+	client := self.clientWithLock(peer.ClientId, now)
 	if client == nil {
-		return nil, fmt.Errorf("storage hint stream: %d clients hold streams", len(self.clients))
+		return nil, errors.New("storage hint stream: no room for the client")
+	}
+	if 0 < len(client.streams) && self.settings.ClientStreamMaxCount <= len(client.streams) {
+		// the client's oldest, which this one replaces
+		oldest := client.streams[0]
+		client.streams = slices.Delete(client.streams, 0, 1)
+		self.streamCount -= 1
+		self.stats.ResetCount += 1
+		oldest.end(ErrStorageHintStreamReset)
+	}
+	if self.settings.StreamMaxCount <= self.streamCount {
+		return nil, fmt.Errorf("storage hint stream: %d streams are open", self.streamCount)
 	}
 	self.epoch += 1
 	stream := &StorageHintStream{
-		router:   self,
-		clientId: peer.ClientId,
-		notify:   make(chan struct{}),
+		router:       self,
+		clientId:     peer.ClientId,
+		resetEpoch:   self.epoch,
+		resetPending: true,
+		resetTopics:  slices.Sorted(maps.Keys(client.topicVersions)),
+		notify:       make(chan struct{}),
 	}
-	topics := slices.Sorted(maps.Keys(client.topicVersions))
-	partVersionCount := max(self.settings.ResetPartVersionMaxCount, 1)
-	for start := 0; start == 0 || start < len(topics); start += partVersionCount {
-		part := &protocol.PushReset{Epoch: self.epoch}
-		for _, topic := range topics[start:min(start+partVersionCount, len(topics))] {
-			part.Versions = append(part.Versions, &protocol.TopicVersion{Topic: topic, Version: client.topicVersions[topic]})
-		}
-		part.Complete = len(topics) <= start+partVersionCount
-		stream.resetParts = append(stream.resetParts, part)
+	stream.resetVersions = make([]uint64, 0, len(stream.resetTopics))
+	for _, topic := range stream.resetTopics {
+		stream.resetVersions = append(stream.resetVersions, client.topicVersions[topic])
 	}
-	client.streams[stream] = true
+	client.streams = append(client.streams, stream)
+	self.streamCount += 1
 	if peer.SidecarId != (Id{}) {
 		self.sidecarClientIds[peer.SidecarId] = peer.ClientId
 	}
 	return stream, nil
+}
+
+// Drops stream from its client's, unless it has gone already.
+func (self *StorageHintRouter) removeStream(clientId Id, stream *StorageHintStream) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	client, ok := self.clients[clientId]
+	if !ok {
+		return
+	}
+	index := slices.Index(client.streams, stream)
+	if index < 0 {
+		return
+	}
+	client.streams = slices.Delete(client.streams, index, index+1)
+	self.streamCount -= 1
+	// its life starts as its last stream ends
+	self.tick += 1
+	client.touchedTick = self.tick
+	client.touchedAt = self.clock.Now()
 }
 
 // One frame of a hints stream: a reset part, or one hint with its seq set.
@@ -300,9 +433,13 @@ type StorageHintStream struct {
 	router   *StorageHintRouter
 	clientId Id
 
-	stateLock  sync.Mutex
-	resetParts []*protocol.PushReset
-	hints      []*protocol.PushHint
+	stateLock sync.Mutex
+	// the reset's parts still to give: the table as it stood at the open, its topics sorted
+	resetEpoch    uint64
+	resetPending  bool
+	resetTopics   []string
+	resetVersions []uint64
+	hints         []*protocol.PushHint
 	// the seq of the last hint Next gave
 	seq uint64
 	// why the stream ended, nil while open
@@ -339,9 +476,36 @@ func (self *StorageHintStream) endWithLock(err error) {
 		return
 	}
 	self.endErr = err
-	self.resetParts = nil
+	self.resetPending = false
+	self.resetTopics = nil
+	self.resetVersions = nil
 	self.hints = nil
 	self.notifyWithLock()
+}
+
+// endWithLock, taking the lock.
+func (self *StorageHintStream) end(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.endWithLock(err)
+}
+
+// The reset's next part: at most ResetPartVersionMaxCount of its versions, the last part complete.
+func (self *StorageHintStream) resetPartWithLock() *protocol.PushReset {
+	count := min(max(self.router.settings.ResetPartVersionMaxCount, 1), len(self.resetTopics))
+	part := &protocol.PushReset{Epoch: self.resetEpoch}
+	for i := range count {
+		part.Versions = append(part.Versions, &protocol.TopicVersion{Topic: self.resetTopics[i], Version: self.resetVersions[i]})
+	}
+	self.resetTopics = self.resetTopics[count:]
+	self.resetVersions = self.resetVersions[count:]
+	if len(self.resetTopics) == 0 {
+		part.Complete = true
+		self.resetPending = false
+		self.resetTopics = nil
+		self.resetVersions = nil
+	}
+	return part
 }
 
 // The next frame: the reset's parts in order, then each hint with its seq, waiting until one is queued. The stream's
@@ -354,13 +518,13 @@ func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, err
 			if self.endErr != nil {
 				return nil, nil, self.endErr
 			}
-			if 0 < len(self.resetParts) {
-				part := self.resetParts[0]
-				self.resetParts = self.resetParts[1:]
-				return &StorageHintFrame{Reset: part}, nil, nil
+			if self.resetPending {
+				return &StorageHintFrame{Reset: self.resetPartWithLock()}, nil, nil
 			}
 			if 0 < len(self.hints) {
 				hint := self.hints[0]
+				// the sent hint is not held by the queue's array
+				self.hints[0] = nil
 				self.hints = self.hints[1:]
 				self.seq += 1
 				hint.Seq = self.seq
@@ -381,14 +545,6 @@ func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, err
 
 // Ends the stream and drops it from the router; a waiting Next answers ErrStorageHintStreamClosed.
 func (self *StorageHintStream) Close() {
-	func() {
-		self.router.stateLock.Lock()
-		defer self.router.stateLock.Unlock()
-		if client, ok := self.router.clients[self.clientId]; ok {
-			delete(client.streams, self)
-		}
-	}()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.endWithLock(ErrStorageHintStreamClosed)
+	self.router.removeStream(self.clientId, self)
+	self.end(ErrStorageHintStreamClosed)
 }

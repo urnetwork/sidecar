@@ -291,6 +291,67 @@ func TestStorageQuotaBoundsItsCounters(t *testing.T) {
 	}
 }
 
+// The debit ids kept are bounded by count and by life: past either the one counted longest ago counts again, and the
+// ones after it still pass uncounted.
+func TestStorageQuotaBoundsItsDebitIds(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	networkId := sidecar.NewId()
+	limits := storageTestTightLimits(true)
+	limits.Limits["evs_read_receipts_per_repo_day"] = 1000
+	settings := sidecar.DefaultStorageQuotaSettings()
+	settings.DebitIdMaxCount = 3
+	settings.DebitIdLifetime = time.Hour
+	quota := sidecar.NewStorageQuota(networkId, clock, &storageTestLimits{limits: limits}, nil, settings)
+	repoId := connect.Id(sidecar.NewId())
+	// what the repo's counter holds, read from the refusal one past the limit gives
+	used := func() int64 {
+		t.Helper()
+		refusal, err := quota.CountRate(context.Background(), connect.Id(networkId), map[string]int64{sidecar.QuotaRateKeyReadReceipt(repoId): 1001}, connect.Id(sidecar.NewId()))
+		if err != nil || refusal == nil {
+			t.Fatalf("a count past the limit: %v, %v", refusal, err)
+		}
+		return refusal.Used
+	}
+	count := func(debitId connect.Id, want int64) {
+		t.Helper()
+		refusal, err := quota.CountRate(context.Background(), connect.Id(networkId), map[string]int64{sidecar.QuotaRateKeyReadReceipt(repoId): 1}, debitId)
+		if err != nil || refusal != nil {
+			t.Fatalf("%v, %v", refusal, err)
+		}
+		if got := used(); got != want {
+			t.Fatalf("%d counted, want %d", got, want)
+		}
+	}
+	debitIds := []connect.Id{}
+	for range 4 {
+		debitIds = append(debitIds, connect.Id(sidecar.NewId()))
+	}
+	for i, debitId := range debitIds[:3] {
+		count(debitId, int64(i+1))
+		clock.Advance(time.Minute)
+	}
+	// all three are kept
+	for _, debitId := range debitIds[:3] {
+		count(debitId, 3)
+	}
+	// a fourth forgets the first alone
+	count(debitIds[3], 4)
+	count(debitIds[1], 4)
+	count(debitIds[2], 4)
+	count(debitIds[3], 4)
+	// which counts again, and forgets the second in turn
+	count(debitIds[0], 5)
+	count(debitIds[2], 5)
+	count(debitIds[1], 6)
+	// past their life none is kept, one counted again among them kept for its new life alone
+	clock.Advance(time.Hour)
+	count(debitIds[1], 7)
+	clock.Advance(time.Hour - time.Millisecond)
+	count(debitIds[1], 7)
+	clock.Advance(time.Millisecond)
+	count(debitIds[1], 8)
+}
+
 // api_quota.go's keys, on every leg (QD-1534).
 func TestStorageQuotaLimitKeys(t *testing.T) {
 	if sidecar.QuotaLimitKeyStoreCap != "store_cap" || sidecar.QuotaLimitKeyStoreDisk != "store_disk" {

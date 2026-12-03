@@ -4,8 +4,8 @@
 // request paths' always sure; the deleting jobs' by the step check on every OS, unsure at the start and through
 // StepHoldTimeout after a step, never for a sleep or a slew, and where the OS keeps a synchronization state unsure
 // while it says unsynchronized, its maximum error reported and never bounded; each sure stretch with a channel of its
-// own; and this OS's clocks read. A fake OS clock follows the fake clock, so the fake clock moves every view,
-// and a test steps the OS's wall clock by an offset of its own.
+// own; unsure once closed; and this OS's clocks read. A fake OS clock follows the fake clock, so the fake clock moves
+// every view, and a test steps the OS's wall clock by an offset of its own.
 
 package sidecar_test
 
@@ -255,16 +255,83 @@ func TestStorageClockDeletionViewIsUnsureWhileTheOsReadsNothing(t *testing.T) {
 	storageTestExpectDeletion(t, deletion, true, 0, true)
 }
 
-func TestStorageClockCloseStopsSampling(t *testing.T) {
-	check, clock, osClock := newStorageTestClockCheck(t, nil, nil)
+// A closed check sees no step, so its deletion view is unsure and what it was sure of is cancelled; the request view
+// stands.
+func TestStorageClockCloseTurnsTheDeletionViewUnsure(t *testing.T) {
+	check, clock, _ := newStorageTestClockCheck(t, nil, nil)
 	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, check.DeletionCheck(), true, 0, true)
+	sure := check.DeletionCheck().UnsureChannel()
 	check.Close()
 	if timers := clock.PendingTimers(); len(timers) != 0 {
 		t.Fatalf("%d timers after the close", len(timers))
 	}
-	osClock.update(func(osClock *storageTestOsClock) { osClock.wallOffset = time.Hour })
+	storageTestExpectDeletion(t, check.DeletionCheck(), false, 0, false)
+	if !storageTestClosed(sure) {
+		t.Fatal("the sure stretch's channel stayed open past the close")
+	}
 	clock.Advance(time.Minute)
-	storageTestExpectDeletion(t, check.DeletionCheck(), true, 0, true)
+	check.Close()
+	storageTestExpectDeletion(t, check.DeletionCheck(), false, 0, false)
+	if !check.RequestCheck().Sure() || storageTestClosed(check.RequestCheck().UnsureChannel()) {
+		t.Fatal("the request view after the close")
+	}
+}
+
+// An OS clock whose reading, once a test asks, waits for the test.
+type storageTestHeldOsClock struct {
+	osClock *storageTestOsClock
+
+	stateLock sync.Mutex
+	// non-nil while the next reading waits: closed as it starts, and what it waits on
+	started chan struct{}
+	release chan struct{}
+}
+
+func (self *storageTestHeldOsClock) Read() sidecar.StorageOsClockReading {
+	started, release := func() (chan struct{}, chan struct{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		started, release := self.started, self.release
+		self.started, self.release = nil, nil
+		return started, release
+	}()
+	if started != nil {
+		close(started)
+		<-release
+	}
+	return self.osClock.Read()
+}
+
+// Has the next reading wait, answering when it starts and how to let it go.
+func (self *storageTestHeldOsClock) hold() (started chan struct{}, release chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.started, self.release = make(chan struct{}), make(chan struct{})
+	return self.started, self.release
+}
+
+// A sample still reading the OS as the check closes changes nothing once its reading comes.
+func TestStorageClockASampleRunningAtTheCloseChangesNothing(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	osClock := &storageTestHeldOsClock{osClock: newStorageTestOsClock(clock)}
+	check := sidecar.NewStorageClockCheck(context.Background(), clock, osClock, nil)
+	t.Cleanup(check.Close)
+	started, release := osClock.hold()
+	advanced := make(chan struct{}, 1)
+	go func() {
+		// the sample this fires would find the view sure
+		clock.Advance(time.Second)
+		advanced <- struct{}{}
+	}()
+	storageTestReceive(t, started)
+	check.Close()
+	close(release)
+	storageTestReceive(t, advanced)
+	storageTestExpectDeletion(t, check.DeletionCheck(), false, 0, false)
+	if timers := clock.PendingTimers(); len(timers) != 0 {
+		t.Fatalf("%d timers after the close", len(timers))
+	}
 }
 
 // This OS's clocks answer, and its monotonic clock does not run back.

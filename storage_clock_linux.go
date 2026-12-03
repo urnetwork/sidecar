@@ -1,10 +1,10 @@
-//go:build linux && !sidecar_http && !sidecar_page && !ios_extension
+//go:build linux && !android && !sidecar_http && !sidecar_page && !ios_extension
 
-// Linux's clocks for a holder's deletion view (storage_clock.go; QD-1550, QD-1715), Android's among them: adjtimex's
-// state, which a time daemon keeps, read with no change (modes 0), whose STA_UNSYNC or TIME_ERROR says the clock is
-// not synchronized at all and whose maxerror the view reports; and CLOCK_REALTIME beside CLOCK_BOOTTIME, which runs
-// through suspend, for the step check that judges the view on every OS. Where adjtimex is refused, as an app's seccomp
-// filter may refuse it, the step check judges alone.
+// Linux's clocks for a holder's deletion view (storage_clock.go; QD-1550, QD-1715): adjtimex's state, which a time
+// daemon keeps, read with no change (modes 0), whose STA_UNSYNC or TIME_ERROR says the clock is not synchronized at all
+// and whose maxerror the view reports; and CLOCK_REALTIME beside CLOCK_BOOTTIME, which runs through suspend, for the
+// step check that judges the view on every OS. Where adjtimex answers an error, as under systemd's ProtectClock, the
+// step check judges alone. Android's clocks are storage_clock_android.go's, since adjtimex ends an app there.
 
 package sidecar
 
