@@ -1,6 +1,6 @@
 # CallToolResult schemas by protocol version
 
-One JSON Schema per MCP version that go-sdk v1.8.0 serves (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 and
+One JSON Schema per MCP version that go-sdk v1.9.0 serves (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 and
 2026-07-28), each describing a `tools/call` result and the content blocks it may hold at that version: text, image
 and embedded resources from 2024-11-05, audio from 2025-03-26, `resource_link` and `structuredContent` from
 2025-06-18, a resource link's icons from 2025-11-25. `mcp/result_test.go` validates the daemon's small and over-limit

@@ -64,7 +64,7 @@ D = {
 'D-PROTO-8': "Push types are accepted only from ControlId on platform carriers, and nothing else from ControlId.",
 'D-PROTO-9': "Cross-network grants and edge relationships are never minted as ProvideMode Network.",
 'D-PROTO-10': "Sidecar clients never request P2P, staying relay-only until connect change C3 lands and P2P is tested.",
-'D-PROTO-11': "Protobuf package urnetwork.sidecar, protoc-gen-go v1.36.11, and connect.ProtoCodec until a pooled codec is justified.",
+'D-PROTO-11': "Protobuf package urnetwork.sidecar, protoc-gen-go v1.36.12, and connect.ProtoCodec until a pooled codec is justified.",
 'D-PROTO-12': "Redis keyspace triggers follow §6.8's rule, since HSET and XADD emit no events in production.",
 'D-PROTO-13': "Peer sessions pass §6.4's identity check against genesis-chained admissions before carrying streams or RPC.",
 'D-PROTO-14': "Sidecars compare config, projection and MLS pins by scheduled HeadCheck, with wakes, refusing lower or conflicting values.",
@@ -214,7 +214,7 @@ D = {
 'D-MAIL-11': "Submission and IMAP bind all interfaces unless `--listen` narrows them, and require TLS before AUTH off loopback.",
 'D-MAIL-12': "A Team direct MX names at most two receivers, verified by mxedge first; strict mode refuses spliced URnetwork-zone hosts.",
 # §16
-'D-MCP-1': "sidecar/mcp uses server's pinned go-sdk (v1.7.0), bumped in lockstep; only `ur` links it, never sdk, gomobile or wasm.",
+'D-MCP-1': "sidecar/mcp uses server's pinned go-sdk (v1.9.0), bumped in lockstep; only `ur` links it, never sdk, gomobile or wasm.",
 'D-MCP-2': "MCP runs in the §5 daemon, one session per relay connection, not in each `ur` process.",
 'D-MCP-3': "The 16.5 catalog: outward tools behind §5's gate, no admin tools, subscribable ur:// resources.",
 'D-MCP-4': "Outside content returns only as tagged data; taint, including lapsed hooks, lasts the run; O actions need run-bound, evidence-labeled decisions.",
