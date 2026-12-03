@@ -2,6 +2,8 @@
 
 This inventory starts with the 14 named flows in [DESIGN §3.7](DESIGN.md#37-end-to-end-flows) and the scenario requirements in [§22.7](DESIGN.md#227-scenarios-privacy-revocation). It lists concrete test entry points and gaps. A [table below](#community-local-storage-owner-decision-816) maps owner decision 816's Community local-storage use cases to the §22 tests that cover them, and [another](#cloud-setup-wizard-owner-decision-817) maps owner decision 817's cloud setup wizard. A source mapping shows what a test exercises. Results from a particular run apply to that run's revisions and environment. The [defect-finding plan](#defect-finding-test-plan) prioritizes new unit and end-to-end tests.
 
+This inventory records what has run and what it proved. [INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) plans the end-to-end tests, each one use case as a person meets it, and maps every use case of the designs to its tests.
+
 ## Named flows
 
 The original source inventory used Sidecar `ba4cdb97` and Server fixture `bc70132e`. Server `331087cf` was also checked for the original selectors. The F5 T3 send scenarios and the F7 Server discovery watch are in the paired Server worktree. First-wave results in the table use the later revisions listed under [First-wave run findings](#first-wave-run-findings).
