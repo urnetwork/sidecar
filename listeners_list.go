@@ -425,7 +425,12 @@ func BuildListenersList(inputs *ListenersInputs, settings *ListenersSettings) *L
 		if !reached || containerListed[port] {
 			return
 		}
-		if socket.Protocol == protocol.ListenersProtocol_LISTENERS_PROTOCOL_UDP && (firstEphemeral <= socket.Port || responders[socket.Port]) {
+		// the container's own ephemeral range, read in its namespace, where the dump gave it
+		threshold := firstEphemeral
+		if socket.EphemeralFirstPort != 0 {
+			threshold = socket.EphemeralFirstPort
+		}
+		if socket.Protocol == protocol.ListenersProtocol_LISTENERS_PROTOCOL_UDP && (threshold <= socket.Port || responders[socket.Port]) {
 			return
 		}
 		containerListed[port] = true

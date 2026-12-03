@@ -328,6 +328,26 @@ var listenersAppBadgeWords = map[ListenersBadgeKind]string{
 	ListenersBadgeHidden:            "hidden",
 }
 
+// The word List's answer gives a badge kind (§26.8), "" for one it names not: what a surface reading the answer, as `ur
+// listeners` does, compares a badge with.
+func ListenersAppBadgeWord(kind ListenersBadgeKind) string {
+	return listenersAppBadgeWords[kind]
+}
+
+// The word List's answer's rule gives what would open a blocked entry (§26.8), "" for one it names not.
+func ListenersAppFixWord(fix ListenersBlockedFix) string {
+	return listenersAppFixWords[fix]
+}
+
+// A time List's answer writes, updated or until, as the time it names; false for one that does not read.
+func ListenersAppTime(text string) (time.Time, bool) {
+	ms, ok := listenersFileTime(text)
+	if !ok {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(ms), true
+}
+
 // What admits a reachable entry, in a person's words.
 var listenersAppAdmitsWords = map[ListenersAdmits]string{
 	ListenersAdmitsNoPolicy:      "no policy",

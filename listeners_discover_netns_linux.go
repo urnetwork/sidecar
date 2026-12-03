@@ -11,6 +11,9 @@
 //	         dumps read the container's tables from any thread after
 //	owners   the host's /proc, read as root: the container's processes are the host's too, and their sockets' inodes the
 //	         one kernel's
+//	range    /proc/sys/net/ipv4/ip_local_port_range opened on the same switch, since the file shows the namespace of
+//	         whoever opens it, and kept: its reads show the container's range from any thread after, which judges the
+//	         container's UDP sockets (§26.5's UDP rule)
 //
 // Never a probe: as Linux's discoverer, it opens no socket but netlink's and sends nothing to any port (D-LSTN-2).
 
@@ -19,12 +22,16 @@ package sidecar
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
+
+// Opens a file of /proc: os.Open, which the tests replace to see where the container's range is opened.
+var listenersOpenProcFile = os.Open
 
 // Runs work on an OS thread moved into pid's network namespace, which returns to its own namespace before it is
 // released (the file's switch row): a seam the tests replace.
@@ -63,8 +70,8 @@ var listenersInNamespace = func(pid int, work func() error) error {
 	return <-errs
 }
 
-// Opens Linux's discoverer inside pid's network namespace (listenersNamespaceOpen): its two netlink sockets made there,
-// its owners read from the host's /proc.
+// Opens Linux's discoverer inside pid's network namespace (listenersNamespaceOpen): its two netlink sockets made there
+// and its port range opened there, its owners read from the host's /proc.
 func listenersOpenInNamespace(settings *ListenersSettings) listenersNamespaceOpen {
 	return func(pid int) (ListenersDiscoverer, error) {
 		discoverer, err := newListenersLinuxDiscovererOver(settings, listenersProcRoot, func() (*os.File, syscall.RawConn, error) {
@@ -76,6 +83,14 @@ func listenersOpenInNamespace(settings *ListenersSettings) listenersNamespaceOpe
 				return err
 			})
 			return file, conn, err
+		}, func() (*os.File, error) {
+			var file *os.File
+			err := listenersInNamespace(pid, func() error {
+				var err error
+				file, err = listenersOpenProcFile(filepath.Join(listenersProcRoot, listenersPortRangePath))
+				return err
+			})
+			return file, err
 		})
 		if err != nil {
 			return nil, err

@@ -28,6 +28,8 @@ type testListenersDiscoverer struct {
 	asked     [][]uint64
 	dumpCount int
 	closed    bool
+	// the first ephemeral port it answers, 32768 for 0
+	ephemeral uint16
 }
 
 func newTestListenersDiscoverer() *testListenersDiscoverer {
@@ -78,6 +80,11 @@ func (self *testListenersDiscoverer) Destroyed() <-chan struct{} {
 }
 
 func (self *testListenersDiscoverer) EphemeralFirstPort() uint16 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.ephemeral != 0 {
+		return self.ephemeral
+	}
 	return 32768
 }
 

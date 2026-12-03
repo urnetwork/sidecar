@@ -63,6 +63,9 @@ type listenersPublication struct {
 	listed *ListenersListedSet
 	// the file's bytes with updated cleared: what a write compares
 	key string
+	// what this device's own view shows of the build, its key (listenersViewKeyOf): a change of it is told to every open
+	// view of the viewer
+	viewKey string
 	// when the build may change by time alone, a grace's end or an entry's; zero for none
 	changesAt time.Time
 	// the gate's inputs have been read once: before, nothing is written, since whether the device may publish is not
@@ -86,6 +89,23 @@ func newListenersPublication(file *protocol.ListenersFile, own []*protocol.Liste
 	return &listenersPublication{file: file, own: own, listed: listed, key: string(keyBytes), changesAt: changesAt}
 }
 
+// The key of what a viewer shows of this device's own list (ListenersComponent.ownList): the list before the gate, or
+// the file where there is none, with the own view, the gate's withheld reason and the truncated mark, updated aside; two
+// builds a viewer shows alike share it.
+func listenersViewKeyOf(publication *listenersPublication) string {
+	shown := publication.whole
+	if shown == nil {
+		shown = publication.file
+	}
+	keyed := &protocol.ListenersFile{
+		Withheld:  publication.withheld(),
+		Truncated: shown.GetTruncated(),
+		Entries:   append(slices.Clone(shown.GetEntries()), publication.own...),
+	}
+	keyBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(keyed)
+	return string(keyBytes)
+}
+
 // What a write came to.
 type listenersWriteResult struct {
 	publication *listenersPublication
@@ -102,9 +122,12 @@ type listenersPublisherArgs struct {
 	sink ListenersHookSink
 	// called with each set the hook takes, on the loop, outside every lock; it must not block. Nil for none.
 	onListed func(set *ListenersListedSet)
-	settings *ListenersSettings
-	clock    Clock
-	log      Logger
+	// called after each build whose own view moved (listenersPublication.viewKey), on the loop, outside every lock; it
+	// must not block. Nil for none.
+	onViewChanged func()
+	settings      *ListenersSettings
+	clock         Clock
+	log           Logger
 }
 
 // The publisher (the file's comment).
@@ -369,7 +392,7 @@ func (self *listenersPublisher) pass() {
 // once, inside its delay.
 func (self *listenersPublisher) adopt(publication *listenersPublication, urgent bool, asked uint64, now time.Time) {
 	var rebuilt chan struct{}
-	changed := false
+	changed, viewChanged := false, false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -377,12 +400,16 @@ func (self *listenersPublisher) adopt(publication *listenersPublication, urgent 
 			changed = true
 			self.lastChangeAt = now
 		}
+		viewChanged = self.current == nil || self.current.viewKey != publication.viewKey
 		self.current = publication
 		self.rebuildTaken = max(self.rebuildTaken, asked)
 		rebuilt = self.rebuilt
 		self.rebuilt = make(chan struct{})
 	}()
 	close(rebuilt)
+	if viewChanged && self.args.onViewChanged != nil {
+		self.args.onViewChanged()
+	}
 	differs := self.written == nil || self.written.key != publication.key
 	withholds := publication.withheld() != protocol.ListenersWithheld_LISTENERS_WITHHELD_UNSPECIFIED &&
 		(self.written == nil || self.written.withheld() != publication.withheld())
