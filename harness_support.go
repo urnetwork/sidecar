@@ -93,8 +93,8 @@ var (
 	errHarnessSupportNoAgent = errors.New("support needs the agent's registered name, which this run has none of")
 )
 
-// The skill the support tools come with: §28.4's SKILL.md, listed after recURd's in the system message of an agent
-// whose tools hold any of them.
+// The skill the support tools come with: §28.4's SKILL.md, sidecar-support, listed after the sidecar skill in the
+// system message of an agent whose tools hold any of them.
 var harnessSupportSkill = &HarnessToolSkill{Name: SupportSkillName, Text: SupportSkillText()}
 
 // Registers the tools and the card.

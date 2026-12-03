@@ -2,7 +2,7 @@
 
 // `ur install-harness <claude-code|codex|cursor> [--agent <n>] [--instance <i>] [--project]` (§16.7, R-MCP-2, D-MCP-5,
 // D-MCP-9, I-9; MCP-M3-16): ur's MCP entry, the ask rule naming each outward tool, and the hooks, in the harness's own
-// files, with the recURd skill beside them (DESIGN-COMPUTE §20.9; harness_install_skill.go), shown as a diff and then
+// files, with the sidecar skill beside them (DESIGN-COMPUTE §20.9; harness_install_skill.go), shown as a diff and then
 // written, and a seal of what ur installed for the config check (harness_hash.go).
 //
 //	template   everything ur writes is one function of the harness, ur's absolute path (§4.10), the agent, the
@@ -139,11 +139,11 @@ type HarnessInstallArgs struct {
 	// StateDirectory, or one the caller drew where none is. Nil writes no exporter settings. A user install's alone,
 	// of a harness HarnessExportsTelemetry names; any other is refused.
 	Telemetry *HarnessTelemetry
-	// The harness runs in an enclave, so its recurd skill is the installed-enclave rendering, with the being-managed
+	// The harness runs in an enclave, so its sidecar skill is the installed-enclave rendering, with the being-managed
 	// lines (DESIGN-COMPUTE §20.9; harness_install_skill.go). False for every other install.
 	Enclave bool
 	// The release's support switch is on (SupportSettings.ServiceEnabled, off until G-SUP-service passes, §28.21), so
-	// support's SKILL.md goes beside recurd's. False writes recurd's alone.
+	// support's SKILL.md goes beside the sidecar skill's. False writes the sidecar skill's alone.
 	SupportSkill bool
 	// The gateway's settings beside ur's entries (DESIGN-COMPUTE §8.8; harness_install_gateway.go): nil writes none. A
 	// user install's alone, of a harness HarnessGatewayRefusal does not refuse.
@@ -173,7 +173,7 @@ type harnessTemplate struct {
 	recordRequired bool
 	// The telemetry pair the exporter's settings name, nil for none (HarnessInstallArgs.Telemetry).
 	telemetry *HarnessTelemetry
-	// The recurd skill's installed-enclave rendering (HarnessInstallArgs.Enclave), and support's skill beside it
+	// The sidecar skill's installed-enclave rendering (HarnessInstallArgs.Enclave), and support's skill beside it
 	// (HarnessInstallArgs.SupportSkill).
 	skillEnclave bool
 	supportSkill bool

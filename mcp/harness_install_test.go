@@ -828,7 +828,7 @@ var testHarnessSkillDirectories = map[string]string{
 	cursorHookHarness: ".cursor",
 }
 
-// SKILL-M11-06 (§20.9): the recURd skill's installed rendering goes beside the MCP entry for each harness, a person's
+// SKILL-M11-06 (§20.9): the sidecar skill's installed rendering goes beside the MCP entry for each harness, a person's
 // install and a project's, support's only with its switch, the enclave's rendering for a harness in an enclave; and
 // running the install again changes nothing, its config reading unchanged.
 func TestInstallWritesSkillPerHarness(t *testing.T) {

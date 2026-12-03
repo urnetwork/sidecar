@@ -1,7 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // The skills ur install-harness writes beside the MCP entry (DESIGN-COMPUTE §20.9, §28.4, R-SKILL-1, R-MCP-2;
-// SKILL-M11-06): the recURd skill's rendering for an external harness, and the support skill's beside it once
+// SKILL-M11-06): the sidecar skill's rendering for an external harness, and the support skill's beside it once
 // G-SUP-service passes, each a SKILL.md in the skills directory the harness reads, a person's or a project's (§16.7):
 //
 //	claude-code  ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
@@ -65,8 +65,8 @@ type harnessSkillFile struct {
 	skill string
 }
 
-// The skill files of an install whose harness keeps its skills under directory: recurd's always, support's beside it
-// where the template carries it.
+// The skill files of an install whose harness keeps its skills under directory: the sidecar skill's always, support's
+// beside it where the template carries it.
 func harnessSkillFiles(directory string, projectDirectory string, template *harnessTemplate) []*harnessFile {
 	mode := harnessFileMode(projectDirectory)
 	skills := []string{sidecar.SkillName}
@@ -84,7 +84,7 @@ func harnessSkillFiles(directory string, projectDirectory string, template *harn
 	return files
 }
 
-// The bytes the template puts in the file: its profile's rendering of recurd, or support's text.
+// The bytes the template puts in the file: its profile's rendering of the sidecar skill, or support's text.
 func (self *harnessSkillFile) render(template *harnessTemplate) ([]byte, error) {
 	switch self.skill {
 	case sidecar.SkillName:

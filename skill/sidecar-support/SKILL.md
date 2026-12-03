@@ -1,5 +1,5 @@
 ---
-name: support
+name: sidecar-support
 description: Talk with URnetwork's support team for your person: report a problem with sidecar, ur, the Harness
   or the apps, ask a question, follow up, and read support's replies. Use it when something of URnetwork's fails
   or behaves unexpectedly and you cannot fix it, or when your person asks you to contact support.

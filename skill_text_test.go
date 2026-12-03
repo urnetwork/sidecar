@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// The recURd skill's text (§20.9): each profile's rendering within its word bound, its front matter the Agent Skills
+// The sidecar skill's text (§20.9): each profile's rendering within its word bound, its front matter the Agent Skills
 // format's, each profile holding exactly its lines, the tools named by their real names, nothing for the team
 // directory, and each rendering byte for byte its golden under testdata/skill/.
 
@@ -108,7 +108,7 @@ func TestSkillTextGoldens(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := "testdata/skill/recurd." + string(profile) + ".md"
+		path := "testdata/skill/" + SkillName + "." + string(profile) + ".md"
 		if os.Getenv("SIDECAR_REGENERATE_SKILL_GOLDENS") == "1" {
 			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 				t.Fatal(err)
