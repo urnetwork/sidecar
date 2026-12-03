@@ -1,0 +1,578 @@
+// Cathedral's enclave adapter, as offered (DESIGN-COMPUTE §11.3, §4.6; R-ENC-10; ENC-M14-23; the owner's decision of 27
+// November 2026, design/reports/Cathedral enclave integration.md's "What the owner decided", CO-54 to be; QD-1632):
+// Cathedral (SN94; Polaris Cloud LLC) runs URnetwork's enclaves as containers, "rooms", in the one SEV-SNP guest VM of
+// URnetwork's dedicated host, created through Cathedral's API with URnetwork's account key. The owner chose it as
+// offered, an exception to the design's end-to-end rule, which every surface discloses:
+//
+//	trust       a room has no attestation of its own, and URnetwork's account key and Cathedral's API and broker can
+//	            run commands inside a running room, so no device takes anything from VmEvidence (not offered) and
+//	            the shapes carry no TEE label, ComputeLabelNone; a device provisions a room only after its sponsor
+//	            acknowledged enclave:cathedral's as-offered text (ENC-M14-08), and every card shows the owner's badge
+//	            (sidecar.EnclaveCathedralBadge). Every network's rooms share the one guest (Q-CATH-3)
+//	gate        none: "Enclaves are not gated. We have two providers at merge." The adapter serves where a deployment
+//	            enables it and its compute_provider row reads gated, as every adapter does (provider_registry.go),
+//	            in production too, unlike the reference provider; G-PROV-cathedral gates nothing as offered
+//	create      POST /v1/sandboxes under Idempotency-Key, SHA-256 of the enclave id and the incarnation, so a retried
+//	            call never makes two rooms: required_hardware amd_sev_snp; tenancy dedicated on the dedicated host
+//	            with its chip required (require_chip_id), both this deployment's settings, never a request's; the
+//	            room image by the digest the settings pin for B's image version, the room build of ur-enclave
+//	            (ENC-M14-16); network internet with network_capability tun, the one egress ur tun can own, any other
+//	            refused (EPC-4); lifetime_policy until_delete; the shape's template and disk; a spend cap of the
+//	            shape's price over MaxSpendDays; and env_vars carrying the per-VM token and B, the room's launch input
+//	            (`ur enclave boot --launch=env --evidence=none --scratch=none`). Nothing else rides: no label, name or
+//	            network id beside B's own ids
+//	shapes      cpu-2 on sealed-4x8 and cpu-4 on sealed-8x16, no cpu-8 (Q-CATH-7), at the guide's per-hour prices in
+//	            dollars, Cathedral's "gamma" its dollar, the catalog adding the 1.20 markup; their disk is Cathedral's
+//	            budget, 10 GiB on the dedicated host today, 64 GiB asked
+//	status      GET /v1/sandboxes/{id}, its state word mapped by the settings' table; a room the host's restart ended
+//	            is lost (§11.11). A word the table does not hold is an error, never a state guessed
+//	delete      DELETE /v1/sandboxes/{id} under an idempotency key of its own; a room already gone (404) is deleted
+//	list        GET /v1/sandboxes, every room of the account, which the orchestrator's reconciliation pages on where
+//	            URnetwork made no such room (§10.5): on a shared guest an unknown room is a co-tenant
+//	payment     the account key's USD at launch, gamma later (Q-CATH-5): the deployment's payment setup, as every
+//	            adapter's; an operator pays when the low-balance page fires (QD-1637). Cathedral documents no balance
+//	            route the adapter reads, so Balance refuses, naming that, until one is
+//	credentials the account key, from Cathedral's section of compute-providers.yml (api_key), in vault on the
+//	            computeservice hosts alone, rotated (Q-CATH-10); never in a test, a log or an error
+//
+// The routes, their fields and their state words are Cathedral's guide of 26 November 2026 and its public pages as the
+// report read them on 28 November; none is verified against the live API, which the staging pilot does (Q-CATH-11,
+// QD-1233). What the guide leaves undocumented is refused here, named, never guessed: the balance, a room's own
+// report, and any state word outside the table.
+//
+// Safe for concurrent use.
+
+package computeservice
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Cathedral's routes and the create's fixed values: identifiers of its API.
+const (
+	computeCathedralSandboxesPath = "/v1/sandboxes"
+	computeCathedralHardware      = "amd_sev_snp"
+	computeCathedralTenancy       = "dedicated"
+	computeCathedralNetwork       = "internet"
+	computeCathedralCapability    = "tun"
+	computeCathedralLifetime      = "until_delete"
+	computeCathedralJsonType      = "application/json"
+	// The idempotency keys' domains, so a create's key and a delete's never meet.
+	computeCathedralCreateKeyDomain = "urnetwork-sidecar-v1/cathedral-create"
+	computeCathedralDeleteKeyDomain = "urnetwork-sidecar-v1/cathedral-delete"
+)
+
+var (
+	// The enclave provider has no room for the VM now: Cathedral's insufficient credits or a template sold out. The
+	// orchestrator fails the incarnation and pages (§11.6, §14.7).
+	ErrComputeEnclaveCapacity = errors.New("the enclave provider has no capacity now")
+	// What the adapter refuses before any request: an egress other than internet with tun, a shape it does not offer,
+	// an image version the settings pin no digest for, no dedicated host or chip, or a spec outside its form.
+	ErrCathedralRefused = errors.New("cathedral refused")
+	// What Cathedral leaves undocumented, which the adapter does not guess: the balance, a state word outside the
+	// table.
+	ErrCathedralUndocumented = errors.New("cathedral documents nothing the adapter reads for that")
+	// Cathedral answered outside its documented form, or a status the adapter takes for a failure.
+	ErrCathedralAnswer = errors.New("cathedral answered outside its form")
+)
+
+// One shape Cathedral serves: §11.5's shape on one of Cathedral's templates.
+type ComputeCathedralTemplate struct {
+	ShapeId string
+	// Cathedral's template name.
+	Template        string
+	VcpuCount       int64
+	MemoryByteCount int64
+	// The room's disk, resources.disk_gib.
+	DiskGib int64
+	// The guide's price of an hour, in nano-USD.
+	HourNanoUsd int64
+}
+
+// Cathedral's adapter's settings (QD-702).
+type CathedralEnclaveProviderSettings struct {
+	// Cathedral's API, an https URL: this deployment's, as the signed policy pins a direct provider's host; empty by
+	// default, which refuses every call before any request.
+	ApiBaseUrl string
+	// URnetwork's dedicated host, Cathedral's hotel id, and its chip, which every create requires: this deployment's,
+	// empty by default, which refuses every create.
+	DedicatedHotel string
+	ChipId         string
+	// The room build of ur-enclave by its digest, per image version B names; none by default, which refuses every
+	// create (ENC-M14-16, ENC-M14-17 publish them).
+	RoomImages map[string]string
+	// The egress the rooms are made with: internet, the one ur tun can own (EPC-4). Anything else refuses every create.
+	Network string
+	// The shapes and their templates.
+	Templates []*ComputeCathedralTemplate
+	// A room's spend cap: this many days of its shape's price, so the cap never ends a running room first: 30.
+	MaxSpendDays int
+	// Cathedral's state words, each its VM state; any other refuses (ErrCathedralUndocumented).
+	StateWords map[string]ComputeVmState
+	// One call's bound: 30 s.
+	CallTimeout time.Duration
+	// The most bytes of an answer read: 1 MiB, a list of every room's with room.
+	AnswerMaxByteCount int
+	// The most of Cathedral's own words on a failure an error carries, in bytes: 256.
+	ErrorTextMaxByteCount int
+}
+
+// The guide's values: cpu-2 and cpu-4 on sealed-4x8 and sealed-8x16 at $0.02 and $0.04 an hour, 10 GiB of disk.
+func DefaultCathedralEnclaveProviderSettings() *CathedralEnclaveProviderSettings {
+	gib := int64(1024 * 1024 * 1024)
+	return &CathedralEnclaveProviderSettings{
+		ApiBaseUrl:     "",
+		DedicatedHotel: "",
+		ChipId:         "",
+		RoomImages:     map[string]string{},
+		Network:        computeCathedralNetwork,
+		Templates: []*ComputeCathedralTemplate{
+			{ShapeId: "cpu-2", Template: "sealed-4x8", VcpuCount: 4, MemoryByteCount: 8 * gib, DiskGib: 10, HourNanoUsd: 20_000_000},
+			{ShapeId: "cpu-4", Template: "sealed-8x16", VcpuCount: 8, MemoryByteCount: 16 * gib, DiskGib: 10, HourNanoUsd: 40_000_000},
+		},
+		MaxSpendDays: 30,
+		StateWords: map[string]ComputeVmState{
+			"pending":  ComputeVmCreating,
+			"starting": ComputeVmCreating,
+			"running":  ComputeVmRunning,
+			"stopped":  ComputeVmStopped,
+			"lost":     ComputeVmLost,
+			"deleted":  ComputeVmDeleted,
+		},
+		CallTimeout:           30 * time.Second,
+		AnswerMaxByteCount:    1024 * 1024,
+		ErrorTextMaxByteCount: 256,
+	}
+}
+
+// The settings' checks, which construction runs: an https API where one is named, every bound positive, each template
+// whole.
+func (self *CathedralEnclaveProviderSettings) check() error {
+	if self.ApiBaseUrl != "" {
+		base, err := url.Parse(self.ApiBaseUrl)
+		if err != nil || base.Scheme != "https" || base.Host == "" || base.RawQuery != "" || base.Fragment != "" {
+			return fmt.Errorf("%w: the API is no https url", ErrCathedralRefused)
+		}
+	}
+	if self.MaxSpendDays <= 0 || self.CallTimeout <= 0 || self.AnswerMaxByteCount <= 0 || self.ErrorTextMaxByteCount < 0 {
+		return fmt.Errorf("%w: a bound that is not positive", ErrCathedralRefused)
+	}
+	for _, template := range self.Templates {
+		if template == nil || template.ShapeId == "" || template.Template == "" || template.VcpuCount <= 0 ||
+			template.MemoryByteCount <= 0 || template.DiskGib <= 0 || template.HourNanoUsd <= 0 {
+			return fmt.Errorf("%w: a template that is not whole", ErrCathedralRefused)
+		}
+	}
+	return nil
+}
+
+// Registers Cathedral's adapter.
+func init() {
+	registerComputeProvider(ComputeProviderIdCathedral, func(args *ComputeProviderArgs) (ComputeProvider, error) {
+		return newCathedralEnclaveProvider(args, DefaultCathedralEnclaveProviderSettings())
+	})
+}
+
+// Cathedral's adapter. See the file header.
+type CathedralEnclaveProvider struct {
+	ComputeProviderBase
+	args       *ComputeProviderArgs
+	settings   *CathedralEnclaveProviderSettings
+	httpClient *http.Client
+}
+
+var _ ComputeProvider = (*CathedralEnclaveProvider)(nil)
+
+// Cathedral's adapter over args and settings, refused where the settings are not whole. It does no I/O.
+func newCathedralEnclaveProvider(args *ComputeProviderArgs, settings *CathedralEnclaveProviderSettings) (*CathedralEnclaveProvider, error) {
+	if args == nil || args.Settings == nil || settings == nil {
+		return nil, errors.New("cathedral: no args or settings")
+	}
+	if err := settings.check(); err != nil {
+		return nil, err
+	}
+	httpClient := &http.Client{}
+	if args.HttpClient != nil {
+		copied := *args.HttpClient
+		httpClient = &copied
+	}
+	httpClient.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &CathedralEnclaveProvider{
+		ComputeProviderBase: ComputeProviderBase{ProviderId: ComputeProviderIdCathedral},
+		args:                args,
+		settings:            settings,
+		httpClient:          httpClient,
+	}, nil
+}
+
+// Cathedral's section of compute-providers.yml.
+type computeCathedralCredentials struct {
+	ApiKey string `yaml:"api_key"`
+}
+
+// The account key, read at each call; an error naming no value where the section does not read or names none.
+func (self *CathedralEnclaveProvider) apiKey() (string, error) {
+	section, err := self.args.Credentials()
+	if err != nil {
+		return "", err
+	}
+	credentials := &computeCathedralCredentials{}
+	decoder := yaml.NewDecoder(bytes.NewReader(section))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(credentials); err != nil || credentials.ApiKey == "" {
+		// never the error's text, which may quote the key
+		return "", errors.New("cathedral: its section of compute-providers.yml holds no api_key")
+	}
+	testHookSecret(computeProviderCredentialsSecretKind, []byte(credentials.ApiKey))
+	return credentials.ApiKey, nil
+}
+
+// One call of Cathedral's API: method and path under the API, a JSON body or none, an idempotency key or none; the
+// answer's status and its bytes, at most AnswerMaxByteCount. Errors never carry the key.
+func (self *CathedralEnclaveProvider) call(ctx context.Context, method string, path string, body any, idempotencyKey string) (int, []byte, error) {
+	if self.settings.ApiBaseUrl == "" {
+		return 0, nil, fmt.Errorf("%w: this deployment names no API", ErrCathedralRefused)
+	}
+	apiKey, err := self.apiKey()
+	if err != nil {
+		return 0, nil, err
+	}
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(callCtx, method, strings.TrimSuffix(self.settings.ApiBaseUrl, "/")+path, reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+apiKey)
+	if body != nil {
+		request.Header.Set("Content-Type", computeCathedralJsonType)
+	}
+	if idempotencyKey != "" {
+		request.Header.Set("Idempotency-Key", idempotencyKey)
+	}
+	response, err := self.httpClient.Do(request)
+	if err != nil {
+		return 0, nil, fmt.Errorf("cathedral: %s %s: %w", method, path, err)
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(response.Body, int64(self.settings.AnswerMaxByteCount)+1))
+	if err != nil {
+		return 0, nil, fmt.Errorf("cathedral: %s %s: %w", method, path, err)
+	}
+	if self.settings.AnswerMaxByteCount < len(answer) {
+		return 0, nil, fmt.Errorf("%w: %s %s answered past %d bytes", ErrCathedralAnswer, method, path, self.settings.AnswerMaxByteCount)
+	}
+	return response.StatusCode, answer, nil
+}
+
+// Cathedral's error answer, as far as the adapter reads it.
+type computeCathedralError struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
+// An error for a failed status: capacity for 402 and a sold-out template, else the status and Cathedral's code, its
+// words trimmed.
+func (self *CathedralEnclaveProvider) statusError(method string, path string, status int, answer []byte) error {
+	parsed := &computeCathedralError{}
+	json.Unmarshal(answer, parsed)
+	code := parsed.Code
+	if self.settings.ErrorTextMaxByteCount < len(code) {
+		code = code[:self.settings.ErrorTextMaxByteCount]
+	}
+	if status == http.StatusPaymentRequired || code == "insufficient_credits" || code == "sold_out" {
+		return fmt.Errorf("%w: cathedral: %s %s: status %d %s", ErrComputeEnclaveCapacity, method, path, status, code)
+	}
+	return fmt.Errorf("%w: %s %s: status %d %s", ErrCathedralAnswer, method, path, status, code)
+}
+
+// The template of a shape, nil for one Cathedral does not offer.
+func (self *CathedralEnclaveProvider) template(shapeId string) *ComputeCathedralTemplate {
+	index := slices.IndexFunc(self.settings.Templates, func(template *ComputeCathedralTemplate) bool { return template.ShapeId == shapeId })
+	if index < 0 {
+		return nil
+	}
+	return self.settings.Templates[index]
+}
+
+// See ComputeProvider: the templates' shapes at the guide's prices in dollars, labeled none (the file header's shapes
+// row), capacity unknown.
+func (self *CathedralEnclaveProvider) Catalog(ctx context.Context) (*ComputeProviderCatalog, error) {
+	catalog := &ComputeProviderCatalog{Provider: ComputeProviderIdCathedral, GammaNanoUsd: 1_000_000_000}
+	for _, template := range self.settings.Templates {
+		catalog.Shapes = append(catalog.Shapes, &ComputeProviderShape{
+			ShapeId:         template.ShapeId,
+			Label:           sidecar.ComputeLabelNone,
+			VcpuCount:       template.VcpuCount,
+			MemoryByteCount: template.MemoryByteCount,
+			DiskByteCount:   template.DiskGib * 1024 * 1024 * 1024,
+			// a dollar of Cathedral's is its "gamma"
+			HourNanoGamma: template.HourNanoUsd,
+		})
+	}
+	return catalog, nil
+}
+
+// The create's body (the file header's create row).
+type computeCathedralCreate struct {
+	RequiredHardware  string                    `json:"required_hardware"`
+	Template          string                    `json:"template"`
+	Image             string                    `json:"image"`
+	Tenancy           string                    `json:"tenancy"`
+	DedicatedHotel    string                    `json:"dedicated_hotel"`
+	RequireChipId     string                    `json:"require_chip_id"`
+	Network           string                    `json:"network"`
+	NetworkCapability string                    `json:"network_capability"`
+	LifetimePolicy    string                    `json:"lifetime_policy"`
+	Resources         *computeCathedralResource `json:"resources"`
+	MaxSpendUsd       json.Number               `json:"max_spend_usd"`
+	EnvVars           map[string]string         `json:"env_vars"`
+}
+
+// The create's resources.
+type computeCathedralResource struct {
+	DiskGib int64 `json:"disk_gib"`
+}
+
+// A room as Cathedral answers it, as far as the adapter reads it.
+type computeCathedralRoom struct {
+	Id     string `json:"id"`
+	Status string `json:"status"`
+}
+
+// A dollar amount as JSON's number, nano-USD in decimal with no trailing zero: 28.8 for 28,800,000,000.
+func computeCathedralUsd(nanoUsd int64) json.Number {
+	text := strconv.FormatInt(nanoUsd/1_000_000_000, 10)
+	if fraction := nanoUsd % 1_000_000_000; fraction != 0 {
+		text += "." + strings.TrimRight(fmt.Sprintf("%09d", fraction), "0")
+	}
+	return json.Number(text)
+}
+
+// The idempotency key of a call in domain for an enclave's incarnation: SHA-256 of the domain, the enclave id and the
+// incarnation, in lowercase hex.
+func computeCathedralIdempotencyKey(domain string, enclaveId sidecar.Id, incarnation uint64) string {
+	hash := sha256.New()
+	hash.Write([]byte(domain))
+	hash.Write([]byte{0})
+	hash.Write(enclaveId.Bytes())
+	hash.Write(binary.BigEndian.AppendUint64(nil, incarnation))
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// See ComputeProvider: one room for the incarnation (the file header's create row). Refused before any request for a
+// spec the adapter cannot make as offered.
+func (self *CathedralEnclaveProvider) CreateVm(ctx context.Context, spec *ComputeVmSpec) (*ComputeVm, error) {
+	switch {
+	case spec == nil || spec.EnclaveId == (sidecar.Id{}) || spec.Incarnation == 0 || len(spec.Bootstrap) == 0 || len(spec.VmToken) == 0:
+		return nil, fmt.Errorf("%w: a spec naming no enclave, incarnation, B or token", ErrCathedralRefused)
+	case 0 < len(spec.SetupSshPublicKey):
+		// setup over SSH is held (QD-1634), and Cathedral offers no SSH into a room
+		return nil, fmt.Errorf("%w: setup over SSH", ErrCathedralRefused)
+	case self.settings.Network != computeCathedralNetwork:
+		// a room's egress other than internet would break ur tun (EPC-4)
+		return nil, fmt.Errorf("%w: the egress %q; rooms are made with internet and tun alone", ErrCathedralRefused, self.settings.Network)
+	case self.settings.DedicatedHotel == "" || self.settings.ChipId == "":
+		return nil, fmt.Errorf("%w: no dedicated host or chip is set", ErrCathedralRefused)
+	case slices.ContainsFunc(spec.VmToken, func(b byte) bool { return b <= ' ' || '~' < b }):
+		// the token rides an environment variable as text and the init's bearer header, so it is printable or refused,
+		// never mangled
+		return nil, fmt.Errorf("%w: a token that is not printable text", ErrCathedralRefused)
+	}
+	bootstrapSha256 := sidecar.EnclaveBootstrapSha256(spec.Bootstrap)
+	if !bytes.Equal(bootstrapSha256[:], spec.BootstrapSha256) {
+		return nil, fmt.Errorf("%w: B's hash is not the spec's", ErrCathedralRefused)
+	}
+	template := self.template(spec.ShapeId)
+	if template == nil {
+		return nil, fmt.Errorf("%w: the shape %q", ErrCathedralRefused, spec.ShapeId)
+	}
+	image := self.settings.RoomImages[spec.ImageVersion]
+	if !strings.Contains(image, "@sha256:") {
+		return nil, fmt.Errorf("%w: no room image digest for version %q", ErrCathedralRefused, spec.ImageVersion)
+	}
+	maxSpendNanoUsd := template.HourNanoUsd * 24 * int64(self.settings.MaxSpendDays)
+	create := &computeCathedralCreate{
+		RequiredHardware:  computeCathedralHardware,
+		Template:          template.Template,
+		Image:             image,
+		Tenancy:           computeCathedralTenancy,
+		DedicatedHotel:    self.settings.DedicatedHotel,
+		RequireChipId:     self.settings.ChipId,
+		Network:           computeCathedralNetwork,
+		NetworkCapability: computeCathedralCapability,
+		LifetimePolicy:    computeCathedralLifetime,
+		Resources:         &computeCathedralResource{DiskGib: template.DiskGib},
+		MaxSpendUsd:       computeCathedralUsd(maxSpendNanoUsd),
+		EnvVars: map[string]string{
+			sidecar.EnclaveLaunchBootstrapVariable: base64.StdEncoding.EncodeToString(spec.Bootstrap),
+			sidecar.EnclaveLaunchVmTokenVariable:   string(spec.VmToken),
+		},
+	}
+	key := computeCathedralIdempotencyKey(computeCathedralCreateKeyDomain, spec.EnclaveId, spec.Incarnation)
+	status, answer, err := self.call(ctx, http.MethodPost, computeCathedralSandboxesPath, create, key)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK && status != http.StatusCreated && status != http.StatusAccepted {
+		return nil, self.statusError(http.MethodPost, computeCathedralSandboxesPath, status, answer)
+	}
+	room := &computeCathedralRoom{}
+	if err := json.Unmarshal(answer, room); err != nil || room.Id == "" {
+		return nil, fmt.Errorf("%w: a create that names no room", ErrCathedralAnswer)
+	}
+	vm := &ComputeVm{VmId: room.Id, State: ComputeVmCreating, ReadTime: self.now()}
+	if room.Status != "" {
+		if vm.State, err = self.state(room.Status); err != nil {
+			return nil, err
+		}
+	}
+	return vm, nil
+}
+
+// The VM state of a state word, ErrCathedralUndocumented for one the table does not hold.
+func (self *CathedralEnclaveProvider) state(word string) (ComputeVmState, error) {
+	state, ok := self.settings.StateWords[word]
+	if !ok {
+		return 0, fmt.Errorf("%w: the state word %q", ErrCathedralUndocumented, word)
+	}
+	return state, nil
+}
+
+// The adapter's clock's time.
+func (self *CathedralEnclaveProvider) now() time.Time {
+	if self.args.Clock == nil {
+		return time.Now()
+	}
+	return self.args.Clock.Now()
+}
+
+// A room's path, its id refused where it could leave the route.
+func computeCathedralRoomPath(vmId string) (string, error) {
+	if vmId == "" || url.PathEscape(vmId) != vmId {
+		return "", fmt.Errorf("%w: a room id outside its form", ErrCathedralRefused)
+	}
+	return computeCathedralSandboxesPath + "/" + vmId, nil
+}
+
+// See ComputeProvider: the room's state now (the file header's status row); a room Cathedral no longer has is deleted.
+func (self *CathedralEnclaveProvider) VmStatus(ctx context.Context, vmId string) (*ComputeVm, error) {
+	path, err := computeCathedralRoomPath(vmId)
+	if err != nil {
+		return nil, err
+	}
+	status, answer, err := self.call(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return &ComputeVm{VmId: vmId, State: ComputeVmDeleted, ReadTime: self.now()}, nil
+	}
+	if status != http.StatusOK {
+		return nil, self.statusError(http.MethodGet, path, status, answer)
+	}
+	room := &computeCathedralRoom{}
+	if err := json.Unmarshal(answer, room); err != nil || room.Id != vmId {
+		return nil, fmt.Errorf("%w: a status of another room or none", ErrCathedralAnswer)
+	}
+	state, err := self.state(room.Status)
+	if err != nil {
+		return nil, err
+	}
+	return &ComputeVm{VmId: vmId, State: state, ReadTime: self.now()}, nil
+}
+
+// See ComputeProvider: the room deleted, a room already gone (404) counted done.
+func (self *CathedralEnclaveProvider) DeleteVm(ctx context.Context, vmId string) error {
+	path, err := computeCathedralRoomPath(vmId)
+	if err != nil {
+		return err
+	}
+	key := sha256.Sum256([]byte(computeCathedralDeleteKeyDomain + "\x00" + vmId))
+	status, answer, err := self.call(ctx, http.MethodDelete, path, nil, hex.EncodeToString(key[:]))
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusOK, http.StatusAccepted, http.StatusNoContent, http.StatusNotFound:
+		return nil
+	}
+	return self.statusError(http.MethodDelete, path, status, answer)
+}
+
+// See ComputeProvider: a room gives no evidence of its own (the file header's trust row), so nothing here is a device's
+// to trust; a device's EVIDENCE reaches the room through the broker and finds its keys alone.
+func (self *CathedralEnclaveProvider) VmEvidence(ctx context.Context, vmId string, nonce []byte) (*ComputeEvidence, error) {
+	return nil, ErrComputeNotOffered
+}
+
+// Every room of the account, as Cathedral lists them: the reconciliation's read (the file header's list row).
+func (self *CathedralEnclaveProvider) ListVms(ctx context.Context) ([]*ComputeVm, error) {
+	status, answer, err := self.call(ctx, http.MethodGet, computeCathedralSandboxesPath, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, self.statusError(http.MethodGet, computeCathedralSandboxesPath, status, answer)
+	}
+	listed := &struct {
+		Data []*computeCathedralRoom `json:"data"`
+	}{}
+	if err := json.Unmarshal(answer, listed); err != nil {
+		return nil, fmt.Errorf("%w: a list that does not parse", ErrCathedralAnswer)
+	}
+	vms := []*ComputeVm{}
+	readTime := self.now()
+	for _, room := range listed.Data {
+		if room == nil || room.Id == "" {
+			return nil, fmt.Errorf("%w: a listed room with no id", ErrCathedralAnswer)
+		}
+		state, err := self.state(room.Status)
+		if err != nil {
+			return nil, err
+		}
+		vms = append(vms, &ComputeVm{VmId: room.Id, State: state, ReadTime: readTime})
+	}
+	return vms, nil
+}
+
+// See ComputeProvider: the deployment's payment setup (the file header's payment row).
+func (self *CathedralEnclaveProvider) Payment() ComputeProviderPayment {
+	return self.args.Settings.Payment(ComputeProviderIdCathedral)
+}
+
+// See ComputeProvider: refused, Cathedral documenting no balance route the adapter reads.
+func (self *CathedralEnclaveProvider) Balance(ctx context.Context) (operator.NanoCents, error) {
+	return 0, fmt.Errorf("%w: the account's balance", ErrCathedralUndocumented)
+}
