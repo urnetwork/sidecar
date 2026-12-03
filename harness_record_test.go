@@ -317,9 +317,10 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 	}
 }
 
-// A mail tool's result is journaled as its reference, its text in no session entry, and the next call, which carried
-// the text, stays exact: its request_sha256 is of the request as sent, which a rebuild reaches once the mailbox gives
-// the text back (§24.9).
+// A mail tool's result is journaled as its reference, its text in no session entry. The call before the read is exact,
+// its request_sha256 the request sent's; the next call, which carried the text, is inexact, its request_sha256 of the
+// request as recorded: the reference's content, naming the SHA-256 of the text the model read, in the text's place,
+// which a rebuild reaches with no mailbox (§24.9; QD-1631, S-REACH-6).
 func TestHarnessMailResultRecordedByReference(t *testing.T) {
 	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
 	repoId := NewId()
@@ -354,18 +355,39 @@ func TestHarnessMailResultRecordedByReference(t *testing.T) {
 		t.Fatalf("referenced %t, the model read %q", referenced, text)
 	}
 	modelCalls, _ := world.record.ofKind(RecordKindModelCall)
-	for i, modelCall := range modelCalls {
-		call := harnessRecordBody(t, modelCall, &protocol.ModelCallBody{}).GetContext()
-		sum, err := SessionRequestSha256Of(requests[i])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !call.GetExact() || !bytes.Equal(call.GetRequestSha256(), sum[:]) {
-			t.Errorf("call %d: exact %t, request_sha256 %x, sent %x", i, call.GetExact(), call.GetRequestSha256(), sum)
+	if len(modelCalls) != 2 || len(requests) != 2 {
+		t.Fatalf("%d model calls, %d requests", len(modelCalls), len(requests))
+	}
+	first := harnessRecordBody(t, modelCalls[0], &protocol.ModelCallBody{}).GetContext()
+	sent, err := SessionRequestSha256Of(requests[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.GetExact() || !bytes.Equal(first.GetRequestSha256(), sent[:]) {
+		t.Errorf("the call before the read: exact %t, request_sha256 %x, sent %x", first.GetExact(), first.GetRequestSha256(), sent)
+	}
+	second := harnessRecordBody(t, modelCalls[1], &protocol.ModelCallBody{}).GetContext()
+	if sent, err = SessionRequestSha256Of(last); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("the words of a message 7d2f"))
+	marker := "[mail reference: 1 messages, sha256 " + hex.EncodeToString(digest[:]) + "]"
+	replaced := 0
+	for _, message := range last.Messages {
+		for _, part := range message.Parts {
+			if part != nil && strings.Contains(part.Text, "the words of a message 7d2f") {
+				part.Text = strings.ReplaceAll(part.Text, "the words of a message 7d2f", marker)
+				replaced += 1
+			}
 		}
 	}
-	if len(modelCalls) != 2 {
-		t.Errorf("%d model calls", len(modelCalls))
+	recorded, err := SessionRequestSha256Of(last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.GetExact() || replaced != 1 || bytes.Equal(second.GetRequestSha256(), sent[:]) || !bytes.Equal(second.GetRequestSha256(), recorded[:]) {
+		t.Errorf("the call after the read: exact %t, %d texts replaced, request_sha256 %x, sent %x, recorded %x", second.GetExact(), replaced,
+			second.GetRequestSha256(), sent, recorded)
 	}
 }
 

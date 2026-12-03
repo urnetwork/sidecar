@@ -6,8 +6,8 @@ package sidecar
 // (mail_client_test.go): mail_list(unread) tainting its run, write-ahead, before a page holding outside mail returns,
 // and a member's mail not; no read setting a flag; mail_read's window, an HTML-only message's text through the
 // extractor, an invitation's events parsed and attachments listed, never their bytes; the summary cap a prompt holds to
-// and the reads a run does; each result's reference, and a read re-rendered from the mailbox to the text the call read, an erased
-// message reading erased. Synthetic values only.
+// and the reads a run does; each result's reference, and the mailbox asked whether the messages a reference names still
+// stand, an erased message reading erased, never re-rendered (QD-1631). Synthetic values only.
 
 import (
 	"context"
@@ -512,13 +512,20 @@ func TestHarnessMailRunReadsBounded(t *testing.T) {
 	}
 }
 
-// Each result carries its reference; a read re-renders from the mailbox to the very text the call read, and once the
-// message is erased it reads erased; a listing is not re-rendered.
-func TestHarnessMailReferenceRerender(t *testing.T) {
+// Each result carries its reference, a read's and a listing's, and the mailbox answers whether the messages it names
+// still stand without reading their text: a read's and a listing's references stand, one naming no message stands, a
+// message not in the mailbox reads erased, and an id that names its repo's message for a reference of another repo is
+// no answer, never erased (QD-1631).
+func TestHarnessMailReferencePresence(t *testing.T) {
 	mail := newTestHarnessMail(t, nil)
 	mail.deposit(testMailIngestMessage("Kept", strings.Repeat("kept text ", 30)))
+	mail.deposit(testMailIngestMessage("Also kept", "a second message"))
 	run := newTestHarnessMailRun()
 	listed := mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))
+	listDetails := &harnessMailDetails{}
+	if err := json.Unmarshal(listed.Details, listDetails); err != nil || listDetails.MailReference == nil || len(listDetails.MailReference.MessageIds) != 2 {
+		t.Fatalf("the listing's reference: %s, %v", listed.Details, err)
+	}
 	id := testHarnessMailListed(t, listed).Messages[0].Id
 	result := mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+id+`","start":10,"max_chars":40}`)))
 	details := &harnessMailDetails{}
@@ -526,11 +533,8 @@ func TestHarnessMailReferenceRerender(t *testing.T) {
 		details.MailReference.MessageIds[0] != id || details.MailReference.Start != 10 || details.MailReference.MaxChars != 40 {
 		t.Fatalf("the reference: %s, %v", result.Details, err)
 	}
-	reference := &SessionMailReference{RepoId: mail.mailboxId, MessageIds: []string{id}, Start: 10, MaxChars: 40}
-	rerender := NewHarnessMailRerender(mail.tools)
-	text, err := rerender.Restore(context.Background(), reference)
-	if err != nil || text != result.Text {
-		t.Fatalf("the re-render: %v\n%s\nwant\n%s", err, text, result.Text)
+	if details.MailReference.RepoId != hex.EncodeToString(mail.mailboxId[:]) {
+		t.Errorf("the reference's repo %q", details.MailReference.RepoId)
 	}
 	// none of it a mark that changes: seen, flagged, spam, labels
 	for _, mark := range []string{`"seen"`, `"flagged"`, `"spam"`, `"labels"`} {
@@ -538,20 +542,23 @@ func TestHarnessMailReferenceRerender(t *testing.T) {
 			t.Errorf("a read's text holds %s", mark)
 		}
 	}
-	listReference := &SessionMailReference{RepoId: mail.mailboxId, MessageIds: []string{id, id}}
-	if _, err := rerender.Restore(context.Background(), listReference); err == nil {
-		t.Error("a listing re-rendered")
-	}
+	presence := NewHarnessMailPresence(mail.tools)
 	month, _, _ := harnessMailParseId(id)
-	gone := &SessionMailReference{RepoId: mail.mailboxId, MessageIds: []string{month.String() + "/" + NewId().String()}, MaxChars: 40}
-	if _, err := rerender.Restore(context.Background(), gone); !errors.Is(err, ErrSessionMailErased) {
-		t.Errorf("a message not in the mailbox: %v", err)
-	}
-	elsewhere := &SessionMailReference{RepoId: NewId(), MessageIds: []string{id}, Start: 10, MaxChars: 40}
-	if _, err := rerender.Restore(context.Background(), elsewhere); err == nil {
-		t.Error("a message re-rendered for a reference that names another repo")
-	}
-	if details.MailReference.RepoId != hex.EncodeToString(mail.mailboxId[:]) {
-		t.Errorf("the reference's repo %q", details.MailReference.RepoId)
+	for _, c := range []struct {
+		name      string
+		reference *SessionMailReference
+		want      error
+	}{
+		{name: "a read", reference: &SessionMailReference{RepoId: mail.mailboxId, MessageIds: []string{id}, Start: 10, MaxChars: 40}},
+		{name: "a listing", reference: &SessionMailReference{RepoId: mail.mailboxId, MessageIds: listDetails.MailReference.MessageIds}},
+		{name: "no message", reference: &SessionMailReference{RepoId: mail.mailboxId, MessageIds: []string{}}},
+		{name: "a message not in the mailbox", reference: &SessionMailReference{RepoId: mail.mailboxId,
+			MessageIds: []string{id, month.String() + "/" + NewId().String()}}, want: ErrSessionMailErased},
+		{name: "another repo's reference", reference: &SessionMailReference{RepoId: NewId(), MessageIds: []string{id}}, want: errHarnessMailNotTheMessage},
+		{name: "an id that is none", reference: &SessionMailReference{RepoId: mail.mailboxId, MessageIds: []string{"not an id"}}, want: errHarnessMailNotTheMessage},
+	} {
+		if err := presence.Stands(context.Background(), c.reference); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
 	}
 }

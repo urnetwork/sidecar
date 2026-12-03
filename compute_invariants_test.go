@@ -947,7 +947,7 @@ var computeInvariantMatrix = []*computeInvariant{
 			},
 			{
 				area:      "CTXH",
-				point:     "mail as a reference re-rendered and checked; search results and keep false details kept as stubs",
+				point:     "mail as a reference checked by the hash of the text read (QD-1631); search results and keep false details kept as stubs",
 				pkg:       ".",
 				tests:     []string{"TestSessionMailReferenceHashOfTextRead", "TestSessionSyntheticSearchResultsInNoNodeOrBlob", "TestSessionKeepFalseFromNonBuiltInIgnored"},
 				milestone: computeMilestoneM11,
