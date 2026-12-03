@@ -1065,6 +1065,8 @@ barrier state.commit.after keys_keychain.go
 barrier state.commit.before keys_keychain.go
 barrier state.remove.after keys_keychain.go
 barrier state.remove.before keys_keychain.go
+barrier storage_memory.sequence_ceiling.after storage_memory_script.go
+barrier storage_memory.sequence_ceiling.before storage_memory_script.go
 barrier stream.accept.after stream_listen.go
 barrier stream.accept.before stream_listen.go
 barrier stream.keepalive_reset.after stream_keepalive.go
