@@ -1,29 +1,32 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // A held store's ServiceHost.ClockCheck, in two views (§19.6's clocks row and §11.13.1's work row, as the owner read
-// them for a holder: QD-1550, storage-plan-holder-clock). Hosted evs reads chrony, and while its clock is unsure
-// answers pushes 503 and deletes nothing; iOS, Android and macOS give an app no synchronization state it can read, so
-// the literal rule would refuse every push to a phone's or a Mac's island. The holder answers instead:
+// them for a holder: QD-1550, storage-plan-holder-clock, and QD-1715, storage-host-holder-clock-maxerror). Hosted evs
+// reads chrony, and while its clock is unsure answers pushes 503 and deletes nothing; iOS, Android and macOS give an
+// app no synchronization state it can read, so the literal rule would refuse every push to a phone's or a Mac's
+// island. The holder answers instead:
 //
 //	request    RequestCheck, which the engines' request paths read: always sure. One process writes every fence,
 //	           arrival and deadline the store holds and orders them by one clock, so their order holds whatever
 //	           true time is; its offset is taken as nothing, and its unsure channel never closes
 //	deletion   DeletionCheck, which GC, the purge and evacuation read before they delete (a host built for those jobs
-//	           carries it): where the OS keeps a synchronization state, Linux's adjtimex, sure while it says synced
-//	           (STA_UNSYNC clear, not TIME_ERROR) with a maximum error within SureOffset, §19.6's 50 ms, the offset
-//	           being that maximum error, RFC 5905's, as chrony's measured offset plus root distance is hosted;
-//	           elsewhere, and on Linux where adjtimex is refused (an app's seccomp filter), a monotonic-step check:
-//	           every SampleInterval the wall clock and a monotonic clock that runs through sleep are read together,
-//	           and a wall clock that moved against the monotonic one by more than StepTolerance plus StepSlewPpm of
-//	           the time between is a step, after which the view is unsure for StepHoldTimeout by the monotonic clock,
-//	           deleting nothing, since every object stamped before the step may read older, or younger, than it is
+//	           carries it): on every OS a monotonic-step check, every SampleInterval the wall clock and a monotonic
+//	           clock that runs through sleep read together, a wall clock that moved against the monotonic one by more
+//	           than StepTolerance plus StepSlewPpm of the time between being a step, after which the view is unsure
+//	           for StepHoldTimeout by the monotonic clock, deleting nothing, since every object stamped before the
+//	           step may read older, or younger, than it is; and where the OS keeps a synchronization state, Linux's
+//	           adjtimex, unsure while it says the clock is not synchronized at all (STA_UNSYNC or TIME_ERROR), its
+//	           maximum error reported as the offset but not bounded (QD-1715): the kernel grows it 500 µs a second
+//	           between a time daemon's updates, so a bound would tie a holder's GC to its daemon's poll interval,
+//	           while what one process's deletions need is that its clock did not step
 //
-// The deletion view starts unsure and stays so until it has measured: one reading for the OS's state, two for a step
-// check. A reading the OS refuses whole is unknown, unsure. Each sure stretch has a channel of its own, closed the
-// moment a sample finds the clock unsure, so a DELETE in flight cancels then (host_clock.go). Samples run on the
-// injected Clock's AfterFunc, so a test's fake clock and a fake StorageOsClock drive every view; NewStorageOsClock
-// gives this OS's, in storage_clock_linux.go, storage_clock_darwin.go, storage_clock_windows.go and
-// storage_clock_other.go.
+// The deletion view's Sure is so the step check's, not Offset within §19.6's 50 ms as a hosted check's is: a holder's
+// one process orders its own fences and margins, which the 50 ms bound exists to keep across processes. The view starts
+// unsure and stays so until it has measured, two readings apart; a reading the OS refuses whole is unknown, unsure,
+// and the next is a new baseline. Each sure stretch has a channel of its own, closed the moment a sample finds the clock
+// unsure, so a DELETE in flight cancels then (host_clock.go). Samples run on the injected Clock's AfterFunc, so a
+// test's fake clock and a fake StorageOsClock drive every view; NewStorageOsClock gives this OS's, in
+// storage_clock_linux.go, storage_clock_darwin.go, storage_clock_windows.go and storage_clock_other.go.
 //
 // Not judged: a step while no process held the store, which no monotonic clock spans; the first reading after open
 // is its baseline.
@@ -42,13 +45,10 @@ import (
 
 // The clock check's tunables.
 type StorageClockSettings struct {
-	// The largest maximum error, or step, the deletion view takes as sure: §19.6's 50 ms, which §11.8's fence margin
-	// and §11.7's collection margins need. Positive.
-	SureOffset time.Duration
 	// How often the deletion view reads the OS: §19.6's every second. Positive.
 	SampleInterval time.Duration
 	// How far the wall clock may move against the monotonic clock between two readings before the step check calls
-	// it a step: 50 ms, the clocks' bound. Positive.
+	// it a step: §19.6's 50 ms, which §11.8's fence margin and §11.7's collection margins allow. Positive.
 	StepTolerance time.Duration
 	// Added to StepTolerance per second between two readings: 500 ppm, the most a time daemon slews the clock (RFC
 	// 5905's PHI bound), so a slew never reads as a step across a long sleep.
@@ -62,7 +62,6 @@ type StorageClockSettings struct {
 // The defaults.
 func DefaultStorageClockSettings() *StorageClockSettings {
 	return &StorageClockSettings{
-		SureOffset:      50 * time.Millisecond,
 		SampleInterval:  1 * time.Second,
 		StepTolerance:   50 * time.Millisecond,
 		StepSlewPpm:     500,
@@ -72,7 +71,8 @@ func DefaultStorageClockSettings() *StorageClockSettings {
 
 // One reading of the OS's clocks. Either half may be missing.
 type StorageOsClockReading struct {
-	// The OS gave its synchronization state (Linux's adjtimex): synced, and the maximum error it keeps.
+	// The OS gave its synchronization state (Linux's adjtimex): synced, and the maximum error it keeps, which the
+	// deletion view reports and does not bound (QD-1715).
 	SyncKnown bool
 	Synced    bool
 	MaxError  time.Duration
@@ -178,14 +178,12 @@ func (self *StorageClockCheck) sample() {
 		if self.closed {
 			return 0, false, false
 		}
-		if reading.SyncKnown {
-			// the OS's own word, as chrony's is hosted
-			return reading.MaxError, reading.Synced, reading.Synced && reading.MaxError <= self.settings.SureOffset
-		}
 		if !reading.WallKnown {
 			self.hasPrevious = false
 			return 0, false, false
 		}
+		// the step check runs on every OS, Linux's synchronized clock among them (QD-1715), and keeps running while
+		// the OS says it is not synchronized, so a step its daemon makes when it syncs again is seen
 		if self.hasPrevious {
 			elapsed := reading.Monotonic - self.previous.Monotonic
 			step := reading.Wall.Sub(self.previous.Wall) - elapsed
@@ -199,11 +197,19 @@ func (self *StorageClockCheck) sample() {
 		measured := self.hasPrevious
 		self.previous = reading
 		self.hasPrevious = true
+		if reading.SyncKnown && !reading.Synced {
+			// the OS's own word that its clock is not synchronized at all
+			return 0, false, false
+		}
 		if !measured {
 			return 0, false, false
 		}
 		if self.hasStep && reading.Monotonic-self.stepAt < self.settings.StepHoldTimeout {
 			return self.stepSize, true, false
+		}
+		if reading.SyncKnown {
+			// reported, not bounded (QD-1715)
+			return reading.MaxError, true, true
 		}
 		return 0, true, true
 	}()
@@ -280,7 +286,8 @@ func (self *storageClockDeletionView) set(offset time.Duration, known bool, sure
 	}
 }
 
-// The OS's maximum error, or the step the hold is for; zero and false while unknown.
+// The step the hold is for while it holds, else the OS's maximum error where it keeps one, else zero; zero and false
+// while unknown.
 func (self *storageClockDeletionView) Offset() (time.Duration, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

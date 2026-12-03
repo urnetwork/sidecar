@@ -12,11 +12,13 @@ import (
 	"time"
 )
 
+// See the file header.
 type storageOsClockWindows struct {
 	// the monotonic readings' origin
 	origin time.Time
 }
 
+// Windows's clocks, their monotonic origin read now.
 func newStorageOsClock() StorageOsClock {
 	return &storageOsClockWindows{origin: time.Now()}
 }

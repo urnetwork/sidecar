@@ -35,6 +35,7 @@ func DefaultStorageMetricsSettings() *StorageMetricsSettings {
 	}
 }
 
+// What a metric is, as prometheus names it.
 type storageMetricKind string
 
 const (
@@ -74,6 +75,7 @@ func NewStorageMetrics(settings *StorageMetricsSettings) *StorageMetrics {
 	return &StorageMetrics{settings: settings, metrics: map[string]*storageMetric{}}
 }
 
+// The metric of name, made when none is declared, or a panic for one declared with another kind or label set.
 func (self *StorageMetrics) declare(name string, kind storageMetricKind, labelNames []string) *storageMetric {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -110,6 +112,7 @@ func (self *StorageMetrics) Histogram(name string, help string, bucketUpperBound
 	return &storageMetricsHistogram{metric: self.declare(name, storageMetricHistogram, labelNames)}
 }
 
+// A series' key: its label values joined with a unit separator, which no label value holds.
 func storageMetricSeries(labelValues []string) string {
 	return strings.Join(labelValues, "\x1f")
 }
@@ -129,10 +132,12 @@ func (self *storageMetric) update(labelValues []string, change func(series strin
 	change(series)
 }
 
+// A declared counter.
 type storageMetricsCounter struct {
 	metric *storageMetric
 }
 
+// See MetricsCounter: a negative value panics, as prometheus's does.
 func (self *storageMetricsCounter) Add(value float64, labelValues ...string) {
 	if value < 0 {
 		panic(fmt.Sprintf("counter %q: Add of %v", self.metric.name, value))
@@ -142,20 +147,24 @@ func (self *storageMetricsCounter) Add(value float64, labelValues ...string) {
 	})
 }
 
+// A declared gauge.
 type storageMetricsGauge struct {
 	metric *storageMetric
 }
 
+// See MetricsGauge.
 func (self *storageMetricsGauge) Set(value float64, labelValues ...string) {
 	self.metric.update(labelValues, func(series string) {
 		self.metric.seriesValues[series] = value
 	})
 }
 
+// A declared histogram, its sum and count kept and no buckets.
 type storageMetricsHistogram struct {
 	metric *storageMetric
 }
 
+// See MetricsHistogram.
 func (self *storageMetricsHistogram) Observe(value float64, labelValues ...string) {
 	self.metric.update(labelValues, func(series string) {
 		self.metric.seriesValues[series] += value

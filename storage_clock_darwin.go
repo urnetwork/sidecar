@@ -13,8 +13,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// See the file header.
 type storageOsClockDarwin struct{}
 
+// darwin's clocks.
 func newStorageOsClock() StorageOsClock {
 	return storageOsClockDarwin{}
 }

@@ -1,9 +1,10 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
-// StorageClockCheck's two views (QD-1550, storage-plan-holder-clock): the request paths' always sure; the deleting
-// jobs' by the OS's synchronization state where it gives one, and elsewhere by the step check, unsure at the start,
-// through StepHoldTimeout after a step either way, and never for a sleep or a slew; each sure stretch with a channel
-// of its own; and this OS's clocks read. A fake OS clock follows the fake clock, so the fake clock moves every view,
+// StorageClockCheck's two views (QD-1550, storage-plan-holder-clock; QD-1715, storage-host-holder-clock-maxerror): the
+// request paths' always sure; the deleting jobs' by the step check on every OS, unsure at the start and through
+// StepHoldTimeout after a step, never for a sleep or a slew, and where the OS keeps a synchronization state unsure
+// while it says unsynchronized, its maximum error reported and never bounded; each sure stretch with a channel of its
+// own; and this OS's clocks read. A fake OS clock follows the fake clock, so the fake clock moves every view,
 // and a test steps the OS's wall clock by an offset of its own.
 
 package sidecar_test
@@ -115,40 +116,67 @@ func TestStorageClockRequestViewIsAlwaysSure(t *testing.T) {
 	}
 }
 
-func TestStorageClockDeletionViewReadsTheOsSynchronization(t *testing.T) {
+func TestStorageClockDeletionViewTakesTheOsUnsyncAndNoBoundOnItsMaxError(t *testing.T) {
 	check, clock, osClock := newStorageTestClockCheck(t, nil, func(osClock *storageTestOsClock) {
 		osClock.syncKnown = true
 		osClock.synced = true
 		osClock.maxError = 10 * time.Millisecond
 	})
 	deletion := check.DeletionCheck()
-	// the OS's word is a measurement: sure at once
+	// one reading is no measurement, the OS's word or not
+	storageTestExpectDeletion(t, deletion, false, 0, false)
+	clock.Advance(time.Second)
 	storageTestExpectDeletion(t, deletion, true, 10*time.Millisecond, true)
 	firstStretch := deletion.UnsureChannel()
-	osClock.update(func(osClock *storageTestOsClock) { osClock.maxError = 60 * time.Millisecond })
-	clock.Advance(time.Second)
-	storageTestExpectDeletion(t, deletion, false, 60*time.Millisecond, true)
-	if !storageTestClosed(firstStretch) {
-		t.Fatal("the sure stretch's channel stayed open past it")
+	// the kernel grows maxerror between a daemon's updates: reported, never bounded (QD-1715)
+	for _, maxError := range []time.Duration{60 * time.Millisecond, time.Second, 15 * time.Second} {
+		osClock.update(func(osClock *storageTestOsClock) { osClock.maxError = maxError })
+		clock.Advance(time.Second)
+		storageTestExpectDeletion(t, deletion, true, maxError, true)
 	}
-	osClock.update(func(osClock *storageTestOsClock) { osClock.maxError = 50 * time.Millisecond })
+	if storageTestClosed(firstStretch) || deletion.UnsureChannel() != firstStretch {
+		t.Fatal("a growing maximum error ended the sure stretch")
+	}
+	// STA_UNSYNC or TIME_ERROR: unknown, the stretch's channel closed
+	osClock.update(func(osClock *storageTestOsClock) { osClock.synced = false; osClock.maxError = 16 * time.Second })
 	clock.Advance(time.Second)
-	storageTestExpectDeletion(t, deletion, true, 50*time.Millisecond, true)
+	storageTestExpectDeletion(t, deletion, false, 0, false)
+	if !storageTestClosed(firstStretch) {
+		t.Fatal("the sure stretch's channel stayed open past an unsynchronized clock")
+	}
+	// synchronized again with no step between: sure at once, the step check having read on, with a new channel
+	osClock.update(func(osClock *storageTestOsClock) { osClock.synced = true; osClock.maxError = 5 * time.Millisecond })
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, true, 5*time.Millisecond, true)
 	if deletion.UnsureChannel() == firstStretch {
 		t.Fatal("a new sure stretch took the old channel")
 	}
-	// STA_UNSYNC or TIME_ERROR: unknown
-	osClock.update(func(osClock *storageTestOsClock) { osClock.synced = false; osClock.maxError = 0 })
+	// a step on a synchronized clock holds the deletions as on any OS
+	osClock.update(func(osClock *storageTestOsClock) { osClock.wallOffset = time.Minute })
 	clock.Advance(time.Second)
-	storageTestExpectDeletion(t, deletion, false, 0, false)
-	// a step does not matter while the OS keeps the state: its daemon resets the maximum error
-	osClock.update(func(osClock *storageTestOsClock) {
+	storageTestExpectDeletion(t, deletion, false, time.Minute, true)
+	clock.Advance(sidecar.DefaultStorageClockSettings().StepHoldTimeout - time.Second)
+	storageTestExpectDeletion(t, deletion, false, time.Minute, true)
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, true, 5*time.Millisecond, true)
+}
+
+func TestStorageClockDeletionViewSeesAStepMadeWhileUnsynchronized(t *testing.T) {
+	check, clock, osClock := newStorageTestClockCheck(t, nil, func(osClock *storageTestOsClock) {
+		osClock.syncKnown = true
 		osClock.synced = true
 		osClock.maxError = time.Millisecond
-		osClock.wallOffset = time.Hour
 	})
+	deletion := check.DeletionCheck()
 	clock.Advance(time.Second)
 	storageTestExpectDeletion(t, deletion, true, time.Millisecond, true)
+	osClock.update(func(osClock *storageTestOsClock) { osClock.synced = false })
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, false, 0, false)
+	// the daemon steps the clock as it syncs again: held, not sure
+	osClock.update(func(osClock *storageTestOsClock) { osClock.synced = true; osClock.wallOffset = -10 * time.Second })
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, false, 10*time.Second, true)
 }
 
 func TestStorageClockDeletionViewHoldsAfterAStep(t *testing.T) {

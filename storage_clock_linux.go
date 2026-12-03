@@ -1,9 +1,10 @@
 //go:build linux && !sidecar_http && !sidecar_page && !ios_extension
 
-// Linux's clocks for a holder's deletion view (storage_clock.go; QD-1550), Android's among them: adjtimex's state,
-// which a time daemon keeps (STA_UNSYNC clear and not TIME_ERROR while it syncs, maxerror its bound in µs), read with
-// no change (modes 0); and CLOCK_REALTIME beside CLOCK_BOOTTIME, which runs through suspend, for the step check where
-// adjtimex is refused, as an app's seccomp filter may refuse it.
+// Linux's clocks for a holder's deletion view (storage_clock.go; QD-1550, QD-1715), Android's among them: adjtimex's
+// state, which a time daemon keeps, read with no change (modes 0), whose STA_UNSYNC or TIME_ERROR says the clock is
+// not synchronized at all and whose maxerror the view reports; and CLOCK_REALTIME beside CLOCK_BOOTTIME, which runs
+// through suspend, for the step check that judges the view on every OS. Where adjtimex is refused, as an app's seccomp
+// filter may refuse it, the step check judges alone.
 
 package sidecar
 
@@ -13,8 +14,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// See the file header.
 type storageOsClockLinux struct{}
 
+// Linux's clocks.
 func newStorageOsClock() StorageOsClock {
 	return storageOsClockLinux{}
 }

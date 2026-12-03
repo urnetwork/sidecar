@@ -325,11 +325,13 @@ func (self *StorageHintStream) enqueue(hint *protocol.PushHint, maxCount int) bo
 	return true
 }
 
+// Wakes a waiting Next: closes the channel it waits on and arms a new one.
 func (self *StorageHintStream) notifyWithLock() {
 	close(self.notify)
 	self.notify = make(chan struct{})
 }
 
+// Ends the stream with err, dropping what it held unsent, unless it has ended already.
 func (self *StorageHintStream) endWithLock(err error) {
 	if self.endErr != nil {
 		return

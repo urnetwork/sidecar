@@ -90,6 +90,7 @@ type storageAuthScopes struct {
 	scopes     []string
 }
 
+// The scope cache's key: one sidecar at one audience.
 type storageAuthScopesKey struct {
 	sidecarId Id
 	audience  AclTokenAudience
