@@ -52,3 +52,4 @@ EnclaveVmEvidencePost.nonce: {number: 1, type: bytes, row: compute-5, sees: "non
 EnclaveVmEvidencePost.answer: {number: 2, type: bytes, row: compute-5, sees: "evidence bytes"}
 EnclaveVmEvidencePoll.nonce: {number: 1, type: bytes, row: compute-5, sees: "nonces"}
 EnclaveVmEvidencePoll.sealed_bundle: {number: 2, type: bytes, row: compute-5, sees: "sealed provisioning bundles"}
+EnclaveVmEvidencePoll.bootstrap: {number: 3, type: bytes, row: compute-5, sees: "the bootstrap B the broker carries to an enclave's VM"}
