@@ -260,17 +260,28 @@ func (self *sidecarAct) addCounted(signedType bridge.SignedType, statement proto
 	if !proposal {
 		return false, self.AddSealed(signedType, statement, seal)
 	}
+	return true, self.addProposal(signedType, statement, seal)
+}
+
+// Adds statement inside an AuthorityProposal this sidecar signs as its proposer, the statement under a StatementHeader
+// of its own set here as Add sets one, whichever kind the log then fixes for it: where addCounted found the log asks
+// for one, or where the caller knows the statement goes as a proposal, as an agents' enclave's admission does with
+// self_admit off (PROPOSAL_KIND_ENCLAVE). Only on a person's confirmation. seal, nil for none, runs as AddSealed's does.
+func (self *sidecarAct) addProposal(signedType bridge.SignedType, statement proto.Message, seal func(header *bridge.StatementHeader, statement proto.Message) error) error {
+	if self.ran {
+		return ErrSidecarActState
+	}
 	if self.origin != SidecarActConfirmed {
-		return false, ErrSidecarActMode
+		return ErrSidecarActMode
 	}
 	headerField := statement.ProtoReflect().Descriptor().Fields().ByNumber(1)
 	if headerField == nil || headerField.Message() == nil ||
 		headerField.Message().FullName() != (&bridge.StatementHeader{}).ProtoReflect().Descriptor().FullName() {
-		return false, fmt.Errorf("%w: the statement carries no StatementHeader", ErrSidecarSignRefused)
+		return fmt.Errorf("%w: the statement carries no StatementHeader", ErrSidecarSignRefused)
 	}
 	nonce := make([]byte, configNonceByteCount)
 	if _, err := io.ReadFull(self.random, nonce); err != nil {
-		return false, fmt.Errorf("no randomness for a nonce: %w", err)
+		return fmt.Errorf("no randomness for a nonce: %w", err)
 	}
 	header := &bridge.StatementHeader{
 		NetworkId:  self.identity.NetworkId.Bytes(),
@@ -282,14 +293,14 @@ func (self *sidecarAct) addCounted(signedType bridge.SignedType, statement proto
 	withHeader.ProtoReflect().Set(headerField, protoreflect.ValueOfMessage(header.ProtoReflect()))
 	if seal != nil {
 		if err := seal(header, withHeader); err != nil {
-			return false, err
+			return err
 		}
 	}
 	proposedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(withHeader)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return true, self.Add(bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, &protocol.AuthorityProposal{
+	return self.Add(bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, &protocol.AuthorityProposal{
 		StatementType: uint32(signedType),
 		Statement:     proposedBytes,
 	})
