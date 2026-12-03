@@ -365,11 +365,12 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 	}
 	t.Cleanup(world.host.Close)
 	world.host.loadState(newDiscoveryTestStore())
-	if err := world.host.commitState(func(state *bridgeDiscoveryState) {
+	if err := world.host.commitState(func(state *bridgeDiscoveryState) error {
 		state.Shares = nil
 		for _, label := range shares {
 			state.Shares = append(state.Shares, &bridgeDiscoveryShare{HostLabel: label, State: bridgeDiscoveryShareActive})
 		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +537,10 @@ func TestBridgeDiscoveryNotServingIsAskedAgainLater(t *testing.T) {
 	if err := world.host.Set(DaemonBridgeDiscoveryOwn, DaemonBridgeDiscoveryOff, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.host.commitState(func(state *bridgeDiscoveryState) { state.Shares = nil }); err != nil {
+	if err := world.host.commitState(func(state *bridgeDiscoveryState) error {
+		state.Shares = nil
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	world.attach()

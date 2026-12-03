@@ -313,6 +313,50 @@ func TestUrModelsSetNeedsTty(t *testing.T) {
 	}
 }
 
+// --mcp-mail (QD-1658) is on or off, shown from what the key acts as to what it would be, and sent as a boolean; any
+// other word is refused before anything is asked; and the settings name it.
+func TestUrModelsSetMcpMail(t *testing.T) {
+	stand := &testUrModelsStand{replies: map[string][]any{
+		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{SignInMail: "withhold", McpMail: true}},
+		sidecar.DaemonMethodModelsSet:      {&sidecar.InferModelsSettings{SignInMail: "withhold"}},
+	}}
+	cli, output, tty := testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--mcp-mail=off"}); code != urExitOk {
+		t.Fatalf("a confirmed set: %d %s", code, output.stderr)
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, "mcp_mail: on -> off") {
+		t.Errorf("the change shown on /dev/tty: %q", shown)
+	}
+	calls, confirmed, params := stand.recorded()
+	last := len(calls) - 1
+	set := &sidecar.DaemonModelsSetParams{}
+	if calls[last] != sidecar.DaemonMethodModelsSet || !confirmed[last] || json.Unmarshal(params[last], set) != nil ||
+		set.McpMail == nil || *set.McpMail || !strings.Contains(string(params[last]), `"mcp_mail":false`) {
+		t.Errorf("sent %s %v %s", calls[last], confirmed[last], params[last])
+	}
+	count := len(calls)
+	cli, output, _ = testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--mcp-mail=maybe"}); code == urExitOk ||
+		!strings.Contains(output.stderr.String(), "--mcp-mail is on or off") {
+		t.Errorf("a word not on or off: %d %s", code, output.stderr)
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != count {
+		t.Error("a refused word reached the daemon")
+	}
+	for _, c := range []struct {
+		settings *sidecar.InferModelsSettings
+		want     string
+	}{
+		{settings: &sidecar.InferModelsSettings{McpMail: true}, want: "mcp_mail: on\n"},
+		{settings: &sidecar.InferModelsSettings{}, want: "mcp_mail: off\n"},
+	} {
+		lines := strings.Join(urModelsSettingsLines(c.settings), "\n") + "\n"
+		if !strings.Contains(lines, c.want) {
+			t.Errorf("no %q in %s", c.want, lines)
+		}
+	}
+}
+
 // Under a harness the daemon refuses the set, confirmed or not, and the key's writer is never reached.
 func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{}}}}

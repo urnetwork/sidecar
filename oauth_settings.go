@@ -147,6 +147,15 @@ type OauthSettings struct {
 	RunRequestDayMaxCount          int
 	RunRequestDayWindow            time.Duration
 
+	// The offers to replace a lost device (§25.7's A lost device; CONN-M13-09), each a reading, since §25.7 bounds none.
+	// How far a connecting device's clock may stand from the log's: a connection made within a day of a device's
+	// revocation stood while the device was admitted, so it is offered for Replace.
+	ReplaceClockMargin time.Duration
+	// The offers a device keeps: at most 256, the 16 connections a member keeps times 16 devices, each 90 days, past which
+	// what the lost device held of a rotating token has lapsed (RotatingTokenLapse).
+	ReplaceOfferMaxCount    int
+	ReplaceOfferKeepTimeout time.Duration
+
 	// The one exit a connection's calls leave by, and a calendar link's (§25.8, §23.7).
 	Egress *ServiceEgressSettings
 
@@ -266,6 +275,10 @@ func DefaultOauthSettings() *OauthSettings {
 		RunRequestPendingMaxCount:      1,
 		RunRequestDayMaxCount:          3,
 		RunRequestDayWindow:            24 * time.Hour,
+
+		ReplaceClockMargin:      24 * time.Hour,
+		ReplaceOfferMaxCount:    256,
+		ReplaceOfferKeepTimeout: 90 * 24 * time.Hour,
 
 		Egress: DefaultServiceEgressSettings(),
 

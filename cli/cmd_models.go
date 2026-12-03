@@ -14,10 +14,12 @@
 //	    a local model's files, every state of them
 //	ur models settings [--json]
 //	    the person's models key (§16.4)
-//	ur models set [--default=<name>] [--tee-only=<on|off>] [--sign-in-mail=<mode>] [--allow=<glob>...]
+//	ur models set [--default=<name>] [--tee-only=<on|off>] [--sign-in-mail=<mode>] [--mcp-mail=<on|off>]
+//	              [--allow=<glob>...]
 //	ur models set --harness=<h> --tier=<t> <name>
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
-//	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP
+//	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
+//	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
 //
 // Every name and label printed comes from a signed source, the release manifest for a local model and the newest
 // verified policy for a remote one; a name only the broker's catalog carries prints between the untrusted-data markers,
@@ -47,11 +49,11 @@ const urModelsUsage = "  ur models [--local | --tee | --provider=<p>] [--json] [
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
-	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--allow=<glob>...] [--network=<net>]\n" +
+	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--network=<net>]\n" +
 	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]"
 
 // A model set changes nothing.
-var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --allow or a harness's tier")
+var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow or a harness's tier")
 
 // Registers ur models and the daemon's model and inference methods.
 func init() {
@@ -391,7 +393,8 @@ func runUrModelsPull(ctx context.Context, cli *urCli, network string, name strin
 func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 	lines := []string{}
 	if settings.Unreadable {
-		lines = append(lines, "the models key does not read, so every model is refused until it is set again: "+sidecar.HarnessSanitizeLine(settings.Reason))
+		lines = append(lines, "the models key does not read, so every model is refused, and mail and calendars kept from MCP sessions, until it is set again: "+
+			sidecar.HarnessSanitizeLine(settings.Reason))
 	}
 	defaultModel := settings.Default
 	if defaultModel == "" {
@@ -410,7 +413,11 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 	if settings.TeeOnly {
 		teeOnly = "on"
 	}
-	lines = append(lines, "tee_only: "+teeOnly, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail))
+	mcpMail := "off"
+	if settings.McpMail {
+		mcpMail = "on"
+	}
+	lines = append(lines, "tee_only: "+teeOnly, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
 	harnesses := []string{}
 	for harness := range settings.Harness {
 		harnesses = append(harnesses, harness)
@@ -480,6 +487,18 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 		params.SignInMail = &value
 		changed = true
 	}
+	if value, err := options.String("--mcp-mail"); err == nil && value != "" {
+		on := false
+		switch value {
+		case "on":
+			on = true
+		case "off":
+		default:
+			return nil, errors.New("--mcp-mail is on or off")
+		}
+		params.McpMail = &on
+		changed = true
+	}
 	if globs, ok := options["--allow"].([]string); ok && 0 < len(globs) {
 		allow := slices.Clone(globs)
 		params.Allow = &allow
@@ -517,6 +536,9 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	}
 	if params.SignInMail != nil {
 		change("sign_in_mail", now.SignInMail, *params.SignInMail)
+	}
+	if params.McpMail != nil {
+		change("mcp_mail", onOff(now.McpMail), onOff(*params.McpMail))
 	}
 	if params.Allow != nil {
 		from := "every model"

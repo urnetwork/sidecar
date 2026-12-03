@@ -215,7 +215,7 @@ func (self *testUrGatewayWorld) file(relative string) string {
 // made, the daemon's unit installed, the disclosures of the model written and of search asked, and Codex's profile
 // names the chosen model on the gateway's port.
 func TestUnmappedTierAskedOnTty(t *testing.T) {
-	world := newTestUrGatewayWorld(t, "2", sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y")
+	world := newTestUrGatewayWorld(t, "2", sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y")
 	if code := world.run("install-harness", "codex", "--gateway"); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, world.stderr.String())
 	}
@@ -257,7 +257,7 @@ func TestUnmappedTierAskedOnTty(t *testing.T) {
 // Asked once each: the disclosures of the models written into the harness's settings and search's, never another
 // model's; and a model the models key maps already is asked nothing.
 func TestDisclosuresAskedForWrittenModels(t *testing.T) {
-	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y")
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y")
 	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
 	if code := world.run("install-harness", "codex", "--gateway"); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, world.stderr.String())
@@ -275,7 +275,7 @@ func TestDisclosuresAskedForWrittenModels(t *testing.T) {
 // On a tagged or cloud sidecar, whose disclosures the network acknowledges, the install asks no one: it names each
 // disclosure of the models it writes the network has not acknowledged, for an Owner or Admin, and writes the files.
 func TestTaggedSidecarNamesNetworkDisclosures(t *testing.T) {
-	world := newTestUrGatewayWorld(t, "y", "y")
+	world := newTestUrGatewayWorld(t, "y")
 	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
 	for _, view := range world.daemon.disclosures.Disclosures {
 		view.Scope = sidecar.ComputeDisclosureScopeNetwork
@@ -313,7 +313,7 @@ func TestCursorGatewayRefusedByUr(t *testing.T) {
 
 // A person who declines the files leaves no grant the install made, and no file.
 func TestDeclinedGatewayInstallRevokesItsGrant(t *testing.T) {
-	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "n")
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "n")
 	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
 	if code := world.run("install-harness", "codex", "--gateway"); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, world.stderr.String())
@@ -329,10 +329,9 @@ func TestDeclinedGatewayInstallRevokesItsGrant(t *testing.T) {
 }
 
 // --default, then ur uninstall-harness codex: Codex's own config takes the gateway as its provider, then gets its own
-// values back, the gateway's files go, and its grant is revoked. The uninstall's mail and calendar ask is answered yes
-// (cmd_gateway_uninstall_test.go holds it).
+// values back, the gateway's files go, and its grant is revoked.
 func TestUninstallHarnessRestoresAndRevokes(t *testing.T) {
-	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y", "y")
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y")
 	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
 	config := filepath.Join(world.home, ".codex", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
@@ -419,7 +418,7 @@ func (self *testUrGatewayWorld) installCodex() {
 // version read from its --version; it says nothing of a tested release or of a harness whose binary is not on the
 // PATH, and says so where the version does not read.
 func TestStatusNamesUntestedHarnessVersion(t *testing.T) {
-	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y")
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y")
 	world.installCodex()
 	output := urGatewayHarnessVersionOutput
 	t.Cleanup(func() { urGatewayHarnessVersionOutput = output })
@@ -513,7 +512,7 @@ func (self *testUrGatewayWorld) mapCodex(model string) {
 // catalog does not offer leaves the files as they are, logged once; and a network not hosted yet says nothing and is
 // asked again at the next pass, the interval or not.
 func TestDaemonRendersModelsKeyChange(t *testing.T) {
-	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y")
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y")
 	world.installCodex()
 	source := &testUrGatewaySource{daemon: world.daemon}
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
