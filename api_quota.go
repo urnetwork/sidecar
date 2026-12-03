@@ -21,3 +21,12 @@ type QuotaRefusal = operator.QuotaRefusal
 // this build does not know fails closed. Enforced is enforce_sidecar_limits's state, which a local
 // pre-check follows through quotaLocalLimit (api_limits.go).
 type QuotaLimits = operator.QuotaLimits
+
+// The limit_key of a local store's refusals (§11.13.1's refusal row, D-EVS-75, §20.7's local stores row), a 403
+// QUOTA_LIMIT with upgrade false, since no purchase or window lifts either (QD-1534, storage-plan-cap-status-code):
+// the holder's cap, `ur storage cap`, and its disk's free space under Storage.ReserveByteCount. A device whose store
+// another holds reads them in the holder's refusal, so they are on every leg, api_quota_http.go holding the same.
+const (
+	QuotaLimitKeyStoreCap  = "store_cap"
+	QuotaLimitKeyStoreDisk = "store_disk"
+)
