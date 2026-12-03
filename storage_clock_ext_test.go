@@ -1,11 +1,12 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
-// StorageClockCheck's two views (QD-1550, storage-plan-holder-clock; QD-1715, storage-host-holder-clock-maxerror): the
-// request paths' always sure; the deleting jobs' by the step check on every OS, unsure at the start and through
-// StepHoldTimeout after a step, never for a sleep or a slew, and where the OS keeps a synchronization state unsure
-// while it says unsynchronized, its maximum error reported and never bounded; each sure stretch with a channel of its
-// own; unsure once closed; and this OS's clocks read. A fake OS clock follows the fake clock, so the fake clock moves
-// every view, and a test steps the OS's wall clock by an offset of its own.
+// StorageClockCheck's two views (QD-1550, storage-plan-holder-clock; QD-1715, storage-host-holder-clock-maxerror;
+// QD-1726, storage-host-step-hold): the request paths' always sure; the deleting jobs' by the step check on every OS,
+// unsure at the start and through a hold after a step, short for a small one and long for a larger one or for small ones
+// that add up to it, never for a sleep or a slew, and where the OS keeps a synchronization state unsure while it says
+// unsynchronized, its maximum error reported and never bounded; each sure stretch with a channel of its own; unsure
+// once closed; and this OS's clocks read. A fake OS clock follows the fake clock, so the fake clock moves every view,
+// and a test steps the OS's wall clock by an offset of its own.
 
 package sidecar_test
 
@@ -155,7 +156,7 @@ func TestStorageClockDeletionViewTakesTheOsUnsyncAndNoBoundOnItsMaxError(t *test
 	osClock.update(func(osClock *storageTestOsClock) { osClock.wallOffset = time.Minute })
 	clock.Advance(time.Second)
 	storageTestExpectDeletion(t, deletion, false, time.Minute, true)
-	clock.Advance(sidecar.DefaultStorageClockSettings().StepHoldTimeout - time.Second)
+	clock.Advance(sidecar.DefaultStorageClockSettings().StepSmallHoldTimeout - time.Second)
 	storageTestExpectDeletion(t, deletion, false, time.Minute, true)
 	clock.Advance(time.Second)
 	storageTestExpectDeletion(t, deletion, true, 5*time.Millisecond, true)
@@ -179,8 +180,9 @@ func TestStorageClockDeletionViewSeesAStepMadeWhileUnsynchronized(t *testing.T) 
 	storageTestExpectDeletion(t, deletion, false, 10*time.Second, true)
 }
 
-func TestStorageClockDeletionViewHoldsAfterAStep(t *testing.T) {
-	settings := sidecar.DefaultStorageClockSettings()
+// A check that reads its clocks each minute, its deletion view sure, as the step tests begin.
+func newStorageTestSureClockCheck(t *testing.T, settings *sidecar.StorageClockSettings) (sidecar.ClockCheck, *sidecartest.FakeClock, *storageTestOsClock) {
+	t.Helper()
 	settings.SampleInterval = time.Minute
 	check, clock, osClock := newStorageTestClockCheck(t, settings, nil)
 	deletion := check.DeletionCheck()
@@ -188,24 +190,115 @@ func TestStorageClockDeletionViewHoldsAfterAStep(t *testing.T) {
 	storageTestExpectDeletion(t, deletion, false, 0, false)
 	clock.Advance(time.Minute)
 	storageTestExpectDeletion(t, deletion, true, 0, true)
-	sure := deletion.UnsureChannel()
-	for _, step := range []time.Duration{time.Minute, -time.Minute} {
-		osClock.update(func(osClock *storageTestOsClock) { osClock.wallOffset += step })
-		clock.Advance(time.Minute)
-		storageTestExpectDeletion(t, deletion, false, step.Abs(), true)
+	return deletion, clock, osClock
+}
+
+// Steps the OS's wall clock, and runs to the sample that finds it.
+func storageTestStep(clock *sidecartest.FakeClock, osClock *storageTestOsClock, step time.Duration) {
+	osClock.update(func(osClock *storageTestOsClock) { osClock.wallOffset += step })
+	clock.Advance(time.Minute)
+}
+
+// Fails the test unless the view is held, for a step of size, for exactly hold from now.
+func storageTestExpectHeldFor(t *testing.T, deletion sidecar.ClockCheck, clock *sidecartest.FakeClock, size time.Duration, hold time.Duration) {
+	t.Helper()
+	storageTestExpectDeletion(t, deletion, false, size, true)
+	clock.Advance(hold - time.Minute)
+	storageTestExpectDeletion(t, deletion, false, size, true)
+	clock.Advance(time.Minute)
+	storageTestExpectDeletion(t, deletion, true, 0, true)
+}
+
+// Forward or back, a step of at most StepSmallMaxSize holds the deletions an hour and a larger one 26 h, by the
+// monotonic clock from the sample that found it, ending the sure stretch's channel; a new stretch has its own.
+func TestStorageClockDeletionViewHoldsAfterAStep(t *testing.T) {
+	for _, check := range []struct {
+		step time.Duration
+		hold time.Duration
+	}{
+		{step: time.Second, hold: time.Hour},
+		{step: -time.Second, hold: time.Hour},
+		{step: 10 * time.Minute, hold: time.Hour},
+		{step: -10 * time.Minute, hold: time.Hour},
+		{step: 10*time.Minute + time.Millisecond, hold: 26 * time.Hour},
+		{step: -10*time.Minute - time.Millisecond, hold: 26 * time.Hour},
+		{step: 1000 * time.Hour, hold: 26 * time.Hour},
+		// 146 years, so a sum of two would wrap
+		{step: -time.Duration(1<<62) - 1, hold: 26 * time.Hour},
+	} {
+		deletion, clock, osClock := newStorageTestSureClockCheck(t, sidecar.DefaultStorageClockSettings())
+		sure := deletion.UnsureChannel()
+		storageTestStep(clock, osClock, check.step)
 		if !storageTestClosed(sure) {
-			t.Fatal("the sure stretch's channel stayed open past a step")
+			t.Fatalf("a step of %v: the sure stretch's channel stayed open", check.step)
 		}
-		// held for StepHoldTimeout by the monotonic clock from the step's sample
-		clock.Advance(settings.StepHoldTimeout - time.Minute)
-		storageTestExpectDeletion(t, deletion, false, step.Abs(), true)
-		clock.Advance(time.Minute)
-		storageTestExpectDeletion(t, deletion, true, 0, true)
+		storageTestExpectHeldFor(t, deletion, clock, check.step.Abs(), check.hold)
 		if deletion.UnsureChannel() == sure {
-			t.Fatal("a new sure stretch took the old channel")
+			t.Fatalf("a step of %v: a new sure stretch took the old channel", check.step)
 		}
-		sure = deletion.UnsureChannel()
 	}
+}
+
+// Small steps that add up past StepSmallMaxSize within one StepHoldTimeout hold as a larger one; once they have, the
+// next small one is small again.
+func TestStorageClockDeletionViewTakesSmallStepsThatAddUpForALargerOne(t *testing.T) {
+	deletion, clock, osClock := newStorageTestSureClockCheck(t, sidecar.DefaultStorageClockSettings())
+	// 4 min, then 4 back, each an hour's: 8 min moved
+	for _, step := range []time.Duration{4 * time.Minute, -4 * time.Minute} {
+		storageTestStep(clock, osClock, step)
+		storageTestExpectHeldFor(t, deletion, clock, 4*time.Minute, time.Hour)
+	}
+	// 2 min more is 10, still small
+	storageTestStep(clock, osClock, 2*time.Minute)
+	storageTestExpectHeldFor(t, deletion, clock, 2*time.Minute, time.Hour)
+	// and one past it
+	storageTestStep(clock, osClock, time.Second)
+	storageTestExpectHeldFor(t, deletion, clock, time.Second, 26*time.Hour)
+	storageTestStep(clock, osClock, 10*time.Minute)
+	storageTestExpectHeldFor(t, deletion, clock, 10*time.Minute, time.Hour)
+}
+
+// Small steps more than a StepHoldTimeout apart never add up: a laptop whose clock is corrected each night is held an
+// hour each time.
+func TestStorageClockDeletionViewAddsUpNoStepPastItsHoldTimeout(t *testing.T) {
+	deletion, clock, osClock := newStorageTestSureClockCheck(t, sidecar.DefaultStorageClockSettings())
+	for range 5 {
+		storageTestStep(clock, osClock, 6*time.Minute)
+		storageTestExpectHeldFor(t, deletion, clock, 6*time.Minute, time.Hour)
+		// to the 26 h from that step's sample: the next is found a minute past it
+		clock.Advance(25 * time.Hour)
+		storageTestExpectDeletion(t, deletion, true, 0, true)
+	}
+	for range 20 {
+		storageTestStep(clock, osClock, 500*time.Millisecond)
+		storageTestExpectHeldFor(t, deletion, clock, 500*time.Millisecond, time.Hour)
+		clock.Advance(23 * time.Hour)
+	}
+}
+
+// A small step neither shortens the hold of a larger one nor, near its end, is cut short by it.
+func TestStorageClockDeletionViewKeepsTheLongerHold(t *testing.T) {
+	deletion, clock, osClock := newStorageTestSureClockCheck(t, sidecar.DefaultStorageClockSettings())
+	storageTestStep(clock, osClock, time.Hour)
+	clock.Advance(10*time.Hour - time.Minute)
+	storageTestStep(clock, osClock, time.Second)
+	// 10 h of the larger step's 26 have passed
+	storageTestExpectHeldFor(t, deletion, clock, time.Second, 16*time.Hour)
+
+	deletion, clock, osClock = newStorageTestSureClockCheck(t, sidecar.DefaultStorageClockSettings())
+	storageTestStep(clock, osClock, time.Hour)
+	clock.Advance(25*time.Hour + 30*time.Minute - time.Minute)
+	storageTestStep(clock, osClock, time.Second)
+	storageTestExpectHeldFor(t, deletion, clock, time.Second, time.Hour)
+}
+
+// With no size that is small, every step holds as a larger one.
+func TestStorageClockDeletionViewTakesEveryStepForALargerOne(t *testing.T) {
+	settings := sidecar.DefaultStorageClockSettings()
+	settings.StepSmallMaxSize = 0
+	deletion, clock, osClock := newStorageTestSureClockCheck(t, settings)
+	storageTestStep(clock, osClock, time.Second)
+	storageTestExpectHeldFor(t, deletion, clock, time.Second, 26*time.Hour)
 }
 
 func TestStorageClockDeletionViewTakesNoSleepOrSlewForAStep(t *testing.T) {
@@ -231,12 +324,19 @@ func TestStorageClockDeletionViewTakesAMonotonicFallForAStep(t *testing.T) {
 	deletion := check.DeletionCheck()
 	clock.Advance(time.Second)
 	storageTestExpectDeletion(t, deletion, true, 0, true)
-	// a monotonic clock that ran back, which no OS should show: the closed direction
+	// a monotonic clock that ran back, which no OS should show, the wall clock with it: the closed direction, held as a
+	// larger step, since nothing is known of how far the wall clock moved
 	osClock.update(func(osClock *storageTestOsClock) { osClock.monoOffset = -time.Hour; osClock.wallOffset = -time.Hour })
 	clock.Advance(time.Second)
 	if deletion.Sure() {
 		t.Fatal("sure across a monotonic clock that ran back")
 	}
+	clock.Advance(26*time.Hour - time.Second)
+	if deletion.Sure() {
+		t.Fatal("sure within 26 h of a monotonic clock that ran back")
+	}
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, true, 0, true)
 }
 
 func TestStorageClockDeletionViewIsUnsureWhileTheOsReadsNothing(t *testing.T) {
@@ -247,7 +347,25 @@ func TestStorageClockDeletionViewIsUnsureWhileTheOsReadsNothing(t *testing.T) {
 	osClock.update(func(osClock *storageTestOsClock) { osClock.wallKnown = false })
 	clock.Advance(time.Second)
 	storageTestExpectDeletion(t, deletion, false, 0, false)
-	// a reading again is a baseline: one more before it measures
+	// a reading again is measured against the last before it: no step, so sure at once
+	osClock.update(func(osClock *storageTestOsClock) { osClock.wallKnown = true })
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, true, 0, true)
+	// and a step made while the OS read nothing is seen
+	osClock.update(func(osClock *storageTestOsClock) { osClock.wallKnown = false; osClock.wallOffset = time.Hour })
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, false, 0, false)
+	osClock.update(func(osClock *storageTestOsClock) { osClock.wallKnown = true })
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, false, time.Hour, true)
+}
+
+// An OS that reads nothing at first: the first reading it gives is the baseline, and no measurement.
+func TestStorageClockDeletionViewMeasuresFromTheFirstReadingGiven(t *testing.T) {
+	check, clock, osClock := newStorageTestClockCheck(t, nil, func(osClock *storageTestOsClock) { osClock.wallKnown = false })
+	deletion := check.DeletionCheck()
+	clock.Advance(time.Second)
+	storageTestExpectDeletion(t, deletion, false, 0, false)
 	osClock.update(func(osClock *storageTestOsClock) { osClock.wallKnown = true })
 	clock.Advance(time.Second)
 	storageTestExpectDeletion(t, deletion, false, 0, false)
