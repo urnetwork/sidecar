@@ -21,7 +21,7 @@
         "Its disk does not outlive it, so it is never your network's store indexer: it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it.",
         "Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents' own services stay in your view until you map one.",
         "Under direct egress, which you approve, its traffic leaves from the machine's own address, which every enclave on it shares, and Cathedral sees where it goes and anything not encrypted.",
-        "Cathedral sees URnetwork's account and each enclave's size, image, times and usage, and the opaque ids its launch carries, your network's among them, never your name or your network's name.",
+        "Cathedral sees URnetwork's account and each enclave's size, image, times and usage, and the enclave's own opaque id its launch carries, never your name, your network's or your devices'.",
         "URnetwork's servers see its shape, provider, state, times, charges and how much it sends through URnetwork's network."
       ],
       "private": [

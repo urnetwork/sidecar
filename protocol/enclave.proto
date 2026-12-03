@@ -183,8 +183,11 @@ message EnclaveVmEvidencePost {
 
 // POST …/{id}/evidence's answer, at its long poll's end: a nonce a device put (GET …/{id}/evidence?nonce=), or the
 // bundle a device posted (POST …/{id}/provision), relayed once; neither where the poll ended with nothing to give, and
-// the VM posts again.
+// the VM posts again. A VM whose launch input carries no B (a Cathedral room, QD-1703) takes B from the answer to its
+// first post.
 message EnclaveVmEvidencePoll {
   bytes nonce = 1;                      // 32 bytes to answer once
   bytes sealed_bundle = 2;              // step 7's bundle sealed to P, as the device sealed it
+  bytes bootstrap = 3;                  // B as the device encoded it, answering the first post of a VM launched with
+                                        // its per-VM token, enclave id and broker url alone (QD-1703)
 }

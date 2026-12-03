@@ -1122,11 +1122,13 @@ func (x *EnclaveVmEvidencePost) GetAnswer() []byte {
 
 // POST …/{id}/evidence's answer, at its long poll's end: a nonce a device put (GET …/{id}/evidence?nonce=), or the
 // bundle a device posted (POST …/{id}/provision), relayed once; neither where the poll ended with nothing to give, and
-// the VM posts again.
+// the VM posts again. A VM whose launch input carries no B (a Cathedral room, QD-1703) takes B from the answer to its
+// first post.
 type EnclaveVmEvidencePoll struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Nonce         []byte                 `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`                                   // 32 bytes to answer once
 	SealedBundle  []byte                 `protobuf:"bytes,2,opt,name=sealed_bundle,json=sealedBundle,proto3" json:"sealed_bundle,omitempty"` // step 7's bundle sealed to P, as the device sealed it
+	Bootstrap     []byte                 `protobuf:"bytes,3,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`                           // B as the device encoded it, answering the first post of a VM launched with
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1171,6 +1173,13 @@ func (x *EnclaveVmEvidencePoll) GetNonce() []byte {
 func (x *EnclaveVmEvidencePoll) GetSealedBundle() []byte {
 	if x != nil {
 		return x.SealedBundle
+	}
+	return nil
+}
+
+func (x *EnclaveVmEvidencePoll) GetBootstrap() []byte {
+	if x != nil {
+		return x.Bootstrap
 	}
 	return nil
 }
@@ -1264,10 +1273,11 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\x10cards_taken_over\x18\x06 \x01(\bR\x0ecardsTakenOver\"E\n" +
 	"\x15EnclaveVmEvidencePost\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12\x16\n" +
-	"\x06answer\x18\x02 \x01(\fR\x06answer\"R\n" +
+	"\x06answer\x18\x02 \x01(\fR\x06answer\"p\n" +
 	"\x15EnclaveVmEvidencePoll\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12#\n" +
-	"\rsealed_bundle\x18\x02 \x01(\fR\fsealedBundle*^\n" +
+	"\rsealed_bundle\x18\x02 \x01(\fR\fsealedBundle\x12\x1c\n" +
+	"\tbootstrap\x18\x03 \x01(\fR\tbootstrap*^\n" +
 	"\vEnclaveRole\x12\x1c\n" +
 	"\x18ENCLAVE_ROLE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13ENCLAVE_ROLE_AGENTS\x10\x01\x12\x18\n" +
