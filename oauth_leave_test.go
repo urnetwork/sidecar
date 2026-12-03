@@ -67,8 +67,8 @@ func newTestLeaving(t *testing.T, ctx context.Context, log sidecar.Logger) *test
 	desktop := leaving.desktop.Lifecycle()
 	leaving.naming = testNamingLink(t, ctx, desktop, "calendar", leaving.google)
 	link, err := desktop.Links.Save(ctx, &sidecar.CalendarLinkSaveArgs{
-		Confirmed: true, Label: "own", Form: sidecar.CalendarLinkFormCaldav, Url: "https://caldav.icloud.com/dav/person/", Username: "person@mail.example",
-		Secret: []byte(testLeavingAppPassword), Calendar: &sidecar.CalendarLinkCalendar{Name: "Own"}, Account: "https://caldav.icloud.com/dav/principals/person/", Writable: true, TimeZone: "Europe/Amsterdam",
+		Confirmed: true, Label: "own", Form: sidecar.CalendarLinkFormCaldav, Url: "https://caldav.icloud.example/dav/person/", Username: "person@mail.example",
+		Secret: []byte(testLeavingAppPassword), Calendar: &sidecar.CalendarLinkCalendar{Name: "Own"}, Account: "https://caldav.icloud.example/dav/principals/person/", Writable: true, TimeZone: "Europe/Amsterdam",
 	})
 	if err != nil {
 		t.Fatal(err)
