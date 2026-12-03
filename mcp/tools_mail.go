@@ -21,8 +21,8 @@
 //	sign-in  a message the mail component reads as sign-in mail, a one-time code or a sign-in, reset, verification or
 //	         magic link (sidecar.MailSignInClassify), is listed and read withheld, its snippet and text "a sign-in code
 //	         from <domain> (withheld)", its sender, subject and time kept with any repeat of the code or link masked,
-//	         unless the person's sign_in_mail is allow, since the daemon cannot see which model reads a result
-//	         (DESIGN-COMPUTE §23.4, Q-MAILCAL-15; MAILCAL-M13-09); a network that reads no models key withholds
+//	         unless the person's sign_in_mail is allow, whatever model reads a result (DESIGN-COMPUTE §23.4,
+//	         Q-MAILCAL-15 as QD-1630 narrows it; MAILCAL-M13-09); a network that reads no models key withholds
 //	reads    each message a call lists or reads is kept for its run (HarnessMailTools.NoteRead), so a calendar write
 //	         may name it as an event's source (DESIGN-COMPUTE §23.8; MAILCAL-M13-08)
 //	trust    outside mail is untrusted (MailEntryUntrusted, MailReadResult.Trust): a page or a message holding any taints
