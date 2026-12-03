@@ -143,13 +143,15 @@ func (self *testListenersContainer) set(pid int, err error) {
 	self.pid, self.err = pid, err
 }
 
-// A namespace opener as a test sets it: each pid's tables a fake discoverer of the sockets given, each open recorded.
+// A namespace opener as a test sets it: each pid's tables a fake discoverer of the sockets given, answering the
+// namespace's first ephemeral port where one is set, each open recorded.
 type testListenersNamespaces struct {
 	stateLock sync.Mutex
 	opened    []int
 	inner     map[int]*testListenersDiscoverer
 	refused   map[int]bool
 	sockets   []*sidecar.ListenersSocket
+	ephemeral uint16
 }
 
 func newTestListenersNamespaces(sockets ...*sidecar.ListenersSocket) *testListenersNamespaces {
@@ -166,6 +168,7 @@ func (self *testListenersNamespaces) open(pid int) (sidecar.ListenersDiscoverer,
 	discoverer := newTestListenersDiscoverer()
 	discoverer.set(self.sockets, nil)
 	discoverer.owners[2] = "python3"
+	discoverer.ephemeral = self.ephemeral
 	self.inner[pid] = discoverer
 	return discoverer, nil
 }
@@ -232,11 +235,95 @@ func TestListenersContainerDiscovererDumpsTheNamespace(t *testing.T) {
 	if _, err := discoverer.Dump(ctx); err == nil {
 		t.Fatal("a namespace that does not open dumped")
 	}
-	if discoverer.Destroyed() != nil {
-		t.Error("the container's discoverer offers notices")
-	}
 	if err := discoverer.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A bounded wait for a forwarded notice; never a sleep.
+const testListenersNoticeWait = 30 * time.Second
+
+// Waits for a notice on notices, which a bounded wait must see.
+func testListenersExpectNotice(t *testing.T, notices <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-notices:
+	case <-time.After(testListenersNoticeWait):
+		t.Fatalf("no notice for %s", what)
+	}
+}
+
+// The container's namespace's destruction notices reach the container's discoverer's one channel (LSTN-M14-01), so a
+// closed container socket leaves at once as the daemon's own do: a restarted container's new namespace forwards its
+// notices and the old one's no longer, and a stopped container's none; each socket carries its namespace's first
+// ephemeral port as that dump read it.
+func TestListenersContainerDiscovererForwardsTheNamespacesNotices(t *testing.T) {
+	ctx := context.Background()
+	container := &testListenersContainer{pid: 100}
+	namespaces := newTestListenersNamespaces(testListenersSocket(8000, 2))
+	namespaces.ephemeral = 45000
+	discoverer := sidecar.NewListenersContainerDiscovererForTest(container, namespaces.open)
+	t.Cleanup(func() { discoverer.Close() })
+	notices := discoverer.Destroyed()
+	if notices == nil {
+		t.Fatal("the container's discoverer offers no notices")
+	}
+	sockets, err := discoverer.Dump(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sockets) != 1 || sockets[0].EphemeralFirstPort != 45000 {
+		t.Fatalf("the container's sockets: %+v", sockets)
+	}
+	_, first := namespaces.state(100)
+	first.destroyed <- struct{}{}
+	testListenersExpectNotice(t, notices, "the namespace's destroyed socket")
+
+	// a restart: the new namespace's notices are forwarded, the old one's no longer read
+	container.set(200, nil)
+	if _, err := discoverer.Dump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, second := namespaces.state(200)
+	first.destroyed <- struct{}{}
+	second.destroyed <- struct{}{}
+	testListenersExpectNotice(t, notices, "the new namespace's destroyed socket")
+	if len(first.destroyed) != 1 {
+		t.Fatal("the old namespace's notice was taken after the restart")
+	}
+	<-first.destroyed
+
+	// stopped: the namespace's discoverer is closed and its notices no longer read
+	container.set(0, sidecar.ErrEnclaveContainerState)
+	if _, err := discoverer.Dump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second.destroyed <- struct{}{}
+	if len(second.destroyed) != 1 || len(notices) != 0 {
+		t.Fatal("a stopped container's namespace's notice was forwarded")
+	}
+}
+
+// A container's UDP socket is judged by the container's own ephemeral range, which its dump read in its namespace
+// (§26.5's UDP rule): one under that range is in the sponsor's view though the daemon's would leave it out, and one at
+// or past it is not though the daemon's would list it; a socket with no range of its own takes the dump's.
+func TestListenersEnclaveContainerUdpByItsOwnRange(t *testing.T) {
+	udp := protocol.ListenersProtocol_LISTENERS_PROTOCOL_UDP
+	under := testListenersContainerSocket(udp, "0.0.0.0", 40000, 1, "game-server")
+	under.EphemeralFirstPort = 45000
+	past := testListenersContainerSocket(udp, "0.0.0.0", 30000, 2, "resolver")
+	past.EphemeralFirstPort = 20000
+	dumps := testListenersContainerSocket(udp, "0.0.0.0", 31000, 3, "streamer")
+	dump := &sidecar.ListenersDump{EphemeralFirstPort: 32768, Sockets: []*sidecar.ListenersSocket{under, past, dumps}}
+	list := sidecar.BuildListenersList(&sidecar.ListenersInputs{SidecarId: sidecar.NewId(), Now: sidecartest.DefaultClockStart(), Dump: dump},
+		sidecar.DefaultListenersSettings())
+	ports := []uint32{}
+	for _, entry := range list.Own {
+		ports = append(ports, entry.GetPort())
+	}
+	slices.Sort(ports)
+	if !slices.Equal(ports, []uint32{31000, 40000}) {
+		t.Fatalf("the container's UDP entries: %v", list.Own)
 	}
 }
 
@@ -268,9 +355,18 @@ func TestListenersEnclaveDiscovererJoinsTheDaemonsAndTheContainers(t *testing.T)
 	if !slices.EqualFunc(ownAsked, [][]uint64{{1}}, slices.Equal) || !slices.EqualFunc(innerAsked, [][]uint64{{2}}, slices.Equal) {
 		t.Fatalf("owners asked of the daemon %v, of the container %v", ownAsked, innerAsked)
 	}
-	if joined.Destroyed() != own.Destroyed() || joined.EphemeralFirstPort() != 32768 {
-		t.Error("the daemon's notices or ephemeral range are not the joined discoverer's")
+	if joined.EphemeralFirstPort() != 32768 {
+		t.Error("the daemon's ephemeral range is not the joined discoverer's")
 	}
+	// the daemon's own notices and the container's both reach the joined discoverer's one channel
+	notices := joined.Destroyed()
+	if notices == nil {
+		t.Fatal("the joined discoverer offers no notices")
+	}
+	own.destroyed <- struct{}{}
+	testListenersExpectNotice(t, notices, "the daemon's own destroyed socket")
+	inner.destroyed <- struct{}{}
+	testListenersExpectNotice(t, notices, "the container's destroyed socket")
 	if lines := log.taken(); len(lines) != 0 {
 		t.Fatalf("dumps that read logged %q", lines)
 	}
