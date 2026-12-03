@@ -36,6 +36,10 @@ const (
 	ProposalKind_PROPOSAL_KIND_UNSPECIFIED     ProposalKind = 0
 	ProposalKind_PROPOSAL_KIND_AUTHORITY       ProposalKind = 1 // k of n (7.9's several row)
 	ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED ProposalKind = 2 // a scoped recovery admission filed with self_admit off: completes on one
+	// An agents' enclave's bit-3 SidecarAdmit proposed by a config_signer device of the member it names: completes on
+	// one cosign by an Owner's, Admin's or IT admin's device, the enclave rule then judging both signatures, never a k
+	// of n; under the enclaves feature alone (DESIGN-COMPUTE §11.4; QD-1533).
+	ProposalKind_PROPOSAL_KIND_ENCLAVE ProposalKind = 5
 )
 
 // Enum value maps for ProposalKind.
@@ -44,11 +48,13 @@ var (
 		0: "PROPOSAL_KIND_UNSPECIFIED",
 		1: "PROPOSAL_KIND_AUTHORITY",
 		2: "PROPOSAL_KIND_RECOVERY_SCOPED",
+		5: "PROPOSAL_KIND_ENCLAVE",
 	}
 	ProposalKind_value = map[string]int32{
 		"PROPOSAL_KIND_UNSPECIFIED":     0,
 		"PROPOSAL_KIND_AUTHORITY":       1,
 		"PROPOSAL_KIND_RECOVERY_SCOPED": 2,
+		"PROPOSAL_KIND_ENCLAVE":         5,
 	}
 )
 
@@ -3078,11 +3084,12 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x1cSignedSidecarIdentityBinding\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12)\n" +
 	"\x10client_signature\x18\x02 \x01(\fR\x0fclientSignature\x12-\n" +
-	"\x12identity_signature\x18\x03 \x01(\fR\x11identitySignature*y\n" +
+	"\x12identity_signature\x18\x03 \x01(\fR\x11identitySignature*\x94\x01\n" +
 	"\fProposalKind\x12\x1d\n" +
 	"\x19PROPOSAL_KIND_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17PROPOSAL_KIND_AUTHORITY\x10\x01\x12!\n" +
-	"\x1dPROPOSAL_KIND_RECOVERY_SCOPED\x10\x02\"\x04\b\x03\x10\x03\"\x04\b\x04\x10\x04*\xe0\x01\n" +
+	"\x1dPROPOSAL_KIND_RECOVERY_SCOPED\x10\x02\x12\x19\n" +
+	"\x15PROPOSAL_KIND_ENCLAVE\x10\x05\"\x04\b\x03\x10\x03\"\x04\b\x04\x10\x04*\xe0\x01\n" +
 	"\n" +
 	"MemberRole\x12\x1b\n" +
 	"\x17MEMBER_ROLE_UNSPECIFIED\x10\x00\x12\x15\n" +
