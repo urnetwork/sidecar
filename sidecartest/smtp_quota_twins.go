@@ -1,7 +1,7 @@
 // The Go twins of smtpedgeservice's quota scripts for FakeRedis (fake_redis_script.go): each does what
 // its Lua does, step for step, holding the fake's lock for the whole run, reading the master's clock as
-// the Lua reads TIME. HINCRBY and DECR keep a field's or key's ttl as Redis does, so those two are done
-// on the fake's state in place. RunSmtpQuotaScriptSuite runs a twin and the Lua through the same cases.
+// the Lua reads TIME. HINCRBY and DECR keep a field's or key's ttl as Redis does, through the twin call's
+// HashIncrementBy and IncrementBy. RunSmtpQuotaScriptSuite runs a twin and the Lua through the same cases.
 
 package sidecartest
 
@@ -65,7 +65,11 @@ func smtpQuotaBounceTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error)
 		}
 	}
 	// PTTL: -1 with no expiry, which is under any ttl
-	if entry := call.redis.entries[key]; entry != nil && (entry.expiresAt.IsZero() || entry.expiresAt.Sub(call.Now()) < time.Duration(keyTtl)*time.Millisecond) {
+	expiresAt, found, err := call.ExpireTime(key)
+	if err != nil {
+		return nil, err
+	}
+	if found && (expiresAt.IsZero() || expiresAt.Sub(call.Now()) < time.Duration(keyTtl)*time.Millisecond) {
 		if _, err := call.Expire(key, time.Duration(keyTtl)*time.Millisecond); err != nil {
 			return nil, err
 		}
@@ -100,29 +104,7 @@ func smtpTwinHashNumber(call *FakeRedisScriptCall, key string, field string) (in
 
 // HINCRBY key field delta: the field raised in place, its ttl kept, an absent field from 0 with none.
 func smtpTwinHashAdd(call *FakeRedisScriptCall, key string, field string, delta int64) (int64, error) {
-	if err := call.check(key); err != nil {
-		return 0, err
-	}
-	entry, err := call.redis.hashEntryWithLock(key)
-	if err != nil {
-		return 0, err
-	}
-	if entry == nil {
-		entry = &fakeRedisEntry{kind: fakeRedisHash, fields: map[string]*fakeRedisField{}}
-		call.redis.entries[key] = entry
-	}
-	current, ok := entry.fields[field]
-	if !ok {
-		current = &fakeRedisField{value: []byte("0")}
-		entry.fields[field] = current
-	}
-	value, err := strconv.ParseInt(string(current.value), 10, 64)
-	if err != nil {
-		return 0, errors.New("ERR hash value is not an integer")
-	}
-	value += delta
-	current.value = []byte(strconv.FormatInt(value, 10))
-	return value, nil
+	return call.HashIncrementBy(key, field, delta)
 }
 
 // The Lua's reply array.
@@ -444,22 +426,5 @@ func smtpHourUncountTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error)
 
 // INCRBY or DECR of a string key in place, its ttl kept.
 func smtpTwinStringAdd(call *FakeRedisScriptCall, key string, delta int64) (int64, error) {
-	if err := call.check(key); err != nil {
-		return 0, err
-	}
-	entry, err := call.redis.stringEntryWithLock(key)
-	if err != nil {
-		return 0, err
-	}
-	if entry == nil {
-		entry = &fakeRedisEntry{kind: fakeRedisString, value: []byte("0")}
-		call.redis.entries[key] = entry
-	}
-	value, err := strconv.ParseInt(string(entry.value), 10, 64)
-	if err != nil {
-		return 0, errors.New("ERR value is not an integer or out of range")
-	}
-	value += delta
-	entry.value = strconv.AppendInt(nil, value, 10)
-	return value, nil
+	return call.IncrementBy(key, delta)
 }

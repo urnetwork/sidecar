@@ -617,7 +617,8 @@ message ComputeBudgetRaiseAnswer {
 // DESIGN-COMPUTE.md §11.6's states, §11.7's bootstrap B, create, evidence answer and keys, step 7's bundle and the
 // setup statement, §11.11's causes and Appendix D's EVIDENCE call, which §11 writes as field lists without numbers or
 // names without bytes: compute-plan-enc-readings' answer (QD-1243), numbered in the order written (ENC-M14-01); the
-// role's and cause's numbers are record.proto's EnclaveEntryBody's.
+// role's and cause's numbers are record.proto's EnclaveEntryBody's. The evidence answer's certificate_table joins after
+// them by ctest-m14-01-enclave-vlek-table's answer (QD-1627; ENC-M14-10).
 enum EnclaveRole { ENCLAVE_ROLE_UNSPECIFIED = 0; ENCLAVE_ROLE_AGENTS = 1; ENCLAVE_ROLE_INDEXER = 2; }
 enum EnclaveState {
   ENCLAVE_STATE_UNSPECIFIED = 0; ENCLAVE_STATE_REQUESTED = 1; ENCLAVE_STATE_CREATING = 2; ENCLAVE_STATE_ATTESTING = 3;
@@ -647,7 +648,7 @@ message EnclavePublicKeys {
 }
 message EnclaveEvidenceAnswer {
   bytes evidence = 1; repeated bytes gpu_evidence = 2; EnclavePublicKeys keys = 3; Signed setup_statement = 4;
-  bytes event_log = 5;
+  bytes event_log = 5; bytes certificate_table = 6;
 }
 message EnclaveProvisionBundle {
   string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
@@ -663,9 +664,10 @@ message EnclaveEvidenceResult {
   bool harness_serving = 5; bool cards_taken_over = 6;
 }
 // POST compute/v1/enclaves/{id}/evidence's body and long-poll answer, which §14.3 gives no body: the VM's post carries
-// the nonce its answer is for, and the poll a nonce or the sealed bundle (ENC-M14-10; QD-1243, QD-1246).
+// the nonce its answer is for, and the poll a nonce or the sealed bundle (ENC-M14-10; QD-1243, QD-1246), or B for a room
+// launched without it (QD-1703).
 message EnclaveVmEvidencePost { bytes nonce = 1; bytes answer = 2; }
-message EnclaveVmEvidencePoll { bytes nonce = 1; bytes sealed_bundle = 2; }
+message EnclaveVmEvidencePoll { bytes nonce = 1; bytes sealed_bundle = 2; bytes bootstrap = 3; }
 
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:

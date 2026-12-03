@@ -52,6 +52,9 @@ type EvsHintSettings struct {
 	// process's busy repos. Past it an entry goes for each one added, a lease copy to be read again and a hint state
 	// only while no hint waits in it. Non-positive keeps one.
 	RepoStateCount int
+	// How long a repo's push sequence {evsq_} lives past its last raise: 30 d, §11.10's sequence row. Must be at least
+	// a millisecond, since PEXPIRE of zero would delete the value just raised.
+	PushSequenceTtl time.Duration
 }
 
 func DefaultEvsHintSettings() *EvsHintSettings {
@@ -59,6 +62,7 @@ func DefaultEvsHintSettings() *EvsHintSettings {
 		HeadHintTarget:      2 * time.Second,
 		HintPerRepoInterval: 100 * time.Millisecond,
 		RepoStateCount:      100 * 1000,
+		PushSequenceTtl:     30 * 24 * time.Hour,
 	}
 }
 
@@ -143,7 +147,7 @@ func (self *EvsHintNotifier) Notify(ctx context.Context, committed *EvsCommitted
 	if self.redis == nil {
 		return 0, nil
 	}
-	sequence, err = RaisePushSequence(ctx, self.redis, committed.RepoId)
+	sequence, err = RaisePushSequence(ctx, self.redis, committed.RepoId, self.settings.PushSequenceTtl)
 	if err != nil {
 		return 0, err
 	}

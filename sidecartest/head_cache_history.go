@@ -182,7 +182,7 @@ func (self *headCacheRecordedRedis) HashGet(ctx context.Context, key string, fie
 // A run of the cache's put script (HeadCache.Write), KEYS the repo's key and ARGV the ref's field, its version, the
 // entry and the ttl, is the cache's write; every other script passes through.
 func (self *headCacheRecordedRedis) RunScript(ctx context.Context, script *sidecar.RedisScript, keys []string, args []string) (*sidecar.RedisReply, error) {
-	if isInspecting(ctx) || script == nil || script.Name != evsHeadCachePutScriptName || len(keys) != 1 || len(args) < 3 {
+	if isInspecting(ctx) || script == nil || script.Name != sidecar.EvsHeadCachePutScriptName || len(keys) != 1 || len(args) < 3 {
 		return self.Redis.RunScript(ctx, script, keys, args)
 	}
 	entry := &HeadCacheHistoryEntry{Op: HeadCacheHistoryPut, Key: keys[0], Field: args[0], Entry: []byte(args[2])}

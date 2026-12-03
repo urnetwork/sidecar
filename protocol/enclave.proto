@@ -121,6 +121,10 @@ message EnclaveEvidenceAnswer {
   Signed setup_statement = 4;           // an incarnation set up over SSH, once its device signed it
   bytes event_log = 5;                  // EPC-1's third form: the provider's event log, whose register the device
                                         // replays with SHA-256(B) as its event
+  bytes certificate_table = 6;          // SEV-SNP's extended report's certificate table as the host gave it, which a
+                                        // VLEK-signed report needs; empty under TDX and where the host gives none; the
+                                        // device passes it to ATTEST as AttestEvidence.CertificateTable
+                                        // (ctest-m14-01-enclave-vlek-table, QD-1627)
 }
 
 // What step 7 seals to P (EnclaveProvisionBundle's seal, enclave_formats.go): the client's single-use auth key, the
@@ -179,8 +183,11 @@ message EnclaveVmEvidencePost {
 
 // POST …/{id}/evidence's answer, at its long poll's end: a nonce a device put (GET …/{id}/evidence?nonce=), or the
 // bundle a device posted (POST …/{id}/provision), relayed once; neither where the poll ended with nothing to give, and
-// the VM posts again.
+// the VM posts again. A VM whose launch input carries no B (a Cathedral room, QD-1703) takes B from the answer to its
+// first post.
 message EnclaveVmEvidencePoll {
   bytes nonce = 1;                      // 32 bytes to answer once
   bytes sealed_bundle = 2;              // step 7's bundle sealed to P, as the device sealed it
+  bytes bootstrap = 3;                  // B as the device encoded it, answering the first post of a VM launched with
+                                        // its per-VM token, enclave id and broker url alone (QD-1703)
 }

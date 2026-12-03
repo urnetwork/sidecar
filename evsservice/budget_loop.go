@@ -70,7 +70,7 @@ var (
 	// Takes or renews a lease field: set to the holder while it is absent or already the holder's, with its ttl.
 	// KEYS[1] the cluster's key; ARGV the field, the holder, the ttl in ms. 1 when held.
 	budgetLeaseTakeScript = &sidecar.RedisScript{
-		Name: "evs_budget_lease_take",
+		Name: sidecar.EvsBudgetLeaseTakeScriptName,
 		Source: `
 local holder = redis.call('HGET', KEYS[1], ARGV[1])
 if holder and holder ~= ARGV[2] then return 0 end
@@ -81,7 +81,7 @@ return 1`,
 	// Releases a lease field only while the holder holds it. KEYS[1] the cluster's key; ARGV the field, the
 	// holder. 1 when released.
 	budgetLeaseReleaseScript = &sidecar.RedisScript{
-		Name: "evs_budget_lease_release",
+		Name: sidecar.EvsBudgetLeaseReleaseScriptName,
 		Source: `
 if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
 redis.call('HDEL', KEYS[1], ARGV[1])
