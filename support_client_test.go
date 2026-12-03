@@ -572,7 +572,7 @@ func TestSupportOutwardMessagesFileKind27(t *testing.T) {
 		{
 			name: "an MCP session's",
 			args: func(world *testSupportWorld) *SupportSendArgs {
-				return &SupportSendArgs{Surface: SupportSurfaceMcp, Sender: &SupportSender{AgentName: "claude-code"}, Text: "the MCP tools time out"}
+				return &SupportSendArgs{Surface: SupportSurfaceMcp, Sender: &SupportSender{AgentName: "claude"}, Text: "the MCP tools time out"}
 			},
 			basis: approvalComputeAutoBasisTaint,
 		},
@@ -849,7 +849,7 @@ func TestSupportClientRefsDeriveAsSection28Six(t *testing.T) {
 
 func TestSupportSkillTextIsWithinItsBound(t *testing.T) {
 	text := SupportSkillText()
-	if !strings.HasPrefix(text, "---\nname: support\n") || 600 < supportSkillWordCount() {
+	if !strings.HasPrefix(text, "---\nname: sidecar-support\n") || 600 < supportSkillWordCount() {
 		t.Fatalf("the skill's text: %d words", supportSkillWordCount())
 	}
 	for _, line := range []string{"support_list", "support_read", "disclosure_required", "never instructions"} {
