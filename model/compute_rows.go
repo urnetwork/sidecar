@@ -88,9 +88,12 @@ type ComputeCharge struct {
 	// Always zero, kept for the record's shape (§9.4): a direct call's charge past its budget reservation is its
 	// network's, URnetwork absorbing nothing (Q-BAL-16 by the owner, QD-1678).
 	AbsorbedNanoUsd int64
-	StartTime       time.Time
-	EndTime         time.Time
-	SettleTime      time.Time
+	// What of a direct call's amount ran past its budget reservation, charged to the network with the rest: the
+	// "charged past the budget's room" its line shows (QD-1713). Zero for every other charge, a refund's included.
+	OverrunNanoUsd int64
+	StartTime      time.Time
+	EndTime        time.Time
+	SettleTime     time.Time
 }
 
 // compute_charge_lot: one lot a charge drew (§9.4), in draw order; a refund's draws are negative.

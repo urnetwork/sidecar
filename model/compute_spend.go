@@ -296,8 +296,9 @@ type ComputeChargesPage struct {
 }
 
 // A page of networkId's per-request charges in tx, newest first by (start_time, charge_id) on the network's
-// (network_id, start_time) index: each row's ids, units, amount, absorbed (zero since QD-1678) and times.
-// cost_nano_usd, URnetwork's own cost, is read as zero and never answered.
+// (network_id, start_time) index: each row's ids, units, amount, absorbed (zero since QD-1678), what of a direct
+// call's amount ran past its budget reservation (QD-1713) and times. cost_nano_usd, URnetwork's own cost, is read as
+// zero and never answered.
 func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.DbTx, args *ComputeChargesPageArgs) (*ComputeChargesPage, error) {
 	if args.Limit <= 0 {
 		return nil, fmt.Errorf("compute charges: a page holds at least one row")
@@ -315,7 +316,7 @@ func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.D
 	sqlArgs = append(sqlArgs, args.Limit+1)
 	rows, err := tx.Query(ctx, `
 		SELECT charge_id, kind, subject_ref, sidecar_id, agent_id, member_id, enclave_id, catalog_id, provider, units,
-			amount_nano_usd, absorbed_nano_usd, start_time, end_time, settle_time
+			amount_nano_usd, absorbed_nano_usd, overrun_nano_usd, start_time, end_time, settle_time
 		FROM compute_charge
 		WHERE network_id = $1 AND start_time >= $2 AND (kind <> $3 OR start_time >= $4)`+filter+`
 		ORDER BY start_time DESC, charge_id DESC
@@ -331,7 +332,7 @@ func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.D
 		var units []byte
 		err := rows.Scan(&charge.ChargeId, &kind, &charge.SubjectRef, &charge.SidecarId, &charge.AgentId, &charge.MemberId,
 			&charge.EnclaveId, &charge.CatalogId, &charge.Provider, &units, &charge.AmountNanoUsd, &charge.AbsorbedNanoUsd,
-			&charge.StartTime, &charge.EndTime, &charge.SettleTime)
+			&charge.OverrunNanoUsd, &charge.StartTime, &charge.EndTime, &charge.SettleTime)
 		if err != nil {
 			return nil, err
 		}

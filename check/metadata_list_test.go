@@ -118,6 +118,13 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry",
 		list:     "ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry; a remembered sign-in 90 days after its last",
 	},
+	{
+		// compute-3's sees: compute_charge's overrun column, what of a direct call's amount ran past its budget
+		// reservation, which its network is charged with the rest (Q-BAL-16 by the owner, QD-1678; QD-1713)
+		question: "bal-overrun-charge-network-charge-past-room-figure",
+		block:    "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), times;",
+		list:     "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation, times;",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

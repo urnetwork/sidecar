@@ -386,10 +386,13 @@ type ComputeChargeRow struct {
 	AmountNanoUsd int64 `json:"amount_nano_usd"`
 	// Zero, kept for the record's shape: a direct call's charge past its budget reservation is in AmountNanoUsd, the
 	// network's, since URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678).
-	AbsorbedNanoUsd int64     `json:"absorbed_nano_usd"`
-	StartTime       time.Time `json:"start_time"`
-	EndTime         time.Time `json:"end_time"`
-	SettleTime      time.Time `json:"settle_time"`
+	AbsorbedNanoUsd int64 `json:"absorbed_nano_usd"`
+	// What of a direct call's amount ran past its budget reservation, part of AmountNanoUsd: the "charged past the
+	// budget's room" its line shows (QD-1713). Zero for every other charge.
+	OverrunNanoUsd int64     `json:"overrun_nano_usd"`
+	StartTime      time.Time `json:"start_time"`
+	EndTime        time.Time `json:"end_time"`
+	SettleTime     time.Time `json:"settle_time"`
 }
 
 // A charge's key: the 16 bytes of its operation key, which a random draw or a UUIDv5 makes, so not always a time
@@ -901,6 +904,7 @@ type computeChargeAnswer struct {
 	Units           ComputeUnits       `json:"units"`
 	AmountNanoUsd   *int64             `json:"amount_nano_usd"`
 	AbsorbedNanoUsd int64              `json:"absorbed_nano_usd"`
+	OverrunNanoUsd  int64              `json:"overrun_nano_usd"`
 	StartTimeMs     *int64             `json:"start_time_ms"`
 	EndTimeMs       *int64             `json:"end_time_ms"`
 	SettleTimeMs    *int64             `json:"settle_time_ms"`
@@ -943,6 +947,10 @@ func (self *SidecarApi) ComputeCharges(ctx context.Context, cursor string) (*Com
 		if !computeChargeKindValid(*row.Kind) || *row.Provider < 0 || row.AbsorbedNanoUsd < 0 {
 			return nil, computeReplyError(computeChargesRoute, "charge %d's kind, provider or absorbed amount", index)
 		}
+		// an overrun is a part of its charge's amount, so a refund, whose amount is negative, has none
+		if row.OverrunNanoUsd < 0 || max(*row.AmountNanoUsd, 0) < row.OverrunNanoUsd {
+			return nil, computeReplyError(computeChargesRoute, "charge %d's overrun past its amount", index)
+		}
 		if row.CatalogId != "" && !computeCatalogIdValid(row.CatalogId, settings) {
 			return nil, computeReplyError(computeChargesRoute, "charge %d's catalog id", index)
 		}
@@ -959,6 +967,7 @@ func (self *SidecarApi) ComputeCharges(ctx context.Context, cursor string) (*Com
 			Units:           row.Units,
 			AmountNanoUsd:   *row.AmountNanoUsd,
 			AbsorbedNanoUsd: row.AbsorbedNanoUsd,
+			OverrunNanoUsd:  row.OverrunNanoUsd,
 			StartTime:       computeTimeOf(*row.StartTimeMs),
 			EndTime:         computeTimeOf(*row.EndTimeMs),
 			SettleTime:      computeTimeOf(*row.SettleTimeMs),

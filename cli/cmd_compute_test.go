@@ -355,6 +355,31 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	}
 }
 
+// A direct call's charge prints whole, the part past its budget reservation beside it as charged past the budget's
+// room (QD-1678, QD-1713), and no charge says URnetwork covered any of it; a charge within its reservation says
+// nothing more.
+func TestUrComputeChargesSayWhatRanPastTheBudgetsRoom(t *testing.T) {
+	stand := newTestUrComputeStand()
+	start := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	name := &sidecar.ComputeDisplayName{Text: "engy-glm-5.2", Trust: sidecar.ComputeNamePlain}
+	names := &sidecar.ComputeRowNames{Model: name, Provider: name}
+	stand.replies[sidecar.DaemonMethodComputeCharges] = []any{&sidecar.ComputeChargesView{Charges: []*sidecar.ComputeChargeViewRow{
+		{Names: names, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
+			CatalogId: "engy-glm-5.2", Provider: 2, AmountNanoUsd: 2_400_000_000, OverrunNanoUsd: 2_150_000_000, StartTime: start}},
+		{Names: names, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
+			CatalogId: "engy-glm-5.2", Provider: 2, AmountNanoUsd: 20_000_000, StartTime: start.Add(-time.Minute)}},
+	}}}
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "charges"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	printed := output.stdout.String()
+	if !strings.Contains(printed, "$2.40\n") || strings.Count(printed, "$2.15 of it charged past the budget's room\n") != 1 ||
+		strings.Count(printed, "charged past the budget's room") != 1 || strings.Contains(printed, "URnetwork covered") {
+		t.Errorf("charges printed:\n%s", printed)
+	}
+}
+
 // A raise files kind 21, prints the approval to decide, asks again each interval while it is pending, and ends once the
 // approved raise reached the broker; the current amount comes from the device's budgets, and with no budget view
 // nothing is filed.

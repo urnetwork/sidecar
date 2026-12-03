@@ -22,11 +22,12 @@
 //	                         dismissed fall within DirectMismatchWindow of each other, never its enclaves or TEE calls
 //	                         (§9.11)
 //
-// The mismatch record is the last steps of BAL's part of MG-C1 (ComputeLedgerMigrations appends
-// ComputeDirectMismatchMigrations), under compute-1 by the owner's answer QD-1476 (bal-m12-21-direct-mismatch-row). A
-// row is kept DirectMismatchRetention, 400 days as disputes are, and deleted with its network: by the network's compute
-// closure (ComputeDirectMismatchDeleteNetworkInTx, in controller's ComputeCloseNetwork), and by compute_rollup_day,
-// which deletes a closed account's rows, one a late settlement recorded after the closure among them, beside those past
+// The mismatch record is the last steps of BAL's part of MG-C1 but compute_charge's overrun column (QD-1713), which
+// follows it (ComputeLedgerMigrations appends ComputeDirectMismatchMigrations, then that column's step), under
+// compute-1 by the owner's answer QD-1476 (bal-m12-21-direct-mismatch-row). A row is kept DirectMismatchRetention, 400
+// days as disputes are, and deleted with its network: by the network's compute closure
+// (ComputeDirectMismatchDeleteNetworkInTx, in controller's ComputeCloseNetwork), and by compute_rollup_day, which
+// deletes a closed account's rows, one a late settlement recorded after the closure among them, beside those past
 // their retention (ComputeDirectMismatchPruneInTx). The refusal the record brings is what bounds over time how far a
 // lying device runs its network past its budgets' room (§9.7: at most DirectExposureNanoUsd at once across the
 // network's open direct calls, and twice that in the window a second mismatch takes), so the direct hold's shortfall
@@ -296,9 +297,9 @@ var ErrComputeDirectMismatchArgs = errors.New("compute direct: mismatch argument
 // The mismatch record's table.
 const computeDirectMismatchTable = "compute_direct_mismatch"
 
-// The mismatch record's steps (see the file header), the last of BAL's part of MG-C1: ComputeLedgerMigrations appends
-// them, its table's columns are mapped under compute-1 in server's local/sidecar-columns.yml, and compute-1's words
-// name it (QD-1476).
+// The mismatch record's steps (see the file header), the last of BAL's part of MG-C1 but the overrun column's after
+// them: ComputeLedgerMigrations appends them, its table's columns are mapped under compute-1 in server's
+// local/sidecar-columns.yml, and compute-1's words name it (QD-1476).
 func ComputeDirectMismatchMigrations() []*operator.Migration {
 	return []*operator.Migration{
 		{

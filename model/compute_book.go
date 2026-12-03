@@ -170,7 +170,8 @@ func ComputeOpKeptOnceBooked(op *ComputeOp) bool {
 }
 
 // The charge a settled row books: its key, subjects, units, amounts and times, the row's start fixing the charge's. A
-// direct call's amount is the provider's whole charge, past its budget reservation where it ran over, and
+// direct call's amount is the provider's whole charge, past its budget reservation where it ran over, and its overrun
+// the part past that reservation, which the row holds until it is booked and the charge keeps after (QD-1713);
 // absorbed_nano_usd is written zero, kept for the record's shape: URnetwork absorbs nothing (Q-BAL-16 by the owner,
 // QD-1678).
 func ComputeChargeOf(op *ComputeOp) (*ComputeCharge, error) {
@@ -192,10 +193,21 @@ func ComputeChargeOf(op *ComputeOp) (*ComputeCharge, error) {
 		AmountNanoUsd:   op.Outcome.AmountNanoUsd,
 		CostNanoUsd:     op.Outcome.CostNanoUsd,
 		AbsorbedNanoUsd: 0,
+		OverrunNanoUsd:  ComputeOpOverrunNanoUsd(op),
 		StartTime:       op.StartTime.UTC(),
 		EndTime:         op.Outcome.EndTime.UTC(),
 		SettleTime:      op.Outcome.SettleTime.UTC(),
 	}, nil
+}
+
+// What of a settled direct call's amount ran past its budget reservation (QD-1713): the amount less the row's
+// reservation, at least zero; zero for a row of any other path, whose reservation is its hold and never passed, and for
+// a row not settled.
+func ComputeOpOverrunNanoUsd(op *ComputeOp) int64 {
+	if op.CostliestNanoUsd == nil || op.Outcome == nil {
+		return 0
+	}
+	return max(0, op.Outcome.AmountNanoUsd-op.ReserveNanoUsd)
 }
 
 // Inserts charges, skipping any whose (start_time, charge_id) stands, and answers the ids inserted: the only ones a
@@ -209,7 +221,7 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 	agentIds, memberIds, enclaveIds, catalogIds := []*string{}, []*string{}, []*string{}, []*string{}
 	kinds, providers := []int16{}, []int16{}
 	units := []string{}
-	amounts, costs, absorbeds := []int64{}, []int64{}, []int64{}
+	amounts, costs, absorbeds, overruns := []int64{}, []int64{}, []int64{}, []int64{}
 	starts, ends, settles := []time.Time{}, []time.Time{}, []time.Time{}
 	for _, charge := range charges {
 		data, err := charge.Units.Json()
@@ -230,20 +242,22 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 		amounts = append(amounts, charge.AmountNanoUsd)
 		costs = append(costs, charge.CostNanoUsd)
 		absorbeds = append(absorbeds, charge.AbsorbedNanoUsd)
+		overruns = append(overruns, charge.OverrunNanoUsd)
 		starts = append(starts, charge.StartTime.UTC())
 		ends = append(ends, charge.EndTime.UTC())
 		settles = append(settles, charge.SettleTime.UTC())
 	}
 	rows, err := tx.Query(ctx, `
 		INSERT INTO compute_charge (charge_id, network_id, kind, subject_ref, sidecar_id, agent_id, member_id, enclave_id,
-			catalog_id, provider, units, amount_nano_usd, cost_nano_usd, absorbed_nano_usd, start_time, end_time, settle_time)
+			catalog_id, provider, units, amount_nano_usd, cost_nano_usd, absorbed_nano_usd, overrun_nano_usd, start_time,
+			end_time, settle_time)
 		SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::smallint[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[],
 			$8::uuid[], $9::text[], $10::smallint[], $11::jsonb[], $12::bigint[], $13::bigint[], $14::bigint[],
-			$15::timestamptz[], $16::timestamptz[], $17::timestamptz[])
+			$15::bigint[], $16::timestamptz[], $17::timestamptz[], $18::timestamptz[])
 		ON CONFLICT DO NOTHING
 		RETURNING charge_id
 	`, chargeIds, networkIds, kinds, subjectRefs, sidecarIds, agentIds, memberIds, enclaveIds, catalogIds, providers,
-		units, amounts, costs, absorbeds, starts, ends, settles)
+		units, amounts, costs, absorbeds, overruns, starts, ends, settles)
 	if err != nil {
 		return nil, err
 	}

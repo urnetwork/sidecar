@@ -6,11 +6,12 @@
 //	charges    ?cursor=&limit=: per-request charges, newest first, a page at a time, each as ids, units, its amount
 //	           (a direct call's the provider's whole charge, past its budget reservation where it ran over), its
 //	           absorbed amount, zero since URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678) and kept for the
-//	           record's shape, and its times; never URnetwork's cost. A Member's are the charges whose stored member is
-//	           theirs, which the broker wrote at the hold, so a SponsorSet moves no earlier charge (§9.10). A page
-//	           holds at most limit rows, limit at most the ledger's ChargesPageRowCount (the device's own, 100), and its
-//	           next_cursor, empty after the last page, is the opaque position of its last row. Rows past §9.4's
-//	           retention are never answered: none started more than ChargeRetention ago (90 days), and no web
+//	           record's shape, what of a direct call's amount ran past its budget reservation, the "charged past the
+//	           budget's room" its line shows (QD-1713), and its times; never URnetwork's cost. A Member's are the charges
+//	           whose stored member is theirs, which the broker wrote at the hold, so a SponsorSet moves no earlier charge
+//	           (§9.10). A page holds at most limit rows, limit at most the ledger's ChargesPageRowCount (the device's own,
+//	           100), and its next_cursor, empty after the last page, is the opaque position of its last row. Rows past
+//	           §9.4's retention are never answered: none started more than ChargeRetention ago (90 days), and no web
 //	           search's more than SearchChargeRetention ago (72 hours), whatever the partitions and the purge have not
 //	           dropped yet.
 //	statement  ?month=YYYY-MM: the UTC month's day rows by kind, model, enclave, member, agent and sidecar, as
@@ -70,6 +71,7 @@ type ComputeChargeBody struct {
 	Units           model.ComputeUnits `json:"units"`
 	AmountNanoUsd   int64              `json:"amount_nano_usd"`
 	AbsorbedNanoUsd int64              `json:"absorbed_nano_usd"`
+	OverrunNanoUsd  int64              `json:"overrun_nano_usd"`
 	StartTimeMs     int64              `json:"start_time_ms"`
 	EndTimeMs       int64              `json:"end_time_ms"`
 	SettleTimeMs    int64              `json:"settle_time_ms"`
@@ -172,6 +174,7 @@ func computeChargeBodyOf(charge *model.ComputeCharge) *ComputeChargeBody {
 		Units:           charge.Units,
 		AmountNanoUsd:   charge.AmountNanoUsd,
 		AbsorbedNanoUsd: charge.AbsorbedNanoUsd,
+		OverrunNanoUsd:  charge.OverrunNanoUsd,
 		StartTimeMs:     charge.StartTime.UnixMilli(),
 		EndTimeMs:       charge.EndTime.UnixMilli(),
 		SettleTimeMs:    charge.SettleTime.UnixMilli(),
