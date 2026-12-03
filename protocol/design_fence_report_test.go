@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
@@ -500,78 +499,101 @@ func TestComputeDifferencesAreReportedAndTheRestFail(t *testing.T) {
 	}
 }
 
-// What design_unfenced_test.go holds for compute is marked so on the real fences: every declaration of a compute file,
-// each of testComputeEntryNames, and nothing DESIGN.md or RECORD.md fences, whose declarations here, ModelCallBody's
-// and ApprovalChannel's own members among them, stay theirs.
-func TestComputeEntriesAreMarkedOnTheRealFences(t *testing.T) {
+// On the real fences the marking keeps the two halves apart. Nothing DESIGN.md or RECORD.md fences is compute's, not a
+// declaration whole nor a field or value its fence writes, so a difference in it fails whatever the mode; and every
+// declaration only DESIGN-COMPUTE.md fences, or design_unfenced_test.go writes in a compute file, is compute's whole,
+// as is every field and value DESIGN-COMPUTE.md adds to another document's declaration. It names no declaration, so a
+// compute task that adds, moves or drops one changes nothing here, and each kind it checks must be present, so no check
+// passes on nothing.
+func TestComputeWireIsMarkedApartOnTheRealFences(t *testing.T) {
 	fences := testReadFences(t)
-	for _, finding := range fences.computeFindings {
-		if strings.Contains(finding, "testComputeEntryNames") {
-			t.Errorf("%s", finding)
+	design := &testFences{messages: map[string]*testFenceMessage{}, enums: map[string]*testFenceEnum{}}
+	testParseFences(t, design, testReadDesign(t))
+	testParseFences(t, design, testReadRecordMd(t))
+	designFieldCount, designValueCount := 0, 0
+	for name, written := range design.messages {
+		message := fences.messages[name]
+		if message == nil {
+			t.Errorf("%s, which the design fences, is not read", name)
+			continue
 		}
-	}
-	for _, name := range []string{"InferCatalogModel", "ListenersFile", "EnclaveBootstrap", "TagClaimRow", "ApprovalNotice", "AttestationResult", "SessionEntryBody"} {
-		if message := fences.messages[name]; message == nil || !message.computeWire {
-			t.Errorf("%s is not compute's: %+v", name, message)
+		if message.computeWire {
+			t.Errorf("%s, which the design fences, is compute's whole", name)
 		}
-	}
-	for _, name := range []string{"HarnessOriginKind", "AutoReason", "AutoRule", "ListenersEntryKind"} {
-		if enum := fences.enums[name]; enum == nil || !enum.computeWire {
-			t.Errorf("%s is not compute's: %+v", name, enum)
-		}
-	}
-	for _, name := range []string{"ReaderKey", "ModelCallBody", "ApprovalDecision", "IndexerSet", "EvsProvenance", "ExitAddressesResult", "SidecarIdentityBinding", "CanonicalActionDetail"} {
-		if message := fences.messages[name]; message == nil || message.computeWire {
-			t.Errorf("%s is compute's whole: %+v", name, message)
-		}
-	}
-	for _, name := range []string{"ApprovalChannel", "KeyPurpose", "AclAudience", "ProposalKind"} {
-		if enum := fences.enums[name]; enum == nil || enum.computeWire {
-			t.Errorf("%s is compute's whole: %+v", name, enum)
-		}
-	}
-	computeFields := func(name string) []string {
-		names := []string{}
-		for _, field := range fences.messages[name].fields {
+		for _, field := range message.fields {
+			if !slices.ContainsFunc(written.fields, func(want testFenceField) bool { return want.name == field.name }) {
+				continue
+			}
+			designFieldCount++
 			if field.computeWire {
-				names = append(names, field.name)
+				t.Errorf("%s.%s, which the design fences, is compute's", name, field.name)
 			}
 		}
-		slices.Sort(names)
-		return names
 	}
-	for name, want := range map[string][]string{
-		"ModelCallBody":     {"attestation", "catalog_version", "context", "platform", "route"},
-		"ApprovalDecision":  {"auto", "auto_verdict"},
-		"IndexerSet":        {"enclave_id"},
-		"IndexerRow":        {"enclave_id", "time_ms"},
-		"EvsProvenance":     {"limited_use"},
-		"BridgeRuleSubject": {"addresses", "listener"},
-		"AclRule":           {},
-	} {
-		if got := computeFields(name); !slices.Equal(got, want) {
-			t.Errorf("%s's compute fields are %v, and want %v", name, got, want)
+	for name, written := range design.enums {
+		enum := fences.enums[name]
+		if enum == nil {
+			t.Errorf("%s, which the design fences, is not read", name)
+			continue
 		}
-	}
-	for name, want := range map[string][]string{
-		"ApprovalChannel": {"APPROVAL_CHANNEL_AUTO"},
-		"KeyPurpose":      {"KEY_PURPOSE_SSH"},
-		"ProposalKind":    {"PROPOSAL_KIND_ENCLAVE"},
-		"AclAudience":     {},
-	} {
-		got := []string{}
-		for value, compute := range fences.enums[name].computeValues {
-			if compute {
-				got = append(got, value)
+		if enum.computeWire {
+			t.Errorf("%s, which the design fences, is compute's whole", name)
+		}
+		for value := range written.values {
+			designValueCount++
+			if enum.computeValues[value] {
+				t.Errorf("%s.%s, which the design fences, is compute's", name, value)
 			}
 		}
-		slices.Sort(got)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s's compute values are %v, and want %v", name, got, want)
+	}
+	computeOnlyCount, computeFileCount, extensionCount := 0, 0, 0
+	for name, message := range fences.messages {
+		switch {
+		case message.compute:
+			computeOnlyCount++
+			if !message.computeWire {
+				t.Errorf("%s, which DESIGN-COMPUTE.md alone fences, is not compute's", name)
+			}
+		case design.messages[name] == nil && slices.Contains(testComputeProtoFiles, message.path):
+			computeFileCount++
+			if !message.computeWire {
+				t.Errorf("%s, in %s, is not compute's", name, message.path)
+			}
+		}
+		for _, field := range message.fields {
+			if field.extension {
+				extensionCount++
+				if !field.computeWire {
+					t.Errorf("%s.%s, which DESIGN-COMPUTE.md adds, is not compute's", name, field.name)
+				}
+			}
 		}
 	}
-	// and the tree as it stands holds no difference that fails
-	if differences := testWireDifferences(fences, protoregistry.GlobalFiles); len(differences) != 0 {
-		t.Errorf("differences: %v", differences)
+	for name, enum := range fences.enums {
+		switch {
+		case enum.compute:
+			computeOnlyCount++
+			if !enum.computeWire {
+				t.Errorf("%s, which DESIGN-COMPUTE.md alone fences, is not compute's", name)
+			}
+		case design.enums[name] == nil && slices.Contains(testComputeProtoFiles, enum.path):
+			computeFileCount++
+			if !enum.computeWire {
+				t.Errorf("%s, in %s, is not compute's", name, enum.path)
+			}
+		}
+		for value := range enum.extensionValues {
+			extensionCount++
+			if !enum.computeValues[value] {
+				t.Errorf("%s.%s, which DESIGN-COMPUTE.md adds, is not compute's", name, value)
+			}
+		}
+	}
+	if designFieldCount == 0 || designValueCount == 0 || computeOnlyCount == 0 || computeFileCount == 0 || extensionCount == 0 {
+		t.Errorf(
+			"checked %d of the design's fields, %d of its values, %d declarations DESIGN-COMPUTE.md alone fences, "+
+				"%d of compute's files and %d extensions: a kind with none checks nothing",
+			designFieldCount, designValueCount, computeOnlyCount, computeFileCount, extensionCount,
+		)
 	}
 }
