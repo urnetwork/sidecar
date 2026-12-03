@@ -4,19 +4,24 @@
 // alone; a served prefix serving the device as it is; otherwise a /32 route remapped to an exposed /32, approved as an
 // expose, the share waiting on it; unshare withdrawing that route; a /32 share withdrawn when its device moves, and a
 // share kept, its route withdrawn, after ShareRouteAbsentTimeout unseen; and the daemon's switches and one hide set,
-// unhide the person's act.
+// unhide the person's act, a hide past HideCount refused with nothing written (QD-1585).
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/netip"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A filer that records what a share files, answering each Expose with a route or, while pending is set, an approval.
@@ -355,5 +360,194 @@ func TestBridgeDiscoveryHideSetServesTheListeners(t *testing.T) {
 	}
 	if !host.component.HidesPort("tcp", 22) {
 		t.Fatal("the device hidden whole leaves a port open")
+	}
+}
+
+// A host that keeps at most hideCount hides, its sealed settings read from store, each change of the hide set it tells
+// the listeners recorded.
+type discoveryTestHideHost struct {
+	component *BridgeDiscoveryComponent
+	store     SidecarStore
+
+	stateLock sync.Mutex
+	told      []bool
+}
+
+func newDiscoveryTestHideHost(t *testing.T, hideCount int, store SidecarStore) *discoveryTestHideHost {
+	t.Helper()
+	host := &discoveryTestHideHost{store: store}
+	settings := DefaultBridgeDiscoverySettings()
+	settings.HideCount = hideCount
+	component, err := NewBridgeDiscoveryComponent(&BridgeDiscoveryArgs{
+		SidecarId: Id{0xA1},
+		Clock:     newDiscoveryTestClock(),
+		Settings:  settings,
+		HidesChanged: func(hidden bool) {
+			host.stateLock.Lock()
+			defer host.stateLock.Unlock()
+			host.told = append(host.told, hidden)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(component.Close)
+	component.loadState(store)
+	host.component = component
+	return host
+}
+
+// What the host told the listeners so far: true for each hide, false for each unhide.
+func (self *discoveryTestHideHost) toldHides() []bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.told)
+}
+
+// The sealed settings' bytes as the host's store holds them.
+func (self *discoveryTestHideHost) sealed(t *testing.T) []byte {
+	t.Helper()
+	data, err := self.component.SealedStateForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// A hide past HideCount is refused and writes nothing (QD-1585): the sealed set and the settings in force stay as they
+// were and the listeners are not told, through `ur bridge discovery hide`'s method and `ur listeners hide`'s join with
+// the one set alike, for a port and for an instance. Once the person's unhides make room, the same hides are taken.
+func TestBridgeDiscoveryHidePastTheLimitWritesNothing(t *testing.T) {
+	host := newDiscoveryTestHideHost(t, 2, newDiscoveryTestStore())
+	for _, value := range []string{"445", "Synthetic Printer._ipp._tcp"} {
+		if err := host.component.Set(DaemonBridgeDiscoveryHide, value, false); err != nil {
+			t.Fatalf("hide %s: %v", value, err)
+		}
+	}
+	sealed, inForce, told := host.sealed(t), host.component.stateWithLockForTest(), host.toldHides()
+	if !slices.Equal(told, []bool{true, true}) {
+		t.Fatalf("the listeners were told %v", told)
+	}
+	unchanged := func(path string) {
+		t.Helper()
+		if !bytes.Equal(host.sealed(t), sealed) {
+			t.Errorf("%s: the sealed set changed", path)
+		}
+		if state := host.component.stateWithLockForTest(); !reflect.DeepEqual(state, inForce) {
+			t.Errorf("%s: the settings in force changed: %+v", path, state)
+		}
+		if got := host.toldHides(); !slices.Equal(got, told) {
+			t.Errorf("%s: the listeners were told %v", path, got)
+		}
+		if host.component.HidesPort("tcp", 8080) || host.component.stateWithLockForTest().hidesInstance("Synthetic Files", "_smb._tcp") {
+			t.Errorf("%s: a refused hide reads hidden", path)
+		}
+	}
+
+	// ur bridge discovery hide, by the daemon's method
+	var method *DaemonMethod
+	for _, each := range NewDaemonBridgeDiscovery(&DaemonBridgeDiscoveryArgs{
+		Component: func(networkId Id, running *Sidecar) *BridgeDiscoveryComponent { return host.component },
+	}).Methods() {
+		if each.Name == DaemonMethodBridgeDiscovery {
+			method = each
+		}
+	}
+	discoveryHide := func(value string) error {
+		params, err := json.Marshal(&DaemonBridgeDiscoveryParams{Setting: DaemonBridgeDiscoveryHide, Value: value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = method.Handler(context.Background(), &DaemonCall{Params: params})
+		return err
+	}
+	for _, value := range []string{"8080", "Synthetic Files._smb._tcp"} {
+		if err := discoveryHide(value); !errors.Is(err, ErrBridgeDiscoveryRefused) {
+			t.Errorf("ur bridge discovery hide %s past the limit: %v", value, err)
+		}
+		unchanged("ur bridge discovery hide " + value)
+	}
+
+	// ur listeners hide, by the daemon's join of the listeners' labels with the one set
+	labels := newTestListenersDiscoveryLabels(t, host.component)
+	tcp := protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP
+	if err := labels.SetHidden(tcp, 8080, true); !errors.Is(err, ErrBridgeDiscoveryRefused) {
+		t.Errorf("ur listeners hide 8080 past the limit: %v", err)
+	}
+	unchanged("ur listeners hide 8080")
+	if labels.HidesPort(tcp, 8080) {
+		t.Error("the listeners read 8080 hidden")
+	}
+
+	// the person's unhides make room, and the same hides are taken, the listeners told of each
+	for _, value := range []string{"445", "Synthetic Printer._ipp._tcp"} {
+		if err := host.component.Set(DaemonBridgeDiscoveryHide, value, true); err != nil {
+			t.Fatalf("unhide %s: %v", value, err)
+		}
+	}
+	if err := discoveryHide("Synthetic Files._smb._tcp"); err != nil {
+		t.Fatalf("ur bridge discovery hide with room: %v", err)
+	}
+	if err := labels.SetHidden(tcp, 8080, true); err != nil {
+		t.Fatalf("ur listeners hide 8080 with room: %v", err)
+	}
+	read, err := readBridgeDiscoveryState(host.store)
+	if err != nil || !slices.Equal(read.HiddenPorts, []string{"tcp/8080"}) ||
+		!slices.Equal(read.HiddenInstances, []string{bridgeDiscoveryInstanceKey("Synthetic Files", "_smb._tcp")}) {
+		t.Fatalf("the sealed set: %+v, %v", read, err)
+	}
+	if got := host.toldHides(); !slices.Equal(got, []bool{true, true, false, false, true, true}) {
+		t.Errorf("the listeners were told %v", got)
+	}
+}
+
+// The limit bounds what a hide adds: on a set past HideCount, as a set kept under a higher limit is, a new hide is
+// refused and writes nothing, while a hide the set holds, the device's hide and an unhide add nothing and are taken,
+// so the person can still hide the device whole and unhide back under the limit.
+func TestBridgeDiscoveryHideLimitBoundsWhatAHideAdds(t *testing.T) {
+	store := newDiscoveryTestStore()
+	past := newBridgeDiscoveryState()
+	past.NoticeSeen = true
+	past.HiddenPorts = []string{"tcp/22", "tcp/445", "tcp/8443", "udp/51820"}
+	if err := writeBridgeDiscoveryState(store, past); err != nil {
+		t.Fatal(err)
+	}
+	host := newDiscoveryTestHideHost(t, 2, store)
+	sealed := host.sealed(t)
+	if err := host.component.Set(DaemonBridgeDiscoveryHide, "8080", false); !errors.Is(err, ErrBridgeDiscoveryRefused) {
+		t.Fatalf("a new hide past the limit: %v", err)
+	}
+	if !bytes.Equal(host.sealed(t), sealed) || len(host.toldHides()) != 0 {
+		t.Fatalf("the refused hide wrote, or told the listeners %v", host.toldHides())
+	}
+	steps := []struct {
+		value  string
+		unhide bool
+	}{
+		{value: "445"},
+		{value: DaemonBridgeDiscoveryDevice},
+		{value: "445", unhide: true},
+	}
+	for _, step := range steps {
+		if err := host.component.Set(DaemonBridgeDiscoveryHide, step.value, step.unhide); err != nil {
+			t.Fatalf("%s, unhide %t, on a set past the limit: %v", step.value, step.unhide, err)
+		}
+	}
+	// a new hide is refused while the set is still past the limit, and again once an unhide brings it to the limit
+	if err := host.component.Set(DaemonBridgeDiscoveryHide, "8080", false); !errors.Is(err, ErrBridgeDiscoveryRefused) {
+		t.Fatalf("a new hide past the limit: %v", err)
+	}
+	if err := host.component.Set(DaemonBridgeDiscoveryHide, "8443", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.component.Set(DaemonBridgeDiscoveryHide, "8080", false); !errors.Is(err, ErrBridgeDiscoveryRefused) {
+		t.Fatalf("a new hide at the limit: %v", err)
+	}
+	read, err := readBridgeDiscoveryState(store)
+	if err != nil || !read.HiddenDevice || !slices.Equal(read.HiddenPorts, []string{"tcp/22", "udp/51820"}) {
+		t.Fatalf("the sealed set: %+v, %v", read, err)
+	}
+	if got := host.toldHides(); !slices.Equal(got, []bool{true, true, false, false}) {
+		t.Fatalf("the listeners were told %v", got)
 	}
 }
