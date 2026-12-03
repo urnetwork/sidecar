@@ -349,6 +349,8 @@ barrier edge.server_record.after smtpproof/edge.go
 barrier edge.server_record.before smtpproof/edge.go
 barrier edge.verify.after smtpproof/edge.go
 barrier edge.verify.before smtpproof/edge.go
+barrier enclave.egress.direct.after enclave_egress.go
+barrier enclave.egress.direct.before enclave_egress.go
 barrier enclave.firewall.apply.after enclave_firewall.go
 barrier enclave.firewall.apply.before enclave_firewall.go
 barrier enclave.guest.enroll.after enclave_guest.go
