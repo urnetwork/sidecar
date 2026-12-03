@@ -5,9 +5,11 @@
 // gave the device.
 //
 //	Limits       the network's QuotaLimits as api last answered GET /sidecar/limits, read from a StorageLimitsSource
-//	             (storage-daemon-core's cached SidecarApi.Limits) with no I/O; while api has answered nothing it is
-//	             ErrStorageQuotaLimitsUnknown, which an engine answers unavailable, rather than limits every key of
-//	             which would read 0, not included, and refuse what a route sizes by them
+//	             (storage-daemon-core's cached SidecarApi.Limits) with no I/O, while that answer is enforced. While it is
+//	             not, or api has answered nothing yet (a reading, STORAGE-814.md section 7), nothing is refused
+//	             (§11.13.1's memory row, §20.5): every limit of the answer, and each an engine reads by name
+//	             (EngineLimitKeys), is none, where a key left out would read 0, not included, and refuse every
+//	             subscription to a store whose device has not reached api
 //	CountRate    in memory, by ParseQuotaRateKey, for the keys D-QUOTA-16 keeps: every key evs counts but those that
 //	             ration the clusters' shared drives among networks, the drop rates (evs_drops, evs_drop_previews), the
 //	             closure allowance, floor and pacing (evs_closure_uploads, evs_closure_bytes) and the erasure-push
@@ -64,10 +66,6 @@ type StorageCapSource interface {
 	CapRefusal() *QuotaRefusal
 }
 
-// The limits of the store's network are not known yet: api has answered no GET /sidecar/limits. An engine answers
-// unavailable.
-var ErrStorageQuotaLimitsUnknown = errors.New("storage quota: the network's limits are not known yet")
-
 // A held store leases nothing: an edge lease spends a hosted meter.
 var ErrStorageQuotaLease = errors.New("storage quota: a held store leases nothing")
 
@@ -84,6 +82,11 @@ type StorageQuotaSettings struct {
 	// window already turned is dropped, is the call's error, counted nothing, which an engine answers unavailable.
 	// Positive.
 	RateCounterMaxCount int
+	// The limits evs reads from Limits by name, each none while nothing is enforced: §11.10's subscription caps,
+	// evs_subscribers_per_repo, config_admissions (the listeners repo's) and evs_repos_per_client. The hosted evs's other
+	// two, its write budget's weight and a spent network's read rate, are none of a held store's (§11.13.1's work row,
+	// D-QUOTA-15).
+	EngineLimitKeys []string
 	// The grammar's floors, which every Quota resolves keys under.
 	RateKeys *QuotaRateKeySettings
 }
@@ -94,6 +97,7 @@ func DefaultStorageQuotaSettings() *StorageQuotaSettings {
 		DebitIdLifetime:     48 * time.Hour,
 		DebitIdMaxCount:     16 * 1024,
 		RateCounterMaxCount: 16 * 1024,
+		EngineLimitKeys:     []string{"evs_subscribers_per_repo", "config_admissions", "evs_repos_per_client"},
 		RateKeys:            DefaultQuotaRateKeySettings(),
 	}
 }
@@ -182,16 +186,26 @@ func (self *StorageQuota) knownLimits() (*QuotaLimits, bool) {
 	return limits, true
 }
 
-// See the file header: a copy of api's last answer, or ErrStorageQuotaLimitsUnknown.
+// See the file header: a copy the caller may change. Its tier is empty while api has answered none.
 func (self *StorageQuota) Limits(ctx context.Context, networkId connect.Id) (*QuotaLimits, error) {
 	if err := self.checkNetwork(networkId); err != nil {
 		return nil, err
 	}
-	limits, ok := self.knownLimits()
-	if !ok {
-		return nil, ErrStorageQuotaLimitsUnknown
+	limits, known := self.knownLimits()
+	if known && limits.Enforced {
+		return &QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: true}, nil
 	}
-	return &QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: limits.Enforced}, nil
+	answer := &QuotaLimits{Limits: map[string]int64{}}
+	if known {
+		answer.Tier = limits.Tier
+		for key := range limits.Limits {
+			answer.Limits[key] = quotaLimitNone
+		}
+	}
+	for _, key := range self.settings.EngineLimitKeys {
+		answer.Limits[key] = quotaLimitNone
+	}
+	return answer, nil
 }
 
 // See the file header. An unknown key, a negative amount, or a paced key counted other than once, or two in one

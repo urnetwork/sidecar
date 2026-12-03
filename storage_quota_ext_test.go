@@ -1,8 +1,9 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // StorageQuota (D-QUOTA-16, D-QUOTA-15; §20.7's local stores row): every rate key the grammar knows passes uncounted
-// or counts as D-QUOTA-16 says, the kept ones only while api's limits are known and enforced; the cap's refusal is
-// the over-limit list, never spent; no usage batch leaves; no lease is drawn; and api_quota.go's two limit keys.
+// or counts as D-QUOTA-16 says, the kept ones only while api's limits are known and enforced, and every limit an engine
+// reads is none until then; the cap's refusal is the over-limit list, never spent; no usage batch leaves; no lease is
+// drawn; and api_quota.go's two limit keys.
 
 package sidecar_test
 
@@ -154,8 +155,17 @@ func TestStorageQuotaEnforcesNothingBeforeApiAnswers(t *testing.T) {
 	networkId := sidecar.NewId()
 	limits := &storageTestLimits{}
 	quota := sidecar.NewStorageQuota(networkId, clock, limits, nil, nil)
-	if _, err := quota.Limits(context.Background(), connect.Id(networkId)); !errors.Is(err, sidecar.ErrStorageQuotaLimitsUnknown) {
-		t.Fatalf("limits before api answers: %v", err)
+	// every limit evs reads by name is none, with a source that has no answer and with none
+	for _, quota := range []*sidecar.StorageQuota{quota, sidecar.NewStorageQuota(networkId, clock, nil, nil, nil)} {
+		answer, err := quota.Limits(context.Background(), connect.Id(networkId))
+		if err != nil || answer.Enforced {
+			t.Fatalf("limits before api answers: %+v, %v", answer, err)
+		}
+		for _, limitKey := range []string{"evs_subscribers_per_repo", "config_admissions", "evs_repos_per_client"} {
+			if limit, ok := answer.Limits[limitKey]; !ok || limit != -1 {
+				t.Fatalf("%s before api answers: %d, %v", limitKey, limit, ok)
+			}
+		}
 	}
 	key := map[string]int64{sidecar.QuotaRateKeyReadReceipt(connect.Id(sidecar.NewId())): 1}
 	for i := 0; i < 10; i += 1 {
@@ -163,13 +173,21 @@ func TestStorageQuotaEnforcesNothingBeforeApiAnswers(t *testing.T) {
 			t.Fatalf("receipt %d before api answers: %v, %v", i, refusal, err)
 		}
 	}
-	// a nil source is never an answer either
-	if _, err := sidecar.NewStorageQuota(networkId, clock, nil, nil, nil).Limits(context.Background(), connect.Id(networkId)); !errors.Is(err, sidecar.ErrStorageQuotaLimitsUnknown) {
-		t.Fatalf("limits with no source: %v", err)
+	// api answered, the switch off: its tier, and every limit none, 0 among them (§20.5)
+	limits.limits = storageTestTightLimits(false)
+	dark, err := quota.Limits(context.Background(), connect.Id(networkId))
+	if err != nil || dark.Tier != "free" || dark.Enforced || len(dark.Limits) != len(limits.limits.Limits)+3 {
+		t.Fatalf("limits with the switch off: %+v, %v", dark, err)
 	}
+	for limitKey, limit := range dark.Limits {
+		if limit != -1 {
+			t.Fatalf("%s with the switch off: %d", limitKey, limit)
+		}
+	}
+	// the switch on: api's answer, a key it leaves out reading 0
 	limits.limits = storageTestTightLimits(true)
 	answer, err := quota.Limits(context.Background(), connect.Id(networkId))
-	if err != nil || answer.Tier != "free" || !answer.Enforced || answer.Limits["evs_read_receipts_per_repo_day"] != 2 {
+	if err != nil || answer.Tier != "free" || !answer.Enforced || answer.Limits["evs_read_receipts_per_repo_day"] != 2 || answer.Limits["evs_repos_per_client"] != 0 {
 		t.Fatalf("limits once api answered: %+v, %v", answer, err)
 	}
 	// a copy: the caller's change reaches no one else's answer

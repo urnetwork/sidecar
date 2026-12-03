@@ -433,6 +433,49 @@ func TestStorageAuthCachesScopesPerSidecarAndPosition(t *testing.T) {
 	}
 }
 
+// The scope cache keeps what its bytes allow: the newest computed take the oldest's room, and an entry larger than all
+// of it is computed for each request.
+func TestStorageAuthBoundsItsScopesCache(t *testing.T) {
+	net := newStorageAuthTestNet(t)
+	scopesOf := func(device testConfigDevice) []string {
+		t.Helper()
+		principal, err := net.authenticate(net.peer(device), "evs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return principal.Scopes
+	}
+	settings := DefaultStorageAuthSettings()
+	byteCount := settings.ScopesOverheadByteCount
+	for _, scope := range scopesOf(net.phone) {
+		byteCount += int64(len(scope)) + settings.ScopeOverheadByteCount
+	}
+	// room for the phone's scopes, which are more than the read_only device's, and no more
+	settings.ScopesCacheMaxByteCount = byteCount
+	net.authenticator = NewStorageAuthenticator(net.networkId, net.classifier, net.clock, settings)
+	first := scopesOf(net.phone)
+	if second := scopesOf(net.phone); &second[0] != &first[0] || net.authenticator.scopesByteCount != byteCount {
+		t.Fatalf("the phone's scopes were not kept, the cache counting %d", net.authenticator.scopesByteCount)
+	}
+	readOnly := scopesOf(net.readOnly)
+	if len(first) <= len(readOnly) {
+		t.Fatal("the world is not as the test needs it")
+	}
+	if again := scopesOf(net.readOnly); &again[0] != &readOnly[0] || settings.ScopesCacheMaxByteCount < net.authenticator.scopesByteCount {
+		t.Fatalf("the read_only device's scopes were not kept, the cache counting %d", net.authenticator.scopesByteCount)
+	}
+	if third := scopesOf(net.phone); &third[0] == &first[0] || !slices.Equal(third, first) {
+		t.Fatal("the phone's scopes were kept past the room another's took")
+	}
+	// a byte short of the phone's
+	settings.ScopesCacheMaxByteCount = byteCount - 1
+	net.authenticator = NewStorageAuthenticator(net.networkId, net.classifier, net.clock, settings)
+	first = scopesOf(net.phone)
+	if second := scopesOf(net.phone); &second[0] == &first[0] || !slices.Equal(second, first) || len(net.authenticator.scopes) != 0 {
+		t.Fatal("scopes larger than the cache were kept")
+	}
+}
+
 func TestStoragePeerClassifierSortsEveryPeer(t *testing.T) {
 	net := newStorageAuthTestNet(t)
 	// a device an island admits by pairing, bit 5 in its row (storage-auth-reserve lets a SidecarAdmit carry it;
