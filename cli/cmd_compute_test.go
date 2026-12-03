@@ -374,7 +374,7 @@ func TestUrComputeChargesSayWhatRanPastTheBudgetsRoom(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
 	printed := output.stdout.String()
-	if !strings.Contains(printed, "$2.40\n") || strings.Count(printed, "$2.15 of it charged past the budget's room\n") != 1 ||
+	if !strings.Contains(printed, "$2.40\n") || strings.Count(printed, "  includes $2.15 charged past the budget's room\n") != 1 ||
 		strings.Count(printed, "charged past the budget's room") != 1 || strings.Contains(printed, "URnetwork covered") {
 		t.Errorf("charges printed:\n%s", printed)
 	}

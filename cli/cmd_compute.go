@@ -597,9 +597,9 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("  model %s, provider %s, member %s, agent %s, sidecar %s\n", urComputeName(row.Names.Model), urComputeName(row.Names.Provider),
 			urComputeName(row.Names.Member), urComputeName(row.Names.Agent), urComputeName(row.Names.Sidecar))
 		// a direct call's amount is the provider's whole charge, URnetwork covering nothing (Q-BAL-16 by the owner,
-		// QD-1678): the part past the call's budget reservation is said beside it (QD-1713)
+		// QD-1678): the part of it past the call's budget reservation is said under it (QD-1713)
 		if 0 < charge.OverrunNanoUsd {
-			cli.printf("  %s of it charged past the budget's room\n", sidecar.ComputeMoneyText(charge.OverrunNanoUsd))
+			cli.printf("  includes %s charged past the budget's room\n", sidecar.ComputeMoneyText(charge.OverrunNanoUsd))
 		}
 	}
 	if view.NextCursor != "" {
