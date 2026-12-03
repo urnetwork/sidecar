@@ -52,6 +52,8 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 		"1 answer EnclaveEvidenceAnswer", "2 bootstrap bytes", "3 mail_receiver_up bool", "4 search_up bool",
 		"5 harness_serving bool", "6 cards_taken_over bool",
 	},
+	"EnclaveVmEvidencePost": {"1 nonce bytes", "2 answer bytes"},
+	"EnclaveVmEvidencePoll": {"1 nonce bytes", "2 sealed_bundle bytes"},
 }
 
 // Each enum's values in declaration order, zero unspecified.
