@@ -755,13 +755,17 @@ func TestEnrollWithAttestedKeys(t *testing.T) {
 		t.Errorf("the first ReaderKey is not the attested one: %v", err)
 	}
 
-	// a second enrollment of the same sidecar refuses before anything is sent
+	// a second enrollment of the same sidecar refuses before anything is sent. The first's generation's push client
+	// asks for a resync on its own (§6.8), so its /sidecar/sync/ requests may come at any time; they are not
+	// enrollment's, as identity_enroll_test.go's count says
 	sent := len(world.api.requestedPaths())
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), AttestedKeys: attested()}); !errors.Is(err, ErrSidecarEnrollAttested) {
 		t.Errorf("a second attested enrollment: %v", err)
 	}
-	if len(world.api.requestedPaths()) != sent {
-		t.Errorf("a refused attested enrollment sent a request")
+	if paths := slices.DeleteFunc(world.api.requestedPaths()[sent:], func(path string) bool {
+		return strings.HasPrefix(path, "/sidecar/sync/")
+	}); len(paths) != 0 {
+		t.Errorf("a refused attested enrollment sent %v", paths)
 	}
 
 	// keys on a keychain that reaches a disk, a --replace, and seeds out of their forms refuse before anything is sent
