@@ -5,10 +5,7 @@
 //
 //	MCP entry  [mcp_servers.ur] in ~/.codex/config.toml, command and args, and each outward tool's own table under
 //	           it, [mcp_servers.ur.tools.<tool>], with approval_mode "prompt", Codex's per-tool approval, so it asks
-//	           before every one. The table's spelling is a reading MCP-M3-28's conformance run pins. Where the person
-//	           answered no to the mail and calendar ask (harness_install_mail.go), disabled_tools in [mcp_servers.ur]
-//	           names mail_list, mail_read and calendar_list, which Codex leaves out of the server's tools, a spelling
-//	           the same run pins
+//	           before every one. The table's spelling is a reading MCP-M3-28's conformance run pins
 //	hooks      ~/.codex/hooks.json, Claude Code's shape: PermissionRequest with Ingest.PermissionHookTimeout,
 //	           PreToolUse and PostToolUse matching every tool (shell, apply_patch and MCP among them), the session
 //	           events, and PostModelRequest, §16.18's model calls, each of which the hook path records as one
@@ -128,9 +125,6 @@ func (self *codexConfigFile) server(template *harnessTemplate) map[string]any {
 		tools[tool] = map[string]any{"approval_mode": codexApprovalModePrompt}
 	}
 	server := map[string]any{"command": template.urPath, "args": template.mcpArgs()}
-	if withheld := template.mailWithheld(); 0 < len(withheld) {
-		server["disabled_tools"] = withheld
-	}
 	if 0 < len(tools) {
 		server["tools"] = tools
 	}
@@ -147,13 +141,6 @@ func (self *codexConfigFile) block(template *harnessTemplate) string {
 		args = append(args, harnessTomlString(arg))
 	}
 	text.WriteString("args = [" + strings.Join(args, ", ") + "]\n")
-	if withheld := template.mailWithheld(); 0 < len(withheld) {
-		names := []string{}
-		for _, tool := range withheld {
-			names = append(names, harnessTomlString(tool))
-		}
-		text.WriteString("disabled_tools = [" + strings.Join(names, ", ") + "]\n")
-	}
 	for _, tool := range template.outwardTools {
 		text.WriteString("\n[mcp_servers." + urMcpServerName + ".tools." + tool + "]\n")
 		text.WriteString("approval_mode = " + harnessTomlString(codexApprovalModePrompt) + "\n")

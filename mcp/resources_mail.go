@@ -12,6 +12,8 @@
 //	message  ur://mail/{repo}/{month}/{message}: one message as mail_read answers it, read again, so the result an
 //	         over-limit mail_read links to (D-MCP-13) holds the same tags and markers; the message must be in the
 //	         repo the URI names. A message's bytes never change, so a subscription is admitted and leased on nothing
+//	switch   while the person's mcp_mail switch is off, both families' reads and subscriptions are refused before
+//	         anything is read, and an address's lease sends no update (tools_mail_switch.go; QD-1658)
 //
 // The attachment links mail_read names, a fourth segment below a message's, are not served here: the client reads no
 // part's bytes yet, so their URIs match no family and read as not found.
@@ -64,8 +66,8 @@ type mcpMailLeases struct {
 }
 
 // Leases uri's notifications on client's hint once for networkId, each rise of the hint notifying uri until the map
-// ends.
-func (self *mcpMailLeases) lease(resources *McpResources, networkId sidecar.Id, uri string, client McpMailClient) {
+// ends, but for a rise that comes while network's person keeps mail from MCP sessions.
+func (self *mcpMailLeases) lease(resources *McpResources, networkId sidecar.Id, network McpNetwork, uri string, client McpMailClient) {
 	key := mcpEvsLeaseKey{networkId: networkId, uri: uri}
 	taken := func() bool {
 		self.stateLock.Lock()
@@ -92,7 +94,10 @@ func (self *mcpMailLeases) lease(resources *McpResources, networkId sidecar.Id, 
 			next, nextChanged := client.ImapHints()
 			if next != revision {
 				revision = next
-				resources.Notify(uri)
+				// a rise while the switch is off tells no session that mail came
+				if mcpMailSwitchOf(ctx, network) == nil {
+					resources.Notify(uri)
+				}
 			}
 			changed = nextChanged
 		}
@@ -126,6 +131,9 @@ func addMailResources(resources *McpResources, server *McpServer) {
 		Name:        "mail",
 		Description: "The newest messages to one of this network's addresses, as mail_list answers them; outside mail comes back marked untrusted, and reading it taints the run.",
 		Read: func(ctx context.Context, call *McpCall, uri string, variables map[string]string, result *McpResult) (any, error) {
+			if err := mcpMailSwitchCheck(ctx, call); err != nil {
+				return nil, err
+			}
 			client, err := mcpMailClientOf(call)
 			if err != nil {
 				return nil, err
@@ -152,6 +160,9 @@ func addMailResources(resources *McpResources, server *McpServer) {
 			if mail.Identity() == nil || !mail.PolicyInstalled() {
 				return errMcpNoPolicy
 			}
+			if err := mcpMailSwitchOf(ctx, network); err != nil {
+				return err
+			}
 			client, err := mail.McpMail()
 			if err != nil || client == nil {
 				return errMcpMailUnavailable
@@ -170,7 +181,7 @@ func addMailResources(resources *McpResources, server *McpServer) {
 			if !known {
 				return errMcpMailAddressUnknown
 			}
-			leases.lease(resources, networkId, uri, client)
+			leases.lease(resources, networkId, network, uri, client)
 			return nil
 		},
 	})
@@ -179,6 +190,9 @@ func addMailResources(resources *McpResources, server *McpServer) {
 		Name:        "mail_message",
 		Description: "One message as mail_read answers it, which an over-limit mail_read result names; outside mail comes back marked untrusted, and reading it taints the run.",
 		Read: func(ctx context.Context, call *McpCall, uri string, variables map[string]string, result *McpResult) (any, error) {
+			if err := mcpMailSwitchCheck(ctx, call); err != nil {
+				return nil, err
+			}
 			repoId, month, messageId, err := mcpMailMessageVariables(variables)
 			if err != nil {
 				return nil, err
@@ -190,8 +204,14 @@ func addMailResources(resources *McpResources, server *McpServer) {
 			return mcpMailRead(ctx, call, client, month, messageId, &repoId, errMcpResourceNotFound(), result)
 		},
 		Subscribe: func(ctx context.Context, session *McpSession, uri string, variables map[string]string) error {
-			_, _, _, err := mcpMailMessageVariables(variables)
-			return err
+			if _, _, _, err := mcpMailMessageVariables(variables); err != nil {
+				return err
+			}
+			_, network, err := server.sessionNetwork(session, "")
+			if err != nil {
+				return err
+			}
+			return mcpMailSwitchOf(ctx, network)
 		},
 	})
 }

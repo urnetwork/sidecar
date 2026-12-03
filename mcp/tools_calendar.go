@@ -6,11 +6,13 @@
 // (sidecar.CalendarTools), the Harness's own, so the links and their secrets, the transport and its rates, the policy
 // switch and every check are one code path, and the link stays in the daemon (Q-MAILCAL-11):
 //
-//	calendar_list    R, its result untrusted: the session's run tainted, write-ahead and fsynced, before any calendar
-//	                 is read (Q-MAILCAL-6), then the linked calendars (label, provider host, writable, default) and their
-//	                 events as the core gives them to a model, between MCP's markers, never an attendee's address or a
-//	                 link's address, user name or secret (IC-18); past what one result holds (SidecarMcpSettings'
-//	                 ResultByteCount), the latest events are left out and the result says truncated
+//	calendar_list    R, refused before anything is read while the person's mcp_mail switch is off
+//	                 (tools_mail_switch.go; QD-1658); its result untrusted: the session's run tainted, write-ahead and
+//	                 fsynced, before any calendar is read (Q-MAILCAL-6), then the linked calendars (label, provider
+//	                 host, writable, default) and their events as the core gives them to a model, between MCP's
+//	                 markers, never an attendee's address or a link's address, user name or secret (IC-18); past what
+//	                 one result holds (SidecarMcpSettings' ResultByteCount), the latest events are left out and the
+//	                 result says truncated
 //	calendar_add     O, calendar_write: every write is kind 25, decided as a tainted run's whatever the session's run
 //	calendar_update  reads, since an external harness's taint misses what it reads by itself (Q-CONN-14), so the
 //	calendar_delete  core's text limits for a tainted run hold too; up to 20 events a call, one request for the batch,
@@ -452,6 +454,9 @@ func addCalendarTools(catalog *McpCatalog) {
 	}, func(ctx context.Context, call *McpCall, in *mcpCalendarListIn, result *McpResult) (*mcpCalendarListOut, error) {
 		if call == nil {
 			return nil, errMcpNoCall
+		}
+		if err := mcpMailSwitchCheck(ctx, call); err != nil {
+			return nil, err
 		}
 		tools, err := mcpCalendarToolsOf(call)
 		if err != nil {

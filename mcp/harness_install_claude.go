@@ -10,10 +10,6 @@
 //	ask rule   permissions.ask in ~/.claude/settings.json, or .claude/settings.json with --project: mcp__ur__<tool>
 //	           for each outward tool, so the harness prompts before every one and its PermissionRequest is harness
 //	           evidence (D-MCP-9)
-//	deny rule  where the person answered no to the mail and calendar ask (harness_install_mail.go), permissions.deny in
-//	           the same file: mcp__ur__<tool> for mail_list, mail_read and calendar_list, which Claude Code holds every
-//	           call of the tool to; those three rules are ur's, removed again where the answer is yes, and every other
-//	           deny rule is the person's
 //	hooks      hooks in the same file: SessionStart to SessionEnd, the tool events matching every tool, and
 //	           PermissionRequest with Ingest.PermissionHookTimeout, which may wait on a presence prompt
 //	           (plan-MCP-presence-hook-timing); each runs `<ur> hook claude-code`. SessionEnd's 1.5 s is the harness's
@@ -28,11 +24,10 @@
 //
 // The same hooks shape serves Codex's hooks.json (harness_install_codex.go), its events its own and no ask rule.
 //
-// What the seal hashes of a settings file: the ask rules naming ur's server, sorted, ur's mail deny rules, sorted, where
-// the template writes them, and per event each of this ur's hook entries with its group's matcher, sorted by their
-// canonical bytes; another ur's entries, an older path's among them, are not this ur's and count as competing where
-// they can answer for a tool. With a telemetry pair, also env's values of the exporter's variables, so a changed
-// endpoint or token reads as a changed config.
+// What the seal hashes of a settings file: the ask rules naming ur's server, sorted, and per event each of this ur's
+// hook entries with its group's matcher, sorted by their canonical bytes; another ur's entries, an older path's among
+// them, are not this ur's and count as competing where they can answer for a tool. With a telemetry pair, also env's
+// values of the exporter's variables, so a changed endpoint or token reads as a changed config.
 
 package mcp
 
@@ -322,11 +317,7 @@ func (self *harnessHooksFile) hooks(template *harnessTemplate) map[string][]*har
 func (self *harnessHooksFile) document(template *harnessTemplate) any {
 	document := map[string]any{"hooks": self.hooks(template)}
 	if self.askRules {
-		permissions := map[string]any{"ask": self.askRulesOf(template)}
-		if rules := claudeMailDenyRules(template); 0 < len(rules) {
-			permissions["deny"] = rules
-		}
-		document["permissions"] = permissions
+		document["permissions"] = map[string]any{"ask": self.askRulesOf(template)}
 	}
 	if env := self.envOf(template); env != nil {
 		document["env"] = env
@@ -344,16 +335,12 @@ func (self *harnessHooksFile) event(name string) (harnessHookEvent, bool) {
 	return harnessHookEvent{}, false
 }
 
-// The sealed shape: {"ask": [...], "deny": [...], "hooks": {event: [{matcher, hook}, ...]}, "env": {name: value}}, ask
-// only where the file has rules, deny only where the template also leaves the mail tools out, and env only where the
-// template writes the exporter's variables into it.
+// The sealed shape: {"ask": [...], "hooks": {event: [{matcher, hook}, ...]}, "env": {name: value}}, ask only where
+// the file has rules and env only where the template writes the exporter's variables into it.
 func (self *harnessHooksFile) template(template *harnessTemplate) (any, error) {
 	sealed := map[string]any{}
 	if self.askRules {
 		sealed["ask"] = self.askRulesOf(template)
-		if rules := claudeMailDenyRules(template); 0 < len(rules) {
-			sealed["deny"] = rules
-		}
 	}
 	if env := self.envOf(template); env != nil {
 		sealed["env"] = env
@@ -401,9 +388,6 @@ func (self *harnessHooksFile) nextEdit(content []byte, template *harnessTemplate
 	}
 	if self.askRules {
 		if edit, err := self.nextAskEdit(content, root, template); edit != nil || err != nil {
-			return edit, err
-		}
-		if edit, err := self.nextDenyEdit(content, root, template); edit != nil || err != nil {
 			return edit, err
 		}
 	}
@@ -569,11 +553,6 @@ func (self *harnessHooksFile) extract(content []byte, template *harnessTemplate,
 			rules = append(rules, rule)
 		}
 		sealed["ask"] = rules
-		if 0 < len(claudeMailDenyRules(template)) {
-			// ur's mail rules as the file holds them; where the template writes none, a rule the person added narrows,
-			// which no seal holds
-			sealed["deny"] = claudeMailDenyFound(root)
-		}
 	}
 	if want := self.envOf(template); want != nil {
 		// the exporter's variables as the file holds them, every other variable the person's

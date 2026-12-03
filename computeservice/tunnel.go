@@ -24,8 +24,8 @@
 // the tunnel. One tunnel is one connection: it ends when either end closes, after IdleTimeout with no byte either way,
 // at MaxDuration, at the engine's drain, and, for a setup address, at the first recheck that finds its entry gone.
 //
-// What it keeps: the host of an evidence tunnel, one word (enclave_setup) for a setup tunnel, and each tunnel's sizes
-// and times, in metrics alone (compute-5, IC-13); the request's line in the service log is its route, 101 and duration,
+// What it keeps: each tunnel's kind, evidence or setup, never its host (QD-1686; D-OPS-8, I-13), and its sizes and
+// times, in metrics alone (compute-5, IC-13); the request's line in the service log is its route, 101 and duration,
 // with a setup tunnel's enclave id among its rows, never a byte, a byte count or an address. The rate is this broker's
 // memory, as compute-5 keeps the tunnel.
 //
@@ -93,8 +93,13 @@ func (self computeTunnelSystemDialer) Dial(ctx context.Context, address netip.Ad
 	return dialer.DialContext(ctx, "tcp", address.String())
 }
 
-// The host label of a tunnel to an enclave's setup address, one closed word, never the address.
-const computeTunnelSetupLabel = "enclave_setup"
+// The kind of far end a tunnel reaches, the one label its opened, bytes and seconds series carry (QD-1686): a closed
+// set, so no host, address or enclave becomes a label's value (D-OPS-8, I-13), and server's registry, which refuses a
+// label named for a host, takes it.
+const (
+	computeTunnelKindEvidence = "evidence"
+	computeTunnelKindSetup    = "setup"
+)
 
 // Why a tunnel was refused before any byte, the refusals metric's closed set.
 const (
@@ -116,8 +121,7 @@ const (
 // The upgrade's writer took no body.
 var errComputeTunnelUpgradeWrite = errors.New("the tunnel's upgrade writes no body")
 
-// The tunnel's series: labels from closed sets alone, a configured evidence host or enclave_setup, a direction, a
-// refusal's reason.
+// The tunnel's series: labels from closed sets alone, a tunnel's kind, a direction, a refusal's reason.
 type computeTunnelMetrics struct {
 	opened    sidecar.MetricsCounter
 	refused   sidecar.MetricsCounter
@@ -157,10 +161,10 @@ func newComputeTunnel(engine *ComputeEngine) *computeTunnel {
 		evidenceHosts: evidenceHosts,
 		limiter:       newComputeWindowLimiter[sidecar.Id](settings.OpenWindow, settings.OpenMaxCount),
 		metrics: &computeTunnelMetrics{
-			opened:    metrics.Counter("urnetwork_compute_tunnel_opened_total", "evidence tunnels opened, by host", "host"),
+			opened:    metrics.Counter("urnetwork_compute_tunnel_opened_total", "evidence tunnels opened, by kind", "kind"),
 			refused:   metrics.Counter("urnetwork_compute_tunnel_refused_total", "evidence tunnels refused before any byte, by reason", "reason"),
-			byteCount: metrics.Histogram("urnetwork_compute_tunnel_bytes", "bytes one evidence tunnel carried, by host and direction", settings.ByteCountBuckets, "host", "direction"),
-			seconds:   metrics.Histogram("urnetwork_compute_tunnel_seconds", "seconds one evidence tunnel stayed open, by host", settings.SecondsBuckets, "host"),
+			byteCount: metrics.Histogram("urnetwork_compute_tunnel_bytes", "bytes one evidence tunnel carried, by kind and direction", settings.ByteCountBuckets, "kind", "direction"),
+			seconds:   metrics.Histogram("urnetwork_compute_tunnel_seconds", "seconds one evidence tunnel stayed open, by kind", settings.SecondsBuckets, "kind"),
 		},
 	}
 }
@@ -204,7 +208,7 @@ func (self *computeTunnel) serve(request *ComputeRequest) {
 		self.refuse(request, computeTunnelRefusedTarget, NewComputeRefusal(ComputeRefusalInvalid))
 		return
 	}
-	label, setup, refusal := self.allow(request, target)
+	kind, setup, refusal := self.allow(request, target)
 	if refusal != nil {
 		return
 	}
@@ -238,8 +242,8 @@ func (self *computeTunnel) serve(request *ComputeRequest) {
 		far.Close()
 		return
 	}
-	self.metrics.opened.Add(1, label)
-	self.relay(request, socket, far, label, setup)
+	self.metrics.opened.Add(1, kind)
+	self.relay(request, socket, far, kind, setup)
 }
 
 // Answers refusal, counting it by reason.
@@ -248,10 +252,10 @@ func (self *computeTunnel) refuse(request *ComputeRequest, reason string, refusa
 	request.Refuse(refusal)
 }
 
-// Step 3: the far end's label, and a setup address's entry, or the refusal it answered.
+// Step 3: the far end's kind, and a setup address's entry, or the refusal it answered.
 func (self *computeTunnel) allow(request *ComputeRequest, target *sidecar.AttestTunnelTarget) (string, *computeTunnelSetup, *ComputeRefusal) {
 	if self.evidenceHosts[target.String()] {
-		return target.Host, nil, nil
+		return computeTunnelKindEvidence, nil, nil
 	}
 	refused := NewComputeRefusal(ComputeRefusalTunnelRefused)
 	if self.allowlist == nil {
@@ -263,7 +267,7 @@ func (self *computeTunnel) allow(request *ComputeRequest, target *sidecar.Attest
 	switch {
 	case answer == ComputeAuthAllowed && entry != nil:
 		request.NoteRowIds(entry.EnclaveId)
-		return computeTunnelSetupLabel, &computeTunnelSetup{target: target, entry: entry}, nil
+		return computeTunnelKindSetup, &computeTunnelSetup{target: target, entry: entry}, nil
 	case answer == ComputeAuthDenied:
 		self.refuse(request, computeTunnelRefusedHost, refused)
 		return "", nil, refused
@@ -374,8 +378,8 @@ func (self *computeTunnel) upgrade(request *ComputeRequest) (*websocket.Conn, er
 	return socket, nil
 }
 
-// The relay: both directions until one ends, then the other, its sizes and time counted under label.
-func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn, far net.Conn, label string, setup *computeTunnelSetup) {
+// The relay: both directions until one ends, then the other, its sizes and time counted under the tunnel's kind.
+func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn, far net.Conn, kind string, setup *computeTunnelSetup) {
 	clock := self.engine.clock
 	started := clock.Now()
 	ended := make(chan struct{})
@@ -410,9 +414,9 @@ func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn
 		self.watch(request, setup, ended, &activity, end)
 	}()
 	wait.Wait()
-	self.metrics.byteCount.Observe(float64(upByteCount.Load()), label, computeTunnelDirectionUp)
-	self.metrics.byteCount.Observe(float64(downByteCount.Load()), label, computeTunnelDirectionDown)
-	self.metrics.seconds.Observe(clock.Now().Sub(started).Seconds(), label)
+	self.metrics.byteCount.Observe(float64(upByteCount.Load()), kind, computeTunnelDirectionUp)
+	self.metrics.byteCount.Observe(float64(downByteCount.Load()), kind, computeTunnelDirectionDown)
+	self.metrics.seconds.Observe(clock.Now().Sub(started).Seconds(), kind)
 }
 
 // The device to the far end: each binary message's bytes as they came; a text message, one past the bound or the
