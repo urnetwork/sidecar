@@ -498,3 +498,10 @@ rows:
     milestone: M6
     targets:
       - {name: FuzzTlsChargeGrant, package: "."}
+
+  - id: tls-route-table
+    spec: "the tls-signin plan's routes track, owner decision 811 (§13.7): FuzzTlsRouteTable, the tls block's parse and TlsRouteMode total on any document and any request path, refusing without a panic, every table the parse passes well formed, and no path read more open than the plan's own reading, written apart with net/url"
+    owner: TLS-M6-06
+    milestone: M6
+    targets:
+      - {name: FuzzTlsRouteTable, package: ".", reference: testTlsRouteReference}

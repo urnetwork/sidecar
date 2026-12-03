@@ -452,7 +452,8 @@ func testTunnelAwaitTimerAt(t *testing.T, clock *sidecartest.FakeClock, at time.
 
 // The device's own TLS to an evidence host runs inside the tunnel, the host's certificate checked by the device, and every
 // byte arrives unchanged both ways across many messages: TLS's own integrity would refuse one the broker altered. The
-// request's line is its route and 101, the far end dialed once, and the metrics count the host.
+// request's line is its route and 101, the far end dialed once, and the metrics count the tunnel under its kind,
+// evidence, never under its host (QD-1686).
 func TestTunnelRelaysBytesUnchanged(t *testing.T) {
 	world := newTestTunnelWorld(t, nil)
 	tunnel, _ := world.device(world.fixture.token())
@@ -479,11 +480,19 @@ func TestTunnelRelaysBytesUnchanged(t *testing.T) {
 	if len(lines) != 1 || lines[0].Route != ComputeRouteTunnel || lines[0].Status != http.StatusSwitchingProtocols || len(lines[0].RowIds) != 0 {
 		t.Fatalf("the log %+v", lines)
 	}
-	if opened := world.fixture.metrics.Value("urnetwork_compute_tunnel_opened_total", testTunnelEvidenceHost); opened != 1 {
+	if opened := world.fixture.metrics.Value("urnetwork_compute_tunnel_opened_total", computeTunnelKindEvidence); opened != 1 {
 		t.Errorf("opened %v", opened)
 	}
-	if count := world.fixture.metrics.ObservationCount("urnetwork_compute_tunnel_bytes", testTunnelEvidenceHost, computeTunnelDirectionUp); count != 1 {
+	if count := world.fixture.metrics.ObservationCount("urnetwork_compute_tunnel_bytes", computeTunnelKindEvidence, computeTunnelDirectionUp); count != 1 {
 		t.Errorf("%d byte observations up", count)
+	}
+	if count := world.fixture.metrics.ObservationCount("urnetwork_compute_tunnel_seconds", computeTunnelKindEvidence); count != 1 {
+		t.Errorf("%d seconds observations", count)
+	}
+	for _, series := range world.fixture.metrics.Dump() {
+		if strings.Contains(series, testTunnelEvidenceHost) {
+			t.Errorf("a series names the evidence host: %s", series)
+		}
 	}
 }
 
@@ -537,8 +546,9 @@ func TestTunnelRefusesHostOffAllowlist(t *testing.T) {
 	}
 }
 
-// A setup address is relayed while its incarnation is attesting, its enclave named in the request's line; once the
-// incarnation moves on, the next recheck closes the open tunnel and a new one is refused before any dial.
+// A setup address is relayed while its incarnation is attesting, its enclave named in the request's line and the
+// tunnel counted under its kind, setup (QD-1686); once the incarnation moves on, the next recheck closes the open
+// tunnel and a new one is refused before any dial.
 func TestTunnelRefusesSetupAddressAfterAttesting(t *testing.T) {
 	world := newTestTunnelWorld(t, nil)
 	enclaveId := testComputeId("enclave-1")
@@ -575,6 +585,9 @@ func TestTunnelRefusesSetupAddressAfterAttesting(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no line names the enclave: %+v", world.fixture.serviceLog.lines())
+	}
+	if opened := world.fixture.metrics.Value("urnetwork_compute_tunnel_opened_total", computeTunnelKindSetup); opened != 1 {
+		t.Errorf("opened %v setup tunnels", opened)
 	}
 }
 

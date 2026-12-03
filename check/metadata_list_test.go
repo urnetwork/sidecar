@@ -78,6 +78,46 @@ type metadataListAddition struct {
 // INFER-M12-01 and SKILL-M11-01 published, with the sixteenth fold's (v74), and QD-1438's compute-3 and compute-5
 // words, which CARCH-M12-01 published, with the seventeenth fold's (v75). Each entry here waits for the next fold.
 var metadataListAdditions = []metadataListAddition{
+	{
+		// tls-signin-plan-metadata-rows (QD-1504): what sign-in at the TLS edge stores beyond §2.8's api-11 and tls-5 (owner
+		// decisions 811 to 813; the plan's section 7), ahead of the columns tls-signin-issuer and tls-signin-charge-api create
+		// (I-18): api-11's store gains the authorization code's two columns
+		question: "tls-signin-plan-metadata-rows",
+		block:    "auth_code (api_key_id), admin_token_use; Redis {dpop_<client_id>}",
+		list:     "auth_code (api_key_id), admin_token_use, oauth_authorization_code (ur_client_id, charge_grant_seal); Redis {dpop_<client_id>}",
+	},
+	{
+		// api-11's sees: edge logins for accounts and invited audiences, the visitor's network name and signing-in client, and a
+		// code's client and sealed charge grant until its redemption
+		question: "tls-signin-plan-metadata-rows",
+		block:    "edge logins for members audiences (member, network, published origin, time, nonce)",
+		list:     "edge logins for members, accounts and invited audiences (member or visitor user, network, network name and signing-in client, published origin, time, nonce); an authorization code's signing-in client, and for an accept-charge consent its charge grant sealed under a key derived from the code, until the code's redemption",
+	},
+	{
+		// api-11's ttl: the seal until the code's redemption or expiry
+		question: "tls-signin-plan-metadata-rows",
+		block:    "auth codes die with their api_key_id; tokens never stored",
+		list:     "auth codes die with their api_key_id; a code's seal until its redemption or expiry; tokens never stored",
+	},
+	{
+		// tls-5's store gains the remembered sign-ins (tls-signin-plan-remembered-sign-ins, QD-1507)
+		question: "tls-signin-plan-metadata-rows",
+		block:    "store: network_tls_charge_grant; Redis {tcr_<grant_id>}",
+		list:     "store: network_tls_charge_grant, network_tls_sign_in; Redis {tcr_<grant_id>}",
+	},
+	{
+		// tls-5's sees: the remembered sign-ins, this month's bytes per grant (tls-signin-plan-month-bytes, QD-1505), and that the
+		// grant row holds no address (I-13)
+		question: "tls-signin-plan-metadata-rows",
+		block:    "at tlsedge, each grant a front binds (owner decisions 812, 813)",
+		list:     "at tlsedge, each grant a front binds (owner decisions 812, 813); per visitor and published origin a remembered sign-in (network, signing-in client, first and last sign-in, whether it consented to accept_charge); this month's bytes per grant, which tls-3's roll-up adds; the grant row holds no address, the /64 or /32 riding only the signed grant",
+	},
+	{
+		// tls-5's ttl: a remembered sign-in 90 days after its last
+		question: "tls-signin-plan-metadata-rows",
+		block:    "ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry",
+		list:     "ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry; a remembered sign-in 90 days after its last",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.
