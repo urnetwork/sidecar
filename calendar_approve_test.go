@@ -390,6 +390,11 @@ func TestCalendarApproveSourceFromMail(t *testing.T) {
 	if code == nil || strings.Contains(code.Subject+code.Snippet, "482") || !strings.Contains(code.Snippet, "(withheld)") {
 		t.Errorf("a sign-in message: %+v", code)
 	}
+	// nor does the text its card's flags are read from hold its code, since a flag tells whether a title an agent wrote is
+	// in it
+	if code != nil && (strings.Contains(code.Text, "482") || !strings.Contains(code.Text, "Your code is")) {
+		t.Errorf("a sign-in message's text: %q", code.Text)
+	}
 	for _, messageId := range []string{"202612/" + NewId().String(), "not an id", ""} {
 		if source, err := sources.ApprovalCalendarSource(t.Context(), messageId); err == nil {
 			t.Errorf("%q: %+v", messageId, source)
