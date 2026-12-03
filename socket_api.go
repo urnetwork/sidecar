@@ -36,7 +36,7 @@ type SocketRegistrationsArgs struct {
 // one of Name and NameToken names it. The defaults are what a client fills in, since a JSON zero cannot
 // be told from a value left out.
 type SocketRegistration struct {
-	// tls/, smtp/ and ur/ names only (§9.4).
+	// tls/, smtp/ and ur/ names, and evs/store (§9.4).
 	Name string `json:"name"`
 	// Other names: the token path, 16 B a segment.
 	NameToken []byte `json:"name_token"`
@@ -49,8 +49,8 @@ type SocketRegistration struct {
 	Version  int    `json:"version"`
 	// tls/: the ALPN ids served.
 	Alpn []string `json:"alpn"`
-	// tls/: "http" (default; h2, http/1.1 or no ALPN reach §13.7's HTTP front, D-TLS-13) or "raw".
-	// Other names: "".
+	// tls/: "http" (default; h2, http/1.1 or no ALPN reach §13.7's HTTP front, D-TLS-13) or "raw". evs/store: its
+	// mark, SocketStoreAppModeNetwork or SocketStoreAppModeIsland (§9.9). Other names: "".
 	AppMode string `json:"app_mode"`
 	// Default 100, 1-1000: a relative share.
 	Weight int `json:"weight"`
@@ -76,6 +76,10 @@ type SocketRegistration struct {
 	// tls/: the names it holds a pending TLS-ALPN-01 challenge for, each with the claim it holds (17.2.10), which
 	// ValidateListen holds to the account's lock.
 	AcmeNames []*SocketAcmeName `json:"acme_names,omitempty"`
+	// evs/store: the SHA-256 of its store's Signed Genesis, SocketFormatSettings.StoreGenesisByteCount bytes, which
+	// its claim covers beside its mark and the listeners list shows (§9.5, §9.9; owner decision 816's answer 23).
+	// Other names: empty, and absent from the wire.
+	StoreGenesis []byte `json:"store_genesis,omitempty"`
 }
 
 // One name a tls/ listener answers TLS-ALPN-01 for, and the account lock's claim sequence it answers under
@@ -87,6 +91,20 @@ type SocketAcmeName struct {
 
 // RFC 8737's ALPN id, which a TLS-ALPN-01 validation offers alone: an identifier.
 const SocketAlpnAcme = "acme-tls/1"
+
+// §9.9's store socket's marks, an evs/store registration's app_mode: the network store's holder, or an island's
+// (owner decision 816). Identifiers.
+const (
+	SocketStoreAppModeNetwork = "network"
+	SocketStoreAppModeIsland  = "island"
+)
+
+// The protocol and version every evs/store registration carries (§9.9; the storage plan's, storage-plan-wire-numbers):
+// identifiers.
+const (
+	SocketStoreProtocol        = "evs-store"
+	SocketStoreProtocolVersion = 1
+)
 
 // What a registration sorts and pages by (§9.5): an edge name's bytes, or a blinded name's token path.
 // Pages, the client's set and the listing all order by these bytes, and a registration naming both or
@@ -191,7 +209,7 @@ type SocketFailedTicket struct {
 // settings, and Find answers for every protocol, version and ALPN meanwhile, so a mismatch is the
 // dialer's to catch: a claim carries the listener's protocol.
 type SocketFindArgs struct {
-	// tls/, smtp/ and ur/ names only (§9.4).
+	// tls/, smtp/ and ur/ names, and evs/store (§9.4).
 	Name string `json:"name,omitempty"`
 	// Other names: the token path.
 	NameToken []byte `json:"name_token,omitempty"`
@@ -212,6 +230,10 @@ type SocketFindArgs struct {
 	FailedTickets []*SocketFailedTicket `json:"failed_tickets,omitempty"`
 	// urnetwork-edge callers only: the process's K clients, one of which each ticket names (§9.6).
 	ClientIds []*connect.Id `json:"client_ids,omitempty"`
+	// evs/store dials alone: the sidecar_id of the holder the dial names, from the store's verified config, an agent's
+	// auth key bundle or, before admission, the listeners list's entry, so the service picks that listener alone
+	// (§9.6, §9.9; D-SOCK-17).
+	Holder *connect.Id `json:"holder,omitempty"`
 }
 
 // One listener's ticket and what its dialer checks before OPEN (§9.6).
@@ -253,4 +275,50 @@ type SocketListResult struct {
 // GET /socket/keys's answer: the keys tickets verify under, for anyone (§9.8).
 type SocketKeysResult struct {
 	Keys []*SocketTicketKey `json:"keys"`
+}
+
+// POST /socket/listeners (§9.6's listeners list; D-SOCK-21, D-SOCK-22; owner decision 816's answer 23): who listens on
+// one name of the caller's own network now, which a network's own clients alone may ask, on every tier, with no §8
+// grant. It is how a Community device finds its network store's holder and the islands it may pair with on evs/store,
+// and its mail receiver on smtp/25/mx. Exactly one of Name and NameToken names it, as in a Find. These are the route's
+// bodies alone: no route answers them until sockets' listeners list lands (storage-listeners-list).
+type SocketListenersArgs struct {
+	// A plaintext name: tls/, smtp/ or evs/store (§9.4). A <net>: prefix and ur/ names, which name another network,
+	// answer 400.
+	Name string `json:"name,omitempty"`
+	// A blinded name: the token path the caller would dial, so the service learns no name it does not already hold.
+	NameToken []byte `json:"name_token,omitempty"`
+	// The previous page's cursor. Empty: the first page.
+	Cursor string `json:"cursor,omitempty"`
+}
+
+// POST /socket/listeners's answer: a page of every live lease of the name's group in lease-key order, a snapshot true
+// when read. A listing is a hint, never trusted alone: a caller checks each entry's claim against its listener's
+// binding before acting on it (§5.5), and a listener that is offline is never listed.
+type SocketListenersResult struct {
+	Listeners []*SocketListenersEntry `json:"listeners"`
+	// What the next page's cursor takes. Empty: this page is the last.
+	Cursor string `json:"cursor"`
+	// The page as a whole was refused.
+	Error *SocketError `json:"error,omitempty"`
+}
+
+// One live listener of the name (§9.6): its registration's fields but its load, weight, ejection state and certified
+// and ACME names, which only route.
+type SocketListenersEntry struct {
+	ListenerClientId *connect.Id `json:"listener_client_id"`
+	// The lease's sidecar_id, which the service stamped from the listener's own service token.
+	SidecarId *connect.Id `json:"sidecar_id"`
+	ListenId  *connect.Id `json:"listen_id"`
+	Protocol  string      `json:"protocol"`
+	Version   int         `json:"version"`
+	Alpn      []string    `json:"alpn"`
+	// evs/store: its mark, network or island; tls/: http or raw; other names: "".
+	AppMode string `json:"app_mode"`
+	// evs/store: its store Genesis's SHA-256, under the claim. Other names: empty, and absent from the wire.
+	StoreGenesis []byte `json:"store_genesis,omitempty"`
+	Serving      bool   `json:"serving"`
+	Draining     bool   `json:"draining"`
+	// The registration's Signed claim as the listener filed it, the bytes a caller verifies.
+	Claim []byte `json:"claim"`
 }
