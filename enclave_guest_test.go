@@ -736,14 +736,19 @@ func TestEnrollWithAttestedKeys(t *testing.T) {
 		!bytes.Equal(identity.ClientPublicKey, keys.public.GetClientPublicKey()) {
 		t.Fatalf("the identity is not the attested one: %+v", identity)
 	}
-	// the binding api recorded names the client under the attested ClientKey, signed by the attested identity key
-	binding, err := VerifySidecarIdentityBinding(world.api.bindingsBy[testEnclaveAttestedSidecarId])
+	// the binding api recorded names the client under the attested ClientKey, signed by the attested identity key; read
+	// under the fake's lock, since the new generation's push client is sending meanwhile
+	world.api.stateLock.Lock()
+	signedBinding := bytes.Clone(world.api.bindingsBy[testEnclaveAttestedSidecarId])
+	enrollPath, enrollBodyBytes := world.api.paths[0], bytes.Clone(world.api.bodies[0])
+	world.api.stateLock.Unlock()
+	binding, err := VerifySidecarIdentityBinding(signedBinding)
 	if err != nil || binding.SidecarId != testEnclaveAttestedSidecarId || binding.ClientId != identity.ClientId {
 		t.Fatalf("the binding: %+v, %v", binding, err)
 	}
 	enrollBody := map[string]any{}
-	if err := json.Unmarshal(world.api.bodies[0], &enrollBody); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(enrollBodyBytes, &enrollBody); enrollPath != "/network/enroll" || err != nil {
+		t.Fatalf("the first request: %s, %v", enrollPath, err)
 	}
 	if enrollBody["client_public_key"] != base64.StdEncoding.EncodeToString(keys.public.GetClientPublicKey()) &&
 		enrollBody["client_public_key"] != hex.EncodeToString(keys.public.GetClientPublicKey()) {
@@ -755,13 +760,20 @@ func TestEnrollWithAttestedKeys(t *testing.T) {
 		t.Errorf("the first ReaderKey is not the attested one: %v", err)
 	}
 
-	// a second enrollment of the same sidecar refuses before anything is sent
-	sent := len(world.api.requestedPaths())
+	// a second enrollment of the same sidecar refuses before anything is sent. The first's generation runs meanwhile, and
+	// its push client asks for a resync on its own (§6.8), so its /sidecar/sync/ requests come when they come and are not
+	// enrollment's (TestEnrollAttestedRefusalReachesNoSend holds the refusal before the send on the hooks leg)
+	enrollmentPaths := func() []string {
+		return slices.DeleteFunc(world.api.requestedPaths(), func(path string) bool {
+			return strings.HasPrefix(path, "/sidecar/sync/")
+		})
+	}
+	sent := len(enrollmentPaths())
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), AttestedKeys: attested()}); !errors.Is(err, ErrSidecarEnrollAttested) {
 		t.Errorf("a second attested enrollment: %v", err)
 	}
-	if len(world.api.requestedPaths()) != sent {
-		t.Errorf("a refused attested enrollment sent a request")
+	if paths := enrollmentPaths(); len(paths) != sent {
+		t.Errorf("a refused attested enrollment sent %v", paths[sent:])
 	}
 
 	// keys on a keychain that reaches a disk, a --replace, and seeds out of their forms refuse before anything is sent
