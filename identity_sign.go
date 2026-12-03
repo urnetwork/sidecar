@@ -73,6 +73,12 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 		return "evs-path-epoch", true
 	case bridge.SignedType_SIGNED_EVS_IMPORT:
 		return "evs-import", true
+	case bridge.SignedType_SIGNED_EVS_MOVED:
+		// a merged repo's boundary per ref, by a repo admin in the destination (11.13.1's boundary row)
+		return "evs-moved", true
+	case bridge.SignedType_SIGNED_EVS_STORE_MANIFEST:
+		// a store export's manifest, by the exporting device (11.13.1's export)
+		return "store-export", true
 
 	case bridge.SignedType_SIGNED_TLS_KEY_ATTESTATION:
 		return TlsKeyAttestationPurpose, true

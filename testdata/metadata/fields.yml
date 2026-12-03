@@ -244,6 +244,7 @@ sealed_messages:
   WindowDelegation: "C13 seals it into StoredContract, in every mode (§2.8's connect-1, §8.10, §17.9)"
   ShareCert: "rides sealed in a WindowDelegation (§17.9)"
   EvsImport: "a Signed EvsImport rides as bytes in EvsSealedMetadata.signed_import, inside a push's sealed metadata (§11.6, §11.11)"
+  EvsStoreObjectsReply: "a local store's own GET /evs/v1/store/objects, which only a holder's keyless storage service answers, on the person's own device and end to end over evs/store, and no hosted store serves (§11.12's store row, §11.13.1; owner decision 816)"
   AuthKeyBundle: "client-only: a pre-approved auth key's #<bundle>, never sent, logged or passed to MCP, and no request has a field for it (§7.8, D-TEAM-22)"
   TlsLinkToken: "a link audience's token, between a guest and the publishing device's front alone, in a URL and a cookie inside TLS, which tlsedge carries as records it cannot read (QD-134, X1)"
   TlsEdgeLogin: "a members-device login's statement, from a member's app or extension through the visitor's browser to the publishing device's front alone, posted inside TLS, which tlsedge carries as records it cannot read (§13.7, X1)"
@@ -273,6 +274,7 @@ sealed_files:
   protocol/mail.proto: "only MailIngress and MailHint pass through a server, and the rest is sealed under §11 (§15.5, §15.7, §15.8)"
   protocol/record.proto: "each RecordEntry is a sealed file in its writer's stream (§16.8); the roots above are what a gate reads"
   protocol/search.proto: "peer to peer over a Required session, so only sizes show (§11.14, connect-5)"
+  protocol/storage.proto: "what only devices and a holder's keyless storage service read, on the person's own device or cloud account: a local store's status, an export's manifest among the person's own files, a held store's migrate/ record, and §9.9's stream header, end to end over evs/store; no hosted store serves or keeps one (§11.13.1; owner decisions 816, 817)"
 
 fields:
   # protocol/envelope.proto
