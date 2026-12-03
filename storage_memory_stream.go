@@ -18,15 +18,18 @@ import (
 	"time"
 )
 
+// A stream entry's id, <ms>-<seq>, its parts compared as integers (§6.8).
 type storageMemoryStreamId struct {
 	ms  uint64
 	seq uint64
 }
 
+// <ms>-<seq>, as Redis spells it.
 func (self storageMemoryStreamId) String() string {
 	return strconv.FormatUint(self.ms, 10) + "-" + strconv.FormatUint(self.seq, 10)
 }
 
+// Whether this id comes after other.
 func (self storageMemoryStreamId) after(other storageMemoryStreamId) bool {
 	return other.ms < self.ms || (self.ms == other.ms && other.seq < self.seq)
 }
@@ -47,11 +50,13 @@ func parseStorageMemoryStreamId(entryId string) (storageMemoryStreamId, error) {
 	return storageMemoryStreamId{ms: ms, seq: seq}, nil
 }
 
+// One entry of a stream.
 type storageMemoryStreamEntry struct {
 	id          storageMemoryStreamId
 	fieldValues map[string][]byte
 }
 
+// A copy of the entry, as XRANGE answers it.
 func (self *storageMemoryStreamEntry) reply() *RedisStreamEntry {
 	fieldValues := make(map[string][]byte, len(self.fieldValues))
 	for field, value := range self.fieldValues {
@@ -60,17 +65,20 @@ func (self *storageMemoryStreamEntry) reply() *RedisStreamEntry {
 	return &RedisStreamEntry{Id: self.id.String(), FieldValues: fieldValues}
 }
 
+// An entry delivered to a group's consumer and not yet acknowledged.
 type storageMemoryPending struct {
 	id          storageMemoryStreamId
 	consumer    string
 	deliveredAt time.Time
 }
 
+// A consumer group: the last entry it delivered and what waits for an acknowledgement.
 type storageMemoryGroup struct {
 	lastDelivered storageMemoryStreamId
 	pending       []*storageMemoryPending
 }
 
+// A stream: its entries, oldest first, the last id it gave and its groups.
 type storageMemoryStream struct {
 	entries []*storageMemoryStreamEntry
 	lastId  storageMemoryStreamId
@@ -91,6 +99,7 @@ func (self *StorageMemory) pendingByteCount(pending *storageMemoryPending) int64
 	return self.settings.ElementOverheadByteCount + int64(len(pending.consumer))
 }
 
+// The stream at key, nil when absent unless create makes it, and ErrRedisWrongType for a key of another kind.
 func (self *StorageMemory) streamEntryWithLock(key string, create bool) (*storageMemoryEntry, error) {
 	entry, ok := self.entries[key]
 	if ok {
@@ -114,6 +123,7 @@ func checkStorageMemoryCount(count int64) error {
 	return nil
 }
 
+// XADD with MAXLEN ~ maxLength, zero for none, waking a blocked group read.
 func (self *StorageMemory) streamAddWithLock(key string, maxLength int64, fieldValues map[string][]byte) (string, error) {
 	if maxLength < 0 {
 		return "", fmt.Errorf("a stream length of %d", maxLength)
@@ -154,6 +164,7 @@ func (self *StorageMemory) streamAddWithLock(key string, maxLength int64, fieldV
 	return id.String(), nil
 }
 
+// XADD with MAXLEN ~ maxLength, zero for none: the new entry's id.
 func (self *StorageMemory) StreamAdd(ctx context.Context, key string, maxLength int64, fieldValues map[string][]byte) (string, error) {
 	var entryId string
 	err := self.call(ctx, []string{key}, true, func() error {
@@ -167,6 +178,7 @@ func (self *StorageMemory) StreamAdd(ctx context.Context, key string, maxLength 
 	return entryId, nil
 }
 
+// XRANGE of the entries after afterEntryId, from the start when it is empty, at most count.
 func (self *StorageMemory) StreamRange(ctx context.Context, key string, afterEntryId string, count int64) ([]*RedisStreamEntry, error) {
 	if err := checkStorageMemoryCount(count); err != nil {
 		return nil, err
@@ -200,6 +212,7 @@ func (self *StorageMemory) StreamRange(ctx context.Context, key string, afterEnt
 	return entries, nil
 }
 
+// XGROUP CREATE MKSTREAM, for entries from now on; an existing group is no error.
 func (self *StorageMemory) StreamGroupCreate(ctx context.Context, key string, group string) error {
 	return self.call(ctx, []string{key}, true, func() error {
 		entry, err := self.streamEntryWithLock(key, true)
@@ -214,6 +227,7 @@ func (self *StorageMemory) StreamGroupCreate(ctx context.Context, key string, gr
 	})
 }
 
+// The stream and its group, ErrRedisNoGroup when either is absent.
 func (self *StorageMemory) groupWithLock(key string, group string) (*storageMemoryEntry, *storageMemoryGroup, error) {
 	entry, err := self.streamEntryWithLock(key, false)
 	if err != nil {
@@ -252,6 +266,7 @@ func (self *StorageMemory) groupReadWithLock(key string, group string, consumer 
 	return entries, nil
 }
 
+// XREADGROUP of entries no consumer was given, waiting up to block on the clock for one; zero does not wait.
 func (self *StorageMemory) StreamGroupRead(ctx context.Context, key string, group string, consumer string, count int64, block time.Duration) ([]*RedisStreamEntry, error) {
 	if err := checkStorageMemoryCount(count); err != nil {
 		return nil, err
@@ -290,6 +305,7 @@ func (self *StorageMemory) StreamGroupRead(ctx context.Context, key string, grou
 	}
 }
 
+// XACK; a group that is gone has nothing to acknowledge.
 func (self *StorageMemory) StreamGroupAck(ctx context.Context, key string, group string, entryIds []string) error {
 	ids := make([]storageMemoryStreamId, 0, len(entryIds))
 	for _, entryId := range entryIds {
@@ -319,6 +335,8 @@ func (self *StorageMemory) StreamGroupAck(ctx context.Context, key string, group
 	})
 }
 
+// XAUTOCLAIM of entries idle at least minIdle, from cursor, empty at first: the next cursor comes back, and 0-0
+// means the pending list is done.
 func (self *StorageMemory) StreamGroupClaim(ctx context.Context, key string, group string, consumer string, minIdle time.Duration, cursor string, count int64) ([]*RedisStreamEntry, string, error) {
 	if err := checkStorageMemoryCount(count); err != nil {
 		return nil, "", err

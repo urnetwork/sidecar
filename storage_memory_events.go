@@ -18,6 +18,7 @@ import (
 	"sync"
 )
 
+// One callback AddKeyEventCallback added, with its pattern.
 type storageMemoryCallback struct {
 	pattern  string
 	callback RedisKeyEventFunction
@@ -29,6 +30,7 @@ type storageMemoryDelivery struct {
 	callbacks []*storageMemoryCallback
 }
 
+// The memory's one subscriber: its callbacks, and the events queued for them.
 type storageMemorySubscriber struct {
 	ctx        context.Context
 	queueCount int
@@ -81,6 +83,8 @@ func (self *storageMemorySubscriber) stillListening(callback *storageMemoryCallb
 	return slices.Contains(self.callbacks, callback)
 }
 
+// Delivers each queued event, in order, to the callbacks that were listening when it fired and still are, until ctx
+// ends.
 func (self *storageMemorySubscriber) run() {
 	for {
 		var delivery *storageMemoryDelivery
@@ -131,6 +135,8 @@ func redisGlobMatch(pattern string, text string) bool {
 	return text != "" && pattern[0] == text[0] && redisGlobMatch(pattern[1:], text[1:])
 }
 
+// Adds callback for keys matching keyPattern, a family with a * in it, never one key, and returns the call that
+// removes it.
 func (self *StorageMemory) AddKeyEventCallback(keyPattern string, callback RedisKeyEventFunction) (func(), error) {
 	if !strings.Contains(keyPattern, "*") {
 		return nil, fmt.Errorf("pattern %q names one key: watch a family, never one client", keyPattern)

@@ -67,6 +67,8 @@ type StorageSequenceCeiling interface {
 	WriteSequenceCeiling(ceiling uint64) error
 }
 
+// What tunes a StorageMemory: the storage service sets MemoryByteCount from Storage.MemoryByteCount for its host's
+// class (§5.4).
 type StorageMemorySettings struct {
 	// What the memory holds at most, its keys' names and values with KeyOverheadByteCount and ElementOverheadByteCount
 	// for each: Storage.MemoryByteCount (§5.4), 64 MiB on daemon hosts and 4 MiB on app hosts and every js leg, which
@@ -95,6 +97,7 @@ type StorageMemorySettings struct {
 	KeyEventQueueCount int
 }
 
+// A daemon host's values: 64 MiB of soft state, §11.10's 2^20 ceiling step and Redis's stream node.
 func DefaultStorageMemorySettings() *StorageMemorySettings {
 	return &StorageMemorySettings{
 		MemoryByteCount:          64 * 1024 * 1024,
@@ -123,6 +126,7 @@ type StorageMemoryStats struct {
 	SequenceCeiling uint64
 }
 
+// What a key holds.
 type storageMemoryKind int
 
 const (
@@ -143,6 +147,7 @@ const (
 	storageMemoryClassKept
 )
 
+// One key of one kind, with what it costs and where it sits for eviction.
 type storageMemoryEntry struct {
 	key    string
 	kind   storageMemoryKind
@@ -158,6 +163,7 @@ type storageMemoryEntry struct {
 	byteCount int64
 }
 
+// One field of a hash.
 type storageMemoryField struct {
 	value []byte
 	// the field's own ttl, nil for none
@@ -177,26 +183,31 @@ type storageMemoryExpiry struct {
 // The ttls by time, soonest first (container/heap).
 type storageMemoryExpiryHeap []*storageMemoryExpiry
 
+// How many ttls the heap holds.
 func (self storageMemoryExpiryHeap) Len() int {
 	return len(self)
 }
 
+// The sooner ttl first.
 func (self storageMemoryExpiryHeap) Less(i int, j int) bool {
 	return self[i].at.Before(self[j].at)
 }
 
+// Two ttls change places, each keeping its index.
 func (self storageMemoryExpiryHeap) Swap(i int, j int) {
 	self[i], self[j] = self[j], self[i]
 	self[i].index = i
 	self[j].index = j
 }
 
+// Appends a ttl: heap.Push's half.
 func (self *storageMemoryExpiryHeap) Push(value any) {
 	expiry := value.(*storageMemoryExpiry)
 	expiry.index = len(*self)
 	*self = append(*self, expiry)
 }
 
+// Takes the last ttl off: heap.Pop's half.
 func (self *storageMemoryExpiryHeap) Pop() any {
 	old := *self
 	expiry := old[len(old)-1]
@@ -304,6 +315,7 @@ func (self *StorageMemory) Close() {
 	}
 }
 
+// What the memory holds and has done, read at once.
 func (self *StorageMemory) Stats() *StorageMemoryStats {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -405,6 +417,7 @@ func (self *StorageMemory) removeEntryWithLock(entry *storageMemoryEntry) {
 	entry.byteCount = 0
 }
 
+// Counts byteCount more, or fewer when negative, on the key and on the memory.
 func (self *StorageMemory) resizeWithLock(entry *storageMemoryEntry, byteCount int64) {
 	entry.byteCount += byteCount
 	self.byteCount += byteCount
@@ -444,6 +457,7 @@ func (self *StorageMemory) setKeyExpiryWithLock(entry *storageMemoryEntry, at ti
 	entry.expiry = self.setExpiryWithLock(entry, entry.expiry, at, false, "")
 }
 
+// Gives a hash's field a ttl ending at, or none at the zero time.
 func (self *StorageMemory) setFieldExpiryWithLock(entry *storageMemoryEntry, fieldName string, field *storageMemoryField, at time.Time) {
 	field.expiry = self.setExpiryWithLock(entry, field.expiry, at, true, fieldName)
 }
@@ -526,6 +540,8 @@ func (self *StorageMemory) armExpiryTimerWithLock() {
 	})
 }
 
+// The string at key, nil when absent and ErrRedisWrongType for a key of another kind; a key found is the most
+// recently used.
 func (self *StorageMemory) stringEntryWithLock(key string) (*storageMemoryEntry, error) {
 	entry, ok := self.entries[key]
 	if !ok {
@@ -538,6 +554,7 @@ func (self *StorageMemory) stringEntryWithLock(key string) (*storageMemoryEntry,
 	return entry, nil
 }
 
+// The hash at key, found as stringEntryWithLock finds a string.
 func (self *StorageMemory) hashEntryWithLock(key string) (*storageMemoryEntry, error) {
 	entry, ok := self.entries[key]
 	if !ok {
@@ -550,6 +567,7 @@ func (self *StorageMemory) hashEntryWithLock(key string) (*storageMemoryEntry, e
 	return entry, nil
 }
 
+// Refuses a negative ttl, wait or idle time, which host_redis.go calls the caller's bug.
 func checkStorageMemoryTtl(ttl time.Duration) error {
 	if ttl < 0 {
 		return fmt.Errorf("a ttl of %v", ttl)
@@ -631,6 +649,7 @@ func (self *StorageMemory) expireWithLock(key string, ttl time.Duration) bool {
 	return true
 }
 
+// GET: an absent key is no error.
 func (self *StorageMemory) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	var value []byte
 	var found bool
@@ -648,6 +667,7 @@ func (self *StorageMemory) Get(ctx context.Context, key string) ([]byte, bool, e
 	return value, found, nil
 }
 
+// MGET, in keys' order, a nil element for an absent key or one of another kind.
 func (self *StorageMemory) GetMany(ctx context.Context, keys []string) ([][]byte, error) {
 	values := make([][]byte, len(keys))
 	err := self.call(ctx, keys, false, func() error {
@@ -666,6 +686,7 @@ func (self *StorageMemory) GetMany(ctx context.Context, keys []string) ([][]byte
 	return values, nil
 }
 
+// SET, with a ttl, or none at zero, which clears one the key had.
 func (self *StorageMemory) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	if err := checkStorageMemoryTtl(ttl); err != nil {
 		return err
@@ -676,6 +697,7 @@ func (self *StorageMemory) Set(ctx context.Context, key string, value []byte, tt
 	})
 }
 
+// SET NX: a key of any kind counts as present.
 func (self *StorageMemory) SetIfAbsent(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
 	if err := checkStorageMemoryTtl(ttl); err != nil {
 		return false, err
@@ -695,6 +717,7 @@ func (self *StorageMemory) SetIfAbsent(ctx context.Context, key string, value []
 	return set, nil
 }
 
+// Replaces the value while the key holds expected; absent never matches.
 func (self *StorageMemory) CompareAndSet(ctx context.Context, key string, expected []byte, value []byte, ttl time.Duration) (bool, error) {
 	if err := checkStorageMemoryTtl(ttl); err != nil {
 		return false, err
@@ -715,6 +738,7 @@ func (self *StorageMemory) CompareAndSet(ctx context.Context, key string, expect
 	return set, nil
 }
 
+// Deletes the key while it holds expected.
 func (self *StorageMemory) CompareAndDelete(ctx context.Context, key string, expected []byte) (bool, error) {
 	deleted := false
 	err := self.call(ctx, []string{key}, false, func() error {
@@ -731,6 +755,7 @@ func (self *StorageMemory) CompareAndDelete(ctx context.Context, key string, exp
 	return deleted, nil
 }
 
+// INCR with EXPIRE NX of ttl, zero for none, so the first increment sets the key's life.
 func (self *StorageMemory) Increment(ctx context.Context, key string, ttl time.Duration) (int64, error) {
 	if err := checkStorageMemoryTtl(ttl); err != nil {
 		return 0, err
@@ -747,6 +772,7 @@ func (self *StorageMemory) Increment(ctx context.Context, key string, ttl time.D
 	return value, nil
 }
 
+// DEL of keys; absent ones are no error.
 func (self *StorageMemory) Delete(ctx context.Context, keys []string) error {
 	return self.call(ctx, keys, false, func() error {
 		for _, key := range keys {
@@ -756,6 +782,7 @@ func (self *StorageMemory) Delete(ctx context.Context, keys []string) error {
 	})
 }
 
+// PEXPIRE of a positive ttl, zero being an error since it would delete the key. false when the key is absent.
 func (self *StorageMemory) Expire(ctx context.Context, key string, ttl time.Duration) (bool, error) {
 	if ttl <= 0 {
 		return false, fmt.Errorf("an expire of %v would delete the key", ttl)
@@ -799,6 +826,7 @@ func (self *StorageMemory) deleteFieldWithLock(entry *storageMemoryEntry, fieldN
 	self.resizeWithLock(entry, -self.fieldByteCount(fieldName, field.value))
 }
 
+// HSET of at least one field, each field's own ttl cleared.
 func (self *StorageMemory) hashSetWithLock(key string, fieldValues map[string][]byte) error {
 	if len(fieldValues) == 0 {
 		return errors.New("ERR wrong number of arguments for 'hset' command")
@@ -879,6 +907,7 @@ func (self *StorageMemory) hashIncrementWithLock(key string, fieldName string, d
 	return value, nil
 }
 
+// HGET of one field.
 func (self *StorageMemory) HashGet(ctx context.Context, key string, field string) ([]byte, bool, error) {
 	var value []byte
 	var found bool
@@ -898,6 +927,7 @@ func (self *StorageMemory) HashGet(ctx context.Context, key string, field string
 	return value, found, nil
 }
 
+// HGETALL: an absent key is an empty map.
 func (self *StorageMemory) HashGetAll(ctx context.Context, key string) (map[string][]byte, error) {
 	fieldValues := map[string][]byte{}
 	err := self.call(ctx, []string{key}, false, func() error {
@@ -916,18 +946,21 @@ func (self *StorageMemory) HashGetAll(ctx context.Context, key string) (map[stri
 	return fieldValues, nil
 }
 
+// HSET, leaving the hash's other fields and their ttls.
 func (self *StorageMemory) HashSet(ctx context.Context, key string, fieldValues map[string][]byte) error {
 	return self.call(ctx, []string{key}, true, func() error {
 		return self.hashSetWithLock(key, fieldValues)
 	})
 }
 
+// HDEL: absent fields are no error, and a hash losing its last field is deleted, firing the DEL.
 func (self *StorageMemory) HashDelete(ctx context.Context, key string, fields []string) error {
 	return self.call(ctx, []string{key}, false, func() error {
 		return self.hashDeleteWithLock(key, fields)
 	})
 }
 
+// HPEXPIRE of a positive ttl on each field present; an absent field or key is no error.
 func (self *StorageMemory) HashExpire(ctx context.Context, key string, fields []string, ttl time.Duration) error {
 	if ttl <= 0 {
 		return fmt.Errorf("a field ttl of %v", ttl)

@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
 // StorageMemory (§11.13.1's memory row; owner decision 816), past what redissuite holds it to: the push sequence
 // staying above every value sent before across a restart with the clock set back (FS-127's restart clause, "the
 // next hint version exceeds every earlier one"), its durable ceiling written once a step and never below a write that

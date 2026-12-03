@@ -147,14 +147,17 @@ func RedisBulkReply(value []byte) *RedisReply {
 	return &RedisReply{Kind: RedisReplyBulk, Bulk: value}
 }
 
+// An integer reply, exact as an int64.
 func RedisIntegerReply(value int64) *RedisReply {
 	return &RedisReply{Kind: RedisReplyInteger, Integer: value}
 }
 
+// A nil reply: a Lua nil or false, or a command's nil.
 func RedisNilReply() *RedisReply {
 	return &RedisReply{Kind: RedisReplyNil}
 }
 
+// An array reply of replies, in order.
 func RedisArrayReply(replies ...*RedisReply) *RedisReply {
 	return &RedisReply{Kind: RedisReplyArray, Replies: replies}
 }
@@ -226,6 +229,7 @@ func NewRedisTwinCall(store RedisTwinStore, keys []string, args []string) *Redis
 	return &RedisTwinCall{Keys: keys, Args: args, store: store}
 }
 
+// Fails a key the call's KEYS do not name, telling the store, as a script that reaches past its keys fails.
 func (self *RedisTwinCall) check(key string) error {
 	if !slices.Contains(self.Keys, key) {
 		self.store.UndeclaredWithLock(key)
@@ -248,6 +252,7 @@ func (self *RedisTwinCall) Now() time.Time {
 	return self.store.NowWithLock()
 }
 
+// GET: an absent key is no error, and a key of another kind is ErrRedisWrongType.
 func (self *RedisTwinCall) Get(key string) ([]byte, bool, error) {
 	if err := self.check(key); err != nil {
 		return nil, false, err
@@ -255,6 +260,7 @@ func (self *RedisTwinCall) Get(key string) ([]byte, bool, error) {
 	return self.store.GetWithLock(key)
 }
 
+// SET, replacing a key of any kind: a ttl of zero sets none, and a negative one is an error.
 func (self *RedisTwinCall) Set(key string, value []byte, ttl time.Duration) error {
 	if err := self.check(key); err != nil {
 		return err
@@ -265,6 +271,7 @@ func (self *RedisTwinCall) Set(key string, value []byte, ttl time.Duration) erro
 	return self.store.SetWithLock(key, value, ttl)
 }
 
+// INCR with EXPIRE NX of ttl, zero for none, so the first increment sets the key's life.
 func (self *RedisTwinCall) Increment(key string, ttl time.Duration) (int64, error) {
 	if err := self.check(key); err != nil {
 		return 0, err
@@ -283,6 +290,7 @@ func (self *RedisTwinCall) IncrementBy(key string, delta int64) (int64, error) {
 	return self.store.IncrementWithLock(key, delta, 0)
 }
 
+// DEL of one key; an absent one is no error.
 func (self *RedisTwinCall) Delete(key string) error {
 	if err := self.check(key); err != nil {
 		return err
@@ -290,6 +298,7 @@ func (self *RedisTwinCall) Delete(key string) error {
 	return self.store.DeleteWithLock(key)
 }
 
+// PEXPIRE of a positive ttl, zero being an error since it would delete the key. false when the key is absent.
 func (self *RedisTwinCall) Expire(key string, ttl time.Duration) (bool, error) {
 	if err := self.check(key); err != nil {
 		return false, err
@@ -330,6 +339,7 @@ func (self *RedisTwinCall) ExpireTime(key string) (time.Time, bool, error) {
 	return expiresAt, found, nil
 }
 
+// HGET of one field.
 func (self *RedisTwinCall) HashGet(key string, field string) ([]byte, bool, error) {
 	if err := self.check(key); err != nil {
 		return nil, false, err
@@ -345,6 +355,7 @@ func (self *RedisTwinCall) HashGetAll(key string) (map[string][]byte, error) {
 	return self.store.HashGetAllWithLock(key)
 }
 
+// HSET, clearing each field's own ttl.
 func (self *RedisTwinCall) HashSet(key string, fieldValues map[string][]byte) error {
 	if err := self.check(key); err != nil {
 		return err
@@ -352,6 +363,7 @@ func (self *RedisTwinCall) HashSet(key string, fieldValues map[string][]byte) er
 	return self.store.HashSetWithLock(key, fieldValues)
 }
 
+// HDEL; a hash losing its last field is deleted.
 func (self *RedisTwinCall) HashDelete(key string, fields []string) error {
 	if err := self.check(key); err != nil {
 		return err
@@ -359,6 +371,7 @@ func (self *RedisTwinCall) HashDelete(key string, fields []string) error {
 	return self.store.HashDeleteWithLock(key, fields)
 }
 
+// HPEXPIRE of a positive ttl on each field present.
 func (self *RedisTwinCall) HashExpire(key string, fields []string, ttl time.Duration) error {
 	if err := self.check(key); err != nil {
 		return err
@@ -386,6 +399,7 @@ func (self *RedisTwinCall) HashIncrementBy(key string, field string, delta int64
 	return self.store.HashIncrementWithLock(key, field, delta)
 }
 
+// XADD with MAXLEN ~ maxLength, zero for none.
 func (self *RedisTwinCall) StreamAdd(key string, maxLength int64, fieldValues map[string][]byte) (string, error) {
 	if err := self.check(key); err != nil {
 		return "", err

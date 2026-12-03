@@ -50,6 +50,7 @@ func (self *StorageMemory) RegisterScript(name string, twin RedisTwin) error {
 	return nil
 }
 
+// Runs script's twin atomically on its keys' slot, or the memory's own raise for evs_push_sequence_raise.
 func (self *StorageMemory) RunScript(ctx context.Context, script *RedisScript, keys []string, args []string) (*RedisReply, error) {
 	if script.Name == EvsPushSequenceRaiseScriptName {
 		return self.raisePushSequence(ctx, keys, args)
@@ -178,14 +179,17 @@ type storageMemoryTwinStore struct {
 	memory *StorageMemory
 }
 
+// TIME, on the memory's clock.
 func (self *storageMemoryTwinStore) NowWithLock() time.Time {
 	return self.memory.clock.Now()
 }
 
+// Counts the stray key in Stats.
 func (self *storageMemoryTwinStore) UndeclaredWithLock(key string) {
 	self.memory.undeclaredKeyCount += 1
 }
 
+// A copy of the string's value.
 func (self *storageMemoryTwinStore) GetWithLock(key string) ([]byte, bool, error) {
 	entry, err := self.memory.stringEntryWithLock(key)
 	if err != nil || entry == nil {
@@ -194,24 +198,29 @@ func (self *storageMemoryTwinStore) GetWithLock(key string) ([]byte, bool, error
 	return slices.Clone(entry.value), true, nil
 }
 
+// SET on the memory, firing its events.
 func (self *storageMemoryTwinStore) SetWithLock(key string, value []byte, ttl time.Duration) error {
 	self.memory.setWithLock(key, value, ttl)
 	return nil
 }
 
+// INCRBY on the memory, firing its events.
 func (self *storageMemoryTwinStore) IncrementWithLock(key string, delta int64, ttl time.Duration) (int64, error) {
 	return self.memory.incrementWithLock(key, delta, ttl)
 }
 
+// DEL on the memory, firing its event.
 func (self *storageMemoryTwinStore) DeleteWithLock(key string) error {
 	self.memory.deleteWithLock(key)
 	return nil
 }
 
+// PEXPIRE on the memory, firing its event.
 func (self *storageMemoryTwinStore) ExpireWithLock(key string, ttl time.Duration) (bool, error) {
 	return self.memory.expireWithLock(key, ttl), nil
 }
 
+// PEXPIRE NX on the memory, firing its event only when it sets the ttl.
 func (self *storageMemoryTwinStore) ExpireIfNoneWithLock(key string, ttl time.Duration) (bool, error) {
 	entry, ok := self.memory.entries[key]
 	if !ok || entry.expiry != nil {
@@ -220,11 +229,13 @@ func (self *storageMemoryTwinStore) ExpireIfNoneWithLock(key string, ttl time.Du
 	return self.memory.expireWithLock(key, ttl), nil
 }
 
+// Whether the memory holds the key, of any kind.
 func (self *storageMemoryTwinStore) ExistsWithLock(key string) bool {
 	_, ok := self.memory.entries[key]
 	return ok
 }
 
+// The key's ttl's end, the zero time for none.
 func (self *storageMemoryTwinStore) ExpireTimeWithLock(key string) (time.Time, bool) {
 	entry, ok := self.memory.entries[key]
 	if !ok {
@@ -236,6 +247,7 @@ func (self *storageMemoryTwinStore) ExpireTimeWithLock(key string) (time.Time, b
 	return entry.expiry.at, true
 }
 
+// A copy of the field's value.
 func (self *storageMemoryTwinStore) HashGetWithLock(key string, field string) ([]byte, bool, error) {
 	entry, err := self.memory.hashEntryWithLock(key)
 	if err != nil || entry == nil {
@@ -248,6 +260,7 @@ func (self *storageMemoryTwinStore) HashGetWithLock(key string, field string) ([
 	return slices.Clone(value.value), true, nil
 }
 
+// Copies of every field's value.
 func (self *storageMemoryTwinStore) HashGetAllWithLock(key string) (map[string][]byte, error) {
 	entry, err := self.memory.hashEntryWithLock(key)
 	if err != nil {
@@ -262,26 +275,32 @@ func (self *storageMemoryTwinStore) HashGetAllWithLock(key string) (map[string][
 	return fieldValues, nil
 }
 
+// HSET on the memory.
 func (self *storageMemoryTwinStore) HashSetWithLock(key string, fieldValues map[string][]byte) error {
 	return self.memory.hashSetWithLock(key, fieldValues)
 }
 
+// HDEL on the memory.
 func (self *storageMemoryTwinStore) HashDeleteWithLock(key string, fields []string) error {
 	return self.memory.hashDeleteWithLock(key, fields)
 }
 
+// HPEXPIRE on the memory.
 func (self *storageMemoryTwinStore) HashExpireWithLock(key string, fields []string, ttl time.Duration) error {
 	return self.memory.hashExpireWithLock(key, fields, ttl)
 }
 
+// HINCRBY on the memory.
 func (self *storageMemoryTwinStore) HashIncrementWithLock(key string, field string, delta int64) (int64, error) {
 	return self.memory.hashIncrementWithLock(key, field, delta)
 }
 
+// XADD on the memory, waking a blocked group read.
 func (self *storageMemoryTwinStore) StreamAddWithLock(key string, maxLength int64, fieldValues map[string][]byte) (string, error) {
 	return self.memory.streamAddWithLock(key, maxLength, fieldValues)
 }
 
+// A copy of the stream's last entry.
 func (self *storageMemoryTwinStore) StreamLastWithLock(key string) (*RedisStreamEntry, bool, error) {
 	entry, err := self.memory.streamEntryWithLock(key, false)
 	if err != nil || entry == nil || len(entry.stream.entries) == 0 {
