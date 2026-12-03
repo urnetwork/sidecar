@@ -20,7 +20,10 @@
 //	          ur's confirmation and refused to a caller with a harness process among its ancestors (§26.6)
 //	app       listeners.view answers §26.8's List answer and listeners.prompt listeners:publish's request at a moment,
 //	          each as the root's listeners_app.go builds it for a local Sidecar, so a desktop app's remote backend reads
-//	          what a phone's local one does (LSTN-M13-14)
+//	          what a phone's local one does (LSTN-M13-14); listeners.watch is a long poll of that answer by its cursor, the
+//	          digest of its JSON, over a view of the network's lists the daemon holds open while any caller polls, as an
+//	          app's local listener holds one: a change the view is told answers at once, and the answer is read again
+//	          at DaemonWatchWait's end, so a change by time alone reaches the caller too
 //	enclave   on an enclave's daemon the bind takes its agents' container, whose sockets its own view lists for its
 //	          sponsor, and its SSH server (listeners_enclave.go); listeners.map, a Confirm method, runs "map it" on an
 //	          enclave over the sponsor's root session (DaemonListenersArgs.RootSession), refused where none is
@@ -35,6 +38,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,6 +46,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -63,6 +68,7 @@ const (
 	DaemonMethodListenersView       = "listeners.view"
 	DaemonMethodListenersPrompt     = "listeners.prompt"
 	DaemonMethodListenersMap        = "listeners.map"
+	DaemonMethodListenersWatch      = "listeners.watch"
 )
 
 var (
@@ -255,6 +261,20 @@ type DaemonListenersMapReply struct {
 	ExitCode int `json:"exit_code"`
 }
 
+// listeners.watch's params: List's options, and the cursor the last answer gave, "" for the first call, which answers
+// the cursor alone.
+type DaemonListenersWatchParams struct {
+	Network        string `json:"network,omitempty"`
+	IncludeOwnView bool   `json:"include_own_view,omitempty"`
+	Cursor         string `json:"cursor,omitempty"`
+}
+
+// listeners.watch's reply: the cursor of List's answer now, and whether it moved from the caller's.
+type DaemonListenersWatchReply struct {
+	Cursor  string `json:"cursor"`
+	Changed bool   `json:"changed"`
+}
+
 // What the daemon's listeners methods are built over.
 type DaemonListenersArgs struct {
 	// Whether the call's process has a harness among its ancestors, which the person's acts refuse (§26.6). Nil asks the
@@ -270,6 +290,8 @@ type DaemonListenersArgs struct {
 // The daemon's listeners methods.
 type DaemonListeners struct {
 	args *DaemonListenersArgs
+	// the views listeners.watch holds open
+	hub *daemonListenersHub
 }
 
 // The methods over args, nil reading the call's Sidecar alone.
@@ -277,7 +299,7 @@ func NewDaemonListeners(args *DaemonListenersArgs) *DaemonListeners {
 	if args == nil {
 		args = &DaemonListenersArgs{}
 	}
-	return &DaemonListeners{args: args}
+	return &DaemonListeners{args: args, hub: newDaemonListenersHub()}
 }
 
 // Whether call comes from under a harness: the args' answer, else the Sidecar's, and true where neither can tell, the
@@ -322,6 +344,7 @@ func (self *DaemonListeners) Methods() []*DaemonMethod {
 		{Name: DaemonMethodListenersStatus, Network: true, Handler: self.status},
 		{Name: DaemonMethodListenersView, Network: true, Handler: self.view},
 		{Name: DaemonMethodListenersPrompt, Network: true, Handler: self.prompt},
+		{Name: DaemonMethodListenersWatch, Network: true, Handler: self.watch},
 		{Name: DaemonMethodListenersHide, Network: true, Handler: self.hide},
 		{Name: DaemonMethodListenersHideDevice, Network: true, Handler: self.hideDevice},
 		{Name: DaemonMethodListenersLabel, Network: true, Confirm: true, Handler: self.label},
@@ -458,6 +481,214 @@ func (self *DaemonListeners) prompt(ctx context.Context, call *DaemonCall) (any,
 		return nil, err
 	}
 	return &DaemonListenersPromptReply{UiRequest: request}, nil
+}
+
+// listeners.watch: List's answer's cursor, at once where it differs from the caller's or the caller gave none, else once
+// it changes, DaemonWatchWait passes, the caller's session ends or ctx does (the file's app row).
+func (self *DaemonListeners) watch(ctx context.Context, call *DaemonCall) (any, error) {
+	params := &DaemonListenersWatchParams{}
+	if err := decodeDaemonListenersParams(call, params); err != nil {
+		return nil, err
+	}
+	component, err := self.component(call)
+	if err != nil {
+		return nil, err
+	}
+	return self.hub.wait(ctx, component, call.SessionDone, params)
+}
+
+// List's answer's cursor: its JSON's digest with this device's updated left out, which is the answer's own time and so
+// moves by time alone (the viewer's own row); two answers alike otherwise share one.
+func daemonListenersCursorOf(list *ListenersAppList) (string, error) {
+	keyed := *list
+	keyed.Devices = make([]*ListenersAppDevice, 0, len(list.Devices))
+	for _, device := range list.Devices {
+		if device != nil && device.Whose == string(ListenersGroupThisDevice) {
+			copied := *device
+			copied.Updated = ""
+			device = &copied
+		}
+		keyed.Devices = append(keyed.Devices, device)
+	}
+	data, err := json.Marshal(&keyed)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+// The views listeners.watch holds open, one a component while any caller polls (the file's app row), as agents.watch's
+// hub holds its watches. Safe for concurrent use.
+type daemonListenersHub struct {
+	stateLock sync.Mutex
+	watches   map[*ListenersComponent]*daemonListenersHubWatch
+}
+
+// An empty hub.
+func newDaemonListenersHub() *daemonListenersHub {
+	return &daemonListenersHub{watches: map[*ListenersComponent]*daemonListenersHubWatch{}}
+}
+
+// One component's view as the hub holds it open: a channel closed at each change its view is told, the callers polling
+// now, and when the last one left.
+type daemonListenersHubWatch struct {
+	component *ListenersComponent
+	// ends the view, its lease of the network's files with it once no other view is open
+	closeView func()
+
+	stateLock sync.Mutex
+	updated   chan struct{}
+	waiting   int
+	lastUsed  time.Time
+}
+
+// The view's callback: closes the channel the next change closes and arms another. It must not block.
+func (self *daemonListenersHubWatch) changed() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	close(self.updated)
+	self.updated = make(chan struct{})
+}
+
+// The channel the next change closes.
+func (self *daemonListenersHubWatch) next() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.updated
+}
+
+// The watch of component where one is held, counted waiting under the hub's lock, so an idle close, which takes the same
+// lock, never closes a watch a caller holds; nil for none.
+func (self *daemonListenersHub) join(component *ListenersComponent) *daemonListenersHubWatch {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	watch := self.watches[component]
+	if watch != nil {
+		func() {
+			watch.stateLock.Lock()
+			defer watch.stateLock.Unlock()
+			watch.waiting += 1
+		}()
+	}
+	return watch
+}
+
+// The watch of component, counted waiting, its view opened where none is held. The view opens outside every lock,
+// since it takes the lease of the network's files; of two first callers racing, the first kept wins and the other's
+// view closes.
+func (self *daemonListenersHub) watchOf(component *ListenersComponent) (*daemonListenersHubWatch, error) {
+	if watch := self.join(component); watch != nil {
+		return watch, nil
+	}
+	viewer, err := component.Viewer()
+	if err != nil {
+		return nil, err
+	}
+	watch := &daemonListenersHubWatch{component: component, updated: make(chan struct{}), waiting: 1}
+	closeView, err := viewer.Open(watch.changed)
+	if err != nil {
+		return nil, err
+	}
+	watch.closeView = closeView
+	kept := func() *daemonListenersHubWatch {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if held := self.watches[component]; held != nil {
+			func() {
+				held.stateLock.Lock()
+				defer held.stateLock.Unlock()
+				held.waiting += 1
+			}()
+			return held
+		}
+		self.watches[component] = watch
+		return watch
+	}()
+	if kept != watch {
+		closeView()
+	}
+	return kept, nil
+}
+
+// Answers params' poll on component's watch (DaemonListeners.watch), leaving the watch as it answers.
+func (self *daemonListenersHub) wait(ctx context.Context, component *ListenersComponent, sessionDone <-chan struct{},
+	params *DaemonListenersWatchParams) (*DaemonListenersWatchReply, error) {
+	watch, err := self.watchOf(component)
+	if err != nil {
+		return nil, err
+	}
+	defer self.leave(watch)
+	options := &ListenersAppListOptions{IncludeOwnView: params.IncludeOwnView}
+	// the cursor now, and the channel the next change closes, taken before the read so no change between them is lost
+	read := func() (string, <-chan struct{}, error) {
+		updated := watch.next()
+		list, err := component.AppList(ctx, options)
+		if err != nil {
+			return "", nil, err
+		}
+		cursor, err := daemonListenersCursorOf(list)
+		return cursor, updated, err
+	}
+	cursor, updated, err := read()
+	if err != nil {
+		return nil, err
+	}
+	if params.Cursor == "" || cursor != params.Cursor {
+		return &DaemonListenersWatchReply{Cursor: cursor, Changed: params.Cursor != ""}, nil
+	}
+	elapsed := make(chan struct{})
+	stop := component.clock.AfterFunc(component.settings.DaemonWatchWait, func() { close(elapsed) })
+	defer stop()
+	for {
+		select {
+		case <-updated:
+		case <-elapsed:
+			// read again at the wait's end: a change by time alone tells no view
+			cursor, _, err := read()
+			if err != nil {
+				return nil, err
+			}
+			return &DaemonListenersWatchReply{Cursor: cursor, Changed: cursor != params.Cursor}, nil
+		case <-sessionDone:
+			return &DaemonListenersWatchReply{Cursor: params.Cursor}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if cursor, updated, err = read(); err != nil {
+			return nil, err
+		}
+		if cursor != params.Cursor {
+			return &DaemonListenersWatchReply{Cursor: cursor, Changed: true}, nil
+		}
+	}
+}
+
+// One caller left: once none has polled for twice DaemonWatchWait, the watch's view closes.
+func (self *daemonListenersHub) leave(watch *daemonListenersHubWatch) {
+	clock, idle := watch.component.clock, 2*watch.component.settings.DaemonWatchWait
+	func() {
+		watch.stateLock.Lock()
+		defer watch.stateLock.Unlock()
+		watch.waiting -= 1
+		watch.lastUsed = clock.Now()
+	}()
+	clock.AfterFunc(idle, func() {
+		closing := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			watch.stateLock.Lock()
+			defer watch.stateLock.Unlock()
+			if watch.waiting != 0 || clock.Now().Sub(watch.lastUsed) < idle || self.watches[watch.component] != watch {
+				return false
+			}
+			delete(self.watches, watch.component)
+			return true
+		}()
+		if closing {
+			watch.closeView()
+		}
+	})
 }
 
 // listeners.hide: a port out of the list and the hook at once, from any caller.

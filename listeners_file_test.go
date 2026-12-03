@@ -367,6 +367,7 @@ func TestDefaultListenersSettings(t *testing.T) {
 		ViewReadTimeout:               time.Minute,
 		AskTimeout:                    15 * time.Second,
 		MapTimeout:                    11 * time.Minute,
+		DaemonWatchWait:               25 * time.Second,
 		ModelTokenMaxCharCount:        32,
 		ModelDescriptionMaxByteCount:  2048,
 	}

@@ -28,7 +28,8 @@
 //	ask       DumpNow, the live ask's (LSTN-M13-12): a dump at once, then the list as it would publish it and the own
 //	          view; a write follows on the schedule where it changed
 //	view      the component's viewer of the network's lists (Viewer, listeners_view.go) takes the bound host's reach
-//	          function and overlay, and this device's own list from the newest build, its entries before the gate
+//	          function and overlay, and this device's own list from the newest build, its entries before the gate; a
+//	          build that moves what this device's own view shows is told to every open view, as a file written is
 //
 // Nothing of a dump reaches a log but counts (I-13). Safe for concurrent use.
 
@@ -408,6 +409,13 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 			writer:   writer,
 			sink:     host.Sink,
 			onListed: host.OnListed,
+			onViewChanged: func() {
+				// this device's own list moved: every open view is told, off the loop, since a view's listener may read
+				// the list, which waits for the loop
+				if self.viewer != nil {
+					go self.viewer.changed()
+				}
+			},
 			settings: self.settings,
 			clock:    self.clock,
 			log:      self.log,
@@ -511,6 +519,7 @@ func (self *ListenersComponent) build(binding *listenersBinding, now time.Time) 
 	// nothing is written before the gate's inputs, and the hides a daemon reads in discovery's set, are in hand
 	publication.ready = ackRead && listenersLabelsReady(binding.labels)
 	publication.whole = list.File
+	publication.viewKey = listenersViewKeyOf(publication)
 	return publication
 }
 

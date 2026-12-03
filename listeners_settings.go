@@ -129,6 +129,13 @@ type ListenersSettings struct {
 	// its expose's wait for the sponsor's approval within it: 11 min, proposed, past `ur bridge expose`'s own 10 min
 	// wait for a decision, so the expose's own answer comes first. Positive.
 	MapTimeout time.Duration
+	// How long ur daemon's listeners.watch holds a call while List's answer stays as its caller last read it, before it
+	// answers anew (LSTN-M13-14): 25 s, proposed, as agents.watch's (SkillSettings.DaemonWatchWait), under the sdk's
+	// bound of one call. A change a view is told, a file written, a live answer or this device's own list, answers at
+	// once; the answer is read again at the wait's end too, so a change by time alone, a list aging past OfflineAge,
+	// reaches a desktop app's listener within it. The watch's view closes once no caller has polled for twice it.
+	// Positive.
+	DaemonWatchWait time.Duration
 
 	// The agents' tool (§26.9).
 
@@ -176,6 +183,7 @@ func DefaultListenersSettings() *ListenersSettings {
 		ViewReadTimeout: 1 * time.Minute,
 		AskTimeout:      15 * time.Second,
 		MapTimeout:      11 * time.Minute,
+		DaemonWatchWait: 25 * time.Second,
 
 		ModelTokenMaxCharCount:       32,
 		ModelDescriptionMaxByteCount: 2 * 1024,
@@ -208,6 +216,7 @@ func (self *ListenersSettings) validate() error {
 		{name: "ViewReadTimeout", value: self.ViewReadTimeout},
 		{name: "AskTimeout", value: self.AskTimeout},
 		{name: "MapTimeout", value: self.MapTimeout},
+		{name: "DaemonWatchWait", value: self.DaemonWatchWait},
 	}
 	for _, duration := range durations {
 		if duration.value <= 0 {
