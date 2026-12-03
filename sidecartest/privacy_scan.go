@@ -90,8 +90,9 @@ type privacyMatcher struct {
 	mailForwardCodes []*privacyNeedle
 }
 
-// A matcher for needles, leaving out the patterns of withoutForms, which only a mutant sets.
-func newPrivacyMatcher(needles []*privacyNeedle, withoutForms []string) *privacyMatcher {
+// A matcher for needles, leaving out the patterns of withoutForms, which only a mutant sets. A forbidden
+// value under secretMinByteCount is looked for raw alone (PrivacyCaptureSettings.SecretMinByteCount).
+func newPrivacyMatcher(needles []*privacyNeedle, withoutForms []string, secretMinByteCount int) *privacyMatcher {
 	matcher := &privacyMatcher{
 		exact:  newPrivacyPrefilter(),
 		folded: newPrivacyPrefilter(),
@@ -103,7 +104,7 @@ func newPrivacyMatcher(needles []*privacyNeedle, withoutForms []string) *privacy
 			matcher.maxByteCount = max(matcher.maxByteCount, privacyMailCodeFieldBound)
 			continue
 		}
-		for _, pattern := range needlePatterns(needle) {
+		for _, pattern := range needlePatterns(needle, secretMinByteCount) {
 			if slices.Contains(withoutForms, pattern.form) {
 				continue
 			}
