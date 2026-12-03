@@ -1,4 +1,4 @@
-//go:build sidecar_testhooks && !ios_extension && !sidecar_http
+//go:build sidecar_testhooks && !ios_extension && !sidecar_http && !js
 
 // The measured init's keys on the hooks leg (ENC-M14-10): the privacy harness sees each of step 4's keys where it is
 // made, and P is erased before the enrollment it opened the bundle for begins.
