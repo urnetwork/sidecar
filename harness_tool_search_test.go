@@ -189,3 +189,97 @@ func TestHarnessSearchHitOpensInItsRunOnly(t *testing.T) {
 		t.Fatalf("another run's hit: %v", err)
 	}
 }
+
+// A network that reads the person's sign_in_mail switch, as the Sidecar's does (harnessSignInMailNetwork).
+type harnessSignInTestNetwork struct {
+	*harnessTestNetwork
+	signInMail HarnessSignInMail
+}
+
+func (self *harnessSignInTestNetwork) SignInMail(ctx context.Context) HarnessSignInMail {
+	return self.signInMail
+}
+
+// QD-1617 in the Harness, over the search tools themselves: a hit that shows sign-in mail is withheld as mail_list
+// withholds a listing, its code nowhere in the result, unless the network reads the person's sign_in_mail as allow,
+// whatever the run's model; a network that reads no switch withholds; other mail is the same either way.
+func TestHarnessSearchWithholdsSignInMail(t *testing.T) {
+	search := newTestSignInSearch(t, false)
+	notes := map[bool]string{}
+	for _, c := range []struct {
+		reads      bool
+		signInMail HarnessSignInMail
+		whole      bool
+	}{
+		{},
+		{reads: true, signInMail: HarnessSignInMailWithhold},
+		{reads: true, signInMail: HarnessSignInMailAllow, whole: true},
+	} {
+		inner := newHarnessTestNetwork()
+		inner.search = search.tools
+		// the guard admits a mailbox's m/ to a search, as it judges every hit
+		inner.repoKinds[search.repoId] = protocol.RepoKind_REPO_KIND_MAILBOX
+		var network harnessDesignNetwork = inner
+		if c.reads {
+			network = &harnessSignInTestNetwork{harnessTestNetwork: inner, signInMail: c.signInMail}
+		}
+		harnessWorld := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network})
+		run, err := NewHarnessRun(context.Background(), &HarnessRunArgs{RunId: NewId(), AgentId: NewId(), Runs: harnessWorld.runs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		world := &harnessDesignTestWorld{harnessTestWorld: harnessWorld, network: inner, run: run}
+		result, err := world.call(t, HarnessToolSearch, `{"query":"lisbon"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := &SearchToolResult{}
+		harnessDesignTestEnvelope(t, result, out)
+		hits := testSignInHits(out)
+		code, link, note := hits[search.codeKey], hits[search.linkKey], hits[search.noteKey]
+		if len(out.Hits) != 3 || code == nil || link == nil || note == nil {
+			t.Fatalf("switch %q: %s", c.signInMail, result.Text)
+		}
+		withheld := code.Snippet == "a sign-in code from accounts.example (withheld)" && link.Snippet == "a sign-in link from shop.example (withheld)" &&
+			code.Fields["subject"] == "[withheld] is your Example verification code"
+		if withheld == c.whole || search.shows(t, result.Text) != c.whole || run.Tainted() {
+			t.Fatalf("switch %q: %s", c.signInMail, result.Text)
+		}
+		shown, _ := json.Marshal(map[string]any{"snippet": note.Snippet, "fields": note.Fields})
+		notes[c.whole] = string(shown)
+	}
+	if notes[false] != notes[true] {
+		t.Fatalf("other mail differs: %s against %s", notes[false], notes[true])
+	}
+}
+
+// mail_read's withholding is the same for a message a search hit names as for one its id names: a sign-in message
+// opened by its hit is withheld unless the person allows it.
+func TestHarnessMailReadByHitWithholdsSignInMail(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		mail := newTestHarnessMail(t, nil)
+		if allow {
+			mail.tools.signInMail = func(ctx context.Context) HarnessSignInMail { return HarnessSignInMailAllow }
+		}
+		mail.deposit(testMailIngestMessage("482913 is your verification code", "Your verification code is 482913."))
+		run := newTestHarnessMailRun()
+		id := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(context.Background(), run.env, []byte(`{}`)))).Messages[0].Id
+		month, messageId, err := harnessMailParseId(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.env.OpenHit = func(hitId string) (*SearchHitRef, error) {
+			if hitId != "h1" {
+				return nil, errHarnessHitUnknown
+			}
+			return &SearchHitRef{RepoId: mail.mailboxId, Path: MailMessagePath(month, messageId), DocKind: int(IndexDocMail)}, nil
+		}
+		byHit := mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"hit":"h1"}`)))
+		byId := mustHarnessMail(t)(mail.tools.Read(context.Background(), run.env, []byte(`{"id":"`+id+`"}`)))
+		for _, read := range []*HarnessToolResult{byHit, byId} {
+			if strings.Contains(read.Text, "482913") != allow || testHarnessMailRead(t, read).SignIn != string(MailSignInCode) {
+				t.Errorf("allow %v: %s", allow, read.Text)
+			}
+		}
+	}
+}
