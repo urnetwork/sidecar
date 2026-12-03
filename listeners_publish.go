@@ -15,7 +15,8 @@
 //	          a removal (a socket closed, a second socket sharing its port, a hide, a withholding) reaches the sink at
 //	          once, on the wake that built it, before any write, and an addition only once the write that lists it has
 //	          landed, so the hook never opens more than the last file lists (D-LSTN-10); a write that fails keeps its
-//	          additions out. A sink call that fails is tried again HookRetryInterval later
+//	          additions out. A sink call that fails is tried again HookRetryInterval later. A hook that lost its set, a
+//	          rebuilt bridge or a restarted VPN component, takes the set in force whole again at Resend (LSTN-M13-14)
 //	timed     a build names the instant it may change by time alone, a grace's end (ListenersAck.GraceEnd) or the first
 //	          end of a map, forward or tls entry it holds, and the loop builds again then: at an acknowledgment's lapse
 //	          the file goes out withheld at once, every listed port taken from the hook first, and a map's port leaves
@@ -122,6 +123,8 @@ type listenersPublisher struct {
 	urgentWanted  bool
 	rebuildAsked  uint64
 	rebuildTaken  uint64
+	// the sink's hook lost the set in force, so the next pass hands it the set whole again (Resend)
+	resendWanted bool
 	// closed after each build, and replaced
 	rebuilt chan struct{}
 	// a write's result, once it ends
@@ -151,6 +154,8 @@ type listenersPublisher struct {
 	// the last set's generation the sink took
 	generation  uint64
 	hookRetryAt time.Time
+	// a Resend not yet taken by the sink: kept until one of its calls succeeds, retried as any of them is
+	resendOwed bool
 }
 
 // A publisher running at once; its first build is made as it starts.
@@ -192,6 +197,18 @@ func (self *listenersPublisher) Rebuild(urgent bool) uint64 {
 	}()
 	self.wakeUp()
 	return asked
+}
+
+// Asks for the set in force to go to the sink's hook whole again: the hook lost it, a rebuilt bridge or a restarted VPN
+// component, which hold none (ListenersComponent.ResendListed). The loop's next pass hands it over by SetListed under a
+// new generation, retried as any sink call is; an empty set owes the hook nothing.
+func (self *listenersPublisher) Resend() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.resendWanted = true
+	}()
+	self.wakeUp()
 }
 
 // Waits for a build that took request asked, and answers it; an error once ctx ends or the publisher closes.
@@ -297,16 +314,19 @@ func (self *listenersPublisher) run() {
 // One pass: a write's end taken, a build where one is wanted or the gate's instant has come, the hook brought to the
 // set it may hold, and a write started where one is due.
 func (self *listenersPublisher) pass() {
-	var rebuild, urgent bool
+	var rebuild, urgent, resend bool
 	var asked uint64
 	var result *listenersWriteResult
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		rebuild, urgent, asked = self.rebuildWanted, self.urgentWanted, self.rebuildAsked
-		self.rebuildWanted, self.urgentWanted = false, false
+		rebuild, urgent, asked, resend = self.rebuildWanted, self.urgentWanted, self.rebuildAsked, self.resendWanted
+		self.rebuildWanted, self.urgentWanted, self.resendWanted = false, false, false
 		result, self.writeResult = self.writeResult, nil
 	}()
+	if resend {
+		self.resendOwed = true
+	}
 	if result != nil {
 		self.writing = false
 		if result.err == nil {
@@ -493,17 +513,21 @@ func (self *listenersPublisher) target() *ListenersListedSet {
 }
 
 // Brings the hook to the target (the file's hook row): an addition by SetListed, which swaps the whole set and closes
-// what it drops, else a removal by Remove, at once.
+// what it drops, else a removal by Remove, at once. A hook that lost its set (Resend) takes the target whole by SetListed
+// though nothing moved, its ports in force among it, since it holds none of them; one owed an empty target takes what
+// the set in force would remove.
 func (self *listenersPublisher) applyHook(now time.Time) {
 	target := self.target()
 	inForce := self.InForce()
-	if listenersListedSetEqual(inForce, target) {
+	resend := self.resendOwed && 0 < len(target.Entries)
+	if !resend && listenersListedSetEqual(inForce, target) {
+		self.resendOwed = false
 		self.hookRetryAt = time.Time{}
 		return
 	}
-	if sink := self.args.sink; sink != nil && !slices.Equal(inForce.Ports(), target.Ports()) {
+	if sink := self.args.sink; sink != nil && (resend || !slices.Equal(inForce.Ports(), target.Ports())) {
 		var err error
-		if inForce.Adds(target) {
+		if resend || inForce.Adds(target) {
 			// above every generation this device's earlier publishers gave, which the device role holds sets to: the
 			// clock's ms where it has passed the last one, else one more
 			generation := max(self.generation+1, uint64(max(now.UnixMilli(), 0)))
@@ -527,6 +551,7 @@ func (self *listenersPublisher) applyHook(now time.Time) {
 			return
 		}
 	}
+	self.resendOwed = false
 	self.hookRetryAt = time.Time{}
 	func() {
 		self.stateLock.Lock()
