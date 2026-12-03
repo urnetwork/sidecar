@@ -7,18 +7,22 @@
 // before a device verified it (R-ENC-6) and none leaves it after.
 //
 //	launch     B and the per-VM token, from the provider's launch input (EnclaveLaunchSource: a directory the image
-//	           mounts, or a room's environment), and nothing else: any other input the host hands it, an SSH key, a
-//	           boot script, another variable of the init's, refuses the boot before a key exists. The token, a second
-//	           host input, authorizes only the evidence long poll (§14.3; reported). B must parse as its one encoding,
-//	           and where the image knows its own version and payload root hash, name them (EPC-1's first form: the
-//	           image measured at launch is the payload)
+//	           mounts), or, in a room's environment (Cathedral as offered, QD-1703), the token with the enclave's id and
+//	           its broker's url alone, B then taken from the broker's answer to the first post of the evidence route, so
+//	           B's network and device ids never cross the provider's API; and nothing else: any other input the host
+//	           hands it, an SSH key, a boot script, another variable of the init's, refuses the boot before a key
+//	           exists. The token, a second host input, authorizes only the evidence long poll (§14.3; reported). B must
+//	           parse as its one encoding, name the enclave and broker the room's environment named, and where the image
+//	           knows its own version and payload root hash, name them (EPC-1's first form: the image measured at launch
+//	           is the payload)
 //	firewall   ENC-M14-11's table goes in before anything dials or listens, closed (mode none), and the scratch volume
 //	           is formatted under keys made in memory where the image has one; either failing stops the boot
 //	keys       step 4: the identity key, ClientKey seed, X-Wing ReaderKey, SSH host key and the one-use X-Wing key P, each
 //	           a seed from crypto/rand held in memory alone, testHookSecret at each
 //	evidence   step 5: each nonce the long poll brings is answered once with this TEE's own quote or report on
 //	           ur-enclave-v1's report data, SHA-512 over the nonce, SHA-256(B) and H (EnclaveGuestQuoter: configfs-tsm
-//	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), and the five public keys; a nonce of another size,
+//	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), the five public keys, and with a SEV-SNP report the
+//	           host's certificate table, which a VLEK-signed report needs (QD-1627); a nonce of another size,
 //	           all zeros or answered before is refused. A room that has no TEE of its own (Cathedral as offered,
 //	           CO-54) answers with its keys and no evidence (EnclaveGuestUnattested), which only a device's Cathedral
 //	           path accepts (ENC-M14-08)
@@ -48,7 +52,6 @@ import (
 	"crypto/hpke"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -72,16 +75,21 @@ const (
 	// A launch directory's two files.
 	EnclaveLaunchBootstrapFileName = "bootstrap"
 	EnclaveLaunchVmTokenFileName   = "vm_token"
-	// A room's two variables, B in standard base64 with padding; any other variable of this prefix is a host input the
-	// init refuses.
+	// A room's three variables (QD-1703): the per-VM token, the enclave's id in 32 lowercase hex, and its broker's https
+	// url; any other variable of this prefix, B's among them, is a host input the init refuses.
 	EnclaveLaunchVariablePrefix    = "UR_ENCLAVE_"
-	EnclaveLaunchBootstrapVariable = "UR_ENCLAVE_BOOTSTRAP"
 	EnclaveLaunchVmTokenVariable   = "UR_ENCLAVE_VM_TOKEN"
+	EnclaveLaunchEnclaveIdVariable = "UR_ENCLAVE_ID"
+	EnclaveLaunchBrokerUrlVariable = "UR_ENCLAVE_BROKER_URL"
 )
 
 // The evidence route's path under B's broker url (§14.3's POST compute/v1/enclaves/{id}/evidence, the compute host's
 // /v1/...).
 const enclaveGuestEvidenceRoute = "/v1/enclaves/%s/evidence"
+
+// SEV-SNP's provider name as configfs-tsm gives it, which the device path gives too: an identifier of the kernel's. Only
+// a quote of this provider carries a certificate table.
+const enclaveGuestProviderSnp = "sev_guest"
 
 var (
 	// The host handed the init something beside B and the token, or B or the token outside their forms: nothing was
@@ -150,12 +158,15 @@ func DefaultEnclaveGuestSettings() *EnclaveGuestSettings {
 	}
 }
 
-// What the host handed the init.
+// What the host handed the init: B and the token, or the token with the enclave's id and broker's url alone.
 type EnclaveLaunchInput struct {
-	// B's bytes as handed.
+	// B's bytes as handed; empty where B comes from the broker.
 	Bootstrap []byte
 	// The per-VM token as handed.
 	VmToken []byte
+	// Where B comes from the broker (QD-1703): the enclave's id, 16 bytes, and its broker's https url.
+	EnclaveId []byte
+	BrokerUrl string
 	// The names of anything else the host handed beside them, which refuses the boot.
 	Extra []string
 }
@@ -219,9 +230,10 @@ func (self *EnclaveLaunchDirectory) ReadLaunch(ctx context.Context) (*EnclaveLau
 	return input, nil
 }
 
-// A room's environment (a provider that starts a container of URnetwork's image by digest, Cathedral's as offered):
-// EnclaveLaunchBootstrapVariable and EnclaveLaunchVmTokenVariable, and any other variable of EnclaveLaunchVariablePrefix
-// named in Extra. The rest of the environment, PATH and the like, is the image's and read by nothing here.
+// A room's environment (a provider that starts a container of URnetwork's image by digest, Cathedral's as offered,
+// QD-1703): EnclaveLaunchVmTokenVariable, EnclaveLaunchEnclaveIdVariable and EnclaveLaunchBrokerUrlVariable, B then
+// coming from the broker, and any other variable of EnclaveLaunchVariablePrefix named in Extra. The rest of the
+// environment, PATH and the like, is the image's and read by nothing here.
 type EnclaveLaunchEnvironment struct {
 	// os.Environ's form.
 	Environ  []string
@@ -234,15 +246,17 @@ func (self *EnclaveLaunchEnvironment) ReadLaunch(ctx context.Context) (*EnclaveL
 	for _, variable := range self.Environ {
 		name, value, _ := strings.Cut(variable, "=")
 		switch {
-		case name == EnclaveLaunchBootstrapVariable:
-			if base64.StdEncoding.EncodedLen(self.Settings.Formats.BootstrapMaxByteCount) < len(value) {
+		case name == EnclaveLaunchEnclaveIdVariable:
+			enclaveId, err := hex.DecodeString(value)
+			if err != nil || len(enclaveId) != len(Id{}) || hex.EncodeToString(enclaveId) != value {
+				return nil, fmt.Errorf("%w: %s is no enclave id in lowercase hex", ErrEnclaveBootRefused, name)
+			}
+			input.EnclaveId = enclaveId
+		case name == EnclaveLaunchBrokerUrlVariable:
+			if self.Settings.Formats.BrokerUrlMaxByteCount < len(value) {
 				return nil, fmt.Errorf("%w: %s is past its bound", ErrEnclaveBootRefused, name)
 			}
-			bootstrap, err := base64.StdEncoding.Strict().DecodeString(value)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %s is no base64", ErrEnclaveBootRefused, name)
-			}
-			input.Bootstrap = bootstrap
+			input.BrokerUrl = value
 		case name == EnclaveLaunchVmTokenVariable:
 			if self.Settings.VmTokenMaxByteCount < len(value) {
 				return nil, fmt.Errorf("%w: %s is past %d bytes", ErrEnclaveBootRefused, name, self.Settings.VmTokenMaxByteCount)
@@ -269,8 +283,8 @@ type EnclaveGuestQuote struct {
 	// The quote or report as the TEE gave it.
 	Evidence []byte
 	// SEV-SNP's certificate table, the extended report's (configfs-tsm's auxblob), as the host gave it; empty under TDX
-	// and where the host gives none. The evidence answer carries it once its field lands (QD-1627, the answer's owner's);
-	// until then a device refuses a VLEK-signed report at its format.
+	// and where the host gives none. The evidence answer carries it as certificate_table for a SEV-SNP report alone
+	// (QD-1627), which a VLEK-signed report needs.
 	CertificateTable []byte
 }
 
@@ -297,8 +311,16 @@ type EnclaveGuestBroker interface {
 	Exchange(ctx context.Context, post *protocol.EnclaveVmEvidencePost) (*protocol.EnclaveVmEvidencePoll, error)
 }
 
-// The evidence route over HTTP: B's broker url, the enclave's id in the path, the token as its bearer, deterministic
-// protobuf both ways (QD-1246). Its client is the caller's, whose dial carries the transport mark the firewall passes.
+// The enclave and broker the evidence route is for: B's, or where B comes from the broker the room's environment's.
+type EnclaveGuestBrokerTarget struct {
+	BrokerUrl string
+	// 16 bytes.
+	EnclaveId []byte
+}
+
+// The evidence route over HTTP: the target's broker url, the enclave's id in the path, the token as its bearer,
+// deterministic protobuf both ways (QD-1246). Its client is the caller's, whose dial carries the transport mark the
+// firewall passes.
 type EnclaveGuestBrokerHttp struct {
 	endpoint string
 	vmToken  string
@@ -306,16 +328,19 @@ type EnclaveGuestBrokerHttp struct {
 	settings *EnclaveGuestSettings
 }
 
-// The route for bootstrap's enclave under its broker url, refusing a url that is no https base.
-func NewEnclaveGuestBrokerHttp(bootstrap *protocol.EnclaveBootstrap, vmToken []byte, client *http.Client, settings *EnclaveGuestSettings) (*EnclaveGuestBrokerHttp, error) {
-	base, err := url.Parse(bootstrap.GetBrokerUrl())
+// The route for target's enclave under its broker url, refusing a url that is no https base.
+func NewEnclaveGuestBrokerHttp(target *EnclaveGuestBrokerTarget, vmToken []byte, client *http.Client, settings *EnclaveGuestSettings) (*EnclaveGuestBrokerHttp, error) {
+	if target == nil || len(target.EnclaveId) != len(Id{}) {
+		return nil, fmt.Errorf("%w: no enclave to reach", ErrEnclaveBootRefused)
+	}
+	base, err := url.Parse(target.BrokerUrl)
 	if err != nil || base.Scheme != "https" || base.Host == "" {
-		return nil, fmt.Errorf("%w: B's broker url is no https url", ErrEnclaveBootRefused)
+		return nil, fmt.Errorf("%w: the broker url is no https url", ErrEnclaveBootRefused)
 	}
 	if len(vmToken) == 0 || client == nil {
 		return nil, fmt.Errorf("%w: no token or no client", ErrEnclaveBootRefused)
 	}
-	endpoint := strings.TrimSuffix(base.String(), "/") + fmt.Sprintf(enclaveGuestEvidenceRoute, hex.EncodeToString(bootstrap.GetEnclaveId()))
+	endpoint := strings.TrimSuffix(base.String(), "/") + fmt.Sprintf(enclaveGuestEvidenceRoute, hex.EncodeToString(target.EnclaveId))
 	return &EnclaveGuestBrokerHttp{endpoint: endpoint, vmToken: string(vmToken), client: client, settings: settings}, nil
 }
 
@@ -461,8 +486,9 @@ type EnclaveGuestArgs struct {
 	Image  *EnclaveGuestImage
 	Launch EnclaveLaunchSource
 	Quoter EnclaveGuestQuoter
-	// The evidence route for B and the token: NewEnclaveGuestBrokerHttp over the caller's marked client, a test's.
-	Broker func(bootstrap *protocol.EnclaveBootstrap, vmToken []byte) (EnclaveGuestBroker, error)
+	// The evidence route for the target and the token: NewEnclaveGuestBrokerHttp over the caller's marked client, a
+	// test's.
+	Broker func(target *EnclaveGuestBrokerTarget, vmToken []byte) (EnclaveGuestBroker, error)
 	// The host firewall, and the tun its table names; nil refuses the boot, since nothing may dial before it.
 	Firewall     *EnclaveHostFirewall
 	TunInterface string
@@ -539,25 +565,23 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 	if len(input.VmToken) == 0 || self.settings.VmTokenMaxByteCount < len(input.VmToken) {
 		return fmt.Errorf("%w: no per-VM token in its bound", ErrEnclaveBootRefused)
 	}
-	bootstrap, err := ParseEnclaveBootstrap(input.Bootstrap, self.settings.Formats)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrEnclaveBootRefused, err)
-	}
-	if image := self.args.Image; image != nil {
-		switch {
-		case image.Version != "" && image.Version != bootstrap.GetImageVersion():
-			return fmt.Errorf("%w: B names another image version than this one's", ErrEnclaveBootRefused)
-		case 0 < len(image.PayloadRootSha256) && !bytes.Equal(image.PayloadRootSha256, bootstrap.GetPayloadRootSha256()):
-			return fmt.Errorf("%w: B names another payload than the one this image measured", ErrEnclaveBootRefused)
+	var bootstrapBytes []byte
+	var bootstrap *protocol.EnclaveBootstrap
+	var target *EnclaveGuestBrokerTarget
+	switch {
+	case 0 < len(input.Bootstrap) && len(input.EnclaveId) == 0 && input.BrokerUrl == "":
+		// B handed at launch: the route is B's
+		if bootstrap, err = self.takeBootstrap(input.Bootstrap, nil); err != nil {
+			return err
 		}
+		bootstrapBytes = bytes.Clone(input.Bootstrap)
+		target = &EnclaveGuestBrokerTarget{BrokerUrl: bootstrap.GetBrokerUrl(), EnclaveId: bootstrap.GetEnclaveId()}
+	case len(input.Bootstrap) == 0 && len(input.EnclaveId) == len(Id{}) && input.BrokerUrl != "":
+		// B from the broker (QD-1703): the route is the environment's, and B comes once the table is in
+		target = &EnclaveGuestBrokerTarget{BrokerUrl: input.BrokerUrl, EnclaveId: bytes.Clone(input.EnclaveId)}
+	default:
+		return fmt.Errorf("%w: the launch input names neither B nor its enclave and broker alone", ErrEnclaveBootRefused)
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.bootstrapBytes = bytes.Clone(input.Bootstrap)
-		self.bootstrap = bootstrap
-		self.bootstrapSha256 = EnclaveBootstrapSha256(input.Bootstrap)
-	}()
 
 	// nothing dials or listens before the table is in, closed
 	if self.args.Firewall == nil {
@@ -573,6 +597,18 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 		}
 	}
 
+	broker, err := self.args.Broker(target, input.VmToken)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEnclaveBootFailed, err)
+	}
+	// the bundle's wait runs from the first post, B's within it
+	deadline := self.clock.Now().Add(self.settings.BundleWaitTimeout)
+	if bootstrap == nil {
+		if bootstrapBytes, bootstrap, err = self.awaitBootstrap(ctx, broker, target, deadline); err != nil {
+			return err
+		}
+	}
+
 	keys, err := newEnclaveGuestKeys()
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrEnclaveBootFailed, err)
@@ -585,11 +621,7 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 		self.keys = keys
 	}()
 
-	broker, err := self.args.Broker(bootstrap, input.VmToken)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrEnclaveBootFailed, err)
-	}
-	sealed, err := self.answerUntilBundle(ctx, broker)
+	sealed, err := self.answerUntilBundle(ctx, broker, deadline)
 	if err != nil {
 		return err
 	}
@@ -627,7 +659,7 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 		return fmt.Errorf("%w: nothing joins the network after enrollment (ENC-M14-15's enclave mode)", ErrEnclaveBootFailed)
 	}
 	joined := &EnclaveGuestJoined{
-		BootstrapBytes:  bytes.Clone(input.Bootstrap),
+		BootstrapBytes:  bytes.Clone(bootstrapBytes),
 		Bootstrap:       proto.Clone(bootstrap).(*protocol.EnclaveBootstrap),
 		SidecarId:       sidecarId,
 		SshHostKey:      ed25519.NewKeyFromSeed(keys.sshHostSeed),
@@ -642,14 +674,39 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 	return nil
 }
 
-// Step 5's loop: post, take the broker's next, answer each nonce, until the sealed bundle comes, the broker refuses
-// the token, ctx ends or BundleWaitTimeout passes.
-func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveGuestBroker) ([]byte, error) {
-	deadline := self.clock.Now().Add(self.settings.BundleWaitTimeout)
-	post := &protocol.EnclaveVmEvidencePost{}
+// Takes B as read: its one encoding, the enclave and broker the room's environment named where B came from the broker
+// (target, nil where the launch input carried B), and the image's version and payload where the image knows them; kept
+// for Evidence and the bundle's binding.
+func (self *EnclaveGuest) takeBootstrap(bootstrapBytes []byte, target *EnclaveGuestBrokerTarget) (*protocol.EnclaveBootstrap, error) {
+	bootstrap, err := ParseEnclaveBootstrap(bootstrapBytes, self.settings.Formats)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrEnclaveBootRefused, err)
+	}
+	if target != nil && (!bytes.Equal(bootstrap.GetEnclaveId(), target.EnclaveId) || bootstrap.GetBrokerUrl() != target.BrokerUrl) {
+		return nil, fmt.Errorf("%w: B names another enclave or broker than the room's environment", ErrEnclaveBootRefused)
+	}
+	if image := self.args.Image; image != nil {
+		switch {
+		case image.Version != "" && image.Version != bootstrap.GetImageVersion():
+			return nil, fmt.Errorf("%w: B names another image version than this one's", ErrEnclaveBootRefused)
+		case 0 < len(image.PayloadRootSha256) && !bytes.Equal(image.PayloadRootSha256, bootstrap.GetPayloadRootSha256()):
+			return nil, fmt.Errorf("%w: B names another payload than the one this image measured", ErrEnclaveBootRefused)
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.bootstrapBytes = bytes.Clone(bootstrapBytes)
+	self.bootstrap = bootstrap
+	self.bootstrapSha256 = EnclaveBootstrapSha256(bootstrapBytes)
+	return bootstrap, nil
+}
+
+// One exchange of the long poll, post posted again after PollRetryInterval while it fails for a passing cause; the
+// boot's end where ctx ends, the broker refuses the token, or deadline passes, waiting for what it names.
+func (self *EnclaveGuest) exchange(ctx context.Context, broker EnclaveGuestBroker, post *protocol.EnclaveVmEvidencePost, deadline time.Time, waiting string) (*protocol.EnclaveVmEvidencePoll, error) {
 	for {
 		if !self.clock.Now().Before(deadline) {
-			return nil, fmt.Errorf("%w: no bundle within %s", ErrEnclaveBootFailed, self.settings.BundleWaitTimeout)
+			return nil, fmt.Errorf("%w: no %s within %s", ErrEnclaveBootFailed, waiting, self.settings.BundleWaitTimeout)
 		}
 		poll, err := broker.Exchange(ctx, post)
 		switch {
@@ -665,6 +722,40 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 			case <-self.clock.After(self.settings.PollRetryInterval):
 			}
 			continue
+		}
+		return poll, nil
+	}
+}
+
+// B from the broker (QD-1703): empty posts until an answer carries B, which takeBootstrap holds to target. A nonce or a
+// bundle before B goes unanswered, since no key exists yet, and the device that put it times out.
+func (self *EnclaveGuest) awaitBootstrap(ctx context.Context, broker EnclaveGuestBroker, target *EnclaveGuestBrokerTarget, deadline time.Time) ([]byte, *protocol.EnclaveBootstrap, error) {
+	for {
+		poll, err := self.exchange(ctx, broker, &protocol.EnclaveVmEvidencePost{}, deadline, "B")
+		if err != nil {
+			return nil, nil, err
+		}
+		if bootstrapBytes := poll.GetBootstrap(); 0 < len(bootstrapBytes) {
+			bootstrap, err := self.takeBootstrap(bootstrapBytes, target)
+			if err != nil {
+				return nil, nil, err
+			}
+			return bytes.Clone(bootstrapBytes), bootstrap, nil
+		}
+		if 0 < len(poll.GetNonce()) || 0 < len(poll.GetSealedBundle()) {
+			self.log.Warningf("[enclave]the broker sent a nonce or a bundle before B, which goes unanswered")
+		}
+	}
+}
+
+// Step 5's loop: post, take the broker's next, answer each nonce, until the sealed bundle comes, the broker refuses
+// the token, ctx ends or deadline passes. A B an answer carries now is ignored: the boot holds its own.
+func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveGuestBroker, deadline time.Time) ([]byte, error) {
+	post := &protocol.EnclaveVmEvidencePost{}
+	for {
+		poll, err := self.exchange(ctx, broker, post, deadline, "bundle")
+		if err != nil {
+			return nil, err
 		}
 		if sealed := poll.GetSealedBundle(); 0 < len(sealed) {
 			return sealed, nil
@@ -730,7 +821,16 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 	if self.settings.Formats.EvidenceMaxByteCount < len(quote.Evidence) {
 		return nil, fmt.Errorf("%w: evidence of %d bytes", ErrEnclaveGuestQuote, len(quote.Evidence))
 	}
-	return &protocol.EnclaveEvidenceAnswer{Evidence: bytes.Clone(quote.Evidence), Keys: public}, nil
+	answer := &protocol.EnclaveEvidenceAnswer{Evidence: bytes.Clone(quote.Evidence), Keys: public}
+	// the host's certificate table rides with a SEV-SNP report alone, as the host gave it (QD-1627); a TDX quote carries
+	// none, whatever an interface handed beside it
+	if quote.Provider == enclaveGuestProviderSnp && 0 < len(quote.CertificateTable) {
+		if self.settings.Formats.EvidenceMaxByteCount < len(quote.CertificateTable) {
+			return nil, fmt.Errorf("%w: a certificate table of %d bytes", ErrEnclaveGuestQuote, len(quote.CertificateTable))
+		}
+		answer.CertificateTable = bytes.Clone(quote.CertificateTable)
+	}
+	return answer, nil
 }
 
 // Step 8's opening: the bundle under B's binding with P, then P erased whatever came of it, before anything else is

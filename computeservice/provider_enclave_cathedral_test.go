@@ -1,8 +1,10 @@
 package computeservice
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -43,6 +45,8 @@ type testCathedralRequest struct {
 	authorization  string
 	idempotencyKey string
 	body           map[string]any
+	// the body's bytes as sent
+	raw []byte
 }
 
 func newTestCathedralApi() *testCathedralApi {
@@ -52,7 +56,7 @@ func newTestCathedralApi() *testCathedralApi {
 func (self *testCathedralApi) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	data, _ := io.ReadAll(request.Body)
 	seen := &testCathedralRequest{method: request.Method, path: request.URL.Path, authorization: request.Header.Get("Authorization"),
-		idempotencyKey: request.Header.Get("Idempotency-Key")}
+		idempotencyKey: request.Header.Get("Idempotency-Key"), raw: data}
 	if 0 < len(data) {
 		json.Unmarshal(data, &seen.body)
 	}
@@ -186,10 +190,27 @@ func TestCathedralCreateInternetEgress(t *testing.T) {
 	if body["max_spend_usd"] != 28.8 {
 		t.Errorf("the spend cap: %v", body["max_spend_usd"])
 	}
+	// the room's launch input is the token, the enclave's id and B's broker alone; B, and its network and device ids,
+	// never cross Cathedral's API (QD-1703)
 	envVars, _ := body["env_vars"].(map[string]any)
-	if len(envVars) != 2 || envVars[sidecar.EnclaveLaunchBootstrapVariable] != base64.StdEncoding.EncodeToString(spec.Bootstrap) ||
-		envVars[sidecar.EnclaveLaunchVmTokenVariable] != "vm-token-synthetic" {
+	if len(envVars) != 3 || envVars[sidecar.EnclaveLaunchVmTokenVariable] != "vm-token-synthetic" ||
+		envVars[sidecar.EnclaveLaunchEnclaveIdVariable] != hex.EncodeToString(enclaveId.Bytes()) ||
+		envVars[sidecar.EnclaveLaunchBrokerUrlVariable] != "https://compute.example" {
 		t.Errorf("the launch input: %v", envVars)
+	}
+	bootstrap, err := sidecar.ParseEnclaveBootstrap(spec.Bootstrap, sidecar.DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range [][]byte{bootstrap.GetNetworkId(), bootstrap.GetSidecarId()} {
+		for _, form := range []string{hex.EncodeToString(id), base64.StdEncoding.EncodeToString(id), base64.RawURLEncoding.EncodeToString(id)} {
+			if bytes.Contains(request.raw, []byte(form)) {
+				t.Errorf("the create carries B's id %s", form)
+			}
+		}
+	}
+	if bytes.Contains(request.raw, []byte(base64.StdEncoding.EncodeToString(spec.Bootstrap))) {
+		t.Error("the create carries B")
 	}
 	if len(body) != 12 {
 		t.Errorf("the create carries %d fields, the documented 12 alone: %v", len(body), body)
@@ -225,6 +246,12 @@ func TestCathedralRefusesOtherEgressModes(t *testing.T) {
 	spec.SetupSshPublicKey = []byte("ssh-ed25519 AAAAsynthetic")
 	if _, err := provider.CreateVm(context.Background(), spec); !errors.Is(err, ErrCathedralRefused) || len(api.seen()) != 0 {
 		t.Errorf("setup over SSH: %v", err)
+	}
+	// the room's environment names B's own enclave, which its init holds the B it fetches to (QD-1703)
+	spec = testCathedralSpec(t, sidecar.NewEnclaveId(), 1, "cpu-2")
+	spec.EnclaveId = sidecar.NewEnclaveId()
+	if _, err := provider.CreateVm(context.Background(), spec); !errors.Is(err, ErrCathedralRefused) || len(api.seen()) != 0 {
+		t.Errorf("a B of another enclave: %v", err)
 	}
 }
 

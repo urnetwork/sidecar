@@ -24,12 +24,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// SEV-SNP's provider name as configfs-tsm gives it, which the device path gives too, and the VMPL the report is asked at:
-// 0, the only one §5.3 passes. Identifiers of the kernel's and the ABI's.
-const (
-	enclaveGuestProviderSnp = "sev_guest"
-	enclaveGuestSnpVmpl     = 0
-)
+// The VMPL the report is asked at: 0, the only one §5.3 passes. An identifier of the ABI's. The device path's provider
+// name is enclave_guest.go's enclaveGuestProviderSnp, configfs-tsm's for SEV-SNP.
+const enclaveGuestSnpVmpl = 0
 
 // Gives the guest this leg's quoter.
 func init() {

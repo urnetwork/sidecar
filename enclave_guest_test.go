@@ -115,6 +115,11 @@ type testEnclaveGuestDevice struct {
 	sealed func(sealed []byte) []byte
 	// the broker refuses the token at this post, 0 for never
 	refuseAt int
+	// a room's broker (QD-1703): the first empty post is answered with this B, none where nil, after a nonce where
+	// nonceBeforeBootstrap, which no guest can answer yet
+	serveBootstrap       []byte
+	nonceBeforeBootstrap bool
+	bootstrapServed      bool
 }
 
 func newTestEnclaveGuestDevice(t *testing.T, bootstrapBytes []byte) *testEnclaveGuestDevice {
@@ -139,6 +144,14 @@ func (self *testEnclaveGuestDevice) Exchange(ctx context.Context, post *protocol
 		return nil, ErrEnclaveGuestBrokerRefused
 	}
 	if len(post.GetAnswer()) == 0 {
+		if self.serveBootstrap != nil && !self.bootstrapServed {
+			if self.nonceBeforeBootstrap {
+				self.nonceBeforeBootstrap = false
+				return &protocol.EnclaveVmEvidencePoll{Nonce: bytes.Repeat([]byte{0x6b}, len(self.nonce))}, nil
+			}
+			self.bootstrapServed = true
+			return &protocol.EnclaveVmEvidencePoll{Bootstrap: self.serveBootstrap}, nil
+		}
 		return &protocol.EnclaveVmEvidencePoll{Nonce: self.nonce}, nil
 	}
 	if !bytes.Equal(post.GetNonce(), self.nonce) {
@@ -195,7 +208,7 @@ func newTestEnclaveGuestWorld(t *testing.T, launch EnclaveLaunchSource, bootstra
 		Image:  image,
 		Launch: launch,
 		Quoter: world.quoter,
-		Broker: func(bootstrap *protocol.EnclaveBootstrap, vmToken []byte) (EnclaveGuestBroker, error) {
+		Broker: func(target *EnclaveGuestBrokerTarget, vmToken []byte) (EnclaveGuestBroker, error) {
 			if string(vmToken) != "vm-token-synthetic" {
 				t.Errorf("the broker got the token %q", vmToken)
 			}
@@ -317,12 +330,21 @@ func hpkeXWingPublicKeyOfSeed(seed []byte) ([]byte, error) {
 }
 
 // Anything the host hands beside B and the token refuses the boot before the firewall, the scratch volume or a key:
-// an SSH key or a boot script in the launch directory, a variable of the init's in a room's environment, a directory in
-// the launch directory, no token at all (§11.5's init reads nothing from the host but B; Q-ENC-7's dangers).
+// an SSH key or a boot script in the launch directory, a variable of the init's in a room's environment, B there beside
+// the room's own three (QD-1703), a room's enclave id out of its form or no broker url, a directory in the launch
+// directory, no token at all (§11.5's init reads nothing from the host but B; Q-ENC-7's dangers).
 func TestEnclaveBootRefusesHostInput(t *testing.T) {
-	bootstrapBytes, _ := testEnclaveGuestBootstrap(t)
+	bootstrapBytes, bootstrap := testEnclaveGuestBootstrap(t)
 	settings := DefaultEnclaveGuestSettings()
 	encoded := base64.StdEncoding.EncodeToString(bootstrapBytes)
+	// a room's three variables, for B's enclave and broker
+	roomEnviron := func() []string {
+		return []string{
+			EnclaveLaunchVmTokenVariable + "=vm-token-synthetic",
+			EnclaveLaunchEnclaveIdVariable + "=" + hex.EncodeToString(bootstrap.GetEnclaveId()),
+			EnclaveLaunchBrokerUrlVariable + "=" + bootstrap.GetBrokerUrl(),
+		}
+	}
 	noToken := t.TempDir()
 	if err := os.WriteFile(filepath.Join(noToken, EnclaveLaunchBootstrapFileName), bootstrapBytes, 0o600); err != nil {
 		t.Fatal(err)
@@ -341,12 +363,19 @@ func TestEnclaveBootRefusesHostInput(t *testing.T) {
 		"a directory":  &EnclaveLaunchDirectory{Path: withDirectory, Settings: settings},
 		"no token":     &EnclaveLaunchDirectory{Path: noToken, Settings: settings},
 		"no directory": &EnclaveLaunchDirectory{Path: filepath.Join(t.TempDir(), "absent"), Settings: settings},
-		"a variable of the init's": &EnclaveLaunchEnvironment{Settings: settings, Environ: []string{
-			EnclaveLaunchBootstrapVariable + "=" + encoded, EnclaveLaunchVmTokenVariable + "=vm-token-synthetic",
-			EnclaveLaunchVariablePrefix + "SSH_KEY=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETIC",
+		"a variable of the init's": &EnclaveLaunchEnvironment{Settings: settings, Environ: append(roomEnviron(),
+			EnclaveLaunchVariablePrefix+"SSH_KEY=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETIC",
+		)},
+		"B beside the room's variables": &EnclaveLaunchEnvironment{Settings: settings, Environ: append(roomEnviron(),
+			EnclaveLaunchVariablePrefix+"BOOTSTRAP="+encoded,
+		)},
+		"an enclave id not in lowercase hex": &EnclaveLaunchEnvironment{Settings: settings, Environ: []string{
+			EnclaveLaunchVmTokenVariable + "=vm-token-synthetic", EnclaveLaunchBrokerUrlVariable + "=" + bootstrap.GetBrokerUrl(),
+			EnclaveLaunchEnclaveIdVariable + "=" + strings.ToUpper(hex.EncodeToString(bootstrap.GetEnclaveId())),
 		}},
-		"B that is no base64": &EnclaveLaunchEnvironment{Settings: settings, Environ: []string{
-			EnclaveLaunchBootstrapVariable + "=not base64!", EnclaveLaunchVmTokenVariable + "=vm-token-synthetic",
+		"no broker url": &EnclaveLaunchEnvironment{Settings: settings, Environ: []string{
+			EnclaveLaunchVmTokenVariable + "=vm-token-synthetic",
+			EnclaveLaunchEnclaveIdVariable + "=" + hex.EncodeToString(bootstrap.GetEnclaveId()),
 		}},
 	} {
 		world := newTestEnclaveGuestWorld(t, launch, bootstrapBytes, nil)
@@ -358,13 +387,62 @@ func TestEnclaveBootRefusesHostInput(t *testing.T) {
 			t.Errorf("%s: the boot went past its launch input", name)
 		}
 	}
-	// a room's environment holding only its two variables, beside the image's own, boots
-	room := &EnclaveLaunchEnvironment{Settings: settings, Environ: []string{
-		"PATH=/usr/bin:/bin", EnclaveLaunchBootstrapVariable + "=" + encoded, EnclaveLaunchVmTokenVariable + "=vm-token-synthetic",
-	}}
+	// a room's environment holding only its three variables, beside the image's own, boots on the B its broker serves
+	room := &EnclaveLaunchEnvironment{Settings: settings, Environ: append([]string{"PATH=/usr/bin:/bin"}, roomEnviron()...)}
 	world := newTestEnclaveGuestWorld(t, room, bootstrapBytes, nil)
+	world.device.serveBootstrap = bootstrapBytes
 	if err := world.guest.Boot(context.Background()); err != nil {
 		t.Errorf("a room's environment: %v", err)
+	}
+}
+
+// A room launched with its per-VM token, enclave id and broker url alone takes B from the broker's answer to its first
+// post (QD-1703): no key exists until B came, a nonce the broker puts before B goes unanswered, the join holds the B
+// served, and a B naming another enclave or broker than the room's environment refuses the boot before any key.
+func TestEnclaveBootTakesBFromBroker(t *testing.T) {
+	bootstrapBytes, bootstrap := testEnclaveGuestBootstrap(t)
+	settings := DefaultEnclaveGuestSettings()
+	room := func(brokerUrl string) *EnclaveLaunchEnvironment {
+		return &EnclaveLaunchEnvironment{Settings: settings, Environ: []string{
+			EnclaveLaunchVmTokenVariable + "=vm-token-synthetic",
+			EnclaveLaunchEnclaveIdVariable + "=" + hex.EncodeToString(bootstrap.GetEnclaveId()),
+			EnclaveLaunchBrokerUrlVariable + "=" + brokerUrl,
+		}}
+	}
+
+	world := newTestEnclaveGuestWorld(t, room(bootstrap.GetBrokerUrl()), bootstrapBytes, nil)
+	world.device.serveBootstrap = bootstrapBytes
+	world.device.nonceBeforeBootstrap = true
+	if err := world.guest.Boot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if world.joined == nil || !bytes.Equal(world.joined.BootstrapBytes, bootstrapBytes) {
+		t.Errorf("the join's B is not the one the broker served")
+	}
+	// the nonce put before B went unanswered: the one quote is for the device's nonce, which follows the keys
+	if asked := world.quoter.asked(); len(asked) != 1 {
+		t.Errorf("the quoter was asked %d times", len(asked))
+	}
+	if posts := world.device.posts; len(posts) < 4 || 0 < len(posts[0].GetAnswer()) || 0 < len(posts[1].GetAnswer()) {
+		t.Errorf("the posts before B carried answers, or the boot posted %d times", len(posts))
+	}
+
+	otherBytes, _ := testEnclaveGuestBootstrap(t)
+	for name, served := range map[string]struct {
+		brokerUrl string
+		bootstrap []byte
+	}{
+		"another enclave's B": {brokerUrl: bootstrap.GetBrokerUrl(), bootstrap: otherBytes},
+		"another broker":      {brokerUrl: "https://compute.example.net", bootstrap: bootstrapBytes},
+	} {
+		world := newTestEnclaveGuestWorld(t, room(served.brokerUrl), bootstrapBytes, nil)
+		world.device.serveBootstrap = served.bootstrap
+		if err := world.guest.Boot(context.Background()); !errors.Is(err, ErrEnclaveBootRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if len(world.quoter.asked()) != 0 || world.credential != nil {
+			t.Errorf("%s: the boot went past B", name)
+		}
 	}
 }
 
@@ -494,7 +572,7 @@ func TestEnclaveBootBundleAndBrokerFailures(t *testing.T) {
 	// no firewall, no boot: nothing may dial before its table is in
 	guest, err := NewEnclaveGuest(&EnclaveGuestArgs{
 		Launch: launch(), Quoter: &testEnclaveGuestQuoter{},
-		Broker: func(*protocol.EnclaveBootstrap, []byte) (EnclaveGuestBroker, error) {
+		Broker: func(*EnclaveGuestBrokerTarget, []byte) (EnclaveGuestBroker, error) {
 			t.Error("the broker was reached without a firewall")
 			return nil, errors.New("unreachable")
 		},
@@ -520,13 +598,21 @@ type testEnclaveConfigfs struct {
 	EnclaveGuestConfigfsDirectory
 	// a second writer's inblob, written after ours, as a racing process's would be
 	race bool
+	// the provider the entry names, tdx_guest where empty
+	provider string
+	// the auxblob the kernel gives once the inblob is written, none where nil
+	auxblob []byte
 }
 
 func (self *testEnclaveConfigfs) Mkdir(name string) error {
 	if err := self.EnclaveGuestConfigfsDirectory.Mkdir(name); err != nil {
 		return err
 	}
-	for attribute, content := range map[string]string{enclaveTsmInblob: "", enclaveTsmGeneration: "0\n", enclaveTsmProvider: "tdx_guest\n"} {
+	provider := self.provider
+	if provider == "" {
+		provider = "tdx_guest"
+	}
+	for attribute, content := range map[string]string{enclaveTsmInblob: "", enclaveTsmGeneration: "0\n", enclaveTsmProvider: provider + "\n"} {
 		if err := os.WriteFile(filepath.Join(self.Path, name, attribute), []byte(content), 0o600); err != nil {
 			return err
 		}
@@ -545,6 +631,9 @@ func (self *testEnclaveConfigfs) WriteAttribute(name string, attribute string, d
 	writes := map[string][]byte{
 		enclaveTsmOutblob:    append([]byte("synthetic-td-quote:"), data...),
 		enclaveTsmGeneration: []byte(strconv.Itoa(generation) + "\n"),
+	}
+	if self.auxblob != nil {
+		writes[enclaveTsmAuxblob] = self.auxblob
 	}
 	for written, content := range writes {
 		if err := os.WriteFile(filepath.Join(self.Path, name, written), content, 0o600); err != nil {
@@ -570,7 +659,7 @@ func TestEnclaveGuestQuoteReportData(t *testing.T) {
 	guest, err := NewEnclaveGuest(&EnclaveGuestArgs{
 		Launch: &EnclaveLaunchDirectory{Path: directory, Settings: settings},
 		Quoter: quoter,
-		Broker: func(*protocol.EnclaveBootstrap, []byte) (EnclaveGuestBroker, error) {
+		Broker: func(*EnclaveGuestBrokerTarget, []byte) (EnclaveGuestBroker, error) {
 			return stall, nil
 		},
 		Firewall:     NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{System: &testEnclaveFirewallSystem{}}),
@@ -621,6 +710,121 @@ func TestEnclaveGuestQuoteReportData(t *testing.T) {
 	}
 }
 
+// A quoter answering what a test sets: its provider, a synthetic quote over the report data, and a certificate table.
+type testEnclaveGuestTableQuoter struct {
+	stateLock        sync.Mutex
+	provider         string
+	certificateTable []byte
+}
+
+func (self *testEnclaveGuestTableQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &EnclaveGuestQuote{
+		Provider:         self.provider,
+		Evidence:         append([]byte("synthetic-quote:"), reportData[:]...),
+		CertificateTable: bytes.Clone(self.certificateTable),
+	}, nil
+}
+
+func (self *testEnclaveGuestTableQuoter) set(provider string, certificateTable []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.provider, self.certificateTable = provider, certificateTable
+}
+
+// A guest booted on quoter as far as its long poll, which never answers, so its keys exist and nothing more; with B's
+// bytes, and the func that ends the boot.
+func testEnclaveGuestAtPoll(t *testing.T, quoter EnclaveGuestQuoter, settings *EnclaveGuestSettings) (*EnclaveGuest, []byte, func()) {
+	t.Helper()
+	bootstrapBytes, _ := testEnclaveGuestBootstrap(t)
+	directory := testEnclaveLaunchDirectory(t, bootstrapBytes, nil)
+	stall := &testEnclaveGuestStall{entered: make(chan struct{})}
+	guest, err := NewEnclaveGuest(&EnclaveGuestArgs{
+		Settings: settings,
+		Launch:   &EnclaveLaunchDirectory{Path: directory, Settings: settings},
+		Quoter:   quoter,
+		Broker: func(*EnclaveGuestBrokerTarget, []byte) (EnclaveGuestBroker, error) {
+			return stall, nil
+		},
+		Firewall:     NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{System: &testEnclaveFirewallSystem{}}),
+		TunInterface: "ur-ur",
+		Enroll:       func(context.Context, *SidecarEnrollCredential) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- guest.Boot(ctx) }()
+	select {
+	case <-stall.entered:
+	case err := <-done:
+		cancel()
+		t.Fatalf("the boot ended before its long poll: %v", err)
+	}
+	return guest, bootstrapBytes, func() {
+		cancel()
+		<-done
+	}
+}
+
+// The host's certificate table reaches the evidence answer with a SEV-SNP report alone, as the host gave it: configfs-tsm's
+// auxblob read beside sev_guest's outblob, carried as certificate_table, and none with a TDX quote whatever came beside it;
+// a table past the evidence bound answers nothing, and a device's format check holds the answer to the same bound
+// (QD-1627, ctest-m14-01-enclave-vlek-table).
+func TestEnclaveEvidenceCarriesCertificateTable(t *testing.T) {
+	settings := DefaultEnclaveGuestSettings()
+	table := append([]byte("synthetic certificate table:"), bytes.Repeat([]byte{0x7e}, 64)...)
+
+	tsm := &testEnclaveConfigfs{EnclaveGuestConfigfsDirectory: EnclaveGuestConfigfsDirectory{Path: t.TempDir()}, provider: enclaveGuestProviderSnp, auxblob: table}
+	var reportData [attestReportDataByteCount]byte
+	quote, err := (&EnclaveGuestConfigfsQuoter{Configfs: tsm, Settings: settings}).Quote(context.Background(), reportData)
+	if err != nil || quote.Provider != enclaveGuestProviderSnp || !bytes.Equal(quote.CertificateTable, table) {
+		t.Fatalf("configfs-tsm's SEV-SNP quote: %v, %v", quote, err)
+	}
+	tsm.provider, tsm.auxblob = "", nil
+	if quote, err := (&EnclaveGuestConfigfsQuoter{Configfs: tsm, Settings: settings}).Quote(context.Background(), reportData); err != nil || len(quote.CertificateTable) != 0 {
+		t.Errorf("configfs-tsm's TDX quote: %v, %v", quote, err)
+	}
+
+	quoter := &testEnclaveGuestTableQuoter{}
+	guest, bootstrapBytes, end := testEnclaveGuestAtPoll(t, quoter, settings)
+	defer end()
+	nonceCount := 0
+	evidence := func() (*protocol.EnclaveEvidenceAnswer, error) {
+		nonceCount += 1
+		return guest.Evidence(context.Background(), bytes.Repeat([]byte{byte(nonceCount)}, settings.Formats.NonceByteCount))
+	}
+
+	quoter.set(enclaveGuestProviderSnp, table)
+	answer, err := evidence()
+	if err != nil || !bytes.Equal(answer.GetCertificateTable(), table) {
+		t.Fatalf("a SEV-SNP answer's certificate table: %v, %v", answer, err)
+	}
+	result := &protocol.EnclaveEvidenceResult{Answer: answer, Bootstrap: bootstrapBytes}
+	if _, err := CheckEnclaveEvidenceResult(result, settings.Formats); err != nil {
+		t.Errorf("an answer with its table in bounds: %v", err)
+	}
+	answer.CertificateTable = make([]byte, settings.Formats.EvidenceMaxByteCount+1)
+	if _, err := CheckEnclaveEvidenceResult(result, settings.Formats); !errors.Is(err, ErrEnclaveEvidenceInvalid) {
+		t.Errorf("an answer with a table past the bound: %v", err)
+	}
+
+	quoter.set(enclaveGuestProviderSnp, nil)
+	if answer, err := evidence(); err != nil || answer.CertificateTable != nil {
+		t.Errorf("a SEV-SNP answer the host gave no table: %v, %v", answer, err)
+	}
+	quoter.set("tdx_guest", table)
+	if answer, err := evidence(); err != nil || answer.CertificateTable != nil {
+		t.Errorf("a TDX answer carried a table: %v, %v", answer, err)
+	}
+	quoter.set(enclaveGuestProviderSnp, make([]byte, settings.Formats.EvidenceMaxByteCount+1))
+	if answer, err := evidence(); !errors.Is(err, ErrEnclaveGuestQuote) {
+		t.Errorf("a table past the bound: %v, %v", answer, err)
+	}
+}
+
 // A broker whose long poll never answers, until its context ends: entered closes at its first post, after the keys
 // exist.
 type testEnclaveGuestStall struct {
@@ -654,8 +858,8 @@ func TestEnclaveGuestBrokerHttp(t *testing.T) {
 		writer.Write(answer)
 	}))
 	defer server.Close()
-	bootstrap.BrokerUrl = server.URL
-	broker, err := NewEnclaveGuestBrokerHttp(bootstrap, []byte("vm-token-synthetic"), server.Client(), settings)
+	target := &EnclaveGuestBrokerTarget{BrokerUrl: server.URL, EnclaveId: bootstrap.GetEnclaveId()}
+	broker, err := NewEnclaveGuestBrokerHttp(target, []byte("vm-token-synthetic"), server.Client(), settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -686,8 +890,7 @@ func TestEnclaveGuestBrokerHttp(t *testing.T) {
 	if _, err := broker.Exchange(context.Background(), post); err == nil || errors.Is(err, ErrEnclaveGuestBrokerRefused) {
 		t.Errorf("a passing failure: %v", err)
 	}
-	bootstrap.BrokerUrl = "http://compute.example"
-	if _, err := NewEnclaveGuestBrokerHttp(bootstrap, []byte("t"), server.Client(), settings); !errors.Is(err, ErrEnclaveBootRefused) {
+	if _, err := NewEnclaveGuestBrokerHttp(&EnclaveGuestBrokerTarget{BrokerUrl: "http://compute.example", EnclaveId: bootstrap.GetEnclaveId()}, []byte("t"), server.Client(), settings); !errors.Is(err, ErrEnclaveBootRefused) {
 		t.Errorf("a broker that is no https: %v", err)
 	}
 }
