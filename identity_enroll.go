@@ -10,6 +10,11 @@
 // last of all. Without the mark nothing is kept, the new client is removed best effort, and the error stops the
 // daemon from starting on it (D-CORE-7).
 //
+// An enclave's incarnation enrolls with AttestedKeys (DESIGN-COMPUTE §11.7 step 8; ENC-M14-10): the identity key,
+// ClientKey seed and ReaderKey its measured init made in memory and its evidence bound, and the sidecar_id its device
+// drew, in place of the ones made here, so its client is bound under the attested ClientKey; only as a first
+// enrollment, on a keychain in memory, every refusal before anything is sent (ErrSidecarEnrollAttested).
+//
 // A re-enrollment after Unenrolled keeps the sidecar_id and identity key: a new ClientKey binds generation n+1, and
 // the existing keychain journals the immutable candidate before the bind, and the old client is removed, best effort,
 // with its own token after the new generation commits (§5.5). A refused, expired or ended generation is the
@@ -19,6 +24,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/hpke"
 	"crypto/rand"
@@ -106,10 +112,23 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	if err != nil {
 		return err
 	}
+	// an enclave's attested keys (§11.7 step 8): a first enrollment, in memory alone, checked before anything is sent
+	attested := credential.AttestedKeys
+	if attested != nil {
+		if err := attested.check(); err != nil {
+			return err
+		}
+		if credential.Replace || credential.Ephemeral || !self.instance.memoryOnly() {
+			return fmt.Errorf("%w: not with --replace, as ephemeral, or on a keychain that reaches a disk", ErrSidecarEnrollAttested)
+		}
+	}
 
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
+	if attested != nil && knownNetworkId != nil {
+		return fmt.Errorf("%w: this sidecar is enrolled already", ErrSidecarEnrollAttested)
+	}
 	enrollErr := self.checkEnrollable(credential)
 	if enrollErr != nil && !errors.Is(enrollErr, ErrSidecarEnrolled) {
 		return enrollErr
@@ -140,11 +159,16 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	var keys *sidecarIdentityKeys
 	var sidecarId Id
 	generation := int64(1)
-	if previous != nil {
+	switch {
+	case previous != nil:
 		keys, err = previous.keys.withNewClientKey(rand.Reader)
 		sidecarId = previous.identity.SidecarId
 		generation = previous.identity.Generation + 1
-	} else {
+	case attested != nil:
+		// the keys the evidence bound, made in the enclave's memory at boot: none is made here
+		keys = &sidecarIdentityKeys{identitySeed: bytes.Clone(attested.IdentitySeed), clientKeySeed: bytes.Clone(attested.ClientKeySeed)}
+		sidecarId = attested.SidecarId
+	default:
 		keys, err = newSidecarIdentityKeys(rand.Reader)
 		sidecarId = NewId()
 	}
@@ -153,7 +177,11 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	}
 	defer keys.erase()
 	var readerKeySeed []byte
-	if previous == nil {
+	switch {
+	case previous == nil && attested != nil:
+		readerKeySeed = bytes.Clone(attested.ReaderKeySeed)
+		defer clear(readerKeySeed)
+	case previous == nil:
 		readerKeySeed, err = newSidecarReaderKeySeed(rand.Reader)
 		if err != nil {
 			return err

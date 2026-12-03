@@ -5,11 +5,14 @@
 // and whether it withheld sign-in mail, so the Harness's loop builds each request from its journaled nodes and a
 // rebuild from the record equals what was sent by construction.
 //
-//	renderers  ur keeps every renderer it shipped, by id, as the record keeps its extractors (RECORD.md section 7.1):
+//	renderers  a release holds its own renderers, by id, and checks calls against those alone (QD-1631, S-RUNTIME-2):
 //	           harness-<version> (session_render_harness.go), and the gateway's gateway-<api>-<version>, which GW
-//	           registers from its own files with RegisterSessionRenderer; a call whose renderer this build does not hold
-//	           reads unverifiable, never verified. A renderer reads no clock, catalog or settings that could change after
-//	           the call, and a field INFER adds to InferRequest later is a new renderer, never a change to one shipped
+//	           registers from its own files with RegisterSessionRenderer. An id names one rendering: a change to what a
+//	           renderer renders, a field INFER adds to InferRequest among them, is a new id that takes the old one's
+//	           place, and no release keeps an earlier renderer, frozen or versioned, to check its calls again; a call
+//	           whose renderer this build does not hold, an earlier release's or a later one's, reads unverifiable and
+//	           never alarms (session_rebuild.go). A renderer reads no clock, catalog or settings that could change after
+//	           the call
 //	forms      a node's item is its recorded item, RFC 8785 with each part at its pointer by its reference; a render
 //	           puts each part back: its bytes for the request sent (SessionRenderRequest), or for request_sha256 the
 //	           reference's own RFC 8785 text in place of its bytes (SessionRequestSha256), so pruning a blob leaves a
@@ -37,7 +40,7 @@ import (
 )
 
 var (
-	// A renderer this build does not hold, or none named: the call reads unverifiable.
+	// A renderer this build does not hold, another release's, or none named: the call reads unverifiable.
 	ErrSessionRendererUnknown = errors.New("session renderer unknown")
 	// A context a renderer cannot render: an item it cannot read, params with a field it does not take, or a part
 	// the request sent needs and the device does not hold.
@@ -90,8 +93,8 @@ var (
 )
 
 // Registers a renderer from an init function in its owner's file (GW's gateway-<api>-<version>). An id that is not a
-// renderer's, one registered twice or a nil renderer is a build error, which panics: a shipped renderer is never
-// replaced.
+// renderer's, one registered twice or a nil renderer is a build error, which panics: within a build an id names one
+// rendering.
 func RegisterSessionRenderer(renderer SessionRenderer) {
 	if renderer == nil || !sessionRendererIdPattern.MatchString(renderer.Id()) {
 		panic(fmt.Sprintf("session renderer %v has no renderer's id", renderer))

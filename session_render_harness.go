@@ -3,8 +3,9 @@
 // harness-1, the Harness's first renderer (CTXH-M11-04; DESIGN-COMPUTE §24.6, D-CTXH-4): the request a Harness call sends,
 // a pure function of the Pi v3 entries of its context (harness_pi_entry.go), each entry's trust and the call's params.
 // HARN's loop renders each request with it from its journaled nodes (HARN-M11-08), so a rebuild from the record equals
-// what was sent by construction. Its goldens (testdata/session/renderers/harness-1/) are frozen once shipped: a change
-// to what it renders is harness-2.
+// what was sent by construction. Its goldens (testdata/session/renderers/harness-1/) pin what it renders: a change to
+// that is harness-2, which takes harness-1's place, and a call harness-1 rendered then reads unverifiable, never an
+// alarm, as no release keeps an earlier renderer to check its calls again (QD-1631).
 //
 //	context   the path from the input node to its root; the newest compaction on it, its summary first, then the
 //	          messages from its firstKeptEntryId on, the rest staying in the tree; system messages on the path up to
@@ -52,7 +53,7 @@ const (
 	sessionHarnessSectionLast  = "instructions"
 )
 
-// The words a compaction's and a branch's summary open with, which harness-1's goldens freeze.
+// The words a compaction's and a branch's summary open with, which harness-1's goldens pin.
 const (
 	sessionHarnessCompactionLead = "The conversation before this point was compacted into this summary:\n\n"
 	sessionHarnessBranchLead     = "This conversation came back from a branch, summarized:\n\n"
@@ -65,7 +66,7 @@ var sessionHarness1RequestFields = []string{
 	"binding", "budget",
 }
 
-// Registers harness-1, which every build holds.
+// Registers harness-1, this release's renderer of the Harness's calls.
 func init() {
 	RegisterSessionRenderer(sessionHarness1Renderer{})
 }

@@ -359,6 +359,7 @@ func (self *Bridge) Status() BridgeStatus {
 	}
 	status.EntryCount = len(rules.GetEntries())
 	status.MapCount = len(rules.GetMaps())
+	status.Maps = bridgeMapStatuses(rules.GetMaps())
 	status.ServedCount = len(rules.GetServed())
 	status.SubjectCount = len(rules.GetSubjects())
 	return status
