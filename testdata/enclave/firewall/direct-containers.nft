@@ -1,0 +1,49 @@
+table inet ur_enclave {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		ct state established,related accept
+		iifname "ur-ur" accept
+		iifname "ve-ur-agents" ip saddr 10.88.0.2 ip daddr 10.88.0.1 udp dport 53 accept
+		iifname "ve-ur-agents" ip saddr 10.88.0.2 ip daddr 10.88.0.1 tcp dport 53 accept
+		iifname "ve-ur-edit" ip saddr 10.88.0.6 ip daddr 10.88.0.5 udp dport 53 accept
+		iifname "ve-ur-edit" ip saddr 10.88.0.6 ip daddr 10.88.0.5 tcp dport 53 accept
+		udp sport 67 udp dport 68 accept
+		icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		iifname "ve-ur-agents" ip saddr != 10.88.0.2 drop
+		iifname "ve-ur-agents" meta nfproto ipv6 drop
+		iifname "ve-ur-edit" ip saddr != 10.88.0.6 drop
+		iifname "ve-ur-edit" meta nfproto ipv6 drop
+		tcp dport 25 drop
+		ct state established,related accept
+		iifname "ve-ur-agents" oifname "ur-ur" accept
+		iifname "ve-ur-agents" oifname "ve-ur-edit" drop
+		iifname "ve-ur-agents" accept
+		iifname "ve-ur-edit" oifname "ur-ur" accept
+		iifname "ve-ur-edit" oifname "ve-ur-agents" drop
+		iifname "ve-ur-edit" accept
+	}
+
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		tcp dport 25 drop
+		oifname "ur-ur" accept
+		oifname "ve-ur-agents" accept
+		oifname "ve-ur-edit" accept
+		meta mark 0x00007572 accept
+		udp sport 68 udp dport 67 accept
+		icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept
+		accept
+	}
+
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 10.88.0.0/30 oifname != "ve-ur-agents" masquerade
+		ip saddr 10.88.0.4/30 oifname != "ve-ur-edit" masquerade
+	}
+}
