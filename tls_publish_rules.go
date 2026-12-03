@@ -384,7 +384,7 @@ func tlsSetSignInInvites(ctx context.Context, backend tlsSignInBackend, name str
 //
 //  1. The rules are checked, and the publish as far as it can be with no state (newTlsPublishPlan), before anything is
 //     read or filed: routes only under an audience that signs visitors in on http, invites only under invited, and
-//     either only from a confirmed call.
+//     either only from a confirmed call; and a name this device publishes already is refused, saving nothing.
 //  2. open_routes is read from the routes given, or with none from the endpoint's table as this device compiled it,
 //     and is false under an audience that signs no visitor in.
 //  3. The routes and invites given are saved, the person's act; a device that is no config writer saves nothing and
@@ -424,6 +424,11 @@ func tlsPublishSignIn(ctx context.Context, backend tlsSignInBackend, publish fun
 	}
 	if (setRoutes || setInvites) && settings.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
+	}
+	if slices.ContainsFunc(backend.publishes(), func(published *TlsPublishResult) bool { return published.Name == plan.name }) {
+		// refused before the rules are saved, so a publish refused for its name leaves the config as it was; a live
+		// publish's rules are set alone (SetTlsRoutes, SetTlsInvites)
+		return nil, ErrTlsPublishPublished
 	}
 
 	// step 2

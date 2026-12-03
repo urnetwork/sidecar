@@ -467,3 +467,24 @@ func TestTlsPublishRulesOnASidecarWithNoConfig(t *testing.T) {
 		t.Errorf("a publish with routes: %v", err)
 	}
 }
+
+// A name this device publishes already is refused before its rules are saved, so the refusal leaves the config as it
+// was; another name is not.
+func TestTlsPublishSignInRefusesANameThisDevicePublishes(t *testing.T) {
+	backend := newTlsSignInTestBackend()
+	backend.published = []*TlsPublishResult{{Name: "tls/443/blog"}}
+	publisher := &tlsSignInTestPublish{approved: true}
+	if _, err := tlsPublishSignIn(t.Context(), backend, publisher.publish, &TlsSignInPublishSettings{
+		Publish: &TlsPublishSettings{Host: "blog", Target: "8080", SignIn: true}, Routes: testTlsSignInRoutes, Origin: SidecarActConfirmed,
+	}); !errors.Is(err, ErrTlsPublishPublished) {
+		t.Errorf("a published name: %v", err)
+	}
+	if backend.saves != 0 || len(publisher.asked) != 0 {
+		t.Fatalf("%d saves, %d publishes", backend.saves, len(publisher.asked))
+	}
+	if _, err := tlsPublishSignIn(t.Context(), backend, publisher.publish, &TlsSignInPublishSettings{
+		Publish: &TlsPublishSettings{Host: "blog", Port: 8443, Target: "8080", SignIn: true}, Routes: testTlsSignInRoutes, Origin: SidecarActConfirmed,
+	}); err != nil || backend.saves != 1 || len(publisher.asked) != 1 {
+		t.Errorf("another port's name: %v, %d saves", err, backend.saves)
+	}
+}
