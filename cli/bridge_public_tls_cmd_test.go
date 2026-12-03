@@ -1,12 +1,16 @@
 // ur bridge public-tls's command lines, its approval wait and what it prints, on a daemon whose tls methods a test
-// answers.
+// answers: and sign-in at the TLS edge's flags (owner decisions 811 to 813), their refusals, the routes and invites
+// sent only after the person's yes on /dev/tty, a non-writer's publish going on, --rules and --status's sign-in lines.
 
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -185,5 +189,275 @@ func TestUrBridgePublicTlsStopAndStatus(t *testing.T) {
 		if !strings.Contains(printed, want) {
 			t.Fatalf("no %q in: %s", want, printed)
 		}
+	}
+}
+
+// --sign-in, --route, --visitors-pay and --invite on the params, and each refused where it means nothing: a route,
+// visitors paying or sign-in under --tcp, link or public, an invite outside invited, a route the block cannot hold.
+func TestUrBridgePublicTlsParsesTheSignInFlags(t *testing.T) {
+	params, err := parseUrBridgePublicTls("blog:8080", "", "", "", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parseUrBridgePublicTlsSignIn(params, true, []string{"/=required", "/api=public", "/a=b=optional"}, "ask", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []sidecar.TlsSignInRoute{{Prefix: "/", Mode: "required"}, {Prefix: "/api", Mode: "public"}, {Prefix: "/a=b", Mode: "optional"}}
+	if !params.SignIn || params.VisitorsPay != "ask" || !reflect.DeepEqual(params.Routes, want) || params.Invites != nil {
+		t.Fatalf("the sign-in params %+v", params)
+	}
+	invited, err := parseUrBridgePublicTls("team:8080", "", "", "invited", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parseUrBridgePublicTlsSignIn(invited, false, nil, "", []string{"Ada@Example.com", "ada@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(invited.Invites, []string{"ada@example.com"}) || invited.Routes != nil {
+		t.Fatalf("the invited params %+v", invited)
+	}
+	// no sign-in flag leaves the params as they were, so a plain publish sends what it did
+	plain, _ := parseUrBridgePublicTls("blog:8080", "", "", "", "", false, false)
+	if err := parseUrBridgePublicTlsSignIn(plain, false, nil, "", nil); err != nil || !reflect.DeepEqual(plain, &sidecar.DaemonTlsPublishParams{Host: "blog", Target: "8080"}) {
+		t.Fatalf("a plain publish %+v, %v", plain, err)
+	}
+	cases := []struct {
+		name        string
+		audience    string
+		tcp         bool
+		signIn      bool
+		routes      []string
+		visitorsPay string
+		invites     []string
+	}{
+		{name: "a route under --tcp", audience: "public", tcp: true, routes: []string{"/=required"}},
+		{name: "a route under link", audience: "link", routes: []string{"/api=public"}},
+		{name: "a route under public", audience: "public", routes: []string{"/api=public"}},
+		{name: "visitors pay under link", audience: "link", visitorsPay: "ask"},
+		{name: "visitors pay under public", audience: "public", visitorsPay: "required"},
+		{name: "visitors pay under --tcp", audience: "public", tcp: true, visitorsPay: "ask"},
+		{name: "sign-in under link", audience: "link", signIn: true},
+		{name: "sign-in under --tcp", tcp: true, signIn: true},
+		{name: "an invite under accounts", signIn: true, invites: []string{"ada@example.com"}},
+		{name: "an invite under members", invites: []string{"ada@example.com"}},
+		{name: "a visitors-pay mode that is none", signIn: true, visitorsPay: "sometimes"},
+		{name: "a route with no mode", signIn: true, routes: []string{"/api"}},
+		{name: "a route with no prefix", signIn: true, routes: []string{"=public"}},
+		{name: "a route mode that is none", signIn: true, routes: []string{"/api=open"}},
+		{name: "a prefix off the grammar", signIn: true, routes: []string{"api=public"}},
+		{name: "a prefix with a trailing slash", signIn: true, routes: []string{"/api/=public"}},
+		{name: "a prefix twice", signIn: true, routes: []string{"/api=public", "/api=required"}},
+		{name: "an invite that is no email", audience: "invited", invites: []string{"not-an-email"}},
+	}
+	for _, c := range cases {
+		params := &sidecar.DaemonTlsPublishParams{Host: "blog", Target: "8080", Audience: c.audience, Tcp: c.tcp}
+		err := parseUrBridgePublicTlsSignIn(params, c.signIn, c.routes, c.visitorsPay, c.invites)
+		exit, ok := err.(*urExitError)
+		if !ok || exit.code != urExitUsage {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		for _, given := range append(slices.Clone(c.routes), c.invites...) {
+			if strings.Contains(err.Error(), given) {
+				t.Errorf("%s: the refusal echoes %q", c.name, given)
+			}
+		}
+	}
+}
+
+// Routes and invites are printed and asked on /dev/tty; only a yes sends the publish, confirmed, with them, its
+// sign-in and its visitors pay; what became of them is printed once, and the publish's sign-in lines after it.
+func TestUrBridgePublicTlsAsksThenSendsTheRulesConfirmed(t *testing.T) {
+	setTestUrBridgeWait(t, &urBridgeSettings{ApprovalPollInterval: time.Second, ApprovalWaitTimeout: time.Minute})
+	daemon := &testUrBridgeDaemon{}
+	approvalId := sidecar.NewId()
+	cli, out, _ := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodTlsPublish, false, func(callCount int) (any, error) {
+		if callCount < 2 {
+			return &sidecar.DaemonTlsPublishReply{ApprovalId: &approvalId, Rules: sidecar.TlsSignInRulesSaved}, nil
+		}
+		return &sidecar.DaemonTlsPublishReply{Rules: sidecar.TlsSignInRulesUnchanged, Publish: &sidecar.DaemonTlsPublishStatus{
+			Name: "tls/443/blog", Url: "https://blog.abcdefghij.sidecar.example", Audience: "accounts", AppMode: "http",
+			OpenRoutes: true, VisitorPays: "ask", Passthrough: sidecar.TlsPublishPassthrough, Serving: true,
+		}}, nil
+	}))
+	tty := &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "blog:8080", "--sign-in", "--route=/=required", "--route=/api=public",
+		"--visitors-pay=ask", "--network=acme"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	printed := out.String()
+	for _, want := range []string{
+		"the route table of tls/443/blog in the network's config becomes:\n  /  required\n  /api  public\n",
+		"rules      saved in the network's config", "audience   accounts", "open routes  yes", "visitors pay  ask",
+	} {
+		if !strings.Contains(printed, want) {
+			t.Fatalf("no %q in: %s", want, printed)
+		}
+	}
+	if strings.Count(printed, "rules      ") != 1 || !strings.Contains(tty.written.String(), "Write these to the network's config? [y/N]") {
+		t.Errorf("the rules line or the question: %s / %s", printed, tty.written.String())
+	}
+	calls, confirmed := daemon.calls()
+	if len(calls) != 2 || !confirmed[0] || !confirmed[1] {
+		t.Fatalf("%d calls, confirmed %v", len(calls), confirmed)
+	}
+	params := &sidecar.DaemonTlsPublishParams{}
+	if err := json.Unmarshal(calls[1], params); err != nil || !params.SignIn || params.VisitorsPay != "ask" || params.Network != "acme" ||
+		!reflect.DeepEqual(params.Routes, []sidecar.TlsSignInRoute{{Prefix: "/", Mode: "required"}, {Prefix: "/api", Mode: "public"}}) {
+		t.Fatalf("the params: %+v, %v", params, err)
+	}
+}
+
+// No yes, or no terminal, sends nothing: the rules are the person's to confirm (D-CORE-13).
+func TestUrBridgePublicTlsRulesNeedTheTerminalsYes(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	cli, out, stderr := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodTlsPublish, false, func(callCount int) (any, error) {
+		return nil, errors.New("no call reaches the daemon")
+	}))
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "team:8080", "--audience=invited", "--invite=ada@example.com"}); code != urExitFailed {
+		t.Fatalf("a no: exit %d", code)
+	}
+	if !strings.Contains(stderr.String(), "not confirmed") || !strings.Contains(out.String(), "the invite list of tls/443/team") {
+		t.Errorf("stdout %q, stderr %q", out.String(), stderr.String())
+	}
+	cli.openTty = func() (urTty, error) { return nil, os.ErrNotExist }
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "blog:8080", "--sign-in", "--route=/api=public"}); code == urExitOk {
+		t.Fatalf("no terminal: exit %d", code)
+	}
+	if !strings.Contains(stderr.String(), "this needs a terminal") {
+		t.Errorf("stderr %q", stderr.String())
+	}
+	if calls, _ := daemon.calls(); len(calls) != 0 {
+		t.Fatalf("%d calls sent unconfirmed", len(calls))
+	}
+}
+
+// --sign-in alone names no rule, so nothing is asked and the call goes unconfirmed, the gate asking the person.
+func TestUrBridgePublicTlsSignInAloneAsksNothing(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	cli, out, _ := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodTlsPublish, false, func(callCount int) (any, error) {
+		return &sidecar.DaemonTlsPublishReply{Publish: &sidecar.DaemonTlsPublishStatus{
+			Name: "tls/443/blog", Url: "https://blog.abcdefghij.sidecar.example", Audience: "accounts", AppMode: "http",
+			VisitorPays: "off", Passthrough: sidecar.TlsPublishPassthrough, Serving: true,
+		}}, nil
+	}))
+	cli.openTty = func() (urTty, error) {
+		t.Error("the terminal was asked")
+		return nil, os.ErrNotExist
+	}
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "blog:8080", "--sign-in"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	calls, confirmed := daemon.calls()
+	params := &sidecar.DaemonTlsPublishParams{}
+	if len(calls) != 1 || confirmed[0] || json.Unmarshal(calls[0], params) != nil || !params.SignIn || params.Routes != nil || params.Invites != nil {
+		t.Fatalf("the call %s, confirmed %v", calls, confirmed)
+	}
+	if !strings.Contains(out.String(), "open routes  no") || strings.Contains(out.String(), "rules      ") {
+		t.Errorf("printed %s", out.String())
+	}
+}
+
+// On a device that is no config writer the daemon saves nothing and publishes: ur says an admin's device must set the
+// rules, and that every route requires sign-in until then, and exits 0.
+func TestUrBridgePublicTlsOnANonWriterSaysAnAdminMustSetThem(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	cli, out, _ := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodTlsPublish, false, func(callCount int) (any, error) {
+		return &sidecar.DaemonTlsPublishReply{Rules: sidecar.TlsSignInRulesNotConfigWriter, Publish: &sidecar.DaemonTlsPublishStatus{
+			Name: "tls/443/blog", Url: "https://blog.abcdefghij.sidecar.example", Audience: "accounts", AppMode: "http",
+			OpenRoutes: true, VisitorPays: "off", Passthrough: sidecar.TlsPublishPassthrough, Serving: true,
+		}}, nil
+	}))
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "blog:8080", "--sign-in", "--route=/api=public"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	printed := out.String()
+	for _, want := range []string{
+		"warning: this device is no config writer, so the routes and invites were not saved: an admin's device must set them (ur bridge public-tls --rules blog there, or the app); until then every route requires sign-in",
+		"published  https://blog.abcdefghij.sidecar.example",
+	} {
+		if !strings.Contains(printed, want) {
+			t.Fatalf("no %q in: %s", want, printed)
+		}
+	}
+}
+
+// --rules sets the routes and invites alone through the two Confirm methods, after the person's yes, and says when the
+// grant must ask for open routes; a non-writer exits 1 having saved nothing; nothing to set is a usage error.
+func TestUrBridgePublicTlsRulesAlone(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	writer := true
+	cli, out, stderr := startTestUrSocketCli(t,
+		daemon.method(sidecar.DaemonMethodTlsSetRoutes, true, func(callCount int) (any, error) {
+			if !writer {
+				return &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesNotConfigWriter}, nil
+			}
+			return &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesSaved, GrantNeeded: true}, nil
+		}),
+		daemon.method(sidecar.DaemonMethodTlsSetInvites, true, func(callCount int) (any, error) {
+			return &sidecar.TlsSignInRulesResult{Rules: sidecar.TlsSignInRulesSaved}, nil
+		}),
+	)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--port=8443", "--route=/docs=optional",
+		"--invite=Ada@Example.com", "--network=acme"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(out.String(), "rules      saved in the network's config") || !strings.Contains(out.String(), "note: the name's grant carries no open routes") {
+		t.Errorf("printed %s", out.String())
+	}
+	calls, confirmed := daemon.calls()
+	if len(calls) != 2 || !confirmed[0] || !confirmed[1] {
+		t.Fatalf("%d calls, confirmed %v", len(calls), confirmed)
+	}
+	routes := &sidecar.DaemonTlsSetRoutesParams{}
+	invites := &sidecar.DaemonTlsSetInvitesParams{}
+	if json.Unmarshal(calls[0], routes) != nil || routes.Name != "tls/8443/blog" || routes.Network != "acme" ||
+		!reflect.DeepEqual(routes.Routes, []sidecar.TlsSignInRoute{{Prefix: "/docs", Mode: "optional"}}) {
+		t.Errorf("set_routes %s", calls[0])
+	}
+	if json.Unmarshal(calls[1], invites) != nil || invites.Name != "tls/8443/blog" || !reflect.DeepEqual(invites.Invites, []string{"ada@example.com"}) {
+		t.Errorf("set_invites %s", calls[1])
+	}
+	writer = false
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog", "--route=/docs=optional"}); code != urExitFailed ||
+		!strings.Contains(stderr.String(), "no config writer") {
+		t.Errorf("a non-writer: exit %d, %s", code, stderr.String())
+	}
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--rules", "blog"}); code != urExitUsage {
+		t.Errorf("nothing to set: exit %d", code)
+	}
+}
+
+// --status prints each publish's routes as --route spells them, its invites' count, open routes and visitors pay, and
+// says when the table opens a route the grant does not; a link publish prints none of them.
+func TestUrBridgePublicTlsStatusShowsTheSignIn(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	cli, out, stderr := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodTlsStatus, false, func(callCount int) (any, error) {
+		return &sidecar.DaemonTlsStatusReply{Publishes: []*sidecar.DaemonTlsPublishStatus{
+			{Name: "tls/443/blog", Url: "https://blog.abcdefghij.sidecar.example", Audience: "invited", AppMode: "http", VisitorPays: "required",
+				Routes: []sidecar.TlsSignInRoute{{Prefix: "/", Mode: "required"}, {Prefix: "/api", Mode: "public"}}, InviteCount: 2,
+				Passthrough: sidecar.TlsPublishPassthrough, Serving: true},
+			{Name: "tls/5671/db", Url: "db.abcdefghij.sidecar.example:5671", Audience: "link", AppMode: "raw", VisitorPays: "off",
+				Passthrough: sidecar.TlsPublishPassthrough, Serving: true},
+		}}, nil
+	}))
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "--status"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	printed := out.String()
+	for _, want := range []string{
+		"routes     /=required /api=public", "invites    2", "open routes  no", "visitors pay  required",
+		"note: the grant carries no open routes, so every route requires sign-in until the publish asks for them again",
+	} {
+		if !strings.Contains(printed, want) {
+			t.Fatalf("no %q in: %s", want, printed)
+		}
+	}
+	if strings.Count(printed, "open routes  ") != 1 || strings.Count(printed, "visitors pay  ") != 1 {
+		t.Errorf("the link publish printed sign-in lines: %s", printed)
 	}
 }

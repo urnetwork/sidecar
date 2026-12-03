@@ -697,3 +697,148 @@ func TestTlsPublishEndAndOutcome(t *testing.T) {
 		t.Errorf("a publish whose grant did not activate listened: %d endpoints", len(backend.endpoints))
 	}
 }
+
+// --sign-in publishes under accounts, and a publish's open routes and visitors-pay mode ride its action at version 6,
+// which the stored action parses, its result naming both; a publish setting neither keeps version 1 and leaves both
+// unset (owner decisions 811, 812; QD-1510).
+func TestTlsPublishSignInFieldsRideTheAction(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	result, err := publisher.publish(t.Context(), &TlsPublishSettings{
+		Host: "blog", Target: target, SignIn: true, OpenRoutes: true, VisitorPays: TlsPublishVisitorPaysAsk,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := backend.lastStoredAction.Action
+	if action.GetVersion() != canonicalActionVersionTlsSignIn || action.GetAudience() != uint32(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS) ||
+		!action.GetOpenRoutes() || action.GetVisitorPays() != uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK) {
+		t.Errorf("the action %+v", action)
+	}
+	if result.Audience != TlsPublishAudienceAccounts || !result.OpenRoutes || result.VisitorPays != TlsPublishVisitorPaysAsk {
+		t.Errorf("result %+v", result)
+	}
+	// --sign-in under --audience's choice, invited, with visitors paying and every route required
+	invited, invitedBackend, invitedTarget := newTlsPublishTest(t)
+	invitedBackend.approve()
+	result, err = invited.publish(t.Context(), &TlsPublishSettings{
+		Host: "team", Target: invitedTarget, SignIn: true, Audience: TlsPublishAudienceInvited, VisitorPays: TlsPublishVisitorPaysRequired,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action = invitedBackend.lastStoredAction.Action
+	if action.GetVersion() != canonicalActionVersionTlsSignIn || action.GetAudience() != uint32(protocol.AclAudience_ACL_AUDIENCE_INVITED) ||
+		action.GetOpenRoutes() || action.GetVisitorPays() != uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED) {
+		t.Errorf("the invited action %+v", action)
+	}
+	if result.OpenRoutes || result.VisitorPays != TlsPublishVisitorPaysRequired {
+		t.Errorf("the invited result %+v", result)
+	}
+	// visitors pay off and no open routes: version 1, both unset, whoever asks it
+	for _, settings := range []*TlsPublishSettings{
+		{Host: "wiki", SignIn: true},
+		{Host: "wiki", SignIn: true, VisitorPays: TlsPublishVisitorPaysOff},
+		{Host: "wiki", Audience: TlsPublishAudienceAccounts},
+	} {
+		plain, plainBackend, plainTarget := newTlsPublishTest(t)
+		plainBackend.approve()
+		settings.Target = plainTarget
+		result, err := plain.publish(t.Context(), settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		action := plainBackend.lastStoredAction.Action
+		if action.GetVersion() != 1 || action.GetOpenRoutes() || action.GetVisitorPays() != 0 || action.GetAudience() != uint32(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS) {
+			t.Errorf("%+v: the action %+v", settings, action)
+		}
+		if result.VisitorPays != TlsPublishVisitorPaysOff || result.OpenRoutes {
+			t.Errorf("%+v: result %+v", settings, result)
+		}
+	}
+}
+
+// The sign-in fields are refused where §13.7 gives them no meaning, before anything is filed: --sign-in under link,
+// public or --tcp; visitors paying or open routes under link, public or raw; a visitors-pay mode that is none.
+func TestTlsPublishSignInRefusesBeforeAnyFiling(t *testing.T) {
+	cases := []struct {
+		name     string
+		settings *TlsPublishSettings
+	}{
+		{name: "sign-in under link", settings: &TlsPublishSettings{Host: "blog", SignIn: true, Audience: TlsPublishAudienceLink}},
+		{name: "sign-in under public", settings: &TlsPublishSettings{Host: "blog", SignIn: true, Audience: TlsPublishAudiencePublic}},
+		{name: "sign-in with --tcp", settings: &TlsPublishSettings{Host: "blog", SignIn: true, Tcp: true}},
+		{name: "sign-in with --tcp under public", settings: &TlsPublishSettings{Host: "blog", SignIn: true, Tcp: true, Audience: TlsPublishAudiencePublic}},
+		{name: "visitors pay under link", settings: &TlsPublishSettings{Host: "blog", Audience: TlsPublishAudienceLink, VisitorPays: TlsPublishVisitorPaysAsk}},
+		{name: "visitors pay under public", settings: &TlsPublishSettings{Host: "blog", Audience: TlsPublishAudiencePublic, VisitorPays: TlsPublishVisitorPaysRequired}},
+		{name: "visitors pay on raw", settings: &TlsPublishSettings{Host: "blog", Audience: TlsPublishAudiencePublic, Tcp: true, VisitorPays: TlsPublishVisitorPaysAsk}},
+		{name: "a visitors-pay mode that is none", settings: &TlsPublishSettings{Host: "blog", SignIn: true, VisitorPays: "sometimes"}},
+		{name: "open routes under link", settings: &TlsPublishSettings{Host: "blog", Audience: TlsPublishAudienceLink, OpenRoutes: true}},
+		{name: "open routes under public", settings: &TlsPublishSettings{Host: "blog", Audience: TlsPublishAudiencePublic, OpenRoutes: true}},
+		{name: "open routes on raw", settings: &TlsPublishSettings{Host: "blog", Audience: TlsPublishAudienceLink, Tcp: true, OpenRoutes: true}},
+		{name: "accounts on raw", settings: &TlsPublishSettings{Host: "blog", Audience: TlsPublishAudienceAccounts, Tcp: true}},
+		{name: "invited on raw", settings: &TlsPublishSettings{Host: "blog", Audience: TlsPublishAudienceInvited, Tcp: true}},
+	}
+	for _, c := range cases {
+		publisher, backend, target := newTlsPublishTest(t)
+		backend.approve()
+		c.settings.Target = target
+		if _, err := publisher.publish(t.Context(), c.settings); !errors.Is(err, ErrTlsPublishInvalid) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if backend.grantCount != 0 || len(backend.authorized) != 0 || len(backend.endpoints) != 0 {
+			t.Errorf("%s: something was filed or served", c.name)
+		}
+	}
+	// visitors pay off under link is no field at all, and passes
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	if _, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: target, Audience: TlsPublishAudienceLink, VisitorPays: TlsPublishVisitorPaysOff}); err != nil {
+		t.Errorf("off under link: %v", err)
+	}
+}
+
+// A publish asked again with other sign-in fields asks afresh: its action is kept by them, so a request filed with one
+// visitors-pay mode or open routes is never what another asks, and asking one never takes the place another's kept
+// action holds (GrantActionKeeper). The clock moves between asks, so a fresh action asks a later end than the kept.
+func TestTlsPublishSignInFieldsKeyTheKeptAction(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	asks := []*TlsPublishSettings{
+		{Host: "blog", Target: target, SignIn: true, VisitorPays: TlsPublishVisitorPaysAsk},
+		{Host: "blog", Target: target, SignIn: true, VisitorPays: TlsPublishVisitorPaysRequired},
+		{Host: "blog", Target: target, SignIn: true, VisitorPays: TlsPublishVisitorPaysRequired, OpenRoutes: true},
+	}
+	for _, settings := range asks {
+		backend.current = backend.current.Add(time.Minute)
+		if _, err := publisher.publish(t.Context(), settings); !errors.As(err, new(*ApprovalPendingError)) {
+			t.Fatalf("%+v: %v", settings, err)
+		}
+	}
+	if len(backend.authorized) != 3 {
+		t.Fatalf("%d authorized", len(backend.authorized))
+	}
+	seen := [][]byte{}
+	for i, authorized := range backend.authorized {
+		stored, err := ParseStoredCanonicalAction(authorized.Canonical)
+		if err != nil {
+			t.Fatal(err)
+		}
+		action := stored.Action
+		wantPays, _ := tlsPublishVisitorPaysOf(asks[i].VisitorPays)
+		if protocol.AclVisitorPays(action.GetVisitorPays()) != wantPays || action.GetOpenRoutes() != asks[i].OpenRoutes {
+			t.Errorf("ask %d presented %+v", i, action)
+		}
+		if slices.ContainsFunc(seen, func(canonical []byte) bool { return bytes.Equal(canonical, authorized.Canonical) }) {
+			t.Errorf("ask %d presented an earlier action", i)
+		}
+		seen = append(seen, authorized.Canonical)
+	}
+	// the first asked again finds its own kept action, the others asked since having taken no place of its
+	backend.current = backend.current.Add(time.Minute)
+	if _, err := publisher.publish(t.Context(), asks[0]); !errors.As(err, new(*ApprovalPendingError)) {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(backend.authorized[3].Canonical, backend.authorized[0].Canonical) {
+		t.Error("the first publish asked again presented another action")
+	}
+}

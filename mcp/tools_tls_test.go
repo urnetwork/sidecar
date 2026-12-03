@@ -311,3 +311,66 @@ func TestTlsToolsSchemasAtEveryVersion(t *testing.T) {
 		}
 	}
 }
+
+// tls_publish takes accounts and invited and visitors_pay, and its publish asks no open routes: the routes are the
+// person's, which its result says under an audience that signs visitors in (owner decisions 811 to 813; D-CORE-13).
+func TestTlsPublishTakesTheSignInAudiencesAndVisitorsPay(t *testing.T) {
+	env := newTestTlsToolEnv(t)
+	env.network.result.Audience = sidecar.TlsPublishAudienceAccounts
+	env.network.result.VisitorPays = sidecar.TlsPublishVisitorPaysAsk
+	conn := env.conn("2025-06-18")
+	for i, audience := range []string{"accounts", "invited"} {
+		response := env.callTool(conn, "2025-06-18", "tls_publish", map[string]any{"host": "blog", "local_port": 8080, "audience": audience, "visitors_pay": "ask"})
+		if response.Error != nil {
+			t.Fatal(response.Error.Message)
+		}
+		settings := env.network.published[i]
+		if settings.Audience != audience || settings.VisitorPays != "ask" || settings.OpenRoutes || settings.SignIn {
+			t.Errorf("%s: settings %+v", audience, settings)
+		}
+		out := &mcpTlsPublishOut{}
+		testSocketToolData(t, response, out)
+		if out.Routes != mcpTlsRoutesPersons || out.VisitorPays != "ask" || out.Audience != "accounts" {
+			t.Errorf("%s: out %+v", audience, out)
+		}
+	}
+	// a link publish carries no routes note and no visitors pay
+	env.network.result.Audience = sidecar.TlsPublishAudienceLink
+	env.network.result.VisitorPays = sidecar.TlsPublishVisitorPaysOff
+	response := env.callTool(conn, "2025-06-18", "tls_publish", map[string]any{"host": "blog", "local_port": 8080, "audience": "link"})
+	if response.Error != nil {
+		t.Fatal(response.Error.Message)
+	}
+	out := &mcpTlsPublishOut{}
+	testSocketToolData(t, response, out)
+	if out.Routes != "" || out.VisitorPays != "" {
+		t.Errorf("a link publish's out %+v", out)
+	}
+}
+
+// tls_publish writes no route table or invite list and asks no open routes or sign-in of its own: those arguments are
+// refused before the daemon's publish is asked, as an unknown visitors-pay mode is, by a text that names nothing.
+func TestTlsPublishRefusesRoutesAndInvites(t *testing.T) {
+	env := newTestTlsToolEnv(t)
+	conn := env.conn("2025-06-18")
+	for _, arguments := range []map[string]any{
+		{"host": "blog", "local_port": 8080, "audience": "accounts", "routes": []map[string]any{{"prefix": "/api", "mode": "public"}}},
+		{"host": "blog", "local_port": 8080, "audience": "accounts", "route": "/api=public"},
+		{"host": "blog", "local_port": 8080, "audience": "invited", "invites": []string{"ada@example.com"}},
+		{"host": "blog", "local_port": 8080, "audience": "accounts", "open_routes": true},
+		{"host": "blog", "local_port": 8080, "sign_in": true},
+		{"host": "blog", "local_port": 8080, "audience": "accounts", "visitors_pay": "sometimes"},
+	} {
+		response := env.callTool(conn, "2025-06-18", "tls_publish", arguments)
+		if response.Error == nil || response.Error.Code != McpCodeInvalidArguments {
+			t.Errorf("%v: %+v", arguments, response.Error)
+			continue
+		}
+		if strings.Contains(response.Error.Message, "/api") || strings.Contains(response.Error.Message, "ada@example.com") {
+			t.Errorf("%v: the refusal names the call's routes or invites", arguments)
+		}
+	}
+	if len(env.network.published) != 0 {
+		t.Fatalf("a refused call reached the publish")
+	}
+}
