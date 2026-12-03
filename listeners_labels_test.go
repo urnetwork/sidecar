@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -78,8 +79,8 @@ func TestListenersLabelsSurviveARestart(t *testing.T) {
 	}
 }
 
-// What the labels refuse: a label with no text once cleaned, a type that is no service type, past LabelMaxCount, and
-// port 0; nothing of a refused write is kept.
+// What the labels refuse: a label with no text once cleaned, a type that is no service type, a label added past
+// LabelMaxCount, and port 0; nothing of a refused write is kept.
 func TestListenersLabelsRefusals(t *testing.T) {
 	settings := DefaultListenersSettings()
 	settings.LabelMaxCount = 1
@@ -105,6 +106,170 @@ func TestListenersLabelsRefusals(t *testing.T) {
 	}
 	if _, ok := labels.Label(tcp, 3001); ok {
 		t.Error("a refused label kept")
+	}
+}
+
+// LabelMaxCount bounds what a write adds (QD-1695): on a store written past it, as one kept under a higher limit is
+// once the limit is lowered, a new label and a new hide are refused and write nothing, while the device's hide and its
+// unhide, a port's unhide, a label's clearing and a write to a label or hide the store holds add nothing and are
+// taken, so the person can still hide the device whole and unhide back under the limit. Back at the limit a new one is
+// still refused; under it, one is taken.
+func TestListenersLabelsPastALoweredLimitTakeWhatAddsNothing(t *testing.T) {
+	store := testListenersLabelsStore(t)
+	tcp := protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP
+	udp := protocol.ListenersProtocol_LISTENERS_PROTOCOL_UDP
+	higher, err := OpenListenersLabels(store, DefaultListenersSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []uint16{3000, 3001, 3002, 3003} {
+		if err := higher.SetLabel(tcp, port, &ListenersLabel{Text: "synthetic service"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, port := range []uint16{22, 445, 5432} {
+		if err := higher.SetHidden(tcp, port, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := higher.SetHidden(udp, 51820, true); err != nil {
+		t.Fatal(err)
+	}
+
+	settings := DefaultListenersSettings()
+	settings.LabelMaxCount = 2
+	labels, err := OpenListenersLabels(store, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, err := readStoreFile(store, listenersLabelsName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(write string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrListenersLabelRefused) {
+			t.Fatalf("%s: %v", write, err)
+		}
+		if data, err := readStoreFile(store, listenersLabelsName); err != nil || !bytes.Equal(data, written) {
+			t.Fatalf("%s: the refused write changed the file: %v", write, err)
+		}
+	}
+	taken := func(write string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", write, err)
+		}
+		if written, err = readStoreFile(store, listenersLabelsName); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// past the limit, four labels and four hides held against two
+	refused("a new label past the limit", labels.SetLabel(tcp, 8080, &ListenersLabel{Text: "admin"}))
+	refused("a new hide past the limit", labels.SetHidden(tcp, 8443, true))
+	taken("the device's hide", labels.SetDeviceHidden(true))
+	if !labels.HidesDevice() {
+		t.Fatal("the device's hide was not kept")
+	}
+	taken("a hide the store holds", labels.SetHidden(tcp, 22, true))
+	taken("a label the store holds, its text changed", labels.SetLabel(tcp, 3000, &ListenersLabel{Text: "the shop"}))
+	taken("an unhide", labels.SetHidden(tcp, 445, false))
+	taken("a label's clearing", labels.SetLabel(tcp, 3001, nil))
+	taken("the device's unhide", labels.SetDeviceHidden(false))
+	refused("a new label still past the limit", labels.SetLabel(tcp, 8080, &ListenersLabel{Text: "admin"}))
+	refused("a new hide still past the limit", labels.SetHidden(tcp, 8443, true))
+
+	// at the limit a new one is still refused
+	taken("an unhide to the limit", labels.SetHidden(tcp, 5432, false))
+	taken("a label's clearing to the limit", labels.SetLabel(tcp, 3002, nil))
+	refused("a new label at the limit", labels.SetLabel(tcp, 8080, &ListenersLabel{Text: "admin"}))
+	refused("a new hide at the limit", labels.SetHidden(tcp, 8443, true))
+
+	// under it, one is taken
+	taken("an unhide under the limit", labels.SetHidden(udp, 51820, false))
+	taken("a label's clearing under the limit", labels.SetLabel(tcp, 3003, nil))
+	taken("a new hide under the limit", labels.SetHidden(tcp, 8443, true))
+	taken("a new label under the limit", labels.SetLabel(tcp, 8080, &ListenersLabel{Text: "admin"}))
+
+	restarted, err := OpenListenersLabels(store, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if label, ok := restarted.Label(tcp, 3000); !ok || label.Text != "the shop" {
+		t.Errorf("the changed label: %v, %t", label, ok)
+	}
+	if label, ok := restarted.Label(tcp, 8080); !ok || label.Text != "admin" {
+		t.Errorf("the new label: %v, %t", label, ok)
+	}
+	for _, port := range []uint16{3001, 3002, 3003} {
+		if _, ok := restarted.Label(tcp, port); ok {
+			t.Errorf("a cleared label %d read back", port)
+		}
+	}
+	if !restarted.HidesPort(tcp, 22) || !restarted.HidesPort(tcp, 8443) {
+		t.Error("a kept hide did not read back")
+	}
+	if restarted.HidesPort(tcp, 445) || restarted.HidesPort(tcp, 5432) || restarted.HidesPort(udp, 51820) {
+		t.Error("an unhidden port read back hidden")
+	}
+	if restarted.HidesDevice() {
+		t.Error("the device's unhide did not read back")
+	}
+}
+
+// The labels and the hides are bounded apart (QD-1695): on a store whose labels alone are past LabelMaxCount a new
+// hide is taken up to the limit, and on one whose hides alone are past it a new label, while a new one of the kind past
+// the limit is refused.
+func TestListenersLabelsLimitBoundsLabelsAndHidesApart(t *testing.T) {
+	tcp := protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP
+	settings := DefaultListenersSettings()
+	settings.LabelMaxCount = 2
+	for _, labelsPast := range []bool{true, false} {
+		store := testListenersLabelsStore(t)
+		higher, err := OpenListenersLabels(store, DefaultListenersSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// a label of port's, or with label false its hide
+		add := func(labels *ListenersLabels, label bool, port uint16) error {
+			if label {
+				return labels.SetLabel(tcp, port, &ListenersLabel{Text: "synthetic service"})
+			}
+			return labels.SetHidden(tcp, port, true)
+		}
+		for _, port := range []uint16{3000, 3001, 3002} {
+			if err := add(higher, labelsPast, port); err != nil {
+				t.Fatal(err)
+			}
+		}
+		labels, err := OpenListenersLabels(store, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := add(labels, labelsPast, 3003); !errors.Is(err, ErrListenersLabelRefused) {
+			t.Errorf("labels past %t: a new one of the kind past the limit: %v", labelsPast, err)
+		}
+		for _, port := range []uint16{8000, 8001} {
+			if err := add(labels, !labelsPast, port); err != nil {
+				t.Errorf("labels past %t: a new one of the other kind under the limit: %v", labelsPast, err)
+			}
+		}
+		if err := add(labels, !labelsPast, 8002); !errors.Is(err, ErrListenersLabelRefused) {
+			t.Errorf("labels past %t: a new one of the other kind past the limit: %v", labelsPast, err)
+		}
+		if labelsPast {
+			if !labels.HidesPort(tcp, 8000) || !labels.HidesPort(tcp, 8001) || labels.HidesPort(tcp, 8002) {
+				t.Error("labels past: the hides taken are not those under the limit")
+			}
+		} else {
+			_, first := labels.Label(tcp, 8000)
+			_, second := labels.Label(tcp, 8001)
+			_, third := labels.Label(tcp, 8002)
+			if !first || !second || third {
+				t.Error("hides past: the labels taken are not those under the limit")
+			}
+		}
 	}
 }
 
