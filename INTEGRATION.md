@@ -93,7 +93,7 @@ This document refers to it rather than repeating it.
   | CTEST-M12-07 | Direct calls end to end |
   | CTEST-M13-05 | Claude Code's conformance, and the harnesses' hosted search |
   | CTEST-M13-06 | Web search end to end |
-  | CTEST-M13-07 | The ur.io row: the page leg's suite under Node, and the browser suite in mmm |
+  | CTEST-M13-07 | The ur.io row: the page leg's suite under Node, and the browser suite in mmm *(2026-12-03: run from Go, section 10.9's decision 3)* |
   | CTEST-M14-03 | Enclaves end to end |
   | CTEST-M15-01 | The end-to-end half only; the build builds its fakes |
 - **The gate runs nobody has taken.** M9's, M10's and the held gate's full runs through `sidecar-gate`; T4's device
@@ -384,7 +384,8 @@ The [design use-case coverage inventory](DESIGN-E2E-COVERAGE.md) maps the named 
    3. Claude Code's conformance (CTEST-M13-05);
    4. enclaves (CTEST-M14-03), for G-PROV-hippius;
    5. the TEE path's end to end (CTEST-M15-01);
-   6. ur.io's page-leg suite under Node and the browser suite in mmm (CTEST-M13-07).
+   6. ur.io's page-leg suite under Node and the browser suite in mmm (CTEST-M13-07). *(2026-12-03: the browser suite
+      is run from Go, section 10.9's decision 3.)*
 
    Each depends on its feature areas landing first; section 4.2 shows where they stand.
 4. **The v1 gates' campaigns** (section 9). Raise early with the owner any gate that cannot pass by the merge.
@@ -560,14 +561,17 @@ first act to the result they see. None of it is written yet. A test's "Builds on
 section says what to run.
 
 The owner answered this section's questions on 2026-12-02, one at a time (10.9). One answer shapes all of it: "end to
-end tests are in go only".
+end tests are in go only". The owner said on 2026-12-03 what that means: "the test has to run from go. go can
+potentially spin up a headless browser but i would prefer to keep the test entirely in go".
 
 ### 10.1 What a test is, and is not
 
 - **One use case, end to end.** It follows one person, or a few, from the act that starts the use case to the result
   they see. Its failure cases ("also") are the ones the design names for that use case.
-- **Go only.** Every test is a Go test in `server/sidecare2e`. It calls the Go sdk the apps bind, runs the Go `ur`,
-  and runs the page Worker's Go build under Node. It runs no app, no browser and no phone.
+- **Run from Go, and Go all through where it can be.** Every test is a Go test in `server/sidecare2e`. It calls the Go
+  sdk the apps bind, runs the Go `ur`, and runs the page Worker's Go build under Node. It runs no app and no phone,
+  and no test is written in JavaScript, Swift or Kotlin. Where only a browser can prove a case, the Go test may start
+  a headless one and drive it. Only [SITE-2](#site-2) does.
 - **Driven as a person drives it.** Through the sdk accessors and view controllers the apps bind, the released `ur`
   daemon and commands, stock git, mail and SSH clients, HTTP as a browser sends it, `ur native-host` as the extension
   speaks to it, and a harness that talks MCP. A test may set up, through helpers, only what a person would already
@@ -582,9 +586,9 @@ end tests are in go only".
 - **It asserts the refusal too.** Each "also" case must reach the failure it names. A count of injected faults proves
   the fault happened, so a test can't pass because nothing went wrong.
 - **What Go can't reach is outside it.** That is an app's own screens, what a phone's or a computer's system does
-  around them (a password sheet, a notification, a VPN extension, a backup), a real browser's isolation and GPU, and
-  the extension's page scripts. Each test uses the calls and views under them. The screens stay with the apps' and the
-  site's own tests.
+  around them (a password sheet, a notification, a VPN extension, a backup), Safari and the phones' browsers, a GPU,
+  and the extension's page scripts. Each test uses the calls and views under them. The screens, and the key origin's
+  rules in a real browser (DESIGN §22.9's Browsers row), stay with the apps' and the site's own tests.
 - **It doesn't replace the layers below.** The unit tests, the T2 and T3 suites, the fault schedules and gate sweeps,
   and §22.7's S1 to S14 in `sidecartest` keep proving the parts. A finding from a test here is first pinned by the
   smallest test that shows it.
@@ -623,7 +627,7 @@ who uses Burner; and **acme**, a team: **ana** (Owner), **ben** (Admin), **cleo*
 | NAS, server, exit | the released `ur daemon`, always on | the same |
 | Harness | a real or recorded harness process, with its `ur mcp` and its hooks | `sidecartest/conformance`, `NewFakeHarness` |
 | Browser, of a visitor | a Go HTTP client with a cookie jar, which follows redirects, checks certificates and sends what a browser sends (`Origin`, `Sec-Fetch-*`, same-site cookies), and speaks WebSocket | to build |
-| ur.io's page | the page Worker's Go build (js/wasm) under Node, with a Go driver that sends it what the page sends | the Makefile's Node leg, CTEST-M13-07 |
+| ur.io's page | the page Worker's Go build (js/wasm) under Node, with a Go driver that sends it what the page sends. On `headless`, the real page in a headless Chromium that the Go test starts and drives | the Makefile's Node leg, `sidecartest/cmd/pagestack`, CTEST-M13-07 |
 | Extension | a Go client of `ur native-host`, which frames its messages as a browser does | DESIGN §18.8 |
 | Enclave, cloud VM | a machine from the fake provider or cloud, booting the released image under QEMU where the hardware allows | DESIGN-COMPUTE §11 |
 
@@ -661,7 +665,7 @@ pass:
 
 | Leg | What runs |
 |---|---|
-| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded`, `two versions` and `Node` (the page Worker's Go build under Node) say what stands in |
+| `stack` | the whole server and the clients in one Linux process. In parentheses: `hosted` is a Pro or Team network's hosted EVS, `store` a Community network whose NAS is its store indexer, `island` a Community network with one device, and `fixture`, `fake …`, `recorded` and `two versions` say what stands in. `Node` is the page Worker's Go build under Node, and `headless` the real page in a headless Chromium, which a machine that has none reports `not run` |
 | `live` | the same Go test against the outside party itself, in a test account, on a schedule and before a release. The world then runs where that party can reach it |
 
 ### 10.3 What every test checks
@@ -890,7 +894,7 @@ parentheses.
 | Test | What happens | Pri. | Milestone | Legs |
 |---|---|---|---|---|
 | [SITE-1](#site-1) | Sign in at ur.io and get started | P0 | M4; the app's sections at M13a | stack (Node) |
-| [SITE-2](#site-2) | A private model in the browser | P1 | M13a | stack (Node) |
+| [SITE-2](#site-2) | A private model in the browser | P1 | M13a | stack (Node, headless) |
 | [SITE-3](#site-3) | ur.io does everything the app does | P1 | M13a; remote harnesses at M14 | stack (Node) |
 | [SITE-4](#site-4) | The extension fills what the vault holds | P1 | M8 | stack (fixture) |
 | [SITE-5](#site-5) | The team, read in a browser | P1 | M6; the whole member device at M13a | stack (Node) |
@@ -1177,7 +1181,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CTEST-M12-03 (done) | Codex against the gateway, its conformance | [GATE-1](#gate-1) |
 | CTEST-M13-05 | Claude Code's conformance, hosted search off | [GATE-2](#gate-2) |
 | CTEST-M13-06 | Web search end to end | [TOOL-1](#tool-1) |
-| CTEST-M13-07 | The ur.io page leg under Node (its browser suite is not Go, so it is outside this plan) | [SITE-1](#site-1), [SITE-2](#site-2), [SITE-3](#site-3) |
+| CTEST-M13-07 | The ur.io page leg under Node, and its browser suite, which is run from Go in a headless Chromium (10.9, decision 3) | [SITE-1](#site-1), [SITE-2](#site-2), [SITE-3](#site-3) |
 | CTEST-M14-03 | Enclaves end to end | [PAY-3](#pay-3), [ENC-1](#enc-1) |
 | CTEST-M15-01 | The TEE path end to end | [MODEL-4](#model-4) |
 | `TestE2eBlogger` | The blogger: a site on several machines, articles in EVS, caches cleared on a change | [WEB-3](#web-3) |
@@ -1656,7 +1660,7 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 160 `stack` leg-runs take at most 22 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+All 161 `stack` leg-runs take at most 22 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
 each shard inside the runner's own walls of 90 minutes and four hours: 15 shards a night and 17 a week at the bounds,
 and fewer once the first runs measure real times.
 
@@ -1690,7 +1694,11 @@ Nothing here changes product code. A missing seam is asked for, as section 7 say
 6. **The page Worker.** Go's js/wasm runner starts the Worker's build under Node, and a Go driver plays the page: it
    sends the frame's messages, keeps the Worker's storage, and answers where the Worker calls the browser.
    CTEST-M13-07 proposes `computetest.PageWorld` for the same page on fakes. Here it runs against the world's real
-   services.
+   services. **The headless browser** is for SITE-2 alone. The Go test starts the machine's Chromium in the namespace,
+   with a fresh profile, the world's resolver and the test CA, and drives it over the DevTools pipe, which is JSON on
+   two file descriptors, so it adds no module. connect's `fingerprint/capture` starts one from Go today, and
+   `sidecartest/cmd/pagestack` serves the staged page and key origin that it opens. The nightly, weekly and release
+   workers each need a Chromium.
 7. **The runner.** `run.py` gains a `smoke` mode, shards (`--shard i/n`), legs (`--leg`), the state `not run`, and a
    result file with the seed, the tips and the leg. Each shard takes its own private fixture, because one fixture has
    one lock. The inventory gains a leg column.
@@ -1708,13 +1716,14 @@ Nothing here changes product code. A missing seam is asked for, as section 7 say
 ### 10.9 The owner's decisions
 
 The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
-the owner chose. Two were settled without asking.
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
 | 1 | Which tests must pass before version 0 ships? | "All 115 gate" | 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
-| 3 | Which physical devices should a device leg run on? | "end to end tests are in go only" | 10.1: every test is Go. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
+| 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
 | 5 | `ur search` was the encrypted search in DESIGN §16.10 and the web search in DESIGN-COMPUTE §15.1. Which? | "ur web-search" | `ur search` stays the search over one's own data, and `ur web-search` searches the web, as QD-1382 had it. DESIGN-COMPUTE.md says so since 2026-12-02. |
 | 6 | Where do the tests live? | Not asked. Decision 3 settles it | `server/sidecare2e`. No new repository. |
@@ -4751,11 +4760,12 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 ##### SITE-2. A private model in the browser
 
-*P1 · M13a · stack (Node) · from CO-47, CO-49, CO-9, CF-1*
+*P1 · M13a · stack (Node, headless) · from CO-47, CO-49, CO-9, CF-1*
 
 A person chats on ur.io with a model that runs in their browser, free, and the browser says why when it cannot.
 
-**Who:** sam, page Workers on hosts with and without a GPU and one with a phone's memory, the fake engine.
+**Who:** sam, page Workers on hosts with and without a GPU and one with a phone's memory, the fake engine; on
+`headless`, the real page in a Chromium that the test starts.
 
 1. Sam downloads the model with a drop and a reload in the middle, chats with tools, opens a second tab, and loses the
    model when the browser's storage is cleared.
@@ -4766,6 +4776,9 @@ A person chats on ur.io with a model that runs in their browser, free, and the b
   sidecar's storage.
 - A lost GPU ends the engine, and the turn is retried once. Clearing it loses the model and nothing else.
 - Elsewhere the tab names the reason and where the model runs.
+- On `headless`, no `securitypolicyviolation` fires, the probe names its reason where there is no WebGPU, two tabs
+  share one engine Worker while a second network's tab waits, and evicting the `ur-models` bucket leaves the page
+  Worker's state.
 
 **Also:** An altered chunk. Two networks in two tabs. The classifier takes the same engine's place until its bench
 passes.
@@ -5206,6 +5219,8 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - **"Proposed"** names are the plan's suggestions, not code that exists.
 - **CTEST-M15-01**'s fakes stay with the build. Its end-to-end half is yours.
 - **CTEST-M13-04 (`FakeOauthIssuer`)** stays with the build. Only CTEST-M13-05 is yours.
+- **CTEST-M13-07**'s browser suite is run from Go *(2026-12-03)*. Its browser cases are [SITE-2](#site-2)'s `headless`
+  variant in `server/sidecare2e`, in place of mmm's Playwright file (section 10.9's decision 3).
 
 ### CTEST-M12-05: The compute world on the local test stack, and the ledger end to end
 - Milestone: M12
