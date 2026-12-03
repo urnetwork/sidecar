@@ -6,10 +6,10 @@
 // (oauth_disconnect.go), the calendar links that name one going with it, and lists the app passwords and addresses the
 // member's calendar links hold, for the person to revoke at their providers (CalendarLinksToReplace, §23.6).
 //
-// Nothing else ends a connection as its member goes: a removal by others, a refused client and a device's revocation end
-// nothing at a provider, no device keeping a copy of a connection to end it from later, and the tokens lapse unused there
-// (Google's after six months unused, Microsoft's after 90 days). A token this device cannot open, another platform's, is not
-// ended by its Disconnect either, and lapses alike (conn-m13-08-disconnect-other-platform).
+// Every token of a connection is ended from the device the person leaves on, whatever platform uses it, since every device
+// of the member holds every token (QD-1659). Nothing else ends a connection as its member goes: a removal by others, a
+// refused client and a device's revocation end nothing at a provider, no device keeping a copy of a connection to end it
+// from later, and the tokens lapse unused there (Google's after six months unused, Microsoft's after 90 days).
 //
 // Safe for concurrent use: each Disconnect holds its writes to the versions it read.
 

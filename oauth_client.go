@@ -16,10 +16,11 @@
 //	           connect again; invalid_client, unauthorized_client or deleted_client marks the member's connections to
 //	           that service suspended (a person's own definition's alone, its client its own), their records kept, no
 //	           one asked to reconnect, the tools answering service_suspended (D-CONN-14); each change emits its event
-//	platform   a per_platform definition's token is used only by devices of the platform whose client minted it, and
-//	           sealed only to them (§25.6), so a device of another platform holds none: Use on this device
-//	           (oauth_here.go), and until then the connection's tools raise a ui_request of kind connect in a run the
-//	           person is attached to, waiting up to ConnectOnDeviceWait, and answer connect_on_device to any other caller
+//	platform   a per_platform definition's token is used only by devices of the platform whose client minted it, though
+//	           every device of the member holds it (QD-1659), so one whose platform the record holds no token of makes
+//	           the connection usable by Use on this device (oauth_here.go), and until then the connection's tools raise
+//	           a ui_request of kind connect in a run the person is attached to, waiting up to ConnectOnDeviceWait, and
+//	           answer connect_on_device to any other caller
 //	idle       no device refreshes a connection no tool uses: nothing here runs but a caller's call, and Lapse tells the
 //	           screen when an unused connection lapses at its provider (§25.7's Idle)
 //

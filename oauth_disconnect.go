@@ -1,31 +1,34 @@
 //go:build !ios_extension && !sidecar_http
 
 // Disconnect and Replace (DESIGN-COMPUTE §25.7's Disconnect and A lost device rows, §25.13's Removal row, §23.6; R-CONN-10,
-// D-CONN-8, D-CONN-13; Q-CONN-15 as QD-1269 answers it; CONN-M13-09): the two acts that end what a connection's devices
-// hold at its provider. Both are the person's, confirmed on /dev/tty or in an app's UI on an approval-capable device that is
-// not read_only (§25.5's Who), never an agent's, an MCP session's or an enclave's.
+// D-CONN-8, D-CONN-13, as the owner's simplification QD-1659 amends them: every device of the member holds every token;
+// CONN-M13-09): the two acts that end what a connection's devices hold at its provider. Both are the person's, confirmed
+// on /dev/tty or in an app's UI on an approval-capable device that is not read_only (§25.5's Who), never an agent's, an MCP
+// session's or an enclave's.
 //
-//	Disconnect  Plan shows what goes: the connection, how each of its tokens ends (here, on the provider's page, or not
-//	            from this device, which cannot open it) and first the calendar links that name the connection. Disconnect
-//	            refuses a link the person was not shown, marks the record removed, so every device's tools stop at once, ends
-//	            each token this device can (oauth_revoke.go), removes the links, deletes the repo now (DESIGN §11.12) and
-//	            emits removed. A token that could not be ended keeps the repo, the record staying removed, for the person to
-//	            try again, or to go on anyway, told that it lapses unused; a Microsoft one is valid until the person removes
-//	            the app on its page. Started again on a removed record, it takes up where it stopped. A token sealed only to
-//	            devices of another platform (§25.6) is not ended here, and no other device ends it once the repo is deleted,
-//	            none keeping a copy of the connection (QD-1629): with the repo gone no device can use it, and it lapses
-//	            unused at its provider, Google's after six months (conn-m13-08-disconnect-other-platform)
+//	Disconnect  Plan shows what goes: the connection, how each of its tokens ends (here, on the provider's page) and first
+//	            the calendar links that name the connection. Disconnect refuses a link the person was not shown, marks the
+//	            record removed, so every device's tools stop at once, ends every token the record holds, whatever platform
+//	            uses it (oauth_revoke.go), removes the links, deletes the repo now (DESIGN §11.12) and emits removed. A token
+//	            that could not be ended, one not sealed to this device yet among them, keeps the repo, the record staying
+//	            removed, for the person to try again, or to go on anyway, told that it lapses unused; a Microsoft one is valid
+//	            until the person removes the app on its page. Started again on a removed record, it takes up where it stopped.
+//	            An Android phone's AuthorizationClient grant, which no record holds, ends by revokeAccess() on the phone that
+//	            disconnects; one of a connection only a phone made, disconnected elsewhere, lapses unused
 //	Replace     offered for each connection a revoked device could read (ConnectionsToReplace): as a device of the member
 //	            applies the SidecarRevoke, for compromise or not, but an enclave incarnation's stop or loss, whose tokens
-//	            ended with its VM (§25.7). Where the record's sealed entries name the device, the tokens it held are those
-//	            (held); where they do not, the keeper having dropped its entry already, any token that stood may have been
-//	            (stood), which costs the person one replacement, never one left working. Begin begins the sign-in first, so
-//	            whatever refuses it leaves the token standing; then ends this platform's token at the provider, no other's,
-//	            since the lost device held no other; at Microsoft, which ends no single token, answers the pages where the
-//	            person removes the app first; and hands back the sign-in as the same account, whose token is written as its
-//	            entry's next generation once its iss and sub are the record's, else account_mismatch with nothing written. A
-//	            token that could not be ended ends nothing else: its sign-in is closed, for the person to try again. On an
-//	            Android phone's Google connection, revokeAccess() and AuthorizationClient again, the account's sub checked
+//	            ended with its VM (§25.7). Where the record's sealed entries name the device, it held every token (held);
+//	            where they do not, the keeper having dropped its entries already, any token that stood may have been (stood),
+//	            which costs the person one replacement, never one left working. Begin begins the sign-in first, so whatever
+//	            refuses it leaves the tokens standing; then ends every token the record holds at the provider, the lost
+//	            device having held them all, and takes each but this platform's out of the record (DropTokens), so their
+//	            platforms' devices make the connection usable again (Use on this device) rather than find a token ended; at
+//	            Microsoft, which ends no single token, answers the pages where the person removes the app first; and hands
+//	            back the sign-in as the same account, whose token is written as its entry's next generation once its iss and
+//	            sub are the record's, else account_mismatch with nothing written. A token that could not be ended ends
+//	            nothing after it: the sign-in is closed, for the person to try again, the tokens ended before it taken out.
+//	            On an Android phone's Google connection, every token the record holds ended and taken out, then
+//	            revokeAccess() and AuthorizationClient again, the account's sub checked
 //	offers      kept in this device's own state until the person replaces, disconnects or dismisses here, or
 //	            ReplaceOfferKeepTimeout passes. Under a strict rotation a token written anew has spent the one the lost device
 //	            held, which ends the offer; under any other a token written anew leaves the old one working, as adding a
@@ -65,10 +68,8 @@ const (
 	ConnectionEndRevokeAccess ConnectionEndHow = "revoke_access"
 	// The provider ends no single token: the person removes the app on its page.
 	ConnectionEndPage ConnectionEndHow = "page"
-	// Another platform's, or not sealed to this device yet: this device cannot open it, and once the repo is deleted no
-	// device ends it, so it lapses unused at its provider (see the file header's Disconnect row).
-	ConnectionEndOtherDevice ConnectionEndHow = "other_device"
-	// The policy lists the service no more, so nothing here says where it ends: it lapses unused.
+	// Not ended from here, so it lapses unused: the policy lists the service no more, so nothing says where it ends; or an
+	// Android phone's AuthorizationClient grant, which only revokeAccess() on that phone ends.
 	ConnectionEndNowhere ConnectionEndHow = "nowhere"
 )
 
@@ -185,18 +186,17 @@ func connectionAndroidClient(definition *ServiceDefinition) *ServiceDefinitionCl
 	return client
 }
 
-// How each of connection's tokens would end, from the device sidecarId of platform.
-func connectionPlannedTokens(connection *Connection, definition *ServiceDefinition, sidecarId Id, platform DeviceSealPlatform) []*ConnectionPlannedToken {
+// How each of connection's tokens would end, from a device of platform: here for every token the definition revokes,
+// whatever platform uses it, since every device of the member holds every token (QD-1659).
+func connectionPlannedTokens(connection *Connection, definition *ServiceDefinition, platform DeviceSealPlatform) []*ConnectionPlannedToken {
 	planned := []*ConnectionPlannedToken{}
 	for _, entry := range connection.Tokens {
-		how := ConnectionEndOtherDevice
+		how := ConnectionEndHere
 		switch {
 		case definition == nil:
 			how = ConnectionEndNowhere
 		case definition.Revocation.Kind == ServiceRevocationNone:
 			how = ConnectionEndPage
-		case entry.Platform.Serves(platform) && entry.RefreshToken.Entry(sidecarId) != nil:
-			how = ConnectionEndHere
 		}
 		planned = append(planned, &ConnectionPlannedToken{Platform: entry.Platform, How: how})
 	}
@@ -205,8 +205,8 @@ func connectionPlannedTokens(connection *Connection, definition *ServiceDefiniti
 		case platform == DeviceSealPlatformAndroid:
 			planned = append(planned, &ConnectionPlannedToken{Platform: DeviceSealPlatformAndroid, How: ConnectionEndRevokeAccess})
 		case len(connection.Tokens) == 0:
-			// a Google connection only an Android phone made: that phone's grant
-			planned = append(planned, &ConnectionPlannedToken{Platform: DeviceSealPlatformAndroid, How: ConnectionEndOtherDevice})
+			// a Google connection only an Android phone made: that phone's grant, which no record holds
+			planned = append(planned, &ConnectionPlannedToken{Platform: DeviceSealPlatformAndroid, How: ConnectionEndNowhere})
 		}
 	}
 	return planned
@@ -248,7 +248,7 @@ func (self *ConnectionDisconnect) Plan(ctx context.Context, repoId Id) (*Connect
 		Service: entry.Connection.Service.Id,
 		Account: entry.Connection.Account.Name,
 		Links:   []*CalendarLinkView{},
-		Tokens:  connectionPlannedTokens(entry.Connection, definition, me.SidecarId, me.Platform),
+		Tokens:  connectionPlannedTokens(entry.Connection, definition, me.Platform),
 		Pages:   connectionRevokePages(definition),
 	}
 	for _, link := range links {
@@ -383,16 +383,14 @@ const (
 	ConnectionReplaceReasonStood ConnectionReplaceReason = "stood"
 )
 
-// One connection to replace after a device's revocation.
+// One connection to replace after a device's revocation: every token of it, since the device held them all (QD-1659).
 type ConnectionToReplace struct {
 	RepoId  Id                      `json:"repo_id"`
 	Label   string                  `json:"label"`
 	Service string                  `json:"service"`
 	Account string                  `json:"account"`
 	Reason  ConnectionReplaceReason `json:"reason"`
-	// The tokens the device held, or may have: a Replace on a device of one of them ends that one and no other.
-	Platforms []DeviceSealPlatform `json:"platforms"`
-	// Each listed token's generation, by its client, as the listing read it.
+	// Each token's generation, by its client, as the listing read it.
 	Generations map[string]uint64 `json:"generations"`
 }
 
@@ -407,8 +405,8 @@ type ConnectionReplaceListArgs struct {
 	EnclaveIncarnationEnded bool
 	// The device was read_only, which asks for no entry, so it held one only where the record names it.
 	ReadOnly bool
-	// The platform it was of, where that is known, an enclave's: a token of another platform was never sealed to it.
-	Platform DeviceSealPlatform
+	// The device was an agents' enclave's incarnation, which no Android phone's AuthorizationClient grant reaches.
+	Enclave bool
 }
 
 // The connections of entries to replace for args (see the file header), in their order.
@@ -428,36 +426,24 @@ func ConnectionsToReplace(entries []*ConnectionEntry, args *ConnectionReplaceLis
 			Service:     connection.Service.Id,
 			Account:     connection.Account.Name,
 			Reason:      ConnectionReplaceReasonHeld,
-			Platforms:   []DeviceSealPlatform{},
 			Generations: map[string]uint64{},
 		}
-		add := func(token *ConnectionTokenEntry) {
-			toReplace.Platforms = append(toReplace.Platforms, token.Platform)
+		for _, token := range connection.Tokens {
 			toReplace.Generations[token.ClientId] = token.Generation
 		}
-		for _, token := range connection.Tokens {
-			if token.RefreshToken.Entry(args.RevokedSidecarId) != nil {
-				add(token)
-			}
-		}
-		if len(toReplace.Platforms) == 0 {
+		held := slices.ContainsFunc(connection.SealedSecrets(), func(secret *DeviceSealedSecret) bool {
+			return secret.Entry(args.RevokedSidecarId) != nil
+		})
+		if !held {
 			connectedAt := time.UnixMilli(connection.Saved.ConnectedAtMs)
 			if args.ReadOnly || (!args.RevokedAt.IsZero() && args.RevokedAt.Add(max(0, args.ClockMargin)).Before(connectedAt)) {
 				continue
 			}
-			toReplace.Reason = ConnectionReplaceReasonStood
-			for _, token := range connection.Tokens {
-				if args.Platform == "" || token.Platform.Serves(args.Platform) {
-					add(token)
-				}
-			}
-			if len(connection.Tokens) == 0 && (args.Platform == "" || args.Platform == DeviceSealPlatformAndroid) {
-				// a Google connection only an Android phone made, whose AuthorizationClient grants outlive a lost phone
-				toReplace.Platforms = append(toReplace.Platforms, DeviceSealPlatformAndroid)
-			}
-			if len(toReplace.Platforms) == 0 {
+			if len(connection.Tokens) == 0 && args.Enclave {
+				// a Google connection only an Android phone made, whose grant no enclave held
 				continue
 			}
+			toReplace.Reason = ConnectionReplaceReasonStood
 		}
 		listed = append(listed, toReplace)
 	}
@@ -473,8 +459,6 @@ type ConnectionReplaceOffer struct {
 	SidecarId  Id    `json:"sidecar_id"`
 	Compromise bool  `json:"compromise"`
 	AtMs       int64 `json:"at_ms"`
-	// Whether this device's platform is one whose token a Replace here ends; read as the offers are listed, and kept false.
-	Here bool `json:"here"`
 	// Whether each token listed was written anew since, which may have been a Replace on another device; read as the
 	// offers are listed, and kept false.
 	Renewed bool `json:"renewed"`
@@ -548,13 +532,6 @@ func (self *ConnectionReplace) offer(ctx context.Context, args *ConnectionReplac
 		if slices.Contains(names, name) {
 			continue
 		}
-		if toReplace.Reason == ConnectionReplaceReasonStood && args.Platform == "" && !slices.Contains(toReplace.Platforms, DeviceSealPlatformAndroid) {
-			// a lost phone's AuthorizationClient grants, which no entry names
-			index := slices.IndexFunc(entries, func(entry *ConnectionEntry) bool { return entry.RepoId == toReplace.RepoId })
-			if definition, err := store.Definition(entries[index].Connection); err == nil && connectionAndroidClient(definition) != nil {
-				toReplace.Platforms = append(toReplace.Platforms, DeviceSealPlatformAndroid)
-			}
-		}
 		if self.settings.ReplaceOfferMaxCount <= len(names) {
 			self.log.Warningf("[connections]this device keeps as many offers to replace as it may: a connection is not offered")
 			break
@@ -605,10 +582,7 @@ func (self *ConnectionReplace) Offers(ctx context.Context) ([]*ConnectionReplace
 	if err != nil {
 		return nil, err
 	}
-	me, _, err := store.member(false)
-	if err != nil {
-		return nil, err
-	}
+	// refused on a device that is no consented device of its member any more
 	entries, err := store.List(ctx)
 	if err != nil {
 		return nil, err
@@ -645,7 +619,6 @@ func (self *ConnectionReplace) Offers(ctx context.Context) ([]*ConnectionReplace
 			}
 			continue
 		}
-		offer.Here = slices.ContainsFunc(offer.Platforms, func(platform DeviceSealPlatform) bool { return connectionPlatformHere(platform, me.Platform) })
 		offer.Renewed = connectionOfferRenewed(offer, connection)
 		offer.Pages = connectionRevokePages(definition)
 		offers = append(offers, offer)
@@ -694,8 +667,9 @@ type ConnectionReplaceArgs struct {
 
 // What a Replace began.
 type ConnectionReplacing struct {
-	// The token ended at the provider; nil where the provider ends no single token.
-	Revoked *ConnectionTokenRevocation
+	// Each token the record held, ended at the provider, and on an Android phone AuthorizationClient's grant; none where
+	// the provider ends no single token.
+	Revoked []*ConnectionTokenRevocation
 	// Where the person removes the app before signing in again, at a provider that ends no single token.
 	Pages []*ServiceRevocationPage
 	// The sign-in as the same account, which the caller opens and waits on or completes as any (oauth_flow.go), and
@@ -738,14 +712,6 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	if err != nil {
 		return nil, err
 	}
-	offered, err := self.offered(args.RepoId)
-	if err != nil {
-		return nil, err
-	}
-	if 0 < len(offered) && !slices.ContainsFunc(offered, func(platform DeviceSealPlatform) bool { return connectionPlatformHere(platform, me.Platform) }) {
-		// a lost device's own platform's token alone is ended, never one it did not hold
-		return nil, serviceRefusal(ServiceCodeConnectOnDevice, nil, "the lost device held no token of this device's platform: replace it on a device of the platform whose token was lost")
-	}
 	revokeArgs := &connectionRevokeArgs{
 		RepoId:     args.RepoId,
 		Connection: connection,
@@ -757,10 +723,15 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 		if err := connectionUsable(connection); err != nil {
 			return nil, err
 		}
-		revoked := &ConnectionTokenRevocation{Platform: DeviceSealPlatformAndroid}
-		revoked.settle(client.revokeAndroid(ctx, connection, definition, android))
-		if revoked.Outcome != ConnectionRevokeEnded {
-			return nil, fmt.Errorf("%w: %w", ErrConnectionNotRevoked, revoked.err)
+		revoked, err := self.end(ctx, client, store, revokeArgs, definition, "")
+		if err != nil {
+			return nil, err
+		}
+		grant := &ConnectionTokenRevocation{Platform: DeviceSealPlatformAndroid}
+		grant.settle(client.revokeAndroid(ctx, connection, definition, android))
+		revoked = append(revoked, grant)
+		if grant.Outcome != ConnectionRevokeEnded {
+			return nil, fmt.Errorf("%w: %w", ErrConnectionNotRevoked, grant.err)
 		}
 		client.drop(args.RepoId)
 		used, err := client.UseHere(ctx, &ConnectionUseHereArgs{Origin: args.Origin, RepoId: args.RepoId})
@@ -775,26 +746,18 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	}
 	token := connection.TokenFor(me.Platform)
 	if token == nil {
-		return nil, serviceRefusal(ServiceCodeConnectOnDevice, nil, "this device's platform holds no token of the connection: replace it on a device of the platform whose token was lost")
+		return nil, serviceRefusal(ServiceCodeConnectOnDevice, nil, "this device's platform holds no token of the connection: replace it on a device whose platform does, or make it usable here")
 	}
 	flow, err := connector.Begin(ctx, &ConnectArgs{Origin: args.Origin, Purpose: ConnectPurposeReplace, RepoId: args.RepoId, AndroidScheme: args.AndroidScheme})
 	if err != nil {
 		return nil, err
 	}
-	replacing := &ConnectionReplacing{Flow: flow}
+	replacing := &ConnectionReplacing{Revoked: []*ConnectionTokenRevocation{}, Flow: flow}
 	if definition.Revocation.Kind == ServiceRevocationNone {
 		replacing.Pages = connectionRevokePages(definition)
-	} else {
-		replacing.Revoked = &ConnectionTokenRevocation{Platform: token.Platform}
-		replacing.Revoked.settle(client.revokeEntry(ctx, store, revokeArgs, definition))
-		if replacing.Revoked.Outcome != ConnectionRevokeEnded {
-			flow.Close()
-			if replacing.Revoked.err == nil {
-				return nil, fmt.Errorf("%w: %w", ErrConnectionNotRevoked, connectionOnDeviceRefusal())
-			}
-			return nil, fmt.Errorf("%w: %w", ErrConnectionNotRevoked, replacing.Revoked.err)
-		}
-		client.drop(args.RepoId)
+	} else if replacing.Revoked, err = self.end(ctx, client, store, revokeArgs, definition, token.ClientId); err != nil {
+		flow.Close()
+		return nil, err
 	}
 	// the sign-in's write is what ends this device's offers
 	flow.written = func() {
@@ -805,30 +768,46 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	return replacing, nil
 }
 
-// The platforms whose tokens the offers kept of repoId's connection name; none where none is kept.
-func (self *ConnectionReplace) offered(repoId Id) ([]DeviceSealPlatform, error) {
-	self.changeLock.Lock()
-	defer self.changeLock.Unlock()
-	names, err := self.notes.names(connectionOfferPrefix + repoId.String() + "-")
-	if err != nil {
-		return nil, err
-	}
-	platforms := []DeviceSealPlatform{}
-	for _, name := range names {
-		offer := &ConnectionReplaceOffer{}
-		found, err := self.notes.read(name, offer)
-		if err != nil {
-			return nil, err
+// Ends every token of args' connection at the provider, the device holding each (QD-1659), keep's client's last, and
+// takes each but keep's out of the record (see the file header's Replace row): what came of each, up to one that was not
+// ended, ErrConnectionNotRevoked then, those ended before it taken out all the same.
+func (self *ConnectionReplace) end(ctx context.Context, client *ConnectionClient, store *ConnectionStore, args *connectionRevokeArgs, definition *ServiceDefinition, keep string) ([]*ConnectionTokenRevocation, error) {
+	tokens := slices.Clone(args.Connection.Tokens)
+	slices.SortStableFunc(tokens, func(a *ConnectionTokenEntry, b *ConnectionTokenEntry) int {
+		switch {
+		case a.ClientId == keep && b.ClientId != keep:
+			return 1
+		case a.ClientId != keep && b.ClientId == keep:
+			return -1
 		}
-		if found && offer.Format == connectionNoteFormat {
-			platforms = append(platforms, offer.Platforms...)
+		return 0
+	})
+	revoked := []*ConnectionTokenRevocation{}
+	ended := map[string]uint64{}
+	var failed error
+	for _, token := range tokens {
+		revocation := &ConnectionTokenRevocation{Platform: token.Platform}
+		revocation.settle(client.revokeEntry(ctx, store, args, definition, token))
+		revoked = append(revoked, revocation)
+		if revocation.Outcome != ConnectionRevokeEnded {
+			failed = revocation.err
+			if failed == nil {
+				failed = connectionOnDeviceRefusal()
+			}
+			break
+		}
+		if token.ClientId != keep {
+			ended[token.ClientId] = token.Generation
 		}
 	}
-	return platforms, nil
-}
-
-// Whether a token of platform is one a device of here ends: its own platform's, or on an Android phone
-// AuthorizationClient's grant.
-func connectionPlatformHere(platform DeviceSealPlatform, here DeviceSealPlatform) bool {
-	return platform.Serves(here) || platform == here
+	client.drop(args.RepoId)
+	if 0 < len(ended) {
+		if _, err := store.DropTokens(ctx, args.RepoId, ended); err != nil && failed == nil {
+			return revoked, err
+		}
+	}
+	if failed != nil {
+		return revoked, fmt.Errorf("%w: %w", ErrConnectionNotRevoked, failed)
+	}
+	return revoked, nil
 }

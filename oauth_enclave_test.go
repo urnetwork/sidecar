@@ -297,10 +297,11 @@ func TestEnclaveContainerHoldsNoToken(t *testing.T) {
 	}
 }
 
-// A new incarnation holds no entry and asks for one as a new device does: its platform a desktop's, it takes Google's desktop
-// token and Microsoft's one token once a device that holds them syncs, refreshes for itself and calls; a connection only an
-// iPhone made answers connect_on_device at once, no one asked, since no one makes a connection usable on an enclave; and it
-// signs in, disconnects and replaces nothing.
+// A new incarnation holds no entry and asks for its entries as a new device does: it takes Google's desktop token and
+// Microsoft's one token once a device that holds them syncs, refreshes for itself and calls; it holds a connection only an
+// iPhone made as every device of the member does (QD-1659), but uses only what a desktop uses, so that connection answers
+// connect_on_device at once, no one asked, since no one makes a connection usable on an enclave; and it signs in,
+// disconnects and replaces nothing.
 func TestEnclaveIncarnationAsksEntry(t *testing.T) {
 	asked := 0
 	calls := newTestEnclaveCalls(t, &sidecar.ServiceWorldArgsForTest{Ask: func(ctx context.Context, request *sidecar.HarnessUiRequest) (*sidecar.HarnessUiResponse, error) {
@@ -343,7 +344,8 @@ func TestEnclaveIncarnationAsksEntry(t *testing.T) {
 	}
 	calls.incarnation.Sync(phoneOnly)
 	phone.Sync(phoneOnly)
-	if holders := calls.testConnect.world.Connection(phoneOnly).Tokens[0].RefreshToken.Holders(); !slices.Equal(holders, []sidecar.Id{phone.Id}) {
+	if holders := calls.testConnect.world.Connection(phoneOnly).Tokens[0].RefreshToken.Holders(); len(holders) != 2 ||
+		!slices.Contains(holders, phone.Id) || !slices.Contains(holders, calls.incarnation.Id) {
 		t.Fatalf("an iPhone's token is sealed to %v", holders)
 	}
 	if _, err := calls.enclave.Call(ctx, sidecar.ServiceToolCall, `{"connection":"phone","method":"GET","path":"/drive/v3/files"}`); sidecar.ServiceToolErrorCodeForTest(err) != sidecar.ServiceCodeConnectOnDevice || asked != 0 {
@@ -434,8 +436,9 @@ func TestEnclaveStopAsksNoReplace(t *testing.T) {
 	}
 }
 
-// A compromise revocation of an incarnation lists every connection it could read and offers each to be replaced, its
-// platform's tokens alone, on each of the member's approval-capable devices.
+// A compromise revocation of an incarnation lists every connection it could read and offers each to be replaced on each of
+// the member's approval-capable devices: those whose entries it held, and one only an iPhone made that stood while it was
+// admitted, since an enclave holds every token (QD-1659). A replacement seals nothing to it again.
 func TestEnclaveCompromiseOffersReplace(t *testing.T) {
 	calls := newTestEnclaveCalls(t, nil)
 	ctx := testConnectContext(t)
@@ -447,21 +450,21 @@ func TestEnclaveCompromiseOffersReplace(t *testing.T) {
 	calls.testConnect.world.Revoke(calls.incarnation, &sidecar.ConnectRevokeArgsForTest{Enclave: true, Compromise: true, KeepEntries: true})
 	for _, lifecycle := range []*sidecar.ConnectionLifecycleForTest{desktop, mobile} {
 		lifecycle.Step(ctx)
-		if offers := testOffers(t, ctx, lifecycle); !slices.Equal(offers, []string{"personal held desktop", "work held any"}) {
+		if offers := testOffers(t, ctx, lifecycle); !slices.Equal(offers, []string{"personal held", "phone stood", "work held"}) {
 			t.Fatalf("a compromised incarnation offers %v", offers)
 		}
-		if events := lifecycle.Events(); len(events) != 2 {
+		if events := lifecycle.Events(); len(events) != 3 {
 			t.Fatalf("its events: %v", events)
 		}
 	}
 	replacing, result, err := calls.replace(desktop, calls.personal, calls.google, testConnectUser)
-	if err != nil || replacing.Revoked.Outcome != sidecar.ConnectionRevokeEnded || result.Event.Kind != sidecar.ConnectionEventReplaced {
+	if err != nil || len(replacing.Revoked) != 1 || replacing.Revoked[0].Outcome != sidecar.ConnectionRevokeEnded || result.Event.Kind != sidecar.ConnectionEventReplaced {
 		t.Fatalf("replacing after a compromise: %+v %v", replacing, err)
 	}
 	if holders := result.Entry.Connection.Tokens[0].RefreshToken.Holders(); slices.Contains(holders, calls.incarnation.Id) {
 		t.Fatalf("the new token is sealed to %v", holders)
 	}
-	if offers := testOffers(t, ctx, desktop); !slices.Equal(offers, []string{"work held any"}) {
+	if offers := testOffers(t, ctx, desktop); !slices.Equal(offers, []string{"phone stood", "work held"}) {
 		t.Fatalf("after a replacement: %v", offers)
 	}
 }

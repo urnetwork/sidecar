@@ -984,9 +984,9 @@ var computeInvariantMatrix = []*computeInvariant{
 			},
 			{
 				area:      "CONN",
-				point:     "each token sealed to the consented devices' ReaderKeys, a Google token to its platform's alone",
+				point:     "each token sealed to every consented device's ReaderKey, each device using only its platform's (QD-1659)",
 				pkg:       ".",
-				tests:     []string{"TestDeviceSealAuditReaderOpensNone", "TestDeviceSealOtherPlatformOpensNone", "TestDeviceSealTaggedSidecarOpensNone"},
+				tests:     []string{"TestDeviceSealAuditReaderOpensNone", "TestDeviceSealOtherPlatformHoldsButUsesNone", "TestDeviceSealTaggedSidecarOpensNone"},
 				milestone: computeMilestoneM13a,
 				task:      "CONN-M13-01",
 			},

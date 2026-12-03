@@ -5,10 +5,11 @@
 // Replace (oauth_disconnect.go) end them, and the person's Leave through Disconnect (oauth_leave.go), each token from its
 // entry sealed to this device:
 //
-//	own entry  a token entry of a platform this device is of, opened from the copy the record seals to this device (§25.6)
-//	           by a ReaderKey it keeps; held opened for the one request, in the secret matcher's custody, and cleared. No
-//	           device opens another's, so a token of another platform's devices, or one not sealed to this device yet, is
-//	           elsewhere: this device cannot end it
+//	own entry  each of the record's token entries, whatever platform uses it, since every device of the member holds every
+//	           token (QD-1659), opened from the copy the record seals to this device (§25.6) by a ReaderKey it keeps; held
+//	           opened for the one request, in the secret matcher's custody, and cleared. One not sealed to this device yet,
+//	           a new device's before a keeper answers its ask, is not ended: connect_on_device, for the person to try again
+//	           or from another of their devices
 //	rfc7009    POST token, token_type_hint=refresh_token and the client's id, with a person's own client's secret or the
 //	           definition's where either has one, to the definition's revocation endpoint, else the one the record kept at
 //	           connect or the issuer's discovery gives, on the definition's hosts alone, through the connection's own route
@@ -77,8 +78,8 @@ const (
 	// The provider ends no single token: the person removes the app on its page, and the token is valid there until then
 	// or until it lapses.
 	ConnectionRevokePage ConnectionRevokeOutcome = "page"
-	// Sealed to devices of another platform, or not to this one yet, or a phone that holds no such account: this device
-	// cannot end it, and did not.
+	// AuthorizationClient's grant asked of a phone that holds no such Google account, so no grant of it here: nothing was
+	// ended on this phone.
 	ConnectionRevokeElsewhere ConnectionRevokeOutcome = "elsewhere"
 	// Not ended: the provider did not answer, or refused.
 	ConnectionRevokeFailed ConnectionRevokeOutcome = "failed"
@@ -100,7 +101,7 @@ func (self *ConnectionTokenRevocation) Err() error {
 	return self.err
 }
 
-// Sets what became of it from a try's error: nil ended, an entry this device cannot open elsewhere, else failed with its
+// Sets what became of it from a try's error: nil ended, a phone with no such account elsewhere, else failed with its
 // code.
 func (self *ConnectionTokenRevocation) settle(err error) {
 	var refusal *connectTokenRefusal
@@ -108,7 +109,7 @@ func (self *ConnectionTokenRevocation) settle(err error) {
 	case err == nil:
 		self.Outcome, self.Code, self.err = ConnectionRevokeEnded, "", nil
 		return
-	case errors.Is(err, ErrDeviceSealNoEntry), errors.Is(err, ErrDeviceSealPlatform), errors.Is(err, ErrConnectAccountMissing):
+	case errors.Is(err, ErrConnectAccountMissing):
 		self.Outcome, self.Code, self.err = ConnectionRevokeElsewhere, "", nil
 		return
 	case errors.As(err, &refusal):
@@ -135,11 +136,11 @@ func connectionRevokeFailed(revocations []*ConnectionTokenRevocation) bool {
 	return false
 }
 
-// The entry of connection a device of platform uses, opened from the copy sealed to sidecarId, this device, with a
+// token, an entry of connection whatever platform uses it, opened from the copy sealed to sidecarId, this device, with a
 // person's own client's secret where the record holds one (see the file header's own entry row): ErrDeviceSealNoEntry where
 // no copy of either opens here. The caller clears it.
-func (self *ConnectionStore) openOwn(repoId Id, connection *Connection, sidecarId Id, platform DeviceSealPlatform) (*ConnectionOpened, error) {
-	opened := &ConnectionOpened{RepoId: repoId, Connection: connection, Entry: connection.TokenFor(platform)}
+func (self *ConnectionStore) openOwn(repoId Id, connection *Connection, sidecarId Id, token *ConnectionTokenEntry) (*ConnectionOpened, error) {
+	opened := &ConnectionOpened{RepoId: repoId, Connection: connection, Entry: token}
 	if opened.Entry == nil {
 		return nil, ErrDeviceSealNoEntry
 	}
@@ -214,9 +215,9 @@ func (self *ConnectionClient) revokeSession(args *connectionRevokeArgs, definiti
 	})
 }
 
-// Ends what this device can of a connection's tokens at their provider, by its definition as it reads now (see the file
-// header): one answer a token entry, and one for the phone's grant where args ask for it. The error is the definition's
-// that cannot be read, where nothing was sent.
+// Ends each of a connection's tokens at their provider, by its definition as it reads now (see the file header): one
+// answer a token entry, and one for the phone's grant where args ask for it. The error is the definition's that cannot be
+// read, where nothing was sent.
 func (self *ConnectionClient) revokeOwn(ctx context.Context, store *ConnectionStore, args *connectionRevokeArgs) ([]*ConnectionTokenRevocation, error) {
 	definition, err := store.Definition(args.Connection)
 	if err != nil {
@@ -226,14 +227,11 @@ func (self *ConnectionClient) revokeOwn(ctx context.Context, store *ConnectionSt
 	for _, entry := range args.Connection.Tokens {
 		revocation := &ConnectionTokenRevocation{Platform: entry.Platform}
 		revocations = append(revocations, revocation)
-		switch {
-		case definition.Revocation.Kind == ServiceRevocationNone:
+		if definition.Revocation.Kind == ServiceRevocationNone {
 			revocation.Outcome = ConnectionRevokePage
-		case !entry.Platform.Serves(args.Platform):
-			revocation.Outcome = ConnectionRevokeElsewhere
-		default:
-			revocation.settle(self.revokeEntry(ctx, store, args, definition))
+			continue
 		}
+		revocation.settle(self.revokeEntry(ctx, store, args, definition, entry))
 	}
 	if args.Android && args.Platform == DeviceSealPlatformAndroid {
 		if client := definition.Client(ServicePlatformAndroid); client != nil && client.Revocation == ServiceRevocationAndroidRevokeAccess {
@@ -262,9 +260,13 @@ func (self *ConnectionClient) revokeAndroid(ctx context.Context, connection *Con
 	return revoker.RevokeAccess(ctx, request)
 }
 
-// Ends the token entry a device of this platform uses at the definition's revocation endpoint: nil once ended.
-func (self *ConnectionClient) revokeEntry(ctx context.Context, store *ConnectionStore, args *connectionRevokeArgs, definition *ServiceDefinition) error {
-	opened, err := store.openOwn(args.RepoId, args.Connection, args.SidecarId, args.Platform)
+// Ends token, an entry of args' connection, at the definition's revocation endpoint: nil once ended; connect_on_device where
+// no copy of it is sealed to this device yet.
+func (self *ConnectionClient) revokeEntry(ctx context.Context, store *ConnectionStore, args *connectionRevokeArgs, definition *ServiceDefinition, token *ConnectionTokenEntry) error {
+	opened, err := store.openOwn(args.RepoId, args.Connection, args.SidecarId, token)
+	if errors.Is(err, ErrDeviceSealNoEntry) {
+		return serviceRefusal(ServiceCodeConnectOnDevice, err, "no copy of the token is sealed to this device yet: try again once it has one, or from another of the person's devices")
+	}
 	if err != nil {
 		return err
 	}

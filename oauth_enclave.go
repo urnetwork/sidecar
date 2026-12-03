@@ -29,11 +29,12 @@
 //	disclosure   connect:<service> under the sponsor's acknowledgment, which CTRUST's check reads from their vault; a
 //	             verdict of the network's scope, a tagged sidecar's, covers nothing on an enclave and asks no one, as web
 //	             search's (connectEnclaveDisclosures)
-//	incarnation  a new incarnation holds no entry and asks for one as any new device does, its platform a desktop's
-//	             (oauth_seal_ask.go): Google's desktop token and a per-client token, never an iPhone's. Its stop and its
-//	             loss each revoke it, so the next generation is sealed without it, its entries open for no one once its
-//	             ReaderKey ended with its VM, and the member's keepers drop them; neither offers a Replace. A compromise
-//	             revocation lists what it could read and offers each (oauth_lifecycle.go)
+//	incarnation  a new incarnation holds no entry and asks for its entries as any new device does (oauth_seal_ask.go),
+//	             then holds every token as each device of the member does (QD-1659), its platform a desktop's, so it uses
+//	             Google's desktop token and a per-client token, never an iPhone's. Its stop and its loss each revoke it, so
+//	             the next generation is sealed without it, its entries open for no one once its ReaderKey ended with its
+//	             VM, and the member's keepers drop them; neither offers a Replace. A compromise revocation lists what it
+//	             could read and offers each (oauth_lifecycle.go)
 //
 // Whether a Sidecar is an enclave is its own admission's, as web search reads it (webSearchSidecarEnclave), a Sidecar whose
 // row cannot be read taken for one. Safe for concurrent use.

@@ -402,9 +402,7 @@ func (self *connectionLifecycle) listRevoked(ctx context.Context, standing *conn
 			ClockMargin:             self.settings.ReplaceClockMargin,
 			EnclaveIncarnationEnded: device.Enclave && !device.Compromise,
 			ReadOnly:                device.ReadOnly,
-		}
-		if device.Enclave {
-			args.Platform = DeviceSealPlatformDesktop
+			Enclave:                 device.Enclave,
 		}
 		offers, err := self.replace.offer(ctx, args, device.Compromise)
 		if err != nil {

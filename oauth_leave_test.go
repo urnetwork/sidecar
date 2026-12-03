@@ -22,7 +22,7 @@ import (
 )
 
 // A member's world for leaving: a desktop and an iPhone with one Google connection each uses, a Microsoft one, a calendar
-// link naming the Google one, and an app password's calendar link.
+// link naming the Google one, and an app password's calendar link; each device holds every token (QD-1659).
 type testLeaving struct {
 	connect      *testConnect
 	desktop      *sidecar.ConnectDeviceForTest
@@ -74,6 +74,9 @@ func newTestLeaving(t *testing.T, ctx context.Context, log sidecar.Logger) *test
 		t.Fatal(err)
 	}
 	leaving.caldav = link.RepoId
+	connect.share(leaving.google, leaving.desktop, leaving.phone)
+	connect.share(leaving.google, leaving.phone, leaving.desktop)
+	connect.share(leaving.microsoft, leaving.desktop, leaving.phone)
 	leaving.phone.Lifecycle()
 	return leaving
 }
@@ -132,10 +135,10 @@ func testLeavingHoldsNoCredential(t *testing.T, world *testLeaving, content []by
 }
 
 // The person leaves: the plan shows each connection as its Disconnect would go, the link that names the Google one first,
-// and the app password's link to revoke at its provider; the Leave ends the desktop's Google token through the connection's
-// exit, names Microsoft's page, deletes both repos and the naming link, and lists the app password's link, which stays for
-// the network's leave to take. The iPhone's token, which the desktop cannot open, is not ended, and the iPhone does nothing
-// to it as it learns of the removal, keeping nothing (QD-1629). No plan, result, note or log line holds a credential.
+// and the app password's link to revoke at its provider; the Leave ends both of Google's tokens, the desktop's and the
+// iPhone's, through the connection's exit, names Microsoft's page, deletes both repos and the naming link, and lists the app
+// password's link, which stays for the network's leave to take. The iPhone, learning of the removal, does nothing and keeps
+// nothing (QD-1629). No plan, result, note or log line holds a credential.
 func TestMemberLeaveDisconnectsEachConnection(t *testing.T) {
 	ctx := testConnectContext(t)
 	log := &sidecar.ServiceLogForTest{}
@@ -148,7 +151,7 @@ func TestMemberLeaveDisconnectsEachConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	planned := testLeavingPlanned(plan)
-	if len(plan.Connections) != 2 || !slices.Equal(planned["personal"], []string{"desktop here", "ios other_device"}) || !slices.Equal(planned["microsoft"], []string{"any page"}) {
+	if len(plan.Connections) != 2 || !slices.Equal(planned["personal"], []string{"desktop here", "ios here"}) || !slices.Equal(planned["microsoft"], []string{"any page"}) {
 		t.Fatalf("the plan: %v", planned)
 	}
 	linkRepoIds := testLeavingNamingLinks(plan)
@@ -165,7 +168,7 @@ func TestMemberLeaveDisconnectsEachConnection(t *testing.T) {
 		t.Fatalf("leaving: %v", err)
 	}
 	outcomes := testLeavingOutcomes(leaving)
-	if len(leaving.Connections) != 2 || !slices.Equal(outcomes["personal"], []string{"desktop ended", "ios elsewhere"}) ||
+	if len(leaving.Connections) != 2 || !slices.Equal(outcomes["personal"], []string{"desktop ended", "ios ended"}) ||
 		!slices.Equal(outcomes["microsoft"], []string{"any page", "https://myapps.microsoft.example"}) {
 		t.Fatalf("leaving: %v", outcomes)
 	}
@@ -188,8 +191,8 @@ func TestMemberLeaveDisconnectsEachConnection(t *testing.T) {
 	if grant := testGrant(t, connect.google, world.desktopToken); !grant.Ended || grant.EndReason != computetest.FakeOauthGrantRevoked {
 		t.Fatalf("the desktop's token: %+v", grant)
 	}
-	if testGrant(t, connect.google, world.iosToken).Ended || len(testRevocationRequests(connect.google)) != 1 {
-		t.Fatal("the desktop ended the iPhone's token, or sent more than its own")
+	if grant := testGrant(t, connect.google, world.iosToken); !grant.Ended || len(testRevocationRequests(connect.google)) != 2 {
+		t.Fatalf("the iPhone's token: %+v", grant)
 	}
 	if windows := connect.google.Egress().Windows(); exit == nil || windows[len(windows)-1].ClientId != exit.ClientId {
 		t.Fatalf("the revocation left through %+v, the connection's exit being %+v", windows[len(windows)-1], exit)
@@ -199,8 +202,8 @@ func TestMemberLeaveDisconnectsEachConnection(t *testing.T) {
 	connect.world.Revoke(world.phone, nil)
 	phone.RemoveMember()
 	phone.Step(ctx)
-	if testGrant(t, connect.google, world.iosToken).Ended || len(testRevocationRequests(connect.google)) != 1 {
-		t.Fatal("the iPhone ended its token on learning of the removal")
+	if len(testRevocationRequests(connect.google)) != 2 {
+		t.Fatal("the iPhone sent a revocation on learning of the removal")
 	}
 	for _, lifecycle := range []*sidecar.ConnectionLifecycleForTest{desktop, phone} {
 		if names, events := lifecycle.NoteNames(), lifecycle.Events(); len(names) != 0 || len(events) != 0 {
@@ -227,7 +230,7 @@ func TestMemberLeaveDisconnectsEachConnection(t *testing.T) {
 
 // A calendar link naming a connection that the confirmation did not list refuses the Leave before anything ends. A token
 // the provider did not end keeps its connection's repo and its link, its record removed and its tools off, every other
-// connection gone on with; the person's next Leave takes up where it stopped.
+// connection gone on with; the person's next Leave takes up where it stopped, ending what is left.
 func TestMemberLeaveKeepsWhatWasNotEnded(t *testing.T) {
 	ctx := testConnectContext(t)
 	world := newTestLeaving(t, ctx, nil)
@@ -271,8 +274,8 @@ func TestMemberLeaveKeepsWhatWasNotEnded(t *testing.T) {
 	if err != nil || len(leaving.Connections) != 1 || !leaving.Connections[0].Deleted || !connect.world.Deleted(world.google) || !connect.world.Deleted(world.naming) {
 		t.Fatalf("leaving again: %+v %v", leaving, err)
 	}
-	if !testGrant(t, connect.google, world.desktopToken).Ended {
-		t.Fatal("the desktop's token stands")
+	if !testGrant(t, connect.google, world.desktopToken).Ended || !testGrant(t, connect.google, world.iosToken).Ended {
+		t.Fatal("a token of Google's stands")
 	}
 }
 
