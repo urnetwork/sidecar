@@ -131,7 +131,7 @@ func TestSchemaGuardCommunityNeedsTheSpec(t *testing.T) {
 }
 
 // Each refused name in each form a schema or a route table writes it fails, and its neighbors pass.
-func TestCheckCommunityApiNamesRefusesEachName(t *testing.T) {
+func TestSchemaGuardCommunityApiNamesRefuseEachName(t *testing.T) {
 	findings, err := CheckCommunityApiNames(&SchemaGuardApiNames{
 		Tables:  []string{"network_store", "public.network_store", `"NETWORK_STORE"`, "network_stores", "mail_network", "network_store_holder"},
 		Columns: []string{"mail_network.receiver_sidecar_id", "public.mail_network.receiver_sidecar_id", "mail_host_key.receiver_sidecar_id", "mail_network.receiver", "network_store.holder"},
@@ -160,7 +160,7 @@ func TestCheckCommunityApiNamesRefusesEachName(t *testing.T) {
 }
 
 // T2's api serves neither refused route.
-func TestCheckCommunityApiHandlerPassesTheFakeApi(t *testing.T) {
+func TestSchemaGuardCommunityApiHandlerPassesTheFakeApi(t *testing.T) {
 	clock := NewFakeClock(DefaultClockStart())
 	faults := NewFaultQueue()
 	cluster, err := NewFakeBlobs(clock, faults, nil, DefaultFakeBlobsSettings()).FirstCluster()
@@ -176,7 +176,7 @@ func TestCheckCommunityApiHandlerPassesTheFakeApi(t *testing.T) {
 }
 
 // A handler serving a refused route fails for each method it answers, a 405 included.
-func TestCheckCommunityApiHandlerRefusesARouteItServes(t *testing.T) {
+func TestSchemaGuardCommunityApiHandlerRefusesARouteItServes(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /network/store", func(writer http.ResponseWriter, request *http.Request) {})
 	mux.HandleFunc("POST /mail/receiver/{sidecar_id}", func(writer http.ResponseWriter, request *http.Request) {})
@@ -197,7 +197,7 @@ func TestCheckCommunityApiHandlerRefusesARouteItServes(t *testing.T) {
 }
 
 // A handler that answers every path alike says nothing of which it serves, so it cannot pass.
-func TestCheckCommunityApiHandlerCannotReadAHandlerThatAnswersEverything(t *testing.T) {
+func TestSchemaGuardCommunityApiHandlerCannotReadAHandlerThatAnswersEverything(t *testing.T) {
 	everything := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusUnauthorized)
 	})
