@@ -1,10 +1,11 @@
 // CC4 (§22.7) and the classes the harness captures through. Logs come through PrivacyCapture.Logger,
 // metrics through the fake ServiceHost.Metrics, the environment through AddEnvironment and the
-// process's own at each scan, and hook payloads and MCP results through Add under their classes. An
-// area adds its own records, edge records, report parse output, Find calls, dns edge queries, a fake
-// upstream resolver, fake APNs and FCM, with AddSource and a class of its own, which it registers here
-// with RegisterPrivacyClass, so sidecar_leaktest (leak_enabled.go) can hold it to a leak that takes its
-// path: a class arrives tested or the self-test fails.
+// process's own at each scan, and hook payloads and MCP results through Add under their classes; CC5's
+// stores, exports, volumes and backups come through AddDirectory (privacy_store.go). An area adds its
+// own records, edge records, report parse output, Find calls, dns edge queries, a fake upstream
+// resolver, fake APNs and FCM, with AddSource and a class of its own, which it registers here with
+// RegisterPrivacyClass, so sidecar_leaktest (leak_enabled.go) can hold it to a leak that takes its path:
+// a class arrives tested or the self-test fails.
 
 package sidecartest
 
@@ -30,11 +31,12 @@ type privacyClassRegistry struct {
 }
 
 // What T2 captures through. PrivacyClassPostgres is T3's, and TEST-M2-09 registers it beside its
-// capture and its leak.
+// capture and its leak. CC5's four read trees a test names (privacy_store_leak.go holds their leaks).
 var privacyBuiltInClasses = []PrivacyClass{
 	PrivacyClassHandler, PrivacyClassMx4Input, PrivacyClassFrame,
 	PrivacyClassObject, PrivacyClassRedis, PrivacyClassUsage, PrivacyClassTask,
 	PrivacyClassLog, PrivacyClassMetric, PrivacyClassHint, PrivacyClassEnv, PrivacyClassHook, PrivacyClassMcp,
+	PrivacyClassStore, PrivacyClassExport, PrivacyClassVolume, PrivacyClassBackup,
 }
 
 var privacyClassesRegistered = &privacyClassRegistry{}

@@ -216,6 +216,10 @@ func TestEachCaptureClassNamesItsLeak(t *testing.T) {
 			net.Capture().AddWakeVendor(vendor)
 			vendor.Send(t.Context(), "synthetic-fcm-token-leak", &pushservice.WakePayload{TopicClass: canary, Version: 1})
 		},
+		PrivacyClassStore:  leakThroughTree(PrivacyClassStore),
+		PrivacyClassExport: leakThroughTree(PrivacyClassExport),
+		PrivacyClassVolume: leakThroughTree(PrivacyClassVolume),
+		PrivacyClassBackup: leakThroughTree(PrivacyClassBackup),
 	}
 	for _, class := range PrivacyClasses() {
 		if _, ok := leaks[class]; !ok && class != PrivacyClassMx4Input {
