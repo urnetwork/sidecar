@@ -156,8 +156,17 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 		return nil, err
 	}
 	preview := &EvsDropPreview{RefName: refName, NamedPaths: slices.Clone(args.Paths), repoId: self.repoId}
+	kept := false
+	defer func() {
+		// a dry run no drop can name takes its lists on disk with it
+		if !kept {
+			preview.close()
+		}
+	}()
+	// the dry run's lists share one budget (owner decision 815)
+	budget := self.client.newBlobBudget()
 	for _, path := range paths {
-		lineage, err := self.DropLineage(ctx, refName, path)
+		lineage, err := self.dropLineage(ctx, refName, path, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -191,8 +200,16 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	preview.PreviewId = preview.Batches[0].PreviewId
 	if !args.Detach {
 		self.client.keepDropPreview(preview)
+		kept = true
 	}
 	return preview, nil
+}
+
+// Takes every lineage's list on disk away. Safe to call again.
+func (self *EvsDropPreview) close() {
+	for _, lineage := range self.Lineages {
+		lineage.Close()
+	}
 }
 
 // One batch's dry run: filed, or resumed by its preview id, then read until done, every path's list matching and

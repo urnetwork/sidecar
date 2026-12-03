@@ -308,10 +308,8 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 			return self.compileFailed(through, err), 0 < opened
 		}
 		if size.HeadByteCount == 0 {
-			// a head read for the first time is counted now that its size is known
-			for _, file := range head.Files() {
-				size.HeadByteCount += int64(len(file))
-			}
+			// a head read for the first time is counted now that its size is known, from what it keeps of each file
+			size.HeadByteCount = head.ByteCount()
 			if chosen, outcome := self.admit(through, size); chosen < 0 {
 				return outcome, false
 			}
@@ -329,10 +327,15 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		}
 	}
 	var aclLocal *AclLocalPolicy
-	if head != nil && head.File(ConfigHeadPolicyPath) != nil {
-		if input, err := NewAclCompileInput(head, ConfigCompileRowsOf(state)); err != nil {
+	if head != nil && head.HasFile(ConfigHeadPolicyPath) {
+		if input, err := NewAclCompileInput(head, ConfigCompileRowsOf(state)); errors.Is(err, ErrConfigHeadUnavailable) {
+			// a file kept on disk that did not read (owner decision 815) is no policy that fails: the compile is retried
+			return self.compileFailed(through, err), 0 < opened
+		} else if err != nil {
 			self.log.Warningf("[forward]%s the head's local policy did not read, ports stay closed for its rules: %v", self.args.NetworkId, err)
-		} else if aclLocal, err = CompileAclLocal(input); err != nil {
+		} else if aclLocal, err = CompileAclLocal(input); errors.Is(err, ErrConfigHeadUnavailable) {
+			return self.compileFailed(through, err), 0 < opened
+		} else if err != nil {
 			self.log.Warningf("[forward]%s the head's local policy did not compile, ports stay closed for its rules: %v", self.args.NetworkId, err)
 		}
 	}
@@ -638,6 +641,10 @@ func (self *Forwarder) compileHead(state *ConfigState, base *bridge.ProjectionHe
 		head = read
 	}
 	if err := self.checkHead(state, head); err != nil {
+		if errors.Is(err, ErrConfigHeadUnavailable) {
+			// a file the reader keeps on disk did not read (owner decision 815): no head of another base, so retried
+			return nil, err
+		}
 		if stored {
 			_ = self.args.Store.Remove(name)
 		}
@@ -646,7 +653,12 @@ func (self *Forwarder) compileHead(state *ConfigState, base *bridge.ProjectionHe
 	}
 	self.endHeadConditions(forwarderConditionHead, nil)
 	if !stored {
-		if err := self.records.write(name, forwarderEncodeHead(head.Files())); err != nil {
+		// the Forwarder's record of the head holds its files whole, as its compile does (4.2.4's estimate)
+		files, err := head.ReadFiles()
+		if err != nil {
+			return nil, err
+		}
+		if err := self.records.write(name, forwarderEncodeHead(files)); err != nil {
 			return nil, err
 		}
 		if err := self.records.trimHeads(self.settings.HeadCacheCount); err != nil {
@@ -665,6 +677,9 @@ func (self *Forwarder) checkHead(state *ConfigState, head *ConfigHead) error {
 		return fmt.Errorf("%w: the head holds another genesis than the anchor's", ErrConfigHeadMismatch)
 	}
 	settings, _, err := head.ServiceSettings()
+	if errors.Is(err, ErrConfigHeadUnavailable) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%w: the head's ServiceSettings: %w", ErrConfigHeadMismatch, err)
 	}
@@ -675,7 +690,7 @@ func (self *Forwarder) checkHead(state *ConfigState, head *ConfigHead) error {
 	if err != nil {
 		return err
 	}
-	if acl.HasDocument() != (head.File(ConfigHeadPolicyPath) != nil) {
+	if acl.HasDocument() != head.HasFile(ConfigHeadPolicyPath) {
 		return fmt.Errorf("%w: the rows' has_document is not the head's", ErrConfigHeadMismatch)
 	}
 	return nil

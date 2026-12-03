@@ -124,7 +124,7 @@ func (self *testRecordWorld) receiptsWaiting(rw *testRecordDevice, reader *testR
 		if err != nil {
 			self.t.Fatal(err)
 		}
-		opened, err := sidecar.RecordOpen(header, entries[0].SealedBody, entries[0].Key, entries[0].Salt)
+		opened, err := sidecartest.OpenRecordDeposited(header, entries[0])
 		if err != nil {
 			self.t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func (self *testRecordWorld) receiptsWaiting(rw *testRecordDevice, reader *testR
 		waiting = append(waiting, &testReceiptWaiting{
 			version:        deposit.Version,
 			pushId:         deposit.PushId,
-			batchByteCount: len(deposit.Batch),
+			batchByteCount: int(deposit.Batch.Size()),
 			signed:         entries[0].Signed,
 			header:         header.Header,
 			body:           body,
@@ -241,7 +241,7 @@ func TestRecordReceiptReadersOtherWritesFail(t *testing.T) {
 		WriterSidecarId: reader.sidecarId,
 		SlotId:          sidecar.NewId(),
 		SlotRows:        []*sidecar.RecordSlotRow{{KeyIndex: 0, Row: make([]byte, 64)}},
-		Entries:         []*sidecar.RecordStreamEntry{{Path: "e/0/0/1", Entry: []byte("an entry")}},
+		Entries:         []*sidecar.RecordStreamEntry{{Path: "e/0/0/1", Entry: sidecar.BlobOf([]byte("an entry"))}},
 		AuthPin:         world.auth.Tip().Pin(),
 	}
 	_, err := streams.Append(t.Context(), world.vaultId, push)
@@ -252,7 +252,7 @@ func TestRecordReceiptReadersOtherWritesFail(t *testing.T) {
 		PushId:             sidecar.NewId(),
 		DepositorSidecarId: reader.sidecarId,
 		DepositId:          sidecar.NewId(),
-		Batch:              make([]byte, 4*1024+1),
+		Batch:              sidecar.BlobOf(make([]byte, 4*1024+1)),
 		AuthPin:            world.auth.Tip().Pin(),
 	}
 	_, err = streams.Deposit(t.Context(), world.vaultId, large)

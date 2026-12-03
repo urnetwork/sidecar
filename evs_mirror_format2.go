@@ -221,25 +221,12 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 			if err != nil {
 				return false, err
 			}
-			records := [][]byte{}
-			whole := true
-			for part := uint32(0); part <= statement.Push.GetPartCount(); part += 1 {
-				record, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
-				if err != nil {
-					return false, err
-				}
-				if record == nil {
-					whole = false
-					break
-				}
-				records = append(records, record)
+			checked, whole, err := self.checkHeldRecords(statement, pushId)
+			if err != nil {
+				return false, err
 			}
 			if !whole {
 				continue
-			}
-			checked, err := evsMirrorCheckRecordsOf(statement, records, true)
-			if err != nil {
-				return false, err
 			}
 			if refState.RefId == drop.RefId && version == drop.Version && checked.Drop != nil {
 				dropStatement, dropBody = statement, checked.Drop.Body
@@ -275,6 +262,35 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 		return false, err
 	}
 	return true, nil
+}
+
+// The records a format-2 mirror holds of a push, read a record at a time in part order through the checks
+// (evsMirrorRecordCheck; owner decision 815), up to the first it lacks: false when it lacks one, else the push's
+// payload or what the checks refuse.
+func (self *evsMirrorRun) checkHeldRecords(statement *EvsStatement, pushId Id) (*EvsCheckedPayload, bool, error) {
+	check, whole, err := self.heldRecordCheck(statement, pushId)
+	if err != nil || !whole {
+		return nil, whole, err
+	}
+	checked, err := check.finish()
+	return checked, true, err
+}
+
+// The checks over the records a format-2 mirror holds of a push, read a record at a time up to the first it lacks:
+// false when it lacks one. A record that does not read is the error.
+func (self *evsMirrorRun) heldRecordCheck(statement *EvsStatement, pushId Id) (*evsMirrorRecordCheck, bool, error) {
+	check := newEvsMirrorRecordCheck(statement, int(statement.Push.GetPartCount())+1, true)
+	for part := uint32(0); part <= statement.Push.GetPartCount(); part += 1 {
+		record, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
+		if err != nil {
+			return nil, false, err
+		}
+		if record == nil {
+			return nil, false, nil
+		}
+		check.add(record)
+	}
+	return check, true, nil
 }
 
 // A segment of a version the walk holds the records of: the paths whose versions name it, and whether kind-5 locators
@@ -478,22 +494,14 @@ func (self *evsMirrorRun) executedDropLists(refId Id) ([]*EvsDropLists, error) {
 		if err != nil {
 			continue
 		}
-		records := [][]byte{}
-		for part := uint32(0); part <= statement.Push.GetPartCount(); part += 1 {
-			record, err := self.heldBytes(EvsMirrorRecordKey(pushId, part))
-			if err != nil {
-				return nil, err
-			}
-			if record == nil {
-				records = nil
-				break
-			}
-			records = append(records, record)
+		check, whole, err := self.heldRecordCheck(statement, pushId)
+		if err != nil {
+			return nil, err
 		}
-		if records == nil {
+		if !whole {
 			continue
 		}
-		checked, err := evsMirrorCheckRecordsOf(statement, records, true)
+		checked, err := check.finish()
 		if err != nil || checked.Drop == nil {
 			continue
 		}

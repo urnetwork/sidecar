@@ -505,33 +505,87 @@ type configRecoveryBody struct {
 // The verified base rows identify the effective position. A cosign or activating tick names its exact proposal.
 // Index proposals by the digest computed over their bytes, including for old head records preceding retention.
 func configFoldedRecoveryBodies(members []*bridge.MemberRow, records []*protocol.ConfigRecord) map[Id]*configRecoveryBody {
-	result := map[Id]*configRecoveryBody{}
-	if !slices.ContainsFunc(members, func(member *bridge.MemberRow) bool {
-		return len(member.GetRecoveryKeySha256()) == sha256.Size
-	}) {
-		return result
-	}
-	proposals := map[[sha256.Size]byte]*protocol.ConfigRecord{}
+	walk := newConfigRecoveryWalk(members)
 	for _, record := range records {
-		if record.GetKind() != bridge.AuthEntryKindStatement {
+		walk.add(record)
+	}
+	return walk.bodies()
+}
+
+// configFoldedRecoveryBodies over records taken one at a time, so a walk of a head's folds keeps only what the bodies
+// need (owner decision 815): the recovery proposals by id, and the record at each place a member's binding names, the
+// place in the run counted from 1 and held to the record's position as bodies reads it.
+type configRecoveryWalk struct {
+	members []*bridge.MemberRow
+	// whether any member holds a recovery key: none reads nothing
+	any       bool
+	wanted    map[uint64]*protocol.ConfigRecord
+	proposals map[[sha256.Size]byte]*protocol.ConfigRecord
+	count     uint64
+}
+
+// A walk for members' bodies: each one's first binding of its recovery key names the place it reads.
+func newConfigRecoveryWalk(members []*bridge.MemberRow) *configRecoveryWalk {
+	walk := &configRecoveryWalk{
+		members:   members,
+		wanted:    map[uint64]*protocol.ConfigRecord{},
+		proposals: map[[sha256.Size]byte]*protocol.ConfigRecord{},
+	}
+	walk.any = slices.ContainsFunc(members, func(member *bridge.MemberRow) bool {
+		return len(member.GetRecoveryKeySha256()) == sha256.Size
+	})
+	for _, member := range members {
+		if _, err := IdFromBytes(member.GetMemberId()); err != nil || len(member.GetRecoveryKeySha256()) != sha256.Size {
 			continue
 		}
-		signed := &bridge.Signed{}
-		if proto.Unmarshal(record.GetBody(), signed) == nil && bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
-			proposal := &protocol.AuthorityProposal{}
-			if proto.Unmarshal(signed.GetBody(), proposal) != nil {
+		for _, binding := range member.GetBindings() {
+			if !bytes.Equal(binding.GetKeySha256(), member.GetRecoveryKeySha256()) {
 				continue
 			}
-			switch bridge.SignedType(proposal.GetStatementType()) {
-			case bridge.SignedType_SIGNED_RECOVERY_BIND, bridge.SignedType_SIGNED_RECOVERY_REBIND:
-			default:
-				continue
+			if at := binding.GetAt(); at != 0 {
+				walk.wanted[at] = nil
 			}
-			id := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, signed.GetBody())
-			proposals[id] = record
+			break
 		}
 	}
-	for _, member := range members {
+	return walk
+}
+
+// Takes the run's next record: kept where a binding names its place, or as a recovery proposal.
+func (self *configRecoveryWalk) add(record *protocol.ConfigRecord) {
+	if !self.any {
+		return
+	}
+	self.count += 1
+	if _, wanted := self.wanted[self.count]; wanted {
+		self.wanted[self.count] = record
+	}
+	if record.GetKind() != bridge.AuthEntryKindStatement {
+		return
+	}
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(record.GetBody(), signed) == nil && bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
+		proposal := &protocol.AuthorityProposal{}
+		if proto.Unmarshal(signed.GetBody(), proposal) != nil {
+			return
+		}
+		switch bridge.SignedType(proposal.GetStatementType()) {
+		case bridge.SignedType_SIGNED_RECOVERY_BIND, bridge.SignedType_SIGNED_RECOVERY_REBIND:
+		default:
+			return
+		}
+		id := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, signed.GetBody())
+		self.proposals[id] = record
+	}
+}
+
+// Each member's body, from the records taken.
+func (self *configRecoveryWalk) bodies() map[Id]*configRecoveryBody {
+	result := map[Id]*configRecoveryBody{}
+	if !self.any {
+		return result
+	}
+	for _, member := range self.members {
 		memberId, err := IdFromBytes(member.GetMemberId())
 		if err != nil || len(member.GetRecoveryKeySha256()) != sha256.Size {
 			continue
@@ -541,10 +595,10 @@ func configFoldedRecoveryBodies(members []*bridge.MemberRow, records []*protocol
 				continue
 			}
 			at := binding.GetAt()
-			if at == 0 || uint64(len(records)) < at || records[at-1].GetN() != at {
+			record := self.wanted[at]
+			if at == 0 || self.count < at || record == nil || record.GetN() != at {
 				break
 			}
-			record := records[at-1]
 			candidates := []*protocol.ConfigRecord{record}
 			var proposalIds [][]byte
 			if record.GetKind() == bridge.AuthEntryKindTick {
@@ -561,7 +615,7 @@ func configFoldedRecoveryBodies(members []*bridge.MemberRow, records []*protocol
 			}
 			for _, id := range proposalIds {
 				if len(id) == sha256.Size {
-					if proposal := proposals[[sha256.Size]byte(id)]; proposal != nil && proposal.GetN() < at {
+					if proposal := self.proposals[[sha256.Size]byte(id)]; proposal != nil && proposal.GetN() < at {
 						candidates = append(candidates, proposal)
 					}
 				}

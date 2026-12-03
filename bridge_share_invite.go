@@ -838,7 +838,7 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 		return nil, err
 	}
 	path := ConfigHeadBridgeShareGrantPath(opened.ShareId)
-	if acts.view.head == nil || !bytes.Equal(acts.view.head.File(path), pinBytes) {
+	if acts.view.head == nil || !acts.view.head.fileIs(path, pinBytes) {
 		testHookBarrier("bridge_share.grant_file.before", opened.ShareId.String())
 		_, err = writer.SaveHead(ctx, func(head *ConfigHead) (*ConfigHead, error) {
 			return head.WithFile(path, pinBytes)

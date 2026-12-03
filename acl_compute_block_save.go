@@ -33,7 +33,7 @@ func PlanAclComputeRecordSave(head *ConfigHead, state *ConfigState, source []byt
 	if head == nil || state == nil {
 		return nil, fmt.Errorf("%w: no head or state", ErrAclCompile)
 	}
-	if head.File(ConfigHeadPolicyPath) != nil {
+	if head.HasFile(ConfigHeadPolicyPath) {
 		return nil, ErrAclComputeRecordBesideDocument
 	}
 	if !state.AuthFeatureOn(AuthFeatureComputePolicy) {
@@ -76,7 +76,7 @@ func AclComputeRecordSave(ctx context.Context, writer *ConfigWriter, base *Confi
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
 		}
 		for _, path := range []string{ConfigHeadPolicyPath, ConfigHeadComputePath} {
-			if !bytes.Equal(head.File(path), base.File(path)) {
+			if !head.sameFile(base, path) {
 				return nil, fmt.Errorf("%w: its %s file changed", ErrAclSaveStale, path)
 			}
 		}

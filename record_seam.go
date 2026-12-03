@@ -9,6 +9,15 @@
 // and its slot rows and deposit batches as plaintext the binding seals, so nothing here encodes, seals or opens. A
 // refusal is evs's, by §11.8's code (EVS-FORMAT.md). On every leg: nothing here names a connect type.
 //
+// What a read hands across is a blob, never bytes held to pass along (owner decision 815): each entry a read gives
+// (RecordStreamEntry.Entry) and each body ReadBody fetches is a blob its reader closes once done with it
+// (CloseRecordStreamVersions), and each deposit's batch is a source lent for its visit alone. A consumer that parses
+// one reads it whole then (RecordStreamBytes), one at a time, but for a deposit batch past its bound, one entry alone,
+// which its parse reads through its framing (record_deposit.go); nothing else does. A push hands its entries and
+// bodies across as blobs too, the writer's until Append returns, so one too large to hold whole goes as it is read,
+// and a deposit its batch, the depositor's until Deposit returns, a body too large to hold a view in it (owner
+// decision 815).
+//
 // DESIGN-COMPUTE §24.5's session entries file two files of a stream (CTXH-M11-02, D-CTXH-10): the entry at e/<n>,
 // body_apart set and sealed_body empty, and its sealed body alone at s/<n>, in the same push or a later one. A push
 // carries such bodies beside its entries, a read lists each version's body files by path without reading them, and
@@ -21,6 +30,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -76,17 +87,50 @@ type RecordSlotKey struct {
 }
 
 // One entry file a push creates: RECORD.md section 5.2's stream path, which the caller builds, and the RecordEntry's
-// bytes, its body sealed already and its key_slot_id and key_index naming this push's slot.
+// bytes, its body sealed already and its key_slot_id and key_index naming this push's slot: a blob, a writer's in
+// memory (BlobOf), or for an ingested entry past DepositByteCount in the sealed store, which Append reads before it
+// returns, and a read's in its read's budget, past it in the sealed store, which its reader closes (the file header).
 type RecordStreamEntry struct {
 	Path  string
-	Entry []byte
+	Entry *Blob
+}
+
+// Closes the entries versions hold, as each reader of a stream does once done with what it read. Safe to call again.
+func CloseRecordStreamVersions(versions []*RecordStreamVersion) {
+	for _, version := range versions {
+		if version == nil {
+			continue
+		}
+		for _, entry := range version.Entries {
+			if entry != nil && entry.Entry != nil {
+				entry.Entry.Close()
+			}
+		}
+	}
+}
+
+// The whole of an entry, a body or a batch the seam hands across, for a consumer that parses it: one buffer of its
+// size, read a chunk at a time (owner decision 815).
+func RecordStreamBytes(source BlobSource) ([]byte, error) {
+	size := source.Size()
+	if size < 0 || int64(math.MaxInt) < size {
+		return nil, fmt.Errorf("record: %d bytes to read whole", size)
+	}
+	whole := make([]byte, size)
+	reader := NewBlobReader(source)
+	defer reader.Close()
+	if _, err := io.ReadFull(reader, whole); err != nil {
+		return nil, err
+	}
+	return whole, nil
 }
 
 // One body file a push creates (DESIGN-COMPUTE §24.5): s/<n>, the n of the entry at e/<n> whose body it is, in this
-// push or an earlier one, and that sealed body's bytes alone, which the entry's key row opens.
+// push or an earlier one, and that sealed body's bytes alone, which the entry's key row opens: the writer's, read by
+// Append before it returns and kept by none (owner decision 815).
 type RecordStreamBody struct {
 	Path string
-	Body []byte
+	Body BlobSource
 }
 
 // A body file a read lists, by its path alone: a reader fetches its bytes with ReadBody when it opens the run.
@@ -174,7 +218,10 @@ type RecordStreamDeposit struct {
 	DepositorSidecarId Id
 	// The deposit's random id in its ref, drawn as PushId is.
 	DepositId Id
-	Batch     []byte
+	// The RecordDepositBatch as marshaled, read during Deposit alone and the depositor's to close after: a source,
+	// never bytes, so a batch holding a body too large to hold whole goes as it is read (owner decision 815). It holds
+	// its entries' keys and salts, which the binding seals.
+	Batch BlobSource
 	// §7.9's pin the deposit's push declares at least, at which the ingester judges the depositor (RECORD.md section
 	// 5.4's right step), as RecordStreamPush's.
 	AuthPin *bridge.AuthPin
@@ -187,7 +234,8 @@ type RecordStreamDepositVersion struct {
 	TimeMillis int64
 	AuthPin    *bridge.AuthPin
 	DepositId  Id
-	Batch      []byte
+	// Lent for its visit alone (RecordStreams.ReadDeposits): a consumer that keeps it copies it.
+	Batch BlobSource
 	// The slot whose one key, at index 0, opens the deposit: what an erasure names where ingest cannot take the
 	// deposit first (§11.12's closure row, RECORD.md section 8's every copy).
 	SlotId Id
@@ -260,20 +308,23 @@ type RecordStreams interface {
 	Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error)
 	// The repo's streams, one a writer, with their versions.
 	Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error)
-	// A stream's committed pushes after afterVersion, oldest first, each body file listed by path alone.
+	// A stream's committed pushes after afterVersion, oldest first, each body file listed by path alone, each entry a
+	// blob its caller closes (CloseRecordStreamVersions).
 	ReadStream(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64) ([]*RecordStreamVersion, error)
 	// The sealed body at path, s/<n>, that version of the writer's stream created (DESIGN-COMPUTE §24.5): fetched on
-	// demand, verified as ReadStream verifies an entry file. NOT_FOUND where that version created no such file, and
-	// for one a BASE has removed.
-	ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) ([]byte, error)
+	// demand, verified as ReadStream verifies an entry file, a blob its caller closes. NOT_FOUND where that version
+	// created no such file, and for one a BASE has removed.
+	ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) (*Blob, error)
 	// A slot object's live rows. NOT_FOUND for a slot the repo never held.
 	ReadSlot(ctx context.Context, repoId Id, slotId Id) (*RecordSlot, error)
 	// Commits one deposit to this sidecar's own deposit ref of repo, as Append does a push.
 	Deposit(ctx context.Context, repoId Id, deposit *RecordStreamDeposit) (*RecordStreamCommit, error)
 	// The repo's deposit refs, one a depositor, with their versions.
 	DepositRefs(ctx context.Context, repoId Id) ([]*RecordStreamHead, error)
-	// A deposit ref's unconsumed deposits, in version order.
-	ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id) ([]*RecordStreamDepositVersion, error)
+	// A deposit ref's unconsumed deposits, each given to visit in version order, its batch read for that visit alone:
+	// one batch at a time, never every standing batch at once (owner decision 815). An error visit answers ends the
+	// read with it.
+	ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error
 	// Commits a CONSUME. A deposit already gone is PATH_CONFLICT, which an ingester takes as consumed.
 	Consume(ctx context.Context, repoId Id, consume *RecordStreamConsume) (*RecordStreamCommit, error)
 	// Commits an ERASE, after which no slot holds its keys. NOTHING_TO_ERASE, recorded, when it names no key a slot
@@ -311,7 +362,7 @@ func (self RecordStreamsUnavailable) ReadSlot(ctx context.Context, repoId Id, sl
 }
 
 // Refuses.
-func (self RecordStreamsUnavailable) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) ([]byte, error) {
+func (self RecordStreamsUnavailable) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) (*Blob, error) {
 	return nil, ErrRecordStreamsUnavailable
 }
 
@@ -326,8 +377,8 @@ func (self RecordStreamsUnavailable) DepositRefs(ctx context.Context, repoId Id)
 }
 
 // Refuses.
-func (self RecordStreamsUnavailable) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id) ([]*RecordStreamDepositVersion, error) {
-	return nil, ErrRecordStreamsUnavailable
+func (self RecordStreamsUnavailable) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
+	return ErrRecordStreamsUnavailable
 }
 
 // Refuses: no deposit may read as consumed here.

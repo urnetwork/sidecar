@@ -4,9 +4,10 @@
 // MAILCAL-M13-06): ApprovalCalendarSources over the Sidecar's mail, its sender, subject and snippet as the device reads
 // them and its whole text for the card's flags. The message is the member's own mail on the member's own device, so it
 // reaches the person's eyes alone; a sign-in message's words are withheld here as from a model (harness_mail_signin.go),
-// since a card is no place to read a code. No read sets a flag, and one that takes longer than
-// ApprovalSourceReadTimeout reads as none, so a mailbox that does not answer holds no request back. Safe for concurrent
-// use.
+// since a card is no place to read a code, and the code or link is masked in the text its flags are read from, since a
+// flag tells whether an event's title, which an agent wrote, is in that text. No read sets a flag, and one that takes
+// longer than ApprovalSourceReadTimeout reads as none, so a mailbox that does not answer holds no request back. Safe for
+// concurrent use.
 
 package sidecar
 
@@ -62,7 +63,7 @@ func (self *calendarApprovalSources) ApprovalCalendarSource(ctx context.Context,
 	}
 	entry, text := read.Entry, read.Body
 	if signIn := MailSignInClassify(entry.GetFrom(), entry.GetSubject(), read.Body, entry.GetOneTimeCode()); signIn.Class != MailSignInNone {
-		entry = MailSignInWithholdEntry(entry, signIn)
+		entry, text = MailSignInWithholdEntry(entry, signIn), newMailSignInMasker(signIn).text(text)
 	}
 	return &ApprovalCalendarSource{Sender: entry.GetFrom(), Subject: entry.GetSubject(), Snippet: entry.GetSnippet(), Text: text}, nil
 }

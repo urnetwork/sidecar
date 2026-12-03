@@ -23,14 +23,14 @@
 //	             person has not looked at stays unread
 //	sign-in      a sign-in message's snippet and text are withheld in the result (harness_mail_signin.go), its sender,
 //	             subject and time kept with any repeat of its code or link masked, unless the person's sign_in_mail is
-//	             allow, whatever the run's model, until CTXH's renderer withholds per call by the call's model's label:
-//	             the closed reading
+//	             allow, whatever the run's model (QD-1630)
 //	records      each result's details carry its mail_reference, the mailbox (a read's, the mailbox or the group repo its
 //	             message is in), the messages and the call's start and max_chars and whether sign-in mail was withheld,
 //	             which the recorder keeps in place of the text (HarnessMailReference, harness_mail_reference.go)
 //	reads        HarnessMailRunReads: the messages a run listed or read, by id, which calendar_add's source names
 //	             (calendar_tool_write.go), MCP's reads among them (NoteRead); each is read again from the mailbox when
-//	             asked, so nothing of a message's text is kept in memory
+//	             asked, so nothing of a message's text is kept in memory, and sign-in mail is withheld in it as in the
+//	             results, since an event's flags, which its call's result carries, say what the message holds
 //
 // The per-run state is kept for at most MailRunStateMaxCount runs and MailRunMessageMaxCount messages of one, the oldest
 // dropped first; what is dropped then answers as not read, so a source naming it is refused (invalid_source), the closed
@@ -679,8 +679,8 @@ func (self *HarnessMailTools) NoteRead(runId Id, messageId string, whole bool) {
 	self.runWithLock(runId).note(self.settings, messageId, whole)
 }
 
-// HarnessMailRunReads: a message runId listed or read, by id, read again from the mailbox for an event's source; false
-// where the run did neither, or its state was dropped.
+// HarnessMailRunReads: a message runId listed or read, by id, read again from the mailbox for an event's source, sign-in
+// mail withheld as the tools' results withhold it; false where the run did neither, or its state was dropped.
 func (self *HarnessMailTools) RunRead(ctx context.Context, runId Id, messageId string) (*CalendarSourceMessage, bool, error) {
 	whole, ok := func() (bool, bool) {
 		self.stateLock.Lock()
@@ -706,6 +706,12 @@ func (self *HarnessMailTools) RunRead(ctx context.Context, runId Id, messageId s
 	read, err := client.ReadForAgent(ctx, &HarnessMailReadArgs{Month: month, Id: id, Calendar: self.settings})
 	if err != nil {
 		return nil, false, err
+	}
+	signIn := MailSignInClassify(read.Entry.GetFrom(), read.Entry.GetSubject(), read.Body, read.Entry.GetOneTimeCode())
+	if signIn.Class != MailSignInNone && self.withholds(ctx) {
+		// the model learns by a flag whether a title it wrote is in the text: the text it was given, or a code withheld
+		// from it could be found a character at a time
+		read = MailSignInWithholdRead(read, signIn)
 	}
 	source := &CalendarSourceMessage{Sender: read.Entry.GetFrom(), Subject: read.Entry.GetSubject(), Snippet: read.Entry.GetSnippet()}
 	source.Text = source.Snippet

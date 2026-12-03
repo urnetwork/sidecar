@@ -334,12 +334,12 @@ func TestAnUnbuiltInvariantFailsClosed(t *testing.T) {
 }
 
 func TestEveryFiIsCataloged(t *testing.T) {
-	for n := 1; n <= 30; n += 1 {
+	for n := 1; n <= 35; n += 1 {
 		if invariant := DefaultCatalog().Invariant(n); invariant == nil || invariant.Name == "" {
 			t.Errorf("FI-%d has no name", n)
 		}
 	}
-	if count := len(DefaultCatalog().Invariants); count != 30 {
+	if count := len(DefaultCatalog().Invariants); count != 35 {
 		t.Errorf("%d names", count)
 	}
 	if built := BuiltInvariants(); !slices.Contains(built, 30) || !slices.Contains(built, 1) || !slices.Contains(built, 6) {
@@ -359,10 +359,10 @@ func TestRegisteringAnInvariantTwicePanics(t *testing.T) {
 func TestRegisteringAnInvariantOutsideTheCatalogPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Error("FI-31 passed")
+			t.Error("FI-36 passed")
 		}
 	}()
-	RegisterInvariant(31, func(ctx context.Context, oracle *Oracle) error { return nil })
+	RegisterInvariant(36, func(ctx context.Context, oracle *Oracle) error { return nil })
 }
 
 // An Action's error fails the schedule at its step, wherever it ran.

@@ -32,7 +32,7 @@
 // Beside the rows: §22.8's rules and FI bindings, FI-11's own evidence on both tiers, §22.7's assertions at M4 through
 // the registry, CC4's intercepting proxy, S8, the escrow comparator and its benchmark harness, dark, `make size` with
 // the budget ledger's size rows and the per-target memory rows, §22.9's Browsers row on the page Worker, §23.4's exit
-// criteria, and what the world owes: a Claude Code cloud agent reaching a granted port, ur.io/recurd on the real site,
+// criteria, and what the world owes: a Claude Code cloud agent reaching a granted port, ur.io/app on the real site,
 // the forwards on Linux and WSL2 hosts, and the trust documents.
 //
 // This file also holds FI-11's fixture schedule, which sidecart3 runs on T3's Net as fi11_test.go's steps run on T2's.
@@ -272,7 +272,7 @@ func gateM4OutItems(catalog *Catalog) []*GateItem {
 			External: "production and people: a real cloud sandbox's agent behind its proxy, which the intercepting-proxy fixture above only stands in for",
 		},
 		&GateItem{
-			Item:     "ur.io/recurd opens a vault record (§23.4's M4 exit; §18.8; owner decisions 219, 223)",
+			Item:     "ur.io/app opens a vault record (§23.4's M4 exit; §18.8; owner decisions 219, 223, 820)",
 			External: "production: the real site and its key origin, where the page Worker enrolls by hand-off from the ur.io session; here a device of the owner opens the fixture's record over HTTPS alone (the Browsers item above)",
 		},
 		&GateItem{

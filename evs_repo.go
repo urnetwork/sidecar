@@ -73,6 +73,10 @@ type EvsReadArgs struct {
 	// History: walks the newest life alone, ending at its creation with no read below it, as Lookup under a
 	// base_version of 0 does (evs_lookup.go); else History walks every life (evs_history.go).
 	NewestLife bool
+	// ReadHead and ReadVersion: the most of the file the caller takes, 0 for any size. A version whose sealed size is
+	// past it is refused with ErrEvsReadTooLarge once its fields open, before a record of its chain is fetched or read,
+	// so a caller bounded to far less never has a 2 GiB file read (the evs_read tools; owner decision 815).
+	MaxByteCount int64
 }
 
 // One file version as a read shows it, verified against its signed statement (§11.9).

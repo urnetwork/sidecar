@@ -36,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/mail"
 	"slices"
 	"strings"
@@ -60,6 +61,9 @@ type MailOutboxQueueArgs struct {
 	Recipients []string
 	// The RFC 5322 bytes as the sender is to send them: BURNER's rules already applied, no Bcc field.
 	Message []byte
+	// The message in place of Message, read at offsets and never held whole (R-EVS-14, owner decision 815): a send's
+	// blob, or a view of one. Its size and bytes hold still until Queue returns.
+	Source BlobSource
 	// SmtpFlagBulk, SmtpFlagRequireTls and SmtpFlagBurner.
 	Flags uint32
 	// Domains the composing device's approval lets go at TL4 (§14.4).
@@ -124,7 +128,20 @@ func NewMailOutbox(args *MailOutboxArgs) (*MailOutbox, error) {
 // or/'s send_id holds (mailSmtpMailbox.WriteOutcomes), what SmtpOutboxRunner's message names in its events
 // (VerifySmtpOutboxEntry), and what sidecartest.FakeSmtpMailbox reads as the real mailbox does.
 func MailOutboxSendIdOf(message []byte) (Id, bool) {
-	parsed, err := mail.ReadMessage(bytes.NewReader(message))
+	return mailOutboxSendIdOfReader(bytes.NewReader(message))
+}
+
+// MailOutboxSendIdOf of a message read at offsets: its header alone read, at most mailHeaderMaxByteCount, so one past
+// that names no send.
+func mailOutboxSendIdOfSource(message BlobSource) (Id, bool) {
+	header := mailHeaderReader(message)
+	defer header.Close()
+	return mailOutboxSendIdOfReader(header)
+}
+
+// MailOutboxSendIdOf of the message reader reads, of which net/mail reads the header alone.
+func mailOutboxSendIdOfReader(message io.Reader) (Id, bool) {
+	parsed, err := mail.ReadMessage(message)
 	if err != nil {
 		return Id{}, false
 	}
@@ -170,7 +187,14 @@ func (self *MailOutbox) Queue(ctx context.Context, args *MailOutboxQueueArgs) (*
 
 // The queue commit. A reserved send calls it while it owns the device's checkpoint.
 func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, composing bool) (*MailOutboxQueued, error) {
-	if args == nil || len(args.EffectKey) != mailEffectKeyByteCount || args.Sender == "" || len(args.Recipients) == 0 || len(args.Message) == 0 {
+	if args == nil {
+		return nil, ErrMailOutboxInvalid
+	}
+	message := args.Source
+	if message == nil {
+		message = bytes.NewReader(args.Message)
+	}
+	if len(args.EffectKey) != mailEffectKeyByteCount || args.Sender == "" || len(args.Recipients) == 0 || message.Size() == 0 {
 		return nil, ErrMailOutboxInvalid
 	}
 	path, err := MailOutboxPath(args.EffectKey)
@@ -218,7 +242,7 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 		EffectKey:        args.EffectKey,
 		Sender:           args.Sender,
 		Recipients:       slices.Clone(args.Recipients),
-		Message:          args.Message,
+		Source:           message,
 		Flags:            args.Flags,
 		Tl4Domains:       slices.Clone(args.Tl4Domains),
 		CreateTime:       self.clock.Now(),
@@ -230,15 +254,16 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 	if self.settings.OutboxSignedMaxByteCount < len(signed) {
 		return nil, fmt.Errorf("%w: a signed entry past its bound", ErrMailOutboxInvalid)
 	}
-	content := mailOutboxFileBytes(signed, args.Message)
-	if self.settings.OutboxFileMaxByteCount < len(content) {
+	// the length and Signed ahead of the message itself, read in place, no copy of the two made (owner decision 815)
+	content := BlobConcat(bytes.NewReader(mailOutboxFilePrefix(signed)), message)
+	if int64(self.settings.OutboxFileMaxByteCount) < content.Size() {
 		return nil, fmt.Errorf("%w: a message past the outbox's bound", ErrMailOutboxInvalid)
 	}
 	testHookBarrier("mail.outbox.queue.before", "")
-	_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content, CreateOnce: true}})
+	_, err = self.store.Write(ctx, []*mailStoreWrite{{Path: path, Source: content, CreateOnce: true}})
 	testHookBarrier("mail.outbox.queue.after", "")
 	if err == nil {
-		sendId, _ := MailOutboxSendIdOf(args.Message)
+		sendId, _ := mailOutboxSendIdOfSource(message)
 		return &MailOutboxQueued{EffectKey: bytes.Clone(args.EffectKey), SendId: sendId, Created: true}, nil
 	}
 	// A lost write acknowledgement may still have committed. A writer that won the race may already have
@@ -259,7 +284,8 @@ func (self *MailOutbox) receipt(ctx context.Context, effectKey []byte) (*MailOut
 	var queued *MailOutboxQueued
 	file, err := self.mailbox.ReadOutbox(ctx, effectKey)
 	if err == nil {
-		sendId, _ := MailOutboxSendIdOf(file.Message)
+		sendId, _ := mailOutboxSendIdOfSource(file.Message)
+		file.Close()
 		queued = &MailOutboxQueued{EffectKey: bytes.Clone(effectKey), SendId: sendId}
 	} else if !errors.Is(err, ErrSmtpMailboxNotFound) {
 		return nil, err

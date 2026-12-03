@@ -63,12 +63,9 @@ var ErrEvsGitDeltaInvalid = errors.New("git delta invalid")
 // A result would pass the bound the caller set.
 var ErrEvsGitDeltaTooLarge = errors.New("git delta result too large")
 
-// Random access to bytes of a known size: bytes.Reader, io.SectionReader, or a sealed spill. Its size
-// and bytes hold still for the call.
-type EvsGitDeltaSource interface {
-	io.ReaderAt
-	Size() int64
-}
+// Random access to bytes of a known size: a BlobSource (blob.go), as bytes.Reader, io.SectionReader
+// and a blob or its reader are. Its size and bytes hold still for the call.
+type EvsGitDeltaSource = BlobSource
 
 // What the delta codec may use. Every number must be positive, and a change alters the delta bytes
 // it writes and not what they mean. Sizes fit §11.15's 4 MiB iOS working set with room for the

@@ -8,8 +8,10 @@
 //	          name (RecordStreamRefName, through EvsOwnedRefName; QD-926, QD-485), whose id is that name under K_ref,
 //	          so a reader derives any writer's, and a requester a decider's from decider_sidecar_id; a push is
 //	          EvsRepo.BuildStreamPush and PostStreamPush (evs_stream_append.go), its entry files at the paths the caller
-//	          names and its slot object the caller's rows; a push for another writer's stream is REF_MODE here, as evs
-//	          answers another's owned ref, so no binding squats on a stream's id before its writer's first push
+//	          names, each entry and body read from the push's blob as BuildStreamPush takes it, never whole (owner
+//	          decision 815), and its slot object the caller's rows; a push for another writer's stream is REF_MODE
+//	          here, as evs answers another's owned ref, so no binding squats on a stream's id before its writer's
+//	          first push
 //	rows      a slot row is plaintext key || salt, 64 B (RECORD.md section 5.2), which the binding wraps under fek_g
 //	          of the push's generation as EVS-FORMAT.md's 104 B record slot row block (QD-739), one slot key a row
 //	          at its key_index, and a slot read opens again under fek of each key's generation; so an ERASE of
@@ -25,7 +27,8 @@
 //	          build is refused with ErrEvsStreamPinBehind and nothing is sent: see RecordStreamPush.AuthPin
 //	deposits  a deposit seals once under the caller's push id and deposit id, as EvsRepo.Deposit seals each attempt
 //	          (evs_deposit.go), its batch one file; the head a 200 or a BASE_STALE carries is kept, so the caller's
-//	          rebuilt deposit seals on it; every refusal goes back, since a rebuilt deposit takes new ids
+//	          rebuilt deposit seals on it; every refusal goes back, since a rebuilt deposit takes new ids. A read lends
+//	          each standing deposit's batch to its visit as evs's read holds it, one at a time (owner decision 815)
 //	consume   EvsRepo.Consume, whose own journal sends a CONSUME again after a kill: its push id is the client's, not
 //	          the caller's, it consumes the deposits that stand, and one naming none that stands is PATH_CONFLICT
 //	erase     an ERASE under the caller's push id through POST .../slots/delete (evs_erase.go's buildErase), its note
@@ -35,7 +38,9 @@
 //	read      a stream's statements walked and verified from its first; each push's payload read for its changes and
 //	          new slots, each entry file rebuilt and checked against its sealed fields, and its path found from its
 //	          tokens (below); the push's slot object is the one new slot that no entry's chain names. A version that
-//	          creates no entry file, a BASE's, is left out, and so is an entry file a later BASE removed
+//	          creates no entry file, a BASE's, is left out, and so is an entry file a later BASE removed. Each entry
+//	          is the blob its rebuild made, the read's files sharing one budget, handed on unread for its reader to
+//	          close (record_seam.go's file header; owner decision 815)
 //	erased    an entry file whose key a committed ERASE destroyed before any BASE removed it reads as erased
 //	          (ErrEvsErased, no alarm), judged on the ERASEs read after its slot by the one judge every key gone in the
 //	          read shares (evs_read_erased.go): nothing of it is left to give, so it is left out as a removed one is,
@@ -57,7 +62,8 @@
 //	          found, so a push's consecutive counters cost one try each; DESIGN-COMPUTE §24.5's s/<n> body files are
 //	          found the same way under s/, and any other path is refused as before
 //	bodies    a body file at s/<n> is listed by its path, never read during a sync (CTXH-M11-02): ReadBody fetches one,
-//	          walking and verifying the stream as a read does and rebuilding only that file from its version's payload
+//	          walking and verifying the stream as a read does and rebuilding only that file from its version's payload,
+//	          into the blob it hands on
 //	hints     Subscribe leases the whole repo (EvsRepo.Subscribe) and listens to the client's verified changes, and this
 //	          binding's own commits call the callbacks too, each with no lock held
 //
@@ -78,6 +84,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -375,8 +382,9 @@ func recordEvsDigestWrite(digest io.Writer, values ...[]byte) {
 	}
 }
 
-// What a push names, so a retry of its push id is told from another statement under it.
-func recordEvsPushDigest(repoId Id, push *RecordStreamPush) []byte {
+// What a push names, so a retry of its push id is told from another statement under it: each entry and body hashed
+// as it is read, a chunk at a time.
+func recordEvsPushDigest(repoId Id, push *RecordStreamPush) ([]byte, error) {
 	digest := sha256.New()
 	digest.Write([]byte(recordEvsPushDigestLabel))
 	recordEvsDigestWrite(digest, repoId[:], push.WriterSidecarId[:], push.SlotId[:])
@@ -385,19 +393,31 @@ func recordEvsPushDigest(repoId Id, push *RecordStreamPush) []byte {
 		recordEvsDigestWrite(digest, binary.BigEndian.AppendUint32(nil, row.KeyIndex), rowSha256[:])
 	}
 	for _, entry := range push.Entries {
-		entrySha256 := sha256.Sum256(entry.Entry)
-		recordEvsDigestWrite(digest, []byte(entry.Path), entrySha256[:])
+		entryDigest := sha256.New()
+		reader := entry.Entry.Reader()
+		_, err := io.Copy(entryDigest, reader)
+		reader.Close()
+		if err != nil {
+			return nil, err
+		}
+		recordEvsDigestWrite(digest, []byte(entry.Path), entryDigest.Sum(nil))
 	}
 	recordEvsDigestWrite(digest, binary.BigEndian.AppendUint64(nil, push.AuthPin.GetVersion()), push.AuthPin.GetChain())
 	if 0 < len(push.Bodies) {
 		// DESIGN-COMPUTE §24.5's body files; a push of none keeps the digest a journal of before them holds
 		recordEvsDigestWrite(digest, []byte("bodies"))
 		for _, body := range push.Bodies {
-			bodySha256 := sha256.Sum256(body.Body)
-			recordEvsDigestWrite(digest, []byte(body.Path), bodySha256[:])
+			bodyDigest := sha256.New()
+			reader := NewBlobReader(body.Body)
+			_, err := io.Copy(bodyDigest, reader)
+			reader.Close()
+			if err != nil {
+				return nil, err
+			}
+			recordEvsDigestWrite(digest, []byte(body.Path), bodyDigest.Sum(nil))
 		}
 	}
-	return digest.Sum(nil)
+	return digest.Sum(nil), nil
 }
 
 // Calls repoId's callbacks, with no lock held: a commit of this binding's is a hint (§11.10).
@@ -480,8 +500,21 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 	if err := checkRecordSlotRows(push.SlotRows); err != nil {
 		return nil, err
 	}
+	for _, entry := range push.Entries {
+		if entry == nil || entry.Entry == nil {
+			return nil, fmt.Errorf("%w: a stream entry with no content", ErrRecordDraftInvalid)
+		}
+	}
+	for _, body := range push.Bodies {
+		if body == nil || body.Body == nil {
+			return nil, fmt.Errorf("%w: a body file with no content", ErrRecordDraftInvalid)
+		}
+	}
 	repo := self.client.Repo(repoId)
-	digest := recordEvsPushDigest(repoId, push)
+	digest, err := recordEvsPushDigest(repoId, push)
+	if err != nil {
+		return nil, err
+	}
 	journal, err := self.readJournal(repoId, push.PushId)
 	if err != nil {
 		return nil, err
@@ -489,13 +522,13 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 	if journal == nil {
 		files := make([]*EvsStreamFile, 0, len(push.Entries)+len(push.Bodies))
 		for _, entry := range push.Entries {
-			files = append(files, &EvsStreamFile{Path: entry.Path, Content: entry.Entry})
+			files = append(files, &EvsStreamFile{Path: entry.Path, Content: entry.Entry.Reader(), Size: entry.Entry.Size()})
 		}
 		for _, body := range push.Bodies {
 			if _, ok := RecordBodyPathCounter(body.Path); !ok {
 				return nil, fmt.Errorf("%w: a body file at no body path", ErrRecordDraftInvalid)
 			}
-			files = append(files, &EvsStreamFile{Path: body.Path, Content: body.Body})
+			files = append(files, &EvsStreamFile{Path: body.Path, Content: NewBlobReader(body.Body), Size: body.Body.Size()})
 		}
 		built, err := repo.BuildStreamPush(ctx, &EvsStreamPushArgs{
 			RefName:  RecordStreamRefName(push.WriterSidecarId),
@@ -986,13 +1019,13 @@ func (self *RecordEvsStreams) readWriterStream(ctx context.Context, writer *reco
 type recordStreamBodyRead struct {
 	version uint64
 	path    string
-	content []byte
+	content *Blob
 	found   bool
 }
 
-// The sealed body at path that version of the writer's stream created: see the file header's bodies row. NOT_FOUND
-// for a version that created no such file, and for one a BASE removed since.
-func (self *RecordEvsStreams) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) ([]byte, error) {
+// The sealed body at path that version of the writer's stream created, a blob its caller closes: see the file header's
+// bodies row. NOT_FOUND for a version that created no such file, and for one a BASE removed since.
+func (self *RecordEvsStreams) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) (*Blob, error) {
 	if _, ok := RecordBodyPathCounter(path); !ok || version == 0 {
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
 	}
@@ -1089,6 +1122,18 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 		}
 	}
 	self.keepStreamReplay(streamKey, replay)
+	// every file the read rebuilds in one budget (blob.go), and the blobs it gives, entries and a body, closed where
+	// the read fails (record_seam.go's file header)
+	budget := self.client.newBlobBudget()
+	given := []*Blob{}
+	answered := false
+	defer func() {
+		if !answered {
+			for _, blob := range given {
+				blob.Close()
+			}
+		}
+	}()
 	versions := []*RecordStreamVersion{}
 	for _, statement := range walked {
 		push := statement.Statement.Push
@@ -1146,16 +1191,12 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 				if path != body.path {
 					continue
 				}
-				content, err := func() ([]byte, error) {
-					result := &evsReadResult{refId: refId, head: head, keys: keys, objects: newEvsReadObjects(self.client)}
+				content, err := func() (*Blob, error) {
+					result := &evsReadResult{refId: refId, head: head, keys: keys, objects: newEvsReadObjectsWithin(self.client, budget)}
 					defer result.objects.close()
 					verified := &EvsVerifiedPath{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Statement: statement.Statement, CommitVersion: statement.Version}
-					spill, _, _, err := repo.reconstructContent(ctx, result, verified, nil)
-					if err != nil {
-						return nil, err
-					}
-					defer spill.close()
-					return io.ReadAll(spill.reader())
+					blob, _, _, err := repo.reconstructContent(ctx, result, verified, nil)
+					return blob, err
 				}()
 				if errors.Is(err, ErrEvsErased) {
 					continue
@@ -1163,6 +1204,8 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 				if err != nil {
 					return nil, recordEvsRefusal(err)
 				}
+				// ReadBody hands the body's blob on, unread (record_seam.go's file header)
+				given = append(given, content)
 				body.content = content
 				body.found = true
 				continue
@@ -1186,20 +1229,16 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 			if err != nil {
 				return nil, err
 			}
-			content, err := func() ([]byte, error) {
-				result := &evsReadResult{refId: refId, head: head, keys: keys, objects: newEvsReadObjects(self.client)}
+			content, err := func() (*Blob, error) {
+				result := &evsReadResult{refId: refId, head: head, keys: keys, objects: newEvsReadObjectsWithin(self.client, budget)}
 				defer result.objects.close()
 				verified := &EvsVerifiedPath{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Statement: statement.Statement, CommitVersion: statement.Version}
-				spill, _, _, err := repo.reconstructContent(ctx, result, verified, nil)
+				blob, _, _, err := repo.reconstructContent(ctx, result, verified, nil)
 				if writer != nil && errors.Is(err, ErrEvsErased) {
 					writer.missingCounter = max(writer.missingCounter, n)
 					return nil, nil
 				}
-				if err != nil {
-					return nil, err
-				}
-				defer spill.close()
-				return io.ReadAll(spill.reader())
+				return blob, err
 			}()
 			if errors.Is(err, ErrEvsErased) {
 				// its key a committed ERASE destroyed, no BASE having removed it yet: nothing to give (the file
@@ -1210,11 +1249,22 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 				return nil, recordEvsRefusal(err)
 			}
 			if writer != nil {
-				if err := writer.file(n, content); err != nil {
+				if content == nil {
+					continue
+				}
+				// writer recovery parses the entry: read whole here, one at a time
+				entryBytes, err := RecordStreamBytes(content)
+				content.Close()
+				if err != nil {
+					return nil, err
+				}
+				if err := writer.file(n, entryBytes); err != nil {
 					return nil, err
 				}
 				continue
 			}
+			// the entry's blob, handed on unread (record_seam.go's file header)
+			given = append(given, content)
 			version.Entries = append(version.Entries, &RecordStreamEntry{Path: path, Entry: content})
 		}
 		for _, object := range payload.NewObjects {
@@ -1233,6 +1283,7 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 			versions = append(versions, version)
 		}
 	}
+	answered = true
 	return versions, nil
 }
 
@@ -1267,20 +1318,24 @@ func (self *RecordEvsStreams) ReadSlot(ctx context.Context, repoId Id, slotId Id
 	return &RecordSlot{SlotId: slotId, Rows: rows}, nil
 }
 
-// What a deposit names, as recordEvsPushDigest a push.
-func recordEvsDepositDigest(repoId Id, deposit *RecordStreamDeposit) []byte {
+// What a deposit names, as recordEvsPushDigest a push: its batch hashed a chunk at a time, never whole (owner
+// decision 815).
+func recordEvsDepositDigest(repoId Id, deposit *RecordStreamDeposit) ([]byte, error) {
+	batchSha256, err := recordSourceSha256(deposit.Batch)
+	if err != nil {
+		return nil, err
+	}
 	digest := sha256.New()
 	digest.Write([]byte(recordEvsDepositDigestLabel))
-	batchSha256 := sha256.Sum256(deposit.Batch)
-	recordEvsDigestWrite(digest, repoId[:], deposit.DepositorSidecarId[:], deposit.DepositId[:], batchSha256[:],
+	recordEvsDigestWrite(digest, repoId[:], deposit.DepositorSidecarId[:], deposit.DepositId[:], batchSha256,
 		binary.BigEndian.AppendUint64(nil, deposit.AuthPin.GetVersion()), deposit.AuthPin.GetChain())
-	return digest.Sum(nil)
+	return digest.Sum(nil), nil
 }
 
 // Commits deposit to this sidecar's own deposit ref of repoId: see the file header's deposits row.
 func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *RecordStreamDeposit) (*RecordStreamCommit, error) {
-	if deposit == nil || deposit.AuthPin == nil || deposit.DepositId == (Id{}) {
-		return nil, fmt.Errorf("%w: a deposit of no id or pin", ErrRecordDraftInvalid)
+	if deposit == nil || deposit.AuthPin == nil || deposit.DepositId == (Id{}) || deposit.Batch == nil {
+		return nil, fmt.Errorf("%w: a deposit of no id, pin or batch", ErrRecordDraftInvalid)
 	}
 	if deposit.DepositorSidecarId != self.sidecarId() {
 		// another's deposit ref, as evs answers it (§11.8's refs table)
@@ -1288,7 +1343,10 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 	}
 	repo := self.client.Repo(repoId)
 	refId := EvsDepositRefId(repoId, deposit.DepositorSidecarId)
-	digest := recordEvsDepositDigest(repoId, deposit)
+	digest, err := recordEvsDepositDigest(repoId, deposit)
+	if err != nil {
+		return nil, err
+	}
 	journal, err := self.readJournal(repoId, deposit.PushId)
 	if err != nil {
 		return nil, err
@@ -1302,12 +1360,11 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 			return nil, ErrEvsStreamPinBehind
 		}
 		built, err := func() (*evsDepositPush, error) {
-			body := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-			defer body.close()
-			if _, err := body.Write(deposit.Batch); err != nil {
-				return nil, err
-			}
-			oid, err := EvsGitBlobOid(body.reader(), body.Size())
+			// the batch as the caller lends it, read a chunk at a time and never whole (owner decision 815)
+			body := deposit.Batch
+			reader := NewBlobReader(body)
+			oid, err := EvsGitBlobOid(reader, body.Size())
+			reader.Close()
 			if err != nil {
 				return nil, err
 			}
@@ -1382,13 +1439,20 @@ func (self *RecordEvsStreams) DepositRefs(ctx context.Context, repoId Id) ([]*Re
 	return refs, nil
 }
 
-// A deposit ref's standing deposits, each opened, in version order (EvsRepo.ReadDeposits).
-func (self *RecordEvsStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id) ([]*RecordStreamDepositVersion, error) {
-	deposits := []*RecordStreamDepositVersion{}
+// A deposit ref's standing deposits, each opened and given to visit in version order (EvsRepo.ReadDeposits): each
+// batch lent as evs's read holds it, a blob read for its visit alone, so no batch is read here and none outlives its
+// visit (owner decision 815).
+func (self *RecordEvsStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
 	err := self.client.Repo(repoId).ReadDeposits(ctx, depositorSidecarId, 0, func(deposit *EvsDeposit, body io.Reader) error {
-		batch, err := io.ReadAll(body)
-		if err != nil {
-			return err
+		batch, ok := body.(BlobSource)
+		if !ok || batch.Size() != int64(min(deposit.Size, math.MaxInt64)) {
+			// a body that is no source of its size: copied to a blob of its own for the visit
+			copied, err := CopyToBlob(self.client.args.Store, nil, body, int64(min(deposit.Size, math.MaxInt64)))
+			if err != nil {
+				return err
+			}
+			defer copied.Close()
+			batch = copied
 		}
 		version := &RecordStreamDepositVersion{
 			Version: deposit.Version, PushId: deposit.PushId, TimeMillis: deposit.Time.UnixMilli(), DepositId: Id(deposit.EntryId), Batch: batch,
@@ -1397,13 +1461,12 @@ func (self *RecordEvsStreams) ReadDeposits(ctx context.Context, repoId Id, depos
 		if deposit.AuthPin != nil {
 			version.AuthPin = &bridge.AuthPin{Version: deposit.AuthPin.GetVersion(), Chain: bytes.Clone(deposit.AuthPin.GetChain())}
 		}
-		deposits = append(deposits, version)
-		return nil
+		return visit(version)
 	})
 	if err != nil {
-		return nil, recordEvsRefusal(err)
+		return recordEvsRefusal(err)
 	}
-	return deposits, nil
+	return nil
 }
 
 // A CONSUME of the deposits that stand: see the file header's consume row.
@@ -1472,6 +1535,7 @@ func (self *RecordEvsStreams) Erase(ctx context.Context, repoId Id, erase *Recor
 		if err != nil {
 			return nil, recordEvsRefusal(err)
 		}
+		attempt.close()
 		if 0 < len(attempt.built.Parts) || 0 < len(attempt.receipts) {
 			return nil, fmt.Errorf("%w: an ERASE whose note is past one part", ErrRecordDraftInvalid)
 		}

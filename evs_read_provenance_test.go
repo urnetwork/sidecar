@@ -213,7 +213,7 @@ func TestEvsWriteEffectSealsItsRunsTaintAndAgent(t *testing.T) {
 	writer.server.know("CLAUDE.md", "AGENTS.md")
 	agentId := evsTestId("effect agent")
 	ctx := context.Background()
-	effect := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: []byte("# rules\n"), Tainted: true, AgentId: &agentId}
+	effect := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: strings.NewReader("# rules\n"), Tainted: true, AgentId: &agentId}
 	effectRef, err := effect.Run(ctx, []byte("effect key"))
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestEvsWriteEffectSealsItsRunsTaintAndAgent(t *testing.T) {
 	if again, err := effect.Run(ctx, []byte("effect key")); err != nil || !bytes.Equal(again, effectRef) || writer.server.postCount() != posts {
 		t.Fatalf("a second run: %x %v, %d posts after %d", again, err, writer.server.postCount(), posts)
 	}
-	clean := &EvsWriteEffect{Repo: writer.repo, Path: "AGENTS.md", Content: []byte("# agents\n")}
+	clean := &EvsWriteEffect{Repo: writer.repo, Path: "AGENTS.md", Content: strings.NewReader("# agents\n")}
 	if _, err := clean.Run(ctx, []byte("another key")); err != nil {
 		t.Fatal(err)
 	}

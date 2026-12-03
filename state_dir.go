@@ -28,6 +28,18 @@ const (
 	keychainRecordsName = "keychain.ur"
 )
 
+// Inside net/<network_id>: the scratch directory, files no restart reads, a blob's chunks and a
+// push's parts in flight among them (state_store.go's scratch stores). They are sealed as any file
+// is, at their own path in it, but written with no fsync of the file or its directory, since an
+// instance's start empties the directory first (SidecarStoreBackend.RemoveTemp). The leading dot
+// keeps it out of every store's names (isStoreName), so no file outside it takes one of its paths.
+const networkScratchName = ".scratch"
+
+// The path inside net/<network_id> of a scratch file at path.
+func networkScratchPath(path string) string {
+	return networkScratchName + "/" + path
+}
+
 var errInvalidInstanceName = errors.New("instance name is not [a-z0-9][a-z0-9-]{0,31}")
 
 // Whether name fits §5.9's form, which also keeps a path out of a directory name.

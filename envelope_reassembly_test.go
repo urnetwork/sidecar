@@ -197,6 +197,16 @@ type testReassembly struct {
 	clock       *testEnvelopeClock
 }
 
+// The leg's protocol settings with the desktop's reassembly caps, 8 peers of 2 MiB in 16 MiB (§6.6), which the tests
+// that fill the caps are written for: the phone and js legs default to §6.6's mobile caps (envelope_settings.go).
+func testDesktopReassemblySettings() *SidecarProtocolSettings {
+	settings := DefaultSidecarProtocolSettings()
+	settings.ReassemblyPeerCount = 8
+	settings.ReassemblyPeerByteCount = 2 * 1024 * 1024
+	settings.ReassemblyProcessByteCount = 16 * 1024 * 1024
+	return settings
+}
+
 // A reassembler that closes with the test, inside a budget of memoryBudgetByteCount.
 func newTestReassembly(t testing.TB, settings *SidecarProtocolSettings, memoryBudgetByteCount int64) *testReassembly {
 	t.Helper()
@@ -780,7 +790,7 @@ func TestLaterChunksOfARefusedBodyAreDropped(t *testing.T) {
 // §22.5: a peer that declares 1 MiB and stalls holds what its caps give it and no more, a healthy peer
 // goes on meanwhile, and the timeout hands the bytes back.
 func TestStalledPeerLeavesAHealthyPeerProceeding(t *testing.T) {
-	settings := DefaultSidecarProtocolSettings()
+	settings := testDesktopReassemblySettings()
 	settings.ReassemblyMaxBodyByteCount = MaxReassemblyBodyByteCount
 	reassembly := newTestReassembly(t, settings, 128*1024*1024)
 	stalled := Id{0x5}
@@ -813,7 +823,7 @@ func TestStalledPeerLeavesAHealthyPeerProceeding(t *testing.T) {
 // Eight stalled peers can fill the process cap, which is the cap working: the ninth is refused rather
 // than the process growing, and every byte is back after the timeout.
 func TestProcessCapHoldsAgainstManyStalledPeers(t *testing.T) {
-	settings := DefaultSidecarProtocolSettings()
+	settings := testDesktopReassemblySettings()
 	settings.ReassemblyMaxBodyByteCount = MaxReassemblyBodyByteCount
 	reassembly := newTestReassembly(t, settings, 128*1024*1024)
 

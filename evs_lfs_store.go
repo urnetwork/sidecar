@@ -5,7 +5,7 @@
 // store is ur/lfs's only writer, through EvsWriteOptions.Reserved (EvsReservedLfs), and nothing else writes there: the
 // planner refuses any other write on the ref and the store's write off it.
 //
-//	Put         the stream's SHA-256 checked against the oid as it spills, then a creation, versioning 1, or 0 in a
+//	Put         the stream's SHA-256 checked against the oid as it is read, then a creation, versioning 1, or 0 in a
 //	            locked repo (EvsVersioningFor's reserved and lock rows); a 409 means another writer stored it, which is
 //	            success. Never staged, whatever the object's size, so a touch can always cite it
 //	            (plan-EVS2-small-readings#8). An object past LfsObjectMaxByteCount (2 GiB, plan-EVS2-file-cap) is
@@ -140,19 +140,21 @@ func (self *EvsLfsStore) Put(ctx context.Context, oid EvsLfsOid, size int64, con
 	if size < 0 || self.settings.LfsObjectMaxByteCount < size {
 		return nil, &EvsLfsTooLargeError{Oid: oid, Size: size}
 	}
-	spill := newEvsSpill(self.repo.client.args.Store, self.settings.DeltaBaseMemoryByteCount)
-	defer spill.close()
 	digest := sha256.New()
-	// one byte past size shows a stream longer than git-lfs said
-	copied, err := io.Copy(io.MultiWriter(spill, digest), io.LimitReader(content, size+1))
+	// held to size, so a stream longer than git-lfs said ends at the byte past it
+	blob, err := CopyToBlob(self.repo.client.args.Store, self.repo.client.newBlobBudget(), io.TeeReader(content, digest), size)
+	if errors.Is(err, ErrBlobTooLarge) {
+		return nil, fmt.Errorf("%w: %s", ErrEvsLfsObjectInvalid, oid)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if copied != size || EvsLfsOid(digest.Sum(nil)) != oid {
+	defer blob.Close()
+	if blob.Size() != size || EvsLfsOid(digest.Sum(nil)) != oid {
 		return nil, fmt.Errorf("%w: %s", ErrEvsLfsObjectInvalid, oid)
 	}
 	zero := uint64(0)
-	write := &EvsPathWrite{Path: EvsLfsPath(oid), Content: spill, IfVersion: &zero, Options: evsLfsWriteOptions()}
+	write := &EvsPathWrite{Path: EvsLfsPath(oid), Content: blob, IfVersion: &zero, Options: evsLfsWriteOptions()}
 	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{write}})
 	var conflict *EvsPathConflictError
 	switch {

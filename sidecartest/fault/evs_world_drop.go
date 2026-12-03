@@ -321,7 +321,10 @@ func (self *EvsWorld) dropTampered(ctx context.Context, deviceName string, path 
 func (self *EvsWorld) DropWithWrongList(device string, path string, now bool, adding bool) func(ctx context.Context, net *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		result, err := self.dropTampered(ctx, device, path, now, func(lineage *sidecar.EvsDropLineage) error {
-			sent := slices.Clone(lineage.Listed)
+			sent, err := lineage.Listed.Values()
+			if err != nil {
+				return err
+			}
 			if adding {
 				extra := sha256.Sum256([]byte("evs world: an entry hash of no version of " + path))
 				sent = append(sent, extra[:])
@@ -333,7 +336,7 @@ func (self *EvsWorld) DropWithWrongList(device string, path string, now bool, ad
 				// the versions walked are newest first: the oldest listed version's entry hash is the one left out
 				oldest := lineage.Versions[len(lineage.Versions)-1]
 				sent = slices.DeleteFunc(sent, func(hash []byte) bool { return bytes.Equal(hash, oldest.EntrySha256) })
-				if len(sent) != len(lineage.Listed)-1 {
+				if len(sent) != lineage.Listed.Count()-1 {
 					return fmt.Errorf("%q's oldest version is not in its list", path)
 				}
 			}
@@ -341,7 +344,9 @@ func (self *EvsWorld) DropWithWrongList(device string, path string, now bool, ad
 			if _, err := sidecar.EvsBuildDropLists([]*protocol.EvsDropPath{signed}, [][][]byte{sent}); err != nil {
 				return err
 			}
-			lineage.Listed = sent
+			if err := lineage.Relist(sent); err != nil {
+				return err
+			}
 			lineage.DropPath.Count, lineage.DropPath.ListedSha256 = signed.GetCount(), signed.GetListedSha256()
 			return nil
 		})

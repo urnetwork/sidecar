@@ -544,6 +544,10 @@ func (self *IndexReproducer) closure(ctx context.Context, view *indexView, root 
 			continue
 		}
 		plaintext, err := view.store.Read(ctx, replaced)
+		if isIndexMalformed(err) {
+			// refused unread, past its path's cap (owner decision 815), as a replaced version that does not read below
+			return nil, errIndexReproduceLacking
+		}
 		if err != nil {
 			return nil, err
 		}

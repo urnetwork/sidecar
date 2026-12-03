@@ -56,8 +56,8 @@ type evsGitRewrittenCommit struct {
 	rewritten EvsGitOid
 }
 
-// Export's git-mode object store (an evsGitReplayStore): the repository, and the originals it does not hold. See the
-// file header.
+// Export's git-mode object store (an evsGitReplayStore, and an EvsGitBlobSource that streams a blob): the repository,
+// and the originals it does not hold. See the file header.
 type evsGitExportStore struct {
 	repository *evsGitObjectWriter
 	// made at the first erased blob, nil before it
@@ -144,6 +144,15 @@ func (self *evsGitExportStore) ReadGitObject(ctx context.Context, oid EvsGitOid)
 		return self.originals.ReadGitObject(ctx, oid)
 	}
 	return self.repository.ReadGitObject(ctx, oid)
+}
+
+// See EvsGitBlobSource: a blob streamed from where ReadGitObject would read it, so a history diff's base is never whole
+// in memory (owner decision 814).
+func (self *evsGitExportStore) CopyBlob(ctx context.Context, oid EvsGitOid, out io.Writer) (int64, error) {
+	if self.originals != nil && self.originals.has(oid) {
+		return self.originals.CopyBlob(ctx, oid, out)
+	}
+	return self.repository.CopyBlob(ctx, oid, out)
 }
 
 // See EvsGitObjectSink. A tree holding an erased blob or a rewritten tree goes to the originals, and its rewrite to

@@ -11,7 +11,7 @@ import (
 )
 
 // The extension never opens mailbox content.
-func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *evsSpill) error {
+func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *Blob) error {
 	return nil
 }
 

@@ -17,8 +17,9 @@
 //	         so a replay builds trees over it, and the first read fetches it through the promisor, held to its oid
 //	         before it is written, tainting the run first where its push says so (git_promisor.go)
 //
-// It implements EvsGitObjectSource and EvsGitObjectSink, so export's replayer and the publish use it as they use
-// export's repository or the local tier's.
+// It implements EvsGitObjectSource, EvsGitObjectSink and EvsGitBlobSource, so export's replayer and the publish use it
+// as they use export's repository or the local tier's: a fetch's history diff copies its base into a Blob through
+// CopyBlob, never whole in memory (R-EVS-14; owner decision 815).
 //
 // Safe for concurrent use as its file system is: two writers of one object both rename a whole copy into place.
 
@@ -306,6 +307,40 @@ func (self *GitObjectStore) ReadGitObject(ctx context.Context, oid EvsGitOid) (s
 		return "", nil, err
 	}
 	return kind, buffer.Bytes(), nil
+}
+
+// Streams a blob to out as it inflates, answering its size (EvsGitBlobSource): a promised one fetched first, as any
+// read of one is, its kind held to a blob and its size and oid checked as ReadGitObject checks them.
+// ErrEvsGitObjectMissing for one neither held nor promised; ErrEvsGitObjectInvalid for another kind, and beside
+// ErrGitObjectCorrupt or ErrGitFileTooLarge for what does not read as its oid or is past a blob's limit, so a replay
+// refuses a diff's base on each check as it did reading it whole; any other failure, the file system's, a fetch's or
+// out's, as it is. out may hold the bytes of a blob that then fails its check, which the caller drops.
+func (self *GitObjectStore) CopyBlob(ctx context.Context, oid EvsGitOid, out io.Writer) (int64, error) {
+	kind, size, reader, err := self.OpenGitObject(ctx, oid)
+	if err != nil {
+		return 0, gitBlobCheckFailed(err)
+	}
+	defer reader.Close()
+	if kind != evsGitBlobKind {
+		return 0, fmt.Errorf("%w: a %s where a blob was named", ErrEvsGitObjectInvalid, kind)
+	}
+	copied, err := io.Copy(out, reader)
+	if err != nil {
+		return copied, gitBlobCheckFailed(err)
+	}
+	if copied != size {
+		return copied, gitBlobCheckFailed(fmt.Errorf("%w: a blob that is not its size", ErrGitObjectCorrupt))
+	}
+	return copied, nil
+}
+
+// err, a blob's failed check, ErrGitObjectCorrupt or ErrGitFileTooLarge, also as ErrEvsGitObjectInvalid; any other as
+// it is.
+func gitBlobCheckFailed(err error) error {
+	if errors.Is(err, ErrGitObjectCorrupt) || errors.Is(err, ErrGitFileTooLarge) {
+		return fmt.Errorf("%w: %w", ErrEvsGitObjectInvalid, err)
+	}
+	return err
 }
 
 // A tree's entries as git reads them (EvsGitTreeRead), whatever form its bytes hold.

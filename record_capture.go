@@ -180,7 +180,8 @@ func (self *recordWriter) installCaptureEntry(entry *RecordSealedEntry) error {
 		}
 		defer clear(stored.Key)
 		defer clear(stored.Salt)
-		if !bytes.Equal(stored.Signed, entry.Signed) || !bytes.Equal(stored.SealedBody, entry.SealedBody) ||
+		// a capture's destination holds its sealed body, never one in its own file (owner decision 815)
+		if !bytes.Equal(stored.Signed, entry.Signed) || !bytes.Equal(stored.SealedBody, entry.SealedBody) || stored.SealedBodyByteCount != 0 ||
 			!bytes.Equal(stored.Key, entry.Key) || !bytes.Equal(stored.Salt, entry.Salt) || stored.EntryVersion != recordJournalEntryVersion(entry.Version) {
 			return fmt.Errorf("%w: capture conflicts with journal at %s/%d", ErrRecordChainCorrupt, entry.LogId, entry.Seq)
 		}
@@ -214,6 +215,10 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 	}
 	if remaining == 0 {
 		return nil, fmt.Errorf("%w: %s routes nowhere", ErrRecordRouteTeamOnly, kind)
+	}
+	if draft.bodySource != nil && (remaining != 1 || routes.vault == nil || !routes.vaultEntry || captureId != nil) {
+		// a body from a source seals once, into the vault's journal, never through a capture's file (owner decision 815)
+		return nil, fmt.Errorf("%w: a body from a source goes to the vault alone", ErrRecordDraftInvalid)
 	}
 	self.sealLock.Lock()
 	defer self.sealLock.Unlock()
@@ -265,7 +270,7 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 		}
 		refs = append(refs, sealed.ref)
 		if routes.copy && routes.vault != nil {
-			// what the header's commitment opens with: T's body, or the AgentSignedBody holding it (version 2)
+			// what the header's commitment opens with: T's body, or the AgentSignedBody holding it (version 3)
 			copiedBody := teamBody
 			if sealed.committed != nil {
 				copiedBody = sealed.committed

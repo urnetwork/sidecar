@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"slices"
@@ -321,7 +322,12 @@ func (self *Prover) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.Sm
 		return nil, fmt.Errorf("smtpproof: %w", err)
 	}
 	declared := job.Preamble.MessageByteCount
-	if declared != uint64(len(job.Message)) && declared != uint64(len(dotStuffed(job.Message))) {
+	message := job.MessageSource()
+	stuffedByteCount, err := dotStuffedByteCount(message)
+	if err != nil {
+		return nil, err
+	}
+	if declared != uint64(message.Size()) && declared != stuffedByteCount {
 		return nil, errors.New("smtpproof: job's message does not match its declared octet count")
 	}
 	settings := defaultTlsClientSettings()
@@ -458,10 +464,14 @@ func (self *proverRun) run(ctx context.Context) (*sidecar.SmtpProofResult, error
 	// count: where it cannot meet the count, nothing goes past EHLO and a new connection declares this
 	// mode's. So an MX offering CHUNKING gets BDAT unless DATA is forced for interop, and too_large means
 	// DATA was the only mode
-	stuffed := dotStuffed(self.job.Message)
-	count := uint64(len(self.job.Message))
+	message := self.job.MessageSource()
+	count := uint64(message.Size())
 	if mode == partModeData {
-		count = uint64(len(stuffed))
+		stuffedByteCount, err := dotStuffedByteCount(message)
+		if err != nil {
+			return nil, err
+		}
+		count = stuffedByteCount
 		// a host whose unit cannot prove within its time has no DATA cap, and sends no DATA
 		if uint64(max(self.settings.DataProofBytes, 0)) < count {
 			return &sidecar.SmtpProofResult{Mode: mode, TooLarge: true, DataProofByteCount: uint64(max(self.settings.DataProofBytes, 0))}, nil
@@ -491,16 +501,80 @@ func (self *proverRun) run(ctx context.Context) (*sidecar.SmtpProofResult, error
 		return result, err
 	}
 
-	headerEnd := bytes.Index(self.job.Message, []byte(literalCrlf+literalCrlf))
+	// the header block whole, which the header records cut by length, and the body read at offsets after it:
+	// BDAT's streams out sealed a record at a time, and DATA's, each record of it a part's witness, is held to
+	// the DATA cap above (owner decision 815)
+	prefix := make([]byte, min(message.Size(), messageHeaderMaxByteCount))
+	if read, err := message.ReadAt(prefix, 0); read != len(prefix) {
+		if err == nil || errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	headerEnd := bytes.Index(prefix, []byte(literalCrlf+literalCrlf))
 	if headerEnd < 0 {
 		return nil, errors.New("smtpproof: message has no header block")
 	}
 	headerEnd += 2 * len(literalCrlf)
-	body := self.job.Message[headerEnd:]
+	body := sidecar.BlobSection(message, int64(headerEnd), message.Size()-int64(headerEnd))
 	if mode == partModeData {
-		body = stuffed[headerEnd:]
+		stuffed := &bytes.Buffer{}
+		reader := sidecar.NewBlobReader(body)
+		_, err := io.Copy(&dotStuffingWriter{out: stuffed, lineStart: true}, reader)
+		reader.Close()
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(stuffed.Bytes())
 	}
-	return self.sendMessage(ctx, self.job.Message[:headerEnd], body)
+	return self.sendMessage(ctx, prefix[:headerEnd], body)
+}
+
+// The most octets of a message's header block a prover reads to find its end: past every block a send's
+// assembly makes (SmtpSenderSettings.HeaderBlockMaxByteCount).
+const messageHeaderMaxByteCount = 256 * 1024
+
+// The octets message takes in DATA mode, dotStuffed's length, counted as it is read forward.
+func dotStuffedByteCount(message sidecar.BlobSource) (uint64, error) {
+	counter := &dotStuffingWriter{out: io.Discard, lineStart: true}
+	reader := sidecar.NewBlobReader(message)
+	defer reader.Close()
+	if _, err := io.Copy(counter, reader); err != nil {
+		return 0, err
+	}
+	return counter.count, nil
+}
+
+// A writer of what it is given dot-stuffed, as dotStuffed makes it, counting what it writes.
+type dotStuffingWriter struct {
+	out       io.Writer
+	lineStart bool
+	count     uint64
+}
+
+func (self *dotStuffingWriter) Write(p []byte) (int, error) {
+	written := len(p)
+	for 0 < len(p) {
+		if self.lineStart && p[0] == '.' {
+			if _, err := self.out.Write([]byte{'.'}); err != nil {
+				return 0, err
+			}
+			self.count += 1
+		}
+		// the line's rest up to and with its LF, written as it is
+		end := bytes.IndexByte(p, '\n')
+		take := len(p)
+		if 0 <= end {
+			take = end + 1
+		}
+		if _, err := self.out.Write(p[:take]); err != nil {
+			return 0, err
+		}
+		self.count += uint64(take)
+		self.lineStart = 0 <= end
+		p = p[take:]
+	}
+	return written, nil
 }
 
 // A message as DATA carries it: a leading dot doubled on each line (RFC 5321 §4.5.2). Z5.3 refuses a
@@ -540,17 +614,29 @@ func (self *proverRun) opened(record *tlsSealedRecord, content string) []byte {
 }
 
 func (self *proverRun) seal(content []byte) (*tlsSealedRecord, error) {
+	content = self.adversaryContent(self.client.clientCipher.seq, content)
+	return self.client.sealApplication(content)
+}
+
+// seal at a sequence number reserved for it (tlsClient.reserveApplication): a BDAT body record's, sealed as it
+// goes out.
+func (self *proverRun) sealAt(seq uint64, content []byte) (*tlsSealedRecord, error) {
+	content = self.adversaryContent(seq, content)
+	return self.client.sealApplicationAt(seq, content)
+}
+
+// content as a test's adversary seals it at seq, kept for the witness where it changed it.
+func (self *proverRun) adversaryContent(seq uint64, content []byte) []byte {
 	if adversary := self.settings.testAdversary; adversary != nil && adversary.content != nil {
-		seq := self.client.clientCipher.seq
 		if changed := adversary.content(seq, bytes.Clone(content)); !bytes.Equal(changed, content) {
 			if self.adversaryContents == nil {
 				self.adversaryContents = map[uint64][]byte{}
 			}
 			self.adversaryContents[seq] = bytes.Clone(changed)
-			content = changed
+			return changed
 		}
 	}
-	return self.client.sealApplication(content)
+	return content
 }
 
 // One part as the prover builds it: the records it opens and what the gate will hold it to.
@@ -575,6 +661,8 @@ type proverPart struct {
 	// The records written once the part's answer is OK: what it opens, but QUIT, which waits for the
 	// message's reply, with BDAT's unopened body after the last header record and DATA's end mark.
 	writes []*tlsSealedRecord
+	// BDAT's unopened body, sealed and written after writes a record at a time (proverBodyStream).
+	body *proverBodyStream
 }
 
 // One scan record's carry: the state it leaves and a fresh blind, drawn once a carry, and the

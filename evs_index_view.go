@@ -300,6 +300,11 @@ func (self *indexView) readValidated(ctx context.Context, file *indexFileVersion
 		return nil, nil
 	}
 	plaintext, err := self.store.Read(ctx, file)
+	if isIndexMalformed(err) {
+		// refused unread, past its path's cap (owner decision 815)
+		self.alarm(indexViewAlarmMalformed, file)
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -663,6 +668,11 @@ func (self *indexView) shard(ctx context.Context, shard *indexViewShard) (*index
 		return shard.decoded, nil
 	}
 	plaintext, err := self.store.Read(ctx, shard.file)
+	if isIndexMalformed(err) {
+		// refused unread, past its path's cap (owner decision 815)
+		self.alarm(indexViewAlarmMalformed, shard.file)
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

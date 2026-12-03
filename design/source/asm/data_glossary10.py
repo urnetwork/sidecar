@@ -11,11 +11,39 @@ assert all(any(t == r for t, _, _ in _G9['GLOSSARY']) for r in _g['replace']), '
 GLOSSARY = [r for r in _G9['GLOSSARY'] if r[0] not in _del]
 GLOSSARY = [(t, *_g['replace'][t]) if t in _g['replace'] else (t, d, s) for t, d, s in GLOSSARY]
 GLOSSARY += [tuple(a) for a in _g['add']]
-# Owner decisions 822 and 824 (2026-11-25), the nineteenth fold: a member may hold several roles, the seven built in or
+# Owner decisions 829 and 831 (2026-11-25), the nineteenth fold: a member may hold several roles, the seven built in or
 # a team's own (§7.5). The entry grows no longer, the glossary being at its cap.
 _m = [t for t, _, _ in GLOSSARY].index('member')
 assert GLOSSARY[_m][1].startswith('A user in a network with one role'), 'member entry moved'
 GLOSSARY[_m] = ('member', "A user in a network holding one or more roles, the seven built in or a team's own.", '§7.5')
 assert len({t for t, _, _ in GLOSSARY}) == len(GLOSSARY), 'duplicate glossary terms'
 WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
-assert WORDS <= 5250, ('glossary over 5,250 words', WORDS)
+# Owner decisions 816 and 817 (2026-12-01) raise the cap by exactly the words they add, 522, from 5,250 to 5,772:
+# 28 terms for Community's local stores, their migrations and graces, and the apps' cloud wizard (507 words), and 15
+# words in the evs, tiers and authorization log entries, which the decisions made untrue for Community.
+# Owner decision 816's last round (answers 19-26, 2026-12-01) raises it by exactly the 59 words it adds net, from
+# 5,772 to 5,831: four terms, pairing, the pairing number, paired islands and the listeners list (93 words), less
+# the store row and the receiver row (34 words), which its answer 23 removed.
+assert WORDS <= 5831, ('glossary over 5,831 words', WORDS)
+# Owner decision 818 (2026-12-01) names the product sidecar, deprecating recURd: three entries say so, and `recURd`
+# stays as an entry for its former name, which the decisions by number and the domain recurd.dev still carry. It raises
+# the cap by exactly the 8 words that adds, from 5,831 to 5,839.
+_G818 = {
+    'RECORD.md': ("The separate design of sidecar's record semantics, an M0 deliverable.",
+                  "The separate design of recURd's record semantics, an M0 deliverable."),
+    'recURd': ("The former name of the sidecar product, the private record of agent work, deprecated by owner decision "
+               "818.", "The private record of agent work, the product built on the sidecar."),
+    'RS1-RS3': (None, None),
+    'tag': ("A label such as `tag:sidecar` that policy grants on.", "A label such as `tag:recurd` that policy grants on."),
+}
+for _k, (_new, _old) in _G818.items():
+    _i = [r[0] for r in GLOSSARY].index(_k)
+    _t, _d, _s = GLOSSARY[_i]
+    if _k == 'RS1-RS3':
+        assert _d.startswith("recURd's three release stages: "), _d
+        _new = "The sidecar product's" + _d[len("recURd's"):]
+    else:
+        assert _d == _old, (_k, _d)
+    GLOSSARY[_i] = (_t, _new, _s)
+WORDS = sum(len((t + ' ' + d).split()) for t, d, _ in GLOSSARY)
+assert WORDS <= 5839, ('glossary over 5,839 words', WORDS)

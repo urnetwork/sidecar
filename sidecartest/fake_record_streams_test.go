@@ -116,21 +116,28 @@ func TestFakeRecordStreamsSharesNothing(t *testing.T) {
 	}
 	streams := world.For(writerId)
 	push := recordStreamsSuitePush(world, writerId, "e/0/0/1")
+	// the bytes behind the push's entry, which its caller changes once the push is in
+	entryBytes := []byte("entry e/0/0/1")
+	push.Entries[0].Entry = sidecar.BlobOf(entryBytes)
 	if _, err := streams.Append(t.Context(), repoId, push); err != nil {
 		t.Fatal(err)
 	}
-	push.Entries[0].Entry[0] ^= 0xff
+	entryBytes[0] ^= 0xff
 	push.SlotRows[0].Row[0] ^= 0xff
 	versions, err := streams.ReadStream(t.Context(), repoId, writerId, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	versions[0].Entries[0].Entry[1] ^= 0xff
+	readBytes, err := sidecar.RecordStreamBytes(versions[0].Entries[0].Entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readBytes[1] ^= 0xff
 	again, err := streams.ReadStream(t.Context(), repoId, writerId, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(again[0].Entries[0].Entry, []byte("entry e/0/0/1")) {
+	if !recordStreamsSuiteHolds(again[0].Entries[0].Entry, []byte("entry e/0/0/1")) {
 		t.Error("a caller's change reached the fake's entry")
 	}
 	slot, err := streams.ReadSlot(t.Context(), repoId, push.SlotId)
@@ -256,7 +263,7 @@ func TestRecordSeamsFailClosedUnbound(t *testing.T) {
 		errOf(streams.ReadSlot(ctx, repoId, repoId)),
 		errOf(streams.Deposit(ctx, repoId, recordStreamsSuiteDeposit(world, repoId, 1))),
 		errOf(streams.DepositRefs(ctx, repoId)),
-		errOf(streams.ReadDeposits(ctx, repoId, repoId)),
+		streams.ReadDeposits(ctx, repoId, repoId, func(*sidecar.RecordStreamDepositVersion) error { return nil }),
 		errOf(streams.Consume(ctx, repoId, &sidecar.RecordStreamConsume{})),
 		errOf(streams.Erase(ctx, repoId, &sidecar.RecordStreamErase{})),
 		errOf(streams.ReadErasures(ctx, repoId, 0)),

@@ -191,8 +191,8 @@ func TestTlsRowsAndFamiliesMapBothWays(t *testing.T) {
 		}
 		backed[row] = append(backed[row], field)
 	}
-	// the front's charge bind, which tlsedge decodes and answers (§13.7): the connection it names is tls-3's, and the
-	// grant and tlsedge's verdict on it are tls-5's
+	// the front's charge bind, which tlsedge decodes and answers (§13.7; owner decisions 812, 813): the connection it
+	// names is tls-3's, and the grant and tlsedge's verdict on it are tls-5's
 	bindRows := map[string]string{
 		"TlsChargeBind.connection_id": "tls-3",
 		"TlsChargeBind.grant":         "tls-5",
