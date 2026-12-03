@@ -1,15 +1,16 @@
-// FakeRedis's scripts. This fake runs no Lua: each RedisScript has a Go twin, registered by the same
-// Name, that does what its Source does. A twin holds the fake's lock for its whole run, which is what
-// atomic on its slot means, and reaches only the keys its call declared, which is what the rule in
-// RedisScript.Source says a script may touch.
+// FakeRedis's scripts. This fake runs no Lua: each RedisScript has a Go twin, registered by the same Name, that does
+// what its Source does. The twin and its call are the root's (host_redis.go's RedisTwin and RedisTwinCall), which a
+// Community holder's StorageMemory runs too, so evs's twins (the root's storage_memory_twins.go) and this package's
+// own run alike on both stores. A twin holds the fake's lock for its whole run, which is what atomic on its slot
+// means, and reaches only the keys its call declared, which is what the rule in RedisScript.Source says a script may
+// touch.
 //
-// A twin is only as true as its author made it, so T3 runs the real Source through the same scenario
-// (Q-TEST-1), and a divergence fails.
+// A twin is only as true as its author made it, so T3 runs the real Source through the same scenario (Q-TEST-1), and
+// a divergence fails.
 
 package sidecartest
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,8 +21,12 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// What a script does. A twin returns the reply the Lua would, and an error for its error_reply.
-type FakeRedisScriptFunction func(call *FakeRedisScriptCall) (*sidecar.RedisReply, error)
+// What a script does: the root's RedisTwin. A twin returns the reply the Lua would, and an error for its error_reply.
+type FakeRedisScriptFunction = sidecar.RedisTwin
+
+// One run of a script: its KEYS, its ARGV and the fake's data, for the length of the run alone. The root's
+// RedisTwinCall.
+type FakeRedisScriptCall = sidecar.RedisTwinCall
 
 // Binds a script's twin to its Name. Registering one twice is a bug in the test, so it panics.
 func (self *FakeRedis) RegisterScript(name string, function FakeRedisScriptFunction) {
@@ -40,9 +45,8 @@ func (self *FakeRedis) RunScript(ctx context.Context, script *sidecar.RedisScrip
 		if !ok {
 			return fmt.Errorf("%w: %q", ErrRedisNoTwin, script.Name)
 		}
-		call := &FakeRedisScriptCall{redis: self, Keys: slices.Clone(keys), Args: slices.Clone(args)}
 		var err error
-		reply, err = twin(call)
+		reply, err = twin(sidecar.NewRedisTwinCall(&fakeRedisTwinStore{redis: self}, slices.Clone(keys), slices.Clone(args)))
 		return err
 	})
 	if err != nil {
@@ -51,63 +55,37 @@ func (self *FakeRedis) RunScript(ctx context.Context, script *sidecar.RedisScrip
 	return reply, nil
 }
 
-// One run of a script: its KEYS, its ARGV and the fake's data, for the length of the run alone.
-type FakeRedisScriptCall struct {
+// The fake's data as a twin's call reaches it, the fake's lock held for the run (sidecar.RedisTwinStore).
+type fakeRedisTwinStore struct {
 	redis *FakeRedis
-	// KEYS, as declared. Read a key from here, as the Lua reads KEYS[n], and never build one.
-	Keys []string
-	// ARGV.
-	Args []string
 }
 
-var errRedisKeyNotDeclared = errors.New("ERR Script attempted to access a key not in KEYS")
-
-func (self *FakeRedisScriptCall) check(key string) error {
-	if !slices.Contains(self.Keys, key) {
-		self.redis.violateWithLock(fmt.Sprintf("a script reached %q, which its KEYS do not name", key))
-		return errRedisKeyNotDeclared
-	}
-	return nil
-}
-
-// TIME: the master's clock, read inside the script.
-func (self *FakeRedisScriptCall) Now() time.Time {
+func (self *fakeRedisTwinStore) NowWithLock() time.Time {
 	return self.redis.clock.Now()
 }
 
-func (self *FakeRedisScriptCall) Get(key string) ([]byte, bool, error) {
-	if err := self.check(key); err != nil {
-		return nil, false, err
-	}
+func (self *fakeRedisTwinStore) UndeclaredWithLock(key string) {
+	self.redis.violateWithLock(fmt.Sprintf("a script reached %q, which its KEYS do not name", key))
+}
+
+func (self *fakeRedisTwinStore) GetWithLock(key string) ([]byte, bool, error) {
 	entry, err := self.redis.stringEntryWithLock(key)
 	if err != nil || entry == nil {
 		return nil, false, err
 	}
-	return bytes.Clone(entry.value), true, nil
+	return slices.Clone(entry.value), true, nil
 }
 
-func (self *FakeRedisScriptCall) Set(key string, value []byte, ttl time.Duration) error {
-	if err := self.check(key); err != nil {
-		return err
-	}
-	if err := checkRedisTtl(ttl); err != nil {
-		return err
-	}
+func (self *fakeRedisTwinStore) SetWithLock(key string, value []byte, ttl time.Duration) error {
 	self.redis.setWithLock(key, value, ttl)
 	return nil
 }
 
-func (self *FakeRedisScriptCall) Increment(key string, ttl time.Duration) (int64, error) {
-	if err := self.check(key); err != nil {
-		return 0, err
-	}
-	return self.redis.incrementWithLock(key, ttl)
+func (self *fakeRedisTwinStore) IncrementWithLock(key string, delta int64, ttl time.Duration) (int64, error) {
+	return self.redis.incrementWithLock(key, delta, ttl)
 }
 
-func (self *FakeRedisScriptCall) Delete(key string) error {
-	if err := self.check(key); err != nil {
-		return err
-	}
+func (self *fakeRedisTwinStore) DeleteWithLock(key string) error {
 	if _, exists := self.redis.entries[key]; exists {
 		delete(self.redis.entries, key)
 		self.redis.subscriber.publish(key)
@@ -115,13 +93,7 @@ func (self *FakeRedisScriptCall) Delete(key string) error {
 	return nil
 }
 
-func (self *FakeRedisScriptCall) Expire(key string, ttl time.Duration) (bool, error) {
-	if err := self.check(key); err != nil {
-		return false, err
-	}
-	if ttl <= 0 {
-		return false, fmt.Errorf("an expire of %v would delete the key", ttl)
-	}
+func (self *fakeRedisTwinStore) ExpireWithLock(key string, ttl time.Duration) (bool, error) {
 	entry, exists := self.redis.entries[key]
 	if exists {
 		self.redis.setExpiryWithLock(key, entry, ttl)
@@ -130,15 +102,7 @@ func (self *FakeRedisScriptCall) Expire(key string, ttl time.Duration) (bool, er
 	return exists, nil
 }
 
-// EXPIRE NX: sets the key's ttl only while it has none, and fires the g event only then, as a master
-// does, so a key's expiry starts once per key generation (§6.8).
-func (self *FakeRedisScriptCall) ExpireIfNone(key string, ttl time.Duration) (bool, error) {
-	if err := self.check(key); err != nil {
-		return false, err
-	}
-	if ttl <= 0 {
-		return false, fmt.Errorf("an expire of %v would delete the key", ttl)
-	}
+func (self *fakeRedisTwinStore) ExpireIfNoneWithLock(key string, ttl time.Duration) (bool, error) {
 	entry, exists := self.redis.entries[key]
 	if !exists || !entry.expiresAt.IsZero() {
 		return false, nil
@@ -148,19 +112,20 @@ func (self *FakeRedisScriptCall) ExpireIfNone(key string, ttl time.Duration) (bo
 	return true, nil
 }
 
-// EXISTS of one key, of any kind.
-func (self *FakeRedisScriptCall) Exists(key string) (bool, error) {
-	if err := self.check(key); err != nil {
-		return false, err
-	}
+func (self *fakeRedisTwinStore) ExistsWithLock(key string) bool {
 	_, exists := self.redis.entries[key]
-	return exists, nil
+	return exists
 }
 
-func (self *FakeRedisScriptCall) HashGet(key string, field string) ([]byte, bool, error) {
-	if err := self.check(key); err != nil {
-		return nil, false, err
+func (self *fakeRedisTwinStore) ExpireTimeWithLock(key string) (time.Time, bool) {
+	entry, exists := self.redis.entries[key]
+	if !exists {
+		return time.Time{}, false
 	}
+	return entry.expiresAt, true
+}
+
+func (self *fakeRedisTwinStore) HashGetWithLock(key string, field string) ([]byte, bool, error) {
 	entry, err := self.redis.hashEntryWithLock(key)
 	if err != nil || entry == nil {
 		return nil, false, err
@@ -169,14 +134,10 @@ func (self *FakeRedisScriptCall) HashGet(key string, field string) ([]byte, bool
 	if !ok {
 		return nil, false, nil
 	}
-	return bytes.Clone(value.value), true, nil
+	return slices.Clone(value.value), true, nil
 }
 
-// HGETALL: an absent key is an empty map.
-func (self *FakeRedisScriptCall) HashGetAll(key string) (map[string][]byte, error) {
-	if err := self.check(key); err != nil {
-		return nil, err
-	}
+func (self *fakeRedisTwinStore) HashGetAllWithLock(key string) (map[string][]byte, error) {
 	entry, err := self.redis.hashEntryWithLock(key)
 	if err != nil {
 		return nil, err
@@ -184,42 +145,25 @@ func (self *FakeRedisScriptCall) HashGetAll(key string) (map[string][]byte, erro
 	fieldValues := map[string][]byte{}
 	if entry != nil {
 		for field, value := range entry.fields {
-			fieldValues[field] = bytes.Clone(value.value)
+			fieldValues[field] = slices.Clone(value.value)
 		}
 	}
 	return fieldValues, nil
 }
 
-func (self *FakeRedisScriptCall) HashSet(key string, fieldValues map[string][]byte) error {
-	if err := self.check(key); err != nil {
-		return err
-	}
+func (self *fakeRedisTwinStore) HashSetWithLock(key string, fieldValues map[string][]byte) error {
 	return self.redis.hashSetWithLock(key, fieldValues)
 }
 
-func (self *FakeRedisScriptCall) HashDelete(key string, fields []string) error {
-	if err := self.check(key); err != nil {
-		return err
-	}
+func (self *fakeRedisTwinStore) HashDeleteWithLock(key string, fields []string) error {
 	return self.redis.hashDeleteWithLock(key, fields)
 }
 
-func (self *FakeRedisScriptCall) HashExpire(key string, fields []string, ttl time.Duration) error {
-	if err := self.check(key); err != nil {
-		return err
-	}
-	if ttl <= 0 {
-		return fmt.Errorf("a field ttl of %v", ttl)
-	}
+func (self *fakeRedisTwinStore) HashExpireWithLock(key string, fields []string, ttl time.Duration) error {
 	return self.redis.hashExpireWithLock(key, fields, ttl)
 }
 
-// HINCRBY of one: the field raised in place, its own ttl kept as Redis keeps it, where HashSet clears it. An
-// absent field counts from 0, and one that is no integer is Redis's error.
-func (self *FakeRedisScriptCall) HashIncrement(key string, field string) (int64, error) {
-	if err := self.check(key); err != nil {
-		return 0, err
-	}
+func (self *fakeRedisTwinStore) HashIncrementWithLock(key string, field string, delta int64) (int64, error) {
 	entry, err := self.redis.hashEntryWithLock(key)
 	if err != nil {
 		return 0, err
@@ -230,30 +174,23 @@ func (self *FakeRedisScriptCall) HashIncrement(key string, field string) (int64,
 	}
 	current, ok := entry.fields[field]
 	if !ok {
-		entry.fields[field] = &fakeRedisField{value: []byte("1")}
-		return 1, nil
+		current = &fakeRedisField{value: []byte("0")}
+		entry.fields[field] = current
 	}
 	value, err := strconv.ParseInt(string(current.value), 10, 64)
 	if err != nil {
 		return 0, errors.New("ERR hash value is not an integer")
 	}
-	value += 1
+	value += delta
 	current.value = []byte(strconv.FormatInt(value, 10))
 	return value, nil
 }
 
-func (self *FakeRedisScriptCall) StreamAdd(key string, maxLength int64, fieldValues map[string][]byte) (string, error) {
-	if err := self.check(key); err != nil {
-		return "", err
-	}
+func (self *fakeRedisTwinStore) StreamAddWithLock(key string, maxLength int64, fieldValues map[string][]byte) (string, error) {
 	return self.redis.streamAddWithLock(key, maxLength, fieldValues)
 }
 
-// XREVRANGE + - COUNT 1: the stream's last entry, found false while the stream is absent or empty.
-func (self *FakeRedisScriptCall) StreamLast(key string) (*sidecar.RedisStreamEntry, bool, error) {
-	if err := self.check(key); err != nil {
-		return nil, false, err
-	}
+func (self *fakeRedisTwinStore) StreamLastWithLock(key string) (*sidecar.RedisStreamEntry, bool, error) {
 	entry, err := self.redis.streamEntryWithLock(key, false)
 	if err != nil || entry == nil || len(entry.stream.entries) == 0 {
 		return nil, false, err
@@ -270,23 +207,23 @@ func (self *FakeRedis) violateWithLock(violation string) {
 
 // A bulk reply, as a script's string or a version comes back.
 func RedisBulkReply(value []byte) *sidecar.RedisReply {
-	return &sidecar.RedisReply{Kind: sidecar.RedisReplyBulk, Bulk: value}
+	return sidecar.RedisBulkReply(value)
 }
 
 func RedisIntegerReply(value int64) *sidecar.RedisReply {
-	return &sidecar.RedisReply{Kind: sidecar.RedisReplyInteger, Integer: value}
+	return sidecar.RedisIntegerReply(value)
 }
 
 func RedisNilReply() *sidecar.RedisReply {
-	return &sidecar.RedisReply{Kind: sidecar.RedisReplyNil}
+	return sidecar.RedisNilReply()
 }
 
 func RedisArrayReply(replies ...*sidecar.RedisReply) *sidecar.RedisReply {
-	return &sidecar.RedisReply{Kind: sidecar.RedisReplyArray, Replies: replies}
+	return sidecar.RedisArrayReply(replies...)
 }
 
-// A version as a script must return one: a canonical decimal string in a bulk reply, never a Lua
-// number (D-PROTO-12).
+// A version as a script must return one: a canonical decimal string in a bulk reply, never a Lua number
+// (D-PROTO-12).
 func RedisVersionReply(version uint64) *sidecar.RedisReply {
-	return RedisBulkReply(strconv.AppendUint(nil, version, 10))
+	return sidecar.RedisVersionReply(version)
 }
