@@ -313,12 +313,25 @@ rows:
   ext-1: {planned: M5}
 `
 
+// Where the test tree keeps its api spec.
+const testGuardSpecPath = "connect/api/bringyour.yml"
+
+// The test tree's api spec: a route api keeps, and one whose path holds "store" in another word.
+const testGuardSpec = `openapi: 3.0.0
+paths:
+  /network/remove-client:
+    post: {}
+  /evs/v1/repos/{repo_id}/restore:
+    post: {}
+`
+
 // A tree a guard can read, whose pieces each test changes before it asks.
 type testGuardTree struct {
 	t        *testing.T
 	root     string
 	list     string
 	fieldMap string
+	spec     string
 	file     *descriptorpb.FileDescriptorProto
 }
 
@@ -348,6 +361,7 @@ func newTestGuardTree(t *testing.T) *testGuardTree {
 		root:     t.TempDir(),
 		list:     testGuardList,
 		fieldMap: testGuardMap,
+		spec:     testGuardSpec,
 		file: &descriptorpb.FileDescriptorProto{
 			Name:    proto.String("protocol/planted.proto"),
 			Package: proto.String(schemaGuardProtoPackage),
@@ -409,8 +423,15 @@ func (self *testGuardTree) message(name string) *descriptorpb.DescriptorProto {
 // A guard over the tree as it stands now.
 func (self *testGuardTree) open() (*SchemaGuard, error) {
 	self.t.Helper()
+	return self.openSources(func(sources *SchemaGuardSources) {})
+}
+
+// As open, with the sources edit changes.
+func (self *testGuardTree) openSources(edit func(sources *SchemaGuardSources)) (*SchemaGuard, error) {
+	self.t.Helper()
 	self.write(metadataListFileName, self.list)
 	self.write(schemaGuardFieldsPath, self.fieldMap)
+	self.write(testGuardSpecPath, self.spec)
 	file, err := protodesc.NewFile(self.file, nil)
 	if err != nil {
 		self.t.Fatal(err)
@@ -419,7 +440,9 @@ func (self *testGuardTree) open() (*SchemaGuard, error) {
 	if err := files.RegisterFile(file); err != nil {
 		self.t.Fatal(err)
 	}
-	return NewSchemaGuard(&SchemaGuardSources{RootDirectory: self.root, Files: files})
+	sources := &SchemaGuardSources{RootDirectory: self.root, Files: files, OpenApiPath: filepath.Join(self.root, testGuardSpecPath)}
+	edit(sources)
+	return NewSchemaGuard(sources)
 }
 
 // What the guard finds in the tree.
@@ -1020,7 +1043,7 @@ func TestCheckStoresNamesAFamilyOnce(t *testing.T) {
 // Every key is read, past one page.
 func TestCheckStoresReadsEveryPage(t *testing.T) {
 	blobs, redis := newTestGuardStores(t)
-	for index := range schemaGuardListPageCount + 1 {
+	for index := range DefaultSchemaGuardSettings().ListPageCount + 1 {
 		putTestObject(t, blobs, "meta-1", "head/"+strings.Repeat("a", index%7)+"-"+strings.Repeat("b", index/7)+"/x")
 	}
 	putTestObject(t, blobs, "meta-1", "zzz/last")

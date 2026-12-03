@@ -125,6 +125,10 @@ type ListenersSettings struct {
 	// 15 s, proposed, §6.6's default call timeout, within which a host's dump at once and its build answer. Positive, and
 	// within §6.6's call cap, MaxCallTimeout (55 s), past which a call is refused.
 	AskTimeout time.Duration
+	// The longest "map it"'s run on an enclave may take over the sponsor's root session (§26.4's Enclaves; LSTN-M14-01),
+	// its expose's wait for the sponsor's approval within it: 11 min, proposed, past `ur bridge expose`'s own 10 min
+	// wait for a decision, so the expose's own answer comes first. Positive.
+	MapTimeout time.Duration
 
 	// The agents' tool (§26.9).
 
@@ -171,6 +175,7 @@ func DefaultListenersSettings() *ListenersSettings {
 		ViewLeaseWait:   30 * time.Second,
 		ViewReadTimeout: 1 * time.Minute,
 		AskTimeout:      15 * time.Second,
+		MapTimeout:      11 * time.Minute,
 
 		ModelTokenMaxCharCount:       32,
 		ModelDescriptionMaxByteCount: 2 * 1024,
@@ -202,6 +207,7 @@ func (self *ListenersSettings) validate() error {
 		{name: "ViewLeaseWait", value: self.ViewLeaseWait},
 		{name: "ViewReadTimeout", value: self.ViewReadTimeout},
 		{name: "AskTimeout", value: self.AskTimeout},
+		{name: "MapTimeout", value: self.MapTimeout},
 	}
 	for _, duration := range durations {
 		if duration.value <= 0 {

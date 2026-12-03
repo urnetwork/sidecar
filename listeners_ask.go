@@ -24,8 +24,9 @@
 //	          holds the list's caps (EntryMaxCount, FileMaxByteCount)
 //	ask       the viewer's Refresh asks one device, its own view too where the device is another of the viewer's
 //	          person's, or a tagged one they sponsor, and takes the answer (ListenersViewer.TakeLive); RefreshOwn asks
-//	          every other device of the viewer's person, as opening a view does in the background (Open; from M14 the
-//	          enclaves they sponsor too, LSTN-M14-01). The open views are called once an answer is taken. The Sidecar's
+//	          every other device of the viewer's person and the agents' enclaves they sponsor, whose container sockets
+//	          come only this way (LSTN-M14-01), as opening a view does in the background (Open). The open views are
+//	          called once an answer is taken. The Sidecar's
 //	          asker reaches a host over its running client generation: the host's client resolved as HeadCheck resolves
 //	          a peer's, a standing Hello's or else its binding from api verified against the host's admission in this
 //	          device's state; its Hello run and the peer held to the host's sidecar; then one call, all within AskTimeout
@@ -107,9 +108,9 @@ func listenersAskStands(acl *AclState, askerId Id, nowMs int64) bool {
 }
 
 // Whether askerId may see hostId's own view and hidden entries (§26.8): a consented device of the member an untagged
-// host's admission names, or, for a tagged host, of its sponsor, none once that member is removed, and never a suspended
-// one. An agents' enclave's sponsor read through its member (CACL's AclState.EvsMember, M14) is not read here, so such a
-// host gives its own view to no one (LSTN-M14-01).
+// host's admission names, or, for a tagged host, of its sponsor, an agents' enclave's being the member its incarnation's
+// admission names beside its tags (listenersEnclaveSponsor, LSTN-M14-01); none once that member is removed, and never a
+// suspended one.
 func listenersAskSeesOwnView(acl *AclState, askerId Id, hostId Id) bool {
 	if acl == nil || askerId == hostId || acl.Suspended(askerId) {
 		return false
@@ -121,6 +122,9 @@ func listenersAskSeesOwnView(acl *AclState, askerId Id, hostId Id) bool {
 	memberId := host.MemberId
 	if 0 < len(host.TagIds) || memberId == (Id{}) {
 		sponsorId, ok := acl.View().Sponsor(hostId)
+		if !ok {
+			sponsorId, ok = listenersEnclaveSponsor(acl.View(), hostId)
+		}
 		if !ok {
 			return false
 		}
@@ -582,10 +586,10 @@ func (self *ListenersViewer) Refresh(ctx context.Context, hostId Id) error {
 	return nil
 }
 
-// Asks every other device of this viewer's person for its list and own view at once (the file's ask row), as opening a
-// view does, and takes each answer; the open views are called once, after the last. The asks run side by side, each
-// within AskTimeout; the error joins each one that failed, the answers taken from the rest standing. A tagged viewer has
-// no person, and asks no one.
+// Asks every other device of this viewer's person, and each agents' enclave the person sponsors, for its list and own
+// view at once (the file's ask row), as opening a view does, and takes each answer; the open views are called once,
+// after the last. The asks run side by side, each within AskTimeout; the error joins each one that failed, the answers
+// taken from the rest standing. A tagged viewer has no person, and asks no one.
 func (self *ListenersViewer) RefreshOwn(ctx context.Context) error {
 	viewerId, ok := self.args.ViewerId()
 	if !ok {
@@ -600,8 +604,12 @@ func (self *ListenersViewer) RefreshOwn(ctx context.Context) error {
 	}
 	hostIds := []Id{}
 	for _, device := range config.Devices {
-		if device.SidecarId != viewerId && !device.Suspended && config.ViewerMemberId != (Id{}) && len(device.TagIds) == 0 &&
-			device.MemberId == config.ViewerMemberId {
+		if device.SidecarId == viewerId || device.Suspended || config.ViewerMemberId == (Id{}) {
+			continue
+		}
+		own := len(device.TagIds) == 0 && device.MemberId == config.ViewerMemberId
+		sponsored := device.Enclave && device.SponsorId == config.ViewerMemberId
+		if own || sponsored {
 			hostIds = append(hostIds, device.SidecarId)
 		}
 	}
