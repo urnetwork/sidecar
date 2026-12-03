@@ -148,7 +148,7 @@
 +  }
 +}
 --- /dev/null
-+++ b/$HOME/.codex/skills/recurd/SKILL.md
++++ b/$HOME/.agents/skills/recurd/SKILL.md
 @@ -0,0 +1,45 @@
 +---
 +name: recurd

@@ -16,6 +16,9 @@
 //	           the file by its hash, so it asks the person to trust it again after an install. SessionEnd's 1 s is the
 //	           harness's own bound, which ur hook's 300 ms meets
 //	--project  .codex/config.toml and .codex/hooks.json in the project, a reading, since §16.7 names only the user's
+//	skills     ~/.agents/skills/<skill>/SKILL.md, and with --project the project's .agents/skills/, the Agent Skills
+//	           directory Codex reads (§16.7; harness_install_skill.go); nothing goes under ~/.codex/skills, which Codex
+//	           no longer reads
 //	exporter   none: Codex's model calls come from its PostModelRequest hook alone, with each call's request id and
 //	           tokens (QD-835), so the install takes no telemetry pair, and it removes the [otel] table, bearer and
 //	           all, that an earlier install wrote for QD-822 (below)
@@ -74,9 +77,10 @@ func (self *codexInstallAdapter) files(home string, projectDirectory string) []*
 	}
 }
 
-// ~/.codex, or a project's .codex: Codex's skills are under its skills/.
+// ~/.agents, or a project's .agents: Codex reads its skills from the Agent Skills directory there, never from
+// ~/.codex/skills, which it no longer reads (§16.7; harness_install_skill.go).
 func (self *codexInstallAdapter) skillDirectory(home string, projectDirectory string) string {
-	return self.directory(home, projectDirectory)
+	return harnessAgentsSkillDirectory(home, projectDirectory)
 }
 
 func (self *codexInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile {
