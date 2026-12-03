@@ -34,6 +34,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -161,10 +162,56 @@ func tlsFrontSuiteServe(conn net.Conn) {
 	io.WriteString(conn, tlsSuitePage(tlsFrontSuitePage))
 }
 
+// What a suite saves beyond savePublishes' grants (owner decision 811): each publish's grant's further fields by host,
+// as HuJSON members, such as `"open_routes": true`, and the document's tls block, each endpoint's route table and
+// invite list, which the fronts then read from the saved head's local policy.
+type tlsFrontSuiteOptions struct {
+	grantFields map[string]string
+	// the tls key's value, "" for none
+	tlsBlock string
+}
+
+// Saves the policy savePublishes would, with options' grant fields and tls block, and has the gate load it: the local
+// policy the head compiled to, as every device's follower holds it.
+func (self *tlsSuiteEdge) saveFrontPolicy(expires time.Time, options *tlsFrontSuiteOptions, publishes ...tlsSuitePublish) *sidecar.AclLocalPolicy {
+	self.t.Helper()
+	grants := []string{`{ "src": ["autogroup:member"], "dst": ["sock:app/*"], "allow": ["listen", "dial"] }`}
+	for _, publish := range publishes {
+		fields := ""
+		if publish.raw {
+			fields = `, "app_mode": "raw"`
+		}
+		if publish.pin != "" {
+			fields += fmt.Sprintf(`, "link_spki_sha256": %q`, publish.pin)
+		}
+		if extra := options.grantFields[publish.host]; extra != "" {
+			fields += ", " + extra
+		}
+		grants = append(grants, fmt.Sprintf(`{ "src": ["autogroup:member"], "dst": ["dns:%s", "sock:tls/443/%s"], "allow": ["publish", "listen"], "audience": %q, "expires": %q%s }`,
+			publish.host, publish.host, publish.audience, expires.UTC().Format(time.RFC3339), fields))
+	}
+	document := `{"grants": [` + strings.Join(grants, ",\n") + `]`
+	if options.tlsBlock != "" {
+		document += `, "tls": ` + options.tlsBlock
+	}
+	plan, _ := self.admission.SaveAclPolicy([]byte(document+`}`), sidecartest.AclSaveMembers{})
+	count, _ := self.gate.Loads()
+	self.engine.ProjectionChanged(self.networkId)
+	self.awaitLoadsPast(count)
+	return plan.Local
+}
+
 // A world publishing each of publishes for a day, the listener's lease of each registered in its grant's mode, with a
 // front serving each on the listener device's own evaluation of the log and a recording backend behind each front,
 // and every stream the edge opens handed to the front of its ticket's name.
 func newTlsFrontSuite(t *testing.T, publishes ...tlsSuitePublish) *tlsFrontSuite {
+	t.Helper()
+	return newTlsFrontSuiteWith(t, nil, publishes...)
+}
+
+// newTlsFrontSuite, saving options' grant fields and tls block where options is not nil, each front's policy then
+// reading its endpoint's rules from the saved head (NewTlsFrontConfigPolicyWithLocal).
+func newTlsFrontSuiteWith(t *testing.T, options *tlsFrontSuiteOptions, publishes ...tlsSuitePublish) *tlsFrontSuite {
 	t.Helper()
 	edge := newTlsSuiteEdgeBare(t)
 	suite := &tlsFrontSuite{
@@ -172,7 +219,12 @@ func newTlsFrontSuite(t *testing.T, publishes ...tlsSuitePublish) *tlsFrontSuite
 		nameEndpoints: map[string]*tlsFrontSuiteEndpoint{},
 		roots:         x509.NewCertPool(),
 	}
-	edge.savePublishes(edge.net.Clock().Now().Add(24*time.Hour), publishes...)
+	var local *sidecar.AclLocalPolicy
+	if options == nil {
+		edge.savePublishes(edge.net.Clock().Now().Add(24*time.Hour), publishes...)
+	} else {
+		local = edge.saveFrontPolicy(edge.net.Clock().Now().Add(24*time.Hour), options, publishes...)
+	}
 	registrations := []*sidecar.SocketRegistration{}
 	serverNames := []string{}
 	for _, publish := range publishes {
@@ -220,7 +272,9 @@ func newTlsFrontSuite(t *testing.T, publishes ...tlsSuitePublish) *tlsFrontSuite
 			Listener:  endpoint.listener,
 			NetworkId: sidecar.Id(edge.networkId),
 			SidecarId: listenerSidecarId,
-			Policy:    sidecar.NewTlsFrontConfigPolicy(listenerSidecarId, edge.admission.State),
+			Policy: sidecar.NewTlsFrontConfigPolicyWithLocal(listenerSidecarId, edge.admission.State, func() *sidecar.AclLocalPolicy {
+				return local
+			}),
 			Certificate: func(serverName string) (*tls.Certificate, error) {
 				return certificate, nil
 			},
@@ -431,8 +485,8 @@ func TestTlsFrontSuiteMembersVisitorWithoutASessionReachesEdgeLogin(t *testing.T
 	}
 }
 
-// FS-34 on T2 (§22.8; I-5, D-TEST-10; QD-852): on one world with a members, a members-device and a link host over
-// http and a link host over raw, each published and registered, every visitor's connection, whatever ALPN it offers
+// FS-34 on T2 (§22.8; I-5, D-TEST-10; QD-852): on one world with a members, a members-device, an accounts, an invited
+// (owner decision 811) and a link host over http and a link host over raw, each published and registered, every visitor's connection, whatever ALPN it offers
 // and whatever it writes once its handshake ends, passes tlsedge and the production gate's Find and ends at the
 // front with no connection made to its host's service and no byte sent to it; the front took streams for each host,
 // so each row is a visitor the front refused and not one the gate did. The public host's service, beside them, is
@@ -441,6 +495,8 @@ func TestTlsFrontSuiteNoByteReachesAPrivateAudiencesService(t *testing.T) {
 	private := []tlsSuitePublish{
 		{host: "team", audience: "members"},
 		{host: "vault", audience: "members-device"},
+		{host: "shop", audience: "accounts"},
+		{host: "club", audience: "invited"},
 		{host: "share", audience: "link"},
 		{host: "drop", audience: "link", raw: true, pin: strings.Repeat("5a", 32)},
 	}
@@ -489,5 +545,39 @@ func TestTlsFrontSuiteNoByteReachesAPrivateAudiencesService(t *testing.T) {
 	}
 	for _, publish := range private {
 		suite.wantUnreached(suite.endpoint(publish.host), "at the end")
+	}
+}
+
+// Owner decision 811's routes through the production policy on T2: an accounts host whose grant carries open_routes and
+// whose route table the config repo's tls block holds, compiled into the saved head's local policy and no row, which
+// the front reads through NewTlsFrontConfigPolicyWithLocal. A visitor with no session is sent to edge login at /, the
+// table's required root, and at a path that reaches /pub only by an encoded slash, with nothing reaching the service;
+// /pub's public route and /maybe's optional one read the service's page anonymously.
+func TestTlsFrontSuiteAccountsRoutesFromTheConfigRepo(t *testing.T) {
+	suite := newTlsFrontSuiteWith(t, &tlsFrontSuiteOptions{
+		grantFields: map[string]string{"shop": `"open_routes": true`},
+		tlsBlock:    `{"tls/443/shop": {"routes": {"/": "required", "/pub": "public", "/maybe": "optional"}}}`,
+	}, tlsSuitePublish{host: "shop", audience: "accounts"})
+	client := suite.httpClient()
+	shop := suite.endpoint("shop")
+	origin := "https://" + suite.serverName("shop")
+	for _, path := range []string{"/", "/account", "/pub%2F..%2Faccount"} {
+		response, _ := suite.navigate(client, "shop", path)
+		location, err := url.Parse(response.Header.Get("Location"))
+		if response.StatusCode != http.StatusFound || err != nil || location.Path != "/oauth/authorize" || location.Query().Get("client_id") != origin {
+			t.Fatalf("%s with no session: %d to %q", path, response.StatusCode, response.Header.Get("Location"))
+		}
+	}
+	suite.wantUnreached(shop, "an accounts visitor with no session on a required route")
+
+	shop.backend.SetAudience(sidecartest.RecordingBackendAdmitted, "a public or optional route passes the front's check")
+	for _, path := range []string{"/pub/page", "/maybe"} {
+		response, body := suite.navigate(client, "shop", path)
+		if response.StatusCode != http.StatusOK || body != tlsFrontSuitePage {
+			t.Errorf("%s: %d, %q", path, response.StatusCode, body)
+		}
+	}
+	if !shop.backend.ReachedAdmitted() || shop.backend.ConnectionCount() != 2 {
+		t.Errorf("the service saw %d connections", shop.backend.ConnectionCount())
 	}
 }
