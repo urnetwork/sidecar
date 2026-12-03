@@ -47,10 +47,16 @@ func defaultSidecarConnectSettings() *SidecarConnectSettings {
 	}
 }
 
-// Argon2id's cost on connect legs: RFC 9106 §4's 64 MiB, t=3, p=4 (§5.9). An sdk mobile host lowers it to OWASP's 19
-// MiB, t=2, p=1 as it adjusts its other settings (§18.4).
+// Argon2id's cost on connect legs: RFC 9106 §4's 64 MiB, t=3, p=4 (§5.9), and on the phone and js legs OWASP's 19 MiB,
+// t=2, p=1, §5.9's mobile and wasm cost (owner decision 815). A wrap keeps the cost it was made at (keys_unlock.go), so
+// existing wraps open as they are, and only new ones take this.
 func defaultSidecarPassCost() (memoryByteCount int64, iterationCount int, threadCount int) {
-	return 64 * 1024 * 1024, 3, 4
+	switch sidecarSettingsLeg {
+	case sidecarLegIos, sidecarLegAndroid, sidecarLegWorker:
+		return 19 * 1024 * 1024, 2, 1
+	default:
+		return 64 * 1024 * 1024, 3, 4
+	}
 }
 
 // What validate adds on connect legs: the client's url, a client that is a sidecar's, and the

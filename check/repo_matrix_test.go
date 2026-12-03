@@ -70,6 +70,19 @@ var repoMatrix = map[string][]repoEvidence{
 		{path: "README.md"}, {path: "design"},
 		{test: "TestX9ReadyForMain"},
 	},
+	// owner decisions 816 and 817 (2026-12-01): the storage service and the cloud wizard are unbuilt until M2 and M8, so
+	// what holds their placement until then is the engines and the host they run on and the rules their files will meet;
+	// the tracks that build them add their own paths
+	"R-REPO-9": {
+		{path: "host_service.go"}, {path: "evsservice"}, {path: "gkmservice"},
+		{rule: "a client package importing a <svc>service"},
+		{rule: "a client or cli leg linking a <svc>service, or any shipped leg linking sidecartest"},
+	},
+	"R-REPO-10": {
+		{path: "STORAGE-HANDOFF.md"}, {path: "disclosure_registry.go"},
+		{rule: "a module outside §4.7's table, or one no leg reads"},
+		{rule: "server, sdk, sn or an unlisted module in a leg's go list -deps"},
+	},
 	"D-REPO-1": {
 		{path: "go.mod"},
 		{rule: "registry conflicts"}, {rule: "stale generated code"},
@@ -110,6 +123,19 @@ var repoMatrix = map[string][]repoEvidence{
 	},
 	"D-REPO-8": {{withdrawn: "owner decision 117: no scrub, archive, filtered clone or path allowlist"}},
 	"D-REPO-9": {{withdrawn: "owner decision 118: no private mirrors"}},
+	"D-REPO-10": {
+		{path: "host_service.go"}, {path: "evsservice"}, {path: "gkmservice"},
+		{rule: "the root importing a package of this module other than protocol and protocol/bridge"},
+		{rule: "a client package importing a <svc>service"},
+		{rule: "a client or cli leg linking a <svc>service, or any shipped leg linking sidecartest"},
+		{rule: "the ios_extension legs compiling a root or protocol file their list does not name, or linking any other package of this repository but device and protocol/bridge (D-SDK-20, DESIGN-DETAILS 4.2.3)"},
+	},
+	"D-REPO-11": {
+		{path: "cli/main.go"},
+		{rule: "a module outside §4.7's table, or one no leg reads"},
+		{rule: "server, sdk, sn or an unlisted module in a leg's go list -deps"},
+		{rule: "the ios_extension legs compiling a root or protocol file their list does not name, or linking any other package of this repository but device and protocol/bridge (D-SDK-20, DESIGN-DETAILS 4.2.3)"},
+	},
 	"Q-REPO-1": {
 		{path: "host_service.go"},
 		{rule: "a client package importing a <svc>service"},

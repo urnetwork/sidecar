@@ -64,7 +64,7 @@
 //	          tag with no proof; a tainted token path names none
 //
 // A refusal before any evs write names the commit, tree or path, never its bytes (I-13). The history segments and the
-// write's spills are dropped on every exit. Memory holds one push's sealed commits and its history blobs' records as
+// write's blobs are dropped on every exit. Memory holds one push's sealed commits and its history blobs' records as
 // they are sealed: the spool to disk 8.2.5 asks for is not built (incomplete).
 //
 // On every leg but the forwarding role's. Safe for concurrent use as its arguments are; the caller orders one device's
@@ -1001,7 +1001,12 @@ func (self *evsGitPublishUpdate) sealHistory(ctx context.Context, plan *EvsWrite
 		return 0, err
 	}
 	client := self.repo.client
-	writer := &evsHistoryWriter{store: client.args.Store, memoryLimit: client.settings.DeltaBaseMemoryByteCount, manifest: manifest, fek: fek, generation: repoKey.Generation()}
+	// its blobs' contents, bases and deltas in the update's one budget, the plan's, as its writes' are (owner decision
+	// 815), and its segments in the push's segments' budget
+	writer := &evsHistoryWriter{
+		store: client.args.Store, budget: plan.budget, segmentBudget: sealed.budget, manifest: manifest, fek: fek,
+		generation: repoKey.Generation(),
+	}
 	defer writer.close()
 	placed := map[EvsGitOid]bool{}
 	for i, sealedCommit := range self.commits {
@@ -1063,11 +1068,13 @@ func (self *evsGitPublishUpdate) sealHistory(ctx context.Context, plan *EvsWrite
 // a checkpoint, or chunks past 8 MiB, each record under the blob's own fresh file_id, a segment finished when the next
 // record would pass 8 MiB.
 type evsHistoryWriter struct {
-	store       SidecarStore
-	memoryLimit int64
-	manifest    *EvsManifestKey
-	fek         *EvsFekKey
-	generation  uint64
+	store SidecarStore
+	// the update's one budget, each blob's content, base and delta's (owner decision 815), and the push's segments'
+	budget        *BlobBudget
+	segmentBudget *BlobBudget
+	manifest      *EvsManifestKey
+	fek           *EvsFekKey
+	generation    uint64
 
 	segments []*EvsSealedSegment
 	builder  *EvsSegmentBuilder
@@ -1077,43 +1084,61 @@ type evsHistoryWriter struct {
 }
 
 // Seals oid's blob as one history blob: a diff on base's blob where both are at most diffMax and the delta is
-// smaller, else a checkpoint, or chunks past 8 MiB.
+// smaller, else a checkpoint, or chunks past 8 MiB. The blob, its base and the delta are blobs in the writer's budget,
+// each read through one chunk at a time.
 func (self *evsHistoryWriter) add(ctx context.Context, source EvsGitBlobSource, oid EvsGitOid, base *EvsGitRawEntry, diffMax int64) (*protocol.EvsSealedBlob, error) {
-	content := newEvsSpill(self.store, self.memoryLimit)
-	defer content.close()
-	size, err := source.CopyBlob(ctx, oid, content)
+	copyBlob := func(oid EvsGitOid) (*Blob, error) {
+		return writeBlob(self.store, self.budget, func(writer *BlobWriter) error {
+			_, err := source.CopyBlob(ctx, oid, writer)
+			return err
+		})
+	}
+	content, err := copyBlob(oid)
 	if err != nil {
 		return nil, err
 	}
+	defer content.Close()
+	size := content.Size()
 	fileId := NewEvsSlotId()
 	blob := &protocol.EvsSealedBlob{GitOid: bytes.Clone(oid[:]), Size: uint64(size), FileId: fileId.Bytes()}
 	if base != nil && size <= diffMax {
-		baseContent := newEvsSpill(self.store, self.memoryLimit)
-		defer baseContent.close()
-		baseSize, err := source.CopyBlob(ctx, base.Oid, baseContent)
+		baseContent, err := copyBlob(base.Oid)
 		if err != nil {
 			return nil, err
 		}
-		if baseSize <= diffMax {
-			delta := &evsBoundedBuffer{limit: int(size)}
-			err := EvsGitDeltaEncode(baseContent, content, delta, DefaultEvsGitDeltaSettings())
+		defer baseContent.Close()
+		if baseContent.Size() <= diffMax {
+			// held to the blob's size, past which it outgrows the blob (ErrBlobTooLarge)
+			baseReader, contentReader := baseContent.Reader(), content.Reader()
+			delta, err := writeBlob(self.store, self.budget, func(writer *BlobWriter) error {
+				writer.SetLimit(size)
+				return EvsGitDeltaEncode(baseReader, contentReader, writer, DefaultEvsGitDeltaSettings())
+			})
+			baseReader.Close()
+			contentReader.Close()
 			switch {
-			case errors.Is(err, errEvsBoundedBufferFull):
+			case errors.Is(err, ErrBlobTooLarge):
 			case err != nil:
 				return nil, err
-			case delta.Len() < int(size):
-				locator, err := self.record(fileId, oid, protocol.EvsRecordKind_EVS_RECORD_DIFF, bytes.NewReader(delta.Bytes()), int64(delta.Len()))
-				if err != nil {
-					return nil, err
+			default:
+				defer delta.Close()
+				if delta.Size() < size {
+					locator, err := self.record(fileId, oid, protocol.EvsRecordKind_EVS_RECORD_DIFF, delta)
+					if err != nil {
+						return nil, err
+					}
+					blob.BaseOid = bytes.Clone(base.Oid[:])
+					blob.Records = []*protocol.EvsHistoryLocator{locator}
+					return blob, nil
 				}
-				blob.BaseOid = bytes.Clone(base.Oid[:])
-				blob.Records = []*protocol.EvsHistoryLocator{locator}
-				return blob, nil
+				delta.Close()
 			}
 		}
+		// the checkpoint takes the diff's place: the base's and the delta's chunks and budget back before it is sealed
+		baseContent.Close()
 	}
 	if !EvsChunked(uint64(size)) {
-		locator, err := self.record(fileId, oid, protocol.EvsRecordKind_EVS_RECORD_CHECKPOINT, io.NewSectionReader(content, 0, size), size)
+		locator, err := self.record(fileId, oid, protocol.EvsRecordKind_EVS_RECORD_CHECKPOINT, content)
 		if err != nil {
 			return nil, err
 		}
@@ -1125,7 +1150,7 @@ func (self *evsHistoryWriter) add(ctx context.Context, source EvsGitBlobSource, 
 		return nil, err
 	}
 	for _, chunk := range chunks {
-		locator, err := self.record(fileId, oid, protocol.EvsRecordKind_EVS_RECORD_CHUNK, io.NewSectionReader(content, chunk.Offset, chunk.Length), chunk.Length)
+		locator, err := self.record(fileId, oid, protocol.EvsRecordKind_EVS_RECORD_CHUNK, BlobSection(content, chunk.Offset, chunk.Length))
 		if err != nil {
 			return nil, err
 		}
@@ -1134,8 +1159,10 @@ func (self *evsHistoryWriter) add(ctx context.Context, source EvsGitBlobSource, 
 	return blob, nil
 }
 
-// Appends one record of body's length bytes to the open history segment, a new one begun when it would pass 8 MiB.
-func (self *evsHistoryWriter) record(fileId Id, oid EvsGitOid, kind protocol.EvsRecordKind, body io.Reader, length int64) (*protocol.EvsHistoryLocator, error) {
+// Appends one record of body to the open history segment, a new one begun when it would pass 8 MiB, body read
+// through one chunk of a blob at a time.
+func (self *evsHistoryWriter) record(fileId Id, oid EvsGitOid, kind protocol.EvsRecordKind, body BlobSource) (*protocol.EvsHistoryLocator, error) {
+	length := body.Size()
 	recordLength := EvsRecordByteCount(uint64(length))
 	if self.builder != nil && EvsSegmentMaxByteCount < self.length+recordLength {
 		if err := self.finishOpen(); err != nil {
@@ -1143,9 +1170,9 @@ func (self *evsHistoryWriter) record(fileId Id, oid EvsGitOid, kind protocol.Evs
 		}
 	}
 	if self.builder == nil {
-		spill := newEvsSpill(self.store, self.memoryLimit)
-		self.segments = append(self.segments, &EvsSealedSegment{content: spill})
-		builder, err := NewEvsSegmentBuilder(spill, self.manifest, self.fek)
+		segment := newEvsSealedSegment(self.store, self.segmentBudget)
+		self.segments = append(self.segments, segment)
+		builder, err := NewEvsSegmentBuilder(segment.writer, self.manifest, self.fek)
 		if err != nil {
 			return nil, err
 		}
@@ -1160,7 +1187,10 @@ func (self *evsHistoryWriter) record(fileId Id, oid EvsGitOid, kind protocol.Evs
 	if err != nil {
 		return nil, err
 	}
-	if _, err := io.Copy(writer, body); err != nil {
+	bodyReader := NewBlobReader(body)
+	_, err = io.Copy(writer, bodyReader)
+	bodyReader.Close()
+	if err != nil {
 		return nil, err
 	}
 	if err := writer.Close(); err != nil {
@@ -1172,13 +1202,16 @@ func (self *evsHistoryWriter) record(fileId Id, oid EvsGitOid, kind protocol.Evs
 	return locator, nil
 }
 
-// Finishes the open segment: its id and padded size, and each of its records' offset and length.
+// Finishes the open segment: its blob, id and padded size, and each of its records' offset and length.
 func (self *evsHistoryWriter) finishOpen() error {
 	summary, err := self.builder.Finish()
 	if err != nil {
 		return err
 	}
 	segment := self.segments[len(self.segments)-1]
+	if err := segment.seal(); err != nil {
+		return err
+	}
 	segment.Id, segment.PaddedSize = summary.Id, summary.PaddedSize
 	for i, locator := range self.open {
 		locator.Offset, locator.Length = summary.Places[i].Offset, summary.Places[i].Length
@@ -1197,11 +1230,9 @@ func (self *evsHistoryWriter) finish() ([]*EvsSealedSegment, error) {
 	return self.segments, nil
 }
 
-// Drops the segments' spills that no sealed write took.
+// Drops the segments' blobs that no sealed write took.
 func (self *evsHistoryWriter) close() {
 	for _, segment := range self.segments {
-		if segment.content != nil {
-			segment.content.close()
-		}
+		segment.close()
 	}
 }

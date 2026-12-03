@@ -246,25 +246,21 @@ type recordReceiptPending struct {
 	sealed   *RecordSealedEntry
 }
 
-// The deposit the receipt's file names: its one entry as a RecordDepositBatch, marshaled deterministically from the
-// journaled bytes, so every send of one push id carries the same statement.
-func (self *recordReceiptPending) deposit(depositorId Id) (*RecordStreamDeposit, error) {
-	batch := &protocol.RecordDepositBatch{Entries: []*protocol.RecordDeposit{self.sealed.Deposit()}}
-	batchBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(batch)
-	for _, deposit := range batch.GetEntries() {
-		clear(deposit.GetKey())
-		clear(deposit.GetSalt())
-	}
+// The deposit the receipt's file names: its one entry as a RecordDepositBatch, the bytes proto.Marshal writes for it
+// deterministically from the journaled bytes (recordDepositBatchOf), so every send of one push id carries the same
+// statement, and what releases it, wiping the key and salt, once the deposit has gone.
+func (self *recordReceiptPending) deposit(store SidecarStore, depositorId Id) (*RecordStreamDeposit, func(), error) {
+	batch, release, err := recordDepositBatchOf(store, nil, []*RecordSealedEntry{self.sealed})
 	if err != nil {
-		return nil, fmt.Errorf("record receipt: batch: %w", err)
+		return nil, nil, fmt.Errorf("record receipt: batch: %w", err)
 	}
 	return &RecordStreamDeposit{
 		PushId:             self.document.PushId,
 		DepositorSidecarId: depositorId,
 		DepositId:          self.document.DepositId,
-		Batch:              batchBytes,
+		Batch:              batch,
 		AuthPin:            &bridge.AuthPin{Version: self.document.PinVersion, Chain: bytes.Clone(self.document.PinChain)},
-	}, nil
+	}, release, nil
 }
 
 // One log's receipts on this sidecar.
@@ -654,12 +650,12 @@ func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordRe
 // refusal that spends the push id draws new ids for the next send; anything else leaves it to go again as it is. Each
 // failure to land refuses the read.
 func (self *RecordReceipts) send(ctx context.Context, receiptLog *recordReceiptLog, pending *recordReceiptPending) error {
-	deposit, err := pending.deposit(self.writer.sidecarId)
+	deposit, release, err := pending.deposit(self.writer.store, self.writer.sidecarId)
 	if err != nil {
 		return err
 	}
 	// the batch holds the entry's key and salt until the binding seals it
-	defer clear(deposit.Batch)
+	defer release()
 	streams := self.writer.boundStreams()
 	testHookBarrier("record.receipt.deposit.before", receiptLog.hookKey)
 	_, err = streams.Deposit(ctx, receiptLog.logId, deposit)

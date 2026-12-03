@@ -1,8 +1,8 @@
-# recURd feedback system: design spec
+# The sidecar feedback system: design spec
 
 **Amended 2026-11-24.** DESIGN-COMPUTE.md Appendix J's amendments, by the owner's CO-45 and CO-46 (DESIGN.md's owner decisions 783 and 784), are folded in where each applies, citing its decision and the DESIGN-COMPUTE.md section that holds the detail. The service this spec designs is still not built, and no person's or agent's message reaches it through the support skill until gate G-SUP-service passes (DESIGN-COMPUTE.md §19.2); the sidecar's side that the amendments name is DESIGN-COMPUTE.md §28's, and `support_skill_notes.md` records what of it is built.
 
-**Design only. Nothing in this document is built.** No service, endpoint, schema, CLI command, or `support` subcommand described here exists, and the mockups are static HTML. Names, numbers, and limits are proposals. recURd isn't runnable, so nothing here is a promise to a design partner. Written 2026-11-02 for open item 2 of `factury/HANDOFF-1102-5.md`. The dock's placement and overlap (item 3) are out of scope.
+**Design only. Nothing in this document is built.** No service, endpoint, schema, CLI command, or `support` subcommand described here exists, and the mockups are static HTML. Names, numbers, and limits are proposals. The sidecar product isn't runnable, so nothing here is a promise to a design partner. Written 2026-11-02 for open item 2 of `factury/HANDOFF-1102-5.md`. The dock's placement and overlap (item 3) are out of scope.
 
 Citations: `R` is `sidecar/mocks/recurd-app.html`, `M` is `sidecar/mocks/urnetwork-mobile.html`, `T` is `sidecar/mocks/team-management.html`, each with line numbers. `pitch5` is `sidecar/pitch5.html`. `UPDATE.md`, `RUN-MAIN.md`, `REPLY-STYLE.md`, and `triage-spec.md` are in `factury/support/`. `[G1]` to `[G5]` mark places that depend on the open §13.1 architecture decision in `connect/EXTENDERUPDATE.md`. They are marked here and listed in §14, not decided.
 
@@ -10,9 +10,9 @@ Citations: `R` is `sidecar/mocks/recurd-app.html`, `M` is `sidecar/mocks/urnetwo
 
 The owner asked for this: anyone submits feedback; it gets an id and joins a feedback log; an internal dev tags it fixed, won't-fix, or in-progress; the status is pushed back to the network's feedback log; agents can submit feedback automatically and track its status.
 
-The trust spine says recURd never sees code, sessions, or approvals in the clear. Feedback is the one thing recURd does read, so the design holds two lines:
+The trust spine says sidecar never sees code, sessions, or approvals in the clear. Feedback is the one thing sidecar does read, so the design holds two lines:
 
-1. A person's message reaches recURd only because that person chose to send it, after being told who will read it.
+1. A person's message reaches sidecar only because that person chose to send it, after being told who will read it.
 2. The auto tier keeps its closed schema, so no automatic report has a field that can hold session content. An agent also sends free text, tier `agent`: without a person from a clean run, one that has read nothing untrusted, carries no `private` mark, and names no file; and from a tainted run when the device's safety classifier approves. Otherwise the person decides, and a message they approve goes as tier `released` (CO-45; DESIGN-COMPUTE.md §28.5, §28.8).
 
 ```
@@ -35,16 +35,16 @@ An **entry** is one report from one submitter (`#100171`). A **board item** is a
 
 | Mock element | Where | Spec |
 |---|---|---|
-| Dock launcher, unread dot, "live · recURd team" | R:852-854, R:658, R:858, R:1927 | §7 |
+| Dock launcher, unread dot, "live · sidecar team" | R:852-854, R:658, R:858, R:1927 | §7 |
 | Update cards and the streamed new card | R:1895-1901, R:1907, R:1923-1930 | §4, §6, §7 |
 | Dock composer; phone Feedback tab and thread; "Support: Chat with factury" | R:862-865, R:1917-1920, M:493-503, M:758-792, M:814 | §5 |
 | User's bubble with status chip; dock chip vocabulary | R:1897, R:1900, R:1910, R:1904 | §6 |
-| "recURd team" reply; dev progress messages in the thread | R:1898, R:1911, M:769, M:772 | §4 `note` event, §6 |
+| "sidecar team" reply; dev progress messages in the thread | R:1898, R:1911, M:769, M:772 | §4 `note` event, §6 |
 | Id tags `#8152`, `#8171`, and `#R-204` on "the request board" | M:499, M:766, M:776, M:778 | §3, §8 |
 | Chips: Received, In progress, Fixed in 2.31, Not planned | M:102-105, M:766, M:769, M:772, M:778, M:791 | §6 |
 | "Logged as #…" acknowledgement | M:766, M:776 | §7 |
 | "forwarded with your screenshot" | M:499, M:776 | §9 |
-| `ur connect --token urn_…`, auth keys, OAuth clients, `tag:recurd` and its default grant | R:930, T:667, T:705, T:727, T:862-866 | §5 |
+| `ur connect --token urn_…`, auth keys, OAuth clients, `tag:sidecar` and its default grant | R:930, T:667, T:705, T:727, T:862-866 | §5 |
 | Agent address `<agent>@brien.ur.network` | R:924 | §10.3: never sent |
 | Roles, audit log, SIEM stream | T:1117-1125, T:1022, T:1029 | §4, §7 |
 
@@ -59,7 +59,7 @@ An **entry** is one report from one submitter (`#100171`). A **board item** is a
 | "Logged as #8152 and routed to the maps team" in one message (M:766) | The acknowledgement has only the id; routing is a later note | The acknowledgement is synchronous, holding only the id and `received` (§7); routing is triage's lookup (§13), though the service can read the body (§10.2) |
 | "forwarded with your screenshot", but no attach control in either composer (R:862-865, M:781) | Attachments per §9; the control needs drawing | |
 | No chip for praise, answered questions, or spam | Adds `closed` (§6) | 64% of the inbox is `other` (§13) |
-| Sender "factury", "typically replies in minutes", typing dots (M:495, M:500, M:762, M:779) | "URnetwork support" or "recURd team"; no reply time, no live presence | `factury` is a private repo and a rejected product name; the reply time is unsupported today (§13) |
+| Sender "factury", "typically replies in minutes", typing dots (M:495, M:500, M:762, M:779) | "URnetwork support" or "sidecar team"; no reply time, no live presence | `factury` is a private repo and a rejected product name; the reply time is unsupported today (§13) |
 | Agent chat placeholder "Send an instruction or feedback…" (R:881) | That text goes to the agent, never to this system | The wording could mislead |
 
 ## 3. Ids
@@ -91,7 +91,7 @@ event:
   sig: "..."                  # service signature, so a ledger copy stays checkable
 entry:                        # current state, derived from the events
   id: "100171"
-  product: "recurd"           # recurd or urnetwork
+  product: "sidecar"          # sidecar or urnetwork
   tier: "human"               # human, released, agent, or auto (§5)
   surface: "dock"             # dock, phone, web, cli, or agent
   kind: "bug"                 # bug, feature, question, praise, security, other; a hint triage may change
@@ -127,7 +127,7 @@ A board item has `id`, `product`, `title`, `text`, `status`, `fixed_in`, and `vi
 
 | Path | Who | Auth | Tier | Mock |
 |---|---|---|---|---|
-| Dock composer | Signed-in person on recurd.dev | URnetwork login (R:1936) | human | R:862-865 |
+| Dock composer | Signed-in person on recurd.dev, deprecated and redirecting to https://ur.io/app (owner decisions 818, 820) | URnetwork login (R:1936) | human | R:862-865 |
 | Phone Feedback tab | Signed-in person in the app | App session | human | M:502, M:781 |
 | Public web form | Anyone, no account | Proof-of-work stamp (§11); optional email, verified before use | human, anonymous | None |
 | `ur feedback send` | A person at a terminal no run binds, or a harness's process | The person's own, confirmed on /dev/tty; from a harness's process, its run's message, which asks the person (point 1) | human; from a harness's process, released | None |
@@ -141,11 +141,11 @@ A board item has `id`, `product`, `title`, `text`, `status`, `fixed_in`, and `vi
 
 1. **The CLI's text is the person's only at a terminal no run binds,** where `ur feedback send`, `ur support send` in DESIGN-COMPUTE.md §28.4, is confirmed on /dev/tty (DESIGN.md §5.8). From a harness's process it is that run's message, under outward kind 27, which always asks the person, since the device's classifier never saw what the harness read. Drafts and `ur feedback release` retire: where a person is needed, the message waits as kind 27's request, and the person's decision is its receipt (CO-45; DESIGN-COMPUTE.md §28.4, §28.8). An agent driving a person's logged-in browser defeats this, as it does every approval flow.
 2. **Agent credentials stay in the sidecar.** It mints a token of at most an hour from the agent's enrolled identity (`ur connect`, R:930), or from a team auth key or OAuth client for headless fleets (T:705, T:727). Tokens are bound to the sidecar's key and never enter the agent's environment. Scopes: `feedback:auto`, `feedback:send` for tier `agent`'s bodies, `feedback:read:own`, `feedback:read:network`; and `scope=member` lets a member's device read its member's whole conversation (§12). The token rule stands for them all (DESIGN.md R-CTX-9): the sidecar's support client holds the token, never an agent (CO-45; DESIGN-COMPUTE.md §28.4, §28.9). The `ur` binary and token flow are placeholders (`mocks/index.html:101`). Any new credential path owes the admin email notice under the owner's 10-29 rule. [G3]
-3. **Auto is off by default.** `feedback.auto` is a grant a person turns on per network or per agent, with an expiry, on the record, and removed by the one switch that revokes an agent's reach (pitch5 p. 3). The default policy gives `tag:recurd` agents no route past their own team record (T:862-866), which fits: no grant, no report. Whether the grant lives in that policy file is [G3].
+3. **Auto is off by default.** `feedback.auto` is a grant a person turns on per network or per agent, with an expiry, on the record, and removed by the one switch that revokes an agent's reach (pitch5 p. 3). The default policy gives `tag:sidecar` agents no route past their own team record (T:862-866), which fits: no grant, no report. Whether the grant lives in that policy file is [G3].
 4. **Team policy.** A team admin sets `feedback.egress` as the network's compute block's `support` (CO-45; DESIGN-COMPUTE.md §16.4, §28.6): its `egress` is `on`, the default, `persons` (people's own messages and enumerated reports, no agent's), `auto_only`, or `off`, and beside it `agents` and `logs`, each true by default, say whether the network's agents may write to support and attach the support log (§9). It's enforced in the client and shown in the composer, and it only narrows the person's own `support` key, which only the person's own act writes. It lets a team narrow what its members and their agents send to support (DESIGN-COMPUTE.md §28.11).
 5. **Other paths.** Self-hosted and air-gapped installs send nothing; `ur feedback export` writes a bundle a person can send by any path. support@ur.io, GitHub issues, and feedback.ur.io keep flowing into the inbox, with no `#` id unless a dev links them to a board item.
 
-Each person has one thread per product, so the phone tab and the "Chat with factury" row (M:814) open the same one. The dock files under `product: recurd`; the phone tab, whose header says URnetwork support (M:762), files under `product: urnetwork` (§13). Every agent of the member writes into that `product: urnetwork` thread, on any of the member's devices, in their agents' enclaves, or by a tagged sidecar they sponsor, each message labeled with the agent's name (§3), so the person sees every message and reply in one place and support answers one customer (CO-45; Q-SUP-1, Q-SUP-2; DESIGN-COMPUTE.md §28.5).
+Each person has one thread per product, so the phone tab and the "Chat with factury" row (M:814) open the same one. The dock files under `product: sidecar`; the phone tab, whose header says URnetwork support (M:762), files under `product: urnetwork` (§13). Every agent of the member writes into that `product: urnetwork` thread, on any of the member's devices, in their agents' enclaves, or by a tagged sidecar they sponsor, each message labeled with the agent's name (§3), so the person sees every message and reply in one place and support answers one customer (CO-45; Q-SUP-1, Q-SUP-2; DESIGN-COMPUTE.md §28.5).
 
 ## 6. Status model
 
@@ -217,8 +217,8 @@ closed      → received (closed by mistake)
 | A file an agent names: UTF-8 text, PNG, or JPEG | An agent, only with the person's approval | 3 per message, 10 MiB each | 180 days after the entry is final |
 
 - **Anything else is refused, and anonymous submitters attach nothing.** An agent attaches the support log's bundle, content-free by construction, and files only with the person's approval: a file always waits as kind 27's request, rule `attachment`, whose card shows each file whole, and the classifier never decides one (CO-45; DESIGN-COMPUTE.md §28.7, §28.8, §28.14).
-- **Attachments aren't sealed, as bodies aren't (§10.2),** and a person sees what's going first: the image, or the list of log files. The person can also read any support-log bundle whole, the next one or one already sent (`ur feedback preview`). Screenshots are never captured automatically, because a screenshot of recURd shows agent, repo, and file names.
-- **recURd's logs must be content-free at the source:** registry codes and enumerated fields, no prompt text, tool arguments, or paths. Today's redactor can't provide this. It maps IPs and uuid-shaped ids to tokens and leaves message text as written (`sdk/diagnostics_redact.go`), and the upload path calls it only on the special files, sending glog files as written (`sdk/log_upload.go`; DESIGN-COMPUTE.md §28.3). The support log meets the rule by construction: registry codes and typed fields written through an API that takes no free text, tokens salted per bundle, and each bundle assembled outside every agent's context, so no agent reads it (DESIGN-COMPUTE.md §28.7).
+- **Attachments aren't sealed, as bodies aren't (§10.2),** and a person sees what's going first: the image, or the list of log files. The person can also read any support-log bundle whole, the next one or one already sent (`ur feedback preview`). Screenshots are never captured automatically, because a screenshot of sidecar shows agent, repo, and file names.
+- **The sidecar product's logs must be content-free at the source:** registry codes and enumerated fields, no prompt text, tool arguments, or paths. Today's redactor can't provide this. It maps IPs and uuid-shaped ids to tokens and leaves message text as written (`sdk/diagnostics_redact.go`), and the upload path calls it only on the special files, sending glog files as written (`sdk/log_upload.go`; DESIGN-COMPUTE.md §28.3). The support log meets the rule by construction: registry codes and typed fields written through an API that takes no free text, tokens salted per bundle, and each bundle assembled outside every agent's context, so no agent reads it (DESIGN-COMPUTE.md §28.7).
 - **Attachments are hostile by default.** Inbox item 1049 holds a root-CA installer and a BIOS image. Triage decodes images in a sandbox and reads log bundles only through a parser for a fixed line format, in line with RUN-MAIN.md §9.
 
 ## 10. Privacy
@@ -233,7 +233,7 @@ closed      → received (closed by mistake)
 | Board items, update cards | Ciphertext (TLS) | Plaintext | Plaintext | Yes | Yes | Yes |
 | Metadata (§10.4) | Connection metadata [G2] | Yes [G4] | Yes | Their own | Their network's | No |
 
-"The network carries only ciphertext" holds on every path, under either answer to §13.1: every connection is TLS. Bodies aren't sealed, so the service reads them (§10.2). Code, sessions, approvals, prompts, tool arguments, file paths, and agent or repo names have no field on the auto tier. They reach recURd only if a person types or screenshots them into a message, or an agent writes them into one under §5's rules, and then they're in the first row; an agent's message also carries its name (§3). The composer says before sending who will read it and not to paste code or secrets. A client-side scan flags likely secrets, paths, and hostnames. On a person's message it warns, and the person decides. On an agent's message a secret refuses it, `secret_in_message`, naming the pattern's class and the span, never the match, and nothing is sent or queued; the scan reads the text and each text file for the record's redaction patterns, every credential the sidecar holds, and every sign-in code or link the mail component withheld (CO-45; DESIGN-COMPUTE.md §28.6).
+"The network carries only ciphertext" holds on every path, under either answer to §13.1: every connection is TLS. Bodies aren't sealed, so the service reads them (§10.2). Code, sessions, approvals, prompts, tool arguments, file paths, and agent or repo names have no field on the auto tier. They reach sidecar only if a person types or screenshots them into a message, or an agent writes them into one under §5's rules, and then they're in the first row; an agent's message also carries its name (§3). The composer says before sending who will read it and not to paste code or secrets. A client-side scan flags likely secrets, paths, and hostnames. On a person's message it warns, and the person decides. On an agent's message a secret refuses it, `secret_in_message`, naming the pattern's class and the span, never the match, and nothing is sent or queued; the scan reads the text and each text file for the record's redaction patterns, every credential the sidecar holds, and every sign-in code or link the mail component withheld (CO-45; DESIGN-COMPUTE.md §28.6).
 
 Two other parties need disclosing. If triage tools use a hosted model, its provider reads plaintext, and the inbox works this way today: every `log.yml` entry in the checkout read has `author: "claude"`. The owner chose disclosing it over replacing it (CO-46, Q-SUP-10; DESIGN-COMPUTE.md §28.13, §28.15): the triage model's provider, Anthropic today, reads the entries triage gives it, as a subprocessor that `support:urnetwork` names with its retention, under an agreement that bars training on them. Triage gives it only entries sent under a `support:urnetwork` version that names it, the version each message's SupportBody carries (§12), and a new subprocessor or a longer retention is a new version with no grace. The model joins triage only once that agreement is in place and the disclosure names it (DESIGN-COMPUTE.md §28.21). A board on Nolt, or mail through SES and Gmail, is visible to those vendors, but holds only dev-written text and notifications.
 
@@ -254,7 +254,7 @@ report: registry, component, code, severity (info, degraded, failed), occurrence
 client: version, os, arch, harness, harness_version    # enumerated or format-checked; plus the opaque agent_ref (§3)
 ```
 
-2. **Only recURd's own failures have codes.** The registry is a versioned file in the open-source sidecar, so adding a code is a reviewable diff. Harness errors and customer-code errors have no code and can't be reported. There's no message, stack trace, path, hostname, URL, model name, repo name, or agent name; agent names like `billing-audit` (R:1197) describe work.
+2. **Only sidecar's own failures have codes.** The registry is a versioned file in the open-source sidecar, so adding a code is a reviewable diff. Harness errors and customer-code errors have no code and can't be reported. There's no message, stack trace, path, hostname, URL, model name, repo name, or agent name; agent names like `billing-audit` (R:1197) describe work.
 3. **There's no opaque field to smuggle data in.** The service computes `fingerprint` itself from enumerated values.
 4. **The auto tier's closed schema stands, and an agent's free text goes under §5's rules** (CO-45; DESIGN-COMPUTE.md §28.8): without a person from a clean run, by the device's safety classifier or the person from a tainted one, and always by the person for a file or a run that holds the person's private data. Prompt injection can make an agent write session text into a message; a secret the scan finds is refused (§10.1), and a miss by the classifier costs up to 16 KiB of the run's text, read by support and the triage model's provider, within the classifier's limits. On the auto tier the worst it can do is still choose a wrong code.
 5. **It's on the record and off until granted.** Every report, and every message an agent sends (§4's kind 30), goes to the vault or ledger with its exact bytes, `ur feedback preview` shows what would be sent, and the code is open.
@@ -295,10 +295,10 @@ POST /v1/entries                               # submit, auto tier
 Authorization: Bearer <agent token>            # feedback:auto, bound to the sidecar's key
 Idempotency-Key: 01JC9Z7V8K4T2M6R0QWXYZABCD    # client_ref
 
-{ "product": "recurd", "tier": "auto", "agent_ref": "a_7f3c91d2",
+{ "product": "sidecar", "tier": "auto", "agent_ref": "a_7f3c91d2",
   "report": { "registry": "2026-11", "component": "sidecar.relay", "code": "connect_timeout",
               "severity": "degraded", "occurrences": "10-99", "first_seen_day": "2026-11-02" },
-  "client": { "version": "0.4.1", "os": "linux", "arch": "arm64", "harness": "claude-code", "harness_version": "2.1" } }
+  "client": { "version": "0.4.1", "os": "linux", "arch": "arm64", "harness": "claude", "harness_version": "2.1" } }
 
 201 { "id": "100171", "status": "received", "seq": 1, "coalesced": false, "board": null, "fixed_in": null }
 200 { "id": "100171", "status": "fixed", "seq": 6, "coalesced": true, "board": "R-204", "fixed_in": "0.4.2" }
@@ -330,7 +330,7 @@ data: { "entry": "100171", "seq": 6, "from": "in_progress", "to": "fixed", "fixe
 
 GET /v1/events?scope=member&cursor=<c>         # a member's device: its member's whole conversation (§5)
 
-GET  /v1/public/board?product=recurd           # no auth
+GET  /v1/public/board?product=sidecar          # no auth
 GET  /v1/public/updates?since=<c>              # no auth; feeds the dock's cards
 POST /v1/triage/entries/100171/status          # dev credential, separate from all customer tokens
      { "to": "fixed", "fixed_in": "next", "note": "...", "expected_seq": 5 }     # a stale seq gets 409
@@ -354,11 +354,11 @@ Sidecar verbs and CLI, with placeholder names; DESIGN-COMPUTE.md §28.4 gives th
 
 ## 13. How an entry could map onto the support inbox
 
-Nothing here is built: `support update` has no recURd source, and no command pushes status. This section shows where an entry would fit today's inbox (`factury/support/UPDATE.md`, `triage-spec.md`) and where it doesn't. The checkout read for this spec has 8,168 items, each with a `log.yml`. `other` is 5,256 of them (64%): praise 2,482, spam 1,344, questions 741, support requests 435, automated 213, and a few others. Bugs are 2,362 and feature requests 550. That's why `closed` exists.
+Nothing here is built: `support update` has no sidecar source, and no command pushes status. This section shows where an entry would fit today's inbox (`factury/support/UPDATE.md`, `triage-spec.md`) and where it doesn't. The checkout read for this spec has 8,168 items, each with a `log.yml`. `other` is 5,256 of them (64%): praise 2,482, spam 1,344, questions 741, support requests 435, automated 213, and a few others. Bugs are 2,362 and feature requests 550. That's why `closed` exists.
 
-| Inbox today | A recURd entry |
+| Inbox today | A sidecar entry |
 |---|---|
-| Inbox id, `source`, `source_id`, dedupe on `source_id` (UPDATE.md:13-21) | The item gets an internal inbox id at ingest; `#100171` stays the only id a customer sees. `source: "recurd"`, `source_id: "recurd:100171"`. Follow-ups are `recurd:100171#followup-<n>`, as email does. Auto reports get one item per fingerprint across networks: `recurd-auto:<fingerprint>` |
+| Inbox id, `source`, `source_id`, dedupe on `source_id` (UPDATE.md:13-21) | The item gets an internal inbox id at ingest; `#100171` stays the only id a customer sees. `source: "sidecar"`, `source_id: "sidecar:100171"`. Follow-ups are `sidecar:100171#followup-<n>`, as email does. Auto reports get one item per fingerprint across networks: `sidecar-auto:<fingerprint>` |
 | `support update` order and cutoffs (UPDATE.md:27, UPDATE.md:37) | A new source at the end of the order; its cutoff is an event cursor, moved only after the source finishes |
 | `message.md`, `source.json`, `initial-triage`, `honesty-safety-review` (UPDATE.md:8-10, triage-spec.md) | The same files, entries, and rules; the body stays out of git (below) |
 | `Theme <slug>:`, `related_items` (UPDATE.md:95-97) | A theme is the inbox's version of a board item: 2,598 items sit under 35 themes, the largest with 556, each judged once. One worth tracking publicly gets an `R-` item |
@@ -381,7 +381,7 @@ Each push would append `action: "status"` to the item's `log.yml`; 104 logs alre
 
 Where the fit breaks:
 
-1. **Git keeps everything.** Items are committed to factury main (UPDATE.md:106) and history is never rewritten, so no retention or deletion promise can hold for anything committed. A recURd body stays out of git, as unredacted logs do (RUN-MAIN.md §7.2). The directory name uses no words from the body, and `log.yml` paraphrases rather than quotes.
+1. **Git keeps everything.** Items are committed to factury main (UPDATE.md:106) and history is never rewritten, so no retention or deletion promise can hold for anything committed. A sidecar body stays out of git, as unredacted logs do (RUN-MAIN.md §7.2). The directory name uses no words from the body, and `log.yml` paraphrases rather than quotes.
 2. **Reply times.** RUN-MAIN.md describes a 15-minute run, but on 11-02 this Mac had no launchd job, cron entry, or `.support` directory for it, and support passes ran by hand. A separate machine wasn't checked. "Typically replies in minutes" (M:495, M:762) has no support today.
 3. **Two writers.** On 10-29, parallel agents sent three customers duplicate replies because send guards read only local logs. `expected_seq` gives this channel a server-side guard; the one-owner-per-item rule still applies.
 4. **Today's reply rules carry over to notes:** never claim an action that hasn't happened, only the person's own records, no internal details (RUN-MAIN.md §5), the customer's language (REPLY-STYLE.md:18), and the sanctioned-region rule, under which feedback is still recorded and fixed but a note gives only docs and shipped fixes (RUN-MAIN.md §9).
@@ -389,7 +389,7 @@ Where the fit breaks:
 
 ## 14. What depends on §13.1
 
-§13.1 asks whether recURd runs on dedicated `recurd.dev` infrastructure or uses URnetwork's network only for worldwide reach, with no dedicated infrastructure. Nothing below decides it. Bare section numbers in the table refer to `connect/EXTENDERUPDATE.md`.
+§13.1 asks whether sidecar runs on dedicated `recurd.dev` infrastructure, the domain now deprecated and redirecting to https://ur.io/app (owner decisions 818 and 820), or uses URnetwork's network only for worldwide reach, with no dedicated infrastructure. Nothing below decides it. Bare section numbers in the table refer to `connect/EXTENDERUPDATE.md`.
 
 | Tag | What's open | What each answer changes | Where |
 |---|---|---|---|
@@ -405,7 +405,7 @@ Pitch5's direction 2 (the network-boundary rewrite) is held for the same decisio
 
 Each is what this spec chose, then the alternative. All limits and retention periods are starting values to tune during pilots.
 
-1. **Agents can't send free text automatically.** Reversed by the owner (CO-45; DESIGN-COMPUTE.md §28.8): an agent sends free text without a person from a clean run, and from a tainted one when the device's safety classifier approves, the person deciding otherwise (§1, §5). This spec had chosen enumerated reports only, which narrows "agents can submit automatically", since prompt injection could send session content to recURd; the secret scan's refusal (§10.1), the person's approval for files and for runs that hold their private data (§5), and the limits (§11) now bound what a miss sends.
+1. **Agents can't send free text automatically.** Reversed by the owner (CO-45; DESIGN-COMPUTE.md §28.8): an agent sends free text without a person from a clean run, and from a tainted one when the device's safety classifier approves, the person deciding otherwise (§1, §5). This spec had chosen enumerated reports only, which narrows "agents can submit automatically", since prompt injection could send session content to sidecar; the secret scan's refusal (§10.1), the person's approval for files and for runs that hold their private data (§5), and the limits (§11) now bound what a miss sends.
 2. **Auto reports are off until granted.** On by default yields more reports but opens a way out nobody approved.
 3. **"The network's feedback log" means a per-network view plus a public board.** A fully public log would need consent and redaction on every entry (RUN-MAIN.md §9 bars customer information in public).
 4. **Bodies are sealed to a triage key.** Changed by the owner (CO-46, Q-SUP-3): nothing is sealed, the one owner-approved exception to the plaintext rule (§10.2). This spec had chosen sealing: TLS plus encryption at rest is simpler and allows server-side search and spam filtering, but then a breach of the service yields every message, a much wider exception to pitch5 p. 3's breach sentence.
@@ -417,4 +417,4 @@ Each is what this spec chose, then the alternative. All limits and retention per
 10. **CLI free text is the person's own at a terminal no run binds, confirmed on /dev/tty, and a harness process's is its run's, under kind 27** (CO-45; DESIGN.md §5.8; DESIGN-COMPUTE.md §28.4, §28.8). It replaces this spec's release elsewhere, which added a step for a person at a terminal: trusting the CLI alone would still let any agent with a shell send text as the person, so the person confirms on /dev/tty, and a harness's process gets its run's rules.
 11. **An anonymous web form exists, without attachments and with proof of work.** Requiring an account cuts spam, but "anyone submits" would stop being true.
 12. **Triage with a hosted model is disclosed, and bodies stay out of factury's git.** The owner chose disclosing over replacing (CO-46, Q-SUP-10; DESIGN-COMPUTE.md §28.13, §28.15): the triage model's provider, Anthropic today, reads the entries triage gives it, as a subprocessor that `support:urnetwork` names with its retention, under an agreement that bars training on them, and triage gives it only entries sent under a `support:urnetwork` version that names it, the version each message's SupportBody carries (§10.1, §12). Committing bodies is simpler but makes retention and deletion promises false.
-13. **The sender is "URnetwork support" or "recURd team", with no reply-time promise.** The persona name is the owner's call; the mock's "factury" stays until then.
+13. **The sender is "URnetwork support" or "sidecar team", with no reply-time promise.** The persona name is the owner's call; the mock's "factury" stays until then.

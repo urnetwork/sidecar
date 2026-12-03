@@ -793,25 +793,34 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 		}
 		holding := map[Id][]*RecordStreamDepositVersion{}
 		for _, ref := range refs {
-			deposits, err := streams.ReadDeposits(ctx, logId, ref.SidecarId)
-			if err != nil {
-				return nil, err
-			}
-			for _, deposit := range deposits {
+			// one deposit's batch at a time, a holding deposit kept without it (owner decision 815)
+			err := streams.ReadDeposits(ctx, logId, ref.SidecarId, func(deposit *RecordStreamDepositVersion) error {
 				entries, err := RecordDepositBatchParse(deposit.Batch, writer.settings.DepositByteCount)
-				if err != nil {
-					continue
+				if err != nil && !errors.Is(err, ErrRecordDepositInvalid) {
+					// the batch did not read: the scan is no answer
+					return err
 				}
+				if err != nil {
+					return nil
+				}
+				holds := false
 				for _, entry := range entries {
 					header, _, err := recordSignedHeader(entry.Signed)
 					if err != nil || !named[recordIdOf(header.Header.GetEntryId())] {
 						continue
 					}
 					found[recordIdOf(header.Header.GetEntryId())] = true
-					if !slices.Contains(holding[ref.SidecarId], deposit) {
-						holding[ref.SidecarId] = append(holding[ref.SidecarId], deposit)
-					}
+					holds = true
 				}
+				if holds {
+					kept := *deposit
+					kept.Batch = nil
+					holding[ref.SidecarId] = append(holding[ref.SidecarId], &kept)
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
 			}
 		}
 		return holding, nil

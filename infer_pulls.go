@@ -56,7 +56,6 @@ type InferPulls struct {
 // One pull's state: its newest status, and a channel closed and replaced at each change.
 type inferPullsState struct {
 	status  *InferPullStatus
-	ended   bool
 	changed chan struct{}
 }
 
@@ -89,7 +88,7 @@ func (self *InferPulls) join(name string) (*inferPullsState, *InferPullStatus, c
 // The state's status now, forgetting the state where it ended. Called with stateLock held.
 func (self *InferPulls) takeWithLock(name string, state *inferPullsState) *InferPullStatus {
 	status := *state.status
-	if state.ended && self.nameStates[name] == state {
+	if status.Ended() && self.nameStates[name] == state {
 		delete(self.nameStates, name)
 	}
 	return &status
@@ -113,7 +112,9 @@ func (self *InferPulls) update(state *inferPullsState, change func(status *Infer
 	state.changed = make(chan struct{})
 }
 
-// Runs name's pull to its end in the pulls' context.
+// Runs name's pull to its end in the pulls' context. The end is one step: a state has ended once its status has, so
+// the first read of the end forgets the state, each follower waiting still reads the end through the state it holds,
+// and a read after that starts the pull again.
 func (self *InferPulls) run(name string, state *inferPullsState) {
 	err := self.pull(self.ctx, name, func(progress *InferPullProgress) {
 		copied := *progress
@@ -129,13 +130,7 @@ func (self *InferPulls) run(name string, state *inferPullsState) {
 			status.State = InferPullDone
 		}
 	})
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		state.ended = true
-	}()
-	// a follower waiting now reads the end
-	self.update(state, func(status *InferPullStatus) {})
+	testHookBarrier("infer_pulls.ended", "")
 }
 
 // Whether next is news to a follower that last heard last: another state, phase, file or chunk, or an engine file's

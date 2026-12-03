@@ -392,7 +392,7 @@ func TestRecordDiscloseReceiptOnlyReaderFilesOnlyReceipts(t *testing.T) {
 	if !disclosed.ReceiptsOnly {
 		t.Fatal("a receipt-only reader's record is not its receipts")
 	}
-	deposits, err := world.streams.For(world.admin.sidecarId).ReadDeposits(t.Context(), world.teamRecordId, reader.sidecarId)
+	deposits, err := sidecartest.ReadRecordDeposits(t.Context(), world.streams.For(world.admin.sidecarId), world.teamRecordId, reader.sidecarId)
 	if err != nil || len(deposits) != 1 {
 		t.Fatalf("%d deposits from the reader: %v", len(deposits), err)
 	}
@@ -404,7 +404,7 @@ func TestRecordDiscloseReceiptOnlyReaderFilesOnlyReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := sidecar.RecordOpen(header, entries[0].SealedBody, entries[0].Key, entries[0].Salt)
+	opened, err := sidecartest.OpenRecordDeposited(header, entries[0])
 	if err != nil {
 		t.Fatal(err)
 	}

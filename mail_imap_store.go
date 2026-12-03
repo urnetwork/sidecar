@@ -27,6 +27,8 @@
 //	         leave a message out of the destination, or for a MOVE still where it was, refuse, and nothing is
 //	         written: no move makes a sent copy or a verdict, so nothing leaves Sent or Spam but into Trash. A message
 //	         no longer where the client saw it is passed over, as the next poll expunges it
+//	FETCH    a message's bytes in a blob (Body), which a session reads its sections from at offsets, so no FETCH
+//	         holds a message whole (R-EVS-14, owner decision 815; mail_imap_fetch.go)
 //
 // Erasure (MailLocalPurge): PurgeMail tombstones each message in the UID store, so no folder shows it or gives it a
 // UID again, and wakes every selected session to expunge it. A read of a purged message's bytes refuses, as the
@@ -353,9 +355,10 @@ func (self *MailImapStore) Select(ctx context.Context, folder string) (*MailImap
 	return snapshot, nil
 }
 
-// The message's raw bytes, as received, bounded by BodyMaxByteCount. A purged message refuses, and so does one
-// whose keys the mailbox no longer holds.
-func (self *MailImapStore) Body(ctx context.Context, message *MailImapMessage) ([]byte, error) {
+// The message's raw bytes, as received, bounded by BodyMaxByteCount, in a blob the caller reads at offsets and closes:
+// at most a budget of it in memory and the rest in the sealed store, never the message whole (R-EVS-14, owner
+// decision 815). A purged message refuses, and so does one whose keys the mailbox no longer holds.
+func (self *MailImapStore) Body(ctx context.Context, message *MailImapMessage) (*Blob, error) {
 	tombstoned, err := self.uids.Tombstoned(message.Key)
 	if err != nil {
 		return nil, err
@@ -372,11 +375,14 @@ func (self *MailImapStore) Body(ctx context.Context, message *MailImapMessage) (
 			return nil, err
 		}
 	}
-	raw, _, err := store.Read(ctx, MailMessagePath(message.Key.Month, message.Key.Id), self.settings.BodyMaxByteCount)
+	raw, _, err := store.ReadBlob(ctx, MailMessagePath(message.Key.Month, message.Key.Id), int64(self.settings.BodyMaxByteCount))
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, ErrMailImapMessagePurged
 	}
-	return raw, err
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // One flag change a client stores.

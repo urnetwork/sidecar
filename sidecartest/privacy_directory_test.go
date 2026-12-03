@@ -102,12 +102,18 @@ func newPrivacyDirectoryWorld(t *testing.T) *privacyDirectoryWorld {
 			for _, version := range versions {
 				for _, entry := range version.Entries {
 					name := fmt.Sprintf("evs stream %s version %d", head.SidecarId, version.Version)
+					entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
+					if err != nil {
+						t.Errorf("%s: %v", name, err)
+						continue
+					}
 					items = append(items,
-						&PrivacyItem{Class: PrivacyClassObject, Name: name + " entry", Body: bytes.Clone(entry.Entry)},
+						&PrivacyItem{Class: PrivacyClassObject, Name: name + " entry", Body: entryBytes},
 						&PrivacyItem{Class: PrivacyClassObject, Name: name + " path", Body: []byte(entry.Path)},
 					)
 				}
 			}
+			sidecar.CloseRecordStreamVersions(versions)
 		}
 		return items
 	})

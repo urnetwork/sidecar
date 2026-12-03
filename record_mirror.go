@@ -32,8 +32,8 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -107,10 +107,12 @@ func (self RecordMirrorViewUnavailable) Coverage(ctx context.Context, logId Id) 
 }
 
 // What the depositor's half needs of §16.7's spool: *Spool, or a test's. Keep, Kept and PruneKept as Spool documents
-// them, pushVersion being whatever key the caller orders its deposits by.
+// them, pushVersion being whatever key the caller orders its deposits by. A deposit crosses as a source, never bytes,
+// read during the call or the visit alone, so a batch holding a body too large to hold whole is never whole here
+// (owner decision 815).
 type RecordDepositSpool interface {
-	Keep(logId Id, pushVersion uint64, deposit []byte) error
-	Kept(logId Id, visit func(pushVersion uint64, deposit []byte) error) error
+	Keep(logId Id, pushVersion uint64, deposit BlobSource) error
+	Kept(logId Id, visit func(pushVersion uint64, deposit BlobSource) error) error
 	PruneKept(logId Id, consumedThrough uint64) (int, error)
 }
 
@@ -292,15 +294,23 @@ func (self *RecordMirrors) storeDeposit(logId Id, document *recordMirrorDepositD
 	return nil
 }
 
-// Whether the spool keeps batch under key for logId already: a commit answered again after a kill.
-func recordMirrorHolds(spool RecordDepositSpool, logId Id, key uint64, batch []byte) (bool, error) {
-	want := sha256.Sum256(batch)
+// Whether the spool keeps batch under key for logId already: a commit answered again after a kill. Each is hashed a
+// chunk at a time, never whole (owner decision 815).
+func recordMirrorHolds(spool RecordDepositSpool, logId Id, key uint64, batch BlobSource) (bool, error) {
+	want, err := recordSourceSha256(batch)
+	if err != nil {
+		return false, err
+	}
 	held := false
-	err := spool.Kept(logId, func(keptKey uint64, deposit []byte) error {
-		if keptKey == key && sha256.Sum256(deposit) == want {
-			held = true
+	err = spool.Kept(logId, func(keptKey uint64, deposit BlobSource) error {
+		if keptKey != key || deposit.Size() != batch.Size() {
+			return nil
 		}
-		clear(deposit)
+		got, err := recordSourceSha256(deposit)
+		if err != nil {
+			return err
+		}
+		held = held || bytes.Equal(got, want)
 		return nil
 	})
 	return held, err
@@ -310,7 +320,7 @@ func recordMirrorHolds(spool RecordDepositSpool, logId Id, key uint64, batch []b
 // passes it, and what the mark already passed pruned. The writer calls it before it acknowledges the plan, so a
 // failure here sends the plan again, to the same commit, and keeps then. A spool at its cap that cannot take the
 // batch drops it, counted, and the commit stands.
-func (self *RecordMirrors) depositCommitted(logId Id, commit *RecordStreamCommit, batch []byte) error {
+func (self *RecordMirrors) depositCommitted(logId Id, commit *RecordStreamCommit, batch BlobSource) error {
 	_, spool := self.bound()
 	if spool == nil || commit == nil {
 		return nil
@@ -476,8 +486,8 @@ func (self *RecordMirrors) redeposit(ctx context.Context, spool RecordDepositSpo
 	}()
 	streams := writer.boundStreams()
 	hookKey := recordChainIdText(logId)
-	err = spool.Kept(logId, func(key uint64, batch []byte) error {
-		defer clear(batch)
+	// each kept batch a source for its visit alone, which the spool wipes after it (owner decision 815)
+	err = spool.Kept(logId, func(key uint64, batch BlobSource) error {
 		if document.Life <= recordMirrorKeptLife(key) || done[key] {
 			return nil
 		}

@@ -359,10 +359,12 @@ type evsTestGitUpdate struct {
 	signedImport []byte
 }
 
-// One history blob: its content, and the content of the blob it is a diff of, nil for a checkpoint.
+// One history blob: its content, and the content of the blob it is a diff of, nil for a checkpoint; and the diff's
+// body in place of the one encoded from them, nil for that one, so a test can carry a malformed delta.
 type evsTestHistoryBlob struct {
 	content []byte
 	base    []byte
+	delta   []byte
 }
 
 // Commits one git-mode push of update on the world's ref and answers its version: its history blobs sealed as
@@ -408,6 +410,9 @@ func (self *evsTestWorld) pushGitUpdate(update *evsTestGitUpdate) uint64 {
 				}
 				baseOid, _ := EvsGitBlobOid(bytes.NewReader(history.base), int64(len(history.base)))
 				header.Kind, body, blob.BaseOid = protocol.EvsRecordKind_EVS_RECORD_DIFF, delta.Bytes(), bytes.Clone(baseOid[:])
+				if history.delta != nil {
+					body = history.delta
+				}
 			}
 			header.BodyLength = uint64(len(body))
 			fileId, _ := IdFromBytes(blob.FileId)

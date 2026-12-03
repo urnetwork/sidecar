@@ -29,11 +29,11 @@ import (
 //go:embed catalog.yml
 var catalogYaml []byte
 
-// §22.8's counts: FS-1 to FS-126 and FI-1 to FI-30, numbered without gaps. Each is a fact of the design's table,
+// §22.8's counts: FS-1 to FS-149 and FI-1 to FI-35, numbered without gaps. Each is a fact of the design's table,
 // as a format's version is, which only a change to §22.8 moves, so neither is a setting.
 const (
-	catalogRowCount       = 126
-	catalogInvariantCount = 30
+	catalogRowCount       = 149
+	catalogInvariantCount = 35
 )
 
 // Where a case must pass, beside Mn-out and Mn-in.

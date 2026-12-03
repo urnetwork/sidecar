@@ -199,12 +199,15 @@ func (self *EvsRepo) exportFormat2File(ctx context.Context, writer *evsGitObject
 		state[evsExportKey(pathNames)] = &evsExportPath{names: pathNames, mode: fields.GetMode(), oid: oid}
 		return true, fmt.Sprintf("lfs-pointer %s %x", tokenHex, fields.GetContentSha256()), nil
 	}
-	// the path's newest version: its content, read as any reader reads it
-	spill := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-	defer spill.close()
+	// the path's newest version: its content, read as any reader reads it, into a blob
 	refId := head.RefId
 	path := string(bytes.Join(pathNames, []byte("/")))
-	info, err := self.ReadVersion(ctx, &EvsReadArgs{RefId: &refId, Path: path, Version: entry.GetVersion()}, spill)
+	var info *EvsFileInfo
+	content, err := writeBlob(self.client.args.Store, self.client.newBlobBudget(), func(out *BlobWriter) error {
+		var err error
+		info, err = self.ReadVersion(ctx, &EvsReadArgs{RefId: &refId, Path: path, Version: entry.GetVersion()}, out)
+		return err
+	})
 	if errors.Is(err, ErrEvsErased) {
 		// its key a committed ERASE destroyed: the erased stub, and the replay goes on (see the file header)
 		oid, err := writer.writeErasedStub(change)
@@ -217,7 +220,8 @@ func (self *EvsRepo) exportFormat2File(ctx context.Context, writer *evsGitObject
 	if err != nil {
 		return false, "", err
 	}
-	oid, err := writer.writeFrom("blob", spill.reader(), spill.Size())
+	defer content.Close()
+	oid, err := writer.writeFrom("blob", content.Reader(), content.Size())
 	if err != nil {
 		return false, "", err
 	}

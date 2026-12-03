@@ -11,29 +11,38 @@ os.makedirs(OUT, exist_ok=True)
 CARDS = [
     ('Encrypted storage', 'evs', 'storage',
      "Git repos and file trees, encrypted on your device: paths, names, messages and contents. "
-     "Stock git still works, and subscribers hear of changes in real time."),
-    ('Group keys', 'gkm · MLS', 'key',
-     "Each repo is an MLS group with post-quantum hybrid keys. Members' devices hold the keys, "
-     "agents get wrapped copies, and removing anyone rotates them."),
+     "Stock git still works, and your other devices hear of changes in real time."),
+    ('On your devices', 'community', 'devices',
+     "On Community, nothing is stored on our servers. Each device keeps its own data, paired devices "
+     "reach each other, and one always-on device can hold it all."),
+    ('Keys and access', 'keys · acl', 'key',
+     "Your devices hold the keys and sign your network's access policy. Agents get wrapped copies, "
+     "removing anyone rotates the keys, and servers enforce only ids."),
     ('Agent record', 'mcp · record', 'terminal',
      "One MCP server for Claude Code, Codex, Cursor and any harness. Every session and changed "
      "file lands in your encrypted vault, every approval as a signed receipt."),
+    ('Bot', 'harness · compute', 'bot',
+     "Agents on your own devices with local, confidential or direct models. They search, fetch, "
+     "mail and run on a schedule, and outward steps wait for your approval."),
+    ('Enclaves', 'enclave · cloud', 'chip',
+     "Confidential VMs for your agents and an always-on indexer, from a provider or in your own "
+     "Google Cloud or AWS account, checked by your devices before they join."),
     ('Email and burners', 'mail', 'mail',
-     "Your own mail server, with unlimited aliases and burner addresses. Inbound TLS ends on your "
-     "devices, outbound TLS runs to the recipient, and the edges keep nothing."),
+     "Your own mail server, with a new address for every site and sign-in codes caught for you. "
+     "Inbound TLS ends on your devices, and the edges keep nothing."),
     ('Public HTTPS', 'tlsedge', 'globe',
-     "Publish a local app at app.<net>.ur.network with an automatic certificate. The edge routes "
-     "by SNI and never decrypts, and the key stays on your machine."),
+     "Publish a local app at app.<net>.ur.network with an automatic certificate. The edge never "
+     "decrypts, the key stays on your machine, and sign-in is one switch."),
     ('Private network', 'bridge', 'network',
      "A stable private address and name for every device and agent. Subnet routes and port "
      "forwards are granted by your access policy and carried end to end."),
     ('Sockets and sharing', 'sockets', 'plug',
      "Listen on a name instead of a port, and each dial reaches one listener, chosen by load. "
      "File-share links work a set number of times."),
-    ('Teams and access', 'teams · acl', 'shield',
-     "Members, roles, SSO, and enrollment by QR code or MDM. A deny-by-default policy is signed "
-     "into your encrypted config and evaluated on every device."),
-    ('Encrypted search', 'search · v1', 'search',
+    ('Teams', 'teams', 'shield',
+     "Members, roles, SSO and SCIM, and enrollment by QR code or MDM. Access rules are signed into "
+     "your encrypted config, with a second admin's signature where it matters."),
+    ('Encrypted search', 'search', 'search',
      "Each repo keeps an encrypted index its committers update. Search mail, notes and code, or "
      "find agents working on a task, and the server never sees your queries."),
 ]
@@ -52,6 +61,12 @@ ICONS = {
             '<path d="M12 13v3.5a3 3 0 0 1-3 3H7"/>',
     'shield': '<path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
     'search': '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    'devices': '<rect x="2" y="5" width="13" height="9.5" rx="1.5"/><path d="M0.5 18h16"/>'
+               '<rect x="17" y="8" width="5.5" height="11" rx="1.3"/>',
+    'bot': '<rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M12 2.5V6"/>'
+           '<circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><path d="M9.5 21h5"/>',
+    'chip': '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/>'
+            '<path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>',
 }
 
 THEMES = {

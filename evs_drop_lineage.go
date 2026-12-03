@@ -5,7 +5,8 @@
 // epoch, newest first, from the oldest epoch a walked version's statement declares up to the ref's current epoch for a
 // path that stands, or the epoch its removal committed in for one that is removed. The list is every version of those
 // token paths that has an entry, below through_version, by entry hash, ascending (plan-EVS2-small-readings#1: a
-// removal has no entry and is never listed).
+// removal has no entry and is never listed), sorted in runs of blobs and kept in one (evs_drop_listed.go; owner
+// decision 815).
 //
 //	versions   the path's versions, newest first, from History's verified walk (evs_drop_list.go), every one checked
 //	           as §11.9's reader row checks a version; a removed earlier life in the same epoch shares the token path
@@ -71,14 +72,19 @@ type EvsDropLineage struct {
 	// The lineage newest first, map_parts (the dry run's, zeros before it), through_version, boundary, count and
 	// listed_sha256.
 	DropPath *protocol.EvsDropPath
-	// The listed entry hashes, ascending.
-	Listed [][]byte
+	// The listed entry hashes, ascending, on disk (owner decision 815); Close takes them away.
+	Listed *EvsDropListed
 	// The versions walked, newest first, removals included.
 	Versions []*EvsHistoryVersion
 }
 
 // The lineage of path on the ref refName: see the file header.
 func (self *EvsRepo) DropLineage(ctx context.Context, refName []byte, path string) (*EvsDropLineage, error) {
+	return self.dropLineage(ctx, refName, path, self.client.newBlobBudget())
+}
+
+// DropLineage, its list's blobs in budget, one dry run's for all its lineages (owner decision 815).
+func (self *EvsRepo) dropLineage(ctx context.Context, refName []byte, path string, budget *BlobBudget) (*EvsDropLineage, error) {
 	if refName == nil {
 		refName = EvsMainRefName
 	}
@@ -134,7 +140,7 @@ func (self *EvsRepo) DropLineage(ctx context.Context, refName []byte, path strin
 		dropPath.Lineage = append(dropPath.Lineage, &protocol.EvsSourcePath{Epoch: epoch, TokenPath: tokenPath.Components()})
 	}
 	dropPath.MapParts = make([]uint32, len(dropPath.Lineage)-1)
-	listed := [][]byte{}
+	listedCount := 0
 	for _, version := range walk.versions {
 		if version.Removed || len(version.EntrySha256) == 0 {
 			continue
@@ -142,23 +148,65 @@ func (self *EvsRepo) DropLineage(ctx context.Context, refName []byte, path strin
 		if dropPath.ThroughVersion <= version.Version {
 			return nil, fmt.Errorf("%w: a walked version at or past the one the drop keeps", ErrEvsReplyInvalid)
 		}
-		listed = append(listed, bytes.Clone(version.EntrySha256))
+		listedCount += 1
 	}
 	format := DefaultEvsFormatSettings()
-	if len(listed) == 0 {
+	if listedCount == 0 {
 		return nil, fmt.Errorf("%w: the path has no older version to drop", ErrEvsDropPath)
 	}
-	if format.DropMaxListedCount < len(listed) {
-		return nil, fmt.Errorf("%w: one lineage of %d versions, past %d", ErrEvsDropTooLarge, len(listed), format.DropMaxListedCount)
+	if format.DropMaxListedCount < listedCount {
+		return nil, fmt.Errorf("%w: one lineage of %d versions, past %d", ErrEvsDropTooLarge, listedCount, format.DropMaxListedCount)
 	}
-	if _, err := EvsBuildDropLists([]*protocol.EvsDropPath{dropPath}, [][][]byte{listed}); err != nil {
+	// the list sorted on disk, as EvsBuildDropLists would build it, never whole in memory (owner decision 815)
+	sorter := newEvsDropListSorter(self.client.args.Store, budget)
+	for _, version := range walk.versions {
+		if version.Removed || len(version.EntrySha256) == 0 {
+			continue
+		}
+		if err := sorter.add(version.EntrySha256); err != nil {
+			sorter.removeRuns()
+			return nil, err
+		}
+	}
+	listed, listedSha256, err := sorter.finish()
+	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(listed, bytes.Compare)
+	dropPath.Count, dropPath.ListedSha256 = uint32(listed.Count()), listedSha256
 	if format.DropMaxBodyByteCount < proto.Size(dropPath) {
+		listed.Close()
 		return nil, fmt.Errorf("%w: one lineage of %d body bytes, past %d", ErrEvsDropTooLarge, proto.Size(dropPath), format.DropMaxBodyByteCount)
 	}
 	return &EvsDropLineage{Path: path, DropPath: dropPath, Listed: listed, Versions: walk.versions}, nil
+}
+
+// Takes the lineage's list away. Safe to call again.
+func (self *EvsDropLineage) Close() {
+	if self.Listed != nil {
+		self.Listed.Close()
+	}
+}
+
+// Lists values in place of the lineage's list, sorted on disk where its list is: what a modified client sends in place
+// of what its dry run compared. The lineage's count and listed_sha256 stay as they were, the caller's to sign.
+func (self *EvsDropLineage) Relist(values [][]byte) error {
+	if self.Listed == nil {
+		return fmt.Errorf("%w: a lineage with no list", ErrEvsDropList)
+	}
+	sorter := newEvsDropListSorter(self.Listed.store, self.Listed.budget)
+	for _, value := range values {
+		if err := sorter.add(value); err != nil {
+			sorter.removeRuns()
+			return err
+		}
+	}
+	listed, _, err := sorter.finish()
+	if err != nil {
+		return err
+	}
+	self.Listed.Close()
+	self.Listed = listed
+	return nil
 }
 
 // The names of a path a drop may name on refName, else ErrEvsDropPath: no reserved ref, nothing under the index's root.

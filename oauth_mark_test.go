@@ -226,7 +226,7 @@ func TestLimitedUseProvenanceBit(t *testing.T) {
 	if _, err := writer.repo.Write(ctx, &EvsWriteArgs{Path: "one.md", Content: strings.NewReader("one"), Size: 3, LimitedUse: true}); err != nil {
 		t.Fatal(err)
 	}
-	effect := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: []byte("# rules\n"), Tainted: true, LimitedUse: true}
+	effect := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: strings.NewReader("# rules\n"), Tainted: true, LimitedUse: true}
 	if _, err := effect.Run(ctx, []byte("effect key")); err != nil {
 		t.Fatal(err)
 	}

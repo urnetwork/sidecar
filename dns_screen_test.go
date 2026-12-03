@@ -200,8 +200,9 @@ func TestScreenNameNeverAllowsTheReservedBlock(t *testing.T) {
 
 // QD-807: inside a network's zone §12.5's block does not apply. Each of its forms that is neither one
 // of §12.7's system hosts nor URnetwork's own allows as a host under every facts, nothing known
-// included, while it stays denied as a name; www, api, status and login are among them. The rest stay
-// denied as hosts too: mail, mx and mta-sts by §12.7's table, URnetwork's five by the brand rule.
+// included, while it stays denied as a name; www, api, status, login and sidecar, which is reserved as
+// a name only (owner decision 818), are among them. The rest stay denied as hosts too: mail, mx and
+// mta-sts by §12.7's table, URnetwork's five brands by the brand rule.
 func TestScreenHostAllowsTheReservedBlockInTheZone(t *testing.T) {
 	factsSet := append(testScreenFactsSet(), nil)
 	allowedForms := []string{}
@@ -224,7 +225,7 @@ func TestScreenHostAllowsTheReservedBlockInTheZone(t *testing.T) {
 			allowedForms = append(allowedForms, form)
 		}
 	}
-	for _, host := range []string{"www", "api", "status", "login", "x-lb", "main-plenty"} {
+	for _, host := range []string{"www", "api", "status", "login", "sidecar", "x-lb", "main-plenty"} {
 		if !slices.Contains(allowedForms, host) {
 			t.Errorf("%q is not among the block's forms a host may take", host)
 		}
@@ -396,8 +397,9 @@ func TestScreenNameBrandPlusKeywordGoesToReview(t *testing.T) {
 	}
 }
 
-// URnetwork's own names, which §12.5's block reserves, are denied as a name, a token, a mapped token
-// or written together with a keyword, under every facts: no domain unlocks them and no review.
+// URnetwork's own names that are brands, every one of §12.5's block but sidecar, are denied as a name, a
+// token, a mapped token or written together with a keyword, under every facts: no domain unlocks them
+// and no review.
 func TestScreenNameNeverUnlocksUrnetworksOwnNames(t *testing.T) {
 	sealedCount := 0
 	factsSet := append(testScreenFactsSet(), nil)
@@ -428,7 +430,7 @@ func TestScreenNameNeverUnlocksUrnetworksOwnNames(t *testing.T) {
 		}
 	}
 	if sealedCount != 5 {
-		t.Fatalf("%d of URnetwork's names, want §12.5's five", sealedCount)
+		t.Fatalf("%d of URnetwork's names, want §12.5's five brands", sealedCount)
 	}
 }
 

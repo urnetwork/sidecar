@@ -110,8 +110,27 @@ func TestMailIndexWriterClosesASegmentAtTheEntryBound(t *testing.T) {
 	}
 }
 
+// A newest segment past the 1 MiB every reader takes, which no writer makes, is closed, as one that does not parse is
+// (owner decision 815): the entry starts the next segment, and the oversized one is left as it was, unread.
+func TestMailIndexWriterClosesAnOversizedSegment(t *testing.T) {
+	store := newMailTestStore()
+	month := MailYearMonth(202611)
+	oversized := make([]byte, MailIndexSegmentMaxByteCount+1)
+	store.put(MailIndexPath(month, 0), oversized)
+	appended, err := NewMailIndexWriter(store, DefaultMailStoreSettings()).Append(context.Background(), testMailIndexEntry(1, testMailDayMillis(month, 1)))
+	if err != nil || appended.Path != MailIndexPath(month, 1) || appended.Present {
+		t.Fatalf("an append past an oversized segment: %+v, %v", appended, err)
+	}
+	if file := store.file(MailIndexPath(month, 0)); len(file.content) != len(oversized) || file.version != 1 {
+		t.Error("the oversized segment was written")
+	}
+	if ids := testMailSegmentIds(t, store.file(MailIndexPath(month, 1)).content); len(ids) != 1 || ids[0] != testMailId(1) {
+		t.Errorf("the next segment holds %v", ids)
+	}
+}
+
 // 1 MiB closes a segment: an entry that ends exactly at 1,048,576 bytes goes into it, one a byte longer starts the
-// next, and every segment stays under the 1,088 KiB a re-checkpoint may rewrite.
+// next, and every segment stays within the 1 MiB every reader takes.
 func TestMailIndexWriterClosesASegmentAtTheByteBound(t *testing.T) {
 	ctx := context.Background()
 	month := MailYearMonth(202612)

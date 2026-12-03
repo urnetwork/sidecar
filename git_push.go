@@ -362,24 +362,9 @@ func (self *gitPushSource) ReadGitObject(ctx context.Context, oid EvsGitOid) (st
 }
 
 // Streams a blob to out, its oid checked as it ends, answering its size (EvsGitBlobSource); a promised blob is fetched
-// first, as any read of one is.
+// first, as any read of one is (GitObjectStore.CopyBlob).
 func (self *gitPushSource) CopyBlob(ctx context.Context, oid EvsGitOid, out io.Writer) (int64, error) {
-	kind, size, reader, err := self.store.OpenGitObject(ctx, oid)
-	if err != nil {
-		return 0, err
-	}
-	defer reader.Close()
-	if kind != evsGitBlobKind {
-		return 0, fmt.Errorf("%w: a %s where a blob was named", ErrEvsGitObjectInvalid, kind)
-	}
-	copied, err := io.Copy(out, reader)
-	if err != nil {
-		return copied, err
-	}
-	if copied != size {
-		return copied, fmt.Errorf("%w: a blob that is not its size", ErrGitObjectCorrupt)
-	}
-	return copied, nil
+	return self.store.CopyBlob(ctx, oid, out)
 }
 
 // A commit's parents, read once.

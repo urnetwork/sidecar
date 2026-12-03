@@ -269,12 +269,17 @@ func s9Run(ctx context.Context, run *sidecartest.ScenarioRun) error {
 	if err != nil {
 		return err
 	}
+	defer sidecar.CloseRecordStreamVersions(versions)
 	if len(versions) == 0 {
 		return errors.New("the run wrote nothing to the member's vault")
 	}
 	for _, version := range versions {
 		for _, entry := range version.Entries {
-			capture.Add(sidecartest.PrivacyClassObject, "vault stream "+entry.Path, entry.Entry)
+			entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
+			if err != nil {
+				return err
+			}
+			capture.Add(sidecartest.PrivacyClassObject, "vault stream "+entry.Path, entryBytes)
 		}
 	}
 

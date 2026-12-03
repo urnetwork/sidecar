@@ -12,8 +12,8 @@
 //	         metadata opened; its provenance judged and the run tainted first where it is untrusted (§13.6), before any
 //	         blob is written; then each blob reconstructed as export reconstructs it, an entry's held to its sealed oid
 //	         and a history record's to its size and oid, before it is written to the store; its locator dropped
-//	         after. A blob a history record carries as a diff reads its base through the store, fetched in turn where
-//	         that base is promised too
+//	         after. A blob a history record carries as a diff applies to its base copied from the store into a Blob,
+//	         never whole in memory (R-EVS-14; owner decision 815), that base fetched in turn where it is promised too
 //	missing  a blob neither held nor promised is ErrEvsGitObjectMissing, as in any store; a promised one with no evs
 //	         connected is ErrGitNotConnected, so a command run offline says why
 //

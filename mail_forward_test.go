@@ -45,9 +45,10 @@ func testMailForwardCode(t *testing.T, world *mailClientTestWorld, pending *Mail
 	if file == nil {
 		t.Fatal("the code was not queued")
 	}
-	match := testMailForwardCodePattern.FindSubmatch(file.Message)
+	message := testSmtpOutboxMessage(t, file)
+	match := testMailForwardCodePattern.FindSubmatch(message)
 	if match == nil {
-		t.Fatalf("no code in\n%s", file.Message)
+		t.Fatalf("no code in\n%s", message)
 	}
 	return string(match[1])
 }
@@ -181,7 +182,7 @@ func TestMailForwardForwardsOptedInBurnerMail(t *testing.T) {
 	if file == nil {
 		t.Fatal("no entry under the message's key")
 	}
-	text := string(file.Message)
+	text := string(testSmtpOutboxMessage(t, file))
 	if !strings.HasPrefix(text, MailForwardedHeader+": 1\r\n") || !strings.Contains(text, "To: "+testMailForwardAddress+"\r\n") ||
 		!strings.Contains(text, "Subject: Your receipt\r\n") || !strings.Contains(text, "Thanks for your order.") {
 		t.Fatalf("the forward\n%s", text)
@@ -254,9 +255,10 @@ func TestMailForwardRelaysTheConfirmedAddressesReply(t *testing.T) {
 	if file == nil {
 		t.Fatal("no relay queued")
 	}
-	if !bytes.Contains(file.Message, []byte("From: "+burner+"\r\n")) || !bytes.Contains(file.Message, []byte("To: store@shop.example\r\n")) ||
-		bytes.Contains(file.Message, []byte(testMailForwardAddress)) || bytes.Contains(file.Message, []byte(MailForwardedHeader)) {
-		t.Fatalf("the relay\n%s", file.Message)
+	relay := testSmtpOutboxMessage(t, file)
+	if !bytes.Contains(relay, []byte("From: "+burner+"\r\n")) || !bytes.Contains(relay, []byte("To: store@shop.example\r\n")) ||
+		bytes.Contains(relay, []byte(testMailForwardAddress)) || bytes.Contains(relay, []byte(MailForwardedHeader)) {
+		t.Fatalf("the relay\n%s", relay)
 	}
 
 	entries := len(testMailSendOutbox(t, world))

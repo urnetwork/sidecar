@@ -49,10 +49,12 @@ func evsPlanIsFormat2(write *EvsPathWrite, verified *EvsVerifiedPath) bool {
 	return verified != nil && verified.Entry != nil && verified.Entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
 }
 
-// The SHA-256 of content's whole plaintext, read a piece at a time (R-EVS-14).
+// The SHA-256 of content's whole plaintext, read through one chunk of a blob at a time (R-EVS-14).
 func evsContentSha256(content EvsGitDeltaSource) ([]byte, error) {
 	digest := sha256.New()
-	if _, err := io.Copy(digest, io.NewSectionReader(content, 0, content.Size())); err != nil {
+	reader := NewBlobReader(content)
+	defer reader.Close()
+	if _, err := io.Copy(digest, reader); err != nil {
 		return nil, err
 	}
 	return digest.Sum(nil), nil
@@ -70,7 +72,7 @@ func evsPlanStages(size uint64, slotKeyed bool) bool {
 
 // A format-2 version's chain (see the file header): its setting, content_sha256, and its records and kept locators
 // by evsPlanFormat2Links' rules, with what the path's previous version and the chain's key give.
-func (self *EvsRepo) planFormat2Chain(ctx context.Context, plan *EvsWritePlan, planned *EvsPlannedPath, write *EvsPathWrite, verified *EvsVerifiedPath, previous *EvsChainState, previousContent *evsSpill, previousKeys *evsChainKeys, previousFields *protocol.EvsSealedFields, oid EvsGitOid) error {
+func (self *EvsRepo) planFormat2Chain(ctx context.Context, plan *EvsWritePlan, planned *EvsPlannedPath, write *EvsPathWrite, verified *EvsVerifiedPath, previous *EvsChainState, previousContent *Blob, previousKeys *evsChainKeys, previousFields *protocol.EvsSealedFields, oid EvsGitOid) error {
 	content := write.Content
 	size := uint64(content.Size())
 	planned.Versioning = write.Versioning

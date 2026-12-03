@@ -156,7 +156,11 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 					return draft.restoreHead(head)
 				}
 				// kept with the push Prepare seals it in
-				draft.BridgeBlock = head.File(ConfigHeadBridgeBlockPath)
+				block, err := head.ReadFile(ConfigHeadBridgeBlockPath)
+				if err != nil {
+					return nil, err
+				}
+				draft.BridgeBlock = block
 				if !draft.Team {
 					return head, nil
 				}
@@ -170,7 +174,9 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 				}
 				draft.PolicyFiles = make(map[string][]byte, len(aclSaveHeadPaths))
 				for _, path := range aclSaveHeadPaths {
-					draft.PolicyFiles[path] = plan.Head.File(path)
+					if draft.PolicyFiles[path], err = plan.Head.ReadFile(path); err != nil {
+						return nil, err
+					}
 				}
 				return plan.Head, nil
 			},
@@ -218,19 +224,15 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 
 // A retry of the exact already-sealed Team head. Empty table files are significant.
 func restoreFirstAclFiles(head *ConfigHead, files map[string][]byte) (*ConfigHead, error) {
-	restored := head.Files()
+	restored := map[string][]byte{}
 	for _, path := range aclSaveHeadPaths {
 		contents, found := files[path]
 		if !found {
 			return nil, ErrSidecarStoreFailed
 		}
-		if contents != nil {
-			restored[path] = contents
-		} else {
-			delete(restored, path)
-		}
+		restored[path] = contents
 	}
-	return NewConfigHead(restored)
+	return head.withChanges(restored)
 }
 
 // The Owner's Team creation includes the fixed starter, with the rules of each feature the first head turns on

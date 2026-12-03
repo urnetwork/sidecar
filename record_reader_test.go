@@ -141,7 +141,7 @@ func (self *testRecordDevice) pushHand(counters []uint64, entries []*sidecar.Rec
 			row = rows[index]
 		}
 		push.SlotRows = append(push.SlotRows, &sidecar.RecordSlotRow{KeyIndex: uint32(index), Row: row})
-		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sealed.EntryBytes(&push.SlotId, uint32(index))})
+		push.Entries = append(push.Entries, &sidecar.RecordStreamEntry{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, uint32(index)))})
 	}
 	if _, err := self.world.streams.For(self.sidecarId).Append(self.t.Context(), self.world.vaultId, push); err != nil {
 		self.t.Fatal(err)

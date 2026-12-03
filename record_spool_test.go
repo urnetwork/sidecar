@@ -320,7 +320,7 @@ func TestKeptDepositsPruneAtTheMark(t *testing.T) {
 	_, _, spool := newTestSpool(t, testSpoolSettings())
 	logId := Id{0x0b}
 	for version := uint64(1); version <= 4; version += 1 {
-		if err := spool.Keep(logId, version, []byte(fmt.Sprintf("deposit %d", version))); err != nil {
+		if err := spool.Keep(logId, version, BlobOf([]byte(fmt.Sprintf("deposit %d", version)))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -328,8 +328,12 @@ func TestKeptDepositsPruneAtTheMark(t *testing.T) {
 		t.Fatalf("pruned %d, err %v", removed, err)
 	}
 	kept := []string{}
-	err := spool.Kept(logId, func(version uint64, deposit []byte) error {
-		kept = append(kept, fmt.Sprintf("%d:%s", version, deposit))
+	err := spool.Kept(logId, func(version uint64, deposit BlobSource) error {
+		depositBytes, err := RecordStreamBytes(deposit)
+		if err != nil {
+			return err
+		}
+		kept = append(kept, fmt.Sprintf("%d:%s", version, depositBytes))
 		return nil
 	})
 	if err != nil || strings.Join(kept, ",") != "3:deposit 3,4:deposit 4" {

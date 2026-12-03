@@ -34,6 +34,10 @@ func (self *mailSearchTestCapture) Read(ctx context.Context, path string, maxByt
 	return self.mailStore.Read(ctx, path, maxByteCount)
 }
 
+func (self *mailSearchTestCapture) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
+}
+
 func (self *mailSearchTestCapture) List(ctx context.Context, directory string) ([]string, error) {
 	self.note(directory)
 	return self.mailStore.List(ctx, directory)

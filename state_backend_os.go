@@ -1,8 +1,9 @@
 //go:build !js && !ios_extension
 
 // A SidecarStoreBackend over OS files, for desktops and for an app's StateDir. Temp files all sit in
-// <state>/tmp, so a kill leaves them in one place to sweep. js has no files, and the page Worker's
-// main brings IndexedDB instead (§18.10).
+// <state>/tmp, so a kill leaves them in one place to sweep, as it does each network's scratch files, in
+// <state>/net/<network_id>/.scratch (state_dir.go). js has no files, and the page Worker's main brings
+// IndexedDB instead (§18.10).
 //
 // <state> and everything under it is the user's alone: 0700 directories and 0600 files.
 
@@ -176,7 +177,9 @@ func (self *osStoreBackend) List(prefix string) ([]SidecarStoreEntry, error) {
 	return entries, nil
 }
 
-// Empties <state>/tmp. Each file is one a writer never finished: nothing renamed it out.
+// Empties <state>/tmp, each file one a writer never finished, nothing having renamed it out, and takes
+// away each network's scratch directory, whose files no restart reads. Nothing is synced: a power cut
+// that puts a file back leaves one the next start sweeps again.
 func (self *osStoreBackend) RemoveTemp() error {
 	entries, err := os.ReadDir(self.tempDirectory)
 	if err != nil {
@@ -185,6 +188,15 @@ func (self *osStoreBackend) RemoveTemp() error {
 	for _, entry := range entries {
 		err := os.Remove(filepath.Join(self.tempDirectory, entry.Name()))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return storeFault(err)
+		}
+	}
+	scratchDirectories, err := filepath.Glob(filepath.Join(self.directory, networkTreeName, "*", networkScratchName))
+	if err != nil {
+		return storeFault(err)
+	}
+	for _, directory := range scratchDirectories {
+		if err := os.RemoveAll(directory); err != nil {
 			return storeFault(err)
 		}
 	}

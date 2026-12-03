@@ -32,8 +32,18 @@ Stage: Later
 Stage: v1 (M6, M10)
 - **Deferred:** §18.17's v1 rows. At M6 (RS2): `GetDiscovery` in the desktop apps beside `ur daemon` (owner decision 778); the team console on the page Worker, with the directory's read-only views; the `sdk.Sidecar` shell with `SignEdgeLogin`; the directory's seams. At M10 (owner decision 169): the search policy and targets, `SidecarSearch`, windows on app hosts and remote search's requester side; the page Worker's search; `Write`'s versioning argument, the drop calls and `History`'s states (owner decisions 173, 183).
 - **Why:** Team ships at M6 and format 2 with search at M10.
-- **Launch instead:** v0: CLI hosts through M1-M4, the ur.io/recurd page at M4 (RS1), app hosts at M8 (BS1).
+- **Launch instead:** v0: CLI hosts through M1-M4, ur.io/app's signed-out page at M4 (RS1), app hosts at M8 (BS1).
 - **Lost:** Until M6: the team console. Until M10: search and drops in the SDK.
 - **Dark in code:** Built in the same run on the `sidecar` branches; the `sdk.Sidecar` shell lands dark at M6.
 - **Held:** Nothing.
 - **To bring back:** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
+
+### sdk-browser-island-pairing: Pairing a browser island
+Stage: Later
+- **Deferred:** Pairing for browser devices, ur.io's page Worker and the extension: a browser's Community island pairing with another island of its network for reach alone (D-SDK-40, D-TEAM-42; §7.9, §18.4, §18.5).
+- **Why:** A page Worker never listens, so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
+- **Launch instead:** A browser island pairs with none. The person reaches the network's other devices from an app or `ur daemon`, or designates a store indexer, which a browser device joins as any device does.
+- **Lost:** A browser device reaches no other island's services by pairing, and no island reaches it.
+- **Dark in code:** Nothing is built: the browser legs carry no pairing route.
+- **Held:** Nothing: no task or track waits on it.
+- **To bring back:** Browser listening, a Worker that registers and answers on `evs/store` over C4, then the pairing route and screens on the page Worker, and §22's pairing cases on the browser legs.

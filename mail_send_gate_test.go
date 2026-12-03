@@ -283,7 +283,7 @@ func TestMailSubmitSendPreservesAClientMessageId(t *testing.T) {
 		t.Fatal(err)
 	}
 	file, err := mailbox.ReadOutbox(ctx, first.EffectKey)
-	if err != nil || !bytes.Equal(file.Message, raw) {
+	if err != nil || !bytes.Equal(testSmtpOutboxMessage(t, file), raw) {
 		t.Fatalf("queued submission changed: %v", err)
 	}
 	again, err := world.client.SubmitMessage(ctx, submission)

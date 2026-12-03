@@ -18,8 +18,8 @@ type SearchTestEvsCut struct {
 	Masks      bool
 }
 
-// Checks the native index view's mask for one committed
-// document version. The physical entries remain readable until the CLOSURE.
+// Checks the native index view's mask for one committed document version. The physical entries remain readable until
+// the CLOSURE.
 func ReadSearchTestEvsCut(ctx context.Context, repo *EvsRepo, key [indexIdByteCount]byte, version uint64, isAdmin func(Id) bool) (*SearchTestEvsCut, error) {
 	store := newIndexEvsStore(repo, nil, false)
 	refId, err := store.refId(ctx)

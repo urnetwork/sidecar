@@ -468,7 +468,7 @@ func (self *indexWriterDocuments) enterDirectory(ctx context.Context, change *in
 				self.writer.args.log.Infof("[index]a replaced directory file did not read: the push goes unindexed")
 				return false, nil
 			}
-			defer previous.close()
+			defer previous.Close()
 			previousContent = make([]byte, previous.Size())
 			if _, err := previous.ReadAt(previousContent, 0); err != nil && !errors.Is(err, io.EOF) {
 				return false, err
