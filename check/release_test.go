@@ -37,7 +37,8 @@ var releaseDocumentPattern = regexp.MustCompile(`^(design|research_notes|third_p
 // order, smtpproof's before the root's and coretest's before operator-core's, each module's exact
 // pass before its subpackage pass, and the nested modules' own passes after (releaseRewriteRepository);
 // each tree moved into v2026/ beside its nested modules, and the relative replaces rebased. connect,
-// glog and operator-core keep a local replace here, where a release has their tags in a proxy.
+// glog, quic-go and operator-core keep a local replace here, where a release has their tags in a proxy;
+// quic-go's climbs at its development path, since no step of build's sidecar branch renames it yet.
 // QD-193's forks stay at the top, so a moved module's replace of one climbs out of its version
 // directory, and cli's and mlsinterop's stand.
 func (self *fixture) toRelease() {
