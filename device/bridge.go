@@ -343,6 +343,9 @@ func (self *Bridge) Status() BridgeStatus {
 	if self.decision.State == PosturePending {
 		status.Waits = append(status.Waits, BridgeWait{Kind: BridgeWaitState, Count: 1})
 	}
+	if listed := self.policy.listed.Load(); listed != nil {
+		status.ListedGeneration = listed.generation
+	}
 	rules := self.rules
 	if rules == nil {
 		return status

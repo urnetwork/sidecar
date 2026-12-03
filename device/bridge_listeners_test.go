@@ -292,6 +292,35 @@ func TestBridgeListenersRemovalClosesListenerFlowsAlone(t *testing.T) {
 	}
 }
 
+// The status carries the listed set's generation (LSTN-M13-14): none on a bridge that took no set, which a rebuilt one
+// is; a set's own, which a removal keeps and a refused older set leaves; so an app's sidecar role reads a hook that lost
+// its set by a generation below the one it handed.
+func TestBridgeStatusCarriesTheListedGeneration(t *testing.T) {
+	test := newListenersStateTest(t, true)
+	if generation := test.bridge.Status().ListedGeneration; generation != 0 {
+		t.Fatalf("a bridge that took no set reads %d", generation)
+	}
+	if err := test.bridge.SetListedPorts([]device.BridgeListedPort{{Protocol: 6, Port: 3000}, {Protocol: 17, Port: 51820}}, 7); err != nil {
+		t.Fatal(err)
+	}
+	if generation := test.bridge.Status().ListedGeneration; generation != 7 {
+		t.Fatalf("after a set at 7 it reads %d", generation)
+	}
+	if err := test.bridge.RemoveListedPorts([]device.BridgeListedPort{{Protocol: 6, Port: 3000}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := test.bridge.SetListedPorts([]device.BridgeListedPort{{Protocol: 6, Port: 4000}}, 6); !errors.Is(err, device.ErrBridgeListedRefused) {
+		t.Fatalf("an older set: %v", err)
+	}
+	if generation := test.bridge.Status().ListedGeneration; generation != 7 {
+		t.Fatalf("after a removal and a refused older set it reads %d", generation)
+	}
+	rebuilt := newListenersStateTest(t, true)
+	if generation := rebuilt.bridge.Status().ListedGeneration; generation != 0 {
+		t.Fatalf("a rebuilt bridge reads %d", generation)
+	}
+}
+
 // A fake provider NAT that fences as connect's LocalUserNat does (connect/ip_egress_fence.go, D-BRIDGE-21): a flow
 // registers the decision its hook gave, CloseFlows ends the flows registered with the tag at a policy generation below
 // the one the hook publishes at the call, no others, and a flow whose dial completed meets recheck before its first
