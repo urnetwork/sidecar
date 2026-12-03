@@ -167,6 +167,8 @@ type ListenersComponent struct {
 	confirmation *listenersConfirmation
 	// nil where the args name no network or repo to view
 	viewer *ListenersViewer
+	// one disclosure prompt's read and record of its moments at a time (listeners_app.go)
+	promptLock sync.Mutex
 
 	stateLock sync.Mutex
 	// the component's own labels, opened as first needed

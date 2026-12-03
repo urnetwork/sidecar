@@ -5,10 +5,7 @@
 //
 //	MCP entry  [mcp_servers.ur] in ~/.codex/config.toml, command and args, and each outward tool's own table under
 //	           it, [mcp_servers.ur.tools.<tool>], with approval_mode "prompt", Codex's per-tool approval, so it asks
-//	           before every one. The table's spelling is a reading MCP-M3-28's conformance run pins. Where the person
-//	           answered no to the mail and calendar ask (harness_install_mail.go), disabled_tools in [mcp_servers.ur]
-//	           names mail_list, mail_read and calendar_list, which Codex leaves out of the server's tools, a spelling
-//	           the same run pins
+//	           before every one. The table's spelling is a reading MCP-M3-28's conformance run pins
 //	hooks      ~/.codex/hooks.json, Claude Code's shape: PermissionRequest with Ingest.PermissionHookTimeout,
 //	           PreToolUse and PostToolUse matching every tool (shell, apply_patch and MCP among them), the session
 //	           events, and PostModelRequest, §16.18's model calls, each of which the hook path records as one
@@ -16,6 +13,9 @@
 //	           the file by its hash, so it asks the person to trust it again after an install. SessionEnd's 1 s is the
 //	           harness's own bound, which ur hook's 300 ms meets
 //	--project  .codex/config.toml and .codex/hooks.json in the project, a reading, since §16.7 names only the user's
+//	skills     ~/.agents/skills/<skill>/SKILL.md, and with --project the project's .agents/skills/, the Agent Skills
+//	           directory Codex reads (§16.7; harness_install_skill.go); nothing goes under ~/.codex/skills, which Codex
+//	           no longer reads
 //	exporter   none: Codex's model calls come from its PostModelRequest hook alone, with each call's request id and
 //	           tokens (QD-835), so the install takes no telemetry pair, and it removes the [otel] table, bearer and
 //	           all, that an earlier install wrote for QD-822 (below)
@@ -74,9 +74,10 @@ func (self *codexInstallAdapter) files(home string, projectDirectory string) []*
 	}
 }
 
-// ~/.codex, or a project's .codex: Codex's skills are under its skills/.
+// ~/.agents, or a project's .agents: Codex reads its skills from the Agent Skills directory there, never from
+// ~/.codex/skills, which it no longer reads (§16.7; harness_install_skill.go).
 func (self *codexInstallAdapter) skillDirectory(home string, projectDirectory string) string {
-	return self.directory(home, projectDirectory)
+	return harnessAgentsSkillDirectory(home, projectDirectory)
 }
 
 func (self *codexInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile {
@@ -124,9 +125,6 @@ func (self *codexConfigFile) server(template *harnessTemplate) map[string]any {
 		tools[tool] = map[string]any{"approval_mode": codexApprovalModePrompt}
 	}
 	server := map[string]any{"command": template.urPath, "args": template.mcpArgs()}
-	if withheld := template.mailWithheld(); 0 < len(withheld) {
-		server["disabled_tools"] = withheld
-	}
 	if 0 < len(tools) {
 		server["tools"] = tools
 	}
@@ -143,13 +141,6 @@ func (self *codexConfigFile) block(template *harnessTemplate) string {
 		args = append(args, harnessTomlString(arg))
 	}
 	text.WriteString("args = [" + strings.Join(args, ", ") + "]\n")
-	if withheld := template.mailWithheld(); 0 < len(withheld) {
-		names := []string{}
-		for _, tool := range withheld {
-			names = append(names, harnessTomlString(tool))
-		}
-		text.WriteString("disabled_tools = [" + strings.Join(names, ", ") + "]\n")
-	}
 	for _, tool := range template.outwardTools {
 		text.WriteString("\n[mcp_servers." + urMcpServerName + ".tools." + tool + "]\n")
 		text.WriteString("approval_mode = " + harnessTomlString(codexApprovalModePrompt) + "\n")

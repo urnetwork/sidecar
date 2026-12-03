@@ -638,9 +638,9 @@ func TestConnectionScopesPerTokenEntry(t *testing.T) {
 	if opened := desktop.openToken(t, entry.RepoId); string(opened) != "the desktop's token" {
 		t.Fatalf("the desktop's token moved to %q", opened)
 	}
-	// the desktop holds no copy of the iPhone's token, nor the iPhone of the desktop's
+	// each new token is sealed to its writer alone until the other device's ask is answered (QD-1659)
 	if connection.Token(iosClient).RefreshToken.Entry(desktop.id) != nil || connection.Tokens[0].RefreshToken.Entry(phone.id) != nil {
-		t.Error("a token sealed to a device of another platform")
+		t.Error("a token sealed at its write to a device that holds no copy of it")
 	}
 	scopes := append(slices.Clone(google.Identity.Scopes), google.Feature("calendar").Scopes...)
 	added, err := phone.store.WriteToken(ctx, &ConnectionWriteTokenArgs{
@@ -801,8 +801,8 @@ func TestConnectionUpdateAndKeepExit(t *testing.T) {
 }
 
 // A second device of the member asks for its entry and the first seals it one at its next sync, through the kind
-// connection.json registers; a device of another platform asks for none of a per_platform token, and a removed
-// connection opens nothing.
+// connection.json registers; a device of another platform asks for and holds a per_platform token too (QD-1659), though it
+// uses none, and a removed connection opens nothing.
 func TestConnectionKeeperSealsAnAsker(t *testing.T) {
 	world, member, definitions, desktop := newTestConnectionWorld(t)
 	laptop := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil)
@@ -822,11 +822,16 @@ func TestConnectionKeeperSealsAnAsker(t *testing.T) {
 	if result := laptop.syncConnection(t, entry.RepoId); !result.Asked || result.FileName != connectionFileName {
 		t.Fatalf("the laptop's sync: %+v", result)
 	}
-	if result := phone.syncConnection(t, entry.RepoId); result.Asked {
-		t.Fatal("an iPhone asked for a desktop token")
+	if result := phone.syncConnection(t, entry.RepoId); !result.Asked {
+		t.Fatal("an iPhone asked for no copy of its member's token")
 	}
-	if result := desktop.syncConnection(t, entry.RepoId); !slices.Equal(result.Sealed, []Id{laptop.id}) {
+	sealedFor := []Id{laptop.id, phone.id}
+	slices.SortFunc(sealedFor, Id.Cmp)
+	if result := desktop.syncConnection(t, entry.RepoId); !slices.Equal(result.Sealed, sealedFor) {
 		t.Fatalf("the desktop sealed for %v", result.Sealed)
+	}
+	if opened, err := phone.store.Open(ctx, entry.RepoId); err != nil || opened.Entry != nil || opened.RefreshToken() != nil {
+		t.Fatalf("an iPhone used a desktop token: %v", err)
 	}
 	if opened := laptop.openToken(t, entry.RepoId); !bytes.Equal(opened, token) {
 		t.Fatalf("the laptop opened %q", opened)

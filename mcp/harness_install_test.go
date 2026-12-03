@@ -820,10 +820,11 @@ func TestFailOpenInstallReadsChangedWhileATeamRequires(t *testing.T) {
 	}
 }
 
-// Each harness's skills directory, under a person's home or a project, as harness_install_skill.go names it.
+// Each harness's skills directory, under a person's home or a project, as harness_install_skill.go names it: Codex's
+// is the Agent Skills directory it reads (§16.7).
 var testHarnessSkillDirectories = map[string]string{
 	claudeHookHarness: ".claude",
-	codexHookHarness:  ".codex",
+	codexHookHarness:  ".agents",
 	cursorHookHarness: ".cursor",
 }
 
@@ -923,112 +924,228 @@ func TestSkillEditReadsAsChangedConfig(t *testing.T) {
 	}
 }
 
-// The mail and calendar ask's leave-out (harness_install_mail.go; DESIGN-COMPUTE §23.5; MAILCAL-M13-11): a no leaves
-// mail_list, mail_read and calendar_list out of Codex's and Claude Code's MCP entries, by disabled_tools and by deny
-// rules beside the person's own, the seal holding the answer; the daemon's check reads the install unchanged, and
-// changed once an edit takes the leave-out away; a later install of the entry carries the answer, and a yes at a new
-// install takes the leave-out away again.
-func TestInstallHarnessMailAskNoLeavesToolsOut(t *testing.T) {
-	cases := []struct {
-		harness string
-		file    string
-		holds   []string
-		edit    [2]string
-	}{
-		{harness: "codex", file: ".codex/config.toml", holds: []string{`disabled_tools = ["calendar_list", "mail_list", "mail_read"]`},
-			edit: [2]string{`disabled_tools = ["calendar_list", "mail_list", "mail_read"]`, `disabled_tools = ["calendar_list"]`}},
-		{harness: "claude-code", file: ".claude/settings.json", holds: []string{`"deny": [`, `"mcp__ur__calendar_list"`, `"mcp__ur__mail_list"`, `"mcp__ur__mail_read"`},
-			edit: [2]string{`"mcp__ur__mail_read"`, `"mcp__ur__evs_read"`}},
-	}
-	for _, c := range cases {
-		home := testHarnessHome(t, c.harness)
-		state := t.TempDir()
-		args := testHarnessArgs(c.harness, home, state)
-		args.Mail = McpHarnessMailWithhold
-		plan := testInstallHarness(t, args)
-		if plan.Seal.MailAsk != McpHarnessMailWithhold {
-			t.Fatalf("%s: the seal's answer %q", c.harness, plan.Seal.MailAsk)
-		}
-		content, err := os.ReadFile(filepath.Join(home, c.file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, held := range c.holds {
-			if !strings.Contains(string(content), held) {
-				t.Errorf("%s: %s holds no %s:\n%s", c.harness, c.file, held, content)
+// Codex reads skills only from the Agent Skills directory (§16.7): no file a codex plan writes or seals, a person's
+// install or a project's, in either profile and with support's skill beside it, is under .codex/skills, each skill file
+// is under .agents/skills, and the install makes nothing under .codex/skills, no copy and no link.
+func TestCodexSkillNotUnderCodexDirectory(t *testing.T) {
+	for _, project := range []bool{false, true} {
+		for _, enclave := range []bool{false, true} {
+			home := testHarnessHome(t, codexHookHarness)
+			args := testHarnessArgs(codexHookHarness, home, t.TempDir())
+			base := home
+			if project {
+				args.ProjectDirectory = t.TempDir()
+				base = args.ProjectDirectory
 			}
-		}
-		if testHarnessChanged(t, testHarnessCheck(state), c.harness, home) {
-			t.Fatalf("%s: a fresh withheld install reads changed", c.harness)
-		}
-		// a later install of the entry carries the answer and changes nothing
-		again, err := PlanHarnessInstall(testHarnessArgs(c.harness, home, state))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if changed, err := again.Changed(); err != nil || changed || again.Seal.MailAsk != McpHarnessMailWithhold {
-			t.Errorf("%s: a second install changes something: %v %v\n%s", c.harness, err, changed, again.Diff())
-		}
-		if ask, err := HarnessMailAskOf(testHarnessArgs(c.harness, home, state)); err != nil || ask != nil {
-			t.Errorf("%s: asked again: %+v %v", c.harness, ask, err)
-		}
-		// an edit that takes a tool's leave-out away reads changed
-		testHarnessEdit(t, filepath.Join(home, c.file), c.edit[0], c.edit[1])
-		if !testHarnessChanged(t, testHarnessCheck(state), c.harness, home) {
-			t.Errorf("%s: a widened leave-out reads unchanged", c.harness)
-		}
-		// a new install, its answer yes, takes ur's leave-out away and keeps every other entry of the person's
-		allowed := testHarnessArgs(c.harness, home, t.TempDir())
-		allowed.Mail = McpHarnessMailAllow
-		testInstallHarness(t, allowed)
-		content, err = os.ReadFile(filepath.Join(home, c.file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(content), "disabled_tools") || strings.Contains(string(content), `"mcp__ur__mail_list"`) ||
-			strings.Contains(string(content), `"mcp__ur__calendar_list"`) {
-			t.Errorf("%s: a yes leaves tools out:\n%s", c.harness, content)
-		}
-		if c.harness == "claude-code" && !strings.Contains(string(content), `"mcp__ur__evs_read"`) {
-			t.Errorf("%s: a deny rule of the person's went:\n%s", c.harness, content)
+			args.Enclave, args.SupportSkill = enclave, enclave
+			plan := testInstallHarness(t, args)
+			paths := []string{}
+			for _, file := range plan.Files {
+				paths = append(paths, file.Path)
+			}
+			for _, file := range plan.Seal.Files {
+				paths = append(paths, file.Path)
+			}
+			skillPaths := []string{}
+			for _, path := range paths {
+				if strings.Contains(filepath.ToSlash(path), "/.codex/skills/") {
+					t.Errorf("project %t, enclave %t: %s is under .codex/skills", project, enclave, path)
+				}
+				if filepath.Base(path) == harnessSkillFileName {
+					skillPaths = append(skillPaths, path)
+				}
+			}
+			want := []string{filepath.Join(base, ".agents", "skills", sidecar.SkillName, "SKILL.md")}
+			if enclave {
+				want = append(want, filepath.Join(base, ".agents", "skills", sidecar.SupportSkillName, "SKILL.md"))
+			}
+			// each skill once in the plan and once in the seal
+			if !slices.Equal(skillPaths, append(slices.Clone(want), want...)) {
+				t.Errorf("project %t, enclave %t: the skill files %q, want %q in the plan and the seal", project, enclave, skillPaths, want)
+			}
+			for _, directory := range []string{home, base} {
+				if _, err := os.Lstat(filepath.Join(directory, ".codex", "skills")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("project %t, enclave %t: the install made %s's .codex/skills: %v", project, enclave, directory, err)
+				}
+			}
 		}
 	}
 }
 
-// Who is asked: a harness that calls its own model outside the gateway, named with its label; not one whose gateway
-// is its default, nor an entry whose install sealed an answer; and Cursor, whose settings cannot leave a tool out, is
-// refused a no, so nothing is planned for it.
-func TestInstallHarnessMailAskWhere(t *testing.T) {
-	home, state := t.TempDir(), t.TempDir()
-	for _, harness := range HarnessNames() {
-		ask, err := HarnessMailAskOf(testHarnessArgs(harness, home, state))
-		if err != nil || ask == nil || ask.Label != sidecar.ComputeLabelNone {
-			t.Fatalf("%s: %+v %v", harness, ask, err)
+// A skill file an earlier development install left in ~/.codex/skills stays as it is: the install plans, moves and
+// removes nothing there (none has shipped). That install's seal names the old path, so it reads as a changed config
+// until the install runs again, whose seal names the new one.
+func TestEarlierCodexSkillLeftAlone(t *testing.T) {
+	home := testHarnessHome(t, codexHookHarness)
+	state := t.TempDir()
+	earlier := filepath.Join(home, ".codex", "skills", sidecar.SkillName, "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(earlier), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	earlierContent := "---\nname: " + sidecar.SkillName + "\ndescription: an earlier development install's rendering\n---\n"
+	if err := os.WriteFile(earlier, []byte(earlierContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keptAsItWas := func() {
+		t.Helper()
+		content, err := os.ReadFile(earlier)
+		if err != nil || string(content) != earlierContent {
+			t.Errorf("the earlier install's skill file: %q %v", content, err)
 		}
-		question := ask.Question()
-		if !strings.Contains(question, "label none") || !strings.Contains(question, "outside the ur gateway") ||
-			!strings.Contains(question, "May "+ask.Name+" read your mail and calendars") {
-			t.Errorf("%s: %q", harness, question)
-		}
-		if ask.LeavesOut != (harness != "cursor") {
-			t.Errorf("%s leaves out %v", harness, ask.LeavesOut)
+	}
+	plan := testInstallHarness(t, testHarnessArgs(codexHookHarness, home, state))
+	for _, file := range plan.Files {
+		if harnessDirectoryHolds(filepath.Join(home, ".codex", "skills"), file.Path) {
+			t.Errorf("the install plans %s", file.Path)
 		}
 	}
-	defaulted := testHarnessArgs("codex", home, state)
-	defaulted.Gateway = &HarnessGateway{Default: true}
-	if ask, err := HarnessMailAskOf(defaulted); err != nil || ask != nil {
-		t.Errorf("a gateway default asked: %+v %v", ask, err)
+	keptAsItWas()
+	check := testHarnessCheck(state)
+	if testHarnessChanged(t, check, codexHookHarness, home) {
+		t.Fatal("a fresh install reads changed")
 	}
-	if ask, err := HarnessMailAskOf(testHarnessArgs("notepad", home, state)); err == nil || ask != nil {
-		t.Errorf("an unknown harness: %+v %v", ask, err)
+
+	// the earlier install's seal: this template's, its skill file at the old path
+	current := filepath.Join(home, ".agents", "skills", sidecar.SkillName, "SKILL.md")
+	earlierSeal := *plan.Seal
+	earlierSeal.Files = []*HarnessSealFile{}
+	moved := 0
+	for _, file := range plan.Seal.Files {
+		earlierFile := *file
+		if earlierFile.Path == current {
+			earlierFile.Path = earlier
+			moved += 1
+		}
+		earlierSeal.Files = append(earlierSeal.Files, &earlierFile)
 	}
-	cursor := testHarnessArgs("cursor", testHarnessHome(t, "cursor"), t.TempDir())
-	cursor.Mail = McpHarnessMailWithhold
-	if _, err := PlanHarnessInstall(cursor); !errors.Is(err, ErrHarnessMailWithheld) {
-		t.Errorf("cursor withheld: %v", err)
+	if moved != 1 {
+		t.Fatalf("the seal names %s %d times", current, moved)
 	}
-	cursor.Mail = "maybe"
-	if _, err := PlanHarnessInstall(cursor); err == nil {
-		t.Error("an answer that is none planned")
+	if err := writeHarnessSeal(state, &earlierSeal); err != nil {
+		t.Fatal(err)
+	}
+	if !testHarnessChanged(t, check, codexHookHarness, home) {
+		t.Error("an earlier install's seal, naming ~/.codex/skills, reads unchanged")
+	}
+	again, err := PlanHarnessInstall(testHarnessArgs(codexHookHarness, home, state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := again.Changed(); err != nil || !changed {
+		t.Errorf("an install over the earlier seal changes nothing: %v", err)
+	}
+	if err := again.Write(); err != nil {
+		t.Fatal(err)
+	}
+	if testHarnessChanged(t, check, codexHookHarness, home) {
+		t.Error("the install run again reads changed")
+	}
+	keptAsItWas()
+}
+
+// ~/.agents is shared with other tools (§16.7): a codex install, a person's or a project's, makes only the directories
+// its own skills' paths need, each missing one with the mode a new directory of its scope gets, and changes neither an
+// existing directory's mode nor another tool's skill.
+func TestAgentsDirectoryKeptForOtherTools(t *testing.T) {
+	// a new directory's mode under this process's umask, a person's private and a project's committed, as
+	// harnessWriteFile makes them
+	newModes := map[bool]os.FileMode{}
+	for project, mode := range map[bool]os.FileMode{false: 0o700, true: 0o755} {
+		reference := filepath.Join(t.TempDir(), "reference")
+		if err := os.Mkdir(reference, mode); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(reference)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newModes[project] = info.Mode().Perm()
+	}
+	// the case each message names
+	scope := ""
+	testMode := func(path string, want os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("%s: %v", scope, err)
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("%s: %s: mode %v, want %v", scope, path, info.Mode().Perm(), want)
+		}
+	}
+	testNames := func(directory string, want ...string) {
+		t.Helper()
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatalf("%s: %v", scope, err)
+		}
+		names := []string{}
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		want = slices.Sorted(slices.Values(want))
+		if !slices.Equal(names, want) {
+			t.Errorf("%s: %s holds %q, want %q", scope, directory, names, want)
+		}
+	}
+	for _, project := range []bool{false, true} {
+		for _, existing := range []bool{false, true} {
+			scope = map[bool]string{false: "a person's install", true: "a project's install"}[project] +
+				map[bool]string{false: ", no .agents before", true: ", beside another tool's skill"}[existing]
+			home := testHarnessHome(t, codexHookHarness)
+			args := testHarnessArgs(codexHookHarness, home, t.TempDir())
+			base := home
+			if project {
+				args.ProjectDirectory = t.TempDir()
+				base = args.ProjectDirectory
+			}
+			args.SupportSkill = true
+			agents := filepath.Join(base, ".agents")
+			skills := filepath.Join(agents, "skills")
+			other := filepath.Join(skills, "other-tool", "SKILL.md")
+			otherContent := "---\nname: other-tool\ndescription: another tool's skill\n---\n"
+			// another tool's directories, their modes neither scope's, so a change of either shows
+			existingModes := map[string]os.FileMode{agents: 0o751, skills: 0o715, filepath.Dir(other): 0o750}
+			if existing {
+				for _, directory := range []string{agents, skills, filepath.Dir(other)} {
+					if err := os.MkdirAll(directory, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(other, []byte(otherContent), 0o640); err != nil {
+					t.Fatal(err)
+				}
+				for directory, mode := range existingModes {
+					if err := os.Chmod(directory, mode); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Chmod(other, 0o640); err != nil {
+					t.Fatal(err)
+				}
+			}
+			testInstallHarness(t, args)
+			ours := []string{sidecar.SkillName, sidecar.SupportSkillName}
+			for _, skill := range ours {
+				testMode(filepath.Join(skills, skill), newModes[project])
+				testNames(filepath.Join(skills, skill), "SKILL.md")
+			}
+			testNames(agents, "skills")
+			if !existing {
+				testMode(agents, newModes[project])
+				testMode(skills, newModes[project])
+				testNames(skills, ours...)
+				continue
+			}
+			for directory, mode := range existingModes {
+				testMode(directory, mode)
+			}
+			testMode(other, 0o640)
+			testNames(skills, append(slices.Clone(ours), "other-tool")...)
+			testNames(filepath.Dir(other), "SKILL.md")
+			if content, err := os.ReadFile(other); err != nil || string(content) != otherContent {
+				t.Errorf("%s: another tool's skill: %q %v", scope, content, err)
+			}
+		}
 	}
 }

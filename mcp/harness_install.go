@@ -29,10 +29,6 @@
 //	write      each file by a temporary file in its own directory, synced, then renamed over it; a file the harness
 //	           rewrote between the plan and the write is planned again from its new bytes, up to
 //	           Ingest.HarnessInstallRetryCount times, since only ur's entries change and the person saw those
-//	mail       where the harness calls its own model outside the gateway, the person's answer to the mail and
-//	           calendar ask (HarnessInstallArgs.Mail; harness_install_mail.go; DESIGN-COMPUTE §23.5), a template input
-//	           the seal holds: on no, its MCP entry leaves out mail_list, mail_read and calendar_list, and an install of
-//	           the same entry carries the answer, so it is asked again only at a new install
 //	--project  the files a cloud session loads, committed in the project, and §5.8's `.ur` where none is
 //	cloud      with a key file named (HarnessInstallArgs.CloudKeyFile; --project alone), the cloud profile: the
 //	           committed SessionStart step first takes the auth key a setup step left in that file, `ur connect
@@ -152,11 +148,7 @@ type HarnessInstallArgs struct {
 	// The gateway's settings beside ur's entries (DESIGN-COMPUTE §8.8; harness_install_gateway.go): nil writes none. A
 	// user install's alone, of a harness HarnessGatewayRefusal does not refuse.
 	Gateway *HarnessGateway
-	// The person's answer to the mail and calendar ask (harness_install_mail.go): unasked carries the answer an earlier
-	// install of this entry sealed; withhold leaves the tools that read mail and calendars out of its MCP entry, refused
-	// for a harness whose settings cannot (ErrHarnessMailWithheld).
-	Mail   McpHarnessMailAnswer
-	Ingest *sidecar.SidecarIngestSettings
+	Ingest  *sidecar.SidecarIngestSettings
 }
 
 // `ur hook`'s flag on the fail-closed form's commands: exit 2 when the daemon cannot take the event.
@@ -187,8 +179,6 @@ type harnessTemplate struct {
 	supportSkill bool
 	// The gateway's settings, nil for none (HarnessInstallArgs.Gateway).
 	gateway *HarnessGateway
-	// The person's answer to the mail and calendar ask, unasked for none (HarnessInstallArgs.Mail).
-	mailAnswer McpHarnessMailAnswer
 }
 
 // The template of args, its outward tools the catalog's.
@@ -523,10 +513,6 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	template.telemetry = telemetry
 	template.skillEnclave = args.Enclave
 	template.supportSkill = args.SupportSkill
-	template.mailAnswer, err = harnessInstallMailAnswer(args)
-	if err != nil {
-		return nil, err
-	}
 	gateway, replaced, err := checkHarnessInstallGateway(args, adapter, template)
 	if err != nil {
 		return nil, err

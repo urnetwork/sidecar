@@ -214,19 +214,16 @@ func (self *harnessSessionJournal) pathWithLock(runId Id, inputKey string) ([]*h
 }
 
 // A path's nodes as a render takes them: live, the entries as the loop journaled them, each with its trust, for the
-// request sent; or as recorded, the journal's items and parts, for the request's hash, a mail tool's result with the
-// text it carries put back, as a rebuild puts it back (§24.9).
+// request sent; or as recorded, the journal's items and parts, for the request's hash, a mail tool's result as its
+// reference, which names the hash of the text the model read in the text's place, as a rebuild reads it (§24.9;
+// QD-1631).
 func harnessRenderNodes(path []*harnessSessionNode, recorded bool) ([]*SessionRenderNode, error) {
 	nodes := make([]*SessionRenderNode, 0, len(path))
 	for _, node := range path {
 		renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type()),
 			Untrusted: node.node.Untrusted, Sender: node.node.Sender}
 		if recorded {
-			item, err := harnessMailRecordedItem(node.node, node.journaled.Item)
-			if err != nil {
-				return nil, err
-			}
-			renderNode.Item = item
+			renderNode.Item = node.journaled.Item
 			renderNode.Parts = node.journaled.Parts
 		} else {
 			item, err := SessionHarnessEntryWithTrust(node.node.Entry, node.node.Untrusted, node.node.Sender).Json()
@@ -314,7 +311,8 @@ func (self *harnessSessionJournal) Render(ctx context.Context, args *HarnessRend
 	}
 	exact := true
 	for _, node := range path {
-		if 0 < node.journaled.Redactions || 0 < node.journaled.Stubs {
+		// a marker, a stub or mail kept by reference stands where the request sent held something else
+		if 0 < node.journaled.Redactions || 0 < node.journaled.Stubs || node.journaled.Form == SessionItemMailReference {
 			exact = false
 		}
 		for _, part := range node.journaled.Parts {

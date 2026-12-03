@@ -18,6 +18,9 @@
 //	          hide take effect from any caller; the Confirm methods listeners.label, listeners.unhide and
 //	          listeners.confirm, and listeners.hide_device's unhide, are each the person's own act, from control with
 //	          ur's confirmation and refused to a caller with a harness process among its ancestors (§26.6)
+//	app       listeners.view answers §26.8's List answer and listeners.prompt listeners:publish's request at a moment,
+//	          each as the root's listeners_app.go builds it for a local Sidecar, so a desktop app's remote backend reads
+//	          what a phone's local one does (LSTN-M13-14)
 //
 // Replies carry the network's addresses from the config, never a file's, and each description as the listing device's
 // words (listing_device_description), which a person reads; no MCP tool calls these (listeners_list is the agents' own).
@@ -53,6 +56,8 @@ const (
 	DaemonMethodListenersUnhide     = "listeners.unhide"
 	DaemonMethodListenersHideDevice = "listeners.hide_device"
 	DaemonMethodListenersConfirm    = "listeners.confirm"
+	DaemonMethodListenersView       = "listeners.view"
+	DaemonMethodListenersPrompt     = "listeners.prompt"
 )
 
 var (
@@ -215,6 +220,23 @@ type DaemonListenersConfirmParams struct {
 	Network string `json:"network,omitempty"`
 }
 
+// listeners.view's params: List's options (ListenersAppListOptions).
+type DaemonListenersViewParams struct {
+	Network        string `json:"network,omitempty"`
+	IncludeOwnView bool   `json:"include_own_view,omitempty"`
+}
+
+// listeners.prompt's params: the moment, start or open.
+type DaemonListenersPromptParams struct {
+	Network string `json:"network,omitempty"`
+	Moment  string `json:"moment"`
+}
+
+// listeners.prompt's reply: the request, absent where none is due.
+type DaemonListenersPromptReply struct {
+	UiRequest *HarnessUiRequest `json:"ui_request,omitempty"`
+}
+
 // What the daemon's listeners methods are built over.
 type DaemonListenersArgs struct {
 	// Whether the call's process has a harness among its ancestors, which the person's acts refuse (§26.6). Nil asks the
@@ -277,6 +299,8 @@ func (self *DaemonListeners) Methods() []*DaemonMethod {
 		{Name: DaemonMethodListenersList, Network: true, Handler: self.list},
 		{Name: DaemonMethodListenersRefresh, Network: true, Handler: self.refresh},
 		{Name: DaemonMethodListenersStatus, Network: true, Handler: self.status},
+		{Name: DaemonMethodListenersView, Network: true, Handler: self.view},
+		{Name: DaemonMethodListenersPrompt, Network: true, Handler: self.prompt},
 		{Name: DaemonMethodListenersHide, Network: true, Handler: self.hide},
 		{Name: DaemonMethodListenersHideDevice, Network: true, Handler: self.hideDevice},
 		{Name: DaemonMethodListenersLabel, Network: true, Confirm: true, Handler: self.label},
@@ -382,6 +406,36 @@ func (self *DaemonListeners) status(ctx context.Context, call *DaemonCall) (any,
 		return nil, err
 	}
 	return DaemonListenersStatusOf(component.Status()), nil
+}
+
+// listeners.view: §26.8's List answer, as a local Sidecar's Listeners().List gives it.
+func (self *DaemonListeners) view(ctx context.Context, call *DaemonCall) (any, error) {
+	params := &DaemonListenersViewParams{}
+	if err := decodeDaemonListenersParams(call, params); err != nil {
+		return nil, err
+	}
+	component, err := self.component(call)
+	if err != nil {
+		return nil, err
+	}
+	return component.AppList(ctx, &ListenersAppListOptions{IncludeOwnView: params.IncludeOwnView})
+}
+
+// listeners.prompt: listeners:publish's request at a moment, as a local Sidecar raises it.
+func (self *DaemonListeners) prompt(ctx context.Context, call *DaemonCall) (any, error) {
+	params := &DaemonListenersPromptParams{}
+	if err := decodeDaemonListenersParams(call, params); err != nil {
+		return nil, err
+	}
+	component, err := self.component(call)
+	if err != nil {
+		return nil, err
+	}
+	request, err := component.DisclosurePrompt(ctx, ListenersPromptMoment(params.Moment))
+	if err != nil {
+		return nil, err
+	}
+	return &DaemonListenersPromptReply{UiRequest: request}, nil
 }
 
 // listeners.hide: a port out of the list and the hook at once, from any caller.

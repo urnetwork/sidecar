@@ -876,14 +876,15 @@ func ParseAclComputeRecord(source []byte) (*AclComputeBlock, error) {
 	if err != nil {
 		return nil, err
 	}
-	if policy.Compute == nil || !aclComputeRecordAlone(source) {
+	if policy.Compute == nil || !aclRecordAlone(source, "compute") {
 		return nil, fmt.Errorf("%w: %w: it holds a key beside compute, or no compute", ErrAclPolicyInvalid, ErrAclComputeRecordInvalid)
 	}
 	return policy.Compute, nil
 }
 
-// Whether source's top-level object holds the compute key and no other: what a parse that filled defaults cannot tell.
-func aclComputeRecordAlone(source []byte) bool {
+// Whether source's top-level object holds key and no other, as a block-alone record holds its block's key alone
+// (ConfigHeadComputePath, ConfigHeadTlsPath): what a parse that filled defaults cannot tell.
+func aclRecordAlone(source []byte, key string) bool {
 	standard, err := aclStandardizeHujson(source)
 	if err != nil {
 		return false
@@ -906,5 +907,5 @@ func aclComputeRecordAlone(source []byte) bool {
 			return false
 		}
 	}
-	return slices.Equal(keys, []string{"compute"})
+	return slices.Equal(keys, []string{key})
 }
