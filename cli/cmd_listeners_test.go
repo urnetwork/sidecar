@@ -1,8 +1,9 @@
-// ur listeners (LSTN-M13-13; DESIGN-COMPUTE §26.6, §26.10): its forms parse as §26.10 writes them, its listing prints
-// `ip:port (description)` with each device's group, private name, kind, age and this device's badge; on a fake daemon
-// the first run shows listeners:publish, then this device's own list to confirm, each on /dev/tty and sent confirmed;
-// label and unhide go only confirmed, a hide at once; --all asks live; ur status names the wait; and the wiring adapts
-// the device role's listed set and reach.
+// ur listeners (LSTN-M13-13; DESIGN-COMPUTE §26.6, §26.10, D-LSTN-14): its forms parse as §26.10 writes them, its
+// listing prints List's answer, `ip:port (description)` with each device's group, private name, kind, age and this
+// device's badge; on a fake daemon the first run shows listeners:publish, then this device's own list to confirm, each on
+// /dev/tty and sent confirmed; label and unhide go only confirmed, a hide at once; --all asks live first; --json prints
+// the answer itself and --device one device; ur status names the wait; and the wiring adapts the device role's listed
+// set and reach.
 
 package main
 
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -61,40 +63,51 @@ func TestUrListenersCommandsParse(t *testing.T) {
 	}
 }
 
-// A listing with each kind of line.
-func testUrListenersReply() *sidecar.DaemonListenersListReply {
-	memberId := sidecar.NewId()
-	return &sidecar.DaemonListenersListReply{RepoStands: true, Devices: []*sidecar.DaemonListenersDevice{{
-		SidecarId: sidecar.NewId(), ClientName: "laptop", PrivateName: "laptop.net.ur.example", Group: "this_device", MemberId: &memberId,
-		Address: "100.64.0.3", Listed: true, Withheld: "device",
-		Entries: []*sidecar.DaemonListenersEntry{
-			{Kind: "socket", Protocol: "tcp", Port: 5432, Endpoint: "100.64.0.3:5432", Named: "laptop.net.ur.example:5432",
-				ListingDeviceDescription: "postgres", DescriptionBy: "program", Badge: &sidecar.DaemonListenersBadge{Kind: "listed"}},
-			{Kind: "socket", Protocol: "tcp", Port: 6379, Endpoint: "127.0.0.1:6379", ListingDeviceDescription: "redis-server",
-				OwnView: "loopback", Badge: &sidecar.DaemonListenersBadge{Kind: "this_device_only", MapIt: true}},
-		},
-	}, {
-		SidecarId: sidecar.NewId(), ClientName: "desktop", PrivateName: "desktop.net.ur.example", Group: "member", Address: "100.64.0.4",
-		Listed: true, AgeMs: 3 * 60 * 1000,
-		Entries: []*sidecar.DaemonListenersEntry{
-			{Kind: "socket", Protocol: "tcp", Port: 8080, Endpoint: "100.64.0.4:8080", Named: "desktop.net.ur.example:8080",
-				ListingDeviceDescription: "node\x1b[31m", Badge: &sidecar.DaemonListenersBadge{Kind: "reachable", Admits: "listeners_rule"}},
-			{Kind: "map", Protocol: "tcp", Port: 8000, Endpoint: "100.64.0.4:8000", ListingDeviceDescription: "nas admin", Target: "192.0.2.20:8000",
-				Badge: &sidecar.DaemonListenersBadge{Kind: "blocked", Fix: "narrowed", Ask: true}},
-			{Kind: "forward", Protocol: "tcp", Port: 15432, Endpoint: "100.64.0.4:15432", To: "db1:5432",
-				Badge: &sidecar.DaemonListenersBadge{Kind: "not_from_here"}},
-		},
-	}, {
-		SidecarId: sidecar.NewId(), ClientName: "server", Group: "tagged", Listed: true, AgeMs: 2 * 3600 * 1000, Withheld: "network_ack",
-		Badge: &sidecar.DaemonListenersBadge{Kind: "waiting", Waiting: "network_ack"}, Entries: []*sidecar.DaemonListenersEntry{},
-	}}}
+// List's answer as the daemon's listeners.view gives it (§26.8), with each kind of line, its lists' times by now.
+func testUrListenersList(now time.Time) *sidecar.ListenersAppList {
+	minute := func(at time.Time) string {
+		return at.UTC().Truncate(time.Minute).Format("2006-01-02T15:04Z")
+	}
+	word := func(text string) *string {
+		return &text
+	}
+	reachable := sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeReachable)
+	blocked := sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeBlocked)
+	return &sidecar.ListenersAppList{V: sidecar.ListenersAppListVersion, Disclosure: sidecar.ListenersAppDisclosureAcknowledged,
+		DisclosureVersion: 1, Lists: sidecar.ListenersAppListsAll, Devices: []*sidecar.ListenersAppDevice{{
+			Sidecar: sidecar.NewId().String(), Name: "laptop", PrivateName: "laptop.net.ur.example", Address: "100.64.0.3",
+			Whose: "this_device", Online: true, Updated: minute(now), Withheld: word("device"),
+			Entries: []*sidecar.ListenersAppEntry{
+				{Kind: "socket", Proto: "tcp", Port: 5432, Address: "100.64.0.3:5432", PrivateName: "laptop.net.ur.example:5432",
+					Desc: "postgres", DescBy: "program", Badge: sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeListed)},
+				{Kind: "socket", Proto: "tcp", Port: 6379, Address: "127.0.0.1:6379", Desc: "redis-server", DescBy: "program",
+					Badge: sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeThisDeviceOnly), MapIt: true},
+			},
+		}, {
+			Sidecar: sidecar.NewId().String(), Name: "desktop", PrivateName: "desktop.net.ur.example", Address: "100.64.0.4",
+			Whose: "member", Online: true, Updated: minute(now.Add(-3 * time.Minute)),
+			Entries: []*sidecar.ListenersAppEntry{
+				{Kind: "socket", Proto: "tcp", Port: 8080, Address: "100.64.0.4:8080", PrivateName: "desktop.net.ur.example:8080",
+					Desc: "node\x1b[31m", DescBy: "program", Badge: reachable, Rule: "listeners rule", Openable: true, OpenUrl: "http://100.64.0.4:8080"},
+				{Kind: "map", Proto: "tcp", Port: 8000, Address: "100.64.0.4:8000", Desc: "nas admin", DescBy: "label", Target: "192.0.2.20:8000",
+					Badge: blocked, Rule: sidecar.ListenersAppFixWord(sidecar.ListenersFixNarrowed), Ask: true},
+				{Kind: "forward", Proto: "tcp", Port: 15432, Address: "100.64.0.4:15432", To: "db1:5432",
+					Badge: sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeNotFromHere)},
+			},
+		}, {
+			Sidecar: sidecar.NewId().String(), Name: "server", Whose: "tagged", Online: true, Updated: minute(now.Add(-2 * time.Hour)),
+			Withheld: word("network_ack"), Badge: sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeWaiting), Waiting: "network_ack",
+			Entries: []*sidecar.ListenersAppEntry{},
+		}}}
 }
 
-// The listing for a person: each device's group, private name, address and age, and each entry's `ip:port
-// (description)`, its private name, kind and badge, a description's control characters made printable.
+// The listing for a person, from List's answer (D-LSTN-14): each device's group, private name, address and age, and each
+// entry's `ip:port (description)`, its private name, kind and badge, a description's control characters made
+// printable; what listeners:publish waits for, and the devices a live ask did not reach.
 func TestUrListenersPrints(t *testing.T) {
 	stdout := &bytes.Buffer{}
-	printUrListeners(&urCli{stdout: stdout}, testUrListenersReply())
+	now := time.Now()
+	printUrListeners(&urCli{stdout: stdout}, testUrListenersList(now), 0, now)
 	text := stdout.String()
 	for _, want := range []string{
 		"laptop  this device  laptop.net.ur.example  100.64.0.3  list now  withheld device",
@@ -113,13 +126,28 @@ func TestUrListenersPrints(t *testing.T) {
 	if strings.Contains(text, "\x1b") {
 		t.Errorf("a description's control character reached the terminal:\n%q", text)
 	}
+	if strings.Contains(text, "listeners:publish is not") || strings.Contains(text, "listeners:publish has") || strings.Contains(text, "did not answer") {
+		t.Errorf("an acknowledged list that every device answered says otherwise:\n%s", text)
+	}
+	waiting := testUrListenersList(now)
+	waiting.Disclosure = sidecar.ListenersAppDisclosureRequired
+	stdout.Reset()
+	printUrListeners(&urCli{stdout: stdout}, waiting, 2, now)
+	for _, want := range []string{
+		"listeners:publish is not acknowledged: this device publishes nothing until it is",
+		"2 of this person's other devices did not answer a live ask",
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("the listing lacks %q:\n%s", want, stdout.String())
+		}
+	}
 }
 
 // A fake daemon's listeners methods, recording each call's method, params and confirmation.
 type testUrListenersDaemon struct {
 	t      *testing.T
 	status *sidecar.DaemonListenersStatusReply
-	list   *sidecar.DaemonListenersListReply
+	list   *sidecar.ListenersAppList
 	// the disclosure's view, nil for none asked
 	disclosure *sidecar.ComputeDisclosureView
 
@@ -147,7 +175,7 @@ func (self *testUrListenersDaemon) methods() []*sidecar.DaemonMethod {
 	status := func() any { return self.status }
 	return []*sidecar.DaemonMethod{
 		answer(sidecar.DaemonMethodListenersStatus, false, status),
-		answer(sidecar.DaemonMethodListenersList, false, func() any { return self.list }),
+		answer(sidecar.DaemonMethodListenersView, false, func() any { return self.list }),
 		answer(sidecar.DaemonMethodListenersRefresh, false, func() any { return &sidecar.DaemonListenersListReply{UnansweredCount: 1} }),
 		answer(sidecar.DaemonMethodListenersHide, false, status),
 		answer(sidecar.DaemonMethodListenersHideDevice, false, status),
@@ -204,9 +232,9 @@ func TestUrListenersFirstRunShowsTheDisclosureThenTheOwnList(t *testing.T) {
 	fake := &testUrListenersDaemon{
 		t:      t,
 		status: &sidecar.DaemonListenersStatusReply{Bound: true, Withheld: "disclosure", ListsSockets: true},
-		list:   testUrListenersReply(),
 		disclosure: &sidecar.ComputeDisclosureView{Id: urListenersDisclosureId, Version: 1, Asks: true, Scope: sidecar.ComputeDisclosureScopePerson,
 			Summary: "Every device of your network sees the services your devices listen on."},
+		list: testUrListenersList(time.Now()),
 	}
 	cli, stdout, _ := newTestUrListenersCli(t, fake)
 	tty := &testTty{lines: []string{sidecar.HarnessDisclosureAcknowledgment, "y"}}
@@ -234,7 +262,7 @@ func TestUrListenersFirstRunShowsTheDisclosureThenTheOwnList(t *testing.T) {
 // without a terminal nothing is acknowledged or confirmed, the listing printing what it can.
 func TestUrListenersFirstRunConfirmsOnlyThePersonsYes(t *testing.T) {
 	fake := &testUrListenersDaemon{t: t, status: &sidecar.DaemonListenersStatusReply{Bound: true, Withheld: "device", ListsSockets: true},
-		list: testUrListenersReply()}
+		list: testUrListenersList(time.Now())}
 	cli, stdout, _ := newTestUrListenersCli(t, fake)
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
 	if code := cli.main(context.Background(), []string{"ur", "listeners"}); code != urExitOk || len(fake.callsOf(sidecar.DaemonMethodListenersConfirm)) != 0 {
@@ -256,10 +284,11 @@ func TestUrListenersFirstRunConfirmsOnlyThePersonsYes(t *testing.T) {
 }
 
 // label and unhide reach the daemon only confirmed on /dev/tty, a no sending nothing; a hide goes at once, unconfirmed;
-// the whole device by its word; --all asks live; refresh names the unanswered; --json marks the description.
+// the whole device by its word; --all asks live first, then reads the answer with the own view; refresh names the
+// unanswered; --json prints List's answer, each description beside its source; --device one device by its name or id.
 func TestUrListenersActsAndOptions(t *testing.T) {
-	fake := &testUrListenersDaemon{t: t, status: &sidecar.DaemonListenersStatusReply{Bound: true, Confirmed: true}, list: testUrListenersReply()}
-	cli, stdout, _ := newTestUrListenersCli(t, fake)
+	fake := &testUrListenersDaemon{t: t, status: &sidecar.DaemonListenersStatusReply{Bound: true, Confirmed: true}, list: testUrListenersList(time.Now())}
+	cli, stdout, stderr := newTestUrListenersCli(t, fake)
 	answer := func(line string) {
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{line}}, nil }
 	}
@@ -302,13 +331,25 @@ func TestUrListenersActsAndOptions(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "listeners", "hide", "nothing"}); code == urExitOk {
 		t.Error("a hide of no port went")
 	}
-	// --all asks live
+	// --all asks live, then reads the answer with the own view
+	before := len(fake.taken())
 	if code := cli.main(context.Background(), []string{"ur", "listeners", "--all"}); code != urExitOk {
 		t.Fatalf("--all: exit %d", code)
 	}
-	lists := fake.callsOf(sidecar.DaemonMethodListenersList)
-	if len(lists) == 0 || !strings.Contains(lists[len(lists)-1].params, `"all":true`) {
-		t.Errorf("--all did not ask live: %+v", lists)
+	methods := []string{}
+	views := []testUrListenersCall{}
+	for _, call := range fake.taken()[before:] {
+		methods = append(methods, call.method)
+		if call.method == sidecar.DaemonMethodListenersView {
+			views = append(views, call)
+		}
+	}
+	refreshAt, viewAt := slices.Index(methods, sidecar.DaemonMethodListenersRefresh), slices.Index(methods, sidecar.DaemonMethodListenersView)
+	if refreshAt < 0 || viewAt < refreshAt || len(views) != 1 || !strings.Contains(views[0].params, `"include_own_view":true`) {
+		t.Errorf("--all called %v, the views %+v", methods, views)
+	}
+	if lists := fake.callsOf(sidecar.DaemonMethodListenersList); len(lists) != 0 {
+		t.Errorf("ur listeners read listeners.list: %+v", lists)
 	}
 	stdout.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "listeners", "refresh"}); code != urExitOk || !strings.Contains(stdout.String(), "1 of its person's other devices did not answer") {
@@ -318,9 +359,25 @@ func TestUrListenersActsAndOptions(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "listeners", "--json"}); code != urExitOk {
 		t.Fatalf("--json: exit %d", code)
 	}
-	reply := &sidecar.DaemonListenersListReply{}
-	if err := json.Unmarshal(stdout.Bytes(), reply); err != nil || !strings.Contains(stdout.String(), `"listing_device_description": "postgres"`) {
+	list := &sidecar.ListenersAppList{}
+	if err := json.Unmarshal(stdout.Bytes(), list); err != nil || list.V != sidecar.ListenersAppListVersion || len(list.Devices) != 3 ||
+		!strings.Contains(stdout.String(), `"desc": "postgres"`) || !strings.Contains(stdout.String(), `"desc_by": "program"`) {
 		t.Errorf("--json: %v\n%s", err, stdout.String())
+	}
+	// one device, by its client name, by its private name case aside, or by its id
+	for _, name := range []string{"desktop", "DESKTOP.net.ur.example", fake.list.Devices[1].Sidecar} {
+		stdout.Reset()
+		if code := cli.main(context.Background(), []string{"ur", "listeners", "--device=" + name}); code != urExitOk {
+			t.Fatalf("--device=%s: exit %d", name, code)
+		}
+		if text := stdout.String(); !strings.Contains(text, "desktop  member") || strings.Contains(text, "laptop  this device") {
+			t.Errorf("--device=%s printed:\n%s", name, text)
+		}
+	}
+	stderr.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "listeners", "--device=nobody"}); code == urExitOk ||
+		!strings.Contains(stderr.String(), "not found") {
+		t.Errorf("a device no one holds: exit %d, %s", code, stderr.String())
 	}
 }
 

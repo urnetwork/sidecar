@@ -2,12 +2,14 @@
 // from the terminal, over the daemon's listeners methods (the root's listeners_daemon.go).
 //
 //	ur listeners [--json] [--all] [--device=<name>]
-//	    every device's entries as `ip:port (description)`, grouped by device, this device first, then its person's other
+//	    Listeners().List's answer (§26.8), which every surface shows (D-LSTN-14), read through listeners.view: every
+//	    device's entries as `ip:port (description)`, grouped by device, this device first, then its person's other
 //	    devices, each member's and the tagged sidecars, each with its private name, kind, list age and this device's
-//	    badge; --all adds this device's own view and, asked live, the person's other devices' own-view and hidden
-//	    entries; --device one device alone. Before the person has acknowledged listeners:publish its whole text shows on
-//	    /dev/tty and "I understand" there acknowledges it (ur disclosures ack's); once it stands, a device that lists
-//	    its sockets shows its own list there first and asks to confirm it (§26.6), which listeners.confirm takes
+//	    badge; --all asks the person's other devices live first (listeners.refresh) and adds the own-view and hidden
+//	    entries; --device one device alone, named as the daemon's methods name one; --json the answer itself. Before the
+//	    person has acknowledged listeners:publish its whole text shows on /dev/tty and "I understand" there acknowledges
+//	    it (ur disclosures ack's); once it stands, a device that lists its sockets shows its own list there first and
+//	    asks to confirm it (§26.6), which listeners.confirm takes
 //	ur listeners label <port>[/udp] <text> [--type=<service>]    the person's word for a port, its Bonjour type with
 //	ur listeners label <port>[/udp] --clear                      --type (none keeps it from Bonjour browsers)
 //	ur listeners hide <port>[/udp] | device                      out of the list and the listeners rule at once, one set
@@ -19,8 +21,8 @@
 // label and unhide, and the first list's confirmation, are the person's acts: each is confirmed on /dev/tty and sent as
 // a Confirm method, which the daemon refuses to a caller with a harness process among its ancestors (§26.6). §26.10's
 // `--device` for the whole device is spelled `device` here, as `ur bridge discovery hide device` spells it, since one
-// option cannot also take `--device=<name>`. --json keeps every description as the listing device's words
-// (listing_device_description) and every address the config's, never a file's.
+// option cannot also take `--device=<name>`. --json prints List's answer as the apps read it: every description is the
+// listing device's words, its source in desc_by, and every address the config's, never a file's.
 
 package main
 
@@ -88,26 +90,74 @@ func runUrListeners(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	return runUrListenersList(ctx, cli, network, asJson, all, device)
 }
 
-// The listing (the file's first row), after the first run's acts.
+// The listing (the file's first row), after the first run's acts: List's answer, with --all the person's other devices
+// asked live first and the own view added; --device one device alone.
 func runUrListenersList(ctx context.Context, cli *urCli, network string, asJson bool, all bool, device string) error {
 	if err := runUrListenersFirstRun(ctx, cli, network); err != nil {
 		return err
 	}
-	reply := &sidecar.DaemonListenersListReply{}
-	params := &sidecar.DaemonListenersListParams{Network: network, All: all, Device: device}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodListenersList, params, false, reply); err != nil {
-		return urListenersError(err)
+	unanswered := 0
+	if all {
+		refreshed := &sidecar.DaemonListenersListReply{}
+		params := &sidecar.DaemonListenersRefreshParams{Network: network}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodListenersRefresh, params, false, refreshed); err != nil {
+			return urListenersError(err)
+		}
+		unanswered = refreshed.UnansweredCount
+	}
+	list, err := urListenersView(ctx, cli, network, all)
+	if err != nil {
+		return err
+	}
+	if device != "" {
+		named, err := urListenersDeviceNamed(list, device)
+		if err != nil {
+			return err
+		}
+		list.Devices = []*sidecar.ListenersAppDevice{named}
 	}
 	if asJson {
-		data, err := json.MarshalIndent(reply, "", "  ")
+		data, err := json.MarshalIndent(list, "", "  ")
 		if err != nil {
 			return err
 		}
 		cli.printf("%s\n", data)
 		return nil
 	}
-	printUrListeners(cli, reply)
+	printUrListeners(cli, list, unanswered, time.Now())
 	return nil
+}
+
+// List's answer from the daemon (listeners.view), with the own-view and hidden entries where includeOwnView asks.
+func urListenersView(ctx context.Context, cli *urCli, network string, includeOwnView bool) (*sidecar.ListenersAppList, error) {
+	list := &sidecar.ListenersAppList{}
+	params := &sidecar.DaemonListenersViewParams{Network: network, IncludeOwnView: includeOwnView}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodListenersView, params, false, list); err != nil {
+		return nil, urListenersError(err)
+	}
+	return list, nil
+}
+
+// The device of list a person names, as the daemon's methods name one: its sidecar id, or the client name or private
+// name, case aside, that one device alone holds; not found otherwise.
+func urListenersDeviceNamed(list *sidecar.ListenersAppList, name string) (*sidecar.ListenersAppDevice, error) {
+	found := []*sidecar.ListenersAppDevice{}
+	sidecarId, idErr := sidecar.ParseId(name)
+	for _, device := range list.Devices {
+		if idErr == nil {
+			if device.Sidecar == sidecarId.String() {
+				found = append(found, device)
+			}
+			continue
+		}
+		if (device.Name != "" && strings.EqualFold(device.Name, name)) || (device.PrivateName != "" && strings.EqualFold(device.PrivateName, name)) {
+			found = append(found, device)
+		}
+	}
+	if len(found) != 1 {
+		return nil, fmt.Errorf("not found: %w", sidecar.ErrListenersDeviceNotFound)
+	}
+	return found[0], nil
 }
 
 // §26.6's first run at a terminal: the disclosure while the person has not acknowledged it, then, on a device that
@@ -133,10 +183,9 @@ func runUrListenersFirstRun(ctx context.Context, cli *urCli, network string) err
 	if !acknowledged || !status.ListsSockets || status.Confirmed {
 		return nil
 	}
-	own := &sidecar.DaemonListenersListReply{}
-	params := &sidecar.DaemonListenersListParams{Network: network, All: true}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodListenersList, params, false, own); err != nil {
-		return urListenersError(err)
+	own, err := urListenersView(ctx, cli, network, true)
+	if err != nil {
+		return err
 	}
 	tty, err := cli.openTty()
 	if err != nil {
@@ -145,7 +194,7 @@ func runUrListenersFirstRun(ctx context.Context, cli *urCli, network string) err
 	}
 	fmt.Fprintf(tty, "This device's own list. Every device of the network sees what it lists, and may connect to it unless the network's policy says otherwise:\n")
 	for _, device := range own.Devices {
-		if device.Group != string(sidecar.ListenersGroupThisDevice) {
+		if device.Whose != string(sidecar.ListenersGroupThisDevice) {
 			continue
 		}
 		for _, entry := range device.Entries {
@@ -266,30 +315,34 @@ func urListenersError(err error) error {
 	return err
 }
 
-// The listing for a person: each device's line, then its entries'.
-func printUrListeners(cli *urCli, reply *sidecar.DaemonListenersListReply) {
-	if !reply.RepoStands {
-		cli.printf("the network has no listeners repo yet, so only this device's own list shows\n")
+// The listing for a person: what listeners:publish waits for, the person's devices a live ask did not reach, then each
+// device's line and its entries'. now ages each list.
+func printUrListeners(cli *urCli, list *sidecar.ListenersAppList, unanswered int, now time.Time) {
+	switch list.Disclosure {
+	case sidecar.ListenersAppDisclosureRequired:
+		cli.printf("listeners:publish is not acknowledged: this device publishes nothing until it is\n")
+	case sidecar.ListenersAppDisclosureGrace:
+		cli.printf("listeners:publish has a new version: this device publishes through its grace, then nothing until it is acknowledged\n")
 	}
-	if 0 < reply.UnansweredCount {
-		cli.printf("%d of this person's other devices did not answer a live ask\n", reply.UnansweredCount)
+	if 0 < unanswered {
+		cli.printf("%d of this person's other devices did not answer a live ask\n", unanswered)
 	}
-	for _, device := range reply.Devices {
-		cli.printf("%s\n", urListenersDeviceLine(device))
+	for _, device := range list.Devices {
+		cli.printf("%s\n", urListenersDeviceLine(device, now))
 		for _, entry := range device.Entries {
 			cli.printf("  %s\n", urListenersEntryLine(entry))
 		}
 	}
 }
 
-// A device's line: its name, group, private name, address and list's age, and why it lists nothing where it does not.
-func urListenersDeviceLine(device *sidecar.DaemonListenersDevice) string {
-	name := device.ClientName
+// A device's line: its name, whose it is, its private name, address and list's age at now, and its badge or why it lists
+// nothing.
+func urListenersDeviceLine(device *sidecar.ListenersAppDevice, now time.Time) string {
+	name := device.Name
 	if name == "" {
-		name = device.SidecarId.String()
+		name = device.Sidecar
 	}
-	group := strings.ReplaceAll(device.Group, "_", " ")
-	parts := []string{name, group}
+	parts := []string{name, strings.ReplaceAll(device.Whose, "_", " ")}
 	if device.PrivateName != "" {
 		parts = append(parts, device.PrivateName)
 	}
@@ -298,18 +351,20 @@ func urListenersDeviceLine(device *sidecar.DaemonListenersDevice) string {
 		address = "no address"
 	}
 	parts = append(parts, address)
+	updated, listed := sidecar.ListenersAppTime(device.Updated)
 	switch {
 	case device.Suspended:
 		parts = append(parts, "suspended")
-	case !device.Listed:
+	case !listed:
 		parts = append(parts, "no list yet")
 	default:
-		parts = append(parts, "list "+urListenersAge(time.Duration(device.AgeMs)*time.Millisecond))
+		parts = append(parts, "list "+urListenersAge(now.Sub(updated)))
 	}
-	if device.Badge != nil {
-		parts = append(parts, urListenersBadgeText(device.Badge))
-	} else if device.Withheld != "" {
-		parts = append(parts, "withheld "+strings.ReplaceAll(device.Withheld, "_", " "))
+	switch {
+	case device.Badge != "":
+		parts = append(parts, urListenersBadgeText(device.Badge, "", false, device.Waiting))
+	case device.Withheld != nil:
+		parts = append(parts, "withheld "+strings.ReplaceAll(*device.Withheld, "_", " "))
 	}
 	if device.Truncated {
 		parts = append(parts, "truncated")
@@ -318,14 +373,14 @@ func urListenersDeviceLine(device *sidecar.DaemonListenersDevice) string {
 }
 
 // An entry's line: `ip:port (description)`, its private name, kind and protocol, and this device's badge.
-func urListenersEntryLine(entry *sidecar.DaemonListenersEntry) string {
-	endpoint := entry.Endpoint
+func urListenersEntryLine(entry *sidecar.ListenersAppEntry) string {
+	endpoint := entry.Address
 	if endpoint == "" {
 		endpoint = fmt.Sprintf(":%d", entry.Port)
 	}
 	described := []string{}
-	if entry.ListingDeviceDescription != "" {
-		described = append(described, sidecar.HarnessSanitizeLine(entry.ListingDeviceDescription))
+	if entry.Desc != "" {
+		described = append(described, sidecar.HarnessSanitizeLine(entry.Desc))
 	}
 	switch {
 	case entry.To != "":
@@ -338,54 +393,47 @@ func urListenersEntryLine(entry *sidecar.DaemonListenersEntry) string {
 		line += " (" + strings.Join(described, ", ") + ")"
 	}
 	parts := []string{line}
-	if entry.Named != "" {
-		parts = append(parts, entry.Named)
+	if entry.PrivateName != "" {
+		parts = append(parts, entry.PrivateName)
 	}
-	parts = append(parts, entry.Kind+"/"+entry.Protocol)
+	parts = append(parts, entry.Kind+"/"+entry.Proto)
 	if entry.Shadowed {
 		parts = append(parts, "shadowed by a map")
 	}
 	if entry.V4Uncertain {
 		parts = append(parts, "v4?")
 	}
-	if entry.Badge != nil {
-		parts = append(parts, urListenersBadgeText(entry.Badge))
+	if entry.Badge != "" {
+		parts = append(parts, urListenersBadgeText(entry.Badge, entry.Rule, entry.Ask, ""))
 	}
 	return strings.Join(parts, "  ")
 }
 
-// A badge in words (§26.7's table).
-func urListenersBadgeText(badge *sidecar.DaemonListenersBadge) string {
-	words := func(text string) string {
-		return strings.ReplaceAll(text, "_", " ")
-	}
-	switch badge.Kind {
-	case string(sidecar.ListenersBadgeReachable):
-		if badge.GrantId != "" {
-			return "reachable (rule, grant " + badge.GrantId + ")"
-		}
-		if badge.Admits != "" {
-			return "reachable (" + words(badge.Admits) + ")"
+// A badge of List's answer in words (§26.7's table): a reachable entry's rule, a blocked one's fix and whether this
+// device may ask, and a waiting device's missing act.
+func urListenersBadgeText(badge string, rule string, ask bool, waiting string) string {
+	switch badge {
+	case sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeReachable):
+		if rule != "" {
+			return "reachable (" + rule + ")"
 		}
 		return "reachable"
-	case string(sidecar.ListenersBadgeBlocked):
+	case sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeBlocked):
 		text := "blocked"
-		switch badge.Fix {
-		case string(sidecar.ListenersFixNoListenersRule):
+		switch rule {
+		case sidecar.ListenersAppFixWord(sidecar.ListenersFixNoListenersRule):
 			text += " (no listeners rule: an admin may add it)"
-		case string(sidecar.ListenersFixNarrowed):
+		case sidecar.ListenersAppFixWord(sidecar.ListenersFixNarrowed):
 			text += " (an admin's rule leaves this device out)"
-		case string(sidecar.ListenersFixNetworkAck):
+		case sidecar.ListenersAppFixWord(sidecar.ListenersFixNetworkAck):
 			text += " (waits for an Owner's or Admin's acknowledgment of listeners:publish for the network)"
-		case string(sidecar.ListenersFixUnevaluated):
-			text += " (not evaluated here)"
 		}
-		if badge.Ask {
+		if ask {
 			text += ", ask with ur approve"
 		}
 		return text
-	case string(sidecar.ListenersBadgeWaiting):
-		switch badge.Waiting {
+	case sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeWaiting):
+		switch waiting {
 		case "disclosure":
 			return "waiting (its person has not acknowledged listeners:publish)"
 		case "device":
@@ -395,7 +443,7 @@ func urListenersBadgeText(badge *sidecar.DaemonListenersBadge) string {
 		}
 		return "waiting (no list yet)"
 	}
-	return words(badge.Kind)
+	return strings.ReplaceAll(badge, "_", " ")
 }
 
 // A list's age as a person reads it.

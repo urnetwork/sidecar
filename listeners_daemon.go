@@ -20,10 +20,11 @@
 //	          ur's confirmation and refused to a caller with a harness process among its ancestors (§26.6)
 //	app       listeners.view answers §26.8's List answer and listeners.prompt listeners:publish's request at a moment,
 //	          each as the root's listeners_app.go builds it for a local Sidecar, so a desktop app's remote backend reads
-//	          what a phone's local one does (LSTN-M13-14); listeners.watch is a long poll of that answer by its cursor, the
-//	          digest of its JSON, over a view of the network's lists the daemon holds open while any caller polls, as an
-//	          app's local listener holds one: a change the view is told answers at once, and the answer is read again
-//	          at DaemonWatchWait's end, so a change by time alone reaches the caller too
+//	          what a phone's local one does, and `ur listeners` prints that answer too, as every surface shows it
+//	          (D-LSTN-14; LSTN-M13-14), listeners.list's own shape no longer its; listeners.watch is a long poll of that
+//	          answer by its cursor, the digest of its JSON, over a view of the network's lists the daemon holds open
+//	          while any caller polls, as an app's local listener holds one: a change the view is told answers at once,
+//	          and the answer is read again at DaemonWatchWait's end, so a change by time alone reaches the caller too
 //	enclave   on an enclave's daemon the bind takes its agents' container, whose sockets its own view lists for its
 //	          sponsor, and its SSH server (listeners_enclave.go); listeners.map, a Confirm method, runs "map it" on an
 //	          enclave over the sponsor's root session (DaemonListenersArgs.RootSession), refused where none is
