@@ -252,7 +252,12 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 					// publish itself is the gate's to approve, whoever sends it (I-8)
 					Origin: daemonTlsOrigin(call),
 				}
-				result, err := tlsPublishSignIn(ctx, signIn(call), call.Sidecar.PublishTls, settings)
+				// a Sidecar that runs no tls component answers that first, saving no rule, whatever the call asks
+				publish, err := call.Sidecar.tlsSignInPublish()
+				if err != nil {
+					return nil, err
+				}
+				result, err := tlsPublishSignIn(ctx, signIn(call), publish, settings)
 				if err != nil {
 					return nil, err
 				}

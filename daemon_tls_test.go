@@ -48,8 +48,15 @@ func TestDaemonTlsMethodsOnASidecarWithNoTlsComponent(t *testing.T) {
 	call := func(params string) *DaemonCall {
 		return &DaemonCall{Params: json.RawMessage(params), Sidecar: sidecar}
 	}
-	if _, err := daemonTlsMethod(t, DaemonMethodTlsPublish).Handler(t.Context(), call(`{"host":"blog","target":"8080"}`)); !errors.Is(err, ErrTlsComponentAbsent) {
-		t.Errorf("publish: %v", err)
+	// the component's absence answers first, before the host's checks or any rule, whatever the call asks
+	for _, params := range []string{
+		`{"host":"blog","target":"8080"}`,
+		`{"host":"mta-sts","target":"8080"}`,
+		`{"host":"blog","target":"8080","sign_in":true,"routes":[{"prefix":"/api","mode":"public"}]}`,
+	} {
+		if _, err := daemonTlsMethod(t, DaemonMethodTlsPublish).Handler(t.Context(), call(params)); !errors.Is(err, ErrTlsComponentAbsent) {
+			t.Errorf("publish %s: %v", params, err)
+		}
 	}
 	if _, err := daemonTlsMethod(t, DaemonMethodTlsUnpublish).Handler(t.Context(), call(`{"host":"blog"}`)); !errors.Is(err, ErrTlsComponentAbsent) {
 		t.Errorf("unpublish: %v", err)

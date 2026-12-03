@@ -448,8 +448,9 @@ func TestTlsPublishSignInRefusesRulesWhereTheyMeanNothing(t *testing.T) {
 	}
 }
 
-// A running Sidecar's sign-in wiring with no verified config: no names to read, no config writer, and a confirmed
-// write that has no state to plan on is refused, not answered as a non-writer.
+// A running Sidecar's sign-in wiring with no verified config and no tls component: no names to read, no config writer,
+// a confirmed write that has no state to plan on refused, not answered as a non-writer, and a publish refused as a
+// plain one is, the tls component's absence first, whatever it asks, before any rule is saved.
 func TestTlsPublishRulesOnASidecarWithNoConfig(t *testing.T) {
 	sidecar := newTestSidecar(t)
 	if _, err := sidecar.TlsSignInState(); !errors.Is(err, ErrTlsPublishUnavailable) {
@@ -461,10 +462,13 @@ func TestTlsPublishRulesOnASidecarWithNoConfig(t *testing.T) {
 	if _, err := sidecar.SetTlsRoutes(t.Context(), "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed); !errors.Is(err, ErrAgentPlanNoState) {
 		t.Errorf("routes: %v", err)
 	}
-	if _, err := sidecar.PublishTlsSignIn(t.Context(), &TlsSignInPublishSettings{
-		Publish: &TlsPublishSettings{Host: "blog", Target: "8080", SignIn: true}, Routes: testTlsSignInRoutes, Origin: SidecarActConfirmed,
-	}); !errors.Is(err, ErrAgentPlanNoState) {
-		t.Errorf("a publish with routes: %v", err)
+	for _, settings := range []*TlsSignInPublishSettings{
+		{Publish: &TlsPublishSettings{Host: "blog", Target: "8080", SignIn: true}, Routes: testTlsSignInRoutes, Origin: SidecarActConfirmed},
+		{Publish: &TlsPublishSettings{Host: "mta-sts", Target: "8080"}},
+	} {
+		if _, err := sidecar.PublishTlsSignIn(t.Context(), settings); !errors.Is(err, ErrTlsComponentAbsent) {
+			t.Errorf("a publish of %s: %v", settings.Publish.Host, err)
+		}
 	}
 }
 

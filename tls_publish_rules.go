@@ -541,5 +541,18 @@ func (self *Sidecar) SetTlsInvites(ctx context.Context, name string, invites []s
 // Publishes as PublishTls does, writing the routes and invites the settings name first, on the person's confirmation
 // (the file header's publish row). The approval the publish waits on is the result's ApprovalId, not an error.
 func (self *Sidecar) PublishTlsSignIn(ctx context.Context, settings *TlsSignInPublishSettings) (*TlsSignInPublishResult, error) {
-	return tlsPublishSignIn(ctx, &sidecarTlsSignInBackend{sidecar: self}, self.PublishTls, settings)
+	publish, err := self.tlsSignInPublish()
+	if err != nil {
+		return nil, err
+	}
+	return tlsPublishSignIn(ctx, &sidecarTlsSignInBackend{sidecar: self}, publish, settings)
+}
+
+// The publish a sign-in publish runs: PublishTls, or ErrTlsComponentAbsent at once on a Sidecar that runs no tls
+// component, so such a publish saves no rule and is refused as a plain one is, whatever it asks.
+func (self *Sidecar) tlsSignInPublish() (func(context.Context, *TlsPublishSettings) (*TlsPublishResult, error), error) {
+	if _, err := self.tlsPublisher(); err != nil {
+		return nil, err
+	}
+	return self.PublishTls, nil
 }
