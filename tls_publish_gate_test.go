@@ -427,3 +427,45 @@ func TestTlsPublishStandingWithNoRequestsRulePasses(t *testing.T) {
 		t.Errorf("the refused publish filed %d requests, posted %d statements, listened %d times", world.approvals.filedCount(), world.api.postCount(), len(backend.serves()))
 	}
 }
+
+// A sign-in publish at the real gate (owner decisions 811, 812; QD-1506, QD-1510): an invited endpoint where visitors
+// pay, which a member's own approval decides as it decides members, files a version-6 action through the production
+// grant filer; the member's decision spends it into one GrantActivate whose fold the engine reads back as the name's
+// grant, invited and visitors paying, and the listen behind it runs on that grant.
+func TestTlsPublishSignInAtTheRealGate(t *testing.T) {
+	world, publisher, backend, _, target := newTlsPublishGateTest(t)
+	world.publishRequests("blog")
+	settings := &TlsPublishSettings{Host: "blog", Target: target, Audience: TlsPublishAudienceInvited, VisitorPays: TlsPublishVisitorPaysRequired}
+	_, err := publisher.publish(t.Context(), settings)
+	request := world.pendingRequest(err)
+	action := request.Action.Action
+	if action.GetVersion() != canonicalActionVersionTlsSignIn || action.GetAudience() != uint32(protocol.AclAudience_ACL_AUDIENCE_INVITED) ||
+		action.GetVisitorPays() != uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED) || action.GetOpenRoutes() {
+		t.Fatalf("the request's action: %+v", action)
+	}
+	settings.Decision = world.decision(request)
+	result, err := publisher.publish(t.Context(), settings)
+	if err != nil {
+		t.Fatalf("the approved publish: %v (the log's last verdict %+v)", err, world.net.verdicts[world.net.n])
+	}
+	if result.Audience != TlsPublishAudienceInvited || result.VisitorPays != TlsPublishVisitorPaysRequired || result.OpenRoutes {
+		t.Errorf("the result %+v", result)
+	}
+	if types := world.api.postedTypes(t); !slices.Equal(types, []bridge.SignedType{bridge.SignedType_SIGNED_GRANT_ACTIVATE}) {
+		t.Errorf("the publish posted %v", types)
+	}
+	if serves := backend.serves(); len(serves) != 1 || serves[0].err != nil || !serves[0].engineHad {
+		t.Fatalf("the listen behind the publish: %+v", serves)
+	}
+	// the engine reads the folded grant back as the name's: invited, visitors paying, every route required
+	state := world.engine.State()
+	if state == nil {
+		t.Fatal("the engine holds no state")
+	}
+	names := state.PublishedNames(world.clock.Now())
+	index := slices.IndexFunc(names, func(name *AclPublishedName) bool { return name.Host == "blog" && name.Port == 443 })
+	if index < 0 || !names[index].Agreed || names[index].Audience != protocol.AclAudience_ACL_AUDIENCE_INVITED ||
+		names[index].VisitorPays != protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED || names[index].OpenRoutes {
+		t.Errorf("the engine's published names %+v", names)
+	}
+}
