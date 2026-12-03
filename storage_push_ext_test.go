@@ -1,0 +1,356 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// StorageHintRouter (§11.13.1's hints row, D-PROTO-24): a client's table as pushservice's hint script keeps it, a
+// version never lowered and a clock topic raised past it; a stream's reset from the table in parts under one epoch,
+// then each hint with a seq one past the last; HintSidecars through each sidecar's newest stream; a stream that falls
+// behind reset; streams for admitted peers alone; and the hints the format refuses.
+
+package sidecar_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// An admitted peer of the store, as the stream server classifies it.
+func storageTestAdmittedPeer(networkId sidecar.Id) *sidecar.StoragePeer {
+	return &sidecar.StoragePeer{
+		NetworkId: networkId,
+		ClientId:  sidecar.NewId(),
+		SidecarId: sidecar.NewId(),
+		Class:     sidecar.StoragePeerAdmitted,
+	}
+}
+
+// The next frame, failing the test when none is queued.
+func storageTestNextFrame(t *testing.T, stream *sidecar.StorageHintStream) *sidecar.StorageHintFrame {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	frame, err := stream.Next(ctx)
+	if err != nil {
+		t.Fatalf("no frame queued: %v", err)
+	}
+	return frame
+}
+
+// Whether the stream holds nothing more: Next on a done ctx answers that ctx's error.
+func storageTestNoFrame(t *testing.T, stream *sidecar.StorageHintStream) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if frame, err := stream.Next(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a frame %+v, %v where none is queued", frame, err)
+	}
+}
+
+// One hint, as an engine gives it.
+func storageTestHint(topic string, version uint64, body string) *sidecar.ClientHint {
+	return &sidecar.ClientHint{Topic: topic, Version: version, Kind: 7, Body: []byte(body)}
+}
+
+func TestStoragePushFansHintsOutToTheClientsStreams(t *testing.T) {
+	networkId := sidecar.NewId()
+	router := sidecar.NewStorageHintRouter(nil)
+	peer := storageTestAdmittedPeer(networkId)
+	stream, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := storageTestNextFrame(t, stream).Reset
+	if reset == nil || !reset.GetComplete() || len(reset.GetVersions()) != 0 {
+		t.Fatalf("the first frame %+v, want an empty complete reset", reset)
+	}
+	repoTopic := sidecar.PushTopicEvs(sidecar.NewId())
+	other := storageTestAdmittedPeer(networkId)
+	if err := router.Hint(context.Background(), []connect.Id{connect.Id(other.ClientId)}, storageTestHint(repoTopic, 3, "other")); err != nil {
+		t.Fatal(err)
+	}
+	storageTestNoFrame(t, stream)
+	if err := router.Hint(context.Background(), []connect.Id{connect.Id(peer.ClientId), connect.Id(other.ClientId)}, storageTestHint(repoTopic, 5, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	hint := storageTestNextFrame(t, stream).Hint
+	if hint == nil || hint.GetSeq() != 1 || hint.GetTopic() != repoTopic || hint.GetVersion() != 5 || hint.GetKind() != 7 || string(hint.GetHint()) != "mine" {
+		t.Fatalf("the hint %+v", hint)
+	}
+	storageTestNoFrame(t, stream)
+	if stats := router.Stats(); stats.HintCount != 3 {
+		t.Fatalf("stats %+v", stats)
+	}
+}
+
+func TestStoragePushResetsCarryTheTableInParts(t *testing.T) {
+	networkId := sidecar.NewId()
+	router := sidecar.NewStorageHintRouter(nil)
+	peer := storageTestAdmittedPeer(networkId)
+	topics := []string{}
+	for i := 0; i < 100; i += 1 {
+		topic := sidecar.PushTopicEvs(sidecar.NewId())
+		topics = append(topics, topic)
+		if err := router.Hint(context.Background(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(topic, uint64(i+1), "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a later hint of a topic raises its version in the table
+	if err := router.Hint(context.Background(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(topics[0], 1000, "")); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := map[string]uint64{}
+	names := []string{}
+	epoch := uint64(0)
+	for i, want := range []int{48, 48, 4} {
+		reset := storageTestNextFrame(t, stream).Reset
+		if reset == nil || len(reset.GetVersions()) != want || reset.GetComplete() != (i == 2) {
+			t.Fatalf("part %d: %d versions, complete %v", i, len(reset.GetVersions()), reset.GetComplete())
+		}
+		if i == 0 {
+			epoch = reset.GetEpoch()
+		} else if reset.GetEpoch() != epoch {
+			t.Fatalf("part %d's epoch %d, the run's %d", i, reset.GetEpoch(), epoch)
+		}
+		for _, version := range reset.GetVersions() {
+			versions[version.GetTopic()] = version.GetVersion()
+			names = append(names, version.GetTopic())
+		}
+	}
+	if !slices.IsSorted(names) || len(versions) != 100 {
+		t.Fatalf("%d topics, sorted %v", len(versions), slices.IsSorted(names))
+	}
+	for i, topic := range topics {
+		want := uint64(i + 1)
+		if i == 0 {
+			want = 1000
+		}
+		if versions[topic] != want {
+			t.Fatalf("%s at %d, want %d", topic, versions[topic], want)
+		}
+	}
+	storageTestNoFrame(t, stream)
+	// another stream of the client starts another run
+	second, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reset := storageTestNextFrame(t, second).Reset; reset == nil || reset.GetEpoch() == epoch {
+		t.Fatalf("a second stream's reset %+v", reset)
+	}
+}
+
+func TestStoragePushNeverLowersAVersion(t *testing.T) {
+	networkId := sidecar.NewId()
+	router := sidecar.NewStorageHintRouter(nil)
+	peer := storageTestAdmittedPeer(networkId)
+	stream, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageTestNextFrame(t, stream)
+	repoTopic := sidecar.PushTopicEvs(sidecar.NewId())
+	clientIds := []connect.Id{connect.Id(peer.ClientId)}
+	for _, step := range []struct {
+		hint *sidecar.ClientHint
+		want uint64
+	}{
+		{hint: storageTestHint(repoTopic, 10, ""), want: 10},
+		// a lower push sequence carries the stored one: never a fall
+		{hint: storageTestHint(repoTopic, 5, ""), want: 10},
+		{hint: storageTestHint(repoTopic, 11, ""), want: 11},
+		// the team log's position is durable: the same
+		{hint: storageTestHint(sidecar.PushTopicTeam, 7, ""), want: 7},
+		{hint: storageTestHint(sidecar.PushTopicTeam, 6, ""), want: 7},
+		// gkm's clock is raised one past the stored value, so a second writer's hint is never stale
+		{hint: storageTestHint(sidecar.PushTopicGkm, 100, ""), want: 100},
+		{hint: storageTestHint(sidecar.PushTopicGkm, 50, ""), want: 101},
+		{hint: storageTestHint(sidecar.PushTopicGkm, 101, ""), want: 102},
+	} {
+		if err := router.Hint(context.Background(), clientIds, step.hint); err != nil {
+			t.Fatal(err)
+		}
+		if hint := storageTestNextFrame(t, stream).Hint; hint.GetVersion() != step.want {
+			t.Fatalf("%s at %d went out at %d, want %d", step.hint.Topic, step.hint.Version, hint.GetVersion(), step.want)
+		}
+	}
+}
+
+func TestStoragePushNumbersEachStreamsHintsInOrder(t *testing.T) {
+	networkId := sidecar.NewId()
+	router := sidecar.NewStorageHintRouter(nil)
+	peer := storageTestAdmittedPeer(networkId)
+	first, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageTestNextFrame(t, first)
+	for i := 1; i <= 3; i += 1 {
+		if err := router.Hint(context.Background(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(sidecar.PushTopicMail, uint64(i), "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a stream opened later starts its own count after its reset
+	second, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageTestNextFrame(t, second)
+	if err := router.Hint(context.Background(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(sidecar.PushTopicMail, 4, "")); err != nil {
+		t.Fatal(err)
+	}
+	for i := uint64(1); i <= 4; i += 1 {
+		if hint := storageTestNextFrame(t, first).Hint; hint.GetSeq() != i || hint.GetVersion() != i {
+			t.Fatalf("the first stream's hint %d: %+v", i, hint)
+		}
+	}
+	if hint := storageTestNextFrame(t, second).Hint; hint.GetSeq() != 1 || hint.GetVersion() != 4 {
+		t.Fatalf("the second stream's first hint %+v", hint)
+	}
+}
+
+func TestStoragePushHintSidecarsReachEachSidecarsNewestClient(t *testing.T) {
+	networkId := sidecar.NewId()
+	router := sidecar.NewStorageHintRouter(nil)
+	peer := storageTestAdmittedPeer(networkId)
+	// a sidecar no stream named yet is lost, counted
+	if err := router.HintSidecars(context.Background(), []connect.Id{connect.Id(peer.SidecarId)}, storageTestHint(sidecar.PushTopicTeam, 1, "")); err != nil {
+		t.Fatal(err)
+	}
+	if stats := router.Stats(); stats.UnresolvedCount != 1 || stats.HintCount != 0 {
+		t.Fatalf("stats %+v", stats)
+	}
+	old, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageTestNextFrame(t, old)
+	// the sidecar comes back on a new client: its newest stream's
+	moved := *peer
+	moved.ClientId = sidecar.NewId()
+	current, err := router.OpenStream(&moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageTestNextFrame(t, current)
+	if err := router.HintSidecars(context.Background(), []connect.Id{connect.Id(peer.SidecarId)}, storageTestHint(sidecar.PushTopicTeam, 2, "")); err != nil {
+		t.Fatal(err)
+	}
+	if hint := storageTestNextFrame(t, current).Hint; hint.GetTopic() != sidecar.PushTopicTeam || hint.GetVersion() != 2 {
+		t.Fatalf("the sidecar's hint %+v", hint)
+	}
+	storageTestNoFrame(t, old)
+}
+
+func TestStoragePushResetsAStreamThatFallsBehind(t *testing.T) {
+	networkId := sidecar.NewId()
+	settings := sidecar.DefaultStorageHintRouterSettings()
+	settings.StreamQueueMaxCount = 3
+	router := sidecar.NewStorageHintRouter(settings)
+	peer := storageTestAdmittedPeer(networkId)
+	stream, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 4; i += 1 {
+		if err := router.Hint(context.Background(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(sidecar.PushTopicEvs(sidecar.NewId()), uint64(i), "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if frame, err := stream.Next(context.Background()); !errors.Is(err, sidecar.ErrStorageHintStreamReset) {
+		t.Fatalf("a stream past its queue: %+v, %v", frame, err)
+	}
+	if stats := router.Stats(); stats.ResetCount != 1 {
+		t.Fatalf("stats %+v", stats)
+	}
+	// the client's next stream starts from a reset holding all four
+	again, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reset := storageTestNextFrame(t, again).Reset; reset == nil || len(reset.GetVersions()) != 4 || !reset.GetComplete() {
+		t.Fatalf("the new stream's reset %+v", reset)
+	}
+}
+
+func TestStoragePushOpensStreamsForAdmittedPeersAlone(t *testing.T) {
+	networkId := sidecar.NewId()
+	router := sidecar.NewStorageHintRouter(nil)
+	for _, class := range []sidecar.StoragePeerClass{0, sidecar.StoragePeerUnadmitted, sidecar.StoragePeerMemberDevice, sidecar.StoragePeerPaired} {
+		peer := storageTestAdmittedPeer(networkId)
+		peer.Class = class
+		if _, err := router.OpenStream(peer); err == nil {
+			t.Fatalf("a %s peer got a hints stream", class)
+		}
+	}
+	if _, err := router.OpenStream(&sidecar.StoragePeer{NetworkId: networkId, Class: sidecar.StoragePeerAdmitted}); err == nil {
+		t.Fatal("a peer with no client got a hints stream")
+	}
+}
+
+func TestStoragePushRefusesHintsTheFormatRefuses(t *testing.T) {
+	router := sidecar.NewStorageHintRouter(nil)
+	clientIds := []connect.Id{connect.Id(sidecar.NewId())}
+	long := make([]byte, 257)
+	for _, hint := range []*sidecar.ClientHint{
+		nil,
+		{Topic: "not-a-topic", Version: 1},
+		{Topic: "evs:not-an-id", Version: 1},
+		{Topic: sidecar.PushTopicTeam, Version: 0},
+		{Topic: sidecar.PushTopicTeam, Version: 1, Body: long},
+	} {
+		if err := router.Hint(context.Background(), clientIds, hint); !errors.Is(err, sidecar.ErrStorageHintInvalid) {
+			t.Fatalf("%+v: %v", hint, err)
+		}
+		if err := router.HintSidecars(context.Background(), clientIds, hint); !errors.Is(err, sidecar.ErrStorageHintInvalid) {
+			t.Fatalf("by sidecar, %+v: %v", hint, err)
+		}
+	}
+	if err := router.Hint(context.Background(), clientIds, &sidecar.ClientHint{Topic: sidecar.PushTopicTeam, Version: 1, Body: long[:256]}); err != nil {
+		t.Fatalf("256 B: %v", err)
+	}
+}
+
+func TestStoragePushCloseEndsTheStream(t *testing.T) {
+	networkId := sidecar.NewId()
+	router := sidecar.NewStorageHintRouter(nil)
+	peer := storageTestAdmittedPeer(networkId)
+	stream, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageTestNextFrame(t, stream)
+	nexts := make(chan error, 1)
+	go func() {
+		_, err := stream.Next(context.Background())
+		nexts <- err
+	}()
+	stream.Close()
+	if err := storageTestReceive(t, nexts); !errors.Is(err, sidecar.ErrStorageHintStreamClosed) {
+		t.Fatalf("a waiting Next answered %v", err)
+	}
+	// a closed stream takes no more hints, and the router keeps the client's table
+	if err := router.Hint(context.Background(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(sidecar.PushTopicDns, 9, "")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Next(context.Background()); !errors.Is(err, sidecar.ErrStorageHintStreamClosed) {
+		t.Fatalf("Next after the close: %v", err)
+	}
+	again, err := router.OpenStream(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := storageTestNextFrame(t, again).Reset
+	if want := []*protocol.TopicVersion{{Topic: sidecar.PushTopicDns, Version: 9}}; reset == nil || fmt.Sprint(reset.GetVersions()) != fmt.Sprint(want) {
+		t.Fatalf("the table after a close: %+v", reset)
+	}
+}
