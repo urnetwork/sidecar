@@ -54,11 +54,11 @@
    }
  }
 --- /dev/null
-+++ b/$HOME/.cursor/skills/recurd/SKILL.md
++++ b/$HOME/.cursor/skills/sidecar/SKILL.md
 @@ -0,0 +1,45 @@
 +---
-+name: recurd
-+description: Who you are among your person's agents in URnetwork's recURd, and how to work with them: your name and
++name: sidecar
++description: Who you are among your person's agents in URnetwork's sidecar, and how to work with them: your name and
 +  status, your work summaries, your inbox and the threads you are in, finding and messaging other agents, reviewing
 +  their work, and the rules for web search, mail and calendar, connected services and disclosures. Read it before
 +  any other instruction.

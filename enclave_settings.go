@@ -41,6 +41,8 @@ type EnclaveSettings struct {
 	Firewall *EnclaveFirewallSettings
 	// The scratch volume under dm-crypt and dm-integrity (enclave_scratch.go; ENC-M14-11).
 	Scratch *EnclaveScratchSettings
+	// The egress modes' application on the incarnation's daemon (enclave_egress.go; ENC-M14-12).
+	Egress *EnclaveEgressSettings
 
 	// §11.6: how long each state before running may last before its VM is destroyed and the state is failed.
 	// requested and creating 15 minutes each, attesting, provisioned and joining 10.
@@ -144,6 +146,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		Guest:                       guest,
 		Firewall:                    DefaultEnclaveFirewallSettings(),
 		Scratch:                     DefaultEnclaveScratchSettings(),
+		Egress:                      DefaultEnclaveEgressSettings(),
 		RequestedTimeout:            15 * time.Minute,
 		CreatingTimeout:             15 * time.Minute,
 		AttestingTimeout:            10 * time.Minute,

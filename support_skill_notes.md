@@ -55,7 +55,7 @@ API and Appendix J's additions, with a fake in tests (`support_client_test.go`).
 | MCP's `support_send` (O, with `files`), `support_list` (R), `support_read` (R, tainting first) and `ur://support/urnetwork` | `mcp/tools_support.go`; §16.5's rows in `mcp/catalog.go`, listed unbuilt while the switch is off |
 | `ur support`, `show`, `send`, `watch`, `delete`, `settings`, `set`, `logs --sent`, `export` and `report` | `cli/cmd_support_conversation.go`, `cli/cmd_support.go`; `cli/UI.md`'s section |
 | The apps' `Support()`: Conversation, Send, Delete, Logs, Settings, SetSettings, AddListener, on the local core and, remotely, over ur daemon's support methods | `sdk/sidecar_support_conversation.go`; `sdk/sidecar_backend.go`'s `dialOwn` |
-| The skill's text | `skill/support/SKILL.md`, embedded by `support_skill.go` |
+| The skill's text | `skill/sidecar-support/SKILL.md`, embedded by `support_skill.go` |
 
 Readings:
 

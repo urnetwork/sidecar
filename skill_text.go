@@ -1,12 +1,12 @@
 //go:build !ios_extension && !sidecar_http
 
-// The recURd skill's text (DESIGN-COMPUTE §20.9, R-SKILL-1, R-CCTX-16; SKILL-M11-06): skill/recurd/SKILL.md in the Agent
-// Skills format, its front matter naming recurd and describing it, compiled in and versioned with ur. The Harness puts
-// SkillText first in every agent's system prompt, before the person's and the project's instructions (HARN's to
-// place), and ur install-harness installs a rendering beside the MCP entry for Claude Code, Codex and Cursor
-// (mcp/harness_install_skill.go).
+// The sidecar skill's text (DESIGN-COMPUTE §20.9, R-SKILL-1, R-CCTX-16; SKILL-M11-06): skill/sidecar/SKILL.md in the
+// Agent Skills format, its front matter naming sidecar, as its directory does, and describing it, compiled in and
+// versioned with ur. The Harness puts SkillText first in every agent's system prompt, before the person's and the
+// project's instructions (HARN's to place), and ur install installs a rendering beside the MCP entry for each harness
+// it sets up (mcp/harness_install_skill.go).
 //
-//	profiles  each section of the source follows a line <!-- recurd:profiles <profile>... -->, naming the profiles
+//	profiles  each section of the source follows a line <!-- sidecar:profiles <profile>... -->, naming the profiles
 //	          whose rendering holds it, until the next such line; the front matter is in every one. A rendering is the
 //	          front matter and its profile's sections, the marker lines dropped
 //	local     the local Harness: the managing lines, never the being-managed ones
@@ -34,11 +34,11 @@ import (
 	"strings"
 )
 
-//go:embed skill/recurd/SKILL.md
+//go:embed skill/sidecar/SKILL.md
 var skillTextSource string
 
-// The skill's name, as its front matter gives it.
-const SkillName = "recurd"
+// The skill's name, as its front matter and its directory give it.
+const SkillName = "sidecar"
 
 // Which agents a rendering of the skill is for (§20.9).
 type SkillProfile string
@@ -50,7 +50,7 @@ const (
 	SkillProfileEnclave SkillProfile = "enclave"
 	// An enclave agent a rule lets manage another enclave.
 	SkillProfileManaging SkillProfile = "managing"
-	// An external harness ur install-harness installs into.
+	// An external harness ur install sets up.
 	SkillProfileInstalled SkillProfile = "installed"
 	// An external harness installed in an enclave.
 	SkillProfileInstalledEnclave SkillProfile = "installed-enclave"
@@ -62,11 +62,11 @@ func SkillProfiles() []SkillProfile {
 }
 
 // A profile no rendering is made for.
-var ErrSkillProfileUnknown = errors.New("not a profile of the recurd skill")
+var ErrSkillProfileUnknown = errors.New("not a profile of the sidecar skill")
 
 // The line that opens a section and names its profiles.
 const (
-	skillProfileMarkerPrefix = "<!-- recurd:profiles "
+	skillProfileMarkerPrefix = "<!-- sidecar:profiles "
 	skillProfileMarkerSuffix = " -->"
 )
 
