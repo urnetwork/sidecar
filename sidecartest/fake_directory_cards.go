@@ -327,7 +327,7 @@ func fakeDirectoryStreamByteCount(versions []*sidecar.DirectoryStreamVersion) in
 	for _, version := range versions {
 		byteCount += fakeDirectoryStatementByteCount
 		for _, entry := range version.Version.Entries {
-			byteCount += int64(len(entry.Entry))
+			byteCount += entry.Entry.Size()
 		}
 		if version.Slot != nil {
 			for _, row := range version.Slot.Rows {

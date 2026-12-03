@@ -808,7 +808,7 @@ type RecordEntry struct {
 	Header        *bridge.Signed         `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
 	SealedBody    []byte                 `protobuf:"bytes,2,opt,name=sealed_body,json=sealedBody,proto3" json:"sealed_body,omitempty"`
 	KeySlotId     []byte                 `protobuf:"bytes,3,opt,name=key_slot_id,json=keySlotId,proto3" json:"key_slot_id,omitempty"` // with key_index, the body key's slot object and index (Erasure)
-	Version       uint32                 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`                       // 1
+	Version       uint32                 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`                       // 1; 2 and 3 seal an AgentSignedBody, writers emitting 3 (16.8's storage)
 	KeyIndex      uint32                 `protobuf:"varint,5,opt,name=key_index,json=keyIndex,proto3" json:"key_index,omitempty"`
 	BodyApart     bool                   `protobuf:"varint,6,opt,name=body_apart,json=bodyApart,proto3" json:"body_apart,omitempty"` // a session entry's (kinds 54, 55; DESIGN-COMPUTE §24.5): sealed_body
 	unknownFields protoimpl.UnknownFields
@@ -6054,7 +6054,7 @@ func (x *LedgerScopeBody) GetKinds() []uint32 {
 // RECORD.md section 10.1: the verifiable log's settings and checkpoints (M6).
 type LogSettingsBody struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Origin                string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`                                                              // ur.io/recurd/log/<log_id hex>: a name, never dialed
+	Origin                string                 `protobuf:"bytes,1,opt,name=origin,proto3" json:"origin,omitempty"`                                                              // ur.io/app/log/<log_id hex>: a name, never dialed
 	CheckpointerSidecarId []byte                 `protobuf:"bytes,2,opt,name=checkpointer_sidecar_id,json=checkpointerSidecarId,proto3" json:"checkpointer_sidecar_id,omitempty"` // a device with rw on the log: an admin's device or indexer
 	NotePublicKey         []byte                 `protobuf:"bytes,3,opt,name=note_public_key,json=notePublicKey,proto3" json:"note_public_key,omitempty"`                         // its Ed25519 log key, 32 B
 	IntervalSeconds       uint32                 `protobuf:"varint,4,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`                    // 3,600 by default; 300 to 86,400; 0 turns the log off

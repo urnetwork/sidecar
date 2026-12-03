@@ -88,11 +88,13 @@ func (self *FakeSmtpMailbox) OpCount(method string) int {
 	return self.opCounts["smtpmailbox."+method]
 }
 
+// A copy of file, its message a reader of its own over bytes of its own.
 func copySmtpOutboxFile(file *sidecar.SmtpOutboxFile) *sidecar.SmtpOutboxFile {
+	message, _ := file.MessageBytes()
 	return &sidecar.SmtpOutboxFile{
 		EffectKey: bytes.Clone(file.EffectKey),
 		Signed:    bytes.Clone(file.Signed),
-		Message:   bytes.Clone(file.Message),
+		Message:   bytes.NewReader(bytes.Clone(message)),
 	}
 }
 
@@ -104,7 +106,7 @@ func (self *FakeSmtpMailbox) PutOutbox(effectKey []byte, signed []byte, message 
 	if _, ok := self.outbox[string(effectKey)]; ok {
 		return false
 	}
-	self.outbox[string(effectKey)] = copySmtpOutboxFile(&sidecar.SmtpOutboxFile{EffectKey: effectKey, Signed: signed, Message: message})
+	self.outbox[string(effectKey)] = copySmtpOutboxFile(&sidecar.SmtpOutboxFile{EffectKey: effectKey, Signed: signed, Message: bytes.NewReader(message)})
 	return true
 }
 
@@ -161,7 +163,8 @@ func (self *FakeSmtpMailbox) WriteOutcomes(ctx context.Context, effectKey []byte
 				previous.Reset()
 			}
 		} else if file, ok := self.outbox[string(effectKey)]; ok {
-			if sendId, ok := sidecar.MailOutboxSendIdOf(file.Message); ok {
+			message, _ := file.MessageBytes()
+			if sendId, ok := sidecar.MailOutboxSendIdOf(message); ok {
 				previous.SendId = sendId.Bytes()
 			}
 		}

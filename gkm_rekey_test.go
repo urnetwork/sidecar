@@ -223,7 +223,7 @@ func (self *rekeyTest) chain(path string) (*EvsChainState, uint64) {
 	if err != nil {
 		self.t.Fatalf("%s: %v", path, err)
 	}
-	content.close()
+	content.Close()
 	return chain, verified.Entry.GetVersion()
 }
 

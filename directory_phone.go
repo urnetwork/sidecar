@@ -426,7 +426,7 @@ func directoryStreamByteCount(result *DirectoryStreamVersions) int64 {
 			continue
 		}
 		for _, entry := range version.Version.Entries {
-			byteCount += int64(len(entry.Entry))
+			byteCount += entry.Entry.Size()
 		}
 		if version.Slot != nil {
 			for _, row := range version.Slot.Rows {
@@ -533,38 +533,53 @@ func (self *DirectoryView) Fetch(ctx context.Context) (err error) {
 		if err != nil {
 			return err
 		}
-		if len(results) != len(batch) {
-			return fmt.Errorf("%w: incomplete directory stream read", ErrDirectoryCardsUnavailable)
-		}
-		for index, result := range results {
-			stream := batch[index]
-			if result == nil || result.WriterSidecarId != stream.writerId {
-				return fmt.Errorf("%w: the requested directory stream is missing", ErrDirectoryCardsUnavailable)
-			}
-			before := stream.pinVersion
-			if 0 < result.Behind {
-				for {
-					page, err := cards.ReadStreamLog(ctx, self.directoryId, stream.writerId, stream.pinVersion)
-					if err != nil {
-						return err
-					}
-					if page == nil || page.WriterSidecarId != stream.writerId {
-						return fmt.Errorf("%w: missing directory log page", ErrDirectoryCardsUnavailable)
-					}
-					held := stream.pinVersion
-					if err := self.keep(stream, page); err != nil {
-						return err
-					}
-					if !page.More || stream.pinVersion <= held || stream.headVersion <= stream.pinVersion {
-						break
-					}
+		err = func() error {
+			// each result's entries closed once the store keeps them
+			defer func() {
+				for _, result := range results {
+					result.Close()
 				}
-			} else if err := self.keep(stream, result); err != nil {
-				return err
+			}()
+			if len(results) != len(batch) {
+				return fmt.Errorf("%w: incomplete directory stream read", ErrDirectoryCardsUnavailable)
 			}
-			if stream.pinVersion <= before {
-				return fmt.Errorf("%w: directory stream did not advance", ErrDirectoryCardsUnavailable)
+			for index, result := range results {
+				stream := batch[index]
+				if result == nil || result.WriterSidecarId != stream.writerId {
+					return fmt.Errorf("%w: the requested directory stream is missing", ErrDirectoryCardsUnavailable)
+				}
+				before := stream.pinVersion
+				if 0 < result.Behind {
+					for {
+						page, err := cards.ReadStreamLog(ctx, self.directoryId, stream.writerId, stream.pinVersion)
+						if err != nil {
+							return err
+						}
+						if page == nil || page.WriterSidecarId != stream.writerId {
+							page.Close()
+							return fmt.Errorf("%w: missing directory log page", ErrDirectoryCardsUnavailable)
+						}
+						held := stream.pinVersion
+						err = self.keep(stream, page)
+						page.Close()
+						if err != nil {
+							return err
+						}
+						if !page.More || stream.pinVersion <= held || stream.headVersion <= stream.pinVersion {
+							break
+						}
+					}
+				} else if err := self.keep(stream, result); err != nil {
+					return err
+				}
+				if stream.pinVersion <= before {
+					return fmt.Errorf("%w: directory stream did not advance", ErrDirectoryCardsUnavailable)
+				}
 			}
+			return nil
+		}()
+		if err != nil {
+			return err
 		}
 		func() {
 			self.stateLock.Lock()

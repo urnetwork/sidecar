@@ -2,8 +2,9 @@
 // holds map parts and commits a PATH_EPOCH by 5e's rules (evs_plan_test.go): a writer that rotated maps a ref whose
 // epoch is due, from the listed index, its moves each path's tokens in the new epoch with its name sealed there and the
 // root first; a kill between parts resumes from the job record, uploading the rest byte-equal; a creation after the
-// map's source reaches the tail; a refused tail asks again; a batched due with two sources builds nothing; and a job
-// past MapMaxAge is abandoned and built again.
+// map's source reaches the tail; a refused tail asks again; a batched due with two sources builds nothing; a job past
+// MapMaxAge is abandoned and built again; and more runs than a merge reads merge in passes, each part and its request
+// the bytes a whole marshal gives (owner decision 815). evs_epoch_map_working_set_test.go holds the mapper's memory.
 
 package sidecar
 
@@ -11,7 +12,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -27,6 +31,13 @@ import (
 func newEvsTestMapperWriter(t *testing.T) *evsTestWriter {
 	t.Helper()
 	writer := newEvsTestWriter(t)
+	evsTestMapperRotate(t, writer)
+	return writer
+}
+
+// Gives writer's world newEvsTestMapperWriter's tree, generation and due.
+func evsTestMapperRotate(t *testing.T, writer *evsTestWriter) {
+	t.Helper()
 	writer.server.uploadMs = writer.test.clock.Now().UnixMilli()
 	for _, path := range []string{"a", "d/b", "d/c"} {
 		if _, err := writer.write(t, path, []byte("content of "+path)); err != nil {
@@ -42,7 +53,72 @@ func newEvsTestMapperWriter(t *testing.T) *evsTestWriter {
 		t.Fatal(err)
 	}
 	writer.world.due = &protocol.EvsPathEpoch{DueGeneration: 2, DueByMs: writer.test.clock.Now().Add(24 * time.Hour).UnixMilli()}
-	return writer
+}
+
+// An index of a ref's root and count files in it, each name nameByteCount long and drawn from its number, made as Walk
+// visits it and never held, so a test maps tens of thousands of paths without as many pushes: exact at head, with
+// nothing created after it.
+type evsTestMapIndex struct {
+	head          *EvsNameIndexHead
+	count         int
+	nameByteCount int
+}
+
+// An index of count files exact at the writer's ref's verified head.
+func newEvsTestMapIndex(t *testing.T, writer *evsTestWriter, count int, nameByteCount int) *evsTestMapIndex {
+	t.Helper()
+	head, err := writer.repo.readHeadAlone(context.Background(), writer.world.refId, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &evsTestMapIndex{
+		head:  &EvsNameIndexHead{Version: head.Version, Chain: head.Chain, PathEpoch: head.Head.GetPathEpoch()},
+		count: count, nameByteCount: nameByteCount,
+	}
+}
+
+func (self *evsTestMapIndex) Head(ctx context.Context) (*EvsNameIndexHead, error) {
+	return self.head, nil
+}
+
+// The root, then each file in number order.
+func (self *evsTestMapIndex) Walk(ctx context.Context, visit func(path *EvsIndexedPath) error) error {
+	if err := visit(&EvsIndexedPath{Kind: protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY}); err != nil {
+		return err
+	}
+	for i := range self.count {
+		name := fmt.Appendf(nil, "%08d", i)
+		name = append(name, bytes.Repeat([]byte("x"), max(0, self.nameByteCount-len(name)))...)
+		if err := visit(&EvsIndexedPath{Names: [][]byte{name}, Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (self *evsTestMapIndex) CreatedAfter(ctx context.Context, version uint64) ([]*EvsIndexedPath, error) {
+	return nil, nil
+}
+
+// Each part is the bytes proto.Marshal gives its Signed, whose body is those it gives the EvsPathMap: a part written
+// in pieces (owner decision 815) is the part a whole marshal wrote before.
+func evsTestMapPartsCanonical(t *testing.T, parts [][]byte) {
+	t.Helper()
+	marshal := proto.MarshalOptions{Deterministic: true}
+	for k, part := range parts {
+		signed, pathMap, err := ParseEvsPathMap(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := marshal.Marshal(pathMap)
+		if err != nil || !bytes.Equal(body, signed.GetBody()) {
+			t.Errorf("part %d's body is not its map's canonical bytes: %v", k+1, err)
+		}
+		whole, err := marshal.Marshal(signed)
+		if err != nil || !bytes.Equal(whole, part) {
+			t.Errorf("part %d is not its Signed's canonical bytes: %v", k+1, err)
+		}
+	}
 }
 
 // Opens every move of a committed map's parts in order.
@@ -70,6 +146,7 @@ func TestEvsMapperMapsAndCommits(t *testing.T) {
 	if writer.world.currentEpoch != 2 || len(writer.world.sourceEpochs) != 1 || len(writer.server.committedMap) != 1 {
 		t.Fatalf("epoch %d, sources %v, %d maps", writer.world.currentEpoch, writer.world.sourceEpochs, len(writer.server.committedMap))
 	}
+	evsTestMapPartsCanonical(t, writer.server.committedMap[0])
 	moves := evsTestMapMoves(t, writer.server.committedMap[0])
 	if len(moves) != 5 || len(moves[0].GetNewTokenPath()) != 0 || len(moves[0].GetSealedName()) != 0 {
 		t.Fatalf("%d moves, the first of %d components", len(moves), len(moves[0].GetNewTokenPath()))
@@ -229,6 +306,7 @@ func TestEvsMapperSortsOnDisk(t *testing.T) {
 	if len(writer.server.committedMap) != 1 || len(writer.server.committedMap[0]) < 3 {
 		t.Fatalf("%d maps, %d parts", len(writer.server.committedMap), len(writer.server.committedMap[0]))
 	}
+	evsTestMapPartsCanonical(t, writer.server.committedMap[0])
 	moves := evsTestMapMoves(t, writer.server.committedMap[0])
 	if len(moves) != 5 || len(moves[0].GetNewTokenPath()) != 0 {
 		t.Fatalf("%d moves", len(moves))
@@ -243,6 +321,77 @@ func TestEvsMapperSortsOnDisk(t *testing.T) {
 	entries, err := writer.test.client.args.Store.List(evsMapJobDirectory(writer.world.repoId, writer.world.refId))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("%d files left beside the job: %v", len(entries), err)
+	}
+}
+
+// A map of more runs than one merge reads (evsMapMergeRunCount) merges them in passes: sixty paths in runs of one or
+// two moves, every move present once, ascending by new token path within and across parts. Once built, the job's
+// directory holds its record and its parts, no run, and no part's moves are left spilled; each part's request is its
+// canonical bytes, streamed with its exact Content-Length as the protobuf type (owner decision 815).
+func TestEvsMapperMergesManyRunsInPasses(t *testing.T) {
+	writer := newEvsTestMapperWriter(t)
+	writer.test.client.settings.MapPartFillByteCount = 300
+	const pathCount = 60
+	unregister := writer.test.client.RegisterNameIndex(writer.world.repoId, writer.world.refId, newEvsTestMapIndex(t, writer, pathCount, 16))
+	defer unregister()
+	store := writer.test.client.args.Store
+	directory := evsMapJobDirectory(writer.world.repoId, writer.world.refId)
+	var built sync.Once
+	writer.server.onMapPart = func(part uint32) error {
+		built.Do(func() {
+			entries, err := store.List(directory)
+			if err != nil {
+				t.Errorf("listing the job: %v", err)
+			}
+			for _, entry := range entries {
+				if name := strings.TrimPrefix(entry.Name, directory); name != "job" && !strings.HasPrefix(name, "part/") {
+					t.Errorf("%s beside the built job", name)
+				}
+			}
+			if spilled, err := blobStoreOf(store).List(blobDirectory); err != nil || len(spilled) != 0 {
+				t.Errorf("%d spilled files once built: %v", len(spilled), err)
+			}
+		})
+		return nil
+	}
+	var requests atomic.Int32
+	server := writer.server
+	writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/path-epoch") {
+			requests.Add(1)
+			body, err := io.ReadAll(request.Body)
+			mapRequest := &protocol.EvsPathMapRequest{}
+			if err == nil {
+				err = proto.Unmarshal(body, mapRequest)
+			}
+			canonical, _ := proto.MarshalOptions{Deterministic: true}.Marshal(mapRequest)
+			if err != nil || !bytes.Equal(canonical, body) || request.ContentLength != int64(len(body)) ||
+				request.Header.Get("Content-Type") != evsHttpContentType {
+				t.Errorf("a part's request of %d bytes, Content-Length %d, type %q, canonical %t: %v", len(body),
+					request.ContentLength, request.Header.Get("Content-Type"), bytes.Equal(canonical, body), err)
+			}
+			request.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		server.ServeHTTP(response, request)
+	})})
+	if err := writer.repo.TickMapper(context.Background(), writer.world.refId); err != nil {
+		t.Fatalf("the tick: %v", err)
+	}
+	if len(writer.server.committedMap) != 1 || int(requests.Load()) != len(writer.server.committedMap[0]) {
+		t.Fatalf("%d maps, %d requests", len(writer.server.committedMap), requests.Load())
+	}
+	parts := writer.server.committedMap[0]
+	evsTestMapPartsCanonical(t, parts)
+	moves := evsTestMapMoves(t, parts)
+	if len(moves) != pathCount+1 || len(moves[0].GetNewTokenPath()) != 0 {
+		t.Fatalf("%d moves in %d parts", len(moves), len(parts))
+	}
+	for i := 1; i < len(moves); i += 1 {
+		previous, _ := ParseEvsChangedTokenPath(moves[i-1].GetNewTokenPath())
+		next, _ := ParseEvsChangedTokenPath(moves[i].GetNewTokenPath())
+		if 0 <= bytes.Compare(previous.Bytes(), next.Bytes()) {
+			t.Errorf("moves out of order at %d", i)
+		}
 	}
 }
 

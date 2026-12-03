@@ -245,7 +245,7 @@ func TestRecordFreezeBodiesAreCanonicalOnThisLeg(t *testing.T) {
 // with no slot fields.
 func TestRecordFreezeDepositBatchOnThisLeg(t *testing.T) {
 	vectors := testRecordFreezeLoad(t)
-	deposited, err := RecordDepositBatchParse(testRecordFreezeHex(t, vectors.DepositBatch), DefaultSidecarSettings().Record.DepositByteCount)
+	deposited, err := RecordDepositBatchParse(bytes.NewReader(testRecordFreezeHex(t, vectors.DepositBatch)), DefaultSidecarSettings().Record.DepositByteCount)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,19 +255,27 @@ func TestRecordFreezeDepositBatchOnThisLeg(t *testing.T) {
 	for index, entry := range deposited {
 		c := vectors.Entries[index]
 		random := testRecordFreezeHex(t, c.Random)
-		if !bytes.Equal(entry.Signed, testRecordFreezeHex(t, c.Signed)) || !bytes.Equal(entry.SealedBody, testRecordFreezeHex(t, c.SealedBody)) ||
+		entryBytes, err := RecordStreamBytes(entry.Entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealedBody, err := RecordStreamBytes(entry.SealedBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(entry.Signed, testRecordFreezeHex(t, c.Signed)) || !bytes.Equal(sealedBody, testRecordFreezeHex(t, c.SealedBody)) ||
 			!bytes.Equal(entry.Key, random[16:48]) || !bytes.Equal(entry.Salt, random[48:80]) {
 			t.Errorf("deposited entry %d is not the %s entry as sealed", index, c.Kind)
 		}
 		message := &protocol.RecordEntry{}
-		if err := proto.Unmarshal(entry.Entry, message); err != nil {
+		if err := proto.Unmarshal(entryBytes, message); err != nil {
 			t.Fatal(err)
 		}
 		if len(message.GetKeySlotId()) != 0 || message.GetKeyIndex() != 0 || message.GetVersion() != 1 {
 			t.Errorf("deposited entry %d names a slot", index)
 		}
 		// an ingester re-slots it to the stream's bytes, every other field as it came
-		reslotted, err := recordEntryReslot(entry.Entry, (*Id)(testRecordFreezeHex(t, vectors.SlotId)), c.KeyIndex)
+		reslotted, err := recordEntryReslot(entryBytes, (*Id)(testRecordFreezeHex(t, vectors.SlotId)), c.KeyIndex)
 		if err != nil {
 			t.Fatal(err)
 		}

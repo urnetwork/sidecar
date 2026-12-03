@@ -204,6 +204,10 @@ func ReadBridgeBlock(head *ConfigHead, state *ConfigState, previous *bridge.Brid
 		return previous, fmt.Errorf("%w: no head or state to read one at", ErrBridgeBlockRefused)
 	}
 	signed, message, err := head.signedRecord(ConfigHeadBridgeBlockPath, bridge.SignedType_SIGNED_BRIDGE_BLOCK)
+	if errors.Is(err, ErrConfigHeadUnavailable) {
+		// the record kept on disk did not read (owner decision 815): no judgment of it, so no block_refused
+		return previous, err
+	}
 	if err != nil {
 		return previous, fmt.Errorf("%w: %w", ErrBridgeBlockRefused, err)
 	}
@@ -230,7 +234,7 @@ func ReadBridgeBlock(head *ConfigHead, state *ConfigState, previous *bridge.Brid
 // the record the answered block came from: the head's for a block it takes, previousRecord for the previous block kept,
 // nil for none.
 func readBridgeBlockHeld(head *ConfigHead, state *ConfigState, previous *bridge.BridgeBlock, previousRecord []byte) (*bridge.BridgeBlock, []byte, error) {
-	if previous != nil && 0 < len(previousRecord) && head != nil && bytes.Equal(head.File(ConfigHeadBridgeBlockPath), previousRecord) {
+	if previous != nil && 0 < len(previousRecord) && head != nil && head.fileIs(ConfigHeadBridgeBlockPath, previousRecord) {
 		return previous, previousRecord, nil
 	}
 	block, err := ReadBridgeBlock(head, state, previous)
@@ -240,7 +244,11 @@ func readBridgeBlockHeld(head *ConfigHead, state *ConfigState, previous *bridge.
 	case err != nil || block == previous:
 		return block, previousRecord, err
 	}
-	return block, head.File(ConfigHeadBridgeBlockPath), nil
+	record, err := head.ReadFile(ConfigHeadBridgeBlockPath)
+	if err != nil {
+		return previous, previousRecord, err
+	}
+	return block, record, nil
 }
 
 // The SHA-256 of the BridgeBlock record a full reader holds once it reads a base's head at state, the state the base
@@ -249,29 +257,32 @@ func readBridgeBlockHeld(head *ConfigHead, state *ConfigState, previous *bridge.
 // as ReadBridgeBlock asks and that passes CheckBridgeBlock; held otherwise, since a head that drops the block or holds
 // one readers refuse leaves them the block they held (D-BRIDGE-16). Base 1 lands on S(0), which holds no row: its
 // record is held where the genesis owner's device signed it, the one device there, which base 1's rows admit as an
-// Owner's, so every reader of base 1 holds the block the bootstrap drew (§17.4's first block row). Never an error: a
-// block forks nothing.
-func configBridgeBlockRecordHeld(head *ConfigHead, state *ConfigState, held []byte) []byte {
+// Owner's, so every reader of base 1 holds the block the bootstrap drew (§17.4's first block row). A block forks
+// nothing, so the one error is ErrConfigHeadUnavailable, a record kept on disk that did not read (owner decision 815).
+func configBridgeBlockRecordHeld(head *ConfigHead, state *ConfigState, held []byte) ([]byte, error) {
 	recordSha256 := head.recordSha256(ConfigHeadBridgeBlockPath)
 	if recordSha256 == nil || configHeadRecordCarried(held, recordSha256) {
-		return bytes.Clone(held)
+		return bytes.Clone(held), nil
 	}
 	signed, message, err := head.signedRecord(ConfigHeadBridgeBlockPath, bridge.SignedType_SIGNED_BRIDGE_BLOCK)
+	if errors.Is(err, ErrConfigHeadUnavailable) {
+		return nil, err
+	}
 	if err != nil || signed == nil || CheckBridgeBlock(message.(*bridge.BridgeBlock)) != nil {
-		return bytes.Clone(held)
+		return bytes.Clone(held), nil
 	}
 	if state.base == nil && state.genesis != nil {
 		purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_BRIDGE_BLOCK)
 		if !bytes.Equal(signed.GetSignerId(), state.genesis.GetOwnerSidecarId()) || len(signed.GetKeyId()) != 0 ||
 			bridge.VerifySigned(signed, purpose, bridge.SignedType_SIGNED_BRIDGE_BLOCK, bridge.SignedKeyAlgEd25519, state.genesis.GetOwnerIdentityPublicKey()) != nil {
-			return bytes.Clone(held)
+			return bytes.Clone(held), nil
 		}
-		return recordSha256
+		return recordSha256, nil
 	}
 	if configHeadRecordSignedByAdmin(state, signed, bridge.SignedType_SIGNED_BRIDGE_BLOCK) != nil {
-		return bytes.Clone(held)
+		return bytes.Clone(held), nil
 	}
-	return recordSha256
+	return recordSha256, nil
 }
 
 // The block readers of state's newest base hold from head, the head that base names, for a reader holding no block of
@@ -284,6 +295,9 @@ func readBridgeBlockInForce(head *ConfigHead, state *ConfigState) (*bridge.Bridg
 		return ReadBridgeBlock(head, state, nil)
 	}
 	_, message, err := head.signedRecord(ConfigHeadBridgeBlockPath, bridge.SignedType_SIGNED_BRIDGE_BLOCK)
+	if errors.Is(err, ErrConfigHeadUnavailable) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeBlockRefused, err)
 	}

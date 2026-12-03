@@ -148,11 +148,15 @@ func TestEvsDropLineageListsEveryVersion(t *testing.T) {
 	if len(lineage.DropPath.GetLineage()) != 1 || !bytes.Equal(bytes.Join(lineage.DropPath.GetLineage()[0].GetTokenPath(), nil), writer.world.tokens("notes/plan.md").Bytes()) {
 		t.Fatalf("the lineage's entries %v", lineage.DropPath.GetLineage())
 	}
-	if len(lineage.Listed) != len(want) {
-		t.Fatalf("listed %d, want %d", len(lineage.Listed), len(want))
+	listed, err := lineage.Listed.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != len(want) || lineage.Listed.Count() != len(want) {
+		t.Fatalf("listed %d, want %d", len(listed), len(want))
 	}
 	for i := range want {
-		if !bytes.Equal(lineage.Listed[i], want[i]) {
+		if !bytes.Equal(listed[i], want[i]) {
 			t.Fatalf("listed value %d differs", i)
 		}
 	}
@@ -317,11 +321,15 @@ func TestEvsDropLineageRepairsAnIgnoredNewestVersionFirst(t *testing.T) {
 		t.Fatalf("the newest version walked is not the repair's at %d", head)
 	}
 	want := server.expectPath(t, "src/main.go")
-	if len(lineage.Listed) != len(want) {
-		t.Fatalf("listed %d, the path's versions %d", len(lineage.Listed), len(want))
+	listed, err := lineage.Listed.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d, the path's versions %d", len(listed), len(want))
 	}
 	for i := range want {
-		if !bytes.Equal(lineage.Listed[i], want[i]) {
+		if !bytes.Equal(listed[i], want[i]) {
 			t.Fatalf("listed value %d is not the path's", i)
 		}
 	}

@@ -314,6 +314,10 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"evs_heap_probe_test.go time.After": {
+				since: "2026-12-02",
+				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
+			},
 			"sidecartest/localstack/stack_test.go time.Sleep": {
 				since: "2026-11-09",
 				why:   "redissuite on §22.4's local stack waits out a real Redis's own TTLs, whose clock no test can move",

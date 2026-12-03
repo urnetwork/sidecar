@@ -14,9 +14,9 @@
 //	         at evs); a head that moved since the dry run, or whose version is not the one through_version follows
 //	         (ErrEvsDropStale)
 //
-// The head's plaintext is read whole into the client's spill, which goes to the sealed store past its memory bound,
-// so a large head is streamed, never held. Each write is held to the version its content came from (IfBaseVersion),
-// so a write that landed meanwhile fails the push.
+// The head's plaintext is read whole into a blob (blob.go), the drop's heads sharing one budget past which they go to
+// the sealed store, so a large head is streamed, never held. Each write is held to the version its content came from
+// (IfBaseVersion), so a write that landed meanwhile fails the push.
 //
 // On every leg but ios_extension.
 
@@ -35,10 +35,12 @@ var ErrEvsDropVersionless = errors.New("evs: a drop of a versionless file: turn 
 
 // The kept heads of lineages' written boundaries, and what closes their content.
 func (self *EvsRepo) dropKeptWrites(ctx context.Context, refName []byte, lineages []*EvsDropLineage) ([]*EvsPathWrite, func(), error) {
-	spills := []*evsSpill{}
+	// the heads' contents, in one budget
+	budget := self.client.newBlobBudget()
+	contents := []*Blob{}
 	closeAll := func() {
-		for _, spill := range spills {
-			spill.close()
+		for _, content := range contents {
+			content.Close()
 		}
 	}
 	writes := []*EvsPathWrite{}
@@ -59,22 +61,26 @@ func (self *EvsRepo) dropKeptWrites(ctx context.Context, refName []byte, lineage
 			closeAll()
 			return nil, nil, fmt.Errorf("%w: a kept version that is not the head's next", ErrEvsDropStale)
 		}
-		spill := newEvsSpill(self.client.args.Store, self.client.settings.DeltaBaseMemoryByteCount)
-		spills = append(spills, spill)
-		info, err := self.ReadHead(ctx, &EvsReadArgs{RefName: refName, Path: lineage.Path, Fresh: true}, spill)
+		var info *EvsFileInfo
+		content, err := writeBlob(self.client.args.Store, budget, func(writer *BlobWriter) error {
+			var err error
+			info, err = self.ReadHead(ctx, &EvsReadArgs{RefName: refName, Path: lineage.Path, Fresh: true}, writer)
+			return err
+		})
 		if err != nil {
 			closeAll()
 			return nil, nil, err
 		}
+		contents = append(contents, content)
 		if info.Version != newest.Version {
 			closeAll()
 			return nil, nil, fmt.Errorf("%w: the head is at version %d, the dry run's at %d", ErrEvsDropStale, info.Version, newest.Version)
 		}
 		base := newest.Version
 		writes = append(writes, &EvsPathWrite{
-			Path: lineage.Path, Content: spill, Mode: info.Mode, IfBaseVersion: &base,
+			Path: lineage.Path, Content: content, Mode: info.Mode, IfBaseVersion: &base,
 			// one fresh checkpoint up to 8 MiB; above it the chunk set cited as it stands
-			ForceCheckpoint: !EvsChunked(uint64(spill.Size())),
+			ForceCheckpoint: !EvsChunked(uint64(content.Size())),
 			Versioning:      uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT),
 		})
 	}

@@ -56,12 +56,19 @@ import (
 // The identity key's purpose over an AgentCert (QD-159).
 const AgentCertPurpose = "agent-cert"
 
-// RECORD.md 5.3's version-2 entry body: the subkey signs log_id || entry_id || body under this purpose.
+// RECORD.md 5.3's version-2 entry body: the subkey signs log_id || entry_id || body under this purpose. Read, never
+// written: a writer seals version 3.
 const AgentProvenancePurposeRecord = "record-agent"
 
+// RECORD.md 5.3's version-3 entry body (D-RECORD-17; owner decision 815): the subkey signs log_id || entry_id ||
+// SHA-256(body) under this purpose, so a body streams through its hash. A tag apart from version 2's, since no one
+// signs RecordEntry.version: only the tags keep a version-3 signature from verifying as a version-2 one over a 32-byte
+// body, and the reverse.
+const AgentProvenancePurposeRecordHash = "record-agent-hash"
+
 // The provenance purposes a subkey signs, and nothing else: each names sealed bytes its format defines, a record
-// entry's and §11.6's push metadata's (evs_provenance.go, EVS1-M6-02).
-var agentProvenancePurposes = []string{AgentProvenancePurposeRecord, AgentProvenancePurposeEvsAgent}
+// entry's at either version and §11.6's push metadata's (evs_provenance.go, EVS1-M6-02).
+var agentProvenancePurposes = []string{AgentProvenancePurposeRecord, AgentProvenancePurposeRecordHash, AgentProvenancePurposeEvsAgent}
 
 // What every provenance signature's bytes begin with, as §6.9's signed bytes do.
 const agentProvenanceSignedPrefix = "urnetwork-sidecar-v1/"

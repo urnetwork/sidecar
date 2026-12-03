@@ -27,3 +27,13 @@ Stage: v1 (Team, from M9)
 - **Dark in code:** Built in the same run on the `sidecar` branches.
 - **Held:** Nothing.
 - **To bring back:** Nothing to bring back: it ships with M9's gate and M6's custom domains (§23.6).
+
+### smtp-community-sealed-reports: Sealed report copies for Community networks
+Stage: Later
+- **Deferred:** Sealing a Community network's attributed reports to its network mail key, as §14.8 does for Pro and Team (§14.8, §14.16).
+- **Why:** For a Community network, gkm holds none of its deliveries and api none of its log or rows (owner decision 816). So the intake can neither find the key nor check `holders_shrunk_at`.
+- **Launch instead:** A Community network's reports keep their fields only, and `GET /smtp/reports` returns no sealed copy.
+- **Lost:** A Community network cannot read the raw ARF headers or the aggregate XML of its reports.
+- **Dark in code:** Nothing is built.
+- **Held:** Nothing: no task or track waits on it.
+- **To bring back:** A key the intake can trust without the log, such as one that the sidecar in the receiver row posts, and the owner's acceptance of that trust.

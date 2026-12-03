@@ -88,7 +88,12 @@ func caseSmtpMailboxOutboxReadsBack(ctx context.Context, mailbox sidecar.SmtpMai
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(file.EffectKey, effectKey) || !bytes.Equal(file.Signed, signed) || !bytes.Equal(file.Message, message) {
+	defer file.Close()
+	read, err := file.MessageBytes()
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(file.EffectKey, effectKey) || !bytes.Equal(file.Signed, signed) || !bytes.Equal(read, message) {
 		return fmt.Errorf("read back %+v", file)
 	}
 	return nil

@@ -45,7 +45,7 @@ func TestRecordIngestJudgesARemovedDepositorByWhenItsRightEnded(t *testing.T) {
 		AuthPin:            admittedPin,
 	}
 	batch := &protocol.RecordDepositBatch{Entries: []*protocol.RecordDeposit{late.Deposit()}}
-	deposit.Batch = testRecordMarshal(t, batch)
+	deposit.Batch = sidecar.BlobOf(testRecordMarshal(t, batch))
 	if _, err := world.streams.For(depositor.sidecarId).Deposit(t.Context(), world.vaultId, deposit); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestRecordIngestTakesAnEntryPastTheBatchBoundAlone(t *testing.T) {
 	if err := depositorRecord.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if deposits := world.waitingDeposits(ingester, depositor.sidecarId); len(deposits) != 2 || len(deposits[0].Batch) < 8*1024*1024 {
+	if deposits := world.waitingDeposits(ingester, depositor.sidecarId); len(deposits) != 2 || deposits[0].Batch.Size() < 8*1024*1024 {
 		t.Fatalf("%d deposits", len(deposits))
 	}
 	record := ingester.open()

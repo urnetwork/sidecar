@@ -9,10 +9,12 @@
 //	3 header     VerifySigned(record-entry) under a key in keys; log_id equals the packet's
 //	4 body       where opened, body_commitment recomputes
 //	  message    an opened body is read as its Opening's version says, an absent one reading 1 (QD-864): the kind's
-//	             message at 1; at 2 an AgentSignedBody holding it, whose agent signature is checked under the
-//	             writer's key in keys and reported verified or agent_asserted, a failed one failing the entry; a
+//	             message at 1; at 2 and 3 an AgentSignedBody holding it, whose agent signature is checked as its
+//	             version says, over the body at 2 and its SHA-256 at 3, each under its own tag (D-RECORD-17), under
+//	             the writer's key in keys and reported verified or agent_asserted, a failed one failing the entry; a
 //	             later version is kept on its commitment alone and shown generically. The version is the opener's
-//	             word, so a wrong one fails here or at step 6 and nothing is read by how bytes happen to parse
+//	             word, so a wrong one fails here or at step 6, 3 stated as 2 or 2 as 3 among them, and nothing is
+//	             read by how bytes happen to parse
 //	5 content    each content Opening's own header verifies, its entry_id and body_commitment equal a ContentRef's,
 //	             and its body reads as its version says
 //	6 approval   approval: its request parses. approval_decision: VerifySigned(approval, SIGNED_APPROVAL_DECISION)
@@ -71,7 +73,7 @@ type RecordVerifyArgs struct {
 	Quorum int
 	// --ssh-key was given: refused, since nothing here checks an sshsig.
 	SshKeys bool
-	// The certificate bounds a version-2 entry's agent signature is held to: nil for the defaults, the format's.
+	// The certificate bounds an agent-signed entry's agent signature is held to: nil for the defaults, the format's.
 	AgentSubkeys *SidecarAgentSubkeySettings
 }
 
@@ -113,7 +115,8 @@ type RecordVerifyEntry struct {
 	Version uint32
 	// A version this build does not read: the body stands on its commitment alone and nothing in it was checked.
 	BodyGeneric bool
-	// What a version-2 body's agent signature came to: verified or agent_asserted, or invalid beside its failure.
+	// What an agent-signed body's agent signature came to, at version 2 or 3: verified or agent_asserted, or invalid
+	// beside its failure.
 	// Empty for version 1, whose agent is the writer's word.
 	AgentProvenance RecordAgentProvenance
 	// How many content openings the entry carries.
@@ -195,7 +198,7 @@ type recordVerifyBody struct {
 }
 
 // Step 4 and the reading after it for one opening: the commitment, then the body as the opening's version says,
-// a version-2 entry's agent signature under the key keys states for the header's writer.
+// an agent-signed entry's agent signature, at version 2 or 3, under the key keys states for the header's writer.
 func recordVerifyOpeningBody(keys []*protocol.DisclosedKey, opening *protocol.Opening, settings *SidecarAgentSubkeySettings) *recordVerifyBody {
 	body := &recordVerifyBody{version: max(opening.GetVersion(), recordEntryVersion)}
 	opened, err := VerifyRecordOpening(opening)

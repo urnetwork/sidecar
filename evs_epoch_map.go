@@ -16,12 +16,16 @@
 //	build     on the index's head S, whose epoch state is the head's: per path ascending by new token path, its
 //	          token path in p_new = g*, its sources the current epoch's then each listed source at or above its born,
 //	          newest first, its name sealed in p_new; the root first, its paths empty and no sealed name. The moves
-//	          sort on disk: runs of MapPartFillByteCount sorted in memory and written to run/<n>, then merged, so the
-//	          mapper holds a run and a part, never the map (QD-641). Parts close at MapPartFillByteCount, each signed
-//	          (evs-path-epoch) and written to part/<k>, hashed into path_map_sha256; then the job record, durable
+//	          sort on disk (QD-641): runs of at most MapPartFillByteCount and the build's 1 MiB budget
+//	          (DeltaBaseMemoryByteCount) sorted in memory and written to run/<n>, then merged evsMapMergeRunCount at a
+//	          time, so the build holds one run or that many readers, never the map (R-EVS-14). Parts close at
+//	          MapPartFillByteCount, each one's moves going to disk in a Blob as the merge yields them; then each is read
+//	          whole once, the one hold, since Sign takes a body whole, signed (evs-path-epoch) and written to part/<k>
+//	          in pieces, hashed into path_map_sha256 as they go (owner decision 815); then the job record, durable
 //	          before the first upload
-//	upload    POST .../path-epoch per part not yet marked, MapUploadCount at once, a 200 marking it; MAP_SOURCE,
-//	          other bytes under the key, abandons
+//	upload    POST .../path-epoch per part not yet marked, MapUploadCount at once, each attempt's request streamed
+//	          from part/<k>, its length counted by a read through it first, never the part whole in memory (owner
+//	          decision 815), a 200 marking it; MAP_SOURCE, other bytes under the key, abandons
 //	commit    on the head b, read fresh, whose current epoch must still be the job's source epoch: the tail, a move
 //	          per path index.CreatedAfter(S) gives, removed ones included, its source the current epoch alone; the
 //	          PATH_EPOCH push at g*'s pin naming the map's source and hash, a git-mode ref's on its tip, under the
@@ -67,6 +71,7 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -287,27 +292,30 @@ func (self *EvsRepo) deleteMapJob(refId Id) error {
 	return nil
 }
 
-// A file of the sealed store, replaced durably.
-func (self *EvsRepo) writeStoreFile(name string, data []byte) error {
+// A file of the sealed store, replaced durably: its bytes the pieces, one after another.
+func (self *EvsRepo) writeStoreFile(name string, pieces ...[]byte) error {
 	writer, err := self.client.args.Store.Create(name)
 	if err != nil {
 		return err
 	}
 	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
-		return err
+	for _, piece := range pieces {
+		if _, err := writer.Write(piece); err != nil {
+			return err
+		}
 	}
 	return writer.Commit()
 }
 
-// A part's bytes as written to disk.
-func (self *EvsRepo) readMapPart(refId Id, k int) ([]byte, error) {
-	reader, err := self.client.args.Store.Open(evsMapJobDirectory(self.repoId, refId) + "part/" + strconv.Itoa(k))
+// The byte count of a part on disk, by a read through it that holds one of its sealed chunks at a time: the length
+// its upload states before it streams the part (uploadMapPart).
+func (self *EvsRepo) mapPartByteCount(name string) (int64, error) {
+	reader, err := self.client.args.Store.Open(name)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer reader.Close()
-	return io.ReadAll(reader)
+	return io.Copy(io.Discard, reader)
 }
 
 // One tick of the ref's mapper (see the file header's tick row): what the component runs on each verified head, hint
@@ -542,7 +550,12 @@ func (self *EvsRepo) buildMap(ctx context.Context, refId Id, head *EvsVerifiedHe
 	current := evsCurrentEpoch(source.PathEpoch)
 	sources := evsSourceEpochs(source.PathEpoch)
 	directory := evsMapJobDirectory(self.repoId, refId)
-	sorter := &evsMapSorter{repo: self, directory: directory, fillByteCount: self.client.settings.MapPartFillByteCount}
+	settings := self.client.settings
+	// a run holds no more than a part, nor than the build's budget (R-EVS-14)
+	sorter := &evsMapSorter{
+		repo: self, directory: directory,
+		runByteCount: int(max(0, min(int64(settings.MapPartFillByteCount), settings.DeltaBaseMemoryByteCount))),
+	}
 	defer sorter.removeRuns()
 	if err := index.Walk(ctx, func(path *EvsIndexedPath) error {
 		move, err := self.mapMove(ctx, keys, path, pNew, current, sources, false)
@@ -553,90 +566,31 @@ func (self *EvsRepo) buildMap(ctx context.Context, refId Id, head *EvsVerifiedHe
 	}); err != nil {
 		return nil, err
 	}
-	if err := sorter.flush(); err != nil {
+	if err := sorter.finish(); err != nil {
 		return nil, err
 	}
-	// the parts, a run of moves each closed at MapPartFillByteCount, signed and written in order as the merge yields
-	// them, so one part is held at a time
-	hasher := NewEvsPathMapHasher()
-	partCount := 0
-	partMoves := []*protocol.EvsPathMove{}
-	partBytes := 0
-	writePart := func(parts uint32) error {
-		partCount += 1
-		if DefaultEvsFormatSettings().PathMapMaxPartCount < partCount {
-			return fmt.Errorf("%w: a map past %d parts", ErrEvsWriteInvalid, DefaultEvsFormatSettings().PathMapMaxPartCount)
-		}
-		pathMap := &protocol.EvsPathMap{
-			RepoId: self.repoId.Bytes(), RefId: refId.Bytes(), PathEpoch: pNew, Part: uint32(partCount), Parts: parts,
-			Moves: partMoves, SourceVersion: source.Version, SourceChain: source.Chain[:],
-		}
-		body, err := proto.MarshalOptions{Deterministic: true}.Marshal(pathMap)
-		if err != nil {
-			return err
-		}
-		signed, err := self.client.args.Sign("evs-path-epoch", bridge.SignedType_SIGNED_EVS_PATH_MAP, body, nil)
-		if err != nil {
-			return err
-		}
-		signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
-		if err != nil {
-			return err
-		}
-		if err := self.writeStoreFile(directory+"part/"+strconv.Itoa(partCount), signedBytes); err != nil {
-			return err
-		}
-		hasher.Add(signedBytes)
-		partMoves, partBytes = []*protocol.EvsPathMove{}, 0
-		return nil
-	}
-	// a part names how many parts the map has, so the merge runs twice: once counting the parts, once writing them
-	countParts := func() (int, error) {
-		count, bytesInPart, movesInPart := 0, 0, 0
-		err := sorter.merge(ctx, func(move *protocol.EvsPathMove, size int) error {
-			if 0 < movesInPart && self.client.settings.MapPartFillByteCount < bytesInPart+size {
-				count, bytesInPart, movesInPart = count+1, 0, 0
-			}
-			bytesInPart += size
-			movesInPart += 1
-			return nil
-		})
-		if 0 < movesInPart {
-			count += 1
-		}
-		return count, err
-	}
-	parts, err := countParts()
+	// a part names how many parts the map has, so each is signed once the merge has closed them all
+	parts, err := self.mapPartMoves(ctx, sorter)
 	if err != nil {
 		return nil, err
 	}
-	if DefaultEvsFormatSettings().PathMapMaxPartCount < parts {
-		return nil, fmt.Errorf("%w: a map of %d parts", ErrEvsWriteInvalid, parts)
-	}
-	if err := sorter.merge(ctx, func(move *protocol.EvsPathMove, size int) error {
-		if 0 < len(partMoves) && self.client.settings.MapPartFillByteCount < partBytes+size {
-			if err := writePart(uint32(parts)); err != nil {
-				return err
-			}
+	defer func() {
+		for _, moves := range parts {
+			moves.Close()
 		}
-		partMoves = append(partMoves, move)
-		partBytes += size
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if 0 < len(partMoves) {
-		if err := writePart(uint32(parts)); err != nil {
+	}()
+	// the runs are spent: their disk goes before the parts take theirs
+	sorter.removeRuns()
+	hasher := NewEvsPathMapHasher()
+	for k, moves := range parts {
+		if err := self.writeMapPart(directory, refId, source, pNew, k+1, len(parts), moves, hasher); err != nil {
 			return nil, err
 		}
 	}
-	if partCount != parts {
-		return nil, fmt.Errorf("%w: the map's runs changed between merges", ErrSidecarStoreFailed)
-	}
 	job := &EvsMapJob{
 		PNew: pNew, SourceVersion: source.Version, SourceChain: hex.EncodeToString(source.Chain[:]), SourceEpoch: current,
-		Sources: sources, PathMapSha256: hex.EncodeToString(hasher.Sum()), PartCount: partCount,
-		Uploaded: make([]bool, partCount), BuiltMs: self.client.clock.Now().UnixMilli(), State: evsMapJobUploading,
+		Sources: sources, PathMapSha256: hex.EncodeToString(hasher.Sum()), PartCount: len(parts),
+		Uploaded: make([]bool, len(parts)), BuiltMs: self.client.clock.Now().UnixMilli(), State: evsMapJobUploading,
 	}
 	if err := self.saveMapJob(refId, job); err != nil {
 		return nil, err
@@ -644,18 +598,151 @@ func (self *EvsRepo) buildMap(ctx context.Context, refId Id, head *EvsVerifiedHe
 	return job, nil
 }
 
-// A map's moves sorted by new token path on disk (see the file header's build row): moves gather in memory until
-// they pass fillByteCount, then sort and go to run/<n> beside the job as u32 key length | key | u32 move length |
-// move, each key the move's new token path's bytes; a merge reads the runs in step, a buffered reader each. Not safe
-// for concurrent use.
-type evsMapSorter struct {
-	repo          *EvsRepo
-	directory     string
-	fillByteCount int
+// The field numbers a part is written under in pieces, where proto.Marshal writes a message's fields in number order:
+// EvsPathMap's moves, between its head's fields and its source's; Signed's body, its first; EvsPathMapRequest's part,
+// its last. So the pieces are the bytes a whole marshal gives.
+var (
+	evsPathMapMovesNumber       = (&protocol.EvsPathMap{}).ProtoReflect().Descriptor().Fields().ByName("moves").Number()
+	evsSignedBodyNumber         = (&bridge.Signed{}).ProtoReflect().Descriptor().Fields().ByName("body").Number()
+	evsPathMapRequestPartNumber = (&protocol.EvsPathMapRequest{}).ProtoReflect().Descriptor().Fields().ByName("part").Number()
+)
 
-	buffered      []*evsMapSortedMove
-	bufferedBytes int
-	runCount      int
+// The map's moves in order, closed into parts at MapPartFillByteCount (see the file header's build row): each part's
+// moves as EvsPathMap's field bytes, in a Blob on disk from its first byte (owner decision 815). The caller closes them.
+func (self *EvsRepo) mapPartMoves(ctx context.Context, sorter *evsMapSorter) ([]*Blob, error) {
+	// the parts' one budget holds nothing in memory: a part kept there would wait beside each part signed before it,
+	// which writeMapPart holds whole
+	budget := NewBlobBudget(0)
+	parts := []*Blob{}
+	// the part being filled, nil before its first move
+	var writer *BlobWriter
+	keep := false
+	defer func() {
+		if writer != nil {
+			writer.Abort()
+		}
+		if !keep {
+			for _, moves := range parts {
+				moves.Close()
+			}
+		}
+	}()
+	closePart := func() error {
+		moves, err := writer.Blob()
+		writer = nil
+		if err != nil {
+			return err
+		}
+		parts = append(parts, moves)
+		return nil
+	}
+	partBytes := 0
+	framing := []byte{}
+	if err := sorter.merge(ctx, func(move []byte) error {
+		size := len(move) + evsMapMoveFramingByteCount
+		if writer != nil && self.client.settings.MapPartFillByteCount < partBytes+size {
+			if err := closePart(); err != nil {
+				return err
+			}
+		}
+		if writer == nil {
+			if DefaultEvsFormatSettings().PathMapMaxPartCount <= len(parts) {
+				return fmt.Errorf("%w: a map past %d parts", ErrEvsWriteInvalid, DefaultEvsFormatSettings().PathMapMaxPartCount)
+			}
+			writer, partBytes = NewBlobWriter(self.client.args.Store, budget), 0
+		}
+		framing = protowire.AppendVarint(protowire.AppendTag(framing[:0], evsPathMapMovesNumber, protowire.BytesType), uint64(len(move)))
+		if _, err := writer.Write(framing); err != nil {
+			return err
+		}
+		if _, err := writer.Write(move); err != nil {
+			return err
+		}
+		partBytes += size
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if writer != nil {
+		if err := closePart(); err != nil {
+			return nil, err
+		}
+	}
+	keep = true
+	return parts, nil
+}
+
+// Signs part k of parts, its moves' field bytes in moves, and writes its signed bytes to part/<k>, hashed into hasher
+// as they go. Its body, its head's fields and its source's around the moves, is read whole from the blob once, which
+// is then closed: the one hold of a part, since Sign takes a body whole (EvsSignFunction). The Signed is written as its
+// body's field, then its other fields as proto.Marshal writes them.
+func (self *EvsRepo) writeMapPart(directory string, refId Id, source *EvsNameIndexHead, pNew uint64, k int, parts int, moves *Blob, hasher *EvsPathMapHasher) error {
+	marshal := proto.MarshalOptions{Deterministic: true}
+	head, err := marshal.Marshal(&protocol.EvsPathMap{
+		RepoId: self.repoId.Bytes(), RefId: refId.Bytes(), PathEpoch: pNew, Part: uint32(k), Parts: uint32(parts),
+	})
+	if err != nil {
+		return err
+	}
+	tail, err := marshal.Marshal(&protocol.EvsPathMap{SourceVersion: source.Version, SourceChain: source.Chain[:]})
+	if err != nil {
+		return err
+	}
+	body := make([]byte, len(head)+int(moves.Size())+len(tail))
+	copy(body, head)
+	if err := evsReadFull(moves, body[len(head):len(body)-len(tail)], 0); err != nil {
+		return err
+	}
+	copy(body[len(body)-len(tail):], tail)
+	moves.Close()
+	signed, err := self.client.args.Sign("evs-path-epoch", bridge.SignedType_SIGNED_EVS_PATH_MAP, body, nil)
+	if err != nil {
+		return err
+	}
+	// the Signed's copy of the body goes: the file takes body itself, as the Signed's first field
+	signed.Body = nil
+	rest, err := marshal.Marshal(signed)
+	if err != nil {
+		return err
+	}
+	bodyField := protowire.AppendVarint(protowire.AppendTag(nil, evsSignedBodyNumber, protowire.BytesType), uint64(len(body)))
+	if err := self.writeStoreFile(directory+"part/"+strconv.Itoa(k), bodyField, body, rest); err != nil {
+		return err
+	}
+	hasher.addPieces(bodyField, body, rest)
+	return nil
+}
+
+// Adds the next part's signed bytes in the pieces they are written in, in order, as Add adds them whole, so a part
+// written in pieces is never joined to be hashed.
+func (self *EvsPathMapHasher) addPieces(pieces ...[]byte) {
+	for _, piece := range pieces {
+		self.hash.Write(piece)
+	}
+	self.partCount += 1
+}
+
+// How many runs one merge reads at once; more are first merged this many at a time, each group into one run. A reader
+// of a sealed run holds about 132 KiB, a sealed chunk and its plaintext (state_seal.go), so a merge holds about the
+// build's 1 MiB whatever the map's size.
+const evsMapMergeRunCount = 8
+
+// A map's moves sorted by new token path on disk (see the file header's build row): moves gather in one buffer, each
+// as a run holds it, until the next would pass runByteCount, then sort and go to run/<n> beside the job as u32 key
+// length | key | u32 move length | move, each key the move's new token path's bytes; a merge reads at most
+// evsMapMergeRunCount runs in step, a buffered reader each, merging more in passes first. Not safe for concurrent use.
+type evsMapSorter struct {
+	repo      *EvsRepo
+	directory string
+	// the most the moves held take, but for one move past it alone
+	runByteCount int
+
+	// the moves held, each as a run holds it, one after another, and where each starts
+	held   []byte
+	starts []int
+	// the runs to merge, by number, and how many numbers were drawn
+	runs     []int
+	runCount int
 }
 
 // One move as a run holds it: its key and its bytes.
@@ -667,53 +754,104 @@ type evsMapSortedMove struct {
 // The bytes a move adds to a part beside its own: the field's tag and length.
 const evsMapMoveFramingByteCount = 8
 
-// Takes one move, writing a run once the moves held pass fillByteCount.
+// Takes one move, writing the moves held as a run first when it would pass runByteCount.
 func (self *evsMapSorter) add(move *protocol.EvsPathMove) error {
 	moveBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(move)
 	if err != nil {
 		return err
 	}
 	key := EvsTokenPath(evsTokensOf(move.GetNewTokenPath())).Bytes()
-	self.buffered = append(self.buffered, &evsMapSortedMove{key: key, move: moveBytes})
-	self.bufferedBytes += len(key) + len(moveBytes) + evsMapMoveFramingByteCount
-	if self.fillByteCount <= self.bufferedBytes {
-		return self.flush()
+	if 0 < len(self.starts) && self.runByteCount < len(self.held)+8+len(key)+len(moveBytes) {
+		if err := self.flush(); err != nil {
+			return err
+		}
 	}
+	if self.held == nil {
+		// one buffer for every run, which only a move past runByteCount alone grows
+		self.held = make([]byte, 0, self.runByteCount)
+	}
+	self.starts = append(self.starts, len(self.held))
+	self.held = binary.BigEndian.AppendUint32(self.held, uint32(len(key)))
+	self.held = append(self.held, key...)
+	self.held = binary.BigEndian.AppendUint32(self.held, uint32(len(moveBytes)))
+	self.held = append(self.held, moveBytes...)
 	return nil
 }
 
-// Sorts the moves held and writes them as the next run.
+// The key and the move of the record held at start.
+func (self *evsMapSorter) heldAt(start int) ([]byte, []byte) {
+	keyEnd := start + 4 + int(binary.BigEndian.Uint32(self.held[start:]))
+	moveEnd := keyEnd + 4 + int(binary.BigEndian.Uint32(self.held[keyEnd:]))
+	return self.held[start+4 : keyEnd], self.held[keyEnd+4 : moveEnd]
+}
+
+// Sorts the moves held and writes them as the next run, keeping the buffer for the run after it.
 func (self *evsMapSorter) flush() error {
-	if len(self.buffered) == 0 {
+	if len(self.starts) == 0 {
 		return nil
 	}
-	slices.SortFunc(self.buffered, func(a *evsMapSortedMove, b *evsMapSortedMove) int {
-		return bytes.Compare(a.key, b.key)
+	slices.SortFunc(self.starts, func(a int, b int) int {
+		aKey, _ := self.heldAt(a)
+		bKey, _ := self.heldAt(b)
+		return bytes.Compare(aKey, bKey)
 	})
-	writer, err := self.repo.client.args.Store.Create(self.runName(self.runCount))
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	buffered := bufio.NewWriter(writer)
-	for _, sorted := range self.buffered {
-		for _, field := range [][]byte{sorted.key, sorted.move} {
-			if err := binary.Write(buffered, binary.BigEndian, uint32(len(field))); err != nil {
-				return err
-			}
-			if _, err := buffered.Write(field); err != nil {
+	n, err := self.writeRun(func(out io.Writer) error {
+		for _, start := range self.starts {
+			key, move := self.heldAt(start)
+			if err := evsMapWriteRecord(out, key, move); err != nil {
 				return err
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	self.runs = append(self.runs, n)
+	self.held, self.starts = self.held[:0], self.starts[:0]
+	return nil
+}
+
+// Writes the moves still held as the last run and lets the buffer go before the merge.
+func (self *evsMapSorter) finish() error {
+	err := self.flush()
+	self.held, self.starts = nil, nil
+	return err
+}
+
+// Writes a new run, its records as write writes them to out, answering its number.
+func (self *evsMapSorter) writeRun(write func(out io.Writer) error) (int, error) {
+	n := self.runCount
+	writer, err := self.repo.client.args.Store.Create(self.runName(n))
+	if err != nil {
+		return 0, err
+	}
+	defer writer.Close()
+	buffered := bufio.NewWriter(writer)
+	if err := write(buffered); err != nil {
+		return 0, err
 	}
 	if err := buffered.Flush(); err != nil {
-		return err
+		return 0, err
 	}
 	if err := writer.Commit(); err != nil {
-		return err
+		return 0, err
 	}
 	self.runCount += 1
-	self.buffered, self.bufferedBytes = nil, 0
+	return n, nil
+}
+
+// Writes one move as a run holds it: u32 key length | key | u32 move length | move.
+func evsMapWriteRecord(out io.Writer, key []byte, move []byte) error {
+	for _, field := range [][]byte{key, move} {
+		length := binary.BigEndian.AppendUint32(nil, uint32(len(field)))
+		if _, err := out.Write(length); err != nil {
+			return err
+		}
+		if _, err := out.Write(field); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -722,11 +860,12 @@ func (self *evsMapSorter) runName(n int) string {
 	return self.directory + "run/" + strconv.Itoa(n)
 }
 
-// Removes every run, which the parts replace.
+// Removes every run, which the parts replace: each number drawn, whether or not a merge removed its run already.
 func (self *evsMapSorter) removeRuns() {
 	for n := range self.runCount {
 		self.repo.client.args.Store.Remove(self.runName(n))
 	}
+	self.runs, self.runCount = nil, 0
 }
 
 // One run being merged: its reader and its next move.
@@ -791,15 +930,50 @@ func (self *evsMapRunHeap) Pop() any {
 	return item
 }
 
-// Visits every move of every run in ascending key order, with the bytes it adds to a part.
-func (self *evsMapSorter) merge(ctx context.Context, visit func(move *protocol.EvsPathMove, size int) error) error {
-	runs := evsMapRunHeap{}
+// Visits every move in ascending key order, its bytes as add marshaled them, which hold until the next visit. The runs
+// are first merged evsMapMergeRunCount at a time, each group into one new run and its own removed, until no more than
+// that are left, which the visits read in step.
+func (self *evsMapSorter) merge(ctx context.Context, visit func(move []byte) error) error {
+	for evsMapMergeRunCount < len(self.runs) {
+		merged := []int{}
+		for start := 0; start < len(self.runs); start += evsMapMergeRunCount {
+			group := self.runs[start:min(len(self.runs), start+evsMapMergeRunCount)]
+			if len(group) == 1 {
+				merged = append(merged, group[0])
+				continue
+			}
+			n, err := self.writeRun(func(out io.Writer) error {
+				return self.mergeRuns(ctx, group, func(sorted *evsMapSortedMove) error {
+					return evsMapWriteRecord(out, sorted.key, sorted.move)
+				})
+			})
+			if err != nil {
+				return err
+			}
+			for _, spent := range group {
+				self.repo.client.args.Store.Remove(self.runName(spent))
+			}
+			merged = append(merged, n)
+		}
+		self.runs = merged
+	}
+	return self.mergeRuns(ctx, self.runs, func(sorted *evsMapSortedMove) error {
+		if err := proto.Unmarshal(sorted.move, &protocol.EvsPathMove{}); err != nil {
+			return fmt.Errorf("%w: a map run's move does not parse", ErrSidecarStoreFailed)
+		}
+		return visit(sorted.move)
+	})
+}
+
+// Visits every move of the runs numbered in ascending key order, reading them in step, a buffered reader each.
+func (self *evsMapSorter) mergeRuns(ctx context.Context, runs []int, visit func(sorted *evsMapSortedMove) error) error {
+	readers := evsMapRunHeap{}
 	defer func() {
-		for _, run := range runs {
+		for _, run := range readers {
 			run.closer.Close()
 		}
 	}()
-	for n := range self.runCount {
+	for _, n := range runs {
 		file, err := self.repo.client.args.Store.Open(self.runName(n))
 		if err != nil {
 			return err
@@ -813,30 +987,26 @@ func (self *evsMapSorter) merge(ctx context.Context, visit func(move *protocol.E
 			file.Close()
 			continue
 		}
-		runs = append(runs, run)
+		readers = append(readers, run)
 	}
-	heap.Init(&runs)
-	for 0 < len(runs) {
+	heap.Init(&readers)
+	for 0 < len(readers) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		run := runs[0]
-		move := &protocol.EvsPathMove{}
-		if err := proto.Unmarshal(run.next.move, move); err != nil {
-			return fmt.Errorf("%w: a map run's move does not parse", ErrSidecarStoreFailed)
-		}
-		if err := visit(move, len(run.next.move)+evsMapMoveFramingByteCount); err != nil {
+		run := readers[0]
+		if err := visit(run.next); err != nil {
 			return err
 		}
 		if err := run.advance(); err != nil {
 			return err
 		}
 		if run.next == nil {
-			heap.Pop(&runs)
+			heap.Pop(&readers)
 			run.closer.Close()
 			continue
 		}
-		heap.Fix(&runs, 0)
+		heap.Fix(&readers, 0)
 	}
 	return nil
 }
@@ -931,21 +1101,49 @@ func (self *EvsRepo) uploadMap(ctx context.Context, refId Id, job *EvsMapJob) er
 	return self.saveMapJob(refId, job)
 }
 
-// POST .../path-epoch {path_map_sha256, part}: part k as written to disk, retried as a push is.
+// POST .../path-epoch {path_map_sha256, part}: part k as written to disk, retried as a push is. Its length is counted
+// by a read through part/<k> first; then each attempt streams the request from the file afresh, as proto.Marshal
+// writes it, so every attempt sends the same bytes and none holds the part whole (owner decision 815). A part that
+// fails its seal, or is not its length, ends the call after that attempt (evs_http.go).
 func (self *EvsRepo) uploadMapPart(ctx context.Context, refId Id, mapSha256 []byte, k int) error {
-	part, err := self.readMapPart(refId, k)
+	name := evsMapJobDirectory(self.repoId, refId) + "part/" + strconv.Itoa(k)
+	partByteCount, err := self.mapPartByteCount(name)
 	if err != nil {
 		return err
 	}
+	// the request's bytes before the part's: path_map_sha256's field, then the part's tag and length
+	head, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EvsPathMapRequest{PathMapSha256: mapSha256})
+	if err != nil {
+		return err
+	}
+	head = protowire.AppendVarint(protowire.AppendTag(head, evsPathMapRequestPartNumber, protowire.BytesType), uint64(partByteCount))
+	store := self.client.args.Store
 	call := &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/path-epoch",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/path-epoch",
 		repoId: self.repoId,
 		role:   evsScopeWrite,
-		body:   &protocol.EvsPathMapRequest{PathMapSha256: mapSha256, Part: part},
+		rawBody: &evsRawBody{byteCount: int64(len(head)) + partByteCount, contentType: evsHttpContentType, open: func() (io.ReadCloser, error) {
+			part, err := store.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			return &evsMapPartRequest{Reader: io.MultiReader(bytes.NewReader(head), part), part: part}, nil
+		}},
 	}
 	return self.client.retryRefusingNothing(ctx, func() error { return self.client.http.callMessage(ctx, call, nil) })
+}
+
+// A part's request as one attempt reads it: the bytes before the part's, then the part from its file.
+type evsMapPartRequest struct {
+	io.Reader
+	part io.Closer
+}
+
+// Closes the part's file.
+func (self *evsMapPartRequest) Close() error {
+	return self.part.Close()
 }
 
 // Commits the job by a PATH_EPOCH push on the head (see the file header's commit row).

@@ -8,8 +8,12 @@
 // A chain that rides inline is sealed into its locators: a checkpoint with its own key's block under fek_g, a diff
 // under the chain's key, which its first record's block gives (plan-EVS1-format-bytes#2). Every other record goes
 // into a segment, packed in plan order until the next would pass 8 MiB, each segment drawing its own object key and
-// padding to Padmé, so a checkpoint draws a fresh key wherever it lands (§11.7). Segments are held in the sealed local
-// store's spills, not in memory, until they upload (R-EVS-14); one upload's body is read into memory, at most 8 MiB.
+// padding to Padmé, so a checkpoint draws a fresh key wherever it lands (§11.7). Segments are held in blobs (blob.go)
+// until they upload, a push's segments sharing one budget, EvsSettings.DeltaBaseMemoryByteCount, past which they go to
+// the sealed local store (R-EVS-14), and nothing holds a whole file, record or segment on the way (owner decision
+// 814): each record's body streams from its source into its segment through one chunk of a blob at a time, and each
+// upload streams its segment from its blob afresh on every attempt. An inline chain's body alone is read whole, and
+// only one within an inline locator's 16 KiB.
 //
 // A record-class repo's plan is slot-keyed (evs_plan.go): its segments carry no key block, a new chain draws a fresh
 // object key in a new slot/ object as it is sealed, its one key at index 0 wrapped under fek_g, which the push
@@ -21,7 +25,8 @@
 // upload day is the statement's, so the statement is built after the uploads answer. A 429 or 503 is retried after
 // its wait, at most PushRetryCount times, and so is no answer at all, the lb's 502 or 504 among them: a drain cuts a
 // streamed segment PUT the lb cannot pass to another block, and the client sends the same bytes again (QD-758;
-// §22.8's lb drain row). SEGMENT_STALE, and any other refusal, goes back to the push sender, whose rebuild seals
+// §22.8's lb drain row). A blob that fails its seal mid-upload is no answer of evs's: its error ends the call after
+// that attempt (evs_http.go). SEGMENT_STALE, and any other refusal, goes back to the push sender, whose rebuild seals
 // afresh. A service token the exchange refused for good, as with its 400 invalid_grant (§7.8), or that no enrolled
 // client can have, ends the call after that one try, its refusal the call's error, which no rebuild changes; the
 // exchange's invalid_scope goes again ReadRetryWait apart within ExchangeScopeWaitTimeout of its first, §8.9's 5 s for
@@ -59,6 +64,8 @@ type EvsSealedWrite struct {
 	Slots []*EvsSealedSlot
 	// the token scope its uploads take: rw, or a deposit's deposit (evs_deposit.go)
 	scope string
+	// the budget its segments share, a kind-5 segment sealed again for another push's among them (bindPush)
+	budget *BlobBudget
 	// format 2: the versionless records, each a kind-5 segment sealed again under every push id the write draws, and
 	// the push they are sealed for now (evs_write_versionless.go)
 	kind5       []*evsSealedKind5
@@ -85,18 +92,46 @@ type EvsSealedSlot struct {
 type EvsSealedSegment struct {
 	Id         [32]byte
 	PaddedSize uint64
-	content    *evsSpill
-	Receipt    *protocol.EvsUploadReceipt
+	// its bytes once sealed, which each upload streams, and the writer they go into until then
+	content *Blob
+	writer  *BlobWriter
+	Receipt *protocol.EvsUploadReceipt
 	// a kind-5 segment, whose receipt evs marks versionless (evs_write_versionless.go)
 	versionless bool
 }
 
-// Drops the segments' spills.
+// A segment whose bytes go to a blob in store past budget until its builder finishes it (seal).
+func newEvsSealedSegment(store SidecarStore, budget *BlobBudget) *EvsSealedSegment {
+	return &EvsSealedSegment{writer: NewBlobWriter(store, budget)}
+}
+
+// Seals the segment's bytes, its builder finished, into the blob each upload streams.
+func (self *EvsSealedSegment) seal() error {
+	writer := self.writer
+	self.writer = nil
+	content, err := writer.Blob()
+	if err != nil {
+		return err
+	}
+	self.content = content
+	return nil
+}
+
+// Drops the segment's bytes, sealed or still being written.
+func (self *EvsSealedSegment) close() {
+	if self.writer != nil {
+		self.writer.Abort()
+		self.writer = nil
+	}
+	if self.content != nil {
+		self.content.Close()
+	}
+}
+
+// Drops the segments' blobs.
 func (self *EvsSealedWrite) Close() {
 	for _, segment := range self.Segments {
-		if segment.content != nil {
-			segment.content.close()
-		}
+		segment.close()
 	}
 }
 
@@ -120,7 +155,8 @@ func (self *EvsClient) sealWrite(ctx context.Context, plan *EvsWritePlan, repoKe
 	if err != nil {
 		return nil, err
 	}
-	sealed := &EvsSealedWrite{Plan: plan, RepoKey: repoKey}
+	// the push's segments share one budget (owner decision 814)
+	sealed := &EvsSealedWrite{Plan: plan, RepoKey: repoKey, budget: self.newBlobBudget()}
 	// a slot-keyed chain's key: a new slot's, drawn here, which the push introduces
 	newChainKey := func() (*evsChainKey, error) {
 		objectKey := NewEvsObjectKey()
@@ -146,6 +182,9 @@ func (self *EvsClient) sealWrite(ctx context.Context, plan *EvsWritePlan, repoKe
 	var builderLength uint64
 	places := []*evsSegmentPlace{}
 	recordCount := 0
+	// what a record's body is copied through, a pooled chunk, zeroed when the seal is done
+	copyBuffer := blobTakeChunk()
+	defer blobGiveChunk(copyBuffer)
 	finish := func() error {
 		if builder == nil {
 			return nil
@@ -156,6 +195,9 @@ func (self *EvsClient) sealWrite(ctx context.Context, plan *EvsWritePlan, repoKe
 		}
 		segmentIndex := len(sealed.Segments) - 1
 		segment := sealed.Segments[segmentIndex]
+		if err := segment.seal(); err != nil {
+			return err
+		}
 		segment.Id = summary.Id
 		segment.PaddedSize = summary.PaddedSize
 		for _, place := range places {
@@ -230,17 +272,25 @@ func (self *EvsClient) sealWrite(ctx context.Context, plan *EvsWritePlan, repoKe
 				path.Chain = append(path.Chain, locator)
 				continue
 			}
-			body, err := io.ReadAll(io.NewSectionReader(record.Body, 0, record.Body.Size()))
-			if err != nil {
-				return nil, err
-			}
+			// the body's length from its source, which streams into the record and is never read whole (owner decision
+			// 814); one past a record's bound fails the header's check
+			size := record.Body.Size()
 			header := &EvsRecordHeader{
 				RecordId: record.RecordId, BaseRecordId: record.BaseRecordId, Generation: repoKey.Generation(),
-				BodyLength: uint64(len(body)), Kind: record.Kind, KeyRefKind: protocol.EvsKeyRefKind_EVS_KEY_REF_CONTAINER,
+				BodyLength: uint64(size), Kind: record.Kind, KeyRefKind: protocol.EvsKeyRefKind_EVS_KEY_REF_CONTAINER,
 				OidKind: protocol.EvsOidKind_EVS_OID_SHA1,
 			}
 			copy(header.Oid[:], record.Oid[:])
 			if planned.Inline {
+				// EvsSealInlineRecord takes the body whole, which an inline chain's 16 KiB bounds: a larger one is refused
+				// before it is read
+				if size < 0 || EvsInlineMaxByteCount < size {
+					return nil, fmt.Errorf("%w: an inline record of %d bytes", ErrEvsWriteInvalid, size)
+				}
+				body := make([]byte, size)
+				if err := evsReadFull(record.Body, body, 0); err != nil {
+					return nil, err
+				}
 				var fekKey *EvsFekKey
 				if index == 0 {
 					fekKey = fek
@@ -260,20 +310,20 @@ func (self *EvsClient) sealWrite(ctx context.Context, plan *EvsWritePlan, repoKe
 				path.Chain = append(path.Chain, &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_INLINE), Inline: inline})
 				continue
 			}
-			recordLength := EvsRecordByteCount(uint64(len(body)))
+			recordLength := EvsRecordByteCount(uint64(size))
 			if builder != nil && EvsSegmentMaxByteCount < builderLength+recordLength {
 				if err := finish(); err != nil {
 					return nil, err
 				}
 			}
 			if builder == nil {
-				spill := newEvsSpill(self.args.Store, self.settings.DeltaBaseMemoryByteCount)
-				sealed.Segments = append(sealed.Segments, &EvsSealedSegment{content: spill})
+				segment := newEvsSealedSegment(self.args.Store, sealed.budget)
+				sealed.Segments = append(sealed.Segments, segment)
 				if plan.slotKeyed {
-					builder, err = NewEvsSlotKeyedSegmentBuilder(spill, manifest)
+					builder, err = NewEvsSlotKeyedSegmentBuilder(segment.writer, manifest)
 					builderLength = EvsSegmentHeaderByteCount
 				} else {
-					builder, err = NewEvsSegmentBuilder(spill, manifest, fek)
+					builder, err = NewEvsSegmentBuilder(segment.writer, manifest, fek)
 					builderLength = evsSegmentKeyedRecordsOffset
 				}
 				if err != nil {
@@ -298,7 +348,12 @@ func (self *EvsClient) sealWrite(ctx context.Context, plan *EvsWritePlan, repoKe
 			if err != nil {
 				return nil, err
 			}
-			if _, err := writer.Write(body); err != nil {
+			// read through one chunk of a blob at a time; a source shorter than its size fails the record's close, and
+			// a longer one is never read past it
+			body := NewBlobReader(record.Body)
+			_, err = io.CopyBuffer(writer, body, copyBuffer[:])
+			body.Close()
+			if err != nil {
 				return nil, err
 			}
 			if err := writer.Close(); err != nil {
@@ -368,21 +423,23 @@ func (self *EvsRepo) uploadSegments(ctx context.Context, sealed *EvsSealedWrite,
 
 // One segment's PUT under scope (rw when empty), retried with its same bytes after a 429 or 503 that refuses nothing
 // or no answer at all, the lb's 502 or 504 among them (retryRefusingNothing), and its receipt held to the segment.
+// Each attempt streams the segment from its blob, never holding it (owner decision 814); a chunk that fails its seal
+// ends the call.
 func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegment, pushId Id, scope string) error {
 	if scope == "" {
 		scope = evsScopeWrite
 	}
-	body, err := io.ReadAll(segment.content.reader())
-	if err != nil {
-		return err
-	}
+	content := segment.content
 	call := &evsCall{
-		route:   "PUT /evs/v1/repos/{repo_id}/segments/{segment_id}",
-		method:  http.MethodPut,
-		path:    "/evs/v1/repos/" + evsUrlId(self.repoId) + "/segments/" + hex.EncodeToString(segment.Id[:]) + "?push=" + evsUrlId(pushId),
-		repoId:  self.repoId,
-		role:    scope,
-		rawBody: body,
+		route:  "PUT /evs/v1/repos/{repo_id}/segments/{segment_id}",
+		method: http.MethodPut,
+		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/segments/" + hex.EncodeToString(segment.Id[:]) + "?push=" + evsUrlId(pushId),
+		repoId: self.repoId,
+		role:   scope,
+		rawBody: &evsRawBody{byteCount: content.Size(), open: func() (io.ReadCloser, error) {
+			// through one chunk at a time, whatever the transport reads in, so each chunk is opened once an attempt
+			return content.Reader(), nil
+		}},
 	}
 	receipt := &protocol.EvsUploadReceipt{}
 	if err := self.client.retryRefusingNothing(ctx, func() error { return self.client.http.callMessage(ctx, call, receipt) }); err != nil {
@@ -425,12 +482,17 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 // 5xx goes again after its retry_after, the read wait when it names none; one asking a longer wait than
 // PushRetryMaxWait ends the call, since an attempt before that wait is over would meet the same answer at api's cost.
 // A failure with no answer from api, a keychain still locked and no api yet go again as evs's no answer does.
+//
+// An upload whose own bytes could not be read, a blob or mirror file failing its seal or a source not its length,
+// ends the call at once with that error (owner decision 814): it is neither evs's answer nor a lost one, which would
+// send the bytes again.
 func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() error) error {
 	// the first of the exchange's invalid_scope answers to this call, zero while none came
 	var scopeRefusedAt time.Time
 	for attempt := 0; ; attempt += 1 {
 		err := call()
-		if err == nil || ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) {
+		if err == nil || ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) ||
+			errors.Is(err, errEvsRawBodyUnread) {
 			return err
 		}
 		if self.settings.PushRetryCount <= attempt {

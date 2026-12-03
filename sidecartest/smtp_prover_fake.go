@@ -318,6 +318,16 @@ func (self *FakeSmtpProver) SendSmtp(ctx context.Context, conn net.Conn, job *si
 		defer self.stateLock.Unlock()
 		self.sends = append(self.sends, send)
 	}()
+	if job != nil && job.Source != nil {
+		// a fake holds the message whole, as a real prover need not: the job's copy with its source read out
+		whole := *job
+		message, err := io.ReadAll(io.NewSectionReader(job.Source, 0, job.Source.Size()))
+		if err != nil {
+			return nil, err
+		}
+		whole.Message, whole.Source = message, nil
+		job = &whole
+	}
 	run := &fakeSmtpProverRun{prover: self, job: job, channel: channel, send: send, nextIndex: 1}
 	var result *sidecar.SmtpProofResult
 	var err error

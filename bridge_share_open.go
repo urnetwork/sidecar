@@ -282,7 +282,7 @@ func ConfigHeadBridgeShareGrantPath(shareId Id) string {
 }
 
 // The grant files a head holds, by share id in path order. A file that is no BridgeShareGrant of its path's share is
-// left out: it pins nothing.
+// left out: it pins nothing. So is one kept on disk that does not read (owner decision 815), until a read that does.
 func ReadBridgeShareGrants(head *ConfigHead) []*bridge.BridgeShareGrant {
 	if head == nil {
 		return nil
@@ -294,8 +294,12 @@ func ReadBridgeShareGrants(head *ConfigHead) []*bridge.BridgeShareGrant {
 		if len(path) != len(ConfigHeadBridgeShareGrantPrefix)+configHeadShareIdHexLength || path[:len(ConfigHeadBridgeShareGrantPrefix)] != ConfigHeadBridgeShareGrantPrefix {
 			continue
 		}
+		data, err := head.fileBytes(path)
+		if err != nil {
+			continue
+		}
 		grant := &bridge.BridgeShareGrant{}
-		if err := proto.Unmarshal(head.File(path), grant); err != nil || CheckBridgeShareGrant(grant) != nil {
+		if err := proto.Unmarshal(data, grant); err != nil || CheckBridgeShareGrant(grant) != nil {
 			continue
 		}
 		shareId, err := IdFromBytes(grant.GetShareId())

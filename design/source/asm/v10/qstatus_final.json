@@ -11,7 +11,7 @@
  ],
  "Q-CTX-3": [
   "decided",
-  "decided (implied by owner decision 59); amended (owner decision 847, 2026-11-30)",
+  "decided (implied by owner decision 59); amended (owner decision 854, 2026-11-30)",
   "owner"
  ],
  "Q-CTX-4": [
@@ -62,6 +62,16 @@
  "Q-TRUST-9": [
   "decided",
   "decided (owner decision 129, 2026-11-04)",
+  "owner"
+ ],
+ "Q-TRUST-10": [
+  "decided",
+  "decided (owner decision 816, 2026-12-01)",
+  "owner"
+ ],
+ "Q-TRUST-11": [
+  "decided",
+  "decided (owner decision 817, 2026-12-01)",
   "owner"
  ],
  "Q-ARCH-1": [
@@ -191,7 +201,7 @@
  ],
  "Q-TEAM-2": [
   "decided",
-  "decided (owner decision 55); amended (owner decision 847, 2026-11-30)",
+  "decided (owner decision 55); amended (owner decision 854, 2026-11-30)",
   "owner"
  ],
  "Q-TEAM-3": [
@@ -237,6 +247,21 @@
  "Q-TEAM-11": [
   "decided",
   "decided (owner decision 127, 2026-11-04)",
+  "owner"
+ ],
+ "Q-TEAM-12": [
+  "decided",
+  "decided (owner decision 816, 2026-12-01)",
+  "owner"
+ ],
+ "Q-TEAM-13": [
+  "decided",
+  "decided (owner decision 816, answer 19, 2026-12-01)",
+  "owner"
+ ],
+ "Q-TEAM-14": [
+  "decided",
+  "decided (owner decision 816, answer 20, 2026-12-01)",
   "owner"
  ],
  "Q-ACL-1": [
@@ -294,6 +319,16 @@
   "decided (owner decision 180, 2026-11-05)",
   "owner"
  ],
+ "Q-ACL-12": [
+  "decided",
+  "decided (owner decision 816, 2026-12-01)",
+  "owner"
+ ],
+ "Q-ACL-13": [
+  "decided",
+  "decided (owner decision 816, answer 24, 2026-12-01)",
+  "owner"
+ ],
  "Q-SOCK-1": [
   "decided",
   "decided (owner decision 65)",
@@ -312,6 +347,11 @@
  "Q-SOCK-4": [
   "decided",
   "decided (owner decision 67)",
+  "owner"
+ ],
+ "Q-SOCK-5": [
+  "decided",
+  "decided (owner decision 816, answer 23, 2026-12-01)",
   "owner"
  ],
  "Q-KEYS-1": [
@@ -392,6 +432,11 @@
  "Q-KEYS-16": [
   "decided",
   "decided (owner decision 182, 2026-11-05)",
+  "owner"
+ ],
+ "Q-KEYS-17": [
+  "decided",
+  "decided (owner decision 816, 2026-12-01)",
   "owner"
  ],
  "Q-EVS-1": [
@@ -521,7 +566,7 @@
  ],
  "Q-DNS-3": [
   "decided",
-  "decided (owner decisions 15, 108); amended (owner decision 844, 2026-11-27)",
+ "decided (owner decisions 15, 108); amended (owner decision 851, 2026-11-27); amended (owner decisions 818, 820, 2026-12-01)",
   "owner"
  ],
  "Q-DNS-4": [
@@ -631,7 +676,7 @@
  ],
  "Q-MAIL-2": [
   "decided",
-  "decided (owner decision 12); amended (owner decision 197, 2026-11-09); amended (owner decision 752, 2026-11-23)",
+  "decided (owner decision 12); amended (owner decision 197, 2026-11-09); amended (owner decision 752, 2026-11-23); amended (owner decision 816, 2026-12-01); amended (owner decision 817, 2026-12-01); amended (owner decision 816, answers 23 and 25, 2026-12-01)",
   "owner"
  ],
  "Q-MAIL-3": [
@@ -856,7 +901,7 @@
  ],
  "Q-QUOTA-1": [
   "decided",
-  "decided (owner decision 27; owner decision 122, 2026-11-04); amended (owner decision 824, 2026-11-25); amended (owner decisions 835, 842, 843, 2026-11-26)",
+  "decided (owner decision 27; owner decision 122, 2026-11-04); amended (owner decision 831, 2026-11-25); amended (owner decisions 842, 849, 850, 2026-11-26)",
   "owner"
  ],
  "Q-QUOTA-2": [

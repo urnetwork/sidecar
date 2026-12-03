@@ -13,11 +13,12 @@
 //	          key at the header's pin, as for any entry (RECORD.md section 5.5)
 //	version   an Opening states the RecordEntry.version of the entry it was made from, an absent one reading 1
 //	          (QD-864), so its reader knows what the bytes that open the commitment are: the kind's own message at 1,
-//	          and at 2 the AgentSignedBody holding it (RECORD.md section 5.3's agent key row). An opener writes it
-//	          only above 1, so a version-1 Opening is the bytes it always was. It is the opener's word, which nothing
-//	          signs: the commitment binds the body whatever it says, and a wrong one only makes the body fail to read
-//	          as its kind or its agent signature fail. KindBody reads a body by it, and nothing is inferred from how
-//	          bytes happen to parse
+//	          and at 2 and 3 the AgentSignedBody holding it, whose agent signature the version says how to check
+//	          (RECORD.md section 5.3's agent key row; D-RECORD-17). An opener writes it only above 1, so a version-1
+//	          Opening is the bytes it always was. It is the opener's word, which nothing signs: the commitment binds
+//	          the body whatever it says, and a wrong one only makes the body fail to read as its kind or its agent
+//	          signature fail, 3 stated as 2 or 2 as 3 among them. KindBody reads a body by it, and nothing is inferred
+//	          from how bytes happen to parse
 //
 // A copy names T's entry and opens it, so it never leaves the vault for T, and no projection or erasure of T touches it.
 // Package-level functions are safe for concurrent use.
@@ -35,7 +36,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// An opened body whose version this build does not read: one after 2, and 2 on a leg that links no agent subkeys.
+// An opened body whose version this build does not read: one after 3, and 2 and 3 on a leg that links no agent
+// subkeys.
 // The body stands on its commitment and is shown generically, never parsed as its kind.
 var ErrRecordOpeningVersion = errors.New("record opening version not read")
 
@@ -62,13 +64,15 @@ func recordOpeningVersion(version uint32) uint32 {
 }
 
 // The kind's own message the opened body holds, read as Version says and never by how the bytes parse (QD-864), with
-// what a version-2 entry's agent signature came to under identityPublicKey, the header's writer's identity key as
+// what an agent-signed entry's agent signature came to under identityPublicKey, the header's writer's identity key as
 // the caller admits it; a nil settings takes the defaults.
 //
 //	1      Body is the message, held to its kind's rules as the reader holds an opened body
-//	2      Body is an AgentSignedBody, whose body is the message, held the same way; a signature that does not
-//	       verify is no error but RecordAgentProvenanceInvalid, which the caller reports and never attributes
-//	other  ErrRecordOpeningVersion, as is 2 on a leg that links no agent subkeys
+//	2, 3   Body is an AgentSignedBody, whose body is the message, held the same way, its subkey's signature checked
+//	       over the body at 2 and over its SHA-256 at 3, each under its own tag (D-RECORD-17); a signature that does
+//	       not verify, one stated at the other version among them, is no error but RecordAgentProvenanceInvalid,
+//	       which the caller reports and never attributes
+//	other  ErrRecordOpeningVersion, as are 2 and 3 on a leg that links no agent subkeys
 //
 // ErrRecordBodyInvalid for a header alone, for bytes that are not what the version says, and for a message that
 // breaks its kind's rules. The message is the opened entry's own bytes at version 1: a caller copies before it keeps
@@ -81,12 +85,12 @@ func (self *RecordOpened) KindBody(identityPublicKey []byte, settings *SidecarAg
 	var provenance RecordAgentProvenance
 	switch version := max(self.Version, recordEntryVersion); {
 	case version == recordEntryVersion:
-	case version == recordEntryVersionAgent && recordAgentBodyOpener != nil:
+	case recordEntryVersionAgentSigned(version) && recordAgentBodyOpener != nil:
 		if settings == nil {
 			settings = DefaultSidecarAgentSubkeySettings()
 		}
 		inner, opened, err := recordAgentBodyOpener(&recordAgentBodyOpenArgs{
-			header: self.Header, sealed: self.Body, identityPublicKey: identityPublicKey, settings: settings,
+			header: self.Header, sealed: self.Body, version: version, identityPublicKey: identityPublicKey, settings: settings,
 		})
 		if err != nil {
 			return nil, "", err

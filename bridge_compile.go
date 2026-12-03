@@ -171,8 +171,9 @@ func CompileBridgePending(state *ConfigState, identity *SidecarIdentity) *bridge
 	}
 }
 
-// A view over a state and the head its base names, both held whole: a daemon's ConfigClient backs it so, and tests do.
-// Its ledger files stream from the head's bytes, each hashed against the head's manifest.
+// A view over a state and the head its base names: a daemon's ConfigClient backs it so, and tests do. Its ledger files
+// stream from the head's bytes, from disk where the head keeps them there (owner decision 815), each hashed against the
+// head's manifest.
 func NewBridgeConfigView(state *ConfigState, head *ConfigHead, aclLocal *AclLocalPolicy, repoKeyAt func(generation uint64) *EvsRepoKey, settings *BridgeLedgerSettings) (BridgeConfigView, error) {
 	if state == nil {
 		return nil, fmt.Errorf("%w: no state", ErrBridgeCompileRefused)
@@ -247,7 +248,10 @@ func newBridgeCompileLedgerRows(view BridgeConfigView, head *ConfigHead) (*bridg
 		return rows, nil
 	}
 	rows.foldedThrough = head.FoldedThrough()
-	manifestBytes := head.File(ConfigHeadBridgeLedgerManifestPath)
+	manifestBytes, err := head.ReadFile(ConfigHeadBridgeLedgerManifestPath)
+	if err != nil {
+		return nil, err
+	}
 	if manifestBytes == nil {
 		return rows, nil
 	}
@@ -398,7 +402,9 @@ func CompileBridgeState(view BridgeConfigView, local *BridgeCompileLocal, settin
 		compiler.compiled.Block, compiler.compiled.BlockRecord = local.PreviousBlock, local.PreviousBlockRecord
 		return compiler.compiled, err
 	}
-	compiler.readBlock()
+	if err := compiler.readBlock(); err != nil {
+		return refused(err)
+	}
 	if err := compiler.openLedger(settings); err != nil {
 		return refused(err)
 	}
@@ -429,11 +435,14 @@ func (self *bridgeCompiler) wait(wait BridgeCompileWait) {
 
 // Step 1: the block, judged at the state the head's base lands on, with the previous block kept on a refusal, and kept
 // unjudged from a head carrying the record it came from (QD-1205); the previous prefix compiles while t is before its
-// drain_until.
-func (self *bridgeCompiler) readBlock() {
+// drain_until. A record kept on disk that does not read refuses the compile, judging nothing (owner decision 815).
+func (self *bridgeCompiler) readBlock() error {
 	block, record, err := self.local.PreviousBlock, self.local.PreviousBlockRecord, error(nil)
 	if head := self.view.Head(); head != nil {
 		block, record, err = readBridgeBlockHeld(head, self.baseState(), self.local.PreviousBlock, self.local.PreviousBlockRecord)
+	}
+	if errors.Is(err, ErrConfigHeadUnavailable) {
+		return err
 	}
 	if err != nil {
 		self.alarm(SidecarBridgeAlarmBlockRefused, 0, Id{}, "the head's block is refused; the previous one stands")
@@ -441,7 +450,7 @@ func (self *bridgeCompiler) readBlock() {
 	self.block = block
 	self.compiled.Block, self.compiled.BlockRecord = block, record
 	if block == nil {
-		return
+		return nil
 	}
 	if prefix, err := bridgeCheckBlockPrefix(block.GetIpv4Prefix()); err == nil {
 		self.blocks = append(self.blocks, prefix)
@@ -451,6 +460,7 @@ func (self *bridgeCompiler) readBlock() {
 			self.blocks = append(self.blocks, previous)
 		}
 	}
+	return nil
 }
 
 // The state the head's base lands on, for its records' signers, or S(n) where the log no longer serves it, which judges

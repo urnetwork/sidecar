@@ -76,6 +76,8 @@ func newTestMailHostClient(t *testing.T, profile MailHostProfile) (*MailClient, 
 	desktop := net.device("m desktop", member)
 	net.admitDevice(laptop, desktop, 0)
 	settings := DefaultMailSettings()
+	// the phone legs default to their app's profile (DefaultMailSettings), so a daemon's is named here
+	settings.Profile = profile
 	if profile != MailHostProfileDaemon {
 		ApplyMobileMailSettings(settings, profile)
 	}
@@ -226,7 +228,8 @@ func TestMailHostAnIosHostTakesMailInTheForegroundOnly(t *testing.T) {
 }
 
 // The phone settings keep max_streams' 16 and the 4 check slots, take 2 deposits at once and keep the receiver on, so
-// an app listens while open; a daemon's defaults are left as they were.
+// an app listens while open; the defaults are a daemon's, as they were, but on the phone legs, whose defaults are their
+// app's (owner decision 815).
 func TestMailHostMobileSettingsKeepTheReceiverBounds(t *testing.T) {
 	for _, profile := range []MailHostProfile{MailHostProfileAndroid, MailHostProfileIos} {
 		settings := DefaultMailSettings()
@@ -237,9 +240,17 @@ func TestMailHostMobileSettingsKeepTheReceiverBounds(t *testing.T) {
 			t.Errorf("%s's settings %+v", profile, receive)
 		}
 	}
-	daemon := DefaultMailSettings()
-	if daemon.Profile != MailHostProfileDaemon || daemon.Receive.Session.DepositConcurrency != 4 || !daemon.Profile.MayIndex() {
-		t.Errorf("a daemon's defaults %+v", daemon.Receive.Session)
+	defaults := DefaultMailSettings()
+	wantProfile, wantDepositCount := MailHostProfileDaemon, 4
+	switch sidecarSettingsLeg {
+	case sidecarLegIos:
+		wantProfile, wantDepositCount = MailHostProfileIos, 2
+	case sidecarLegAndroid:
+		wantProfile, wantDepositCount = MailHostProfileAndroid, 2
+	}
+	if defaults.Profile != wantProfile || defaults.Receive.Session.DepositConcurrency != wantDepositCount ||
+		defaults.Profile.MayIndex() == sidecarPhoneLeg || !defaults.valid() {
+		t.Errorf("the defaults %s, %+v", defaults.Profile, defaults.Receive.Session)
 	}
 }
 

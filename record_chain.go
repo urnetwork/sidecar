@@ -5,6 +5,11 @@
 //
 //	<log_id>                  the head {seq, leaf}, kept once the journal records holding it are acknowledged
 //	journal/<log_id>/<seq>    one signed entry, its key and salt, and its head, until its push commits
+//	journal-body/<log_id>/<seq>
+//	                          a body-apart entry's sealed body past 1 MiB, which its journal record names by size and
+//	                          SHA-256 in place of holding it: written before the record, removed once what sends it is
+//	                          settled after the record goes (removeBodies), and one no record names, a kill's leftover,
+//	                          when the log next loads (owner decision 815)
 //
 // in the record component's sealed directory, <state>/net/<network_id>/record/ (§5.9). Ids are 32 lowercase hex
 // characters and seq 20 decimal digits, so a listing sorts by seq. A crash before a record commits leaves nothing any
@@ -53,10 +58,11 @@ import (
 // The chain files' format values. The byte bound is far above any real file, a blob's 8 MiB body in base64 among
 // them, so it only stops a decoder from reading a garbage file whole.
 const (
-	recordChainFileVersion   = 1
-	recordJournalDirectory   = "journal"
-	recordChainSeqDigitCount = 20
-	recordChainMaxByteCount  = 32 * 1024 * 1024
+	recordChainFileVersion     = 1
+	recordJournalDirectory     = "journal"
+	recordJournalBodyDirectory = "journal-body"
+	recordChainSeqDigitCount   = 20
+	recordChainMaxByteCount    = 32 * 1024 * 1024
 )
 
 var (
@@ -103,6 +109,8 @@ type recordChain struct {
 	headFileSeq uint64
 	// journal records not yet acknowledged: seq to leaf
 	pendingSeqLeafs map[uint64][sha256.Size]byte
+	// those whose sealed body is in its journal-body file
+	pendingBodySeqs map[uint64]bool
 }
 
 // The head file's document.
@@ -130,6 +138,9 @@ type recordJournalDocument struct {
 	CaptureId []byte `json:"capture_id,omitempty"`
 	// RecordEntry.version where it is not 1: 2 for an agent-signed body (record_agent_body.go)
 	EntryVersion uint32 `json:"entry_version,omitempty"`
+	// a sealed body in its journal-body file in place of SealedBody, which is then empty: its size and SHA-256
+	SealedBodyByteCount int64  `json:"sealed_body_byte_count,omitempty"`
+	SealedBodySha256    []byte `json:"sealed_body_sha256,omitempty"`
 }
 
 // The chains of writerSidecarId, this sidecar, in store, the record component's sealed directory.
@@ -159,6 +170,19 @@ func recordChainHeadName(logId Id) string {
 // The journal record of a log's seq.
 func recordJournalName(logId Id, seq uint64) string {
 	return fmt.Sprintf("%s/%s/%0*d", recordJournalDirectory, recordChainIdText(logId), recordChainSeqDigitCount, seq)
+}
+
+// The journal-body file of a log's seq.
+func recordJournalBodyName(logId Id, seq uint64) string {
+	return fmt.Sprintf("%s/%s/%0*d", recordJournalBodyDirectory, recordChainIdText(logId), recordChainSeqDigitCount, seq)
+}
+
+// A journal record's sealed body file, nil for one that holds its sealed body.
+func (self *recordJournalDocument) bodyFile() *recordBodyFile {
+	if self.SealedBodyByteCount == 0 {
+		return nil
+	}
+	return &recordBodyFile{name: recordJournalBodyName(self.LogId, self.Seq), byteCount: self.SealedBodyByteCount, sha256: self.SealedBodySha256}
 }
 
 // The log's chain, made on first use. Takes the state lock alone, and no I/O.
@@ -230,6 +254,10 @@ func (self *RecordChainStore) decodeJournal(logId Id, seq uint64, content []byte
 		document.Seq != seq || len(document.Key) != RecordKeyByteCount || len(document.Salt) != RecordSaltByteCount {
 		return nil, fmt.Errorf("%w: journal record %d is not this chain's", ErrRecordChainCorrupt, seq)
 	}
+	if document.SealedBodyByteCount != 0 && (document.SealedBodyByteCount < recordSealedBodyMinByteCount ||
+		len(document.SealedBodySha256) != sha256.Size || len(document.SealedBody) != 0) {
+		return nil, fmt.Errorf("%w: journal record %d names its body's file amiss", ErrRecordChainCorrupt, seq)
+	}
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(document.Signed, signed); err != nil {
 		return nil, fmt.Errorf("%w: journal record %d: %v", ErrRecordChainCorrupt, seq, err)
@@ -286,6 +314,7 @@ type recordChainFiles struct {
 	head            RecordChainHead
 	headFileSeq     uint64
 	pendingSeqLeafs map[uint64][sha256.Size]byte
+	pendingBodySeqs map[uint64]bool
 }
 
 // Loads the log's chain from its files, once, before any step that writes them, so nothing writes them while they
@@ -313,6 +342,7 @@ func (self *RecordChainStore) ensureLoaded(chain *recordChain) error {
 	chain.head = files.head
 	chain.headFileSeq = files.headFileSeq
 	chain.pendingSeqLeafs = files.pendingSeqLeafs
+	chain.pendingBodySeqs = files.pendingBodySeqs
 	chain.loaded = true
 	return nil
 }
@@ -343,6 +373,7 @@ func (self *RecordChainStore) readChain(logId Id) (*recordChainFiles, error) {
 		return nil, err
 	}
 	pendingSeqLeafs := map[uint64][sha256.Size]byte{}
+	pendingBodySeqs := map[uint64]bool{}
 	var previous *recordJournalDocument
 	for _, seq := range seqs {
 		content, err := self.readFile(recordJournalName(logId, seq))
@@ -378,11 +409,30 @@ func (self *RecordChainStore) readChain(logId Id) (*recordChainFiles, error) {
 			head = RecordChainHead{Seq: seq, Leaf: leaf}
 		}
 		pendingSeqLeafs[seq] = leaf
+		if document.bodyFile() != nil {
+			pendingBodySeqs[seq] = true
+		}
 		previous = document
 		clear(document.Key)
 		clear(document.Salt)
 	}
-	return &recordChainFiles{head: head, headFileSeq: headFile.Seq, pendingSeqLeafs: pendingSeqLeafs}, nil
+	// a body file no record names is a kill's leftover: one between an append's body and its record, or an
+	// acknowledgment's record and its body
+	bodyPrefix := recordJournalBodyDirectory + "/" + recordChainIdText(logId) + "/"
+	bodies, err := self.store.List(bodyPrefix)
+	if err != nil {
+		return nil, err
+	}
+	for _, body := range bodies {
+		seq, err := strconv.ParseUint(strings.TrimPrefix(body.Name, bodyPrefix), 10, 64)
+		if err == nil && pendingBodySeqs[seq] && body.Name == recordJournalBodyName(logId, seq) {
+			continue
+		}
+		if err := self.store.Remove(body.Name); err != nil {
+			return nil, err
+		}
+	}
+	return &recordChainFiles{head: head, headFileSeq: headFile.Seq, pendingSeqLeafs: pendingSeqLeafs, pendingBodySeqs: pendingBodySeqs}, nil
 }
 
 // The log's chain head: seq 0 for a log this writer has never written.
@@ -423,7 +473,7 @@ func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha2
 	if entry.Seq != seq || entry.LogId != logId {
 		return nil, fmt.Errorf("%w: built seq %d of another log, for seq %d", ErrRecordSealInvalid, entry.Seq, seq)
 	}
-	content, err := json.Marshal(&recordJournalDocument{
+	document := &recordJournalDocument{
 		Version:         recordChainFileVersion,
 		LogId:           logId,
 		WriterSidecarId: self.writerSidecarId,
@@ -436,13 +486,25 @@ func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha2
 		Salt:            entry.Salt,
 		CaptureId:       entry.CaptureId,
 		EntryVersion:    recordJournalEntryVersion(entry.Version),
-	})
+	}
+	if entry.bodyFile != nil {
+		// the sealed body went to its journal-body file as build sealed it: the record names it
+		if entry.bodyFile.name != recordJournalBodyName(logId, seq) || len(entry.SealedBody) != 0 {
+			return nil, fmt.Errorf("%w: a body file for seq %d of another name", ErrRecordSealInvalid, seq)
+		}
+		document.SealedBodyByteCount, document.SealedBodySha256 = entry.bodyFile.byteCount, entry.bodyFile.sha256
+	}
+	content, err := json.Marshal(document)
 	if err != nil {
 		return nil, fmt.Errorf("record chain: %w", err)
 	}
 	defer clear(content)
 	testHookBarrier("record.chain.fsync.before", chain.hookKey)
 	if err := self.writeFile(recordJournalName(logId, seq), content); err != nil {
+		if entry.bodyFile != nil {
+			// the seq goes again, its body file with it; one left goes at the next load
+			_ = self.store.Remove(entry.bodyFile.name)
+		}
 		return nil, fmt.Errorf("record chain: journal: %w", err)
 	}
 	testHookBarrier("record.chain.fsync.after", chain.hookKey)
@@ -451,6 +513,9 @@ func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha2
 		defer chain.stateLock.Unlock()
 		chain.head = RecordChainHead{Seq: seq, Leaf: entry.Leaf}
 		chain.pendingSeqLeafs[seq] = entry.Leaf
+		if entry.bodyFile != nil {
+			chain.pendingBodySeqs[seq] = true
+		}
 	}()
 	return entry, nil
 }
@@ -511,6 +576,8 @@ func (self *RecordChainStore) Pending(logId Id) ([]*RecordSealedEntry, error) {
 			Salt:       document.Salt,
 			CaptureId:  document.CaptureId,
 			Version:    document.EntryVersion,
+			// a sealed body in its file stays there: a push reads it back (owner decision 815)
+			bodyFile: document.bodyFile(),
 		})
 	}
 	return entries, nil
@@ -582,10 +649,24 @@ func (self *RecordChainStore) Acknowledge(logId Id, seqs []uint64) error {
 		defer chain.stateLock.Unlock()
 		for _, seq := range held {
 			delete(chain.pendingSeqLeafs, seq)
+			delete(chain.pendingBodySeqs, seq)
 		}
 	}()
 	for _, seq := range held {
 		if err := self.store.Remove(recordJournalName(logId, seq)); err != nil {
+			return fmt.Errorf("record chain: %w", err)
+		}
+	}
+	// a record's body file stays for removeBodies, so a committed push sent again still finds its bodies
+	return nil
+}
+
+// Takes away the journal-body files of acknowledged seqs once nothing will send their bodies again: the writer's
+// settled plan (record_batch.go's finishCommittedPlan). A file a failure leaves, no record naming it, goes when the log
+// next loads.
+func (self *RecordChainStore) removeBodies(logId Id, seqs []uint64) error {
+	for _, seq := range seqs {
+		if err := self.store.Remove(recordJournalBodyName(logId, seq)); err != nil {
 			return fmt.Errorf("record chain: %w", err)
 		}
 	}
@@ -712,10 +793,16 @@ func (self *recordWriterStreamRead) read(ctx context.Context, streams RecordStre
 	if err != nil {
 		return err
 	}
+	defer CloseRecordStreamVersions(versions)
 	for _, version := range versions {
 		for _, entry := range version.Entries {
 			counter, _ := RecordStreamPathCounter(entry.Path)
-			if err := self.file(counter, entry.Entry); err != nil {
+			// a small entry, parsed: read whole here, one at a time (record_seam.go's file header)
+			entryBytes, err := RecordStreamBytes(entry.Entry)
+			if err != nil {
+				return err
+			}
+			if err := self.file(counter, entryBytes); err != nil {
 				return err
 			}
 		}
@@ -791,8 +878,8 @@ func recordStreamEntryOf(entryBytes []byte, logId Id, writerSidecarId Id, identi
 	return header.Header.GetSeq(), header.LeafHash(), true
 }
 
-// A sealed entry's version as its journal record keeps it: nothing for version 1, so a record written before version 2
-// existed and one written since read alike.
+// A sealed entry's version as its journal record keeps it: nothing for version 1, so a record written before the
+// agent-signed versions existed and one written since read alike.
 func recordJournalEntryVersion(version uint32) uint32 {
 	if version <= recordEntryVersion {
 		return 0

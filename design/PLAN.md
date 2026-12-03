@@ -357,7 +357,7 @@ Send Emails/day       5   200 20000
 DNS entries           5   200 2000
 TLS edge              1   20  200
 IP and port forward   [unlimited]
-recurd                [all]
+sidecar               [all]
 
 
 Team management including SSO [only team]

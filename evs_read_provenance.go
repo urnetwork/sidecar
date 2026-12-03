@@ -79,7 +79,8 @@ func (self *evsProvenanceReads) of(ctx context.Context, statement *EvsVerifiedSt
 
 // One push's record read, opened and checked.
 func (self *evsProvenanceReads) read(ctx context.Context, statement *EvsVerifiedStatement) (*EvsPushProvenance, error) {
-	payload, err := self.repo.pushContent(ctx, self.head, statement)
+	// its sealed metadata alone: a push in parts' changes stay on disk, never walked (owner decision 815)
+	content, err := self.repo.pushContentWalked(ctx, self.head, statement)
 	if errors.Is(err, ErrEvsObjectMissing) {
 		// evs keeps no record of the push to serve: unknown
 		return nil, nil
@@ -87,6 +88,8 @@ func (self *evsProvenanceReads) read(ctx context.Context, statement *EvsVerified
 	if err != nil {
 		return nil, err
 	}
+	defer content.Close()
+	payload := content.Payload
 	manifest, err := self.keys.manifest(ctx, statement.Statement.Push.GetGeneration())
 	if err != nil {
 		return nil, err

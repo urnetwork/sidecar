@@ -289,7 +289,7 @@ type fs30Waiting struct {
 
 // The entries waiting in the reader's deposit ref, as the vault's owner reads them.
 func (self *fs30World) waiting(ctx context.Context) ([]*fs30Waiting, error) {
-	deposits, err := self.author.streams.ReadDeposits(ctx, self.vaultId, self.reader.sidecarId)
+	deposits, err := sidecartest.ReadRecordDeposits(ctx, self.author.streams, self.vaultId, self.reader.sidecarId)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +310,7 @@ func (self *fs30World) waiting(ctx context.Context) ([]*fs30Waiting, error) {
 			}
 			item := &fs30Waiting{entryId: sidecar.Id(header.Header.GetEntryId()), kind: sidecar.RecordKind(header.Header.GetKind())}
 			if item.kind == sidecar.RecordKindRead {
-				opened, err := sidecar.RecordOpen(header, entry.SealedBody, entry.Key, entry.Salt)
+				opened, err := sidecartest.OpenRecordDeposited(header, entry)
 				if err != nil {
 					return nil, err
 				}
@@ -334,8 +334,12 @@ func (self *fs30World) authorKinds(ctx context.Context) ([]sidecar.RecordKind, e
 	kinds := []sidecar.RecordKind{}
 	for _, version := range versions {
 		for _, streamEntry := range version.Entries {
+			entryBytes, err := sidecar.RecordStreamBytes(streamEntry.Entry)
+			if err != nil {
+				return nil, err
+			}
 			entry := &protocol.RecordEntry{}
-			if err := proto.Unmarshal(streamEntry.Entry, entry); err != nil {
+			if err := proto.Unmarshal(entryBytes, entry); err != nil {
 				return nil, err
 			}
 			header, err := sidecar.ParseStoredRecordHeader(entry.GetHeader().GetBody())
@@ -494,7 +498,7 @@ func fs30(past bool) *Schedule {
 				PushId:             sidecar.NewId(),
 				DepositorSidecarId: world.reader.sidecarId,
 				DepositId:          sidecar.NewId(),
-				Batch:              batch,
+				Batch:              sidecar.BlobOf(batch),
 				AuthPin:            world.auth.Tip().Pin(),
 			})
 			return err
@@ -519,7 +523,7 @@ func fs30(past bool) *Schedule {
 				WriterSidecarId: world.reader.sidecarId,
 				SlotId:          sidecar.NewId(),
 				SlotRows:        []*sidecar.RecordSlotRow{{KeyIndex: 0, Row: make([]byte, 64)}},
-				Entries:         []*sidecar.RecordStreamEntry{{Path: "e/0/0/1", Entry: []byte("an entry")}},
+				Entries:         []*sidecar.RecordStreamEntry{{Path: "e/0/0/1", Entry: sidecar.BlobOf([]byte("an entry"))}},
 				AuthPin:         world.auth.Tip().Pin(),
 			})
 			if code, ok := sidecar.RecordStreamRefusalCode(pushErr); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE {
@@ -535,7 +539,7 @@ func fs30(past bool) *Schedule {
 				PushId:             sidecar.NewId(),
 				DepositorSidecarId: world.reader.sidecarId,
 				DepositId:          sidecar.NewId(),
-				Batch:              make([]byte, sidecartest.DefaultFakeRecordStreamsSettings().ReceiptByteCount+1),
+				Batch:              sidecar.BlobOf(make([]byte, sidecartest.DefaultFakeRecordStreamsSettings().ReceiptByteCount+1)),
 				AuthPin:            world.auth.Tip().Pin(),
 			})
 			if code, ok := sidecar.RecordStreamRefusalCode(largeErr); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED {

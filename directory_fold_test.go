@@ -75,7 +75,7 @@ func (self *testDirectoryWriter) prepareAnnouncement(item *protocol.Announcement
 		AuthPin:         pin,
 		SlotRows:        []*sidecar.RecordSlotRow{sealed.SlotRow(0)},
 	}
-	push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sealed.EntryBytes(&push.SlotId, 0)}}
+	push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, 0))}}
 	return push
 }
 

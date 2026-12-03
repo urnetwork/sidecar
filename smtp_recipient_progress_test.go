@@ -32,7 +32,7 @@ func TestSmtpRecipientProgressKeepsTheExactSignedEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := &SmtpOutboxFile{EffectKey: message.EffectKey, Message: message.Message, Signed: signed}
+	file := &SmtpOutboxFile{EffectKey: message.EffectKey, Message: bytes.NewReader(message.Message), Signed: signed}
 	entry, err := VerifySmtpOutboxEntry(file, func(id Id) ed25519.PublicKey {
 		if id != signerId {
 			return nil

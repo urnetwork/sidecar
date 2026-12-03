@@ -3,8 +3,9 @@
 // calls another sidecar's version, or another content, the action's never; FS-25's evs owner case, a crash after the
 // effect, where the restarted Run finds it and pushes nothing; the effect's refusals, a final one not_done and a lost
 // answer uncertain; the gate's restart Lookup from the stored CanonicalAction alone; base_version as the write's
-// CAS; and the walk across every life of a path made again since its base (QD-888). The git-mode half is
-// evs_local_write_test.go's; the receipt gate's binding is evs_receipt_gate_test.go's.
+// CAS; the walk across every life of a path made again since its base (QD-888); and a write confirmed by its version's
+// sealed oid, none of its content fetched (owner decision 815). The git-mode half is evs_local_write_test.go's; the
+// receipt gate's binding is evs_receipt_gate_test.go's.
 
 package sidecar
 
@@ -12,14 +13,107 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// evs's stand-in answering a read as evsservice does (read_frame.go): with the objects the request names and no
+// others. A request that names paths and no ranges is answered with every segment object left out of the stand-in's
+// reply, which carries the paths' own ranges; every other request goes to the stand-in as it is. So every byte of a
+// file a read takes is one it asked for, which evsRangesAsked counts.
+type evsNamedObjectsOnly struct {
+	t       *testing.T
+	handler http.Handler
+}
+
+func (self *evsNamedObjectsOnly) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/read") {
+		self.handler.ServeHTTP(writer, request)
+		return
+	}
+	body, err := io.ReadAll(request.Body)
+	if err != nil {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	read := &protocol.EvsReadRequest{}
+	if err := proto.Unmarshal(body, read); err != nil || len(read.GetPaths()) == 0 || 0 < len(read.GetRanges()) {
+		self.handler.ServeHTTP(writer, request)
+		return
+	}
+	reply := httptest.NewRecorder()
+	self.handler.ServeHTTP(reply, request)
+	for name, values := range reply.Header() {
+		writer.Header()[name] = values
+	}
+	writer.WriteHeader(reply.Code)
+	if reply.Code != http.StatusOK {
+		writer.Write(reply.Body.Bytes())
+		return
+	}
+	// each frame as it came, u32be(length) | EvsReadFrame, but a segment object's
+	frames := reply.Body.Bytes()
+	for 4 <= len(frames) {
+		end := 4 + int(binary.BigEndian.Uint32(frames[:4]))
+		if len(frames) < end {
+			self.t.Errorf("a read reply cut inside a frame")
+			return
+		}
+		frame := &protocol.EvsReadFrame{}
+		if err := proto.Unmarshal(frames[4:end], frame); err != nil {
+			self.t.Errorf("a read reply's frame: %v", err)
+			return
+		}
+		if frame.GetObject().GetKind() != protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT {
+			writer.Write(frames[:end])
+		}
+		frames = frames[end:]
+	}
+}
+
+// A transport that counts the bytes of segment ranges the reads it carries ask evs for, then sends each request on.
+type evsRangesAsked struct {
+	transport http.RoundTripper
+	asked     atomic.Int64
+}
+
+func (self *evsRangesAsked) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") && request.Body != nil {
+		body, err := io.ReadAll(request.Body)
+		request.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		read := &protocol.EvsReadRequest{}
+		if err := proto.Unmarshal(body, read); err == nil {
+			for _, readRange := range read.GetRanges() {
+				self.asked.Add(int64(readRange.GetLength()))
+			}
+		}
+		request.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	return self.transport.RoundTrip(request)
+}
+
+// The writer's calls to evs through a stand-in that answers only the objects a request names, the ranges its reads ask
+// for counted.
+func (self *evsTestWriter) countRangesAsked(t *testing.T) *evsRangesAsked {
+	t.Helper()
+	asked := &evsRangesAsked{transport: &evsTestTransport{handler: &evsNamedObjectsOnly{t: t, handler: self.server}}}
+	self.test.client.http.transport = wrapSidecarApiTransport(asked)
+	return asked
+}
 
 // Another writer of the world: a second sidecar, with its own signer the config holds, over the same stand-in.
 func (self *evsTestWriter) otherWriter(t *testing.T, label string) *evsTestWriter {
@@ -172,7 +266,7 @@ func TestEvsWriteEffectCrashAfterTheEffectFindsItAndPushesNothing(t *testing.T) 
 	writer := newEvsTestWriter(t)
 	content := []byte("# CLAUDE.md\n")
 	writer.server.know("CLAUDE.md")
-	effect := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: content}
+	effect := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: bytes.NewReader(content)}
 	ctx := context.Background()
 	effectRef, err := effect.Run(ctx, []byte("effect key"))
 	if err != nil {
@@ -187,7 +281,7 @@ func TestEvsWriteEffectCrashAfterTheEffectFindsItAndPushesNothing(t *testing.T) 
 	restarted.test.client.args.Config = writer.test.client.args.Config
 	restarted.test.client.args.Sign = writer.test.client.args.Sign
 	restarted.test.client.args.Identity = writer.test.client.args.Identity
-	again := &EvsWriteEffect{Repo: restarted.test.client.Repo(writer.world.repoId), Path: "CLAUDE.md", Content: content}
+	again := &EvsWriteEffect{Repo: restarted.test.client.Repo(writer.world.repoId), Path: "CLAUDE.md", Content: bytes.NewReader(content)}
 	againRef, err := again.Run(ctx, []byte("effect key"))
 	if err != nil || !bytes.Equal(againRef, effectRef) {
 		t.Fatalf("the restarted run: %x %v, first %x", againRef, err, effectRef)
@@ -201,7 +295,7 @@ func TestEvsWriteEffectCrashAfterTheEffectFindsItAndPushesNothing(t *testing.T) 
 		t.Fatal(err)
 	}
 	posts = writer.server.postCount()
-	stale := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", BaseVersion: 1, Content: []byte("late\n")}
+	stale := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", BaseVersion: 1, Content: strings.NewReader("late\n")}
 	if _, err := stale.Run(ctx, []byte("another key")); !errors.Is(err, ErrSidecarEffectNotDone) || !errors.Is(err, ErrEvsPathMoved) {
 		t.Fatalf("a run on a moved base: %v", err)
 	}
@@ -218,7 +312,7 @@ func TestEvsWriteEffectRefusals(t *testing.T) {
 	writer.server.know("AGENTS.md")
 	ctx := context.Background()
 	writer.server.pushRefusals = []*evsTestRefusal{{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_DIRECTORY_FULL, Recorded: true}}}
-	effect := &EvsWriteEffect{Repo: writer.repo, Path: "AGENTS.md", Content: []byte("one\n")}
+	effect := &EvsWriteEffect{Repo: writer.repo, Path: "AGENTS.md", Content: strings.NewReader("one\n")}
 	if _, err := effect.Run(ctx, []byte("k1")); !errors.Is(err, ErrSidecarEffectNotDone) || !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_DIRECTORY_FULL) {
 		t.Fatalf("a final refusal: %v", err)
 	}
@@ -440,5 +534,53 @@ func TestEvsLookupWalksEveryLifeSinceTheBase(t *testing.T) {
 	found, err = writer.repo.Lookup(ctx, &EvsLookupArgs{Path: "AGENTS.md", GitOid: evsTestBlobOid(t, []byte("agents\n"))})
 	if err != nil || found.State != EvsLookupOther || found.Version.Version != third.PathVersion {
 		t.Fatalf("an earlier life's creation under nothing: %+v %v", found, err)
+	}
+}
+
+// Lookup confirms a write by the oid in its version's authenticated sealed fields, with none of the version's content
+// fetched (owner decision 815): an effect's Run again finds its write and pushes nothing, asking evs for no range of
+// the file, where a read of the file asks for all of it; and a version this sidecar signed whose sealed oid is not the
+// action's content's is still not the action's: a Run of other content on the same base answers not_done, fetching
+// and pushing nothing.
+func TestEvsLookupConfirmsByTheSealedOidUnread(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.server.know("CLAUDE.md")
+	asked := writer.countRangesAsked(t)
+	// past what a push carries inline or stages, so the file is in a segment a read must ask for
+	content := evsReadWorkingSetContent("lookup by the sealed oid", 256*1024)
+	ctx := context.Background()
+	effect := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: bytes.NewReader(content)}
+	effectRef, err := effect.Run(ctx, []byte("effect key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := asked.asked.Load()
+	whole := sha256.New()
+	if _, err := writer.repo.ReadHead(ctx, &EvsReadArgs{Path: "CLAUDE.md"}, whole); err != nil {
+		t.Fatal(err)
+	}
+	if took := asked.asked.Load() - before; took < int64(len(content)) {
+		t.Fatalf("a read of the file asked for %d bytes of its %d", took, len(content))
+	}
+	posts := writer.server.postCount()
+	before = asked.asked.Load()
+	again := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: bytes.NewReader(content)}
+	againRef, err := again.Run(ctx, []byte("effect key"))
+	if err != nil || !bytes.Equal(againRef, effectRef) {
+		t.Fatalf("the Run again: %x %v, first %x", againRef, err, effectRef)
+	}
+	if took := asked.asked.Load() - before; took != 0 {
+		t.Errorf("confirming the write asked evs for %d bytes of it", took)
+	}
+	before = asked.asked.Load()
+	other := &EvsWriteEffect{Repo: writer.repo, Path: "CLAUDE.md", Content: strings.NewReader("other content\n")}
+	if _, err := other.Run(ctx, []byte("other key")); !errors.Is(err, ErrSidecarEffectNotDone) || !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("a Run whose content the version's sealed oid is not: %v", err)
+	}
+	if took := asked.asked.Load() - before; took != 0 {
+		t.Errorf("refusing another content asked evs for %d bytes of the file", took)
+	}
+	if writer.server.postCount() != posts {
+		t.Fatalf("a confirmed or refused Run pushed: %d posts after %d", writer.server.postCount(), posts)
 	}
 }

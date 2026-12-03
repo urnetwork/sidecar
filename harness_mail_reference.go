@@ -14,9 +14,9 @@
 //	re-render  HarnessMailRerender, the journal's SessionMailRestorer: a mail_read's message read again at the call's
 //	           start and max_chars and rendered as the call rendered it, its sign-in withholding as the call applied
 //	           it; an erased message answers ErrSessionMailErased. A listing is not re-rendered, its marks having changed
-//	           since, so it reads unverifiable. No rebuild is given it yet: a reference names no version of what it
-//	           renders by, and a reopened run's calls carry the reference itself (QD-1619 gives the reference both), so a
-//	           mail node reads unverifiable there meanwhile, with no alarm
+//	           since, so it reads unverifiable. No rebuild is given it yet, so a mail node reads unverifiable there, with
+//	           no alarm; a rebuild is to check a call against the current release's renderers alone, a reference naming
+//	           no version of what it renders by (QD-1631, which supersedes QD-1619)
 //
 // Safe for concurrent use.
 

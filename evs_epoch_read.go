@@ -240,7 +240,7 @@ func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh b
 		}
 	}
 	// held to this device's own pushes, as a round's request is (evs_read.go's own pushes row)
-	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh})
+	reply, objects, err := self.postReadSeeingOwnPushes(ctx, refId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: fresh}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -809,10 +809,15 @@ var errEvsReadRounds = errors.New("evs: a read past its rounds")
 // store places it on the pinned history; where it cannot, the whole call is read again, fresh, from the records as
 // they then stand, at most ReadStaleRetryCount times before it answers ErrEvsReadStale (evs_pin_store.go's header).
 func (self *EvsRepo) readPaths(ctx context.Context, refId Id, paths []*evsReadPath, fresh bool) (*evsReadResult, error) {
+	return self.readPathsWithin(ctx, refId, paths, fresh, nil)
+}
+
+// readPaths, the result's blobs in budget, a write's one (owner decision 815), nil for one of the read's own.
+func (self *EvsRepo) readPathsWithin(ctx context.Context, refId Id, paths []*evsReadPath, fresh bool, budget *BlobBudget) (*evsReadResult, error) {
 	done := self.client.pins.beginRead(self.repoId, refId)
 	defer done()
 	for staleCount := 0; ; staleCount += 1 {
-		result, err := self.readPathsOnce(ctx, refId, paths, fresh)
+		result, err := self.readPathsOnce(ctx, refId, paths, fresh, budget)
 		if !errors.Is(err, ErrEvsReadStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
 			return result, err
 		}
@@ -820,8 +825,8 @@ func (self *EvsRepo) readPaths(ctx context.Context, refId Id, paths []*evsReadPa
 	}
 }
 
-// readPaths' one pass, from the records as they stand when it starts.
-func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsReadPath, fresh bool) (*evsReadResult, error) {
+// readPaths' one pass, from the records as they stand when it starts, its rounds' blobs in budget.
+func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsReadPath, fresh bool, budget *BlobBudget) (*evsReadResult, error) {
 	keys := newEvsReadKeys(self)
 	for _, path := range paths {
 		if path.token != nil {
@@ -858,7 +863,7 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 	}
 	if len(paths) == 0 {
 		// the head alone, verified and pinned as any round's
-		round, err := self.readRound(ctx, refId, keys, nil, fresh)
+		round, err := self.readRound(ctx, refId, keys, nil, fresh, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -899,7 +904,7 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 			// a lookup's read pinned a head of another epoch state: choose again on it
 			continue
 		}
-		round, err := self.readRound(ctx, refId, keys, asked, roundFresh)
+		round, err := self.readRound(ctx, refId, keys, asked, roundFresh, budget)
 		if err != nil {
 			return nil, err
 		}

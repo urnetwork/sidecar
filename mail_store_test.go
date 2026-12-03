@@ -1,6 +1,6 @@
 // MAIL-M7-06's store seam: an in-memory mailStore with evs's path CAS, which MAIL's tests run on, and mailEvsStore
 // over the evs stand-in, reading what EvsRepo wrote and writing each path held to the version its writer read
-// (QD-721), with two devices' writers racing one i/ segment.
+// (QD-721), with two devices' writers racing one i/ segment, and a message streamed through both (owner decision 815).
 
 package sidecar
 
@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +56,10 @@ func (self *mailTestStore) Read(ctx context.Context, path string, maxByteCount i
 		return nil, 0, ErrMailStoreTooLarge
 	}
 	return bytes.Clone(file.content), file.version, nil
+}
+
+func (self *mailTestStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
 }
 
 func (self *mailTestStore) List(ctx context.Context, directory string) ([]string, error) {
@@ -111,8 +117,19 @@ func (self *mailTestStore) Write(ctx context.Context, writes []*mailStoreWrite) 
 	if 0 < len(conflicts) {
 		return nil, &MailStoreConflictError{Paths: conflicts}
 	}
+	contents := make([][]byte, len(writes))
+	for i, write := range writes {
+		if write.Remove {
+			continue
+		}
+		content, err := mailTestWriteContent(write)
+		if err != nil {
+			return nil, err
+		}
+		contents[i] = content
+	}
 	versions := []uint64{}
-	for _, write := range writes {
+	for i, write := range writes {
 		if write.Remove {
 			// a removed path reads absent, its version 0, as evs's does
 			delete(self.files, write.Path)
@@ -125,11 +142,33 @@ func (self *mailTestStore) Write(ctx context.Context, writes []*mailStoreWrite) 
 			file = &mailTestFile{}
 			self.files[write.Path] = file
 		}
-		file.content = bytes.Clone(write.Content)
+		file.content = contents[i]
 		file.version += 1
 		versions = append(versions, file.version)
 	}
 	return versions, nil
+}
+
+// ReadBlob through store's own Read, so what a test store does to a read, a hold, a failure or a capture, it does to
+// a streaming read too: the content in a blob in memory, since a test store has no sealed store.
+func mailTestReadBlob(ctx context.Context, store mailStore, path string, maxByteCount int64) (*Blob, uint64, error) {
+	content, version, err := store.Read(ctx, path, int(min(maxByteCount, math.MaxInt)))
+	if err != nil {
+		return nil, 0, err
+	}
+	return BlobOf(content), version, nil
+}
+
+// The bytes a write puts, its Source read whole: what a test store keeps.
+func mailTestWriteContent(write *mailStoreWrite) ([]byte, error) {
+	if write.Source == nil {
+		return bytes.Clone(write.Content), nil
+	}
+	content := make([]byte, write.Source.Size())
+	if _, err := io.ReadFull(io.NewSectionReader(write.Source, 0, write.Source.Size()), content); err != nil {
+		return nil, err
+	}
+	return content, nil
 }
 
 // The paths that stand, sorted.
@@ -181,6 +220,88 @@ func TestMailTestStoreWriteIsAPathCas(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "202611") {
 		t.Error("a conflict's error names a path")
+	}
+}
+
+// The test store streams as the store over evs does: a write from a Source keeps its bytes beside one from Content in
+// one push, and ReadBlob gives them back with their version, refused past its bound and where nothing stands.
+func TestMailTestStoreStreams(t *testing.T) {
+	ctx := context.Background()
+	store := newMailTestStore()
+	message := evsTestContent("message", 3*1024)
+	versions, err := store.Write(ctx, []*mailStoreWrite{{Path: "i/202611/0", Content: []byte("a")}, {Path: "m/202611/00/x", Source: bytes.NewReader(message)}})
+	if err != nil || !slices.Equal(versions, []uint64{1, 1}) {
+		t.Fatalf("%v, %v", versions, err)
+	}
+	content, version, err := store.ReadBlob(ctx, "m/202611/00/x", int64(len(message)))
+	if err != nil || version != 1 {
+		t.Fatalf("read back at %d: %v", version, err)
+	}
+	defer content.Close()
+	if read, err := io.ReadAll(content.Reader()); err != nil || !bytes.Equal(read, message) {
+		t.Errorf("read back %d bytes of %d: %v", len(read), len(message), err)
+	}
+	if _, _, err := store.ReadBlob(ctx, "m/202611/00/x", int64(len(message))-1); !errors.Is(err, ErrMailStoreTooLarge) {
+		t.Errorf("past the bound: %v", err)
+	}
+	if _, _, err := store.ReadBlob(ctx, "m/202611/00/y", int64(len(message))); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Errorf("an absent message: %v", err)
+	}
+}
+
+// A source of size bytes that counts its reads and gives zeros.
+type mailStoreTestCountingSource struct {
+	size  int64
+	reads int
+}
+
+func (self *mailStoreTestCountingSource) ReadAt(p []byte, off int64) (int, error) {
+	self.reads += 1
+	if self.size <= off {
+		return 0, io.EOF
+	}
+	count := copy(p, make([]byte, min(int64(len(p)), self.size-off)))
+	if count < len(p) {
+		return count, io.EOF
+	}
+	return count, nil
+}
+
+func (self *mailStoreTestCountingSource) Size() int64 {
+	return self.size
+}
+
+// An i/ segment past the 1 MiB every reader takes, which no writer makes, is refused unread (owner decision 815): a
+// read of it is ErrMailStoreTooLarge, and the read's buffer, told the size evs reconstructed, refuses it without a
+// byte copied, where one at the bound is read into a buffer of its own size.
+func TestMailStoreRefusesASegmentPastOneMiBUnread(t *testing.T) {
+	past := &mailStoreTestCountingSource{size: MailIndexSegmentMaxByteCount + 1}
+	buffer := &mailBoundedBuffer{maxByteCount: mailIndexSegmentReadMaxByteCount}
+	if read, err := buffer.ReadFrom(NewBlobReader(past)); !errors.Is(err, ErrMailStoreTooLarge) || read != 0 || past.reads != 0 || buffer.buffer.Cap() != 0 {
+		t.Errorf("a source past the bound: %d bytes in %d reads, %v", read, past.reads, err)
+	}
+	at := &mailStoreTestCountingSource{size: MailIndexSegmentMaxByteCount}
+	buffer = &mailBoundedBuffer{maxByteCount: mailIndexSegmentReadMaxByteCount}
+	if read, err := buffer.ReadFrom(NewBlobReader(at)); err != nil || read != MailIndexSegmentMaxByteCount || MailIndexSegmentMaxByteCount+64*1024 < buffer.buffer.Cap() {
+		t.Errorf("a source at the bound: %d bytes into %d, %v", read, buffer.buffer.Cap(), err)
+	}
+
+	writer := newEvsTestWriter(t)
+	writer.seed(t)
+	whole := evsTestContent("segment", MailIndexSegmentMaxByteCount)
+	if _, err := writer.write(t, "i/202611/0", whole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.write(t, "i/202611/1", append(bytes.Clone(whole), 'x')); err != nil {
+		t.Fatal(err)
+	}
+	store := newMailEvsStore(writer.repo, nil, nil)
+	ctx := context.Background()
+	if content, _, err := store.Read(ctx, "i/202611/0", mailIndexSegmentReadMaxByteCount); err != nil || !bytes.Equal(content, whole) {
+		t.Errorf("a segment of 1 MiB: %d bytes, %v", len(content), err)
+	}
+	if content, _, err := store.Read(ctx, "i/202611/1", mailIndexSegmentReadMaxByteCount); !errors.Is(err, ErrMailStoreTooLarge) || content != nil {
+		t.Errorf("a segment past 1 MiB: %d bytes, %v", len(content), err)
 	}
 }
 
@@ -393,5 +514,81 @@ func TestMailEvsStorePlansAgainOverARacedDirectory(t *testing.T) {
 	}
 	if _, _, err := phoneStore.Read(ctx, "m/202611/01/b", 64); !errors.Is(err, ErrEvsPathAbsent) {
 		t.Errorf("the refused creation: %v", err)
+	}
+}
+
+// A message streams through the store over evs (R-EVS-14, owner decision 815). A write from a Source lands in one push
+// beside a write from bytes, and one evs refused on a parent directory alone is planned again from the same Source.
+// ReadBlob gives back the version Read gives, verified, in a blob that holds what passes its read's budget in the
+// sealed store until it is closed, and refuses as Read refuses, past its bound or where nothing stands, with no blob
+// left.
+func TestMailEvsStoreStreamsAMessage(t *testing.T) {
+	phone := newEvsTestWriter(t)
+	phone.seed(t)
+	phone.server.know("i/202611/0", "m/202611/00/a", "m/202611/01/a")
+	// past a 64 KiB budget a blob goes to the sealed store, as a 50 MiB message's does past 1 MiB
+	phone.test.client.settings.DeltaBaseMemoryByteCount = 64 * 1024
+	sealed := phone.test.client.args.Store
+	blobFileCount := func() int {
+		entries, err := blobStoreOf(sealed).List(blobDirectory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	store := newMailEvsStore(phone.repo, nil, nil)
+	ctx := context.Background()
+	message := evsTestContent("message", 300*1024)
+	source := io.NewSectionReader(bytes.NewReader(message), 0, int64(len(message)))
+	segment := mailSegmentAppend(nil, []byte{0x0a, 0x01, 0x01})
+	versions, err := store.Write(ctx, []*mailStoreWrite{{Path: "i/202611/0", Content: segment}, {Path: "m/202611/00/a", Source: source}})
+	if err != nil || len(versions) != 2 {
+		t.Fatalf("a write from a source: %v, %v", versions, err)
+	}
+	if content, version, err := store.Read(ctx, "i/202611/0", mailIndexSegmentReadMaxByteCount); err != nil || !bytes.Equal(content, segment) || version != versions[0] {
+		t.Errorf("the segment of the push: %x at %d, %v", content, version, err)
+	}
+
+	before := blobFileCount()
+	content, version, err := store.ReadBlob(ctx, "m/202611/00/a", int64(len(message)))
+	if err != nil || version != versions[1] {
+		t.Fatalf("read back at %d, written at %d: %v", version, versions[1], err)
+	}
+	if blobFileCount() <= before {
+		t.Error("a 300 KiB read held whole in memory past its 64 KiB budget")
+	}
+	if read, err := io.ReadAll(content.Reader()); err != nil || content.Size() != int64(len(message)) || !bytes.Equal(read, message) {
+		t.Errorf("read back %d bytes of %d: %v", len(read), len(message), err)
+	}
+	content.Close()
+	if _, _, err := store.ReadBlob(ctx, "m/202611/00/a", int64(len(message))-1); !errors.Is(err, ErrMailStoreTooLarge) {
+		t.Errorf("past the bound: %v", err)
+	}
+	if _, _, err := store.ReadBlob(ctx, "m/202611/00/b", int64(len(message))); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Errorf("an absent message: %v", err)
+	}
+	if left := blobFileCount() - before; left != 0 {
+		t.Errorf("closed and refused reads left %d blob files", left)
+	}
+
+	// evs naming the parent alone to the push and to Write's plan made again: the store plans the write again, and
+	// each plan reads the same source from its start
+	parent := phone.world.tokens("m/202611/01")
+	for range 2 {
+		phone.server.pushRefusals = append(phone.server.pushRefusals, &evsTestRefusal{status: 409, reply: &protocol.EvsRefusalReply{
+			Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT, Paths: []*protocol.EvsTokenPath{parent.Proto()},
+		}})
+	}
+	if _, err := store.Write(ctx, []*mailStoreWrite{{Path: "m/202611/01/a", Source: source}}); err != nil {
+		t.Fatalf("a write from a source planned again: %v", err)
+	}
+	phone.server.stateLock.Lock()
+	unmet := len(phone.server.pushRefusals)
+	phone.server.stateLock.Unlock()
+	if unmet != 0 {
+		t.Errorf("%d of evs's refusals were never met: the write was not planned again", unmet)
+	}
+	if content, _, err := store.Read(ctx, "m/202611/01/a", len(message)); err != nil || !bytes.Equal(content, message) {
+		t.Errorf("the write planned again read back %d bytes: %v", len(content), err)
 	}
 }
