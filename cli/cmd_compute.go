@@ -593,12 +593,13 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	for _, row := range view.Charges {
 		charge := row.Charge
+		// a direct call's amount is the provider's whole charge, past its budget reservation where it ran over: URnetwork
+		// covers nothing (Q-BAL-16 by the owner, QD-1678), so no line says what it covered. No row keeps what part ran
+		// past the budget's room once the call is booked, so no line says that either until one does (question
+		// bal-overrun-charge-network-charge-past-room-figure)
 		cli.printf("%s  %s  %s\n", charge.StartTime.UTC().Format(time.RFC3339), charge.Kind, sidecar.ComputeMoneyText(charge.AmountNanoUsd))
 		cli.printf("  model %s, provider %s, member %s, agent %s, sidecar %s\n", urComputeName(row.Names.Model), urComputeName(row.Names.Provider),
 			urComputeName(row.Names.Member), urComputeName(row.Names.Agent), urComputeName(row.Names.Sidecar))
-		if 0 < charge.AbsorbedNanoUsd {
-			cli.printf("  URnetwork covered %s past the call's budget reservation\n", sidecar.ComputeMoneyText(charge.AbsorbedNanoUsd))
-		}
 	}
 	if view.NextCursor != "" {
 		cli.printf("more: ur compute charges --cursor=%s\n", view.NextCursor)

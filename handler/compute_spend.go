@@ -17,7 +17,8 @@
 //
 // A Member's view holds only what counts to its member (§9.13's who): the rows whose stored member is theirs, which the
 // broker wrote at the hold, so a SponsorSet moves no earlier charge. The view reads the rollups alone, never a
-// per-request row; what URnetwork absorbed of a direct call is in no figure. The days are UTC days the route computes
+// per-request row; a direct call's charge past its budget reservation is in every figure, as the network's spend, since
+// URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678). The days are UTC days the route computes
 // from its own clock, never a session's zone (Q-BAL-8), and the device shows their local bounds beside "UTC".
 //
 // The answer is the device's computeSpend body (sidecar/compute_client_api.go): ids and typed numbers only (I-13); the

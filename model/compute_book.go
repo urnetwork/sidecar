@@ -169,7 +169,10 @@ func ComputeOpKeptOnceBooked(op *ComputeOp) bool {
 	return op.Outcome != nil && op.Outcome.AmountNanoUsd < 0
 }
 
-// The charge a settled row books: its key, subjects, units, amounts and times, the row's start fixing the charge's.
+// The charge a settled row books: its key, subjects, units, amounts and times, the row's start fixing the charge's. A
+// direct call's amount is the provider's whole charge, past its budget reservation where it ran over, and
+// absorbed_nano_usd is written zero, kept for the record's shape: URnetwork absorbs nothing (Q-BAL-16 by the owner,
+// QD-1678).
 func ComputeChargeOf(op *ComputeOp) (*ComputeCharge, error) {
 	if op.Outcome == nil {
 		return nil, fmt.Errorf("%w: a row with no outcome books no charge", ErrComputeOpArgs)
@@ -188,7 +191,7 @@ func ComputeChargeOf(op *ComputeOp) (*ComputeCharge, error) {
 		Units:           op.Outcome.Units,
 		AmountNanoUsd:   op.Outcome.AmountNanoUsd,
 		CostNanoUsd:     op.Outcome.CostNanoUsd,
-		AbsorbedNanoUsd: op.Outcome.AbsorbedNanoUsd,
+		AbsorbedNanoUsd: 0,
 		StartTime:       op.StartTime.UTC(),
 		EndTime:         op.Outcome.EndTime.UTC(),
 		SettleTime:      op.Outcome.SettleTime.UTC(),

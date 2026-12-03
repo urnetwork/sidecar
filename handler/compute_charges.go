@@ -4,13 +4,15 @@
 // surface, and that the query names only the route's keys:
 //
 //	charges    ?cursor=&limit=: per-request charges, newest first, a page at a time, each as ids, units, its amount
-//	           and what URnetwork covered of it (absorbed) and its times; never URnetwork's cost. A Member's are the
-//	           charges whose stored member is theirs, which the broker wrote at the hold, so a SponsorSet moves no
-//	           earlier charge (§9.10). A page holds at most limit rows, limit at most the ledger's ChargesPageRowCount
-//	           (the device's own, 100), and its next_cursor, empty after the last page, is the opaque position of its
-//	           last row. Rows past §9.4's retention are never answered: none started more than ChargeRetention ago (90
-//	           days), and no web search's more than SearchChargeRetention ago (72 hours), whatever the partitions and
-//	           the purge have not dropped yet.
+//	           (a direct call's the provider's whole charge, past its budget reservation where it ran over), its
+//	           absorbed amount, zero since URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678) and kept for the
+//	           record's shape, and its times; never URnetwork's cost. A Member's are the charges whose stored member is
+//	           theirs, which the broker wrote at the hold, so a SponsorSet moves no earlier charge (§9.10). A page
+//	           holds at most limit rows, limit at most the ledger's ChargesPageRowCount (the device's own, 100), and its
+//	           next_cursor, empty after the last page, is the opaque position of its last row. Rows past §9.4's
+//	           retention are never answered: none started more than ChargeRetention ago (90 days), and no web
+//	           search's more than SearchChargeRetention ago (72 hours), whatever the partitions and the purge have not
+//	           dropped yet.
 //	statement  ?month=YYYY-MM: the UTC month's day rows by kind, model, enclave, member, agent and sidecar, as
 //	           compute_settle wrote them, and the lots bought, granted or redeemed in it, with each promotion whose
 //	           expiry fell in it and what of it lapsed (§9.11). A Member's statement holds the day rows that count to

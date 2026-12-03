@@ -85,7 +85,8 @@ type ComputeCharge struct {
 	AmountNanoUsd int64
 	// What URnetwork pays the provider.
 	CostNanoUsd int64
-	// What URnetwork forgave of a direct call past its budget reservation (§9.7).
+	// Always zero, kept for the record's shape (§9.4): a direct call's charge past its budget reservation is its
+	// network's, URnetwork absorbing nothing (Q-BAL-16 by the owner, QD-1678).
 	AbsorbedNanoUsd int64
 	StartTime       time.Time
 	EndTime         time.Time
@@ -184,7 +185,8 @@ type ComputeOp struct {
 	Outcome *ComputeOpOutcome
 }
 
-// compute_op.outcome: what a settled operation came to (§9.7), JSON.
+// compute_op.outcome: what a settled operation came to (§9.7), JSON. Its absorbed amount is always zero, the charge
+// row's shape kept: URnetwork absorbs nothing (QD-1678), and a settlement or settled write naming it is refused.
 type ComputeOpOutcome struct {
 	Units           ComputeUnits `json:"units"`
 	AmountNanoUsd   int64        `json:"amount_nano_usd"`

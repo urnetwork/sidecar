@@ -384,7 +384,8 @@ type ComputeChargeRow struct {
 	Units    ComputeUnits `json:"units"`
 	// What the network pays; negative for a refund.
 	AmountNanoUsd int64 `json:"amount_nano_usd"`
-	// What URnetwork covered of a direct call past its budget reservation (§9.7): in no figure.
+	// Zero, kept for the record's shape: a direct call's charge past its budget reservation is in AmountNanoUsd, the
+	// network's, since URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678).
 	AbsorbedNanoUsd int64     `json:"absorbed_nano_usd"`
 	StartTime       time.Time `json:"start_time"`
 	EndTime         time.Time `json:"end_time"`

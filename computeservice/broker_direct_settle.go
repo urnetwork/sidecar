@@ -22,9 +22,9 @@
 //	finished     the charge: the usage at the call's catalog version's prices of the model the provider reports (the
 //	             declared entry's where the served id is one the policy maps to it, else the version's entry whose
 //	             provider id it is), or outside the catalog, the provider's own charge times the markup; BAL's
-//	             ledger charges it never past the call's budget reservation and books the excess absorbed (§9.7,
-//	             Q-BAL-16's (b), QD-1260), and the answer carries the whole charge, the part charged and what
-//	             URnetwork covered, which the device's usage event shows
+//	             ledger charges the network all of it, past the call's budget reservation where it runs over, and
+//	             URnetwork absorbs nothing (§9.7; Q-BAL-16 by the owner, QD-1678), and the answer carries the
+//	             charge, which the device's usage event shows, its covered amount zero
 //	mismatch     BAL's ComputeDirectJudge reads the served model against the ids the policy maps to the declared
 //	             entry (its provider id and the aliases its gate recorded) and the provider's list as the call's
 //	             catalog version holds it: an id that list does not hold, one the provider listed after the call
@@ -43,7 +43,7 @@
 // Nothing here logs or meters a hash, a nonce, a tag or a receipt's content beyond the served model and its counts
 // (compute-1, IC-13): a log line names the provider, a metric its slug.
 //
-// BAL's ledger (BAL-M12-21) settles, caps and flags: ComputeSettle on the direct path, ComputeDirectMismatch and
+// BAL's ledger (BAL-M12-21) settles and flags: ComputeSettle on the direct path, ComputeDirectMismatch and
 // ComputeDirectAllowed. Its mismatch record, compute_direct_mismatch under compute-1 (QD-1476), names the network for a
 // review, which the alarms here never do (IC-13); a flag the ledger could not keep alarms here too.
 //
@@ -80,7 +80,8 @@ type ComputeDirectSettleRequest struct {
 	// The provider's usage, as charged.
 	Units model.ComputeUnits
 	// The whole charge: the usage at the named catalog version's prices of the model served, or the provider's own
-	// charge times the markup. BAL charges it never past the call's budget reservation.
+	// charge times the markup. BAL charges the network all of it, past the call's budget reservation where it runs over
+	// (QD-1678).
 	ChargeNanoUsd int64
 	// What URnetwork pays the provider for it.
 	CostNanoUsd int64
@@ -94,9 +95,8 @@ type ComputeDirectSettleAnswer struct {
 	// settled for this delivery, repeat for one settled before, released for a row released at no charge, gone for a
 	// row booked and deleted.
 	State controller.ComputeSettleState
-	// For settled and repeat: the part charged, at most the reservation, and the rest URnetwork absorbed.
-	AmountNanoUsd   int64
-	AbsorbedNanoUsd int64
+	// For settled and repeat: what the network was charged, the whole charge as the call's row holds it.
+	AmountNanoUsd int64
 }
 
 // A served model the policy does not map to the declared entry (§6.6, §9.11), which BAL counts toward the network.
@@ -113,7 +113,7 @@ type ComputeDirectMismatch struct {
 // BAL's settlement side of direct calls (§9.7, §9.11; BAL-M12-21), which ComputeDirectLedger carries. A refusal is an
 // answer; an error means the ledger could not say, and nothing changed. Safe for concurrent use.
 type ComputeDirectSettleLedger interface {
-	// Settles the call's operation row from its outcome, capped at the call's budget reservation.
+	// Settles the call's operation row from its outcome, the network charged the whole charge.
 	SettleDirect(ctx context.Context, request *ComputeDirectSettleRequest) (*ComputeDirectSettleAnswer, error)
 	// Flags the network for a mismatch.
 	FlagMismatch(ctx context.Context, mismatch *ComputeDirectMismatch) error
@@ -121,8 +121,8 @@ type ComputeDirectSettleLedger interface {
 	DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error)
 }
 
-// See ComputeDirectSettleLedger: controller.ComputeSettle on the direct path, which cuts the whole charge to the call's
-// budget reservation and keeps the rest as absorbed (BAL-M12-21).
+// See ComputeDirectSettleLedger: controller.ComputeSettle on the direct path, which charges the network the whole
+// charge, past the call's budget reservation where it runs over, URnetwork absorbing nothing (BAL-M12-21, QD-1678).
 func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *ComputeDirectSettleRequest) (*ComputeDirectSettleAnswer, error) {
 	answer, err := controller.ComputeSettle(self.env, ctx, self.settings, &controller.ComputeSettleRequest{
 		NetworkId: request.NetworkId,
@@ -142,7 +142,6 @@ func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *C
 	result := &ComputeDirectSettleAnswer{State: answer.State}
 	if answer.Outcome != nil {
 		result.AmountNanoUsd = answer.Outcome.AmountNanoUsd
-		result.AbsorbedNanoUsd = answer.Outcome.AbsorbedNanoUsd
 	}
 	return result, nil
 }
@@ -212,12 +211,11 @@ type computeDirectSettleCall struct {
 // What a settlement came to.
 type computeDirectSettleResult struct {
 	state protocol.InferSettleState
-	// settled: the provider's usage, the whole charge, the part charged and what URnetwork covered; nil and zeros for
-	// a row the ledger had already booked away
-	usage           *ComputeUsage
-	chargeNanoUsd   int64
-	amountNanoUsd   int64
-	absorbedNanoUsd int64
+	// settled: the provider's usage, the whole charge as priced now and what the network was charged, the row's, which
+	// are one figure since QD-1678; nil and zeros for a row the ledger had already booked away
+	usage         *ComputeUsage
+	chargeNanoUsd int64
+	amountNanoUsd int64
 	// pending: when to ask again
 	retryAfter time.Duration
 }
@@ -376,7 +374,6 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 		result.usage = usage
 		result.chargeNanoUsd = chargeNanoUsd
 		result.amountNanoUsd = answer.AmountNanoUsd
-		result.absorbedNanoUsd = answer.AbsorbedNanoUsd
 	case controller.ComputeSettleReleased:
 		result.state = protocol.InferSettleState_INFER_SETTLE_STATE_RELEASED
 	case controller.ComputeSettleGone:

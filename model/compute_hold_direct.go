@@ -1,6 +1,9 @@
 // Direct calls in the ledger's stores (DESIGN-COMPUTE §9.7's direct row and Budgets as caps, §9.11's mismatch row,
-// D-BAL-5, D-BAL-9, D-BAL-15, Q-BAL-16's (b), QD-1260; BAL-M12-21): the direct path's hold script on BAL-M12-02's
-// prelude, the exposure rule's sums, and the record of the mismatches that refuse a network's direct calls.
+// D-BAL-5, D-BAL-9, D-BAL-15; BAL-M12-21; Q-BAL-16 by the owner, QD-1678, which replaced QD-1260's (b)): the direct
+// path's hold script on BAL-M12-02's prelude, the exposure rule's sums, and the record of the mismatches that refuse a
+// network's direct calls. A direct call is charged the provider's whole charge, past its budget reservation where it
+// runs over, its network paying the overrun past its budgets and URnetwork absorbing nothing: the reservation is what
+// an admission takes of each budget's room, never a cap on the charge.
 //
 //	computeHoldDirectScript  one direct call's hold, in the network's one script, so parallel calls never spend one
 //	                         room twice: the declared model's worst case against the balance, down to zero (CO-42);
@@ -24,9 +27,10 @@
 // row is kept DirectMismatchRetention, 400 days as disputes are, and deleted with its network: by the network's compute
 // closure (ComputeDirectMismatchDeleteNetworkInTx, in controller's ComputeCloseNetwork), and by compute_rollup_day,
 // which deletes a closed account's rows, one a late settlement recorded after the closure among them, beside those past
-// their retention (ComputeDirectMismatchPruneInTx). The refusal the record brings is what bounds a lying device's cost
-// to URnetwork over time (§9.7: at most DirectExposureNanoUsd at once, and twice that in the window a second mismatch
-// takes), so the direct hold's shortfall bound is D-BAL-15's DirectExposureNanoUsd.
+// their retention (ComputeDirectMismatchPruneInTx). The refusal the record brings is what bounds over time how far a
+// lying device runs its network past its budgets' room (§9.7: at most DirectExposureNanoUsd at once across the
+// network's open direct calls, and twice that in the window a second mismatch takes), so the direct hold's shortfall
+// bound is D-BAL-15's DirectExposureNanoUsd, the network's exposure, which its network is charged (QD-1678).
 //
 // No row here names content (R-BAL-6): ids, a provider code, the declared catalog id and the provider's id of the
 // model it served, each a printable token within the settings' bound, and minutes. The network is named in the row,
@@ -250,7 +254,8 @@ type ComputeDirectExposure struct {
 	// Each open direct call's costliest worst case past its hold: what the balance would owe were every one served at
 	// its provider's costliest model.
 	ExposureNanoUsd int64
-	// Each open direct call's shortfall, its costliest worst case past its reservation: what URnetwork could absorb.
+	// Each open direct call's shortfall, its costliest worst case past its reservation: how far past its budgets' room
+	// the network could be charged were every one served at its provider's costliest model (QD-1678).
 	ShortfallNanoUsd int64
 }
 

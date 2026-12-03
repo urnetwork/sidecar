@@ -13,8 +13,9 @@
 // compute_charge. A Member's reads are filtered to the rows whose stored member is theirs (§9.10), which the broker
 // wrote at the hold, so a later SponsorSet moves no earlier charge. Days are UTC dates the caller computes and passes as
 // YYYY-MM-DD, and every day read back is to_char'd the same way, so no session's time zone or date style moves a day
-// (Q-BAL-8). Nothing here reads what URnetwork absorbed of a direct call into a spend figure (absorbed is a charge's own
-// column, which the charges route shows beside the charge), nor a lot's market reference.
+// (Q-BAL-8). A direct call's charge is the provider's whole charge, past its budget reservation where it ran over, so
+// every figure counts the overrun as the network's spend: URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678),
+// and a charge's absorbed column, kept for the record's shape, is zero. Nothing here reads a lot's market reference.
 
 package model
 
@@ -295,8 +296,8 @@ type ComputeChargesPage struct {
 }
 
 // A page of networkId's per-request charges in tx, newest first by (start_time, charge_id) on the network's
-// (network_id, start_time) index: each row's ids, units, amount, absorbed and times. cost_nano_usd, URnetwork's own
-// cost, is read as zero and never answered.
+// (network_id, start_time) index: each row's ids, units, amount, absorbed (zero since QD-1678) and times.
+// cost_nano_usd, URnetwork's own cost, is read as zero and never answered.
 func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.DbTx, args *ComputeChargesPageArgs) (*ComputeChargesPage, error) {
 	if args.Limit <= 0 {
 		return nil, fmt.Errorf("compute charges: a page holds at least one row")
