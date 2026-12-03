@@ -121,6 +121,10 @@ message EnclaveEvidenceAnswer {
   Signed setup_statement = 4;           // an incarnation set up over SSH, once its device signed it
   bytes event_log = 5;                  // EPC-1's third form: the provider's event log, whose register the device
                                         // replays with SHA-256(B) as its event
+  bytes certificate_table = 6;          // SEV-SNP's extended report's certificate table as the host gave it, which a
+                                        // VLEK-signed report needs; empty under TDX and where the host gives none; the
+                                        // device passes it to ATTEST as AttestEvidence.CertificateTable
+                                        // (ctest-m14-01-enclave-vlek-table, QD-1627)
 }
 
 // What step 7 seals to P (EnclaveProvisionBundle's seal, enclave_formats.go): the client's single-use auth key, the

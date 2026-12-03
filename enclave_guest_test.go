@@ -520,13 +520,21 @@ type testEnclaveConfigfs struct {
 	EnclaveGuestConfigfsDirectory
 	// a second writer's inblob, written after ours, as a racing process's would be
 	race bool
+	// the provider the entry names, tdx_guest where empty
+	provider string
+	// the auxblob the kernel gives once the inblob is written, none where nil
+	auxblob []byte
 }
 
 func (self *testEnclaveConfigfs) Mkdir(name string) error {
 	if err := self.EnclaveGuestConfigfsDirectory.Mkdir(name); err != nil {
 		return err
 	}
-	for attribute, content := range map[string]string{enclaveTsmInblob: "", enclaveTsmGeneration: "0\n", enclaveTsmProvider: "tdx_guest\n"} {
+	provider := self.provider
+	if provider == "" {
+		provider = "tdx_guest"
+	}
+	for attribute, content := range map[string]string{enclaveTsmInblob: "", enclaveTsmGeneration: "0\n", enclaveTsmProvider: provider + "\n"} {
 		if err := os.WriteFile(filepath.Join(self.Path, name, attribute), []byte(content), 0o600); err != nil {
 			return err
 		}
@@ -545,6 +553,9 @@ func (self *testEnclaveConfigfs) WriteAttribute(name string, attribute string, d
 	writes := map[string][]byte{
 		enclaveTsmOutblob:    append([]byte("synthetic-td-quote:"), data...),
 		enclaveTsmGeneration: []byte(strconv.Itoa(generation) + "\n"),
+	}
+	if self.auxblob != nil {
+		writes[enclaveTsmAuxblob] = self.auxblob
 	}
 	for written, content := range writes {
 		if err := os.WriteFile(filepath.Join(self.Path, name, written), content, 0o600); err != nil {
@@ -618,6 +629,121 @@ func TestEnclaveGuestQuoteReportData(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(tsm.Path); len(entries) != 0 {
 		t.Errorf("a refused entry left behind")
+	}
+}
+
+// A quoter answering what a test sets: its provider, a synthetic quote over the report data, and a certificate table.
+type testEnclaveGuestTableQuoter struct {
+	stateLock        sync.Mutex
+	provider         string
+	certificateTable []byte
+}
+
+func (self *testEnclaveGuestTableQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &EnclaveGuestQuote{
+		Provider:         self.provider,
+		Evidence:         append([]byte("synthetic-quote:"), reportData[:]...),
+		CertificateTable: bytes.Clone(self.certificateTable),
+	}, nil
+}
+
+func (self *testEnclaveGuestTableQuoter) set(provider string, certificateTable []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.provider, self.certificateTable = provider, certificateTable
+}
+
+// A guest booted on quoter as far as its long poll, which never answers, so its keys exist and nothing more; with B's
+// bytes, and the func that ends the boot.
+func testEnclaveGuestAtPoll(t *testing.T, quoter EnclaveGuestQuoter, settings *EnclaveGuestSettings) (*EnclaveGuest, []byte, func()) {
+	t.Helper()
+	bootstrapBytes, _ := testEnclaveGuestBootstrap(t)
+	directory := testEnclaveLaunchDirectory(t, bootstrapBytes, nil)
+	stall := &testEnclaveGuestStall{entered: make(chan struct{})}
+	guest, err := NewEnclaveGuest(&EnclaveGuestArgs{
+		Settings: settings,
+		Launch:   &EnclaveLaunchDirectory{Path: directory, Settings: settings},
+		Quoter:   quoter,
+		Broker: func(*protocol.EnclaveBootstrap, []byte) (EnclaveGuestBroker, error) {
+			return stall, nil
+		},
+		Firewall:     NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{System: &testEnclaveFirewallSystem{}}),
+		TunInterface: "ur-ur",
+		Enroll:       func(context.Context, *SidecarEnrollCredential) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- guest.Boot(ctx) }()
+	select {
+	case <-stall.entered:
+	case err := <-done:
+		cancel()
+		t.Fatalf("the boot ended before its long poll: %v", err)
+	}
+	return guest, bootstrapBytes, func() {
+		cancel()
+		<-done
+	}
+}
+
+// The host's certificate table reaches the evidence answer with a SEV-SNP report alone, as the host gave it: configfs-tsm's
+// auxblob read beside sev_guest's outblob, carried as certificate_table, and none with a TDX quote whatever came beside it;
+// a table past the evidence bound answers nothing, and a device's format check holds the answer to the same bound
+// (QD-1627, ctest-m14-01-enclave-vlek-table).
+func TestEnclaveEvidenceCarriesCertificateTable(t *testing.T) {
+	settings := DefaultEnclaveGuestSettings()
+	table := append([]byte("synthetic certificate table:"), bytes.Repeat([]byte{0x7e}, 64)...)
+
+	tsm := &testEnclaveConfigfs{EnclaveGuestConfigfsDirectory: EnclaveGuestConfigfsDirectory{Path: t.TempDir()}, provider: enclaveGuestProviderSnp, auxblob: table}
+	var reportData [attestReportDataByteCount]byte
+	quote, err := (&EnclaveGuestConfigfsQuoter{Configfs: tsm, Settings: settings}).Quote(context.Background(), reportData)
+	if err != nil || quote.Provider != enclaveGuestProviderSnp || !bytes.Equal(quote.CertificateTable, table) {
+		t.Fatalf("configfs-tsm's SEV-SNP quote: %v, %v", quote, err)
+	}
+	tsm.provider, tsm.auxblob = "", nil
+	if quote, err := (&EnclaveGuestConfigfsQuoter{Configfs: tsm, Settings: settings}).Quote(context.Background(), reportData); err != nil || len(quote.CertificateTable) != 0 {
+		t.Errorf("configfs-tsm's TDX quote: %v, %v", quote, err)
+	}
+
+	quoter := &testEnclaveGuestTableQuoter{}
+	guest, bootstrapBytes, end := testEnclaveGuestAtPoll(t, quoter, settings)
+	defer end()
+	nonceCount := 0
+	evidence := func() (*protocol.EnclaveEvidenceAnswer, error) {
+		nonceCount += 1
+		return guest.Evidence(context.Background(), bytes.Repeat([]byte{byte(nonceCount)}, settings.Formats.NonceByteCount))
+	}
+
+	quoter.set(enclaveGuestProviderSnp, table)
+	answer, err := evidence()
+	if err != nil || !bytes.Equal(answer.GetCertificateTable(), table) {
+		t.Fatalf("a SEV-SNP answer's certificate table: %v, %v", answer, err)
+	}
+	result := &protocol.EnclaveEvidenceResult{Answer: answer, Bootstrap: bootstrapBytes}
+	if _, err := CheckEnclaveEvidenceResult(result, settings.Formats); err != nil {
+		t.Errorf("an answer with its table in bounds: %v", err)
+	}
+	answer.CertificateTable = make([]byte, settings.Formats.EvidenceMaxByteCount+1)
+	if _, err := CheckEnclaveEvidenceResult(result, settings.Formats); !errors.Is(err, ErrEnclaveEvidenceInvalid) {
+		t.Errorf("an answer with a table past the bound: %v", err)
+	}
+
+	quoter.set(enclaveGuestProviderSnp, nil)
+	if answer, err := evidence(); err != nil || answer.CertificateTable != nil {
+		t.Errorf("a SEV-SNP answer the host gave no table: %v, %v", answer, err)
+	}
+	quoter.set("tdx_guest", table)
+	if answer, err := evidence(); err != nil || answer.CertificateTable != nil {
+		t.Errorf("a TDX answer carried a table: %v, %v", answer, err)
+	}
+	quoter.set(enclaveGuestProviderSnp, make([]byte, settings.Formats.EvidenceMaxByteCount+1))
+	if answer, err := evidence(); !errors.Is(err, ErrEnclaveGuestQuote) {
+		t.Errorf("a table past the bound: %v, %v", answer, err)
 	}
 }
 
