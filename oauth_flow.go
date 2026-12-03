@@ -40,8 +40,8 @@
 //	scopes     the answer's, which may be fewer than asked: a feature missing any stays off, and the result says which
 //	saved      a new connection: the record and its refresh token in a new secret repo (ConnectionStore.Save) before
 //	           any token is used; then the connection event (oauth_event.go). Adding a feature, using a connection
-//	           here and connecting again: the new ID token's iss and sub the record's, else account_mismatch with
-//	           nothing written; the new refresh token its platform's entry's next generation (WriteToken, a sign-in's),
+//	           here, connecting again and replacing: the new ID token's iss and sub the record's, else account_mismatch
+//	           with nothing written; the new refresh token its platform's entry's next generation (WriteToken, a sign-in's),
 //	           which ends any strict refresh attempt on it, the old one dropped and not revoked
 //
 // No code, verifier, token or client secret reaches a record entry, a log line, an error or an event. A flow is one
@@ -90,6 +90,9 @@ const (
 	ConnectPurposeUseHere ConnectPurpose = "use_here"
 	// A rejected connection connected again, as the same account (§25.7).
 	ConnectPurposeReconnect ConnectPurpose = "reconnect"
+	// A connection a lost device could read, connected again as the same account once its token was ended
+	// (ConnectionReplace, §25.7's A lost device).
+	ConnectPurposeReplace ConnectPurpose = "replace"
 )
 
 var (
@@ -368,7 +371,7 @@ type ConnectArgs struct {
 	Features []string
 	// A new connection's label; empty takes the service's id.
 	Label string
-	// Adding a feature, using a connection here, connecting again: the connection's repo.
+	// Adding a feature, using a connection here, connecting again, replacing it: the connection's repo.
 	RepoId Id
 	// A new connection: auto or direct; empty takes the definition's (§25.4's egress).
 	Egress AclComputeEgress
@@ -453,6 +456,8 @@ type ConnectFlow struct {
 	ownClientSecret []byte
 	// Closed by Close, which ends a Wait.
 	ended chan struct{}
+	// Called once a sign-in again has written its token, before its event; nil for none.
+	written func()
 
 	stateLock sync.Mutex
 	done      bool
@@ -495,7 +500,7 @@ func (self *Connector) Begin(ctx context.Context, args *ConnectArgs) (*ConnectFl
 		if secondAccount && !flow.definition.Own() {
 			flow.prompt = connectPromptSelectAccount
 		}
-	case ConnectPurposeAddFeature, ConnectPurposeUseHere, ConnectPurposeReconnect:
+	case ConnectPurposeAddFeature, ConnectPurposeUseHere, ConnectPurposeReconnect, ConnectPurposeReplace:
 		if err := flow.beginExisting(ctx, args, memberId); err != nil {
 			return nil, err
 		}
@@ -1048,12 +1053,17 @@ func (self *ConnectFlow) save(ctx context.Context, answer *connectTokenAnswer, i
 			kind = ConnectionEventUsedHere
 		case ConnectPurposeReconnect:
 			kind = ConnectionEventReconnected
+		case ConnectPurposeReplace:
+			kind = ConnectionEventReplaced
 		}
 		written, err := self.writeSignedIn(ctx, answer, features)
 		if err != nil {
 			return nil, err
 		}
 		entry = written
+		if self.written != nil {
+			self.written()
+		}
 	}
 	event := NewConnectionEvent(kind, entry.Connection)
 	self.connector.emit(event)
@@ -1252,7 +1262,7 @@ func newSidecarConnect(sidecar *Sidecar) (*connectComponent, error) {
 			if err != nil {
 				return nil, err
 			}
-			return check, nil
+			return newConnectEnclaveDisclosures(sidecar, check), nil
 		},
 		ApprovalCapable: sidecar.connectApprovalCapable,
 		Authorizer:      authorizer.installed,

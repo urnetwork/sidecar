@@ -38,6 +38,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -162,12 +163,18 @@ type ServiceToolEnv struct {
 	Authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)
 	// Raises a ui_request on a run a person is attached to (a disclosure, Use on this device); nil where none is.
 	Ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	// The call came from an enclave's agents' container, through its socket (§11.10): refused, since the container is the
+	// run's that made it (§7.8; oauth_enclave.go). A run the socket tainted is refused alike, by its taint reason.
+	Container bool
 }
 
 // Refuses an env that cannot follow what a call reads.
 func (self *ServiceToolEnv) check() error {
 	if self == nil || self.Tainted == nil || self.Taint == nil || self.MarkPrivate == nil || self.MarkRead == nil {
 		return errServiceToolNoRun
+	}
+	if self.Container || (self.TaintReasons != nil && slices.Contains(self.TaintReasons(), connectionContainerTaint)) {
+		return ErrConnectionPrivateContainer
 	}
 	return nil
 }
@@ -300,7 +307,7 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 			if err != nil {
 				return nil, err
 			}
-			return check, nil
+			return newConnectEnclaveDisclosures(sidecar, check), nil
 		}),
 		Definitions: sidecar.ServiceDefinitions,
 		Secrets:     sidecar.SecretMatcher,
