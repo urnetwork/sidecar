@@ -929,12 +929,18 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 		Listener:  listener,
 		NetworkId: networkId,
 		SidecarId: sidecarId,
-		Policy: NewTlsFrontConfigPolicy(sidecarId, func() *ConfigState {
+		Policy: NewTlsFrontConfigPolicyWithLocal(sidecarId, func() *ConfigState {
 			state, err := sidecar.configState()
 			if err != nil {
 				return nil
 			}
 			return state
+		}, func() *AclLocalPolicy {
+			// each endpoint's route table and invite list (owner decision 811), the default before a head compiled
+			if follower := sidecar.ConfigFollower(); follower != nil {
+				return follower.AclLocal()
+			}
+			return nil
 		}),
 		Certificate: func(serverName string) (*tls.Certificate, error) {
 			// an issued certificate alone: a visitor is never shown the self-signed leaf

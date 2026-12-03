@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,8 +29,13 @@ type tlsEdgeTestCode struct {
 	redirectUri string
 	challenge   string
 	nonce       string
-	memberId    Id
-	networkId   Id
+	// the token's sub: a member under members kinds, a user under accounts and invited
+	memberId  Id
+	networkId Id
+	// claims the token carries beside the issuer's own, such as network_name, ur_user_id and ur_client_id
+	extraClaims map[string]any
+	// fields the token response carries beside id_token, such as charge_grant
+	responseExtra map[string]any
 }
 
 // TEAM-M5-01's issuer as the front reaches it: codes it granted redeem once, with their PKCE verifier, for an ES256 ID
@@ -105,6 +111,9 @@ func (self *tlsEdgeTestIssuer) RoundTrip(request *http.Request) (*http.Response,
 			"nonce":      code.nonce,
 			"network_id": code.networkId.String(),
 		}
+		for name, value := range code.extraClaims {
+			claims[name] = value
+		}
 		if mutate != nil {
 			mutate(header, claims)
 		}
@@ -115,7 +124,11 @@ func (self *tlsEdgeTestIssuer) RoundTrip(request *http.Request) (*http.Response,
 		if err != nil {
 			return nil, err
 		}
-		body, _ := json.Marshal(map[string]any{"id_token": token, "token_type": "Bearer", "expires_in": 60})
+		answer := map[string]any{"id_token": token, "token_type": "Bearer", "expires_in": 60}
+		for name, value := range code.responseExtra {
+			answer[name] = value
+		}
+		body, _ := json.Marshal(answer)
 		return tlsEdgeTestAnswer(http.StatusOK, body), nil
 	case tlsEdgeLoginJwksPath:
 		self.stateLock.Lock()
@@ -171,16 +184,24 @@ func tlsEdgeTestSign(key *ecdsa.PrivateKey, header map[string]any, claims map[st
 
 // Grants a code for the authorize request query names, signing memberId in to networkId.
 func (self *tlsEdgeTestIssuer) grant(query url.Values, memberId Id, networkId Id) string {
+	return self.grantWith(query, memberId, networkId, nil, nil)
+}
+
+// Grants a code for the authorize request query names, its token's sub subjectId and network_id networkId with
+// extraClaims beside them, and its token response carrying responseExtra beside the token.
+func (self *tlsEdgeTestIssuer) grantWith(query url.Values, subjectId Id, networkId Id, extraClaims map[string]any, responseExtra map[string]any) string {
 	code := "code-" + NewId().String()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.codes[code] = &tlsEdgeTestCode{
-		clientId:    query.Get("client_id"),
-		redirectUri: query.Get("redirect_uri"),
-		challenge:   query.Get("code_challenge"),
-		nonce:       query.Get("nonce"),
-		memberId:    memberId,
-		networkId:   networkId,
+		clientId:      query.Get("client_id"),
+		redirectUri:   query.Get("redirect_uri"),
+		challenge:     query.Get("code_challenge"),
+		nonce:         query.Get("nonce"),
+		memberId:      subjectId,
+		networkId:     networkId,
+		extraClaims:   extraClaims,
+		responseExtra: responseExtra,
 	}
 	return code
 }
@@ -677,5 +698,304 @@ func TestTlsEdgeLoginLogsNoSecret(t *testing.T) {
 				t.Errorf("a log line carries %.12q", secret)
 			}
 		}
+	}
+}
+
+// An accounts or invited fixture whose issuer is the fake, configure changing it before the front starts.
+func newTlsEdgeLoginAccountFixture(t *testing.T, audience protocol.AclAudience, configure func(fixture *tlsFrontFixture)) (*tlsFrontFixture, *tlsEdgeTestIssuer) {
+	t.Helper()
+	var issuer *tlsEdgeTestIssuer
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		issuer = newTlsEdgeTestIssuer(t, fixture.clock)
+		fixture.issuerClient = &http.Client{Transport: issuer}
+		fixture.policy.setGrant(audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		if configure != nil {
+			configure(fixture)
+		}
+	})
+	return fixture, issuer
+}
+
+// The session a callback's answer set, opened as the front opens it.
+func (self *tlsFrontFixture) openedSession(t *testing.T, response *http.Response) *tlsSession {
+	t.Helper()
+	cookie := tlsEdgeTestCookie(response, tlsSessionCookieName)
+	if response.StatusCode != http.StatusFound || cookie == nil {
+		t.Fatalf("the callback answered %d with no session", response.StatusCode)
+	}
+	session := self.front.sessions.openSession(cookie.Value, tlsFrontTestOrigin, self.clock.Now())
+	if session == nil {
+		t.Fatal("the session did not open")
+	}
+	return session
+}
+
+// An account's claims as tls-signin-issuer writes them: the visitor's network's name and, where set, the client.
+func tlsEdgeTestAccountClaims(networkName string, clientId *Id) map[string]any {
+	claims := map[string]any{"network_name": networkName}
+	if clientId != nil {
+		claims["ur_client_id"] = clientId.String()
+	}
+	return claims
+}
+
+// owner decision 811's accounts audience end to end: a visitor of another network signs in through the issuer, which
+// names their own network, user, network name and client; the session is an account's, sends no ur_invite, and the
+// service then gets a token naming them, the client among its claims.
+func TestTlsEdgeLoginAccountsSignsInAnOutsideAccount(t *testing.T) {
+	fixture, issuer := newTlsEdgeLoginAccountFixture(t, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, nil)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	query, preCookie := tlsEdgeTestStart(t, client, "/app?x=1")
+	if _, sent := query[tlsEdgeLoginInviteParameter]; sent {
+		t.Errorf("an accounts login sent %q", query[tlsEdgeLoginInviteParameter])
+	}
+	userId, visitorNetworkId, clientId := NewId(), NewId(), NewId()
+	response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, userId, visitorNetworkId, tlsEdgeTestAccountClaims("visitor-network", &clientId), nil),
+		query.Get("state"), preCookie)
+	if response.Header.Get("Location") != "/app?x=1" {
+		t.Errorf("the callback returned to %q", response.Header.Get("Location"))
+	}
+	session := fixture.openedSession(t, response)
+	if session.kind != tlsSessionKindAccount || session.userId != userId || session.networkId != visitorNetworkId || session.clientId != clientId ||
+		session.networkName != "visitor-network" || session.audience != protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS || session.memberId != (Id{}) {
+		t.Fatalf("the session %+v", session)
+	}
+	if dials, _ := fixture.backend.counts(); dials != 0 {
+		t.Fatalf("%d dials during the login", dials)
+	}
+	cookie := tlsEdgeTestCookie(response, tlsSessionCookieName)
+	claims := tlsAudienceTestTokenClaims(t, fixture.serviceHeader(t, client, "/app?x=1", cookie.Value).Get("Authorization"))
+	if claims["sub"] != userId.String() || claims["network_id"] != visitorNetworkId.String() || claims["client_id"] != clientId.String() ||
+		claims["network_name"] != "visitor-network" {
+		t.Errorf("the service got %v", claims)
+	}
+}
+
+// The headers of the service's request for a same-origin fetch of path carrying session.
+func (self *tlsFrontFixture) serviceHeader(t *testing.T, client *http.Client, path string, session string) http.Header {
+	t.Helper()
+	if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, path, session, false)); response.StatusCode != http.StatusOK {
+		t.Fatalf("%s with a session: %d", path, response.StatusCode)
+	}
+	return self.backend.nextRequest(t).header
+}
+
+// The network_id rule: an ID token naming another network than this one signs its visitor in under accounts and
+// invited, and under members and members-device signs no one in; one naming this network signs in under both.
+func TestTlsEdgeLoginNetworkIdRule(t *testing.T) {
+	for _, c := range []struct {
+		audience     protocol.AclAudience
+		otherNetwork bool
+		signsIn      bool
+	}{
+		{audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, otherNetwork: true, signsIn: true},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_INVITED, otherNetwork: true, signsIn: true},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, signsIn: true},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, otherNetwork: true},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE, otherNetwork: true},
+		{audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, signsIn: true},
+	} {
+		subjectId := NewId()
+		fixture, issuer := newTlsEdgeLoginAccountFixture(t, c.audience, func(fixture *tlsFrontFixture) {
+			fixture.policy.members[subjectId] = true
+			fixture.policy.setRules(nil, []string{"ana@example.com"})
+		})
+		client := fixture.httpClient(tlsAlpnHttp11)
+		query, preCookie := tlsEdgeTestStart(t, client, "/")
+		networkId := fixture.networkId
+		if c.otherNetwork {
+			networkId = NewId()
+		}
+		response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, subjectId, networkId, tlsEdgeTestAccountClaims("some-network", nil), nil),
+			query.Get("state"), preCookie)
+		signedIn := response.StatusCode == http.StatusFound && tlsEdgeTestCookie(response, tlsSessionCookieName) != nil
+		if c.audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE {
+			// a members-device login signs in at its device step, which its callback begins
+			signedIn = response.StatusCode == http.StatusFound && tlsEdgeTestCookie(response, tlsDevicePendingCookieName) != nil
+		}
+		if signedIn != c.signsIn {
+			t.Errorf("%s, another network %t: %d", c.audience, c.otherNetwork, response.StatusCode)
+		}
+	}
+}
+
+// Under invited the login sends each of the endpoint's invites as a ur_invite, TlsInviteHash's of the origin and the
+// email, sorted, and no email; the session it sets counts; and a login begun before the list changed completes nothing,
+// before any redemption.
+func TestTlsEdgeLoginInvitedSendsItsInviteHashes(t *testing.T) {
+	fixture, issuer := newTlsEdgeLoginAccountFixture(t, protocol.AclAudience_ACL_AUDIENCE_INVITED, func(fixture *tlsFrontFixture) {
+		fixture.policy.setRules(nil, []string{"bo@example.com", "ana@example.com"})
+	})
+	client := fixture.httpClient(tlsAlpnHttp11)
+	query, preCookie := tlsEdgeTestStart(t, client, "/")
+	want := []string{TlsInviteHash(tlsFrontTestOrigin, "ana@example.com"), TlsInviteHash(tlsFrontTestOrigin, "bo@example.com")}
+	slices.Sort(want)
+	if got := query[tlsEdgeLoginInviteParameter]; !slices.Equal(got, want) {
+		t.Errorf("ur_invite %q, not %q", got, want)
+	}
+	if encoded := query.Encode(); strings.Contains(encoded, "example.com") {
+		t.Error("the authorize request names an email")
+	}
+	userId := NewId()
+	response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, userId, NewId(), tlsEdgeTestAccountClaims("visitor-network", nil), nil),
+		query.Get("state"), preCookie)
+	session := fixture.openedSession(t, response)
+	if session.audience != protocol.AclAudience_ACL_AUDIENCE_INVITED || session.inviteDigest != tlsInviteListDigest(tlsFrontTestOrigin, []string{"ana@example.com", "bo@example.com"}) {
+		t.Fatalf("the session %+v", session)
+	}
+	fixture.serviceHeader(t, client, "/", tlsEdgeTestCookie(response, tlsSessionCookieName).Value)
+
+	// a login begun under one list completes under no other
+	query, preCookie = tlsEdgeTestStart(t, client, "/")
+	calls := issuer.calls()
+	fixture.policy.setRules(nil, []string{"ana@example.com"})
+	response = tlsEdgeTestCallback(t, client, issuer.grantWith(query, userId, NewId(), tlsEdgeTestAccountClaims("visitor-network", nil), nil),
+		query.Get("state"), preCookie)
+	if response.StatusCode != http.StatusBadRequest || tlsEdgeTestCookie(response, tlsSessionCookieName) != nil || issuer.calls() != calls {
+		t.Errorf("a login whose list changed: %d", response.StatusCode)
+	}
+}
+
+// An invited endpoint holding more invites than the issuer takes signs no one in: the navigation answers 503, with no
+// pending login, rather than sending part of the list.
+func TestTlsEdgeLoginInvitedRefusesPastItsInviteBound(t *testing.T) {
+	fixture, _ := newTlsEdgeLoginAccountFixture(t, protocol.AclAudience_ACL_AUDIENCE_INVITED, func(fixture *tlsFrontFixture) {
+		fixture.settings.InviteMaxCount = 1
+		fixture.policy.setRules(nil, []string{"ana@example.com", "bo@example.com"})
+	})
+	response, _ := tlsFrontTestDo(t, fixture.httpClient(tlsAlpnHttp11), tlsFrontTestNavigation(t, http.MethodGet, "/"))
+	if response.StatusCode != http.StatusServiceUnavailable || tlsEdgeTestCookie(response, tlsPreLoginCookieName) != nil {
+		t.Errorf("%d", response.StatusCode)
+	}
+}
+
+// An account's ID token that does not name what the audience reads signs no one in: no network name, a name past
+// NetworkNameMaxByteCount or holding a control character, a client, network or user that is no id.
+func TestTlsEdgeLoginRefusesBadAccountClaims(t *testing.T) {
+	cases := map[string]func(claims map[string]any){
+		"no network name":        func(claims map[string]any) { delete(claims, "network_name") },
+		"a long network name":    func(claims map[string]any) { claims["network_name"] = strings.Repeat("n", 129) },
+		"a control character":    func(claims map[string]any) { claims["network_name"] = "visitor\nnetwork" },
+		"a client that is no id": func(claims map[string]any) { claims["ur_client_id"] = "device" },
+		"a network that is none": func(claims map[string]any) { claims["network_id"] = "network" },
+		"a user that is no id":   func(claims map[string]any) { claims["sub"] = "visitor" },
+	}
+	for name, mutate := range cases {
+		fixture, issuer := newTlsEdgeLoginAccountFixture(t, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, nil)
+		client := fixture.httpClient(tlsAlpnHttp11)
+		query, preCookie := tlsEdgeTestStart(t, client, "/")
+		issuer.nextToken(func(header map[string]any, claims map[string]any) { mutate(claims) }, nil)
+		response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, NewId(), NewId(), tlsEdgeTestAccountClaims("visitor-network", nil), nil),
+			query.Get("state"), preCookie)
+		if response.StatusCode != http.StatusForbidden || tlsEdgeTestCookie(response, tlsSessionCookieName) != nil {
+			t.Errorf("%s: %d", name, response.StatusCode)
+		}
+	}
+}
+
+// A members ID token's ur_user_id and network_name, which tls-signin-issuer adds, reach the session, so its token
+// names the user; a ur_user_id that is no id signs no one in.
+func TestTlsEdgeLoginMembersKeepTheirUser(t *testing.T) {
+	memberId, userId := NewId(), NewId()
+	fixture, issuer := newTlsEdgeLoginFixture(t, memberId, nil)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	query, preCookie := tlsEdgeTestStart(t, client, "/")
+	response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, memberId, fixture.networkId,
+		map[string]any{"ur_user_id": userId.String(), "network_name": "home-network"}, nil), query.Get("state"), preCookie)
+	session := fixture.openedSession(t, response)
+	if session.kind != tlsSessionKindMembers || session.memberId != memberId || session.userId != userId || session.networkName != "home-network" ||
+		session.networkId != fixture.networkId {
+		t.Fatalf("the session %+v", session)
+	}
+	query, preCookie = tlsEdgeTestStart(t, client, "/")
+	response = tlsEdgeTestCallback(t, client, issuer.grantWith(query, memberId, fixture.networkId, map[string]any{"ur_user_id": "user"}, nil),
+		query.Get("state"), preCookie)
+	if response.StatusCode != http.StatusForbidden {
+		t.Errorf("a ur_user_id that is no id: %d", response.StatusCode)
+	}
+}
+
+// The token response's charge_grant (owner decision 812) is kept in the session for tls-signin-front-charge within
+// ChargeGrantMaxByteCount; one past it, one that is no compact JWS and one that is no string are each dropped and
+// counted, and the visitor is signed in without one.
+func TestTlsEdgeLoginKeepsTheChargeGrant(t *testing.T) {
+	fixture, issuer := newTlsEdgeLoginAccountFixture(t, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, func(fixture *tlsFrontFixture) {
+		fixture.settings.ChargeGrantMaxByteCount = 64
+	})
+	client := fixture.httpClient(tlsAlpnHttp11)
+	fitting := "eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJ4In0.c2lnbmF0dXJl"
+	for _, c := range []struct {
+		name    string
+		grant   any
+		kept    string
+		dropped uint64
+	}{
+		{name: "a grant within the bound", grant: fitting, kept: fitting},
+		{name: "a grant past the bound", grant: fitting + strings.Repeat("A", 64), dropped: 1},
+		{name: "no compact JWS", grant: "not a grant", dropped: 2},
+		{name: "no string", grant: 42, dropped: 3},
+		{name: "none", dropped: 3},
+	} {
+		query, preCookie := tlsEdgeTestStart(t, client, "/")
+		responseExtra := map[string]any{}
+		if c.grant != nil {
+			responseExtra["charge_grant"] = c.grant
+		}
+		response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, NewId(), NewId(), tlsEdgeTestAccountClaims("visitor-network", nil), responseExtra),
+			query.Get("state"), preCookie)
+		if session := fixture.openedSession(t, response); session.chargeGrant != c.kept {
+			t.Errorf("%s: kept %.20q", c.name, session.chargeGrant)
+		}
+		if dropped := fixture.front.login.chargeGrantDropCount.Load(); dropped != c.dropped {
+			t.Errorf("%s: %d dropped", c.name, dropped)
+		}
+	}
+}
+
+// A login completes under the audience it began under alone: one begun under accounts, the endpoint then publishing
+// to members, completes nothing, before any redemption.
+func TestTlsEdgeLoginPreCookieKeepsItsAudience(t *testing.T) {
+	memberId := NewId()
+	fixture, issuer := newTlsEdgeLoginAccountFixture(t, protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, func(fixture *tlsFrontFixture) {
+		fixture.policy.members[memberId] = true
+	})
+	client := fixture.httpClient(tlsAlpnHttp11)
+	query, preCookie := tlsEdgeTestStart(t, client, "/")
+	fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+	response := tlsEdgeTestCallback(t, client, issuer.grant(query, memberId, fixture.networkId), query.Get("state"), preCookie)
+	if response.StatusCode != http.StatusBadRequest || issuer.calls() != 0 {
+		t.Errorf("%d, %d redemptions", response.StatusCode, issuer.calls())
+	}
+}
+
+// members-device's device step completes a session naming what the ID token did, the member's user and network name,
+// and the charge grant the token response carried.
+func TestTlsEdgeLoginMembersDeviceCarriesTheUserAndGrant(t *testing.T) {
+	memberId, userId := NewId(), NewId()
+	fixture, issuer := newTlsMembersDeviceFixture(t, memberId)
+	device := newTlsMembersDeviceTestDevice(t, fixture.policy, memberId, true)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	query, preCookie := tlsEdgeTestStart(t, client, "/")
+	response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, memberId, fixture.networkId,
+		map[string]any{"ur_user_id": userId.String(), "network_name": "home-network"}, map[string]any{"charge_grant": "a.b.c"}),
+		query.Get("state"), preCookie)
+	pending := tlsEdgeTestCookie(response, tlsDevicePendingCookieName)
+	if response.StatusCode != http.StatusFound || pending == nil {
+		t.Fatalf("the callback: %d", response.StatusCode)
+	}
+	_, challenge := tlsMembersDeviceTestChallenge(t, client, pending)
+	nonce, err := base64.RawURLEncoding.DecodeString(challenge.Nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed, _ := tlsFrontTestDo(t, client, tlsMembersDeviceTestPostRequest(t, pending, device.statement(t, tlsFrontTestOrigin, nonce)))
+	cookie := tlsEdgeTestCookie(completed, tlsSessionCookieName)
+	if completed.StatusCode != http.StatusSeeOther || cookie == nil {
+		t.Fatalf("the device step: %d", completed.StatusCode)
+	}
+	session := fixture.front.sessions.openSession(cookie.Value, tlsFrontTestOrigin, fixture.clock.Now())
+	if session == nil || session.kind != tlsSessionKindMembersDevice || session.memberId != memberId || session.userId != userId ||
+		session.networkName != "home-network" || session.chargeGrant != "a.b.c" || session.deviceSidecarId != device.sidecarId {
+		t.Fatalf("the session %+v", session)
 	}
 }

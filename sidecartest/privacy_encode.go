@@ -68,8 +68,9 @@ func foldText(body []byte) []byte {
 	return folded
 }
 
-// Every form of needle the scan looks for. A forbidden value under 16 bytes takes its raw form alone.
-func needlePatterns(needle *privacyNeedle) []*privacyPattern {
+// Every form of needle the scan looks for. A forbidden value under secretMinByteCount, 16 bytes by
+// default, takes its raw form alone.
+func needlePatterns(needle *privacyNeedle, secretMinByteCount int) []*privacyPattern {
 	patterns := []*privacyPattern{}
 	add := func(form string, body []byte) {
 		if len(body) < privacyValueMinByteCount {
@@ -83,7 +84,7 @@ func needlePatterns(needle *privacyNeedle) []*privacyPattern {
 		patterns = append(patterns, pattern)
 	}
 	add("raw", needle.body)
-	if needle.kind == privacyNeedleValue && len(needle.body) < privacySecretMinByteCount {
+	if needle.kind == privacyNeedleValue && len(needle.body) < secretMinByteCount {
 		return patterns
 	}
 	add("hex", []byte(hex.EncodeToString(needle.body)))

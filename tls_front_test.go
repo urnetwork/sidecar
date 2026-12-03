@@ -353,9 +353,30 @@ type tlsFrontTestPolicy struct {
 	identityKeys map[Id][]byte
 	// each device and the member it is consented for
 	consentedDevices map[[2]Id]bool
+	// the endpoint's route table and invite list, as the config repo's tls block would give them; nil routes give the
+	// default
+	routes  []AclTlsRoute
+	invites []string
 }
 
 var _ TlsFrontPolicy = (*tlsFrontTestPolicy)(nil)
+var _ TlsFrontRulesPolicy = (*tlsFrontTestPolicy)(nil)
+
+// Sets the endpoint's route table and invite list.
+func (self *tlsFrontTestPolicy) setRules(routes []AclTlsRoute, invites []string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.routes = slices.Clone(routes)
+	self.invites = slices.Clone(invites)
+}
+
+// See TlsFrontRulesPolicy: the rules set, through the local policy's own reading, so "/" is required unless set.
+func (self *tlsFrontTestPolicy) EndpointRules(name string) *AclTlsEndpoint {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	local := &AclLocalPolicy{Tls: &AclTlsBlock{Endpoints: []AclTlsEndpoint{{Name: name, Routes: slices.Clone(self.routes), Invites: slices.Clone(self.invites)}}}}
+	return local.TlsEndpointRules(name)
+}
 
 // A policy holding nothing.
 func newTlsFrontTestPolicy() *tlsFrontTestPolicy {

@@ -21,6 +21,10 @@
 //	app       listeners.view answers §26.8's List answer and listeners.prompt listeners:publish's request at a moment,
 //	          each as the root's listeners_app.go builds it for a local Sidecar, so a desktop app's remote backend reads
 //	          what a phone's local one does (LSTN-M13-14)
+//	enclave   on an enclave's daemon the bind takes its agents' container, whose sockets its own view lists for its
+//	          sponsor, and its SSH server (listeners_enclave.go); listeners.map, a Confirm method, runs "map it" on an
+//	          enclave over the sponsor's root session (DaemonListenersArgs.RootSession), refused where none is
+//	          installed, as ur daemon has none until SSH's client lands (LSTN-M14-01)
 //
 // Replies carry the network's addresses from the config, never a file's, and each description as the listing device's
 // words (listing_device_description), which a person reads; no MCP tool calls these (listeners_list is the agents' own).
@@ -58,6 +62,7 @@ const (
 	DaemonMethodListenersConfirm    = "listeners.confirm"
 	DaemonMethodListenersView       = "listeners.view"
 	DaemonMethodListenersPrompt     = "listeners.prompt"
+	DaemonMethodListenersMap        = "listeners.map"
 )
 
 var (
@@ -237,6 +242,19 @@ type DaemonListenersPromptReply struct {
 	UiRequest *HarnessUiRequest `json:"ui_request,omitempty"`
 }
 
+// listeners.map's params: an enclave by its client name, private name or sidecar id, and its container's port,
+// "<port>" or "<port>/udp".
+type DaemonListenersMapParams struct {
+	Network string `json:"network,omitempty"`
+	Device  string `json:"device"`
+	Port    string `json:"port"`
+}
+
+// listeners.map's reply: how the expose on the enclave ended.
+type DaemonListenersMapReply struct {
+	ExitCode int `json:"exit_code"`
+}
+
 // What the daemon's listeners methods are built over.
 type DaemonListenersArgs struct {
 	// Whether the call's process has a harness among its ancestors, which the person's acts refuse (§26.6). Nil asks the
@@ -244,6 +262,9 @@ type DaemonListenersArgs struct {
 	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
 	// The call's network's listeners component. Nil reads the call's Sidecar's.
 	Component func(call *DaemonCall) (*ListenersComponent, error)
+	// Runs "map it" on an enclave over the sponsor's own root session: SSH's client (SSH-M14-05). Nil, as ur daemon has
+	// until that lands, refuses every map (ErrListenersMapUnavailable).
+	RootSession ListenersRootSession
 }
 
 // The daemon's listeners methods.
@@ -306,6 +327,7 @@ func (self *DaemonListeners) Methods() []*DaemonMethod {
 		{Name: DaemonMethodListenersLabel, Network: true, Confirm: true, Handler: self.label},
 		{Name: DaemonMethodListenersUnhide, Network: true, Confirm: true, Handler: self.unhide},
 		{Name: DaemonMethodListenersConfirm, Network: true, Confirm: true, Handler: self.confirm},
+		{Name: DaemonMethodListenersMap, Network: true, Confirm: true, Handler: self.mapIt},
 	}
 }
 
@@ -538,6 +560,35 @@ func (self *DaemonListeners) confirm(ctx context.Context, call *DaemonCall) (any
 	return DaemonListenersStatusOf(component.Status()), nil
 }
 
+// listeners.map: "map it" on an enclave's container socket, a Confirm method (listeners_enclave.go's map it row).
+func (self *DaemonListeners) mapIt(ctx context.Context, call *DaemonCall) (any, error) {
+	params := &DaemonListenersMapParams{}
+	if err := decodeDaemonListenersParams(call, params); err != nil {
+		return nil, err
+	}
+	proto, port, err := ParseListenersPort(params.Port)
+	if err != nil {
+		return nil, err
+	}
+	component, err := self.component(call)
+	if err != nil {
+		return nil, err
+	}
+	viewer, err := component.Viewer()
+	if err != nil {
+		return nil, err
+	}
+	enclaveId, err := viewer.resolveDevice(ctx, params.Device)
+	if err != nil {
+		return nil, err
+	}
+	run, err := component.Map(ctx, daemonBridgeOrigin(call).Act, self.underHarness(ctx, call), enclaveId, proto, port, self.args.RootSession)
+	if err != nil {
+		return nil, err
+	}
+	return &DaemonListenersMapReply{ExitCode: run.ExitCode}, nil
+}
+
 // A port as a person writes it, "<port>", "<port>/tcp" or "<port>/udp", as its protocol and number.
 func ParseListenersPort(text string) (protocol.ListenersProtocol, uint16, error) {
 	portText, proto := text, protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP
@@ -682,6 +733,13 @@ type ListenersDaemonHostArgs struct {
 	Discovery *BridgeDiscoveryComponent
 	// Hears each set the hook takes, so discovery's view follows it (§26.8). Nil for none.
 	OnListed func(set *ListenersListedSet)
+	// On an enclave's daemon, its agents' container (§26.4's Enclaves; ListenersContainerOf), whose namespace's sockets
+	// its own view lists for its sponsor beside the Discoverer's; nil on any other host.
+	Container ListenersContainer
+	// The host runs an enclave's SSH server (§12.4), listed ssh at port 22, and it admits no one, the indexer enclave's
+	// (§11.10).
+	SshServer     bool
+	SshAdmitsNone bool
 }
 
 // Binds this Sidecar's listeners component to its daemon host (the file's bind row) and serves the live ask; the answer
@@ -698,8 +756,15 @@ func (self *Sidecar) BindListenersDaemon(args *ListenersDaemonHostArgs) (func(),
 	if args.Discovery != nil {
 		labels = &listenersDiscoveryLabels{own: component.ownLabels(), discovery: args.Discovery}
 	}
+	discoverer := args.Discoverer
+	if args.Container != nil {
+		// an enclave's daemon: its own namespaces' tables and its agents' container's
+		if discoverer, err = NewListenersEnclaveDiscoverer(args.Discoverer, args.Container, component.settings, component.log); err != nil {
+			return nil, err
+		}
+	}
 	unbind, err := component.Bind(&ListenersHost{
-		Discoverer: args.Discoverer,
+		Discoverer: discoverer,
 		Inputs: func() *ListenersInputs {
 			return self.listenersDaemonInputs(args)
 		},
@@ -728,7 +793,7 @@ func (self *Sidecar) BindListenersDaemon(args *ListenersDaemonHostArgs) (func(),
 // binds, the forwards with their targets' client names from the compile's names, the sockets' listens and the tls
 // publishes, beside the interfaces' addresses. Reads no I/O: each part is what its component holds now.
 func (self *Sidecar) listenersDaemonInputs(args *ListenersDaemonHostArgs) *ListenersInputs {
-	inputs := &ListenersInputs{}
+	inputs := &ListenersInputs{SshServer: args.SshServer, SshAdmitsNone: args.SshAdmitsNone}
 	if args.InterfaceAddresses != nil {
 		for _, addr := range args.InterfaceAddresses() {
 			inputs.LocalAddresses = append(inputs.LocalAddresses, addr.Unmap())
