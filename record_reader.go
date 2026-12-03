@@ -37,8 +37,8 @@
 //
 // A search view of a log (search_member_scan.go) opens on the log as its last sync left it, waiting out a sync or a
 // body fetch that is reading it (viewSynced), and reads on while the log's search revision stands. The revision rises
-// with each change to what such a view reads, and only then, so a sync that reads nothing new ends no view (D-MCP-25,
-// QD-1718).
+// with each change to what such a view reads, and with each erasure or expiry noted. A sync that reads nothing new
+// leaves it, and so ends no view (D-MCP-25, QD-1718).
 //
 // Safe for concurrent use: one Sync a log at a time, and Entries any time. Barriers, keyed by the log:
 // record.sync.before once a sync has marked the log incomplete and before it reads, record.read.before and .after

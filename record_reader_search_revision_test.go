@@ -3,8 +3,8 @@
 // record_reader.go's search revision (QD-1718; D-MCP-25, §16.10's pages row): a search view of a log opens on the log
 // as its last sync left it and reads on while the revision stands, so the revision rises with each change a sync or a
 // body fetch makes to what such a view reads (an entry read or read again, an ERASE or an erasure entry, a body fetched
-// or found gone, a withheld body dropped or completed, a stream's ref, a stream wound back), and a sync that reads
-// nothing new leaves it, even while it runs; and a view opening beside a sync or a body fetch waits for it to end, so a
+// or found gone, a withheld body dropped or completed, a stream's ref, a stream wound back), and with each archive,
+// erasure or expiry noted, and a sync that reads nothing new leaves it, even while it runs; and a view opening beside a sync or a body fetch waits for it to end, so a
 // log read halfway is never taken for one unread, or gives up with its context. External, as record_reader_test.go.
 
 package sidecar_test
@@ -466,6 +466,66 @@ func TestRecordReaderLostReadAndNewRefRaiseTheSearchRevision(t *testing.T) {
 	if lost := reader.searchRevision(t, world); lost <= renamed {
 		t.Fatalf("a stream wound back left the revision at %d, from %d", lost, renamed)
 	}
+}
+
+// An entry the retention policies archive raises the revision, and lifting the archive raises it again. The same archive
+// noted twice changes nothing the second time, and leaves it.
+func TestRecordReaderArchiveNoteRaisesTheSearchRevision(t *testing.T) {
+	world := newTestRecordWorld(t)
+	reader, entries := testRecordReaderOfNotes(t, world, "archived", "kept")
+	read := reader.searchRevision(t, world)
+	archived := []sidecar.Id{entries[0].EntryId}
+	reader.reader.SetArchivedForTest(world.vaultId, archived)
+	noted := reader.searchRevision(t, world)
+	if states := reader.reader.Entries(world.vaultId); states[0].State != sidecar.RecordEntryArchived || noted <= read {
+		t.Fatalf("an archive left the revision at %d, from %d, the entry %s", noted, read, states[0].State)
+	}
+	reader.reader.SetArchivedForTest(world.vaultId, archived)
+	if again := reader.searchRevision(t, world); again != noted {
+		t.Fatalf("the same archive moved the revision from %d to %d", noted, again)
+	}
+	reader.reader.SetArchivedForTest(world.vaultId, nil)
+	lifted := reader.searchRevision(t, world)
+	if states := reader.reader.Entries(world.vaultId); states[0].State != sidecar.RecordEntryLive || lifted <= noted {
+		t.Fatalf("a lifted archive left the revision at %d, from %d, the entry %s", lifted, noted, states[0].State)
+	}
+}
+
+// An erasure this device runs raises the revision before evs holds it, the entry it names erased. An expiry noted for
+// that entry raises it again, the entry reading expired.
+func TestRecordReaderErasureAndExpiryNotesRaiseTheSearchRevision(t *testing.T) {
+	world := newTestRecordWorld(t)
+	reader, entries := testRecordReaderOfNotes(t, world, "expires", "kept")
+	read := reader.searchRevision(t, world)
+	named := []sidecar.Id{entries[0].EntryId}
+	reader.reader.NoteErasedForTest(world.vaultId, named, nil)
+	erased := reader.searchRevision(t, world)
+	if states := reader.reader.Entries(world.vaultId); states[0].State != sidecar.RecordEntryErased || erased <= read {
+		t.Fatalf("an erasure's note left the revision at %d, from %d, the entry %s", erased, read, states[0].State)
+	}
+	reader.reader.NoteExpiredForTest(world.vaultId, named)
+	expired := reader.searchRevision(t, world)
+	if states := reader.reader.Entries(world.vaultId); states[0].State != sidecar.RecordEntryExpired || expired <= erased {
+		t.Fatalf("an expiry's note left the revision at %d, from %d, the entry %s", expired, erased, states[0].State)
+	}
+}
+
+// A reader that has read a note of each text, each pushed on its own, and the notes as read.
+func testRecordReaderOfNotes(t *testing.T, world *testRecordWorld, texts ...string) (*testRecordReader, []*sidecar.RecordReadEntry) {
+	t.Helper()
+	record := world.device(true).open()
+	for _, text := range texts {
+		testRecordAppend(t, record, testRecordNote(nil, text))
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader := world.newReader(nil, nil)
+	entries := reader.sync(t, world)
+	if len(entries) != len(texts) {
+		t.Fatalf("%d entries of %d notes", len(entries), len(texts))
+	}
+	return reader, entries
 }
 
 // A search view opening beside a sync waits for it to end and sees the log it left, read whole with its new entry,

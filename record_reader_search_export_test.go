@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// A bridge for record_reader_search_revision_test.go: a log's search revision, and a search view opened on the log as
-// the member search's scan opens one (viewSynced; QD-1718).
+// A bridge for record_reader_search_revision_test.go: a log's search revision, a search view opened on the log as the
+// member search's scan opens one (viewSynced; QD-1718), and the notes a retention pass and an erasure leave on the log.
 
 package sidecar
 
@@ -36,4 +36,19 @@ func (self *RecordReader) ViewSyncedForTest(ctx context.Context, logId Id) (*Rec
 		}
 	})
 	return seen, err
+}
+
+// Notes entryIds as the log's archived entries, as a retention pass does.
+func (self *RecordReader) SetArchivedForTest(logId Id, entryIds []Id) {
+	self.setArchived(logId, entryIds)
+}
+
+// Notes entryIds as expired, as a retention erasure does.
+func (self *RecordReader) NoteExpiredForTest(logId Id, entryIds []Id) {
+	self.noteExpired(logId, entryIds)
+}
+
+// Notes entryIds and keys as erased, as an erasure does before evs holds it.
+func (self *RecordReader) NoteErasedForTest(logId Id, entryIds []Id, keys []*RecordSlotKey) {
+	self.noteErased(logId, entryIds, keys)
 }
