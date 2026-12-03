@@ -26,6 +26,10 @@
 //	          it pages, and none once it returns (§16.10's async row)
 //	secrets   a hit holding the daemon's credentials is a stub, and the framework's matcher refuses any result past that
 //	          (I-7)
+//	sign-in   a hit that shows sign-in mail is withheld as mail_list withholds a listing, its snippet "a sign-in code
+//	          from <domain> (withheld)" and its code and links masked, unless the person's sign_in_mail, read as the mail
+//	          tools read it (mcpMailWithholds), is allow, whatever model reads the result (sidecar's search_tools.go,
+//	          its sign-in row; QD-1617, QD-1630); a network that reads no switch withholds
 //	versions  results are structuredContent under the declared outputSchema, which the framework shapes for every
 //	          version from 2024-11-05 to 2026-07-28 (D-MCP-13)
 //
@@ -137,7 +141,7 @@ func mcpSearchAdmit(ctx context.Context, call *McpCall, waitMs *int, newSearch b
 }
 
 // The environment one call runs a search tool in: its session, its run's taint through the result, the markers, the
-// network's credentials as the matcher, and progress through the request's token.
+// network's credentials as the matcher, progress through the request's token, and the person's sign_in_mail switch.
 func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidecar.SearchToolEnv, error) {
 	network, ok := mcpToolNetworkOf(call)
 	if !ok {
@@ -169,6 +173,13 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 				return
 			}
 			McpProgress(ctx, float64(progress.Searched), float64(progress.Total), fmt.Sprintf("searched %d of %d partitions", progress.Searched, progress.Total))
+		},
+		// the switch the mail tools read: withhold unless the network reads allow
+		SignInMail: func(ctx context.Context) sidecar.HarnessSignInMail {
+			if mcpMailWithholds(ctx, call) {
+				return sidecar.HarnessSignInMailWithhold
+			}
+			return sidecar.HarnessSignInMailAllow
 		},
 	}, nil
 }

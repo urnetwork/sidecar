@@ -296,6 +296,63 @@ func TestSearchToolGuardsRepoAndHits(t *testing.T) {
 	}
 }
 
+// A tool network that reads the person's sign_in_mail switch, as the hosted Sidecar does (mcpSignInMailNetwork).
+type testMcpSignInNetwork struct {
+	*fakeMcpToolNetwork
+	signInMail sidecar.HarnessSignInMail
+}
+
+func (self *testMcpSignInNetwork) McpSignInMail(ctx context.Context) sidecar.HarnessSignInMail {
+	return self.signInMail
+}
+
+// QD-1617 over MCP: search's and search_agents' env reads the person's sign_in_mail as the mail tools read it, which
+// the search tools withhold a hit that shows sign-in mail by (sidecar's search_tools_test.go holds the withholding
+// itself): withhold on a network that reads no switch, and on one that reads withhold or anything but allow; allow on
+// one that reads allow.
+func TestSearchToolSignInMailSwitch(t *testing.T) {
+	for _, c := range []struct {
+		network func(tools *fakeMcpToolNetwork) McpNetwork
+		want    sidecar.HarnessSignInMail
+	}{
+		{network: func(tools *fakeMcpToolNetwork) McpNetwork { return tools }, want: sidecar.HarnessSignInMailWithhold},
+		{network: func(tools *fakeMcpToolNetwork) McpNetwork {
+			return &testMcpSignInNetwork{fakeMcpToolNetwork: tools, signInMail: sidecar.HarnessSignInMailWithhold}
+		}, want: sidecar.HarnessSignInMailWithhold},
+		{network: func(tools *fakeMcpToolNetwork) McpNetwork {
+			return &testMcpSignInNetwork{fakeMcpToolNetwork: tools, signInMail: "sometimes"}
+		}, want: sidecar.HarnessSignInMailWithhold},
+		{network: func(tools *fakeMcpToolNetwork) McpNetwork {
+			return &testMcpSignInNetwork{fakeMcpToolNetwork: tools, signInMail: sidecar.HarnessSignInMailAllow}
+		}, want: sidecar.HarnessSignInMailAllow},
+	} {
+		search := &testMcpSearch{}
+		env := newTestSearchToolEnv(t, search)
+		env.daemon.hostNetwork(env.networkId, c.network(env.tools))
+		conn := env.conn("2025-06-18")
+		for _, call := range []struct {
+			name      string
+			arguments map[string]any
+		}{
+			{name: "search", arguments: map[string]any{"query": "limiter"}},
+			{name: "search_agents", arguments: map[string]any{"task": "limiter"}},
+		} {
+			if response := env.callTool(conn, "2025-06-18", call.name, call.arguments); response.Error != nil {
+				t.Fatalf("%s: %s", call.name, response.Error.Message)
+			}
+		}
+		envs := search.recorded()
+		if len(envs) != 2 {
+			t.Fatalf("%d searches ran", len(envs))
+		}
+		for _, recorded := range envs {
+			if recorded.SignInMail == nil || recorded.SignInMail(context.Background()) != c.want {
+				t.Fatalf("want %q: the env's switch reads otherwise", c.want)
+			}
+		}
+	}
+}
+
 // §22.6's MCP-arguments target over the search tools: whatever arguments arrive, nothing panics, and no answer, an
 // error's text or a result's bytes, carries the daemon's credential in any encoding the matcher knows. The seeds run
 // with every go test; the long campaign is the review phase's.

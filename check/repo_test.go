@@ -40,13 +40,11 @@ const (
 	sidecarBasePath = urnetworkPrefix + "sidecar"
 	connectBasePath = urnetworkPrefix + "connect"
 	glogBasePath    = urnetworkPrefix + "glog"
+	quicGoBasePath  = urnetworkPrefix + "quic-go"
 	serverBasePath  = urnetworkPrefix + "server"
 	sdkBasePath     = urnetworkPrefix + "sdk"
 	snBasePath      = urfoundationPrefix + "sn"
 	warpBasePath    = urnetworkPrefix + "warp"
-
-	// URnetwork's quic-go, which connect requires from the sibling checkout (QD-1462)
-	quicGoBasePath = urnetworkPrefix + "quic-go"
 
 	// connect's replaced forks (§4.7)
 	sctpBasePath   = "github.com/pion/sctp"
