@@ -3,7 +3,8 @@
 // classes of fault, never a key, a name or a client's address (I-13). Beside them it carries this host's own maps, each
 // with its ports, the target its person chose and its end: an app's sidecar role lists them from here, since its VPN
 // component runs them and writes no EVS (DESIGN-COMPUTE §26.5's own state, R-LSTN-9; LSTN-M13-14), and `ur bridge`
-// shows the same rules.
+// shows the same rules. It also carries the generation of the listed set its hook holds, by which that role sees a hook
+// that lost its set and hands it the set again (§26.7).
 
 package device
 
@@ -112,6 +113,11 @@ type BridgeStatus struct {
 	PolicyProfile          BridgePolicyProfile
 	PolicyGeneration       uint64
 	PrincipalVerifiedCount uint64
+	// The generation of the listed set the hook holds in force (DESIGN-COMPUTE §26.7, SetListedPorts), 0 before the
+	// first set, which a rebuilt bridge starts with. An app's sidecar role reads one below the set it last handed this
+	// hook as a hook that lost its set, a rebuilt bridge or a restarted VPN component, and hands it the set again
+	// (LSTN-M13-14).
+	ListedGeneration uint64
 
 	// The network's block, the block a change replaced and when that one stops draining; invalid before a state names
 	// one (§17.4).

@@ -78,8 +78,14 @@ type testListenersSink struct {
 }
 
 func (self *testListenersSink) SetListed(set *sidecar.ListenersListedSet, generation uint64) error {
+	// the answer is read before the call is logged, so a test that saw the call knows what it answered
+	err := func() error {
+		self.world.stateLock.Lock()
+		defer self.world.stateLock.Unlock()
+		return self.world.sinkErr
+	}()
 	self.world.events <- &testListenersEvent{kind: "set", ports: set.Ports(), generation: generation}
-	return nil
+	return err
 }
 
 func (self *testListenersSink) Remove(ports []sidecar.ListenersListedPort) error {
@@ -141,6 +147,8 @@ type testListenersWorld struct {
 	stateLock sync.Mutex
 	maps      []*bridge.BridgeRuleMap
 	claimErr  error
+	// what the sink's swaps answer, after each is logged
+	sinkErr error
 }
 
 // The member a world's device is a device of.
@@ -533,6 +541,81 @@ func TestListenersPublishFailedWriteKeepsAdditionsOut(t *testing.T) {
 	if set := world.expect("set"); !slices.Equal(set.ports, testListenersTcpPorts(8000)) {
 		t.Fatalf("after the retry: %+v", set)
 	}
+}
+
+// A hook that lost its set, a rebuilt bridge or a restarted VPN component (LSTN-M13-14): ResendListed hands the sink the
+// set in force whole again under a newer generation though nothing moved, a port removed meanwhile left out of it; a
+// resend the hook refuses stays owed until a call succeeds; and an empty set owes the hook nothing.
+func TestListenersPublishResendsTheSetToAHookThatLostIt(t *testing.T) {
+	world := newTestListenersWorld(t, &testListenersDevice{ack: testListenersPersonAck})
+	start := world.clock.Now()
+	world.setMaps(8000, 9000)
+	world.advanceTo(start.Add(world.settings.PublishDelay))
+	world.expect("write")
+	first := world.expect("set")
+	world.component.ResendListed()
+	if again := world.expect("set"); !slices.Equal(again.ports, testListenersTcpPorts(8000, 9000)) || again.generation <= first.generation {
+		t.Fatalf("the resend: %+v after %+v", again, first)
+	}
+	world.sync()
+	world.expectNothing(1)
+
+	// a port removed meanwhile stays out of the resend
+	world.advanceTo(world.clock.Now().Add(time.Second))
+	world.setMaps(8000)
+	if removed := world.expect("remove"); !slices.Equal(removed.ports, testListenersTcpPorts(9000)) {
+		t.Fatalf("removed %v", removed.ports)
+	}
+	world.component.ResendListed()
+	if resent := world.expect("set"); !slices.Equal(resent.ports, testListenersTcpPorts(8000)) {
+		t.Fatalf("the resend after a removal: %+v", resent)
+	}
+	world.sync()
+	world.expectNothing(1)
+
+	// a resend the hook refuses stays owed: each pass tries it again until one call succeeds
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.sinkErr = errors.New("the VPN component does not answer")
+	}()
+	world.component.ResendListed()
+	world.sync()
+	refused := 0
+	for drained := false; !drained; {
+		select {
+		case event := <-world.events:
+			if event.kind != "set" || !slices.Equal(event.ports, testListenersTcpPorts(8000)) {
+				t.Fatalf("while the hook refuses: %+v", event)
+			}
+			refused += 1
+		default:
+			drained = true
+		}
+	}
+	if counts := world.component.PublishCounts(); refused == 0 || counts.FailedHookCalls != uint64(refused) {
+		t.Fatalf("%d refused swaps, counts %+v", refused, counts)
+	}
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.sinkErr = nil
+	}()
+	world.advanceTo(world.clock.Now().Add(world.settings.HookRetryInterval))
+	if retried := world.expect("set"); !slices.Equal(retried.ports, testListenersTcpPorts(8000)) {
+		t.Fatalf("the retried resend: %+v", retried)
+	}
+	world.sync()
+	world.expectNothing(1)
+
+	// an empty set owes the hook nothing
+	world.setMaps()
+	if removed := world.expect("remove"); !slices.Equal(removed.ports, testListenersTcpPorts(8000)) {
+		t.Fatalf("removed %v", removed.ports)
+	}
+	world.component.ResendListed()
+	world.sync()
+	world.expectNothing(1)
 }
 
 // An acknowledgment standing only by a new version's grace stops at the grace's end: every listed port leaves the hook

@@ -670,6 +670,15 @@ func (self *ListenersComponent) Changed() {
 	self.rebuild(false)
 }
 
+// The host's hook lost the listed set it held, a rebuilt bridge or a restarted VPN component, which hold none
+// (LSTN-M13-14): the set in force goes to its sink whole again on the publisher's loop, retried as any sink call is.
+// Nothing while no host is bound.
+func (self *ListenersComponent) ResendListed() {
+	if binding := self.currentBinding(); binding != nil {
+		binding.publisher.Resend()
+	}
+}
+
 // Records the person's confirmation of this desktop's own first list (§26.6's each desktop's own list), once a network:
 // their own confirmed act alone, on /dev/tty or in the app, never a run, MCP or a caller with a harness process among its
 // ancestors.
