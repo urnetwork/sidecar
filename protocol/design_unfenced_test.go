@@ -9,6 +9,11 @@
 // protos-services-unwritten-numbers, keys-wire-route-bodies, mail-proto-format-readings and plan-TLS-small-readings,
 // ratify as landed. They freeze with their formats, and as design-records writes each into the design as a fence, it
 // leaves this file.
+//
+// During the draft its compute entries are the exception (S-GOV-8, QD-1677): a difference in a declaration of compute's
+// own files (testComputeProtoFiles) or in what testComputeEntryNames names, and a declaration a compute file adds with no
+// line here, is reported rather than failed, until compute-amendments-fold (QD-1483) reconciles code and fences once
+// (design_fence_report_test.go). Everything else here fails as it always has.
 
 package protocol
 
@@ -996,6 +1001,28 @@ enum AutoRule {
   AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16;
 }
 `
+
+// This file's compute entries outside compute's own files (testComputeProtoFiles, whose declarations here need no
+// line): a declaration testUnfencedFence writes, a Message.field or Enum.VALUE of one, or a field or value
+// testFenceAdditions or testFenceValueAdditions adds to the design's fences, each compute's wire by DESIGN-COMPUTE.md or
+// an owner's answer for it. During the draft a difference in one is reported rather than failed (S-GOV-8, QD-1677),
+// until compute-amendments-fold (QD-1483) reconciles code and fences once. A name this file does not write is itself
+// reported, and what DESIGN.md or RECORD.md fences is never marked by a line here.
+var testComputeEntryNames = []string{
+	// DESIGN-COMPUTE.md §11.4's claim of an enclave's tag (bridge/auth.proto)
+	"TagClaimRow",
+	// QD-1478's compute exits as links, DESIGN-COMPUTE-AMENDMENTS.md's (bridge/bridge.proto)
+	"BridgeRules.compute_exits", "BridgeRuleComputeExit",
+	// DESIGN-COMPUTE §26.7's listeners rule (bridge/bridge.proto)
+	"BridgeRuleSubject.listener", "BridgeRuleSubject.addresses",
+	// DESIGN-COMPUTE.md §25.10's limited_use bit (evs.proto)
+	"EvsProvenance.limited_use",
+	// DESIGN-COMPUTE.md §24.7's per-request notice, and §27.6's reasons and §27.7's rules (record.proto)
+	"ApprovalNotice", "AutoReason", "AutoRule",
+	// testFenceAdditions' and testFenceValueAdditions' for DESIGN-COMPUTE.md §11.4, §11.10 and §12.5
+	"IndexerSet.enclave_id", "IndexerRow.enclave_id", "IndexerRow.time_ms", "ProjectionRows.tag_claims",
+	"KeyPurpose.KEY_PURPOSE_SSH", "ProposalKind.PROPOSAL_KIND_ENCLAVE",
+}
 
 // Fields the owner's answers add to messages the design fences, ahead of design-records' fold, each with the question
 // that holds its answer. Each joins the fence it extends, so both directions stay exact, and one the design comes to
