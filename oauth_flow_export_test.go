@@ -34,6 +34,12 @@ type ConnectWorldForTest struct {
 	nextWatch int
 	// runs after each write a device's store makes, landed or not; nil for none
 	afterWrite func(repoId Id, writer Id, err error)
+	// the log's newest position, each device's admission in it, and the member's devices revoked, for the lifecycles
+	// (oauth_lifecycle_export_test.go)
+	position   uint64
+	admittedAt map[Id]uint64
+	revoked    []*connectionRevokedDevice
+	lifecycles []*ConnectionLifecycleForTest
 }
 
 // A world whose devices connect the services definitions lists, its policy the defaults (every service, auto egress)
@@ -49,6 +55,7 @@ func NewConnectWorldForTest(t testing.TB, definitions ServiceDefinitionSource) *
 		Member:      NewId(),
 		policy:      NewComputePolicyView(nil, true),
 		watchers:    map[Id]map[int]func(){},
+		admittedAt:  map[Id]uint64{},
 	}
 }
 
@@ -225,6 +232,8 @@ type ConnectDeviceArgsForTest struct {
 	Settings *OauthSettings
 	// Android's AuthorizationClient; nil for none.
 	Authorizer ConnectAuthorizer
+	// Nil logs nothing.
+	Log Logger
 }
 
 // One device of the world: see the file header.
@@ -240,6 +249,8 @@ type ConnectDeviceForTest struct {
 	Notes     *ConnectNotesForTest
 	Connector *Connector
 	Client    *ConnectionClient
+	// nil until Lifecycle makes one
+	lifecycle *ConnectionLifecycleForTest
 }
 
 // A device's repos that tell the world's watchers of each write that lands.
@@ -276,6 +287,20 @@ func (self *ConnectWorldForTest) Device(args *ConnectDeviceArgsForTest) *Connect
 		testConnectionRepos: &testConnectionRepos{testDeviceSealDevice: device, versionless: true},
 		world:               self,
 	}
+	connect := &ConnectDeviceForTest{
+		world:  self,
+		device: device,
+		repos:  repos,
+		args:   *args,
+		Id:     device.id,
+		Notes:  &ConnectNotesForTest{searchMemoryStore: newSearchMemoryStore()},
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.position += 1
+		self.admittedAt[device.id] = self.position
+	}()
 	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
 		Sealer: device.sealer,
 		Store:  device,
@@ -285,26 +310,19 @@ func (self *ConnectWorldForTest) Device(args *ConnectDeviceArgsForTest) *Connect
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	connect.keeper = keeper
 	store, err := newConnectionStore(&connectionStoreArgs{
 		Sealer:      device.sealer,
 		Repos:       repos,
 		Definitions: self.definitions,
 		Settings:    args.Settings,
 		Clock:       self.world.clock,
+		Log:         args.Log,
 	})
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	connect := &ConnectDeviceForTest{
-		world:  self,
-		device: device,
-		repos:  repos,
-		keeper: keeper,
-		args:   *args,
-		Id:     device.id,
-		Store:  store,
-		Notes:  &ConnectNotesForTest{searchMemoryStore: newSearchMemoryStore()},
-	}
+	connect.Store = store
 	connect.Restart()
 	return connect
 }
@@ -338,6 +356,7 @@ func (self *ConnectDeviceForTest) Restart() {
 		Authorizer: func() ConnectAuthorizer { return args.Authorizer },
 		Settings:   args.Settings,
 		Clock:      world.world.clock,
+		Log:        args.Log,
 	})
 	if err != nil {
 		world.t.Fatal(err)
