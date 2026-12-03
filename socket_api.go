@@ -92,20 +92,6 @@ type SocketAcmeName struct {
 // RFC 8737's ALPN id, which a TLS-ALPN-01 validation offers alone: an identifier.
 const SocketAlpnAcme = "acme-tls/1"
 
-// §9.9's store socket's marks, an evs/store registration's app_mode: the network store's holder, or an island's
-// (owner decision 816). Identifiers.
-const (
-	SocketStoreAppModeNetwork = "network"
-	SocketStoreAppModeIsland  = "island"
-)
-
-// The protocol and version every evs/store registration carries (§9.9; the storage plan's, storage-plan-wire-numbers,
-// with the readings of storage-wire-readings, QD-1714): identifiers.
-const (
-	SocketStoreProtocol        = "evs-store"
-	SocketStoreProtocolVersion = 1
-)
-
 // What a registration sorts and pages by (§9.5): an edge name's bytes, or a blinded name's token path.
 // Pages, the client's set and the listing all order by these bytes, and a registration naming both or
 // neither has no key, which the service refuses as invalid.

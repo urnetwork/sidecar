@@ -854,6 +854,16 @@ func TestSocketRegistrationClaimRoundTrips(t *testing.T) {
 			ListenId:  bytes.Repeat([]byte{0x02}, socketTicketIdByteCount),
 			Protocol:  "tcp",
 		},
+		// an evs/store registration's, its mark and its store Genesis's hash under the claim (owner decision 816's
+		// answer 23)
+		{
+			NetworkId:    bytes.Repeat([]byte{0x01}, socketTicketIdByteCount),
+			Name:         SocketStoreName,
+			ListenId:     bytes.Repeat([]byte{0x02}, socketTicketIdByteCount),
+			Protocol:     SocketStoreProtocol,
+			AppMode:      SocketStoreAppModeNetwork,
+			StoreGenesis: bytes.Repeat([]byte{0x04}, 32),
+		},
 	}
 	seenNumbers := map[protoreflect.FieldNumber]bool{}
 	publicKey := testSocketTicketPrivateKey.Public().(ed25519.PublicKey)
