@@ -15,7 +15,9 @@
 //	guard     the repos a call names go to McpGuard as search targets, path_prefix with them, so a secret repo or a
 //	          mailbox's vault/ family is refused before anything runs; a call naming none reaches the engine's scope,
 //	          which lists no secret repo; each hit is a search target too, judged on its whole path before anything
-//	          of it is shown, and one the guard refuses is left out (QD-673)
+//	          of it is shown, and one the guard refuses is left out (QD-673); while the person's mcp_mail switch is
+//	          off, a hit in a mailbox's or a group inbox's mail families is left out too (tools_mail_switch.go's search
+//	          row; QD-1658)
 //	taint     include taints the run through McpResult.Untrusted, write-ahead and fsynced, before any untrusted text is
 //	          in the result, and that text sits between §16.6's markers; a failed taint fails the call (D-MCP-16)
 //	trust     the result is own until it shows another member's data, member then, and untrusted once untrusted text is
@@ -145,6 +147,8 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 	if err != nil {
 		return nil, errMcpMatcher
 	}
+	// read once a call: while the switch is off, or cannot be read, no hit of mail is shown
+	mailOff := mcpMailSwitchCheck(ctx, call) != nil
 	return &sidecar.SearchToolEnv{
 		Session: call.Session.SearchSessionId(),
 		Taint:   result.Untrusted,
@@ -152,7 +156,11 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 		Secret:  matcher.Matches,
 		// Each hit passes the same path guard as an EVS read, including mailbox vaults and approved recipients.
 		Admit: func(repoId sidecar.Id, path string) bool {
-			return McpGuardAdmits(mcpEvsTarget(call, repoId, McpRepoSearch, path))
+			target := mcpEvsTarget(call, repoId, McpRepoSearch, path)
+			if mailOff && sidecar.MailAgentRefusedPath(target.RepoKind, target.Path, target.OrdinaryFileRepo) {
+				return false
+			}
+			return McpGuardAdmits(target)
 		},
 		Report: func(progress *sidecar.SearchToolProgress) {
 			// numbers and fixed words only (I-13)

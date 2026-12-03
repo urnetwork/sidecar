@@ -8,6 +8,9 @@
 //	              is every model (Q-CACL-3's (a)), [] is none
 //	tee_only      the person's own floor of AP, off by default (Q-CACL-3's (a))
 //	sign_in_mail  withhold, the default, or allow (§23.4)
+//	mcp_mail      true, the default, or false: whether MCP sessions read mail and calendars, which the daemon refuses
+//	              every MCP session's mail_list, mail_read, calendar_list and ur://mail while it is false (QD-1658,
+//	              S-REACH-4; mcp/tools_mail_switch.go)
 //	harness       codex's tier model; claude-code's tiers opus, sonnet and haiku: each a canonical name (§8.8)
 //	agents        <label>.default: an agent's default model, its label an agent label (SidecarAgentLabelSettings)
 //
@@ -43,6 +46,7 @@ const (
 	harnessModelsFieldAllow      = "allow"
 	harnessModelsFieldTeeOnly    = "tee_only"
 	harnessModelsFieldSignInMail = "sign_in_mail"
+	harnessModelsFieldMcpMail    = "mcp_mail"
 	harnessModelsFieldHarness    = "harness"
 	harnessModelsFieldAgents     = "agents"
 )
@@ -84,7 +88,8 @@ type HarnessModelsAgent struct {
 	Default string
 }
 
-// The person's models key (§16.4). The zero value is the defaults: every model, tee_only off, sign_in_mail withhold.
+// The person's models key (§16.4). The zero value is the defaults: every model, tee_only off, sign_in_mail withhold,
+// mcp_mail on.
 type HarnessModelsKey struct {
 	// The default model, a canonical name; empty for none.
 	Default string
@@ -94,6 +99,8 @@ type HarnessModelsKey struct {
 	TeeOnly bool
 	// withhold or allow; empty reads as withhold.
 	SignInMail HarnessSignInMail
+	// Whether MCP sessions may read mail and calendars (QD-1658); nil reads as true, the default.
+	McpMail *bool
 	// Each harness's tiers, harness to tier to canonical name; nil for none.
 	Harness map[string]map[string]string
 	// Each agent's entry, by its label; nil for none.
@@ -108,9 +115,18 @@ func (self *HarnessModelsKey) SignInMailMode() HarnessSignInMail {
 	return HarnessSignInMailWithhold
 }
 
+// mcp_mail as it acts: on unless the person turned it off.
+func (self *HarnessModelsKey) McpMailOn() bool {
+	return self.McpMail == nil || *self.McpMail
+}
+
 // A copy sharing nothing.
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
+	if self.McpMail != nil {
+		on := *self.McpMail
+		clone.McpMail = &on
+	}
 	if self.Allow != nil {
 		clone.Allow = slices.Clone(self.Allow)
 	}
@@ -190,6 +206,12 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 			if key.SignInMail != HarnessSignInMailWithhold && key.SignInMail != HarnessSignInMailAllow {
 				return nil, nil, fmt.Errorf("%w: sign_in_mail is withhold or allow", ErrModelsKeyInvalid)
 			}
+		case harnessModelsFieldMcpMail:
+			on := false
+			if err := harnessModelsDecode(value(member), &on, "mcp_mail"); err != nil {
+				return nil, nil, err
+			}
+			key.McpMail = &on
 		case harnessModelsFieldHarness:
 			if key.Harness, err = limits.harness(value(member), &warnings); err != nil {
 				return nil, nil, err
@@ -447,6 +469,9 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	if key.SignInMail != "" {
 		add(harnessModelsFieldSignInMail, harnessModelsJson(string(key.SignInMail)))
 	}
+	if key.McpMail != nil {
+		add(harnessModelsFieldMcpMail, harnessModelsJson(*key.McpMail))
+	}
 	if key.Harness != nil {
 		add(harnessModelsFieldHarness, harnessModelsJson(key.Harness))
 	}
@@ -494,6 +519,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldSignInMail)
 		} else {
 			set(harnessModelsJson(string(now.SignInMail)), harnessModelsFieldSignInMail)
+		}
+	}
+	if (was.McpMail == nil) != (now.McpMail == nil) || (was.McpMail != nil && *was.McpMail != *now.McpMail) {
+		if now.McpMail == nil {
+			set(nil, harnessModelsFieldMcpMail)
+		} else {
+			set(harnessModelsJson(*now.McpMail), harnessModelsFieldMcpMail)
 		}
 	}
 	harnesses := slices.Sorted(maps.Keys(harnessModelsTiers))

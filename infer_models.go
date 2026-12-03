@@ -207,6 +207,9 @@ type InferModelsSettings struct {
 	Allow      []string `json:"allow"`
 	TeeOnly    bool     `json:"tee_only"`
 	SignInMail string   `json:"sign_in_mail"`
+	// mcp_mail as the daemon acts on it: false where the person turned it off and where the key does not read
+	// (QD-1658).
+	McpMail bool `json:"mcp_mail"`
 	// Each harness's tiers, harness to tier to canonical name.
 	Harness map[string]map[string]string `json:"harness,omitempty"`
 	// Each agent label's default model.
@@ -224,6 +227,7 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		Allow:      key.Allow,
 		TeeOnly:    key.TeeOnly,
 		SignInMail: string(key.SignInMailMode()),
+		McpMail:    key.McpMailOn() && (read == nil || !read.Unreadable),
 		Harness:    key.Harness,
 	}
 	if 0 < len(key.Agents) {
@@ -248,6 +252,8 @@ type InferModelsChange struct {
 	TeeOnly *bool   `json:"tee_only,omitempty"`
 	// withhold or allow.
 	SignInMail *string `json:"sign_in_mail,omitempty"`
+	// Whether MCP sessions may read mail and calendars (QD-1658).
+	McpMail *bool `json:"mcp_mail,omitempty"`
 	// The globs allowed; [] allows none.
 	Allow *[]string `json:"allow,omitempty"`
 	// A harness's tier's model: all three, or none.
@@ -258,7 +264,7 @@ type InferModelsChange struct {
 
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
-	return self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.Allow == nil &&
+	return self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
 		self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
@@ -272,6 +278,10 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 	}
 	if self.SignInMail != nil {
 		key.SignInMail = HarnessSignInMail(*self.SignInMail)
+	}
+	if self.McpMail != nil {
+		on := *self.McpMail
+		key.McpMail = &on
 	}
 	if self.Allow != nil {
 		key.Allow = append([]string{}, *self.Allow...)

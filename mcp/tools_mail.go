@@ -18,6 +18,8 @@
 //	         the network's MailClient the text is MailClient.ReadForAgent's: the first text/plain part, else the HTML
 //	         part's text through §22's extractor, and an invitation's text/calendar part comes back as its events'
 //	         fields, never its bytes, each string the sender's words fenced (Q-MAILCAL-14)
+//	switch   mail_list and mail_read are refused, before anything is read, while the person's mcp_mail switch is off
+//	         (tools_mail_switch.go; QD-1658)
 //	sign-in  a message the mail component reads as sign-in mail, a one-time code or a sign-in, reset, verification or
 //	         magic link (sidecar.MailSignInClassify), is listed and read withheld, its snippet and text "a sign-in code
 //	         from <domain> (withheld)", its sender, subject and time kept with any repeat of the code or link masked,
@@ -902,6 +904,9 @@ func addMailTools(catalog *McpCatalog) {
 		Description: "Lists the member's mail newest first, or one address's: each message's id, sender, subject, snippet, flags and label. Outside mail comes back marked untrusted, and listing it taints the run.",
 		Access:      func(call *McpCall, in *mcpMailListIn) ([]McpAccess, error) { return nil, nil },
 	}, func(ctx context.Context, call *McpCall, in *mcpMailListIn, result *McpResult) (*mcpMailListOut, error) {
+		if err := mcpMailSwitchCheck(ctx, call); err != nil {
+			return nil, err
+		}
 		client, err := mcpMailClientOf(call)
 		if err != nil {
 			return nil, err
@@ -934,6 +939,9 @@ func addMailTools(catalog *McpCatalog) {
 		Description: "Reads one message by the id mail_list names, or the message a search hit names by its hit id: its header fields, its text, from start and at most max_chars characters where given, with total_chars and next_start, its attachments as links and an invitation's events. Outside mail comes back marked untrusted, and reading it taints the run.",
 		Access:      func(call *McpCall, in *mcpMailReadIn) ([]McpAccess, error) { return nil, nil },
 	}, func(ctx context.Context, call *McpCall, in *mcpMailReadIn, result *McpResult) (*mcpMailReadOut, error) {
+		if err := mcpMailSwitchCheck(ctx, call); err != nil {
+			return nil, err
+		}
 		month, messageId, repoId, err := mcpMailReadOf(call, in)
 		if err != nil {
 			return nil, err
