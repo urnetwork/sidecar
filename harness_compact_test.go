@@ -161,7 +161,17 @@ func TestHarnessManualCompactionKeepsNoMessages(t *testing.T) {
 		if err := agent.Compact(ctx, ""); err != nil {
 			t.Fatalf("manual compaction (tool=%t): %v", withTool, err)
 		}
-		log.until(t, HarnessEventCompactionEnd)
+		events := log.until(t, HarnessEventCompactionEnd)
+		var result HarnessCompactionResult
+		events[len(events)-1].Decode("result", &result)
+		node := world.journal.node(agent.Run().Id(), result.FirstKeptEntryId)
+		if node == nil {
+			t.Fatalf("manual compaction (tool=%t): missing first kept journal entry", withTool)
+		}
+		summary, firstKept, _, ok := node.Entry.Compaction()
+		if !ok || summary != "summary" || firstKept != node.Entry.Id() {
+			t.Fatalf("manual compaction (tool=%t): first kept entry is not the new summary", withTool)
+		}
 		requests := router.made()
 		if len(requests) != 2 {
 			t.Fatalf("manual compaction (tool=%t): got %d model calls", withTool, len(requests))
