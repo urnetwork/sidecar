@@ -77,6 +77,46 @@ func sessionItemStrings(value any, pointer string, strings *[]*sessionItemString
 	}
 }
 
+// A canonical work argument object and the number of item bytes its reference saves.
+type sessionWorkPartCandidate struct {
+	part    *protocol.SessionPart
+	ref     *SessionPartRef
+	content []byte
+	savings int
+}
+
+// Ranks work objects by their reduction in the item, with stable pointer order
+// for ties. Tiny early calls cannot exhaust the part limit ahead of a large one.
+func sessionWorkPartCandidates(value any, pointers []string) ([]sessionWorkPartCandidate, error) {
+	candidates := make([]sessionWorkPartCandidate, 0, len(pointers))
+	maxSize := DefaultRecordBodySettings().BlobByteCount
+	for _, pointer := range pointers {
+		arguments, err := SessionPointerGet(value, pointer)
+		if err != nil {
+			return nil, err
+		}
+		content, err := sessionCanonical(arguments)
+		if err != nil {
+			return nil, err
+		}
+		if maxSize < len(content) {
+			continue
+		}
+		digest := sha256.Sum256(content)
+		part := &protocol.SessionPart{Pointer: pointer, Sha256: digest[:], Size: uint64(len(content)), MediaType: sessionWorkPartMediaType}
+		ref := SessionPartRefOf(part)
+		refJson, err := sessionPartRefText(part)
+		if err != nil {
+			return nil, err
+		}
+		if savings := len(content) - len(refJson); 0 < savings {
+			candidates = append(candidates, sessionWorkPartCandidate{part: part, ref: ref, content: content, savings: savings})
+		}
+	}
+	slices.SortStableFunc(candidates, func(a, b sessionWorkPartCandidate) int { return b.savings - a.savings })
+	return candidates, nil
+}
+
 // Cuts native work arguments and then the largest strings until the item fits
 // SessionItemByteCount. keepWhole says whether a part may be kept within the
 // run-hour budget. An item that cannot fit within SessionPartCount is refused.
@@ -88,39 +128,23 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 	if len(item) <= settings.SessionItemByteCount {
 		return item, nil, nil
 	}
+	work, err := sessionWorkPartCandidates(value, workPointers)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+	}
 	cuts := []*sessionPartCut{}
-	for _, pointer := range workPointers {
+	for _, candidate := range work {
 		if settings.SessionPartCount <= len(cuts) {
 			break
 		}
-		arguments, err := SessionPointerGet(value, pointer)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
-		}
-		content, err := sessionCanonical(arguments)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
-		}
-		if DefaultRecordBodySettings().BlobByteCount < len(content) {
-			continue
-		}
-		digest := sha256.Sum256(content)
-		part := &protocol.SessionPart{Pointer: pointer, Sha256: digest[:], Size: uint64(len(content)), MediaType: sessionWorkPartMediaType}
-		ref := SessionPartRefOf(part)
-		refJson, err := sessionCanonical(ref)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
-		}
-		if len(content) <= len(refJson) {
-			continue
-		}
+		part := candidate.part
 		cut := &sessionPartCut{part: part}
 		if part.GetSize() <= settings.SessionPartWholeByteCount && keepWhole(part.GetSize()) {
-			cut.content = bytes.NewReader(content)
+			cut.content = bytes.NewReader(candidate.content)
 		} else {
 			part.Omitted = true
 		}
-		if err := SessionPointerSet(value, pointer, ref); err != nil {
+		if err := SessionPointerSet(value, part.GetPointer(), candidate.ref); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
 		cuts = append(cuts, cut)

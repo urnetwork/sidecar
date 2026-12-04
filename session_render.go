@@ -157,42 +157,23 @@ const (
 	sessionRenderDisplay
 )
 
-// A part's reference as its RFC 8785 text: what request_sha256 holds in place of its bytes.
-func sessionPartRefText(part *protocol.SessionPart) ([]byte, error) {
-	encoded, err := json.Marshal(SessionPartRefOf(part))
-	if err != nil {
-		return nil, err
-	}
-	return CanonicalJson(encoded)
-}
-
 // A node's item with each part put back in form.
 func sessionRenderItemOf(node *SessionRenderNode, form sessionRenderForm) (*SessionRenderItem, error) {
-	partBytes := map[string][]byte{}
-	for _, part := range node.Parts {
-		pointer := part.GetPointer()
-		held, ok := node.PartBytes[pointer]
-		switch form {
-		case sessionRenderHash:
-			text, err := sessionPartRefText(part)
-			if err != nil {
-				return nil, err
-			}
-			partBytes[pointer] = text
-		case sessionRenderSend:
-			if !ok {
+	restoreForm := sessionPartRestoreHeld
+	switch form {
+	case sessionRenderSend:
+		for _, part := range node.Parts {
+			pointer := part.GetPointer()
+			if _, held := node.PartBytes[pointer]; !held {
 				return nil, fmt.Errorf("%w: a part at %s this device does not hold", ErrSessionRenderRefused, pointer)
 			}
-			partBytes[pointer] = held
-		case sessionRenderDisplay:
-			if ok {
-				partBytes[pointer] = held
-			} else {
-				partBytes[pointer] = []byte(SessionPartMarker(part))
-			}
 		}
+	case sessionRenderDisplay:
+		restoreForm = sessionPartRestoreDisplay
+	case sessionRenderHash:
+		restoreForm = sessionPartRestoreHash
 	}
-	item, err := sessionItemRestore(node.Item, node.Parts, partBytes, form != sessionRenderHash)
+	item, err := sessionItemRestore(node.Item, node.Parts, node.PartBytes, restoreForm)
 	if err != nil {
 		return nil, err
 	}

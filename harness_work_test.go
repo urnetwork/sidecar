@@ -491,9 +491,9 @@ func (self *harnessWorkAppendFaults) hasRecordedWorkNode(ctx context.Context, ru
 	return false, ctx.Err()
 }
 
-// Reads the accepted session entries and their blobs from the test record.
-func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
-	blobs := map[Id]*protocol.SessionBlobBody{}
+// Opens the accepted session entries, blobs and model calls from the test record.
+func (self *harnessWorkAppendFaults) view(ctx context.Context, runId Id) (*SessionRunView, error) {
+	view := &SessionRunView{LogId: self.logId, RunId: runId, Blobs: map[Id]*SessionReadBlob{}, nodeIds: map[Id]*SessionReadNode{}}
 	blobDrafts, blobRefs := self.ofKind(RecordKindSessionBlob)
 	for i, draft := range blobDrafts {
 		if *draft.RunId == runId {
@@ -502,40 +502,62 @@ func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*Ha
 				return nil, err
 			}
 			body := draft.Body.(*protocol.SessionBlobBody)
-			blobs[blobRefs[i].EntryId] = &protocol.SessionBlobBody{
+			entryId := blobRefs[i].EntryId
+			view.Blobs[entryId] = &SessionReadBlob{EntryId: entryId, Body: &protocol.SessionBlobBody{
 				PartSha256: body.GetPartSha256(), Index: body.GetIndex(), Count: body.GetCount(), Content: content,
-			}
+			}}
 		}
 	}
-	drafts, _ := self.ofKind(RecordKindSessionEntry)
-	var nodes []*HarnessJournalNode
-	bodies := map[Id]*protocol.SessionEntryBody{}
-	for _, draft := range drafts {
+	drafts, refs := self.ofKind(RecordKindSessionEntry)
+	for i, draft := range drafts {
 		if *draft.RunId != runId {
 			continue
 		}
 		body := draft.Body.(*protocol.SessionEntryBody)
-		bodies[Id(body.GetNodeId())] = body
-		held := body
-		if len(body.GetSameAs()) != 0 {
-			held = bodies[Id(body.GetSameAs())]
-		}
-		partBytes := map[string][]byte{}
-		for _, part := range held.GetParts() {
+		node := &SessionReadNode{EntryId: refs[i].EntryId, Seq: refs[i].Seq, Source: draft.Source, Body: body, PartBytes: map[string][]byte{}}
+		for _, part := range body.GetParts() {
 			if part.GetOmitted() {
 				continue
 			}
 			var pieces []*protocol.SessionBlobBody
 			for _, blobId := range part.GetBlobEntryIds() {
-				pieces = append(pieces, blobs[Id(blobId)])
+				blob := view.Blobs[Id(blobId)]
+				if blob == nil {
+					return nil, ErrHarnessReopenUnread
+				}
+				pieces = append(pieces, blob.Body)
 			}
 			content, err := SessionPartAssemble(part, pieces)
 			if err != nil {
 				return nil, err
 			}
-			partBytes[part.GetPointer()] = content
+			node.PartBytes[part.GetPointer()] = content
 		}
-		item, err := SessionItemRestore(held.GetItem(), held.GetParts(), partBytes)
+		view.Nodes = append(view.Nodes, node)
+		view.nodeIds[Id(body.GetNodeId())] = node
+	}
+	calls, callRefs := self.ofKind(RecordKindModelCall)
+	for i, draft := range calls {
+		if *draft.RunId == runId {
+			view.Calls = append(view.Calls, &SessionReadCall{EntryId: callRefs[i].EntryId, Seq: callRefs[i].Seq, Body: draft.Body.(*protocol.ModelCallBody)})
+		}
+	}
+	return view, ctx.Err()
+}
+
+// Reads the accepted run through the same typed part restoration as the daemon.
+func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	view, err := self.view(ctx, runId)
+	if err != nil {
+		return nil, err
+	}
+	var nodes []*HarnessJournalNode
+	for _, read := range view.Nodes {
+		held, ok := view.itemOf(read)
+		if !ok {
+			return nil, ErrHarnessReopenUnread
+		}
+		item, err := SessionItemRestore(held.Body.GetItem(), held.Body.GetParts(), held.PartBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -543,9 +565,7 @@ func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*Ha
 		if entry == nil {
 			return nil, ErrHarnessReopenUnread
 		}
-		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, recorded: &sessionRecordedNode{
-			NodeId: Id(body.GetNodeId()), ItemSha256: [32]byte(body.GetItemSha256()), ChainSha256: [32]byte(body.GetChainSha256()),
-		}})
+		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, recorded: harnessRecordedSessionNode(read.Body, held.Body)})
 	}
 	return nodes, ctx.Err()
 }
@@ -556,7 +576,10 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	tools := map[string]*HarnessToolSpec{
 		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
 	}
-	world := newHarnessRecordTestWorld(t, nil, tools)
+	model := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh)
+	model.ContextWindow = 4 * 1024 * 1024
+	world := newHarnessRecordTestWorld(t, newHarnessScriptedRouter(t, model), tools)
+	world.harness.settings.RetryCount = 0
 	openRuns := newHarnessTestOpenRuns()
 	world.harness.openRuns = openRuns
 	t.Cleanup(func() { world.clock.Advance(time.Second) })
@@ -582,6 +605,9 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	harnessWorkPrompt(t, world.harnessTestWorld, agent,
 		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Pack the list","steps":[{"id":"items","title":"Items","state":"doing"}]}`},
 		batch("at-limit", settings.ItemUpdateCount))
+	if count := len(world.router.made()); count != 2 {
+		t.Fatalf("the legal batch used %d model requests, want 2", count)
+	}
 	assertWork := func(harness *Harness) {
 		t.Helper()
 		state, err := harness.WorkState(agent.Id(), agent.Run().Id())
@@ -607,6 +633,9 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	}
 	assertWork(world.harness)
 	harnessWorkPrompt(t, world.harnessTestWorld, agent, batch("over-limit", settings.ItemUpdateCount+1))
+	if count := len(world.router.made()); count != 4 {
+		t.Fatalf("the refused batch brought model requests to %d, want 4", count)
+	}
 	assertWork(world.harness)
 
 	reader := &harnessWorkAppendFaults{harnessTestRecordLog: world.record}
@@ -623,17 +652,95 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	if !rejected {
 		t.Fatal("the over-limit batch did not produce a refused tool result")
 	}
-	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill,
+	restarted, err := NewHarness(&HarnessArgs{Settings: world.harness.settings, Router: world.router, Journal: world.journal,
+		Observer: world.journal.observe, Skill: world.skill,
 		Runs: world.runs, Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
 		OpenRuns: openRuns, RunReader: reader, WorkspaceParent: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	if agents, err := restarted.Reopen(t.Context()); err != nil || len(agents) != 1 || agents[0].Id() != agent.Id() {
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	world.journal.bind(restarted)
+	agents, err := restarted.Reopen(t.Context())
+	if err != nil || len(agents) != 1 || agents[0].Id() != agent.Id() {
 		t.Fatalf("reopened agents: %d, %v", len(agents), err)
 	}
 	assertWork(restarted)
+
+	beforeFollowUp, err := reader.view(t.Context(), agent.Run().Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessTextCall("Finished the reopened check."))
+	if err := agents[0].Prompt(t.Context(), "Use the existing work list.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agents[0].WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := reader.view(t.Context(), agent.Run().Id())
+	if err != nil || len(archived.Calls) != len(beforeFollowUp.Calls)+1 {
+		t.Fatalf("the first reopened model call was not recorded: %v", err)
+	}
+	last := archived.Calls[len(archived.Calls)-1]
+	rebuilt, err := SessionRebuild(t.Context(), &SessionRebuildArgs{Run: archived, Call: last})
+	if err != nil || rebuilt.Check != SessionCheckVerified || !bytes.Equal(rebuilt.RequestSha256[:], last.Body.GetContext().GetRequestSha256()) {
+		t.Fatalf("post-reopen request hash did not match the archive: %+v, %v", rebuilt, err)
+	}
+	workParts := 0
+	for _, step := range rebuilt.Path {
+		if node, ok := archived.Node(step.NodeId); ok && node.Body.GetParts() != nil {
+			for _, part := range node.Body.GetParts() {
+				if part.GetMediaType() == sessionWorkPartMediaType {
+					workParts++
+				}
+			}
+		}
+	}
+	if workParts == 0 {
+		t.Fatal("the rebuilt request did not use a recorded structured work argument")
+	}
+}
+
+// A later large work call can fit the journal when 64 smaller candidates
+// precede it. Processing the smaller candidates first spends all the part slots.
+func TestHarnessWorkJournalPrefersLargerWorkArguments(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	count := DefaultRecordBodySettings().SessionPartCount
+	blocks := make([]*HarnessPiBlock, 0, count+1)
+	block := func(id string, items []AgentWorkItem) *HarnessPiBlock {
+		t.Helper()
+		arguments, err := json.Marshal(agentWorkItemUpdate{Step: "items", Items: items})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewHarnessPiToolCallBlock(&HarnessPiToolCall{Id: id, Name: AgentToolWorkItems, Arguments: arguments})
+	}
+	small := []AgentWorkItem{{Id: "one", Name: "One item", State: AgentWorkDone, Note: strings.Repeat("a", 100)}}
+	for i := range count {
+		blocks = append(blocks, block(fmt.Sprintf("small-%d", i), small))
+	}
+	large := make([]AgentWorkItem, 105)
+	for i := range large {
+		large[i] = AgentWorkItem{Id: fmt.Sprintf("large-%d", i), Name: "Additional item", State: AgentWorkDone, Note: strings.Repeat("b", 180)}
+	}
+	blocks = append(blocks, block("large", large))
+	message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: blocks, StopReason: HarnessPiStopToolUse})
+	runId := NewId()
+	run, node, err := SessionNodeOfHarness(&HarnessJournalNode{RunId: runId, AgentId: NewId(),
+		Entry: NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", world.clock.Now(), message)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journaled, err := world.sessions.Journal(t.Context(), run, node)
+	if err != nil || len(journaled) != 1 || len(journaled[0].Parts) == 0 {
+		t.Fatalf("the large final call did not journal: %v", err)
+	}
+	part := journaled[0].Parts[0]
+	if part.GetPointer() != fmt.Sprintf("/message/content/%d/arguments", count) || part.GetMediaType() != sessionWorkPartMediaType {
+		t.Fatalf("the cut began with a smaller argument at %s", part.GetPointer())
+	}
 }
 
 // Only native work argument objects gain the new media type. The old request
@@ -696,7 +803,8 @@ func TestHarnessWorkArgumentPartsPreserveSessionRendering(t *testing.T) {
 	if hashed, err := sessionRenderItemOf(node, sessionRenderHash); err != nil || drawValue(hashed.Item) != string(ref) {
 		t.Fatalf("the request hash stopped using its reference string: %v", err)
 	}
-	legacy, err := sessionItemRestore(recorded, parts, node.PartBytes, false)
+	legacyPart := &protocol.SessionPart{Pointer: pointer, Sha256: cut.part.GetSha256(), Size: cut.part.GetSize(), MediaType: sessionPartMediaType}
+	legacy, err := SessionItemRestore(recorded, []*protocol.SessionPart{legacyPart}, node.PartBytes)
 	if err != nil || drawValue(legacy) != string(content) {
 		t.Fatalf("legacy restoration could not open the argument as text: %v", err)
 	}
@@ -713,9 +821,16 @@ func TestHarnessWorkArgumentPartsPreserveSessionRendering(t *testing.T) {
 	if _, err := SessionItemRestore(foreign, parts, node.PartBytes); !errors.Is(err, ErrSessionPartInvalid) {
 		t.Fatalf("a foreign structured work part restored: %v", err)
 	}
-	node.PartBytes = nil
 	for _, omitted := range []bool{false, true} {
 		cut.part.Omitted = omitted
+		node.PartBytes = map[string][]byte{pointer: []byte(SessionPartMarker(cut.part))}
+		if _, err := SessionItemRestore(recorded, parts, node.PartBytes); !errors.Is(err, ErrSessionPartInvalid) {
+			t.Fatalf("omitted=%t accepted a held marker as work bytes: %v", omitted, err)
+		}
+		if _, err := SessionRenderRequest(sessionHarness1Renderer{}, &SessionRenderInput{Nodes: []*SessionRenderNode{node}}); !errors.Is(err, ErrSessionPartInvalid) {
+			t.Fatalf("omitted=%t sent a held marker as work bytes: %v", omitted, err)
+		}
+		node.PartBytes = nil
 		if displayed, err := sessionRenderItemOf(node, sessionRenderDisplay); err != nil || drawValue(displayed.Item) != SessionPartMarker(cut.part) {
 			t.Fatalf("omitted=%t changed the display marker: %v", omitted, err)
 		}
