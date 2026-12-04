@@ -225,6 +225,7 @@ func TestMemberPageSupportLogDropsExpiredQueuedEventsOnAttachmentRecovery(t *tes
 	instance, networkId := newTestMemberPageSupportInstance(t, backend)
 	clock := newSupportLogTestClock()
 	settings := DefaultSupportSettings()
+	settings.FlushInterval = 2 * time.Second
 	log := NewMemberPageSupportLog(settings, clock)
 	t.Cleanup(log.Close)
 	writer := log.Writer()
