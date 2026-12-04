@@ -145,6 +145,47 @@ func TestHarnessWorkSubscriptionStartsAtLatestQuietRevision(t *testing.T) {
 	}
 }
 
+// A report during a gap in view subscriptions still replaces an existing
+// pending update. The next raw agent listener must see the final clear.
+func TestHarnessWorkQuietReportReplacesPendingDelivery(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	original := make(chan *HarnessWorkUpdate, 4)
+	stop := agent.Subscribe(func(event *HarnessEvent) {
+		if update := event.WorkUpdate(); update != nil {
+			original <- update
+		}
+	})
+	t.Cleanup(stop)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"first", AgentToolWorkPlan, `{"goal":"First","steps":[]}`},
+		[3]string{"next", AgentToolWorkPlan, `{"goal":"Second","steps":[]}`})
+	if update := <-original; update.Revision != 1 {
+		t.Fatalf("first publication: %+v", update)
+	}
+	stop()
+	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	raw := make(chan *HarnessWorkUpdate, 4)
+	t.Cleanup(agent.Subscribe(func(event *HarnessEvent) {
+		if update := event.WorkUpdate(); update != nil {
+			raw <- update
+		}
+	}))
+	view := make(chan *HarnessWorkUpdate, 4)
+	initial, unsubscribe, err := world.harness.SubscribeWork(agent.Id(), agent.Run().Id(), func(event *HarnessEvent) {
+		view <- event.WorkUpdate()
+	})
+	if err != nil || initial == nil || initial.Revision != 3 || initial.Work != nil {
+		t.Fatalf("rejoined snapshot: %+v, %v", initial, err)
+	}
+	t.Cleanup(unsubscribe)
+	world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
+	for _, updates := range []<-chan *HarnessWorkUpdate{raw, view} {
+		if update := <-updates; update == nil || update.Revision != 3 || update.Work != nil {
+			t.Fatalf("rejoined view saw stale pending work: %+v", update)
+		}
+	}
+}
+
 // Harness shutdown overlaps an agent already waiting for its final work, and
 // a global subscriber can itself close the Harness without blocking dispatch.
 func TestHarnessWorkGlobalViewSurvivesConcurrentClose(t *testing.T) {

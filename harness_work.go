@@ -250,15 +250,12 @@ type harnessWorkEvents struct {
 // A new work report invalidates the status and the local live views.
 func (self *harnessAgent) workChanged() {
 	agentsHarnessTurnHook.noteWork(self)
-	if !self.workObserved() {
-		return
-	}
 	update := self.run.workUpdate(self.harness.clock.Now(), self.harness.workSettings())
 	if update == nil {
 		return
 	}
 	interval := max(self.harness.settings.WorkUpdateMinInterval, DefaultHarnessSettings().WorkUpdateMinInterval)
-	self.workEvents.offer(update, self.harness.clock, interval, func(update *HarnessWorkUpdate) {
+	self.workEvents.offer(update, self.workObserved(), self.harness.clock, interval, func(update *HarnessWorkUpdate) {
 		self.emit(NewHarnessWorkUpdateEvent(update))
 	})
 }
@@ -278,13 +275,17 @@ func (self *harnessAgent) workObserved() bool {
 }
 
 // Gives this agent's latest revision to the existing publication or starts one.
-func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
+func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, observed bool, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
 	self.stateLock.Lock()
 	if update.Revision <= self.latest {
 		self.stateLock.Unlock()
 		return
 	}
 	self.latest = update.Revision
+	if !observed && self.active == nil {
+		self.stateLock.Unlock()
+		return
+	}
 	self.pending = update
 	if self.active != nil {
 		self.stateLock.Unlock()
