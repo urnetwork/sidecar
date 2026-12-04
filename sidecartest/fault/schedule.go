@@ -52,7 +52,8 @@ type (
 	DriveCounters = sidecartest.DriveCounters
 )
 
-// §22.8's results. QuorumLoss and DriveMiss run on T3's real stores alone, and a fake refuses them.
+// §22.8's results. QuorumLoss and DriveMiss run on T3's real stores alone, and a fake refuses them; PowerLoss
+// runs on a local store's fake disk alone (T1, T2).
 const (
 	ApplyThenDrop    = sidecartest.ApplyThenDrop
 	FailBeforeApply  = sidecartest.FailBeforeApply
@@ -63,6 +64,7 @@ const (
 	CrashAfterApply  = sidecartest.CrashAfterApply
 	QuorumLoss       = sidecartest.QuorumLoss
 	DriveMiss        = sidecartest.DriveMiss
+	PowerLoss        = sidecartest.PowerLoss
 )
 
 // As an Await, the moment the last plan armed fires, for a result that holds no barrier: a crash point,

@@ -41,6 +41,9 @@ const (
 	QuorumLoss
 	// A write misses a drive (T3 only: FS-40).
 	DriveMiss
+	// The power goes as a local store's write, sync or rename begins: every process on that disk dies, the
+	// calling one here, and the disk drops every write since its last sync (FakeFs; owner decision 816).
+	PowerLoss
 )
 
 func (self FaultResult) String() string {
@@ -63,6 +66,8 @@ func (self FaultResult) String() string {
 		return "QuorumLoss"
 	case DriveMiss:
 		return "DriveMiss"
+	case PowerLoss:
+		return "PowerLoss"
 	}
 	return fmt.Sprintf("FaultResult(%d)", int(self))
 }
@@ -101,10 +106,15 @@ const (
 	// Every call of a Quota, Tasks or Push fake, which have no key: KeyPrefix then matches the
 	// method's name. A call its fake declares a write counts as one (fake_host.go's hostWrite).
 	FaultOpHost = "host"
+	// A step that changes a local store's disk, on FakeFs: its key is the step's name (FakeFsWrite and the
+	// rest), a '/' and the file's path in the store, a rename's the path it gives, and its cluster the store's
+	// directory. Each one writes, so WritesOnly passes over none.
+	FaultOpFs = "fs"
 )
 
 var faultOps = []string{
 	FaultOpPut, FaultOpGet, FaultOpList, FaultOpDelete, FaultOpRedis, FaultOpPgCommit, FaultOpHttp, FaultOpHost,
+	FaultOpFs,
 }
 
 // The result the next matching operation gets. See §22.8.
@@ -150,6 +160,13 @@ func (self *FaultPlan) validate() error {
 	case Delay:
 		if self.Op == FaultOpHost {
 			return fmt.Errorf("fault plan %s: a host fake parks no call", self)
+		}
+		if self.Op == FaultOpFs {
+			return fmt.Errorf("fault plan %s: a fake disk parks no step", self)
+		}
+	case PowerLoss:
+		if self.Op != FaultOpFs {
+			return fmt.Errorf("fault plan %s: only a local store's disk loses its power", self)
 		}
 	case Precondition:
 		if self.Op != FaultOpPut {

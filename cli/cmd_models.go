@@ -66,10 +66,6 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urModelsMethods)
 }
 
-// The instance's local engine and pull (§6.5), which runUrDaemon builds and every hosted network shares; nil while none
-// is built: before the daemon starts, or where its state is in memory.
-var urDaemonLocalInference *urLocalInference
-
 // What models.set answers a caller under a harness.
 var errUrModelsSetUnderHarness = errors.New("the models key is set by a person, never under a harness process (§16.4)")
 
@@ -85,12 +81,13 @@ var urModelsUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) b
 
 // The daemon's model and inference methods over its pull, on a target that hosts Sidecars.
 func urModelsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	if _, ok := target.(*urDaemonNetwork); !ok {
+	network, ok := target.(*urDaemonNetwork)
+	if !ok {
 		return nil
 	}
 	args := &sidecar.DaemonInferArgs{}
-	if local := urDaemonLocalInference; local != nil {
-		args.Pull, args.Ctx, args.Settings = local.pull, local.ctx, local.settings
+	if local := network.localInference; local != nil {
+		args.Pull, args.Pulls = local.pull, local.pulls
 	}
 	return urModelsGuardMethods(sidecar.DaemonInferMethods(args))
 }
@@ -119,10 +116,9 @@ func urModelsGuardMethods(methods []*sidecar.DaemonMethod) []*sidecar.DaemonMeth
 
 // The instance's local engine, ur-engine's process client, and the pull every network's models.pull takes.
 type urLocalInference struct {
-	ctx      context.Context
-	settings *sidecar.InferSettings
-	engine   *sidecar.InferEngineProcess
-	pull     *sidecar.InferPull
+	engine *sidecar.InferEngineProcess
+	pull   *sidecar.InferPull
+	pulls  *sidecar.InferPulls
 }
 
 // What a pull reaches the api and the engine's release through: a hosted network's api transport, bound to its egress,
@@ -152,7 +148,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	if inferSettings == nil {
 		inferSettings = sidecar.DefaultInferSettings()
 	}
-	local := &urLocalInference{ctx: ctx, settings: inferSettings}
+	local := &urLocalInference{}
 	files := sidecar.InferDesktopLocalDirectory(stateDirectory)
 	pull, err := sidecar.NewInferPull(&sidecar.InferPullArgs{
 		ApiUrl:          settings.ApiUrl,
@@ -184,6 +180,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		return nil
 	}
 	local.pull, local.engine = pull, engine
+	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
 	return local
 }
 
@@ -197,9 +194,22 @@ func (self *urLocalInference) attach(running *sidecar.Sidecar, log sidecar.Logge
 	}
 }
 
-// Ends every helper.
+// Reports whether the daemon's models are still pulling.
+func (self *urLocalInference) pulling() bool {
+	return self != nil && self.pulls.Running()
+}
+
+// Drains the pulls while the daemon still holds the instance lock.
+func (self *urLocalInference) closePulls() {
+	if self != nil {
+		self.pulls.Close()
+	}
+}
+
+// Ends pulls and engine helpers, including during a failed startup.
 func (self *urLocalInference) close() {
 	if self != nil {
+		self.closePulls()
 		self.engine.Close()
 	}
 }

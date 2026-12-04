@@ -46,11 +46,13 @@ var ErrInferPullLeft = errors.New("the follower left; the pull goes on")
 // One pull a model (see the file comment).
 type InferPulls struct {
 	ctx      context.Context
+	cancel   context.CancelFunc
 	pull     InferPullFunc
 	settings *InferSettings
 
 	stateLock  sync.Mutex
 	nameStates map[string]*inferPullsState
+	waitGroup  sync.WaitGroup
 }
 
 // One pull's state: its newest status, and a channel closed and replaced at each change.
@@ -65,7 +67,28 @@ func NewInferPulls(ctx context.Context, pull InferPullFunc, settings *InferSetti
 	if settings == nil {
 		settings = DefaultInferSettings()
 	}
-	return &InferPulls{ctx: ctx, pull: pull, settings: settings, nameStates: map[string]*inferPullsState{}}
+	pullCtx, cancel := context.WithCancel(ctx)
+	return &InferPulls{ctx: pullCtx, cancel: cancel, pull: pull, settings: settings, nameStates: map[string]*inferPullsState{}}
+}
+
+// Ends the pulls' context, closes admission and waits for every worker. Safe for concurrent callers outside the pulls.
+func (self *InferPulls) Close() {
+	self.stateLock.Lock()
+	self.cancel()
+	self.stateLock.Unlock()
+	self.waitGroup.Wait()
+}
+
+// Whether any model is still pulling, even if its last follower left.
+func (self *InferPulls) Running() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, state := range self.nameStates {
+		if !state.status.Ended() {
+			return true
+		}
+	}
+	return false
 }
 
 // name's pull: the one running, or ended and not yet answered, else a new one started. A state taken after it ended
@@ -75,11 +98,15 @@ func (self *InferPulls) join(name string) (*inferPullsState, *InferPullStatus, c
 	defer self.stateLock.Unlock()
 	state, ok := self.nameStates[name]
 	if !ok {
+		if err := self.ctx.Err(); err != nil {
+			return nil, &InferPullStatus{Name: name, State: InferPullFailed, Error: InferPullErrorOf(err)}, nil
+		}
 		state = &inferPullsState{
 			status:  &InferPullStatus{Name: name, State: InferPullRunning},
 			changed: make(chan struct{}),
 		}
 		self.nameStates[name] = state
+		self.waitGroup.Add(1)
 		go self.run(name, state)
 	}
 	return state, self.takeWithLock(name, state), state.changed
@@ -116,6 +143,7 @@ func (self *InferPulls) update(state *inferPullsState, change func(status *Infer
 // the first read of the end forgets the state, each follower waiting still reads the end through the state it holds,
 // and a read after that starts the pull again.
 func (self *InferPulls) run(name string, state *inferPullsState) {
+	defer self.waitGroup.Done()
 	err := self.pull(self.ctx, name, func(progress *InferPullProgress) {
 		copied := *progress
 		self.update(state, func(status *InferPullStatus) {

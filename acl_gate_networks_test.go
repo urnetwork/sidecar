@@ -236,6 +236,7 @@ func TestAclGateIndexRefusesASharedSidecarAndDropsAnEvictedNetwork(t *testing.T)
 
 	settings := DefaultAclGateSettings()
 	settings.ByteBudget = 2*oneNetwork + oneNetwork/2
+	settings.PollInterval = 0
 	settings.FailureBackoff = 0
 	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)
 	cache.Changed(nets[0].networkId)
@@ -254,6 +255,8 @@ func TestAclGateIndexRefusesASharedSidecarAndDropsAnEvictedNetwork(t *testing.T)
 		}
 	}
 
+	// OnLoad reports before a loader becomes idle and eligible for eviction.
+	cache.goroutines.Wait()
 	// the third load evicts the network read longest ago, the second
 	cache.epoch.Add(1)
 	cache.State(nets[0].networkId)

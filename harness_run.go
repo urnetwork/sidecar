@@ -127,6 +127,8 @@ type HarnessRun struct {
 	emit         func(agentId Id, event *HarnessEvent) error
 	// the prompts the agent has started on in the run on this device
 	promptCount atomic.Uint64
+	// lazily populated by work_plan and work_items for this agent and run
+	work agentWorkRun
 }
 
 // A run over args, its file created (harness ur-harness, no harness process) unless it exists, as a continued run's
