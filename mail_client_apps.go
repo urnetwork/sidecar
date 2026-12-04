@@ -116,6 +116,16 @@ func (self *MailClient) Groups(ctx context.Context) ([]*MailGroup, error) {
 // Removes a member from a group (the file header's remove row): by a device that may change the group's record and
 // administers its repo, ErrMailConfigNotOwner otherwise with nothing written or filed.
 func (self *MailClient) RemoveGroupMember(ctx context.Context, group string, memberId Id) error {
+	return self.removeGroupMember(ctx, group, nil, memberId)
+}
+
+// Removes a member and their reader grant for the selected group.
+func (self *MailClient) RemoveGroupMemberForRepo(ctx context.Context, group string, expectedGroupRepoId Id, memberId Id) error {
+	return self.removeGroupMember(ctx, group, &expectedGroupRepoId, memberId)
+}
+
+// Runs removal with the member's mail configuration and optional selected repo.
+func (self *MailClient) removeGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return err
@@ -124,7 +134,7 @@ func (self *MailClient) RemoveGroupMember(ctx context.Context, group string, mem
 	if err != nil {
 		return err
 	}
-	return repos.RemoveGroupMember(ctx, config, group, memberId)
+	return repos.removeGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
 // The record half and the grant half of a group's removal (the file header's remove row), the converse of
@@ -132,29 +142,20 @@ func (self *MailClient) RemoveGroupMember(ctx context.Context, group string, mem
 // repo, each skipped where it is done already. ErrMailConfigNotOwner from a device that may not change the record,
 // before anything is written; ErrMailReposAbsent where the group's repo is not a standing group inbox.
 func (self *MailRepos) RemoveGroupMember(ctx context.Context, config *MailConfig, localPart string, memberId Id) error {
-	if config == nil || memberId == (Id{}) {
-		return fmt.Errorf("%w: no group or member", ErrMailReposInvalid)
-	}
-	if self.fileStatement == nil {
-		return ErrMailReposNoState
-	}
-	state, err := self.verifiedState()
+	return self.removeGroupMember(ctx, config, localPart, nil, memberId)
+}
+
+// Uses one repo for both the membership write and its revocation.
+func (self *MailRepos) removeGroupMember(ctx context.Context, config *MailConfig, localPart string, expectedGroupRepoId *Id, memberId Id) error {
+	groupRepoId, repo, err := self.groupRepoForMembership(ctx, config, localPart, expectedGroupRepoId, memberId)
 	if err != nil {
 		return err
-	}
-	_, groupRepoId, err := config.GroupMembers(ctx, localPart)
-	if err != nil {
-		return err
-	}
-	repo := state.Repo(groupRepoId)
-	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_GROUP || !mailRepoStands(repo) {
-		return fmt.Errorf("%w: the group's repo", ErrMailReposAbsent)
 	}
 	if !config.mayChange(groupRepoId) {
 		// nothing written and nothing filed, the grant of a member no longer in the record included
 		return ErrMailConfigNotOwner
 	}
-	if err := config.RemoveGroupMember(ctx, localPart, memberId); err != nil {
+	if err := config.removeGroupMember(ctx, localPart, &groupRepoId, memberId); err != nil {
 		return err
 	}
 	if !mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {

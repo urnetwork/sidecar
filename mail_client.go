@@ -849,11 +849,21 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
 func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, action MailConfigActionArgs) error {
+	return self.deleteAlias(ctx, localPart, nil, action)
+}
+
+// Deletes the address of the selected group through the alias approval gate.
+func (self *MailClient) DeleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId Id, action MailConfigActionArgs) error {
+	return self.deleteAlias(ctx, localPart, &expectedGroupRepoId, action)
+}
+
+// Uses the member's mail configuration for alias and group removal.
+func (self *MailClient) deleteAlias(ctx context.Context, localPart string, expectedGroupRepoId *Id, action MailConfigActionArgs) error {
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
 		return err
 	}
-	return config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: localPart, Action: action})
+	return config.deleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: localPart, Action: action}, expectedGroupRepoId)
 }
 
 // What CreateAgentAddress creates.
@@ -906,6 +916,16 @@ func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupAr
 
 // A member joined to a group (`ur id group-add`, the only way in, §16.11): the mailcfg record and the RepoGrant.
 func (self *MailClient) AddGroupMember(ctx context.Context, group string, memberId Id) error {
+	return self.addGroupMember(ctx, group, nil, memberId)
+}
+
+// Adds a member and their reader grant for the selected group.
+func (self *MailClient) AddGroupMemberForRepo(ctx context.Context, group string, expectedGroupRepoId Id, memberId Id) error {
+	return self.addGroupMember(ctx, group, &expectedGroupRepoId, memberId)
+}
+
+// Runs add with the member's mail configuration and optional selected repo.
+func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return err
@@ -914,7 +934,7 @@ func (self *MailClient) AddGroupMember(ctx context.Context, group string, member
 	if err != nil {
 		return err
 	}
-	return repos.AddGroupMember(ctx, config, group, memberId)
+	return repos.addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
 // The zone's row as the component last read it, each retiring alias whose tombstone time has come on the client's
