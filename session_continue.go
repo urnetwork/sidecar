@@ -209,9 +209,6 @@ func (self *SessionContinue) WorkItems(ctx context.Context, runId Id, goalRevisi
 	if err != nil {
 		return nil, err
 	}
-	if goalRevision != 0 {
-		now = run.work.observedAt
-	}
 	return run.workItemPage(query, now, settings)
 }
 
@@ -254,10 +251,14 @@ func (self *SessionContinue) readWork(ctx context.Context, runId Id, goalRevisio
 		clock, settings = self.harness.clock, self.harness.workSettings()
 	}
 	run := &HarnessRun{runId: runId}
-	if err := run.replayWork(ctx, nodes, goalRevision, settings); err != nil {
+	closedAt, err := run.replayWork(ctx, nodes, goalRevision, settings)
+	if err != nil {
 		return nil, time.Time{}, nil, err
 	}
-	return run, clock.Now(), settings, nil
+	if closedAt.IsZero() {
+		closedAt = clock.Now()
+	}
+	return run, closedAt, settings, nil
 }
 
 // One node of a continuation's path, as it is adopted into the Harness's journal.

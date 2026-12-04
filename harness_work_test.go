@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -52,11 +54,30 @@ func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
 	}})
 	view := world.harness.viewLog()
 	view.open(agent.Id(), 0)
+	firstDispatch, release := make(chan struct{}), make(chan struct{})
+	releaseView := sync.OnceFunc(func() { close(release) })
+	callbacks := make(chan uint64, 8)
+	unsubscribe := agent.Subscribe(func(event *HarnessEvent) {
+		if update := event.WorkUpdate(); update != nil {
+			if update.Revision == 1 {
+				close(firstDispatch)
+				<-release
+			}
+			callbacks <- update.Revision
+		}
+	})
+	t.Cleanup(unsubscribe)
+	t.Cleanup(releaseView)
+	subscribers := agent.(*harnessAgent).subscribers
+	subscribers.stateLock.Lock()
+	subscriber := subscribers.idSubs[0]
+	subscribers.stateLock.Unlock()
 	harnessWorkPrompt(t, world, agent,
 		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Check invoices","steps":[{"id":"audit","title":"Check invoice","state":"doing"}]}`},
 		[3]string{"items", AgentToolWorkItems, `{"step":"audit","items":[{"id":"invoice-1","name":"Invoice one","state":"done"}]}`},
 		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
 	first := <-events
+	<-firstDispatch
 	if update := first.WorkUpdate(); update == nil || update.RunId != agent.Run().Id() ||
 		update.Work == nil || update.Revision != 1 || update.Work.Goal != "Check invoices" || first.Agent != agent.Id().String() {
 		t.Fatalf("first update: %+v", update)
@@ -78,6 +99,15 @@ func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
 	}
 	world.clock.Advance(time.Millisecond)
 	<-closed
+	select {
+	case <-subscriber.done:
+		t.Fatal("graceful close stopped a view with a final update queued")
+	default:
+	}
+	releaseView()
+	if first, last := <-callbacks, <-callbacks; first != 1 || last != 3 {
+		t.Fatalf("the subscribed view saw work revisions %d and %d", first, last)
+	}
 	last := <-events
 	if update := last.WorkUpdate(); update == nil || update.Work != nil || update.Revision != 3 ||
 		last.Seq <= first.Seq || string(last.Field("work")) != "null" {
@@ -89,6 +119,115 @@ func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
 	read := view.read(agent.Id(), first.Seq, 256, 1024*1024)
 	if !read.closed || read.next != last.Seq {
 		t.Fatalf("the closed view did not retain the final update: closed=%v seq=%v", read.closed, read.next)
+	}
+}
+
+// A complete bound card comes from the real registration, not the Harness's
+// session identity. The device's normal fallback writer keeps it on reopen.
+func TestHarnessWorkRegisteredCardPublishesStatusAcrossReopen(t *testing.T) {
+	env := newTestAgentStatusEnv(t)
+	other := newTestAgentStatusEnv(t)
+	if _, err := other.laptop.Register(t.Context(), &AgentRegisterArgs{Name: "planner", Harness: "ur-harness test"}); err != nil {
+		t.Fatal(err)
+	}
+	openRuns := newHarnessTestOpenRuns()
+	toolSpecs := map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}
+	world := newHarnessTestWorld(t, nil, toolSpecs, &HarnessArgs{OpenRuns: openRuns})
+	world.harness.skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
+		Client:       func() (*AgentsClient, error) { return env.laptop, nil },
+		StatusWriter: func() (*AgentStatusWriter, error) { return env.writer, nil }, Harness: "ur-harness test",
+	})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	harnessWorkPrompt(t, world, agent, [3]string{"report", AgentToolWorkPlan, `{"goal":"Review the deliveries","steps":[]}`})
+	if written := env.next(t); written.err != nil || written.name != "planner" {
+		t.Fatalf("native registered status: %+v", written)
+	}
+	read, err := env.phone.Status(t.Context(), "planner")
+	if err != nil || read.Status == nil || read.Status.Work == nil || read.Status.RunId != agent.Run().Id() ||
+		read.Provenance == nil || read.Provenance.AgentId == nil || *read.Provenance.AgentId == agent.Id() ||
+		*read.Provenance.AgentId != agent.(*harnessAgent).statusCardId {
+		t.Fatalf("native work did not bind to the registered card: %+v, %v", read, err)
+	}
+	if other.statusVersions("planner") != 0 {
+		t.Fatal("the native report went to another writer with the same registered name")
+	}
+	stale := &agentStatusWork{agentId: NewId(), run: agent.Run(), settings: world.harness.workSettings()}
+	env.writer.Note(&AgentStatusNote{Name: "planner", Status: read.Status, work: stale})
+	if err := env.world.timers.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	env.world.timers.Advance(env.world.settings.StatusMinInterval)
+	if written := env.next(t); !errors.Is(written.err, ErrAgentsNotWriter) || env.statusVersions("planner") != 1 {
+		t.Fatalf("a stale card binding replaced the status: %+v", written)
+	}
+	restarted, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: world.journal, Skill: world.harness.skill, Runs: world.runs, Clock: world.clock,
+		Tools: toolSpecs, TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
+		RunReader: &harnessTestRunReader{journal: world.journal}, WorkspaceParent: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	agents, err := restarted.Reopen(t.Context())
+	if err != nil || len(agents) != 1 || agents[0].(*harnessAgent).statusCardId != *read.Provenance.AgentId {
+		t.Fatalf("the run lost its registered card on restart: %d, %v", len(agents), err)
+	}
+	if err := env.world.timers.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	env.world.timers.Advance(env.world.settings.StatusMinInterval)
+	if written := env.next(t); written.err != nil || written.name != "planner" {
+		t.Fatalf("reopened registered status: %+v", written)
+	}
+	read, err = env.phone.Status(t.Context(), "planner")
+	if err != nil || read.Status == nil || read.Status.Work == nil || read.Status.Work.Revision != 1 {
+		t.Fatalf("the reopened run did not publish its authenticated plan: %+v, %v", read, err)
+	}
+}
+
+// An active selected goal ages with the live view. Its earlier item page
+// subsequently uses the instant it closed, including the exact age boundary.
+func TestHarnessWorkHistoryAgesItemsAtGoalClose(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"begin", AgentToolWorkPlan, `{"goal":"Mailbox duty","open_ended":true,"steps":[{"id":"day","title":"Today's mail","state":"doing"}]}`},
+		[3]string{"items", AgentToolWorkItems, `{"step":"day","items":[{"id":"letter","name":"A letter","state":"done"}]}`},
+		[3]string{"done", AgentToolWorkPlan, `{"goal":"Mailbox duty","open_ended":true,"steps":[{"id":"day","title":"Today's mail","state":"done"}]}`})
+	runId := agent.Run().Id()
+	reader := &harnessTestRunReader{journal: world.journal}
+	settings := world.harness.workSettings()
+	query := HarnessWorkItemQuery{Step: "day"}
+	seek := func() (*HarnessRun, time.Time) {
+		t.Helper()
+		nodes, err := reader.Nodes(t.Context(), runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replayed := &HarnessRun{runId: runId}
+		at, err := replayed.replayWork(t.Context(), nodes, 1, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return replayed, at
+	}
+	world.clock.Advance(settings.FinishedStepWindow - time.Millisecond)
+	active, at := seek()
+	if page, err := active.workItemPage(query, world.clock.Now(), settings); !at.IsZero() || err != nil || len(page.Items) != 1 {
+		t.Fatalf("active goal before expiry: closed at %v, page %+v, %v", at, page, err)
+	}
+	world.clock.Advance(time.Millisecond)
+	active, at = seek()
+	if _, err := active.workItemPage(query, world.clock.Now(), settings); !at.IsZero() || !errors.Is(err, ErrAgentToolArguments) {
+		t.Fatalf("active selected goal resurrected expired items: closed at %v, %v", at, err)
+	}
+	if _, err := world.harness.WorkItems(agent.Id(), runId, query); !errors.Is(err, ErrAgentToolArguments) {
+		t.Fatalf("live selection disagreed at expiry: %v", err)
+	}
+	harnessWorkPrompt(t, world, agent, [3]string{"roll", AgentToolWorkPlan, `{"goal":"Tomorrow","steps":[]}`})
+	earlier, at := seek()
+	if _, err := earlier.workItemPage(query, at, settings); !at.Equal(world.clock.Now()) || !errors.Is(err, ErrAgentToolArguments) {
+		t.Fatalf("closed goal resurrected expired items: closed at %v, %v", at, err)
 	}
 }
 
@@ -158,6 +297,162 @@ func TestHarnessWorkJournalRefusalDoesNotInstallStagedItems(t *testing.T) {
 	current, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
 	if err != nil || current == nil || current.Revision != 2 || current.Work.Steps[0].Items.Counts.Done != 1 {
 		t.Fatalf("retry did not commit: %+v, %v", current, err)
+	}
+}
+
+// Faults only the selected session-node index writes.
+type harnessWorkIndexFaults struct {
+	SidecarStore
+	next        bool
+	afterAppend string
+	rejected    int
+}
+
+// Fails before a selected index is created, either before or after the record append.
+func (self *harnessWorkIndexFaults) Create(name string) (SidecarStoreWriter, error) {
+	if self.next || name == self.afterAppend {
+		self.next = false
+		self.rejected++
+		return nil, errors.New("synthetic session index failure")
+	}
+	return self.SidecarStore.Create(name)
+}
+
+// Runs the ordinary SessionJournal against a record that can refuse one append,
+// and can then make an index write fail after an accepted append.
+type harnessWorkAppendFaults struct {
+	*harnessTestRecordLog
+	index     *harnessWorkIndexFaults
+	orphanKey string
+}
+
+// Returns the writer through the normal SessionRecord path.
+func (self *harnessWorkAppendFaults) Writer() RecordWriter { return self }
+
+// Refuses one native result and arms the post-append index fault for another.
+func (self *harnessWorkAppendFaults) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
+	if body, ok := draft.Body.(*protocol.SessionEntryBody); ok {
+		entry := sessionContinueEntryOf(body.GetItem())
+		if entry != nil {
+			if message := entry.Message(); message != nil && message.ToolName() == AgentToolWorkPlan && !message.IsError() {
+				switch message.ToolCallId() {
+				case "append-refusal":
+					if self.orphanKey == "" {
+						self.orphanKey = entry.Id()
+						return nil, errors.New("synthetic record append refusal")
+					}
+				case "post-append":
+					self.index.afterAppend = sessionJournalRunDirectory(*draft.RunId) + sessionJournalNodePrefix +
+						hex.EncodeToString([]byte(entry.Id()))
+				}
+			}
+		}
+	}
+	return self.harnessTestRecordLog.Append(draft)
+}
+
+// Reads the accepted short session entries of one run from the test record.
+func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	drafts, _ := self.ofKind(RecordKindSessionEntry)
+	var nodes []*HarnessJournalNode
+	for _, draft := range drafts {
+		if *draft.RunId != runId {
+			continue
+		}
+		body := draft.Body.(*protocol.SessionEntryBody)
+		entry := sessionContinueEntryOf(body.GetItem())
+		if entry == nil || len(body.Parts) != 0 {
+			return nil, ErrHarnessReopenUnread
+		}
+		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry})
+	}
+	return nodes, ctx.Err()
+}
+
+// Exercises the real session journal's filesystem/record boundary. An index
+// failure before append leaves no receipt, an append refusal leaves no plan
+// even after reopening, and a committed receipt survives a later index fault.
+func TestHarnessWorkReceiptCommitAgreesWithReopenAcrossJournalFaults(t *testing.T) {
+	tools := map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}
+	world := newHarnessRecordTestWorld(t, nil, tools)
+	openRuns := newHarnessTestOpenRuns()
+	world.harness.openRuns = openRuns
+	index := &harnessWorkIndexFaults{SidecarStore: world.sessions.store}
+	record := &harnessWorkAppendFaults{harnessTestRecordLog: world.record, index: index}
+	world.sessions.store, world.sessions.record = index, record
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	refuse := func(callId string) {
+		t.Helper()
+		world.router.script(harnessToolsCall([3]string{callId, AgentToolWorkPlan, `{"goal":"Rejected","steps":[]}`}))
+		if err := agent.Prompt(t.Context(), "Try the work report.", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if state, err := world.harness.WorkState(agent.Id(), agent.Run().Id()); err != nil || state != nil {
+			t.Fatalf("refused work changed the live plan: %+v, %v", state, err)
+		}
+	}
+	observe := world.harness.observer
+	world.harness.observer = func(agentId Id, event *HarnessEvent) {
+		observe(agentId, event)
+		if event.Type == HarnessEventToolExecutionStart && event.fields.str("toolCallId") == "index-refusal" {
+			index.next = true
+		}
+	}
+	refuse("index-refusal")
+	refuse("append-refusal")
+	if index.rejected != 1 || record.orphanKey == "" {
+		t.Fatalf("the faults were not exercised: index %d, orphan %q", index.rejected, record.orphanKey)
+	}
+	reopen := func() (*Harness, HarnessAgent) {
+		t.Helper()
+		session, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: index, Redactor: world.sessions.redactor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ledger, err := session.runState(agent.Run().Id())
+		if err != nil {
+			t.Fatal(err)
+		}
+		orphan := ledger.keyNodes[record.orphanKey]
+		if orphan == nil || ledger.itemNodeIds[[32]byte(orphan.ItemSha256)] != (Id{}) {
+			t.Fatal("the preindexed uncommitted node could anchor deduplication")
+		}
+		journal := newHarnessSessionJournal(func() (harnessSessionStore, error) { return session, nil })
+		harness, err := NewHarness(&HarnessArgs{Router: world.router, Journal: journal, Skill: world.skill, Runs: world.runs,
+			Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
+			RunReader: record, WorkspaceParent: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(harness.Close)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
+		agents, err := harness.Reopen(t.Context())
+		if err != nil || len(agents) != 1 {
+			t.Fatalf("reopened %d agents: %v", len(agents), err)
+		}
+		return harness, agents[0]
+	}
+	restarted, again := reopen()
+	if state, err := restarted.WorkState(again.Id(), again.Run().Id()); err != nil || state != nil {
+		t.Fatalf("an abandoned index manufactured work on reopen: %+v, %v", state, err)
+	}
+	retry := [3]string{"append-refusal", AgentToolWorkPlan, `{"goal":"Accepted retry","steps":[]}`}
+	harnessWorkPrompt(t, world.harnessTestWorld, again, retry,
+		[3]string{"post-append", AgentToolWorkPlan, `{"goal":"Durable report","steps":[]}`})
+	harnessWorkPrompt(t, world.harnessTestWorld, again, retry,
+		[3]string{"next", AgentToolWorkPlan, `{"goal":"Next report","steps":[]}`})
+	current, err := restarted.WorkState(again.Id(), again.Run().Id())
+	if err != nil || current == nil || current.Revision != 3 || current.Work.Goal != "Next report" ||
+		index.afterAppend == "" || index.rejected != 1 {
+		t.Fatalf("live commitment did not follow record append: %+v, index rejections %d, %v", current, index.rejected, err)
+	}
+	reopened, last := reopen()
+	restored, err := reopened.WorkState(last.Id(), last.Run().Id())
+	if err != nil || !reflect.DeepEqual(current, restored) {
+		t.Fatalf("replay disagreed with live commitment: %+v, %+v, %v", current, restored, err)
 	}
 }
 

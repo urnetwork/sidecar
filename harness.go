@@ -63,6 +63,8 @@ type HarnessAgentRegistration struct {
 	Profile HarnessProfile
 	// The launching agent, for a sub-agent.
 	Parent *Id
+	// The status card authenticated by the native registration, when present.
+	statusCardId Id
 }
 
 // One node the loop journals (§24.4, §24.5): an entry of the run's session tree, which CTXH's journal records as a
@@ -228,6 +230,7 @@ type HarnessArgs struct {
 type harnessSubscriber struct {
 	queue    chan *HarnessEvent
 	done     chan struct{}
+	graceful chan struct{}
 	listener func(event *HarnessEvent)
 	stopOnce sync.Once
 }
@@ -237,19 +240,49 @@ func newHarnessSubscriber(settings *HarnessSettings, listener func(event *Harnes
 	subscriber := &harnessSubscriber{
 		queue:    make(chan *HarnessEvent, max(1, settings.EventSubscriberBufferCount)),
 		done:     make(chan struct{}),
+		graceful: make(chan struct{}),
 		listener: listener,
 	}
 	go subscriber.run()
 	return subscriber
 }
 
-// Delivers each queued event until stopped.
+// Delivers queued events in order. Graceful close retains queued final work;
+// unsubscribe or overflow stops without draining.
 func (self *harnessSubscriber) run() {
 	for {
+		select {
+		case <-self.done:
+			return
+		default:
+		}
 		select {
 		case event := <-self.queue:
 			self.listener(event)
 		case <-self.done:
+			return
+		case <-self.graceful:
+			self.drainWork()
+			return
+		}
+	}
+}
+
+// Keeps the remaining work updates at a graceful close. The producer and
+// other subscribers never wait for a blocked callback.
+func (self *harnessSubscriber) drainWork() {
+	for {
+		select {
+		case <-self.done:
+			return
+		default:
+		}
+		select {
+		case event := <-self.queue:
+			if event.Type == HarnessEventWorkUpdate {
+				self.listener(event)
+			}
+		default:
 			return
 		}
 	}
@@ -333,14 +366,14 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent) {
 	}
 }
 
-// Stops every subscriber.
+// Closes each subscribed view after its queued work updates.
 func (self *harnessSubscribers) close() {
 	self.stateLock.Lock()
 	subscribers := self.idSubs
 	self.idSubs = map[int]*harnessSubscriber{}
 	self.stateLock.Unlock()
 	for _, subscriber := range subscribers {
-		subscriber.stop()
+		close(subscriber.graceful)
 	}
 }
 

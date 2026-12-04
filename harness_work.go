@@ -293,8 +293,9 @@ func (self *harnessWorkEvents) wait() {
 }
 
 // Reads successful native receipts using the arguments on their own assistant
-// branch. Other tool calls, failed reports, and inherited context are ignored.
-func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalNode, goalRevision uint64, settings *AgentWorkSettings) error {
+// branch. The returned time is the selected goal's close, or zero for a live
+// goal. Other tools, failed reports, and inherited context are ignored.
+func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalNode, goalRevision uint64, settings *AgentWorkSettings) (time.Time, error) {
 	batches := map[string][]*HarnessPiToolCall{}
 	for _, node := range nodes {
 		if node == nil || node.RunId != self.Id() || node.Entry == nil {
@@ -318,40 +319,43 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 			}
 			receipt := &harnessWorkReceipt{}
 			if err := json.Unmarshal(message.Details(), receipt); err != nil || receipt.Revision == 0 {
-				return ErrHarnessWorkHistory
+				return time.Time{}, ErrHarnessWorkHistory
 			}
 			callIndex := slices.IndexFunc(calls, func(call *HarnessPiToolCall) bool {
 				return call.Name == name && call.Id == message.ToolCallId()
 			})
 			if callIndex < 0 {
-				return ErrHarnessWorkHistory
+				return time.Time{}, ErrHarnessWorkHistory
 			}
 			call := calls[callIndex]
 			report, err := decodeAgentWorkUpdate(name, call.Arguments, settings)
 			if err != nil {
-				return ErrHarnessWorkHistory
+				return time.Time{}, ErrHarnessWorkHistory
+			}
+			reported := receipt.Reported
+			if reported.IsZero() {
+				reported = time.UnixMilli(message.TimestampMs()).UTC()
 			}
 			work := &self.work
 			if goalRevision != 0 && work.current != nil && work.current.revision == goalRevision &&
 				work.revision+1 == receipt.Revision && report.Items == nil &&
 				(report.Plan == nil || report.Plan.Goal != work.current.goal) {
-				return nil
-			}
-			reported := receipt.Reported
-			if reported.IsZero() {
-				reported = time.UnixMilli(message.TimestampMs())
+				if reported.Before(work.observedAt) {
+					reported = work.observedAt
+				}
+				return reported, ctx.Err()
 			}
 			revision, err := work.apply(ctx, call.Id, report, reported, settings)
 			if err != nil || revision != receipt.Revision {
 				if ctx.Err() != nil {
-					return ctx.Err()
+					return time.Time{}, ctx.Err()
 				}
-				return ErrHarnessWorkHistory
+				return time.Time{}, ErrHarnessWorkHistory
 			}
 		}
 	}
 	if goalRevision != 0 && (self.work.current == nil || self.work.current.revision != goalRevision) {
-		return ErrHarnessWorkHistory
+		return time.Time{}, ErrHarnessWorkHistory
 	}
-	return ctx.Err()
+	return time.Time{}, ctx.Err()
 }

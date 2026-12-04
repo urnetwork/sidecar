@@ -108,17 +108,18 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	harness     *Harness
-	id          Id
-	name        string
-	spec        *HarnessAgentSpec
-	profile     HarnessProfile
-	run         *HarnessRun
-	workspace   *harnessWorkspace
-	toolSet     *harnessToolSet
-	subscribers *harnessSubscribers
-	workEvents  harnessWorkEvents
-	maxTurns    int
+	harness      *Harness
+	id           Id
+	statusCardId Id
+	name         string
+	spec         *HarnessAgentSpec
+	profile      HarnessProfile
+	run          *HarnessRun
+	workspace    *harnessWorkspace
+	toolSet      *harnessToolSet
+	subscribers  *harnessSubscribers
+	workEvents   harnessWorkEvents
+	maxTurns     int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -265,8 +266,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 
 	agentId, runId := NewId(), NewId()
-	name, err := self.skill.Register(ctx, &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
-		Model: resolution.Name, Profile: profile, Parent: spec.Parent})
+	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
+		Model: resolution.Name, Profile: profile, Parent: spec.Parent}
+	name, err := self.skill.Register(ctx, registration)
 	if err != nil {
 		return nil, err
 	}
@@ -291,22 +293,23 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
-		harness:     self,
-		id:          agentId,
-		name:        name,
-		spec:        &specCopy,
-		profile:     profile,
-		run:         run,
-		workspace:   workspace,
-		toolSet:     toolSet,
-		subscribers: newHarnessSubscribers(self.settings, self.log),
-		maxTurns:    maxTurns,
-		lifeCtx:     lifeCtx,
-		lifeCancel:  lifeCancel,
-		model:       resolution.Name,
-		idle:        make(chan struct{}),
-		parent:      start.parent,
-		depth:       max(start.depth, 1),
+		harness:      self,
+		id:           agentId,
+		statusCardId: registration.statusCardId,
+		name:         name,
+		spec:         &specCopy,
+		profile:      profile,
+		run:          run,
+		workspace:    workspace,
+		toolSet:      toolSet,
+		subscribers:  newHarnessSubscribers(self.settings, self.log),
+		maxTurns:     maxTurns,
+		lifeCtx:      lifeCtx,
+		lifeCancel:   lifeCancel,
+		model:        resolution.Name,
+		idle:         make(chan struct{}),
+		parent:       start.parent,
+		depth:        max(start.depth, 1),
 	}
 	close(agent.idle)
 	if err := agent.journalStart(ctx, skillText, resolution, continuation, start.link); err != nil {

@@ -141,7 +141,8 @@ type sessionJournalNodeState struct {
 	NodeId      Id     `json:"node_id"`
 	ItemSha256  []byte `json:"item_sha256"`
 	ChainSha256 []byte `json:"chain_sha256"`
-	SameAs      bool   `json:"same_as,omitempty"`
+	// This item cannot anchor deduplication. The old key held this flag for aliases.
+	NoDedup bool `json:"same_as,omitempty"`
 }
 
 // One part's blobs, as the store keeps them.
@@ -256,7 +257,7 @@ func (self *SessionJournal) runState(runId Id) (*sessionJournalRun, error) {
 				return nil, fmt.Errorf("%w: a journaled node's state %s", ErrRecordChainCorrupt, entry.Name)
 			}
 			run.keyNodes[node.Key] = node
-			if !node.SameAs {
+			if !node.NoDedup {
 				run.itemNodeIds[[sha256.Size]byte(node.ItemSha256)] = node.NodeId
 			}
 		case strings.HasPrefix(name, sessionJournalPartPrefix):
@@ -344,7 +345,8 @@ func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes 
 	return journaled, nil
 }
 
-// One node: its parent, its exceptions and parts, its blobs, then its entry, then its state.
+// One node: its parent, its exceptions and parts, its blobs, then its entry
+// and its index. A native work receipt prepares its index before it commits.
 func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRun, node *SessionNode) (*SessionJournaled, error) {
 	if node == nil {
 		return nil, fmt.Errorf("%w: no node", ErrSessionNodeRefused)
@@ -431,6 +433,19 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		}
 	}
 	written.Parts = body.Parts
+	workReceipt := sessionNativeWorkReceipt(node, value)
+	nodeState := &sessionJournalNodeState{
+		Version: sessionJournalStateVersion, Key: node.Key, NodeId: nodeId,
+		ItemSha256: bytes.Clone(itemSha256[:]), ChainSha256: bytes.Clone(chainSha256[:]), NoDedup: written.SameAs != nil || workReceipt,
+	}
+	statePath := sessionJournalRunDirectory(run.RunId) + sessionJournalNodePrefix + hex.EncodeToString([]byte(node.Key))
+	if workReceipt {
+		// Append is the work report's durable commit. An index that survives
+		// a failed append is inert for the run's record and deduplication.
+		if err := self.writeState(statePath, nodeState); err != nil {
+			return nil, err
+		}
+	}
 	source := RecordSourceObserved
 	if node.FromHarness {
 		source = RecordSourceHook
@@ -444,15 +459,13 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	if len(refs) == 1 && !refs[0].Spooled {
 		written.Entry = refs[0]
 	}
-	nodeState := &sessionJournalNodeState{
-		Version: sessionJournalStateVersion, Key: node.Key, NodeId: nodeId,
-		ItemSha256: bytes.Clone(itemSha256[:]), ChainSha256: bytes.Clone(chainSha256[:]), SameAs: written.SameAs != nil,
-	}
-	if err := self.writeState(sessionJournalRunDirectory(run.RunId)+sessionJournalNodePrefix+hex.EncodeToString([]byte(node.Key)), nodeState); err != nil {
-		return nil, err
+	if !workReceipt {
+		if err := self.writeState(statePath, nodeState); err != nil {
+			return nil, err
+		}
 	}
 	state.keyNodes[node.Key] = nodeState
-	if written.SameAs == nil {
+	if !nodeState.NoDedup {
 		state.itemNodeIds[itemSha256] = nodeId
 	}
 	for range oversize {
@@ -462,6 +475,16 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		self.countGap(run.RunId, RecordCoverageGapRedaction)
 	}
 	return written, nil
+}
+
+// The success result of a native work tool makes its report durable.
+func sessionNativeWorkReceipt(node *SessionNode, value any) bool {
+	if node.FromHarness || node.Tool == nil || !node.Tool.BuiltIn || !harnessWorkToolName(node.Tool.Name) {
+		return false
+	}
+	result := sessionToolResultObject(value)
+	failed, ok := result["isError"].(bool)
+	return ok && !failed && result["toolName"] == node.Tool.Name
 }
 
 // A part's blobs: the run's own where it holds the part already, else its pieces written as session_blob entries,

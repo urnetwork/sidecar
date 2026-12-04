@@ -589,6 +589,7 @@ type agentStatusLine struct {
 	// The latest status is also available while that note's job is in flight.
 	latest *AgentStatus
 	work   *agentStatusWork
+	cardId Id
 	// refreshed while open, until done closes
 	open bool
 	done <-chan struct{}
@@ -747,9 +748,15 @@ func (self *AgentStatusWriter) note(note *AgentStatusNote, keepActivity bool) {
 			line = &agentStatusLine{name: note.Name}
 			self.lines[note.Name] = line
 		}
-		if line.foreign {
+		var cardId Id
+		if note.work != nil {
+			cardId = note.work.agentId
+		}
+		if line.foreign && (cardId == (Id{}) || cardId == line.cardId) {
 			return
 		}
+		line.foreign = false
+		line.cardId = cardId
 		status := *note.Status
 		if keepActivity && line.latest != nil && line.latest.RunId == status.RunId {
 			status.State, status.Activity, status.Task = line.latest.State, line.latest.Activity, line.latest.Task
@@ -769,9 +776,14 @@ func (self *AgentStatusWriter) note(note *AgentStatusNote, keepActivity bool) {
 
 // Stops refreshing name's status: its run closed.
 func (self *AgentStatusWriter) Release(name AgentName) {
+	self.releaseRun(name, Id{})
+}
+
+// Releases this run's refresh without changing a replacement run's note.
+func (self *AgentStatusWriter) releaseRun(name AgentName, runId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if line := self.lines[name]; line != nil {
+	if line := self.lines[name]; line != nil && (runId == (Id{}) || line.latest != nil && line.latest.RunId == runId) {
 		line.open = false
 		if line.pending == nil && line.pendingSummary == nil {
 			line.work = nil
@@ -850,6 +862,9 @@ func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
 	case errors.Is(err, ErrAgentCardAbsent), errors.Is(err, ErrAgentsNotWriter):
 		// no card of this sidecar's at the name in this network: another network's agent, left alone here. A network
 		// whose feature is off, or whose agents repo is not made yet, is tried again at the next note
+		if job.work != nil && line.cardId != job.work.agentId {
+			return
+		}
 		line.foreign = true
 		line.pending, line.pendingSummary = nil, nil
 		line.work = nil
@@ -1005,7 +1020,9 @@ func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, act
 				return
 			}
 			writers = []*AgentStatusWriter{writer}
-			work = &agentStatusWork{agentId: agent.Id(), run: run, settings: native.harness.workSettings()}
+			if native.statusCardId != (Id{}) {
+				work = &agentStatusWork{agentId: native.statusCardId, run: run, settings: native.harness.workSettings()}
+			}
 		}
 	}
 	if workOnly && work == nil {
@@ -1034,11 +1051,11 @@ func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, act
 
 // Finds the native agent's own status writer from its Harness's network.
 func (self *harnessAgent) statusWriter() (*AgentStatusWriter, bool) {
-	network, ok := self.harness.network.(*harnessSidecarNetwork)
-	if !ok {
+	skill, ok := self.harness.skill.(*AgentsHarnessSkill)
+	if !ok || skill.statusWriter == nil {
 		return nil, false
 	}
-	writer, _ := network.sidecar.AgentStatus()
+	writer, _ := skill.statusWriter()
 	return writer, true
 }
 
@@ -1046,7 +1063,7 @@ func (self *harnessAgent) statusWriter() (*AgentStatusWriter, bool) {
 func (self *harnessAgent) releaseWorkStatus() {
 	if writer, _ := self.statusWriter(); writer != nil {
 		if name, err := ParseAgentName(self.name, writer.settings); err == nil {
-			writer.Release(name)
+			writer.releaseRun(name, self.run.Id())
 		}
 	}
 }

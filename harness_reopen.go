@@ -39,6 +39,7 @@ var (
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
 	AgentId      Id             `json:"agent_id"`
+	StatusCardId Id             `json:"status_card_id,omitzero"`
 	RunId        Id             `json:"run_id"`
 	Name         string         `json:"name"`
 	Model        string         `json:"model"`
@@ -163,7 +164,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	if self.openRuns == nil {
 		return
 	}
-	run := &harnessOpenRun{AgentId: agent.id, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth}
 	if agent.parent != nil {
@@ -320,7 +321,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	if err := run.replayWork(ctx, nodes, 0, self.workSettings()); err != nil {
+	if _, err := run.replayWork(ctx, nodes, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -351,6 +352,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	agent := &harnessAgent{
 		harness:      self,
 		id:           open.AgentId,
+		statusCardId: open.StatusCardId,
 		name:         open.Name,
 		spec:         spec,
 		profile:      profile,

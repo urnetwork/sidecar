@@ -1517,7 +1517,7 @@ func init() {
 			return err
 		}
 		sources.Skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
-			Client: sidecar.AgentsClient, Tools: tools, Harness: agentsHarnessName(sidecar.settings.AppVersion),
+			Client: sidecar.AgentsClient, StatusWriter: sidecar.AgentStatus, Tools: tools, Harness: agentsHarnessName(sidecar.settings.AppVersion),
 		})
 		return nil
 	})
@@ -1807,6 +1807,8 @@ func (self *harnessWorkTool) Execute(ctx context.Context, callId string, args []
 type AgentsHarnessSkillArgs struct {
 	// The network's agents client, read at each registration.
 	Client func() (*AgentsClient, error)
+	// The writer in the same network as Client. Nil leaves the native work fallback unavailable.
+	StatusWriter func() (*AgentStatusWriter, error)
 	// The agent_* tools the Harness's agents call.
 	Tools *AgentsTools
 	// The card's harness: ur-harness and its version.
@@ -1822,6 +1824,7 @@ type AgentsHarnessSkillArgs struct {
 // The recURd skill as the Harness uses it (HarnessSkill): see the file header. Safe for concurrent use.
 type AgentsHarnessSkill struct {
 	client          func() (*AgentsClient, error)
+	statusWriter    func() (*AgentStatusWriter, error)
 	tools           *AgentsTools
 	harness         string
 	settings        *SkillSettings
@@ -1842,7 +1845,7 @@ func NewAgentsHarnessSkill(args *AgentsHarnessSkillArgs) *AgentsHarnessSkill {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	return &AgentsHarnessSkill{client: args.Client, tools: args.Tools, harness: args.Harness, settings: settings,
+	return &AgentsHarnessSkill{client: args.Client, statusWriter: args.StatusWriter, tools: args.Tools, harness: args.Harness, settings: settings,
 		managesEnclaves: args.ManagesEnclaves, agentNames: map[Id]AgentName{}, agentModels: map[Id]string{}}
 }
 
@@ -1882,6 +1885,7 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 	if err != nil {
 		return "", err
 	}
+	registration.statusCardId = got.AgentId
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
