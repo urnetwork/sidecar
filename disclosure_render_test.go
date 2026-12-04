@@ -37,6 +37,7 @@ func TestComputeDisclosureRenderOrder(t *testing.T) {
 		"inference:chutes":  "inference:chutes · version 1 · AP: in a TEE, chutes trusted · asks nothing",
 		"inference:local":   "inference:local · version 1 · asks nothing",
 		"enclave:hippius":   "enclave:hippius · version 1 · AP: in a TEE, hippius trusted · asks before creating one there",
+		"harness:grok":      "harness:grok · version 1 · none: not in a TEE · asks before the first run there",
 		"search:parallel":   "search:parallel · version 1 · asks before the first search",
 		"support:urnetwork": "support:urnetwork · version 1 · asks before the first message you or your agents send to support",
 	} {

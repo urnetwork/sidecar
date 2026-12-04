@@ -54,6 +54,8 @@ func CheckObjects(view *PushView) *EvsCheckRefusal {
 		}
 		err := CheckUploadReceipt(view.ReceiptKeys, receipt, view.RepoId, signerId, view.Now)
 		switch {
+		case errors.Is(err, errLocalReceiptKeyUnavailable):
+			return newEvsCheckRefusal(EvsCheckReasonSegmentGone, "a receipt whose local key is unavailable")
 		case errors.Is(err, ErrUploadReceiptStale):
 			return newEvsCheckRefusal(EvsCheckReasonSegmentGone, "a receipt past its age")
 		case err != nil:
