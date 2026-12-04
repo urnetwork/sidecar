@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 )
 
@@ -45,7 +46,7 @@ func (self *storageOsFs) OpenStorageRoot(directory string) (StorageRoot, error) 
 		return nil, fmt.Errorf("storage: %q names no store directory", directory)
 	}
 	storePath := filepath.Join(self.directory, directory)
-	if err := makeOsDirectory(storePath); err != nil {
+	if err := makeStorageOsDirectory(storePath); err != nil {
 		return nil, err
 	}
 	for _, parent := range []string{self.directory, filepath.Dir(self.directory)} {
@@ -58,6 +59,33 @@ func (self *storageOsFs) OpenStorageRoot(directory string) (StorageRoot, error) 
 		return nil, storageFsError(err)
 	}
 	return &storageOsRoot{root: root}, nil
+}
+
+// Makes the missing ancestors in order and syncs each new directory's entry in its parent.
+func makeStorageOsDirectory(path string) error {
+	missing := []string{}
+	for current := path; ; current = filepath.Dir(current) {
+		info, err := os.Stat(current)
+		if err == nil {
+			if !info.IsDir() {
+				return storageFsError(syscall.ENOTDIR)
+			}
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(current) == current {
+			return storageFsError(err)
+		}
+		missing = append(missing, current)
+	}
+	for _, current := range slices.Backward(missing) {
+		if err := os.Mkdir(current, storageOsDirectoryMode); err != nil && !errors.Is(err, fs.ErrExist) {
+			return storageFsError(err)
+		}
+		if err := syncStorageOsDirectory(filepath.Dir(current)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // One store's directory.
