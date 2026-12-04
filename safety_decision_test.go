@@ -457,7 +457,7 @@ func TestSafetyDecisionOnlyTaintDrivenRequestsAsk(t *testing.T) {
 	}
 	// a fresh untainted run
 	clean := testConfigId("safety decision clean run")
-	if err := world.runs.Create(t.Context(), &RunFile{RunId: clean, Harness: "claude-code"}); err != nil {
+	if err := world.runs.Create(t.Context(), &RunFile{RunId: clean, Harness: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	action := world.action(world.fetchAction("https://docs.example/f"))
