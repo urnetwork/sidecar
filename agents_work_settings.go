@@ -1,0 +1,41 @@
+//go:build !ios_extension && !sidecar_http
+
+// Limits for work reported by native Harness agents (DESIGN-UI, Q-UI-85, Q-UI-93 and Q-UI-106).
+
+package sidecar
+
+import "time"
+
+type AgentWorkSettings struct {
+	TitleCharCount        int
+	NoteCharCount         int
+	IdCharCount           int
+	StepCount             int
+	ItemUpdateCount       int
+	StepItemCount         int
+	ToolArgumentByteCount int
+
+	FinishedStepWindow   time.Duration
+	StatusByteCount      int
+	ItemPreviewCount     int
+	ItemPageCount        int
+	EarlierGoalPageCount int
+}
+
+// The reporting limits and the bounds for views of a run's work.
+func DefaultAgentWorkSettings() *AgentWorkSettings {
+	return &AgentWorkSettings{
+		TitleCharCount:        120,
+		NoteCharCount:         200,
+		IdCharCount:           120,
+		StepCount:             100,
+		ItemUpdateCount:       500,
+		StepItemCount:         10000,
+		ToolArgumentByteCount: 4 * 1024 * 1024,
+		FinishedStepWindow:    24 * time.Hour,
+		StatusByteCount:       32 * 1024,
+		ItemPreviewCount:      20,
+		ItemPageCount:         100,
+		EarlierGoalPageCount:  20,
+	}
+}
