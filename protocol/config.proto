@@ -175,6 +175,9 @@ message AuthKeyBundle {
   bytes   delegation_signing_seed = 5; // 32 B: the Delegation's Ed25519 key, which signs SidecarAdmit
   bytes   delegation_reader_seed = 6;  // 32 B: the Delegation's X-Wing reader key (§10.5)
   repeated bytes tag_ids = 7;          // the Delegation's keyed tag ids, 16 B each, never names
+  bytes   holder_sidecar_id = 8;       // 16 B on Community: the holder of the store the genesis names, whose evs/store
+                                       // the agent's dial names (§9.9); §9.6's listeners list names a network store's
+                                       // holder once it moves. Empty on Pro and Team (owner decision 816)
 }
 
 enum TeamMailMode {

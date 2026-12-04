@@ -62,7 +62,7 @@ func FuzzParseSocketAddress(f *testing.F) {
 		}
 		// a reserved word never reads as an application name, however it came in
 		if first := segments[0]; namespace == SocketNamespaceApplication &&
-			(first == "tls" || first == "smtp" || first == "ur" || first == "share" || first == "sys" || first == "c" || len(first) == 1 || first[0] == '_') {
+			(first == "tls" || first == "smtp" || first == "ur" || first == "share" || first == "evs" || first == "sys" || first == "c" || len(first) == 1 || first[0] == '_') {
 			t.Fatalf("%q: the reserved %q read as an application name", text, first)
 		}
 	})
