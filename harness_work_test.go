@@ -164,6 +164,7 @@ func TestHarnessWorkSubscriptionStartsAtLatestQuietRevision(t *testing.T) {
 			return nil
 		}
 	}
+	view := world.harness.viewLog()
 	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
 	continued := readUpdate()
 	if update := continued.WorkUpdate(); update == nil || update.Work == nil || !reflect.DeepEqual(harnessReportedWork(update), harnessReportedWork(state)) ||
@@ -172,10 +173,20 @@ func TestHarnessWorkSubscriptionStartsAtLatestQuietRevision(t *testing.T) {
 	}
 	interval := world.harness.settings.WorkUpdateMinInterval
 	world.clock.Advance(interval - time.Millisecond)
-	select {
-	case event := <-updates:
-		t.Fatalf("an update arrived before the delivery deadline: %+v", event.WorkUpdate())
-	default:
+	// Emit records in the view before dispatching the subscription callback.
+	before := view.read(agent.Id(), continued.Seq, world.harness.settings.DaemonViewEventCount,
+		int(world.harness.settings.DaemonViewEventByteCount))
+	if !before.known || before.gap {
+		t.Fatal("the view log did not cover the interval after continuation")
+	}
+	for _, raw := range before.events {
+		var event HarnessEvent
+		if err := event.UnmarshalJSON(raw); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == HarnessEventWorkUpdate {
+			t.Fatalf("a work update was emitted before the deadline: %s", raw)
+		}
 	}
 	world.clock.Advance(time.Millisecond)
 	cleared := readUpdate()
