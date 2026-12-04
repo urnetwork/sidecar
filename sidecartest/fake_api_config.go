@@ -4,13 +4,16 @@
 package sidecartest
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -25,6 +28,20 @@ func (self *FakeApi) SetConfigLogSpendCheck(check sidecar.AclSpendCheck) {
 	self.configLogSpendCheck = check
 }
 
+type fakeApiConfigSpendCheck struct {
+	api *FakeApi
+}
+
+func (self fakeApiConfigSpendCheck) Spendable(state *sidecar.AclState, decision *sidecar.StoredApprovalDecision, action *sidecar.StoredCanonicalAction, spender sidecar.Id, pin *bridge.AuthPin, now time.Time) error {
+	self.api.stateLock.Lock()
+	check := self.api.configLogSpendCheck
+	self.api.stateLock.Unlock()
+	if check == nil {
+		return sidecar.ErrAclSpendCheckUnbuilt
+	}
+	return check.Spendable(state, decision, action, spender, pin, now)
+}
+
 func (self *FakeApi) configCore() *sidecar.ConfigSequencer {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -35,7 +52,7 @@ func (self *FakeApi) configCore() *sidecar.ConfigSequencer {
 		settings.ReadPageByteCount = self.settings.MaxRequestByteCount
 		settings.AppendAttemptCount = self.settings.AppendAttemptCount
 		settings.Verifier.Log = sidecar.NewNoopLogger()
-		settings.Verifier.AclSpendCheck = self.configLogSpendCheck
+		settings.Verifier.AclSpendCheck = fakeApiConfigSpendCheck{api: self}
 		self.configSequencer = sidecar.NewConfigSequencer(self.cluster, settings, &sidecar.ConfigSequencerHooks{
 			Barrier: func(_ context.Context, step string, id sidecar.Id, _ uint64) error {
 				if self.barriers != nil {
@@ -102,39 +119,73 @@ func (self *FakeApi) AppendTick(ctx context.Context, networkId sidecar.Id, tick 
 // Plants one forged entry in the test cluster. The production sequencer has
 // no way to opt out of verifying a statement, base, or tick.
 func (self *FakeApi) SequenceAnyway(ctx context.Context, networkId sidecar.Id, kind uint32, body []byte) (*bridge.AuthPin, error) {
-	pin, err := self.Tip(ctx, networkId)
-	if err != nil {
-		return nil, err
+	var pin *bridge.AuthPin
+	for range self.settings.AppendAttemptCount {
+		var err error
+		pin, err = self.Tip(ctx, networkId)
+		if err != nil {
+			return nil, &ConfigLogRefusal{Status: http.StatusServiceUnavailable, Err: err}
+		}
+		if pin == nil {
+			return nil, &ConfigLogRefusal{Status: http.StatusForbidden, Err: errors.New("a forged entry needs an existing test log")}
+		}
+		n := pin.GetVersion() + 1
+		timeMs := self.clock.Now().UnixMilli()
+		entry, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.AuthEntry{
+			NetworkId: networkId.Bytes(), N: n, PrevChain: pin.GetChain(), Kind: kind, TimeMs: timeMs, Body: body,
+		})
+		if err != nil {
+			return nil, &ConfigLogRefusal{Status: http.StatusInternalServerError, Err: err}
+		}
+		if self.barriers != nil {
+			self.barriers.Hit("api.config.verified", networkId.String())
+		}
+		landed, err := self.putFixtureEntry(ctx, sidecar.ConfigEntryKey(networkId, n), entry)
+		if self.barriers != nil {
+			self.barriers.Hit("api.config.appended", networkId.String())
+		}
+		if err != nil {
+			return nil, &ConfigLogRefusal{Status: http.StatusServiceUnavailable, Tip: pin, Err: err}
+		}
+		if !landed {
+			continue
+		}
+		if err := self.configCore().Forget(ctx, networkId); err != nil {
+			return nil, err
+		}
+		chain, err := bridge.AuthChainDigest(n, pin.GetChain(), kind, timeMs, body)
+		if err != nil {
+			return nil, err
+		}
+		return &bridge.AuthPin{Version: n, Chain: chain[:]}, nil
 	}
-	if pin == nil {
-		return nil, errors.New("a forged entry needs an existing test log")
+	return nil, &ConfigLogRefusal{Status: http.StatusServiceUnavailable, Tip: pin, Err: errors.New("too many lost fixture log positions")}
+}
+
+// The test-only writer retries the same bytes while a position is absent.
+// Different bytes mean that the outer loop must read the new tip.
+func (self *FakeApi) putFixtureEntry(ctx context.Context, key string, entry []byte) (bool, error) {
+	for range self.settings.AppendAttemptCount {
+		_, err := self.cluster.PutIfNoneMatch(ctx, key, entry, nil)
+		if err == nil {
+			return true, nil
+		}
+		var unknown *sidecar.BlobUnknownError
+		if !errors.Is(err, sidecar.ErrBlobPrecondition) && !errors.As(err, &unknown) {
+			return false, err
+		}
+		object, err := self.cluster.Get(ctx, key)
+		if errors.Is(err, sidecar.ErrBlobNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		held, err := io.ReadAll(io.LimitReader(object.Body, int64(len(entry))+1))
+		object.Body.Close()
+		return bytes.Equal(entry, held), err
 	}
-	n := pin.GetVersion() + 1
-	timeMs := self.clock.Now().UnixMilli()
-	entry, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.AuthEntry{
-		NetworkId: networkId.Bytes(), N: n, PrevChain: pin.GetChain(), Kind: kind, TimeMs: timeMs, Body: body,
-	})
-	if err != nil {
-		return nil, err
-	}
-	key := sidecar.ConfigEntryKey(networkId, n)
-	if self.barriers != nil {
-		self.barriers.Hit("api.config.verified", networkId.String())
-	}
-	if _, err := self.cluster.PutIfNoneMatch(ctx, key, entry, nil); err != nil {
-		return nil, err
-	}
-	if err := self.configCore().Forget(ctx, networkId); err != nil {
-		return nil, err
-	}
-	if self.barriers != nil {
-		self.barriers.Hit("api.config.appended", networkId.String())
-	}
-	chain, err := bridge.AuthChainDigest(n, pin.GetChain(), kind, timeMs, body)
-	if err != nil {
-		return nil, err
-	}
-	return &bridge.AuthPin{Version: n, Chain: chain[:]}, nil
+	return false, errors.New("the store never took the fixture entry")
 }
 
 func (self *FakeApi) DropEntry(networkId sidecar.Id, n uint64) {

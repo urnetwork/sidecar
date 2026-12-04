@@ -307,6 +307,47 @@ func TestSequenceAnywayAppendsWhatApiRefuses(t *testing.T) {
 	}
 }
 
+func TestSequenceAnywaySettlesAndRetriesWrites(t *testing.T) {
+	cases := []struct {
+		name       string
+		injections []configLogInjection
+		position   uint64
+	}{
+		{"lost response", []configLogInjection{configLogLostResponse}, 2},
+		{"two timed-out writes", []configLogInjection{configLogTimeoutUnapplied, configLogTimeoutUnapplied}, 2},
+		{"another entry won", []configLogInjection{configLogRaceFirst}, 3},
+		{"another entry won before a timeout", []configLogInjection{configLogRaceTimeout}, 3},
+	}
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
+			world := newFakeApiTestWorld(t)
+			env := world.env
+			world.api.cluster = env.cluster
+			if err := env.start(world.api); err != nil {
+				t.Fatal(err)
+			}
+			other := env.memberAdmit()
+			for _, injection := range scenario.injections {
+				env.cluster.arm(env.entryPrefix(), &configLogInjectionPlan{injection: injection, otherBody: other})
+			}
+			refused := env.sign(env.device(env.ownerMemberId), bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{
+				Header: env.header(), MemberId: configLogSuiteId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER,
+			})
+			pin, err := world.api.SequenceAnyway(world.ctx, env.networkId, bridge.AuthEntryKindStatement, refused)
+			if err != nil || pin.GetVersion() != scenario.position || env.cluster.metCount() != len(scenario.injections) {
+				t.Fatalf("forged append landed at %v after %d injected writes: %v", pin, env.cluster.metCount(), err)
+			}
+			positions, err := env.positions()
+			if err != nil || len(positions) != int(scenario.position)+1 {
+				t.Fatalf("forged append left positions %v: %v", positions, err)
+			}
+			if err := env.checkEntry(pin, bridge.AuthEntryKindStatement, refused); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // A withheld entry: reads stop before it and say more follows, so a reader holding proof of it treats itself as
 // withheld, and the store still holds it.
 func TestDropEntryWithholdsItFromReads(t *testing.T) {

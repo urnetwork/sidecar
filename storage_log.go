@@ -145,6 +145,15 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		resolved.Verifier = defaults.Verifier
 	}
 	verifier := *resolved.Verifier
+	verifier.BridgeBodyJudge = nil
+	if verifier.Recovery != nil {
+		recovery := *verifier.Recovery
+		verifier.Recovery = &recovery
+	}
+	if verifier.AclPrefix != nil {
+		aclPrefix := *verifier.AclPrefix
+		verifier.AclPrefix = &aclPrefix
+	}
 	resolved.Verifier = &verifier
 	sequencer := &ConfigSequencer{
 		cluster:  cluster,
@@ -269,6 +278,9 @@ func configSequencerRefused(tip *bridge.AuthPin, err error) error {
 	if errors.Is(err, ErrConfigTipMoved) {
 		return &ConfigSequencerError{Status: http.StatusConflict, Code: "config_tip_moved", Tip: tip, Err: err}
 	}
+	if errors.Is(err, ErrAuthFeatureUnsupported) {
+		return &ConfigSequencerError{Status: http.StatusForbidden, Code: "feature_unsupported", Tip: tip, Err: err}
+	}
 	return &ConfigSequencerError{Status: http.StatusForbidden, Code: "config_refused", Tip: tip, Err: err}
 }
 
@@ -311,9 +323,18 @@ func (self *ConfigSequencer) get(ctx context.Context, key string, limit int64) (
 }
 
 func (self *ConfigSequencer) ReadRows(ctx context.Context, networkId Id, digest []byte) ([]byte, error) {
-	if self.cluster == nil {
-		return nil, ErrBlobClusterUnknown
+	network, err := self.acquire(ctx, networkId)
+	if err != nil {
+		return nil, err
 	}
+	defer self.release(network, true)
+	if err := self.readable(ctx, network); err != nil {
+		return nil, err
+	}
+	return self.readRows(ctx, networkId, digest)
+}
+
+func (self *ConfigSequencer) readRows(ctx context.Context, networkId Id, digest []byte) ([]byte, error) {
 	if len(digest) != sha256.Size {
 		return nil, errors.New("config rows digest has the wrong length")
 	}
@@ -329,7 +350,7 @@ func (self *ConfigSequencer) ReadRows(ctx context.Context, networkId Id, digest 
 }
 
 func (self *ConfigSequencer) rowsSource(ctx context.Context) ConfigRowsOnlySource {
-	return func(id Id, digest []byte) ([]byte, error) { return self.ReadRows(ctx, id, digest) }
+	return func(id Id, digest []byte) ([]byte, error) { return self.readRows(ctx, id, digest) }
 }
 
 type configSequencerEntry struct {
@@ -1088,7 +1109,7 @@ func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, with
 			return true, nil
 		}
 		if withRows && entry.header != nil {
-			rows, err := self.ReadRows(ctx, id, entry.header.GetRowsSha256())
+			rows, err := self.readRows(ctx, id, entry.header.GetRowsSha256())
 			if err == nil {
 				projection.Rows = append(projection.Rows, rows)
 			} else if !errors.Is(err, ErrBlobNotFound) {

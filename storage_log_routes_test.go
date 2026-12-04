@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -73,6 +74,36 @@ func TestConfigSequencerRoutesBindThePeer(t *testing.T) {
 	proposedOwner.Class = sidecar.StoragePeerAdmitted
 	if response := publish(); response.Code != http.StatusOK {
 		t.Fatalf("the owner could not retry its committed base: %d %s", response.Code, response.Body)
+	}
+	projectionRows := &bridge.ProjectionRows{}
+	if err := proto.Unmarshal(rows, projectionRows); err != nil {
+		t.Fatal(err)
+	}
+	projectionRows.Settings = &bridge.ProjectionSettings{AuthFeatures: uint32(1) << 31}
+	badRows, err := proto.MarshalOptions{Deterministic: true}.Marshal(projectionRows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedHeader := &bridge.Signed{}
+	if err := proto.Unmarshal(header, signedHeader); err != nil {
+		t.Fatal(err)
+	}
+	unsupported := &bridge.ProjectionHeader{}
+	if err := proto.Unmarshal(signedHeader.GetBody(), unsupported); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(badRows)
+	unsupported.Version = 2
+	unsupported.FoldedThrough = 1
+	unsupported.PrevChain = pin.GetChain()
+	unsupported.RowsSha256 = digest[:]
+	unsupported.RowsByteCount = uint32(len(badRows))
+	_, err = client.PostConfigProjection(ctx, &sidecar.ConfigBasePublish{
+		SignedHeader: world.SignAsOwner(bridge.SignedType_SIGNED_PROJECTION_HEADER, unsupported), Rows: badRows,
+	})
+	var feature *sidecar.ConfigSequencerError
+	if !errors.As(err, &feature) || feature.Code != "feature_unsupported" || feature.Status != http.StatusForbidden || !proto.Equal(feature.Tip, pin) {
+		t.Fatalf("unsupported authority feature returned %v", err)
 	}
 	world.SetTip(pin)
 

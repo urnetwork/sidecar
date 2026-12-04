@@ -49,7 +49,8 @@ func (self *fsStorageLogWorld) openLocal(ctx context.Context) error {
 		return err
 	}
 	self.stores[fsLogLocal] = sidecartest.NewConfigLogFixtureSequencer(self.signer.Clock(), cluster, backend, &sidecar.ConfigSequencerHooks{
-		Moved: func(sidecar.Id) (sidecar.Id, bool) { return self.holderId, self.moved[fsLogLocal] },
+		Moved:  func(sidecar.Id) (sidecar.Id, bool) { return self.holderId, self.moved[fsLogLocal] },
+		Landed: self.landed(fsLogLocal),
 		Barrier: func(_ context.Context, step string, _ sidecar.Id, _ uint64) error {
 			if self.interruption && step == "adopt.written" {
 				return errFsLogInterrupted
@@ -57,8 +58,17 @@ func (self *fsStorageLogWorld) openLocal(ctx context.Context) error {
 			return nil
 		},
 	})
-	self.copies[fsLogLocal].reader = sidecartest.NewConfigLogFixtureSequencer(self.signer.Clock(), cluster, backend, nil)
+	self.copies[fsLogLocal].reader = self.projectionReader(cluster, backend)
 	return nil
+}
+
+func (self *fsStorageLogWorld) projectionReader(cluster sidecar.BlobCluster, control sidecar.ConfigSequencerControl) *sidecar.ConfigSequencer {
+	settings := sidecar.DefaultConfigSequencerSettings()
+	settings.Clock = self.signer.Clock()
+	settings.Control = control
+	settings.ReadPageCount = 1
+	settings.Verifier.Log = sidecar.NewNoopLogger()
+	return sidecar.NewConfigSequencer(cluster, settings, nil)
 }
 
 func (self *fsStorageLogWorld) setup(_ context.Context, net *Net) error {
@@ -71,9 +81,10 @@ func (self *fsStorageLogWorld) setup(_ context.Context, net *Net) error {
 	self.pushes = self.signer.ConfigPushes(0, 1)
 	self.holderId = sidecar.Id{1}
 	self.stores[fsLogHosted] = sidecartest.NewConfigLogFixtureSequencer(self.signer.Clock(), hosted, nil, &sidecar.ConfigSequencerHooks{
-		Moved: func(sidecar.Id) (sidecar.Id, bool) { return sidecar.Id{}, self.moved[fsLogHosted] },
+		Moved:  func(sidecar.Id) (sidecar.Id, bool) { return sidecar.Id{}, self.moved[fsLogHosted] },
+		Landed: self.landed(fsLogHosted),
 	})
-	self.copies[fsLogHosted].reader = sidecartest.NewConfigLogFixtureSequencer(self.signer.Clock(), hosted, nil, nil)
+	self.copies[fsLogHosted].reader = self.projectionReader(hosted, nil)
 	self.disk = sidecartest.NewFakeFs(net.Faults(), nil)
 	if err := self.openLocal(net.Context()); err != nil {
 		return err
@@ -85,6 +96,7 @@ func (self *fsStorageLogWorld) setup(_ context.Context, net *Net) error {
 }
 
 func (self *fsStorageLogWorld) bootstrap(source int) []*Step {
+	self.allowWriter(source)
 	return []*Step{
 		{Actor: "setup", Action: self.setup},
 		{
@@ -116,7 +128,9 @@ func Fs128LogParityLanded(_ *Net) *Schedule {
 
 func fs128LogParity(refuse bool) *Schedule {
 	world := &fsStorageLogWorld{}
-	schedule := &Schedule{Id: "FS-128", Steps: world.bootstrap(fsLogHosted), Check: []Invariant{FI(34)}}
+	// Each backend here is an independent reference run of the same input.
+	parity := NewInvariant("log parity", func(ctx context.Context, _ *Oracle) error { return world.checkCopies(ctx) })
+	schedule := &Schedule{Id: "FS-128", Steps: world.bootstrap(fsLogHosted), Check: []Invariant{parity}}
 	if refuse {
 		schedule.Refuses = "an invalid signed statement on either backend"
 	}
@@ -184,6 +198,9 @@ func fsStorageLogCut(source, destination int) *Schedule {
 		}},
 		&Step{Actor: "new-writer", Action: func(ctx context.Context, _ *Net) error {
 			statement := world.signer.MemberAdmit()
+			if err := world.refuseOutgoing(ctx, source, statement); err != nil {
+				return err
+			}
 			pin, err := world.stores[destination].AppendStatement(ctx, world.networkId, statement)
 			if err != nil {
 				return err
@@ -203,7 +220,7 @@ func fsStorageLogCut(source, destination int) *Schedule {
 }
 
 func (self *fsStorageLogWorld) verifiedRun(ctx context.Context, source int) (*sidecar.ConfigAdoptedRun, error) {
-	read, err := self.stores[source].Read(ctx, self.networkId, 0)
+	read, err := readFi34Projection(ctx, self.copies[source].reader, self.networkId)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +233,7 @@ func (self *fsStorageLogWorld) interruptAdoption(ctx context.Context, net *Net) 
 		return err
 	}
 	self.moved[fsLogHosted] = true
+	self.allowWriter(fi34NoWriter)
 	self.interruption = true
 	err = self.stores[fsLogLocal].WriteRun(ctx, self.networkId, run)
 	self.interruption = false
@@ -224,7 +242,15 @@ func (self *fsStorageLogWorld) interruptAdoption(ctx context.Context, net *Net) 
 	}
 	self.disk.PowerLoss()
 	self.copies[fsLogLocal].interrupted = true
-	return self.openLocal(net.Context())
+	if err := self.openLocal(net.Context()); err != nil {
+		return err
+	}
+	_, err = self.stores[fsLogLocal].AppendStatement(ctx, self.networkId, self.signer.MemberAdmit())
+	var refusal *sidecar.ConfigSequencerError
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Code != "restore_required" {
+		return fmt.Errorf("the interrupted holder did not refuse its append: %v", err)
+	}
+	return nil
 }
 
 func (self *fsStorageLogWorld) copyLog(ctx context.Context, source, destination int) error {
@@ -233,12 +259,9 @@ func (self *fsStorageLogWorld) copyLog(ctx context.Context, source, destination 
 		return err
 	}
 	self.moved[source] = true
-	_, err = self.stores[source].AppendStatement(ctx, self.networkId, self.signer.MemberAdmit())
-	var refusal *sidecar.ConfigSequencerError
-	if !errors.As(err, &refusal) || refusal.Status != http.StatusConflict ||
-		(source == fsLogLocal && (refusal.Code != "local_store_moved" || refusal.Holder != self.holderId)) ||
-		(source == fsLogHosted && refusal.Code != "local_store") {
-		return fmt.Errorf("the outgoing writer did not refuse its append: %v", err)
+	self.allowWriter(fi34NoWriter)
+	if err := self.refuseOutgoing(ctx, source, self.signer.MemberAdmit()); err != nil {
+		return err
 	}
 	for range 2 {
 		if err := self.stores[destination].WriteRun(ctx, self.networkId, run); err != nil {
@@ -247,13 +270,24 @@ func (self *fsStorageLogWorld) copyLog(ctx context.Context, source, destination 
 	}
 	self.copies[destination].want = run.Tip()
 	self.copies[destination].interrupted = false
+	self.allowWriter(destination)
+	return nil
+}
+
+func (self *fsStorageLogWorld) refuseOutgoing(ctx context.Context, source int, statement []byte) error {
+	_, err := self.stores[source].AppendStatement(ctx, self.networkId, statement)
+	var refusal *sidecar.ConfigSequencerError
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusConflict ||
+		(source == fsLogLocal && (refusal.Code != "local_store_moved" || refusal.Holder != self.holderId)) ||
+		(source == fsLogHosted && refusal.Code != "local_store") {
+		return fmt.Errorf("the outgoing writer did not refuse its append: %v", err)
+	}
 	return nil
 }
 
 func (self *fsStorageLogWorld) returnLog(ctx context.Context, _ *Net) error {
-	local := self.stores[fsLogLocal]
 	hosted := self.stores[fsLogHosted]
-	read, err := local.Read(ctx, self.networkId, 0)
+	read, err := readFi34Projection(ctx, self.copies[fsLogLocal].reader, self.networkId)
 	if err != nil {
 		return err
 	}
@@ -266,11 +300,16 @@ func (self *fsStorageLogWorld) returnLog(ctx context.Context, _ *Net) error {
 		return err
 	}
 	self.moved[fsLogLocal] = true
+	self.allowWriter(fi34NoWriter)
 	self.moved[fsLogHosted] = false
 	if err := hosted.WriteRun(ctx, self.networkId, continuation); err != nil {
 		return err
 	}
+	self.allowWriter(fsLogHosted)
 	statement := self.signer.MemberAdmit()
+	if err := self.refuseOutgoing(ctx, fsLogLocal, statement); err != nil {
+		return err
+	}
 	pin, err := hosted.AppendStatement(ctx, self.networkId, statement)
 	if err != nil || pin.GetVersion() != continuation.Tip().GetVersion()+1 {
 		return fmt.Errorf("the hosted writer returned at %v: %v", pin, err)

@@ -3,16 +3,19 @@ package sidecartest
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -120,6 +123,9 @@ func RunConfigLogAdoptSuite(t testing.TB, source, destination sidecar.BlobCluste
 	if err := configLogAdoptKeepsOrphan(t.Context(), source, destination, factory); err != nil {
 		t.Error(err)
 	}
+	if err := configLogAdoptBindsVerifierRules(t.Context(), source, destination); err != nil {
+		t.Error(err)
+	}
 }
 
 var errConfigLogAdoptInterrupted = errors.New("the fixture stopped the writer")
@@ -178,6 +184,12 @@ func configLogAdoptRetry(ctx context.Context, source, destination sidecar.BlobCl
 	} else if !errors.Is(readErr, sidecar.ErrConfigRestoreRequired) {
 		return fmt.Errorf("interrupted adoption exposed a partial log: %v", readErr)
 	}
+	rowsDigest := sha256.Sum256(fixture.Projection.Rows[0])
+	if stop != "adopt.verified" {
+		if _, err := restarted.ReadRows(ctx, id, rowsDigest[:]); !errors.Is(err, sidecar.ErrConfigRestoreRequired) {
+			return fmt.Errorf("interrupted adoption exposed its projection rows: %v", err)
+		}
+	}
 	for range 2 {
 		if err := restarted.WriteRun(ctx, id, run); err != nil {
 			return err
@@ -190,6 +202,10 @@ func configLogAdoptRetry(ctx context.Context, source, destination sidecar.BlobCl
 	if answers != 1 || !slices.EqualFunc(after.Entries, fixture.Projection.Entries, bytes.Equal) ||
 		!proto.Equal(after.Tip, fixture.Projection.Tip) {
 		return fmt.Errorf("retry published %d times with %d entries at %v", answers, len(after.Entries), after.Tip)
+	}
+	rows, err := restarted.ReadRows(ctx, id, rowsDigest[:])
+	if err != nil || !bytes.Equal(rows, fixture.Projection.Rows[0]) {
+		return fmt.Errorf("adoption did not publish its projection rows: %v", err)
 	}
 	return nil
 }
@@ -498,6 +514,104 @@ func configLogAdoptKeepsOrphan(ctx context.Context, source, destination sidecar.
 	read, err := reopened.Read(ctx, id, 0)
 	if err != nil || len(read.Entries) != 1 || !proto.Equal(read.Tip, initial.Tip) {
 		return fmt.Errorf("the resumed base has a different log: %v", err)
+	}
+	return nil
+}
+
+func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination sidecar.BlobCluster) error {
+	world := NewConfigLogSuiteWorld(ctx, source)
+	env := world.env
+	id := world.NetworkId()
+	configured := func(cluster sidecar.BlobCluster) *sidecar.ConfigSequencer {
+		settings := sidecar.DefaultConfigSequencerSettings()
+		settings.Clock = world.Clock()
+		settings.Control = &ConfigLogMemoryControl{}
+		settings.Verifier.Recovery.Window = time.Hour
+		settings.Verifier.Log = sidecar.NewNoopLogger()
+		return sidecar.NewConfigSequencer(cluster, settings, nil)
+	}
+	sourceCore := configured(source)
+	sequencer := ConfigSequencerAdmission{Core: sourceCore}
+	if err := world.Start(sequencer); err != nil {
+		return err
+	}
+	recoveryKey := env.device(env.ownerMemberId).key
+	publicKey := recoveryKey.Public().(ed25519.PublicKey)
+	keyDigest := sha256.Sum256(publicKey)
+	bind := world.SignAsOwner(bridge.SignedType_SIGNED_RECOVERY_BIND, &protocol.RecoveryBind{
+		Header: env.header(), MemberId: env.ownerMemberId.Bytes(), Ed25519PublicKeySha256: keyDigest[:],
+		SealedBody: []byte("fixture recovery binding"),
+	})
+	if _, err := env.post(sequencer, bind); err != nil {
+		return err
+	}
+	phone := env.device(env.ownerMemberId)
+	now := env.clock.Now()
+	header := env.header()
+	header.NotAfterMs = now.Add(24 * time.Hour).UnixMilli()
+	admit, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.SidecarAdmit{
+		Header: header, NetworkId: id.Bytes(), SidecarId: phone.sidecarId.Bytes(),
+		IdentityPublicKey: phone.key.Public().(ed25519.PublicKey), IdentityAlg: "ed25519", MemberId: env.ownerMemberId.Bytes(),
+	})
+	if err != nil {
+		return err
+	}
+	proposalHeader := env.header()
+	proposalHeader.NotAfterMs = header.GetNotAfterMs()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.AuthorityProposal{
+		Header: proposalHeader, StatementType: uint32(bridge.SignedType_SIGNED_SIDECAR_ADMIT), Statement: admit,
+	})
+	if err != nil {
+		return err
+	}
+	kind := bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL
+	message, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+		Body: body, SignerId: env.ownerMemberId.Bytes(), KeyId: publicKey, Type: uint32(kind),
+		Signature: ed25519.Sign(recoveryKey, bridge.SignedBytes(bridge.SignedPurposeAuthority, kind, body)),
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := env.post(sequencer, message); err != nil {
+		return err
+	}
+	env.clock.Advance(time.Hour)
+	proposalId := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, kind, body)
+	if _, err := sourceCore.AppendTick(ctx, id, &bridge.ApiTick{ActivatedProposalIds: [][]byte{proposalId[:]}}); err != nil {
+		return err
+	}
+	read, err := sourceCore.Read(ctx, id, 0)
+	if err != nil {
+		return err
+	}
+
+	pushes := world.ConfigPushes(0, 1)
+	target := configured(destination)
+	run, err := target.VerifyConfigHandoff(read.SignedGenesis, read.Entries, read.Rows, pushes)
+	if err != nil {
+		return fmt.Errorf("the configured destination refused its own recovery window: %w", err)
+	}
+	if _, err := sidecar.VerifyConfigHandoff(read.SignedGenesis, read.Entries, read.Rows, pushes); err == nil {
+		return errors.New("the default verifier took the one-hour activation")
+	}
+	incompatible := NewConfigLogFixtureSequencer(world.Clock(), destination, &ConfigLogMemoryControl{}, nil)
+	if err := incompatible.WriteRun(ctx, id, run); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
+		return fmt.Errorf("a different verifier's evidence was accepted: %v", err)
+	}
+	if empty, err := incompatible.Read(ctx, id, 0); err != nil || empty.SignedGenesis != nil || empty.Tip != nil {
+		return fmt.Errorf("the mismatched verifier changed the destination: %v", err)
+	}
+	for _, body := range read.Rows {
+		digest := sha256.Sum256(body)
+		if _, err := incompatible.ReadRows(ctx, id, digest[:]); !errors.Is(err, sidecar.ErrBlobNotFound) {
+			return fmt.Errorf("the mismatched verifier staged projection rows: %v", err)
+		}
+	}
+	if err := target.WriteRun(ctx, id, run); err != nil {
+		return err
+	}
+	if admitted, err := target.Admitted(ctx, id, phone.sidecarId); err != nil || !admitted {
+		return fmt.Errorf("the configured adopter lost the activated admission: %v", err)
 	}
 	return nil
 }

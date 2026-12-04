@@ -245,7 +245,7 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	for id, record := range self.uploads {
 		uploads = append(uploads, ConfigAdoptUpload{SidecarId: id, Upload: record.value})
 	}
-	run, err := adoptConfigUploads(self.sequencer.settings.Verifier, floor, uploads)
+	run, err := self.sequencer.AdoptConfigUploads(floor, uploads)
 	if errors.Is(err, ErrConfigAdoptNoRun) {
 		return &ConfigReseedAnswer{}, nil
 	}
@@ -518,6 +518,8 @@ func (self *ConfigSequencerError) HttpErrorResultBody() any {
 		message = "The caller is not admitted to the log."
 	case "config_tip_moved":
 		message = "The tip moved."
+	case "feature_unsupported":
+		message = "The base needs a feature this holder does not implement."
 	case "local_store":
 		message = "The log is held in a local store."
 	case "local_store_moved":

@@ -215,6 +215,34 @@ type ConfigAdoptedRun struct {
 	stoppedAt  uint64
 	witnessed  bool
 	descended  bool
+	policy     configAdoptPolicy
+}
+
+// The rules that can change a verdict. A spend check is an opaque callback,
+// so its evidence belongs to the verifier that ran it.
+type configAdoptPolicy struct {
+	pinRetentionMs int64
+	recovery       ConfigRecoverySettings
+	prefix         AclPrefixSettings
+	spend          *ConfigLogSettings
+	keyed          bool
+}
+
+func configAdoptPolicyOf(settings *ConfigLogSettings) configAdoptPolicy {
+	prefix := settings.AclPrefix
+	if prefix == nil {
+		prefix = DefaultAclPrefixSettings()
+	}
+	policy := configAdoptPolicy{
+		pinRetentionMs: settings.BasePinRetention.Milliseconds(),
+		recovery:       *settings.recovery(),
+		prefix:         *prefix,
+		keyed:          settings.BridgeBodyJudge != nil,
+	}
+	if settings.AclSpendCheck != nil {
+		policy.spend = settings
+	}
+	return policy
 }
 
 func (self *ConfigAdoptedRun) Tip() *bridge.AuthPin {
@@ -278,10 +306,10 @@ func configAdoptRowsSource(rows map[[sha256.Size]byte][]byte) ConfigRowsOnlySour
 	}
 }
 
-func newConfigAdoptedRun(genesis []byte, from *bridge.AuthPin) *ConfigAdoptedRun {
+func newConfigAdoptedRun(settings *ConfigLogSettings, genesis []byte, from *bridge.AuthPin) *ConfigAdoptedRun {
 	return &ConfigAdoptedRun{
 		genesis: genesis, genesisSum: sha256.Sum256(genesis), from: from,
-		rows: make(map[[sha256.Size]byte][]byte),
+		rows: make(map[[sha256.Size]byte][]byte), policy: configAdoptPolicyOf(settings),
 	}
 }
 
@@ -325,7 +353,7 @@ func verifyConfigAdoptRun(settings *ConfigLogSettings, genesis []byte, entries [
 	if err != nil {
 		return nil, err
 	}
-	run := newConfigAdoptedRun(genesis, nil)
+	run := newConfigAdoptedRun(settings, genesis, nil)
 	source := configAdoptRowsSource(rows)
 	anchored := false
 	for i, body := range entries {
@@ -369,6 +397,11 @@ func VerifyConfigHandoff(genesis []byte, entries [][]byte, rows [][]byte, config
 	return verifyConfigHandoff(DefaultConfigLogSettings(), genesis, entries, rows, configPushes)
 }
 
+// Uses the destination's configured keyless verdict rules.
+func (self *ConfigSequencer) VerifyConfigHandoff(genesis []byte, entries [][]byte, rows [][]byte, configPushes [][]byte) (*ConfigAdoptedRun, error) {
+	return verifyConfigHandoff(self.settings.Verifier, genesis, entries, rows, configPushes)
+}
+
 func verifyConfigHandoff(settings *ConfigLogSettings, genesis []byte, entries [][]byte, rows [][]byte, configPushes [][]byte) (*ConfigAdoptedRun, error) {
 	run, err := verifyConfigAdoptRun(settings, genesis, entries, configAdoptRows(rows))
 	if err != nil {
@@ -399,7 +432,7 @@ func (self *ConfigLog) VerifyContinuation(entries [][]byte, rows [][]byte, confi
 		return nil, ErrConfigAdoptNoRun
 	}
 	old := self.State()
-	run := newConfigAdoptedRun(self.signedGenesis, old.Pin())
+	run := newConfigAdoptedRun(self.settings, self.signedGenesis, old.Pin())
 	run.state = old
 	byDigest := configAdoptRows(rows)
 	var log *ConfigLog
@@ -497,6 +530,11 @@ func configAdoptMemberCount(state *ConfigState) int {
 // run whose verified state admits uploaders for a single member.
 func AdoptConfigUploads(floor *bridge.AuthPin, uploads []ConfigAdoptUpload) (*ConfigAdoptedRun, error) {
 	return adoptConfigUploads(DefaultConfigLogSettings(), floor, uploads)
+}
+
+// Uses the destination's configured keyless verdict rules.
+func (self *ConfigSequencer) AdoptConfigUploads(floor *bridge.AuthPin, uploads []ConfigAdoptUpload) (*ConfigAdoptedRun, error) {
+	return adoptConfigUploads(self.settings.Verifier, floor, uploads)
 }
 
 func adoptConfigUploads(settings *ConfigLogSettings, floor *bridge.AuthPin, uploads []ConfigAdoptUpload) (*ConfigAdoptedRun, error) {
@@ -695,6 +733,9 @@ func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdop
 func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, restore bool) error {
 	if run == nil || run.state == nil || run.state.NetworkId() != id || sha256.Sum256(run.genesis) != run.genesisSum {
 		return ErrConfigAdoptNoRun
+	}
+	if run.policy.keyed || run.policy != configAdoptPolicyOf(self.settings.Verifier) {
+		return fmt.Errorf("%w: the run was verified under different authorization rules", ErrConfigAdoptDisagrees)
 	}
 	if restore && (!run.witnessed || self.settings.Control == nil) {
 		return ErrConfigAdoptNoRun
