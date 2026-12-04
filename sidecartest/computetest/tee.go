@@ -38,9 +38,7 @@
 // which only the sidecar_testhooks build pins (sidecar.NewComputePolicyVerifierForTest), signs one a device takes. A
 // production build pins the release key alone (attest_policy_root.go) and refuses every quote here.
 //
-// Built on every leg but js, whose verifiers refuse every quote and report (attest_tee_js.go): go-tdx-guest's and
-// go-sev-guest's abi log through github.com/google/logger, which builds no js target. FakeEnclaveProvider, which makes
-// its VMs' evidence here, is the same.
+// The fixture generator and FakeEnclaveProvider, which uses it for its VMs' evidence, build on the native test legs.
 //
 // Keys. Intel's and AMD's elliptic keys are drawn from the seed, so two fakes of one seed make the same keys,
 // certificates' subjects and measurements (signatures are randomized: Go ignores a caller's randomness since 1.26).

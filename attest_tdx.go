@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // DESIGN-COMPUTE §5.3's TDX checks (R-ATTEST-1, R-ATTEST-2, R-ATTEST-4, R-PROV-2, D-ATTEST-1, D-ATTEST-10, IC-1;
 // ATTEST-M14-01): a TD quote, version 4 or 5, verified on this device on the vendored go-tdx-guest
@@ -46,8 +46,7 @@
 // Nothing here dials out: the library's getter is attestTdxLibraryGetter, which answers only the URLs the library asks
 // for the items the collateral client verified, from their bytes, and refuses every other.
 //
-// This file does not build on js: go-tdx-guest's verify logs through github.com/google/logger, which builds no js
-// target, so the js legs take attest_tee_js.go's refusal instead. The arguments and claims are attest_tee.go's.
+// The arguments and claims are defined in attest_tee.go.
 
 package sidecar
 

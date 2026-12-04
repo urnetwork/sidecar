@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // DESIGN-COMPUTE §5.3's SEV-SNP checks (R-ATTEST-1, R-ATTEST-2, R-ATTEST-4, R-PROV-2, D-ATTEST-1, D-ATTEST-10;
 // ATTEST-M14-02): an SEV-SNP attestation report verified on this device on the vendored go-sev-guest
@@ -48,8 +48,7 @@
 // workaround_kds_productname, on the standard flag set; it relaxes only a comparison against Options.Product, which this
 // verifier never sets.
 //
-// This file does not build on js: go-sev-guest logs through github.com/google/logger, which builds no js target, so the
-// js legs take attest_tee_js.go's refusal instead. The arguments and claims are attest_tee.go's.
+// The arguments and claims are defined in attest_tee.go.
 
 package sidecar
 

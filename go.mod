@@ -124,6 +124,9 @@ replace github.com/google/go-tdx-guest => ./third_party/go-tdx-guest
 
 replace github.com/google/go-sev-guest => ./third_party/go-sev-guest
 
+// A silent logger for the attestation libraries on native and browser builds (QD-1526).
+replace github.com/google/logger => ./third_party/logger
+
 // rrule-go v1.8.2, vendored unchanged so its generator can be bounded at the source: go-ical's RecurrenceSet
 // imports it and calendar_recurrence.go expands recurrences with it (DESIGN-COMPUTE §23.7, QD-1469). Every module
 // that links the root repeats it, as it repeats the forks above (third_party/rrule-go/URNETWORK.md).
