@@ -168,7 +168,7 @@ func TestHarnessManualCompactionKeepsNoMessages(t *testing.T) {
 		}
 		if withTool {
 			messages := requests[1].Messages
-			if len(messages) < 2 || messages[len(messages)-2].Role() != HarnessPiRoleToolResult {
+			if len(messages) < 2 || messages[len(messages)-2].Role != InferRoleTool {
 				t.Fatal("compaction did not summarize a context ending with a tool result")
 			}
 		}
