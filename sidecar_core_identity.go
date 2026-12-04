@@ -147,7 +147,7 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	tokenNetworkId, tokenClientId, ok := sidecarJwtClient(byJwt)
-	if !ok || tokenClientId != identity.ClientId {
+	if !ok || tokenNetworkId != identity.NetworkId || tokenClientId != identity.ClientId {
 		// the identity and its token are written one after the other, so an enrollment a kill cut short can leave
 		// one generation's token beside another's binding: that runs no client
 		self.log.Warningf("[sidecar]the client token is not generation %d's", identity.Generation)
@@ -156,7 +156,8 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	networkRecord, ok := self.networkRecordOf(*networkId)
-	if !ok || networkRecord.ClientId != identity.ClientId || networkRecord.SidecarId != identity.SidecarId {
+	if !ok || identity.NetworkId != *networkId || networkRecord.ClientId != identity.ClientId || networkRecord.SidecarId != identity.SidecarId ||
+		(networkRecord.Generation != 0 && networkRecord.Generation != identity.Generation) {
 		// The keychain and the network record must name the same committed client.
 		self.log.Warningf("[sidecar]an identity with no matching network record does not start")
 		self.stopGeneration()
@@ -165,7 +166,7 @@ func (self *Sidecar) reconcileOpen() {
 	}
 	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
 		if self.runningGeneration() == nil {
-			self.publishPausedEnrollment(identity, networkRecord, tokenNetworkId)
+			self.publishPausedEnrollment(identity.Generation)
 		}
 		return
 	}
@@ -191,7 +192,7 @@ func (self *Sidecar) reconcileOpen() {
 	}
 	self.stopGeneration()
 	if foreground != nil && !foreground.allowsItem() {
-		self.publishPausedEnrollment(identity, networkRecord, tokenNetworkId)
+		self.publishPausedEnrollment(identity.Generation)
 		return
 	}
 	if self.lifecycleState() == SidecarStateLocked {
@@ -212,13 +213,7 @@ func (self *Sidecar) reconcileOpen() {
 
 // Reports the verified enrollment after the client stopped or before it starts. A cold paused instance moves
 // directly from Locked to Offline, so its host never observes an apparent loss of enrollment.
-func (self *Sidecar) publishPausedEnrollment(identity *SidecarIdentity, record SidecarNetworkRecord, tokenNetworkId Id) {
-	if record.NetworkId != identity.NetworkId || tokenNetworkId != identity.NetworkId ||
-		(record.Generation != 0 && record.Generation != identity.Generation) {
-		self.leaveForUnenrolled("")
-		return
-	}
-	generation := identity.Generation
+func (self *Sidecar) publishPausedEnrollment(generation int64) {
 	if self.lifecycleState() == SidecarStateOffline && self.lifecycleGeneration() == generation {
 		return
 	}

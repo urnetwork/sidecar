@@ -193,43 +193,57 @@ func TestSidecarForegroundColdPauseVerifiesEnrollment(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			var instance *SidecarInstance
-			var networkId *Id
-			if c.unbound {
-				instance = newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
-				if err := instance.Unlock(testPass); err != nil {
+			synctest.Test(t, func(t *testing.T) {
+				var instance *SidecarInstance
+				var networkId *Id
+				if c.unbound {
+					instance = newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+					if err := instance.Unlock(testPass); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					var enrollment *testEnrollment
+					instance, enrollment = newTestEnrolledInstance(t)
+					networkId = &enrollment.networkId
+					if c.mutate != nil {
+						c.mutate(t, instance, enrollment)
+					}
+				}
+				instance.Lock()
+				policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
+				local, platform, _ := openForegroundTestInstance(t, instance, networkId, policy)
+				states := make(chan SidecarState, 4)
+				remove := local.AddEventCallback(func(event SidecarEvent) {
+					if event.Kind == SidecarEventState {
+						states <- event.State
+					}
+				})
+				defer remove()
+				if err := local.Unlock(testPass); err != nil {
 					t.Fatal(err)
 				}
-			} else {
-				var enrollment *testEnrollment
-				instance, enrollment = newTestEnrolledInstance(t)
-				networkId = &enrollment.networkId
-				if c.mutate != nil {
-					c.mutate(t, instance, enrollment)
+				if state := testAwait(t, states, "the first unlocked state"); state != c.want {
+					t.Fatalf("first unlocked state = %s, want %s", state, c.want)
 				}
-			}
-			instance.Lock()
-			policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
-			local, platform, _ := openForegroundTestInstance(t, instance, networkId, policy)
-			states := make(chan SidecarState, 4)
-			remove := local.AddEventCallback(func(event SidecarEvent) {
-				if event.Kind == SidecarEventState {
-					states <- event.State
+				if status := local.Status(); status.State != c.want || (c.want == SidecarStateOffline && status.Generation != 1) {
+					t.Fatalf("unexpected paused state: %s generation %d", status.State, status.Generation)
+				}
+				if !local.ForegroundPaused() || len(platform.openedClients()) != 0 || local.sidecarApi.currentByJwt() != "" {
+					t.Fatal("the paused instance started or authenticated a client")
+				}
+				if c.want == SidecarStateUnenrolled {
+					_, release, err := local.OpenForegroundWindow(SidecarWindowFill, 200)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer release()
+					synctest.Wait()
+					if local.ForegroundPaused() || local.Status().State != SidecarStateUnenrolled ||
+						len(platform.openedClients()) != 0 || local.sidecarApi.currentByJwt() != "" {
+						t.Fatal("a grant started or authenticated a client without a verified enrollment")
+					}
 				}
 			})
-			defer remove()
-			if err := local.Unlock(testPass); err != nil {
-				t.Fatal(err)
-			}
-			if state := testAwait(t, states, "the first unlocked state"); state != c.want {
-				t.Fatalf("first unlocked state = %s, want %s", state, c.want)
-			}
-			if status := local.Status(); status.State != c.want || (c.want == SidecarStateOffline && status.Generation != 1) {
-				t.Fatalf("unexpected paused state: %s generation %d", status.State, status.Generation)
-			}
-			if !local.ForegroundPaused() || len(platform.openedClients()) != 0 || local.sidecarApi.currentByJwt() != "" {
-				t.Fatal("the paused instance started or authenticated a client")
-			}
 		})
 	}
 }
