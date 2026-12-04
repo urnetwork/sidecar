@@ -250,6 +250,8 @@ func TestHarnessTurnMeterSettlesOnLastResultInCallOrder(t *testing.T) {
 
 func TestHarnessTurnMeterKeepsWorkReceiptAndErrorResults(t *testing.T) {
 	world := newHarnessRecordTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]})
+	// Deliver the terminal Work update before the Harness cleanup waits for it.
+	t.Cleanup(func() { world.clock.Advance(world.harness.settings.WorkUpdateMinInterval) })
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
 	world.router.script(
