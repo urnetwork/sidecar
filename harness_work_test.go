@@ -726,20 +726,48 @@ func TestHarnessWorkJournalPrefersLargerWorkArguments(t *testing.T) {
 		large[i] = AgentWorkItem{Id: fmt.Sprintf("large-%d", i), Name: "Additional item", State: AgentWorkDone, Note: strings.Repeat("b", 180)}
 	}
 	blocks = append(blocks, block("large", large))
-	message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: blocks, StopReason: HarnessPiStopToolUse})
-	runId := NewId()
-	run, node, err := SessionNodeOfHarness(&HarnessJournalNode{RunId: runId, AgentId: NewId(),
-		Entry: NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", world.clock.Now(), message)}, nil)
+	journal := func(content []*HarnessPiBlock) (*SessionJournaled, []byte) {
+		t.Helper()
+		message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: content, StopReason: HarnessPiStopToolUse})
+		run, node, err := SessionNodeOfHarness(&HarnessJournalNode{RunId: NewId(), AgentId: NewId(),
+			Entry: NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", world.clock.Now(), message)}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		journaled, err := world.sessions.Journal(t.Context(), run, node)
+		if err != nil || len(journaled) != 1 || len(journaled[0].Parts) == 0 {
+			t.Fatalf("the assistant's work did not journal: %v", err)
+		}
+		return journaled[0], node.Item
+	}
+	journaled, _ := journal(blocks)
+	largePointer := fmt.Sprintf("/message/content/%d/arguments", count)
+	if part := journaled.Parts[0]; part.GetPointer() != largePointer || part.GetMediaType() != sessionWorkPartMediaType {
+		t.Fatalf("the cut began with a smaller argument at %s", part.GetPointer())
+	}
+
+	text := NewHarnessPiTextBlock(strings.Repeat("Ordinary \"quoted\" model text with a line break.\n", 1000))
+	legacy, item := journal(append(append([]*HarnessPiBlock{}, blocks[:count]...), text))
+	value, err := sessionItemDecode(item)
 	if err != nil {
 		t.Fatal(err)
 	}
-	journaled, err := world.sessions.Journal(t.Context(), run, node)
-	if err != nil || len(journaled) != 1 || len(journaled[0].Parts) == 0 {
-		t.Fatalf("the large final call did not journal: %v", err)
+	legacyItem, legacyCuts, err := sessionCutParts(value, DefaultRecordBodySettings(), func(uint64) bool { return true })
+	if err != nil || !bytes.Equal(legacy.Item, legacyItem) || len(legacy.Parts) != len(legacyCuts) || len(legacy.Parts) == 0 {
+		t.Fatalf("a legacy-sized mixed item changed its archived bytes or part count: %v", err)
 	}
-	part := journaled[0].Parts[0]
-	if part.GetPointer() != fmt.Sprintf("/message/content/%d/arguments", count) || part.GetMediaType() != sessionWorkPartMediaType {
-		t.Fatalf("the cut began with a smaller argument at %s", part.GetPointer())
+	for i, cut := range legacyCuts {
+		part := legacy.Parts[i]
+		if part.GetMediaType() != sessionPartMediaType || *SessionPartRefOf(part) != *SessionPartRefOf(cut.part) {
+			t.Fatalf("legacy cut %d changed its text reference", i)
+		}
+	}
+
+	mixed, _ := journal(append(blocks, text))
+	textPointer := fmt.Sprintf("/message/content/%d/text", count+1)
+	if len(mixed.Parts) < 2 || mixed.Parts[0].GetPointer() != textPointer || mixed.Parts[0].GetMediaType() != sessionPartMediaType ||
+		mixed.Parts[1].GetPointer() != largePointer || mixed.Parts[1].GetMediaType() != sessionWorkPartMediaType {
+		t.Fatal("ordinary text and the large native arguments did not win the mixed part budget")
 	}
 }
 
@@ -747,8 +775,9 @@ func TestHarnessWorkJournalPrefersLargerWorkArguments(t *testing.T) {
 // hash input and omitted/pruned display markers retain their string form.
 func TestHarnessWorkArgumentPartsPreserveSessionRendering(t *testing.T) {
 	const pointer = "/message/content/0/arguments"
-	item := []byte(`{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"work_items","arguments":{"example":"` +
-		strings.Repeat("N", 1024) + `"}}]}}`)
+	contents := strings.Repeat(`{"name":"`+strings.Repeat("N", 64)+`"},`, 16) + `{"name":"one"}`
+	item := []byte(`{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"work_items","arguments":{"example":[` +
+		contents + `]}}]}}`)
 	value, err := sessionItemDecode(item)
 	if err != nil {
 		t.Fatal(err)

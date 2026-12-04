@@ -13,7 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -33,12 +35,15 @@ type testAgentStatusWritten struct {
 	err  error
 }
 
-func newTestAgentStatusEnv(t *testing.T) *testAgentStatusEnv {
+func newTestAgentStatusEnv(t *testing.T, clocks ...func(*harnessTestClock) Clock) *testAgentStatusEnv {
 	t.Helper()
 	world := newTestAgentCardsWorld(t)
 	world.timers = newHarnessTestClock()
 	env := &testAgentStatusEnv{world: world, laptop: world.client(world.laptop), phone: world.client(world.phone),
 		written: make(chan testAgentStatusWritten, 64)}
+	if len(clocks) != 0 {
+		env.laptop.clock = clocks[0](world.timers)
+	}
 	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur-harness 1.0", Model: "local-gemma"}); err != nil {
 		t.Fatal(err)
 	}
@@ -338,6 +343,27 @@ func TestAgentStatusWorkSeparatesExpandedAndLegacyLimits(t *testing.T) {
 func TestAgentStatusWorkUpdatesUseExistingMinuteGate(t *testing.T) {
 	env := newTestAgentStatusEnv(t)
 	world := env.world
+	awaitWriteAt := func(at time.Time) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(world.ctx, ScaledForTest(15*time.Second))
+		defer cancel()
+		for {
+			world.timers.stateLock.Lock()
+			armed := world.timers.armed
+			ready := len(env.writer.wake) == 0 && slices.ContainsFunc(world.timers.timers, func(timer *harnessTestTimer) bool {
+				return timer.at.Equal(at)
+			})
+			world.timers.stateLock.Unlock()
+			if ready {
+				return
+			}
+			select {
+			case <-armed:
+			case <-ctx.Done():
+				t.Fatalf("the writer did not arm a work update for %v: %v", at, ctx.Err())
+			}
+		}
+	}
 	status := env.working("reviewing the inbox")
 	env.writer.Note(&AgentStatusNote{Name: "fix", Status: status})
 	if written := env.next(t); written.err != nil {
@@ -346,9 +372,7 @@ func TestAgentStatusWorkUpdatesUseExistingMinuteGate(t *testing.T) {
 	work := testAgentStatusLargeWork(t, world.now())
 	changed := &AgentStatus{State: AgentStateIdle, Updated: world.now(), RunId: status.RunId, Work: work}
 	env.writer.note(&AgentStatusNote{Name: "fix", Status: changed, Tainted: true}, true)
-	if err := world.timers.AwaitTimers(world.ctx, 1); err != nil {
-		t.Fatal(err)
-	}
+	awaitWriteAt(world.now().Add(world.settings.StatusMinInterval))
 	world.timers.Advance(world.settings.StatusMinInterval - time.Second)
 	read, err := env.phone.Status(world.ctx, "fix")
 	if err != nil || read.Status.Work != nil || env.statusVersions("fix") != 1 {
@@ -366,9 +390,7 @@ func TestAgentStatusWorkUpdatesUseExistingMinuteGate(t *testing.T) {
 	cleared := *changed
 	cleared.Work = nil
 	env.writer.note(&AgentStatusNote{Name: "fix", Status: &cleared, Tainted: true}, true)
-	if err := world.timers.AwaitTimers(world.ctx, 1); err != nil {
-		t.Fatal(err)
-	}
+	awaitWriteAt(world.now().Add(world.settings.StatusMinInterval))
 	world.timers.Advance(world.settings.StatusMinInterval)
 	if written := env.next(t); written.err != nil {
 		t.Fatal(written.err)
@@ -376,6 +398,100 @@ func TestAgentStatusWorkUpdatesUseExistingMinuteGate(t *testing.T) {
 	read, err = env.phone.Status(world.ctx, "fix")
 	if err != nil || read.Status.Work != nil || read.Status.Activity != status.Activity || env.statusVersions("fix") != 3 {
 		t.Fatalf("work clear not visible in the minute-gated status: %+v, %v", read, err)
+	}
+}
+
+// Stops the writer before it can arm the first work deadline.
+type testAgentStatusArmClock struct {
+	*harnessTestClock
+	at       time.Time
+	entered  chan struct{}
+	resume   chan struct{}
+	armedFor chan time.Time
+	blockArm sync.Once
+}
+
+func (self *testAgentStatusArmClock) hold(at time.Time) bool {
+	held := false
+	if at.Equal(self.at) {
+		self.blockArm.Do(func() {
+			held = true
+			close(self.entered)
+			<-self.resume
+		})
+	}
+	return held
+}
+
+func (self *testAgentStatusArmClock) AfterAt(at time.Time) <-chan time.Time {
+	return self.After(at.Sub(self.Now()))
+}
+
+func (self *testAgentStatusArmClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	if self.hold(self.Now().Add(timeout)) {
+		self.armedFor <- self.Now().Add(timeout)
+	}
+	return self.harnessTestClock.AfterFunc(timeout, function)
+}
+
+func (self *testAgentStatusArmClock) AfterFuncAt(at time.Time, function func()) func() bool {
+	if self.hold(at) {
+		self.armedFor <- at
+	}
+	return self.harnessTestClock.AfterFunc(at.Sub(self.Now()), function)
+}
+
+// Advancing to the write deadline while the writer is about to arm the timer
+// must wake the writer without requiring another minute to pass.
+func TestAgentStatusWorkKeepsDeadlineWhenTimerArmIsDelayed(t *testing.T) {
+	var clock *testAgentStatusArmClock
+	env := newTestAgentStatusEnv(t, func(base *harnessTestClock) Clock {
+		clock = &testAgentStatusArmClock{harnessTestClock: base, at: base.Now().Add(DefaultSkillSettings().StatusMinInterval),
+			entered: make(chan struct{}), resume: make(chan struct{}), armedFor: make(chan time.Time, 1)}
+		return clock
+	})
+	resume := sync.OnceFunc(func() { close(clock.resume) })
+	t.Cleanup(resume)
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(15*time.Second))
+	defer cancel()
+	status := env.working("reviewing the inbox")
+	env.writer.Note(&AgentStatusNote{Name: "fix", Status: status})
+	select {
+	case written := <-env.written:
+		if written.err != nil {
+			t.Fatal(written.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the first status was not written")
+	}
+	changed := *status
+	changed.Work = testAgentStatusLargeWork(t, clock.Now())
+	env.writer.note(&AgentStatusNote{Name: "fix", Status: &changed}, true)
+	select {
+	case <-clock.entered:
+	case <-ctx.Done():
+		t.Fatal("the work deadline was not scheduled")
+	}
+	clock.Advance(clock.at.Sub(clock.Now()))
+	resume()
+	select {
+	case at := <-clock.armedFor:
+		if !at.Equal(clock.at) {
+			t.Fatalf("delayed arming moved the timer from %v to %v", clock.at, at)
+		}
+	case <-ctx.Done():
+		t.Fatal("the held timer did not arm")
+	}
+	select {
+	case written := <-env.written:
+		if written.err != nil {
+			t.Fatal(written.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the work status did not write at the original deadline")
+	}
+	if _, lastAt, found := env.writer.line("fix"); !found || !lastAt.Equal(clock.at) || env.statusVersions("fix") != 2 {
+		t.Fatalf("the second write moved off its deadline: %v", lastAt)
 	}
 }
 
