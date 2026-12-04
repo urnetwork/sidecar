@@ -46,6 +46,10 @@ func TestTlsEdgeLeaseSharedByANetworksConnections(t *testing.T) {
 	if got := world.quota.leaseCount.Load(); got != 2 {
 		t.Fatalf("%d leases after the first was closed", got)
 	}
+	fourth.CloseWrite()
+	fourthStream.listenerReadAll(t)
+	fourthStream.listenerCloseWrite()
+	world.awaitEnded(t, 4)
 	// the closed lease gave back what it did not spend: the balance is short only what moved
 	if err := world.service.UsageDrainForTest(world.ctx); err != nil {
 		t.Fatal(err)
@@ -86,10 +90,10 @@ func TestTlsEdgeLeaseOneForANetworkAsListenerAndVisitor(t *testing.T) {
 	if got := world.quota.leaseCount.Load(); got != 1 {
 		t.Fatalf("%d leases asked for one network", got)
 	}
+	world.closeClean(t, visitor, 1)
 	if listening, _ := world.usedBytes(t); listening != int64(visitor.helloLength+64) {
 		t.Fatalf("the network paid %d", listening)
 	}
-	world.closeClean(t, visitor, 1)
 	records := world.flushedRecords(t)
 	if len(records) != 1 || records[0].payerNetworkId != world.networkId || records[0].boundByteCount != 64 {
 		t.Fatalf("the records are %+v", records)

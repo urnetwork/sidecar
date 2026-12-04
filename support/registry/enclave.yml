@@ -1,0 +1,2 @@
+# enclave owns identifiers 32000–32999. Bump version when adding definitions.
+version: 1

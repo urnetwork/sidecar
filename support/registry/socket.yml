@@ -1,0 +1,2 @@
+# socket owns identifiers 13000–13999. Bump version when adding definitions.
+version: 1

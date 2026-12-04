@@ -3,8 +3,7 @@
 // The support log's canary corpus (DESIGN-COMPUTE §28.7, §18's Support row): strings and ids that stand for content,
 // driven through every input the support log takes, every field of every code the registry declares and every word of
 // a bundle's header, must leave no byte in any ring or bundle. A component that writes codes adds its own inputs to
-// testSupportLogCanaryDrivers in its own test file, where it drives the corpus through them into a ring this file
-// then scans.
+// registerSupportLogCanaryDriver in its own test file and drives the corpus through them into the ring.
 
 package sidecar
 
@@ -15,8 +14,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,16 +51,17 @@ var testSupportLogCanaryIds = [][]byte{
 	{0x01, 0x93, 0x5a, 0x2e, 0x7b, 0x44, 0x7c, 0x10, 0x8a, 0x5d, 0x39, 0xee, 0x61, 0x02, 0xf7, 0xab},
 }
 
-// A component's driver: it writes the corpus through its own inputs into log.
-type testSupportLogCanaryDriver struct {
-	name  string
-	drive func(t *testing.T, log *SupportLog)
+var testSupportLogCanaryDrivers = map[string]func(t *testing.T, log *SupportLog){}
+
+func registerSupportLogCanaryDriver(component string, drive func(t *testing.T, log *SupportLog)) {
+	if component == "" || drive == nil || testSupportLogCanaryDrivers[component] != nil {
+		panic("invalid or duplicate support log canary driver for " + component)
+	}
+	testSupportLogCanaryDrivers[component] = drive
 }
 
-// Every component's driver. The support log's own, below, drives every field of every code; a component that writes
-// codes appends its own from its test file's init.
-var testSupportLogCanaryDrivers = []*testSupportLogCanaryDriver{
-	{name: "support_log", drive: testSupportLogCanaryDriveRegistry},
+func init() {
+	registerSupportLogCanaryDriver("support_log", testSupportLogCanaryDriveRegistry)
 }
 
 // Every code with every field it declares, each field fed each canary its type takes: a token every id and every
@@ -68,7 +71,7 @@ var testSupportLogCanaryDrivers = []*testSupportLogCanaryDriver{
 func testSupportLogCanaryDriveRegistry(t *testing.T, log *SupportLog) {
 	for _, code := range SupportLogCodes() {
 		row := supportLogRegistry.codes[code]
-		for _, number := range append(row.fields, SupportLogFieldNumber(1), SupportLogFieldNumber(10)) {
+		for _, number := range append(slices.Clone(row.fields), supportLogFieldNumberCount, supportLogFieldNumberEntry) {
 			field := supportLogRegistry.fields[number]
 			fields := []SupportLogField{}
 			switch field.fieldType {
@@ -84,8 +87,9 @@ func testSupportLogCanaryDriveRegistry(t *testing.T, log *SupportLog) {
 					fields = append(fields, supportLogVersionField(number, text))
 				}
 			case supportLogFieldTypeEnum:
-				for value := range uint32(len(supportLogRegistry.enums[field.enum]) + 2) {
-					fields = append(fields, supportLogEnumField(number, value))
+				fields = append(fields, supportLogEnumField(number, 0), supportLogEnumField(number, math.MaxUint32))
+				for _, value := range slices.Sorted(maps.Keys(supportLogRegistry.enums[field.enum])) {
+					fields = append(fields, supportLogEnumField(number, uint32(value)))
 				}
 			case supportLogFieldTypeCount:
 				fields = append(fields, supportLogCountField(number, 0x4341_4e41_5259), supportLogCountField(number, -1))
@@ -140,8 +144,9 @@ func TestSupportLogCanaryCorpusLeavesNoByteInARingOrABundle(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "CANARY-state-directory")
 	clock := newSupportLogTestClock()
 	log := openTestSupportLog(t, directory, nil, clock)
-	for _, driver := range testSupportLogCanaryDrivers {
-		driver.drive(t, log)
+	for _, component := range slices.Sorted(maps.Keys(testSupportLogCanaryDrivers)) {
+		testSupportLogCanaryDrivers[component](t, log)
+		log.flush()
 		clock.advance(time.Minute)
 	}
 	host := &SupportLogBundleHost{

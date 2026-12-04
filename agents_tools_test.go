@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,76 @@ func TestAgentToolsTiers(t *testing.T) {
 	other := newHarnessTestWorld(t, nil, testAgentsHarnessTools(), nil)
 	if 0 < len(other.harness.tools.Names(HarnessProfileLocal)) {
 		t.Fatalf("a Harness with another skill lists %v", other.harness.tools.Names(HarnessProfileLocal))
+	}
+}
+
+func TestHarnessWorkToolsProfilesAndSmallSet(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	router := newHarnessScriptedRouter(t)
+	harness, err := NewHarness(&HarnessArgs{Router: router, Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(harness.Close)
+	for _, profile := range []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave} {
+		for _, name := range []string{AgentToolWorkPlan, AgentToolWorkItems} {
+			tool, spec, ok := harness.tools.Tool(name, profile)
+			if !ok || !spec.BuiltIn || tool.Tier() != HarnessToolTierWrite ||
+				tool.Mode() != HarnessToolSequential || tool.Description() == "" || !json.Valid(tool.Schema()) {
+				t.Fatalf("%s in %s lacks a native W registration or schema", name, profile)
+			}
+		}
+		small, err := newHarnessToolSet(settings, harness.tools, profile, nil, "", 0)
+		if err != nil || !small.small || !slices.Contains(small.names, AgentToolWorkPlan) || slices.Contains(small.names, AgentToolWorkItems) {
+			t.Fatalf("small tool set in %s: %v, %v", profile, small, err)
+		}
+	}
+}
+
+func TestHarnessWorkReportsUseTheCallingRun(t *testing.T) {
+	test := newTestAgentWorkHarness(t)
+	agent := test.world.agent(t, &HarnessAgentSpec{Name: "reporter"})
+	other := test.world.agent(t, &HarnessAgentSpec{Name: "reporter"})
+	ctx := context.Background()
+	if err := agent.Run().Taint(ctx, RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	test.world.router.script(harnessToolsCall(
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Private goal","steps":[{"id":"step","title":"<b>Plain text</b>","state":"doing"}]}`},
+		[3]string{"items", AgentToolWorkItems, `{"step":"step","items":[{"id":"item","name":"Private item","state":"done"}]}`},
+	), harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "Keep track of this work")
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	view := agent.Run().work.snapshot(test.world.clock.Now(), test.settings)
+	if view == nil || view.Goal != "Private goal" || len(view.Steps) != 1 || view.Steps[0].Title != "<b>Plain text</b>" ||
+		view.Steps[0].Items == nil || view.Steps[0].Items.Counts.Done != 1 {
+		t.Fatalf("calls did not update their own tainted run: %+v", view)
+	}
+	if other.Run().work.snapshot(test.world.clock.Now(), test.settings) != nil {
+		t.Fatal("a second agent with the same name inherited a plan")
+	}
+	made := test.world.router.made()
+	if len(made) != 2 {
+		t.Fatalf("the model got %d turns", len(made))
+	}
+	var receipts []string
+	for _, message := range made[1].Messages {
+		if message.Role == InferRoleTool {
+			receipts = append(receipts, message.Text())
+		}
+	}
+	if !slices.Equal(receipts, []string{"Work plan updated.", "Work items updated."}) {
+		t.Fatalf("work reports returned something other than their receipts: %q", receipts)
+	}
+	args := `{"step":"step","total":10}`
+	if _, err := test.call(ctx, other.Run(), AgentToolWorkItems, "items", args); !errors.Is(err, ErrAgentToolArguments) {
+		t.Fatalf("another run accessed the item list by id: %v", err)
+	}
+	tool, _, _ := test.world.harness.tools.Tool(AgentToolWorkPlan, HarnessProfileLocal)
+	if _, err := tool.Execute(ctx, "clear", []byte(`{"goal":null}`), nil); !errors.Is(err, ErrHarnessRunInvalid) {
+		t.Fatalf("an unauthenticated call updated work: %v", err)
 	}
 }
 
