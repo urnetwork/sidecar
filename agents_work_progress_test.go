@@ -401,3 +401,65 @@ func TestHarnessMeasuredProgressFreezesWhenPausedHelperCloses(t *testing.T) {
 		t.Fatalf("closing the last helper left the entry's run open: %+v, %v", view, err)
 	}
 }
+
+func TestHarnessMeasuredProgressSurvivesCloseInDelayedEncryptedStatus(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	status := newTestAgentStatusEnv(t)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+	world.harness.skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
+		Client:       func() (*AgentsClient, error) { return status.laptop, nil },
+		StatusWriter: func() (*AgentStatusWriter, error) { return status.writer, nil },
+		Harness:      "ur-harness test",
+	})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
+	answer := harnessTextCall("One step is still open.")
+	answer.release = make(chan struct{})
+	release := sync.OnceFunc(func() { close(answer.release) })
+	t.Cleanup(release)
+	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+		`{"goal":"Review a file","steps":[{"id":"read","title":"Read the file","state":"doing"}]}`}), answer)
+	if err := agent.Prompt(ctx, "Review a file.", nil); err != nil {
+		t.Fatal(err)
+	}
+	read := func() *AgentWorkSnapshot {
+		t.Helper()
+		select {
+		case written := <-status.written:
+			if written.err != nil || written.name != "planner" {
+				t.Fatalf("native status write: %+v", written)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		view, err := status.phone.Status(ctx, "planner")
+		if err != nil || view.Status == nil || view.Status.RunId != agent.run.Id() || view.Status.Work == nil ||
+			view.Status.Work.Progress == nil || view.Provenance == nil || view.Provenance.AgentId == nil ||
+			*view.Provenance.AgentId != agent.statusCardId {
+			t.Fatalf("encrypted status: %+v, %v", view, err)
+		}
+		return view.Status.Work
+	}
+	if active := read(); active.Progress.Ended != nil || active.Progress.Open != 1 {
+		t.Fatalf("first work status was not live: %+v", active.Progress)
+	}
+	release()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agent.Close()
+	if !agent.isClosed() || status.statusVersions("planner") != 1 {
+		t.Fatal("the final state bypassed the minute gate or the agent remained open")
+	}
+	member, _, _ := agent.workMember(world.clock.Now())
+	if member.Attention != nil || !member.LastActive.IsZero() {
+		t.Fatalf("the closed agent retained its activity state: %+v", member)
+	}
+
+	status.world.timers.Advance(status.world.settings.StatusMinInterval)
+	terminal := read()
+	if terminal.Revision != 1 || terminal.Progress.Ended == nil || *terminal.Progress.Ended != AgentWorkOutcomeEnded ||
+		terminal.Progress.Open != 1 || terminal.Progress.TimeLeftS != nil {
+		t.Fatalf("delayed final status lost its frozen progress: %+v", terminal.Progress)
+	}
+}

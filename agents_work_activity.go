@@ -529,11 +529,16 @@ func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferReque
 	return nil
 }
 
-// Releases a closed agent's state. Its finished work remains in the run clock.
-func (self *agentWorkActivity) forget(agentId Id) {
+// Detaches a closed agent and hands off its immutable terminal projection.
+func (self *agentWorkActivity) forget(agentId Id) *AgentWorkProgress {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	state := self.agentIdStates[agentId]
+	if state == nil {
+		return nil
+	}
 	delete(self.agentIdStates, agentId)
+	return state.terminal
 }
 
 // The current native activity and the local and whole-run working clocks.

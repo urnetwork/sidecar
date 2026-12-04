@@ -154,6 +154,8 @@ type harnessAgent struct {
 	depth  int
 	// The entry agent owns the observed working clock of its tree.
 	workActivity agentWorkActivity
+	// The final numbers kept by a closing agent while its last private views drain.
+	closedWorkProgress *AgentWorkProgress
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
@@ -806,7 +808,9 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
-	self.workEntryAgent().workActivity.forget(self.id)
+	self.stateLock.Lock()
+	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
+	self.stateLock.Unlock()
 	self.refreshEntryWorkProgress()
 	self.workEvents.wait()
 	close(done)

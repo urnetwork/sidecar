@@ -425,6 +425,11 @@ func (self *agentWorkActivity) progress(agentId Id, forRun bool, plan *agentWork
 
 // Reads the entry's shared progress or a helper's own progress.
 func (self *harnessAgent) workProgress(plan *agentWorkSnapshot, at time.Time) AgentWorkProgress {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closedWorkProgress != nil {
+		return self.closedWorkProgress.copy()
+	}
 	entry := self.workEntryAgent()
 	return entry.workActivity.progress(self.id, self == entry, plan, at)
 }
