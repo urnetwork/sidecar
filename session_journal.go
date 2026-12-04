@@ -159,7 +159,7 @@ type sessionRecordedNode struct {
 	NodeId      Id
 	ItemSha256  [sha256.Size]byte
 	ChainSha256 [sha256.Size]byte
-	// The checked archive form of an entry with structured work arguments.
+	// The checked archive form of a work-call entry with session parts.
 	workEntry *protocol.SessionEntryBody
 }
 
