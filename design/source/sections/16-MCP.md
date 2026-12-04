@@ -243,7 +243,7 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 | Evidence | Channel; signer |
 |---|---|
 | `device` | an approval-capable device of the approver other than the requester (below): the app's `SidecarApprovals` (§18.5), or `ur approve <id>` confirmed on that host's /dev/tty; its identity key, after recomputing the action |
-| `presence` | `ur approve <id>`, the daemon's presence prompt or the app, with a registered presence key of a profile below |
+| `presence` | `ur approve <id>`, the daemon's presence prompt or the app: the deciding device's identity key, the requesting device's included, with the countersignature of a registered presence key of a profile below beside it; the presence key never signs alone (owner decision 821's answer 2; D-MCP-43) |
 | `harness` | the harness's prompt for the call, or `ur`'s `/dev/tty` confirmation of a typed command; the requesting sidecar, under `harness_ok` |
 | `auto` (owner decision 772) | channel 4, for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule: the requesting device's own safety classifier, in the person's auto mode, the default, under `auto_ok` (DESIGN-COMPUTE.md §27.9); the decision's signer is its spender, its action version 5 with basis taint and no rule, its request tainted, spendable only by its signer and never at a server gate or for a grant, TS1 taking it as a decision on a tainted request; recorded with its `auto_verdict` entry and never presented as a person's approval; `evidenceDefault`, every channel, admits `auto`, and a document or rule that lists channels without it forces ask |
 
@@ -287,8 +287,10 @@ register                  a consented, approval-capable device signs KeyRegister
                           attestation (owner decision 608); a P-256 key's public_key, in KeyRegister and KeyRow
                           alike, is a SEC 1 uncompressed point, 65 bytes, for both profiles below, a host
                           converting a COSE key's x and y to it, anything else being ErrSignedKey; ur keys add-ssh
-                          <path> reads one OpenSSH ssh-ed25519 public key file, shows its fingerprint and signs
-                          KeyRegister{alg: ssh-ed25519, purpose: sshsig} under this row, a /dev/tty-confirmed
+                          <path> reads one OpenSSH public key file, ssh-rsa of 3,072 bits or more, OpenSSH's
+                          ML-DSA-44 with Ed25519 composite or ssh-ed25519, shows its fingerprint and signs
+                          KeyRegister{alg, purpose: sshsig} under this row, a record showing an ssh-ed25519 key's
+                          SSHSIG as resting on a 256-bit curve (§2.6), a /dev/tty-confirmed
                           method refused from MCP, any other key type refused and the private key never reaching
                           ur
 remove                    ur keys rm <key_id> signs KeyRevoke of the member's SSH key, or of a presence key only
@@ -342,7 +344,9 @@ countersign               (§7.9's presence row; owner decisions 185, 187) a key
 spendable(d, a, s, P)   decision d, canonical action a, spender s, the spender's current AuthPin P (§7.9)
   d verifies (§6.9, SIGNED_APPROVAL_DECISION) and d.decision = approve
   and d's signer fits d.channel: an approval-capable device of d.approver_member_id other than s (device), a
-      presence key registered to that member (presence), or s itself under harness_ok (harness; its
+      consented, untagged device of that member, s included, with the countersignature of a presence key
+      registered to that member beside it, which verifies by §6.9's VerifyPresenceCountersign (presence; owner
+      decision 821's answer 2), or s itself under harness_ok (harness; its
       conditions, taint included, are the signing daemon's own, which no gate sees), or s itself under
       auto_ok (auto, channel 4; DESIGN-COMPUTE.md §27.9: action version 5 with basis taint and no rule, a
       tainted request, spendable only by its signer and never at a gate or for a grant; owner decision 772)
@@ -1505,9 +1509,9 @@ mirror      a directory admin's indexer, slot copies included (D-MCP-10); with n
 ```text
 ref cards          shared, file mode, one per directory; from format 2 its d/, r/ and q/ files are versionless by
                    kind (owner decisions 158, 161), a rewrite's replaced content purged about a minute later
-  d/<h>/<sid>      card: Signed DirectoryCard, <= 16 items in <= 16,188 B, so its whole Signed fits 16,384 B
+  d/<h>/<sid>      card: Signed DirectoryCard, <= 16 items in <= 12,800 B, so its whole Signed fits 16,384 B
                    whatever its varints, padded in 2 KiB steps to at most eight (owner decision 464)
-  r/<h>/<repo>     repo file: Signed RepoAnnouncement, an announcement or a private marker, <= 4 KiB, 2 KiB steps
+  r/<h>/<repo>     repo file: Signed RepoAnnouncement, an announcement or a private marker, <= 8 KiB, 2 KiB steps
   q/<h>/<tgt>/<rid>
                    notice of request <rid> to <tgt>: a repo_id or sidecar_id, or for a socket 32 lowercase hex of
                    SHA-256(name_token)[:16], name_token being §9.4's t_1 || ... || t_n as RequestTarget.socket_token
@@ -2388,6 +2392,8 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 **D-MCP-42 (proposed; installing skills for every capability, a core and one skill per area, and when `agy`, `gemini` and `copilot` ship decided by owner decision 819).** `ur install <binary>` installs, beside the MCP entry and hooks, the integration skills the release has and the network's tier allows: the core `sidecar` and a `sidecar-<area>` skill per capability (DESIGN-COMPUTE.md §20.9), in `~/.claude/skills/` for `claude` and `~/.agents/skills/` for the other five, sealed in the config hash, rewritten when `ur` updates or a feature turns on or off, and removed by `ur uninstall`, which removes exactly what `ur install` wrote. `ur install` grows to `agy`, `gemini` and `copilot`, each in the first release after its install code and conformance tests pass, all three by M10's exit. `evs_repos` names each repo's `ur://<net>/<repo>` URL and its ref mode. Skills, rules and instructions directories join the agent-config files whose write into a shared repo is O. The server's instructions open by naming the skills, in `initialize`'s result and in `server/discover`'s. *Why:* the owner's words, "we need to install these skills for all functionality of the sidecar"; a harness that has the plumbing but no instructions does not know how to clone over `ur://` or commit, and every harness here reads skills while each reads instructions differently.
 
+**D-MCP-43 (proposed).** A `presence` decision is signed by the deciding device's identity key, a double signature, with the presence key's countersignature over the act beside it; no verifier takes a presence key's signature alone, outside its own `KeyRegister` proof. *Why:* owner decision 821's answer 2, "Never the only proof"; passkeys, security keys and phone chips sign with P-256, and the countersignature machinery exists (§7.9's presence row; owner decisions 185, 187).
+
 ### 16.14 Open questions
 
 **Q-MCP-1.** [X20] Which record primitives does this design provide, and where is the record designed? **Decided by owner 2026-11-03 (owner decision 25):** (b), 16.8's primitives and a frozen `record.proto`; RECORD.md, an M0 deliverable reviewed before format 1 freezes (§23.8), owns record semantics, each kind's search text (16.10 holds the search surface, header fields and run cards), exports, the verifiable log, disclosure, model receipts (D-CTX-5) and cost. *Residual:* none.
@@ -2398,7 +2404,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 **Q-MCP-4.** Cross-cutting (X9 §4, X17 §12, §18). How do cloud agents use the sidecar? **Decided by owner 2026-11-03 (owner decision 49):** (a), `ur` inside the VM with its keys, over the sandbox's HTTP CONNECT proxy (§4 C8, M4) to §18.9's published hosts, not remote MCP; it reads at once (owner decision 114; 16.9). **Decided by owner 2026-11-04 (owner decision 129):** the residual, a lone agent's shared writes without a witness: agents witness too, and writes stop only at `witness_bound_hours` (D-TRUST-10). *Residual:* §2.8's: no bound across a split the server makes, or in own groups.
 
-**Q-MCP-5 (closed 2026-11-03).** By the design review, not peer review: (b), another device's identity key or a presence key signs approvals, with an SSHSIG for high risk (D-CORE-6), which owner decision 279 later dropped; owner decision 75 adds harness evidence (D-MCP-9); applied in 16.6.
+**Q-MCP-5 (closed 2026-11-03).** By the design review, not peer review: (b), another device's identity key or a presence key signs approvals, with an SSHSIG for high risk (D-CORE-6), which owner decision 279 later dropped, and owner decision 821 put a presence key beside an identity key's signature, never alone; owner decision 75 adds harness evidence (D-MCP-9); applied in 16.6.
 
 **Q-MCP-6.** May harness evidence approve an outward action in a tainted run (I-9), when any same-uid process can produce it? **Decided by owner 2026-11-04 (owner decision 142):** (c), by default only device or presence evidence, and harness evidence where the matching `requests` rule's own `evidence` names it, never through `evidenceDefault`; untainted runs keep owner decision 75's fallback. 16.6's `harness_ok`, D-MCP-9 and I-9 state it, frozen with `record.proto` at M3's entry review. **Amended by owner 2026-11-23 (owner decision 772):** for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule, channel `auto`, the requesting device's own safety classifier, decides first in the person's auto mode, the default, recorded and never presented as a person's approval, the person asked where it does not approve; every other action as before. **Amended by owner 2026-11-24 (owner decision 783):** kind 27's tainted case joins them, a run's message to URnetwork's support, one fixed recipient the person chose, with no file and no `private` mark; a message with a file or from a marked run, and an MCP session's, a harness process's or a container socket's, asks the person. *Residual:* none.
 

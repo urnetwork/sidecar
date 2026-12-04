@@ -3546,3 +3546,28 @@ INDEX[_i] = (818, INDEX[_i][1], INDEX[_i][2].replace(_a, "both names reserved, `
 _a = "and keep both names reserved as labels (818). "
 assert DECISIONS_INTRO.count(_a) == 1, _a
 DECISIONS_INTRO = DECISIONS_INTRO.replace(_a, "and keep both names reserved as labels, `sidecar` on no brand list (818). ")
+
+# Owner decision 821 (2026-12-03): the owner's answers on the NSA's advisory of 2026-12-01: double signatures, and what
+# else rests on a 256-bit elliptic curve.
+INDEX.append((
+    821, 'double signatures, and what rests on a 256-bit curve',
+    "Every signed statement carries Ed25519 and ML-DSA-65, both of which must verify; presence keys are never the only "
+    "proof; tokens carry RSA-3072 and ML-DSA-65; URnetwork's own ends refuse key exchange without ML-KEM; device "
+    "certificates and DNSSEC take P-384; releases RSA-4096 and ML-DSA-65; mail's proofs stay, their limit stated."))
+assert [r[0] for r in INDEX] == list(range(1, 822))
+DATES.update({821: '2026-12-03'})
+_D819 = "for every capability of sidecar (819). "
+assert DECISIONS_INTRO.count(_D819) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D819, "for every capability of sidecar (819). The owner's answers of 2026-12-03 on the NSA's advisory require a "
+    "double signature, Ed25519 and ML-DSA-65, on every statement, and settle eight other places that rest on a 256-bit "
+    "elliptic curve (821). ")
+_S820 = "and 820, recurd.dev and the root redirecting to ur.io/app, and ur.io/recurd/ moving to ur.io/app/. "
+assert STATUS.count(_S820) == 1, 'status moved'
+STATUS = STATUS.replace(_S820, "820, recurd.dev and the root redirecting to ur.io/app, and ur.io/recurd/ moving to "
+                        "ur.io/app/, and on 2026-12-03 with owner decision 821, double signatures. ")
+
+# Id families after owner decision 821 (2026-12-03): FS-150 (double signatures) and connect's C24 and C25.
+for _a, _b in [("FS-1 to FS-149 (", "FS-1 to FS-150 ("), ("C1-C23 (connect changes", "C1-C25 (connect changes")]:
+    assert HOW.count(_a) == 1, _a
+    HOW = HOW.replace(_a, _b)

@@ -647,26 +647,26 @@ message BridgeState {
   repeated BridgeIdentity identities = 7;  // the subjects its rules let reach this host (17.9), ~64 B each
   repeated BridgeShareKey share_keys = 8;  // the shares this host serves (17.9)
   repeated string daemon_listeners = 9;    // rule 0 (17.6): the daemon's listener binds, host:port
-  bytes base_signer_identity_public_key = 10;  // the Ed25519 key, 32 B, the judge verified the newest base at or
+  bytes base_signer_identity_key_sha256 = 10;  // the hash, 32 B, of the key the judge verified the newest base at or
                                            // below auth under, its signer's identity key at S(b-1), which the
                                            // posture tries for that signer under this state past the rows'
                                            // writers and the identities (DESIGN-DETAILS.md section 4, 4.2.5);
                                            // empty before base 1, or where the compile holds no entry of the
                                            // base, which fails closed (owner decision 696)
 }
-message BridgeIdentity { bytes sidecar_id = 1; bytes identity_public_key = 2; uint64 admitted_at = 3;
+message BridgeIdentity { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; uint64 admitted_at = 3;
                          bool revoked = 4; bool suspended = 5;
   bytes forward_delegation_id = 6;         // the subject's forwarding Delegation live at the state, 32 B;
                                            // empty for none (§7.9's forwarding row)
-  bytes forward_public_key = 7;            // its Ed25519 key, 32 B, under which a delegation whose 32-byte
+  bytes forward_key_sha256 = 7;            // its key's hash, 32 B, under which a delegation whose 32-byte
                                            // signer_id is that Delegation's id verifies (17.9's verify)
 }
-message BridgeShareKey { bytes share_id = 1; bytes public_key = 2; }   // the pinned ShareKey, Ed25519
+message BridgeShareKey { bytes share_id = 1; bytes key_sha256 = 2; }   // the pinned ShareKey's hash
 message Pending {                         // legacy -> pending
   bytes network_id = 1;
   bytes genesis_sha256 = 2;
   bytes sidecar_id = 3;                   // this sidecar's, which the sign-out edge above checks
-  bytes identity_public_key = 4;          // its identity key, Ed25519, under which that SidecarRevoke verifies
+  bytes identity_key_sha256 = 4;          // its identity key's hash, under which that SidecarRevoke verifies
   bytes forward_delegation_id = 5;        // on an app, the forwarding Delegation this component's keys are
                                           // named in (§18.6's setup; owner decision 197)
 }
@@ -707,19 +707,19 @@ message WindowDelegation {
 message ShareCert {                    // §6.9 Signed, purpose window-delegation, SignedType 0x1909, by the ShareKey
   bytes share_id = 1;
   uint64 config_generation = 2;        // g, the source network's config generation (§10.5)
-  bytes signer_public_key = 3;         // g's ShareSigner, Ed25519
+  bytes signer_public_key = 3;         // g's ShareSigner, 1,984 B
   int64 not_after_ms = 4;              // at most 7 days after signing
 }
 message BridgeShareSigner {            // Y's config file per accepted share; sidecar roles only, not in BridgeState
   bytes share_id = 1;
   uint64 config_generation = 2;        // g, as in share_cert
-  bytes signer_seed = 3;               // g's ShareSigner: a fresh 32-byte Ed25519 seed
+  bytes signer_seed = 3;               // g's ShareSigner: a fresh 32-byte signing seed (§6.9)
   bytes share_cert = 4;                // its Signed ShareCert
 }
 message BridgeShareGrant {             // X's config file bridge/share-grant/<share_id hex> (share pins, below)
   bytes share_id = 1;
   bytes grant_id = 2;                  // the share's GrantActivate; the file counts only while that grant is live
-  bytes share_public_key = 3;          // Y's ShareKey, Ed25519
+  bytes share_key_sha256 = 3;          // Y's ShareKey's hash
   bytes target_table_sha256 = 4;       // of the sealed target table as network_bridge_share stores it
   bytes table_key = 5;                 // K
   bytes accepting_network_id = 6;      // Y
@@ -740,7 +740,7 @@ verify   once per contract, before the first flow's dial: the signature, by the 
          pinned through its SidecarAdmit and neither revoked nor suspended at this state, by the key of the
          subject's forwarding Delegation live at this state (§7.9's forwarding row: forward names the
          subject, and it is neither superseded, revoked nor void; a 32-byte signer_id is its delegation_id,
-         verified only under that subject's BridgeIdentity.forward_public_key, never by trying keys), which
+         verified only under the key whose hash is that subject's BridgeIdentity.forward_key_sha256, never by trying keys), which
          the host denies again from the entry that revokes or supersedes it (§17.8's forwarding roles), or by
          a ShareSigner that share signers
          admit; window_client_id = the contract's source; window_client_public_key = the
@@ -762,12 +762,15 @@ target   the sender's link admits a contract only if destination_client_public_k
          (GET /sidecar/identity/<sidecar_id>, cached per link), or for an app host the device client key its
          live forwarding Delegation names, which its identity key signed (§18.6's host row); on a share link
          the identity key is the one Y's BridgeAlias pinned for T_i's host (share pins, below)
-cost     ~200 B (~350 B with a ShareCert) and one Ed25519 verification (~50 µs) per contract per link, and
-         one per new ShareCert
+cost     ~5.6 KB (~11 KB with a ShareCert), the signer's key in Signed.public_key among it, and one double
+         verification per new delegation or ShareCert; a host keeps a delegation it verified by the SHA-256 of
+         its bytes, so a later contract that carries the same one costs a hash (owner decision 821); a first
+         contract is 1 MiB and a standard one 128 MiB (connect/transfer_contract_manager.go:392-394), so that is
+         0.5% of the first (1.1%) and 0.004% of a later one (0.009%)
 ```
 
 - **Egress spec.** A subject's default route goes to an approved exit, or nowhere (app devices: `NetworkPeer` with `PostQuantumEncryption`, v1, §18); §8.10's gate refuses Public contracts under `exits` or `none`. Under `exits` that holds for IPv6, which no exit carries: `ur tun` takes the host's IPv6 default route too and the bridge answers IPv6 there through 17.5's rejects row, so a dual-stack host falls back to IPv4 and IPv6-only destinations are unreachable (owner decision 482), while each carved address the host reaches only by its default route keeps the host's own route in either family (17.11; owner decision 480).
-- **Shares** (owner decision 86). X's `ur bridge invite` files §8.11's admin-approved share (a `route` or `dial` grant to `network:Y`) with a 256-bit code and seals its targets T_i (index, host `sidecar_id`, ports or prefix, and the host's identity public key) under K, which the code derives and the server, holding the code's hash, cannot (share seal, below). Y's `accept-invite`, approved by a Y admin, first claims the share by the code's hash, which binds Y to it and answers the share's id with X's sealed targets, then runs the preflight below, aliases each target with an equal-length A_i in Y's block (`BridgeAlias` deltas, each copying its T_i's host identity key, so Y's routers pin the host from Y's own signed log), reports `active` only once its own ledger shows each alias in force, planning again at the new tip if a concurrent accept took a block, and returns the aliases sealed under K with the accept's status, in a completion stored once (§8.11; owner decision 350): the accepting side's one sealed column holds a `BridgeShareAccept{aliases, share_key, shortfall}`, each field one seal under its own label, an active share carrying the aliases and the ShareKey and either refusal the shortfall alone, so the server still sees one opaque value (owner decision 475). Y routes A_i over a share link to T_i's host (resolved through §5's binding log), whose hook maps A_i to T_i, keeping host bits. Y's approving admin device also generates the share's Ed25519 ShareKey, which certifies a ShareSigner per generation of Y's config (share signers, below); its public key, sealed under K, reaches X, whose approving admin's device pins it, with K, in a `BridgeShareGrant` config file in the act that files the share's GrantActivate, `ur bridge activate` (share pins, below), and X's host verifies the `WindowDelegation`s those signers sign, while Y's routers and the contract gate (§8.10) enforce Y's grants: §8.11's intersection is these points, the gate's among them only where Y is not a Community network, whose grants no gate reads (17.8; owner decision 816). X's host checks the share and that the signer is one every current Y config reader holds, never Y's per-subject grant, so the intersection holds against a modified Y reader or a compromised operator, not both together: on an operator-minted contract, any current Y reader, one Y's policy denies included, reaches X's granted targets, within X's grant (17.12, 17.17). A target table never changes: other targets are another share. An alias ends by a `BridgeAlias` release from its signer or an admin, which drains it (DESIGN-DETAILS.md section 12).
+- **Shares** (owner decision 86). X's `ur bridge invite` files §8.11's admin-approved share (a `route` or `dial` grant to `network:Y`) with a 256-bit code and seals its targets T_i (index, host `sidecar_id`, ports or prefix, and the host's identity public key) under K, which the code derives and the server, holding the code's hash, cannot (share seal, below). Y's `accept-invite`, approved by a Y admin, first claims the share by the code's hash, which binds Y to it and answers the share's id with X's sealed targets, then runs the preflight below, aliases each target with an equal-length A_i in Y's block (`BridgeAlias` deltas, each copying its T_i's host identity key, so Y's routers pin the host from Y's own signed log), reports `active` only once its own ledger shows each alias in force, planning again at the new tip if a concurrent accept took a block, and returns the aliases sealed under K with the accept's status, in a completion stored once (§8.11; owner decision 350): the accepting side's one sealed column holds a `BridgeShareAccept{aliases, share_key, shortfall}`, each field one seal under its own label, an active share carrying the aliases and the ShareKey and either refusal the shortfall alone, so the server still sees one opaque value (owner decision 475). Y routes A_i over a share link to T_i's host (resolved through §5's binding log), whose hook maps A_i to T_i, keeping host bits. Y's approving admin device also generates the share's ShareKey, a double signing key, which certifies a ShareSigner per generation of Y's config (share signers, below); its public key, sealed under K, reaches X, whose approving admin's device pins it, with K, in a `BridgeShareGrant` config file in the act that files the share's GrantActivate, `ur bridge activate` (share pins, below), and X's host verifies the `WindowDelegation`s those signers sign, while Y's routers and the contract gate (§8.10) enforce Y's grants: §8.11's intersection is these points, the gate's among them only where Y is not a Community network, whose grants no gate reads (17.8; owner decision 816). X's host checks the share and that the signer is one every current Y config reader holds, never Y's per-subject grant, so the intersection holds against a modified Y reader or a compromised operator, not both together: on an operator-minted contract, any current Y reader, one Y's policy denies included, reaches X's granted targets, within X's grant (17.12, 17.17). A target table never changes: other targets are another share. An alias ends by a `BridgeAlias` release from its signer or an admin, which drains it (DESIGN-DETAILS.md section 12).
 
 ```text
 share seal (§8.11; api-9's tables)
@@ -878,8 +881,8 @@ file         a BridgeShareSigner is a config file, not a statement, with no Sign
              only config writers' heads change it, as with K_sock (§8.8), and their signatures cover it; a writer
              without the ShareKey cannot certify, so X refuses its signer; a Y sidecar signs with one only
              while its share_id, g and seed's public key match its cert
-keys         the ShareKey and ShareSigners, Ed25519, sign §6.9 Signeds in the sidecar role's bridge_*.go,
-             beside §5.4's identity-key Sign: signer_id = share_id, key_id = SHA-256 of the signing public key;
+keys         the ShareKey and ShareSigners, double signing keys, sign §6.9 Signeds in the sidecar role's bridge_*.go,
+             beside §5.4's identity-key Sign: signer_id = share_id, key_id = the signing key's hash (§6.9);
              verifiers require signer_id = the body's share_id and resolve key_id, a ShareCert's to the
              share's pinned BridgeShareKey and a share delegation's to its ShareCert's signer_public_key
 sign         a Y subject signs with the share's current BridgeShareSigner while its cert is unexpired; when
