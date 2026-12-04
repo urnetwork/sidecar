@@ -5,6 +5,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -46,6 +47,40 @@ func testPutVaultProgram(t *testing.T, store *sidecar.ProgramStore, program *sid
 		t.Fatalf("write program: %+v, %v", ref, err)
 	}
 	return ref
+}
+
+func testReadProgramBody(t *testing.T, record *sidecar.SidecarRecord, vaultId, id sidecar.Id) *protocol.ProgramBody {
+	t.Helper()
+	if err := record.Reader().Sync(t.Context(), vaultId); err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := record.Reader().Entry(vaultId, id)
+	if !ok || len(entry.Body) == 0 {
+		t.Fatal("missing program entry")
+	}
+	body := &protocol.ProgramBody{}
+	if err := proto.Unmarshal(entry.Body, body); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func testProgramUnavailable(t *testing.T, store *sidecar.ProgramStore, program *sidecar.Program) {
+	t.Helper()
+	if version, err := store.Get(t.Context(), program.Id); version != nil || !errors.Is(err, sidecar.ErrProgramNotFound) {
+		t.Errorf("Get returned an unresolved lineage: %+v, %v", version, err)
+	}
+	versions, err := store.List(t.Context())
+	if err != nil || slices.ContainsFunc(versions, func(version *sidecar.ProgramVersion) bool { return version.Program.Id == program.Id }) {
+		t.Errorf("List returned an unresolved lineage: %+v, %v", versions, err)
+	}
+	for _, source := range []sidecar.RecordSource{sidecar.RecordSourceObserved, sidecar.RecordSourceApprover} {
+		if ref, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+			Program: program, Source: source, Confirmed: source == sidecar.RecordSourceApprover,
+		}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+			t.Errorf("%s started a new root for an occupied program: %+v, %v", source, ref, err)
+		}
+	}
 }
 
 func TestProgramStoreVersionsNewestHolds(t *testing.T) {
@@ -213,6 +248,95 @@ func TestProgramStoreWaitsForDirectJournalBeforeAcceptingRoot(t *testing.T) {
 	saved, err := store.Get(t.Context(), program.Id)
 	if err != nil || saved.EntryId != ref.EntryId {
 		t.Errorf("program root did not recover after unlock: %+v, %v", saved, err)
+	}
+}
+
+func TestProgramStoreDrainRefusesToSignAnOldSpoolCapture(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	store := testOpenProgramStore(t, record)
+	first := testPutVaultProgram(t, store, testVaultProgram(), nil, sidecar.RecordSourceObserved)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{first}); err != nil {
+		t.Fatal(err)
+	}
+	legacyProgram := testVaultProgram()
+	body := testReadProgramBody(t, record, world.vaultId, first.EntryId)
+	body.ProgramId = legacyProgram.Id.Bytes()
+	raw, err := proto.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture, err := json.Marshal(map[string]any{
+		"version": 1, "kind": sidecar.RecordKindProgram, "source": sidecar.RecordSourceObserved,
+		"no_session": true, "time_millis": world.clock.Now().UnixMilli(), "body": raw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := device.spool.Append(&sidecar.SpoolRecord{
+		Kind: sidecar.SpoolRecordCapture, Bytes: append([]byte("urnetwork-sidecar-v1/record-draft\x00"), capture...),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	device.setLocked(true)
+	if ref := testRecordAppend(t, record, testRecordNote(nil, "capture after the old draft")); !ref.Spooled {
+		t.Fatal("the unrelated note did not enter the spool")
+	}
+	device.setLocked(false)
+	if err := record.DrainSpool(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count := device.spool.waitingCount(); count != 0 {
+		t.Fatalf("the drain left %d captures", count)
+	}
+	if version, err := store.Get(t.Context(), legacyProgram.Id); version != nil || !errors.Is(err, sidecar.ErrProgramNotFound) {
+		t.Errorf("the spool obtained a signature for a program draft: %+v, %v", version, err)
+	}
+	entries, _ := record.Reader().EntriesOfKinds(world.vaultId, 0, sidecar.RecordKindProgram, sidecar.RecordKindNote)
+	if len(entries) != 2 || entries[0].EntryId != first.EntryId || entries[1].Kind() != sidecar.RecordKindNote {
+		t.Errorf("the stream did not keep just the admitted program and the unrelated capture: %+v", entries)
+	}
+}
+
+func TestProgramStoreRechecksSignedJournalAfterErasure(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	store := testOpenProgramStore(t, record)
+	program := testVaultProgram()
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{first}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(t.Context(), program.Id); err != nil {
+		t.Fatal(err)
+	}
+	device.tap.setDown(true)
+	queued := testPutVaultProgram(t, store, program, &first.EntryId, sidecar.RecordSourceApprover)
+	eraser, _ := world.eraserDevice()
+	if _, err := eraser.open().Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{first.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	device.tap.setDown(false)
+	reopened := device.open()
+	view := testOpenProgramStore(t, reopened)
+	if ref, err := view.Put(t.Context(), &sidecar.ProgramPutArgs{
+		Program: program, Replaces: &queued.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
+	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+		t.Errorf("a signed journal entry supplied unresolved ancestry: %+v, %v", ref, err)
+	}
+	if err := reopened.Land(t.Context(), []*sidecar.RecordEntryRef{queued}); err != nil {
+		t.Fatal(err)
+	}
+	testProgramUnavailable(t, view, program)
+	if landed, ok := reopened.Reader().Entry(world.vaultId, queued.EntryId); !ok || landed.Leaf != queued.Leaf {
+		t.Error("the original signed journal entry did not settle verbatim")
 	}
 }
 
@@ -413,7 +537,7 @@ func TestProgramStoreChecksSignedPredecessorReferences(t *testing.T) {
 	}
 }
 
-func TestProgramStoreKeepsSuccessorAfterErasure(t *testing.T) {
+func TestProgramStoreKeepsOnlyProvableVersionsAfterErasure(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device, _ := world.eraserDevice()
 	record := device.open()
@@ -427,17 +551,9 @@ func TestProgramStoreKeepsSuccessorAfterErasure(t *testing.T) {
 	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{last}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Get(t.Context(), program.Id); err != nil {
-		t.Fatal(err)
-	}
-	entry, ok := record.Reader().Entry(world.vaultId, first.EntryId)
-	if !ok {
-		t.Fatal("missing first program entry")
-	}
-	duplicate := &protocol.ProgramBody{}
-	if err := proto.Unmarshal(entry.Body, duplicate); err != nil {
-		t.Fatal(err)
-	}
+	unrelated := testVaultProgram()
+	unrelatedRef := testPutVaultProgram(t, store, unrelated, nil, sidecar.RecordSourceObserved)
+	duplicate := testReadProgramBody(t, record, world.vaultId, first.EntryId)
 	duplicate.Trusted = false
 	losingRoot := testRecordAppend(t, record, &sidecar.RecordDraft{
 		Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceObserved, NoSession: true, Body: duplicate,
@@ -455,41 +571,150 @@ func TestProgramStoreKeepsSuccessorAfterErasure(t *testing.T) {
 	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{losingTail}); err != nil {
 		t.Fatal(err)
 	}
-	reader := world.device(true)
-	for _, id := range []sidecar.Id{first.EntryId, middle.EntryId} {
+	if version, err := store.Get(t.Context(), program.Id); err != nil || version.EntryId != last.EntryId {
+		t.Fatalf("the later root displaced the proved version before erasure: %+v, %v", version, err)
+	}
+	erase := func(id sidecar.Id) {
+		t.Helper()
 		if _, err := record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
 			LogId: world.vaultId, EntryIds: []sidecar.Id{id}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		reopened := reader.open()
-		view := testOpenProgramStore(t, reopened)
-		version, err := view.Get(t.Context(), program.Id)
-		if err != nil || version.EntryId != last.EntryId || !version.Program.Favorite || !version.Program.Trusted {
-			t.Fatalf("erasure changed the surviving version: %+v, %v", version, err)
-		}
-		if entry, ok := reopened.Reader().Entry(world.vaultId, id); !ok || entry.State != sidecar.RecordEntryErased || entry.Body != nil {
-			t.Fatal("the erased version did not retain just its signed header")
-		}
-		if ref, err := view.Put(t.Context(), &sidecar.ProgramPutArgs{
-			Program: program, Source: sidecar.RecordSourceObserved,
-		}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
-			t.Errorf("erasure let an observed root replace the surviving definition: %+v, %v", ref, err)
-		}
 	}
-	reopened := reader.open()
+	erase(middle.EntryId)
+	reopened := world.device(true).open()
 	view := testOpenProgramStore(t, reopened)
-	favorite.Name = "Continued favorite"
-	updated := testPutVaultProgram(t, view, &favorite, &last.EntryId, sidecar.RecordSourceApprover)
-	if err := reopened.Land(t.Context(), []*sidecar.RecordEntryRef{updated}); err != nil {
-		t.Fatal(err)
+	if version, err := view.Get(t.Context(), program.Id); err != nil || version.EntryId != first.EntryId || !version.Program.Trusted {
+		t.Fatalf("the earlier proved definition did not survive the erased edit: %+v, %v", version, err)
 	}
-	if version, err := view.Get(t.Context(), program.Id); err != nil || version.EntryId != updated.EntryId {
-		t.Errorf("erasure interrupted the surviving lineage: %+v, %v", version, err)
+	if ref, err := view.Put(t.Context(), &sidecar.ProgramPutArgs{
+		Program: &favorite, Replaces: &last.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
+	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+		t.Errorf("edit used an unresolved predecessor: %+v, %v", ref, err)
+	}
+	erase(first.EntryId)
+	reopened = world.device(true).open()
+	view = testOpenProgramStore(t, reopened)
+	testProgramUnavailable(t, view, program)
+	for _, id := range []sidecar.Id{first.EntryId, middle.EntryId} {
+		if entry, ok := reopened.Reader().Entry(world.vaultId, id); !ok || entry.State != sidecar.RecordEntryErased || entry.Body != nil {
+			t.Errorf("expected only the erased header for %s", id)
+		}
+	}
+	if versions, err := view.List(t.Context()); err != nil || len(versions) != 1 || versions[0].EntryId != unrelatedRef.EntryId {
+		t.Errorf("the unresolved program affected an unrelated definition: %+v, %v", versions, err)
 	}
 }
 
-func TestProgramStoreKeepsSuccessorAfterRetention(t *testing.T) {
+func TestProgramStoreErasureCannotChangeLineageIdentity(t *testing.T) {
+	for _, name := range []string{"different program", "different kind", "legacy ancestor", "legacy child"} {
+		t.Run(name, func(t *testing.T) {
+			world := newTestRecordWorld(t)
+			device, _ := world.eraserDevice()
+			record := device.open()
+			store := testOpenProgramStore(t, record)
+			var wrongAncestor *sidecar.RecordEntryRef
+			if name != "different kind" {
+				wrongAncestor = testPutVaultProgram(t, store, testVaultProgram(), nil, sidecar.RecordSourceObserved)
+				if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{wrongAncestor}); err != nil {
+					t.Fatal(err)
+				}
+				if name == "legacy ancestor" {
+					legacy := testReadProgramBody(t, record, world.vaultId, wrongAncestor.EntryId)
+					legacy.Replaces = wrongAncestor.EntryId.Bytes()
+					wrongAncestor = testRecordAppend(t, record, &sidecar.RecordDraft{
+						Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceApprover, NoSession: true, Body: legacy,
+					})
+				}
+			}
+			world.clock.Advance(time.Second)
+			program := testVaultProgram()
+			first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+			favorite := *program
+			favorite.Favorite = true
+			approved := testPutVaultProgram(t, store, &favorite, &first.EntryId, sidecar.RecordSourceApprover)
+			if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{approved}); err != nil {
+				t.Fatal(err)
+			}
+			invalid := testReadProgramBody(t, record, world.vaultId, first.EntryId)
+			if name == "different kind" {
+				wrongAncestor = first
+				wrongKind := *program
+				wrongKind.Kind = sidecar.ProgramKindImported
+				hash, err := sidecar.ProgramManifestSha256(&wrongKind)
+				if err != nil {
+					t.Fatal(err)
+				}
+				invalid.Kind, invalid.ManifestSha256 = 2, hash[:]
+			}
+			invalid.Replaces, invalid.Trusted = wrongAncestor.EntryId.Bytes(), false
+			draft := &sidecar.RecordDraft{Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceApprover, NoSession: true, Body: invalid}
+			if name != "legacy child" {
+				draft.Content = []*sidecar.RecordContentRef{{
+					LogId: wrongAncestor.LogId, EntryId: wrongAncestor.EntryId, Commitment: wrongAncestor.Commitment,
+				}}
+			}
+			forged := testRecordAppend(t, record, draft)
+			if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{forged}); err != nil {
+				t.Fatal(err)
+			}
+			if version, err := store.Get(t.Context(), program.Id); err != nil || version.EntryId != approved.EntryId {
+				t.Fatalf("the unrelated edge changed the original definition: %+v, %v", version, err)
+			}
+			if _, err := record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+				LogId: world.vaultId, EntryIds: []sidecar.Id{wrongAncestor.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cold := world.device(true).open()
+			testProgramUnavailable(t, testOpenProgramStore(t, cold), program)
+			if entry, ok := cold.Reader().Entry(world.vaultId, wrongAncestor.EntryId); !ok || entry.State != sidecar.RecordEntryErased {
+				t.Error("the unrelated predecessor did not read erased")
+			}
+		})
+	}
+}
+
+func TestProgramStoreKeepsFirstRootAfterLaterRootErasure(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device, _ := world.eraserDevice()
+	record := device.open()
+	store := testOpenProgramStore(t, record)
+	program := testVaultProgram()
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{first}); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Second)
+	other := world.device(true).open()
+	duplicate := testReadProgramBody(t, record, world.vaultId, first.EntryId)
+	losingRoot := testRecordAppend(t, other, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceObserved, NoSession: true, Body: duplicate,
+	})
+	duplicate.Replaces, duplicate.Trusted = losingRoot.EntryId.Bytes(), false
+	losingTail := testRecordAppend(t, other, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceApprover, NoSession: true, Body: duplicate,
+		Content: []*sidecar.RecordContentRef{{
+			LogId: losingRoot.LogId, EntryId: losingRoot.EntryId, Commitment: losingRoot.Commitment,
+		}},
+	})
+	if err := other.Land(t.Context(), []*sidecar.RecordEntryRef{losingTail}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{losingRoot.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cold := world.device(true).open()
+	view := testOpenProgramStore(t, cold)
+	if version, err := view.Get(t.Context(), program.Id); err != nil || version.EntryId != first.EntryId || !version.Program.Trusted {
+		t.Errorf("the later erased root affected the earlier definition: %+v, %v", version, err)
+	}
+}
+
+func TestProgramStoreRefusesUnprovableLineageAfterRetention(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device, _ := world.eraserDevice()
 	record := device.open()
@@ -520,14 +745,51 @@ func TestProgramStoreKeepsSuccessorAfterRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := world.device(true).open()
-	versions, err := testOpenProgramStore(t, reopened).List(t.Context())
-	if err != nil || len(versions) != 1 || versions[0].EntryId != last.EntryId || !versions[0].Program.Favorite {
-		t.Fatalf("retention changed the surviving version: %+v, %v", versions, err)
-	}
+	testProgramUnavailable(t, testOpenProgramStore(t, reopened), program)
 	for _, id := range []sidecar.Id{first.EntryId, middle.EntryId} {
 		if entry, ok := reopened.Reader().Entry(world.vaultId, id); !ok || entry.State != sidecar.RecordEntryExpired || entry.Body != nil {
 			t.Errorf("predecessor %s did not expire", id)
 		}
+	}
+	retention := record.Retention()
+	retention.SetBase(func(ctx context.Context, logId sidecar.Id, writerId sidecar.Id, paths []string) (int, error) {
+		world.streams.RemoveStreamEntries(logId, writerId, paths)
+		return len(paths), nil
+	})
+	if removed, err := retention.Base(t.Context(), world.vaultId); err != nil || removed != 2 {
+		t.Fatalf("BASE removed %d predecessor files: %v", removed, err)
+	}
+	afterBase := world.device(true).open()
+	testProgramUnavailable(t, testOpenProgramStore(t, afterBase), program)
+	for _, id := range []sidecar.Id{first.EntryId, middle.EntryId} {
+		if _, ok := afterBase.Reader().Entry(world.vaultId, id); ok {
+			t.Errorf("BASE kept predecessor header %s", id)
+		}
+	}
+	if entry, ok := afterBase.Reader().Entry(world.vaultId, last.EntryId); !ok || entry.State != sidecar.RecordEntryLive || len(entry.Body) == 0 {
+		t.Fatal("the surviving definition's record did not remain readable")
+	}
+	duplicate := testReadProgramBody(t, record, world.vaultId, last.EntryId)
+	duplicate.Replaces, duplicate.Favorite = nil, false
+	root := testRecordAppend(t, record, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceObserved, NoSession: true, Body: duplicate,
+	})
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{root}); err != nil {
+		t.Fatal(err)
+	}
+	testProgramUnavailable(t, testOpenProgramStore(t, world.device(true).open()), program)
+	if _, err := record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{last.EntryId, root.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view := testOpenProgramStore(t, record)
+	fresh := testPutVaultProgram(t, view, program, nil, sidecar.RecordSourceObserved)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{fresh}); err != nil {
+		t.Fatal(err)
+	}
+	if version, err := view.Get(t.Context(), program.Id); err != nil || version.EntryId != fresh.EntryId {
+		t.Errorf("a program with no remaining definition could not start fresh: %+v, %v", version, err)
 	}
 }
 

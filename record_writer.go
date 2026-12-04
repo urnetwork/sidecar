@@ -1196,7 +1196,13 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			// sealed before a kill cut the drain short
 			return nil
 		}
-		routes, err := self.routesOf(draft)
+		var routes *recordRoutes
+		var err error
+		if RecordKind(draft.Kind) == RecordKindProgram {
+			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrProgramJournalUnavailable)
+		} else {
+			routes, err = self.routesOf(draft)
+		}
 		if errors.Is(err, errRecordUnrouted) {
 			return fmt.Errorf("%w: %v", errRecordSpoolUnhandled, err)
 		}

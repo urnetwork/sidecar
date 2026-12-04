@@ -75,8 +75,8 @@ func (self *Sidecar) ProgramStore() (*ProgramStore, error) {
 	return NewProgramStore(record, self.settings.Program)
 }
 
-// Appends a version to the direct journal. A first version requires a complete vault view. A confirmed edit can
-// use a known predecessor from the journal or verified history. The reader sees a version once its stream is pushed.
+// Appends a version to the direct journal. A first version requires a complete vault view. A confirmed edit uses a
+// proved predecessor from the journal or verified history. The reader sees a version once its stream is pushed.
 func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	}
 	var content []*RecordContentRef
 	if args.Replaces == nil {
-		for _, entry := range history {
+		for _, entry := range history.entries {
 			if entry != nil && entry.version != nil && entry.version.Program.Id == program.Id {
 				return nil, fmt.Errorf("%w: the program already has a version", ErrProgramVersionConflict)
 			}
@@ -185,6 +185,9 @@ func (self *ProgramStore) pendingVersions(vaultId Id) ([]*programHistoryEntry, e
 		if header.Kind() != RecordKindProgram {
 			continue
 		}
+		if !bytes.Equal(header.Header.GetWriterSidecarId(), writer.sidecarId[:]) || !bytes.Equal(signed.GetSignerId(), writer.sidecarId[:]) {
+			return nil, fmt.Errorf("%w: a program journal entry names another writer", ErrRecordChainCorrupt)
+		}
 		if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
 			bridge.SignedKeyAlgEd25519, writer.identityPublicKey); err != nil {
 			return nil, fmt.Errorf("%w: a program journal entry's signature", ErrRecordChainCorrupt)
@@ -203,7 +206,7 @@ func (self *ProgramStore) pendingVersions(vaultId Id) ([]*programHistoryEntry, e
 	return versions, nil
 }
 
-// Reads the newest verified version of id.
+// Reads the newest definition of id with a proved and unambiguous lineage.
 func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, error) {
 	newest, err := self.versions(ctx, &id)
 	if err != nil {
@@ -342,76 +345,95 @@ type programHistoryEntry struct {
 	seq            uint64
 	pushTimeMillis int64
 	pending        bool
+	source         RecordSource
 	version        *ProgramVersion
 	replaces       *Id
 	content        *protocol.ContentRef
 }
 
+type programHistory struct {
+	entries map[Id]*programHistoryEntry
+	// A gap in verified history or an existing erasure can leave this predecessor unavailable.
+	missing map[Id]bool
+}
+
 // Reads program entries and completeness atomically. A verified disposition, including an erasure or fork, takes
 // precedence over a journal copy captured before the sync.
 func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pending []*programHistoryEntry) (
-	map[Id]*programHistoryEntry, bool, error) {
-	entries := map[Id]*RecordReadEntry{}
+	programHistory, bool, error) {
+	history := programHistory{entries: make(map[Id]*programHistoryEntry, len(pending))}
 	complete := false
 	err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
-		if log == nil {
-			return
-		}
-		complete = log.complete
-		for _, entry := range log.ordered {
-			if entry.Kind() != RecordKindProgram {
-				continue
-			}
-			if held, seen := entries[entry.EntryId]; seen {
-				if held != nil {
-					clear(held.Body)
+		mayHaveMissingEntries := true
+		if log != nil {
+			complete = log.complete
+			mayHaveMissingEntries = !complete
+			for _, chain := range log.writerChains {
+				if chain.head < uint64(len(chain.seqLeafs)) {
+					mayHaveMissingEntries = true
+					break
 				}
-				entries[entry.EntryId] = nil
-				continue
 			}
-			writer := recordIdOf(entry.Header.Header.GetWriterSidecarId())
-			chain := log.writerChains[writer]
-			if entry.State == RecordEntryForked || chain != nil && chain.forkedLeafs[entry.Leaf] {
-				entries[entry.EntryId] = nil
-				continue
+			if log.pins != nil && !mayHaveMissingEntries {
+				for writer, pin := range log.pins.writerHeads {
+					if chain := log.writerChains[writer]; chain == nil || chain.head < pin.Seq {
+						mayHaveMissingEntries = true
+						break
+					}
+				}
 			}
-			snapshot := *entry
-			snapshot.Body = bytes.Clone(entry.Body)
-			entries[entry.EntryId] = &snapshot
+			for _, entry := range log.ordered {
+				if entry.Kind() != RecordKindProgram {
+					continue
+				}
+				id := entry.EntryId
+				writer := recordIdOf(entry.Header.Header.GetWriterSidecarId())
+				chain := log.writerChains[writer]
+				_, seen := history.entries[id]
+				if seen || entry.State == RecordEntryForked || chain != nil && chain.forkedLeafs[entry.Leaf] {
+					history.entries[id] = nil
+					continue
+				}
+				history.entries[id] = self.programHistoryEntry(entry, false)
+			}
 		}
 		for _, entry := range pending {
 			id := entry.ref.EntryId
-			if _, seen := entries[id]; seen {
+			if _, seen := history.entries[id]; seen {
 				continue
 			}
-			if log.erasedEntryIds[id] {
-				entries[id] = nil
-				continue
-			}
-			if chain := log.writerChains[entry.writer]; chain != nil {
-				if leaf, held := chain.seqLeafs[entry.seq]; held && leaf != entry.leaf {
-					entries[id] = nil
+			if log != nil {
+				if log.erasedEntryIds[id] {
+					continue
 				}
+				if chain := log.writerChains[entry.writer]; chain != nil {
+					if leaf, held := chain.seqLeafs[entry.seq]; held && leaf != entry.leaf {
+						history.entries[id] = nil
+						continue
+					}
+				}
+			}
+			history.entries[id] = entry
+		}
+		for _, entry := range history.entries {
+			if entry == nil || entry.replaces == nil {
+				continue
+			}
+			id := *entry.replaces
+			if _, seen := history.entries[id]; !seen && (mayHaveMissingEntries || log != nil && log.erasedEntryIds[id]) {
+				if history.missing == nil {
+					history.missing = make(map[Id]bool)
+				}
+				history.missing[id] = true
+			}
+		}
+		if log != nil && len(history.missing) != 0 {
+			for _, entry := range log.ordered {
+				delete(history.missing, entry.EntryId)
 			}
 		}
 	})
-	if err != nil {
-		return nil, false, err
-	}
-	history := make(map[Id]*programHistoryEntry, len(entries)+len(pending))
-	for id, entry := range entries {
-		history[id] = nil
-		if entry != nil {
-			history[id] = self.programHistoryEntry(entry, false)
-			clear(entry.Body)
-		}
-	}
-	for _, entry := range pending {
-		if _, seen := history[entry.ref.EntryId]; !seen {
-			history[entry.ref.EntryId] = entry
-		}
-	}
-	return history, complete, nil
+	return history, complete, err
 }
 
 // Matches a live version's predecessor to its signed content reference. An erased entry has only the signed
@@ -431,7 +453,7 @@ func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bo
 		ref:    RecordContentRef{LogId: entry.LogId, EntryId: entry.EntryId, Commitment: [sha256.Size]byte(commitment)},
 		leaf:   entry.Header.LeafHash(),
 		writer: recordIdOf(header.GetWriterSidecarId()), seq: header.GetSeq(),
-		pushTimeMillis: entry.PushTimeMillis, pending: pending,
+		pushTimeMillis: entry.PushTimeMillis, pending: pending, source: source,
 	}
 	if !entry.State.KeyGone() {
 		version, err := programVersionOf(entry, &self.settings)
@@ -460,33 +482,40 @@ func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bo
 	return candidate
 }
 
-// Finds surviving definitions under their first root. Signed headers keep erased or expired ancestors in the
-// lineage. A predecessor whose header is missing after BASE cannot establish ancestry.
-func programVersionLineage(history map[Id]*programHistoryEntry) map[Id]*programHistoryEntry {
+// Finds the fully verified descendants of each unambiguous first definition.
+func programVersionLineage(history programHistory) map[Id]*programHistoryEntry {
 	type path struct {
 		entry   *programHistoryEntry
 		root    *programHistoryEntry
 		program *Program
+		proved  bool
 	}
 	children := map[Id][]*programHistoryEntry{}
 	queue := []path{}
-	for _, entry := range history {
+	for _, entry := range history.entries {
 		if entry == nil {
 			continue
 		}
 		if entry.replaces == nil {
-			queue = append(queue, path{entry: entry, root: entry})
-			continue
-		}
-		parent := history[*entry.replaces]
-		if parent == nil || (parent.writer == entry.writer && parent.seq >= entry.seq) {
-			continue
-		}
-		if entry.content == nil {
-			if parent.version == nil {
-				continue
+			first := path{entry: entry, root: entry, proved: entry.version != nil}
+			if !first.proved && entry.source == RecordSourceApprover {
+				// An erased approver body may have carried a legacy predecessor.
+				first.root = nil
 			}
-		} else if !bytes.Equal(entry.content.GetCommitment(), parent.ref.Commitment[:]) {
+			queue = append(queue, first)
+			continue
+		}
+		parent := history.entries[*entry.replaces]
+		if parent == nil {
+			if history.missing[*entry.replaces] {
+				queue = append(queue, path{entry: entry})
+			}
+			continue
+		}
+		if parent.writer == entry.writer && parent.seq >= entry.seq {
+			continue
+		}
+		if entry.content != nil && !bytes.Equal(entry.content.GetCommitment(), parent.ref.Commitment[:]) {
 			continue
 		}
 		children[parent.ref.EntryId] = append(children[parent.ref.EntryId], entry)
@@ -502,6 +531,7 @@ func programVersionLineage(history map[Id]*programHistoryEntry) map[Id]*programH
 		step := queue[0]
 		queue[0] = path{}
 		queue = queue[1:]
+		step.proved = step.proved && step.entry.version != nil
 		if version := step.entry.version; version != nil {
 			program := version.Program
 			if step.program != nil && (step.program.Id != program.Id || step.program.Kind != program.Kind) {
@@ -509,13 +539,15 @@ func programVersionLineage(history map[Id]*programHistoryEntry) map[Id]*programH
 			}
 			step.program = program
 			reachable[version.EntryId] = step
-			key := writerProgram{programId: program.Id, writerId: step.root.writer}
-			if held := firstByWriter[key]; held == nil || step.root.seq < held.seq {
-				firstByWriter[key] = step.root
+			if step.proved {
+				key := writerProgram{programId: program.Id, writerId: step.root.writer}
+				if held := firstByWriter[key]; held == nil || step.root.seq < held.seq {
+					firstByWriter[key] = step.root
+				}
 			}
 		}
 		for _, child := range children[step.entry.ref.EntryId] {
-			queue = append(queue, path{entry: child, root: step.root, program: step.program})
+			queue = append(queue, path{entry: child, root: step.root, program: step.program, proved: step.proved})
 		}
 	}
 	roots := map[Id]*programHistoryEntry{}
@@ -525,9 +557,28 @@ func programVersionLineage(history map[Id]*programHistoryEntry) map[Id]*programH
 			roots[id] = version
 		}
 	}
+	// A possible earlier root prevents the apparent first definition from taking over its program.
+	for _, step := range reachable {
+		id := step.program.Id
+		chosen := roots[id]
+		if step.proved || chosen == nil || step.root == chosen {
+			continue
+		}
+		if step.root == nil {
+			delete(roots, id)
+			continue
+		}
+		earlier := firstByWriter[writerProgram{programId: id, writerId: step.root.writer}]
+		if earlier != nil && earlier.seq < step.root.seq {
+			continue
+		}
+		if step.root.writer == chosen.writer || programRootBefore(step.root, chosen) {
+			delete(roots, id)
+		}
+	}
 	linked := make(map[Id]*programHistoryEntry, len(reachable))
 	for id, step := range reachable {
-		if roots[step.program.Id] == step.root {
+		if step.proved && roots[step.program.Id] == step.root {
 			linked[id] = step.entry
 		}
 	}
