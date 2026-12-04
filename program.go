@@ -95,7 +95,10 @@ func (self *Program) Validate(settings *ProgramSettings) error {
 	agentNames := make(map[string]bool, len(self.Agents))
 	skill := DefaultSkillSettings()
 	for _, agent := range self.Agents {
-		spec := agent.Spec
+		spec, err := programAgentSpecOf(agent.Spec)
+		if err != nil {
+			return err
+		}
 		if _, err := ParseAgentName(spec.Name, skill); err != nil || agentNames[spec.Name] {
 			return fmt.Errorf("%w: invalid or repeated agent name", ErrProgramInvalid)
 		}

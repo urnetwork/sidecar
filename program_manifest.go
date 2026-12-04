@@ -15,15 +15,31 @@ import (
 
 const programManifestFormat = 1
 
-// The fields of one agent a standing approval covers.
-type programManifestAgent struct {
+// The execution fields stored for a program agent and covered by its standing approval.
+type programAgentSpec struct {
 	Name         string         `json:"name"`
 	Model        string         `json:"model"`
 	Profile      HarnessProfile `json:"profile"`
 	Tools        []string       `json:"tools"`
 	Budget       *HarnessBudget `json:"budget"`
 	Instructions string         `json:"instructions"`
-	Role         string         `json:"role"`
+}
+
+// The manifest's agent includes the graph role alongside its execution fields.
+type programManifestAgent struct {
+	programAgentSpec
+	Role string `json:"role"`
+}
+
+// Takes the declared fields and rejects runtime state outside the standing approval.
+func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
+	if spec.Parent != nil || spec.MaxTurnCount != 0 {
+		return programAgentSpec{}, fmt.Errorf("%w: a program agent carries per-run settings", ErrProgramInvalid)
+	}
+	return programAgentSpec{
+		Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
+		Budget: spec.Budget, Instructions: spec.Instructions,
+	}, nil
 }
 
 // The canonical JSON definition covered by a standing approval.
@@ -50,11 +66,11 @@ func ProgramManifestSha256(program *Program) ([sha256.Size]byte, error) {
 		Edges:  append([]ProgramEdge{}, program.Edges...),
 	}
 	for _, agent := range program.Agents {
-		spec := agent.Spec
-		manifest.Agents = append(manifest.Agents, programManifestAgent{
-			Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
-			Budget: spec.Budget, Instructions: spec.Instructions, Role: agent.Role,
-		})
+		spec, err := programAgentSpecOf(agent.Spec)
+		if err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		manifest.Agents = append(manifest.Agents, programManifestAgent{programAgentSpec: spec, Role: agent.Role})
 	}
 	slices.SortStableFunc(manifest.Agents, func(a, b programManifestAgent) int {
 		return cmp.Compare(a.Name, b.Name)

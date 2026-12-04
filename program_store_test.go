@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -125,6 +127,173 @@ func TestProgramStoreSourceApproverForPersonsActs(t *testing.T) {
 	entries, _ := record.Reader().EntriesOfKinds(world.vaultId, 0, sidecar.RecordKindProgram)
 	if len(entries) != 2 || len(entries[0].Header.Header.GetRunId()) != 0 || len(entries[1].Header.Header.GetRunId()) != 0 {
 		t.Errorf("expected two versions with no run binding: %v", entries)
+	}
+}
+
+func TestProgramStoreChecksQueuedPredecessors(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	writer, otherView := testOpenProgramStore(t, record), testOpenProgramStore(t, record)
+	program := testVaultProgram()
+	initial := testPutVaultProgram(t, writer, program, nil, sidecar.RecordSourceObserved)
+	duplicate := *program
+	duplicate.Trusted = false
+	for _, put := range []*sidecar.ProgramPutArgs{
+		{Program: &duplicate, Source: sidecar.RecordSourceObserved},
+		{Program: &duplicate, Source: sidecar.RecordSourceApprover, Confirmed: true},
+		{Program: testVaultProgram(), Replaces: &initial.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true},
+	} {
+		if _, err := otherView.Put(t.Context(), put); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+			t.Errorf("conflicting queued version: %v", err)
+		}
+	}
+	changedKind := *program
+	changedKind.Kind = sidecar.ProgramKindImported
+	if _, err := otherView.Put(t.Context(), &sidecar.ProgramPutArgs{
+		Program: &changedKind, Replaces: &initial.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
+	}); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+		t.Errorf("predecessor of a different kind: %v", err)
+	}
+	favorite := *program
+	favorite.Favorite = true
+	approved := testPutVaultProgram(t, otherView, &favorite, &initial.EntryId, sidecar.RecordSourceApprover)
+	if _, err := writer.Put(t.Context(), &sidecar.ProgramPutArgs{
+		Program: &duplicate, Source: sidecar.RecordSourceObserved,
+	}); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+		t.Errorf("observation after a queued confirmed edit: %v", err)
+	}
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{approved}); err != nil {
+		t.Fatal(err)
+	}
+	version, err := writer.Get(t.Context(), program.Id)
+	if err != nil || version.EntryId != approved.EntryId || !version.Program.Favorite || !version.Program.Trusted {
+		t.Fatalf("ordered queued successor: %+v, %v", version, err)
+	}
+}
+
+func TestProgramStoreWaitsForDirectJournalBeforeAcceptingRoot(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	store := testOpenProgramStore(t, record)
+	program := testVaultProgram()
+	device.setLocked(true)
+	if _, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+		Program: program, Source: sidecar.RecordSourceObserved,
+	}); !errors.Is(err, sidecar.ErrProgramJournalUnavailable) {
+		t.Errorf("program root without a direct journal: %v", err)
+	}
+	if len(device.spool.waiting) != 0 {
+		t.Fatal("an unidentified program version entered the spool")
+	}
+	device.setLocked(false)
+	ref := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Get(t.Context(), program.Id)
+	if err != nil || saved.EntryId != ref.EntryId {
+		t.Errorf("program root did not recover after unlock: %+v, %v", saved, err)
+	}
+}
+
+func TestProgramStoreIgnoresVersionsOutsideTheFirstRoot(t *testing.T) {
+	world := newTestRecordWorld(t)
+	record := world.device(true).open()
+	store := testOpenProgramStore(t, record)
+	program := testVaultProgram()
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	other := testPutVaultProgram(t, store, testVaultProgram(), nil, sidecar.RecordSourceObserved)
+	favorite := *program
+	favorite.Favorite = true
+	approved := testPutVaultProgram(t, store, &favorite, &first.EntryId, sidecar.RecordSourceApprover)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{approved}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(t.Context(), program.Id); err != nil {
+		t.Fatal(err)
+	}
+	initial, ok := record.Reader().Entry(world.vaultId, first.EntryId)
+	if !ok {
+		t.Fatal("missing first program entry")
+	}
+	unlinked := &protocol.ProgramBody{}
+	if err := proto.Unmarshal(initial.Body, unlinked); err != nil {
+		t.Fatal(err)
+	}
+	unlinked.Trusted, unlinked.Name = false, "Repeated observation"
+	unlinkedRef := testRecordAppend(t, record, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceObserved, NoSession: true, Body: unlinked,
+	})
+	for _, predecessor := range []sidecar.Id{unlinkedRef.EntryId, other.EntryId} {
+		child := proto.Clone(unlinked).(*protocol.ProgramBody)
+		child.Replaces = predecessor.Bytes()
+		testRecordAppend(t, record, &sidecar.RecordDraft{
+			Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceApprover, NoSession: true, Body: child,
+		})
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	version, err := store.Get(t.Context(), program.Id)
+	if err != nil || version.EntryId != approved.EntryId || !version.Program.Favorite || !version.Program.Trusted {
+		t.Fatalf("unlinked versions changed the program: %+v, %v", version, err)
+	}
+}
+
+func TestProgramRecordUsesItsAuthenticatedPushPin(t *testing.T) {
+	world := newTestRecordWorld(t)
+	writer, reader := world.device(true), world.device(true)
+	writerRecord, readerRecord := writer.open(), reader.open()
+	program := testVaultProgram()
+	written := testPutVaultProgram(t, testOpenProgramStore(t, writerRecord), program, nil, sidecar.RecordSourceObserved)
+	world.publish()
+	pushPin := world.auth.Tip().Pin()
+	if err := writerRecord.Land(t.Context(), []*sidecar.RecordEntryRef{written}); err != nil {
+		t.Fatal(err)
+	}
+	world.auth.RetainFrom(pushPin.GetVersion())
+	repo := world.fixture.Repos[world.vaultId]
+	repo.Writers = slices.DeleteFunc(repo.Writers, func(id sidecar.Id) bool { return id == writer.sidecarId })
+	repo.Consented = slices.DeleteFunc(repo.Consented, func(id sidecar.Id) bool { return id == writer.sidecarId })
+	repo.ReceiptOnly = append(repo.ReceiptOnly, writer.sidecarId)
+	world.publish()
+	version, err := testOpenProgramStore(t, readerRecord).Get(t.Context(), program.Id)
+	if err != nil || version.EntryId != written.EntryId {
+		t.Errorf("later permission changes hid an authenticated program push: %+v, %v", version, err)
+	}
+}
+
+func TestProgramRecordRefusesAnotherMembersVault(t *testing.T) {
+	world := newTestRecordWorld(t)
+	writer := world.device(true)
+	record := writer.open()
+	written := testPutVaultProgram(t, testOpenProgramStore(t, record), testVaultProgram(), nil, sidecar.RecordSourceObserved)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{written}); err != nil {
+		t.Fatal(err)
+	}
+	stored := world.storedEntries(writer.sidecarId)
+	if len(stored) != 1 {
+		t.Fatalf("got %d program entries", len(stored))
+	}
+	signed, err := proto.Marshal(stored[0].entry.GetHeader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherid, otherVault := sidecar.NewId(), sidecar.NewId()
+	world.fixture.Members[writer.sidecarId] = otherid
+	world.fixture.Vaults[otherid] = otherVault
+	world.fixture.Repos[otherVault] = &sidecartest.FakeRecordRepoAuth{
+		Consented: []sidecar.Id{writer.sidecarId},
+		Writers:   []sidecar.Id{writer.sidecarId},
+	}
+	world.publish()
+	auth := world.auth.Tip()
+	if _, err := sidecar.VerifyRecordEntry(auth, world.vaultId, signed, &sidecar.RecordEntryArrival{
+		StreamSidecarId: writer.sidecarId, PushPin: auth.Pin(),
+	}); !errors.Is(err, sidecar.ErrRecordEntryRefused) {
+		t.Errorf("program entry admitted in another member's vault: %v", err)
 	}
 }
 

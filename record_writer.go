@@ -85,6 +85,8 @@ var (
 	// A draft whose body comes from a source past 1 MiB (RecordDraft.BodyContent) could not seal now: the spool holds
 	// a body whole, so nothing was spooled, and its caller tries again (owner decision 815).
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
+	// A program version could not reach its direct journal and has no predecessor entry id to return.
+	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -227,7 +229,9 @@ type SidecarRecord struct {
 	log        *RecordLog
 	export     *RecordExport
 
-	stateLock sync.Mutex
+	// Serializes the predecessor check and append of one program definition across this record's program views.
+	programWriteLock sync.Mutex
+	stateLock        sync.Mutex
 	// the mirrors and kept deposits (record_mirror.go, which no ios_extension leg links), made at the first Mirrors:
 	// held as any, as reach is
 	mirrors any
@@ -1114,6 +1118,10 @@ func (self *recordWriter) backlogged() bool {
 // Spools draft unsealed, durable when this returns nil, counting gapCode against its run when one is given. A spool
 // that refuses it, full or with no key, drops it, and the run's coverage names spool_drop.
 func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([]*RecordEntryRef, error) {
+	if RecordKind(draft.Kind) == RecordKindProgram {
+		// A definition needs a signed entry id for its successors. Its writer retries when it can journal directly.
+		return nil, ErrProgramJournalUnavailable
+	}
 	if draft.bodySource != nil {
 		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
 		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())

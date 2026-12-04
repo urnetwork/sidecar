@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -73,5 +74,49 @@ func TestProgramManifestShaRefusesBudgetThatWouldRound(t *testing.T) {
 	program.Agents[1].Spec.Budget = &HarnessBudget{RunNanoUsd: math.MaxUint64}
 	if _, err := ProgramManifestSha256(program); !errors.Is(err, ErrProgramInvalid) {
 		t.Errorf("hashing a rounded budget: %v", err)
+	}
+}
+
+func TestProgramManifestRefusesPerRunAgentSettings(t *testing.T) {
+	for _, edit := range []func(*HarnessAgentSpec){
+		func(spec *HarnessAgentSpec) { spec.Parent = &Id{2} },
+		func(spec *HarnessAgentSpec) { spec.MaxTurnCount = 1000 },
+	} {
+		program := testProgramDefinition()
+		edit(&program.Agents[1].Spec)
+		if err := program.Validate(nil); !errors.Is(err, ErrProgramInvalid) {
+			t.Errorf("program validation accepted per-run settings: %v", err)
+		}
+		if _, err := ProgramManifestSha256(program); !errors.Is(err, ErrProgramInvalid) {
+			t.Errorf("manifest accepted per-run settings: %v", err)
+		}
+	}
+}
+
+func TestStoredProgramRefusesPerRunAgentSettings(t *testing.T) {
+	for name, value := range map[string]json.RawMessage{
+		"MaxTurnCount": json.RawMessage("1000"),
+		"Parent":       json.RawMessage(`"00000000-0000-0000-0000-000000000002"`),
+	} {
+		body, err := programBodyOf(testProgramDefinition(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := map[string]json.RawMessage{}
+		if err := json.Unmarshal(body.Agents[1].SpecJson, &spec); err != nil {
+			t.Fatal(err)
+		}
+		spec[name] = value
+		raw, err := json.Marshal(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body.Agents[1].SpecJson, err = CanonicalJson(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := programFromBody(body, DefaultProgramSettings()); !errors.Is(err, ErrProgramInvalid) {
+			t.Errorf("stored agent with %s: %v", name, err)
+		}
 	}
 }
