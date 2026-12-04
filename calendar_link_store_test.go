@@ -53,6 +53,43 @@ func (self *testCalendarLinkRepos) versionlessAdmitted() bool {
 	return self.versionless
 }
 
+// Records which member's repos were scanned and lets a test supersede a read after it has fetched a record.
+type testCalendarLinkReadRepos struct {
+	calendarLinkRepos
+	members   []Id
+	readErr   error
+	afterRead func()
+}
+
+func (self *testCalendarLinkReadRepos) secretRepos(memberId Id) ([]Id, error) {
+	self.members = append(self.members, memberId)
+	return self.calendarLinkRepos.secretRepos(memberId)
+}
+
+func (self *testCalendarLinkReadRepos) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
+	file, err := self.calendarLinkRepos.readFile(ctx, repoId, path, maxByteCount)
+	if self.afterRead != nil {
+		self.afterRead()
+	}
+	if self.readErr != nil {
+		return nil, self.readErr
+	}
+	return file, err
+}
+
+// A device whose verified admission lookup can fail before the link store enumerates any repos.
+type testCalendarLinkReadHost struct {
+	deviceSealHost
+	admissionErr error
+}
+
+func (self *testCalendarLinkReadHost) self() (*deviceSealSelf, error) {
+	if self.admissionErr != nil {
+		return nil, self.admissionErr
+	}
+	return self.deviceSealHost.self()
+}
+
 // A logger that keeps every line, for the scan of what a store logged. Safe for concurrent use.
 type testCalendarLinkLogger struct {
 	stateLock sync.Mutex
@@ -178,6 +215,158 @@ func testCalendarLinkIcsArgs(label string, address string) *CalendarLinkSaveArgs
 		Form:      CalendarLinkFormIcs,
 		Secret:    []byte(address),
 		Calendar:  &CalendarLinkCalendar{Name: "Feed " + label},
+	}
+}
+
+// A member-bound list uses its admitted member for enumeration, refuses an unproven admission, and preserves an I/O
+// error only while the read's authority still holds.
+func TestCalendarLinksForMemberUsesAdmission(t *testing.T) {
+	ctx := t.Context()
+	world := newTestDeviceSealWorld(t)
+	member, other := NewId(), NewId()
+	owner := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	viewer := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, readOnly: true}, nil)
+	link, err := owner.store.Save(ctx, testCalendarLinkCaldavArgs("personal", "a synthetic app password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos := &testCalendarLinkReadRepos{calendarLinkRepos: viewer.repos}
+	viewer.store.repos = repos
+	host := &testCalendarLinkReadHost{deviceSealHost: viewer.store.sealer.host}
+	viewer.store.sealer.host = host
+	core, _ := newTestCalendarLinkReadCore(t, viewer)
+	if views, err := core.CalendarLinksForMember(ctx, other); views != nil || !errors.Is(err, ErrCalendarLinkRefused) {
+		t.Fatalf("a different member's read returned %d views and %v", len(views), err)
+	}
+	if len(repos.members) != 0 {
+		t.Fatal("a mismatched member enumerated repos")
+	}
+	if views, err := core.CalendarLinksForMember(ctx, member); err != nil || len(views) != 1 || views[0].RepoId != link.RepoId {
+		t.Fatalf("a matching read-only device returned %d views and %v", len(views), err)
+	}
+	for _, missing := range []string{"no verified authorization state", "the admission is absent"} {
+		host.admissionErr = errors.New(missing)
+		if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, ErrCalendarLinkRefused) {
+			t.Fatalf("an unproven read returned %d views and %v", len(views), err)
+		}
+	}
+	host.admissionErr = nil
+	if len(repos.members) != 1 {
+		t.Fatal("a refresh without verified authority enumerated repos")
+	}
+	storageErr := errors.New("a temporary calendar read failure")
+	repos.readErr = storageErr
+	if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, storageErr) {
+		t.Fatalf("a storage failure with current authority returned %d views and %v", len(views), err)
+	}
+	repos.afterRead = func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.consentIds[member] = []Id{owner.id}
+	}
+	for _, scanErr := range []error{nil, storageErr} {
+		world.stateLock.Lock()
+		world.consentIds[member] = []Id{owner.id, viewer.id}
+		world.stateLock.Unlock()
+		repos.readErr = scanErr
+		if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, ErrCalendarLinkRefused) {
+			t.Fatalf("a read whose consent ended returned %d views and %v with storage failure %v", len(views), err, scanErr)
+		}
+	}
+	if !slices.Equal(repos.members, []Id{member, member, member, member}) {
+		t.Fatal("a scan did not use the admitted member")
+	}
+}
+
+// A native core and its calendar store with a locally committed identity and no running network calls. The test
+// advances the binding and starts its successor independently, as pairing and the run loop do.
+func newTestCalendarLinkReadCore(t *testing.T, device *testCalendarLinkDevice) (*Sidecar, func(generation int64, start bool)) {
+	t.Helper()
+	binding := testBindingFields()
+	binding.SidecarId = device.id
+	instance, secrets := newIdentityTestSecrets(t, binding.NetworkId)
+	identitySeed, clientKeySeed := testBindingSeeds()
+	keys := &sidecarIdentityKeys{identitySeed: identitySeed, clientKeySeed: clientKeySeed}
+	t.Cleanup(keys.erase)
+	networkId, connectInstanceId := binding.NetworkId, NewId()
+	core := &Sidecar{ctx: t.Context(), instance: instance, networkId: &networkId}
+	core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{{
+		registration: &sidecarComputeRegistration{name: calendarLinkComponentName},
+		component:    device.store,
+	}}})
+	bind := func(generation int64, start bool) {
+		t.Helper()
+		binding.Generation, binding.ClientId = generation, NewId()
+		signed, err := NewSidecarIdentityBinding(binding, keys.identitySeed, keys.clientKeySeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, err := persistSidecarIdentity(secrets, keys, signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instance.RecordNetwork(SidecarNetworkRecord{
+			NetworkId: networkId, SidecarId: identity.SidecarId, ClientId: identity.ClientId,
+			ConnectInstanceId: connectInstanceId, Generation: generation,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !start {
+			return
+		}
+		if core.generation != nil {
+			core.generation.cancel()
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		core.setIdentity(secrets, identity)
+		core.generation = &sidecarGeneration{identity: identity, networkId: networkId, generation: generation, ctx: ctx, cancel: cancel}
+	}
+	bind(1, true)
+	return core, bind
+}
+
+// Views use the native store and are discarded if the read's owner or caller ends during the scan.
+func TestCalendarLinksForMemberFencesGeneration(t *testing.T) {
+	for _, change := range []string{"committed replacement", "member returns on a new generation", "generation canceled", "caller canceled"} {
+		t.Run(change, func(t *testing.T) {
+			world := newTestDeviceSealWorld(t)
+			member, other := NewId(), NewId()
+			device := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+			entry, err := device.store.Save(t.Context(), testCalendarLinkCaldavArgs("personal", "a synthetic app password"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			core, bind := newTestCalendarLinkReadCore(t, device)
+			if views, err := core.CalendarLinksForMember(t.Context(), member); err != nil || len(views) != 1 ||
+				views[0].RepoId != entry.RepoId || views[0].Host != "caldav.calendar.example" || views[0].Calendar != "Calendar personal" {
+				t.Fatalf("a matching read returned %d views and %v", len(views), err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			expected := ErrCalendarLinkRefused
+			if change == "caller canceled" {
+				expected = context.Canceled
+			}
+			device.store.repos = &testCalendarLinkReadRepos{calendarLinkRepos: device.repos, afterRead: func() {
+				switch change {
+				case "committed replacement":
+					bind(2, false)
+				case "member returns on a new generation":
+					device.member = &other
+					bind(2, true)
+					device.member = &member
+					bind(3, true)
+				case "generation canceled":
+					core.generation.cancel()
+				case "caller canceled":
+					cancel()
+				}
+			}}
+			if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, expected) {
+				t.Fatalf("a superseded or canceled read returned %d views and %v", len(views), err)
+			}
+		})
 	}
 }
 
