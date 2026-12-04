@@ -62,7 +62,8 @@ type HarnessOpenRuns interface {
 
 // The production registry can spend a reminder before the encrypted session entry has reached the vault.
 type harnessWorkPlanReminderStore interface {
-	spendWorkPlanReminder(runId Id, count int) error
+	// On failure, returns the count known or presumed durable. Zero when the read could not establish a count.
+	spendWorkPlanReminder(runId Id, count int) (int, error)
 }
 
 // A run's journaled nodes read back: CTXH's SessionReader on a Sidecar, or a test's. Each node's entry, trust and
@@ -104,45 +105,64 @@ func (self *harnessStoreOpenRuns) Put(run *harnessOpenRun) error {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.putWithLock(store, run)
+	_, err = self.putWithLock(store, run)
+	return err
 }
 
-func (self *harnessStoreOpenRuns) putWithLock(store SidecarStore, run *harnessOpenRun) error {
+// Reports whether a failed write may have reached the sealed store.
+func (self *harnessStoreOpenRuns) putWithLock(store SidecarStore, run *harnessOpenRun) (bool, error) {
 	encoded, err := json.Marshal(run)
 	if err != nil {
-		return err
+		return false, err
 	}
 	writer, err := store.Create(harnessOpenRunName(run.RunId))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := writer.Write(encoded); err != nil {
 		writer.Close()
-		return err
+		return false, err
 	}
 	if err := writer.Commit(); err != nil {
 		writer.Close()
-		return err
+		return true, err
 	}
-	return writer.Close()
+	return true, writer.Close()
 }
 
-func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) error {
+func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (int, error) {
 	store, err := self.store()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	name := harnessOpenRunName(runId)
+	run, err := readHarnessOpenRun(store, name)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if run.RunId != runId || count <= run.WorkPlanReminderCount {
-		return fmt.Errorf("%w: the work plan reminder was already reserved or the run changed", ErrHarnessRunInvalid)
+	if run.RunId != runId {
+		return 0, fmt.Errorf("%w: the work plan reminder's run changed", ErrHarnessRunInvalid)
 	}
+	previous := run.WorkPlanReminderCount
+	if count <= previous {
+		return previous, fmt.Errorf("%w: the work plan reminder was already reserved", ErrHarnessRunInvalid)
+	}
+
 	run.WorkPlanReminderCount = count
-	return self.putWithLock(store, run)
+	commitAttempted, err := self.putWithLock(store, run)
+	if err == nil {
+		return count, nil
+	}
+	if !commitAttempted {
+		return previous, err
+	}
+	if saved, readErr := readHarnessOpenRun(store, name); readErr == nil && saved.RunId == runId {
+		return max(previous, saved.WorkPlanReminderCount), err
+	}
+	// A commit was attempted and cannot be checked. Treat the slot as spent without sending the reminder.
+	return count, err
 }
 
 func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {

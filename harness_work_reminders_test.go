@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"testing"
 	"time"
@@ -106,9 +107,12 @@ func TestHarnessWorkPlanReminderCadence(t *testing.T) {
 	agent := world.agent(t, nil)
 	calls := []*harnessScriptedCall{}
 	for i := range 8 {
-		if i == 4 {
+		switch i {
+		case 3:
+			calls = append(calls, harnessToolsCall([3]string{"absent_clear", AgentToolWorkPlan, `{"goal":null}`}))
+		case 4:
 			calls = append(calls, harnessToolsCall([3]string{"invalid_report", AgentToolWorkPlan, `{"goal":42}`}))
-		} else {
+		default:
 			calls = append(calls, harnessToolsCall([3]string{fmt.Sprintf("lookup_%d", i), "lookup", "{}"}))
 		}
 	}
@@ -117,6 +121,19 @@ func TestHarnessWorkPlanReminderCadence(t *testing.T) {
 	if plan := agent.Run().work.snapshot(world.clock.Now(), DefaultAgentWorkSettings()); plan != nil {
 		t.Fatalf("a reminder wrote a plan: %+v", plan)
 	}
+}
+
+func TestHarnessWorkPlanReminderReopensThroughAbsentClears(t *testing.T) {
+	tools := testWorkPlanReminderTools()
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: newHarnessTestOpenRuns()})
+	agent := world.agent(t, nil)
+	for i := range 2 {
+		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent,
+			harnessToolsCall([3]string{fmt.Sprintf("clear_%d", i), AgentToolWorkPlan, `{"goal":null}`}), harnessTextCall("worked")))
+	}
+	_, reopened := testWorkPlanReminderReopen(t, world, tools)
+	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, reopened,
+		harnessToolsCall([3]string{"clear_again", AgentToolWorkPlan, `{"goal":null}`}), harnessTextCall("worked")), 2)
 }
 
 func TestHarnessWorkPlanReminderRetryUsesTheSameEntry(t *testing.T) {
@@ -216,12 +233,22 @@ func TestHarnessWorkPlanReminderReopenAndRunIsolation(t *testing.T) {
 	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, fresh, harnessTextCall("first reminded turn")), 1)
 }
 
+func testWorkPlanReminderRegistryStore(t *testing.T) SidecarStore {
+	t.Helper()
+	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	store, err := instance.Store(&testNetworkId).Directory(harnessComponentName, harnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
 // An abrupt stop can leave the vault behind the local session journal. Reopen with neither reminder yet visible.
 func TestHarnessWorkPlanReminderKeepsCapBeforeVaultSync(t *testing.T) {
-	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	store := testWorkPlanReminderRegistryStore(t)
 	newRegistry := func() *harnessStoreOpenRuns {
 		return &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
-			return instance.Store(&testNetworkId).Directory(harnessComponentName, harnessComponentName)
+			return store, nil
 		}}
 	}
 	tools := testWorkPlanReminderTools()
@@ -234,8 +261,8 @@ func TestHarnessWorkPlanReminderKeepsCapBeforeVaultSync(t *testing.T) {
 		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("reminded")), 1)
 	}
 	registry := newRegistry()
-	if err := registry.spendWorkPlanReminder(agent.Run().Id(), 2); !errors.Is(err, ErrHarnessRunInvalid) {
-		t.Fatalf("re-reserving a reminder was not refused: %v", err)
+	if reserved, err := registry.spendWorkPlanReminder(agent.Run().Id(), 2); reserved != 2 || !errors.Is(err, ErrHarnessRunInvalid) {
+		t.Fatalf("re-reserving a reminder returned count %d and error %v", reserved, err)
 	}
 	_, reopened := testWorkPlanReminderReopenFrom(t, world, tools, registry, &testWorkPlanReminderReader{
 		harnessTestRunReader: harnessTestRunReader{journal: world.journal}, beforeReminders: true,
@@ -243,6 +270,74 @@ func TestHarnessWorkPlanReminderKeepsCapBeforeVaultSync(t *testing.T) {
 	for range 7 {
 		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, reopened, harnessTextCall("worked")))
 	}
+}
+
+type testWorkPlanReminderFaultStore struct {
+	SidecarStore
+	readFailures int
+	failCommit   bool
+}
+
+func (self *testWorkPlanReminderFaultStore) Open(name string) (io.ReadCloser, error) {
+	if self.readFailures != 0 {
+		self.readFailures--
+		return nil, errors.New("the registry read did not complete")
+	}
+	return self.SidecarStore.Open(name)
+}
+
+func (self *testWorkPlanReminderFaultStore) Create(name string) (SidecarStoreWriter, error) {
+	writer, err := self.SidecarStore.Create(name)
+	if err != nil || !self.failCommit {
+		return writer, err
+	}
+	self.failCommit = false
+	return &testWorkPlanReminderCommitWriter{SidecarStoreWriter: writer}, nil
+}
+
+type testWorkPlanReminderCommitWriter struct {
+	SidecarStoreWriter
+}
+
+func (self *testWorkPlanReminderCommitWriter) Commit() error {
+	if err := self.SidecarStoreWriter.Commit(); err != nil {
+		return err
+	}
+	return errors.New("the commit completed without a receipt")
+}
+
+// Read failures before the write leave both slots available for later turns.
+func TestHarnessWorkPlanReminderRetriesRegistryRead(t *testing.T) {
+	store := &testWorkPlanReminderFaultStore{SidecarStore: testWorkPlanReminderRegistryStore(t)}
+	registry := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+	world := newHarnessTestWorld(t, nil, testWorkPlanReminderTools(), &HarnessArgs{OpenRuns: registry})
+	agent := world.agent(t, nil)
+	for range 5 {
+		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
+	}
+	store.readFailures = 2
+	for range 2 {
+		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
+	}
+	for range 2 {
+		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")), 1)
+	}
+	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
+}
+
+// A reservation that reached disk counts even when Commit returned an error and its reminder was withheld.
+func TestHarnessWorkPlanReminderReconcilesAmbiguousCommit(t *testing.T) {
+	store := &testWorkPlanReminderFaultStore{SidecarStore: testWorkPlanReminderRegistryStore(t)}
+	registry := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+	world := newHarnessTestWorld(t, nil, testWorkPlanReminderTools(), &HarnessArgs{OpenRuns: registry})
+	agent := world.agent(t, nil)
+	for range 5 {
+		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
+	}
+	store.failCommit = true
+	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
+	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")), 1)
+	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
 }
 
 func TestHarnessWorkPlanReminderRestoresAcceptedReport(t *testing.T) {

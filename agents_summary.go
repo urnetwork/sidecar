@@ -414,14 +414,18 @@ type agentWorkPlanReminder struct {
 	// A reopened agent may have a system prompt from before work_plan was added.
 	toolNotDeclared bool
 	hasPlan         bool
-	planRevision    uint64
 	workedTurns     int
 	reminderCount   int
 }
 
-func (self *agentWorkPlanReminder) setPlan(present bool) {
+// A change in plan presence starts another streak. Clearing an already absent plan has no effect.
+func (self *agentWorkPlanReminder) setPlan(present bool) bool {
+	if self.hasPlan == present {
+		return false
+	}
 	self.hasPlan = present
 	self.workedTurns = 0
+	return true
 }
 
 func (self *agentWorkPlanReminder) worked(settings *SkillSettings) {
@@ -431,8 +435,8 @@ func (self *agentWorkPlanReminder) worked(settings *SkillSettings) {
 }
 
 // Like a summary reminder, another is due after the next completed turn if the agent still has no plan.
-func (self *agentWorkPlanReminder) reminded(settings *SkillSettings) {
-	self.reminderCount++
+func (self *agentWorkPlanReminder) reminded(settings *SkillSettings, count int) {
+	self.reminderCount = count
 	self.workedTurns = min(self.workedTurns, max(0, settings.WorkPlanReminderTurnCount-1))
 }
 
@@ -447,17 +451,14 @@ func (self *harnessAgent) canRemindWorkPlan() bool {
 	return available
 }
 
-// Reads plan presence without building a view or aging any work. A new accepted report starts the cadence again.
+// Reads plan presence without building a view or aging any work.
 func (self *harnessAgent) refreshWorkPlanReminder() bool {
 	present, revision := self.run.work.reminderPlan()
-	reminder := &self.workPlanReminder
 	// Before plan replay is wired, reopened work can still have an accepted receipt on the path.
-	if revision == 0 && !present || revision == reminder.planRevision && present == reminder.hasPlan {
+	if revision == 0 && !present {
 		return false
 	}
-	reminder.planRevision = revision
-	reminder.setPlan(present)
-	return true
+	return self.workPlanReminder.setPlan(present)
 }
 
 func (self *agentWorkRun) reminderPlan() (bool, uint64) {
@@ -483,15 +484,20 @@ func (self *harnessAgent) deliverWorkPlanReminder(ctx context.Context, newMessag
 	if reminder.hasPlan || reminder.workedTurns < settings.WorkPlanReminderTurnCount {
 		return
 	}
-	// A journal failure may follow an append. Spend this slot before writing, and never send unjournaled text.
-	reminder.reminded(settings)
+	nextCount := reminder.reminderCount + 1
 	if store, ok := self.harness.openRuns.(harnessWorkPlanReminderStore); ok {
 		// The vault the next daemon reads can lag the local session journal.
-		if err := store.spendWorkPlanReminder(self.run.Id(), reminder.reminderCount); err != nil {
+		reserved, err := store.spendWorkPlanReminder(self.run.Id(), nextCount)
+		if err != nil {
+			if reminder.reminderCount < reserved {
+				reminder.reminded(settings, reserved)
+			}
 			self.harness.log.Warningf("[harness]a work plan reminder was not reserved: %v", err)
 			return
 		}
 	}
+	// A journal failure may follow an append. Spend this slot before writing, and never send unjournaled text.
+	reminder.reminded(settings, nextCount)
 	leaf := func() string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -520,14 +526,14 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 	settings, reminder := self.harness.skillSettings, &self.workPlanReminder
 	reminder.toolNotDeclared = true
 	var toolCalls []*HarnessPiToolCall
-	planChanged := false
+	turnHasPlan := false
 	acceptedCallIds := map[string]bool{}
 	for _, node := range path {
 		if node.RunId != self.run.Id() {
 			continue
 		}
 		if node.Entry.Type() == HarnessPiEntryCustomMessage && node.Entry.object.str("customType") == agentWorkPlanReminderType {
-			reminder.reminded(settings)
+			reminder.reminded(settings, reminder.reminderCount+1)
 			continue
 		}
 		message := node.Entry.Message()
@@ -546,9 +552,15 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 				}
 			}
 		case HarnessPiRoleUser:
+			if len(toolCalls) != 0 {
+				reminder.setPlan(turnHasPlan)
+			}
 			toolCalls = nil
 		case HarnessPiRoleAssistant:
-			toolCalls, planChanged = nil, false
+			if len(toolCalls) != 0 {
+				reminder.setPlan(turnHasPlan)
+			}
+			toolCalls, turnHasPlan = nil, reminder.hasPlan
 			stop := message.StopReason()
 			if reminder.toolNotDeclared || (stop != HarnessPiStopStop && stop != HarnessPiStopToolUse && stop != HarnessPiStopLength) {
 				continue
@@ -573,26 +585,22 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 				if json.Unmarshal(message.Details(), &receipt) == nil && receipt.Revision != 0 &&
 					json.Unmarshal(call.Arguments, &args) == nil {
 					acceptedCallIds[call.Id] = true
-					reminder.setPlan(args.Goal != nil)
-					planChanged = true
+					turnHasPlan = args.Goal != nil
 				}
 			}
-			if len(toolCalls) == 0 && !planChanged {
+			if len(toolCalls) == 0 && !reminder.setPlan(turnHasPlan) {
 				reminder.worked(settings)
 			}
 		}
 	}
+	if len(toolCalls) != 0 {
+		reminder.setPlan(turnHasPlan)
+	}
 	if reminder.reminderCount < reservedCount {
 		// The missing reminder also has no completed turn after it in the recovered record.
-		reminder.reminded(settings)
-		reminder.reminderCount = reservedCount
+		reminder.reminded(settings, reservedCount)
 	}
-	if present, revision := self.run.work.reminderPlan(); present || revision != 0 {
-		reminder.planRevision = revision
-		if present != reminder.hasPlan {
-			reminder.setPlan(present)
-		}
-	}
+	self.refreshWorkPlanReminder()
 }
 
 // A mechanical summary from facts, marked source harness: the files touched and commands run, the newest
