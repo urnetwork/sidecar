@@ -26,7 +26,15 @@ esac
 export SOURCE_DATE_EPOCH
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+publish=
+cleanup() {
+    rm -rf "$work"
+    if test -n "$publish"; then
+        rm -f "$publish"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 # Take private copies before checking hashes, and use those bytes for every later build input.
 staged="$work/inputs"
@@ -51,6 +59,7 @@ for role in container guest; do
     cp "$staged/$role.packages.lock" "$profile/packages.lock"
     cp "$recipe/mkosi.finalize" "$profile/mkosi.finalize"
     cp "$recipe/verify-staged-image.sh" "$profile/verify-staged-image.sh"
+    cp "$recipe/verify-staged-units.py" "$profile/verify-staged-units.py"
     sort -cu "$profile/packages.lock"
     if grep -vqE '^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?=[0-9][0-9A-Za-z+.:~_-]*$' "$profile/packages.lock"; then
         echo "an unlocked package in $role" >&2
@@ -95,6 +104,7 @@ cp -a "$root" "$guest/usr/lib/ur/container/rootfs"
 cp "$staged/linux-image-ur-enclave.deb" "$work/guest/mkosi.packages/"
 cp -a "$recipe/guest/repart" "$work/guest/mkosi.repart"
 cp "$recipe/kernel.config" "$work/guest/kernel.config"
+cp "$recipe/ur-enclave-boot.service" "$work/guest/ur-enclave-boot.service"
 install -D -m 0755 "$staged/ur" "$guest/usr/bin/ur"
 install -D -m 0644 "$recipe/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
 install -D -m 0644 "$recipe/../container/90-ur-enclave-container.conf" "$guest/etc/sysctl.d/90-ur-enclave-container.conf"
@@ -109,5 +119,10 @@ install -D -m 0644 "$recipe/dracut/early-firewall.nft" "$dracut/early-firewall.n
 install -D -m 0644 "$recipe/dracut/ur-enclave.conf" "$guest/etc/dracut.conf.d/90-ur-enclave.conf"
 (cd "$work/guest" && mkosi build)
 
+image="$work/guest/ur-enclave.raw"
+python3 "$recipe/verify-built-uki.py" "$image" "$recipe"
 mkdir -p "$output"
-install -m 0644 "$work/guest/ur-enclave.raw" "$output/ur-enclave.raw"
+publish=$(mktemp "$output/.ur-enclave.raw.XXXXXX")
+install -m 0644 "$image" "$publish"
+mv -fT -- "$publish" "$output/ur-enclave.raw"
+publish=

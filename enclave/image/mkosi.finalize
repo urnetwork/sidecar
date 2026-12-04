@@ -15,7 +15,12 @@ if ! cmp -s "$expected" "$actual"; then
 fi
 
 units="$root/etc/systemd/system"
-mkdir -p "$units"
+generators="$root/etc/systemd/system-generators"
+mkdir -p "$units" "$generators"
+ln -sfn /usr/lib/systemd/system/multi-user.target "$units/default.target"
+for generator in systemd-getty-generator systemd-ssh-generator systemd-debug-generator systemd-sysv-generator; do
+    ln -sfn /dev/null "$generators/$generator"
+done
 for unit in getty.target getty@.service serial-getty@.service container-getty@.service \
     console-getty.service debug-shell.service emergency.service rescue.service \
     ssh.service ssh.socket sshd.service sshd.socket systemd-ssh-generator.service \
@@ -48,9 +53,7 @@ if test -f "$source/kernel.config"; then
             exit 1
         fi
     done < "$source/kernel.config"
-    mkdir -p "$units/multi-user.target.wants" "$root/etc/systemd/system-generators"
-    ln -sf /dev/null "$root/etc/systemd/system-generators/systemd-getty-generator"
-    ln -sf /dev/null "$root/etc/systemd/system-generators/systemd-ssh-generator"
+    mkdir -p "$units/multi-user.target.wants"
     ln -sf ../ur-enclave-boot.service "$units/multi-user.target.wants/ur-enclave-boot.service"
 fi
 
