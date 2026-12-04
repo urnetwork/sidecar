@@ -601,6 +601,7 @@ func (self *harnessAgent) endRun() {
 	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	close(self.idle)
 	self.stateLock.Unlock()
+	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 }
 
@@ -806,6 +807,7 @@ func (self *harnessAgent) Close() {
 	}()
 	<-idle
 	self.workEntryAgent().workActivity.forget(self.id)
+	self.refreshEntryWorkProgress()
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()

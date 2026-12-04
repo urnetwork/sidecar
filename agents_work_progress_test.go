@@ -357,3 +357,47 @@ func TestAgentWorkProgressStaleReportCannotTakeTheLatestPublication(t *testing.T
 		t.Fatalf("older report stole the current publication: %+v", delivered)
 	}
 }
+
+func TestHarnessMeasuredProgressFreezesWhenPausedHelperCloses(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	foreground := &harnessTestForeground{}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
+		&HarnessArgs{Foreground: foreground})
+	entry := world.agent(t, &HarnessAgentSpec{Name: "entry"})
+	helper, err := world.harness.Launch(ctx, entry.Id(), &HarnessLaunchSpec{
+		Name: "helper", Model: harnessTestModel, Instructions: "Check incoming entries.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := helper.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	paused, err := world.harness.WorkActivity(helper.Id(), helper.Run().Id())
+	if err != nil || paused.Busy != AgentStateWaiting {
+		t.Fatalf("helper did not pause: %+v, %v", paused, err)
+	}
+
+	foreground.set(true)
+	world.router.script(harnessToolsCall([3]string{"entry-plan", AgentToolWorkPlan,
+		`{"goal":"Review entries","steps":[{"id":"inspect","title":"Inspect entries","state":"todo"}]}`}),
+		harnessTextCall("The helper still has work."))
+	if err := entry.Prompt(ctx, "Set the plan.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := entry.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	view, err := world.harness.RunWork(entry.Id(), entry.Run().Id())
+	if err != nil || view.Busy != AgentStateWaiting || view.Progress.Ended != nil || view.Progress.Open != 1 {
+		t.Fatalf("the run settled before its paused helper: %+v, %v", view, err)
+	}
+
+	helper.Close()
+	view, err = world.harness.RunWork(entry.Id(), entry.Run().Id())
+	if err != nil || view.Busy != AgentStateIdle || view.Progress.Ended == nil ||
+		*view.Progress.Ended != AgentWorkOutcomeEnded || view.Progress.Open != 1 {
+		t.Fatalf("closing the last helper left the entry's run open: %+v, %v", view, err)
+	}
+}

@@ -443,15 +443,34 @@ func (self *harnessAgent) finishWorkProgress(stopReason string) {
 	entry.freezeWorkProgress(stopReason)
 }
 
+// A helper leaving its work can finish the entry's already-settled run.
+func (self *harnessAgent) refreshEntryWorkProgress() {
+	entry := self.workEntryAgent()
+	if entry != self && !entry.isClosed() {
+		entry.freezeWorkProgress("")
+	}
+}
+
+// Whether a retry of the terminal observation can finish an existing run.
+func (self *agentWorkActivity) workEndPending(agentId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state := self.agentIdStates[agentId]
+	return state != nil && state.pendingStop != "" && state.terminal == nil
+}
+
 // Holds the plan's numeric projection at its terminal value, even if the
 // open-ended plan's item view ages or the device goes offline.
 func (self *harnessAgent) freezeWorkProgress(stopReason string) {
+	entry := self.workEntryAgent()
+	if stopReason == "" && !entry.workActivity.workEndPending(self.id) {
+		return
+	}
 	at := self.harness.clock.Now()
 	var plan *agentWorkSnapshot
 	if update := self.run.workUpdate(at, self.harness.workSettings()); update != nil {
 		plan = update.Work
 	}
-	entry := self.workEntryAgent()
 	if entry.workActivity.endProgress(self.id, self == entry, plan, stopReason, at) {
 		self.workChanged()
 	}
