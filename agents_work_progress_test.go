@@ -339,3 +339,21 @@ func TestHarnessMeasuredProgressPublishesEstimateAndFreezesWithSameRevision(t *t
 		t.Fatalf("terminal projection read: %+v, %v", view, err)
 	}
 }
+
+func TestAgentWorkProgressStaleReportCannotTakeTheLatestPublication(t *testing.T) {
+	clock := newHarnessTestClock()
+	var measured agentWorkActivity
+	var events harnessWorkEvents
+	agentId := NewId()
+	old := &HarnessWorkUpdate{Revision: 1, Work: &agentWorkSnapshot{Goal: "Old", GoalRevision: 1, Revision: 1}}
+	current := &HarnessWorkUpdate{Revision: 2, Work: &agentWorkSnapshot{Goal: "Current", GoalRevision: 2, Revision: 2}}
+	currentSerial := measured.observePlan(agentId, true, current, clock.Now())
+	staleSerial := measured.observePlan(agentId, true, old, clock.Now())
+	var delivered *HarnessWorkUpdate
+	emit := func(update *HarnessWorkUpdate) { delivered = update }
+	events.offer(old, staleSerial, true, clock, time.Second, emit)
+	events.offer(current, currentSerial, true, clock, time.Second, emit)
+	if delivered != current {
+		t.Fatalf("older report stole the current publication: %+v", delivered)
+	}
+}

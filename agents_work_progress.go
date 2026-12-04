@@ -364,6 +364,9 @@ func (self *agentWorkActivity) observePlan(agentId Id, forRun bool, update *Harn
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	state := self.stateWithLock(agentId)
+	if update.Revision < state.reportRevision {
+		return 0
+	}
 	if state.reportRevision < update.Revision {
 		measurement := self.measureWithLock(agentId, forRun, self.observeWithLock(at))
 		state.estimate.observe(update.Work, measurement.working)
