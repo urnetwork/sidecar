@@ -170,11 +170,11 @@ func TestPageWorkerApprovesOnlyTheSelectedCalendarEvents(t *testing.T) {
 			t.Fatalf("accepted an out-of-range or missing selection %v: %v", selection, err)
 		}
 	}
-	decision.Selected = []uint32{view.Items[0].Calendar.Events[1].Index}
+	decision.Selected = []uint32{view.Items[0].Calendar.Events[0].Index}
 	if err := channel.Decide(t.Context(), decision); err != nil {
 		t.Fatal(err)
 	}
-	if got := world.lastDecision().Decision.GetSelected(); !slices.Equal(got, []uint32{1}) {
+	if got := world.lastDecision().Decision.GetSelected(); !slices.Equal(got, []uint32{0}) {
 		t.Fatalf("signed events %v", got)
 	}
 }

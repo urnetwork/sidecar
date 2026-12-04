@@ -57,9 +57,16 @@ func (self *MemberReplica) pageMemberStanding() error {
 	}
 	state := config.State()
 	identity := self.activeIdentity()
-	own := PageDeviceAdmission(state, identity, false)
-	if own == nil || own.Row.GetCapabilities() != 0 {
+	if state == nil || identity == nil {
+		return ErrSidecarActNoAuthority
+	}
+	row := state.SidecarRow(identity.SidecarId)
+	if row == nil || row.GetCapabilities() != 0 {
 		return ErrSidecarApprovalNotEligible
+	}
+	own := PageDeviceAdmission(state, identity, false)
+	if own == nil {
+		return ErrSidecarActNoAuthority
 	}
 	acl, err := state.Acl()
 	if err != nil {
