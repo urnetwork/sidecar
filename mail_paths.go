@@ -8,6 +8,7 @@
 //	mailbox, group   m/<yyyymm>/<h>/<id>   i/<yyyymm>/<n>   f/<yyyymm>/<n>
 //	mailbox          vault/<h>/<entry_id>   vault/<h>/reverse-alias-key   r/<yyyymm>/<h>/<id>   o/<h>/<effect_key>
 //	                 or/<h>/<effect_key>   p/<sidecar_id>   forward   ra/<h>/<token>   s/model
+//	                 s/inboxes
 //	mailbox, group   rcpt/<h>/<name>
 //
 // <h> shards a family into 256 directories (MailShard). <yyyymm> is the UTC month of the sealed receive time
@@ -53,13 +54,21 @@ const (
 // The reverse aliases' MAC key's name in vault/ (QD-1095): no entry id spells it, so the vault's listing passes it over.
 const mailVaultReverseAliasKeyName = "reverse-alias-key"
 
-// The mailbox's two single files (§15.7).
+// The mailbox's single files (§15.7, QD-1727).
 const (
 	// The verified forwarding address and its opted-in burners (§15.10), a MailForward.
 	MailForwardPath = "forward"
 	// The spam model (§15.9), a MailSpamModel.
 	MailSpamModelPath = "s/model"
+	// The member's own inbox preferences (QD-1727), a MailInboxPreferences.
+	MailInboxPreferencesPath = "s/inboxes"
 )
+
+// Whether an agent path reaches inbox settings directly, or could overwrite or remove them via a parent.
+func MailInboxPreferencesProtectedPath(path string, write bool) bool {
+	return path == MailInboxPreferencesPath || strings.HasPrefix(path, MailInboxPreferencesPath+"/") ||
+		write && strings.HasPrefix(MailInboxPreferencesPath, path+"/")
+}
 
 // An effect key's bytes: a SHA-256 (§16 D-MCP-11).
 const mailEffectKeyByteCount = sha256.Size

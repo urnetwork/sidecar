@@ -230,6 +230,29 @@ func connectIdentityTestOpened(t *testing.T, client *testPlatformClient) *sideca
 	}
 }
 
+// Holds the fake platform's open after its client has been recorded and before the leg can apply the provide keys.
+type connectIdentityTestHeldPlatform struct {
+	*testSidecarPlatform
+	finishOpen <-chan struct{}
+}
+
+// Hands the client to the leg once the test has observed the platform's open notification.
+func (self *connectIdentityTestHeldPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
+	client, err := self.testSidecarPlatform.OpenClient(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case <-self.finishOpen:
+		return client, nil
+	case <-ctx.Done():
+		shutdownCtx, cancelShutdown := connectIdentityTestContext()
+		defer cancelShutdown()
+		shutdownErr := client.CloseAndWait(shutdownCtx)
+		return nil, errors.Join(ctx.Err(), shutdownErr)
+	}
+}
+
 // A generation's client, opened again at a later start of the same generation, as a restarted daemon opens it, comes
 // up on the connect identity the first start drew and kept: the same provide keys in the platform's args and in the
 // client's contract manager, the same certificate in its settings and its encryption, under the same client id.
@@ -248,14 +271,30 @@ func TestRestartedGenerationOpensItsClientOnTheKeptConnectIdentity(t *testing.T)
 		t.Fatal(err)
 	}
 
-	secondPlatform := newTestSidecarPlatform()
-	newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(secondPlatform))
+	finishOpen := make(chan struct{})
+	secondPlatform := &connectIdentityTestHeldPlatform{
+		testSidecarPlatform: newTestSidecarPlatform(),
+		finishOpen:          finishOpen,
+	}
+	component := newTestComponent("connect-identity")
+	newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(secondPlatform), component)
 	secondClient := secondPlatform.awaitOpened(t, 1)
 	secondIdentity := connectIdentityTestOpened(t, secondClient)
 	if secondClient.args.ClientId != firstClient.args.ClientId || !connectIdentityTestSame(firstIdentity, secondIdentity) {
 		t.Fatal("the restarted generation's client was opened on another connect identity")
 	}
-	// the platform here loads no keys as it builds a client, so these are the leg's own, before any mode is provided
+
+	// The fake signals that the client exists inside OpenClient. The leg still has the provide keys to apply.
+	if keys := secondClient.client.ContractManager().GetProvideSecretKeys(); len(keys) != 0 {
+		t.Errorf("the held platform open already has %d provide keys", len(keys))
+	}
+	close(finishOpen)
+	env := component.awaitAttached(t, 1)
+	if env.Client != secondClient.client {
+		t.Fatal("the component attached to a different client from the one reopened by the platform")
+	}
+
+	// The leg applies the provide keys before it attaches components to this client.
 	held := secondClient.client.ContractManager().GetProvideSecretKeys()
 	for mode, key := range firstIdentity.provideSecretKeys {
 		if !bytes.Equal(held[mode], key) {

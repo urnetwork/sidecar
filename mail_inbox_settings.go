@@ -21,6 +21,15 @@ type MailInboxSettings struct {
 	// The most messages one SetMessageFlags names while it sets a verdict, each a read of its message and a write
 	// of s/model to teach it: 32.
 	VerdictMessageMaxCount int
+	// The private s/inboxes format. An all-zero value takes the defaults for callers predating the file.
+	PreferenceFormat MailInboxPreferenceFormatSettings
+}
+
+// What a reader or writer of the member's private inbox preferences accepts.
+type MailInboxPreferenceFormatSettings struct {
+	FileMaxByteCount        int `settings:"zero"`
+	EntryMaxCount           int `settings:"zero"`
+	DisplayNameMaxByteCount int `settings:"zero"`
 }
 
 // The one default.
@@ -31,11 +40,19 @@ func DefaultMailInboxSettings() *MailInboxSettings {
 		ScanPageEntryCount:     256,
 		FlagMessageMaxCount:    1024,
 		VerdictMessageMaxCount: 32,
+		PreferenceFormat: MailInboxPreferenceFormatSettings{
+			FileMaxByteCount:        64 * 1024,
+			EntryMaxCount:           512,
+			DisplayNameMaxByteCount: 256,
+		},
 	}
 }
 
 // Whether every value is in range.
 func (self *MailInboxSettings) valid() bool {
 	return self != nil && 0 < self.SelectScanMaxCount && 0 < self.UnreadScanMaxCount && 0 < self.ScanPageEntryCount &&
-		0 < self.FlagMessageMaxCount && 0 < self.VerdictMessageMaxCount
+		0 < self.FlagMessageMaxCount && 0 < self.VerdictMessageMaxCount &&
+		(self.PreferenceFormat == (MailInboxPreferenceFormatSettings{}) ||
+			0 < self.PreferenceFormat.FileMaxByteCount && 0 < self.PreferenceFormat.EntryMaxCount &&
+				0 < self.PreferenceFormat.DisplayNameMaxByteCount)
 }

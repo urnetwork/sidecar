@@ -6,8 +6,8 @@
 // RingMaxByteCount bytes and RingMaxAge of events, whichever is less. Nothing leaves the device but in a message a
 // person or an agent sends: the support log is no telemetry (DESIGN §5.10).
 //
-// What it can hold is what support/registry.yml declares. A component writes through Event, with a code constant and
-// fields that only the registry's generated constructors build (support_log_registry.go), so no free text has a way
+// What it can hold is what support/registry/ declares. A component writes through Event, with a code constant and
+// fields that only the registry's generated constructors build (support_log_registry*.go), so no free text has a way
 // in: an enum takes its own Go type, a count, a duration and a size are kept only as their bucket, a version only
 // once it passes its format check, and a token, an object's id, only as an HMAC under the ring's own key, so a
 // canary id written as a token leaves no byte of itself in the ring. check/support_log_test.go's analyzer fails the
@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -184,9 +185,29 @@ type supportLogRegistryTable struct {
 	durationBuckets []supportLogBucket
 	sizeBuckets     []supportLogBucket
 	components      map[SupportLogComponent]string
-	enums           map[string][]string
+	enums           map[string]map[uint64]string
 	fields          map[SupportLogFieldNumber]*supportLogFieldRow
 	codes           map[SupportLogCode]*supportLogCodeRow
+}
+
+// The definitions generated from a registry file.
+type supportLogRegistryPart struct {
+	enums  map[string]map[uint64]string
+	fields map[SupportLogFieldNumber]*supportLogFieldRow
+	codes  map[SupportLogCode]*supportLogCodeRow
+}
+
+// Combine the generated definitions before the package can read the registry.
+func composeSupportLogRegistry(table *supportLogRegistryTable, parts ...supportLogRegistryPart) *supportLogRegistryTable {
+	table.enums = map[string]map[uint64]string{}
+	table.fields = map[SupportLogFieldNumber]*supportLogFieldRow{}
+	table.codes = map[SupportLogCode]*supportLogCodeRow{}
+	for _, part := range parts {
+		maps.Copy(table.enums, part.enums)
+		maps.Copy(table.fields, part.fields)
+		maps.Copy(table.codes, part.codes)
+	}
+	return table
 }
 
 // A code's component and name, as a bundle names it, and its severity. False for a code the registry does not hold.
@@ -230,6 +251,19 @@ func (self SupportLogCode) Declares(fieldName string) bool {
 		}
 	}
 	return false
+}
+
+// The registered field names in declaration order.
+func (self SupportLogCode) FieldNames() []string {
+	row := supportLogRegistry.codes[self]
+	if row == nil {
+		return nil
+	}
+	names := make([]string, 0, len(row.fields))
+	for _, number := range row.fields {
+		names = append(names, supportLogRegistry.fields[number].name)
+	}
+	return names
 }
 
 // The field constructors' common forms, which only the generated file calls.
@@ -570,7 +604,7 @@ func (self *SupportLog) encodeEvent(t int64, code SupportLogCode, fields []Suppo
 			refusedCount += 1
 		case self.settings.EventMaxFieldCount <= len(kept):
 			refusedCount += 1
-		case field.fieldType == supportLogFieldTypeEnum && (field.value == 0 || uint64(len(self.registry.enums[declared.enum])) < field.value):
+		case field.fieldType == supportLogFieldTypeEnum && self.registry.enums[declared.enum][field.value] == "":
 			refusedCount += 1
 		default:
 			kept = append(kept, field)
