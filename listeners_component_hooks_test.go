@@ -62,7 +62,7 @@ func (self *testListenersBindWorld) holdBind(barrier string) *testListenersHeldB
 	}()
 	select {
 	case <-reached:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatalf("no bind reached %s", barrier)
 	}
 	return bind
@@ -75,7 +75,7 @@ func (self *testListenersHeldBind) finish(t *testing.T) *testListenersBindAnswer
 	select {
 	case answer := <-self.answer:
 		return answer
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("the bind did not answer")
 		return nil
 	}

@@ -103,7 +103,7 @@ func (self *testComputeHost) nextEvent(t *testing.T) SidecarEvent {
 	select {
 	case event := <-self.events:
 		return event
-	case <-time.After(10 * time.Second):
+	case <-time.After(testScaled(10 * time.Second)):
 		t.Fatal("no event")
 		return SidecarEvent{}
 	}
@@ -667,7 +667,7 @@ func (self *testComputeClock) waitArmed(t *testing.T, want time.Duration) {
 		if armed != want {
 			t.Fatalf("armed %s, want %s", armed, want)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testScaled(10 * time.Second)):
 		t.Fatalf("nothing armed, want %s", want)
 	}
 }

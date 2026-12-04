@@ -88,7 +88,7 @@ func (self *aclTestAckSender) next(t *testing.T) aclTestAck {
 	select {
 	case ack := <-self.acks:
 		return ack
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no ack")
 	}
 	return aclTestAck{}
@@ -110,7 +110,7 @@ func aclTestArmed(t *testing.T, clock *testConfigClock) time.Duration {
 	select {
 	case timeout := <-clock.armed:
 		return timeout
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("nothing armed the clock")
 	}
 	return 0

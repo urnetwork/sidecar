@@ -456,7 +456,7 @@ func (self *testConfigClientWorld) client(settings *ConfigClientSettings) *Confi
 // Waits for the client to reach the net's tip.
 func (self *testConfigClientWorld) caughtUp(client *ConfigClient) *ConfigState {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	state, err := client.WaitFor(ctx, self.net.n)
 	if err != nil {

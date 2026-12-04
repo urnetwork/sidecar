@@ -70,7 +70,7 @@ func (self *testConnectTokenCall) wait(t *testing.T) (*sidecar.ConnectionAccess,
 	select {
 	case <-self.done:
 		return self.access, self.err
-	case <-time.After(time.Minute):
+	case <-time.After(sidecar.ScaledForTest(time.Minute)):
 		t.Fatal("the token call did not end")
 		return nil, nil
 	}
@@ -81,7 +81,7 @@ func testConnectReached(t *testing.T, stop *computetest.FakeOauthStop) {
 	t.Helper()
 	select {
 	case <-stop.Reached():
-	case <-time.After(time.Minute):
+	case <-time.After(sidecar.ScaledForTest(time.Minute)):
 		t.Fatal("no refresh reached the issuer")
 	}
 }

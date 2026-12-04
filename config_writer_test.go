@@ -227,7 +227,7 @@ func (self *testWriterWorld) caughtUp(client *sidecar.ConfigClient) *sidecar.Con
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(self.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	state, err := client.WaitFor(ctx, tip.GetVersion())
 	if err != nil {

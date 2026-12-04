@@ -216,7 +216,7 @@ func (self *harnessApprovalWorld) authorizeAsync(t *testing.T) chan error {
 // Waits until the gate has seen count presentations.
 func (self *harnessApprovalWorld) awaitPresentations(t *testing.T, count int) {
 	t.Helper()
-	guard := time.After(60 * time.Second)
+	guard := time.After(testScaled(60 * time.Second))
 	for {
 		if presentations, _ := self.gate.counts(); count <= presentations {
 			return

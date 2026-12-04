@@ -93,7 +93,7 @@ func (self *evsTestPinWaitWorld) awaitReleases(t *testing.T, count int) {
 // Waits until test's subscriber's holds released count of them in all.
 func evsTestAwaitPinReleases(t *testing.T, test *evsTestClient, count int) {
 	t.Helper()
-	timeout := time.After(30 * time.Second)
+	timeout := time.After(testScaled(30 * time.Second))
 	for {
 		released, changed := test.client.subscriber.pinReleaseCount.Get()
 		if count <= released {

@@ -91,7 +91,7 @@ func (self *testWriterWorld) signStaleRival() *testSignStaleRival {
 // world's context, which carries none of the save's hooks.
 func (self *testSignStaleRival) land(client *sidecar.ConfigClient, publish func(ctx context.Context, writer *sidecar.ConfigWriter) (*bridge.AuthPin, error)) *bridge.AuthPin {
 	t := self.world.t
-	waitCtx, cancel := context.WithTimeout(self.world.ctx, 30*time.Second)
+	waitCtx, cancel := context.WithTimeout(self.world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	tip, err := self.world.api.Tip(waitCtx, self.world.networkId)
 	if err != nil {

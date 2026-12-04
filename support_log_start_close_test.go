@@ -73,7 +73,7 @@ func (self *supportLogStartBarriers) await(t *testing.T, want string) {
 		if name != want {
 			t.Fatalf("Start reached %s, want %s", name, want)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatalf("Start never reached %s", want)
 	}
 }
@@ -83,7 +83,7 @@ func (self *supportLogStartBarriers) release(t *testing.T) {
 	t.Helper()
 	select {
 	case self.proceed <- struct{}{}:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no Start held to release")
 	}
 }

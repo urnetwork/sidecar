@@ -251,7 +251,7 @@ func (self *testSessionHost) Foreground() bool           { return true }
 // Prompts agent and waits for its run to settle.
 func (self *testSessionHarnessHost) prompt(agent sidecar.HarnessAgent, text string) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(self.t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(self.t.Context(), sidecar.ScaledForTest(60*time.Second))
 	defer cancel()
 	if err := agent.Prompt(ctx, text, nil); err != nil {
 		self.t.Fatal(err)

@@ -273,7 +273,7 @@ func testListenersNextAsk(t *testing.T, asks chan testListenersAsked) testListen
 	select {
 	case asked := <-asks:
 		return asked
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("no ask")
 		return testListenersAsked{}
 	}

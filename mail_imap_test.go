@@ -139,7 +139,7 @@ func (self *testMailImapListener) offer(t *testing.T, conn net.Conn, loopback bo
 	t.Helper()
 	select {
 	case self.conns <- &DaemonLocalConn{Conn: conn, Loopback: loopback, Tls: isTls}:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("the server took no connection")
 	}
 }

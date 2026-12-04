@@ -239,7 +239,7 @@ func (self *testListenersViewWorld) expectAlarm(sidecarId sidecar.Id, reason sid
 			event.Path != sidecar.ListenersFilePath(sidecarId) {
 			self.t.Fatalf("the alarm: %+v", event)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		self.t.Fatalf("no %s alarm", reason)
 	}
 }

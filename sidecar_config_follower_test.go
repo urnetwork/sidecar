@@ -29,7 +29,7 @@ import (
 )
 
 // How long, in real time, a step waits before it fails: a guard only, since every wait is on a monitor.
-const configFollowTestTimeout = 60 * time.Second
+var configFollowTestTimeout = sidecar.ScaledForTest(60 * time.Second)
 
 // Networks of admission worlds on one Net, and one instance hosting a Sidecar in each, every Sidecar following its
 // network's log from its start.

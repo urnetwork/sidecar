@@ -27,7 +27,7 @@ func awaitQuotaTimerAt(t *testing.T, clock *sidecartest.FakeClock, at time.Time)
 		}
 		select {
 		case <-added:
-		case <-time.After(10 * time.Second):
+		case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
 			t.Fatalf("no timer at %s, pending %v", at, pending)
 		}
 	}

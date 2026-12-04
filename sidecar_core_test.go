@@ -22,7 +22,7 @@ import (
 
 // How long a test waits for the run loop before it calls the test broken. Every wait is on a monitor or a channel;
 // this only stops a broken test from hanging.
-const sidecarTestTimeout = 30 * time.Second
+var sidecarTestTimeout = testScaled(30 * time.Second)
 
 // A host whose store is the instance's.
 type testSidecarHost struct {

@@ -42,7 +42,7 @@ func (self *testConfigClientWorld) upgradeEvents() ([]SidecarEvent, int) {
 // Waits until the client stops, a fork or a hold, and answers what stopped it.
 func testFeatureStopped(t *testing.T, client *ConfigClient) *ConfigForkError {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	for {
 		stopped, changed := client.stopped.Get()

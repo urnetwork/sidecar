@@ -92,7 +92,7 @@ func (self *tokenTestClock) Advance(by time.Duration) {
 // broken test from hanging.
 func (self *tokenTestClock) awaitArmed(t *testing.T, count int) time.Duration {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(testScaled(10 * time.Second))
 	for {
 		armed, changed := self.armed.Get()
 		if count <= armed {
@@ -191,7 +191,7 @@ func (self *tokenTestFixture) start(t *testing.T, generation int64, edit func(ar
 // Waits until the callbacks have noted count events.
 func (self *tokenTestFixture) awaitEvents(t *testing.T, count int) {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(testScaled(10 * time.Second))
 	for {
 		events, changed := self.events.Get()
 		if count <= events {

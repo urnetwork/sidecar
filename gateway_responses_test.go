@@ -32,7 +32,7 @@ import (
 // id and text is synthetic.
 
 // How long a test waits on the gateway's goroutines before it fails: a guard, never the proof.
-const testGatewayWait = 10 * time.Second
+var testGatewayWait = testScaled(10 * time.Second)
 
 // A reader of the big-endian 64-bit words 0, 1, 2 and on, so every id and nonce a test draws repeats. Safe for
 // concurrent use.

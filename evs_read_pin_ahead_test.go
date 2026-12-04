@@ -98,7 +98,7 @@ func (self *evsTestPinAheadWorld) nextWait(t *testing.T) uint64 {
 	select {
 	case n := <-self.waits:
 		return n
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no reader asked its log to reach a pin")
 		return 0
 	}
@@ -139,7 +139,7 @@ func evsTestAnswer[T any](t *testing.T, label string, done chan T) T {
 	select {
 	case answer := <-done:
 		return answer
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatalf("%s did not answer", label)
 		var none T
 		return none
