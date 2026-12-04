@@ -35,7 +35,7 @@ const (
 )
 
 // A guard on real time, whose firing fails the test: never the proof.
-const tlsFrontTestGuard = 10 * time.Second
+var tlsFrontTestGuard = testScaled(10 * time.Second)
 
 // A clock a test moves by hand: timers fire as advance passes them, on advance's goroutine.
 //

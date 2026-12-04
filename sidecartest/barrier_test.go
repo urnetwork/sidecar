@@ -20,7 +20,7 @@ func awaitEnded(t *testing.T, run *ActorRun) {
 	t.Helper()
 	select {
 	case <-run.Ended():
-	case <-time.After(10 * time.Second):
+	case <-time.After(Scaled(10 * time.Second)):
 		t.Fatal("the run did not end")
 	}
 }
@@ -117,7 +117,7 @@ func TestBarrierReleaseOfNothingFails(t *testing.T) {
 // check's readings end well inside it, so a blocked holder fails a run long before the bound does.
 func TestBarrierAwaitDefaultIsTheDeterminismRowsBound(t *testing.T) {
 	settings := DefaultBarrierDriverSettings()
-	if settings.AwaitTimeout != 60*time.Second {
+	if settings.AwaitTimeout != Scaled(60*time.Second) {
 		t.Errorf("a barrier wait of %s", settings.AwaitTimeout)
 	}
 	stall := settings.StallTimeout + time.Duration(settings.StallSampleCount)*settings.StallSampleInterval
@@ -790,7 +790,7 @@ func TestAKilledActorHeldAtABarrierRunsNothingMore(t *testing.T) {
 	driver.Reap()
 	select {
 	case <-deferredRan:
-	case <-time.After(10 * time.Second):
+	case <-time.After(Scaled(10 * time.Second)):
 		t.Fatal("the goroutine never left")
 	}
 	if ranAfter {

@@ -93,7 +93,7 @@ func (self *evsTestPinWaitWorld) awaitReleases(t *testing.T, count int) {
 // Waits until test's subscriber's holds released count of them in all.
 func evsTestAwaitPinReleases(t *testing.T, test *evsTestClient, count int) {
 	t.Helper()
-	timeout := time.After(30 * time.Second)
+	timeout := time.After(testScaled(30 * time.Second))
 	for {
 		released, changed := test.client.subscriber.pinReleaseCount.Get()
 		if count <= released {
@@ -214,7 +214,7 @@ func TestEvsSubscriberLoopHearsTheOtherRefWhileOneWaitsForItsPin(t *testing.T) {
 		evsSubscribeLoopClock: &evsSubscribeLoopClock{evsTestClock: world.subscriber.clock, armed: make(chan time.Duration, 1024), fire: make(chan time.Time)},
 		bounds:                world.bounds,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(time.Minute))
 	defer cancel()
 	awaitRound := func(after int) {
 		t.Helper()

@@ -136,7 +136,7 @@ func aclContractTestNextLoad(t *testing.T, loads chan error) error {
 	select {
 	case err := <-loads:
 		return err
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no heads load finished")
 	}
 	return nil

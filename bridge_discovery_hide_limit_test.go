@@ -110,7 +110,7 @@ func newTestListenersHideLimitWorld(t *testing.T, hideCount int, hides ...string
 	}
 	listeners.unbind = unbind
 	t.Cleanup(unbind)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := component.AwaitAcknowledgmentsForTest(ctx); err != nil {
 		t.Fatal(err)

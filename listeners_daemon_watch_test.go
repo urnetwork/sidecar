@@ -57,7 +57,7 @@ func testListenersWatchAnswered(t *testing.T, answered <-chan *testListenersWatc
 			t.Fatal(answer.err)
 		}
 		return answer.reply
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("the watch did not answer")
 		return nil
 	}
@@ -76,7 +76,7 @@ func testListenersWatchWaiting(t *testing.T, answered <-chan *testListenersWatch
 // Waits until clock holds a timer at at: a call has reached its wait.
 func testListenersAwaitTimerAt(t *testing.T, clock *sidecartest.FakeClock, at time.Time) {
 	t.Helper()
-	deadline := time.After(30 * time.Second)
+	deadline := time.After(sidecar.ScaledForTest(30 * time.Second))
 	for {
 		pending, added := clock.WatchTimers()
 		if slices.ContainsFunc(pending, func(pendingAt time.Time) bool { return pendingAt.Equal(at) }) {

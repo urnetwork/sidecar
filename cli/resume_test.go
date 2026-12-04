@@ -40,7 +40,7 @@ func (self *testResumeWatch) watch(ctx context.Context, resumed func(), log side
 // The resumed the daemon handed the watch; the context is the guard that fails a test it never comes to.
 func (self *testResumeWatch) awaitStarted(t *testing.T) func() {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case resumed := <-self.started:
@@ -153,7 +153,7 @@ func TestWireNetworkHandsTheBridgesCheck(t *testing.T) {
 		}
 	}))
 	network.checkClock()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case <-published:
@@ -224,7 +224,7 @@ func TestDaemonClockCapChecksTheCoreEachInterval(t *testing.T) {
 	// the cap's wait, set as the cap reaches it for the interval from where the clock stands, which only the test moves
 	awaitCapWait := func() {
 		capAt := clock.Now().Add(interval)
-		guard := time.After(time.Minute)
+		guard := time.After(sidecartest.Scaled(time.Minute))
 		for {
 			// read with the channel the next timer closes, so no timer set between the read and the wait goes unseen
 			pending, added := clock.WatchTimers()
@@ -241,7 +241,7 @@ func TestDaemonClockCapChecksTheCoreEachInterval(t *testing.T) {
 	awaitCoreCheck := func() {
 		select {
 		case <-coreChecked:
-		case <-time.After(time.Minute):
+		case <-time.After(sidecartest.Scaled(time.Minute)):
 			t.Fatal("the cap checked no core clock")
 		}
 	}

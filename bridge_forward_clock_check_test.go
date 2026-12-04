@@ -68,7 +68,7 @@ func (self *testSleepingClock) sleep(timeout time.Duration) {
 }
 
 // How long a test waits for what a goroutine of the code under test does before it fails: the guard, never the proof.
-const testClockCheckGuardTimeout = time.Minute
+var testClockCheckGuardTimeout = testScaled(time.Minute)
 
 // A posture as the Forwarder reads it, pending with one narrowing entry waiting, whose overdue-alarm points are the
 // test's: a read of the decision at or past a point not yet raised raises once, for the newest point passed, and names

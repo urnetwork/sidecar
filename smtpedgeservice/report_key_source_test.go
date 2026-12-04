@@ -30,7 +30,7 @@ import (
 // A mail repo keyed at generation 1, and a context for the test.
 func newReportKeyFixture(t *testing.T) (context.Context, *sidecartest.SmtpReportKeyFixture) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(30*time.Second))
 	t.Cleanup(cancel)
 	keys, err := sidecartest.NewSmtpReportKeyFixture(ctx, nil, nil)
 	if err != nil {

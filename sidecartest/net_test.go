@@ -26,7 +26,7 @@ func awaitMessage(t *testing.T, messages <-chan *NetMessage) *NetMessage {
 	select {
 	case message := <-messages:
 		return message
-	case <-time.After(45 * time.Second):
+	case <-time.After(Scaled(45 * time.Second)):
 		t.Fatal("no message came")
 		return nil
 	}

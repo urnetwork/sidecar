@@ -332,14 +332,14 @@ func (self *testRevokedSignerWriter) PublishConfigBase(ctx context.Context, base
 // A fold with the follower live, as the fold loop publishes one: the publish waits for the follower to apply the base it
 // landed, so a nil error is this device taking it. Bounded, so a base the follower does not take fails the test.
 func (self *testRevokedSignerWriter) fold() (*bridge.AuthPin, error) {
-	ctx, cancel := context.WithTimeout(self.world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	return self.writer.PublishBase(ctx, true)
 }
 
 // A head edit saved with the follower live, as ur admin settings saves one, its base published as fold's is.
 func (self *testRevokedSignerWriter) save(edit func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error)) (*bridge.AuthPin, error) {
-	ctx, cancel := context.WithTimeout(self.world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	return self.writer.SaveHead(ctx, edit)
 }

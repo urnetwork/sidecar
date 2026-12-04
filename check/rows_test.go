@@ -474,11 +474,12 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
-		row: "hygiene", item: "CODESTYLE's tests: a real-time wait in a test, time.Sleep or a timer whose firing is no failing guard (R-TEST-1)",
+		row: "hygiene", item: "CODESTYLE's tests: a real-time wait in a test, time.Sleep or a timer whose firing is no failing guard, scaled by sidecartest's time factor or not (R-TEST-1; S-GOV-3)",
 		rule: (*repository).realTimeWaitFindings,
 		plantedTests: []string{
 			"TestTestRulesFailOnASleepInATest", "TestTestRulesFailOnANegativeTimeout", "TestTestRulesFailOnASleepInANestedModule",
 			"TestTestRulesFailOnATimerHeldAndNeverFailing", "TestTestRulesAllowFailingGuardsAndTheFakeClock",
+			"TestTestRulesAllowScaledGuards", "TestTestRulesFailOnAScaledNegativeTimeout", "TestTestRulesFailOnAScaledSleep",
 		},
 	},
 	{

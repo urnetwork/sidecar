@@ -167,7 +167,7 @@ func DefaultMailWorldSettings() *MailWorldSettings {
 		DeviationUrl:          "https://deviation.example/rfc3207",
 		ProbeInterval:         1000 * time.Hour,
 		QuotaBalanceByteCount: 1 << 40,
-		StepTimeout:           30 * time.Second,
+		StepTimeout:           sidecartest.Scaled(30 * time.Second),
 	}
 }
 

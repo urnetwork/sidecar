@@ -5,10 +5,10 @@
 // as what no tool result may carry, and IC-18's and IC-20's "never in a tool result, an error or a log", §25.9's
 // never-returned row, §27.7's secret rule and §28.6's secret scan rely on that matcher, so compute's credentials must be
 // in it beside the identity seeds and the bearer token. Each area that holds one registers a ComputeCustodySource for
-// its kind on its Sidecar, from its own file: INFER the member's cache secret S_m, SSH the device's SSH key, MAILCAL
-// calendar links' secrets, CONN connections' OAuth credentials and access tokens, ENC an incarnation's provisioning key
-// while it holds it. Sidecar.SecretMatcher reads every registered source each time it builds a matcher, so a matcher
-// holds what the device holds at that moment.
+// its kind on its Sidecar, from its own file: SSH the device's SSH key, MAILCAL calendar links' secrets, CONN
+// connections' OAuth credentials and access tokens, ENC an incarnation's provisioning key while it holds it.
+// Sidecar.SecretMatcher reads every registered source each time it builds a matcher, so a matcher holds what the device
+// holds at that moment.
 //
 // A source reads its credentials where they are made, so each read reaches its owner's testHookSecret, and what it
 // returns is a copy, which the matcher clears once it has encoded it. A source that fails fails the matcher's build,
@@ -34,12 +34,11 @@ import (
 )
 
 // One of §2.5's device-held credentials, by the row that holds it (compute_custody_table.go). Zero is no kind, and
-// refused, so a kind left unset never registers.
+// refused, so a kind left unset never registers. 1 was the member's compute cache secret's, which the owner's QD-1653
+// removed: it is refused, and no kind takes the number again.
 type ComputeCustodyKind int
 
 const (
-	// A member's compute cache secret S_m (§6.6), or a tagged sidecar's own from its sealed state: INFER's.
-	ComputeCustodyKindCacheSecret ComputeCustodyKind = 1
 	// The device's SSH key (§12), and any other SSH private key its daemon holds, an enclave incarnation's host key
 	// among them: SSH's.
 	ComputeCustodyKindSshKey ComputeCustodyKind = 2
@@ -56,8 +55,6 @@ const (
 // The kind's name, as an error names it: never a value.
 func (self ComputeCustodyKind) String() string {
 	switch self {
-	case ComputeCustodyKindCacheSecret:
-		return "cache_secret"
 	case ComputeCustodyKindSshKey:
 		return "ssh_key"
 	case ComputeCustodyKindCalendarLinkSecret:
