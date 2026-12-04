@@ -1,6 +1,7 @@
 // §7.9's authority on the test network: k of n with its default and its forced 1, who counts, and proposals with
-// their cosigns, §22.7's admission suite's authority rows at k = 2 among them; and an agents' enclave's admission
-// where self_admit is off, an enclave proposal one admission signer's cosign completes (QD-1533).
+// their cosigns, §22.7's admission suite's authority rows at k = 2 among them; an agents' enclave's admission where
+// self_admit is off, an enclave proposal one admission signer's cosign completes (QD-1533); and a personal network's
+// authority carrying its team's records once it converts into a team in place (owner decision 854).
 
 package sidecar
 
@@ -378,6 +379,63 @@ func TestCountedCountsEachMemberOnce(t *testing.T) {
 	recovery := ConfigSigner{Kind: ConfigSignerRecovery, MemberId: team.adminC.memberId, RecoveryKeySha256: make([]byte, sha256.Size)}
 	if counted := state.Counted([]ConfigSigner{recovery}, ConfigTargets{}); len(counted) != 0 {
 		t.Error("a recovery key counted before TEAM-M2-05")
+	}
+}
+
+// A personal network's config authority once the network converts into a team in place (owner decision 854;
+// team-create-in-place): its genesis's one member is the person, whose id the server keeps as the team's first Owner's
+// member_id, and its member devices are the person's, so the authority holds the team's first Owner as it stands and
+// the conversion signs no record. The person's devices then sign the team's records as that Owner, a device admitted
+// while the network was personal among them, counting as one member, and k rises with n as in any team, so that
+// device's lone signature no longer moves the admin set.
+func TestAConvertedNetworksOwnerHoldsItsTeamsAuthority(t *testing.T) {
+	net := newTestConfigNet(t)
+	laptop := net.device("converted owner laptop", net.ownerMemberId)
+	net.admitDevice(net.owner, laptop, 0)
+	state := net.log.State()
+	if k, n := state.Threshold(); k != 1 || n != 1 || state.Member(net.ownerMemberId).GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
+		t.Fatalf("the personal network: k %d of n %d, its member %v", k, n, state.Member(net.ownerMemberId))
+	}
+
+	// the team's members and their devices, admitted by the person's laptop as the team's Owner
+	memberB, memberC := testConfigId("converted admin b"), testConfigId("converted admin c")
+	net.admitMember(laptop, memberB, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	net.admitMember(laptop, memberC, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	deviceB := net.device("converted admin b phone", memberB)
+	deviceC := net.device("converted admin c phone", memberC)
+	net.admitDevice(laptop, deviceB, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	net.admitDevice(laptop, deviceC, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	adminSet := func(admins ...Id) *protocol.AdminSet {
+		adminSet := &protocol.AdminSet{Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}}
+		for _, admin := range admins {
+			adminSet.Admins = append(adminSet.Admins, admin.Bytes())
+		}
+		return adminSet
+	}
+	net.mustPost(laptop, bridge.SignedType_SIGNED_ADMIN_SET, adminSet(memberB, memberC))
+	state = net.log.State()
+	if k, n := state.Threshold(); k != 2 || n != 3 {
+		t.Fatalf("the team: k %d of n %d", k, n)
+	}
+
+	// the person's two devices count once, as the Owner
+	sidecar := func(device testConfigDevice) ConfigSigner {
+		return ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: device.sidecarId}
+	}
+	if counted := state.Counted([]ConfigSigner{sidecar(net.owner), sidecar(laptop)}, ConfigTargets{}); !slices.Equal(counted, []Id{net.ownerMemberId}) {
+		t.Fatalf("the person's devices count as %v", counted)
+	}
+	if state.Authority([]ConfigSigner{sidecar(net.owner), sidecar(laptop)}, ConfigTargets{}) {
+		t.Fatal("one member's devices hold k = 2")
+	}
+	// so the laptop alone no longer moves the admin set, and with an admin's cosign it does
+	net.mustRefuse(laptop, bridge.SignedType_SIGNED_ADMIN_SET, adminSet(memberB), ErrConfigAuthority)
+	_, proposalId := net.propose(laptop, bridge.SignedType_SIGNED_ADMIN_SET, adminSet(memberB))
+	if verdict := net.cosign(deviceB, proposalId); !verdict.Accepted() {
+		t.Fatalf("the cosign: %v", verdict.Refusal)
+	}
+	if k, n := net.log.State().Threshold(); k != 1 || n != 2 {
+		t.Fatalf("after the change: k %d of n %d", k, n)
 	}
 }
 

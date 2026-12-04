@@ -178,6 +178,26 @@ func TestSocketConnAddressesTicketAndMetadata(t *testing.T) {
 	}
 }
 
+// CallEdge is a listener's call of the edge that opened its stream alone: a dialer's conn, and a conn over a stream no
+// edge opened, are refused ErrSocketConnNoEdge in ur's OpError, before anything is sent, and both conns carry on.
+func TestSocketConnCallEdgeRefusedOnANonEdgeStream(t *testing.T) {
+	dialer, listener := testSocketConnPair()
+	for name, conn := range map[string]*SocketConn{"a dialer's": dialer, "a listener's on a pipe": listener} {
+		response, err := conn.CallEdge(t.Context(), protocol.MessageType_TLS_CHARGE_BIND, []byte("bind"), time.Second)
+		var opErr *net.OpError
+		if response != nil || !errors.Is(err, ErrSocketConnNoEdge) || !errors.As(err, &opErr) || opErr.Net != "ur" || opErr.Op != "call" {
+			t.Errorf("%s conn: %q, %#v", name, response, err)
+		}
+	}
+	if _, err := dialer.Write([]byte("after")); err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]byte, 8)
+	if n, err := listener.Read(buffer); err != nil || string(buffer[:n]) != "after" {
+		t.Fatalf("the stream after a refused call: %q, %v", buffer[:n], err)
+	}
+}
+
 // §9.9: each value reaches itself and its errno through the OpError a SocketConn returns, and a wait
 // rides with the four that carry one.
 func TestSocketErrorsReachTheirValues(t *testing.T) {

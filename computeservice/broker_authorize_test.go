@@ -185,9 +185,10 @@ func (self *testDirectProviders) Enabled(ctx context.Context, id ComputeProvider
 
 // BAL's direct hold as §9.7 writes it, in memory: the declared worst case against what the balance has left after open
 // holds, and the exposure rule, every open direct call at its costliest worst case leaving the balance at most
-// ExposureNanoUsd below its floor for calls, zero. And its settlement (INFER-M12-05): a charge never past the call's
-// budget reservation, the provider's costliest worst case unless a test sets less room, the rest absorbed; and §9.11's
-// flags, a network's direct calls refused at its second mismatch in 30 days.
+// ExposureNanoUsd below its floor for calls, zero. And its settlement (INFER-M12-05): the network charged the provider's
+// whole charge, past the call's budget reservation (the provider's costliest worst case unless a test sets less room)
+// where it runs over, which it keeps as the call's overrun, nothing absorbed (Q-BAL-16 by the owner, QD-1678); and
+// §9.11's flags, a network's direct calls refused at its second mismatch in 30 days.
 type testDirectLedger struct {
 	stateLock sync.Mutex
 	// settled less unsettled charges
@@ -202,8 +203,10 @@ type testDirectLedger struct {
 	settled     map[sidecar.Id]*ComputeDirectSettleRequest
 	settles     []*ComputeDirectSettleRequest
 	charged     map[sidecar.Id]*ComputeDirectSettleAnswer
-	mismatches  []*ComputeDirectMismatch
-	settleErr   error
+	// each settled call's charge past its reservation, which the network was charged with the rest
+	overruns   map[sidecar.Id]int64
+	mismatches []*ComputeDirectMismatch
+	settleErr  error
 	// the time mismatches are counted against, a test's clock
 	now func() time.Time
 }
@@ -215,6 +218,7 @@ func newTestDirectLedger() *testDirectLedger {
 		open:            map[sidecar.Id]*ComputeDirectHoldRequest{},
 		settled:         map[sidecar.Id]*ComputeDirectSettleRequest{},
 		charged:         map[sidecar.Id]*ComputeDirectSettleAnswer{},
+		overruns:        map[sidecar.Id]int64{},
 	}
 }
 
@@ -242,11 +246,11 @@ func (self *testDirectLedger) SettleDirect(ctx context.Context, request *Compute
 	if 0 < self.roomNanoUsd && self.roomNanoUsd < reservation {
 		reservation = max(self.roomNanoUsd, hold.HoldNanoUsd)
 	}
-	answer := &ComputeDirectSettleAnswer{State: controller.ComputeSettleSettled, AmountNanoUsd: min(request.ChargeNanoUsd, reservation)}
-	answer.AbsorbedNanoUsd = request.ChargeNanoUsd - answer.AmountNanoUsd
+	answer := &ComputeDirectSettleAnswer{State: controller.ComputeSettleSettled, AmountNanoUsd: request.ChargeNanoUsd}
 	delete(self.open, request.OpKey)
 	self.settled[request.OpKey] = &copied
 	self.charged[request.OpKey] = answer
+	self.overruns[request.OpKey] = max(0, request.ChargeNanoUsd-reservation)
 	self.balanceNanoUsd -= answer.AmountNanoUsd
 	result := *answer
 	return &result, nil

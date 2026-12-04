@@ -7,12 +7,21 @@
 // arrives in-band (§13), never here. Every error but a plain io.EOF is a *net.OpError with Net "ur"
 // (socket_errors.go).
 //
+// CallEdge is a listener's call of the edge that opened its stream, §13.7's charge bind to tlsedge among them (owner
+// decision 812): a request to the stream's dialer on the dispatcher of the generation that admitted the stream, marked
+// for an edge (CallOptions.Edge: no Hello, owner decision 624). Only a listener's conn whose stream admission took as
+// an edge's, a Service-mode source with no Hello on a ticket whose dialer_network_id is urnetwork-edge, makes one; a
+// dialer's conn, a platform listener's, a sidecar's stream and anything else is refused ErrSocketConnNoEdge before
+// anything is sent.
+//
 // It names connect.Id, so it stays off the sidecar_http leg: a page Worker neither dials nor listens.
 // Safe for concurrent use, as net.Conn is.
 
 package sidecar
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -23,6 +32,18 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// CallEdge on a conn whose stream no edge opened, or one no longer admitted as an edge's: nothing was sent.
+var ErrSocketConnNoEdge = errors.New("socket conn: no edge opened this stream")
+
+// What a conn's stream answers when the edge that opened it can be called (CallEdge): socketListenerStream's, for a
+// stream admission took as an edge's, and a test's fake edge.
+type socketEdgeCaller interface {
+	// A request of messageType carrying body to the edge client that opened the stream, marked for an edge, within
+	// timeout, zero taking the dispatcher's DefaultCallTimeout: the response's body, or Subprotocol.Call's error.
+	// ErrSocketConnNoEdge, before anything is sent, where the stream is no edge's.
+	callEdge(ctx context.Context, messageType protocol.MessageType, body []byte, timeout time.Duration) ([]byte, error)
+}
 
 // One end of a SocketConn: a network and a client. Ids are opaque (I-13), so the text is safe to log.
 type SocketAddr struct {
@@ -186,4 +207,37 @@ func (self *SocketConn) SignedTicket() []byte {
 // (§13.5). C-07 names this accessor for §13 and §15.
 func (self *SocketConn) OpenMetadata() []byte {
 	return append([]byte(nil), self.openMetadata...)
+}
+
+// Calls the edge client that opened this conn's stream (see the file header): a request of messageType carrying body,
+// within timeout, zero taking DefaultCallTimeout and more than MaxCallTimeout refused, and never past ctx. The answer
+// is the response's body. A conn no edge opened is refused ErrSocketConnNoEdge before anything is sent; every error is
+// a *net.OpError with Net "ur", whose Err is ErrSocketConnNoEdge or Subprotocol.Call's (SubprotocolErrorCode reads its
+// code through it).
+func (self *SocketConn) CallEdge(ctx context.Context, messageType protocol.MessageType, body []byte, timeout time.Duration) ([]byte, error) {
+	caller, ok := self.stream.(socketEdgeCaller)
+	if !ok {
+		return nil, self.opError("call", ErrSocketConnNoEdge)
+	}
+	response, err := caller.callEdge(ctx, messageType, body, timeout)
+	if err != nil {
+		return nil, self.opError("call", err)
+	}
+	return response, nil
+}
+
+// See socketEdgeCaller: the listener's half of CallEdge. The call goes to the stream's dialer, the session's source,
+// which admission's step 3 held to the ticket's dialer_client_id, on the dispatcher of the generation that admitted
+// the stream, only where admission took the open as an edge's, a Service-mode source with no Hello, and the ticket's
+// dialer_network_id is urnetwork-edge as the registrar names it now (§9.6).
+func (self *socketListenerStream) callEdge(ctx context.Context, messageType protocol.MessageType, body []byte, timeout time.Duration) ([]byte, error) {
+	request := self.request
+	if request == nil || !request.edge || request.peer != nil || self.generation == nil || self.generation.subprotocol == nil {
+		return nil, ErrSocketConnNoEdge
+	}
+	admission := self.listener.component.registrar.admission()
+	if admission == nil || admission.urnetworkEdge == nil || !bytes.Equal(self.ticket.GetDialerNetworkId(), admission.urnetworkEdge.Bytes()) {
+		return nil, ErrSocketConnNoEdge
+	}
+	return self.generation.subprotocol.Call(ctx, request.sourceId, messageType, body, &CallOptions{Timeout: timeout, Edge: true})
 }

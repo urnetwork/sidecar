@@ -141,6 +141,14 @@ func testComputeBalanceBody(state ComputeAccountState, version uint64, extra str
 		state, version, extra)
 }
 
+// A page of one direct call's charge of amount, overrun of it past its budget reservation.
+func testComputeChargesBody(amount int64, overrun int64) string {
+	return fmt.Sprintf(`{"charges":[{"charge_id":%q,"kind":1,"subject_ref":%q,"sidecar_id":%q,"catalog_id":"engy-glm-5.2",`+
+		`"provider":2,"units":{"input_tokens":1200,"output_tokens":300},"amount_nano_usd":%d,"absorbed_nano_usd":0,`+
+		`"overrun_nano_usd":%d,"start_time_ms":1795000000000,"end_time_ms":1795000020000,"settle_time_ms":1795000020000}],`+
+		`"next_cursor":""}`, NewId(), NewId(), NewId(), amount, overrun)
+}
+
 // A spend figure's JSON.
 func testComputeFigures(amount int64, refunded int64, count int64) string {
 	return fmt.Sprintf(`{"amount_nano_usd":%d,"refunded_nano_usd":%d,"count":%d,"units":{"input_tokens":%d}}`, amount, refunded, count, count*1000)
@@ -436,6 +444,22 @@ func TestComputeClientRefusesAnswersOutOfShape(t *testing.T) {
 				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1), NewId(), testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByAgent)
+				return err
+			}},
+		// an overrun is a part of its charge's amount (QD-1713): never past it, never negative, never on a refund
+		{name: "an overrun past its amount", route: "GET /compute/charges", answer: testComputeChargesBody(4500000, 4500001),
+			call: func(client *ComputeClient) error {
+				_, err := client.Charges(ctx, "")
+				return err
+			}},
+		{name: "a negative overrun", route: "GET /compute/charges", answer: testComputeChargesBody(4500000, -1),
+			call: func(client *ComputeClient) error {
+				_, err := client.Charges(ctx, "")
+				return err
+			}},
+		{name: "a refund's overrun", route: "GET /compute/charges", answer: testComputeChargesBody(-4500000, 1),
+			call: func(client *ComputeClient) error {
+				_, err := client.Charges(ctx, "")
 				return err
 			}},
 		{name: "a refusal keeps its code", route: "POST /compute/promo/redeem", status: http.StatusConflict, answer: `{"code":"code_redeemed","error":"This code was already used by your network."}`,

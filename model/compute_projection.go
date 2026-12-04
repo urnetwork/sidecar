@@ -485,7 +485,8 @@ type ComputeSettleRequest struct {
 	Path      ComputeHoldPath
 	// The outcome's amount, committed to the row first.
 	AmountNanoUsd int64
-	// The row's reservation, which caps what each counter is charged where the hold is gone.
+	// The row's reservation, which caps what each counter is charged for a kind held at its worst case where the hold
+	// is gone; a direct call's charge counts whole (QD-1678).
 	ReserveNanoUsd int64
 	// The row's start time, whose UTC day and month a charge with no hold counts to.
 	StartTime time.Time
@@ -496,17 +497,15 @@ type ComputeSettleRequest struct {
 }
 
 // Turns request's hold into an unsettled charge of its amount (§9.7). A TEE call, a search and an interval are held at
-// their worst case, so the charge is never above the hold; a direct call's is charged up to its reservation, to which
-// its row's settlement cut it (ComputeOpSettle), past its hold where the reservation is (BAL-M12-21), each counter
-// still taking no more than the reservation.
+// their worst case, so the charge is never above the hold, nor any counter's past the reservation, which is the hold.
+// A direct call is charged the provider's whole charge, past its hold and past its budget reservation where it runs
+// over (BAL-M12-21; Q-BAL-16 by the owner, QD-1678): the unsettled charge and every counter take the whole amount, so a
+// budget the overrun passes is spent past its cap and refuses the calls after it.
 func ComputeProjectionSettle(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, request *ComputeSettleRequest) (ComputeScriptOutcome, error) {
 	capAtHold := "1"
 	if request.Path == ComputeHoldPathDirect {
 		if request.Kind != ComputeChargeKindInference {
 			return "", fmt.Errorf("%w: a direct call settles as inference, not %s", ErrComputeProjectionArgs, request.Kind)
-		}
-		if request.ReserveNanoUsd < request.AmountNanoUsd {
-			return "", fmt.Errorf("%w: a direct call is charged no more than its reservation", ErrComputeProjectionArgs)
 		}
 		capAtHold = "0"
 	}
