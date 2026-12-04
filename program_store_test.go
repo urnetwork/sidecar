@@ -161,8 +161,9 @@ func TestProgramStoreDoesNotDepositAfterWritePermissionEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.publish()
-	if err := record.Flush(t.Context()); err != nil {
-		t.Fatal(err)
+	refs := []*sidecar.RecordEntryRef{ref}
+	if err := record.Land(t.Context(), refs); !errors.Is(err, sidecar.ErrRecordNotLanded) {
+		t.Fatalf("program without write permission: %v", err)
 	}
 	if len(device.tap.deposits) != 0 || len(device.tap.pushes) != 0 {
 		t.Fatalf("program left via deposit or push after losing write permission")
@@ -178,8 +179,11 @@ func TestProgramStoreDoesNotDepositAfterWritePermissionEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.publish()
-	if err := record.Flush(t.Context()); err != nil {
+	if err := record.Land(t.Context(), refs); err != nil {
 		t.Fatal(err)
+	}
+	if len(device.tap.deposits) != 0 || len(device.tap.pushes) != 1 {
+		t.Fatalf("program recovered with %d deposits and %d pushes", len(device.tap.deposits), len(device.tap.pushes))
 	}
 	version, err := store.Get(t.Context(), program.Id)
 	if err != nil || version.EntryId != ref.EntryId {
