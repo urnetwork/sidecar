@@ -28,6 +28,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -245,9 +246,11 @@ type InferCatalogEntry struct {
 	Search *InferSearchEndpoint `json:"search,omitempty"`
 	// Why this device may not use it; empty when it may.
 	Unavailable string `json:"unavailable,omitempty"`
+	// The verified policy that supplied the remote pin and mode. Never part of a catalog's JSON.
+	remotePolicy *ComputePolicy
 }
 
-// A copy sharing nothing.
+// A copy with its own model fields. The verified policy, when present, is immutable and shared.
 func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	clone := *self
 	clone.Efforts = slices.Clone(self.Efforts)
@@ -263,6 +266,15 @@ func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 		clone.Search = &searchClone
 	}
 	return &clone
+}
+
+// Whether a remote entry's pin and mode must be resolved again under the current policy.
+func (self *InferCatalogEntry) policyChanged(policy *ComputePolicy) bool {
+	if self.remotePolicy == nil || self.remotePolicy == policy {
+		return false
+	}
+	return policy == nil || len(policy.signature) == 0 || self.remotePolicy.Version != policy.Version ||
+		!bytes.Equal(self.remotePolicy.document, policy.document)
 }
 
 // The canonical name of the model at effort, <provider>-<model>-<effort>; empty for a search endpoint.
@@ -475,6 +487,9 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 			continue
 		}
 		entry.HarnessMode = entry.HarnessMode.effective()
+		if entry.remote() && entry.remotePolicy == nil {
+			entry.HarnessMode = HarnessModeGuided
+		}
 		entry.ToolBudget = 0
 		if 0 < settings.ToolBudgetWindowDivisor {
 			entry.ToolBudget = entry.ContextWindow / settings.ToolBudgetWindowDivisor
@@ -802,9 +817,8 @@ func (self *InferCatalog) Limit(assurance *ComputeAssurance) *InferCatalog {
 }
 
 // A catalog of this one's entries, each replaced by what replace returns for it, or left out where that is nil, its
-// device and reasons kept. A replacement is the entry itself or a copy differing in Unavailable alone, so every one
-// stays whole and distinct as this catalog's entries are, and the indexes carry over: nothing can fail. A catalog
-// never changes an entry it holds, so catalogs share the entries not replaced.
+// device and reasons kept. A replacement is the entry itself or a copy with the same names, so the indexes carry
+// over. A catalog never changes an entry it holds, so catalogs share the entries not replaced.
 func (self *InferCatalog) derive(replace func(entry *InferCatalogEntry) *InferCatalogEntry) *InferCatalog {
 	catalog := &InferCatalog{
 		entries:           []*InferCatalogEntry{},

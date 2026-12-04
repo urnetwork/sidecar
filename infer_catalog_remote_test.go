@@ -246,6 +246,29 @@ func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
 	if entry := inferJoinCatalogEntry(parsed[0], &unsigned); entry.HarnessMode != HarnessModeGuided {
 		t.Fatalf("an unsigned row survived the policy join: %s", entry.HarnessMode)
 	}
+	verified, err := testAttestVerifyDocument(t, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	measured := inferJoinCatalogEntry(parsed[0], verified)
+	if measured.HarnessMode != HarnessModeLean {
+		t.Fatalf("a verified row did not select lean: %s", measured.HarnessMode)
+	}
+	data, err := json.Marshal(measured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded InferCatalogEntry
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, err := NewInferCatalog([]*InferCatalogEntry{&decoded}, DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rebuilt.Entries()[0].HarnessMode; got != HarnessModeGuided {
+		t.Fatalf("decoded catalog JSON authorized a mode: %s", got)
+	}
 }
 
 // A catalog in which two entries share a name is refused whole and the last good one kept, and so is one older than

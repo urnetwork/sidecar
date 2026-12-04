@@ -57,6 +57,9 @@ const (
 	InferRefusedRuleDisclosure = "disclosure"
 )
 
+// The policy behind a remote selection changed before the catalog or the call could use it.
+const inferPolicyChangedMessage = "the compute policy changed during model selection, so the model must be resolved again"
+
 // The newest verified compute policy and the remote-work gate (ATTEST's ComputePolicyGate, §5.4).
 type InferPolicySource interface {
 	// The newest verified policy while it is current; an error with none.
@@ -344,6 +347,9 @@ func (self *inferSourceChecker) read(ctx context.Context, remote bool) *inferChe
 		return facts
 	}
 	facts.policy, facts.policyErr = self.sources.Policy.PolicyCurrent()
+	if facts.policyErr != nil {
+		facts.policy = nil
+	}
 	facts.network, facts.networkErr = self.sources.ComputeBlock.ComputeNetworkModels(ctx)
 	return facts
 }
@@ -419,6 +425,12 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	if facts.policyErr != nil {
 		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "no compute policy is current: %s", facts.policyErr)
 	}
+	if facts.policy == nil {
+		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "no compute policy is current")
+	}
+	if call.Entry.policyChanged(facts.policy) {
+		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s", inferPolicyChangedMessage)
+	}
 	label, operation, uncovered := inferPolicyCovers(facts.policy, call.Entry)
 	if uncovered != "" {
 		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s, so the model is unusable", uncovered)
@@ -487,7 +499,9 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 	facts := self.read(ctx, true)
 	refusals := map[string]string{}
 	remoteReasons := []string{}
+	policyChanged := false
 	for _, entry := range catalog.Entries() {
+		policyChanged = policyChanged || entry.policyChanged(facts.policy)
 		if entry.Kind == InferCatalogKindSearch || entry.Unavailable != "" {
 			continue
 		}
@@ -510,7 +524,18 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 	if len(remoteReasons) == 1 {
 		remoteUnavailable = remoteReasons[0]
 	}
-	return catalog.Refuse(func(entry *InferCatalogEntry) string {
+	limited := catalog.Refuse(func(entry *InferCatalogEntry) string {
 		return refusals[inferCatalogEntryKey(entry)]
 	}, remoteUnavailable)
+	if !policyChanged {
+		return limited
+	}
+	return limited.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
+		if !entry.policyChanged(facts.policy) {
+			return entry
+		}
+		current := entry.clone()
+		current.HarnessMode = HarnessModeGuided
+		return current
+	})
 }

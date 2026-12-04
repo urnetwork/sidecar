@@ -3,13 +3,17 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The instant the tests' engy disclosure version 2 took effect.
@@ -594,4 +598,135 @@ func TestCheckCatalogListsRefusedModelsUnavailable(t *testing.T) {
 	if !strings.Contains(catalog.RemoteUnavailable(), "run marks") {
 		t.Errorf("why no remote model: %q", catalog.RemoteUnavailable())
 	}
+}
+
+// A router with one measured direct model and a policy switch at the next broker-catalog join.
+func testInferHarnessModeCheck(t *testing.T) (*testInferCheckWorld, *ComputePolicy, func(policy *ComputePolicy, err error)) {
+	t.Helper()
+	const pin = `"provider_model_id": "test/model-35b"`
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	policy, err := testAttestVerifyDocument(t, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+		world.policy.policy = policy
+		world.acks.acknowledge("inference:directtest", 2)
+	})
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
+		testInferCatalogAnswerModel("directtest", "test-model-35b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT, "none"),
+	}}
+	var afterJoin func()
+	remote, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
+		Ctx:     t.Context(),
+		Fetcher: &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}},
+		Policy: func() (*ComputePolicy, error) {
+			policy, err := world.policy.PolicyCurrent()
+			if afterJoin != nil {
+				afterJoin()
+				afterJoin = nil
+			}
+			return policy, err
+		},
+		Settings: world.settings,
+		Clock:    newTestEnvelopeClock(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.router.remoteCatalog = remote
+	return world, policy, func(policy *ComputePolicy, err error) {
+		afterJoin = func() {
+			world.policy.stateLock.Lock()
+			defer world.policy.stateLock.Unlock()
+			world.policy.policy, world.policy.policyErr = policy, err
+		}
+	}
+}
+
+// Admission accepts a separately verified copy of the same policy. A policy that repins the model during admission
+// requires another resolution before the path can receive the new pin and its own mode.
+func TestCheckHarnessModeRefusesPolicyTurnover(t *testing.T) {
+	world, measured, changeAfterJoin := testInferHarnessModeCheck(t)
+	request := testInferRequest("directtest-test-model-35b-high", "")
+	equivalent, err := testAttestVerifyDocument(t, measured.Document())
+	if err != nil || equivalent == measured {
+		t.Fatalf("could not reverify the same policy into a separate value: %v", err)
+	}
+	changeAfterJoin(equivalent, nil)
+	call, err := world.router.prepare(t.Context(), request)
+	if err != nil || call.Policy != equivalent || call.Entry.HarnessMode != HarnessModeLean ||
+		call.Entry.Remote.ProviderModelId != "test/model-35b" {
+		t.Fatalf("an equivalent verified policy did not preserve the lean model: %+v, %v", call, err)
+	}
+
+	document := bytes.Replace(testAttestPolicyVersion(t, 4), []byte(`"provider_model_id": "test/model-35b"`),
+		[]byte(`"provider_model_id": "test/repinned-model"`), 1)
+	repinned, err := testAttestVerifyDocument(t, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeAfterJoin(repinned, nil)
+	events, err := world.router.Infer(t.Context(), request)
+	refused := testInferErrorOf(t, err, InferErrorModelRefused)
+	if events != nil || refused.Reason != InferRefusedRulePolicy || refused.Message != inferPolicyChangedMessage || world.dispatched() != 0 {
+		t.Fatalf("admission dispatched across a policy change: %+v", refused)
+	}
+	if err := world.infer(t, request); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.direct.called()
+	if len(calls) != 1 || calls[0].Policy != repinned || calls[0].Entry.HarnessMode != HarnessModeGuided ||
+		calls[0].Entry.Remote.ProviderModelId != "test/repinned-model" {
+		t.Fatalf("the retried call did not use the new guided selection: %+v", calls)
+	}
+}
+
+// Losing the policy during the catalog check or SDK listing hides the remote measurement. Earlier catalogs retain
+// the modes they resolved, and the local model retains its mode from the release.
+func TestCheckCatalogHarnessModeDoesNotSurvivePolicyLoss(t *testing.T) {
+	world, measured, changeAfterJoin := testInferHarnessModeCheck(t)
+	world.router.manifest.Models[0].HarnessMode = HarnessModeLean
+	before, err := world.router.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeAfterJoin(nil, ErrComputePolicyNotCurrent)
+	after, err := world.router.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := testInferJoinedEntry(after.Entries(), "directtest", "test-model-35b"); entry == nil ||
+		entry.HarnessMode != HarnessModeGuided || entry.Unavailable == "" {
+		t.Fatalf("the catalog still uses a remote measurement after policy loss: %+v", entry)
+	}
+	if _, err := after.Resolve("directtest-test-model-35b-high", ""); !errors.Is(err, ErrInferModelUnavailable) {
+		t.Fatalf("the catalog still resolves a remote model after policy loss: %v", err)
+	}
+	if entry, err := before.Resolve("directtest-test-model-35b-high", ""); err != nil || entry.Entry.HarnessMode != HarnessModeLean {
+		t.Fatalf("an existing catalog snapshot changed: %+v, %v", entry, err)
+	}
+
+	checkProjection := func(catalog *InferCatalog, policy *ComputePolicy, mode HarnessMode, available bool) {
+		t.Helper()
+		data, err := json.Marshal(InferModelsListingOf(catalog, nil, policy, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var listed InferModelsListing
+		if err := json.Unmarshal(data, &listed); err != nil {
+			t.Fatal(err)
+		}
+		remote := slices.IndexFunc(listed.Entries, func(entry *InferModelsEntry) bool { return entry.Provider == "directtest" })
+		local := slices.IndexFunc(listed.Entries, func(entry *InferModelsEntry) bool { return entry.Name == "local-gemma-4-e2b-off" })
+		if remote < 0 || listed.Entries[remote].HarnessMode != mode || (listed.Entries[remote].Unavailable == "") != available {
+			t.Errorf("remote listing did not report mode %s and availability %t: %s", mode, available, data)
+		}
+		if local < 0 || listed.Entries[local].HarnessMode != HarnessModeLean || listed.Entries[local].Unavailable != "" {
+			t.Errorf("local listing lost its release mode: %s", data)
+		}
+	}
+	checkProjection(before, measured, HarnessModeLean, true)
+	checkProjection(before, nil, HarnessModeGuided, false)
+	checkProjection(after, nil, HarnessModeGuided, false)
 }
