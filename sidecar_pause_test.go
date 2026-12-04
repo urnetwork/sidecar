@@ -530,3 +530,24 @@ func TestSidecarForegroundGrantsAreIndependentAndDesktopIgnoresThem(t *testing.T
 		t.Fatalf("unknown grant kind: %v", err)
 	}
 }
+
+// A new core generation can be published before the old Mail attachment observes cancellation.
+func TestSidecarForegroundFillReadRequiresItsOriginalGeneration(t *testing.T) {
+	ctx := t.Context()
+	clock := newTestConfigClock()
+	core := &Sidecar{ctx: ctx, clock: clock, runningGenerationNumber: NewMonitorValue(int64(1))}
+	grant := &sidecarForegroundWindow{kind: SidecarWindowFill, until: clock.Now().Add(time.Second), ctx: ctx}
+	foreground := &sidecarForeground{core: core, windows: map[*sidecarForegroundWindow]struct{}{grant: {}}}
+	run := &mailComponentRun{ctx: ctx, env: &SidecarEnv{Identity: &SidecarIdentity{Generation: 1}}}
+	engine := &AclEngine{}
+	binding := &MailBinding{Evs: &EvsClient{}, Engine: engine}
+	follower := &SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), aclEngine: engine}
+	mail := &MailClient{sidecar: core, componentRun: run, binding: binding}
+	if err := mail.checkForegroundFillRead(ctx, foreground, grant, run, follower, binding); err != nil {
+		t.Fatalf("the live generation could not publish: %v", err)
+	}
+	core.runningGenerationNumber.Set(2)
+	if err := mail.checkForegroundFillRead(ctx, foreground, grant, run, follower, binding); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the former generation could publish under an open grant: %v", err)
+	}
+}

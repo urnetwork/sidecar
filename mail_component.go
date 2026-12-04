@@ -167,23 +167,24 @@ func (self *MailClient) Attach(env *SidecarEnv) error {
 	return nil
 }
 
-// Waits for this fill grant's generation and verified Mail read dependencies. The returned context cancels when
-// either ends. With no fill on a regular app or continuous host, it leaves the read's context alone.
-func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+// Waits for this fill grant's generation and verified Mail read dependencies. The context cancels when either
+// ends, and check must pass before publishing the result, including when a cancellation callback has yet to run.
+// A regular app read or continuous host with no fill uses its own context and a no-op check.
+func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.Context, context.CancelFunc, func() error, error) {
 	core := self.sidecar
-	if core == nil {
-		return ctx, func() {}, nil
+	var foreground *sidecarForeground
+	if core != nil {
+		foreground = core.foregroundOf()
 	}
-	foreground := core.foregroundOf()
 	if foreground == nil {
-		return ctx, func() {}, nil
+		return ctx, func() {}, func() error { return nil }, nil
 	}
 	grant := foreground.fillWindow()
 	if grant == nil {
 		if foreground.settings.InitiallyPaused && !foreground.allowsItem() {
-			return nil, nil, ErrMailUnbound
+			return nil, nil, nil, ErrMailUnbound
 		}
-		return ctx, func() {}, nil
+		return ctx, func() {}, func() error { return nil }, nil
 	}
 	readCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(grant.ctx, cancel)
@@ -202,16 +203,23 @@ func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.
 			if acl := follower.AclFollower(); acl != nil {
 				_, policyChanged = acl.GrantsChanged()
 			}
-			if run != nil && state == SidecarConfigFollowerStanding && self.bindForegroundFill(foreground, grant, run, follower) {
-				if readCtx.Err() != nil || grant.ctx.Err() != nil || run.ctx.Err() != nil {
-					break
+			if run != nil && state == SidecarConfigFollowerStanding {
+				if binding := self.bindForegroundFill(foreground, grant, run, follower); binding != nil {
+					stopRun := context.AfterFunc(run.ctx, cancel)
+					finish := func() {
+						stopRun()
+						stop()
+						cancel()
+					}
+					check := func() error {
+						return self.checkForegroundFillRead(readCtx, foreground, grant, run, follower, binding)
+					}
+					if err := check(); err != nil {
+						finish()
+						return nil, nil, nil, err
+					}
+					return readCtx, finish, check, nil
 				}
-				stopRun := context.AfterFunc(run.ctx, cancel)
-				return readCtx, func() {
-					stopRun()
-					stop()
-					cancel()
-				}, nil
 			}
 		}
 		select {
@@ -232,41 +240,71 @@ func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.
 	if err == nil {
 		err = context.DeadlineExceeded
 	}
-	return nil, nil, err
+	return nil, nil, nil, err
+}
+
+// Checks the same grant and Mail generation that admitted the read. A newer grant or binding cannot adopt it.
+func (self *MailClient) checkForegroundFillRead(ctx context.Context, foreground *sidecarForeground, grant *sidecarForegroundWindow, run *mailComponentRun, follower *SidecarConfigFollower, binding *MailBinding) error {
+	foreground.stateLock.Lock()
+	defer foreground.stateLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, valid := foreground.windows[grant]; !valid || foreground.stopping || grant.ctx.Err() != nil || !self.foregroundFillRunCurrentWithLock(run) {
+		return context.Canceled
+	}
+	standing, _ := follower.StandingPolicy()
+	if standing != binding.Engine || self.binding == nil || self.binding.Engine != binding.Engine || self.binding.Evs != binding.Evs {
+		return ErrMailUnbound
+	}
+	if !self.sidecar.clock.Now().Before(grant.until) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// The component's attachment and the core's running number both name this same live generation.
+func (self *MailClient) foregroundFillRunCurrentWithLock(run *mailComponentRun) bool {
+	return self.componentRun == run && run.ctx.Err() == nil && self.sidecar.runningGenerationNumber.Value() == run.env.Identity.Generation
 }
 
 // Installs only the read dependencies. A fill must not trigger a mail pass or register outbox reconciliation.
-func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant *sidecarForegroundWindow, run *mailComponentRun, follower *SidecarConfigFollower) bool {
+func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant *sidecarForegroundWindow, run *mailComponentRun, follower *SidecarConfigFollower) *MailBinding {
 	engine, _ := follower.StandingPolicy()
 	evs := self.sidecar.EvsClient()
 	if evs == nil || engine == nil || engine.State() == nil {
-		return false
+		return nil
 	}
 	foreground.stateLock.Lock()
 	defer foreground.stateLock.Unlock()
-	if _, valid := foreground.windows[grant]; !valid || !self.clock.Now().Before(grant.until) || !foreground.allowedWithLock() {
-		return false
+	if _, valid := foreground.windows[grant]; !valid || !self.sidecar.clock.Now().Before(grant.until) || !foreground.allowedWithLock() {
+		return nil
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.componentRun != run || run.ctx.Err() != nil || self.sidecar.runningGenerationNumber.Value() != run.env.Identity.Generation {
-		return false
+	if !self.foregroundFillRunCurrentWithLock(run) {
+		return nil
 	}
 	if standing, _ := follower.StandingPolicy(); standing != engine {
-		return false
+		return nil
 	}
 	var binding MailBinding
 	if self.binding != nil {
 		binding = *self.binding
 		if binding.Evs != nil && binding.Engine != nil {
-			return binding.Evs == evs && binding.Engine == engine
+			if binding.Evs == evs && binding.Engine == engine {
+				return self.binding
+			}
+			return nil
 		}
 	}
 	binding.Evs, binding.Engine = evs, engine
 	binding.Gkm, binding.FileStatement = evs.args.Gkm, evs.args.FileStatement
 	self.binding = &binding
 	run.fillBinding = &binding
-	return true
+	return &binding
 }
 
 // Ends the component for good: the running generation's parts, then what the client built.
