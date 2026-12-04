@@ -218,7 +218,9 @@ func readStorageCrashContents(disk *sidecartest.FakeFs) (map[string]string, erro
 		return nil, fmt.Errorf("open: %w", err)
 	}
 	for _, file := range disk.Files(storageTestDirectory + "/.tmp") {
-		return nil, fmt.Errorf("%s was not swept", file)
+		if file != storageTestDirectory+"/"+storageTestIntentLayout {
+			return nil, fmt.Errorf("%s was not swept", file)
+		}
 	}
 	cluster, err := backend.BlobStore().FirstCluster()
 	if err != nil {

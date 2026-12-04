@@ -119,7 +119,7 @@ func TestStorageBackendWritesTheGoldenStore(t *testing.T) {
 	for _, file := range disk.Files(storageTestDirectory) {
 		content, _ := disk.Content(file)
 		name := strings.TrimPrefix(file, storageTestDirectory+"/")
-		if name == "lock" {
+		if name == "lock" || name == storageTestIntentLayout {
 			continue
 		}
 		written[name] = string(content)

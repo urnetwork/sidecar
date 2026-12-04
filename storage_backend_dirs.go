@@ -51,6 +51,52 @@ type storageDirectories struct {
 	pathBusies map[string]chan struct{}
 }
 
+// Syncs the object and control directories on open when notes cannot establish what the previous process left pending.
+func (self *StorageBackend) syncDirectoryTree(directory string, parentCount int) error {
+	if err := self.root.SyncDirectory(directory); err != nil {
+		return err
+	}
+	syncChild := func(name string) error {
+		if directory != "." {
+			name = directory + "/" + name
+		}
+		return self.syncDirectoryTree(name, parentCount+1)
+	}
+	isStoreDirectory := func(entry StorageDirectoryEntry) bool {
+		if entry.Kind != StorageFileDirectory {
+			return false
+		}
+		_, valid := parseStoragePartName(entry.Name)
+		return valid
+	}
+	if parentCount < self.settings.RecoveryOpenDirectoryCount {
+		return self.readNames(directory, 1, false, func(entry StorageDirectoryEntry) error {
+			if isStoreDirectory(entry) {
+				return syncChild(entry.Name)
+			}
+			return nil
+		})
+	}
+	// At this depth, close the parent before descending. With the store still locked and unopened, names do not change
+	// between passes.
+	for after := ""; ; {
+		next := ""
+		err := self.readNames(directory, self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
+			if after < entry.Name && (next == "" || entry.Name < next) && isStoreDirectory(entry) {
+				next = entry.Name
+			}
+			return nil
+		})
+		if err != nil || next == "" {
+			return err
+		}
+		if err := syncChild(next); err != nil {
+			return err
+		}
+		after = next
+	}
+}
+
 // The directories of root, none of them known to be durable yet.
 func newStorageDirectories(root StorageRoot, durableMaxCount int, failed func(err error)) *storageDirectories {
 	return &storageDirectories{

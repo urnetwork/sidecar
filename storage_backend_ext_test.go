@@ -30,7 +30,10 @@ import (
 )
 
 // The store's directory in these tests.
-const storageTestDirectory = "network"
+const (
+	storageTestDirectory    = "network"
+	storageTestIntentLayout = ".tmp/intent-layout"
+)
 
 func openTestStorage(t *testing.T, storageFs sidecar.StorageFs, clock sidecar.Clock) *sidecar.StorageBackend {
 	t.Helper()
@@ -107,7 +110,7 @@ func storageTestFiles(disk *sidecartest.FakeFs) []string {
 	for _, file := range disk.Files(storageTestDirectory) {
 		file = strings.TrimPrefix(file, storageTestDirectory+"/")
 		switch {
-		case file == "format", file == "lock", file == ".tmp/commits":
+		case file == "format", file == "lock", file == ".tmp/commits", file == storageTestIntentLayout:
 		default:
 			files = append(files, file)
 		}
@@ -261,8 +264,13 @@ func TestStorageBackendRefusesSettingsItCannotRunBy(t *testing.T) {
 		"count":     func(settings *sidecar.StorageBackendSettings) { settings.CountPageCount = 0 },
 		"control":   func(settings *sidecar.StorageBackendSettings) { settings.ControlMaxByteCount = 0 },
 		"directory": func(settings *sidecar.StorageBackendSettings) { settings.DurableDirectoryCount = 0 },
+		"recovery":  func(settings *sidecar.StorageBackendSettings) { settings.RecoveryOpenDirectoryCount = -1 },
 		"slot":      func(settings *sidecar.StorageBackendSettings) { settings.IntentSlotByteCount = 3000 },
 		"key":       func(settings *sidecar.StorageBackendSettings) { settings.Format.KeyMaxByteCount = 2048 },
+		"metadata overflow": func(settings *sidecar.StorageBackendSettings) {
+			settings.Format.MetadataMaxByteCount = 65536
+		},
+		"metadata negative": func(settings *sidecar.StorageBackendSettings) { settings.Format.MetadataMaxByteCount = -1 },
 	} {
 		disk := sidecartest.NewFakeFs(nil, nil)
 		settings := sidecar.DefaultStorageBackendSettings()
@@ -1248,7 +1256,7 @@ func TestStorageBackendStreams(t *testing.T) {
 		t.Fatalf("after Close: %q", got)
 	}
 	for _, file := range disk.Files("network/.tmp") {
-		if file != "network/.tmp/commits" {
+		if file != "network/.tmp/commits" && file != storageTestDirectory+"/"+storageTestIntentLayout {
 			t.Errorf("left behind: %s", file)
 		}
 	}
@@ -1315,4 +1323,37 @@ func TestStorageBackendEndedContext(t *testing.T) {
 		t.Fatalf("a list: %v", err)
 	}
 	wantStorageTestObject(t, cluster, "head/a/b", "v1")
+}
+
+func TestStorageBackendCancelsOpenBodies(t *testing.T) {
+	cluster := storageTestCluster(t, openTestStorage(t, sidecartest.NewFakeFs(nil, nil), nil))
+	const key = "seg/a/b"
+	putStorageTestObject(t, cluster, key, "object bytes")
+	for name, get := range map[string]func(context.Context) (*sidecar.BlobObject, error){
+		"whole object": func(ctx context.Context) (*sidecar.BlobObject, error) {
+			return cluster.Get(ctx, key)
+		},
+		"range": func(ctx context.Context) (*sidecar.BlobObject, error) {
+			return cluster.GetRange(ctx, key, 1, 4)
+		},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		object, err := get(ctx)
+		if err != nil {
+			cancel()
+			t.Fatalf("%s: %v", name, err)
+		}
+		buffer := make([]byte, 1)
+		count, err := object.Body.Read(buffer)
+		cancel()
+		if count != 1 || err != nil {
+			object.Body.Close()
+			t.Fatalf("%s: first read returned %d, %v", name, count, err)
+		}
+		count, err = object.Body.Read(buffer)
+		object.Body.Close()
+		if count != 0 || !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: read after cancel returned %d, %v", name, count, err)
+		}
+	}
 }

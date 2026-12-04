@@ -32,6 +32,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -41,7 +42,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"slices"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -86,6 +87,9 @@ type StorageBackendSettings struct {
 	ControlMaxByteCount int
 	// How many directories are remembered as durable, 4,096, about 400 KiB. One forgotten costs a sync.
 	DurableDirectoryCount int
+	// How many parent directories recovery can keep open. Beyond that depth it closes each parent before descending
+	// and resumes by name. Zero uses that method at every level.
+	RecoveryOpenDirectoryCount int
 	// One slot of the notes of writes in progress, 4 KiB: more than any path, whose bytes are three times its key's at
 	// most.
 	IntentSlotByteCount int
@@ -97,23 +101,30 @@ type StorageBackendSettings struct {
 // A store's values on any device, a fresh value each call.
 func DefaultStorageBackendSettings() *StorageBackendSettings {
 	return &StorageBackendSettings{
-		Format:                DefaultStorageFormatSettings(),
-		RequestTimeout:        10 * time.Second,
-		StreamTimeout:         40 * time.Second,
-		CopyByteCount:         64 * 1024,
-		ListChunkCount:        256,
-		ListReadCount:         256,
-		CountPageCount:        256,
-		ControlMaxByteCount:   1024 * 1024,
-		DurableDirectoryCount: 4096,
-		IntentSlotByteCount:   4 * 1024,
+		Format:                     DefaultStorageFormatSettings(),
+		RequestTimeout:             10 * time.Second,
+		StreamTimeout:              40 * time.Second,
+		CopyByteCount:              64 * 1024,
+		ListChunkCount:             256,
+		ListReadCount:              256,
+		CountPageCount:             256,
+		ControlMaxByteCount:        1024 * 1024,
+		DurableDirectoryCount:      4096,
+		RecoveryOpenDirectoryCount: 64,
+		IntentSlotByteCount:        4 * 1024,
 	}
 }
 
-// Whether a store can run by the settings: every bound positive, and a note's slot long enough for any path.
+// Whether a store can run by the settings and a note's slot is long enough for any path.
 func (self *StorageBackendSettings) validate() error {
 	if self.Format == nil {
 		return errors.New("storage: settings with no format")
+	}
+	if self.Format.MetadataMaxByteCount < 0 || math.MaxUint16 < self.Format.MetadataMaxByteCount {
+		return fmt.Errorf("storage: a setting MetadataMaxByteCount of %d", self.Format.MetadataMaxByteCount)
+	}
+	if self.RecoveryOpenDirectoryCount < 0 {
+		return fmt.Errorf("storage: a setting RecoveryOpenDirectoryCount of %d", self.RecoveryOpenDirectoryCount)
 	}
 	for name, value := range map[string]int64{
 		"RequestTimeout":        int64(self.RequestTimeout),
@@ -231,23 +242,34 @@ func (self *StorageBackend) open() error {
 			return err
 		}
 	}
-	paths, err := self.intents.read()
-	if err != nil {
+	layout := self.intents.layout()
+	previous, err := self.readFile(storageIntentLayoutName, len(layout))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, ErrStorageDamaged) {
 		return err
 	}
-	// always the store's own directory: a disk that cannot sync a directory shows it here, before it is trusted with an
-	// object, and the last process may have been writing the format file or a control file
-	directories := []string{"."}
-	for _, path := range paths {
-		directories = append(directories, storagePathDirectory(path))
-	}
-	slices.Sort(directories)
-	for _, directory := range slices.Compact(directories) {
-		if err := self.syncStanding(directory); err != nil {
+	notesCoverStore := bytes.Equal(layout, previous)
+	if notesCoverStore {
+		// The store root may hold a pending format or control file change.
+		if err := self.root.SyncDirectory("."); err != nil {
+			return err
+		}
+		if err := self.intents.recover(func(path string) error {
+			return self.syncStanding(storagePathDirectory(path))
+		}); err != nil {
+			return err
+		}
+	} else if !isNew {
+		if err := self.syncDirectoryTree(".", 0); err != nil {
 			return err
 		}
 	}
-	return self.sweepTemp()
+	if err := self.sweepTemp(); err != nil {
+		return err
+	}
+	if !notesCoverStore {
+		return self.intents.recordLayout(layout)
+	}
+	return nil
 }
 
 // Syncs a directory, or the nearest that stands above it.
@@ -313,37 +335,42 @@ func (self *StorageBackend) writeFormat() error {
 // Whether the directory holds no file of a store's: the lock, .tmp/ and names no store writes aside.
 func (self *StorageBackend) holdsNothing() (bool, error) {
 	holdsNothing := true
-	err := self.readNames(".", func(entry StorageDirectoryEntry) {
+	err := self.readNames(".", self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
 		if _, ok := parseStoragePartName(entry.Name); ok && entry.Name != storageLockName {
 			holdsNothing = false
 		}
+		return nil
 	})
 	return holdsNothing, err
 }
 
-// Removes what the last process was writing. One that will not go is left for the next open.
+// Removes the previous journal and sweeps the last process's temporary files. The journal name must be available
+// before any new write can record its intent.
 func (self *StorageBackend) sweepTemp() error {
-	names := []string{}
-	if err := self.readNames(storageTempName, func(entry StorageDirectoryEntry) {
-		names = append(names, storageTempName+"/"+entry.Name)
-	}); err != nil {
+	if err := self.intents.remove(storageIntentsName); err != nil {
 		return err
 	}
-	for _, name := range names {
-		self.root.Remove(name)
-	}
-	return nil
+	return self.readNames(storageTempName, self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
+		name := storageTempName + "/" + entry.Name
+		if name != storageIntentLayoutName {
+			self.root.Remove(name)
+		}
+		return nil
+	})
 }
 
-// Every name a directory holds.
-func (self *StorageBackend) readNames(directory string, visit func(entry StorageDirectoryEntry)) error {
+// Visits the entries in a directory. A missing directory can be treated as empty only before its iteration begins.
+func (self *StorageBackend) readNames(directory string, readCount int, allowMissing bool, visit func(entry StorageDirectoryEntry) error) error {
 	opened, err := self.root.OpenDirectory(directory)
+	if allowMissing && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	defer opened.Close()
 	for {
-		entries, err := opened.Next(self.settings.ListReadCount)
+		entries, err := opened.Next(readCount)
 		if err == io.EOF {
 			return nil
 		}
@@ -351,7 +378,9 @@ func (self *StorageBackend) readNames(directory string, visit func(entry Storage
 			return err
 		}
 		for _, entry := range entries {
-			visit(entry)
+			if err := visit(entry); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -669,14 +698,12 @@ func (self *StorageBackend) MigrateControls(ctx context.Context) ([]string, erro
 	}
 	defer release()
 	names := []string{}
-	err = self.readNames(storageMigrateName, func(entry StorageDirectoryEntry) {
+	err = self.readNames(storageMigrateName, self.settings.ListReadCount, true, func(entry StorageDirectoryEntry) error {
 		if part, ok := parseStoragePartName(entry.Name); ok && entry.Kind == StorageFileRegular {
 			names = append(names, storageMigratePrefix+part)
 		}
+		return nil
 	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return names, nil
-	}
 	return names, err
 }
 

@@ -22,7 +22,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -284,13 +283,13 @@ func (self *StorageBackend) walkSet(directoryKey string, namePrefix string, afte
 		return nil, true, nil
 	}
 	isLastSet = true
-	err = self.readNames(path, func(entry StorageDirectoryEntry) {
+	err = self.readNames(path, self.settings.ListReadCount, true, func(entry StorageDirectoryEntry) error {
 		part, ok := parseStoragePartName(entry.Name)
 		if !ok || !strings.HasPrefix(part, namePrefix) {
-			return
+			return nil
 		}
 		if directoryKey == "" && slices.Contains(storageOwnNames, part) {
-			return
+			return nil
 		}
 		name := &storageWalkName{order: part, kind: entry.Kind}
 		if entry.Kind == StorageFileDirectory {
@@ -299,14 +298,14 @@ func (self *StorageBackend) walkSet(directoryKey string, namePrefix string, afte
 		key := directoryKey + name.order
 		// a directory before after may still hold keys past it, where after is under it
 		if name.order <= last || key <= after && !(entry.Kind == StorageFileDirectory && strings.HasPrefix(after, key)) {
-			return
+			return nil
 		}
 		index, _ := slices.BinarySearchFunc(names, name, func(a *storageWalkName, b *storageWalkName) int {
 			return strings.Compare(a.order, b.order)
 		})
 		if index == self.settings.ListChunkCount {
 			isLastSet = false
-			return
+			return nil
 		}
 		names = slices.Insert(names, index, name)
 		if self.settings.ListChunkCount < len(names) {
@@ -314,11 +313,8 @@ func (self *StorageBackend) walkSet(directoryKey string, namePrefix string, afte
 			names = names[:len(names)-1]
 			isLastSet = false
 		}
+		return nil
 	})
-	if errors.Is(err, fs.ErrNotExist) {
-		// removed once its last file went
-		return nil, true, nil
-	}
 	if err != nil {
 		return nil, false, err
 	}

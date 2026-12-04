@@ -6,8 +6,10 @@
 // the new name, but it is not durable yet. Without notes, the next process would serve it, a device would remember that
 // version, and a power cut a moment later would bring the old one back.
 //
-// So each write and delete first notes its path in .tmp/commits, which a kill leaves behind. When a store opens, it syncs
-// the directory of each noted path before it serves anything.
+// Each write and delete first notes its path in .tmp/commits, which a kill leaves behind. A store can use those notes
+// for recovery when .tmp/intent-layout confirms the slot size and that every pending namespace change has a note.
+// A delete whose note fails because the disk is full removes that file before unlinking. On restart, a missing or
+// mismatched layout triggers a sync of the full directory tree before any request can observe its state.
 //
 // A note is one write into a slot of that file, and it is never synced. A power cut may lose it, and that is fine: after a
 // power cut, everything on the disk is durable. A slot keeps its last note until it is used again, which only costs the
@@ -26,8 +28,12 @@ import (
 	"sync"
 )
 
-// The notes' file.
-const storageIntentsName = storageTempName + "/commits"
+// The notes and the layout of their slots.
+const (
+	storageIntentsName      = storageTempName + "/commits"
+	storageIntentLayoutName = storageTempName + "/intent-layout"
+	storageIntentLayoutTag  = "UR store 1 intent layout"
+)
 
 // A slot's path length and the first bytes of its path's SHA-256.
 const (
@@ -55,6 +61,43 @@ type storageIntents struct {
 // No note yet, and no file for them.
 func newStorageIntents(root StorageRoot, slotByteCount int) *storageIntents {
 	return &storageIntents{root: root, slotByteCount: slotByteCount}
+}
+
+// The current intent format and slot size.
+func (self *storageIntents) layout() []byte {
+	return binary.BigEndian.AppendUint64([]byte(storageIntentLayoutTag), uint64(self.slotByteCount))
+}
+
+// Marks the notes as usable after the directory tree is durable. A full disk may leave coverage disabled.
+func (self *storageIntents) recordLayout(layout []byte) error {
+	if err := self.remove(storageIntentLayoutName); err != nil {
+		return err
+	}
+	file, err := self.root.CreateFile(storageIntentLayoutName)
+	if errors.Is(err, ErrStorageDiskFull) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteAt(layout, 0)
+	err = errors.Join(err, file.Close())
+	if errors.Is(err, ErrStorageDiskFull) {
+		return self.remove(storageIntentLayoutName)
+	}
+	return err
+}
+
+// Removes the journal or the layout. Verify absence if the remove's answer was lost.
+func (self *storageIntents) remove(name string) error {
+	err := self.root.Remove(name)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if _, statErr := self.root.Lstat(name); errors.Is(statErr, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // Notes path in a slot, held until end.
@@ -123,29 +166,29 @@ func (self *storageIntents) end(slot int) {
 	self.freeSlots = append(self.freeSlots, slot)
 }
 
-// The paths the last process noted, its slots' newest notes alone. A slot it died writing names a commit it had not
-// begun, and is passed by.
-func (self *storageIntents) read() ([]string, error) {
+// Visits the last process's notes one slot at a time. A slot it died writing names a commit it had not begun.
+func (self *storageIntents) recover(visit func(path string) error) error {
 	file, err := self.root.OpenFile(storageIntentsName)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer file.Close()
-	paths := []string{}
 	record := make([]byte, self.slotByteCount)
 	for slot := 0; ; slot += 1 {
 		count, err := file.ReadAt(record, int64(slot)*int64(self.slotByteCount))
 		if err != nil && err != io.EOF {
-			return nil, err
+			return err
 		}
 		if path, ok := parseStorageIntent(record[:count]); ok {
-			paths = append(paths, path)
+			if err := visit(path); err != nil {
+				return err
+			}
 		}
 		if err == io.EOF {
-			return paths, nil
+			return nil
 		}
 	}
 }

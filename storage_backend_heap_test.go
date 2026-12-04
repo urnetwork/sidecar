@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -164,6 +165,10 @@ func (self *storageHeapNamesFs) OpenFile(name string) (StorageFile, error) {
 	if name == storageFormatName {
 		return &storageHeapFile{content: []byte(storageFormatContent(storageFormatVersion))}, nil
 	}
+	if name == storageIntentLayoutName {
+		intents := newStorageIntents(self, DefaultStorageBackendSettings().IntentSlotByteCount)
+		return &storageHeapFile{content: intents.layout()}, nil
+	}
 	if !strings.HasPrefix(name, storageHeapPrefix) {
 		return nil, fs.ErrNotExist
 	}
@@ -295,4 +300,83 @@ func TestStorageBackendListsWithinTheWorkingSet(t *testing.T) {
 		runtime.KeepAlive(objects)
 	})
 	checkStorageHeapGrowth(t, caseName, growth)
+}
+
+// A store with stale temporaries and pending intent slots generated as recovery reads them.
+type storageHeapRecoveryFs struct {
+	storageHeapNamesFs
+	intentSyncCount int
+	tempRemoveCount int
+}
+
+func (self *storageHeapRecoveryFs) OpenStorageRoot(directory string) (StorageRoot, error) {
+	return self, nil
+}
+
+func (self *storageHeapRecoveryFs) OpenFile(name string) (StorageFile, error) {
+	if name == storageIntentsName {
+		return &storageHeapIntentRecords{slotByteCount: DefaultStorageBackendSettings().IntentSlotByteCount}, nil
+	}
+	return self.storageHeapNamesFs.OpenFile(name)
+}
+
+func (self *storageHeapRecoveryFs) OpenDirectory(name string) (StorageDirectory, error) {
+	if name == storageTempName {
+		return &storageHeapNames{}, nil
+	}
+	return self.storageHeapNamesFs.OpenDirectory(name)
+}
+
+func (self *storageHeapRecoveryFs) SyncDirectory(name string) error {
+	if strings.HasPrefix(name, storageHeapPrefix) {
+		self.intentSyncCount += 1
+	}
+	return nil
+}
+
+func (self *storageHeapRecoveryFs) Remove(name string) error {
+	if name != storageIntentsName && strings.HasPrefix(name, storageTempName+"/") {
+		self.tempRemoveCount += 1
+	}
+	return nil
+}
+
+// One intent read at a time, each naming a distinct directory.
+type storageHeapIntentRecords struct {
+	storageHeapFile
+	slotByteCount int
+}
+
+func (self *storageHeapIntentRecords) ReadAt(record []byte, offset int64) (int, error) {
+	slot := int(offset / int64(self.slotByteCount))
+	if slot >= storageHeapNameCount {
+		return 0, io.EOF
+	}
+	name := storageHeapPrefix + storageHeapName(slot) + "/object"
+	sum := sha256.Sum256([]byte(name))
+	binary.BigEndian.PutUint16(record, uint16(len(name)))
+	copy(record[storageIntentLengthByteCount:], sum[:storageIntentCheckByteCount])
+	copy(record[storageIntentLengthByteCount+storageIntentCheckByteCount:], name)
+	return len(record), nil
+}
+
+func TestStorageBackendRecoversWithinTheWorkingSet(t *testing.T) {
+	if evsHeapProbeInChild(t) {
+		return
+	}
+	disk := &storageHeapRecoveryFs{}
+	growth := evsHeapGrowthWhile(t, func() {
+		backend, err := OpenStorageBackend(disk, "network", nil, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := backend.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if disk.intentSyncCount != storageHeapNameCount || disk.tempRemoveCount != storageHeapNameCount {
+		t.Fatalf("recovery synced %d intents and removed %d temps, want %d each", disk.intentSyncCount, disk.tempRemoveCount, storageHeapNameCount)
+	}
+	checkStorageHeapGrowth(t, "recovery", growth)
 }

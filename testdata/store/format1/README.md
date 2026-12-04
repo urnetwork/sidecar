@@ -17,6 +17,9 @@ What it holds:
 
 The layout of a file is at the top of `storage_format.go`. All ids and bytes here are made up.
 
+The backend keeps its live process lock and recovery files beside the stored data. The golden comparison ignores
+`lock` and `.tmp/intent-layout`, which the backend creates when it opens the store.
+
 Until store format 1 freezes, at M2's exit, `SIDECAR_REGENERATE_STORE_GOLDEN=1` rewrites `network/`:
 
     SIDECAR_REGENERATE_STORE_GOLDEN=1 go test -run '^TestStorageBackendWritesTheGoldenStore$' .

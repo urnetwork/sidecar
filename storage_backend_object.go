@@ -413,11 +413,16 @@ func (self *StorageBackend) removeFile(key string, path string, deadline time.Ti
 	err = func() error {
 		release := self.directories.keep(path)
 		defer release()
-		// a full disk must still let go of what it holds: there a delete goes on with no note
+		// A full disk can still reclaim space. Make the next open sync the tree before removing without a note.
 		slot, err := self.intents.begin(path)
 		isNoted := err == nil
-		if err != nil && !errors.Is(err, ErrStorageDiskFull) {
-			return err
+		if !isNoted {
+			if !errors.Is(err, ErrStorageDiskFull) {
+				return err
+			}
+			if discardErr := self.intents.remove(storageIntentLayoutName); discardErr != nil {
+				return errors.Join(err, discardErr)
+			}
 		}
 		barrierKey := StorageBarrierKey(key, self.settings.Format)
 		testHookBarrier("storage.backend.delete.before", barrierKey)
@@ -639,6 +644,7 @@ func (self *StorageBackend) get(ctx context.Context, key string, span func(heade
 			return err
 		}
 		body := &storageBody{
+			ctx:       ctx,
 			file:      object.file,
 			offset:    object.headerByteCount + offset,
 			remaining: byteCount,
@@ -658,6 +664,7 @@ func (self *StorageBackend) get(ctx context.Context, key string, span func(heade
 
 // An open object's bytes. Its reader's alone.
 type storageBody struct {
+	ctx       context.Context
 	file      StorageFile
 	offset    int64
 	remaining int64
@@ -668,6 +675,9 @@ type storageBody struct {
 
 // Reads on, a whole object's end only once its bytes are the ones stored.
 func (self *storageBody) Read(p []byte) (int, error) {
+	if err := self.ctx.Err(); err != nil {
+		return 0, err
+	}
 	if self.remaining == 0 {
 		if self.bodyHash != nil && !bytes.Equal(self.bodyHash.Sum(nil), self.bodySha256[:]) {
 			return 0, fmt.Errorf("%w: an object's bytes", ErrStorageDamaged)
@@ -678,6 +688,9 @@ func (self *storageBody) Read(p []byte) (int, error) {
 		return 0, nil
 	}
 	count, err := self.file.ReadAt(p[:min(int64(len(p)), self.remaining)], self.offset)
+	if ctxErr := self.ctx.Err(); ctxErr != nil {
+		return 0, ctxErr
+	}
 	if self.bodyHash != nil {
 		self.bodyHash.Write(p[:count])
 	}
