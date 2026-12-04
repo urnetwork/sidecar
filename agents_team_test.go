@@ -250,6 +250,19 @@ func TestTaintedTeamBroadcastRequiresKind24(t *testing.T) {
 	if err != nil || world.writeCount != writes+1 || answer.Data.(*AgentSendToolResult).Id != AgentMessageIdForEffect(gate.effectKey).String() {
 		t.Fatalf("approved broadcast: %+v, %v, %d writes", answer, err, world.writeCount-writes)
 	}
+	sent := answer.Data.(*AgentSendToolResult)
+	world.clock.Set(world.now().Add(time.Minute))
+	answer, err = tools.Broadcast(world.ctx, caller, args)
+	if err != nil || world.writeCount != writes+1 || !answer.Data.(*AgentSendToolResult).Duplicate || answer.Data.(*AgentSendToolResult).Thread != sent.Thread {
+		t.Fatalf("the same kind-24 effect wrote another Team thread: %+v, %v", answer, err)
+	}
+	lookup := AgentMessageEffectLookup(func() (*AgentsClient, error) { return env.a, nil })
+	outcome, err := lookup(world.ctx, gate.presented[0], gate.effectKey)
+	thread, parseErr := ParseAgentThreadId(sent.Thread)
+	if err != nil || parseErr != nil || outcome.State != ApprovalOutcomeDone ||
+		string(outcome.EffectRef) != AgentMessagePath(thread, AgentMessageIdForEffect(gate.effectKey)) {
+		t.Fatalf("the Team kind-24 lookup: %+v, %v", outcome, errors.Join(err, parseErr))
+	}
 }
 
 func TestTeamFindAddsAnnouncedRuns(t *testing.T) {
@@ -502,5 +515,91 @@ func TestTeamFindKeepsFencedLabelsAndCountsOpaqueMatches(t *testing.T) {
 	if len(found.Team.Matches) != 1 || found.Team.Matches[0].Name != "[fenced] "+label ||
 		!strings.Contains(answer.Text, "[fenced] "+label) || !answer.Untrusted || labelsFenced != 1 || session.taintCount() != 1 {
 		t.Fatalf("included Team label: %+v, %s", found, answer.Text)
+	}
+}
+
+func TestTeamBroadcastRetriesKeepTheOriginalMessage(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	team := &testAgentsTeamInbox{world: world, team: true}
+	team.bind(env.a, world.laptop)
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.a, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := testConfigId("Team broadcast run")
+	caller := (&testAgentsCaller{}).caller("alice")
+	caller.RunId, caller.ToolCallId = run, "broadcast fixture"
+	args := &AgentBroadcastToolArgs{Scope: AgentFindScopeTeam, Body: "repeat the identical broadcast"}
+	first, err := tools.Broadcast(world.ctx, caller, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := first.Data.(*AgentSendToolResult)
+	world.clock.Set(world.now().Add(time.Minute))
+	second, err := tools.Broadcast(world.ctx, caller, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retried := second.Data.(*AgentSendToolResult)
+	if !retried.Duplicate || retried.Id != sent.Id || retried.Thread != sent.Thread {
+		t.Fatalf("retry opened another Team message: %+v, original %+v", retried, sent)
+	}
+	thread, err := ParseAgentThreadId(sent.Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRepo := testConfigId("another Team inbox")
+	messageId := AgentMessageIdForCall(run, caller.ToolCallId)
+	if thread != agentsTeamOpeningThread(world.teamInbox, messageId) || thread == agentsTeamOpeningThread(otherRepo, messageId) {
+		t.Fatal("the Team thread was not bound to its repo and call")
+	}
+	args.Body = "a changed call using the same key"
+	if _, err := tools.Broadcast(world.ctx, caller, args); !errors.Is(err, ErrAgentMessageIdTaken) {
+		t.Fatalf("a different call reused the Team message id: %v", err)
+	}
+	threads, err := env.a.Threads(world.ctx, world.teamInbox)
+	if err != nil || !slices.Equal(threads, []AgentThreadId{thread}) {
+		t.Fatalf("Team threads after both retries: %v, %v", threads, err)
+	}
+}
+
+func TestTeamInboxGraphUsesVerifiedPersonAndLocalCardIdentity(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	team := &testAgentsTeamInbox{world: world, team: true}
+	team.bind(env.a, world.laptop)
+	team.bind(env.b, world.otherDevice)
+	person, err := env.a.SendAsPerson(world.ctx, &AgentPersonSendArgs{Broadcast: true, Scope: AgentFindScopeTeam, Body: "person's fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.b.Register(world.ctx, &AgentRegisterArgs{Name: "alice", Harness: "ur-harness 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	otherTools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.b, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := otherTools.Broadcast(world.ctx, (&testAgentsCaller{}).caller("alice"), &AgentBroadcastToolArgs{
+		Scope: AgentFindScopeTeam, Body: "different member with the same agent name",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := env.a.PersonInbox(world.ctx, &AgentPersonInboxArgs{Thread: person.Thread})
+	if err != nil || len(inbox.Threads) != 1 || len(inbox.Threads[0].Messages) != 1 {
+		t.Fatalf("person's Team message: %+v, %v", inbox, err)
+	}
+	message := inbox.Threads[0].Messages[0]
+	if message.From != "person" || !message.FromVerified || !message.Taints {
+		t.Fatalf("person's Team attribution or trust: %+v", message)
+	}
+	graph, err := env.a.Graph(world.ctx, nil)
+	if err != nil || len(graph.Edges) != 1 {
+		t.Fatalf("graph confused the names across members: %+v, %v", graph, err)
+	}
+	edge := graph.Edges[0]
+	if edge.From != string(AgentNameMe) || edge.To != "*" || edge.Trusted || edge.Thread != person.Thread || graph.Unverified != 0 {
+		t.Fatalf("the person's Team conversation: %+v, unverified %d", edge, graph.Unverified)
 	}
 }

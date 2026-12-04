@@ -1229,7 +1229,7 @@ func agentInboxMessageOf(read *AgentMessageRead) *AgentInboxMessage {
 		Taints: trust.Taints(),
 	}
 	switch {
-	case trust.Class == AgentMessageTrustPerson:
+	case read.isOwnPerson():
 		out.From = "person"
 	case trust.Class == AgentMessageTrustSupport:
 		out.From = AgentMessageSupportFrom + " support"

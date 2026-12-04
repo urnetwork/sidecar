@@ -94,6 +94,8 @@ type DirectoryRepoAnnounceArgs struct {
 	Private bool
 	// A person confirmed the act on /dev/tty or in an app's UI (§5.8): the entry's source is approver, else observed.
 	Confirmed bool
+	// An automatic placement or resume keeps the person's existing private Team inbox marker.
+	preserveTeamPrivacy bool
 }
 
 // What one repo item write appended.
@@ -265,10 +267,11 @@ func (self *DirectoryClient) AnnounceNewRepo(ctx context.Context, created *EvsRe
 		return nil, nil
 	}
 	args := &DirectoryRepoAnnounceArgs{
-		RepoId:      created.RepoId,
-		DisplayName: created.DisplayName,
-		Private:     created.Private,
-		Confirmed:   created.Confirmed,
+		RepoId:              created.RepoId,
+		DisplayName:         created.DisplayName,
+		Private:             created.Private,
+		Confirmed:           created.Confirmed,
+		preserveTeamPrivacy: true,
 	}
 	if created.GroupInbox {
 		// a group's members are mailcfg's: requests closed and no roles, which a RepoGrant would widen
@@ -303,7 +306,8 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 		return nil, err
 	}
 	if repo.TeamInbox && !args.Private {
-		if held, ok := self.RepoItem(repo.RepoId); ok && teamInboxAnnouncementMatches(repo, held.Announcement) {
+		if held, ok := self.RepoItem(repo.RepoId); ok && (teamInboxAnnouncementMatches(repo, held.Announcement) ||
+			(args.preserveTeamPrivacy && held.Announcement.GetWhere().GetPrivate())) {
 			return &DirectoryRepoWrite{Item: held.Announcement}, nil
 		}
 	}

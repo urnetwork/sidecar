@@ -133,4 +133,15 @@ func TestDirectoryTeamInboxRefusesRequestsBeforeAndAfterRepair(t *testing.T) {
 	if writes, err := env.approver.client.MaintainRepos(t.Context()); err != nil || len(writes) != 0 {
 		t.Fatalf("maintenance rewrote a deliberate private marker: %+v, %v", writes, err)
 	}
+	resumed, err := env.approver.client.AnnounceNewRepo(t.Context(), &sidecar.EvsRepoCreated{
+		RepoId: team, Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: "agents-team",
+	})
+	if err != nil || resumed == nil || !resumed.Item.GetWhere().GetPrivate() || resumed.Entry != nil {
+		t.Fatalf("automatic resume republished a private marker: %+v, %v", resumed, err)
+	}
+	published, err := env.approver.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: team, Confirmed: true})
+	if err != nil || published == nil || published.Item.GetWhere().GetPrivate() ||
+		published.Item.GetWhat().GetRequests() != uint32(sidecar.DirectoryRequestsClosed) {
+		t.Fatalf("the person's explicit publication: %+v, %v", published, err)
+	}
 }

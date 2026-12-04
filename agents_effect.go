@@ -255,6 +255,7 @@ func (self *AgentTaintedSend) Run(ctx context.Context, effectKey []byte) ([]byte
 	id := AgentMessageIdForEffect(effectKey)
 	prepared := self.prepared
 	prepared.message.Effect = bytes.Clone(effectKey)
+	prepared.bindId(id)
 	if err := self.client.effectRecordPut(id, prepared); err != nil {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}

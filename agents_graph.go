@@ -297,8 +297,15 @@ func (self *AgentsClient) graphConversations(ctx context.Context, place *agentsP
 			for _, message := range thread.Messages {
 				from := ""
 				trust := message.Trust
+				address := message.Message.To
+				team := repoId == place.teamInboxId
+				if team && trust.FromVerified && trust.Sender.MemberId != place.memberId {
+					// The graph's named nodes are only this member's cards.
+					involved = involved || (address != nil && address.MemberId == place.memberId && address.Name == chosen)
+					continue
+				}
 				switch {
-				case trust.Class == AgentMessageTrustPerson:
+				case message.isOwnPerson():
 					from = string(person)
 				case trust.Class == AgentMessageTrustSupport:
 					continue
@@ -309,8 +316,12 @@ func (self *AgentsClient) graphConversations(ctx context.Context, place *agentsP
 					continue
 				}
 				to := agentMessageToAll
-				if message.Message.To != nil {
-					to = string(message.Message.To.Name)
+				if address != nil {
+					if team && address.MemberId != place.memberId {
+						involved = involved || from == string(chosen)
+						continue
+					}
+					to = string(address.Name)
 				}
 				involved = involved || from == string(chosen) || to == string(chosen)
 				if !drawn[from] || (to != agentMessageToAll && !drawn[to]) {

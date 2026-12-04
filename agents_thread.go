@@ -244,10 +244,11 @@ func (self *AgentsClient) sendKind(ctx context.Context, args *AgentSendArgs, all
 // A send composed but for its id, which a kind-24 send takes from its use's effect key once the gate reserves it:
 // the message, its push's agent and taint, and where it lands.
 type agentPreparedSend struct {
-	place   *agentsPlace
-	message *AgentMessage
-	agentId *Id
-	tainted bool
+	place       *agentsPlace
+	message     *AgentMessage
+	agentId     *Id
+	tainted     bool
+	teamOpening bool
 	// Written create-only into repoId; across members also deposited, first, into depositRepoId, repoId then being
 	// the sender's own agent repo, which holds its copy.
 	repoId        Id
@@ -257,6 +258,14 @@ type agentPreparedSend struct {
 }
 
 // Whether the prepared message goes to another member's agent by deposit.
+// Sets the message id and, for a new Team broadcast, the thread directory it opens.
+func (self *agentPreparedSend) bindId(id AgentMessageId) {
+	self.message.Id = id
+	if self.teamOpening {
+		self.message.Thread = agentsTeamOpeningThread(self.repoId, id)
+	}
+}
+
 func (self *agentPreparedSend) crossMember() bool {
 	return self.depositRepoId != (Id{})
 }
@@ -292,7 +301,7 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 		ReplyTo: args.ReplyTo, Effect: args.EffectKey, Created: self.clock.Now(), Seq: 1}
 	prepared := &agentPreparedSend{place: place, message: message, agentId: agentId, tainted: tainted, repoId: place.agentsRepoId}
 	if args.teamInboxId != (Id{}) {
-		prepared.repoId = args.teamInboxId
+		prepared.repoId, prepared.teamOpening = args.teamInboxId, true
 		if args.Person {
 			// An outside agent can answer a person by the person's verified me address in the same thread.
 			if name, repoId := self.personRepo(ctx, place); repoId != (Id{}) {
@@ -364,8 +373,11 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 			return nil, fmt.Errorf("%w: %s is not in the sender's own repo", ErrAgentThreadAbsent, args.Thread)
 		}
 		message.Thread, message.Seq, prepared.repoId = args.Thread, thread.HighestSeq+1, args.ThreadRepoId
-	} else if message.Thread, err = NewAgentThreadId(); err != nil {
-		return nil, err
+	} else if args.teamInboxId == (Id{}) {
+		message.Thread, err = NewAgentThreadId()
+		if err != nil {
+			return nil, err
+		}
 	}
 	return prepared, nil
 }
@@ -373,8 +385,8 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 // Lands a prepared send under id (see the file header): kept in the outbox, then deposited where it crosses members,
 // then written, create-only.
 func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPreparedSend, id AgentMessageId) (*AgentSendResult, error) {
+	prepared.bindId(id)
 	message := prepared.message
-	message.Id = id
 	data, err := EncodeAgentMessage(message, self.settings)
 	if err != nil {
 		return nil, err
@@ -474,7 +486,7 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			authority, err := self.args.Authority()
 			own = err == nil && authority.UntaggedConsented(first.version.SignerSidecarId, message.From.MemberId)
 		}
-		if (own && bytes.Equal(first.data, data)) || self.sameSupportNotice(first, message) {
+		if (own && (bytes.Equal(first.data, data) || self.sameTeamOpening(repoId, first, message, agentId, tainted))) || self.sameSupportNotice(first, message) {
 			return true, nil
 		}
 		self.alarmReason(repoId, first.version, SidecarRecordAlarmIdReuse)

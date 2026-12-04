@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -187,6 +188,45 @@ func (self *AgentsClient) teamBroadcastInbox(ctx context.Context, tainted bool) 
 		return Id{}, ErrAgentsTeamInboxAbsent
 	}
 	return place.teamInboxId, nil
+}
+
+// A new Team thread's directory is bound to its inbox repo and first message. The existing message id already
+// binds a Harness retry to its call or kind 24 retry to its effect key.
+func agentsTeamOpeningThread(repoId Id, messageId AgentMessageId) AgentThreadId {
+	const domain = "urnetwork-sidecar-v1/agents-team-thread"
+	return AgentThreadId(agentMessageDerived(domain, repoId[:], messageId[:]))
+}
+
+// When a Team opening is composed again from the same call or effect, retain the first write's timestamp only after
+// its exact remaining message fields and verified agent provenance agree with this send.
+func (self *AgentsClient) sameTeamOpening(repoId Id, first *agentMessageFirst, message *AgentMessage, agentId *Id, tainted bool) bool {
+	if message.Kind != AgentMessageKindMessage || message.Seq != 1 || !message.ToAll() || message.Thread != agentsTeamOpeningThread(repoId, message.Id) || agentId == nil {
+		return false
+	}
+	provenance := first.provenance
+	if provenance == nil || provenance.Refused || provenance.Imported || provenance.State != EvsProvenanceVerified ||
+		provenance.AgentId == nil || *provenance.AgentId != *agentId || provenance.Tainted != tainted {
+		return false
+	}
+	authority, err := self.args.Authority()
+	if err != nil {
+		return false
+	}
+	if teamInboxId, present := authority.TeamInbox(); !present || repoId != teamInboxId {
+		return false
+	}
+	standing, err := ParseAgentMessage(first.data, self.settings)
+	if err != nil {
+		return false
+	}
+	candidate := *message
+	candidate.Created = standing.Created
+	expected, err := EncodeAgentMessage(&candidate, self.settings)
+	if err != nil || !bytes.Equal(expected, first.data) {
+		return false
+	}
+	message.Created = candidate.Created
+	return true
 }
 
 // Emits a typed support event without repository ids or message or search content.
