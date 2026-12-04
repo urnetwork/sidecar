@@ -942,6 +942,35 @@ func TestDropJobGatesStartNothing(t *testing.T) {
 	check("no resolve", DropWaitParts)
 }
 
+func TestDropJobSegmentClusterBusy(t *testing.T) {
+	fixture := newDropJobFixture(t)
+	world := fixture.world
+	segmentCluster, err := world.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := false
+	checked := 0
+	fixture.job.deps.SegmentClusterBusy = func(ctx context.Context, clusterId string) bool {
+		checked += 1
+		if clusterId != segmentCluster.ClusterId() {
+			t.Errorf("checked cluster %q, want %q", clusterId, segmentCluster.ClusterId())
+		}
+		return busy
+	}
+	fixture.job.host.Redis = nil
+	if _, wait, err := fixture.job.gate(world.ctx, world.cluster, segmentCluster, world.repoId); wait != "" || err != nil {
+		t.Fatalf("idle local cluster: %q, %v", wait, err)
+	}
+	busy = true
+	if _, wait, err := fixture.job.gate(world.ctx, world.cluster, segmentCluster, world.repoId); wait != DropWaitHdd || err != nil {
+		t.Fatalf("busy local cluster: %q, %v", wait, err)
+	}
+	if checked != 2 {
+		t.Fatalf("the cluster was checked %d times", checked)
+	}
+}
+
 // A job covers the startable drops past their cite bound and leaves a now drop short of its own for the next job.
 func TestDropJobLeavesADropShortOfItsBoundForTheNextJob(t *testing.T) {
 	fixture := newDropJobFixture(t)
