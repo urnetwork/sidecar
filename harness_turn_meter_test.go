@@ -260,9 +260,27 @@ func TestHarnessTurnMeterKeepsWorkReceiptAndErrorResults(t *testing.T) {
 	if err := agent.Prompt(t.Context(), "work", nil); err != nil {
 		t.Fatal(err)
 	}
-	log.until(t, HarnessEventAgentSettled)
+	events := log.until(t, HarnessEventAgentSettled)
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	var failedResult *HarnessPiMessage
+	failedUsage := false
+	for _, event := range events {
+		if event.Type == HarnessEventMessageEnd {
+			if message := event.Message(); message != nil && message.ToolCallId() == "missing" {
+				failedResult = message
+			}
+		}
+		if meter := event.TurnMeter(); meter != nil && meter.Turn == 2 {
+			if failedResult == nil || !failedResult.IsError() || !reflect.DeepEqual(failedResult.TurnMeter(), meter) {
+				t.Fatalf("the failed result's canonical usage was delivered out of order: %+v", meter)
+			}
+			failedUsage = true
+		}
+	}
+	if !failedUsage {
+		t.Fatal("the failed tool turn did not publish its meter")
 	}
 	work := agent.Run().workUpdate(world.clock.Now(), world.harness.workSettings())
 	if work == nil || work.Work == nil || work.Work.Goal != "Check receipts" || work.Revision != 1 {

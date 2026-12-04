@@ -405,11 +405,11 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	return settled
 }
 
-func (self *harnessAgent) emitResponseUsage(message *HarnessPiMessage, response *harnessResponseUsage, meter *HarnessTurnMeter) {
+func (self *harnessAgent) emitResponseUsage(model string, response *harnessResponseUsage, meter *HarnessTurnMeter) {
 	if response == nil || response.Call == nil && meter == nil {
 		return
 	}
-	usage := &HarnessUsage{Model: message.Model(), RunNanoUsd: response.RunNanoUsd, TurnMeter: meter}
+	usage := &HarnessUsage{Model: model, RunNanoUsd: response.RunNanoUsd, TurnMeter: meter}
 	if meter != nil {
 		usage.RunNanoUsd = meter.RunNanoUsd
 	}

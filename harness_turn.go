@@ -250,7 +250,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					if errors.Is(err, errHarnessBackgrounded) {
 						return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 					}
-					self.emitResponseUsage(message, response, nil)
+					self.emitResponseUsage(message.Model(), response, nil)
 					if ctx.Err() != nil {
 						return self.aborted()
 					}
@@ -258,7 +258,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 				results = batch
 				*newMessages = append(*newMessages, results...)
-				self.emitResponseUsage(message, response, meter)
+				self.emitResponseUsage(message.Model(), response, meter)
 			}
 			self.emit(NewHarnessTurnEndEvent(message, results))
 			self.hooks(func(hook HarnessTurnHook) { hook.TurnEnd(self) })
@@ -513,10 +513,14 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	if err != nil {
 		return nil, inferErrorOf(err), nil
 	}
-	stream.closeOpen()
 	response := &harnessResponseUsage{Call: stream.actualUsage, ContextWindow: uint64(max(resolution.Entry.ContextWindow, 0)),
 		Billing: harnessMeterBilling(resolution.Entry)}
 	response.RunNanoUsd = self.countUsage(response.Call, failure == nil)
+	hasTools := len(stream.toolIndexes) != 0
+	if failure != nil || !hasTools {
+		self.emitResponseUsage(model, response, nil)
+	}
+	stream.closeOpen()
 	if failure != nil {
 		stopReason := HarnessPiStopError
 		if failure.Code == InferErrorCanceled && ctx.Err() != nil {
@@ -526,7 +530,6 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		partial.object.set(harnessResponseUsageMember, response)
 		// the failed call's partial output is kept beside the leaf, off the context's path
 		self.journalAside(partial)
-		self.emitResponseUsage(partial, response, nil)
 		if stream.started {
 			self.emit(NewHarnessMessageEndEvent(partial))
 		}
@@ -535,18 +538,17 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	stopReason := HarnessPiStopStop
 	if stream.cutByLength() {
 		stopReason = HarnessPiStopLength
-	} else if 0 < len(stream.toolIndexes) {
+	} else if hasTools {
 		stopReason = HarnessPiStopToolUse
 	}
 	stream.start()
 	message := stream.message(stopReason, "")
 	message.object.set(harnessResponseUsageMember, response)
 	if _, err := self.journalMessage(ctx, message, false, ""); err != nil {
-		self.emitResponseUsage(message, response, nil)
+		if hasTools {
+			self.emitResponseUsage(model, response, nil)
+		}
 		return nil, nil, err
-	}
-	if len(message.ToolCalls()) == 0 {
-		self.emitResponseUsage(message, response, nil)
 	}
 	self.emit(NewHarnessMessageEndEvent(message))
 	return message, nil, nil
