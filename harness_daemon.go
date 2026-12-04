@@ -19,6 +19,8 @@
 //	                    longer holds, or never held, what follows after; closed once the agent closed and nothing more
 //	                    follows; and the ui requests waiting on its run. The person's view marks the person attached to
 //	                    the agent's run until its session ends (HarnessUiBroker.AttachPerson), so the run may ask them
+//	                    and the view can receive its private work and measured activity
+//	harness.work.earlier {agent, run, before}: a page of earlier goals of the named run, for the person's view
 //	harness.respond_ui  {agent, response}: a select, confirm or input's answer, or a disclosure's decline, the person's
 //	                    alone; a disclosure's acknowledgment is CTRUST's act, never this (D-HARN-10)
 //	harness.close       {agent}: ends the agent's run for good, its card staying (§20.7), the person's alone
@@ -38,11 +40,12 @@ import (
 
 // The control methods' names (DESIGN §5.8's remote mode).
 const (
-	HarnessDaemonMethodAgent     = "harness.agent"
-	HarnessDaemonMethodPrompt    = "harness.prompt"
-	HarnessDaemonMethodEvents    = "harness.events"
-	HarnessDaemonMethodRespondUi = "harness.respond_ui"
-	HarnessDaemonMethodClose     = "harness.close"
+	HarnessDaemonMethodAgent       = "harness.agent"
+	HarnessDaemonMethodPrompt      = "harness.prompt"
+	HarnessDaemonMethodEvents      = "harness.events"
+	HarnessDaemonMethodWorkEarlier = "harness.work.earlier"
+	HarnessDaemonMethodRespondUi   = "harness.respond_ui"
+	HarnessDaemonMethodClose       = "harness.close"
 )
 
 // harness.prompt's modes.
@@ -126,6 +129,22 @@ type HarnessEventsReply struct {
 	Pending []*HarnessUiRequest `json:"pending,omitempty"`
 	// The current private work state for a person's view opening or recovering the log.
 	Work *HarnessWorkUpdate `json:"work,omitempty"`
+	// Measured activity for a person's view of a run with a current plan.
+	Activity *AgentWorkActivity `json:"activity,omitempty"`
+}
+
+// A page request for an authorized agent and its exact run.
+type HarnessWorkEarlierParams struct {
+	Network string `json:"network,omitempty"`
+	Agent   Id     `json:"agent"`
+	Run     Id     `json:"run"`
+	Before  uint64 `json:"before,omitempty"`
+}
+
+// Earlier goals from newest to oldest, and the cursor for another page.
+type HarnessWorkEarlierReply struct {
+	Goals      []*AgentWorkSnapshot `json:"goals"`
+	NextBefore uint64               `json:"next_before,omitempty"`
 }
 
 // harness.respond_ui's params.
@@ -220,6 +239,22 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		Created: created,
 		Running: agent.Running(),
 	}
+}
+
+// The person's view adds measured activity only for an open plan.
+func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) *AgentWorkActivity {
+	run := agent.Run()
+	run.work.stateLock.Lock()
+	planned := run.work.current != nil
+	run.work.stateLock.Unlock()
+	if !planned {
+		return nil
+	}
+	activity, err := harness.WorkActivity(agent.Id(), run.Id())
+	if err != nil {
+		return nil
+	}
+	return &activity
 }
 
 // The methods over source.
@@ -388,8 +423,14 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 							events = harnessDaemonWithholdWork(events)
 						}
 						reply := &HarnessEventsReply{Events: events, Next: read.next, Gap: read.gap, Closed: read.closed, Work: work}
+						if work != nil && read.gap && len(events) == 0 {
+							reply.Next, reply.Closed = read.resumeAfter, read.resumeClosed
+						}
 						if agent, ok := harness.Agent(agentId); ok {
 							reply.Pending = harness.UiBroker().Pending(agent.Run().Id())
+							if personView {
+								reply.Activity = harnessDaemonWorkActivity(harness, agent)
+							}
 						}
 						return reply, nil
 					}
@@ -403,6 +444,35 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return &HarnessEventsReply{Events: read.events, Next: read.next}, nil
 					}
 				}
+			},
+		},
+		{
+			Name:    HarnessDaemonMethodWorkEarlier,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &HarnessWorkEarlierParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				if !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				goals, err := harness.EarlierWorkGoals(params.Agent, params.Run, params.Before)
+				if err != nil {
+					return nil, err
+				}
+				reply := &HarnessWorkEarlierReply{Goals: goals}
+				if 0 < len(goals) && len(goals) == harness.workSettings().EarlierGoalPageCount {
+					last := goals[len(goals)-1].GoalRevision
+					if older, err := harness.EarlierWorkGoals(params.Agent, params.Run, last); err == nil && len(older) != 0 {
+						reply.NextBefore = last
+					}
+				}
+				return reply, nil
 			},
 		},
 		{

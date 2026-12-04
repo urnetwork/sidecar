@@ -94,7 +94,7 @@ func testHarnessLastUserText(request *InferRequest) string {
 	return ""
 }
 
-// The five methods, each bound to one network's Sidecar, the person's acts among them Confirm methods; a call that
+// The methods, each bound to one network's Sidecar, the person's acts among them Confirm methods; a call that
 // reaches no Sidecar reaches no Harness.
 func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 	methods := HarnessDaemonMethods()
@@ -117,10 +117,131 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 			t.Errorf("%s with no Sidecar: %v", method.Name, err)
 		}
 	}
-	want := []string{HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodRespondUi,
-		HarnessDaemonMethodClose}
+	want := []string{HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
+		HarnessDaemonMethodRespondUi, HarnessDaemonMethodClose}
 	if !slices.Equal(names, want) {
 		t.Fatalf("methods %v, want %v", names, want)
+	}
+}
+
+// A person opening a quiet plan recovers its snapshot and then polls past the
+// empty gap. The next event still follows that cursor.
+func TestHarnessDaemonWorkRecoversEmptyGap(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[{"id":"read","title":"Read entries","state":"todo"}]}`})
+	before := world.harness.stamper.seqOf(agent.Id())
+	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodEvents]
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	params := &HarnessEventsParams{Agent: agent.Id().String()}
+	initial := &HarnessEventsReply{}
+	if err := person.call(method, params, initial); err != nil {
+		t.Fatal(err)
+	}
+	if before == 0 || initial.Next != before || !initial.Gap || initial.Closed || len(initial.Events) != 0 ||
+		initial.Work == nil || initial.Work.Work == nil || initial.Work.Work.Goal != "Review entries" ||
+		initial.Activity == nil || initial.Activity.Busy != AgentStateIdle {
+		t.Fatalf("initial recovery: %+v", initial)
+	}
+	params.After = initial.Next
+	current := &HarnessEventsReply{}
+	if err := person.call(method, params, current); err != nil {
+		t.Fatal(err)
+	}
+	if current.Next != before || current.Gap || current.Work != nil || len(current.Events) != 0 ||
+		current.Activity == nil || current.Activity.Busy != AgentStateIdle {
+		t.Fatalf("caught-up read: %+v", current)
+	}
+	if err := agent.SteerAs(t.Context(), HarnessPersonOrigin(), "Look for duplicates."); err != nil {
+		t.Fatal(err)
+	}
+	live := &HarnessEventsReply{}
+	if err := person.call(method, params, live); err != nil {
+		t.Fatal(err)
+	}
+	var event HarnessEvent
+	if live.Next != before+1 || live.Gap || len(live.Events) != 1 ||
+		json.Unmarshal(live.Events[0], &event) != nil || event.Type != HarnessEventQueueUpdate ||
+		event.Seq != before+1 || live.Work != nil || live.Activity == nil || live.Activity.Busy != AgentStateWaiting {
+		t.Fatalf("post-gap event: %+v", live)
+	}
+}
+
+// Private work and measured activity share the person's view authorization.
+// A run without a report keeps the old poll reply bytes.
+func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
+	method := methods[HarnessDaemonMethodEvents]
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	params := &HarnessEventsParams{Agent: agent.Id().String()}
+	empty := &HarnessEventsReply{}
+	if err := person.call(method, params, empty); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := json.Marshal(empty); err != nil || string(line) != `{"events":[],"next":0}` {
+		t.Fatalf("the unreported reply changed: %s, %v", line, err)
+	}
+	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Private review","steps":[]}`})
+	for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
+		restricted := &HarnessEventsReply{}
+		if err := caller.call(method, params, restricted); err != nil {
+			t.Fatal(err)
+		}
+		if restricted.Work != nil || restricted.Activity != nil {
+			t.Fatalf("private work appeared in a restricted view: %+v", restricted)
+		}
+	}
+	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	cleared := &HarnessEventsReply{}
+	if err := person.call(method, params, cleared); err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Work == nil || cleared.Work.Revision != 2 || cleared.Work.Work != nil || cleared.Activity != nil {
+		t.Fatalf("the cleared plan was indistinguishable from an unreported run: %+v", cleared)
+	}
+}
+
+// History pages require the person's confirmation and an exact agent/run pair.
+func TestHarnessDaemonEarlierWorkIsRunBound(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.Work.EarlierGoalPageCount = 1
+	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{Settings: settings})
+	other := world.agent(t, &HarnessAgentSpec{Name: "other"})
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"first", AgentToolWorkPlan, `{"goal":"First","steps":[{"id":"review","title":"Review","state":"failed"}]}`},
+		[3]string{"second", AgentToolWorkPlan, `{"goal":"Second","steps":[]}`},
+		[3]string{"current", AgentToolWorkPlan, `{"goal":"Current","steps":[]}`})
+	method := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})[HarnessDaemonMethodWorkEarlier]
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	params := &HarnessWorkEarlierParams{Agent: agent.Id(), Run: agent.Run().Id()}
+	first := &HarnessWorkEarlierReply{}
+	if err := person.call(method, params, first); err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Goals) != 1 || first.Goals[0].Goal != "Second" || first.NextBefore != first.Goals[0].GoalRevision || first.NextBefore == 0 {
+		t.Fatalf("newest earlier goal: %+v", first)
+	}
+	params.Before = first.NextBefore
+	last := &HarnessWorkEarlierReply{}
+	if err := person.call(method, params, last); err != nil {
+		t.Fatal(err)
+	}
+	if len(last.Goals) != 1 || last.Goals[0].Goal != "First" || last.Goals[0].Counts.Failed != 1 ||
+		last.Goals[0].ClosedAt.IsZero() || last.NextBefore != 0 {
+		t.Fatalf("oldest earlier goal: %+v", last)
+	}
+	for _, pair := range []HarnessWorkEarlierParams{
+		{Agent: other.Id(), Run: params.Run}, {Agent: params.Agent, Run: other.Run().Id()},
+	} {
+		if err := person.call(method, &pair, nil); !errors.Is(err, ErrHarnessAgentUnknown) {
+			t.Fatalf("crossed agent and run: %v", err)
+		}
+	}
+	for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
+		if err := caller.call(method, params, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Fatalf("unauthorized history read: %v", err)
+		}
 	}
 }
 

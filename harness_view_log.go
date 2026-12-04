@@ -187,6 +187,9 @@ type harnessViewRead struct {
 	gap bool
 	// the agent closed and nothing past next follows
 	closed bool
+	// the boundary of an empty gap that an authoritative snapshot can cover
+	resumeAfter  uint64
+	resumeClosed bool
 	// the log holds the agent
 	known bool
 	// closed at the log's next change, read with the state above
@@ -223,6 +226,9 @@ func (self *harnessViewLog) read(agentId Id, after uint64, eventCount int, byteC
 		read.next = event.seq
 	}
 	read.closed = ring.closed && ring.seq <= read.next
+	if read.gap && len(read.events) == 0 {
+		read.resumeAfter, read.resumeClosed = ring.seq, ring.closed
+	}
 	return read
 }
 
