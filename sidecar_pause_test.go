@@ -391,9 +391,15 @@ func TestSidecarForegroundDoesNotStartMailWhileDraining(t *testing.T) {
 		local, _, platform, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true}, component)
 		first := platform.awaitOpened(t, 1)
 		env := component.awaitAttached(t, 1)
-		local.sidecarApi.setTransport(evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("{}"))}, nil
-		}))
+		// Read a cached zone so the only retry under test is Mail's, independently of DNS service-token exchange.
+		dns, err := local.Dns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dns.stateLock.Lock()
+		dns.zone = &DnsZone{NetworkId: env.Identity.NetworkId, Label: "mail", Root: "example.org"}
+		dns.fetchTime = clock.Now()
+		dns.stateLock.Unlock()
 		settings := DefaultMailSettings()
 		settings.UnboundCheckInterval = 7*time.Second + 123*time.Millisecond
 		if _, err := local.MailWith(settings); err != nil {
@@ -416,8 +422,8 @@ func TestSidecarForegroundDoesNotStartMailWhileDraining(t *testing.T) {
 			}
 		}
 		synctest.Wait()
-		if countMailTimers() < 2 {
-			t.Fatal("Mail did not park after its first binding change")
+		if count := countMailTimers(); count < 2 {
+			t.Fatalf("Mail scheduled %d retry timers before its first binding settled, want two", count)
 		}
 		entered, finish := make(chan struct{}), make(chan struct{})
 		defer close(finish)
