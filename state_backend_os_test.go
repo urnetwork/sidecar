@@ -5,11 +5,13 @@ package sidecar
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -236,6 +238,304 @@ func TestOsBackendMakesItsTree(t *testing.T) {
 	putBackendFile(t, backend, "net/a/b/c/file", []byte("synthetic"))
 	if content := readBackend(t, backend, "net/a/b/c/file"); string(content) != "synthetic" {
 		t.Errorf("content %q", content)
+	}
+}
+
+// Initialization can be interrupted while making an ancestor of the state root. A fresh backend
+// must sync the visible ancestor before continuing to create the state directory.
+func TestOsBackendInitializationRetriesVisibleAncestor(t *testing.T) {
+	base := t.TempDir()
+	ancestor := filepath.Join(base, "ancestor")
+	directory := filepath.Join(ancestor, "state")
+	failedSync := storeFault(errors.New("synthetic parent sync failure"))
+	var syncedDirectories []string
+	rejectSync := true
+	directorySync := func(path string) error {
+		syncedDirectories = append(syncedDirectories, path)
+		if path == base && rejectSync {
+			return failedSync
+		}
+		return syncOsDirectory(path)
+	}
+	if _, err := newSidecarOsBackend(directory, directorySync); !errors.Is(err, failedSync) {
+		t.Fatalf("first initialization returned %v, want the parent sync failure", err)
+	}
+	if _, err := os.Stat(ancestor); err != nil {
+		t.Fatalf("initialization did not leave the created ancestor visible, got %v", err)
+	}
+	if _, err := newSidecarOsBackend(directory, directorySync); !errors.Is(err, failedSync) {
+		t.Fatalf("retry returned %v before a successful parent sync", err)
+	}
+	if _, err := os.Stat(directory); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("retry published the state root before a successful parent sync, stat returned %v", err)
+	}
+
+	rejectSync = false
+	syncedDirectories = nil
+	if _, err := newSidecarOsBackend(directory, directorySync); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{base, ancestor, directory}
+	if !slices.Equal(syncedDirectories, want) {
+		t.Errorf("initialization synced %v, want %v", syncedDirectories, want)
+	}
+}
+
+// A host can provision a state root whose parent permits traversal but cannot be opened by the backend.
+func TestOsBackendInitializesBelowHostAnchor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses its own directory access permissions")
+	}
+	parent := filepath.Join(t.TempDir(), "host")
+	directory := filepath.Join(parent, "state")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o100); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(parent, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := probeOsDirectory(parent); !errors.Is(err, fs.ErrPermission) {
+		t.Skipf("this host allows opening a search-only directory, got %v", err)
+	}
+	if _, err := NewSidecarOsBackend(directory); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failed parent sync leaves the file unpublished. The next write must sync that parent before
+// publishing anything below the directory the failed write created.
+func TestOsBackendRetriesDurableDirectorySync(t *testing.T) {
+	backend, directory := newTestOsBackend(t)
+	netDirectory := filepath.Join(directory, "net")
+	networkDirectory := filepath.Join(netDirectory, "a")
+	nestedDirectory := filepath.Join(networkDirectory, "b")
+	failedSync := storeFault(errors.New("synthetic parent sync failure"))
+	var syncedDirectories []string
+	rejectSync := true
+	backend.(*osStoreBackend).directorySync = func(directory string) error {
+		syncedDirectories = append(syncedDirectories, directory)
+		if directory == netDirectory && rejectSync {
+			return failedSync
+		}
+		return syncOsDirectory(directory)
+	}
+
+	name := "net/a/b/file"
+	content := []byte("synthetic")
+	if err := writeBackendFile(backend, name, content); !errors.Is(err, failedSync) {
+		t.Fatalf("first write returned %v, want the parent sync failure", err)
+	}
+	if _, err := readBackendFile(backend, name, len(content)); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("opening the file after the failed sync returned %v, want absent", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(directory, osBackendTempDirectoryName)); err != nil || len(entries) != 0 {
+		t.Fatalf("the failed write left temp entries %v, error %v", entries, err)
+	}
+
+	rejectSync = false
+	syncedDirectories = nil
+	putBackendFile(t, backend, name, content)
+	if got := readBackend(t, backend, name); string(got) != string(content) {
+		t.Fatalf("retried write read back %q, want %q", got, content)
+	}
+	want := []string{netDirectory, networkDirectory, nestedDirectory}
+	if !slices.Equal(syncedDirectories, want) {
+		t.Errorf("retry synced %v, want %v", syncedDirectories, want)
+	}
+}
+
+// A scratch write can use a visible ancestor without syncing it. A durable write after reopening
+// must still sync that ancestor and each directory below it before its file is durable.
+func TestOsBackendRevalidatesDurableParentsAfterReopening(t *testing.T) {
+	backend, directory := newTestOsBackend(t)
+	netDirectory := filepath.Join(directory, "net")
+	networkDirectory := filepath.Join(netDirectory, "a")
+	durableDirectory := filepath.Join(networkDirectory, "durable")
+	failedSync := storeFault(errors.New("synthetic parent sync failure"))
+	backend.(*osStoreBackend).directorySync = func(path string) error {
+		if path == netDirectory {
+			return failedSync
+		}
+		return syncOsDirectory(path)
+	}
+	durableName := "net/a/durable/file"
+	content := []byte("synthetic")
+	if err := writeBackendFile(backend, durableName, content); !errors.Is(err, failedSync) {
+		t.Fatalf("first write returned %v, want the parent sync failure", err)
+	}
+
+	reopened, err := NewSidecarOsBackend(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var syncedDirectories []string
+	reopened.(*osStoreBackend).directorySync = func(path string) error {
+		syncedDirectories = append(syncedDirectories, path)
+		return syncOsDirectory(path)
+	}
+	scratchName := "net/a/" + networkScratchPath("spill/chunk")
+	putOsBackendScratchFile(t, reopened, scratchName, content)
+	if len(syncedDirectories) != 0 {
+		t.Fatalf("scratch write synced %v, want no syncs", syncedDirectories)
+	}
+	putBackendFile(t, reopened, durableName, content)
+	want := []string{directory, netDirectory, networkDirectory, durableDirectory}
+	if !slices.Equal(syncedDirectories, want) {
+		t.Errorf("reopened durable write synced %v, want %v", syncedDirectories, want)
+	}
+	if got := readBackend(t, reopened, durableName); string(got) != string(content) {
+		t.Errorf("reopened durable write read back %q, want %q", got, content)
+	}
+}
+
+// A scratch write can create a shared directory. Its parent sync publishes that directory's entry,
+// and a later durable write still has to sync the entry for an unverified ancestor above it.
+func TestOsBackendScratchCreationDoesNotCertifyDurableAncestors(t *testing.T) {
+	backend, directory := newTestOsBackend(t)
+	netDirectory := filepath.Join(directory, "net")
+	failedSync := storeFault(errors.New("synthetic parent sync failure"))
+	rejectSync := true
+	var syncedDirectories []string
+	backend.(*osStoreBackend).directorySync = func(path string) error {
+		syncedDirectories = append(syncedDirectories, path)
+		if path == directory && rejectSync {
+			return failedSync
+		}
+		return syncOsDirectory(path)
+	}
+	durableName := "net/a/file"
+	content := []byte("synthetic")
+	if err := writeBackendFile(backend, durableName, content); !errors.Is(err, failedSync) {
+		t.Fatalf("first durable write returned %v, want the parent sync failure", err)
+	}
+	syncedDirectories = nil
+	putOsBackendScratchFile(t, backend, "net/a/"+networkScratchPath("spill/chunk"), content)
+	if want := []string{netDirectory}; !slices.Equal(syncedDirectories, want) {
+		t.Errorf("scratch creation synced %v, want just the new shared directory's parent %v", syncedDirectories, want)
+	}
+	if err := writeBackendFile(backend, durableName, content); !errors.Is(err, failedSync) {
+		t.Fatalf("durable retry after the scratch write returned %v before a successful ancestor sync", err)
+	}
+	rejectSync = false
+	putBackendFile(t, backend, durableName, content)
+}
+
+// Commits a file through the scratch rename path.
+func putOsBackendScratchFile(t *testing.T, backend SidecarStoreBackend, name string, content []byte) {
+	t.Helper()
+	file, err := backend.CreateTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Discard()
+	if _, err := file.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitScratchBackendFile(file, name); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A second backend sees a directory before the creator's sync returns. It needs its own successful
+// sync before publishing a file under that directory, which the creator's later failure must leave in place.
+func TestOsBackendConcurrentWritersRequireDirectorySync(t *testing.T) {
+	first, directory := newTestOsBackend(t)
+	second, err := NewSidecarOsBackend(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstSync := make(chan struct{})
+	release := make(chan struct{})
+	releaseFirst := sync.OnceFunc(func() { close(release) })
+	firstDone := make(chan struct{})
+	failedSync := storeFault(errors.New("synthetic parent sync failure"))
+	first.(*osStoreBackend).directorySync = func(path string) error {
+		if path == directory {
+			close(firstSync)
+			<-release
+			return failedSync
+		}
+		return syncOsDirectory(path)
+	}
+	var firstErr error
+	go func() {
+		defer close(firstDone)
+		firstErr = writeBackendFile(first, "shared/first", []byte("first"))
+	}()
+	defer func() {
+		releaseFirst()
+		<-firstDone
+	}()
+	select {
+	case <-firstSync:
+	case <-firstDone:
+		t.Fatalf("first write ended with %v before reaching the parent sync", firstErr)
+	}
+
+	rejectSync := true
+	second.(*osStoreBackend).directorySync = func(path string) error {
+		if path == directory && rejectSync {
+			return failedSync
+		}
+		return syncOsDirectory(path)
+	}
+	secondName := "shared/second"
+	content := []byte("second")
+	if err := writeBackendFile(second, secondName, content); !errors.Is(err, failedSync) {
+		t.Errorf("second writer returned %v before a successful parent sync", err)
+	}
+	if _, err := readBackendFile(second, secondName, len(content)); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Errorf("second writer published the file before a successful parent sync, read returned %v", err)
+	}
+	rejectSync = false
+	putBackendFile(t, second, secondName, content)
+	releaseFirst()
+	<-firstDone
+	if !errors.Is(firstErr, failedSync) {
+		t.Errorf("first writer returned %v, want the parent sync failure", firstErr)
+	}
+	if got := readBackend(t, second, secondName); string(got) != string(content) {
+		t.Errorf("the second writer's file reads %q, want %q", got, content)
+	}
+}
+
+// Appending to an existing file verifies its directory entries when a backend reopens the state.
+func TestOsBackendRevalidatesExistingAppenders(t *testing.T) {
+	backend, directory := newTestOsBackend(t)
+	name := "net/a/records"
+	putBackendFile(t, backend, name, []byte("synthetic"))
+	reopened, err := NewSidecarOsBackend(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(directory, "net")
+	failedSync := storeFault(errors.New("synthetic parent sync failure"))
+	rejectSync := true
+	reopened.(*osStoreBackend).directorySync = func(path string) error {
+		if path == parent && rejectSync {
+			return failedSync
+		}
+		return syncOsDirectory(path)
+	}
+	if file, created, err := reopened.OpenAppend(name); file != nil || created || !errors.Is(err, failedSync) {
+		if file != nil {
+			file.Close()
+		}
+		t.Fatalf("existing appender opened with file %t, created %t, error %v, want the parent sync failure", file != nil, created, err)
+	}
+	rejectSync = false
+	file, created, err := reopened.OpenAppend(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if created {
+		t.Error("retry reported its existing appender as newly created")
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Where temp files go, inside <state>.
@@ -30,28 +31,39 @@ const (
 	osBackendFileMode      fs.FileMode = 0o600
 )
 
-// A backend rooted at directory, which it makes if it has to. directory is §5.9's <state>, or an
-// app's StateDir.
+// A backend rooted at §5.9's <state>, or an app's StateDir, which it makes if it has to.
 func NewSidecarOsBackend(directory string) (SidecarStoreBackend, error) {
-	if !filepath.IsAbs(directory) {
-		return nil, errors.New("a state directory must be absolute")
-	}
-	backend := &osStoreBackend{
-		directory:     directory,
-		tempDirectory: filepath.Join(directory, osBackendTempDirectoryName),
-		directorySync: syncOsDirectory,
-	}
-	if err := backend.makeDirectory(backend.tempDirectory); err != nil {
+	backend, err := newSidecarOsBackend(directory, syncOsDirectory)
+	if err != nil {
 		return nil, err
 	}
 	return backend, nil
 }
 
-// Files under one directory. Holds no state of its own, so it is safe for concurrent use.
+// Initializes the state path with the backend's directory sync operation.
+func newSidecarOsBackend(directory string, directorySync func(string) error) (*osStoreBackend, error) {
+	if !filepath.IsAbs(directory) {
+		return nil, errors.New("a state directory must be absolute")
+	}
+	directory = filepath.Clean(directory)
+	backend := &osStoreBackend{
+		directory:     directory,
+		tempDirectory: filepath.Join(directory, osBackendTempDirectoryName),
+		directorySync: directorySync,
+	}
+	if err := backend.makeDirectory(backend.tempDirectory, true); err != nil {
+		return nil, err
+	}
+	return backend, nil
+}
+
+// Files under one directory, safe for concurrent use. A backend remembers which durable
+// directory entries it has synced. A new backend verifies the entries it uses again.
 type osStoreBackend struct {
-	directory     string
-	tempDirectory string
-	directorySync func(string) error
+	directory         string
+	tempDirectory     string
+	directorySync     func(string) error
+	syncedDirectories sync.Map // os path to fs.FileInfo
 }
 
 // The OS path of path, refusing one that would leave the directory. The layers above only build
@@ -123,6 +135,7 @@ func (self *osStoreBackend) Remove(storePath string) error {
 	if err := os.Remove(osPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return storeFault(err)
 	}
+	self.syncedDirectories.Delete(osPath)
 	return nil
 }
 
@@ -205,12 +218,14 @@ func (self *osStoreBackend) RemoveTemp() error {
 	return nil
 }
 
-// Opens the file at path 0600 at its end, or makes it, with its directories, when it is absent. An
-// existing file opens first, so making one is the only step that can race another opener, which O_EXCL
-// settles.
+// Publishes a durable path's directories before opening its appender. O_EXCL settles which opener
+// made the file.
 func (self *osStoreBackend) OpenAppend(storePath string) (SidecarStoreBackendAppendFile, bool, error) {
 	osPath, err := self.osPath(storePath)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := self.makeDirectory(filepath.Dir(osPath), false); err != nil {
 		return nil, false, err
 	}
 	file, err := os.OpenFile(osPath, os.O_WRONLY|os.O_APPEND, osBackendFileMode)
@@ -219,9 +234,6 @@ func (self *osStoreBackend) OpenAppend(storePath string) (SidecarStoreBackendApp
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil, false, storeFault(err)
-	}
-	if err := self.makeDirectory(filepath.Dir(osPath)); err != nil {
-		return nil, false, err
 	}
 	file, err = os.OpenFile(osPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, osBackendFileMode)
 	if errors.Is(err, fs.ErrExist) {
@@ -289,34 +301,100 @@ func (self *osAppendFile) Close() error {
 	return nil
 }
 
-// Makes missing directories. Syncs each new durable directory's parent so the path survives a power
-// cut. A restart sweeps the scratch subtree, so its directories need no sync.
-func (self *osStoreBackend) makeDirectory(directory string) error {
-	missing := []string{}
+// Checks the access needed to open a directory for fsync before creating an entry there.
+func probeOsDirectory(directory string) error {
+	file, err := os.Open(directory)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+// The first visible ancestor on initialization may be the directory a previous attempt created
+// and failed to publish. With no access to its parent, the host provisions the ancestor.
+func (self *osStoreBackend) syncBootstrapAncestor(directory string) error {
+	parent := filepath.Dir(directory)
+	if parent == directory {
+		return nil
+	}
+	if err := probeOsDirectory(parent); err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return nil
+		}
+		return storeFault(err)
+	}
+	return self.directorySync(parent)
+}
+
+// Makes missing directories. A durable write verifies the directory entries below the state root
+// from parent to child. A directory can already be visible after a failed or concurrent mkdir, so
+// only a successful parent sync records it as durable. A scratch write syncs only missing shared
+// ancestors, when it creates those outside its own subtree.
+func (self *osStoreBackend) makeDirectory(directory string, initializing bool) error {
+	type directoryEntry struct {
+		path string
+		info fs.FileInfo
+	}
+	relative, err := filepath.Rel(self.directory, directory)
+	scratch := err == nil && isNetworkScratchPath(filepath.ToSlash(relative)+"/")
+	entries := []directoryEntry{}
 	for current := directory; ; current = filepath.Dir(current) {
 		info, err := os.Stat(current)
 		if err == nil {
 			if !info.IsDir() {
 				return ErrSidecarStoreFailed
 			}
-			break
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
+			if initializing && len(entries) > 0 && entries[0].info == nil {
+				if err := self.syncBootstrapAncestor(current); err != nil {
+					return err
+				}
+				break
+			}
+			if scratch || current == self.directory {
+				break
+			}
+			if synced, ok := self.syncedDirectories.Load(current); ok && os.SameFile(synced.(fs.FileInfo), info) {
+				break
+			}
+			relative, err := filepath.Rel(self.directory, current)
+			if err != nil || !filepath.IsLocal(relative) {
+				break
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return storeFault(err)
 		}
-		missing = append(missing, current)
+		entries = append(entries, directoryEntry{path: current, info: info})
 	}
-	slices.Reverse(missing)
-	for _, current := range missing {
-		if err := os.Mkdir(current, osBackendDirectoryMode); err != nil && !errors.Is(err, fs.ErrExist) {
-			return storeFault(err)
+	for _, entry := range slices.Backward(entries) {
+		current, info := entry.path, entry.info
+		parent := filepath.Dir(current)
+		if info == nil {
+			if initializing {
+				if err := probeOsDirectory(parent); err != nil {
+					return storeFault(err)
+				}
+			}
+			if err := os.Mkdir(current, osBackendDirectoryMode); err != nil && !errors.Is(err, fs.ErrExist) {
+				return storeFault(err)
+			}
+			var err error
+			info, err = os.Stat(current)
+			if err != nil {
+				return storeFault(err)
+			}
+			if !info.IsDir() {
+				return ErrSidecarStoreFailed
+			}
 		}
 		relative, err := filepath.Rel(self.directory, current)
 		if err == nil && isNetworkScratchPath(filepath.ToSlash(relative)+"/") {
 			continue
 		}
-		if err := self.directorySync(filepath.Dir(current)); err != nil {
+		if err := self.directorySync(parent); err != nil {
 			return err
+		}
+		if !scratch && err == nil && filepath.IsLocal(relative) {
+			self.syncedDirectories.Store(current, info)
 		}
 	}
 	return nil
@@ -375,7 +453,7 @@ func (self *osStoreFile) Rename(storePath string) error {
 	if err := self.file.Close(); err != nil {
 		return storeFault(err)
 	}
-	if err := self.backend.makeDirectory(filepath.Dir(osPath)); err != nil {
+	if err := self.backend.makeDirectory(filepath.Dir(osPath), false); err != nil {
 		return err
 	}
 	if err := os.Rename(self.file.Name(), osPath); err != nil {
