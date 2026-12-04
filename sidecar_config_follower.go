@@ -935,6 +935,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		HeldRepoKey: self.sidecar.GkmHeldKey,
 		Emit:        self.sidecar.emitEvent,
 		Settings:    aclSettings,
+		beforeWork:  self.sidecar.awaitWorkItem,
 	}
 	if joiner, ok := self.args.Gkm.(GkmConfigJoiner); ok {
 		// the keychain's signal of a config key generation taken, which reads again the grants that waited on one

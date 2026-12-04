@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A host that supplies its app-role policy before the lifecycle starts.
@@ -271,9 +273,15 @@ func TestSidecarForegroundParksMemberReplicaWorkers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var hintItems atomic.Int64
+		repoId := NewId()
+		replica.hints.AddResync(func(ctx context.Context) {
+			replica.group.hintWork(ctx, "sync", repoId, func() { hintItems.Add(1) })
+		})
+		replica.hints.Resync()
 		clock.Advance(local.settings.Gkm.UpkeepInterval)
 		synctest.Wait()
-		if passes, _ := replica.upkeep.Passes(); passes != 0 || follows.Load() != 0 ||
+		if passes, _ := replica.upkeep.Passes(); passes != 0 || follows.Load() != 0 || hintItems.Load() != 0 ||
 			replica.follower.Status().State != SidecarConfigFollowerWaiting {
 			t.Fatal("the replica began upkeep or configuration before the cold grant")
 		}
@@ -286,26 +294,92 @@ func TestSidecarForegroundParksMemberReplicaWorkers(t *testing.T) {
 		synctest.Wait()
 		activePasses, _ := replica.upkeep.Passes()
 		activeFollows := follows.Load()
-		if activePasses == 0 || activeFollows == 0 {
-			t.Fatalf("the grant resumed %d upkeep passes and %d configuration reads", activePasses, activeFollows)
+		activeHints := hintItems.Load()
+		if activePasses == 0 || activeFollows == 0 || activeHints == 0 {
+			t.Fatalf("the grant resumed %d upkeep passes, %d configuration reads and %d hint operations", activePasses, activeFollows, activeHints)
 		}
 		end()
 		testAwait(t, window, "the member's grant to end")
 		testAwait(t, first.closed, "the member's first generation to close")
 		awaitForegroundGenerationStopped(t, local)
+		// Cover both a pending resync and work already handed off to the group's asynchronous runner.
+		replica.hints.Resync()
+		replica.group.hintWork(t.Context(), "sync", repoId, func() { hintItems.Add(1) })
 		clock.Advance(local.settings.Gkm.UpkeepInterval)
 		synctest.Wait()
-		if passes, _ := replica.upkeep.Passes(); passes != activePasses || follows.Load() != activeFollows {
+		if passes, _ := replica.upkeep.Passes(); passes != activePasses || follows.Load() != activeFollows || hintItems.Load() != activeHints {
 			t.Fatal("a recurring replica worker continued after the generation stopped")
 		}
 		local.SetForeground(true)
 		platform.awaitOpened(t, 2)
 		synctest.Wait()
-		if passes, _ := replica.upkeep.Passes(); passes <= activePasses || follows.Load() <= activeFollows {
+		if passes, _ := replica.upkeep.Passes(); passes <= activePasses || follows.Load() <= activeFollows || hintItems.Load() <= activeHints {
 			t.Fatal("a parked member replica worker did not resume")
 		}
 		if state, _ := instance.State(); state != SidecarInstanceOpen || local.MemberReplica() != replica {
 			t.Fatal("pausing replaced the member's replica or locked the instance")
+		}
+	})
+}
+
+// Counts real head read attempts by the ACL follower without exercising the head verifier.
+type foregroundTestAclHeads struct{ reads atomic.Int64 }
+
+// The requested head is unavailable from the test store.
+func (self *foregroundTestAclHeads) ReadConfigHead(context.Context, uint64, []byte) (*ConfigHead, error) {
+	self.reads.Add(1)
+	return nil, errors.New("the test head is unavailable")
+}
+
+// A head and ack already queued at pause remain pending and run with the next generation's credential.
+func TestSidecarForegroundKeepsPendingAclWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, _, platform, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true})
+		first := platform.awaitOpened(t, 1)
+		net := newTestConfigNet(t)
+		acks := newAclTestAckSender(clock)
+		source := &aclTestFollowSource{state: net.log.State()}
+		heads := &foregroundTestAclHeads{}
+		settings := DefaultAclSettings()
+		settings.Clock, settings.Log = clock, NewNoopLogger()
+		follower, err := NewAclFollower(local.ctx, &AclFollowerArgs{
+			Source: source, Engine: NewAclEngine(net.owner.sidecarId, nil, nil, nil), Acks: acks, Heads: heads,
+			Settings: settings, beforeWork: local.awaitWorkItem,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer follower.Close()
+		if ack := acks.next(t); ack.version != net.n {
+			t.Fatalf("the active ack is at %d, want %d", ack.version, net.n)
+		}
+		synctest.Wait()
+		initialReads := heads.reads.Load()
+		if initialReads != 1 {
+			t.Fatalf("the active head read count is %d", initialReads)
+		}
+		local.SetForeground(false)
+		testAwait(t, first.closed, "the paused ACL generation to close")
+		awaitForegroundGenerationStopped(t, local)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("waiting"))
+		state := net.log.State()
+		if verdict := net.fold(net.owner, net.n, state.Base().GetConfigVersion()+1); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+		source.applied(net.log.State())
+		clock.Advance(settings.AckInterval)
+		synctest.Wait()
+		acks.none(t)
+		if heads.reads.Load() != initialReads {
+			t.Fatal("the paused follower read the pending head")
+		}
+		local.SetForeground(true)
+		if ack := acks.next(t); ack.version != net.n {
+			t.Fatalf("the resumed ack is at %d, want %d", ack.version, net.n)
+		}
+		synctest.Wait()
+		if heads.reads.Load() != initialReads+1 {
+			t.Fatal("the follower did not read the pending head on resume")
 		}
 	})
 }
