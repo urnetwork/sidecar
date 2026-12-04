@@ -803,7 +803,7 @@ type agentStatusJob struct {
 }
 
 // The jobs due at now, and how long until the next one; 0 waits for a note.
-func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.Duration) {
+func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	jobs := []*agentStatusJob{}
@@ -842,10 +842,7 @@ func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.D
 		line.lastAt, line.written = now, true
 		jobs = append(jobs, job)
 	}
-	if next.IsZero() {
-		return jobs, 0
-	}
-	return jobs, next.Sub(now)
+	return jobs, next
 }
 
 // Records a job's outcome on its line: written, lost to another write, or another network's agent, left alone.
@@ -909,7 +906,7 @@ func (self *AgentStatusWriter) run() {
 	// select takes either of its ready cases at random: a note's or a due time's signal taken as the writer closed reads
 	// as the end
 	for self.ctx.Err() == nil {
-		jobs, wait := self.takeDue(self.clock.Now())
+		jobs, next := self.takeDue(self.clock.Now())
 		for _, job := range jobs {
 			err := self.write(job)
 			if err != nil && !errors.Is(err, ErrEvsVersionlessConflict) && self.log.V(1).Enabled() {
@@ -928,8 +925,8 @@ func (self *AgentStatusWriter) run() {
 			continue
 		}
 		stop := func() bool { return false }
-		if 0 < wait {
-			stop = self.clock.AfterFunc(wait, self.signal)
+		if !next.IsZero() {
+			stop = ClockAfterFuncAt(self.clock, next, self.signal)
 		}
 		select {
 		case <-self.ctx.Done():
