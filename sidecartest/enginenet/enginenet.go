@@ -73,7 +73,7 @@ func DefaultEnginesSettings() *EnginesSettings {
 	return &EnginesSettings{
 		NetworkBalanceByteCount: 1024 * 1024 * 1024 * 1024,
 		EvsInstanceFormat:       sidecar.EvsRepoFormat1,
-		SyncTimeout:             60 * time.Second,
+		SyncTimeout:             sidecartest.Scaled(60 * time.Second),
 		ReceiptKeyAge:           48 * time.Hour,
 		StatementLife:           time.Hour,
 		HeadListPageCount:       1000,

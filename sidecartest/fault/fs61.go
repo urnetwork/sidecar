@@ -55,7 +55,7 @@ func DefaultFs61WorldSettings() *Fs61WorldSettings {
 	loop.Budget.WeightRefreshInterval = time.Hour
 	return &Fs61WorldSettings{
 		Loop:         loop,
-		TimerTimeout: 10 * time.Second,
+		TimerTimeout: sidecartest.Scaled(10 * time.Second),
 	}
 }
 

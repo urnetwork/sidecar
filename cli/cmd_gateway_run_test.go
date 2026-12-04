@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // GW-M12-08's command (DESIGN-COMPUTE §8.8, Q-GW-6's answer (b)): ur gateway run against a control daemon whose gateway
@@ -20,7 +21,7 @@ import (
 // test reads. The runner's own checks and relay are sidecar's gateway_run_test.go's.
 
 // How long a test waits on the child or the daemon before it fails: a guard, never the proof.
-const testUrGatewayRunWait = 10 * time.Second
+var testUrGatewayRunWait = sidecartest.Scaled(10 * time.Second)
 
 // The child's script: it exits 9 unless its environment holds the runner's base URL and key under every name and
 // none it inherited, then waits for a line on stdin and exits 7.

@@ -58,7 +58,7 @@ func pinChurnRoute(test *routeTest, first int, count int) pinChurnRound {
 // Routes pairs until both of the entry's links are open, so every later packet has a link to take.
 func pinChurnAwaitLinks(t *testing.T, test *routeTest) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for i := 0; ; i += 1 {
 		pinChurnRoute(test, 60000+i%1000, 1)

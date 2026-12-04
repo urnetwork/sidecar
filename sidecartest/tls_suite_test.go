@@ -317,7 +317,7 @@ const tlsSuiteRoot = "ur.example"
 
 // How long, in real time, one step through loopback or an engine's goroutines may take before the test fails: a
 // failure's bound, never a wait a test relies on.
-const tlsSuiteGuard = 30 * time.Second
+var tlsSuiteGuard = sidecartest.Scaled(30 * time.Second)
 
 // The visitor every PROXY header here names, from RFC 5737's documentation range, and the lb address it came in on.
 var (
@@ -1058,7 +1058,7 @@ type tlsSuiteCerts struct {
 }
 
 // How long one order may take against Pebble before the test fails.
-const tlsSuiteAcmeTimeout = 2 * time.Minute
+var tlsSuiteAcmeTimeout = sidecartest.Scaled(2 * time.Minute)
 
 func newTlsSuiteCerts(t *testing.T) *tlsSuiteCerts {
 	t.Helper()

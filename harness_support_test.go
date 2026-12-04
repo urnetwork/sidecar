@@ -151,7 +151,8 @@ func TestHarnessSupportToolsAndSkillOnlyWhileTheSwitchIsOn(t *testing.T) {
 	harnessPromptIdle(t, agent, "hi")
 	log.until(t, HarnessEventAgentSettled)
 	request := world.router.made()[0]
-	system := request.Messages[0].Text()
+	// after the run's cache salt, its first line
+	_, system := InferCacheSaltCut(request.Messages[0].Text())
 	core := strings.Index(system, world.skill.text)
 	support := strings.Index(system, SupportSkillText())
 	if core != 0 || support <= core || strings.Count(system, SupportSkillText()) != 1 {

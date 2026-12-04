@@ -71,7 +71,7 @@ func (self *testLongPollEnv) startHeldPoll(t *testing.T, clientId connect.Id, cu
 		response, err := self.longPoll.Poll(context.Background(), clientId, cursor)
 		results <- testPollResult{response: response, err: err}
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), sidecartest.Scaled(10*time.Second))
 	defer cancel()
 	if err := self.clock.AwaitTimers(ctx, timerCount+1); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func awaitPoll(t *testing.T, results <-chan testPollResult) *protocol.PollRespon
 			t.Fatal(result.err)
 		}
 		return result.response
-	case <-time.After(10 * time.Second):
+	case <-time.After(sidecartest.Scaled(10 * time.Second)):
 		t.Fatal("the poll did not answer")
 	}
 	return nil
@@ -337,7 +337,7 @@ func TestLongPollCloseEndsHolds(t *testing.T) {
 		if !errors.Is(result.err, pushservice.ErrLongPollClosed) {
 			t.Fatalf("err %v", result.err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(sidecartest.Scaled(10 * time.Second)):
 		t.Fatal("the poll did not end")
 	}
 }

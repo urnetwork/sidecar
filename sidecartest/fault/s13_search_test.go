@@ -105,7 +105,7 @@ func s13SearchAgents(net *Net) *Schedule {
 				return err
 			}
 			err := b.Client.Runs().Started(&sidecar.DirectoryRunStart{
-				RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "app", AgentLabel: "wirer", Harness: "claude-code",
+				RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "app", AgentLabel: "wirer", Harness: "claude",
 				Title: s13SearchOwnTitle, Project: "example.org/team/app", Branch: "main",
 			})
 			if err != nil {

@@ -132,8 +132,8 @@ func goListDeps(t *testing.T, env []string, args ...string) []string {
 // joins V8's workers, and one waiting on a collection the main thread will never run hangs it there,
 // which a run allocating this much reaches about one time in ten.
 //
-// It also runs each GC cycle to its end before the program goes on, by the one variable it gives the
-// program, GODEBUG=gcstoptheworld=1. js/wasm has one thread and no preemption, so the background mark
+// It also runs each GC cycle to its end before the program goes on, using GODEBUG=gcstoptheworld=1.
+// It carries the host test's time factor for hang guards. js/wasm has one thread and no preemption, so the background mark
 // worker runs only when the program blocks. Until then a cycle marks only in the assists that
 // allocations pay, which fall far behind a loop of large blocks and stop altogether once the GC CPU
 // limiter turns them off. Whatever a test allocates meanwhile is marked live, and the next cycle's
@@ -155,6 +155,11 @@ globalThis.fetch = (url, options) => {
 const go = new Go();
 go.argv = [wasmPath, ...testArgs];
 go.env = ` + workerHarnessGoEnv + `;
+const testTimeFactorVariable = "` + testTimeFactorVariable + `";
+const testTimeFactor = nodeProcess.env[testTimeFactorVariable];
+if (testTimeFactor !== undefined) {
+	go.env[testTimeFactorVariable] = testTimeFactor;
+}
 let memory = null;
 go.exit = (code) => {
 	nodeProcess.exitCode = code;
@@ -178,7 +183,7 @@ WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject)
 	.catch((err) => { console.error(err); nodeProcess.exit(1); });
 `
 
-// The environment the harness gives a program, the one the page Worker's loader gives sidecar.wasm
+// The base environment the harness gives a program, the one the page Worker's loader gives sidecar.wasm
 // (mmm's sidecar.ur.io/v1/worker.js, QD-909), so the leg runs here as it does there: workerHarness
 // says why.
 const workerHarnessGoEnv = `{GODEBUG: "gcstoptheworld=1"}`
@@ -189,11 +194,11 @@ var workerHarnessMemoryPattern = regexp.MustCompile(`worker harness: wasm memory
 // Runs a js/wasm binary in the harness, with these arguments after its path.
 func runInWorkerHarness(t *testing.T, wasmPath string, args ...string) ([]byte, error) {
 	t.Helper()
-	return runInHarness(t, workerHarness, wasmPath, args...)
+	return runInHarness(t, workerHarness, wasmPath, nil, args...)
 }
 
 // Runs a js/wasm binary in harness, which is workerHarness or a test's variant of it.
-func runInHarness(t *testing.T, harness string, wasmPath string, args ...string) ([]byte, error) {
+func runInHarness(t *testing.T, harness string, wasmPath string, extraEnv []string, args ...string) ([]byte, error) {
 	t.Helper()
 	// a failure and not a skip: a leg that did not run has not passed
 	node, err := exec.LookPath("node")
@@ -209,7 +214,9 @@ func runInHarness(t *testing.T, harness string, wasmPath string, args ...string)
 		t.Fatal(err)
 	}
 	wasmExecPath := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js")
-	return exec.Command(node, append([]string{harnessPath, wasmPath, wasmExecPath}, args...)...).CombinedOutput()
+	command := exec.Command(node, append([]string{harnessPath, wasmPath, wasmExecPath}, args...)...)
+	command.Env = append(os.Environ(), extraEnv...)
+	return command.CombinedOutput()
 }
 
 // The bytes of linear memory a run in the harness grew to, or false when its output does not end the
@@ -313,6 +320,25 @@ func TestWorkerHarnessEndsAsItsProgramDoes(t *testing.T) {
 	}
 }
 
+// A Worker test sees the same guard factor as the command that started it.
+func TestWorkerHarnessForwardsTheTestTimeFactor(t *testing.T) {
+	wasmPath := buildWorkerProgram(t, `package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	fmt.Println(os.Getenv("`+testTimeFactorVariable+`"))
+}
+`)
+	output, err := runInHarness(t, workerHarness, wasmPath, []string{testTimeFactorVariable + "=2.5"})
+	if err != nil || !slices.Contains(strings.Split(string(output), "\n"), "2.5") {
+		t.Fatalf("the Worker did not receive the guard factor: %v\n%s", err, output)
+	}
+}
+
 // What a long test does to the runtime: it marks a heap of pointers, as every cycle must, while a loop
 // that never blocks allocates 256 MiB of garbage in 64 KiB blocks.
 const workerGcProgram = `package main
@@ -345,7 +371,7 @@ func TestWorkerHarnessFinishesEachGcCycleBeforeItsProgramGoesOn(t *testing.T) {
 	wasmPath := buildWorkerProgram(t, workerGcProgram)
 	memoryByteCount := func(harness string) int64 {
 		t.Helper()
-		output, err := runInHarness(t, harness, wasmPath)
+		output, err := runInHarness(t, harness, wasmPath, nil)
 		if err != nil {
 			t.Fatalf("the program failed: %v\n%s", err, output)
 		}
