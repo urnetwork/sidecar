@@ -52,6 +52,7 @@ type storageLocks struct {
 	listRequests []*storageLockRequest
 }
 
+// No request yet.
 func newStorageLocks() *storageLocks {
 	return &storageLocks{
 		keyRequests:       map[string][]*storageLockRequest{},

@@ -175,7 +175,7 @@ type storageCounting struct {
 	byteCount int64
 }
 
-// Opens the store in directory of fs, made when it is missing. clock and settings may be nil for real time and the
+// Opens the store in directory of storageFs, made when it is missing. clock and settings may be nil for real time and the
 // defaults. ErrStorageHeld while another process, or another open store of this one, has it; ErrStorageFormat for a
 // directory that is no store, or one a later release wrote. Nothing in the store is served until everything the last
 // process left under way is durable.
@@ -618,7 +618,7 @@ func (self *StorageBackend) WriteControl(ctx context.Context, name string, body 
 		return err
 	}
 	defer temp.discard()
-	if _, err := self.writeObject(temp, name, body, nil); err != nil {
+	if _, err := self.writeObject(temp, name, body, sha256.Sum256(body), nil); err != nil {
 		return err
 	}
 	return self.land(temp, name, path, time.Time{})

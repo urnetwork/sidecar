@@ -27,6 +27,7 @@ import (
 // Sixteen bytes of a path's SHA-256, so what is remembered costs the same for a deep path.
 type storageDirectoryId [16]byte
 
+// A path's id.
 func newStorageDirectoryId(path string) storageDirectoryId {
 	sum := sha256.Sum256([]byte(path))
 	return storageDirectoryId(sum[:16])
@@ -50,6 +51,7 @@ type storageDirectories struct {
 	pathBusies map[string]chan struct{}
 }
 
+// The directories of root, none of them known to be durable yet.
 func newStorageDirectories(root StorageRoot, durableMaxCount int, failed func(err error)) *storageDirectories {
 	return &storageDirectories{
 		root:            root,

@@ -52,6 +52,7 @@ type storageIntents struct {
 	slotCount int
 }
 
+// No note yet, and no file for them.
 func newStorageIntents(root StorageRoot, slotByteCount int) *storageIntents {
 	return &storageIntents{root: root, slotByteCount: slotByteCount}
 }

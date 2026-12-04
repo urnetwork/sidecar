@@ -266,7 +266,7 @@ func (self *StorageBackend) checkAbsent(path string) error {
 	return ErrBlobPrecondition
 }
 
-// Whether body is what options say it is.
+// Whether a body is what options say it is.
 func storageChecksumOk(bodySha256 [sha256.Size]byte, options *BlobPutOptions) bool {
 	return options == nil || len(options.Sha256) == 0 || bytes.Equal(bodySha256[:], options.Sha256)
 }
@@ -274,7 +274,8 @@ func storageChecksumOk(bodySha256 [sha256.Size]byte, options *BlobPutOptions) bo
 // Puts body at key, whose condition holds, under its lock: the steps of the file header. heldByteCount is the size of
 // the file it replaces, 0 for none.
 func (self *StorageBackend) store(key string, path string, body []byte, options *BlobPutOptions, deadline time.Time, heldByteCount int64) (string, error) {
-	if !storageChecksumOk(sha256.Sum256(body), options) {
+	bodySha256 := sha256.Sum256(body)
+	if !storageChecksumOk(bodySha256, options) {
 		return "", ErrBlobChecksum
 	}
 	var metadata map[string]string
@@ -286,7 +287,7 @@ func (self *StorageBackend) store(key string, path string, body []byte, options 
 		return "", err
 	}
 	defer temp.discard()
-	header, err := self.writeObject(temp, key, body, metadata)
+	header, err := self.writeObject(temp, key, body, bodySha256, metadata)
 	if err != nil {
 		return "", err
 	}
@@ -298,11 +299,11 @@ func (self *StorageBackend) store(key string, path string, body []byte, options 
 }
 
 // Writes an object's header, stamped now, and its body to temp, and syncs it.
-func (self *StorageBackend) writeObject(temp *storageTemp, key string, body []byte, metadata map[string]string) (*storageObjectHeader, error) {
+func (self *StorageBackend) writeObject(temp *storageTemp, key string, body []byte, bodySha256 [sha256.Size]byte, metadata map[string]string) (*storageObjectHeader, error) {
 	header := &storageObjectHeader{
 		lastModified:  self.clock.Now(),
 		bodyByteCount: int64(len(body)),
-		bodySha256:    sha256.Sum256(body),
+		bodySha256:    bodySha256,
 		metadata:      metadata,
 	}
 	headerBytes, err := header.encode(key, self.settings.Format)
