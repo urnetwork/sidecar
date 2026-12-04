@@ -531,23 +531,68 @@ func TestSidecarForegroundGrantsAreIndependentAndDesktopIgnoresThem(t *testing.T
 	}
 }
 
-// A new core generation can be published before the old Mail attachment observes cancellation.
-func TestSidecarForegroundFillReadRequiresItsOriginalGeneration(t *testing.T) {
+// A cold call denied at dispatch cannot take a fill opened before its worker starts.
+func TestSidecarForegroundFillReadKeepsItsAdmissionAtDispatch(t *testing.T) {
+	core, _, _, _ := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	mail := &MailClient{sidecar: core}
+	beforeGrant := mail.CaptureForegroundFillRead()
+	_, release, err := core.OpenForegroundWindow(SidecarWindowFill, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, _, _, err := mail.ForegroundFillReadContext(beforeGrant(ctx)); !errors.Is(err, ErrMailUnbound) {
+		t.Fatalf("the cold call borrowed a later fill: %v", err)
+	}
+}
+
+// Replacing the ACL install, closing its reader, or starting a generation takes away an outstanding read.
+func TestSidecarForegroundFillReadRequiresItsOriginalGenerationAndAuthority(t *testing.T) {
 	ctx := t.Context()
 	clock := newTestConfigClock()
-	core := &Sidecar{ctx: ctx, clock: clock, runningGenerationNumber: NewMonitorValue(int64(1))}
+	evs := &EvsClient{}
+	leg := &sidecarConnectLeg{components: []SidecarComponent{&EvsComponent{client: evs}}}
+	core := &Sidecar{ctx: ctx, clock: clock, leg: leg, runningGenerationNumber: NewMonitorValue(int64(1))}
 	grant := &sidecarForegroundWindow{kind: SidecarWindowFill, until: clock.Now().Add(time.Second), ctx: ctx}
 	foreground := &sidecarForeground{core: core, windows: map[*sidecarForegroundWindow]struct{}{grant: {}}}
 	run := &mailComponentRun{ctx: ctx, env: &SidecarEnv{Identity: &SidecarIdentity{Generation: 1}}}
-	engine := &AclEngine{}
-	binding := &MailBinding{Evs: &EvsClient{}, Engine: engine}
+	engine := NewAclEngine(Id{}, nil, nil, nil)
+	original := &AclState{pin: aclTestEnginePin(1, "fill")}
+	if err := engine.Install(original, nil); err != nil {
+		t.Fatal(err)
+	}
+	binding := &MailBinding{Evs: evs, Engine: engine}
 	follower := &SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), aclEngine: engine}
 	mail := &MailClient{sidecar: core, componentRun: run, binding: binding}
-	if err := mail.checkForegroundFillRead(ctx, foreground, grant, run, follower, binding); err != nil {
+	check := func(acl *AclState) error {
+		return mail.checkForegroundFillRead(ctx, foreground, grant, run, follower, binding, acl)
+	}
+	if err := check(original); err != nil {
 		t.Fatalf("the live generation could not publish: %v", err)
 	}
+	replacement := &AclState{pin: aclTestEnginePin(2, "fill")}
+	if err := engine.Install(replacement, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(original); !errors.Is(err, ErrMailUnbound) {
+		t.Fatalf("the former ACL install could publish through the same engine: %v", err)
+	}
+	if err := check(replacement); err != nil {
+		t.Fatalf("the current ACL install could not publish: %v", err)
+	}
+	if !leg.removeComponent(evsComponentName) {
+		t.Fatal("the fixture did not withdraw its verified reader")
+	}
+	if err := check(replacement); !errors.Is(err, ErrMailUnbound) {
+		t.Fatalf("the withdrawn reader could publish from its cached binding: %v", err)
+	}
+	if err := leg.addComponent(&EvsComponent{client: evs}); err != nil {
+		t.Fatal(err)
+	}
 	core.runningGenerationNumber.Set(2)
-	if err := mail.checkForegroundFillRead(ctx, foreground, grant, run, follower, binding); !errors.Is(err, context.Canceled) {
+	if err := check(replacement); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the former generation could publish under an open grant: %v", err)
 	}
 }

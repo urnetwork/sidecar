@@ -167,25 +167,52 @@ func (self *MailClient) Attach(env *SidecarEnv) error {
 	return nil
 }
 
-// Waits for this fill grant's generation and verified Mail read dependencies. The context cancels when either
+// The grant or ordinary read admission selected before dispatching a native call.
+type mailForegroundReadScope struct {
+	client     *MailClient
+	foreground *sidecarForeground
+	grant      *sidecarForegroundWindow
+	admitted   bool
+}
+
+type mailForegroundReadContextKey struct{}
+
+// Carries the admission selected now into the worker's context after dispatch.
+func (self *MailClient) CaptureForegroundFillRead() func(context.Context) context.Context {
+	scope := self.foregroundReadScope()
+	return func(ctx context.Context) context.Context {
+		return context.WithValue(ctx, mailForegroundReadContextKey{}, scope)
+	}
+}
+
+// Reads the app role's fill and ordinary admission together. A continuous host reads as usual.
+func (self *MailClient) foregroundReadScope() mailForegroundReadScope {
+	scope := mailForegroundReadScope{client: self, admitted: true}
+	if self.sidecar != nil {
+		scope.foreground = self.sidecar.foregroundOf()
+	}
+	if scope.foreground != nil {
+		scope.grant, scope.admitted = scope.foreground.fillReadWindow()
+	}
+	return scope
+}
+
+// Waits for the selected fill's generation and verified Mail read dependencies. The context cancels when either
 // ends, and check must pass before publishing the result, including when a cancellation callback has yet to run.
 // A regular app read or continuous host with no fill uses its own context and a no-op check.
 func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.Context, context.CancelFunc, func() error, error) {
+	scope, _ := ctx.Value(mailForegroundReadContextKey{}).(mailForegroundReadScope)
+	if scope.client != self {
+		scope = self.foregroundReadScope()
+	}
+	if !scope.admitted {
+		return nil, nil, nil, ErrMailUnbound
+	}
+	if scope.grant == nil {
+		return ctx, func() {}, func() error { return nil }, nil
+	}
 	core := self.sidecar
-	var foreground *sidecarForeground
-	if core != nil {
-		foreground = core.foregroundOf()
-	}
-	if foreground == nil {
-		return ctx, func() {}, func() error { return nil }, nil
-	}
-	grant := foreground.fillWindow()
-	if grant == nil {
-		if foreground.settings.InitiallyPaused && !foreground.allowsItem() {
-			return nil, nil, nil, ErrMailUnbound
-		}
-		return ctx, func() {}, func() error { return nil }, nil
-	}
+	foreground, grant := scope.foreground, scope.grant
 	readCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(grant.ctx, cancel)
 	for readCtx.Err() == nil && grant.ctx.Err() == nil && core.clock.Now().Before(grant.until) {
@@ -205,6 +232,7 @@ func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.
 			}
 			if run != nil && state == SidecarConfigFollowerStanding {
 				if binding := self.bindForegroundFill(foreground, grant, run, follower); binding != nil {
+					acl := binding.Engine.State()
 					stopRun := context.AfterFunc(run.ctx, cancel)
 					finish := func() {
 						stopRun()
@@ -212,7 +240,7 @@ func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.
 						cancel()
 					}
 					check := func() error {
-						return self.checkForegroundFillRead(readCtx, foreground, grant, run, follower, binding)
+						return self.checkForegroundFillRead(readCtx, foreground, grant, run, follower, binding, acl)
 					}
 					if err := check(); err != nil {
 						finish()
@@ -243,8 +271,10 @@ func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.
 	return nil, nil, nil, err
 }
 
-// Checks the same grant and Mail generation that admitted the read. A newer grant or binding cannot adopt it.
-func (self *MailClient) checkForegroundFillRead(ctx context.Context, foreground *sidecarForeground, grant *sidecarForegroundWindow, run *mailComponentRun, follower *SidecarConfigFollower, binding *MailBinding) error {
+// The result needs the original grant, generation, verified authority and reader.
+func (self *MailClient) checkForegroundFillRead(ctx context.Context, foreground *sidecarForeground, grant *sidecarForegroundWindow, run *mailComponentRun, follower *SidecarConfigFollower, binding *MailBinding, acl *AclState) error {
+	// Enter the replica before locking foreground or Mail. Opening the replica can attach a config follower.
+	evs := self.sidecar.EvsClient()
 	foreground.stateLock.Lock()
 	defer foreground.stateLock.Unlock()
 	self.stateLock.Lock()
@@ -256,7 +286,8 @@ func (self *MailClient) checkForegroundFillRead(ctx context.Context, foreground 
 		return context.Canceled
 	}
 	standing, _ := follower.StandingPolicy()
-	if standing != binding.Engine || self.binding == nil || self.binding.Engine != binding.Engine || self.binding.Evs != binding.Evs {
+	if standing != binding.Engine || self.binding == nil || self.binding.Engine != binding.Engine || self.binding.Evs != binding.Evs ||
+		evs != binding.Evs || acl == nil || binding.Engine.State() != acl {
 		return ErrMailUnbound
 	}
 	if !self.sidecar.clock.Now().Before(grant.until) {

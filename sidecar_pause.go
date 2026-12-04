@@ -228,18 +228,26 @@ func (self *sidecarForeground) endWithLock(window *sidecarForegroundWindow) bool
 	return true
 }
 
-// Captures a fill's own deadline. Reading across overlapping windows takes the first deadline.
-func (self *sidecarForeground) fillWindow() *sidecarForegroundWindow {
+// Captures the earliest active fill and whether a call with no fill can read. Both come from one admission snapshot.
+func (self *sidecarForeground) fillReadWindow() (*sidecarForegroundWindow, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	now := self.core.clock.Now()
 	var fill *sidecarForegroundWindow
+	open := self.foreground
 	for window := range self.windows {
-		if window.kind == SidecarWindowFill && now.Before(window.until) && (fill == nil || window.until.Before(fill.until)) {
+		if !now.Before(window.until) {
+			continue
+		}
+		open = true
+		if window.kind == SidecarWindowFill && (fill == nil || window.until.Before(fill.until)) {
 			fill = window
 		}
 	}
-	return fill
+	if fill != nil || !self.settings.InitiallyPaused {
+		return fill, true
+	}
+	return nil, open && !self.closed && !self.stopping && self.core.ctx.Err() == nil
 }
 
 // Checks time at every admission, including if an OS timer has yet to run after a process wake.
