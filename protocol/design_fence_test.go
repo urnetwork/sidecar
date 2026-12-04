@@ -145,6 +145,8 @@ type testFenceMessage struct {
 	fields          []testFenceField
 	reservedNumbers []int32
 	reservedNames   []string
+	// An implementation track that has yet to declare this exact DESIGN.md message.
+	pendingTrack string
 	// only DESIGN-COMPUTE.md's fences write it, so it is unbuilt until a file declares it
 	compute bool
 	// compute's wire whole (testMarkComputeWire): DESIGN-COMPUTE.md's fences alone write it, or design_unfenced_test.go
@@ -1001,6 +1003,9 @@ func testWireReport(
 			if fence.path != path {
 				report(fence.computeWire, "%s is in %s, and its fence puts it in %s", name, path, fence.path)
 			}
+			if fence.pendingTrack != "" {
+				report(false, "message %s is declared while its owner decision 821 entry is pending (%s)", name, fence.pendingTrack)
+			}
 			compareMessage(name, fence, message)
 		}
 		enums := file.Enums()
@@ -1022,7 +1027,7 @@ func testWireReport(
 	})
 	for _, name := range slices.Sorted(maps.Keys(fences.messages)) {
 		switch {
-		case declared[name]:
+		case declared[name], fences.messages[name].pendingTrack != "":
 		case fences.messages[name].compute:
 			unbuilt = append(unbuilt, "message "+name)
 		default:
@@ -1248,6 +1253,14 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			mutate: func(fileProtos testFileProtos) {
 				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "Hello")
 				message.Field = append(message.Field, testNewField("session_proof", 8, bytesKind))
+			},
+		},
+		{
+			name: "declaring the pending owner decision 821 message in a compute file",
+			want: "message SessionProof is declared while its owner decision 821 entry is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/compute.proto"]
+				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("SessionProof")})
 			},
 		},
 		{

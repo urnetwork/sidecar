@@ -1201,7 +1201,9 @@ func testOwner821WireFences(fences *testFences) (*testFences, []string) {
 		len(proof.reservedNumbers) != 0 || len(proof.reservedNames) != 0 {
 		findings = append(findings, "owner decision 821: SessionProof differs from the planned declaration (sig-session-proof)")
 	} else {
-		delete(current.messages, "SessionProof")
+		copy := *proof
+		copy.pendingTrack = "sig-session-proof"
+		current.messages["SessionProof"] = &copy
 	}
 	return &current, findings
 }
