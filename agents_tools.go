@@ -71,6 +71,10 @@ const (
 	AgentToolBroadcast = "agent_broadcast"
 	AgentToolInbox     = "agent_inbox"
 	AgentToolClose     = "agent_close"
+
+	// Work reports are native Harness tools with no external agents catalog entry.
+	AgentToolWorkPlan  = "work_plan"
+	AgentToolWorkItems = "work_items"
 )
 
 // The tools' descriptions, which a model reads in the Harness and over MCP: fixed by the build.
@@ -138,8 +142,7 @@ type AgentToolSpec struct {
 	Schema      []byte
 }
 
-// Every tool's declaration, in §20.10's order. Tiers are §20.10's: kind 24, where a tainted run's send is outward, is
-// refused at the call (see the file header), so every write is W.
+// The shared agent tools in §20.10's order. The MCP catalog uses this list to check its design rows.
 func AgentToolSpecs() []*AgentToolSpec {
 	return []*AgentToolSpec{
 		{Name: AgentToolRegister, Tier: HarnessToolTierWrite, Description: AgentToolRegisterDescription, Schema: agentToolRegisterSchema},
@@ -1498,6 +1501,16 @@ func init() {
 			},
 		})
 	}
+	for _, name := range []string{AgentToolWorkPlan, AgentToolWorkItems} {
+		RegisterHarnessTool(&HarnessToolSpec{
+			Name:     name,
+			Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
+			BuiltIn:  true,
+			New: func(harness *Harness) (HarnessTool, error) {
+				return newHarnessWorkTool(harness, name)
+			},
+		})
+	}
 	RegisterHarnessSources("recurd", func(sidecar *Sidecar, sources *HarnessSources) error {
 		tools, err := sidecar.AgentsTools()
 		if err != nil {
@@ -1696,6 +1709,98 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		trust = HarnessToolUntrusted
 	}
 	return &HarnessToolResult{Text: answer.Text, Details: details, Trust: trust}, nil
+}
+
+// A native work-reporting tool uses the run in its call context and returns a content-free receipt.
+type harnessWorkTool struct {
+	name        string
+	description string
+	schema      []byte
+	settings    *AgentWorkSettings
+	clock       Clock
+}
+
+// Builds schemas with the same limits the report decoder enforces.
+func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
+	if harness == nil {
+		return nil, ErrHarnessToolOff
+	}
+	settings := harness.settings.Work
+	if settings == nil {
+		settings = DefaultAgentWorkSettings()
+	}
+	tool := &harnessWorkTool{name: name, settings: settings, clock: harness.clock}
+	const states = `{"type":"string","enum":["todo","doing","done","failed","skipped","blocked","pending","in_progress","completed"]}`
+	switch name {
+	case AgentToolWorkPlan:
+		tool.description = "Replace your run's work plan with its goal and every step. Keep step ids stable. " +
+			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. " +
+			"Set goal to null to clear the plan."
+		tool.schema = fmt.Appendf(nil, `{"type":"object","properties":{`+
+			`"goal":{"type":["string","null"],"maxLength":%d},"open_ended":{"type":"boolean"},`+
+			`"steps":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
+			`"id":{"type":"string","pattern":%q,"maxLength":%d},"title":{"type":"string","maxLength":%d},`+
+			`"state":%s,"note":{"type":"string","maxLength":%d},`+
+			`"count":{"type":"object","properties":{"done":{"type":"integer","minimum":0},"total":{"type":"integer","minimum":1},`+
+			`"unit":{"type":"string","maxLength":%d}},"required":["done","total"],"additionalProperties":false}},`+
+			`"required":["id","title","state"],"additionalProperties":false}}},"required":["goal"],"additionalProperties":false}`,
+			settings.TitleCharCount, settings.StepCount, agentWorkIdPattern, settings.IdCharCount, settings.TitleCharCount, states,
+			settings.NoteCharCount, settings.TitleCharCount)
+	case AgentToolWorkItems:
+		tool.description = "Add or update named items by id in one existing work plan step. Give a total if you know it. " +
+			"Add a note if it explains the item's state. For a larger batch, report a count in work_plan."
+		tool.schema = fmt.Appendf(nil, `{"type":"object","properties":{`+
+			`"step":{"type":"string","pattern":%q,"maxLength":%d},"total":{"type":"integer","minimum":1,"maximum":%d},`+
+			`"items":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
+			`"id":{"type":"string","pattern":%q,"maxLength":%d},"name":{"type":"string","maxLength":%d},`+
+			`"state":%s,"note":{"type":"string","maxLength":%d}},`+
+			`"required":["id","name","state"],"additionalProperties":false}}},"required":["step"],"additionalProperties":false}`,
+			agentWorkIdPattern, settings.IdCharCount, settings.StepItemCount, settings.ItemUpdateCount,
+			agentWorkIdPattern, settings.IdCharCount, settings.TitleCharCount, states, settings.NoteCharCount)
+	}
+	return tool, nil
+}
+
+// The tool's registered name.
+func (self *harnessWorkTool) Name() string { return self.name }
+
+// The model's instructions for reporting work.
+func (self *harnessWorkTool) Description() string { return self.description }
+
+// The tool's argument schema for this Harness's limits.
+func (self *harnessWorkTool) Schema() []byte { return self.schema }
+
+// A turn's reports run in call order.
+func (self *harnessWorkTool) Mode() string { return HarnessToolSequential }
+
+// Reports write to the calling Harness run.
+func (self *harnessWorkTool) Tier() string { return HarnessToolTierWrite }
+
+// Refuses calls outside their native run and keeps goal and item text out of model-facing results.
+func (self *harnessWorkTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok || call.Run() == nil || call.ToolName() != self.name || call.ToolCallId() != callId {
+		return nil, ErrHarnessRunInvalid
+	}
+	run := call.Run()
+	if run.Id() == (Id{}) || call.AgentId() == (Id{}) || call.AgentId() != run.AgentId() {
+		return nil, ErrHarnessRunInvalid
+	}
+	report, err := decodeAgentWorkUpdate(self.name, args, self.settings)
+	if err != nil {
+		return nil, err
+	}
+	revision, err := run.work.apply(ctx, callId, report, self.clock.Now(), self.settings)
+	if err != nil {
+		return nil, err
+	}
+	message := "Work plan updated."
+	if report.Items != nil {
+		message = "Work items updated."
+	} else if report.Plan == nil {
+		message = "Work plan cleared."
+	}
+	return &HarnessToolResult{Text: message, Details: fmt.Appendf(nil, `{"revision":%d}`, revision), Trust: HarnessToolTrusted}, nil
 }
 
 // What the recURd skill's Harness source is built on.

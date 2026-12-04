@@ -75,6 +75,22 @@ func TestAgentToolsTiersOverMcp(t *testing.T) {
 	}
 }
 
+func TestNativeWorkToolsAreNotExportedOverMcp(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	server := newTestMcpServer(newFakeMcpDaemon(), clock)
+	names := NewDaemonMcpCatalog(server, nil).Names()
+	for _, name := range []string{sidecar.AgentToolWorkPlan, sidecar.AgentToolWorkItems} {
+		if slices.Contains(names, name) {
+			t.Errorf("%s is available to external MCP sessions", name)
+		}
+		for _, spec := range sidecar.AgentToolSpecs() {
+			if spec.Name == name {
+				t.Errorf("%s reached the shared agent tool list", name)
+			}
+		}
+	}
+}
+
 // A network whose agents tools answer with the agents client's error.
 type fakeMcpAgentsNetwork struct {
 	*fakeMcpNetwork
