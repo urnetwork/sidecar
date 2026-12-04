@@ -370,7 +370,7 @@ func TestTheFoldLoopFoldsByAgeAndAnotherBaseCancelsItsDelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	late := world.clock.Now().Add(25 * time.Hour)
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 
 	// the first writer's delay is 9 min, the second's 1 min
@@ -440,7 +440,7 @@ func TestAnOfflineWriterFoldsAtStart(t *testing.T) {
 	world.caughtUp(client)
 	clock := sidecartest.NewFakeClock(world.clock.Now().Add(25 * time.Hour))
 	world.writer(world.owner, client, nil, 0.5, clock)
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := clock.AwaitTimers(ctx, 1); err != nil {
 		t.Fatal(err)
@@ -479,7 +479,7 @@ func TestAPendingHeadGetsItsBaseAfterTenMinutes(t *testing.T) {
 	}
 	clock := sidecartest.NewFakeClock(world.clock.Now())
 	writer := world.writer(world.owner, client, nil, 0, clock)
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := clock.AwaitTimers(ctx, 1); err != nil {
 		t.Fatal(err)

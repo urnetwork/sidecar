@@ -337,7 +337,7 @@ func TestLongPollCloseEndsHolds(t *testing.T) {
 		if !errors.Is(result.err, pushservice.ErrLongPollClosed) {
 			t.Fatalf("err %v", result.err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(sidecartest.Scaled(10 * time.Second)):
 		t.Fatal("the poll did not end")
 	}
 }

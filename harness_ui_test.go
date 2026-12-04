@@ -341,7 +341,7 @@ func TestHarnessUiDialogClosesWhenItsAskerStops(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("the stopped call answered %v", err)
 		}
-	case <-time.After(60 * time.Second):
+	case <-time.After(testScaled(60 * time.Second)):
 		t.Fatal("Ask did not answer")
 	}
 	confirmed := true

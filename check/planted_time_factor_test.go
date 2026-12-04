@@ -25,7 +25,7 @@ func TestTestRulesAllowScaledGuards(t *testing.T) {
 		"\tselect {\n\tcase <-changed:\n\tcase <-time.After(sidecartest.Scaled(10 * time.Second)):\n\t\tt.Fatal(\"hung\")\n\t}\n"+
 			"\tdeadline := time.After(sidecartest.Scaled(time.Minute))\n\tfor {\n\t\tselect {\n\t\tcase <-changed:\n\t\t\treturn\n\t\tcase <-deadline:\n\t\t\tt.Fatalf(\"hung\")\n\t\t}\n\t}\n"+
 			"\tselect {\n\tcase <-changed:\n\tcase <-time.After(plantedGuard):\n\t\tt.Fatal(\"hung\")\n\t}\n"+
-			"\tctx, cancel := context.WithTimeout(t.Context(), 2*plantedGuard)\n\tdefer cancel()\n\t<-ctx.Done()\n"))
+			"\tctx, cancel := context.WithTimeout(t.Context(), 2*plantedGuard)\n\tdefer cancel()\n\tselect {\n\tcase <-changed:\n\tcase <-ctx.Done():\n\t\tt.Fatal(\"hung\")\n\t}\n"))
 	fixture.write("planted_internal_test.go", plantedTestFile("\t\"time\"\n",
 		"\tchanged := make(chan struct{})\n\tselect {\n\tcase <-changed:\n\tcase <-time.After(testScaled(10 * time.Second)):\n\t\tt.Fatal(\"hung\")\n\t}\n"))
 	wantFindings(t, fixture.open().realTimeWaitFindings(t))

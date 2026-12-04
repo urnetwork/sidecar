@@ -650,7 +650,7 @@ func TestBridgeReachSlowCallbackNeverHoldsADecision(t *testing.T) {
 	}
 	close(release)
 	streamCount := uint64(0)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for streamCount < 5 {
 		select {

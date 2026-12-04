@@ -267,7 +267,7 @@ func TestEvsGitTwinBlindUpdateRef(t *testing.T) {
 	}()
 	select {
 	case <-arrived:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		t.Fatal("the receive never reached its answer")
 	}
 	if err := b.Replay("main"); err != nil {
@@ -311,7 +311,7 @@ func TestEvsGitTwinNoApplyLock(t *testing.T) {
 	go func() { replayed <- a.Replay("main") }()
 	select {
 	case <-arrived:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		t.Fatal("the replay never reached settle")
 	}
 	// a's mount holds no main while settle is held, so a's clone builds on nothing

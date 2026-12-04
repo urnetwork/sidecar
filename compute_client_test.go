@@ -699,7 +699,7 @@ func TestComputeLowRaisedOncePerChange(t *testing.T) {
 		t.Helper()
 		select {
 		case <-reads:
-		case <-time.After(10 * time.Second):
+		case <-time.After(testScaled(10 * time.Second)):
 			t.Fatal("no read")
 		}
 	}

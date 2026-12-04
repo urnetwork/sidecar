@@ -280,7 +280,7 @@ func TestBridgeCheckClockIsSafeFromACallbackAndAfterClose(t *testing.T) {
 	test.drainChanges()
 	test.bridge.CheckClock()
 	test.awaitChange()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case <-checked:
@@ -316,7 +316,7 @@ func TestBridgeCheckClockReachesTheLinks(t *testing.T) {
 	test := newStateTest(t, dispositionTestFixture(), true)
 	passes := test.bridge.LinksForTest().WatchForTest()
 	test.bridge.CheckClock()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case <-passes:

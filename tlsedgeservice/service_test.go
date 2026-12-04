@@ -303,7 +303,7 @@ func TestTlsEdgeServiceKillReadRetries(t *testing.T) {
 	}
 	service.KillChanged(networkId)
 	// the failed read leaves the loop waiting KillRetryDelay; nothing landed
-	timerCtx, timerCancel := context.WithTimeout(ctx, 30*time.Second)
+	timerCtx, timerCancel := context.WithTimeout(ctx, sidecartest.Scaled(30*time.Second))
 	defer timerCancel()
 	for {
 		pending, added := clock.WatchTimers()
@@ -451,7 +451,7 @@ func TestTlsEdgeServiceCloseEndsEverything(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		t.Fatal("Serve outlived Close")
 	}
 	if world.service.Ready() {

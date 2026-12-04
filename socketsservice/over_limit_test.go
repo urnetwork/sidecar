@@ -33,7 +33,7 @@ func testOverLimitGate(t *testing.T, source sidecar.AclGateSource) (*socketsserv
 // that recovers reads unspent at the next read.
 func TestOverLimitMarksSpentAndIgnoresStorageOnly(t *testing.T) {
 	spentNetworkId, storageNetworkId, otherNetworkId := testSocketId(), testSocketId(), testSocketId()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(60*time.Second))
 	defer cancel()
 	host := sidecartest.NewFakeHost(ctx, nil, nil, nil, nil)
 	host.Quota.SetSpentRefusal(spentNetworkId, &sidecar.QuotaRefusal{LimitKey: "transfer_balance"})
@@ -110,7 +110,7 @@ func TestOverLimitKeepsTheLastAnswerWhenAReadFails(t *testing.T) {
 // Before its first answer the gate is not ready and every network is spent, so nothing is signed for anyone; a gate
 // with a source and an answer is ready, and one with no source never is.
 func TestOverLimitGateIsNotReadyBeforeItsFirstAnswer(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(60*time.Second))
 	defer cancel()
 	faults := sidecartest.NewFaultQueue()
 	host := sidecartest.NewFakeHost(ctx, nil, faults, nil, nil)

@@ -214,7 +214,7 @@ func TestEvsSubscriberLoopHearsTheOtherRefWhileOneWaitsForItsPin(t *testing.T) {
 		evsSubscribeLoopClock: &evsSubscribeLoopClock{evsTestClock: world.subscriber.clock, armed: make(chan time.Duration, 1024), fire: make(chan time.Time)},
 		bounds:                world.bounds,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(time.Minute))
 	defer cancel()
 	awaitRound := func(after int) {
 		t.Helper()

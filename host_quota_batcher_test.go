@@ -242,7 +242,7 @@ func TestQuotaUsageBatcherDrainWaitsOutALostResponse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
 		t.Fatal("the drain never returned")
 	}
 	if len(fixture.quota.SentBatches()) != 2 || len(fixture.quota.Batches()) != 1 {

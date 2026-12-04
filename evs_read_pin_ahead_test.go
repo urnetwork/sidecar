@@ -271,7 +271,7 @@ func TestEvsPinTheLogDoesNotReachWithinTheBoundIsWithheld(t *testing.T) {
 	if _, ok, _ := reader.client.pins.Pin(ahead.repoId, ahead.world.refId); ok {
 		t.Error("the reader pinned a head it withheld")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	if err := ahead.client.CatchUp(ctx); err != nil {
 		t.Fatal(err)

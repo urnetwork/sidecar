@@ -480,7 +480,7 @@ func TestTheLogsForkIsReadUnderItsLockWhileTheFollowerRecordsIt(t *testing.T) {
 	go func() {
 		seen <- log.Fork()
 	}()
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	err := client.CatchUp(ctx)
 	fork := &sidecar.ConfigForkError{}
@@ -583,7 +583,7 @@ func TestAJoiningDevicesFullPassForkStopsItsRowsOnlyPass(t *testing.T) {
 	writer := world.writer(world.owner, owner, world.publisher(), 0, nil)
 	stranger := testWriterDeviceOf("never admitted", testWriterId("never admitted member"))
 	settings := world.statement(stranger, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{MailStrict: true})
-	saveCtx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	saveCtx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	pin, err := writer.SaveHead(saveCtx, func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
 		return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, settings)

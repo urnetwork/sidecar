@@ -622,7 +622,7 @@ func TestConfigClientKeepsTheLogAgainAfterAFailedWrite(t *testing.T) {
 	world.store.stateLock.Lock()
 	world.store.failCommitCount = 1
 	world.store.stateLock.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	if err := client.CatchUp(ctx); err == nil {
 		t.Error("a follow whose store write failed answered no error")
@@ -750,7 +750,7 @@ func TestConfigClientTreatsAWithheldEntryAsWithheld(t *testing.T) {
 	world.projection.withheldFrom = net.n
 	world.projection.stateLock.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(5*time.Second))
 	defer cancel()
 	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
 	if err := client.CatchUp(ctx); err != nil {
@@ -839,7 +839,7 @@ func TestConfigClientStartsAtABaseWithATail(t *testing.T) {
 	world.heads.forged = short
 	world.heads.stateLock.Unlock()
 	refused := world.client(nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(5*time.Second))
 	defer cancel()
 	if err := refused.CatchUp(ctx); !errors.Is(err, ErrConfigFork) {
 		t.Errorf("a head missing a record: %v", err)
@@ -893,7 +893,7 @@ func TestConfigClientForkAlarmsAndStops(t *testing.T) {
 	forked.admitMember(forked.owner, testConfigId("other"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	forked.admitMember(forked.owner, testConfigId("next"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	world.projection.publish(forked)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(5*time.Second))
 	defer cancel()
 	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: forked.n})
 	err := client.CatchUp(ctx)

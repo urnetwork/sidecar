@@ -353,13 +353,13 @@ func TestAPositionApiReallyWithholdsAlarmsOnce(t *testing.T) {
 	projection.letAll()
 	select {
 	case <-alarms.first:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("api withholding the base the device's own writer landed raised no head_alarm withheld")
 	}
 	if err := <-followed; err != nil {
 		t.Fatalf("the follow under way as the base landed answered %v", err)
 	}
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	for range 2 {
 		if err := client.CatchUp(ctx); err != nil {

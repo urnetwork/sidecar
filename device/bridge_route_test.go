@@ -395,7 +395,7 @@ func TestBridgeRouteRevokedEntryRejectsThenLeaves(t *testing.T) {
 		t.Fatal("the entry left before its hold ended")
 	}
 	test.clock.AdvanceTo(holdEnd)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for test.bridge.Route(packet) != nil {
 		select {

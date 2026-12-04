@@ -358,7 +358,7 @@ func TestListenersViewerOpenAsksThePersonsOtherDevices(t *testing.T) {
 	}
 	select {
 	case <-changed:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("the view was not called after the answers")
 	}
 	view, err := viewer.List(t.Context())

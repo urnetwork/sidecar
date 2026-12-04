@@ -93,7 +93,7 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 	if fork := client.Fork(); fork != hold || !errors.Is(fork, ErrConfigUpgradeRequired) || errors.Is(fork, ErrConfigFork) {
 		t.Fatalf("the client's stop %v", fork)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	if _, err := client.WaitFor(ctx, net.n); !errors.Is(err, ErrConfigUpgradeRequired) {
 		t.Fatalf("a wait past the base: %v", err)

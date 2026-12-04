@@ -163,7 +163,7 @@ func TestTicketKeyFileIsReadAgainOnItsInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := &testTicketKeyFile{data: first}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(60*time.Second))
 	defer cancel()
 	keySet, err := socketsservice.NewSocketTicketKeySet(ctx, file.read, clock, nil, nil)
 	if err != nil {
@@ -260,7 +260,7 @@ func TestTicketKeyPlacedLateSignsSettleTimeAfterItsFirstSight(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := &testTicketKeyFile{data: older}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(60*time.Second))
 	defer cancel()
 	keySet, err := socketsservice.NewSocketTicketKeySet(ctx, file.read, clock, nil, nil)
 	if err != nil {

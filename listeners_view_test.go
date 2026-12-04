@@ -508,7 +508,7 @@ func TestListenersViewLeasesWhileOpen(t *testing.T) {
 	for range 2 {
 		select {
 		case <-changes:
-		case <-time.After(30 * time.Second):
+		case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 			t.Fatal("no change called")
 		}
 	}

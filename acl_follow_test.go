@@ -267,7 +267,7 @@ func TestAclFollowerKeepsTheEngineOnARowsMismatch(t *testing.T) {
 	})
 	world.publish()
 	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	if err := client.CatchUp(ctx); !errors.Is(err, ErrConfigFork) && !errors.Is(err, ErrConfigRunRefused) {
 		t.Fatalf("the mismatched base: %v", err)

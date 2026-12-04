@@ -790,7 +790,7 @@ func TestAKilledActorHeldAtABarrierRunsNothingMore(t *testing.T) {
 	driver.Reap()
 	select {
 	case <-deferredRan:
-	case <-time.After(10 * time.Second):
+	case <-time.After(Scaled(10 * time.Second)):
 		t.Fatal("the goroutine never left")
 	}
 	if ranAfter {

@@ -310,7 +310,7 @@ func TestMailImapStockClientTranscript(t *testing.T) {
 			if 3 < count {
 				t.Fatalf("EXISTS %d", count)
 			}
-		case <-time.After(30 * time.Second):
+		case <-time.After(testScaled(30 * time.Second)):
 			t.Fatal("no EXISTS 3 during IDLE")
 		}
 	}
