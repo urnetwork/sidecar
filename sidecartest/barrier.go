@@ -21,8 +21,8 @@
 // the fixed order takes over and ScriptDeparture says where.
 //
 // Every hook call is checked against the naming rule, and a violation fails the schedule. Waits here
-// bound real time only to fail with a trace (§22.8's 60 s); nothing here sleeps. Safe for concurrent
-// use.
+// bound real time only to fail with a trace (§22.8's 60 s, times the run's time factor, timefactor.go);
+// nothing here sleeps. Safe for concurrent use.
 
 package sidecartest
 
@@ -125,8 +125,8 @@ type BarrierDriverSettings struct {
 
 func DefaultBarrierDriverSettings() *BarrierDriverSettings {
 	return &BarrierDriverSettings{
-		AwaitTimeout:        60 * time.Second,
-		StallTimeout:        2 * time.Second,
+		AwaitTimeout:        Scaled(60 * time.Second),
+		StallTimeout:        Scaled(2 * time.Second),
 		StallSampleInterval: 200 * time.Millisecond,
 		StallSampleCount:    3,
 		StallDumpByteCount:  1 << 20,

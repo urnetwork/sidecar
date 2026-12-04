@@ -39,12 +39,13 @@ type ReceiptKey struct {
 	IssueFrom time.Time
 }
 
-// evs's receipt keys, newest issuing. Immutable once built; a host rereading its secret file builds a new one.
+// Evs's receipt keys, newest issuing. A hosted block loads a snapshot. A local store rotates its in-memory keys here.
 // Safe for concurrent use.
 type ReceiptKeys struct {
 	settings *UploadReceiptSettings
 	// by IssueFrom
-	keys []*ReceiptKey
+	keys  []*ReceiptKey
+	local *localReceiptKeys
 }
 
 // The keys of evs's secret file, checked: distinct ids, 32 B each. testHookSecret sees each, as it is loaded.
@@ -96,6 +97,15 @@ func ParseReceiptKeys(data []byte, settings *UploadReceiptSettings) (*ReceiptKey
 
 // The key that issues at now: the newest whose IssueFrom has passed.
 func (self *ReceiptKeys) issuing(now time.Time) (*ReceiptKey, bool) {
+	if self.local != nil {
+		current, previous := self.local.at(now)
+		for _, key := range []*ReceiptKey{current, previous} {
+			if key != nil && !now.Before(key.IssueFrom) {
+				return key, true
+			}
+		}
+		return nil, false
+	}
 	var issuing *ReceiptKey
 	for _, key := range self.keys {
 		if !now.Before(key.IssueFrom) {
@@ -108,6 +118,15 @@ func (self *ReceiptKeys) issuing(now time.Time) (*ReceiptKey, bool) {
 // The key keyId names, while it still verifies at now: from its IssueFrom until KeyRetainAfterRotation past the
 // next key's.
 func (self *ReceiptKeys) verifying(keyId uint32, now time.Time) (*ReceiptKey, bool) {
+	if self.local != nil {
+		current, previous := self.local.at(now)
+		for _, key := range []*ReceiptKey{current, previous} {
+			if key != nil && key.KeyId == keyId && !now.Before(key.IssueFrom) {
+				return key, true
+			}
+		}
+		return nil, false
+	}
 	for i, key := range self.keys {
 		if key.KeyId != keyId {
 			continue

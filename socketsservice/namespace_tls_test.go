@@ -129,7 +129,7 @@ type testTlsListenScene struct {
 
 func newTestTlsListenScene(t *testing.T, mutate func(settings *socketsservice.TlsNamespaceSettings)) *testTlsListenScene {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(30*time.Second))
 	t.Cleanup(cancel)
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	settings := socketsservice.DefaultTlsNamespaceSettings()

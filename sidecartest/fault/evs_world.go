@@ -241,7 +241,7 @@ func DefaultEvsWorldSettings() *EvsWorldSettings {
 		},
 		LbTries:               2,
 		LbReadTimeout:         30 * time.Second,
-		StepEightTimeout:      10 * time.Second,
+		StepEightTimeout:      sidecartest.Scaled(10 * time.Second),
 		HddInterval:           10000 * time.Hour,
 		HddPutReportTtl:       30000 * time.Hour,
 		UsageReportTimeout:    0,

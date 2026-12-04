@@ -161,7 +161,7 @@ func aclGateTestNextLoad(t *testing.T, loads chan aclGateTestLoad) aclGateTestLo
 	select {
 	case load := <-loads:
 		return load
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no load finished")
 	}
 	return aclGateTestLoad{}
@@ -386,12 +386,15 @@ func TestAclGateEvictsUnderItsByteBudgetAndKeepsPins(t *testing.T) {
 
 	settings := DefaultAclGateSettings()
 	settings.ByteBudget = 2*oneNetwork + oneNetwork/2
+	settings.PollInterval = 0
 	settings.FailureBackoff = 0
 	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)
 	for _, net := range nets[:2] {
 		cache.Changed(net.networkId)
 		aclGateTestNextLoad(t, loads)
 	}
+	// OnLoad reports before a loader becomes idle and eligible for eviction.
+	cache.goroutines.Wait()
 	cache.epoch.Add(1)
 	cache.State(nets[0].networkId)
 	cache.Changed(nets[2].networkId)

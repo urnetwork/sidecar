@@ -1,94 +1,254 @@
 //go:build !ios_extension && !sidecar_http
 
-// The cache salts (DESIGN-COMPUTE §6.6, Q-INFER-3, R2-12; INFER-M12-02): the first line a device writes in a remote
-// call's system text, so a prompt prefix shared with anyone else never matches theirs in a provider's shared cache.
-// Each derives from a cache secret (infer_cache_secret.go): the member's S_m, or a tagged sidecar's own, or a device's
-// own while it holds no copy of the member's.
+// The cache salt (DESIGN-COMPUTE §6.6, D-INFER-8 and Q-INFER-3 as the owner's QD-1653 has them; R-INFER-5): the line a
+// remote call's system text starts with, [ur:<64 hex>], the hex of 32 random bytes. A provider's shared cache matches
+// only identical prefixes, so a prompt that starts with one run's salt never matches another caller's, whatever text the
+// two share. Each run has one salt, the same on the TEE path and the direct path: a run's own calls keep their cache
+// hits, and no two runs share any. A salt is drawn, never derived: no key, member id or run id goes into it, so nothing
+// another sidecar holds gives it.
 //
-//	TEE path     [ur:<32 hex>], the hex of 16 bytes of HKDF-SHA256(secret, info
-//	             "urnetwork-sidecar-v1/compute-cache-salt" ‖ provider_id), per member and provider: the member's runs on
-//	             each of their devices keep their cache hits, and Chutes, which ignores a client's cache_salt (issue #78),
-//	             holds them apart from every other account's
-//	direct path  the same line of HKDF-SHA256(secret, info "urnetwork-sidecar-v1/compute-cache-salt-direct" ‖ run_id),
-//	             per run, since there the provider and its machines read it: cache hits stay within a conversation and
-//	             no value the device adds links one run to the next; a gateway call takes the run §8.9 records it in,
-//	             one with no run handle the session its headers name, else a fresh random salt per call
+//	Harness run  its salt is drawn as it starts and kept as the first line of its recorded system text, before the
+//	             recURd skill (harness_agent.go). Every request of the run is rendered from the record, so each call
+//	             carries the salt, after a restart too. A run that continues or forks another keeps the salt in the
+//	             system text it takes over (session_continue.go). The line is there whatever model the run starts on,
+//	             since a run can move to a remote model at any call
+//	gateway run  the recorded system text is the external harness's own, which holds no salt, so the run's salt is drawn
+//	             at its first remote call and kept in this process's memory (InferRunSalts, QD-1747). A restart draws
+//	             another, at the cost of one cache miss a run. A line of a salt's form at the head of that text is the
+//	             harness's words, never its salt
+//	no run       a fresh salt for each call
 //
-// HKDF is RFC 5869's with no salt, the secret its input keying material and its info the label's bytes followed by the
-// provider's slug or the run's (or session's) 16 id bytes. Nothing here derives from K_sock or a member id, which other
-// sidecars hold, so no other member derives a salt of the member's from a run id the Team's directory announces
-// (DESIGN §16.11). The line is the system text's first line, never appended (§6.6).
+// The line is the system text's first, never appended (§6.6). A remote path takes a call's salt by SaltRequest, which
+// gives the line apart from the request, since a provider's half writes it first (InferProviderRequestArgs).
 //
-// Package-level functions, safe for concurrent use. testHookSecret sees every salt derived.
+// Functions here are safe for concurrent use, and so is an InferRunSalts. testHookSecret sees every salt drawn.
 
 package sidecar
 
 import (
-	"crypto/hkdf"
-	"crypto/sha256"
+	cryptorand "crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
+	"sync"
 )
 
-// The line's frame, the HKDF info labels and the salt's size: identifiers and cryptographic constants of §6.6's
-// format, which change only with the format's version in the labels.
+// The line's frame and the salt's size, which §6.6's format fixes, and the component's name (compute_sidecar.go).
 const (
-	inferCacheSaltLinePrefix = "[ur:"
-	inferCacheSaltLineSuffix = "]"
-	inferCacheSaltTeeInfo    = "urnetwork-sidecar-v1/compute-cache-salt"
-	inferCacheSaltDirectInfo = "urnetwork-sidecar-v1/compute-cache-salt-direct"
-	// 16 bytes, 32 hex characters in the line.
-	inferCacheSaltByteCount = 16
+	inferCacheSaltLinePrefix   = "[ur:"
+	inferCacheSaltLineSuffix   = "]"
+	inferCacheSaltByteCount    = 32
+	inferLegacySaltByteCount   = 16
+	inferRunSaltsComponentName = "infer-run-salts"
 )
 
-// A salt asked of a secret that is no cache secret, or for a provider that is no slug.
-var errInferCacheSalt = errors.New("cache salt refused")
+// No salt was drawn: the random source gave too few bytes.
+var errInferCacheSalt = errors.New("no cache salt drawn")
 
-// The TEE path's line for a call to the provider of slug providerId: [ur:<32 hex>] of HKDF-SHA256(secret, info
-// "urnetwork-sidecar-v1/compute-cache-salt" ‖ providerId).
-func inferCacheSaltTee(secret []byte, providerId string) (string, error) {
-	if len(secret) != inferCacheSecretByteCount {
-		return "", fmt.Errorf("%w: a secret of %d bytes", errInferCacheSalt, len(secret))
+// A fresh salt's line from 32 bytes of randomness. A nil reader uses crypto/rand.
+func NewInferCacheSalt(random io.Reader) (string, error) {
+	if random == nil {
+		random = cryptorand.Reader
 	}
-	if !inferValidProvider(providerId) {
-		return "", fmt.Errorf("%w: a provider that is no slug", errInferCacheSalt)
-	}
-	salt, err := hkdf.Key(sha256.New, secret, nil, inferCacheSaltTeeInfo+providerId, inferCacheSaltByteCount)
-	if err != nil {
+	salt := make([]byte, inferCacheSaltByteCount)
+	if _, err := io.ReadFull(random, salt); err != nil {
 		return "", fmt.Errorf("%w: %w", errInferCacheSalt, err)
 	}
-	testHookSecret("cache_salt_tee", salt)
-	return inferCacheSaltLine(salt), nil
+	testHookSecret("cache_salt", salt)
+	return inferCacheSaltLinePrefix + hex.EncodeToString(salt) + inferCacheSaltLineSuffix, nil
 }
 
-// The direct path's line for a call bound to scopeId, the run the call is recorded in or, for a gateway call with no
-// run handle, the session its headers name: [ur:<32 hex>] of HKDF-SHA256(secret, info
-// "urnetwork-sidecar-v1/compute-cache-salt-direct" ‖ the id's 16 bytes). A nil scopeId, a call bound to neither, takes
-// a fresh salt of random's, which links it to no other call.
-func inferCacheSaltDirect(secret []byte, scopeId *Id, random io.Reader) (string, error) {
-	if len(secret) != inferCacheSecretByteCount {
-		return "", fmt.Errorf("%w: a secret of %d bytes", errInferCacheSalt, len(secret))
+// Reads the salt's first line and the remaining text. The earlier 16-byte format is valid in existing records.
+// Text with no salt line is returned whole.
+func InferCacheSaltCut(text string) (string, string) {
+	line, rest, _ := strings.Cut(text, "\n")
+	framed, ok := strings.CutPrefix(line, inferCacheSaltLinePrefix)
+	if !ok {
+		return "", text
 	}
-	var salt []byte
-	if scopeId == nil {
-		salt = make([]byte, inferCacheSaltByteCount)
-		if _, err := io.ReadFull(random, salt); err != nil {
-			return "", fmt.Errorf("%w: no fresh salt: %w", errInferCacheSalt, err)
-		}
-	} else {
-		var err error
-		salt, err = hkdf.Key(sha256.New, secret, nil, inferCacheSaltDirectInfo+string(scopeId.Bytes()), inferCacheSaltByteCount)
-		if err != nil {
-			return "", fmt.Errorf("%w: %w", errInferCacheSalt, err)
-		}
+	saltHex, ok := strings.CutSuffix(framed, inferCacheSaltLineSuffix)
+	if !ok {
+		return "", text
 	}
-	testHookSecret("cache_salt_direct", salt)
-	return inferCacheSaltLine(salt), nil
+	if len(saltHex) != hex.EncodedLen(inferCacheSaltByteCount) && len(saltHex) != hex.EncodedLen(inferLegacySaltByteCount) {
+		return "", text
+	}
+	salt, err := hex.DecodeString(saltHex)
+	if err != nil || hex.EncodeToString(salt) != saltHex {
+		return "", text
+	}
+	return line, rest
 }
 
-// [ur:<hex of salt>].
-func inferCacheSaltLine(salt []byte) string {
-	return inferCacheSaltLinePrefix + hex.EncodeToString(salt) + inferCacheSaltLineSuffix
+// text with line, a salt's, as its first line.
+func inferCacheSaltText(line string, text string) string {
+	return line + "\n" + text
+}
+
+// The salt's line request's system text starts with, and a copy of request without that line; no line, and request
+// itself, where it starts with none. request is its caller's and is never changed.
+func inferCacheSaltRequestCut(request *InferRequest) (string, *InferRequest) {
+	index := slices.IndexFunc(request.Messages, func(message *InferMessage) bool {
+		return message != nil && message.Role == InferRoleSystem
+	})
+	if index < 0 {
+		return "", request
+	}
+	message := request.Messages[index]
+	if len(message.Parts) == 0 || message.Parts[0] == nil || message.Parts[0].Kind != InferPartText {
+		return "", request
+	}
+	line, rest := InferCacheSaltCut(message.Parts[0].Text)
+	if line == "" {
+		return "", request
+	}
+	cutRequest := *request
+	cutRequest.Messages = slices.Clone(request.Messages)
+	if rest == "" && len(message.Parts) == 1 {
+		// the salt was the whole system text
+		cutRequest.Messages = slices.Delete(cutRequest.Messages, index, index+1)
+		return line, &cutRequest
+	}
+	cutPart := *message.Parts[0]
+	cutPart.Text = rest
+	cutMessage := *message
+	cutMessage.Parts = slices.Clone(message.Parts)
+	cutMessage.Parts[0] = &cutPart
+	cutRequest.Messages[index] = &cutMessage
+	return line, &cutRequest
+}
+
+// One run's salt as InferRunSalts keeps it.
+type inferRunSalt struct {
+	line string
+	// the use that last took it, by the keeper's count
+	lastUse uint64
+}
+
+// The salts of one Sidecar's calls: the ones its requests carry, and the ones it keeps for runs whose recorded system
+// text holds none. See the file header.
+type InferRunSalts struct {
+	settings *InferSettings
+	random   io.Reader
+
+	stateLock  sync.Mutex
+	useCount   uint64
+	runIdSalts map[Id]*inferRunSalt
+}
+
+// Creates an empty salt keeper. It takes ownership of an injected reader and uses crypto/rand when the reader is nil.
+func NewInferRunSalts(settings *InferSettings, random io.Reader) (*InferRunSalts, error) {
+	if settings == nil {
+		return nil, errors.New("run salts: settings")
+	}
+	if random != nil {
+		random = &inferRunSaltReader{source: random, drawing: make(chan struct{}, 1)}
+	}
+	return &InferRunSalts{settings: settings, random: random, runIdSalts: map[Id]*inferRunSalt{}}, nil
+}
+
+// Serializes complete draws from an injected reader, which may itself be unsafe for concurrent use.
+type inferRunSaltReader struct {
+	source  io.Reader
+	drawing chan struct{}
+}
+
+// Reads one draw while holding the reader exclusively.
+func (self *inferRunSaltReader) Read(salt []byte) (int, error) {
+	self.drawing <- struct{}{}
+	defer func() { <-self.drawing }()
+	return io.ReadFull(self.source, salt)
+}
+
+// The salt's line of request's call, and the request with that line taken out of its system text, for the half to write
+// the line first. A Harness's call carries its run's salt in its system text; any other takes its run's kept one, or a
+// fresh one where it is bound to no run.
+func (self *InferRunSalts) SaltRequest(request *InferRequest) (string, *InferRequest, error) {
+	if request.RunId != nil && request.Binding == nil {
+		if line, cutRequest := inferCacheSaltRequestCut(request); line != "" {
+			return line, cutRequest, nil
+		}
+	}
+	line, err := self.runSaltLine(request.RunId)
+	if err != nil {
+		return "", nil, err
+	}
+	return line, request, nil
+}
+
+// The line kept for runId, drawn at its first use; a fresh one for a nil runId, and for every call where
+// CacheSaltRunMaxCount keeps none.
+func (self *InferRunSalts) runSaltLine(runId *Id) (string, error) {
+	if runId == nil || self.settings.CacheSaltRunMaxCount <= 0 {
+		return NewInferCacheSalt(self.random)
+	}
+	if line := self.keptLine(*runId); line != "" {
+		return line, nil
+	}
+	// drawn outside the lock: of two first calls of one run, the one that keeps its draw first wins
+	drawn, err := NewInferCacheSalt(self.random)
+	if err != nil {
+		return "", err
+	}
+	return self.keepLine(*runId, drawn), nil
+}
+
+// The line kept for runId, empty for none.
+func (self *InferRunSalts) keptLine(runId Id) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	salt, ok := self.runIdSalts[runId]
+	if !ok {
+		return ""
+	}
+	self.useCount += 1
+	salt.lastUse = self.useCount
+	return salt.line
+}
+
+// Keeps drawn for runId and answers it, or the line another call kept first. Past CacheSaltRunMaxCount runs, the one
+// used longest ago is forgotten.
+func (self *InferRunSalts) keepLine(runId Id, drawn string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.useCount += 1
+	if salt, ok := self.runIdSalts[runId]; ok {
+		salt.lastUse = self.useCount
+		return salt.line
+	}
+	for self.settings.CacheSaltRunMaxCount <= len(self.runIdSalts) {
+		var oldestRunId Id
+		oldestUse := self.useCount
+		for keptRunId, salt := range self.runIdSalts {
+			if salt.lastUse < oldestUse {
+				oldestRunId, oldestUse = keptRunId, salt.lastUse
+			}
+		}
+		delete(self.runIdSalts, oldestRunId)
+	}
+	self.runIdSalts[runId] = &inferRunSalt{line: drawn, lastUse: self.useCount}
+	return drawn
+}
+
+// Registers the run salts, which every Sidecar on a compute leg then constructs.
+func init() {
+	registerComputeComponent(inferRunSaltsComponentName, newSidecarInferRunSalts, nil)
+}
+
+// The run salts of sidecar, which keep nothing yet.
+func newSidecarInferRunSalts(sidecar *Sidecar) (*InferRunSalts, error) {
+	settings := sidecar.settings.Infer
+	if settings == nil {
+		settings = DefaultInferSettings()
+	}
+	return NewInferRunSalts(settings, nil)
+}
+
+// This Sidecar's run salts, which both remote paths take each call's salt from (§6.6), or an error wrapping
+// ErrComputeComponentUnavailable that says why there are none.
+func (self *Sidecar) InferRunSalts() (*InferRunSalts, error) {
+	return sidecarComputeComponent[InferRunSalts](self, inferRunSaltsComponentName)
 }

@@ -54,7 +54,7 @@ func testDirectoryRunItem() *protocol.Announcement {
 			MemberLabel: "Ana Mar\u00eda",
 			AgentId:     testDirectoryId(0x23),
 			AgentLabel:  "builder",
-			Harness:     "claude-code",
+			Harness:     "claude",
 			Model:       "model-7.1",
 		},
 		What: &protocol.AnnounceWhat{Title: "Fix the deploy script's retry", RunId: testDirectoryId(0x24)},
@@ -88,7 +88,7 @@ func testDirectoryWorkerItem() *protocol.Announcement {
 		Who:            &protocol.AnnounceWho{MemberId: testDirectoryId(0x21), SidecarId: testDirectoryId(0x32), TagIds: [][]byte{testDirectoryId(0x33)}},
 		What: &protocol.AnnounceWhat{
 			Description: "A build box with the staging database.",
-			Harnesses:   []string{"claude-code", "codex"},
+			Harnesses:   []string{"claude", "codex"},
 			AgentLabels: []string{"builder", "reviewer"},
 			Services: []*protocol.Service{
 				{Kind: uint32(DirectoryServiceKindSocket), Name: "db/primary", Description: "staging Postgres"},
@@ -347,7 +347,7 @@ func TestDirectoryLabelsTakeTheirCharset(t *testing.T) {
 		want         bool
 	}{
 		{text: "builder", maxByteCount: DirectoryLabelByteCount, want: true},
-		{text: "claude-code", maxByteCount: DirectoryLabelByteCount, want: true},
+		{text: "claude", maxByteCount: DirectoryLabelByteCount, want: true},
 		{text: "a-1-b", maxByteCount: DirectoryLabelByteCount, want: true},
 		{text: "-", maxByteCount: DirectoryLabelByteCount, want: true},
 		{text: strings.Repeat("a", 64), maxByteCount: DirectoryLabelByteCount, want: true},

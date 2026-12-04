@@ -41,7 +41,7 @@ func (self *Sidecar) reconcileOpen() {
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	restored := self.instance.networkRestored(networkId)
 	if self.runningGeneration() == nil && self.enrollLock.TryLock() {
-		bound, err := self.resumeBinding(self.ctx, networkId, false, bindingRecovery, nil)
+		bound, err := self.resumeBinding(self.ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
 		self.enrollLock.Unlock()
 		if bound != nil {
 			// finishBinding woke the loop after installing every local record.

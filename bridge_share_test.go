@@ -66,7 +66,7 @@ func testBridgeShareModeApplied(t testing.TB, mode *bridgeShareMode) int {
 	mode.stateLock.Lock()
 	version := mode.version
 	mode.stateLock.Unlock()
-	timeout := time.After(time.Minute)
+	timeout := time.After(testScaled(time.Minute))
 	for {
 		applied, changed := mode.applied.Get()
 		if version <= applied.version {
@@ -84,7 +84,7 @@ func testBridgeShareModeApplied(t testing.TB, mode *bridgeShareMode) int {
 // wait is on the hold's monitor, never a sleep.
 func testBridgeShareModeHeld(t testing.TB, mode *bridgeShareMode, heldCount int, describe func() string) {
 	t.Helper()
-	timeout := time.After(time.Minute)
+	timeout := time.After(testScaled(time.Minute))
 	for {
 		applied, changed := mode.applied.Get()
 		if applied.heldCount == heldCount {
@@ -204,7 +204,7 @@ func TestARevokedShareGrantReleasesFriendsAndFamilyAtOnce(t *testing.T) {
 // moves the clock only once the loop waits for it. The wait is on the clock's arming, never a sleep.
 func testBridgeShareModeArmed(t testing.TB, clock *testConfigClock, timeout time.Duration) {
 	t.Helper()
-	deadline := time.After(time.Minute)
+	deadline := time.After(testScaled(time.Minute))
 	for {
 		select {
 		case armed := <-clock.armed:
