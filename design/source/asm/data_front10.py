@@ -3547,6 +3547,31 @@ _a = "and keep both names reserved as labels (818). "
 assert DECISIONS_INTRO.count(_a) == 1, _a
 DECISIONS_INTRO = DECISIONS_INTRO.replace(_a, "and keep both names reserved as labels, `sidecar` on no brand list (818). ")
 
+# Owner decision 821 (2026-12-03): the owner's answers on the NSA's advisory of 2026-12-01: double signatures, and what
+# else rests on a 256-bit elliptic curve.
+INDEX.append((
+    821, 'double signatures, and what rests on a 256-bit curve',
+    "Every signed statement carries Ed25519 and ML-DSA-65, both of which must verify; presence keys are never the only "
+    "proof; tokens carry RSA-3072 and ML-DSA-65; URnetwork's own ends refuse key exchange without ML-KEM; device "
+    "certificates and DNSSEC take P-384; releases RSA-4096 and ML-DSA-65; mail's proofs stay, their limit stated."))
+assert [r[0] for r in INDEX] == list(range(1, 822))
+DATES.update({821: '2026-12-03'})
+_D819 = "for every capability of sidecar (819). "
+assert DECISIONS_INTRO.count(_D819) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D819, "for every capability of sidecar (819). The owner's answers of 2026-12-03 on the NSA's advisory require a "
+    "double signature, Ed25519 and ML-DSA-65, on every statement, and settle eight other places that rest on a 256-bit "
+    "elliptic curve (821). ")
+_S820 = "and 820, recurd.dev and the root redirecting to ur.io/app, and ur.io/recurd/ moving to ur.io/app/. "
+assert STATUS.count(_S820) == 1, 'status moved'
+STATUS = STATUS.replace(_S820, "820, recurd.dev and the root redirecting to ur.io/app, and ur.io/recurd/ moving to "
+                        "ur.io/app/, and on 2026-12-03 with owner decision 821, double signatures. ")
+
+# Id families after owner decision 821 (2026-12-03): FS-150 (double signatures) and connect's C24 and C25.
+for _a, _b in [("FS-1 to FS-149 (", "FS-1 to FS-150 ("), ("C1-C23 (connect changes", "C1-C25 (connect changes")]:
+    assert HOW.count(_a) == 1, _a
+    HOW = HOW.replace(_a, _b)
+
 # Owner decisions 901-905 (2026-11-27 to 2026-11-30): the answers recorded after the seventeenth fold and owner
 # decisions 808 to 810 that change a behavior or a rule this design carries (QD-1455, QD-1458, QD-1459 with QD-1462,
 # QD-1464, QD-1477), folded by the eighteenth fold, track dr26-fold, which files the compute answers recorded beside
@@ -3576,10 +3601,10 @@ for _n, _note in [
     _i = [r[0] for r in INDEX].index(_n)
     assert _note not in INDEX[_i][2], _n
     INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
-assert [r[0] for r in INDEX] == list(range(1, 821)) + list(range(901, 907))
+assert [r[0] for r in INDEX] == list(range(1, 822)) + list(range(901, 907))
 DATES.update({901: '2026-11-27', 902: '2026-11-29', 903: '2026-11-29', 904: '2026-11-29', 905: '2026-11-30',
               906: '2026-11-30'})
-_D819 = "(820), and a statement after it has `ur install` install integration skills for every capability of sidecar (819). "
+_D819 = "elliptic curve (821). "
 assert DECISIONS_INTRO.count(_D819) == 1, 'decisions lead moved'
 DECISIONS_INTRO = DECISIONS_INTRO.replace(
     _D819, _D819 + "An eighteenth fold numbers the answers recorded after the seventeenth that change this design, "
@@ -3590,10 +3615,10 @@ DECISIONS_INTRO = DECISIONS_INTRO.replace(
     "(904); and an archive label with a folder of its own (905). The owner's own words of 2026-11-30 then drop CO-32's "
     "gamma requirement, a provider that takes no gamma paid in USDC or what it needs (906), superseding @@OD:764@@ "
     "and narrowing @@OD:742@@. ")
-_S820 = "and 820, recurd.dev and the root redirecting to ur.io/app, and ur.io/recurd/ moving to ur.io/app/. "
-assert STATUS.count(_S820) == 1, 'status moved'
-STATUS = STATUS.replace(_S820, "820, recurd.dev and the root redirecting to ur.io/app, and ur.io/recurd/ moving to "
-                        "ur.io/app/, then with the answers recorded after the seventeenth fold, owner decisions 901 to 905, and the owner's drop of the "
+_S821 = "and on 2026-12-03 with owner decision 821, double signatures. "
+assert STATUS.count(_S821) == 1, 'status moved'
+STATUS = STATUS.replace(_S821, "on 2026-12-03 with owner decision 821, double signatures, then with the answers "
+                        "recorded after the seventeenth fold, owner decisions 901 to 905, and the owner's drop of the "
                         "gamma requirement, 906. ")
 
 # Owner decisions 907-934 (2026-11-25 to 2026-11-30): DESIGN-UI.md's owner statements UI-1 to UI-22, as 907 to 928,
@@ -3674,7 +3699,7 @@ for _n, _note in [
     _i = [r[0] for r in INDEX].index(_n)
     assert _note not in INDEX[_i][2], _n
     INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
-assert [r[0] for r in INDEX] == list(range(1, 821)) + list(range(901, 935))
+assert [r[0] for r in INDEX] == list(range(1, 822)) + list(range(901, 935))
 DATES.update({**{_n: '2026-11-25' for _n in range(907, 916)}, **{_n: '2026-11-26' for _n in range(916, 924)},
               **{_n: '2026-11-27' for _n in range(924, 929)}, 929: '2026-11-26', 930: '2026-11-26', 931: '2026-11-27',
               932: '2026-11-27', 933: '2026-11-27', 934: '2026-11-30'})

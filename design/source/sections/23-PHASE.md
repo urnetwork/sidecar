@@ -72,9 +72,10 @@ G0       the module path (§4); the density rule (23.8), its review running    -
          M0-M2 rows
 M0       the sidecar dump and the main dump's exclude list (§19); Q-TEST-1,   -
          Q-TEST-2 (§22)
-M1       typed signing; transport-token states; the keystore result; HTTP     FS-54
-         liveness; persistent taint and bridge anchor (§5, §6, §7, §18);
-         Q-CORE-4, Q-TEST-6
+M1       typed signing, each statement's two signatures and the session       FS-54, FS-150's Hello and token
+         proof (owner decision 821); transport-token states; the keystore     cases
+         result; HTTP liveness; persistent taint and bridge anchor (§5, §6,
+         §7, §18); Q-CORE-4, Q-TEST-6
 M2       the head object and its pins; generation serialization; the          FS-1 to FS-12, FS-14 to FS-18,
          delta-prefix commitment; the recovery veto; ref witnesses; path      FS-19's config read, FS-20, FS-22 to
          epochs; the git model with git-mode tip CAS (owner decision 141);    FS-24, FS-40, FS-44, FS-45, FS-47,
@@ -89,7 +90,7 @@ M2       the head object and its pins; generation serialization; the          FS
          ServiceSettings.directory; refusal records; the write budget's       FS-139, FS-132's, FS-135's, FS-136's
          accounts, wallet and P0 reports (§6, §7, §8, §10, §11; owner         and FS-138's island and hosted cases
          decisions 186, 190); the store's deadline and settle rules (§19);    and FS-141's CLI cases (owner
-         Delegation key drops and ends (§7, §10); key deliveries' identity    decision 816)
+         Delegation key drops and ends (§7, §10); key deliveries' identity    decision 816); FS-150
          and authority, ReaderKey validity and gkm's route scopes (§10.5,
          §10.6, §10.9); the presence countersignature (owner decisions 185,
          187, 189, 192; §6, §7, §16); usage batches, relayed reservations,

@@ -21,7 +21,7 @@ out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
 MAXD = 934
 # The build's folds start at 901, leaving the preceding numbers available to the owner.
-RESERVED = set(range(821, 901))
+RESERVED = set(range(822, 901))
 VDIR = asm / 'v7'
 
 

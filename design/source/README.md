@@ -7,7 +7,7 @@
 | Path | What it is |
 |---|---|
 | `sections/01-CTX.md` … `sections/23-PHASE.md` | DESIGN.md §1-§23, one file per section. The build copies them verbatim, adding only links. |
-| `owner/DECISIONS.md` | The owner's record, entries 1–820 and 901–934. Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
+| `owner/DECISIONS.md` | The owner's record, entries 1–821 and 901–934 (822–900 reserved). Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
 | `owner/APPLY.md` | The rules for applying the owner's decisions: precedence (§1), supersession, where two decisions disagree (§2), notation (§3), editing rules (§4), and the follow-up decisions 112-136 with the sections each binds (§6-§8). |
 | `CONVENTIONS.md` | The writing conventions every section follows: the owner directive (§0), the owner rules (§1), the section template (§2) and the X registry (§7), which DESIGN.md's X1-X20 table replaced. |
 | `OUTLINE.md` | The original outline: section codes, scope boundaries, and the word budgets that G0's density rule replaced on 2026-11-04. |
@@ -48,7 +48,7 @@ The data files are layered. Each `data_*N.py` loads its predecessor with `runpy`
 
 1. Add entry N to `owner/DECISIONS.md`: the question, the answer, its cost, the options not taken, and what raised it.
 2. In `asm/data_front10.py`, insert in numeric order `(N, "<what it settles>", "<one line>")` to `INDEX`, add `DATES[N]`, and update the index assertion to include the new number. Update `STATUS` and `DECISIONS_INTRO` where they name a range. `@@OD:k@@` writes a link to decision k.
-3. Update `MAXD` in `asm/assemble10.py` and `asm/cites10.py` when the maximum grows. The build's folds start at 901. Numbers 821–900 stay in `RESERVED` in those scripts and `asm/validate10.py` until their owner entries land.
+3. Update `MAXD` in `asm/assemble10.py` and `asm/cites10.py` when the maximum grows. The build's folds start at 901. Numbers 822–900 stay in `RESERVED` in those scripts and `asm/validate10.py` until their owner entries land.
 4. In `asm/validate10.py`, update the `owner_record` and `decision_rows` range checks when the maximum grows, and add N's date to `LATE_DATES`, which `dates_ok` reads from 198 on, since the build's answers are numbered as they are folded and a later number can carry an earlier day (2026-11-06's bulk acceptance). A day no earlier entry has also needs `decision_rows`' date pattern, as 2026-11-10 was added for decision 198.
 5. In the sections, mark the question "**Decided by owner YYYY-MM-DD (owner decision N):**", or "**Amended by owner …**" for a change to an earlier answer; `assemble10.py`'s `DECIDED` and `AMENDED` patterns read the date from that mark for Appendix B's status cell. Cite "owner decision N" in every section that implements it: the validator fails any decision that no section cites. That is D-ARCH-4's assembly check, which G0 requires (§23.8).
 6. If the question's status cell changes, update it in `asm/v10/qstatus_final.json`.
@@ -2088,3 +2088,9 @@ Track design-merge-814 merged the owner's design commits of 2026-12-01 and 2026-
 - **Superseded options.** A fresh grep finds 352 hits, each with a reading, the union of both sides' with four this merge read; none live. `v7/words.json` and `v7/text_checks.json` are regenerated.
 
 `build.sh` on this folder reproduces DESIGN.md (SHA-256 `c70e7997dd2c95f03d8d750f81b494c5a3594a2a9b95208567f6fa830836d0e7`) and DESIGN-DEFER.md (SHA-256 `c3690ee44cfe79a9584ee8cf9c35cca923575a9b702374eb9dde7b879e874a96`), and the validation shows: all 854 rows present, dated and cited; no id duplicated, undefined or outside its section; 15,166 section references with the one unresolved; no register row missing or over its length; and 112 DESIGN-DEFER.md entries with 192 pointers.
+
+## Validation after owner decision 821 and UI-27 and UI-28 (2026-12-04)
+
+Owner decision 821 keeps its number. The 34 build entries from the eighteenth and nineteenth folds, previously 821–854, now occupy 901–934. Their citations and index rows move with them. Numbers 822–900 are reserved for later owner entries. QD numbers retain their ledger meanings.
+
+The owner's pin `4cc90f09` adds the signature and program progress designs. The merged metadata list is v81 and retains the earlier DNS and search records. The disclosure fixture keeps the six harness forms. The design build validates all 855 owner entries and citations.

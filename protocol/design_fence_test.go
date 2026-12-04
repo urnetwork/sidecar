@@ -834,7 +834,7 @@ func testWireDifferences(fences *testFences, files *protoregistry.Files) []strin
 func testWireReport(
 	fences *testFences, files *protoregistry.Files,
 ) (differences []string, computeDifferences []string, unbuilt []string) {
-	differences = []string{}
+	fences, differences = testOwner821WireFences(fences)
 	computeDifferences = []string{}
 	unbuilt = []string{}
 	// compute says the finding is about compute's wire
@@ -1050,6 +1050,7 @@ func testWireReport(
 func TestDeclarationsMatchTheirFences(t *testing.T) {
 	fences := testReadFences(t)
 	differences, computeDifferences, unbuilt := testWireReport(fences, protoregistry.GlobalFiles)
+	t.Log("owner decision 821: SessionProof, newer fields, field names and SSH algorithms await the implementation tracks named in design_unfenced_test.go")
 	testReportWireFindings(
 		t, differences, slices.Concat(fences.computeFindings, computeDifferences), unbuilt, testComputeFencesReportOnly,
 	)
@@ -1231,6 +1232,22 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			want: "DirectoryCard.seq is optional",
 			mutate: func(fileProtos testFileProtos) {
 				optional(testPlantedMessage(t, fileProtos, "protocol/directory.proto", "DirectoryCard"), "seq")
+			},
+		},
+		{
+			name: "renumbering the current field despite a planned owner decision 821 rename",
+			want: "SidecarRow.identity_public_key is 115, and its fence writes 16",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/bridge/auth.proto", "SidecarRow")
+				testPlantedField(t, message, "identity_public_key").Number = proto.Int32(115)
+			},
+		},
+		{
+			name: "declaring a planned owner decision 821 field with its exception still listed",
+			want: "Hello.session_proof is declared and not written",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "Hello")
+				message.Field = append(message.Field, testNewField("session_proof", 8, bytesKind))
 			},
 		},
 		{

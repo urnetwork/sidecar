@@ -48,7 +48,6 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 | [§5 The Sidecar core: identity, keys, lifecycle, local state](#s5) | [Proof of possession on transport auth](#core-transport-proof-of-possession) | Later | §5.17 |
 |  | [§5's v1 set](#core-v1) | v1 (M6, M10) | §5.17 |
 | [§6 The sidecar subprotocol: envelope, RPC, streams, server push](#s6) | [Stream resume](#proto-stream-resume) | Later | §6.18 |
-|  | [Hybrid-only TLS groups](#proto-hybrid-only-tls-groups) | Later | §6.18 |
 |  | [Same-network P2P, turned on](#proto-peer-p2p) | Built at M6, off until an owner call | §6.18, §17.18 |
 |  | [§6's v1 set](#proto-v1) | v1 (M6, M10) | §6.18 |
 | [§7 Networks, teams, members, enrollment, and SSO](#s7) | [Stage 3 of the admin-credential fix](#team-stage-3-hard-gate) | Later, on app adoption | §7.19, §23.4 |
@@ -65,7 +64,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [§9's v1 set](#sock-v1) | v1 (M6) | §9.17 |
 |  | [IPv6-only cloud VMs](#sock-cloud-ipv6-only) | Later | §9.9, §9.17 |
 | [§10 Group keys for evs: MLS and the GKM service](#s10) | [MLS](#keys-mls) | Later | §10.4, §10.9, §10.12, §10.16, §23.4, §23.8 |
-|  | [Suite 0x0020 with hybrid authority signatures](#keys-suite-0x0020-hybrid-signatures) | Later | §10.16 |
+|  | [An MLS suite whose signatures are ML-DSA](#keys-suite-0x0020-hybrid-signatures) | Later, with MLS | §10.16 |
 |  | [SafeExportSecret](#keys-safe-export-secret) | Later | §10.16 |
 |  | [Gen packs](#keys-gen-packs) | Later, at §19.9's gen trigger | §10.16, §19.18, §23.4 |
 |  | [§10's v1 set](#keys-v1) | v1 (M6, M10) | §10.16 |
@@ -98,7 +97,8 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [HTTP/3 on the edge's UDP 443](#tls-h3-edge) | Later | §13.17 |
 |  | [Anycast for the edge](#tls-anycast) | Later | §13.17 |
 |  | [§13's v1 set](#tls-v1) | v1 (M6) | §13.17 |
-| [§14 The SMTP edge: outbound mail and abuse attribution](#s14) | [A designated-verifier prover](#smtp-designated-verifier-prover) | Later | §14.16, §23.4 |
+| [§14 The SMTP edge: outbound mail and abuse attribution](#s14) | [Mail proofs built on hashes](#smtp-hash-proofs) | Later | §14.15, §14.16 |
+|  | [A designated-verifier prover](#smtp-designated-verifier-prover) | Later | §14.16, §23.4 |
 |  | [DKIM2](#smtp-dkim2) | Later | §14.16 |
 |  | [§14's v1 set](#smtp-v1) | v1 (Team, from M9) | §14.16 |
 |  | [Sealed report copies for Community networks](#smtp-community-sealed-reports) | Later | §14.8, §14.16 |
@@ -304,19 +304,6 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Dark in code.** Nothing is built. The offsets in the stream frames are the seam.
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** A design for which side keeps what, for how long, and how a resumed stream is authorized again, then additive wire fields.
-
-<a id="proto-hybrid-only-tls-groups"></a>
-### Hybrid-only TLS groups
-
-*Later. DESIGN.md: §6.18.*
-
-- **Deferred.** Offering and accepting only hybrid key-exchange groups in TLS, named in §6.18's Later row. It has no D- item, task or FS row.
-- **Why.** DESIGN.md gives no reason beyond the Later row.
-- **Launch instead.** TLS 1.2 and 1.3 with X25519MLKEM768 offered first (§13's versions row), so a peer that supports the hybrid group uses it and one that does not still connects.
-- **Lost.** A connection to a peer without the hybrid group has no post-quantum key exchange.
-- **Dark in code.** Nothing is built.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A measurement of which peers lack the group, an owner decision on refusing them, and a settings field for the group list.
 
 <a id="proto-peer-p2p"></a>
 ### Same-network P2P, turned on
@@ -539,17 +526,17 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **To bring back.** An owner decision that reverses owner decision 610. Then: freeze the MLS wire and suite 0x0010 on §22.10's interop artifact; return KF1-KF7's MLS steps, §7.9's leaves rule and DESIGN-DETAILS.md section 6's MLS rules; restore the interop, fuzzing and FS legs to their gates; and move existing groups onto MLS by a GroupForm under the ladder, which the generations carry unchanged.
 
 <a id="keys-suite-0x0020-hybrid-signatures"></a>
-### Suite 0x0020 with hybrid authority signatures
+### An MLS suite whose signatures are ML-DSA
 
-*Later. DESIGN.md: §10.16.*
+*Later, with MLS. DESIGN.md: §10.16.*
 
-- **Deferred.** Moving groups to ciphersuite 0x0020 by migration, with hybrid Ed25519 and ML-DSA-65 authority signatures (§10.16; owner decision 358's not-taken option (3)).
-- **Why.** v0 freezes draft suite 0x0010. Owner decision 358 declined ML-DSA signatures on ReaderKeys from v0: they close one forgery route only, add ML-DSA keys to admissions and about 3.3 KB to each ReaderKey, and pull this Later work forward.
-- **Launch instead.** Suite 0x0010, post-quantum against passive adversaries only, with Ed25519 authority signatures (§10.4, §10.5).
-- **Lost.** A future forgery of an Ed25519 signature, by a forged admission or ReaderKey, would be retroactive. §2.18's risk row states it and the security page discloses it.
-- **Dark in code.** Nothing is built.
+- **Deferred.** The ciphersuite MLS takes when it returns: one whose credentials and messages are signed by ML-DSA, such as 0x0020 or its successor (§10.4, §10.16).
+- **Why.** MLS is dark (owner decision 610), so its suite, 0x0010 with Ed25519, signs nothing in version 0. Every statement outside MLS is double-signed, Ed25519 and ML-DSA-65 (owner decision 821), which brought back this entry's hybrid authority signatures.
+- **Launch instead.** Wraps alone, their admissions, ReaderKeys and GenRotates double-signed (§10.5, §6.9).
+- **Lost.** Nothing while MLS is dark.
+- **Dark in code.** The drafted MLS code names 0x0010.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** A design for the migration: the new suite's objects beside the old, ML-DSA keys in admissions, and how a group moves without a gap in its ladder.
+- **To bring back.** With `keys-mls`: the suite's number as IANA assigns it, its vectors, and a credential that holds the identity key of §6.9.
 
 <a id="keys-safe-export-secret"></a>
 ### SafeExportSecret
@@ -978,6 +965,19 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 <a id="s14"></a>
 ## §14 The SMTP edge: outbound mail and abuse attribution
+
+<a id="smtp-hash-proofs"></a>
+### Mail proofs built on hashes
+
+*Later. DESIGN.md: §14.15, §14.16.*
+
+- **Deferred.** Replacing the BN254 proofs of TLS delivery (§14.5) with proofs whose soundness rests on hashes alone (§14.15's risk rows; §14.16; owner decision 821's answer 8).
+- **Why.** The owner kept the BN254 proofs for version 0: only abuse control rests on them, and hash-based proofs are far larger and slower, with months of new work before anyone could send mail.
+- **Launch instead.** The proofs as designed (D-SMTP-16, D-SMTP-22). The security page says that they may be forged if 256-bit curves are weak, and that mail's contents stay hidden either way.
+- **Lost.** If the curve is weak, someone could forge a proof and hide where spam comes from, until §14.8's report joins and halts stop the sender.
+- **Dark in code.** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
+- **Held.** Nothing: no task or track waits on it.
+- **To bring back.** A hash-based proof system whose prover meets D-SMTP-16's times on its hardware, a soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`.
 
 <a id="smtp-designated-verifier-prover"></a>
 ### A designated-verifier prover

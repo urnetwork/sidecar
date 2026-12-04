@@ -981,7 +981,7 @@ when        each new client generation of the sidecar S (enrollment, re-enrollme
             Delegation, a new client generation the core finds (owner decision 490)
 steps       S is the sidecar role and C the VPN component; each step is idempotent (DESIGN-DETAILS.md section 4)
 C0 keys     C generates, and never exports, a key set under a fresh 16-byte key_set_id in its key store's slot
-            next: a forwarding key (Ed25519), a forwarding reader key (X-Wing) and its forwarding client's
+            next: a forwarding key (a signing seed, §6.9), a forwarding reader key (X-Wing) and its forwarding client's
             ClientKey; it replies ForwardingKeys, their public halves, a repeat while next is unpromoted
             returning the same set
 S1 sign     S records forward/<network>/setup {key_set_id, the public halves, its step} and signs its
@@ -1362,6 +1362,10 @@ instance    one Worker per network (§22.9's two-tab case), as §5.8's flock kee
             start without locks (before Chrome 69, Firefox 96, Safari 15.4), while a SharedWorker would need
             Chrome 148 on Android (https://github.com/mdn/browser-compat-data, 2026-11-05); quick burners,
             memory-only, take none
+tls         a browser negotiates its own TLS, which a page cannot see, so the lb adds Sidecar-Tls-Group, the
+            group of the connection it ended, to each answer of a host the Worker calls, and the Worker signs,
+            seals and opens nothing until it has read X25519MLKEM768 there, asking the person to update the
+            browser otherwise (owner decision 821's answer 4; D-PROTO-29)
 process     same-site framing lets Chrome place ur.io's page and the key origin's Workers in one renderer
             process, so a renderer exploit delivered by ur.io's own script could reach the Workers' memory,
             from M13a the member's whole authority; the key origin stays same-site at launch, every page that

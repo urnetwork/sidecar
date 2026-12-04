@@ -520,6 +520,9 @@ func TestCatalogMatchesGateMap(t *testing.T) {
 		{rowId: "FS-25", caseName: "", gates: []string{"M3-out"}},
 		{rowId: "FS-25", caseName: "dns-route", gates: []string{"M5-out"}},
 		{rowId: "FS-126", caseName: "", gates: []string{"M6-out"}},
+		{rowId: "FS-150", caseName: "", gates: []string{"M2-out"}},
+		{rowId: "FS-150", caseName: "hello", gates: []string{"M1-out"}},
+		{rowId: "FS-150", caseName: "tokens", gates: []string{"M1-out"}},
 	} {
 		testCase := catalog.Case(want.rowId, want.caseName)
 		if testCase == nil || !slices.Equal(testCase.Gates, want.gates) {
@@ -729,17 +732,17 @@ func TestCatalogHoldsTheTierRulesReruns(t *testing.T) {
 	}
 }
 
-func TestCatalogHolds149RowsAnd35Invariants(t *testing.T) {
+func TestCatalogHolds150RowsAnd35Invariants(t *testing.T) {
 	catalog := DefaultCatalog()
-	if len(catalog.Rows) != 149 || len(catalog.Invariants) != 35 {
+	if len(catalog.Rows) != 150 || len(catalog.Invariants) != 35 {
 		t.Fatalf("%d rows, %d invariants", len(catalog.Rows), len(catalog.Invariants))
 	}
-	for n := 1; n <= 149; n += 1 {
+	for n := 1; n <= 150; n += 1 {
 		if row := catalog.Row(fmt.Sprintf("FS-%d", n)); row == nil || row.Number != n {
 			t.Errorf("FS-%d: %v", n, row)
 		}
 	}
-	for _, rowId := range []string{"FS-0", "FS-150", "FS-01", "FS-x", "fs-1"} {
+	for _, rowId := range []string{"FS-0", "FS-151", "FS-01", "FS-x", "fs-1"} {
 		if catalog.Row(rowId) != nil {
 			t.Errorf("%s resolved", rowId)
 		}
@@ -842,7 +845,7 @@ func TestRegistrationRefusesWhatTheCatalogDoesNotHold(t *testing.T) {
 		builder  Builder
 		want     string
 	}{
-		{rowId: "FS-150", tiers: both, builder: build, want: "no such row"},
+		{rowId: "FS-151", tiers: both, builder: build, want: "no such row"},
 		{rowId: "FS-25", caseName: "dns-route", tiers: []Tier{TierT2}, builder: build, want: "the case runs on [T3]"},
 		{rowId: "FS-19", caseName: "", tiers: both, builder: build, want: "no case \"\""},
 		{rowId: "FS-19", caseName: "grnat", tiers: both, builder: build, want: "no case \"grnat\""},

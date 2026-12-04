@@ -17,6 +17,12 @@
 
 package protocol
 
+import (
+	"fmt"
+	"maps"
+	"slices"
+)
+
 // Each block names its file, as a fence does, and each declaration says where the design writes it. A declaration
 // that gains a real fence is then written twice, which says to take it out of here.
 const testUnfencedFence = `
@@ -1108,3 +1114,94 @@ type testFenceValueReservation struct {
 // reservations, as testFenceReservations' fields do, and one the design comes to reserve, or stops writing, fails
 // until its line here leaves.
 var testFenceValueReservations = []testFenceValueReservation{}
+
+// Fields owner decision 821 writes ahead of the named implementation tracks. The current name is empty for an
+// addition. A rename keeps the current field's number and type under test until the implementation lands.
+var testOwner821Fields = []struct {
+	message string
+	future  testFenceField
+	current string
+	track   string
+}{
+	{"Signed", testFenceField{name: "public_key", number: 7, typeName: "bytes"}, "", "sig-key"},
+	{"SidecarRow", testFenceField{name: "identity_key_sha256", number: 16, typeName: "bytes"}, "identity_public_key", "sig-rows-config"},
+	{"BridgeState", testFenceField{name: "base_signer_identity_key_sha256", number: 10, typeName: "bytes"}, "base_signer_identity_public_key", "sig-rows-bridge"},
+	{"BridgeIdentity", testFenceField{name: "identity_key_sha256", number: 2, typeName: "bytes"}, "identity_public_key", "sig-rows-bridge"},
+	{"BridgeIdentity", testFenceField{name: "forward_key_sha256", number: 7, typeName: "bytes"}, "forward_public_key", "sig-rows-bridge"},
+	{"BridgeShareKey", testFenceField{name: "key_sha256", number: 2, typeName: "bytes"}, "public_key", "sig-rows-bridge"},
+	{"Pending", testFenceField{name: "identity_key_sha256", number: 4, typeName: "bytes"}, "identity_public_key", "sig-rows-bridge"},
+	{"BridgeShareGrant", testFenceField{name: "share_key_sha256", number: 3, typeName: "bytes"}, "share_public_key", "sig-rows-bridge"},
+	{"RecoveryBind", testFenceField{name: "signing_key_sha256", number: 4, typeName: "bytes"}, "ed25519_public_key_sha256", "sig-switch-recovery"},
+	{"RecoveryBindBody", testFenceField{name: "signing_public_key", number: 2, typeName: "bytes"}, "ed25519_public_key", "sig-switch-recovery"},
+	{"RecoveryRebind", testFenceField{name: "signing_key_sha256", number: 4, typeName: "bytes"}, "ed25519_public_key_sha256", "sig-switch-recovery"},
+	{"Hello", testFenceField{name: "session_proof", number: 8, typeName: "bytes"}, "", "sig-session-proof"},
+	{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
+	{"LogSettingsBody", testFenceField{name: "note_mldsa_public_key", number: 7, typeName: "bytes"}, "", "sig-record-note"},
+}
+
+// Check the future shape against the written fence first. The ordinary two-way comparison then holds the
+// current wire to the exact remaining fields, so an early declaration or any other drift still fails.
+func testOwner821WireFences(fences *testFences) (*testFences, []string) {
+	current := *fences
+	current.messages = maps.Clone(fences.messages)
+	current.enums = maps.Clone(fences.enums)
+	findings := []string{}
+	for _, gap := range testOwner821Fields {
+		message := current.messages[gap.message]
+		if message == nil {
+			findings = append(findings, fmt.Sprintf("owner decision 821: the fence for %s is missing (%s)", gap.message, gap.track))
+			continue
+		}
+		index := slices.Index(message.fields, gap.future)
+		if index < 0 {
+			findings = append(findings, fmt.Sprintf("owner decision 821: %s.%s differs from the planned field at %d (%s)",
+				gap.message, gap.future.name, gap.future.number, gap.track))
+			continue
+		}
+		copy := *message
+		copy.fields = slices.Clone(message.fields)
+		if gap.current == "" {
+			copy.fields = slices.Delete(copy.fields, index, index+1)
+		} else {
+			copy.fields[index].name = gap.current
+		}
+		current.messages[gap.message] = &copy
+	}
+
+	// sig-presence adds the SSH key algorithms, at the exact numbers owner decision 821 writes.
+	if enum := current.enums["KeyAlg"]; enum != nil {
+		copy := *enum
+		copy.values = maps.Clone(enum.values)
+		for _, future := range []struct {
+			name   string
+			number int32
+		}{{"KEY_ALG_SSH_RSA", 4}, {"KEY_ALG_SSH_MLDSA44_ED25519", 5}} {
+			if copy.values[future.name] != future.number {
+				findings = append(findings, fmt.Sprintf("owner decision 821: KeyAlg.%s differs from the planned value %d (sig-presence)",
+					future.name, future.number))
+				continue
+			}
+			delete(copy.values, future.name)
+		}
+		current.enums["KeyAlg"] = &copy
+	} else {
+		findings = append(findings, "owner decision 821: the fence for KeyAlg is missing (sig-presence)")
+	}
+
+	// sig-session-proof adds the entire SessionProof declaration.
+	proofFields := []testFenceField{
+		{name: "network_id", number: 1, typeName: "bytes"},
+		{name: "sidecar_id", number: 2, typeName: "bytes"},
+		{name: "client_id", number: 3, typeName: "bytes"},
+		{name: "peer_client_id", number: 4, typeName: "bytes"},
+		{name: "exporter", number: 5, typeName: "bytes"},
+	}
+	proof := current.messages["SessionProof"]
+	if proof == nil || proof.path != "protocol/envelope.proto" || !slices.Equal(proof.fields, proofFields) ||
+		len(proof.reservedNumbers) != 0 || len(proof.reservedNames) != 0 {
+		findings = append(findings, "owner decision 821: SessionProof differs from the planned declaration (sig-session-proof)")
+	} else {
+		delete(current.messages, "SessionProof")
+	}
+	return &current, findings
+}
