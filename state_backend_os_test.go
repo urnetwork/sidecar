@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -536,6 +537,61 @@ func TestOsBackendRevalidatesExistingAppenders(t *testing.T) {
 	defer file.Close()
 	if created {
 		t.Error("retry reported its existing appender as newly created")
+	}
+}
+
+// A long-lived spool retains one verified directory chain. Returning to an older directory
+// verifies its entry again.
+func TestOsBackendRetainsOnlyOneSyncedDirectoryChain(t *testing.T) {
+	backend, directory := newTestOsBackend(t)
+	content := []byte("synthetic")
+	directoryCount := 32
+	for index := range directoryCount {
+		name := "spool/" + strconv.Itoa(index) + "/item"
+		putBackendFile(t, backend, name, content)
+		if err := backend.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	medium := backend.(*osStoreBackend)
+	var retained []string
+	for current := medium.syncedDirectory.Load(); current != nil; current = current.parent {
+		retained = append(retained, current.path)
+	}
+	spool := filepath.Join(directory, "spool")
+	lastDirectory := filepath.Join(spool, strconv.Itoa(directoryCount-1))
+	if want := []string{lastDirectory, spool}; !slices.Equal(retained, want) {
+		t.Fatalf("retained directory chain %v, want %v", retained, want)
+	}
+
+	var synced []string
+	medium.directorySync = func(path string) error {
+		synced = append(synced, path)
+		return syncOsDirectory(path)
+	}
+	putBackendFile(t, backend, "spool/0/item", content)
+	if want := []string{spool, filepath.Join(spool, "0")}; !slices.Equal(synced, want) {
+		t.Errorf("write to the evicted directory synced %v, want %v", synced, want)
+	}
+}
+
+// File removal through another backend leaves the now-empty directory entry in place.
+func TestOsBackendKeepsDirectoryEntriesWhenRemovingFiles(t *testing.T) {
+	first, directory := newTestOsBackend(t)
+	name := "spool/message/item"
+	putBackendFile(t, first, name, []byte("synthetic"))
+	second, err := NewSidecarOsBackend(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Remove("spool/message"); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("removing an empty directory returned %v, want a store failure", err)
+	}
+	if info, err := os.Stat(filepath.Join(directory, "spool", "message")); err != nil || !info.IsDir() {
+		t.Errorf("the directory did not survive a file removal, stat returned %v", err)
 	}
 }
 

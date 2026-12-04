@@ -19,7 +19,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
+	"syscall"
 )
 
 // Where temp files go, inside <state>.
@@ -57,13 +58,20 @@ func newSidecarOsBackend(directory string, directorySync func(string) error) (*o
 	return backend, nil
 }
 
-// Files under one directory, safe for concurrent use. A backend remembers which durable
-// directory entries it has synced. A new backend verifies the entries it uses again.
+// Files under one directory, safe for concurrent use. One recently synced ancestor chain is
+// retained per backend. A new backend verifies the durable directory entries it uses again.
 type osStoreBackend struct {
-	directory         string
-	tempDirectory     string
-	directorySync     func(string) error
-	syncedDirectories sync.Map // os path to fs.FileInfo
+	directory       string
+	tempDirectory   string
+	directorySync   func(string) error
+	syncedDirectory atomic.Pointer[osStoreSyncedDirectory]
+}
+
+// An immutable chain of verified directory entries. Backend file removals leave directories in place.
+type osStoreSyncedDirectory struct {
+	path   string
+	info   fs.FileInfo
+	parent *osStoreSyncedDirectory
 }
 
 // The OS path of path, refusing one that would leave the directory. The layers above only build
@@ -132,11 +140,31 @@ func (self *osStoreBackend) Remove(storePath string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(osPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := removeOsStoreFile(osPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return storeFault(err)
 	}
-	self.syncedDirectories.Delete(osPath)
 	return nil
+}
+
+// Unlinks a file without removing an empty directory. On Windows, leave path conversion and
+// read-only attributes to os.Remove, since directory entries there do not need explicit sync.
+func removeOsStoreFile(path string) error {
+	if runtime.GOOS == "windows" {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return ErrSidecarStoreFailed
+		}
+		return os.Remove(path)
+	}
+	for {
+		err := syscall.Unlink(path)
+		if err != syscall.EINTR {
+			return err
+		}
+	}
 }
 
 // Walks from the deepest directory the prefix fixes, so a listing of one directory never walks the
@@ -303,6 +331,9 @@ func (self *osAppendFile) Close() error {
 
 // Checks the access needed to open a directory for fsync before creating an entry there.
 func probeOsDirectory(directory string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	file, err := os.Open(directory)
 	if err != nil {
 		return err
@@ -338,6 +369,9 @@ func (self *osStoreBackend) makeDirectory(directory string, initializing bool) e
 	relative, err := filepath.Rel(self.directory, directory)
 	scratch := err == nil && isNetworkScratchPath(filepath.ToSlash(relative)+"/")
 	entries := []directoryEntry{}
+	cached := self.syncedDirectory.Load()
+	var syncedParent *osStoreSyncedDirectory
+walk:
 	for current := directory; ; current = filepath.Dir(current) {
 		info, err := os.Stat(current)
 		if err == nil {
@@ -353,8 +387,11 @@ func (self *osStoreBackend) makeDirectory(directory string, initializing bool) e
 			if scratch || current == self.directory {
 				break
 			}
-			if synced, ok := self.syncedDirectories.Load(current); ok && os.SameFile(synced.(fs.FileInfo), info) {
-				break
+			for synced := cached; synced != nil; synced = synced.parent {
+				if synced.path == current && os.SameFile(synced.info, info) {
+					syncedParent = synced
+					break walk
+				}
 			}
 			relative, err := filepath.Rel(self.directory, current)
 			if err != nil || !filepath.IsLocal(relative) {
@@ -393,8 +430,9 @@ func (self *osStoreBackend) makeDirectory(directory string, initializing bool) e
 		if err := self.directorySync(parent); err != nil {
 			return err
 		}
-		if !scratch && err == nil && filepath.IsLocal(relative) {
-			self.syncedDirectories.Store(current, info)
+		if !scratch && err == nil && relative != "." && filepath.IsLocal(relative) {
+			syncedParent = &osStoreSyncedDirectory{path: current, info: info, parent: syncedParent}
+			self.syncedDirectory.Store(syncedParent)
 		}
 	}
 	return nil
@@ -470,7 +508,7 @@ func (self *osStoreFile) Discard() error {
 	}
 	self.dropped = true
 	self.file.Close()
-	if err := os.Remove(self.file.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := removeOsStoreFile(self.file.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return storeFault(err)
 	}
 	return nil
