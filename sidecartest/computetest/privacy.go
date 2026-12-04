@@ -7,7 +7,7 @@
 //	           token, an enclave's commands and files, a provisioning bundle (ComputeCanary...), and hands each call's
 //	           cache salt and the payee over as values no capture may hold; the scan finds none of them anywhere, in
 //	           plaintext or any encoding, a canary inside an envelope being ciphertext there
-//	salts      no two runs' calls send one cache salt (CheckCacheSalts, QD-1653)
+//	salts      independent runs use distinct salts (CheckCacheSalts, QD-1653)
 //	ciphertext the envelope's, the sealed payee's and any other body's ciphertext a test sends, and each admission's
 //	           address, forbidden by value in what servers keep and log alone, CC3 and CC4 (ForbidKept): the row's log
 //	           scan for envelope or body bytes. CC1 holds them in transit, as compute-5 and compute-10 say it may
@@ -79,8 +79,7 @@ const (
 
 // The values a test hands over that are not canaries, as a finding names each.
 const (
-	// A run's cache salt (§6.6), which its calls send the provider as their system text's first line: 16 random bytes,
-	// looked for as testHookSecret's are.
+	// The cache salt a run sends to the provider as the system text's first line (§6.6), looked for as testHookSecret's are.
 	ComputeSecretCacheSalt = "run cache salt"
 	// A search's payee, 20 bytes no broker sees (§21.5, IC-15).
 	ComputeValuePayee = "web search payee"
@@ -119,6 +118,12 @@ func DefaultComputePrivacySettings() *ComputePrivacySettings {
 	}
 }
 
+// A run observed using a salt, with the id of the run that originally drew it.
+type computeCacheSaltUse struct {
+	runId      sidecar.Id
+	firstRunId sidecar.Id
+}
+
 // See the file header.
 type ComputePrivacy struct {
 	settings *ComputePrivacySettings
@@ -131,8 +136,8 @@ type ComputePrivacy struct {
 	brokers   []*Broker
 	// what a store or route that could not be read reported, which Scan returns beside the captures' findings
 	refusals []*sidecartest.PrivacyFinding
-	// the runs that sent each cache salt, by the salt's line, each run once
-	saltLineRunIds map[string][]sidecar.Id
+	// the runs that sent each cache salt, by the salt's line
+	saltLineUses map[string][]computeCacheSaltUse
 	// compute-11's stores beyond the brokers' Redis: an area's table rows
 	outcomeSources []func() []*sidecartest.PrivacyItem
 }
@@ -143,10 +148,10 @@ func NewComputePrivacy(settings *ComputePrivacySettings) *ComputePrivacy {
 		settings = DefaultComputePrivacySettings()
 	}
 	return &ComputePrivacy{
-		settings:       settings,
-		capture:        sidecartest.NewPrivacyCapture(),
-		kept:           sidecartest.NewPrivacyCapture(),
-		saltLineRunIds: map[string][]sidecar.Id{},
+		settings:     settings,
+		capture:      sidecartest.NewPrivacyCapture(),
+		kept:         sidecartest.NewPrivacyCapture(),
+		saltLineUses: map[string][]computeCacheSaltUse{},
 	}
 }
 
@@ -170,21 +175,23 @@ func (self *ComputePrivacy) Secret(kind string, secret []byte) {
 	self.capture.AddSecret(kind, secret)
 }
 
-// The cache salt a call of runId sends: the line its system text starts with. No capture may hold it, CC1 included, and
-// no other run may send it (CheckCacheSalts). An error for a system text that starts with no salt.
-func (self *ComputePrivacy) CacheSalt(runId sidecar.Id, systemText string) error {
+// Records the cache salt at the start of a call's system text and marks it forbidden in every capture. Supply the
+// same id for firstRunId when the run drew its own salt. For a continuation or fork that inherited the salt, supply
+// the id of the run that drew it, as established by the session record.
+func (self *ComputePrivacy) CacheSalt(runId sidecar.Id, firstRunId sidecar.Id, systemText string) error {
 	line, _ := sidecar.InferCacheSaltCut(systemText)
-	// a line's salt is the hex between its brackets, [ur:<32 hex>]
+	// a line's salt is the hex between its brackets
 	_, saltHex, _ := strings.Cut(strings.TrimSuffix(line, "]"), ":")
 	salt, err := hex.DecodeString(saltHex)
 	if err != nil || len(salt) == 0 {
 		return errors.New("the call's system text starts with no cache salt")
 	}
 	self.Secret(ComputeSecretCacheSalt, salt)
+	use := computeCacheSaltUse{runId: runId, firstRunId: firstRunId}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if !slices.Contains(self.saltLineRunIds[line], runId) {
-		self.saltLineRunIds[line] = append(self.saltLineRunIds[line], runId)
+	if !slices.Contains(self.saltLineUses[line], use) {
+		self.saltLineUses[line] = append(self.saltLineUses[line], use)
 	}
 	return nil
 }
@@ -485,21 +492,23 @@ func (self *ComputePrivacy) CheckOutcomeCounts() []*sidecartest.PrivacyFinding {
 	return outcomes.Scan()
 }
 
-// A cache salt is one run's alone (QD-1653): a finding for each salt that two runs' calls sent, naming the runs.
+// A finding for each cache salt shared by independent runs, naming the runs that sent it (QD-1653).
 func (self *ComputePrivacy) CheckCacheSalts() []string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	findings := []string{}
-	for _, line := range slices.Sorted(maps.Keys(self.saltLineRunIds)) {
-		runIds := self.saltLineRunIds[line]
-		if len(runIds) < 2 {
+	for _, line := range slices.Sorted(maps.Keys(self.saltLineUses)) {
+		uses := self.saltLineUses[line]
+		if len(uses) < 2 || !slices.ContainsFunc(uses[1:], func(use computeCacheSaltUse) bool {
+			return use.firstRunId != uses[0].firstRunId
+		}) {
 			continue
 		}
 		names := []string{}
-		for _, runId := range runIds {
-			names = append(names, runId.String())
+		for _, use := range uses {
+			names = append(names, use.runId.String())
 		}
-		findings = append(findings, "runs "+strings.Join(names, " and ")+" send one cache salt")
+		findings = append(findings, "independent runs "+strings.Join(names, " and ")+" send one cache salt")
 	}
 	return findings
 }

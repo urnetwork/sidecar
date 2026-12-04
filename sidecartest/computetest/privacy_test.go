@@ -74,7 +74,8 @@ func testPrivacySystemText(t testing.TB, privacy *ComputePrivacy) string {
 		t.Fatal(err)
 	}
 	system := salt + "\n" + privacy.CanaryText(ComputeCanarySystemText)
-	if err := privacy.CacheSalt(sidecar.NewId(), system); err != nil {
+	runId := sidecar.NewId()
+	if err := privacy.CacheSalt(runId, runId, system); err != nil {
 		t.Fatal(err)
 	}
 	return system
@@ -238,10 +239,9 @@ func TestComputeServersSeeOnlyTheirRows(t *testing.T) {
 	privacy.Require(t, "a call and a search on T2")
 }
 
-// A cache salt is never shared across runs: two runs of one member that send different salts pass, and one run's two
-// calls may send the same; a salt that two runs send is found, naming both, and one that reaches a server is found there,
-// as its line, its hex or its raw bytes. A system text that starts with no salt is refused.
-func TestComputeCacheSaltIsOneRunsAlone(t *testing.T) {
+// Independent runs need distinct salts. A continuation may retain its source's salt. A salt that reaches a server
+// is found as its line, hex or raw bytes. A system text that starts with no salt is refused.
+func TestComputeCacheSaltIsolatedAcrossIndependentRuns(t *testing.T) {
 	world := newTestPrivacyWorld(t, nil)
 	privacy := world.privacy
 	newSalt := func() string {
@@ -251,25 +251,31 @@ func TestComputeCacheSaltIsOneRunsAlone(t *testing.T) {
 		}
 		return salt
 	}
-	runA, runB := sidecar.NewId(), sidecar.NewId()
+	runA, runB, fork := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	saltA, saltB := newSalt(), newSalt()
 	for _, call := range []struct {
-		runId  sidecar.Id
-		system string
-	}{{runId: runA, system: saltA + "\nYou help."}, {runId: runA, system: saltA + "\nYou help.\nBriefly."}, {runId: runB, system: saltB + "\nYou help."}} {
-		if err := privacy.CacheSalt(call.runId, call.system); err != nil {
+		runId      sidecar.Id
+		firstRunId sidecar.Id
+		system     string
+	}{
+		{runId: runA, firstRunId: runA, system: saltA + "\nYou help."},
+		{runId: runA, firstRunId: runA, system: saltA + "\nYou help.\nBriefly."},
+		{runId: runB, firstRunId: runB, system: saltB + "\nYou help."},
+		{runId: fork, firstRunId: runA, system: saltA + "\nYou help."},
+	} {
+		if err := privacy.CacheSalt(call.runId, call.firstRunId, call.system); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if findings := privacy.CheckCacheSalts(); len(findings) != 0 {
-		t.Fatalf("each run its own salt: %v", findings)
+		t.Fatalf("an independent salt or an inherited salt was refused: %v", findings)
 	}
 	for _, system := range []string{"", "You help.", "You help.\n" + saltA} {
-		if err := privacy.CacheSalt(runA, system); err == nil {
+		if err := privacy.CacheSalt(runA, runA, system); err == nil {
 			t.Errorf("%q starts with a salt", system)
 		}
 	}
-	if err := privacy.CacheSalt(runB, saltA+"\nYou help."); err != nil {
+	if err := privacy.CacheSalt(runB, runB, saltA+"\nYou help."); err != nil {
 		t.Fatal(err)
 	}
 	findings := privacy.CheckCacheSalts()
@@ -284,7 +290,7 @@ func TestComputeCacheSaltIsOneRunsAlone(t *testing.T) {
 	}
 	for label, value := range map[string][]byte{"line": []byte(saltB), "hex": []byte(hex.EncodeToString(saltBytes)), "raw": saltBytes} {
 		leaky := newTestPrivacyWorld(t, nil)
-		if err := leaky.privacy.CacheSalt(runB, saltB+"\nYou help."); err != nil {
+		if err := leaky.privacy.CacheSalt(runB, runB, saltB+"\nYou help."); err != nil {
 			t.Fatal(err)
 		}
 		if findings := leaky.privacy.Scan(); len(findings) != 0 {

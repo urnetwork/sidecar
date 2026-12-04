@@ -90,7 +90,7 @@
 //     carries forbidden in what the servers keep and log; CC1 on the broker's handler, a hijacked tunnel captured at
 //     its relay, CC3 over both Redis instances and the stand-in tables, CC4 over the service log, the engine's logger
 //     and the metrics; the check that the broker's stores hold only compute rows' families, that compute-11's counts
-//     name no network, that a NoLog route leaves no line and that no two runs send one cache salt; and
+//     name no network, that a NoLog route leaves no line and that independent runs use distinct cache salts; and
 //     ComputePrivacyScenario, which an area's test runs its flow under (a call, a search, an enclave) as its handlers
 //     land.
 //
