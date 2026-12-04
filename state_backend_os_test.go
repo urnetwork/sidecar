@@ -477,6 +477,10 @@ func TestOsBackendConcurrentWritersRequireDirectorySync(t *testing.T) {
 	case <-firstDone:
 		t.Fatalf("first write ended with %v before reaching the parent sync", firstErr)
 	}
+	if osStoreDirectoryNamespace.stateLock.TryLock() {
+		osStoreDirectoryNamespace.stateLock.Unlock()
+		t.Error("the staged rename did not hold the directory namespace")
+	}
 
 	rejectSync := true
 	second.(*osStoreBackend).directorySync = func(path string) error {
@@ -519,6 +523,10 @@ func TestOsBackendRevalidatesExistingAppenders(t *testing.T) {
 	rejectSync := true
 	reopened.(*osStoreBackend).directorySync = func(path string) error {
 		if path == parent && rejectSync {
+			if osStoreDirectoryNamespace.stateLock.TryLock() {
+				osStoreDirectoryNamespace.stateLock.Unlock()
+				t.Error("the staged appender did not hold the directory namespace")
+			}
 			return failedSync
 		}
 		return syncOsDirectory(path)
@@ -575,11 +583,16 @@ func TestOsBackendRetainsOnlyOneSyncedDirectoryChain(t *testing.T) {
 	}
 }
 
-// File removal through another backend leaves the now-empty directory entry in place.
-func TestOsBackendKeepsDirectoryEntriesWhenRemovingFiles(t *testing.T) {
+// Another backend can remove an empty directory. Even a matching inode does not carry the old
+// proof into the new entry, which must be synced before the first backend can write there again.
+func TestOsBackendInvalidatesProofAfterDirectoryReplacement(t *testing.T) {
 	first, directory := newTestOsBackend(t)
 	name := "spool/message/item"
-	putBackendFile(t, first, name, []byte("synthetic"))
+	content := []byte("synthetic")
+	putBackendFile(t, first, name, content)
+	medium := first.(*osStoreBackend)
+	staleProof := *medium.syncedDirectory.Load()
+
 	second, err := NewSidecarOsBackend(directory)
 	if err != nil {
 		t.Fatal(err)
@@ -587,12 +600,40 @@ func TestOsBackendKeepsDirectoryEntriesWhenRemovingFiles(t *testing.T) {
 	if err := second.Remove(name); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.Remove("spool/message"); !errors.Is(err, ErrSidecarStoreFailed) {
-		t.Fatalf("removing an empty directory returned %v, want a store failure", err)
+	if err := second.Remove("spool/message"); err != nil {
+		t.Fatalf("removing an empty directory returned %v", err)
 	}
-	if info, err := os.Stat(filepath.Join(directory, "spool", "message")); err != nil || !info.IsDir() {
-		t.Errorf("the directory did not survive a file removal, stat returned %v", err)
+	if _, err := os.Stat(staleProof.path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the old directory remains, stat returned %v", err)
 	}
+	failedSync := storeFault(errors.New("synthetic parent sync failure"))
+	parent := filepath.Dir(staleProof.path)
+	rejectSync := true
+	directorySync := func(path string) error {
+		if path == parent && rejectSync {
+			return failedSync
+		}
+		return syncOsDirectory(path)
+	}
+	second.(*osStoreBackend).directorySync = directorySync
+	if err := writeBackendFile(second, name, content); !errors.Is(err, failedSync) {
+		t.Fatalf("recreating the directory returned %v, want the parent sync failure", err)
+	}
+	// Simulate inode reuse without depending on when this filesystem recycles inodes.
+	staleProof.info, err = os.Stat(staleProof.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	medium.syncedDirectory.Store(&staleProof)
+	medium.directorySync = directorySync
+	if err := writeBackendFile(first, name, content); !errors.Is(err, failedSync) {
+		t.Fatalf("write after replacing the directory returned %v, want the parent sync failure", err)
+	}
+	if _, err := readBackendFile(first, name, len(content)); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("failed retry published the file, read returned %v", err)
+	}
+	rejectSync = false
+	putBackendFile(t, first, name, content)
 }
 
 // A file where a directory has to go is a fault, reported as one.
@@ -608,6 +649,23 @@ func TestOsBackendReportsAFileInTheWay(t *testing.T) {
 func TestOsBackendWantsAnAbsoluteDirectory(t *testing.T) {
 	if _, err := NewSidecarOsBackend("relative"); err == nil {
 		t.Error("a relative state directory was taken")
+	}
+}
+
+// A missing local volume leaves the walk with no existing ancestor.
+func TestOsBackendStopsAtMissingVolume(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows only")
+	}
+	root := `\\?\Volume{00000000-0000-0000-0000-000000000000}\`
+	if filepath.Dir(root) != root {
+		t.Skip("this host does not recognize the volume root syntax")
+	}
+	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("the volume does not report an absent root, stat returned %v", err)
+	}
+	if _, err := NewSidecarOsBackend(filepath.Join(root, "state")); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("initializing on an absent volume returned %v, want a store failure", err)
 	}
 }
 

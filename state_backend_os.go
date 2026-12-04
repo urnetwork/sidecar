@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 )
@@ -52,7 +53,7 @@ func newSidecarOsBackend(directory string, directorySync func(string) error) (*o
 		tempDirectory: filepath.Join(directory, osBackendTempDirectoryName),
 		directorySync: directorySync,
 	}
-	if err := backend.makeDirectory(backend.tempDirectory, true); err != nil {
+	if err := backend.useDirectory(backend.tempDirectory, true, nil); err != nil {
 		return nil, err
 	}
 	return backend, nil
@@ -67,11 +68,19 @@ type osStoreBackend struct {
 	syncedDirectory atomic.Pointer[osStoreSyncedDirectory]
 }
 
-// An immutable chain of verified directory entries. Backend file removals leave directories in place.
+// An immutable chain of verified directory entries for one version of the native namespace.
 type osStoreSyncedDirectory struct {
-	path   string
-	info   fs.FileInfo
-	parent *osStoreSyncedDirectory
+	path       string
+	info       fs.FileInfo
+	parent     *osStoreSyncedDirectory
+	generation uint64
+}
+
+// Coordinates directory removal across backends in the process. A durable rename or append opens
+// its path while directories stay in place.
+var osStoreDirectoryNamespace struct {
+	stateLock  sync.RWMutex
+	generation uint64
 }
 
 // The OS path of path, refusing one that would leave the directory. The layers above only build
@@ -134,37 +143,38 @@ func syncOsDirectory(directory string) error {
 	return nil
 }
 
-// Removes the file, leaving its directory.
+// Removes the named path.
 func (self *osStoreBackend) Remove(storePath string) error {
 	osPath, err := self.osPath(storePath)
 	if err != nil {
 		return err
 	}
-	if err := removeOsStoreFile(osPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := removeOsStorePath(osPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return storeFault(err)
 	}
 	return nil
 }
 
-// Unlinks a file without removing an empty directory. On Windows, leave path conversion and
-// read-only attributes to os.Remove, since directory entries there do not need explicit sync.
-func removeOsStoreFile(path string) error {
-	if runtime.GOOS == "windows" {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return ErrSidecarStoreFailed
-		}
-		return os.Remove(path)
-	}
+// File unlinks leave the directory namespace alone. A removal that can also remove a
+// directory retires the cached proofs on success, while holding the namespace write lock.
+func removeOsStorePath(path string) error {
 	for {
 		err := syscall.Unlink(path)
-		if err != syscall.EINTR {
+		if err == nil || (runtime.GOOS != "windows" && errors.Is(err, fs.ErrNotExist)) {
 			return err
 		}
+		if err != syscall.EINTR {
+			break
+		}
 	}
+	osStoreDirectoryNamespace.stateLock.Lock()
+	defer osStoreDirectoryNamespace.stateLock.Unlock()
+	// Keep os.Remove's path conversion and read-only file behavior on Windows.
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	osStoreDirectoryNamespace.generation++
+	return nil
 }
 
 // Walks from the deepest directory the prefix fixes, so a listing of one directory never walks the
@@ -253,28 +263,26 @@ func (self *osStoreBackend) OpenAppend(storePath string) (SidecarStoreBackendApp
 	if err != nil {
 		return nil, false, err
 	}
-	if err := self.makeDirectory(filepath.Dir(osPath), false); err != nil {
-		return nil, false, err
-	}
-	file, err := os.OpenFile(osPath, os.O_WRONLY|os.O_APPEND, osBackendFileMode)
-	if err == nil {
-		return &osAppendFile{file: file}, false, nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return nil, false, storeFault(err)
-	}
-	file, err = os.OpenFile(osPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, osBackendFileMode)
-	if errors.Is(err, fs.ErrExist) {
+	var file *os.File
+	created := false
+	err = self.useDirectory(filepath.Dir(osPath), false, func() error {
+		var err error
 		file, err = os.OpenFile(osPath, os.O_WRONLY|os.O_APPEND, osBackendFileMode)
-		if err != nil {
-			return nil, false, storeFault(err)
+		if err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
-		return &osAppendFile{file: file}, false, nil
-	}
+		file, err = os.OpenFile(osPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, osBackendFileMode)
+		if errors.Is(err, fs.ErrExist) {
+			file, err = os.OpenFile(osPath, os.O_WRONLY|os.O_APPEND, osBackendFileMode)
+			return err
+		}
+		created = err == nil
+		return err
+	})
 	if err != nil {
 		return nil, false, storeFault(err)
 	}
-	return &osAppendFile{file: file}, true, nil
+	return &osAppendFile{file: file}, created, nil
 }
 
 // A file opened O_APPEND, whose errors lose their path.
@@ -357,19 +365,28 @@ func (self *osStoreBackend) syncBootstrapAncestor(directory string) error {
 	return self.directorySync(parent)
 }
 
-// Makes missing directories. A durable write verifies the directory entries below the state root
-// from parent to child. A directory can already be visible after a failed or concurrent mkdir, so
-// only a successful parent sync records it as durable. A scratch write syncs only missing shared
-// ancestors, when it creates those outside its own subtree.
-func (self *osStoreBackend) makeDirectory(directory string, initializing bool) error {
+// Prepares the directories for a native rename or open, then performs that operation. The read
+// lock protects durable directory entries across verification and the native operation. Only
+// the native operations run under this lock, with no nested namespace locks. Scratch files need
+// no such guard, and only missing shared ancestors outside scratch need a sync on their path.
+func (self *osStoreBackend) useDirectory(directory string, initializing bool, use func() error) error {
 	type directoryEntry struct {
 		path string
 		info fs.FileInfo
 	}
 	relative, err := filepath.Rel(self.directory, directory)
 	scratch := err == nil && isNetworkScratchPath(filepath.ToSlash(relative)+"/")
+	var generation uint64
+	var cached *osStoreSyncedDirectory
+	if !scratch {
+		osStoreDirectoryNamespace.stateLock.RLock()
+		defer osStoreDirectoryNamespace.stateLock.RUnlock()
+		generation = osStoreDirectoryNamespace.generation
+		if synced := self.syncedDirectory.Load(); synced != nil && synced.generation == generation {
+			cached = synced
+		}
+	}
 	entries := []directoryEntry{}
-	cached := self.syncedDirectory.Load()
 	var syncedParent *osStoreSyncedDirectory
 walk:
 	for current := directory; ; current = filepath.Dir(current) {
@@ -397,7 +414,7 @@ walk:
 			if err != nil || !filepath.IsLocal(relative) {
 				break
 			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		} else if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(current) == current {
 			return storeFault(err)
 		}
 		entries = append(entries, directoryEntry{path: current, info: info})
@@ -431,9 +448,17 @@ walk:
 			return err
 		}
 		if !scratch && err == nil && relative != "." && filepath.IsLocal(relative) {
-			syncedParent = &osStoreSyncedDirectory{path: current, info: info, parent: syncedParent}
+			syncedParent = &osStoreSyncedDirectory{
+				path:       current,
+				info:       info,
+				parent:     syncedParent,
+				generation: generation,
+			}
 			self.syncedDirectory.Store(syncedParent)
 		}
+	}
+	if use != nil {
+		return use()
 	}
 	return nil
 }
@@ -491,10 +516,9 @@ func (self *osStoreFile) Rename(storePath string) error {
 	if err := self.file.Close(); err != nil {
 		return storeFault(err)
 	}
-	if err := self.backend.makeDirectory(filepath.Dir(osPath), false); err != nil {
-		return err
-	}
-	if err := os.Rename(self.file.Name(), osPath); err != nil {
+	if err := self.backend.useDirectory(filepath.Dir(osPath), false, func() error {
+		return os.Rename(self.file.Name(), osPath)
+	}); err != nil {
 		return storeFault(err)
 	}
 	self.renamed = true
@@ -508,7 +532,7 @@ func (self *osStoreFile) Discard() error {
 	}
 	self.dropped = true
 	self.file.Close()
-	if err := removeOsStoreFile(self.file.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(self.file.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return storeFault(err)
 	}
 	return nil
