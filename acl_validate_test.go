@@ -167,6 +167,20 @@ func TestValidateAclPolicyRefusesExactlyTheSavingList(t *testing.T) {
 			accepted: `"grants": [{"src": ["autogroup:member"], "dst": ["sock:db"], "allow": ["dial"]}]`,
 		},
 		{
+			// §9.4's evs namespace, the store socket's alone (owner decision 816), which an application name beside it
+			// does not reach
+			name:     "the store socket",
+			want:     "namespace no policy names",
+			refused:  `"grants": [{"src": ["autogroup:member"], "dst": ["sock:evs/store"], "allow": ["dial", "listen"]}]`,
+			accepted: `"grants": [{"src": ["autogroup:member"], "dst": ["sock:evs-store"], "allow": ["dial", "listen"]}]`,
+		},
+		{
+			name:     "a socket under evs/",
+			want:     "namespace no policy names",
+			refused:  `"requests": [{"src": ["autogroup:member"], "dst": ["sock:evs/*"], "allow": ["listen"], "approver": ["autogroup:admin"]}]`,
+			accepted: `"requests": [{"src": ["autogroup:member"], "dst": ["sock:evsx/*"], "allow": ["listen"], "approver": ["autogroup:admin"]}]`,
+		},
+		{
 			name:     "network: before §12's labels",
 			want:     "§12's labels",
 			refused:  `"grants": [{"src": ["network:partner"], "dst": ["tag:db"], "allow": ["dial"]}]`,
@@ -355,6 +369,37 @@ func TestValidateAclPolicyRefusesSignInFieldsWhereNoRouteOrSignInIs(t *testing.T
 	for _, fields := range accepted {
 		if err := aclValidate(world, aclValidateDocument(grant(fields)), aclTestProLimits(), nil); err != nil {
 			t.Errorf("%s: refused as %v", fields, err)
+		}
+	}
+}
+
+// A rule naming sock:evs/... is refused on every reader, not only by the writer's validation (owner decision 816;
+// §9.4): every reader's compile, CompileAcl's and CompileAclLocal's, refuses the head as it refuses a ur/ name, so no
+// head naming the store socket evaluates anywhere, and a glob on the first segment, which stays among application
+// names and share/, never reaches it.
+func TestValidateAclPolicyRefusesTheStoreSocketOnEveryReader(t *testing.T) {
+	for _, dst := range []string{"sock:evs/store", "sock:evs/x", "sock:evs/*", "sock:evs/store/x"} {
+		world := newAclValidateWorld()
+		world.setPolicy(t, aclValidateDocument(`"grants": [{"src": ["autogroup:member"], "dst": ["`+dst+`"], "allow": ["dial"]}]`))
+		if _, err := CompileAcl(world.input()); err == nil || !strings.Contains(err.Error(), "namespace no policy names") {
+			t.Errorf("%s: CompileAcl answered %v", dst, err)
+		}
+		if _, err := CompileAclLocal(world.input()); err == nil || !strings.Contains(err.Error(), "namespace no policy names") {
+			t.Errorf("%s: CompileAclLocal answered %v", dst, err)
+		}
+	}
+	// the twin: an application name beside the namespace compiles on both
+	world := newAclValidateWorld()
+	world.setPolicy(t, aclValidateDocument(`"grants": [{"src": ["autogroup:member"], "dst": ["sock:evs-store"], "allow": ["dial"]}]`))
+	if _, err := CompileAcl(world.input()); err != nil {
+		t.Errorf("an application name: %v", err)
+	}
+	if _, err := CompileAclLocal(world.input()); err != nil {
+		t.Errorf("an application name, locally: %v", err)
+	}
+	for _, name := range []string{SocketStoreName, "evs/x"} {
+		if !aclSocketMustBeNamed(name) {
+			t.Errorf("a glob reaches %s", name)
 		}
 	}
 }

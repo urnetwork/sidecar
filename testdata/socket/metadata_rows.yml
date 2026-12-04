@@ -10,3 +10,4 @@ SocketRegistrationClaim.name_token: {number: 3, type: bytes, row: sock-1, sees: 
 SocketRegistrationClaim.listen_id: {number: 4, type: bytes, row: sock-1, sees: "listen_id"}
 SocketRegistrationClaim.protocol: {number: 5, type: string, row: sock-1, sees: "protocol"}
 SocketRegistrationClaim.app_mode: {number: 6, type: string, row: sock-1, sees: "application mode (http or raw"}
+SocketRegistrationClaim.store_genesis: {number: 7, type: bytes, row: sock-1, sees: "carrying the SHA-256 of its store's Signed Genesis under its signed claim"}

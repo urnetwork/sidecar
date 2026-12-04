@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -47,6 +48,25 @@ func testSocketApiRegistration() *SocketRegistration {
 		// 17.2.10's two lists
 		CertifiedNames: []string{"app.customer.example"},
 		AcmeNames:      []*SocketAcmeName{{Name: "app.customer.example", ClaimSeq: 4}},
+		// an evs/store registration's (owner decision 816)
+		StoreGenesis: bytes.Repeat([]byte{0x06}, 32),
+	}
+}
+
+// A listeners list's entry with every field set.
+func testSocketApiListenersEntry() *SocketListenersEntry {
+	return &SocketListenersEntry{
+		ListenerClientId: &testSocketApiId,
+		SidecarId:        &testSocketApiOtherId,
+		ListenId:         &testSocketApiId,
+		Protocol:         SocketStoreProtocol,
+		Version:          SocketStoreProtocolVersion,
+		Alpn:             []string{"h2"},
+		AppMode:          SocketStoreAppModeNetwork,
+		StoreGenesis:     bytes.Repeat([]byte{0x07}, 32),
+		Serving:          true,
+		Draining:         true,
+		Claim:            []byte{0x08},
 	}
 }
 
@@ -82,6 +102,7 @@ func testSocketApiBodies() []any {
 			AffinityKey:   []byte{0x02},
 			FailedTickets: []*SocketFailedTicket{{Ticket: []byte{0x03}, Reason: SocketFailedReasonTimeout}},
 			ClientIds:     []*connect.Id{&testSocketApiId, &testSocketApiOtherId},
+			Holder:        &testSocketApiOtherId,
 		},
 		&SocketFindResult{Primary: findTicket, Backup: findTicket, Error: failure},
 		&SocketListResult{
@@ -90,6 +111,12 @@ func testSocketApiBodies() []any {
 			Error:      failure,
 		},
 		&SocketKeysResult{Keys: []*SocketTicketKey{key}},
+		&SocketListenersArgs{Name: SocketStoreName, NameToken: []byte{0x01}, Cursor: "cursor"},
+		&SocketListenersResult{
+			Listeners: []*SocketListenersEntry{testSocketApiListenersEntry()},
+			Cursor:    "cursor",
+			Error:     failure,
+		},
 	}
 }
 
@@ -172,15 +199,17 @@ func TestSocketRouteBodyNames(t *testing.T) {
 			body: testSocketApiRegistration(),
 			keys: []string{
 				"acme_names", "affinity", "alpn", "app_mode", "certified_names", "claim", "draining", "exclusive", "inflight",
-				"listen_id", "max_streams", "name", "name_token", "protocol", "sealed_name", "serving", "version", "weight",
+				"listen_id", "max_streams", "name", "name_token", "protocol", "sealed_name", "serving", "store_genesis",
+				"version", "weight",
 			},
 		},
-		// a registration with neither of 17.2.10's lists shows neither
+		// a registration with neither of 17.2.10's lists, and of no evs/store name, shows none of them
 		{
 			body: func() *SocketRegistration {
 				registration := testSocketApiRegistration()
 				registration.CertifiedNames = nil
 				registration.AcmeNames = nil
+				registration.StoreGenesis = nil
 				return registration
 			}(),
 			keys: []string{
@@ -205,6 +234,25 @@ func TestSocketRouteBodyNames(t *testing.T) {
 		// a Find shows only what the call holds, so a refusal holds no ticket
 		{body: &SocketFindResult{Error: &SocketError{}}, keys: []string{"error"}},
 		{body: &SocketFindArgs{}, keys: []string{"network_id"}},
+		// the listeners list (§9.6): a call names one name, and an answer shows its page and cursor
+		{body: &SocketListenersArgs{Name: SocketStoreName}, keys: []string{"name"}},
+		{body: &SocketListenersArgs{NameToken: []byte{0x01}, Cursor: "c"}, keys: []string{"cursor", "name_token"}},
+		{body: &SocketListenersResult{}, keys: []string{"cursor", "listeners"}},
+		{
+			body: testSocketApiListenersEntry(),
+			keys: []string{
+				"alpn", "app_mode", "claim", "draining", "listen_id", "listener_client_id", "protocol", "serving",
+				"sidecar_id", "store_genesis", "version",
+			},
+		},
+		// another name's entry shows no store_genesis
+		{
+			body: &SocketListenersEntry{},
+			keys: []string{
+				"alpn", "app_mode", "claim", "draining", "listen_id", "listener_client_id", "protocol", "serving",
+				"sidecar_id", "version",
+			},
+		},
 	}
 	for _, c := range cases {
 		if keys := testSocketApiKeys(t, c.body); !slices.Equal(keys, c.keys) {
@@ -308,5 +356,91 @@ func TestSocketFindTicketCarriesTheBytesThatVerify(t *testing.T) {
 		if _, err := VerifySocketTicket(opened.GetTicket(), keys, vectors.NowMillis); err != nil {
 			t.Errorf("%s through StreamOpen: %v", vector.Name, err)
 		}
+	}
+}
+
+// The store socket's fields (owner decision 816; §9.5, §9.6): an evs/store registration's store_genesis and a Find's
+// holder cross JSON as they were set, and a registration or a Find of any other name carries neither key, so a name
+// that is no store's shows the service nothing new.
+func TestSocketApiStoreFieldsRideTheWire(t *testing.T) {
+	genesis := bytes.Repeat([]byte{0x2a}, DefaultSocketFormatSettings().StoreGenesisByteCount)
+	registration := &SocketRegistration{
+		Name:         SocketStoreName,
+		ListenId:     &testSocketApiId,
+		Protocol:     SocketStoreProtocol,
+		Version:      SocketStoreProtocolVersion,
+		AppMode:      SocketStoreAppModeIsland,
+		StoreGenesis: genesis,
+	}
+	find := &SocketFindArgs{Name: SocketStoreName, NetworkId: &testSocketApiId, Holder: &testSocketApiOtherId}
+	for _, body := range []any{registration, find} {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded := reflect.New(reflect.TypeOf(body).Elem()).Interface()
+		if err := json.Unmarshal(encoded, decoded); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(decoded, body) {
+			t.Errorf("%T: %s came back as %+v", body, encoded, decoded)
+		}
+	}
+	for _, body := range []any{
+		&SocketRegistration{Name: "tls/443/blog", ListenId: &testSocketApiId, Protocol: "tls", AppMode: "http"},
+		&SocketFindArgs{Name: "tls/443/blog", NetworkId: &testSocketApiId},
+	} {
+		for _, key := range testSocketApiKeys(t, body) {
+			if key == "store_genesis" || key == "holder" {
+				t.Errorf("%T of another name shows %q", body, key)
+			}
+		}
+	}
+}
+
+// §9.9's store socket's identifiers and sizes: the two marks fit what a registration's app_mode holds, its
+// store_genesis is a SHA-256, and its protocol is evs-store version 1.
+func TestSocketApiStoreIdentifiers(t *testing.T) {
+	format := DefaultSocketFormatSettings()
+	for _, mark := range []string{SocketStoreAppModeNetwork, SocketStoreAppModeIsland} {
+		if format.AppModeMaxByteCount < len(mark) {
+			t.Errorf("the mark %q is past app_mode's %d bytes", mark, format.AppModeMaxByteCount)
+		}
+	}
+	if SocketStoreAppModeNetwork != "network" || SocketStoreAppModeIsland != "island" {
+		t.Error("the marks are not §9.5's words")
+	}
+	if format.StoreGenesisByteCount != sha256.Size {
+		t.Errorf("store_genesis is %d bytes", format.StoreGenesisByteCount)
+	}
+	if SocketStoreProtocol != "evs-store" || SocketStoreProtocolVersion != 1 || len(SocketStoreProtocol) > format.ProtocolMaxByteCount {
+		t.Errorf("the protocol is %q version %d", SocketStoreProtocol, SocketStoreProtocolVersion)
+	}
+	if _, namespace, err := ParseSocketName(SocketStoreName); err != nil || namespace != SocketNamespaceStore {
+		t.Errorf("%q reads as %d: %v", SocketStoreName, namespace, err)
+	}
+}
+
+// A listeners list's entry carries its claim as the bytes the listener filed, the ones a caller verifies against the
+// listener's binding before acting on the entry (§9.6), and its page's cursor as the service gave it.
+func TestSocketApiListenersAnswerCarriesTheClaimAsFiled(t *testing.T) {
+	claim := []byte{0x0a, 0x10, 0x00, 0xff, 0x7f}
+	result := &SocketListenersResult{
+		Listeners: []*SocketListenersEntry{{ListenerClientId: &testSocketApiId, SidecarId: &testSocketApiOtherId, Claim: claim}},
+		Cursor:    "opaque/cursor:1",
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := &SocketListenersResult{}
+	if err := json.Unmarshal(encoded, decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Listeners) != 1 || !bytes.Equal(decoded.Listeners[0].Claim, claim) || decoded.Cursor != result.Cursor {
+		t.Errorf("read back as %+v", decoded)
+	}
+	if *decoded.Listeners[0].SidecarId != testSocketApiOtherId || *decoded.Listeners[0].ListenerClientId != testSocketApiId {
+		t.Errorf("ids read back as %v %v", decoded.Listeners[0].SidecarId, decoded.Listeners[0].ListenerClientId)
 	}
 }
