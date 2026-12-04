@@ -122,6 +122,70 @@ func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
 	}
 }
 
+// A late view gets the latest quiet state and subsequently sees live work.
+func TestHarnessWorkSubscriptionStartsAtLatestQuietRevision(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"first", AgentToolWorkPlan, `{"goal":"First","steps":[]}`},
+		[3]string{"next", AgentToolWorkPlan, `{"goal":"Second","steps":[]}`})
+	if world.clock.TimerCount() != 0 {
+		t.Fatal("a run without a view scheduled work delivery")
+	}
+	updates := make(chan *HarnessWorkUpdate, 4)
+	state, stop, err := world.harness.SubscribeWork(agent.Id(), agent.Run().Id(), func(event *HarnessEvent) {
+		updates <- event.WorkUpdate()
+	})
+	if err != nil || state == nil || state.Revision != 2 || state.Work.Goal != "Second" {
+		t.Fatalf("a late view missed quiet work: %+v, %v", state, err)
+	}
+	t.Cleanup(stop)
+	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	if update := <-updates; update == nil || update.Revision != 3 || update.Work != nil {
+		t.Fatalf("a subscribed view missed live work: %+v", update)
+	}
+}
+
+// A report during a gap in view subscriptions still replaces an existing
+// pending update. The next raw agent listener must see the final clear.
+func TestHarnessWorkQuietReportReplacesPendingDelivery(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	original := make(chan *HarnessWorkUpdate, 4)
+	stop := agent.Subscribe(func(event *HarnessEvent) {
+		if update := event.WorkUpdate(); update != nil {
+			original <- update
+		}
+	})
+	t.Cleanup(stop)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"first", AgentToolWorkPlan, `{"goal":"First","steps":[]}`},
+		[3]string{"next", AgentToolWorkPlan, `{"goal":"Second","steps":[]}`})
+	if update := <-original; update.Revision != 1 {
+		t.Fatalf("first publication: %+v", update)
+	}
+	stop()
+	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	raw := make(chan *HarnessWorkUpdate, 4)
+	t.Cleanup(agent.Subscribe(func(event *HarnessEvent) {
+		if update := event.WorkUpdate(); update != nil {
+			raw <- update
+		}
+	}))
+	view := make(chan *HarnessWorkUpdate, 4)
+	initial, unsubscribe, err := world.harness.SubscribeWork(agent.Id(), agent.Run().Id(), func(event *HarnessEvent) {
+		view <- event.WorkUpdate()
+	})
+	if err != nil || initial == nil || initial.Revision != 3 || initial.Work != nil {
+		t.Fatalf("rejoined snapshot: %+v, %v", initial, err)
+	}
+	t.Cleanup(unsubscribe)
+	world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
+	for _, updates := range []<-chan *HarnessWorkUpdate{raw, view} {
+		if update := <-updates; update == nil || update.Revision != 3 || update.Work != nil {
+			t.Fatalf("rejoined view saw stale pending work: %+v", update)
+		}
+	}
+}
+
 // Harness shutdown overlaps an agent already waiting for its final work, and
 // a global subscriber can itself close the Harness without blocking dispatch.
 func TestHarnessWorkGlobalViewSurvivesConcurrentClose(t *testing.T) {
@@ -384,8 +448,9 @@ func (self *harnessWorkIndexFaults) Create(name string) (SidecarStoreWriter, err
 // and can then make an index write fail after an accepted append.
 type harnessWorkAppendFaults struct {
 	*harnessTestRecordLog
-	index     *harnessWorkIndexFaults
-	orphanKey string
+	index        *harnessWorkIndexFaults
+	orphanKey    string
+	committedKey string
 }
 
 // Returns the writer through the normal SessionRecord path.
@@ -404,13 +469,25 @@ func (self *harnessWorkAppendFaults) Append(draft *RecordDraft) ([]*RecordEntryR
 						return nil, errors.New("synthetic record append refusal")
 					}
 				case "post-append":
-					self.index.afterAppend = sessionJournalRunDirectory(*draft.RunId) + sessionJournalWorkPrefix +
+					self.committedKey = entry.Id()
+					self.index.afterAppend = sessionJournalRunDirectory(*draft.RunId) + sessionJournalNodePrefix +
 						hex.EncodeToString([]byte(entry.Id()))
 				}
 			}
 		}
 	}
 	return self.harnessTestRecordLog.Append(draft)
+}
+
+// Confirms only a body that the test record actually accepted.
+func (self *harnessWorkAppendFaults) hasRecordedWorkNode(ctx context.Context, runId Id, recorded *sessionRecordedNode) (bool, error) {
+	drafts, _ := self.ofKind(RecordKindSessionEntry)
+	for _, draft := range drafts {
+		if *draft.RunId == runId && recorded.matches(draft.Body.(*protocol.SessionEntryBody)) {
+			return true, nil
+		}
+	}
+	return false, ctx.Err()
 }
 
 // Reads the accepted short session entries of one run from the test record.
@@ -510,8 +587,35 @@ func TestHarnessWorkReceiptCommitAgreesWithReopenAcrossJournalFaults(t *testing.
 		[3]string{"next", AgentToolWorkPlan, `{"goal":"Next report","steps":[]}`})
 	current, err := restarted.WorkState(again.Id(), again.Run().Id())
 	if err != nil || current == nil || current.Revision != 3 || current.Work.Goal != "Next report" ||
-		index.afterAppend == "" || index.rejected != 1 {
+		index.afterAppend == "" || index.rejected != 2 {
 		t.Fatalf("live commitment did not follow record append: %+v, index rejections %d, %v", current, index.rejected, err)
+	}
+	newJournal := func() *SessionJournal {
+		t.Helper()
+		session, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: index, Redactor: world.sessions.redactor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	runId := agent.Run().Id()
+	id, chain, found := newJournal().Node(runId, record.committedKey)
+	if !found || id == (Id{}) || chain == ([32]byte{}) {
+		t.Fatal("a fresh session journal lost an acknowledged receipt after its cache write failed")
+	}
+	if _, err := newJournal().Journal(t.Context(), &SessionRun{RunId: runId}, &SessionNode{
+		Key: record.committedKey, Type: SessionNodeMessage, Item: []byte(`{}`),
+	}); !errors.Is(err, ErrSessionNodeRefused) {
+		t.Fatalf("a fresh session journal accepted a duplicate committed key: %v", err)
+	}
+	parent := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), record.committedKey, world.clock.Now(),
+		NewHarnessPiUserMessage("After the confirmed report.", nil, world.clock.Now().UnixMilli()))
+	run, child, err := SessionNodeOfHarness(&HarnessJournalNode{RunId: runId, AgentId: agent.Id(), Entry: parent}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newJournal().Journal(t.Context(), run, child); err != nil {
+		t.Fatalf("a fresh session journal could not attach a child to a confirmed receipt: %v", err)
 	}
 	reopened, last := reopen()
 	restored, err := reopened.WorkState(last.Id(), last.Run().Id())

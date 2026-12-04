@@ -194,6 +194,30 @@ func (self *Harness) WorkState(agentId Id, runId Id) (*HarnessWorkUpdate, error)
 	return agent.run.workUpdate(self.clock.Now(), self.workSettings()), nil
 }
 
+// Registers a local run view before reading its current work revision. A
+// report before registration is in the snapshot, and later reports can reach
+// the listener. Revisions order a queued update with the returned snapshot.
+func (self *Harness) SubscribeWork(agentId Id, runId Id, listener func(*HarnessEvent)) (*HarnessWorkUpdate, func(), error) {
+	if listener == nil {
+		return nil, nil, ErrHarnessSpecInvalid
+	}
+	agentText := agentId.String()
+	unsubscribe := self.Subscribe(func(event *HarnessEvent) {
+		if event.Type == HarnessEventWorkUpdate && event.Agent == agentText {
+			if update := event.WorkUpdate(); update != nil && update.RunId == runId {
+				listener(event)
+			}
+		}
+	})
+	testHookBarrier("harness.work_subscribe.registered", runId.String())
+	state, err := self.WorkState(agentId, runId)
+	if err != nil {
+		unsubscribe()
+		return nil, nil, err
+	}
+	return state, unsubscribe, nil
+}
+
 // Reads an item page for the person's local view of a live run.
 func (self *Harness) WorkItems(agentId Id, runId Id, query HarnessWorkItemQuery) (*HarnessWorkItemPage, error) {
 	agent, err := self.workAgent(agentId, runId)
@@ -231,19 +255,37 @@ func (self *harnessAgent) workChanged() {
 		return
 	}
 	interval := max(self.harness.settings.WorkUpdateMinInterval, DefaultHarnessSettings().WorkUpdateMinInterval)
-	self.workEvents.offer(update, self.harness.clock, interval, func(update *HarnessWorkUpdate) {
+	self.workEvents.offer(update, self.workObserved(), self.harness.clock, interval, func(update *HarnessWorkUpdate) {
 		self.emit(NewHarnessWorkUpdateEvent(update))
 	})
 }
 
+// A view attaching later reads current state through the subscription handoff.
+func (self *harnessAgent) workObserved() bool {
+	harness := self.harness
+	if harness.observer != nil || harness.view.Load() != nil || harness.subscribers.hasListeners() {
+		return true
+	}
+	for agent := self; agent != nil; agent = agent.parent {
+		if agent.subscribers.hasListeners() {
+			return true
+		}
+	}
+	return false
+}
+
 // Gives this agent's latest revision to the existing publication or starts one.
-func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
+func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, observed bool, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
 	self.stateLock.Lock()
 	if update.Revision <= self.latest {
 		self.stateLock.Unlock()
 		return
 	}
 	self.latest = update.Revision
+	if !observed && self.active == nil {
+		self.stateLock.Unlock()
+		return
+	}
 	self.pending = update
 	if self.active != nil {
 		self.stateLock.Unlock()
