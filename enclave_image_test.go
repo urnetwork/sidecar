@@ -3,7 +3,10 @@
 package sidecar
 
 import (
+	"crypto/md5"
 	"encoding/base64"
+	"encoding/binary"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +70,7 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 		"cp \"$input/$artifact\" \"$staged/$artifact\"", "chmod 0400 \"$staged\"/*",
 		"Packages=%s", "profile/packages.lock", "openssh-server|dropbear", "export SOURCE_DATE_EPOCH", "\"$recipe/snapshot.conf\"",
 		"usr/lib/ur/container/rootfs", "ur-agents.nspawn", "ur-edit.nspawn")
-	verifyUKI := strings.Index(script, `python3 "$recipe/verify-built-uki.py" "$image" "$recipe"`)
+	verifyUKI := strings.Index(script, `python3 "$recipe/verify-built-uki.py" "$publish" "$recipe"`)
 	publish := strings.Index(script, `mv -fT -- "$publish" "$output/ur-enclave.raw"`)
 	if verifyUKI < 0 || publish < verifyUKI {
 		t.Fatal("the raw guest disk must be verified before publication")
@@ -135,6 +138,7 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 		change  func([]byte) []byte
 		refusal string
 		mask    string
+		alias   string
 	}{
 		{name: "measured guest"},
 		{
@@ -157,6 +161,18 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 		{
 			name: "dependency in prefix drop-in", file: "etc/systemd/system/systemd-.service.d/60-extra.conf",
 			content: "[Unit]\nOnFailure=provider.service\n", refusal: "provider.service is outside the enabled unit policy",
+		},
+		{
+			name: "dependency in the active unit's alias drop-in", file: "etc/systemd/system/platform-settings.service.d/60-extra.conf",
+			content: "[Unit]\nOnFailure=provider.service\n", refusal: "provider.service is outside the enabled unit policy",
+			alias: "platform-settings.service",
+		},
+		{
+			name: "ordinary installed alias", alias: "platform-settings.service",
+		},
+		{
+			name: "local active unit replacement", file: "etc/systemd/system/systemd-sysctl.service",
+			content: "[Service]\nExecStart=/usr/bin/provider\n", refusal: "overrides a vendor unit fragment",
 		},
 		{
 			name: "dependency in type drop-in", file: "etc/systemd/system/target.d/60-extra.conf",
@@ -210,6 +226,7 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 			}
 		}
 		write(vendor+"multi-user.target", []byte("[Unit]\nRequires=basic.target\n"))
+		write(vendor+"systemd-sysctl.service", []byte("[Service]\nExecStart=/usr/lib/systemd/systemd-sysctl\n"))
 		for path, source := range files {
 			content, err := os.ReadFile(filepath.Join(recipe, source))
 			if err != nil {
@@ -226,6 +243,11 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 		units := filepath.Join(root, "etc/systemd/system")
 		if err := os.Symlink("/"+vendor+"multi-user.target", filepath.Join(units, "default.target")); err != nil {
 			t.Fatal(err)
+		}
+		if example.alias != "" {
+			if err := os.Symlink("/"+vendor+"systemd-sysctl.service", filepath.Join(units, example.alias)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if example.mask != "" {
 			if err := os.Symlink("/dev/null", filepath.Join(units, example.mask)); err != nil {
@@ -251,7 +273,45 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 	}
 }
 
-// TestEnclaveImageVerifiesBootUKIFromDisk exercises the fixture boundaries without building a guest disk.
+type testEnclaveImagePESection struct {
+	name string
+	data []byte
+}
+
+func testEnclaveImagePE(sections ...testEnclaveImagePESection) []byte {
+	const peOffset, fileHeaderSize, optionalHeaderSize, sectionHeaderSize = 64, 24, 112, 40
+	headerEnd := peOffset + fileHeaderSize + optionalHeaderSize + sectionHeaderSize*len(sections)
+	image := make([]byte, headerEnd)
+	copy(image, "MZ")
+	binary.LittleEndian.PutUint32(image[60:], peOffset)
+	copy(image[peOffset:], "PE\x00\x00")
+	binary.LittleEndian.PutUint16(image[peOffset+4:], 0x8664)
+	binary.LittleEndian.PutUint16(image[peOffset+6:], uint16(len(sections)))
+	binary.LittleEndian.PutUint16(image[peOffset+20:], optionalHeaderSize)
+	binary.LittleEndian.PutUint16(image[peOffset+22:], 2)
+	optional := image[peOffset+fileHeaderSize:]
+	binary.LittleEndian.PutUint16(optional, 0x20b)
+	binary.LittleEndian.PutUint32(optional[16:], 4096)
+	binary.LittleEndian.PutUint16(optional[68:], 10)
+	for i, section := range sections {
+		offset := peOffset + fileHeaderSize + optionalHeaderSize + sectionHeaderSize*i
+		fields := image[offset : offset+sectionHeaderSize]
+		copy(fields, section.name)
+		binary.LittleEndian.PutUint32(fields[8:], uint32(len(section.data)))
+		binary.LittleEndian.PutUint32(fields[12:], uint32(4096*(i+1)))
+		binary.LittleEndian.PutUint32(fields[16:], uint32(len(section.data)))
+		binary.LittleEndian.PutUint32(fields[20:], uint32(len(image)))
+		flags := uint32(0x40000040)
+		if section.name == ".text" {
+			flags = 0x60000020
+		}
+		binary.LittleEndian.PutUint32(fields[36:], flags)
+		image = append(image, section.data...)
+	}
+	return image
+}
+
+// TestEnclaveImageVerifiesBootUKIFromDisk uses synthetic package and PE data with fake disk and archive tools.
 func TestEnclaveImageVerifiesBootUKIFromDisk(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -262,23 +322,95 @@ func TestEnclaveImageVerifiesBootUKIFromDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture := t.TempDir()
+	write := func(relative string, data []byte) {
+		t.Helper()
+		name := filepath.Join(fixture, relative)
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const target = "usr/lib/systemd/system/initrd.target"
+	const unit = "usr/lib/systemd/system/dracut-cmdline.service"
+	const systemd = "usr/lib/systemd/systemd"
+	const nft = "usr/sbin/nft"
+	const runner = "usr/bin/dracut-cmdline"
+	const library = "usr/lib/dracut-lib.sh"
+	const initrd = "initrd fixture"
+	elf := []byte("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x3e\x00")
+	stubCode := testEnclaveImagePESection{name: ".text", data: []byte("fixture EFI stub")}
+	kernel := []byte("fixture kernel")
+	initrdFiles := map[string][]byte{
+		target:         []byte("[Unit]\nDescription=fixture initrd target\n"),
+		unit:           []byte("[Service]\nExecStart=-/usr/bin/dracut-cmdline\n"),
+		systemd:        append(append([]byte{}, elf...), []byte("fixture init")...),
+		nft:            append(append([]byte{}, elf...), []byte("fixture nft")...),
+		runner:         []byte("#!/bin/sh\n. /usr/lib/dracut-lib.sh\nsource_hook cmdline\n"),
+		library:        []byte("fixture Dracut library"),
+		"usr/bin/bash": append(append([]byte{}, elf...), []byte("fixture bash")...),
+	}
+	for path, data := range initrdFiles {
+		write("initrd/"+path, data)
+	}
+	write("initrd/etc/initrd-release", []byte("ID=example\n"))
+	for path, target := range map[string]string{
+		"init":                                  "usr/lib/systemd/systemd",
+		"bin":                                   "usr/bin",
+		"usr/bin/sh":                            "bash",
+		"usr/lib/systemd/system/default.target": "initrd.target",
+		"usr/lib/systemd/system/initrd.target.wants/dracut-cmdline.service": "../dracut-cmdline.service",
+	} {
+		name := filepath.Join(fixture, "initrd", path)
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packages := map[string]map[string][]byte{
+		"bash":                   {"usr/bin/bash": initrdFiles["usr/bin/bash"]},
+		"dash":                   {"usr/bin/dash": append(append([]byte{}, elf...), []byte("fixture dash")...)},
+		"systemd":                {target: initrdFiles[target], systemd: initrdFiles[systemd]},
+		"systemd-boot-efi":       {"usr/lib/systemd/boot/efi/linuxx64.efi.stub": testEnclaveImagePE(stubCode)},
+		"linux-image-ur-enclave": {"boot/vmlinuz-fixture-ur-enclave": kernel},
+		"nftables":               {nft: initrdFiles[nft]},
+		"dracut-core": {
+			"usr/lib/dracut/modules.d/98dracut-systemd/dracut-cmdline.service": initrdFiles[unit],
+			"usr/lib/dracut/modules.d/98dracut-systemd/dracut-cmdline.sh":      initrdFiles[runner],
+			"usr/lib/dracut/modules.d/99base/dracut-lib.sh":                    initrdFiles[library],
+		},
+	}
+	for pkg, files := range packages {
+		var sums strings.Builder
+		for path, data := range files {
+			write("staged/"+path, data)
+			fmt.Fprintf(&sums, "%x  %s\n", md5.Sum(data), path)
+		}
+		write("staged/var/lib/dpkg/info/"+pkg+".md5sums", []byte(sums.String()))
+	}
+	verifier := filepath.Join(recipe, "verify-built-uki.py")
+	reference := filepath.Join(fixture, "reference.json")
+	command := exec.CommandContext(t.Context(), python, verifier, "--record-reference", filepath.Join(fixture, "staged"), reference)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("the locked package fixture was refused: %v: %s", err, output)
+	}
 	raw := filepath.Join(fixture, "ur-enclave.raw")
-	if err := os.WriteFile(raw, make([]byte, 4096), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fixture, "ur-enclave.efi"), []byte("detached fixture"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	write("ur-enclave.raw", make([]byte, 16384))
+	write("ur-enclave.efi", []byte("detached fixture"))
 	tools := filepath.Join(fixture, "tools")
-	if err := os.Mkdir(tools, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	for name, script := range map[string]string{
 		"sfdisk": `
 test "$1" = --json
 test "$2" = "$UR_ENCLAVE_TEST_RAW"
 cat <<'TABLE'
-{"partitiontable":{"label":"gpt","unit":"sectors","sectorsize":512,"partitions":[{"start":2,"size":3,"type":"C12A7328-F81F-11D2-BA4B-00A0C93EC93B"}]}}
+{"partitiontable":{"label":"gpt","unit":"sectors","sectorsize":512,"partitions":[
+    {"start":2,"size":3,"type":"C12A7328-F81F-11D2-BA4B-00A0C93EC93B","uuid":"415b7f34-db47-4b9f-9b97-6ca603d2fa0a"},
+    {"start":8,"size":8,"type":"4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709","uuid":"11111111-1111-1111-1111-111111111111"},
+    {"start":18,"size":2,"type":"2C7357ED-EBD2-46D9-AEC1-23D437EC2BF5","uuid":"22222222-2222-2222-2222-222222222222"}
+]}}
 TABLE
 `,
 		"mcopy": `
@@ -288,28 +420,18 @@ test "$3" = "$UR_ENCLAVE_TEST_RAW@@1024"
 test "$4" = '::/*'
 mkdir -p "$5/EFI/BOOT"
 if test "$UR_ENCLAVE_TEST_CASE" != detached; then
-    printf 'disk fixture' > "$5/EFI/BOOT/BOOTX64.EFI"
+    cp "$UR_ENCLAVE_TEST_UKI" "$5/EFI/BOOT/BOOTX64.EFI"
 fi
 if test "$UR_ENCLAVE_TEST_CASE" = alternate; then
     printf 'alternate fixture' > "$5/EFI/BOOT/alternate.efi"
 fi
 `,
-		"objcopy": `
-test "${7##*/}" = BOOTX64.EFI
-test "$(cat "$7")" = 'disk fixture'
-printf 'kernel fixture' > "${2#*=}"
-printf 'initrd fixture' > "${4#*=}"
-args='ro systemd.getty_auto=0 rd.shell=0 rd.emergency=poweroff rd.neednet=1 ip=dhcp'
-if test "$UR_ENCLAVE_TEST_CASE" = unapproved-argument; then
-    args="$args rd.shell=1"
-fi
-printf '%s\0' "$args" > "${6#*=}"
-`,
 		"lsinitrd": `
 test "$1" = --unpack
 test "$(cat "$2")" = 'initrd fixture'
+cp -RP "$UR_ENCLAVE_TEST_INITRD/." .
 hooks=usr/lib/dracut/hooks/cmdline
-mkdir -p "$hooks" usr/sbin etc
+mkdir -p "$hooks"
 if test "$UR_ENCLAVE_TEST_CASE" != missing-hook; then
     cp "$UR_ENCLAVE_TEST_RECIPE/dracut/early-firewall.sh" "$hooks/00-early-firewall.sh"
     chmod 0755 "$hooks/00-early-firewall.sh"
@@ -318,25 +440,58 @@ cp "$UR_ENCLAVE_TEST_RECIPE/dracut/early-firewall.nft" etc/ur-enclave-early-fire
 if test "$UR_ENCLAVE_TEST_CASE" = changed-rules; then
     printf '# different rules\n' >> etc/ur-enclave-early-firewall.nft
 fi
-printf 'nft fixture' > usr/sbin/nft
-chmod 0755 usr/sbin/nft
+case "$UR_ENCLAVE_TEST_CASE" in
+    missing-init) rm init ;;
+    missing-activation) rm usr/lib/systemd/system/initrd.target.wants/dracut-cmdline.service ;;
+    missing-shell) rm usr/bin/sh ;;
+    changed-runner) printf '# different runner\n' >> usr/bin/dracut-cmdline ;;
+    changed-nft) printf 'executable fixture text' > usr/sbin/nft ;;
+esac
 `,
 	} {
-		if err := os.WriteFile(filepath.Join(tools, name), []byte("#!/bin/sh\nset -eu\n"+script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		write("tools/"+name, []byte("#!/bin/sh\nset -eu\n"+script))
 	}
 	for _, example := range []struct{ name, refusal string }{
 		{name: "embedded"},
 		{name: "detached", refusal: "single x86-64 fallback UKI"},
 		{name: "alternate", refusal: "single x86-64 fallback UKI"},
-		{name: "unapproved-argument", refusal: "unapproved kernel argument"},
+		{name: "wrong-stub", refusal: "does not use the locked systemd EFI stub"},
+		{name: "wrong-verity", refusal: "roothash does not bind the disk"},
+		{name: "unapproved-argument", refusal: "unapproved or repeated kernel argument"},
+		{name: "duplicate-root", refusal: "unapproved or repeated kernel argument"},
+		{name: "missing-init", refusal: "does not select the systemd initrd manager"},
+		{name: "missing-activation", refusal: "does not activate the Dracut command line runner"},
+		{name: "missing-shell", refusal: "initrd sh differs from the locked guest package"},
+		{name: "changed-runner", refusal: "runner differs from the locked guest package"},
+		{name: "changed-nft", refusal: "nft differs from the locked guest package"},
 		{name: "missing-hook", refusal: "lacks the measured early-firewall.sh"},
 		{name: "changed-rules", refusal: "lacks the measured early-firewall.nft"},
 	} {
-		command := exec.CommandContext(t.Context(), python, filepath.Join(recipe, "verify-built-uki.py"), raw, recipe)
+		arguments := "ro systemd.getty_auto=0 rd.shell=0 rd.emergency=poweroff rd.neednet=1 ip=dhcp roothash="
+		if example.name == "wrong-verity" {
+			arguments += strings.Repeat("0", 64)
+		} else {
+			arguments += strings.Repeat("1", 32) + strings.Repeat("2", 32)
+		}
+		if example.name == "unapproved-argument" {
+			arguments += " rd.shell=1"
+		}
+		if example.name == "duplicate-root" {
+			arguments += " root=gpt-auto root=gpt-auto"
+		}
+		code := stubCode
+		if example.name == "wrong-stub" {
+			code.data = []byte("other EFI application")
+		}
+		write("uki-"+example.name+".efi", testEnclaveImagePE(code,
+			testEnclaveImagePESection{name: ".linux", data: kernel},
+			testEnclaveImagePESection{name: ".initrd", data: []byte(initrd)},
+			testEnclaveImagePESection{name: ".cmdline", data: []byte(arguments + "\x00")},
+		))
+		command := exec.CommandContext(t.Context(), python, verifier, raw, recipe, reference)
 		command.Env = append(os.Environ(), "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"UR_ENCLAVE_TEST_RAW="+raw, "UR_ENCLAVE_TEST_RECIPE="+recipe, "UR_ENCLAVE_TEST_CASE="+example.name)
+			"UR_ENCLAVE_TEST_RAW="+raw, "UR_ENCLAVE_TEST_RECIPE="+recipe, "UR_ENCLAVE_TEST_CASE="+example.name,
+			"UR_ENCLAVE_TEST_UKI="+filepath.Join(fixture, "uki-"+example.name+".efi"), "UR_ENCLAVE_TEST_INITRD="+filepath.Join(fixture, "initrd"))
 		output, err := command.CombinedOutput()
 		if example.refusal == "" {
 			if err != nil {

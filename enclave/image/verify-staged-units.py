@@ -53,6 +53,7 @@ DEPENDENCY_DIRS = (".wants", ".requires", ".upholds")
 IMPLICIT_SERVICE = {"socket": ("Socket", "Service"), "timer": ("Timer", "Unit"), "path": ("Path", "Unit")}
 UNIT_NAME = re.compile(r"[a-zA-Z0-9_.@:-]+\.[a-z]+\Z")
 BOOT_UNIT = "ur-enclave-boot.service"
+REGULAR_UNITS = ("service", "socket", "path", "timer", "mount", "automount", "swap")
 
 
 def directives(path):
@@ -96,6 +97,24 @@ class UnitPolicy:
             directory = self.inside(self.root / name)
             if directory.is_dir() and directory not in self.dirs:
                 self.dirs.append(directory)
+        self.vendor_dirs = {self.inside(self.root / name) for name in ("usr/lib/systemd/system", "lib/systemd/system")}
+        entries = {}
+        for directory in self.dirs:
+            for path in directory.iterdir():
+                if UNIT_NAME.fullmatch(path.name) and (path.is_symlink() or path.is_file()):
+                    entries.setdefault(path.name, path)
+        self.aliases = {}
+        for name, path in entries.items():
+            if not path.is_symlink() or os.readlink(path) == "/dev/null":
+                continue
+            target = self.link_target(path)
+            if target.name != name and self.inside(target.parent) in self.dirs:
+                suffix = name.rsplit(".", 1)[1]
+                if target.suffix == f".{suffix}" and UNIT_NAME.fullmatch(target.name):
+                    self.aliases[name] = target.name
+        self.alias_names = {}
+        for alias in self.aliases:
+            self.alias_names.setdefault(self.canonical(alias), set()).add(alias)
 
     def inside(self, path):
         path = path.resolve()
@@ -109,6 +128,15 @@ class UnitPolicy:
             return self.root.joinpath(*target.parts[1:])
         return path.parent / target
 
+    def canonical(self, name):
+        visited = set()
+        while name in self.aliases:
+            if name in visited:
+                raise ValueError(f"unit alias loop for {name}")
+            visited.add(name)
+            name = self.aliases[name]
+        return name
+
     def fragment(self, names):
         for name in names:
             for directory in self.dirs:
@@ -121,7 +149,7 @@ class UnitPolicy:
                         raise ValueError(f"unit symlink loop for {name}")
                     visited.add(path)
                     target = self.link_target(path)
-                    if target.name != name and (name, target.name) != ("default.target", "multi-user.target"):
+                    if self.canonical(target.name) != self.canonical(name):
                         raise ValueError(f"activation alias {name} names a different unit")
                     path = self.inside(target.parent) / target.name
                     if path.parent not in self.dirs:
@@ -134,18 +162,19 @@ class UnitPolicy:
         return None, False
 
     def dropins(self, name, template):
-        stem, suffix = name.rsplit(".", 1)
-        names = [name]
-        if template:
-            names.append(template)
-        if name == "default.target":
-            names.append("multi-user.target")
-        while "-" in stem:
-            stem = stem.rsplit("-", 1)[0]
-            names.append(f"{stem}-.{suffix}")
-        names.append(suffix)
+        names = [name, *sorted(self.alias_names.get(name, ()))]
+        if template is not None:
+            names.extend((template, *sorted(self.alias_names.get(template, ()))))
+        prefixes = set()
+        for unit in names:
+            stem, suffix = unit.rsplit(".", 1)
+            while "-" in stem:
+                stem = stem.rsplit("-", 1)[0]
+                prefixes.add(f"{stem}-.{suffix}")
+        names.extend(sorted(prefixes))
+        names.append(name.rsplit(".", 1)[1])
         # Retain potentially effective directives across alias and dash-prefix drop-ins.
-        for dropin_name in names:
+        for dropin_name in dict.fromkeys(names):
             seen = set()
             for directory in self.dirs:
                 dropin_dir = self.inside(directory / f"{dropin_name}.d")
@@ -212,13 +241,13 @@ class UnitPolicy:
                     for path in self.inside(activation).iterdir():
                         if path.is_symlink():
                             target = self.link_target(path)
-                            if target.name != path.name or self.inside(target.parent) not in self.dirs:
+                            if self.canonical(target.name) != self.canonical(path.name) or self.inside(target.parent) not in self.dirs:
                                 raise ValueError(f"activation alias {path.name} names a different unit")
                         pending.append(path.name)
 
         checked = set()
         while pending:
-            name = pending.pop()
+            name = self.canonical(pending.pop())
             if name in checked:
                 continue
             checked.add(name)
@@ -235,6 +264,8 @@ class UnitPolicy:
                 raise ValueError(f"{name} is outside the enabled unit policy")
             if name == BOOT_UNIT and fragment != self.root / "etc/systemd/system" / BOOT_UNIT:
                 raise ValueError("the staged boot service is missing or overridden")
+            if fragment is not None and suffix in REGULAR_UNITS and name != BOOT_UNIT and fragment.parent not in self.vendor_dirs:
+                raise ValueError(f"{name} overrides a vendor unit fragment")
             pending.extend(self.activations(name, fragment, self.dropins(name, template)))
 
 

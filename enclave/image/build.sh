@@ -104,6 +104,7 @@ cp -a "$root" "$guest/usr/lib/ur/container/rootfs"
 cp "$staged/linux-image-ur-enclave.deb" "$work/guest/mkosi.packages/"
 cp -a "$recipe/guest/repart" "$work/guest/mkosi.repart"
 cp "$recipe/kernel.config" "$work/guest/kernel.config"
+cp "$recipe/verify-built-uki.py" "$work/guest/verify-built-uki.py"
 cp "$recipe/ur-enclave-boot.service" "$work/guest/ur-enclave-boot.service"
 install -D -m 0755 "$staged/ur" "$guest/usr/bin/ur"
 install -D -m 0644 "$recipe/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
@@ -119,10 +120,9 @@ install -D -m 0644 "$recipe/dracut/early-firewall.nft" "$dracut/early-firewall.n
 install -D -m 0644 "$recipe/dracut/ur-enclave.conf" "$guest/etc/dracut.conf.d/90-ur-enclave.conf"
 (cd "$work/guest" && mkosi build)
 
-image="$work/guest/ur-enclave.raw"
-python3 "$recipe/verify-built-uki.py" "$image" "$recipe"
 mkdir -p "$output"
 publish=$(mktemp "$output/.ur-enclave.raw.XXXXXX")
-install -m 0644 "$image" "$publish"
+install -m 0644 "$work/guest/ur-enclave.raw" "$publish"
+python3 "$recipe/verify-built-uki.py" "$publish" "$recipe" "$work/guest/ur-enclave-boot-reference.json"
 mv -fT -- "$publish" "$output/ur-enclave.raw"
 publish=

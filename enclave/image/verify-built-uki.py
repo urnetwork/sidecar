@@ -1,101 +1,336 @@
 #!/usr/bin/env python3
-"""Verify the early firewall in the UKI selected by the built disk's UEFI boot path."""
+"""Bind the disk's UEFI boot image to the locked guest packages and early firewall recipe."""
 
+from collections import deque
+import hashlib
 import json
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+from uuid import UUID
 
 
-EFI_PARTITION_TYPE = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+PARTITIONS = {
+    "esp": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+    "root": "4f68bce3-e8cd-4db1-96e7-fbcaf984b709",
+    "verity": "2c7357ed-ebd2-46d9-aec1-23d437ec2bf5",
+}
 EFI_BOOT_PATH = "efi/boot/bootx64.efi"
 EARLY_HOOK = "00-early-firewall.sh"
+UKI_DATA = frozenset(".linux .initrd .cmdline .osrel .uname .sbat .pcrsig .pcrpkey .ucode .splash".split())
+EXECUTABLE = 0x20000000
 
 
-def read_boot_uki(image, esp):
+def rooted(root, relative):
+    """Resolve an image path using the image's own root for absolute symlinks."""
+    parts = deque(Path(relative).parts)
+    resolved = root
+    link_count = 0
+    while parts:
+        part = parts.popleft()
+        if part == "/":
+            resolved = root
+        elif part == "..":
+            if resolved == root:
+                raise ValueError("a boot path leaves the image root")
+            resolved = resolved.parent
+        else:
+            candidate = resolved / part
+            if not candidate.is_symlink():
+                resolved = candidate
+                continue
+            link_count += 1
+            if link_count > 40:
+                raise ValueError("a boot path has too many symlinks")
+            parts.extendleft(reversed(candidate.readlink().parts))
+    return resolved
+
+
+def digest(path, algorithm="sha256"):
+    value = hashlib.new(algorithm)
+    with path.open("rb") as contents:
+        for block in iter(lambda: contents.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def locked_file(root, package, pattern):
+    info = root / "var/lib/dpkg/info"
+    records = [path for path in (info / f"{package}.md5sums", info / f"{package}:amd64.md5sums") if path.is_file()]
+    if len(records) != 1:
+        raise ValueError(f"no package checksum record for {package}")
+    matches = []
+    for line in records[0].read_text().splitlines():
+        checksum, name = line.split(maxsplit=1)
+        if re.fullmatch(pattern, name):
+            candidate = rooted(root, name)
+            if not candidate.is_file() or digest(candidate, "md5") != checksum:
+                raise ValueError(f"{name} differs from the installed {package} package")
+            matches.append(candidate)
+    if len(matches) != 1:
+        raise ValueError(f"{package} must provide one boot file matching {pattern}")
+    return matches[0]
+
+
+def read_pe(path):
+    with path.open("rb") as asset:
+        dos = asset.read(64)
+        if len(dos) != 64 or dos[:2] != b"MZ":
+            raise ValueError("the boot EFI file lacks a PE header")
+        offset, = struct.unpack_from("<I", dos, 60)
+        asset.seek(offset)
+        signature, machine, count, _, _, _, opt_size, flags = struct.unpack("<4sHHIIIHH", asset.read(24))
+        if signature != b"PE\0\0" or machine != 0x8664 or not flags & 2 or not 0 < count <= 96:
+            raise ValueError("the boot EFI file is not an executable x86-64 PE image")
+        optional = asset.read(opt_size)
+        magic, = struct.unpack_from("<H", optional)
+        subsystem, = struct.unpack_from("<H", optional, 68)
+        entry, = struct.unpack_from("<I", optional, 16)
+        if magic != 0x20B or subsystem != 10:
+            raise ValueError("the boot EFI file is not a PE32+ EFI application")
+        header_end = offset + 24 + opt_size + 40 * count
+        file_size = path.stat().st_size
+        sections = {}
+        for _ in range(count):
+            fields = struct.unpack("<8sIIIIIIHHI", asset.read(40))
+            name = fields[0].rstrip(b"\0").decode("ascii")
+            size, address, raw_size, start = fields[1:5]
+            flags = fields[-1]
+            if not name or name in sections or (raw_size and not header_end <= start < start + raw_size <= file_size):
+                raise ValueError("the boot EFI file has invalid sections")
+            sections[name] = (size, address, raw_size, start, flags)
+        disk = sorted((start, start + raw_size) for _, _, raw_size, start, _ in sections.values() if raw_size)
+        memory = sorted((address, address + max(size, raw_size))
+                        for size, address, raw_size, _, _ in sections.values() if size or raw_size)
+        if any(end > next_start for ranges in (disk, memory)
+               for (_, end), (next_start, _) in zip(ranges, ranges[1:])):
+            raise ValueError("the boot EFI file has overlapping sections")
+        if not any(flags & EXECUTABLE and address <= entry < address + size
+                   for size, address, _, _, flags in sections.values()):
+            raise ValueError("the boot EFI entry is outside its executable sections")
+        return entry, sections
+
+
+def section_bytes(path, section):
+    size, _, raw_size, start, _ = section
+    with path.open("rb") as asset:
+        asset.seek(start)
+        return asset.read(min(size, raw_size))
+
+
+def stub_identity(path, entry, sections, included):
+    return {
+        "entry": entry,
+        "sections": {
+            name: [sections[name][0], sections[name][1], sections[name][-1],
+                   hashlib.sha256(section_bytes(path, sections[name])).hexdigest()]
+            for name in sorted(included)
+        },
+    }
+
+
+def record_reference(root, destination):
+    kernel = locked_file(root, "linux-image-ur-enclave", r"boot/vmlinuz-[^/]+-ur-enclave")
+    stub = locked_file(root, "systemd-boot-efi", r"(?:usr/)?lib/systemd/boot/efi/linuxx64\.efi\.stub")
+    stable = {
+        "init": locked_file(root, "systemd", r"(?:usr/)?lib/systemd/systemd"),
+        "target": locked_file(root, "systemd", r"(?:usr/)?lib/systemd/system/initrd\.target"),
+        "unit": locked_file(root, "dracut-core", r"(?:usr/)?lib/dracut/modules\.d/[^/]+/dracut-cmdline\.service"),
+        "runner": locked_file(root, "dracut-core", r"(?:usr/)?lib/dracut/modules\.d/[^/]+/dracut-cmdline\.sh"),
+        "library": locked_file(root, "dracut-core", r"(?:usr/)?lib/dracut/modules\.d/[^/]+/dracut-lib\.sh"),
+        "nft": locked_file(root, "nftables", r"usr/sbin/nft"),
+    }
+    entry, sections = read_pe(stub)
+    reference = {name: digest(path) for name, path in stable.items()}
+    reference["kernel"] = digest(kernel)
+    reference["stub"] = stub_identity(stub, entry, sections, set(sections) - UKI_DATA)
+    reference["shells"] = {name: digest(locked_file(root, name, rf"(?:usr/)?bin/{name}")) for name in ("bash", "dash")}
+    with destination.open("x") as output:
+        json.dump(reference, output, sort_keys=True)
+
+
+def disk_layout(image):
     if not image.is_file() or image.is_symlink():
         raise ValueError("the built guest disk is missing")
     table = json.loads(subprocess.check_output(["sfdisk", "--json", image]))["partitiontable"]
-    if table["label"] != "gpt" or table["unit"] != "sectors" or table["sectorsize"] not in (512, 4096):
+    sector_size = table["sectorsize"]
+    if table["label"] != "gpt" or table["unit"] != "sectors" or sector_size not in (512, 4096):
         raise ValueError("the built guest disk needs a GPT with a known sector size")
-    partitions = [part for part in table["partitions"] if part["type"].lower() == EFI_PARTITION_TYPE]
-    if len(partitions) != 1:
-        raise ValueError("the built guest disk needs exactly one EFI partition")
-    partition = partitions[0]
-    offset = partition["start"] * table["sectorsize"]
-    end = offset + partition["size"] * table["sectorsize"]
-    if not 0 < offset < end <= image.stat().st_size:
-        raise ValueError("the disk's EFI partition exceeds the built guest disk")
-    # Extract from the raw disk which will be published, at the EFI partition's byte offset.
+    locations = {}
+    identifiers = {}
+    for name, kind in PARTITIONS.items():
+        matches = [part for part in table["partitions"] if part["type"].lower() == kind]
+        if len(matches) != 1:
+            raise ValueError(f"the built guest disk needs one {name} GPT partition")
+        part = matches[0]
+        start = part["start"] * sector_size
+        end = start + part["size"] * sector_size
+        if not 0 < start < end <= image.stat().st_size:
+            raise ValueError(f"the {name} partition exceeds the built guest disk")
+        locations[name] = (start, end)
+        identifiers[name] = UUID(part["uuid"])
+    spans = sorted(locations.values())
+    if any(end > after for (_, end), (after, _) in zip(spans, spans[1:])):
+        raise ValueError("the built guest disk has overlapping boot partitions")
+    if len(set(identifiers.values())) != len(identifiers):
+        raise ValueError("the built guest disk has repeated partition IDs")
+    return locations["esp"][0], identifiers
+
+
+def read_boot_uki(image, esp, offset):
     subprocess.run(["mcopy", "-s", "-i", f"{image}@@{offset}", "::/*", esp], check=True)
-    efi_files = sorted(path for path in esp.rglob("*") if path.is_file() and path.suffix.lower() == ".efi")
-    selected = [path for path in efi_files if path.relative_to(esp).as_posix().lower() == EFI_BOOT_PATH]
-    if len(selected) != 1 or len(efi_files) != 1:
+    files = sorted(path for path in esp.rglob("*") if path.is_file() and path.suffix.lower() == ".efi")
+    if len(files) != 1 or files[0].relative_to(esp).as_posix().lower() != EFI_BOOT_PATH:
         raise ValueError("the EFI partition needs a single x86-64 fallback UKI")
-    return selected[0]
+    return files[0]
 
 
-def verify_cmdline(recipe, cmdline):
-    expected_line = next(line for line in (recipe / "guest/mkosi.conf").read_text().splitlines()
-                         if line.startswith("KernelCommandLine="))
-    expected = expected_line.split("=", 1)[1].split()
-    actual = cmdline.read_bytes().rstrip(b"\0").decode("ascii").split()
+def verify_cmdline(recipe, cmdline, identifiers):
+    line = next(line for line in (recipe / "guest/mkosi.conf").read_text().splitlines()
+                if line.startswith("KernelCommandLine="))
+    expected = line.split("=", 1)[1].split()
+    actual = cmdline.rstrip(b"\0").decode("ascii").split()
     for argument in expected:
         if actual.count(argument) != 1:
             raise ValueError(f"the boot UKI command line needs {argument}")
+    extra = {}
     for argument in actual:
         if argument in expected:
             continue
-        # mkosi can append selectors for the filesystem it builds.
-        if not re.fullmatch(r"roothash=[0-9a-fA-F]{64}|root=(?:gpt-auto|PARTUUID=[0-9a-fA-F-]{36})", argument):
-            raise ValueError("the boot UKI has an unapproved kernel argument")
+        key, equals, value = argument.partition("=")
+        if not equals or key in extra or key not in ("roothash", "root", "systemd.verity_root_data", "systemd.verity_root_hash"):
+            raise ValueError("the boot UKI has an unapproved or repeated kernel argument")
+        extra[key] = value.lower()
+    # systemd-repart derives the data and hash partition IDs from the two halves of the verity digest.
+    if extra.get("roothash") != identifiers["root"].hex + identifiers["verity"].hex:
+        raise ValueError("the boot UKI roothash does not bind the disk's root and verity partitions")
+    root, verity = identifiers["root"], identifiers["verity"]
+    if extra.get("root", "gpt-auto") not in ("gpt-auto", "/dev/mapper/root", f"partuuid={root}", f"/dev/disk/by-partuuid/{root}"):
+        raise ValueError("the boot UKI root selector names another device")
+    for key, identifier in (("systemd.verity_root_data", root), ("systemd.verity_root_hash", verity)):
+        if key in extra and extra[key] not in (f"partuuid={identifier}", f"/dev/disk/by-partuuid/{identifier}"):
+            raise ValueError(f"the boot UKI {key} selector names another device")
 
 
-def verify_initrd(recipe, initrd, unpack):
+def check_locked(path, reference, name, executable=False, elf=False):
+    if not path.is_file() or digest(path) != reference[name]:
+        raise ValueError(f"the boot UKI initrd {name} differs from the locked guest package")
+    if executable and not path.stat().st_mode & stat.S_IXUSR:
+        raise ValueError(f"the boot UKI initrd {name} is not executable")
+    if elf:
+        with path.open("rb") as asset:
+            header = asset.read(20)
+        if header[:7] != b"\x7fELF\x02\x01\x01" or header[16:20] not in (b"\x02\0\x3e\0", b"\x03\0\x3e\0"):
+            raise ValueError(f"the boot UKI initrd {name} is not an x86-64 ELF executable")
+
+
+def check_shell(unpack, script, reference):
+    with script.open("rb") as stream:
+        shebang = stream.readline().strip().decode("ascii")
+    if not re.fullmatch(r"#!\s*/(?:usr/)?bin/(?:sh|bash|dash)", shebang):
+        raise ValueError(f"the boot UKI initrd {script.name} has an unapproved interpreter")
+    shell = rooted(unpack, shebang[2:].strip())
+    check_locked(shell, {shell.name: reference["shells"].get(shell.name)}, shell.name, executable=True, elf=True)
+
+
+def verify_initrd(recipe, initrd, unpack, reference):
     subprocess.run(["lsinitrd", "--unpack", initrd], cwd=unpack, check=True)
-    hook_candidates = (unpack / "usr/lib/dracut/hooks/cmdline", unpack / "lib/dracut/hooks/cmdline")
-    hooks = {candidate.resolve() for candidate in hook_candidates if candidate.is_dir()}
-    if len(hooks) != 1:
-        raise ValueError("the boot UKI initrd needs one Dracut cmdline hook directory")
-    cmdline_hooks = hooks.pop()
-    if not cmdline_hooks.is_relative_to(unpack) or any(path.name < EARLY_HOOK for path in cmdline_hooks.glob("*.sh")):
+    init = rooted(unpack, "/init")
+    if init != rooted(unpack, "/usr/lib/systemd/systemd") or not rooted(unpack, "/etc/initrd-release").is_file():
+        raise ValueError("the boot UKI initrd does not select the systemd initrd manager")
+    check_locked(init, reference, "init", executable=True, elf=True)
+    check_locked(rooted(unpack, "/usr/sbin/nft"), reference, "nft", executable=True, elf=True)
+
+    unit_dirs = tuple(dict.fromkeys(rooted(unpack, prefix) for prefix in (
+        "/etc/systemd/system.control", "/run/systemd/system.control", "/run/systemd/transient",
+        "/run/systemd/generator.early", "/etc/systemd/system", "/etc/systemd/system.attached",
+        "/run/systemd/system", "/run/systemd/system.attached", "/run/systemd/generator",
+        "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system",
+        "/run/systemd/generator.late",
+    )))
+    selected = {}
+    unit_names = ("default.target", "initrd.target", "dracut-cmdline.service")
+    for directory in unit_dirs:
+        for name in unit_names:
+            path = directory / name
+            if path.exists() or path.is_symlink():
+                selected.setdefault(name, rooted(unpack, path.relative_to(unpack)))
+        for prefix in (*unit_names, "dracut-.service", "target", "service"):
+            if any(rooted(unpack, (directory / f"{prefix}.d").relative_to(unpack)).glob("*.conf")):
+                raise ValueError("the boot UKI initrd overrides the Dracut startup units")
+    if set(selected) != set(unit_names) or selected["default.target"] != selected["initrd.target"]:
+        raise ValueError("the boot UKI initrd does not select the Dracut initrd target")
+    target, unit = selected["initrd.target"], selected["dracut-cmdline.service"]
+    check_locked(target, reference, "target")
+    check_locked(unit, reference, "unit")
+
+    activations = (directory / f"{name}.{kind}" / "dracut-cmdline.service"
+                   for directory in unit_dirs for name in ("initrd.target", "default.target")
+                   for kind in ("wants", "requires"))
+    if not any(path.is_symlink() and rooted(unpack, path.relative_to(unpack)) == unit for path in activations):
+        raise ValueError("the boot UKI initrd does not activate the Dracut command line runner")
+    commands = re.findall(r"(?m)^\s*ExecStart\s*=\s*-?(/(?:usr/)?bin/dracut-cmdline)\s*$", unit.read_text())
+    if len(commands) != 1:
+        raise ValueError("the boot UKI initrd does not select the expected Dracut command line runner")
+    runner = rooted(unpack, commands[0])
+    check_locked(runner, reference, "runner", executable=True)
+    check_shell(unpack, runner, reference)
+    script = runner.read_text()
+    libraries = set(re.findall(r"(?:^|\s)\.\s+[\"']?(/(?:usr/)?lib/(?:dracut/)?dracut-lib\.sh)", script))
+    if not libraries or not re.search(r"(?m)^\s*source_hook\s+cmdline(?:\s|$)", script):
+        raise ValueError("the locked Dracut runner does not dispatch the command line hooks")
+    for library in libraries:
+        check_locked(rooted(unpack, library), reference, "library")
+
+    hooks = {rooted(unpack, prefix) for prefix in ("/usr/lib/dracut/hooks/cmdline", "/lib/dracut/hooks/cmdline")}
+    hooks = [directory for directory in hooks if directory.is_dir()]
+    if len(hooks) != 1 or any(path.name < EARLY_HOOK for path in hooks[0].glob("*.sh")):
         raise ValueError("the firewall must be the first Dracut cmdline hook in the boot UKI initrd")
-
     for installed, expected in (
-        (cmdline_hooks / EARLY_HOOK, recipe / "dracut/early-firewall.sh"),
-        (unpack / "etc/ur-enclave-early-firewall.nft", recipe / "dracut/early-firewall.nft"),
+        (hooks[0] / EARLY_HOOK, recipe / "dracut/early-firewall.sh"),
+        (rooted(unpack, "etc") / "ur-enclave-early-firewall.nft", recipe / "dracut/early-firewall.nft"),
     ):
-        if (installed.is_symlink() or not installed.resolve().is_relative_to(unpack) or not installed.is_file() or
-                installed.read_bytes() != expected.read_bytes()):
+        if installed.is_symlink() or not installed.is_file() or installed.read_bytes() != expected.read_bytes():
             raise ValueError(f"the boot UKI initrd lacks the measured {expected.name}")
-    for executable in (cmdline_hooks / EARLY_HOOK, unpack / "usr/sbin/nft"):
-        if (not executable.resolve().is_relative_to(unpack) or not executable.is_file() or
-                not executable.stat().st_mode & stat.S_IXUSR):
-            raise ValueError(f"the boot UKI initrd lacks an executable {executable.name}")
+    if not (hooks[0] / EARLY_HOOK).stat().st_mode & stat.S_IXUSR:
+        raise ValueError("the boot UKI initrd lacks an executable firewall hook")
+    check_shell(unpack, hooks[0] / EARLY_HOOK, reference)
 
 
-def verify(image, recipe):
+def verify(image, recipe, reference_file):
+    reference = json.loads(reference_file.read_text())
     with tempfile.TemporaryDirectory(prefix="ur-enclave-uki-") as temporary:
         work = Path(temporary).resolve()
-        esp = work / "esp"
-        unpack = work / "initramfs"
+        esp, unpack = work / "esp", work / "initramfs"
         esp.mkdir()
         unpack.mkdir()
-        uki = read_boot_uki(image, esp)
-        kernel, initrd, cmdline = (work / name for name in ("linux", "initrd", "cmdline"))
-        subprocess.run(["objcopy", "--dump-section", f".linux={kernel}", "--dump-section", f".initrd={initrd}",
-                        "--dump-section", f".cmdline={cmdline}", uki, work / "copy.efi"], check=True)
-        if not all(section.is_file() and section.stat().st_size for section in (kernel, initrd, cmdline)):
-            raise ValueError("the boot UKI is missing its kernel, initrd or command line section")
-        verify_cmdline(recipe, cmdline)
-        verify_initrd(recipe, initrd, unpack)
+        offset, identifiers = disk_layout(image)
+        uki = read_boot_uki(image, esp, offset)
+        entry, sections = read_pe(uki)
+        base = set(sections) - UKI_DATA
+        if (stub_identity(uki, entry, sections, base) != reference["stub"] or
+                any(sections[name][-1] & EXECUTABLE for name in (set(sections) & UKI_DATA))):
+            raise ValueError("the boot UKI does not use the locked systemd EFI stub")
+        payload = {name: section_bytes(uki, sections[name]) for name in (".linux", ".initrd", ".cmdline")}
+        if not all(payload.values()) or hashlib.sha256(payload[".linux"]).hexdigest() != reference["kernel"]:
+            raise ValueError("the boot UKI lacks the locked kernel, initrd or command line")
+        verify_cmdline(recipe, payload[".cmdline"], identifiers)
+        initrd = work / "initrd"
+        initrd.write_bytes(payload[".initrd"])
+        verify_initrd(recipe, initrd, unpack, reference)
 
 
 try:
-    image, recipe = (Path(argument).absolute() for argument in sys.argv[1:])
-    verify(image, recipe)
-except (KeyError, OSError, RuntimeError, StopIteration, TypeError, ValueError, subprocess.CalledProcessError) as err:
+    if sys.argv[1] == "--record-reference":
+        root, destination = (Path(argument).absolute() for argument in sys.argv[2:])
+        record_reference(root, destination)
+    else:
+        image, recipe, reference = (Path(argument).absolute() for argument in sys.argv[1:])
+        verify(image, recipe, reference)
+except (IndexError, KeyError, OSError, RuntimeError, StopIteration, TypeError, ValueError,
+        struct.error, subprocess.CalledProcessError) as err:
     sys.exit(f"enclave guest UKI verification: {err}")

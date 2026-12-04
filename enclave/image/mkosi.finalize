@@ -58,3 +58,6 @@ if test -f "$source/kernel.config"; then
 fi
 
 sh "$source/verify-staged-image.sh" "$role" "$root"
+if test "$role" = guest; then
+    python3 "$source/verify-built-uki.py" --record-reference "$root" "${OUTPUTDIR:?}/ur-enclave-boot-reference.json"
+fi
