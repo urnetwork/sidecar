@@ -175,6 +175,7 @@ type mailForegroundReadScope struct {
 	admitted   bool
 }
 
+// Key for the Mail read admission captured before worker dispatch.
 type mailForegroundReadContextKey struct{}
 
 // Carries the admission selected now into the worker's context after dispatch.
