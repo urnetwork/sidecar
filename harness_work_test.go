@@ -145,17 +145,43 @@ func TestHarnessWorkSubscriptionStartsAtLatestQuietRevision(t *testing.T) {
 	if world.clock.TimerCount() != 0 {
 		t.Fatal("a run without a view scheduled work delivery")
 	}
-	updates := make(chan *HarnessWorkUpdate, 4)
+	updates := make(chan *HarnessEvent, 4)
 	state, stop, err := world.harness.SubscribeWork(agent.Id(), agent.Run().Id(), func(event *HarnessEvent) {
-		updates <- event.WorkUpdate()
+		updates <- event
 	})
-	if err != nil || state == nil || state.Revision != 2 || state.Work.Goal != "Second" {
+	if err != nil || state == nil || state.Revision != 2 || state.Work == nil || state.Work.Goal != "Second" ||
+		state.Work.Progress == nil || state.Work.Progress.Ended == nil {
 		t.Fatalf("a late view missed quiet work: %+v, %v", state, err)
 	}
 	t.Cleanup(stop)
+	readUpdate := func() *HarnessEvent {
+		t.Helper()
+		select {
+		case event := <-updates:
+			return event
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatal("timed out waiting for a work update")
+			return nil
+		}
+	}
 	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
-	if update := <-updates; update == nil || update.Revision != 3 || update.Work != nil {
-		t.Fatalf("a subscribed view missed live work: %+v", update)
+	continued := readUpdate()
+	if update := continued.WorkUpdate(); update == nil || update.Work == nil || !reflect.DeepEqual(harnessReportedWork(update), harnessReportedWork(state)) ||
+		update.ProgressRevision <= state.ProgressRevision || update.Work.Progress == nil || update.Work.Progress.Ended != nil {
+		t.Fatalf("a subscribed view missed the continued plan: %+v", update)
+	}
+	interval := world.harness.settings.WorkUpdateMinInterval
+	world.clock.Advance(interval - time.Millisecond)
+	select {
+	case event := <-updates:
+		t.Fatalf("an update arrived before the delivery deadline: %+v", event.WorkUpdate())
+	default:
+	}
+	world.clock.Advance(time.Millisecond)
+	cleared := readUpdate()
+	if update := cleared.WorkUpdate(); update == nil || update.RunId != state.RunId || update.Revision != 3 ||
+		update.Work != nil || update.ProgressRevision != 0 || cleared.Seq <= continued.Seq || string(cleared.Field("work")) != "null" {
+		t.Fatalf("a subscribed view missed the accepted clear: %+v", update)
 	}
 }
 
