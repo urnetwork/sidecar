@@ -239,70 +239,84 @@ func TestUrHarnessWorkClosedActivityStaysWithTerminalCursor(t *testing.T) {
 	}
 }
 
-// A closed gap can use the final close snapshot. Newer accepted reports
-// delivered by the event worker still take precedence.
+// A closed gap can recover the terminal plan from the close reply.
 func TestUrHarnessWorkCloseRecoversMissingTerminal(t *testing.T) {
-	for _, mode := range []string{"missing", "cleared", "replaced"} {
-		t.Run(mode, func(t *testing.T) {
-			fake := newTestUrHarnessDaemon()
-			runId, _ := sidecar.ParseId(fake.agent.Run)
-			terminal := testUrHarnessTerminalWork(t, runId)
-			fake.holdCloseEvents = true
-			fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: terminal}
-			stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
-			fake.await(t, sidecar.HarnessDaemonMethodEvents)
-			tty.lines <- "/close"
-			stdout.awaitContains(t, "Waiting for the final work update.")
-			reply := &sidecar.HarnessEventsReply{Next: 8, Gap: true, Closed: true}
-			want := "Stopped at 1 of 2 steps"
-			if mode != "missing" {
-				newer := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3}
-				want = "Work · No goal"
-				if mode == "replaced" {
-					replacement := *terminal.Work
-					replacement.GoalRevision, replacement.Revision, replacement.Goal = 3, 3, "New plan"
-					newer.Work, newer.ProgressRevision = &replacement, 5
-					want = "Work reported by the agent · New plan"
-				}
-				reply.Events = []json.RawMessage{testUrHarnessWorkEvent(t, fake.agent.Agent, 8, newer)}
-			}
-			fake.replies <- reply
-			wait()
-			output := stdout.String()
-			if !strings.Contains(output, want) || mode != "missing" && strings.Contains(output, terminal.Work.Goal) {
-				t.Fatalf("expected %q without reviving a newer report's predecessor: %q", want, output)
-			}
-		})
+	testUrHarnessWorkCloseGap(t, "missing")
+}
+
+// A clear delivered during closed-gap recovery wins over the close reply.
+func TestUrHarnessWorkCloseGapKeepsNewerClear(t *testing.T) {
+	testUrHarnessWorkCloseGap(t, "cleared")
+}
+
+// A replacement plan delivered during closed-gap recovery wins over the close reply.
+func TestUrHarnessWorkCloseGapKeepsNewerPlan(t *testing.T) {
+	testUrHarnessWorkCloseGap(t, "replaced")
+}
+
+// Exercises the close reply alongside the events received while it drains.
+func testUrHarnessWorkCloseGap(t *testing.T, mode string) {
+	t.Helper()
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	terminal := testUrHarnessTerminalWork(t, runId)
+	fake.holdCloseEvents = true
+	fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: terminal}
+	stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+	fake.await(t, sidecar.HarnessDaemonMethodEvents)
+	tty.lines <- "/close"
+	stdout.awaitContains(t, "Waiting for the final work update.")
+	reply := &sidecar.HarnessEventsReply{Next: 8, Gap: true, Closed: true}
+	want := "Stopped at 1 of 2 steps"
+	if mode != "missing" {
+		newer := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3}
+		want = "Work · No goal"
+		if mode == "replaced" {
+			replacement := *terminal.Work
+			replacement.GoalRevision, replacement.Revision, replacement.Goal = 3, 3, "New plan"
+			newer.Work, newer.ProgressRevision = &replacement, 5
+			want = "Work reported by the agent · New plan"
+		}
+		reply.Events = []json.RawMessage{testUrHarnessWorkEvent(t, fake.agent.Agent, 8, newer)}
+	}
+	fake.replies <- reply
+	wait()
+	output := stdout.String()
+	if !strings.Contains(output, want) || mode != "missing" && strings.Contains(output, terminal.Work.Goal) {
+		t.Fatalf("expected %q without reviving a newer report's predecessor: %q", want, output)
 	}
 }
 
-// A null or different-run close result has no work to drain for this view.
-// A failed close leaves the input and event view running.
+// A close without a plan exits the view immediately.
+func TestUrHarnessWorkCloseWithoutPlanDoesNotDrain(t *testing.T) {
+	testUrHarnessWorkCloseWithoutDrain(t, nil, nil)
+}
+
+// A close reply for a different run leaves this view without work to drain.
 func TestUrHarnessWorkCloseOnlyDrainsMatchingRun(t *testing.T) {
-	for _, c := range []struct {
-		name  string
-		reply *sidecar.HarnessCloseReply
-		err   error
-	}{
-		{name: "no plan"},
-		{name: "different run", reply: &sidecar.HarnessCloseReply{WorkRunId: sidecar.NewId()}},
-		{name: "failed close", err: errors.New("close refused")},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			fake := newTestUrHarnessDaemon()
-			fake.closeReply, fake.closeError, fake.holdCloseEvents = c.reply, c.err, true
-			stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
-			fake.await(t, sidecar.HarnessDaemonMethodEvents)
-			tty.lines <- "/close"
-			if c.err != nil {
-				stdout.awaitContains(t, c.err.Error())
-				tty.lines <- "/quit"
-			}
-			wait()
-			if strings.Contains(stdout.String(), "Waiting for the final work update.") {
-				t.Fatalf("a close without a matching work run started to drain: %q", stdout.String())
-			}
-		})
+	testUrHarnessWorkCloseWithoutDrain(t, &sidecar.HarnessCloseReply{WorkRunId: sidecar.NewId()}, nil)
+}
+
+// A failed close leaves the input and event view running until quit.
+func TestUrHarnessWorkCloseFailureLeavesViewRunning(t *testing.T) {
+	testUrHarnessWorkCloseWithoutDrain(t, nil, errors.New("close refused"))
+}
+
+// Exercises a close that leaves this view without a terminal update to drain.
+func testUrHarnessWorkCloseWithoutDrain(t *testing.T, reply *sidecar.HarnessCloseReply, closeErr error) {
+	t.Helper()
+	fake := newTestUrHarnessDaemon()
+	fake.closeReply, fake.closeError, fake.holdCloseEvents = reply, closeErr, true
+	stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+	fake.await(t, sidecar.HarnessDaemonMethodEvents)
+	tty.lines <- "/close"
+	if closeErr != nil {
+		stdout.awaitContains(t, closeErr.Error())
+		tty.lines <- "/quit"
+	}
+	wait()
+	if strings.Contains(stdout.String(), "Waiting for the final work update.") {
+		t.Fatalf("a close without a matching work run started to drain: %q", stdout.String())
 	}
 }
 
