@@ -621,6 +621,122 @@ func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*Ha
 	return nodes, ctx.Err()
 }
 
+func TestHarnessTurnMeterReopenPreservesPartsAndToolProvenance(t *testing.T) {
+	large := strings.Repeat("An ordinary line from the workspace.\n", 1_200)
+	tools := map[string]*HarnessToolSpec{}
+	for _, result := range []struct {
+		name, text string
+		trust      string
+	}{
+		{name: "taint", text: "Outside text.", trust: HarnessToolUntrusted},
+		{name: "small", text: "Ordinary trusted tool result.", trust: HarnessToolTrusted},
+		{name: "large", text: large, trust: HarnessToolTrusted},
+	} {
+		tools[result.name] = harnessLoopTool(result.name, "", HarnessToolTierRead, func(context.Context, []byte) (*HarnessToolResult, error) {
+			return &HarnessToolResult{Text: result.text, Trust: result.trust}, nil
+		})
+	}
+	world := newHarnessRecordTestWorld(t, nil, tools)
+	openRuns := newHarnessTestOpenRuns()
+	world.harness.openRuns = openRuns
+	agent := world.agent(t, nil)
+	world.router.script(
+		harnessToolsCall([3]string{"taint", "taint", `{}`}),
+		harnessToolsCall([3]string{"small", "small", `{}`}),
+		harnessToolsCall([3]string{"large", "large", `{}`}),
+		harnessTextCall("Done."),
+	)
+	if err := agent.Prompt(t.Context(), "Read the results.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !agent.Run().Tainted() {
+		t.Fatal("the earlier outside tool did not taint the run")
+	}
+	record := &harnessWorkAppendFaults{harnessTestRecordLog: world.record}
+	view, err := record.view(t.Context(), agent.Run().Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerId := NewId()
+	for _, node := range view.Nodes {
+		node.WriterSidecarId = writerId
+		// The test writer keeps bodies. Model the flagged headers the
+		// native writer places on the subsequent trusted results.
+		if entry := sessionContinueEntryOf(node.Body.GetItem()); entry != nil {
+			if message := entry.Message(); message != nil && (message.ToolCallId() == "small" || message.ToolCallId() == "large") {
+				node.Flagged, node.Untrusted = true, true
+			}
+		}
+	}
+	nodes, err := harnessNodesFromSessionView(view, writerId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]*HarnessPiMessage{}
+	for _, node := range nodes {
+		message := node.Entry.Message()
+		if message != nil && (message.ToolCallId() == "small" || message.ToolCallId() == "large") {
+			if !node.Tainted || node.Untrusted || message.TurnMeter() == nil {
+				t.Fatalf("the flagged header changed tool provenance for %s", message.ToolCallId())
+			}
+			if message.ToolCallId() == "large" && (node.archived == nil || len(node.archived.Parts) == 0) {
+				t.Fatal("the large metered tool result did not retain its original parts")
+			}
+			kept[message.ToolCallId()] = message
+		}
+	}
+	if len(kept) != 2 {
+		t.Fatalf("recorded %d trusted tool results", len(kept))
+	}
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Observer: world.journal.observe,
+		Skill: world.skill, Runs: world.runs, Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
+		OpenRuns: openRuns, RunReader: harnessMeterTestReader(nodes), WorkspaceParent: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	world.journal.bind(restarted)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d runs: %v", len(reopened), err)
+	}
+	world.router.script(harnessTextCall("Still done."))
+	if err := reopened[0].Prompt(t.Context(), "Review the results.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened[0].WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := record.view(t.Context(), agent.Run().Id())
+	if err != nil || len(after.Calls) != len(view.Calls)+1 {
+		t.Fatalf("the new call did not journal: %v", err)
+	}
+	last := after.Calls[len(after.Calls)-1]
+	rebuilt, err := SessionRebuild(t.Context(), &SessionRebuildArgs{Run: after, Call: last})
+	if err != nil || rebuilt.Check != SessionCheckVerified || rebuilt.Request == nil || !rebuilt.Exact ||
+		!bytes.Equal(rebuilt.RequestSha256[:], last.Body.GetContext().GetRequestSha256()) {
+		t.Fatalf("the post-reopen model call did not verify: %+v, %v", rebuilt, err)
+	}
+	requests := world.router.made()
+	for _, request := range []*InferRequest{requests[len(requests)-1], rebuilt.Request} {
+		seen := 0
+		for _, message := range request.Messages {
+			if original := kept[message.ToolCallId]; original != nil {
+				seen++
+				if message.Text() != original.Text()+"\n"+original.TurnMeter().Text() {
+					t.Fatalf("replay changed the trusted meter or tool payload for %s", message.ToolCallId)
+				}
+			}
+		}
+		if seen != len(kept) {
+			t.Fatalf("the reopened request carried %d of %d trusted results", seen, len(kept))
+		}
+	}
+}
+
 // The largest legal native batch fits the ordinary journal, survives a full
 // reopen, and retains the Unicode and JSON-escaped arguments as an object.
 func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {

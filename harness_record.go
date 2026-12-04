@@ -221,8 +221,7 @@ func (self *harnessSessionJournal) pathWithLock(runId Id, inputKey string) ([]*h
 func harnessRenderNodes(path []*harnessSessionNode, recorded bool) ([]*SessionRenderNode, error) {
 	nodes := make([]*SessionRenderNode, 0, len(path))
 	for _, node := range path {
-		renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type()),
-			Untrusted: node.node.Untrusted, Sender: node.node.Sender}
+		renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type())}
 		if recorded {
 			renderNode.Item = node.journaled.Item
 			renderNode.Parts = node.journaled.Parts
@@ -744,7 +743,12 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 			nodeId, chain = node.recorded.NodeId, node.recorded.ChainSha256
 		}
 		journaled := &SessionJournaled{Key: key, NodeId: nodeId, ChainSha256: chain}
-		if node.recorded != nil && node.recorded.workEntry != nil {
+		if archive := node.archived; archive != nil {
+			if nodeId != archive.NodeId || chain != archive.ChainSha256 {
+				return fmt.Errorf("%w: an archived node disagrees with its index", ErrHarnessReopenUnread)
+			}
+			journaled = archive
+		} else if node.recorded != nil && node.recorded.workEntry != nil {
 			// The live entry holds its restored values. Hash the archived
 			// references a subsequent SessionRebuild reads for this call.
 			if nodeId != node.recorded.NodeId || chain != node.recorded.ChainSha256 {
@@ -830,10 +834,17 @@ func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 	if err != nil {
 		return nil, err
 	}
+	return harnessNodesFromSessionView(view, record.writer.sidecarId)
+}
+
+// Reads live entries and keeps their original verified archive forms for the
+// next request's hash. A flagged run keeps its flag and its individual entries
+// keep their original payload provenance.
+func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*HarnessJournalNode, error) {
 	nodes := []*HarnessJournalNode{}
 	for _, read := range view.Nodes {
 		held, ok := view.itemOf(read)
-		if !ok || read.Invalid != nil {
+		if !ok || read.Invalid != nil || held.Invalid != nil {
 			return nil, fmt.Errorf("%w: a node is not held or did not check", ErrHarnessReopenUnread)
 		}
 		item, err := SessionItemRestore(held.Body.GetItem(), held.Body.GetParts(), held.PartBytes)
@@ -846,10 +857,15 @@ func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 		}
 		untrusted, sender := sessionHarnessEntryTrust(entry)
 		entry.object.remove(sessionHarnessUntrustedMember)
-		node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
-			Untrusted: untrusted || read.Untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks()),
+		archive := &SessionJournaled{
+			Key: entry.Id(), NodeId: Id(read.Body.GetNodeId()),
+			ItemSha256: [sha256.Size]byte(read.Body.GetItemSha256()), ChainSha256: [sha256.Size]byte(read.Body.GetChainSha256()),
+			Item: held.Body.GetItem(), Parts: held.Body.GetParts(), Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs()),
+		}
+		node := &HarnessJournalNode{RunId: view.RunId, Entry: entry, Tainted: read.Flagged,
+			Untrusted: untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks()), archived: archive,
 			untrustedAccounting: read.untrustedAccounting || held.untrustedAccounting, recordSequence: read.Seq}
-		if read.Source == RecordSourceObserved && read.WriterSidecarId == record.writer.sidecarId {
+		if read.Source == RecordSourceObserved && read.WriterSidecarId == sidecarId {
 			node.recorded = harnessRecordedSessionNode(read.Body, held.Body, entry)
 		}
 		nodes = append(nodes, node)

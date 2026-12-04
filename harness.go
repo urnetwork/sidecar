@@ -86,6 +86,8 @@ type HarnessJournalNode struct {
 	Tool *HarnessJournalTool
 	// The verified record identity when this node is read back for a reopen.
 	recorded *sessionRecordedNode
+	// The original verified archive form, including references of restored parts.
+	archived *SessionJournaled
 	// The reader could not establish native Harness authorship for the node.
 	// Tool-payload trust and a run's taint are independent of this decision.
 	untrustedAccounting bool

@@ -43,6 +43,12 @@ func TestHarnessTurnMeterFormatAndBilling(t *testing.T) {
 	if got := meter.Text(); !strings.Contains(got, "context ? of 200K") || !strings.Contains(got, "budget left unknown") {
 		t.Fatalf("unknown usage or room was invented: %s", got)
 	}
+	for _, sep := range []string{"\n", "\r\n", "\r", "\u2028", "\u2029"} {
+		text := "previous line" + sep + meter.Text()
+		if got, want := harnessQuoteMeterLines(text), "previous line"+sep+"> "+meter.Text(); got != want {
+			t.Errorf("line separator %q: got %q, want %q", sep, got, want)
+		}
+	}
 }
 
 func TestHarnessTurnMeterPicksSmallestObservedBudget(t *testing.T) {

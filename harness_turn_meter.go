@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,24 +131,16 @@ func (self *HarnessTurnMeter) Text() string {
 		harnessMeterTokens(self.RunOutputTokens, 0), charge, budget, elapsed)
 }
 
+var harnessMeterLinePattern = regexp.MustCompile(`(?m)(^|[\r\x{2028}\x{2029}])([ \t]*` +
+	regexp.QuoteMeta(harnessMeterLinePrefix) + `[0-9]+ \| )`)
+
 // Some providers flatten tool text parts. Quote a reserved meter-looking line
 // in trusted tool text before the renderer appends its own meter.
 func harnessQuoteMeterLines(text string) string {
 	if !strings.Contains(text, harnessMeterLinePrefix) {
 		return text
 	}
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		body, hasPrefix := strings.CutPrefix(strings.TrimSpace(line), harnessMeterLinePrefix)
-		if !hasPrefix {
-			continue
-		}
-		turn, _, hasSeparator := strings.Cut(body, " | ")
-		if _, err := strconv.ParseUint(turn, 10, 64); hasSeparator && err == nil {
-			lines[i] = "> " + line
-		}
-	}
-	return strings.Join(lines, "\n")
+	return harnessMeterLinePattern.ReplaceAllString(text, "${1}> ${2}")
 }
 
 func harnessMeterTokenUnit(tokens uint64) uint64 {
