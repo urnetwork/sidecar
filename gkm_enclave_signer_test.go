@@ -100,35 +100,33 @@ func TestGkmEnclaveCannotStageWrapsForHeldFirstGeneration(t *testing.T) {
 		{device: enclave, refused: true},
 		{device: world.a},
 	} {
-		t.Run(attempt.device.label, func(t *testing.T) {
-			flow := world.hold(attempt.device, world.gen1)
-			wrapSignatures := 0
-			client, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
-				SidecarId: flow.id,
-				Api:       flow.api,
-				Secrets:   flow.secrets,
-				Clock:     world.clock,
-				Sign: func(purpose string, kind bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
-					if kind == bridge.SignedType_SIGNED_READER_WRAP || kind == bridge.SignedType_SIGNED_DELEGATION_WRAP {
-						wrapSignatures++
-					}
-					return flow.signer.Sign(purpose, kind, body, agentId)
-				},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			client.AuthAdvanced(state)
-			uploads := world.store.callCount("UploadWraps")
-			key, err := client.CreateGroup(world.ctx, world.createArgs())
-			sent := world.store.callCount("UploadWraps") - uploads
-			if attempt.refused {
-				if !errors.Is(err, sidecar.ErrGkmNotWriter) || wrapSignatures != 0 || sent != 0 {
-					t.Fatalf("resumed create by enclave: %v, %d wrap signatures, %d uploads", err, wrapSignatures, sent)
+		flow := world.hold(attempt.device, world.gen1)
+		wrapSignatures := 0
+		client, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+			SidecarId: flow.id,
+			Api:       flow.api,
+			Secrets:   flow.secrets,
+			Clock:     world.clock,
+			Sign: func(purpose string, kind bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
+				if kind == bridge.SignedType_SIGNED_READER_WRAP || kind == bridge.SignedType_SIGNED_DELEGATION_WRAP {
+					wrapSignatures++
 				}
-			} else if err != nil || key == nil || wrapSignatures == 0 || sent == 0 {
-				t.Fatalf("resumed create by ordinary signer: %v, %d wrap signatures, %d uploads", err, wrapSignatures, sent)
-			}
+				return flow.signer.Sign(purpose, kind, body, agentId)
+			},
 		})
+		if err != nil {
+			t.Fatalf("new client for %s: %v", attempt.device.label, err)
+		}
+		client.AuthAdvanced(state)
+		uploads := world.store.callCount("UploadWraps")
+		key, err := client.CreateGroup(world.ctx, world.createArgs())
+		sent := world.store.callCount("UploadWraps") - uploads
+		if attempt.refused {
+			if !errors.Is(err, sidecar.ErrGkmNotWriter) || wrapSignatures != 0 || sent != 0 {
+				t.Fatalf("resumed create by enclave: %v, %d wrap signatures, %d uploads", err, wrapSignatures, sent)
+			}
+		} else if err != nil || key == nil || wrapSignatures == 0 || sent == 0 {
+			t.Fatalf("resumed create by ordinary signer: %v, %d wrap signatures, %d uploads", err, wrapSignatures, sent)
+		}
 	}
 }
