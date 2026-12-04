@@ -10,7 +10,7 @@ This section owns public naming: the user root (X4), the network label (X5) and 
 |---|---|---|
 | R-DNS-1 | `<root>` is its own zone; `*.<root>` reaches tlsedge; `mx.<net>.<root>` reaches the local mail server | PLAN.md:80-81,104; owner decision 32 |
 | R-DNS-2 | A network owns the zone `<net>.<root>` and its entries | PLAN.md:25 |
-| R-DNS-3 | DNS entries by tier, as §20.4 gives them (PLAN.md: 5/200/2000); custom domains Team only | PLAN.md:357,364; owner decision 831 |
+| R-DNS-3 | DNS entries by tier, as §20.4 gives them (PLAN.md: 5/200/2000); custom domains Team only | PLAN.md:357,364; owner decision 911 |
 | R-DNS-4 | DNS reveals as little as possible | CONVENTIONS §0 |
 | R-DNS-5 | A released name routes nothing to a new owner | §2 I-14 |
 | R-DNS-6 | Labels are issuable LDH labels; platform names are unclaimable | [R:server-identity] §2.2 |
@@ -95,24 +95,24 @@ dnsedge, the edge role (dnsservice's DnsEdge), in connect-alt (connect's lb_alt 
   front, so RRL sees resolver addresses:
   on UDP 53 WhoDis's decoder keeps a TXT question under its encoding tlds and hands every other
     well-formed query to the role (DnsOtherHandler, connect/transport_pt.go:124-130), with no change to
-    connect's repository (owner decision 822), which admits it to a bounded worker pool and never blocks
+    connect's repository (owner decision 902), which admits it to a bounded worker pool and never blocks
     the decoder: a name under a served root is the role's, any other name answers REFUSED in RRL's error
     class, WhoDis's TXT questions stay WhoDis's and a datagram that is no query is dropped, as today; TCP
     53 is the role's alone; a served root under an encoding tld, or over one, refuses the front's start
   apply each diff atomically, in serial order --> zone in memory + local snapshot, one directory a block,
     $WARP_DATA/dnsedge/<block>, which a lock holds to one writer in connect's shared data volume (owner
-    decision 822); a reload swaps in /dns/internal/snapshot's; a replaced snapshot older than
+    decision 902); a reload swaps in /dns/internal/snapshot's; a replaced snapshot older than
     restore_serial is kept only until POST /dns/internal/reload-diff takes its diff, at most 24 h, and
     any other is deleted at once
   serve a zone build or key set only once its self-check passes, else keep the previous one, the check
     signing through the signer under purpose check and a cap of its own, signer.check_per_second, so a
-    flood never stalls a build (owner decision 822); before the first, answer no zone query, connect's
+    flood never stalls a build (owner decision 902); before the first, answer no zone query, connect's
     readiness never waiting on it
   answer from memory, sign through the host's signer behind a signature cache (owner decision 809): its
     LRU, signing.cache_entries, refreshed at refresh_s while the signer answers; while it does not, any
     signature still valid for its RRset's TTL serves, never half an answer; compact denials' NSEC
     signatures keep an LRU of their own, denial_cache_entries, so a random-name flood evicts no real
-    one (owner decision 822); rate-limit before signing; SOA serial = root serial; the block's private
+    one (owner decision 902); rate-limit before signing; SOA serial = root serial; the block's private
     status reports the served serial (sidecar/dnsservice/edge_rollout.go:9-11), and its report each
     round (below)
   probe each lb interface every 10 s (owner decision 34; server/services_lb_inventory.go:11-17,35):
@@ -126,7 +126,7 @@ dnsedge, the edge role (dnsservice's DnsEdge), in connect-alt (connect's lb_alt 
       router), so a probe of an interface on its own host, which stays on that host, counts only by
       another host's; the API keeps each block's last report in Redis {dns}edges:<root>, soft state an
       hour (§2.8's dns-1), and one fresh block on another host failing an interface marks it failed in
-      the feed (owner decisions 810, 822)
+      the feed (owner decisions 810, 902)
     drop one after 3 failures, once the feed names it failed by an edge on another host, or while the
     journal names it map-stale (§13.4), never all, and the one §19.5's W1 drains
       --> answered from the healthy set at answer time, with no journal write: the A, AAAA at *, @,
@@ -143,7 +143,7 @@ running NS: dns_ns(root, ns, state running or stopped, stopped_time, reason), se
   blocks, so an NS's served serial is every block's behind its address, read from the blocks' reports,
   which GET /dns/internal/edges (monitor class) lists, since the API reaches no block's warp-allocated
   status port, and every other edge's blocks count toward restore_serial and the monitor's lag check
-  (owner decision 822)
+  (owner decision 902)
 restore (§19.10, after the dumps load and the abuse step, before api's replay; Postgres comes back at dump
   age with an empty journal, while every edge serves newer zones until it reloads):
   §19.10 sets dns_root.restoring as the dumps load, before api or the dns blocks serve: every dns write
@@ -154,7 +154,7 @@ restore (§19.10, after the dumps load and the abuse step, before api's replay; 
   read every connect block's served serial on every edge from the reports; an NS one of whose blocks
     does not answer is written stopped, and a block that does not answer serves again, and its edge
     takes an NS, only from a reload, its local snapshot taken as the replaced one: no block starts by
-    requiring a reload, since its first poll after a restore answers reload at once (owner decision 822)
+    requiring a reload, since its first poll after a restore answers reload at once (owner decision 902)
   one transaction: serial := restore_serial := max(restored serial, the serials read, {dns}serial:<root>)
     + 2^24, above every serial the lost primary issued, since the key lacks only raises that failed or
     that a Redis failover lost (RFC 1982 allows a jump below 2^31); raise the key
@@ -202,21 +202,21 @@ ttl: {challenge: 60, edge: 60, mx: 300, mx_host: 300, tlsa: 300, mail_policy: 36
 rrl: {ipv4_prefix: 24, ipv6_prefix: 56, slip: 2, classes: [answer, denial, error]}
 signatures_per_second: <cap per host>   # the host signer's cap (owner decision 809); cached answers first
 signer: {socket: /srv/warp/run/dnssigner.sock, check_per_second: <cap>}   # W12's socket; self-checks' own
-                                # cap (owner decision 822)
+                                # cap (owner decision 902)
 edns_udp_size: 1232
 any: minimal                    # RFC 8482
 client_subnet: ignore           # RFC 7871; never echoed or stored
 tcp: {connections_per_source: <cap>, idle_timeout_s: 10}
 ```
 
-**Placement (D-DNS-3; owner decisions 69, 71, 123, 808).** The `dns` engine (`sidecar/dnsservice`, miekg/dns) runs as server/cli/dns: API blocks serve §12.8's routes and the feed; the edge role, `dnsedge` (`dnsservice`'s `DnsEdge`, sidecar/dnsservice/edge.go:80), runs in connect-alt, connect's lb_alt front (server/LBALT.md), in every connect block on every edge (§19.5), each holding the zone and its local snapshot, and ships in connect's release (§19.11). connect-alt tells the zone's queries from WhoDis's transport queries by their names on the same UDP 53, so WhoDis keeps 53 on every interface and nothing moves (R-DNS-8; owner decision 808). Every edge address answers the zone, so any edge becomes an NS by a glue change alone (owner decision 810); the NS are two of them, on different hosts and gateway blocks: ns1, the primary and the SOA's MNAME, and ns2, the secondary, both serving the one journal-fed zone, so neither transfers from the other, and any other edge can take a lost NS's place (runbook, below). Edges never query Postgres (I-12), so with the core down they keep serving and signing while writes and ACME wait. Both NS sit at the one site (12.15). connect starts the role only where `config/<env>/sidecar.yml`'s `dnsedge` switch is on, dns.yml loads and the block has its data volume, reading the feed's URL from `UR_DNS_URL` (§19.4), so with the switch off the handler stays unset and connect is as it was; no dnsedge image, fragment, play or build class of its own remains, dnshost's `RunHost(HostRoleEdge)` staying as the in-process harness testdns and sidecare2e run (owner decision 822). Until server's main merge brings the lb_alt front to server's `sidecar` branch (owner decision 823), the role runs behind server/connect's own UDP 53 WhoDis listener, and the front's handler and TCP 53 follow it.
+**Placement (D-DNS-3; owner decisions 69, 71, 123, 808).** The `dns` engine (`sidecar/dnsservice`, miekg/dns) runs as server/cli/dns: API blocks serve §12.8's routes and the feed; the edge role, `dnsedge` (`dnsservice`'s `DnsEdge`, sidecar/dnsservice/edge.go:80), runs in connect-alt, connect's lb_alt front (server/LBALT.md), in every connect block on every edge (§19.5), each holding the zone and its local snapshot, and ships in connect's release (§19.11). connect-alt tells the zone's queries from WhoDis's transport queries by their names on the same UDP 53, so WhoDis keeps 53 on every interface and nothing moves (R-DNS-8; owner decision 808). Every edge address answers the zone, so any edge becomes an NS by a glue change alone (owner decision 810); the NS are two of them, on different hosts and gateway blocks: ns1, the primary and the SOA's MNAME, and ns2, the secondary, both serving the one journal-fed zone, so neither transfers from the other, and any other edge can take a lost NS's place (runbook, below). Edges never query Postgres (I-12), so with the core down they keep serving and signing while writes and ACME wait. Both NS sit at the one site (12.15). connect starts the role only where `config/<env>/sidecar.yml`'s `dnsedge` switch is on, dns.yml loads and the block has its data volume, reading the feed's URL from `UR_DNS_URL` (§19.4), so with the switch off the handler stays unset and connect is as it was; no dnsedge image, fragment, play or build class of its own remains, dnshost's `RunHost(HostRoleEdge)` staying as the in-process harness testdns and sidecare2e run (owner decision 902). Until server's main merge brings the lb_alt front to server's `sidecar` branch (owner decision 903), the role runs behind server/connect's own UDP 53 WhoDis listener, and the front's handler and TCP 53 follow it.
 
 **Signing (D-DNS-5; owner decisions 69, 109)**, online from the first deploy:
-- **Denial.** ECDSA P-256. Compact denial (RFC 9824; NXDOMAIN kept without DNSSEC) and wildcard answers signed as the queried name reveal neither which names exist nor which a wildcard covers.
-- **Keys.** The KSK stays on an offline HSM, backed up in a second safe; a two-person quarterly ceremony pre-signs DNSKEY RRsets (current, next and standby ZSK) in 14-day windows, released one at a time. The current ZSK sits on each edge host in a signer-only directory outside the vault tree, which warp mounts for `dnssigner-*` alone, since connect mounts the whole vault, and xops's edges play leaves the ZSK files out of an edge host's vault copy (xops/main/ansible/playbook-edges.yml:659-677; owner decision 822). Each edge host's signer, `dnssigner`, apart from connect's process, which parses untrusted transport traffic, signs, at `signatures_per_second`, what its host's connect blocks ask over a local socket, HTTP/1.1 carrying versioned JSON with DNS wire-format RRsets (`GET key`, `POST sign`), setting each signature's inception and expiration from its own clock and answering 429 at its cap, 403 for an owner outside its roots or a refused type such as DNSKEY, and 503 with no key, so a flaw in connect yields signatures while it lasts but never the key (owner decisions 809, 822). It rolls quarterly by pre-publication; the standby stays in vault, mounted nowhere.
+- **Signatures and denial.** ECDSA P-384, DNSSEC's algorithm 14 (owner decision 821's answer 5), in the keys `dnsservice` holds and at each edge. Compact denial (RFC 9824; NXDOMAIN kept without DNSSEC) and wildcard answers signed as the queried name reveal neither which names exist nor which a wildcard covers.
+- **Keys.** The KSK stays on an offline HSM, backed up in a second safe; a two-person quarterly ceremony pre-signs DNSKEY RRsets (current, next and standby ZSK) in 14-day windows, released one at a time. The current ZSK sits on each edge host in a signer-only directory outside the vault tree, which warp mounts for `dnssigner-*` alone, since connect mounts the whole vault, and xops's edges play leaves the ZSK files out of an edge host's vault copy (xops/main/ansible/playbook-edges.yml:659-677; owner decision 902). Each edge host's signer, `dnssigner`, apart from connect's process, which parses untrusted transport traffic, signs, at `signatures_per_second`, what its host's connect blocks ask over a local socket, HTTP/1.1 carrying versioned JSON with DNS wire-format RRsets (`GET key`, `POST sign`), setting each signature's inception and expiration from its own clock and answering 429 at its cap, 403 for an owner outside its roots or a refused type such as DNSKEY, and 503 with no key, so a flaw in connect yields signatures while it lasts but never the key (owner decisions 809, 902). It rolls quarterly by pre-publication; the standby stays in vault, mounted nowhere.
 - **DS.** Without one, validators treat the zone as insecure, so a fault harms no one and only the anchored monitors prove signing; the DS follows 30 clean canary days, before M7's TLSA, which §15.5's "validated" label checks (owner decision 135).
 
-**Runbook (§19.10).** NS down or flooded: resolvers retry the other; HE null-routes a flooded address, which stops its interface's platform traffic too, so W1's drain takes that interface out of platform and user-name answers first (§19.5). An NS edge, or its address, lost for good (owner decision 808): `sidecarctl dns ns stop` that NS, so orders stop waiting on it; name another edge's address in dns.yml, on another host and gateway block than the surviving NS's, once the monitor's lag check reads that edge's blocks current, which rewrites that NS's A and AAAA in one journal write, every edge answering the zone already, so nothing moves on the edges; `sidecarctl dns ns start` it; and change its glue at the registrar, the NS names staying ns1 and ns2. A resolver that took the old address from the zone keeps it for up to 3600 s, its `ns_host` TTL, and one holding only the registry's glue for up to 86400 s, the .network registry's delegation and glue TTL (dig @v0n0.nic.network, 2026-11-27), the NS set keeping `ns`, 86400 s (owner decision 810); each resolves through the surviving NS meanwhile, so for it the zone runs on one NS until then. A host's signer down: its blocks answer from cached signatures still valid for their RRsets' TTLs and SERVFAIL past them (owner decision 822), resolvers retry the other NS, and an NS host's canary pages; restart the signer. ZSK leak: mount the standby and hold a ceremony; forgery ends with the old windows (≤ 14 days). Both KSK HSMs lost: a new KSK's DS before the last window expires.
+**Runbook (§19.10).** NS down or flooded: resolvers retry the other; HE null-routes a flooded address, which stops its interface's platform traffic too, so W1's drain takes that interface out of platform and user-name answers first (§19.5). An NS edge, or its address, lost for good (owner decision 808): `sidecarctl dns ns stop` that NS, so orders stop waiting on it; name another edge's address in dns.yml, on another host and gateway block than the surviving NS's, once the monitor's lag check reads that edge's blocks current, which rewrites that NS's A and AAAA in one journal write, every edge answering the zone already, so nothing moves on the edges; `sidecarctl dns ns start` it; and change its glue at the registrar, the NS names staying ns1 and ns2. A resolver that took the old address from the zone keeps it for up to 3600 s, its `ns_host` TTL, and one holding only the registry's glue for up to 86400 s, the .network registry's delegation and glue TTL (dig @v0n0.nic.network, 2026-11-27), the NS set keeping `ns`, 86400 s (owner decision 810); each resolves through the surviving NS meanwhile, so for it the zone runs on one NS until then. A host's signer down: its blocks answer from cached signatures still valid for their RRsets' TTLs and SERVFAIL past them (owner decision 902), resolvers retry the other NS, and an NS host's canary pages; restart the signer. ZSK leak: mount the standby and hold a ceremony; forgery ends with the old windows (≤ 14 days). Both KSK HSMs lost: a new KSK's DS before the last window expires.
 
 ### 12.7 Zone content
 
@@ -489,7 +489,7 @@ On app paths C14's `LocalZone` owns the same names and answers each NODATA, sinc
 
 **Q-DNS-2.** [X5] What is a network's label? **Decided by owner 2026-11-03 (owner decision 14):** (a), opaque, random and immutable, with an opt-in alias equal to network_name (§12.5). *Residual:* none.
 
-**Q-DNS-3.** [X17] Which roots and keys does the sidecar product use? **Decided by owner 2026-11-03 (owner decisions 15, 108):** ur.io/recurd on the main bringyour.com services, with no dedicated keys; recurd.dev redirects there (§12.4). **Amended by owner 2026-11-27 (owner decision 851):** recurd.dev and www.recurd.dev redirect to ur.io/bot instead; the main services and no dedicated keys stand (12.4, §19.5's W10). **Amended by owner 2026-12-01 (owner decisions 818, 820):** the product is named sidecar, its pages move from ur.io/recurd to ur.io/app, and recurd.dev, deprecated, redirects there (§12.4). *Residual:* none.
+**Q-DNS-3.** [X17] Which roots and keys does the sidecar product use? **Decided by owner 2026-11-03 (owner decisions 15, 108):** ur.io/recurd on the main bringyour.com services, with no dedicated keys; recurd.dev redirects there (§12.4). **Amended by owner 2026-11-27 (owner decision 931):** recurd.dev and www.recurd.dev redirect to ur.io/bot instead; the main services and no dedicated keys stand (12.4, §19.5's W10). **Amended by owner 2026-12-01 (owner decisions 818, 820):** the product is named sidecar, its pages move from ur.io/recurd to ur.io/app, and recurd.dev, deprecated, redirects there (§12.4). *Residual:* none.
 
 **Q-DNS-4.** Which providers serve `<root>`? **Decided by owner 2026-11-03 (owner decisions 69, 71):** none: a self-hosted dns edge, signed online, with two NS on separate hosts at the site (§12.6; owner decision 123). **Amended by owner 2026-11-27 (owner decision 808):** the edge role runs in connect-alt on every edge, which tells the zone's queries from WhoDis's on the same 53, and the NS are two edge addresses, ns1 the primary and ns2 the secondary, on separate hosts; a lost NS edge gives way to another edge's address and a glue change at the registrar (12.6). *Residual:* none; Q-DNS-8 placed the signing key (owner decision 809).
 

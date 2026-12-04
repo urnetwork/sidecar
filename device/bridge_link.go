@@ -711,9 +711,12 @@ func (self *BridgeLinkManager) maintain() time.Time {
 func (self *BridgeLinkManager) build(link *bridgeLink) {
 	defer self.builds.Done()
 	err := self.buildLink(link)
+	if err != nil {
+		// A packet may have queued another build. Publish the retry deadline before clearing building.
+		link.retryUntilNano.Store(self.clock.Now().Add(self.settings.LinkDownTimeout).UnixNano())
+	}
 	link.building.Store(false)
 	if err != nil {
-		link.retryUntilNano.Store(self.clock.Now().Add(self.settings.LinkDownTimeout).UnixNano())
 		for _, callback := range self.downCallbacks.Get() {
 			connect.HandleError(func() {
 				callback(link.id)
