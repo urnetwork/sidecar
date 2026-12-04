@@ -33,6 +33,7 @@ Every value here but `MailIngress` and `MailHint` is sealed under §11, so none 
 | mailbox | `ra/<h>/<token>` | `MailReverseAlias` |
 | mailbox, group | `rcpt/<h>/<name>` | `MailRecipientApproval` |
 | mailbox | `s/model` | `MailSpamModel` |
+| mailbox | `s/inboxes` | `MailInboxPreferences` (QD-1727) |
 
 - **`<h>`** is the two lowercase hex digits of the first byte of SHA-256 over the path's last name, as spelled below: 256 directories a family.
 - **`<yyyymm>`** is the UTC year and month of the sealed receive time: `MailAuthEvidence.receive_time_millis`, else `MailIngress.receive_time_millis`, else, on a deposit with neither, the depositing push's signed `time_ms`. Every reader holds the same three values, so racing readers write one path. An `f/` op sits under the month of the message it names, so one month's `i/` and `f/` make a view of that month.
@@ -139,6 +140,12 @@ A `MailSpamModel` is one mailbox's naive Bayes filter (§15.9), which its people
 - **Buckets.** A feature's bucket is FNV-1a (32-bit) over its text, modulo 4,096, so every leg puts it in the same one.
 - **Counts.** Each is held below 2^20, three varint bytes, so a model takes at most about 24 KiB, under the 64 KiB a reader reads. Once more messages than the settings keep are trained, every count is halved, so old verdicts weigh less.
 - **Writes.** A device teaches the model a verdict it wrote, once, by a path CAS on `s/model`, reading again on another device's write. Changing a verdict unlearns the old one and learns the new one in one write.
+
+## `s/inboxes`: personal inbox preferences
+
+QD-1727 keeps the member's preferences in their own sealed mailbox, including preferences for a group inbox. Entries are ordered by the lowercase canonical address from mailcfg. An absent entry uses the address as its name, includes the inbox in All inboxes and enables notifications. Categories always stay outside All inboxes (Q-UI-7). The format bounds come from the mail component's inbox settings.
+
+The owner's consented devices write with a path CAS, retrying only their requested field changes against the current file after a conflict. The application control path requires confirmation and the MCP and Harness EVS paths refuse the file. Mailbox sharing and audit-reader keys retain their existing EVS scope.
 
 How a score follows from the model, the rules over the sealed results and the person's own verdict is MAIL-M7-12's (`mail_spam.go`), and none of it is format.
 

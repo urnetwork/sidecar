@@ -5,6 +5,7 @@
 // mail.list and mail.read taint the caller's runs, by the pid the system reports, before outside mail goes out, and
 // answer none to a caller whose process is not known or whose taint fails; mail.unread is a plain read; and mail.flags
 // is a Confirm method that names each message by its id and reaches the core with what changes.
+// The member's private inbox settings can only be read or changed over confirmed control.
 
 package main
 
@@ -409,15 +410,18 @@ func TestUrIdGroupCreateTakesADisplayName(t *testing.T) {
 // A MailClient with the inbox calls, as a test sets it: what each answers, and what it was asked.
 type testUrMailInboxClient struct {
 	testUrMailClient
-	inboxLock  sync.Mutex
-	page       *sidecar.MailInboxPage
-	read       *sidecar.MailInboxRead
-	unread     *sidecar.MailInboxUnread
-	selections []*sidecar.MailInboxSelect
-	lists      []*sidecar.MailListArgs
-	reads      []sidecar.MailMessageRef
-	flagRefs   [][]sidecar.MailMessageRef
-	flags      []*sidecar.MailInboxFlags
+	inboxLock         sync.Mutex
+	page              *sidecar.MailInboxPage
+	read              *sidecar.MailInboxRead
+	unread            *sidecar.MailInboxUnread
+	selections        []*sidecar.MailInboxSelect
+	lists             []*sidecar.MailListArgs
+	reads             []sidecar.MailMessageRef
+	flagRefs          [][]sidecar.MailMessageRef
+	flags             []*sidecar.MailInboxFlags
+	preferences       map[string]*sidecar.MailInboxPreference
+	preferenceReads   int
+	preferenceUpdates []*sidecar.MailInboxPreferenceUpdate
 }
 
 func (self *testUrMailInboxClient) ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error) {
@@ -437,6 +441,20 @@ func (self *testUrMailInboxClient) ReadMessage(ctx context.Context, ref sidecar.
 
 func (self *testUrMailInboxClient) Unread(ctx context.Context) (*sidecar.MailInboxUnread, error) {
 	return self.unread, nil
+}
+
+func (self *testUrMailInboxClient) InboxSettings(ctx context.Context) (map[string]*sidecar.MailInboxPreference, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.preferenceReads += 1
+	return self.preferences, nil
+}
+
+func (self *testUrMailInboxClient) SetInboxSettings(ctx context.Context, update *sidecar.MailInboxPreferenceUpdate) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.preferenceUpdates = append(self.preferenceUpdates, update)
+	return nil
 }
 
 func (self *testUrMailInboxClient) SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error) {
@@ -645,5 +663,58 @@ func TestUrMailFlagsTakeOnlyAConfirmedCall(t *testing.T) {
 	if err := dialTestUrMailDaemon(t, plainDaemon, sidecar.DaemonModeControl).Call(ctx, urMethodMailUnread, nil, false, &json.RawMessage{}); err == nil ||
 		!strings.Contains(err.Error(), errUrMailInboxUnsupported.Error()) {
 		t.Errorf("a mail with no inbox calls: %v", err)
+	}
+}
+
+// Private preference calls reach the core only with control confirmation and preserve false and omitted switches.
+func TestUrMailInboxSettingsRequireConfirmedControl(t *testing.T) {
+	address := "bo@acme.root.example"
+	client := &testUrMailInboxClient{preferences: map[string]*sidecar.MailInboxPreference{
+		address: {DisplayName: "Receipts", InAllInboxes: true},
+	}}
+	daemon := startTestControlDaemon(t, &testUrMailInboxTarget{client: client}, nil)
+	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
+	hook := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeHook)
+	ctx := t.Context()
+	read := map[string]any{"network": "acme"}
+	update := map[string]any{"network": "acme", "address": address, "notify": false}
+	for _, call := range []struct {
+		method string
+		params map[string]any
+	}{
+		{method: urMethodMailInboxSettings, params: read},
+		{method: urMethodMailInboxSettingsSet, params: update},
+	} {
+		for _, session := range []*sidecar.DaemonClient{control, hook} {
+			var refusal *sidecar.DaemonRpcError
+			err := session.Call(ctx, call.method, call.params, session == hook, &json.RawMessage{})
+			if !errors.As(err, &refusal) || refusal.Code != sidecar.DaemonRpcConfirmationRequired {
+				t.Fatalf("%s unapproved: %v", call.method, err)
+			}
+		}
+	}
+	if client.preferenceReads != 0 || len(client.preferenceUpdates) != 0 {
+		t.Fatal("an unapproved call reached the core")
+	}
+	if err := control.Call(ctx, urMethodMailInboxSettingsSet,
+		map[string]any{"address": address, "notify": false, "member_id": "another-member"}, true, &json.RawMessage{}); err == nil {
+		t.Fatal("the setter accepted an unknown field")
+	}
+	var got map[string]*sidecar.MailInboxPreference
+	if err := control.Call(ctx, urMethodMailInboxSettings, read, true, &got); err != nil {
+		t.Fatal(err)
+	}
+	if client.preferenceReads != 1 || got[address] == nil || *got[address] != *client.preferences[address] {
+		t.Fatalf("confirmed read: %+v", got)
+	}
+	if err := control.Call(ctx, urMethodMailInboxSettingsSet, update, true, &json.RawMessage{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.preferenceUpdates) != 1 {
+		t.Fatalf("setter reached the core %d times", len(client.preferenceUpdates))
+	}
+	change := client.preferenceUpdates[0]
+	if change.Address != address || change.Notify == nil || *change.Notify || change.DisplayName != nil || change.InAllInboxes != nil {
+		t.Fatalf("confirmed update: %+v", change)
 	}
 }

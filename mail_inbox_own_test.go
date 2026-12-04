@@ -1,0 +1,212 @@
+//go:build !sidecar_http && !js && !ios_extension
+
+// The private mailbox settings through MailClient, with real ACL states and a conditional-write mailbox.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Hiding one inbox changes only All inboxes, and a category and an unset inbox keep their existing behavior.
+func TestMailInboxSettingsSelectAndCountAllInboxes(t *testing.T) {
+	ctx := t.Context()
+	otherAddress := "bea@acme.root.example"
+	world, _ := newTestMailInboxWorld(t,
+		testMailInboxEntry(1, otherAddress, 10),
+		testMailInboxEntry(2, strings.ToUpper(testMailIngestRecipient), 20),
+		testMailInboxEntry(3, testMailInboxBurnerAddress, 30),
+	)
+	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bea"}); err != nil {
+		t.Fatal(err)
+	}
+	all := &MailInboxSelect{Inboxes: true}
+	args := &MailListArgs{Folder: MailFolderInbox}
+	before, err := world.client.ListSelected(ctx, all, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := testMailInboxIds(before.Messages); !slices.Equal(ids, []string{testMailInboxIdOf(2), testMailInboxIdOf(1)}) {
+		t.Fatalf("unset All inboxes: %v", ids)
+	}
+	unset, err := world.client.Unread(ctx)
+	if err != nil || unset.Inboxes != 2 {
+		t.Fatalf("unset counts: %+v, %v", unset, err)
+	}
+
+	hide, name := false, "Receipts"
+	update := &MailInboxPreferenceUpdate{
+		Address: strings.ToUpper(testMailIngestRecipient), DisplayName: &name, InAllInboxes: &hide, Notify: &hide,
+	}
+	if err := world.client.SetInboxSettings(ctx, update); err != nil {
+		t.Fatal(err)
+	}
+	preferences, err := world.client.InboxSettings(ctx)
+	if err != nil || len(preferences) != 1 || preferences[testMailIngestRecipient] == nil ||
+		*preferences[testMailIngestRecipient] != (MailInboxPreference{DisplayName: "Receipts"}) {
+		t.Fatalf("settings: %+v, %v", preferences, err)
+	}
+	after, err := world.client.ListSelected(ctx, all, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := testMailInboxIds(after.Messages); !slices.Equal(ids, []string{testMailInboxIdOf(1)}) {
+		t.Fatalf("All inboxes: %v", ids)
+	}
+	selected, err := world.client.ListSelected(ctx, &MailInboxSelect{Addresses: []string{testMailIngestRecipient}}, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := testMailInboxIds(selected.Messages); !slices.Equal(ids, []string{testMailInboxIdOf(2)}) {
+		t.Fatalf("explicit selection: %v", ids)
+	}
+	counts, err := world.client.Unread(ctx)
+	if err != nil || counts.Inboxes != 1 || len(counts.Addresses) != 2 || len(counts.Burners) != 1 {
+		t.Fatalf("counts: %+v, %v", counts, err)
+	}
+}
+
+// A client that loses a CAS has a stale normal read until it asks for the current head.
+type testMailInboxPreferenceRacingStore struct {
+	*mailTestStore
+	writing    chan struct{}
+	proceed    chan struct{}
+	attempts   int
+	freshReads int
+	stale      *mailTestFile
+}
+
+func (self *testMailInboxPreferenceRacingStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if path == MailInboxPreferencesPath && 0 < self.attempts && self.freshReads == 0 {
+		return self.stale.content, self.stale.version, nil
+	}
+	return self.mailTestStore.Read(ctx, path, maxByteCount)
+}
+
+func (self *testMailInboxPreferenceRacingStore) readFresh(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	self.freshReads += 1
+	return self.mailTestStore.Read(ctx, path, maxByteCount)
+}
+
+func (self *testMailInboxPreferenceRacingStore) Write(ctx context.Context, writes []*mailStoreWrite) ([]uint64, error) {
+	self.attempts += 1
+	if self.attempts == 1 {
+		close(self.writing)
+		select {
+		case <-self.proceed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return self.mailTestStore.Write(ctx, writes)
+}
+
+// A second device on the same access log and shared mailbox, with its own core and app state.
+type testMailInboxPreferenceParts struct {
+	*mailClientTestParts
+	deviceId Id
+	mail     mailStore
+}
+
+func (self *testMailInboxPreferenceParts) store(repoId Id) mailStore {
+	return self.mail
+}
+
+func (self *testMailInboxPreferenceParts) repos(args *MailReposArgs) *MailRepos {
+	return self.world.repos.repos(self.deviceId)
+}
+
+func newTestMailInboxPreferenceDevice(t *testing.T, world *mailClientTestWorld, deviceId Id, store mailStore) *MailClient {
+	t.Helper()
+	client, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: deviceId, Store: newTestMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(deviceId, nil, nil, nil)
+	if err := engine.Install(world.repos.state(), nil); err != nil {
+		t.Fatal(err)
+	}
+	client.partsOverride = &testMailInboxPreferenceParts{
+		mailClientTestParts: &mailClientTestParts{world: world}, deviceId: deviceId, mail: store,
+	}
+	client.Bind(&MailBinding{Engine: engine, Network: testMailIngestNetwork, Gate: world.gate, Api: world.api})
+	t.Cleanup(client.Close)
+	return client
+}
+
+// Both devices read the same version. The blocked editor loses, refreshes its head, and reapplies only its field.
+func TestMailInboxSettingsMergeConcurrentDevices(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	phoneId := world.repos.fixture.device(world.member, world.device.Bytes())
+	world.repos.rebuild()
+	world.enable()
+	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bo"}); err != nil {
+		t.Fatal(err)
+	}
+	silent, initial, renamed := false, "Initial", "Receipts"
+	if err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, DisplayName: &initial}); err != nil {
+		t.Fatal(err)
+	}
+	mailbox := &testMailInboxPreferenceRacingStore{
+		mailTestStore: world.ingest.store, writing: make(chan struct{}), proceed: make(chan struct{}),
+		stale: world.ingest.store.file(MailInboxPreferencesPath),
+	}
+	phone := newTestMailInboxPreferenceDevice(t, world, phoneId, mailbox)
+	reported := make(chan error, 1)
+	go func() {
+		reported <- phone.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, Notify: &silent})
+	}()
+	select {
+	case <-mailbox.writing:
+	case err := <-reported:
+		t.Fatalf("the phone returned before its write: %v", err)
+	}
+	renameErr := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, DisplayName: &renamed})
+	close(mailbox.proceed)
+	phoneErr := <-reported
+	if renameErr != nil || phoneErr != nil || mailbox.attempts != 2 || mailbox.freshReads != 1 {
+		t.Fatalf("rename %v; phone %v, writes %d, fresh reads %d", renameErr, phoneErr, mailbox.attempts, mailbox.freshReads)
+	}
+	for _, device := range []*MailClient{world.client, phone} {
+		settings, err := device.InboxSettings(ctx)
+		want := MailInboxPreference{DisplayName: renamed, InAllInboxes: true}
+		if err != nil || settings[testMailIngestRecipient] == nil || *settings[testMailIngestRecipient] != want {
+			t.Fatalf("device settings: %+v, %v", settings, err)
+		}
+	}
+}
+
+// Only known inboxes of a consented device's member accept preferences.
+func TestMailInboxSettingsRejectUnknownAndUnconsented(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	unconsentedId := world.repos.fixture.device(world.member)
+	world.repos.rebuild()
+	world.enable()
+	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bo"}); err != nil {
+		t.Fatal(err)
+	}
+	name := "Receipts"
+	for _, address := range []string{"unknown@acme.root.example", testMailInboxBurnerAddress} {
+		err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: address, DisplayName: &name})
+		if !errors.Is(err, ErrMailClientInvalid) || strings.Contains(err.Error(), address) {
+			t.Fatalf("invalid inbox result: %v", err)
+		}
+	}
+	unconsented := newTestMailInboxPreferenceDevice(t, world, unconsentedId, world.ingest.store)
+	err := unconsented.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, DisplayName: &name})
+	if !errors.Is(err, ErrMailInboxPreferenceNotConsented) {
+		t.Fatalf("unconsented write: %v", err)
+	}
+	if _, err := unconsented.InboxSettings(ctx); !errors.Is(err, ErrMailInboxPreferenceNotConsented) {
+		t.Fatalf("unconsented read: %v", err)
+	}
+	if file := world.ingest.store.file(MailInboxPreferencesPath); file != nil {
+		t.Fatal("a refused action wrote preferences")
+	}
+}
