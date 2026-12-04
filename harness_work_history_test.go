@@ -90,11 +90,13 @@ func TestHarnessWorkHistoryUsesExistingEncryptedSessionRecord(t *testing.T) {
 			Note: strings.Repeat("Details.", 24),
 		}
 	}
+	secret := "urn" + "_syntheticFixtureValue123"
+	items[0].Note = "Private delivery credential " + secret
 	report, err := json.Marshal(map[string]any{"step": "deliveries", "items": items})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, agent, router := newTestWorkHistoryHarness(t, world, host)
+	harness, agent, router := newTestWorkHistoryHarness(t, world, host)
 	router.report(
 		&sidecar.InferToolCall{Id: "plan-first", Name: sidecar.AgentToolWorkPlan,
 			Arguments: `{"goal":"` + goal + `","steps":[{"id":"deliveries","title":"Deliveries","state":"doing"}]}`},
@@ -103,6 +105,10 @@ func TestHarnessWorkHistoryUsesExistingEncryptedSessionRecord(t *testing.T) {
 			Arguments: `{"goal":"Check tomorrow","steps":[{"id":"new","title":"Tomorrow","state":"todo"}]}`},
 	)
 	host.prompt(agent, "Review the deliveries.")
+	runId := agent.Run().Id()
+	if live, err := harness.WorkState(agent.Id(), runId); err != nil || live == nil || live.Revision != 3 {
+		t.Fatalf("live work did not accept all three reports: %+v, %v", live, err)
+	}
 	if err := host.record.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +118,6 @@ func TestHarnessWorkHistoryUsesExistingEncryptedSessionRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runId := agent.Run().Id()
 	history, err := session.WorkHistory(ctx, runId, 0)
 	if err != nil || history.Current == nil || history.Current.Revision != 3 || history.Current.Work.Goal != "Check tomorrow" ||
 		len(history.Earlier) != 1 || history.Earlier[0].Goal != goal {
@@ -123,6 +128,9 @@ func TestHarnessWorkHistoryUsesExistingEncryptedSessionRecord(t *testing.T) {
 	first, err := session.WorkItems(ctx, runId, goalRevision, query)
 	if err != nil || len(first.Items) != 100 || first.Cursor == "" || first.Summary.Total != 105 || first.Items[0].Name != itemName+" 0" {
 		t.Fatalf("first history page: %+v, %v", first, err)
+	}
+	if note := first.Items[0].Note; !strings.HasPrefix(note, "Private delivery credential ") || strings.Contains(note, secret) || note == items[0].Note {
+		t.Fatal("the recorded work argument did not preserve the note with its credential redacted")
 	}
 	query.Cursor = first.Cursor
 	next, err := session.WorkItems(ctx, runId, goalRevision, query)

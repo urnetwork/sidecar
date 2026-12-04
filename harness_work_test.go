@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -490,17 +491,56 @@ func (self *harnessWorkAppendFaults) hasRecordedWorkNode(ctx context.Context, ru
 	return false, ctx.Err()
 }
 
-// Reads the accepted short session entries of one run from the test record.
+// Reads the accepted session entries and their blobs from the test record.
 func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	blobs := map[Id]*protocol.SessionBlobBody{}
+	blobDrafts, blobRefs := self.ofKind(RecordKindSessionBlob)
+	for i, draft := range blobDrafts {
+		if *draft.RunId == runId {
+			content, err := RecordStreamBytes(draft.BodyContent)
+			if err != nil {
+				return nil, err
+			}
+			body := draft.Body.(*protocol.SessionBlobBody)
+			blobs[blobRefs[i].EntryId] = &protocol.SessionBlobBody{
+				PartSha256: body.GetPartSha256(), Index: body.GetIndex(), Count: body.GetCount(), Content: content,
+			}
+		}
+	}
 	drafts, _ := self.ofKind(RecordKindSessionEntry)
 	var nodes []*HarnessJournalNode
+	bodies := map[Id]*protocol.SessionEntryBody{}
 	for _, draft := range drafts {
 		if *draft.RunId != runId {
 			continue
 		}
 		body := draft.Body.(*protocol.SessionEntryBody)
-		entry := sessionContinueEntryOf(body.GetItem())
-		if entry == nil || len(body.Parts) != 0 {
+		bodies[Id(body.GetNodeId())] = body
+		held := body
+		if len(body.GetSameAs()) != 0 {
+			held = bodies[Id(body.GetSameAs())]
+		}
+		partBytes := map[string][]byte{}
+		for _, part := range held.GetParts() {
+			if part.GetOmitted() {
+				continue
+			}
+			var pieces []*protocol.SessionBlobBody
+			for _, blobId := range part.GetBlobEntryIds() {
+				pieces = append(pieces, blobs[Id(blobId)])
+			}
+			content, err := SessionPartAssemble(part, pieces)
+			if err != nil {
+				return nil, err
+			}
+			partBytes[part.GetPointer()] = content
+		}
+		item, err := SessionItemRestore(held.GetItem(), held.GetParts(), partBytes)
+		if err != nil {
+			return nil, err
+		}
+		entry := sessionContinueEntryOf(item)
+		if entry == nil {
 			return nil, ErrHarnessReopenUnread
 		}
 		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, recorded: &sessionRecordedNode{
@@ -508,6 +548,178 @@ func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*Ha
 		}})
 	}
 	return nodes, ctx.Err()
+}
+
+// The largest legal native batch fits the ordinary journal, survives a full
+// reopen, and retains the Unicode and JSON-escaped arguments as an object.
+func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
+	tools := map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
+	}
+	world := newHarnessRecordTestWorld(t, nil, tools)
+	openRuns := newHarnessTestOpenRuns()
+	world.harness.openRuns = openRuns
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	settings := DefaultAgentWorkSettings()
+	name := strings.Repeat("📦", settings.TitleCharCount-4) + `<&"\`
+	note := strings.Repeat("🛰", settings.NoteCharCount-4) + `<&"\`
+	items := make([]AgentWorkItem, settings.ItemUpdateCount+1)
+	for i := range items {
+		items[i] = AgentWorkItem{Id: fmt.Sprintf("%03d", i) + strings.Repeat("a", settings.IdCharCount-3),
+			Name: name, Note: note, State: AgentWorkDone}
+	}
+	batch := func(callId string, count int) [3]string {
+		t.Helper()
+		arguments, err := json.Marshal(agentWorkItemUpdate{Step: "items", Items: items[:count]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The model can spell a non-BMP character as two JSON escapes.
+		escaped := strings.NewReplacer("📦", `\ud83d\udce6`, "🛰", `\ud83d\udef0`).Replace(string(arguments))
+		return [3]string{callId, AgentToolWorkItems, escaped}
+	}
+	harnessWorkPrompt(t, world.harnessTestWorld, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Pack the list","steps":[{"id":"items","title":"Items","state":"doing"}]}`},
+		batch("at-limit", settings.ItemUpdateCount))
+	assertWork := func(harness *Harness) {
+		t.Helper()
+		state, err := harness.WorkState(agent.Id(), agent.Run().Id())
+		if err != nil || state == nil || state.Revision != 2 || state.Work == nil || state.Work.Goal != "Pack the list" {
+			t.Fatalf("work report: %+v, %v", state, err)
+		}
+		query := HarnessWorkItemQuery{Step: "items", State: AgentWorkDone}
+		for start := 0; start < settings.ItemUpdateCount; {
+			page, err := harness.WorkItems(agent.Id(), agent.Run().Id(), query)
+			if err != nil || len(page.Items) == 0 || page.Summary == nil || page.Summary.Total != settings.ItemUpdateCount ||
+				page.Summary.Known != settings.ItemUpdateCount || page.Summary.Counts.Done != settings.ItemUpdateCount {
+				t.Fatalf("batch page starting at %d: %+v, %v", start, page, err)
+			}
+			if end := start + len(page.Items); end > settings.ItemUpdateCount || !reflect.DeepEqual(page.Items, items[start:end]) {
+				t.Fatalf("batch page changed items %d to %d", start, end)
+			}
+			start += len(page.Items)
+			if (page.Cursor == "") != (start == settings.ItemUpdateCount) {
+				t.Fatalf("unexpected cursor after item %d: %q", start, page.Cursor)
+			}
+			query.Cursor = page.Cursor
+		}
+	}
+	assertWork(world.harness)
+	harnessWorkPrompt(t, world.harnessTestWorld, agent, batch("over-limit", settings.ItemUpdateCount+1))
+	assertWork(world.harness)
+
+	reader := &harnessWorkAppendFaults{harnessTestRecordLog: world.record}
+	nodes, err := reader.Nodes(t.Context(), agent.Run().Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rejected bool
+	for _, node := range nodes {
+		if result := node.Entry.Message(); result != nil && result.ToolCallId() == "over-limit" {
+			rejected = result.IsError()
+		}
+	}
+	if !rejected {
+		t.Fatal("the over-limit batch did not produce a refused tool result")
+	}
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill,
+		Runs: world.runs, Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
+		OpenRuns: openRuns, RunReader: reader, WorkspaceParent: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if agents, err := restarted.Reopen(t.Context()); err != nil || len(agents) != 1 || agents[0].Id() != agent.Id() {
+		t.Fatalf("reopened agents: %d, %v", len(agents), err)
+	}
+	assertWork(restarted)
+}
+
+// Only native work argument objects gain the new media type. The old request
+// hash input and omitted/pruned display markers retain their string form.
+func TestHarnessWorkArgumentPartsPreserveSessionRendering(t *testing.T) {
+	const pointer = "/message/content/0/arguments"
+	item := []byte(`{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"work_items","arguments":{"example":"` +
+		strings.Repeat("N", 1024) + `"}}]}}`)
+	value, err := sessionItemDecode(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := CanonicalJson(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := func(uint64) bool { return true }
+	settings := DefaultRecordBodySettings()
+	pointers := sessionWorkArgumentPointers(value)
+	if len(pointers) != 1 || pointers[0] != pointer {
+		t.Fatalf("work pointers: %v", pointers)
+	}
+	if recorded, cuts, err := sessionCutParts(value, settings, keep, pointers...); err != nil || len(cuts) != 0 || !bytes.Equal(recorded, canonical) {
+		t.Fatalf("an item within the cap changed: %d cuts, %v", len(cuts), err)
+	}
+	settings.SessionItemByteCount = 512
+	recorded, cuts, err := sessionCutParts(value, settings, keep, pointers...)
+	if err != nil || len(cuts) != 1 || cuts[0].part.GetMediaType() != sessionWorkPartMediaType {
+		t.Fatalf("expected one structured work part: %d cuts, %v", len(cuts), err)
+	}
+	cut := cuts[0]
+	content, err := RecordStreamBytes(cut.content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := []*protocol.SessionPart{cut.part}
+	if err := sessionPartRefsCheck(recorded, parts); err != nil {
+		t.Fatal(err)
+	}
+	node := &SessionRenderNode{Type: SessionNodeMessage, Item: recorded, Parts: parts, PartBytes: map[string][]byte{pointer: content}}
+	drawValue := func(item []byte) any {
+		t.Helper()
+		v, err := sessionItemDecode(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at, err := SessionPointerGet(v, pointer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	if sent, err := sessionRenderItemOf(node, sessionRenderSend); err != nil || !bytes.Equal(sent.Item, canonical) {
+		t.Fatalf("sending the held argument changed its object: %v", err)
+	}
+	ref, err := sessionPartRefText(cut.part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hashed, err := sessionRenderItemOf(node, sessionRenderHash); err != nil || drawValue(hashed.Item) != string(ref) {
+		t.Fatalf("the request hash stopped using its reference string: %v", err)
+	}
+	legacy, err := sessionItemRestore(recorded, parts, node.PartBytes, false)
+	if err != nil || drawValue(legacy) != string(content) {
+		t.Fatalf("legacy restoration could not open the argument as text: %v", err)
+	}
+
+	tampered := bytes.Clone(content)
+	tampered[len(tampered)-2] ^= 1
+	if _, err := SessionItemRestore(recorded, parts, map[string][]byte{pointer: tampered}); !errors.Is(err, ErrSessionPartInvalid) {
+		t.Fatalf("tampered work bytes restored: %v", err)
+	}
+	foreign := bytes.Replace(recorded, []byte(`"work_items"`), []byte(`"other_tool"`), 1)
+	if err := sessionPartRefsCheck(foreign, parts); !errors.Is(err, ErrSessionNodeInvalid) {
+		t.Fatalf("a non-work tool accepted the structured work part: %v", err)
+	}
+	if _, err := SessionItemRestore(foreign, parts, node.PartBytes); !errors.Is(err, ErrSessionPartInvalid) {
+		t.Fatalf("a foreign structured work part restored: %v", err)
+	}
+	node.PartBytes = nil
+	for _, omitted := range []bool{false, true} {
+		cut.part.Omitted = omitted
+		if displayed, err := sessionRenderItemOf(node, sessionRenderDisplay); err != nil || drawValue(displayed.Item) != SessionPartMarker(cut.part) {
+			t.Fatalf("omitted=%t changed the display marker: %v", omitted, err)
+		}
+	}
 }
 
 // Exercises the real session journal's filesystem/record boundary. An index

@@ -6,9 +6,10 @@
 // part's bytes are the string's UTF-8 bytes, kept whole in session_blob pieces of at most BlobByteCount, at most
 // SessionBlobPieceCount of them, so up to SessionPartWholeByteCount; past it, or past the run-hour budget, the part
 // goes by hash and size alone, omitted, and the run's coverage counts oversize. An item that holds more than
-// SessionPartCount parts' worth past the cap is refused, so nothing is sealed past what a reader takes.
+// SessionPartCount parts' worth past the cap is refused, so nothing is sealed past what a reader takes. A native work
+// tool's structured arguments can also be one JSON part, within the same bounds.
 //
-// A part is never copied whole (owner decision 815): bounded by SessionPartWholeByteCount, 64 MiB, and by no fixed size
+// A string part is never copied whole (owner decision 815): bounded by SessionPartWholeByteCount, 64 MiB, and by no fixed size
 // of 1 MiB or less, it goes on as a view of the item's own string, which the caller holds already, hashed a chunk at
 // a time and cut into pieces that are views of it, each of which the record's writer seals from its source.
 //
@@ -17,6 +18,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"slices"
@@ -30,7 +32,7 @@ import (
 const sessionPartMediaType = "text/plain; charset=utf-8"
 
 // One part cut from an item: the node's SessionPart, and its bytes where they are kept whole, nil where omitted: a
-// view of the item's string, never a copy (owner decision 815).
+// view of the item's string or a bounded encoding of a work argument object.
 type sessionPartCut struct {
 	part    *protocol.SessionPart
 	content BlobSource
@@ -75,11 +77,10 @@ func sessionItemStrings(value any, pointer string, strings *[]*sessionItemString
 	}
 }
 
-// Cuts value's largest strings into parts until its RFC 8785 form fits SessionItemByteCount, answering the item as
-// recorded and the parts in the order cut. keepWhole says whether a part of size bytes may be kept whole, the run-hour
-// budget's word; a part past SessionPartWholeByteCount never is. An item that does not fit within SessionPartCount
-// parts is refused.
-func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(size uint64) bool) ([]byte, []*sessionPartCut, error) {
+// Cuts native work arguments and then the largest strings until the item fits
+// SessionItemByteCount. keepWhole says whether a part may be kept within the
+// run-hour budget. An item that cannot fit within SessionPartCount is refused.
+func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(size uint64) bool, workPointers ...string) ([]byte, []*sessionPartCut, error) {
 	item, err := sessionCanonical(value)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: an item that is no JSON: %v", ErrSessionNodeRefused, err)
@@ -87,11 +88,53 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 	if len(item) <= settings.SessionItemByteCount {
 		return item, nil, nil
 	}
+	cuts := []*sessionPartCut{}
+	for _, pointer := range workPointers {
+		if settings.SessionPartCount <= len(cuts) {
+			break
+		}
+		arguments, err := SessionPointerGet(value, pointer)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+		}
+		content, err := sessionCanonical(arguments)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+		}
+		if DefaultRecordBodySettings().BlobByteCount < len(content) {
+			continue
+		}
+		digest := sha256.Sum256(content)
+		part := &protocol.SessionPart{Pointer: pointer, Sha256: digest[:], Size: uint64(len(content)), MediaType: sessionWorkPartMediaType}
+		ref := SessionPartRefOf(part)
+		refJson, err := sessionCanonical(ref)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+		}
+		if len(content) <= len(refJson) {
+			continue
+		}
+		cut := &sessionPartCut{part: part}
+		if part.GetSize() <= settings.SessionPartWholeByteCount && keepWhole(part.GetSize()) {
+			cut.content = bytes.NewReader(content)
+		} else {
+			part.Omitted = true
+		}
+		if err := SessionPointerSet(value, pointer, ref); err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+		}
+		cuts = append(cuts, cut)
+		if item, err = sessionCanonical(value); err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+		}
+		if len(item) <= settings.SessionItemByteCount {
+			return item, cuts, nil
+		}
+	}
 	candidates := []*sessionItemString{}
 	sessionItemStrings(value, "", &candidates)
 	// the largest first; a string no larger than its reference saves nothing
 	slices.SortStableFunc(candidates, func(a *sessionItemString, b *sessionItemString) int { return len(b.value) - len(a.value) })
-	cuts := []*sessionPartCut{}
 	for _, candidate := range candidates {
 		if len(item) <= settings.SessionItemByteCount {
 			break

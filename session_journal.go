@@ -432,10 +432,14 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	counts.stubs += node.Stubs
 	recordBody := self.settings.body()
 	oversize := 0
+	var workPointers []string
+	if !node.FromHarness && node.Type == SessionNodeMessage {
+		workPointers = sessionWorkArgumentPointers(value)
+	}
 	item, cuts, err := sessionCutParts(value, recordBody, func(size uint64) bool {
 		// at a cap a part that would need a blob is kept by hash and size, the run's gap oversize (§24.10)
 		return !self.isCapped() && self.chargeRunHour(state, int64(size))
-	})
+	}, workPointers...)
 	if err != nil {
 		return nil, err
 	}
