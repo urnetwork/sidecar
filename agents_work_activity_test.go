@@ -1,8 +1,11 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 
 import (
+	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -136,4 +139,177 @@ func TestAgentWorkRunProjectionUsesHookStatusForExternalAgents(t *testing.T) {
 		projection.Progress.Goal != "" || projection.Progress.Open != 1 || projection.Progress.Fraction != nil {
 		t.Fatalf("external hook status: %+v", projection)
 	}
+}
+
+// Lets the request reach the router while keeping admission under the test's control.
+type testObservedWorkRouter struct {
+	*harnessScriptedRouter
+	admission chan struct{}
+	stream    chan *InferEvent
+}
+
+func (self *testObservedWorkRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
+	close(self.admission)
+	return self.stream, nil
+}
+
+func TestHarnessMeasuredWorkStartsAtAdmittedInference(t *testing.T) {
+	started := make(chan struct{}, 1)
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Observer: func(agentId Id, event *HarnessEvent) {
+		if event.Type == HarnessEventMessageStart && event.Message() != nil && event.Message().Role() == HarnessPiRoleAssistant {
+			started <- struct{}{}
+		}
+	}})
+	router := &testObservedWorkRouter{harnessScriptedRouter: world.router, admission: make(chan struct{}), stream: make(chan *InferEvent, 4)}
+	closeStream := sync.OnceFunc(func() { close(router.stream) })
+	t.Cleanup(closeStream)
+	world.harness.router = router
+	agent := world.agent(t, nil).(*harnessAgent)
+	if err := agent.Prompt(t.Context(), "Check the status", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-router.admission:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	world.clock.Advance(20 * time.Minute)
+	view, err := world.harness.WorkActivity(agent.id, agent.run.Id())
+	if err != nil || view.Busy != AgentStateWaiting || !view.LastActive.IsZero() {
+		t.Fatalf("queued inference: %+v, %v", view, err)
+	}
+	router.stream <- &InferEvent{Kind: InferEventStart}
+	select {
+	case <-started:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	if view, err = world.harness.WorkActivity(agent.id, agent.run.Id()); err != nil || view.Busy != AgentStateWorking {
+		t.Fatalf("admitted inference: %+v, %v", view, err)
+	}
+
+	world.clock.Advance(40 * time.Second)
+	router.stream <- &InferEvent{Kind: InferEventText, Text: "Checked."}
+	router.stream <- &InferEvent{Kind: InferEventEnd}
+	closeStream()
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	member, own, shared := agent.workMember(world.clock.Now())
+	if member.Busy != AgentStateIdle || !member.LastActive.Equal(world.clock.Now()) || own != 40*time.Second || shared != own {
+		t.Fatalf("settled inference: %+v, individual %v, run %v", member, own, shared)
+	}
+	if _, err := world.harness.WorkActivity(agent.id, NewId()); !errors.Is(err, ErrHarnessAgentUnknown) {
+		t.Fatalf("an unrelated run selected another agent's activity: %v", err)
+	}
+}
+
+func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T) {
+	const readName, askName, queuedName = "read_test", "question_test", "queued_test"
+	const readCallId = "read-call"
+	log := make(chan *HarnessEvent, 64)
+	holdRead, holdQueued := make(chan struct{}), make(chan struct{})
+	startRead, startQueued := make(chan struct{}), make(chan struct{})
+	releaseRead := sync.OnceFunc(func() { close(holdRead) })
+	releaseQueued := sync.OnceFunc(func() { close(holdQueued) })
+
+	makeTool := func(name string, tier string, started chan struct{}, release chan struct{}) *HarnessToolSpec {
+		return harnessTestSpec(&harnessTestTool{name: name, tier: tier, execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			close(started)
+			select {
+			case <-release:
+				return &HarnessToolResult{Text: "Done.", Trust: HarnessToolTrusted}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}}, false, HarnessProfileLocal)
+	}
+	ask := harnessTestSpec(&harnessTestTool{name: askName, tier: HarnessToolTierWrite,
+		execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			call, _ := HarnessCallFromContext(ctx)
+			_, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Message: "Proceed?"})
+			return &HarnessToolResult{Text: "Answered.", Trust: HarnessToolTrusted}, err
+		},
+	}, false, HarnessProfileLocal)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		readName:   makeTool(readName, HarnessToolTierRead, startRead, holdRead),
+		askName:    ask,
+		queuedName: makeTool(queuedName, HarnessToolTierWrite, startQueued, holdQueued),
+	}, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) { log <- event }})
+	t.Cleanup(releaseRead)
+	t.Cleanup(releaseQueued)
+	agent := world.agent(t, nil).(*harnessAgent)
+	detach := world.harness.UiBroker().AttachPerson(agent.run.Id())
+	t.Cleanup(detach)
+	world.router.script(harnessToolsCall([3]string{readCallId, readName, "{}"}, [3]string{"ask-call", askName, "{}"},
+		[3]string{"queued-call", queuedName, "{}"}), harnessTextCall("Finished."))
+	if err := agent.Prompt(t.Context(), "Check the queue.", nil); err != nil {
+		t.Fatal(err)
+	}
+	await := func(match func(event *HarnessEvent) bool) *HarnessEvent {
+		t.Helper()
+		for {
+			select {
+			case event := <-log:
+				if match(event) {
+					return event
+				}
+			case <-t.Context().Done():
+				t.Fatal(t.Context().Err())
+			}
+		}
+	}
+	viewOf := func(busy AgentState, needs int, working time.Duration) AgentWorkActivity {
+		t.Helper()
+		view, err := world.harness.WorkActivity(agent.id, agent.run.Id())
+		_, own, _ := agent.workMember(world.clock.Now())
+		if err != nil || view.Busy != busy || view.NeedsYou != needs || own != working {
+			t.Fatalf("activity %+v after %v work, want %v with %d needs and %v work: %v", view, own, busy, needs, working, err)
+		}
+		return view
+	}
+
+	request := await(func(event *HarnessEvent) bool { return event.Type == HarnessEventUiRequest }).UiRequest()
+	select {
+	case <-startRead:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	if request == nil {
+		t.Fatal("no question")
+	}
+	working := viewOf(AgentStateWorking, 1, 0)
+	if working.Activity != "running "+readName || working.Oldest == nil || working.Oldest.Id != request.Id ||
+		working.Oldest.Kind != AgentWorkAttentionQuestion {
+		t.Fatalf("active tool and independent question: %+v", working)
+	}
+	world.clock.Advance(15 * time.Second)
+	releaseRead()
+	await(func(event *HarnessEvent) bool {
+		var callId string
+		return event.Type == HarnessEventToolExecutionEnd && event.Decode("toolCallId", &callId) && callId == readCallId
+	})
+	world.clock.Advance(20 * time.Minute)
+	viewOf(AgentStateWaiting, 1, 15*time.Second)
+	select {
+	case <-startQueued:
+		t.Fatal("the next write ran before the question completed")
+	default:
+	}
+	yes := true
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Confirmed: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-startQueued:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	viewOf(AgentStateWorking, 0, 15*time.Second)
+	world.clock.Advance(45 * time.Second)
+	releaseQueued()
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	viewOf(AgentStateIdle, 0, time.Minute)
 }

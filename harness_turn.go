@@ -65,6 +65,7 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	self.workActivityChanged()
 	if err := self.takeWorkSlot(ctx); err != nil {
 		self.settle(nil, self.slotEnd(ctx, err))
 		return
@@ -113,6 +114,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 	}
 	go func() {
 		defer self.endRun()
+		self.workActivityChanged()
 		if err := self.takeWorkSlot(runCtx); err != nil {
 			self.settle(nil, self.slotEnd(runCtx, err))
 			return
@@ -139,6 +141,8 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 			}
 		}
 	}()
+	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
+	self.workActivityChanged()
 	self.emit(NewHarnessAgentEndEvent(newMessages, false))
 	settled := NewHarnessAgentSettledEvent(end.aborted, end.stopReason)
 	if end.errorMessage != "" {
@@ -493,12 +497,8 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	}
 	stream := &harnessStream{agent: self, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
-	events, err := self.harness.router.Infer(ctx, request)
-	if err != nil {
-		return nil, inferErrorOf(err), nil
-	}
 	var failure *InferError
-	for event := range events {
+	err = self.inferWithWork(ctx, request, "working on a turn", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 		case InferEventError:
@@ -509,6 +509,9 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		default:
 			stream.take(event)
 		}
+	})
+	if err != nil {
+		return nil, inferErrorOf(err), nil
 	}
 	stream.closeOpen()
 	if failure != nil {

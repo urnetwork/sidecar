@@ -6,7 +6,7 @@
 package sidecar
 
 import (
-	"cmp"
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -134,7 +134,7 @@ func ProjectAgentWorkRun(runId Id, entryAgentId Id, members []AgentWorkMember, r
 			view.OfflineDevices = append(view.OfflineDevices, id)
 		}
 	}
-	slices.SortFunc(view.OfflineDevices, func(a, b Id) int { return cmp.Compare(a.String(), b.String()) })
+	slices.SortFunc(view.OfflineDevices, Id.Cmp)
 	view.DevicesOffline = len(view.OfflineDevices)
 	view.NeedsYou, view.Oldest = len(attention), attention.oldest()
 	if entryProgress != nil {
@@ -324,8 +324,8 @@ func (self *agentWorkOperation) notify() {
 func (self *agentWorkOperation) finish() {
 	activity := self.activity
 	activity.stateLock.Lock()
-	state := activity.stateWithLock(self.agentId)
-	if !state.operations[self.state] {
+	state := activity.agentIdStates[self.agentId]
+	if state == nil || !state.operations[self.state] {
 		activity.stateLock.Unlock()
 		return
 	}
@@ -341,8 +341,8 @@ func (self *agentWorkOperation) finish() {
 func (self *agentWorkOperation) wait(label string, attention *AgentWorkAttention) func() {
 	activity := self.activity
 	activity.stateLock.Lock()
-	state := activity.stateWithLock(self.agentId)
-	if !state.operations[self.state] {
+	state := activity.agentIdStates[self.agentId]
+	if state == nil || !state.operations[self.state] {
 		activity.stateLock.Unlock()
 		return func() {}
 	}
@@ -368,8 +368,8 @@ func (self *agentWorkOperation) wait(label string, attention *AgentWorkAttention
 
 	return func() {
 		activity.stateLock.Lock()
-		state := activity.stateWithLock(self.agentId)
-		if !state.operations[self.state] || !self.state.waitActions[wait] {
+		state := activity.agentIdStates[self.agentId]
+		if state == nil || !state.operations[self.state] || !self.state.waitActions[wait] {
 			activity.stateLock.Unlock()
 			return
 		}
@@ -416,4 +416,156 @@ func (self *agentWorkActivity) member(agentId Id, at time.Time) (AgentWorkMember
 		}
 	}
 	return member, state.clock.duration(at), self.clock.duration(at)
+}
+
+// The native context establishes which run's operation actually entered a tool
+// or wait. The tool name and its arguments cannot supply that identity.
+type harnessWorkContextKey struct{}
+
+// The current native run and, within a tool, its independent activity handle.
+type harnessWorkContext struct {
+	agent     *harnessAgent
+	operation *agentWorkOperation
+}
+
+// Binds a new prompt's derived operations to its native agent.
+func (self *harnessAgent) workContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, harnessWorkContextKey{}, &harnessWorkContext{agent: self})
+}
+
+// Only the native agent's matching run can contribute activity or attention.
+func harnessWorkContextOf(ctx context.Context, runId, agentId Id) *harnessWorkContext {
+	native, ok := ctx.Value(harnessWorkContextKey{}).(*harnessWorkContext)
+	if !ok || native.agent.id != agentId || native.agent.run.Id() != runId {
+		return nil
+	}
+	return native
+}
+
+// A native program's entry agent owns the measurements shared with its children.
+func (self *harnessAgent) workEntryAgent() *harnessAgent {
+	entry := self
+	for entry.parent != nil {
+		entry = entry.parent
+	}
+	return entry
+}
+
+// Starts working or a wait at its actual boundary, and refreshes the existing
+// native status writer after a state change.
+func (self *harnessAgent) beginWorkOperation(label string, waitOnly bool) *agentWorkOperation {
+	entry := self.workEntryAgent()
+	return entry.workActivity.begin(self.id, self.harness.clock, label, waitOnly, self.workActivityChanged)
+}
+
+// The following reads would be wrong if a tool's queued announcement counted as
+// work. This wrapper is entered only after the actual invocation is admitted.
+func harnessObserveToolWork(ctx context.Context, call *HarnessCall) (context.Context, func()) {
+	if call.run == nil {
+		return ctx, func() {}
+	}
+	native := harnessWorkContextOf(ctx, call.run.Id(), call.run.AgentId())
+	if native == nil {
+		return ctx, func() {}
+	}
+	label, waitOnly := "running "+call.toolName, false
+	switch call.toolName {
+	case HarnessToolAgentWait:
+		label, waitOnly = "waiting for another agent", true
+	case "harness_run_wait":
+		label, waitOnly = "waiting for a harness run", true
+	}
+	operation := native.agent.beginWorkOperation(label, waitOnly)
+	observed := &harnessWorkContext{agent: native.agent, operation: operation}
+	return context.WithValue(ctx, harnessWorkContextKey{}, observed), operation.finish
+}
+
+// A question asks one agent or tool to wait. Other tools and sibling agents
+// keep their activity, while the waiting target is visible independently.
+func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string, kind AgentWorkAttentionKind, targetId string) func() {
+	native := harnessWorkContextOf(ctx, runId, agentId)
+	if native == nil {
+		return func() {}
+	}
+	attention := &AgentWorkAttention{Kind: kind, Id: targetId}
+	if native.operation != nil {
+		return native.operation.wait(label, attention)
+	}
+	wait := native.agent.beginWorkOperation(label, true)
+	wait.wait(label, attention)
+	return wait.finish
+}
+
+// Only the admitted stream interval is work. Infer can refuse before it
+// returns a stream, and a shared local engine can queue before sending Start.
+func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferRequest, activity string, receive func(*InferEvent)) error {
+	events, err := self.harness.router.Infer(ctx, request)
+	if err != nil {
+		return err
+	}
+	var operation *agentWorkOperation
+	for event := range events {
+		switch event.Kind {
+		case InferEventStart:
+			if operation == nil {
+				operation = self.beginWorkOperation(activity, false)
+			}
+		case InferEventEnd, InferEventError:
+			if operation != nil {
+				operation.finish()
+			}
+		}
+		receive(event)
+	}
+	if operation != nil {
+		operation.finish()
+	}
+	return nil
+}
+
+// Releases a closed agent's state. Its finished work remains in the run clock.
+func (self *agentWorkActivity) forget(agentId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.agentIdStates, agentId)
+}
+
+// The current native activity and the local and whole-run working clocks.
+func (self *harnessAgent) workMember(at time.Time) (AgentWorkMember, time.Duration, time.Duration) {
+	entry := self.workEntryAgent()
+	member, own, total := entry.workActivity.member(self.id, at)
+	member.RunId, member.ScopeRunId = self.run.Id(), entry.run.Id()
+	member.Activity = AgentStatusText(member.Activity, DefaultSkillSettings().StatusActivityCharCount)
+	return member, own, total
+}
+
+// Refreshes the existing native writer without pushing to another network.
+func (self *harnessAgent) workActivityChanged() {
+	if writer, _ := self.statusWriter(); writer != nil {
+		member, _, _ := self.workMember(self.harness.clock.Now())
+		agentsHarnessTurnHook.note(self, member.Busy, member.Activity, nil)
+	}
+}
+
+// Reads the measured activity of the exact local agent and run.
+func (self *Harness) WorkActivity(agentId Id, runId Id) (AgentWorkActivity, error) {
+	agent, err := self.workAgent(agentId, runId)
+	if err != nil {
+		return AgentWorkActivity{}, err
+	}
+	member, _, _ := agent.workMember(self.clock.Now())
+	attention := agentWorkAttentionSet{}
+	attention.add(member.Attention)
+	return AgentWorkActivity{
+		Busy: member.Busy, Activity: member.Activity, LastActive: member.LastActive,
+		NeedsYou: len(attention), Oldest: attention.oldest(),
+	}, nil
+}
+
+// Reads a native activity projection through the existing authorized attach view.
+func (self *HarnessRpcWorkView) Activity() (AgentWorkActivity, error) {
+	if err := self.admit(); err != nil {
+		return AgentWorkActivity{}, err
+	}
+	return self.harness.WorkActivity(self.agentId, self.runId)
 }
