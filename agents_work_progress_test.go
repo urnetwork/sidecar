@@ -455,6 +455,10 @@ func TestHarnessMeasuredProgressSurvivesCloseInDelayedEncryptedStatus(t *testing
 	if member.Attention != nil || !member.LastActive.IsZero() {
 		t.Fatalf("the closed agent retained its activity state: %+v", member)
 	}
+	earlier := &agentWorkSnapshot{Goal: "Earlier plan", Revision: 0}
+	if progress := agent.workProgress(earlier, world.clock.Now()); progress.Ended != nil || progress.Goal != earlier.Goal {
+		t.Fatalf("a stale delivery took the closed plan's progress: %+v", progress)
+	}
 
 	status.world.timers.Advance(status.world.settings.StatusMinInterval)
 	terminal := read()

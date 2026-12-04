@@ -155,7 +155,7 @@ type harnessAgent struct {
 	// The entry agent owns the observed working clock of its tree.
 	workActivity agentWorkActivity
 	// The final numbers kept by a closing agent while its last private views drain.
-	closedWorkProgress *AgentWorkProgress
+	closedWorkProgress *agentWorkTerminal
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)

@@ -326,6 +326,17 @@ func roundAgentWorkEstimate(seconds float64, settings *AgentWorkEstimateSettings
 	return &rounded
 }
 
+// A terminal projection remains paired with the accepted plan it describes.
+type agentWorkTerminal struct {
+	revision uint64
+	progress AgentWorkProgress
+}
+
+// A prior queued report keeps its own numbers if the latest one has settled.
+func (self *agentWorkTerminal) matches(plan *agentWorkSnapshot) bool {
+	return self != nil && (plan == nil || plan.Revision == self.revision)
+}
+
 // One instant of measured work for the plan's scope.
 type agentWorkMeasurement struct {
 	working     time.Duration
@@ -400,8 +411,12 @@ func (self *agentWorkActivity) endProgress(agentId Id, forRun bool, plan *agentW
 	if forRun && 0 < measurement.running {
 		return false
 	}
-	terminal := agentWorkProgressOf(plan, 0).end(plan, state.pendingStop, at.UTC())
-	state.terminal = &terminal
+	progress := agentWorkProgressOf(plan, 0).end(plan, state.pendingStop, at.UTC())
+	revision := state.reportRevision
+	if plan != nil {
+		revision = plan.Revision
+	}
+	state.terminal = &agentWorkTerminal{revision: revision, progress: progress}
 	state.publication++
 	return true
 }
@@ -413,8 +428,8 @@ func (self *agentWorkActivity) progress(agentId Id, forRun bool, plan *agentWork
 	defer self.stateLock.Unlock()
 	measurement := self.measureWithLock(agentId, forRun, self.observeWithLock(at))
 	state := self.agentIdStates[agentId]
-	if state != nil && state.terminal != nil && (plan == nil || plan.Revision == state.reportRevision) {
-		return state.terminal.copy()
+	if state != nil && state.terminal.matches(plan) {
+		return state.terminal.progress.copy()
 	}
 	progress := agentWorkProgressOf(plan, measurement.running)
 	if state != nil {
@@ -427,8 +442,8 @@ func (self *agentWorkActivity) progress(agentId Id, forRun bool, plan *agentWork
 func (self *harnessAgent) workProgress(plan *agentWorkSnapshot, at time.Time) AgentWorkProgress {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closedWorkProgress != nil {
-		return self.closedWorkProgress.copy()
+	if self.closedWorkProgress.matches(plan) {
+		return self.closedWorkProgress.progress.copy()
 	}
 	entry := self.workEntryAgent()
 	return entry.workActivity.progress(self.id, self == entry, plan, at)

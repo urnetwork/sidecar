@@ -222,7 +222,7 @@ type agentWorkActivityState struct {
 	publication    uint64
 	estimate       agentWorkEstimator
 	pendingStop    string
-	terminal       *AgentWorkProgress
+	terminal       *agentWorkTerminal
 }
 
 // Scope for local observations that share a program run. External agents and
@@ -530,7 +530,7 @@ func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferReque
 }
 
 // Detaches a closed agent and hands off its immutable terminal projection.
-func (self *agentWorkActivity) forget(agentId Id) *AgentWorkProgress {
+func (self *agentWorkActivity) forget(agentId Id) *agentWorkTerminal {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	state := self.agentIdStates[agentId]
