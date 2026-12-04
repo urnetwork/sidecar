@@ -126,6 +126,20 @@ func (self *TlsEdgeService) revokeGrant(grantId sidecar.Id) {
 // confirmations can end each binding only once. Each worker owns its retries, so a sweep's failed reads stay there.
 func (self *TlsEdgeService) checkChargeMarks(grantIds map[sidecar.Id]bool, retries map[sidecar.Id]time.Time) time.Time {
 	now := self.clock.Now()
+	// Drop retries for grants that lost their last binding, even before their deadlines come due.
+	// Each pass then holds at most the bound grants at this check plus the grants in its new batch.
+	// An idle worker keeps its scheduled wake, which will prune any retries left by a closed binding.
+	if len(retries) > 0 {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			for grantId := range retries {
+				if len(self.grantIdBindings[grantId]) == 0 {
+					delete(retries, grantId)
+				}
+			}
+		}()
+	}
 	for grantId, retryAt := range retries {
 		if !now.Before(retryAt) {
 			grantIds[grantId] = true
@@ -147,7 +161,14 @@ func (self *TlsEdgeService) checkChargeMarks(grantIds map[sidecar.Id]bool, retri
 		set, answered := self.readChargeMark(grantId)
 		switch {
 		case !answered:
-			retries[grantId] = self.clock.Now().Add(self.settings.ChargeRetryDelay)
+			retryAt := self.clock.Now().Add(self.settings.ChargeRetryDelay)
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				if len(self.grantIdBindings[grantId]) > 0 {
+					retries[grantId] = retryAt
+				}
+			}()
 		case set:
 			self.revokeGrant(grantId)
 		}

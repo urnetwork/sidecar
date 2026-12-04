@@ -9,6 +9,7 @@ package tlsedgeservice_test
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 	"time"
 
@@ -427,6 +428,60 @@ func TestTlsChargeRevocationEventDuringReadIsNotLost(t *testing.T) {
 	testNotReset(t, visitor.stream)
 }
 
+// A parked live worker keeps queued events only for grants with a remaining binding.
+func TestTlsChargeRevocationQueueDropsGrantsAfterLastBinding(t *testing.T) {
+	options := defaultTestChargeOptions()
+	options.configure = func(settings *tlsedgeservice.TlsEdgeSettings) {
+		settings.MaxConnectionCount = 3
+	}
+	world := newTestChargeWorld(t, options)
+	blocker := world.open(t, "blog", "192.0.2.10")
+	blockerClaims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, blocker, blockerClaims)
+	first := world.open(t, "shop", "192.0.2.10")
+	second := world.open(t, "shop", "192.0.2.10")
+	sharedClaims := world.claims("shop", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysRequired)
+	world.mustBind(t, first, sharedClaims)
+	world.mustBind(t, second, sharedClaims)
+
+	passes := world.service.ChargeEventPassCountForTest().Value()
+	world.holdChargeMarkRead(t, blockerClaims.GrantId, sidecartest.DelayInNetwork, func() {
+		world.service.ChargeGrantRevoked(blockerClaims.GrantId)
+	})
+	world.revoke(t, sharedClaims.GrantId)
+	world.service.ChargeGrantRevoked(sharedClaims.GrantId)
+	endedCount := uint64(1)
+	world.closeClean(t, first, endedCount)
+	if got := world.service.ChargePendingGrantCountForTest(); got != 1 {
+		t.Fatalf("%d queued grants after closing one of two bindings, want 1", got)
+	}
+
+	for range world.settings.MaxConnectionCount + 1 {
+		visitor := world.open(t, "blog", "192.0.2.10")
+		claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+		world.mustBind(t, visitor, claims)
+		world.service.ChargeGrantRevoked(claims.GrantId)
+		if got := world.service.ChargePendingGrantCountForTest(); got != 2 {
+			t.Fatalf("%d queued grants while the new grant is bound, want 2", got)
+		}
+		endedCount++
+		world.closeClean(t, visitor, endedCount)
+		if got := world.service.ChargePendingGrantCountForTest(); got != 1 {
+			t.Fatalf("%d queued grants after the new grant's last binding closed, want 1", got)
+		}
+	}
+
+	if got := world.host.Redis.DeliverDelayed(); got != 1 {
+		t.Fatalf("delivered %d delayed reads, want 1", got)
+	}
+	world.awaitChargeEventPass(t, passes+1)
+	if code := second.stream.awaitReset(t); code != protocol.StreamResetCode_RST_QUOTA {
+		t.Fatalf("the remaining binding's stream was reset with %v", code)
+	}
+	testNotReset(t, blocker.stream)
+	world.closeClean(t, blocker, endedCount+2)
+}
+
 // Both workers can confirm the same mark. The delayed confirmation cannot settle the binding again.
 func TestTlsChargeRevocationSweepAndEventEndBindingOnce(t *testing.T) {
 	world := newTestChargeWorld(t, nil)
@@ -503,6 +558,64 @@ func TestTlsChargeRevocationRetriesAFailedReadWithinFiveSeconds(t *testing.T) {
 	}
 	if elapsed := world.clock.Now().Sub(start); 5*time.Second < elapsed {
 		t.Fatalf("the revocation took %v", elapsed)
+	}
+}
+
+// A pass clears a still-future retry for a grant whose last binding has ended.
+func TestTlsChargeRevocationSweepDropsAnUnboundRetry(t *testing.T) {
+	options := defaultTestChargeOptions()
+	options.configure = func(settings *tlsedgeservice.TlsEdgeSettings) {
+		settings.ChargeRetryDelay = 7 * time.Second
+	}
+	world := newTestChargeWorld(t, options)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, visitor, claims)
+	if _, err := world.host.Redis.Faults().Add(&sidecartest.FaultPlan{
+		Op:        sidecartest.FaultOpRedis,
+		KeyPrefix: sidecar.TlsChargeRevokedKey(claims.GrantId),
+		Result:    sidecartest.FailBeforeApply,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sweeps := world.service.ChargePassCountForTest().Value()
+	world.service.ChargeRevocationsResync()
+	world.awaitChargePass(t, sweeps)
+	retryAt := world.clock.Now().Add(world.settings.ChargeRetryDelay)
+	if !slices.ContainsFunc(world.clock.PendingTimers(), retryAt.Equal) {
+		t.Fatal("the failed read did not schedule a retry while the grant was bound")
+	}
+
+	world.closeClean(t, visitor, 1)
+	sweeps = world.service.ChargePassCountForTest().Value()
+	world.service.ChargeRevocationsResync()
+	world.awaitChargePass(t, sweeps)
+	if slices.ContainsFunc(world.clock.PendingTimers(), retryAt.Equal) {
+		t.Fatal("the retry remained scheduled after the grant's last binding closed")
+	}
+}
+
+// A Redis timeout after the grant's final unbind leaves no retry to arm.
+func TestTlsChargeRevocationReadFailureAfterUnbindDoesNotRetry(t *testing.T) {
+	options := defaultTestChargeOptions()
+	options.configure = func(settings *tlsedgeservice.TlsEdgeSettings) {
+		settings.ChargeRetryDelay = 7 * time.Second
+	}
+	world := newTestChargeWorld(t, options)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, visitor, claims)
+	sweeps := world.service.ChargePassCountForTest().Value()
+	world.holdChargeMarkRead(t, claims.GrantId, sidecartest.DelayNeverLands, world.service.ChargeRevocationsResync)
+	world.closeClean(t, visitor, 1)
+	world.clock.Advance(world.settings.RedisTimeout)
+	world.awaitChargePass(t, sweeps)
+	if got := world.host.Metrics.Value("urnetwork_tlsedge_charge_mark_reads_total", "failed"); got != 1 {
+		t.Fatalf("%v failed mark reads, want 1", got)
+	}
+	retryAt := world.clock.Now().Add(world.settings.ChargeRetryDelay)
+	if slices.ContainsFunc(world.clock.PendingTimers(), retryAt.Equal) {
+		t.Fatal("the read scheduled a retry for an unbound grant")
 	}
 }
 

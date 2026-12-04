@@ -29,6 +29,13 @@ func (self *TlsEdgeService) ChargeEventPassCountForTest() *sidecar.MonitorValue[
 	return self.chargeEventPassCount
 }
 
+// Grant IDs waiting for the next live pass.
+func (self *TlsEdgeService) ChargePendingGrantCountForTest() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.chargePendingGrantIds)
+}
+
 // The grants with a live binding here, and how many bindings each holds.
 func (self *TlsEdgeService) LiveBindingCountsForTest() map[sidecar.Id]int {
 	self.stateLock.Lock()
