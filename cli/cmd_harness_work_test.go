@@ -410,13 +410,14 @@ func TestUrHarnessWorkShowsChangedSteps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A wire snapshot starts with fresh step values.
+		plan.Steps = nil
 		if err := json.Unmarshal(raw, plan); err != nil {
 			t.Fatal(err)
 		}
 	}
 	setSteps(plan)
 	current := *plan
-	current.Steps = nil
 	steps[4] = json.RawMessage(`{"id":"step-4","title":"Step 04","state":"doing",
 		"items":{"known":4,"total":20,"counts":{"todo":1,"done":1,"failed":1,"blocked":1}}}`)
 	setSteps(&current)
@@ -428,7 +429,6 @@ func TestUrHarnessWorkShowsChangedSteps(t *testing.T) {
 		t.Fatalf("checklist changes: %q, want %q", diff, want)
 	}
 	doing := *plan
-	doing.Steps = nil
 	steps[4] = json.RawMessage(`{"id":"step-4","title":"Step 04","state":"doing",
 		"items":{"known":4,"total":20,"counts":{"doing":1,"done":1,"failed":1,"blocked":1}}}`)
 	setSteps(&doing)
@@ -438,7 +438,6 @@ func TestUrHarnessWorkShowsChangedSteps(t *testing.T) {
 	}
 	steps[0], steps[1] = steps[1], steps[0]
 	reordered := *plan
-	reordered.Steps = nil
 	setSteps(&reordered)
 	want = "Work reported by the agent · Review records\n  [To do] Step 01 · now row 1\n  [To do] Step 00 · now row 2"
 	if diff := urHarnessChecklist(&doing, &reordered); diff != want {
