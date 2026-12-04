@@ -66,7 +66,7 @@ type harnessRunEnd struct {
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
-		self.workChanged()
+		self.workProgressChanged()
 	}
 	self.workActivityChanged()
 	if err := self.takeWorkSlot(ctx); err != nil {

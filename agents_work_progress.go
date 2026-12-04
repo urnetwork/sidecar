@@ -48,6 +48,8 @@ type AgentWorkProgress struct {
 	Ended     *AgentWorkOutcome     `json:"ended"`
 	Source    string                `json:"source,omitempty"`
 	Updated   time.Time             `json:"updated,omitzero"`
+	// When the Harness sampled these live numbers, including the ETA.
+	SampledAt time.Time `json:"sampled_at,omitzero"`
 }
 
 // The minimum observations and the vocabulary for rounded estimates.
@@ -436,6 +438,7 @@ func (self *agentWorkActivity) endProgress(agentId Id, forRun bool, plan *agentW
 		return false
 	}
 	progress := agentWorkProgressOf(plan, 0).end(plan, state.pendingStop, at.UTC())
+	progress.SampledAt = at.UTC()
 	revision := state.reportRevision
 	if plan != nil {
 		revision = plan.Revision
@@ -450,12 +453,14 @@ func (self *agentWorkActivity) endProgress(agentId Id, forRun bool, plan *agentW
 func (self *agentWorkActivity) progress(agentId Id, forRun bool, plan *agentWorkSnapshot, at time.Time) (AgentWorkProgress, uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	measurement := self.measureWithLock(agentId, forRun, self.observeWithLock(at))
+	at = self.observeWithLock(at)
+	measurement := self.measureWithLock(agentId, forRun, at)
 	state := self.agentIdStates[agentId]
 	if state != nil && state.terminal.matches(plan) {
 		return state.terminal.progress.copy(), state.terminal.publication
 	}
 	progress := agentWorkProgressOf(plan, measurement.running)
+	progress.SampledAt = at.UTC()
 	if plan == nil || state == nil || plan.Revision != state.reportRevision {
 		return progress, 0
 	}
@@ -520,7 +525,7 @@ func (self *harnessAgent) freezeWorkProgress(stopReason string, closingAgent boo
 		plan = update.Work
 	}
 	if entry.workActivity.endProgress(self.id, self == entry, plan, stopReason, stopping, closingAgent, at) {
-		self.workChanged()
+		self.workProgressChanged()
 	}
 }
 

@@ -163,6 +163,7 @@ func ProjectAgentWorkRun(runId Id, entryAgentId Id, members []AgentWorkMember, r
 // Deduplicates a target shared by several agents using its earliest observation.
 type agentWorkAttentionSet map[agentWorkAttentionKey]AgentWorkAttention
 
+// A stable identity used to deduplicate the same outstanding action.
 type agentWorkAttentionKey struct {
 	kind AgentWorkAttentionKind
 	id   string
@@ -289,19 +290,21 @@ type agentWorkOperationState struct {
 
 // A particular wait within an invocation, with an optional human-action target.
 type agentWorkWait struct {
-	label     string
-	serial    uint64
-	attention *AgentWorkAttention
+	label        string
+	serial       uint64
+	attention    *AgentWorkAttention
+	entryAgentId Id
 }
 
 // A handle used by the exact model or tool invocation. All changes go through
 // the owning tracker and stop when the invocation finishes.
 type agentWorkOperation struct {
-	activity *agentWorkActivity
-	agentId  Id
-	clock    Clock
-	state    *agentWorkOperationState
-	changed  func()
+	activity         *agentWorkActivity
+	agentId          Id
+	clock            Clock
+	state            *agentWorkOperationState
+	changed          func()
+	attentionChanged func()
 }
 
 // Starts measuring when an invocation is actually entered, not when announced.
@@ -335,6 +338,29 @@ func (self *agentWorkOperation) notify() {
 	}
 }
 
+// Orders attention changes on the agent's own and the entry's measured views.
+func (self *agentWorkOperation) advanceAttentionWithLock(state *agentWorkActivityState, wait *agentWorkWait) bool {
+	if wait.attention == nil {
+		return false
+	}
+	changed := state.terminal == nil
+	if changed {
+		state.publication++
+	}
+	if entry := self.activity.agentIdStates[wait.entryAgentId]; entry != nil && entry != state && entry.terminal == nil {
+		entry.publication++
+		changed = true
+	}
+	return changed
+}
+
+// Refreshes the work event after a change in the waiting actions.
+func (self *agentWorkOperation) notifyAttention(changed bool) {
+	if changed && self.attentionChanged != nil {
+		self.attentionChanged()
+	}
+}
+
 // Finishes the invocation. Repeated finishes and late wait releases are harmless.
 func (self *agentWorkOperation) finish() {
 	activity := self.activity
@@ -345,15 +371,22 @@ func (self *agentWorkOperation) finish() {
 		return
 	}
 	delete(state.operations, self.state)
+	changed := false
+	for wait := range self.state.waitActions {
+		if self.advanceAttentionWithLock(state, wait) {
+			changed = true
+		}
+	}
 	if !self.state.waitOnly && len(self.state.waitActions) == 0 {
 		activity.adjustWithLock(state, activity.observeWithLock(self.clock.Now()), -1)
 	}
 	activity.stateLock.Unlock()
 	self.notify()
+	self.notifyAttention(changed)
 }
 
 // Marks a blocked invocation without hiding other in-flight work by its agent.
-func (self *agentWorkOperation) wait(label string, attention *AgentWorkAttention) func() {
+func (self *agentWorkOperation) wait(label string, attention *AgentWorkAttention, entryAgentId Id) func() {
 	activity := self.activity
 	activity.stateLock.Lock()
 	state := activity.agentIdStates[self.agentId]
@@ -373,13 +406,15 @@ func (self *agentWorkOperation) wait(label string, attention *AgentWorkAttention
 		attention = &copy
 	}
 	activity.serial++
-	wait := &agentWorkWait{label: label, attention: attention, serial: activity.serial}
+	wait := &agentWorkWait{label: label, attention: attention, serial: activity.serial, entryAgentId: entryAgentId}
 	if self.state.waitActions == nil {
 		self.state.waitActions = map[*agentWorkWait]bool{}
 	}
 	self.state.waitActions[wait] = true
+	changed := self.advanceAttentionWithLock(state, wait)
 	activity.stateLock.Unlock()
 	self.notify()
+	self.notifyAttention(changed)
 
 	return func() {
 		activity.stateLock.Lock()
@@ -389,11 +424,13 @@ func (self *agentWorkOperation) wait(label string, attention *AgentWorkAttention
 			return
 		}
 		delete(self.state.waitActions, wait)
+		changed := self.advanceAttentionWithLock(state, wait)
 		if !self.state.waitOnly && len(self.state.waitActions) == 0 {
 			activity.adjustWithLock(state, activity.observeWithLock(self.clock.Now()), 1)
 		}
 		activity.stateLock.Unlock()
 		self.notify()
+		self.notifyAttention(changed)
 	}
 }
 
@@ -470,7 +507,17 @@ func (self *harnessAgent) workEntryAgent() *harnessAgent {
 // native status writer after a state change.
 func (self *harnessAgent) beginWorkOperation(label string, waitOnly bool) *agentWorkOperation {
 	entry := self.workEntryAgent()
-	return entry.workActivity.begin(self.id, self.harness.clock, label, waitOnly, self.workActivityChanged)
+	operation := entry.workActivity.begin(self.id, self.harness.clock, label, waitOnly, self.workActivityChanged)
+	operation.attentionChanged = self.workAttentionChanged
+	return operation
+}
+
+// Makes ETA suppression visible on the agent and on its entry's shared plan.
+func (self *harnessAgent) workAttentionChanged() {
+	self.workProgressChanged()
+	if entry := self.workEntryAgent(); entry != self && !entry.isClosed() {
+		entry.workProgressChanged()
+	}
 }
 
 // The following reads would be wrong if a tool's queued announcement counted as
@@ -503,11 +550,12 @@ func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string
 		return func() {}
 	}
 	attention := &AgentWorkAttention{Kind: kind, Id: targetId}
+	entryId := native.agent.workEntryAgent().id
 	if native.operation != nil {
-		return native.operation.wait(label, attention)
+		return native.operation.wait(label, attention, entryId)
 	}
 	wait := native.agent.beginWorkOperation(label, true)
-	wait.wait(label, attention)
+	wait.wait(label, attention, entryId)
 	return wait.finish
 }
 

@@ -713,3 +713,261 @@ func TestHarnessMeasuredProgressFreezesBothHarnessCloseOrders(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessMeasuredProgressDropsDelayedTerminalAfterContinuation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	updates := make(chan *HarnessWorkUpdate, 8)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
+		&HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+			if work := event.WorkUpdate(); work != nil {
+				updates <- work
+			}
+		}})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
+	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+		`{"goal":"Review entries","steps":[{"id":"review","title":"Review entries","state":"todo"}]}`}), harnessTextCall("The step is still open."))
+	if err := agent.Prompt(ctx, "Set the plan.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	readUpdate := func() *HarnessWorkUpdate {
+		t.Helper()
+		select {
+		case work := <-updates:
+			return work
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return nil
+		}
+	}
+	readUpdate()
+	interval := world.harness.settings.WorkUpdateMinInterval
+	world.clock.Advance(interval)
+	terminal := readUpdate()
+	if terminal.Work.Progress.Ended == nil {
+		t.Fatal("the initial run did not end")
+	}
+	for range 2 {
+		<-world.router.called
+	}
+
+	selected, release, completed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	var delayed harnessWorkEvents
+	go func() {
+		defer close(completed)
+		delayed.offer(terminal, terminal.ProgressRevision, true, world.clock, interval, func(update *HarnessWorkUpdate) {
+			close(selected)
+			<-release
+			agent.emitWorkUpdate(update)
+		})
+	}()
+	select {
+	case <-selected:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	reply := harnessTextCall("The review continues.")
+	reply.release = make(chan struct{})
+	finishReply := sync.OnceFunc(func() { close(reply.release) })
+	t.Cleanup(finishReply)
+	world.router.script(reply)
+	if err := agent.Prompt(ctx, "Continue the review.", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-world.router.called:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	unblock()
+	select {
+	case <-completed:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case stale := <-updates:
+		t.Fatalf("a stale terminal was delivered through the live cursor: %+v", stale)
+	default:
+	}
+	world.clock.Advance(interval)
+	current := readUpdate()
+	if current.Revision != terminal.Revision || current.ProgressRevision <= terminal.ProgressRevision ||
+		current.Work == nil || current.Work.Progress == nil || current.Work.Progress.Ended != nil {
+		t.Fatalf("the continuation did not deliver its own live cursor: %+v", current)
+	}
+	finishReply()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHarnessMeasuredProgressContinuesClearedPlanWithoutAnotherClear(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	updates := make(chan *HarnessWorkUpdate, 8)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
+		&HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+			if work := event.WorkUpdate(); work != nil {
+				updates <- work
+			}
+		}})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[]}`},
+		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`}), harnessTextCall("No current goal."))
+	if err := agent.Prompt(ctx, "Update the plan.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	interval := world.harness.settings.WorkUpdateMinInterval
+	world.clock.Advance(interval)
+	for _, revision := range []uint64{1, 2} {
+		select {
+		case update := <-updates:
+			if update.Revision != revision || revision == 2 && (update.Work != nil || update.ProgressRevision != 0) {
+				t.Fatalf("accepted clear report was lost or changed: %+v", update)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+
+	world.router.script(harnessTextCall("I still have no goal."))
+	if err := agent.Prompt(ctx, "Continue without a plan.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(interval)
+	select {
+	case repeated := <-updates:
+		t.Fatalf("continuation published a duplicate clear: %+v", repeated)
+	default:
+	}
+}
+
+func TestHarnessMeasuredProgressPublishesEtaChangesAroundPersonWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	const askName = "ask_progress"
+	updates, questions, modelStarts := make(chan *HarnessWorkUpdate, 8), make(chan *HarnessUiRequest, 1), make(chan struct{}, 8)
+	askTool := &harnessTestTool{name: askName, execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		call, _ := HarnessCallFromContext(ctx)
+		_, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Message: "Continue?"})
+		return &HarnessToolResult{Text: "Answered.", Trust: HarnessToolTrusted}, err
+	}}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+		askName:           harnessTestSpec(askTool, false, HarnessProfileLocal),
+	}, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		if work := event.WorkUpdate(); work != nil {
+			updates <- work
+		}
+		if event.Type == HarnessEventUiRequest {
+			questions <- event.UiRequest()
+		}
+		if event.Type == HarnessEventMessageStart && event.Message() != nil && event.Message().Role() == HarnessPiRoleAssistant {
+			modelStarts <- struct{}{}
+		}
+	}})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
+	t.Cleanup(detach)
+	first := harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+		`{"goal":"Check the files","steps":[{"id":"a","title":"A","state":"todo"},{"id":"b","title":"B","state":"todo"},{"id":"c","title":"C","state":"todo"},{"id":"d","title":"D","state":"todo"}]}`})
+	report := harnessToolsCall([3]string{"progress", AgentToolWorkPlan,
+		`{"goal":"Check the files","steps":[{"id":"a","title":"A","state":"done"},{"id":"b","title":"B","state":"done"},{"id":"c","title":"C","state":"todo"},{"id":"d","title":"D","state":"todo"}]}`})
+	ask := harnessToolsCall([3]string{"question", askName, "{}"})
+	reply := harnessTextCall("Continuing.")
+	report.release, ask.release, reply.release = make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseReport := sync.OnceFunc(func() { close(report.release) })
+	releaseAsk := sync.OnceFunc(func() { close(ask.release) })
+	releaseReply := sync.OnceFunc(func() { close(reply.release) })
+	t.Cleanup(releaseReport)
+	t.Cleanup(releaseAsk)
+	t.Cleanup(releaseReply)
+	world.router.script(first, report, ask, reply)
+	if err := agent.Prompt(ctx, "Begin the check.", nil); err != nil {
+		t.Fatal(err)
+	}
+	readProgress := func() *HarnessWorkUpdate {
+		t.Helper()
+		select {
+		case work := <-updates:
+			return work
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return nil
+		}
+	}
+	waitModel := func() {
+		t.Helper()
+		select {
+		case <-modelStarts:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	waitModel()
+	waitModel()
+	if initial := readProgress(); initial.Work.Progress.TimeLeftS != nil {
+		t.Fatal("unstarted steps already had an estimate")
+	}
+	world.clock.Advance(time.Minute)
+	releaseReport()
+	waitModel()
+	working := readProgress()
+	if working.Work.Progress.TimeLeftS == nil || *working.Work.Progress.TimeLeftS != 60 || working.Work.Progress.SampledAt.IsZero() {
+		t.Fatalf("no measured estimate before the dialog: %+v", working.Work.Progress)
+	}
+	releaseAsk()
+	var question *HarnessUiRequest
+	select {
+	case question = <-questions:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if question == nil {
+		t.Fatal("missing dialog")
+	}
+
+	world.clock.Advance(30 * time.Minute)
+	waiting := readProgress()
+	if waiting.Revision != working.Revision || waiting.ProgressRevision <= working.ProgressRevision ||
+		waiting.Work.Progress.TimeLeftS != nil || !waiting.Work.Progress.SampledAt.After(working.Work.Progress.SampledAt) {
+		t.Fatalf("wait left a stale estimate or cursor: %+v", waiting.Work.Progress)
+	}
+	activity, err := world.harness.WorkActivity(agent.Id(), agent.Run().Id())
+	if err != nil || activity.NeedsYou != 1 || activity.Oldest == nil || activity.Oldest.Id != question.Id {
+		t.Fatalf("the question was not independently visible: %+v, %v", activity, err)
+	}
+
+	yes := true
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: question.Id, Confirmed: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	waitModel()
+	world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
+	resumed := readProgress()
+	if resumed.Revision != waiting.Revision || resumed.ProgressRevision <= waiting.ProgressRevision ||
+		resumed.Work.Progress.TimeLeftS == nil || *resumed.Work.Progress.TimeLeftS != 60 ||
+		!resumed.Work.Progress.SampledAt.After(waiting.Work.Progress.SampledAt) {
+		t.Fatalf("resumed estimate recharged the wait or kept its stale cursor: %+v", resumed.Work.Progress)
+	}
+	releaseReply()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
