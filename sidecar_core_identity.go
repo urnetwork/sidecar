@@ -38,9 +38,33 @@ func (self *Sidecar) reconcileOpen() {
 		self.leaveForUnenrolled("")
 		return
 	}
+	foreground := self.foregroundOf()
+	runGeneration := true
+	if foreground != nil {
+		running := self.runningGeneration()
+		if running == nil || running.generation <= endedGeneration {
+			runGeneration = foreground.allowsItem()
+			if !runGeneration && running != nil {
+				self.stopGeneration()
+			}
+		} else {
+			var stop bool
+			runGeneration, stop = foreground.pauseGeneration()
+			if !runGeneration {
+				if !stop {
+					return
+				}
+				self.stopGeneration()
+				if self.lifecycleState() == SidecarStateOnline {
+					self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: running.generation})
+				}
+				foreground.generationStopped()
+			}
+		}
+	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	restored := self.instance.networkRestored(networkId)
-	if self.runningGeneration() == nil && self.enrollLock.TryLock() {
+	if runGeneration && self.runningGeneration() == nil && self.enrollLock.TryLock() {
 		bound, err := self.resumeBinding(self.ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
 		self.enrollLock.Unlock()
 		if bound != nil {
@@ -107,6 +131,9 @@ func (self *Sidecar) reconcileOpen() {
 		self.stopGeneration()
 		return
 	}
+	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
+		return
+	}
 	if running := self.runningGeneration(); running != nil && running.generation == identity.Generation {
 		if running.leg != nil {
 			running.leg.reconcileComponents()
@@ -159,6 +186,9 @@ func (self *Sidecar) reconcileOpen() {
 		}
 	}
 	self.stopGeneration()
+	if foreground != nil && !foreground.allowsItem() {
+		return
+	}
 	self.startGeneration(&sidecarGenerationArgs{
 		identity:            identity.clone(),
 		networkId:           *networkId,

@@ -22,6 +22,20 @@ import (
 // A Sidecar closed, or closing: nothing more starts.
 var ErrSidecarClosed = errors.New("sidecar closed")
 
+// An app's admission fence. An admitted item can finish without the app admitting its successor.
+type sidecarWorkBoundary interface {
+	allowsItem() bool
+	beginItem() (release func(), allowed bool)
+	close()
+}
+
+// The host's optional work admission fence.
+func (self *Sidecar) workBoundaryOf() sidecarWorkBoundary {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.workBoundary
+}
+
 // Starts the run loop on what the leg's NewSidecar built, until ctx ends or cancel. networkId is the host store's, nil
 // before enrollment. The compute components construct first, after the host's components and before the loop, so the
 // loop's end cannot race them (compute_sidecar.go; none on the legs without compute).
@@ -52,6 +66,9 @@ func (self *Sidecar) wake() {
 func (self *Sidecar) run() {
 	defer close(self.done)
 	defer func() {
+		if boundary := self.workBoundaryOf(); boundary != nil {
+			boundary.close()
+		}
 		self.stopGeneration()
 		self.memberReplicaLock.Lock()
 		replica := self.memberReplica
@@ -80,7 +97,9 @@ func (self *Sidecar) run() {
 		case <-wakeChanged:
 		case <-instanceChanged:
 		case <-hostStoreScan:
-			self.alarmHostCredentialStores()
+			if boundary := self.workBoundaryOf(); boundary == nil || boundary.allowsItem() {
+				self.alarmHostCredentialStores()
+			}
 			hostStoreScan = self.clock.After(self.settings.ProtocolSettings.SyncRefetchInterval)
 		}
 	}
@@ -224,8 +243,9 @@ func (self *Sidecar) Unlock(passphrase []byte) error {
 // The state, its reason, the bound client generation, and §6.4's witnessed_at and open UNVERIFIED pins, for `ur
 // status` and §18.5's GetState.
 //
-// Offline and Online are a client generation's own states, so beside them the generation is the one in that state:
-// a pairing or a re-enrollment binds generation n+1 while n's client is up, and Status names n+1 only once the run
+// Offline and Online name their client generation. A paused app with a bound client stays Offline while its
+// generation is stopped, and its separate foreground admission read reports the pause. A pairing or a
+// re-enrollment binds generation n+1 while n's client is up, and Status names n+1 only once the run
 // loop has ended n, installed n+1's token and proof signer, and moved to it, Offline (§18.5's State block;
 // startGeneration). So whoever acts on a status at a generation finds that generation's token in the api client.
 // Short of a client, in Locked, Unenrolled and Revoked, the generation is the
