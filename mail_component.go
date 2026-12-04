@@ -318,8 +318,16 @@ func (self *MailClient) seams() *mailComponentSeams {
 // generation asks the clock for nothing.
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
+	var beforeWork sidecarWorkWait
+	if self.sidecar != nil {
+		beforeWork = self.sidecar.awaitWorkItem
+	}
 	// select takes any of its ready cases at random: a change or a timer taken as the generation ended reads as the end
 	for run.ctx.Err() == nil {
+		release, err := beforeWork.begin(run.ctx)
+		if err != nil {
+			return
+		}
 		changed := func() chan struct{} {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -329,6 +337,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
 		}
+		release()
 		if run.ctx.Err() != nil {
 			// a generation that ended as the pass ran asks the clock for nothing
 			return

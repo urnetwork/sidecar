@@ -384,6 +384,67 @@ func TestSidecarForegroundKeepsPendingAclWork(t *testing.T) {
 	})
 }
 
+// A generation may stay alive to finish an admitted item. Mail's next timer pass still has to wait for admission.
+func TestSidecarForegroundDoesNotStartMailWhileDraining(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		component := newTestComponent("foreground-mail-test")
+		local, _, platform, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true}, component)
+		first := platform.awaitOpened(t, 1)
+		env := component.awaitAttached(t, 1)
+		local.sidecarApi.setTransport(evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}))
+		settings := DefaultMailSettings()
+		settings.UnboundCheckInterval = 7*time.Second + 123*time.Millisecond
+		if _, err := local.MailWith(settings); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := local.StartMail(); err != nil {
+			t.Fatal(err)
+		}
+		countMailTimers := func() int {
+			count := 0
+			for {
+				select {
+				case timeout := <-clock.armed:
+					if timeout == settings.UnboundCheckInterval {
+						count++
+					}
+				default:
+					return count
+				}
+			}
+		}
+		synctest.Wait()
+		if countMailTimers() < 2 {
+			t.Fatal("Mail did not park after its first binding change")
+		}
+		entered, finish := make(chan struct{}), make(chan struct{})
+		defer close(finish)
+		if !env.Enqueue(1, func(ctx context.Context) {
+			close(entered)
+			select {
+			case <-finish:
+			case <-ctx.Done():
+			}
+		}) {
+			t.Fatal("the control item did not queue")
+		}
+		testAwait(t, entered, "the control item to start")
+		local.SetForeground(false)
+		clock.Advance(settings.UnboundCheckInterval)
+		synctest.Wait()
+		if env.Ctx.Err() != nil || countMailTimers() != 0 {
+			t.Fatal("a paused generation ended the control item or started another Mail pass")
+		}
+		select {
+		case <-first.closed:
+			t.Fatal("the generation stopped with a control item still admitted")
+		default:
+		}
+	})
+}
+
 // A picker beginning in grace keeps the live client through the grace deadline and ends early on return.
 func TestSidecarForegroundPickerWithinGrace(t *testing.T) {
 	policy := SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second}
