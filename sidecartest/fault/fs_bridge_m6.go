@@ -66,7 +66,7 @@ type Fs38ShareSettings struct {
 
 func DefaultFs38ShareSettings() *Fs38ShareSettings {
 	return &Fs38ShareSettings{
-		WaitTimeout: 8 * time.Second,
+		WaitTimeout: sidecartest.Scaled(8 * time.Second),
 	}
 }
 

@@ -57,7 +57,7 @@ func testDirectoryReaderRun(t *testing.T, world *testRecordWorld, device *testRe
 			SidecarId:  device.sidecarId.Bytes(),
 			AgentId:    sidecar.NewId().Bytes(),
 			AgentLabel: "builder",
-			Harness:    "claude-code",
+			Harness:    "claude",
 		},
 		What:  &protocol.AnnounceWhat{Title: "Fix the deploy", RunId: sidecar.NewId().Bytes()},
 		Where: &protocol.AnnounceWhere{Project: "git.example/team/billing", Branch: "fix/deploy"},

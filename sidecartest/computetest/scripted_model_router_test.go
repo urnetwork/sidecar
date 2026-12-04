@@ -283,8 +283,10 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 		if request.RunId == nil || *request.RunId != agent.Run().Id() || request.AgentId == nil || *request.AgentId != agent.Id() {
 			t.Fatalf("call %d names another run or agent", i+1)
 		}
+		// the run's cache salt is the first line, then the skill
 		system := request.Messages[0]
-		if system.Role != sidecar.InferRoleSystem || !strings.HasPrefix(system.Text(), skill.text) || !strings.Contains(system.Text(), "Answer briefly.") {
+		saltLine, text := sidecar.InferCacheSaltCut(system.Text())
+		if system.Role != sidecar.InferRoleSystem || saltLine == "" || !strings.HasPrefix(text, skill.text) || !strings.Contains(text, "Answer briefly.") {
 			t.Fatalf("call %d's system text: %q", i+1, system.Text())
 		}
 		if len(request.Tools) != 1 || request.Tools[0].Name != "lookup" {

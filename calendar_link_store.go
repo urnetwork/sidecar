@@ -6,9 +6,9 @@
 // and other members' enclaves see one more secret repo id and nothing of the link.
 //
 //   - List: the member's consented devices find their links by reading link.json in each of the member's own secret
-//     repos in the verified state, where one stands (the same kind holds the ACME key, the cache secret and
-//     connections), at most LinkRepoScanMaxCount repos in id order. Desktops' daemons, phones' apps and the member's
-//     agents' enclaves read them alike (CO-43); a tagged sidecar or another member's device reads none.
+//     repos in the verified state, where one stands (the same kind holds the ACME key and connections), at most
+//     LinkRepoScanMaxCount repos in id order. Desktops' daemons, phones' apps and the member's agents' enclaves read them
+//     alike (CO-43); a tagged sidecar or another member's device reads none.
 //   - Save: a person, on their own device that is not read_only, by a command confirmed on /dev/tty or in the app's UI
 //     (Confirmed). A new label makes a new repo and a new salt; a member keeps at most MemberLinkMaxCount links, so a
 //     ninth is refused. A label that stands is replaced in place: its repo id and salt kept, its secret sealed anew,

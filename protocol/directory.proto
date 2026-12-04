@@ -60,7 +60,8 @@ message AnnounceWho {                       // attested: readers check every id 
                                             // readers display their own config's
   bytes agent_id = 4;                       // runs
   string agent_label = 5;                   // runs: [a-z0-9-]{1,64}, the daemon's normalization of §5.5's label
-  string harness = 6;                       // runs: claude-code, codex, cursor, or none (a person's task)
+  string harness = 6;                       // runs: claude, codex, grok, or none (a person's task)
+                                            // harness gains agy, gemini and copilot as each ships (owner decision 819)
   string model = 7;                         // runs: an identifier <= 64 B, or empty
   repeated bytes tag_ids = 8;               // workers: keyed tag ids (§7.9)
 }

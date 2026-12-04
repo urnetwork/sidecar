@@ -57,9 +57,8 @@
 //	  before dialing; the stores, Redis, gkm and evs take it), with nothing local, durable or seen by another reader
 //	  first: attest_policy_fetch.go run, compute_client.go run (both selects), config_client.go run,
 //	  evs_component.go's mapper (TickMapper's first I/O is the head's read), mail_config.go run (Sync's fresh read,
-//	  after which the loop returns), infer_cache_secret.go enclaveWait (before its read the poll drops only the sync
-//	  it holds in memory, which costs the next call a read and changes no answer), smtp_prover_host.go Run (the
-//	  prover's PrepareKeys refuses it first), disclosure_ack.go Await (its read of the member's harness config takes
+//	  after which the loop returns), smtp_prover_host.go Run (the prover's PrepareKeys refuses it first),
+//	  disclosure_ack.go Await (its read of the member's harness config takes
 //	  it, what that read can answer is the key's own value, and the vault watch it adds goes as it returns),
 //	  listeners_discover.go's poller (each platform's Dump checks it before reading a table, so a dump past the end
 //	  hands OnDump nothing and counts a failed dump on the ended poller), dns_hint.go runHints, dns_label_refresh.go

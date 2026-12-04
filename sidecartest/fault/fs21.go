@@ -121,12 +121,12 @@ func DefaultFs21Settings() *Fs21Settings {
 	return &Fs21Settings{
 		Protocol:          sidecar.DefaultSidecarProtocolSettings(),
 		BudgetByteCount:   64 * 1024 * 1024,
-		WaitTimeout:       8 * time.Second,
+		WaitTimeout:       sidecartest.Scaled(8 * time.Second),
 		DataType:          protocol.MessageType(0x8021),
 		StreamTarget:      "fs21:echo",
 		PacketFrom:        netip.MustParseAddrPort("10.217.0.2:40021"),
 		PacketTo:          netip.MustParseAddrPort("192.168.77.20:80"),
-		PacketSendTimeout: 4 * time.Second,
+		PacketSendTimeout: sidecartest.Scaled(4 * time.Second),
 	}
 }
 

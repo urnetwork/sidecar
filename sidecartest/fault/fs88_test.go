@@ -122,11 +122,11 @@ func Fs88TaintAndPrivacy(net *Net) *Schedule {
 					Project: "example.org/team/app", Branch: "main",
 				},
 				{
-					RunId: taintedRun, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "app", AgentLabel: "reviewer", Harness: "claude-code",
+					RunId: taintedRun, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "app", AgentLabel: "reviewer", Harness: "claude",
 					Title: "review the loader " + fs88TitleCanary, Project: "example.org/team/app", Branch: "review",
 				},
 				{
-					RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsOff, ProjectKey: "quiet", AgentLabel: "quiet", Harness: "cursor",
+					RunId: sidecar.NewId(), Claims: sidecar.DirectoryRunClaimsOff, ProjectKey: "quiet", AgentLabel: "quiet", Harness: "grok",
 					Title: "announce nothing", Project: "example.org/team/quiet", Branch: "main",
 				},
 				{

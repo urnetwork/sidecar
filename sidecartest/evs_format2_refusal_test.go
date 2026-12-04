@@ -706,7 +706,7 @@ func (self *format2World) requireSameObjects(what string, before map[string][]by
 // Waits for every step 8 an engine started.
 func (self *format2World) awaitStepEights(engine *evsservice.EvsEngine) {
 	self.t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(Scaled(10 * time.Second))
 	for {
 		started, finished, changed := engine.StepEights()
 		if started == finished {
