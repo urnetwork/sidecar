@@ -309,6 +309,12 @@ func (self *gkmGroupManager) ownStagedWinner(state GkmAuthView, winner []byte, s
 // generation 1. Returns once every one stands at gkm, this call's or an earlier try's.
 func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthView, groupId Id, key *EvsRepoKey, targets []*gkmDeliveryTarget) error {
 	client := self.client
+	// Resuming with a held key can reach staging without a new Form or Rotate check.
+	if configRowEnclave(state.SidecarRow(client.args.SidecarId)) && slices.ContainsFunc(targets, func(target *gkmDeliveryTarget) bool {
+		return target.kind != gkmDeliveryTargetRecovery
+	}) {
+		return fmt.Errorf("%w: an agents' enclave cannot sign a staged wrap", ErrGkmNotWriter)
+	}
 	wrapItems := []*gkmStagedItem{}
 	recoveryItems := []*gkmStagedItem{}
 	yield := client.newYield()

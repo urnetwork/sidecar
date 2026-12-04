@@ -8,8 +8,9 @@
 //	GkmSidecarStandingAt  the identity key the log admits, revoked, parked, read_only, enclave, member device,
 //	                      its member, recovery-admitted (§10.8), and the live Delegation that admitted it
 //	GkmLateHolders        §10.6's late wraps row: the sidecars that may sign a LATE delivery of the repo's key at a
-//	                      time (§10.9's late row: standing, not read_only, reading the repo as a holder or under a
-//	                      holding Delegation), the recipient's member's devices first, then by identity bytes
+//	                      time (§10.9's late row: standing, free of read_only and enclave capabilities, reading the
+//	                      repo as a holder or under a holding Delegation), the recipient's member's devices first,
+//	                      then by identity bytes
 //
 // A Suspend is ACL's fold, not a row's field, so the standing carries none: gkmservice reads it from the state's acl
 // part.
@@ -105,10 +106,10 @@ func gkmRowAnswersTo(view GkmAuthView, row *bridge.SidecarRow) (Id, bool) {
 
 // §10.6's late wraps row: who a late delivery's ask is widened to. recipient is the ask's, as its wrap path writes it,
 // s:<sidecar_id> or d:<delegation_id> in hex. The answer is every sidecar reading the repo at the view's state and
-// the time given that may sign a LATE delivery there (§10.9's late row), so standing and not read_only, the recipient
-// left out: first the member devices of the member the recipient answers to, a sidecar's own member, an agent's
-// sponsor, or a Delegation's signer's, then the rest, each part member devices before agents and then by id, the
-// order of their §10.5 identities. ErrGkmNoRepo for a repo the state does not hold, ErrGkmMalformed for a recipient
+// the time given that may sign a LATE delivery there (§10.9's late row): standing, without read_only or enclave
+// capabilities, and excluding the recipient. First are the member devices of the member the recipient answers to,
+// whether its own member, an agent's sponsor, or a Delegation's signer. The rest follow, each part with member
+// devices before agents and then by id, the order of their §10.5 identities. ErrGkmNoRepo for a repo the state does not hold, ErrGkmMalformed for a recipient
 // that names nothing.
 func GkmLateHolders(view GkmAuthView, repoId Id, recipient string, at time.Time) ([]Id, error) {
 	if view == nil || view.Repo(repoId) == nil {
@@ -152,7 +153,7 @@ func GkmLateHolders(view GkmAuthView, repoId Id, recipient string, at time.Time)
 			continue
 		}
 		row := view.SidecarRow(readerId)
-		if !gkmRowStanding(row) || gkmRowReadOnly(row) {
+		if !gkmRowStanding(row) || gkmRowReadOnly(row) || configRowEnclave(row) {
 			continue
 		}
 		holder := lateHolder{sidecarId: readerId, memberDevice: gkmRowMemberDevice(row)}

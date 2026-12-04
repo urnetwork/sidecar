@@ -1,7 +1,10 @@
+//go:build !sidecar_http && !ios_extension
+
 package sidecar_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -74,4 +77,58 @@ func TestGkmEnclaveRotationAndDeliverySignaturesRefused(t *testing.T) {
 	world.expectDelivery("late wrap signed by an enclave", state, enclaveLate, ordinaryRotation, sidecar.GkmRefusalDelivery)
 	ordinaryLate := world.delivery(state, writer, ordinaryRotation, enclave, sidecar.GkmDeliveryLate, state.Pin(), world.now)
 	world.expectDelivery("late wrap to an enclave reader", state, ordinaryLate, ordinaryRotation, sidecar.GkmRefusalNone)
+
+	lateSigners, err := sidecar.GkmLateHolders(state, world.repoId, "s:"+sidecar.EvsKeyId(world.c.id), world.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(lateSigners, enclave.id) || !slices.Contains(lateSigners, writer.id) {
+		t.Fatalf("late wrap signer candidates: %v", lateSigners)
+	}
+}
+
+func TestGkmEnclaveCannotStageWrapsForHeldFirstGeneration(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	enclave := world.admitEnclaveSigner()
+	world.grant(false, enclave)
+	state := world.stateFor()
+
+	for _, attempt := range []struct {
+		device  *gkmWorldDevice
+		refused bool
+	}{
+		{device: enclave, refused: true},
+		{device: world.a},
+	} {
+		t.Run(attempt.device.label, func(t *testing.T) {
+			flow := world.hold(attempt.device, world.gen1)
+			wrapSignatures := 0
+			client, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+				SidecarId: flow.id,
+				Api:       flow.api,
+				Secrets:   flow.secrets,
+				Clock:     world.clock,
+				Sign: func(purpose string, kind bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
+					if kind == bridge.SignedType_SIGNED_READER_WRAP || kind == bridge.SignedType_SIGNED_DELEGATION_WRAP {
+						wrapSignatures++
+					}
+					return flow.signer.Sign(purpose, kind, body, agentId)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.AuthAdvanced(state)
+			uploads := world.store.callCount("UploadWraps")
+			key, err := client.CreateGroup(world.ctx, world.createArgs())
+			sent := world.store.callCount("UploadWraps") - uploads
+			if attempt.refused {
+				if !errors.Is(err, sidecar.ErrGkmNotWriter) || wrapSignatures != 0 || sent != 0 {
+					t.Fatalf("resumed create by enclave: %v, %d wrap signatures, %d uploads", err, wrapSignatures, sent)
+				}
+			} else if err != nil || key == nil || wrapSignatures == 0 || sent == 0 {
+				t.Fatalf("resumed create by ordinary signer: %v, %d wrap signatures, %d uploads", err, wrapSignatures, sent)
+			}
+		})
+	}
 }
