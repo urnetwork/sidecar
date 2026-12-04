@@ -904,8 +904,10 @@ barrier record.reserve.after record_ledger.go
 barrier record.reserve.before record_ledger.go
 barrier record.retention.base.before record_retention.go
 barrier record.retention.erase.before record_retention.go
+barrier record.sync.before record_reader.go
 barrier record.taint.after record_run.go
 barrier record.taint.before record_run.go
+barrier record.view.wait record_reader.go
 barrier restore.aside.after mcp/restore_apply.go
 barrier restore.aside.before mcp/restore_apply.go
 barrier restore.back.after mcp/restore_apply.go
@@ -1104,6 +1106,8 @@ barrier tls.device_key_put.after tls_key.go
 barrier tls.device_key_put.before tls_key.go
 barrier tls.front_audience.after tls_audience.go
 barrier tls.front_audience.before tls_audience.go
+barrier tls.front_charge_bind.after tls_charge_bind.go
+barrier tls.front_charge_bind.before tls_charge_bind.go
 barrier tls.front_device.after tls_members_device.go
 barrier tls.front_device.before tls_members_device.go
 barrier tls.front_target.after tls_front.go

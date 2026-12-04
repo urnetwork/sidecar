@@ -21,8 +21,9 @@
 //
 // A members session's sub is its user, the ID token's ur_user_id, which the issuer names since tls-signin-issuer; a
 // session that holds none, a v1 cookie's or one an older issuer signed in, names its member instead until it ends, and
-// network_name is left out where the session holds none. The token's charge is visitor only once
-// tls-signin-front-charge has bound the connection (owner decision 812); until then it is none.
+// network_name is left out where the session holds none. The token's charge is visitor on a connection the session's
+// charge grant bound at tlsedge (tls_charge_bind.go; owner decision 812), and none on any other: an unbound connection,
+// an endpoint whose visitors do not pay, or a session with no grant.
 //
 // Nothing here logs a token, a claim or a key (I-7, I-13). Safe for concurrent use.
 

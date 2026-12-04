@@ -710,7 +710,33 @@ type tlsFrontFixture struct {
 	// runs first in each CustomCertificates call the front makes, when set before the front starts: runUpdates makes
 	// one in each look, after it has read the clock and before it arms its timer
 	onCustomCertificates func()
-	front                *TlsFront
+	// the tlsedge client that opened each stream, which the stream's conn calls (SocketConn.CallEdge), set before the
+	// streams it serves open; nil leaves each stream no edge's, so every call is refused (tls_charge_bind_test.go)
+	edge  func(ctx context.Context, messageType protocol.MessageType, body []byte, timeout time.Duration) ([]byte, error)
+	front *TlsFront
+
+	stateLock sync.Mutex
+	// each stream's TlsEdgeOpen connection_id, in the order the streams opened
+	connectionIds [][]byte
+}
+
+// A listener's stream an edge opened, its edge a test's: CallEdge reaches call, as a real one reaches the edge's client
+// on the dispatcher of its generation (socketListenerStream.callEdge).
+type tlsFrontTestEdgeStream struct {
+	socketStream
+	call func(ctx context.Context, messageType protocol.MessageType, body []byte, timeout time.Duration) ([]byte, error)
+}
+
+// See socketEdgeCaller.
+func (self *tlsFrontTestEdgeStream) callEdge(ctx context.Context, messageType protocol.MessageType, body []byte, timeout time.Duration) ([]byte, error) {
+	return self.call(ctx, messageType, body, timeout)
+}
+
+// The connection_id of each stream opened so far, in order.
+func (self *tlsFrontFixture) openedConnectionIds() [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.connectionIds)
 }
 
 // The fixture's custom source as the front reads it. runUpdates begins each look with CustomChanged and only then
@@ -862,8 +888,17 @@ func (self *tlsFrontFixture) openStream(mutate func(ticket *protocol.SocketTicke
 			self.t.Fatal(err)
 		}
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.connectionIds = append(self.connectionIds, slices.Clone(open.GetConnectionId()))
+	}()
 	listenerEnd, visitorEnd := newSocketStreamPipe(256 * 1024)
-	self.listener.conns <- newSocketConn(listenerEnd, &SocketAddr{}, &SocketAddr{}, ticket, metadata)
+	var listenerStream socketStream = listenerEnd
+	if self.edge != nil {
+		listenerStream = &tlsFrontTestEdgeStream{socketStream: listenerEnd, call: self.edge}
+	}
+	self.listener.conns <- newSocketConn(listenerStream, &SocketAddr{}, &SocketAddr{}, ticket, metadata)
 	return newSocketConn(visitorEnd, &SocketAddr{}, &SocketAddr{}, nil, nil)
 }
 

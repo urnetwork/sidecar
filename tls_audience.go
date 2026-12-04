@@ -354,6 +354,9 @@ type tlsAudiencePass struct {
 	route AclTlsRouteMode
 	// the counted session the request passed with, nil for none: never on a public route
 	session *tlsSession
+	// the session bound the connection at tlsedge, so its network pays for the connection's bytes: the token's charge
+	// visitor (tls_charge_bind.go; owner decision 812)
+	charged bool
 	// the TlsVisitorToken the proxy hands the service for the session, "" for none (tls_http.go)
 	token string
 }
@@ -372,6 +375,7 @@ func (self *tlsAudiencePass) visitor() *TlsVisitor {
 		ClientId:    session.clientId,
 		Audience:    self.audience,
 		Route:       self.route,
+		Charged:     self.charged,
 	}
 }
 
@@ -403,6 +407,9 @@ type TlsVisitor struct {
 	Audience protocol.AclAudience
 	// The route's mode the request passed under, required or optional.
 	Route AclTlsRouteMode
+	// The visitor's network pays for the connection's bytes, which the visitor's session bound at tlsedge: the
+	// token's charge visitor (owner decision 812). False for the token's none.
+	Charged bool
 }
 
 // The signed-in visitor ctx's request passed the front with, nil for none: a public route's, an optional route's
