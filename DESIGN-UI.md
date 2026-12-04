@@ -322,7 +322,7 @@ Every program shows two things wherever the Harness shows it: how far along it i
 **Where they show.** On every row of the program list (T13); at the top of a program's page, on each node of its graph and on each of its runs (T14); in its plan (T25) and a step's items (T27); under the bot's session pill and as a card in the run (T1, T26); on an agent's card (T8); as a dot on each harness (T2); in the agents' feed, for a new goal, a goal done and a step failed or blocked (T5); in the desktop menu's Programs (D4); and in `ur program`. Not on the lock screen (Q-UI-98).
 
 ```text
-$ ur program list
+$ ur program ls
 ● Working  Weekly report     [######----]  12 of 20 · 1 failed · about 10 min left   dana-laptop
 ○ Waiting  Support mail      [//////////]  5 open · 31 done in 24 h                  enclave:ops   needs you (1)
 · Idle     Rate limiter fix  [##########]  Done                                      this device
@@ -631,7 +631,7 @@ Proposed here, for the owner to confirm:
 | DESIGN-COMPUTE.md §20.6 | The Harness reminds an agent that has worked five turns without a plan, at most twice in a run, beside its summary reminders, in guided mode only (DESIGN-COMPUTE.md Q-HARN-33) | Q-UI-101 |
 | DESIGN-COMPUTE.md §7.6 | A new event, `work_update`: the agent, run and program, and the plan with its totals and time-left guess | Q-UI-88, Q-UI-94 |
 | DESIGN-COMPUTE.md §20.6, and `agents_status.go` with its tests | The status file gains `work`: the agent's plan with its totals, each item list as its counts and up to 20 failed or blocked items, at most 32 KiB, written at the status's own writes | Q-UI-94, Q-UI-106 |
-| DESIGN-COMPUTE.md §15.3 and §29.6 | The program list's rows and page show both indicators. `Programs()` gains each program's status object and `Subscribe`. `ur program list` and `show` print them, and `show --items` a step's items | Q-UI-84, Q-UI-97 |
+| DESIGN-COMPUTE.md §15.3 and §29.6 | The program list's rows and page show both indicators. `Programs()` gains each program's status object and `Subscribe`. `ur program ls` and a new `ur program show` print them, and `show --items` a step's items | Q-UI-84, Q-UI-97 |
 | DESIGN-COMPUTE.md §7.11 | `ur harness` prints the plan as a checklist each time it changes, and the bar in its status line | Q-UI-97 |
 | The desktop apps | The menu's Programs submenu (D4), from the sdk's `NetworkMenuViewController`, which reads `Programs()` while the menu is open | Q-UI-97 |
 | The apps and localizations | The busy words (Working, Waiting, Idle, Offline, Needs you), the bar's words with "about N min left", "Tell me when it finishes", the items view's filters and D4's strings, in all 30 locales | Q-UI-88, Q-UI-97, Q-UI-104 |
