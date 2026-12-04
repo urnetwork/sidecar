@@ -34,8 +34,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"strconv"
 	"strings"
 	"time"
 
@@ -220,12 +218,6 @@ type AclPublishGrant struct {
 	ExpiresMs int64
 }
 
-// The name §13.9's system publish serves, and the receiver's listen grant that stands in for its grants.
-const (
-	aclSystemPublishName   = "tls/443/mta-sts"
-	aclSystemPublishListen = "smtp/25/mx"
-)
-
 // The subject's publish grant for the host its tls/<port>/<host> socket names at now, appMode the mode the listener
 // registers (§8.10, §13.9), nil with the refusal for none. The grant is the rules allowing publish that take the host
 // and bind the socket for listen, or where none does, those that take the host and bind no socket, the listen then
@@ -242,22 +234,6 @@ func (self *AclState) PublishGrant(subject AclSubject, socketName string, appMod
 		return nil, decision
 	}
 	return grant, decision
-}
-
-// An audience with unspecified read as members (§8.4's default).
-func aclPublishAudience(audience protocol.AclAudience) protocol.AclAudience {
-	if audience == protocol.AclAudience_ACL_AUDIENCE_UNSPECIFIED {
-		return protocol.AclAudience_ACL_AUDIENCE_MEMBERS
-	}
-	return audience
-}
-
-// An app mode with unspecified read as http (§8.4's default).
-func aclPublishAppMode(appMode protocol.AclAppMode) protocol.AclAppMode {
-	if appMode == protocol.AclAppMode_ACL_APP_MODE_UNSPECIFIED {
-		return protocol.AclAppMode_ACL_APP_MODE_HTTP
-	}
-	return appMode
 }
 
 // PublishGrant's decision, filling grant when it is not nil; with grant nil it allocates nothing.
@@ -372,55 +348,6 @@ func (self *AclState) edgeFindDecision(socketName string, memberId Id, nowMs int
 	return aclDeny(AclReasonNoGrant)
 }
 
-// The host of a tls/<port>/<host> name, the host one segment and the port a number below 65536, or false for any
-// other name, which no publish grant takes.
-func aclPublishSocketHost(socketName string) (string, bool) {
-	namespace, rest, ok := strings.Cut(socketName, "/")
-	portText, host, ok2 := strings.Cut(rest, "/")
-	if !ok || !ok2 || namespace != "tls" || portText == "" || host == "" || strings.Contains(host, "/") {
-		return "", false
-	}
-	if _, err := strconv.ParseUint(portText, 10, 16); err != nil {
-		return "", false
-	}
-	return host, true
-}
-
-// The classes the agreement rule sorts a rule allowing publish into, for one tls/ name.
-const (
-	// takes neither: it does not take the host, or it binds sockets and not this one for listen
-	aclPublishClassNone = iota
-	// takes the host and binds the name for listen
-	aclPublishClassBound
-	// takes the host and binds no socket at all, so listen must come from a rule of its own
-	aclPublishClassHostOnly
-)
-
-// The class a rule allowing publish falls in for a tls/ name and its host (§8.6, §13.9). Without patterns this is how
-// a gate reads a registration, where a glob is no host. With patterns the host may be a glob, as PublishedNames lists
-// a document's names, and a rule takes it only where it takes every host the glob names (acl_published_names.go): for
-// a host with no glob the two read alike.
-func aclPublishClass(rule *aclRule, socketName string, host string, patterns bool) int {
-	coversHost, coversName, bindsSocket := false, false, false
-	for _, pattern := range rule.publicNames {
-		if strings.Contains(pattern, "/") {
-			bindsSocket = true
-			coversName = coversName || aclPublicSocketTakes(pattern, socketName, patterns)
-		} else {
-			coversHost = coversHost || aclDnsHostTakes(pattern, host, patterns)
-		}
-	}
-	switch {
-	case !coversHost:
-		return aclPublishClassNone
-	case coversName && rule.allows(protocol.AclAction_ACL_ACTION_LISTEN):
-		return aclPublishClassBound
-	case !bindsSocket:
-		return aclPublishClassHostOnly
-	}
-	return aclPublishClassNone
-}
-
 // Whether two rules allowing publish agree on what the listener's front enforces: audience, mode, pin, open routes and
 // visitors-pay mode, each with §8.4's and §13.7's default read for unspecified (owner decisions 811, 812).
 func aclPublishRulesAgree(a *aclRule, b *aclRule) bool {
@@ -516,60 +443,4 @@ func (self *AclState) publishClassRules(resolved *aclResolved, socketName string
 		}
 		return false
 	})
-}
-
-// The first rule in force giving the resolved subject listen on a tls/ or smtp/ name in clear, MayListen's match, with
-// the name's host a glob only with patterns.
-func (self *AclState) publicNameListenRule(resolved *aclResolved, name string, nowMs int64, patterns bool) *aclRule {
-	return self.findResourceRule(resolved, nowMs, protocol.AclAction_ACL_ACTION_LISTEN, func(rule *aclRule) bool {
-		for _, pattern := range rule.publicNames {
-			if strings.Contains(pattern, "/") && aclPublicSocketTakes(pattern, name, patterns) {
-				return true
-			}
-		}
-		return false
-	})
-}
-
-// What a publish grant gives the listener's front to enforce, as its first rule gives it.
-type aclPublishShape struct {
-	// unspecified read as members
-	audience protocol.AclAudience
-	// unspecified read as http
-	appMode protocol.AclAppMode
-	// a raw link's 32 bytes, else nil
-	pin        []byte
-	openRoutes bool
-	// unspecified read as off
-	visitorPays protocol.AclVisitorPays
-}
-
-// A grant's audience, mode, pin, open routes and visitors-pay mode as its first rule gives them, unspecified read as
-// §8.4's and §13.7's defaults, and whether any registration could take it: an audience and a visitors-pay mode this
-// build names, raw only under public or link and a raw link only with its 32-byte pin (§13.9), and visitors pay and
-// open routes only on http under an audience that signs visitors in (§13.7; owner decisions 811, 812). An audience or
-// mode a newer build adds is no grant here, the closed direction, as a reader that predates it reads it.
-func aclPublishGrantFields(first *aclRule) (shape aclPublishShape, valid bool) {
-	row := first.row
-	shape = aclPublishShape{
-		audience:    aclPublishAudience(row.GetAudience()),
-		appMode:     aclPublishAppMode(row.GetAppMode()),
-		pin:         row.GetLinkSpkiSha256(),
-		openRoutes:  row.GetOpenRoutes(),
-		visitorPays: aclPublishVisitorPays(row.GetVisitorPays()),
-	}
-	if _, known := protocol.AclAudience_name[int32(shape.audience)]; !known {
-		return shape, false
-	}
-	if shape.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW {
-		switch {
-		case shape.audience != protocol.AclAudience_ACL_AUDIENCE_PUBLIC && shape.audience != protocol.AclAudience_ACL_AUDIENCE_LINK:
-			return shape, false
-		case shape.audience == protocol.AclAudience_ACL_AUDIENCE_LINK && len(shape.pin) != sha256.Size:
-			return shape, false
-		}
-	}
-	valid = aclPublishVisitorPaysFits(shape.audience, shape.appMode, shape.visitorPays) &&
-		aclPublishOpenRoutesFits(shape.audience, shape.appMode, shape.openRoutes)
-	return shape, valid
 }
