@@ -162,11 +162,16 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		if _, err := self.journalMessage(ctx, message, untrusted, sender); err != nil {
 			return err
 		}
-		self.emit(NewHarnessMessageStartEvent(message))
-		self.emit(NewHarnessMessageEndEvent(message))
-		*newMessages = append(*newMessages, message)
+		self.emitDeliveredMessage(message, newMessages)
 	}
 	return nil
+}
+
+// Emits a steering message once it is in the journal.
+func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMessages *[]*HarnessPiMessage) {
+	self.emit(NewHarnessMessageStartEvent(message))
+	self.emit(NewHarnessMessageEndEvent(message))
+	*newMessages = append(*newMessages, message)
 }
 
 // The turns of one run, from a fresh prompt or from where a pause left them, until no work remains: what it came to.
@@ -213,6 +218,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					self.pause(nil, nil, nil)
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
+				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
 				if end != nil {
@@ -238,6 +244,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			self.emit(NewHarnessTurnEndEvent(message, results))
 			self.hooks(func(hook HarnessTurnHook) { hook.TurnEnd(self) })
+			self.countWorkPlanTurn()
 			if err := self.harness.journal.TurnEnd(ctx, self.run.Id()); err != nil {
 				self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 			}

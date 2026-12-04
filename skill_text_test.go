@@ -104,7 +104,8 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 		"- outbound from an enclave:": {SkillProfileEnclave, SkillProfileManaging, SkillProfileInstalledEnclave},
 		"- who you are:":              SkillProfiles(),
 		"- inbox:":                    SkillProfiles(),
-		"- web search, where your tools include web_search:": SkillProfiles(),
+		"- For any task with three or more steps, call work_plan": {SkillProfileLocal, SkillProfileEnclave, SkillProfileManaging},
+		"- web search, where your tools include web_search:":      SkillProfiles(),
 	}
 	for line, profiles := range lines {
 		for _, profile := range SkillProfiles() {
@@ -131,7 +132,7 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 	}
 	for _, tool := range []string{"agent_register", "agent_list", "agent_find", "agent_send", "agent_broadcast", "agent_summary",
 		"agent_close", "harness_list", "agent_launch", "agent_prompt", "agent_wait", "agent_stop", "web_search",
-		"connections_list", "connection_request", "service_call", "record_query", "mail_read"} {
+		"connections_list", "connection_request", "service_call", "record_query", "mail_read", "work_plan"} {
 		if !strings.Contains(local+managing, tool) {
 			t.Errorf("no rendering names %s", tool)
 		}
