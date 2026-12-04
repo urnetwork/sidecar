@@ -386,12 +386,15 @@ func TestAclGateEvictsUnderItsByteBudgetAndKeepsPins(t *testing.T) {
 
 	settings := DefaultAclGateSettings()
 	settings.ByteBudget = 2*oneNetwork + oneNetwork/2
+	settings.PollInterval = 0
 	settings.FailureBackoff = 0
 	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)
 	for _, net := range nets[:2] {
 		cache.Changed(net.networkId)
 		aclGateTestNextLoad(t, loads)
 	}
+	// OnLoad reports before a loader becomes idle and eligible for eviction.
+	cache.goroutines.Wait()
 	cache.epoch.Add(1)
 	cache.State(nets[0].networkId)
 	cache.Changed(nets[2].networkId)

@@ -2,8 +2,8 @@
 // session holds the child's token and refreshes it on its own schedule, with a DPoP proof the core's ClientKey signs,
 // so D-CORE-8's refresher stands down. The trap is the order: a strict_exp refresh with no signer is not sent at all
 // (§7.4), so the core hands its signer over first, through the optional SidecarTokenSourceSigner, and stands its own
-// refresher down only once the source took it. A source that takes no signer leaves the core's refresher on, which
-// refreshes with its own proof. The ClientKey seed never leaves the root: the host gets a signing function.
+// refresher down only once the source took it. A source that takes no signer or holds another client's token leaves
+// the core's refresher on, which refreshes with its own proof. The ClientKey seed never leaves the root.
 //
 // Each new token the source reports is checked to be this generation's client, re-sealed in the keychain, then
 // installed in SidecarApi and connect's holders (Store()'s re-seal, §18.7). A host's logout, a confirmed rejection it
@@ -53,7 +53,7 @@ func (self *Sidecar) hostTokenSource() SidecarTokenSource {
 
 // Hands this generation's signer to the host's source, reporting whether the source took it, which stands the core's
 // refresher down. False with no source, or one that takes no signer or refuses this one.
-func (self *Sidecar) handOffDpopSigner(source SidecarTokenSource, signer SidecarDpopSigner) bool {
+func (self *Sidecar) handOffDpopSigner(source SidecarTokenSource, signer SidecarDpopSigner, identity *SidecarIdentity) bool {
 	if source == nil || signer == nil {
 		return false
 	}
@@ -61,6 +61,13 @@ func (self *Sidecar) handOffDpopSigner(source SidecarTokenSource, signer Sidecar
 	if !ok {
 		self.log.Warningf("[token]the host's token source takes no signer: the core refreshes")
 		return false
+	}
+	if byJwt, _ := source.ByJwt(); byJwt != "" {
+		networkId, clientId, ok := sidecarJwtClient(byJwt)
+		if !ok || networkId != identity.NetworkId || clientId != identity.ClientId {
+			self.log.Warningf("[token]the host still holds another client's token: the core refreshes")
+			return false
+		}
 	}
 	if err := signed.SetDpopSigner(signer); err != nil {
 		self.log.Warningf("[token]the host's token source refused the signer: the core refreshes: %s", err)

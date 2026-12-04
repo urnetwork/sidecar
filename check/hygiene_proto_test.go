@@ -264,12 +264,23 @@ func (self *repository) unregeneratedFindings(t testing.TB) []string {
 			packageTests[file.packageName][function.Name.Name] = true
 		}
 	}
+	supportLogFiles := map[string]bool{}
+	if registry, findings := self.supportLogRegistry(); registry != nil && len(findings) == 0 {
+		for _, name := range registry.generatedPaths() {
+			supportLogFiles[name] = true
+		}
+	}
+
 	findings := []string{}
 	for _, file := range files {
 		if strings.HasSuffix(file.path, ".pb.go") || !ast.IsGenerated(file.syntax) {
 			continue
 		}
-		test, listed := self.settings.generatedFileTests[testRuleFileKey(file)]
+		key := testRuleFileKey(file)
+		test, listed := self.settings.generatedFileTests[key]
+		if supportLogFiles[key] {
+			test, listed = "TestSupportLogRegistryMatchesItsSource", true
+		}
 		switch {
 		case !listed:
 			findings = append(findings, findingf("%s is generated, and this rule has no way to regenerate it", self.displayPath(file.path)))
