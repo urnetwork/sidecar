@@ -27,6 +27,7 @@ type testUrHarnessCall struct {
 // replies the test queues in order, and every call is recorded with its confirmation; harness.close queues closed.
 type testUrHarnessDaemon struct {
 	agent   *sidecar.HarnessAgentReply
+	earlier *sidecar.HarnessWorkEarlierReply
 	replies chan *sidecar.HarnessEventsReply
 	called  chan testUrHarnessCall
 
@@ -99,6 +100,7 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 			return &sidecar.HarnessPromptReply{Disposition: sidecar.HarnessPromptStarted, Untrusted: !call.Confirmed}, nil
 		}),
 		{Name: sidecar.HarnessDaemonMethodEvents, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			self.record(sidecar.HarnessDaemonMethodEvents, call)
 			select {
 			case reply := <-self.replies:
 				return reply, nil
@@ -108,6 +110,9 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 				return nil, ctx.Err()
 			}
 		}},
+		answered(sidecar.HarnessDaemonMethodWorkEarlier, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return self.earlier, nil
+		}),
 		answered(sidecar.HarnessDaemonMethodRespondUi, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			return nil, nil
 		}),

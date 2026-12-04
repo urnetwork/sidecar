@@ -17,7 +17,8 @@
 // which taints the run it reaches (§7.10's origin); with no terminal, lines come from stdin, unconfirmed: an unknown
 // run's. A line is a prompt while the agent is idle and a steer while it runs; /follow <text> queues a follow-up,
 // /abort ends the turn, /model <name> changes the model at the next call, /close ends the run, and /quit or the end of
-// input leaves the view, the run open. While a dialog waits, the next line answers it (HarnessTerminalRenderer.Answer):
+// input leaves the view, the run open. /work earlier reads a page of the run's previous goals.
+// While a dialog waits, the next line answers it (HarnessTerminalRenderer.Answer):
 // a disclosure's "I understand" goes through CTRUST's acknowledgment (urHarnessDisclosureEntry), never as a reply to
 // the model. With --json, stdout holds the events alone and the view's own lines go to stderr; such a view answers no
 // dialog, which the person answers in another view or the app.
@@ -171,6 +172,9 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			Styled:      cli.stdoutIsTerminal(),
 			Disclosures: texts,
 		})
+		if view.person {
+			view.work = newUrHarnessWorkView(agent.Agent, agent.Run)
+		}
 	}
 	view.notice(fmt.Sprintf("%s on %s, run %s. Type to prompt; /help lists the commands.", agent.Name, agent.Model, agent.Run))
 	if !view.person {
@@ -191,6 +195,8 @@ type urHarnessView struct {
 	// nil with --json
 	renderer *sidecar.HarnessTerminalRenderer
 	acker    sidecar.HarnessDisclosureAcker
+	// The agent and run IDs are fixed. The events goroutine owns the projection.
+	work *urHarnessWorkView
 	// takes one token at each agent_settled the view reads
 	settled chan struct{}
 
@@ -309,11 +315,20 @@ func (self *urHarnessView) events(ctx context.Context) error {
 			}
 			return err
 		}
+		if self.work != nil {
+			self.work.activity = reply.Activity
+		}
 		if reply.Gap {
 			self.notice("(some of the run's events are no longer kept, so they are not shown)")
 		}
 		for _, raw := range reply.Events {
 			self.show(ctx, raw)
+		}
+		if self.work != nil {
+			if after == 0 || reply.Gap {
+				self.work.accept(reply.Work, self.notice)
+			}
+			self.work.showStatus(self.notice)
 		}
 		if self.renderer != nil && (after == 0 || reply.Gap) {
 			// a dialog raised before this view read its event still asks; past the first poll the view reads its event,
@@ -340,6 +355,11 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 		return
 	}
 	switch event.Type {
+	case sidecar.HarnessEventWorkUpdate:
+		if self.work != nil {
+			self.work.event(event, self.notice)
+		}
+		return
 	case sidecar.HarnessEventAgentStart:
 		self.stateLock.Lock()
 		self.running = true
@@ -384,9 +404,15 @@ func (self *urHarnessView) line(ctx context.Context, line string) (bool, error) 
 	case trimmed == "/quit":
 		return true, nil
 	case trimmed == "/help":
-		self.notice("a line prompts the agent, or steers it while it works; /follow <text> queues a follow-up; " +
-			"/abort ends the turn; /model <name> changes the model; /close ends the run; /quit leaves it open")
+		help := "a line prompts the agent, or steers it while it works; /follow <text> queues a follow-up; " +
+			"/abort ends the turn; /model <name> changes the model; /close ends the run; /quit leaves it open"
+		if self.work != nil {
+			help += "\n/work earlier [before] shows earlier goals"
+		}
+		self.notice(help)
 		return false, nil
+	case self.work != nil && (trimmed == "/work earlier" || strings.HasPrefix(trimmed, "/work earlier ")):
+		return false, self.earlierWork(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/work earlier")))
 	case trimmed == "/close":
 		params := &sidecar.HarnessCloseParams{Network: self.network, Agent: agentId}
 		if err := self.call(ctx, sidecar.HarnessDaemonMethodClose, params, nil); err != nil {
