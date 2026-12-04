@@ -56,6 +56,18 @@ func storageTestNoFrame(t *testing.T, stream *sidecar.StorageHintStream) {
 	}
 }
 
+// How the stream ended, its frames read past, or a done ctx's error where it has not: never a wait.
+func storageTestStreamEnd(t *testing.T, stream *sidecar.StorageHintStream) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for {
+		if _, err := stream.Next(ctx); err != nil {
+			return err
+		}
+	}
+}
+
 // One hint, as an engine gives it.
 func storageTestHint(topic string, version uint64, body string) *sidecar.ClientHint {
 	return &sidecar.ClientHint{Topic: topic, Version: version, Kind: 7, Body: []byte(body)}
@@ -270,8 +282,8 @@ func TestStoragePushResetsAStreamThatFallsBehind(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if frame, err := stream.Next(context.Background()); !errors.Is(err, sidecar.ErrStorageHintStreamReset) {
-		t.Fatalf("a stream past its queue: %+v, %v", frame, err)
+	if err := storageTestStreamEnd(t, stream); !errors.Is(err, sidecar.ErrStorageHintStreamReset) {
+		t.Fatalf("a stream past its queue: %v", err)
 	}
 	if stats := router.Stats(); stats.ResetCount != 1 {
 		t.Fatalf("stats %+v", stats)
@@ -438,6 +450,33 @@ func TestStoragePushForgetsAnIdleClientAtTheEndOfItsLife(t *testing.T) {
 	}
 }
 
+// A client whose life ends between two sweeps is forgotten as its next stream opens.
+func TestStoragePushForgetsAnIdleClientBetweenSweeps(t *testing.T) {
+	networkId := sidecar.NewId()
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	router := sidecar.NewStorageHintRouter(clock, nil)
+	halfLifetime := sidecar.DefaultStorageHintRouterSettings().ClientIdleLifetime / 2
+	first, second := storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId)
+	// the first sweep, and the second client half a life after it
+	storageTestHintTo(t, router, sidecar.PushTopicMail, first)
+	clock.Advance(halfLifetime)
+	storageTestHintTo(t, router, sidecar.PushTopicMail, second)
+	// the next sweep, which forgets the first and finds the second within its life
+	clock.Advance(halfLifetime)
+	storageTestHintTo(t, router, sidecar.PushTopicTeam, first)
+	if stats := router.Stats(); stats.ForgottenCount != 1 || stats.ClientCount != 2 {
+		t.Fatalf("stats %+v at the second sweep", stats)
+	}
+	// the second's life ends with the sweep after that still to come
+	clock.Advance(halfLifetime)
+	if versions := storageTestResetVersions(t, router, second); len(versions) != 0 {
+		t.Fatalf("a client past its life: %v", versions)
+	}
+	if versions := storageTestResetVersions(t, router, first); len(versions) != 1 || versions[sidecar.PushTopicTeam] != 1 {
+		t.Fatalf("a client within its life: %v", versions)
+	}
+}
+
 func TestStoragePushForgetsTheClientTouchedLongestAgoForRoom(t *testing.T) {
 	networkId := sidecar.NewId()
 	settings := sidecar.DefaultStorageHintRouterSettings()
@@ -503,8 +542,8 @@ func TestStoragePushEndsTheStreamItsClientReplaced(t *testing.T) {
 	for range 3 {
 		streams = append(streams, storageTestOpenStream(t, router, peer))
 	}
-	if frame, err := streams[0].Next(context.Background()); !errors.Is(err, sidecar.ErrStorageHintStreamReset) {
-		t.Fatalf("the client's oldest stream of three: %+v, %v", frame, err)
+	if err := storageTestStreamEnd(t, streams[0]); !errors.Is(err, sidecar.ErrStorageHintStreamReset) {
+		t.Fatalf("the client's oldest stream of three: %v", err)
 	}
 	storageTestHintTo(t, router, sidecar.PushTopicMail, peer)
 	for _, stream := range streams[1:] {
