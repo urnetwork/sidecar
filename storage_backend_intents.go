@@ -25,6 +25,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"sync"
 )
 
@@ -39,6 +40,7 @@ const (
 const (
 	storageIntentLengthByteCount = 2
 	storageIntentCheckByteCount  = 8
+	storageIntentHeaderByteCount = storageIntentLengthByteCount + storageIntentCheckByteCount
 )
 
 // One store's notes: see the file header.
@@ -102,14 +104,14 @@ func (self *storageIntents) remove(name string) error {
 
 // Notes path in a slot, held until end.
 func (self *storageIntents) begin(path string) (slot int, err error) {
-	record := make([]byte, self.slotByteCount)
-	if len(record) < storageIntentLengthByteCount+storageIntentCheckByteCount+len(path) {
+	if math.MaxUint16 < len(path) || self.slotByteCount-storageIntentHeaderByteCount < len(path) {
 		return 0, errors.New("storage: a path too long to note")
 	}
+	record := make([]byte, self.slotByteCount)
 	binary.BigEndian.PutUint16(record, uint16(len(path)))
 	sum := sha256.Sum256([]byte(path))
 	copy(record[storageIntentLengthByteCount:], sum[:storageIntentCheckByteCount])
-	copy(record[storageIntentLengthByteCount+storageIntentCheckByteCount:], path)
+	copy(record[storageIntentHeaderByteCount:], path)
 
 	file, err := self.makeFile()
 	if err != nil {
@@ -195,7 +197,7 @@ func (self *storageIntents) recover(visit func(path string) error) error {
 
 // The path a slot notes, false for an unused slot or one cut short.
 func parseStorageIntent(record []byte) (string, bool) {
-	const pathOffset = storageIntentLengthByteCount + storageIntentCheckByteCount
+	const pathOffset = storageIntentHeaderByteCount
 	if len(record) < pathOffset {
 		return "", false
 	}

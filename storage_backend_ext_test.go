@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -267,6 +268,15 @@ func TestStorageBackendRefusesSettingsItCannotRunBy(t *testing.T) {
 		"recovery":  func(settings *sidecar.StorageBackendSettings) { settings.RecoveryOpenDirectoryCount = -1 },
 		"slot":      func(settings *sidecar.StorageBackendSettings) { settings.IntentSlotByteCount = 3000 },
 		"key":       func(settings *sidecar.StorageBackendSettings) { settings.Format.KeyMaxByteCount = 2048 },
+		"key length overflow": func(settings *sidecar.StorageBackendSettings) {
+			settings.Format.KeyMaxByteCount = math.MaxUint16/3 + 1
+			settings.IntentSlotByteCount = 1 << 17
+		},
+		"key multiplication overflow": func(settings *sidecar.StorageBackendSettings) {
+			settings.Format.KeyMaxByteCount = math.MaxInt
+			settings.IntentSlotByteCount = -1
+		},
+		"slot overflow": func(settings *sidecar.StorageBackendSettings) { settings.IntentSlotByteCount = math.MaxInt },
 		"metadata overflow": func(settings *sidecar.StorageBackendSettings) {
 			settings.Format.MetadataMaxByteCount = 65536
 		},

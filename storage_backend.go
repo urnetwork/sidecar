@@ -142,9 +142,12 @@ func (self *StorageBackendSettings) validate() error {
 			return fmt.Errorf("storage: a setting %s of %d", name, value)
 		}
 	}
-	// a key's byte is three in a file name at most
+	// The encoding can expand each key byte to three path bytes. The journal uses a uint16 path length.
+	if math.MaxUint16/3 < self.Format.KeyMaxByteCount {
+		return fmt.Errorf("storage: a setting KeyMaxByteCount of %d", self.Format.KeyMaxByteCount)
+	}
 	pathMaxByteCount := 3 * self.Format.KeyMaxByteCount
-	if self.IntentSlotByteCount < storageIntentLengthByteCount+storageIntentCheckByteCount+pathMaxByteCount {
+	if self.IntentSlotByteCount < storageIntentHeaderByteCount+pathMaxByteCount || storageIntentHeaderByteCount+math.MaxUint16 < self.IntentSlotByteCount {
 		return fmt.Errorf("storage: a setting IntentSlotByteCount of %d", self.IntentSlotByteCount)
 	}
 	return nil

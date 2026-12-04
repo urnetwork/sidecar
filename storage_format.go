@@ -8,7 +8,7 @@
 //
 //	format      "ur store format 1\n", written before any object
 //	lock        an empty file; the process that has the store open holds its lock
-//	.tmp/       files being written, and the notes of writes in progress; emptied at each open
+//	.tmp/       temporary files, commit notes, and the journal's layout marker
 //	sequence    a control file: the push sequence's ceiling (§11.10)
 //	migrate/    control files: the records of a running migration (§5.9)
 //	<key>       one file for each object, at its key
