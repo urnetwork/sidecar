@@ -57,6 +57,7 @@ var (
 type harnessSessionStore interface {
 	Journal(ctx context.Context, run *SessionRun, nodes ...*SessionNode) ([]*SessionJournaled, error)
 	Node(runId Id, key string) (Id, [sha256.Size]byte, bool)
+	restoreRecordedWorkNode(runId Id, key string, recorded *sessionRecordedNode) error
 	TurnEnd(ctx context.Context, runId Id) error
 }
 
@@ -723,7 +724,13 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 		key := node.Entry.Id()
 		nodeId, chain, ok := store.Node(runId, key)
 		if !ok {
-			return fmt.Errorf("%w: a node of the run is not in the journal's state", ErrHarnessReopenUnread)
+			if node.recorded == nil {
+				return fmt.Errorf("%w: a node of the run is not in the journal's state", ErrHarnessReopenUnread)
+			}
+			if err := store.restoreRecordedWorkNode(runId, key, node.recorded); err != nil {
+				return fmt.Errorf("%w: a recorded work node's index did not restore: %w", ErrHarnessReopenUnread, err)
+			}
+			nodeId, chain = node.recorded.NodeId, node.recorded.ChainSha256
 		}
 		item, err := SessionHarnessEntryWithTrust(node.Entry, node.Untrusted, node.Sender).Json()
 		if err != nil {
@@ -800,8 +807,15 @@ func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 		}
 		untrusted, sender := sessionHarnessEntryTrust(entry)
 		entry.object.remove(sessionHarnessUntrustedMember)
-		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
-			Untrusted: untrusted || read.Untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())})
+		node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
+			Untrusted: untrusted || read.Untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
+		if read.Source == RecordSourceObserved && read.WriterSidecarId == record.writer.sidecarId {
+			node.recorded = &sessionRecordedNode{
+				NodeId: Id(read.Body.GetNodeId()), ItemSha256: [sha256.Size]byte(read.Body.GetItemSha256()),
+				ChainSha256: [sha256.Size]byte(read.Body.GetChainSha256()),
+			}
+		}
+		nodes = append(nodes, node)
 	}
 	return nodes, nil
 }

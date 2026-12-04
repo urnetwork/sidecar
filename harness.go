@@ -84,6 +84,8 @@ type HarnessJournalNode struct {
 	Sender    string
 	// A tool result's tool, for the form the record keeps it in (§24.9); nil for any other node.
 	Tool *HarnessJournalTool
+	// The verified record identity when this node is read back for a reopen.
+	recorded *sessionRecordedNode
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
@@ -585,6 +587,7 @@ func (self *Harness) Close() {
 	self.unlistenSupport()
 	for _, agent := range agents {
 		agent.Close()
+		agent.waitWorkClosed()
 	}
 	self.subscribers.close()
 }

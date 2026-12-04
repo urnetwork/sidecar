@@ -122,6 +122,68 @@ func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
 	}
 }
 
+// Harness shutdown overlaps an agent already waiting for its final work, and
+// a global subscriber can itself close the Harness without blocking dispatch.
+func TestHarnessWorkGlobalViewSurvivesConcurrentClose(t *testing.T) {
+	testHarnessWorkGlobalShutdown(t, nil)
+}
+
+// Exercises overlapping agent, Harness and subscriber-callback shutdown.
+func testHarnessWorkGlobalShutdown(t *testing.T, waiting <-chan struct{}) {
+	t.Helper()
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	started, firstDispatch, closeFromCallback, callbackClosing := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(closeFromCallback) })
+	callbacks := make(chan uint64, 8)
+	unsubscribe := world.harness.Subscribe(func(event *HarnessEvent) {
+		if update := event.WorkUpdate(); update != nil {
+			if update.Revision == 1 {
+				close(firstDispatch)
+				<-closeFromCallback
+				close(callbackClosing)
+				world.harness.Close()
+			}
+			callbacks <- update.Revision
+		}
+	})
+	t.Cleanup(unsubscribe)
+	t.Cleanup(release)
+	world.harness.supportLock.Lock()
+	world.harness.supportUnlisten = func() { close(started) }
+	world.harness.supportLock.Unlock()
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Check the schedule","steps":[]}`},
+		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	<-firstDispatch
+	agentClosed, harnessClosed := make(chan struct{}), make(chan struct{})
+	go func() {
+		agent.Close()
+		close(agentClosed)
+	}()
+	<-harnessAgentDone(agent)
+	go func() {
+		world.harness.Close()
+		close(harnessClosed)
+	}()
+	<-started
+	if waiting != nil {
+		<-waiting
+	}
+	select {
+	case <-harnessClosed:
+		t.Fatal("the Harness closed its views before final work could publish")
+	default:
+	}
+	release()
+	<-callbackClosing
+	world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
+	<-agentClosed
+	<-harnessClosed
+	if first, last := <-callbacks, <-callbacks; first != 1 || last != 2 {
+		t.Fatalf("the global view saw work revisions %d and %d", first, last)
+	}
+}
+
 // A complete bound card comes from the real registration, not the Harness's
 // session identity. The device's normal fallback writer keeps it on reopen.
 func TestHarnessWorkRegisteredCardPublishesStatusAcrossReopen(t *testing.T) {
@@ -342,7 +404,7 @@ func (self *harnessWorkAppendFaults) Append(draft *RecordDraft) ([]*RecordEntryR
 						return nil, errors.New("synthetic record append refusal")
 					}
 				case "post-append":
-					self.index.afterAppend = sessionJournalRunDirectory(*draft.RunId) + sessionJournalNodePrefix +
+					self.index.afterAppend = sessionJournalRunDirectory(*draft.RunId) + sessionJournalWorkPrefix +
 						hex.EncodeToString([]byte(entry.Id()))
 				}
 			}
@@ -364,7 +426,9 @@ func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*Ha
 		if entry == nil || len(body.Parts) != 0 {
 			return nil, ErrHarnessReopenUnread
 		}
-		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry})
+		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, recorded: &sessionRecordedNode{
+			NodeId: Id(body.GetNodeId()), ItemSha256: [32]byte(body.GetItemSha256()), ChainSha256: [32]byte(body.GetChainSha256()),
+		}})
 	}
 	return nodes, ctx.Err()
 }
@@ -412,13 +476,13 @@ func TestHarnessWorkReceiptCommitAgreesWithReopenAcrossJournalFaults(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		ledger, err := session.runState(agent.Run().Id())
-		if err != nil {
-			t.Fatal(err)
+		if _, _, found := session.Node(agent.Run().Id(), record.orphanKey); found {
+			t.Fatal("an uncommitted receipt was visible as a journaled key")
 		}
-		orphan := ledger.keyNodes[record.orphanKey]
-		if orphan == nil || ledger.itemNodeIds[[32]byte(orphan.ItemSha256)] != (Id{}) {
-			t.Fatal("the preindexed uncommitted node could anchor deduplication")
+		if _, err := session.Journal(t.Context(), &SessionRun{RunId: agent.Run().Id()}, &SessionNode{
+			Key: "child", ParentKey: record.orphanKey, Type: SessionNodeMessage, Item: []byte(`{}`),
+		}); !errors.Is(err, ErrSessionNodeRefused) {
+			t.Fatalf("a prepared key could anchor a new child: %v", err)
 		}
 		journal := newHarnessSessionJournal(func() (harnessSessionStore, error) { return session, nil })
 		harness, err := NewHarness(&HarnessArgs{Router: world.router, Journal: journal, Skill: world.skill, Runs: world.runs,

@@ -54,6 +54,7 @@ import (
 const (
 	sessionJournalRunsDirectory = "runs"
 	sessionJournalNodePrefix    = "node-"
+	sessionJournalWorkPrefix    = "work-node-"
 	sessionJournalPartPrefix    = "part-"
 	sessionJournalStateVersion  = 1
 )
@@ -141,8 +142,14 @@ type sessionJournalNodeState struct {
 	NodeId      Id     `json:"node_id"`
 	ItemSha256  []byte `json:"item_sha256"`
 	ChainSha256 []byte `json:"chain_sha256"`
-	// This item cannot anchor deduplication. The old key held this flag for aliases.
-	NoDedup bool `json:"same_as,omitempty"`
+	SameAs      bool   `json:"same_as,omitempty"`
+}
+
+// The identity of a session node received from the verified record reader.
+type sessionRecordedNode struct {
+	NodeId      Id
+	ItemSha256  [sha256.Size]byte
+	ChainSha256 [sha256.Size]byte
 }
 
 // One part's blobs, as the store keeps them.
@@ -244,11 +251,15 @@ func (self *SessionJournal) runState(runId Id) (*sessionJournalRun, error) {
 		return nil, err
 	}
 	for _, entry := range entries {
+		name := strings.TrimPrefix(entry.Name, directory)
+		if strings.HasPrefix(name, sessionJournalWorkPrefix) {
+			// A preparation alone is neither a parent nor a journaled key.
+			continue
+		}
 		content, err := self.readState(entry.Name)
 		if err != nil {
 			return nil, err
 		}
-		name := strings.TrimPrefix(entry.Name, directory)
 		switch {
 		case strings.HasPrefix(name, sessionJournalNodePrefix):
 			node := &sessionJournalNodeState{}
@@ -257,7 +268,7 @@ func (self *SessionJournal) runState(runId Id) (*sessionJournalRun, error) {
 				return nil, fmt.Errorf("%w: a journaled node's state %s", ErrRecordChainCorrupt, entry.Name)
 			}
 			run.keyNodes[node.Key] = node
-			if !node.NoDedup {
+			if !node.SameAs {
 				run.itemNodeIds[[sha256.Size]byte(node.ItemSha256)] = node.NodeId
 			}
 		case strings.HasPrefix(name, sessionJournalPartPrefix):
@@ -380,6 +391,7 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	if _, ok := value.(map[string]any); !ok {
 		return nil, fmt.Errorf("%w: an item that is no JSON object", ErrSessionNodeRefused)
 	}
+	workReceipt := sessionNativeWorkReceipt(node, value)
 	value, counts, err := sessionApplyExceptions(value, node.Tool, self.redactor)
 	if err != nil {
 		return nil, err
@@ -433,16 +445,16 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		}
 	}
 	written.Parts = body.Parts
-	workReceipt := sessionNativeWorkReceipt(node, value)
 	nodeState := &sessionJournalNodeState{
 		Version: sessionJournalStateVersion, Key: node.Key, NodeId: nodeId,
-		ItemSha256: bytes.Clone(itemSha256[:]), ChainSha256: bytes.Clone(chainSha256[:]), NoDedup: written.SameAs != nil || workReceipt,
+		ItemSha256: bytes.Clone(itemSha256[:]), ChainSha256: bytes.Clone(chainSha256[:]), SameAs: written.SameAs != nil,
 	}
-	statePath := sessionJournalRunDirectory(run.RunId) + sessionJournalNodePrefix + hex.EncodeToString([]byte(node.Key))
+	keyText := hex.EncodeToString([]byte(node.Key))
+	stateDirectory := sessionJournalRunDirectory(run.RunId)
 	if workReceipt {
-		// Append is the work report's durable commit. An index that survives
-		// a failed append is inert for the run's record and deduplication.
-		if err := self.writeState(statePath, nodeState); err != nil {
+		// Append is the work report's durable commit. Restart only promotes
+		// this separate preparation after a matching verified record read.
+		if err := self.writeState(stateDirectory+sessionJournalWorkPrefix+keyText, nodeState); err != nil {
 			return nil, err
 		}
 	}
@@ -460,12 +472,12 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		written.Entry = refs[0]
 	}
 	if !workReceipt {
-		if err := self.writeState(statePath, nodeState); err != nil {
+		if err := self.writeState(stateDirectory+sessionJournalNodePrefix+keyText, nodeState); err != nil {
 			return nil, err
 		}
 	}
 	state.keyNodes[node.Key] = nodeState
-	if !nodeState.NoDedup {
+	if !nodeState.SameAs && !workReceipt {
 		state.itemNodeIds[itemSha256] = nodeId
 	}
 	for range oversize {
@@ -562,4 +574,28 @@ func (self *SessionJournal) Node(runId Id, key string) (Id, [sha256.Size]byte, b
 		return Id{}, [sha256.Size]byte{}, false
 	}
 	return node.NodeId, [sha256.Size]byte(node.ChainSha256), true
+}
+
+// Restores a prepared work key only when the verified record holds the same
+// node, item and chain. An abandoned preparation remains invisible to Node.
+func (self *SessionJournal) restoreRecordedWorkNode(runId Id, key string, recorded *sessionRecordedNode) error {
+	self.journalLock.Lock()
+	defer self.journalLock.Unlock()
+	state, err := self.runState(runId)
+	if err != nil {
+		return err
+	}
+	path := sessionJournalRunDirectory(runId) + sessionJournalWorkPrefix + hex.EncodeToString([]byte(key))
+	content, err := self.readState(path)
+	if err != nil {
+		return err
+	}
+	node := &sessionJournalNodeState{}
+	if err := recordChainDecode(content, node); err != nil || node.Version != sessionJournalStateVersion ||
+		node.Key != key || node.NodeId != recorded.NodeId ||
+		!bytes.Equal(node.ItemSha256, recorded.ItemSha256[:]) || !bytes.Equal(node.ChainSha256, recorded.ChainSha256[:]) {
+		return ErrRecordChainCorrupt
+	}
+	state.keyNodes[key] = node
+	return nil
 }

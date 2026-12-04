@@ -131,6 +131,7 @@ type harnessAgent struct {
 	pendingChangedBy string
 	running          bool
 	closed           bool
+	closeWorkDone    chan struct{}
 	idle             chan struct{}
 	cancelRun        context.CancelFunc
 	steering         []*harnessQueued
@@ -770,16 +771,17 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 
 // Ends the run for good: its loop stops and its workspace is removed. The card stays (§20.7).
 func (self *harnessAgent) Close() {
-	first := func() bool {
+	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed {
-			return false
+			return nil
 		}
 		self.closed = true
-		return true
+		self.closeWorkDone = make(chan struct{})
+		return self.closeWorkDone
 	}()
-	if !first {
+	if done == nil {
 		return
 	}
 	self.lifeCancel()
@@ -790,6 +792,7 @@ func (self *harnessAgent) Close() {
 	}()
 	<-idle
 	self.workEvents.wait()
+	close(done)
 	self.releaseWorkStatus()
 	if err := self.workspace.Remove(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
@@ -806,6 +809,22 @@ func (self *harnessAgent) Close() {
 	self.harness.childClosed(self)
 	// a closed run is not reopened (harness_reopen.go)
 	self.harness.openRunClosed(self)
+}
+
+// Keeps the Harness's global views alive if this agent is already closing.
+func (self *harnessAgent) waitWorkClosed() {
+	self.stateLock.Lock()
+	done := self.closeWorkDone
+	self.stateLock.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	default:
+		testHookBarrier("harness.shutdown.waiting_agent", self.id.String())
+		<-done
+	}
 }
 
 // What a run was started on, and where it came from.
