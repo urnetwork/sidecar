@@ -306,18 +306,25 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 		return nil, err
 	}
 	if repo.TeamInbox && !args.Private {
-		items, err := self.List(&DirectoryFilter{Kind: DirectoryAnnouncementKindRepo, RepoId: &repo.RepoId, IncludePrivate: true})
-		if err != nil {
-			return nil, err
+		// The extension's fold only sees entries and may miss a private marker carried by a repo file.
+		if directoryFoldFiles == nil {
+			return nil, ErrDirectoryReadOnly
 		}
-		held, err := directoryGetItem(items, DirectoryRepoAnnouncementId(repo.RepoId), nil)
-		if err == nil && teamInboxAnnouncementFor(repo, held.Announcement) {
+		viewAuth := self.auth()
+		if _, ok := viewAuth.Directory(); !ok {
+			return nil, ErrDirectoryNone
+		}
+		self.ViewSync()
+		key := DirectoryItemKey{Kind: DirectoryAnnouncementKindRepo, AnnouncementId: DirectoryRepoAnnouncementId(repo.RepoId)}
+		for _, held := range self.currentFold().View(viewAuth, self.clock.Now().UnixMilli()) {
 			item := held.Announcement
+			if held.Key != key || !teamInboxAnnouncementFor(repo, item) {
+				continue
+			}
 			if teamInboxAnnouncementMatches(repo, item) || (args.preserveTeamPrivacy && item.GetWhere().GetPrivate()) {
 				return &DirectoryRepoWrite{Item: item}, nil
 			}
-		} else if err != nil && !errors.Is(err, ErrDirectoryItemNone) {
-			return nil, err
+			break
 		}
 	}
 	item, err := self.repoItemFor(auth, repo, args)
@@ -539,6 +546,10 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 	}()
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: self.clock.Now().UnixMilli(), standingNow: map[Id]DirectoryStanding{}}
 	for _, repo := range auth.Repos() {
+		// Only a fold that reads repo files can tell whether Team inbox upkeep would replace a private marker.
+		if repo.TeamInbox && directoryFoldFiles == nil {
+			continue
+		}
 		if !repo.Live || directoryRepoFileIgnored(repo.Kind) || self.holdsRepoRight(auth, repo.RepoId) != nil {
 			continue
 		}
