@@ -928,7 +928,7 @@ func TestInferCatalogHarnessModeUsesReleaseManifest(t *testing.T) {
 	entries := catalog.Entries()
 	entries[0].HarnessMode = HarnessModeGuided
 	if got := catalog.Entries()[0].HarnessMode; got != HarnessModeLean {
-		t.Fatalf("a copy changed the backed catalog's mode to %s", got)
+		t.Fatalf("a copy changed the catalog's mode to %s", got)
 	}
 }
 
@@ -938,11 +938,26 @@ func TestInferCatalogHarnessModeRefusesMalformedManifest(t *testing.T) {
 	manifest := testInferManifest()
 	legacy := string(testInferManifestJson(t, manifest))
 	const model = `"model":"gemma-4-e2b",`
-	for _, value := range []string{`""`, `"LEAN"`, `"auto"`, `null`, `3`, `"guided","harness_mode":"lean"`} {
-		data := strings.Replace(legacy, model, model+`"harness_mode":`+value+`,`, 1)
+	for _, members := range []string{
+		`"harness_mode":""`,
+		`"harness_mode":"LEAN"`,
+		`"harness_mode":"auto"`,
+		`"harness_mode":null`,
+		`"harness_mode":3`,
+		`"harness_mode":"guided","harness_mode":"lean"`,
+		`"HARNESS_MODE":"lean"`,
+		`"harne\u017fs_mode":"lean"`,
+		`"harness_mode":"guided","HARNESS_MODE":"lean"`,
+		`"HARNESS_MODE":"lean","harness_mode":"guided"`,
+	} {
+		data := strings.Replace(legacy, model, model+members+`,`, 1)
 		if _, err := ParseInferManifest([]byte(data), settings); !errors.Is(err, ErrInferManifestInvalid) {
-			t.Errorf("release manifest with mode %s: %v", value, err)
+			t.Errorf("release manifest with %s: %v", members, err)
 		}
+	}
+	legacyCase := strings.Replace(legacy, model, `"MODEL":"gemma-4-e2b",`, 1)
+	if _, err := ParseInferManifest([]byte(legacyCase), settings); err != nil {
+		t.Errorf("the legacy spelling of an unrelated field stopped reading: %v", err)
 	}
 	manifest.Models[0].HarnessMode = HarnessMode("unknown")
 	if _, err := NewInferLocalCatalog(manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false), settings); !errors.Is(err, ErrInferManifestInvalid) {

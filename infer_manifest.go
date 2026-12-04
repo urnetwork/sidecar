@@ -41,6 +41,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // This build's manifest. A source build's holds the format and no entry; the release pipeline writes its entries.
@@ -194,6 +195,24 @@ type InferManifestModel struct {
 	Files []*InferManifestModelFile `json:"files"`
 	// Decode rates measured on reference devices.
 	DecodeRates []*InferDecodeRate `json:"decode_rates"`
+}
+
+// Reads a model for the release and its draft tooling. The measured mode's member name matches by exact spelling.
+func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	for name := range members {
+		if name != "harness_mode" && strings.EqualFold(name, "harness_mode") {
+			return inferManifestFault("the model's harness mode member must be named harness_mode")
+		}
+	}
+
+	type model InferManifestModel
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*model)(self))
 }
 
 // This build's manifest, parsed from the copy embedded in it.
