@@ -18,6 +18,8 @@ EvsRepoObject.deletion_id: {number: 7, type: bytes, row: evs-1, sees: "each with
 EvsRepoObject.format: {number: 8, type: uint32, row: evs-1, sees: "object format"}
 EvsRepoObject.sealed_name: {number: 9, type: bytes, row: evs-1, sees: "sealed display name"}
 EvsRepoObject.network_id: {number: 10, type: bytes, row: evs-1, sees: "its network, from the projection"}
+EvsRepoObject.migration_id: {number: 11, type: bytes, row: evs-1, sees: "each with the migration's id"}
+EvsRepoObject.moved_to: {number: 12, type: EvsStoreMode, row: evs-1, sees: "moved with its destination's mode, hosted, network or island"}
 
 EvsRepoPlacement.cluster_id: {number: 1, type: string, row: evs-25, sees: "which metadata cluster holds a repo's objects"}
 EvsRepoPlacement.creator_sidecar_id: {number: 2, type: bytes, row: evs-25, sees: "its creator's sidecar_id, set once at the repo's creation"}
@@ -73,6 +75,23 @@ EvsReseedRequest.slot_id: {number: 4, type: bytes, row: evs-5, sees: "slot id"}
 EvsReseedRequest.slot: {number: 5, type: bytes, row: evs-5, sees: "up to 64 wrapped object keys (ciphertext)"}
 EvsReseedRequest.part_number: {number: 6, type: uint32, row: evs-12, sees: "per part (up to 1,024)"}
 EvsReseedRequest.part_places: {number: 7, type: repeated EvsPlace, row: evs-22, sees: "and offsets"}
+EvsMigrateRequest.statement: {number: 1, type: bytes, row: evs-12, sees: "Signed EvsPush cleartext"}
+EvsMigrateRequest.payload: {number: 2, type: bytes, row: evs-12, sees: "cleartext entry versions"}
+EvsMigrateRequest.parts: {number: 3, type: repeated bytes, row: evs-12, sees: "its EvsPushPart"}
+EvsMigrateRequest.slot_id: {number: 4, type: bytes, row: evs-5, sees: "slot id"}
+EvsMigrateRequest.slot: {number: 5, type: bytes, row: evs-5, sees: "up to 64 wrapped object keys (ciphertext)"}
+EvsMigrateRequest.part_number: {number: 6, type: uint32, row: evs-12, sees: "per part (up to 1,024)"}
+EvsMigrateRequest.part_places: {number: 7, type: repeated EvsPlace, row: evs-22, sees: "and offsets"}
+EvsMigrateRequest.moved: {number: 8, type: bytes, row: evs-29, sees: "its Signed EvsMoved"}
+# the list route's page shows what evs and its clusters hold of each object, evs-10's words (storage-wire-readings, QD-1714)
+EvsObjectsReply.objects: {number: 1, type: repeated EvsListedObject, row: evs-10, sees: "object key with its size, checksum"}
+EvsObjectsReply.after: {number: 2, type: string, row: evs-10, sees: "object key with its size, checksum"}
+EvsListedObject.key: {number: 1, type: string, row: evs-10, sees: "object key with its size, checksum"}
+EvsListedObject.byte_count: {number: 2, type: uint64, row: evs-10, sees: "object key with its size, checksum"}
+EvsListedObject.sha256: {number: 3, type: bytes, row: evs-10, sees: "object key with its size, checksum"}
+EvsMoveRequest.migration_id: {number: 1, type: bytes, row: evs-1, sees: "each with the migration's id"}
+EvsMoveRequest.to: {number: 2, type: EvsRepoState, row: evs-1, sees: "arriving, moving and moved"}
+EvsMoveRequest.moved_to: {number: 3, type: EvsStoreMode, row: evs-1, sees: "moved with its destination's mode, hosted, network or island"}
 EvsLeaseRequest.ref_id: {number: 1, type: bytes, row: evs-2, sees: "ref ids"}
 EvsLeaseRequest.base_version: {number: 2, type: uint64, row: evs-12, sees: "base version and chain"}
 EvsLeaseRequest.ms: {number: 3, type: uint32, row: evs-3, sees: "any seal lease"}
@@ -102,6 +121,7 @@ EvsRefusalReply.outcome: {number: 6, type: EvsPushOutcome, row: evs-7, sees: "a 
 EvsRefusalReply.needs_format: {number: 7, type: uint32, row: evs-1, sees: "object format"}
 EvsRefusalReply.quota: {number: 8, type: EvsQuotaRefusal, row: evs-9, sees: "the over-limit list evs reads every 5 s"}
 EvsRefusalReply.deposit_head: {number: 9, type: EvsDepositHead, row: evs-3, sees: "chain C_v"}
+EvsRefusalReply.moved_to: {number: 10, type: EvsStoreMode, row: evs-1, sees: "which every route's 409 MOVED names"}
 EvsQuotaRefusal.limit_key: {number: 1, type: string, row: evs-9, sees: "the over-limit list evs reads every 5 s"}
 EvsQuotaRefusal.limit: {number: 2, type: int64, row: evs-9, sees: "the over-limit list evs reads every 5 s"}
 EvsQuotaRefusal.used: {number: 3, type: int64, row: evs-9, sees: "the over-limit list evs reads every 5 s"}

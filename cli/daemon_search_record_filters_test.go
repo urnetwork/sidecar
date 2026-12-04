@@ -155,34 +155,26 @@ func newSignedVaultSearchFixture(t *testing.T, format2 bool) *signedVaultSearchF
 	}
 }
 
-// One ur search of the query under flags that no sync of the vault interrupted (searchAcrossSyncs).
+// One ur search of the query under flags that no change to the vault's reader cut short. A search opens on the reader
+// as its last sync left it, waiting out a sync that is reading, and outlasts a sync that changes nothing it reads
+// (record_reader.go's search row; QD-1718). A sync that does change it, reading a push that lands meanwhile, ends the
+// search, which ur search answers as an expired cursor, and one that leaves the log incomplete leaves the stream
+// unscanned. A try either ends waits for the vault's next completed sync and searches again. Real time bounds only the
+// failure, which reports the last try.
 func (self *signedVaultSearchFixture) search(t *testing.T, flags ...string) (*sidecar.SearchToolResult, int, string) {
-	t.Helper()
-	return self.searchAcrossSyncs(t, nil, flags...)
-}
-
-// Startup ingestion and each ingest a commit cues sync the signed reader beside a search, as hostedRecordSearchPage's
-// header has it: a sync that starts once the search opened its scan of the stream expires the search, which ur search
-// answers as an error, and one still reading leaves the log incomplete, so the search scans nothing and leaves the
-// stream out as unbuilt. A try either ends waits for the vault's next completed sync and searches again, interrupted,
-// when not nil, called with it first. Real time bounds only the failure, which reports the last try.
-func (self *signedVaultSearchFixture) searchAcrossSyncs(t *testing.T, interrupted func(result *sidecar.SearchToolResult, exit int, stderr string),
-	flags ...string) (*sidecar.SearchToolResult, int, string) {
 	t.Helper()
 	waitCtx, cancel := context.WithTimeout(self.world.ctx, urTestTimeout)
 	defer cancel()
 	for {
 		// armed before the try, so a sync that ends during the try needs no wait
 		_, synced := self.vaultSyncs.Get()
-		result, exit, stderr := self.searchOnce(t, flags...)
+		stdout, stderr, exit := self.run(flags...)
+		result := self.decode(t, stdout, stderr, exit)
 		if !self.interruptedBySync(result, exit, stderr) {
 			if result == nil {
 				t.Fatalf("the search failed: exit=%d, stderr=%q", exit, stderr)
 			}
 			return result, exit, stderr
-		}
-		if interrupted != nil {
-			interrupted(result, exit, stderr)
 		}
 		select {
 		case <-synced:
@@ -194,25 +186,31 @@ func (self *signedVaultSearchFixture) searchAcrossSyncs(t *testing.T, interrupte
 	}
 }
 
-// One ur search of the query under flags, its result nil where it answered an error alone.
-func (self *signedVaultSearchFixture) searchOnce(t *testing.T, flags ...string) (*sidecar.SearchToolResult, int, string) {
-	t.Helper()
+// One ur search of the query under flags: what it printed and its exit code. It reads no t, so it runs on any
+// goroutine.
+func (self *signedVaultSearchFixture) run(flags ...string) ([]byte, string, int) {
 	cli, stdout, stderr := newTestUrCli(self.socket)
 	network := self.running.Identity().NetworkId
 	args := append([]string{"search", recordFilterQuery, "--network=" + network.String(), "--format=json"}, flags...)
 	exit := testUrRun(cli, args...)
-	if exit == urSearchExitError && stdout.Len() == 0 {
-		return nil, exit, stderr.String()
-	}
-	reply := &sidecar.SearchToolResult{}
-	if err := json.Unmarshal(stdout.Bytes(), reply); err != nil {
-		t.Fatalf("decode the search result: %v (exit %d, stderr %q)", err, exit, stderr.String())
-	}
-	return reply, exit, stderr.String()
+	return stdout.Bytes(), stderr.String(), exit
 }
 
-// Whether a sync of the vault interrupted a try: the daemon answered an expired search, or the search found the log
-// mid-read and searched no repo, the stream left out as unbuilt rather than scanned.
+// What a search printed, nil where it answered an error alone.
+func (self *signedVaultSearchFixture) decode(t *testing.T, stdout []byte, stderr string, exit int) *sidecar.SearchToolResult {
+	t.Helper()
+	if exit == urSearchExitError && len(stdout) == 0 {
+		return nil
+	}
+	reply := &sidecar.SearchToolResult{}
+	if err := json.Unmarshal(stdout, reply); err != nil {
+		t.Fatalf("decode the search result: %v (exit %d, stderr %q)", err, exit, stderr)
+	}
+	return reply
+}
+
+// Whether a change to the vault's reader cut a try short: the daemon answered an expired search, or the search found
+// the log not read whole and searched no repo, the stream left out as unbuilt rather than scanned.
 func (self *signedVaultSearchFixture) interruptedBySync(result *sidecar.SearchToolResult, exit int, stderr string) bool {
 	if result == nil {
 		return exit == urSearchExitError && strings.Contains(stderr, sidecar.ErrSearchCursorExpired.Error())

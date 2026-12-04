@@ -904,8 +904,10 @@ barrier record.reserve.after record_ledger.go
 barrier record.reserve.before record_ledger.go
 barrier record.retention.base.before record_retention.go
 barrier record.retention.erase.before record_retention.go
+barrier record.sync.before record_reader.go
 barrier record.taint.after record_run.go
 barrier record.taint.before record_run.go
+barrier record.view.wait record_reader.go
 barrier restore.aside.after mcp/restore_apply.go
 barrier restore.aside.before mcp/restore_apply.go
 barrier restore.back.after mcp/restore_apply.go
