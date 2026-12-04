@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the service manager's boot and activation units in an offline root."""
 
+from collections import deque
 import os
 from pathlib import Path
 import re
@@ -88,6 +89,31 @@ def unit_words(value):
     return names
 
 
+def rooted(root, relative):
+    """Resolve an image path using the image's own root for absolute symlinks."""
+    parts = deque(Path(relative).parts)
+    resolved = root
+    link_count = 0
+    while parts:
+        part = parts.popleft()
+        if part == "/":
+            resolved = root
+        elif part == "..":
+            if resolved == root:
+                raise ValueError("a boot path leaves the image root")
+            resolved = resolved.parent
+        else:
+            candidate = resolved / part
+            if not candidate.is_symlink():
+                resolved = candidate
+                continue
+            link_count += 1
+            if link_count > 40:
+                raise ValueError("a boot path has too many symlinks")
+            parts.extendleft(reversed(candidate.readlink().parts))
+    return resolved
+
+
 class UnitPolicy:
     def __init__(self, root, role):
         self.root = root.resolve(strict=True)
@@ -117,10 +143,7 @@ class UnitPolicy:
             self.alias_names.setdefault(self.canonical(alias), set()).add(alias)
 
     def inside(self, path):
-        path = path.resolve()
-        if not path.is_relative_to(self.root):
-            raise ValueError("a unit path leaves the staged root")
-        return path
+        return rooted(self.root, path.relative_to(self.root))
 
     def link_target(self, path):
         target = Path(os.readlink(path))
@@ -232,6 +255,9 @@ class UnitPolicy:
         # Include the manager's implicit service dependencies and inspect all installed activation links.
         pending = ["default.target", "multi-user.target", "basic.target", "sysinit.target"]
         if self.role == "guest":
+            boot = self.root / "etc/systemd/system" / BOOT_UNIT
+            if self.canonical(BOOT_UNIT) != BOOT_UNIT or self.fragment([BOOT_UNIT]) != (boot, False):
+                raise ValueError("the staged boot service is missing or overridden")
             pending.append(BOOT_UNIT)
         for directory in self.dirs:
             for pattern in ("*.socket", "*.mount", "*.automount", "*.swap"):
@@ -262,15 +288,14 @@ class UnitPolicy:
                 continue
             if name not in BASE_UNITS and name not in LOCAL_SOCKETS and not (self.role == "guest" and name == BOOT_UNIT):
                 raise ValueError(f"{name} is outside the enabled unit policy")
-            if name == BOOT_UNIT and fragment != self.root / "etc/systemd/system" / BOOT_UNIT:
-                raise ValueError("the staged boot service is missing or overridden")
             if fragment is not None and suffix in REGULAR_UNITS and name != BOOT_UNIT and fragment.parent not in self.vendor_dirs:
                 raise ValueError(f"{name} overrides a vendor unit fragment")
             pending.extend(self.activations(name, fragment, self.dropins(name, template)))
 
 
-try:
-    role, root = sys.argv[1:]
-    UnitPolicy(Path(root), role).verify()
-except (OSError, ValueError, RuntimeError) as err:
-    sys.exit(f"enclave staged unit policy: {err}")
+if __name__ == "__main__":
+    try:
+        role, root = sys.argv[1:]
+        UnitPolicy(Path(root), role).verify()
+    except (OSError, ValueError, RuntimeError) as err:
+        sys.exit(f"enclave staged unit policy: {err}")

@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Bind the disk's UEFI boot image to the locked guest packages and early firewall recipe."""
 
-from collections import deque
 import hashlib
 import json
 from pathlib import Path
+import posixpath
 import re
+from runpy import run_path
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
 from uuid import UUID
+import zlib
 
 
 PARTITIONS = {
@@ -21,33 +23,11 @@ PARTITIONS = {
 }
 EFI_BOOT_PATH = "efi/boot/bootx64.efi"
 EARLY_HOOK = "00-early-firewall.sh"
-UKI_DATA = frozenset(".linux .initrd .cmdline .osrel .uname .sbat .pcrsig .pcrpkey .ucode .splash".split())
+UKI_DATA = frozenset(".linux .initrd .cmdline .osrel .uname .sbat .pcrsig .pcrpkey .splash".split())
 EXECUTABLE = 0x20000000
 
-
-def rooted(root, relative):
-    """Resolve an image path using the image's own root for absolute symlinks."""
-    parts = deque(Path(relative).parts)
-    resolved = root
-    link_count = 0
-    while parts:
-        part = parts.popleft()
-        if part == "/":
-            resolved = root
-        elif part == "..":
-            if resolved == root:
-                raise ValueError("a boot path leaves the image root")
-            resolved = resolved.parent
-        else:
-            candidate = resolved / part
-            if not candidate.is_symlink():
-                resolved = candidate
-                continue
-            link_count += 1
-            if link_count > 40:
-                raise ValueError("a boot path has too many symlinks")
-            parts.extendleft(reversed(candidate.readlink().parts))
-    return resolved
+unit_lookup = run_path(str(Path(__file__).resolve().with_name("verify-staged-units.py")))
+UnitPolicy, rooted = unit_lookup["UnitPolicy"], unit_lookup["rooted"]
 
 
 def digest(path, algorithm="sha256"):
@@ -204,15 +184,16 @@ def verify_cmdline(recipe, cmdline, identifiers):
         key, equals, value = argument.partition("=")
         if not equals or key in extra or key not in ("roothash", "root", "systemd.verity_root_data", "systemd.verity_root_hash"):
             raise ValueError("the boot UKI has an unapproved or repeated kernel argument")
-        extra[key] = value.lower()
+        extra[key] = value
     # systemd-repart derives the data and hash partition IDs from the two halves of the verity digest.
-    if extra.get("roothash") != identifiers["root"].hex + identifiers["verity"].hex:
+    if extra.get("roothash", "").lower() != identifiers["root"].hex + identifiers["verity"].hex:
         raise ValueError("the boot UKI roothash does not bind the disk's root and verity partitions")
     root, verity = identifiers["root"], identifiers["verity"]
-    if extra.get("root", "gpt-auto") not in ("gpt-auto", "/dev/mapper/root", f"partuuid={root}", f"/dev/disk/by-partuuid/{root}"):
-        raise ValueError("the boot UKI root selector names another device")
+    # With roothash=, systemd's verity generator defaults to /dev/mapper/root.
+    if extra.get("root", "/dev/mapper/root") != "/dev/mapper/root":
+        raise ValueError("the boot UKI root selector bypasses the verity mapping")
     for key, identifier in (("systemd.verity_root_data", root), ("systemd.verity_root_hash", verity)):
-        if key in extra and extra[key] not in (f"partuuid={identifier}", f"/dev/disk/by-partuuid/{identifier}"):
+        if key in extra and extra[key].lower() not in (f"partuuid={identifier}", f"/dev/disk/by-partuuid/{identifier}"):
             raise ValueError(f"the boot UKI {key} selector names another device")
 
 
@@ -237,6 +218,53 @@ def check_shell(unpack, script, reference):
     check_locked(shell, {shell.name: reference["shells"].get(shell.name)}, shell.name, executable=True, elf=True)
 
 
+def verify_initrd_archive(payload):
+    # lsinitrd can skip an early CPIO. Verify one gzip member and one CPIO before asking it to unpack.
+    if not payload.startswith(b"\x1f\x8b"):
+        raise ValueError("the boot UKI initrd has an unexpected leading archive or compression")
+    block_size = 1024 * 1024
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    with tempfile.TemporaryFile() as archive:
+        offset = 0
+        while offset < len(payload) and not decoder.eof:
+            compressed = payload[offset:offset + block_size]
+            offset += len(compressed)
+            while compressed and not decoder.eof:
+                archive.write(decoder.decompress(compressed, block_size))
+                compressed = decoder.unconsumed_tail
+        if not decoder.eof or any(decoder.unused_data) or any(memoryview(payload)[offset:]):
+            raise ValueError("the boot UKI initrd needs exactly one gzip member")
+
+        archive_size = archive.tell()
+        archive.seek(0)
+        paths = set()
+        while True:
+            header = archive.read(110)
+            if len(header) != 110 or header[:6] != b"070701":
+                raise ValueError("the boot UKI initrd needs one complete newc CPIO archive")
+            data_size = int(header[54:62], 16)
+            name_size = int(header[94:102], 16)
+            if data_size < 0 or not 1 <= name_size <= 4096:
+                raise ValueError("the boot UKI initrd has a malformed CPIO entry")
+            name = archive.read(name_size)
+            if len(name) != name_size or not name.endswith(b"\0") or b"\0" in name[:-1]:
+                raise ValueError("the boot UKI initrd has a malformed CPIO path")
+            name = name[:-1]
+            path = posixpath.normpath(name)
+            if not name or name.startswith(b"/") or b".." in name.split(b"/") or path in paths:
+                raise ValueError("the boot UKI initrd has an unsafe or repeated CPIO path")
+            paths.add(path)
+            data_end = (archive.tell() + 3) // 4 * 4 + data_size
+            next_entry = (data_end + 3) // 4 * 4
+            if next_entry > archive_size:
+                raise ValueError("the boot UKI initrd has a truncated CPIO entry")
+            archive.seek(next_entry)
+            if name == b"TRAILER!!!":
+                if data_size or any(any(block) for block in iter(lambda: archive.read(block_size), b"")):
+                    raise ValueError("the boot UKI initrd has data after its CPIO trailer")
+                return
+
+
 def verify_initrd(recipe, initrd, unpack, reference):
     subprocess.run(["lsinitrd", "--unpack", initrd], cwd=unpack, check=True)
     init = rooted(unpack, "/init")
@@ -245,31 +273,22 @@ def verify_initrd(recipe, initrd, unpack, reference):
     check_locked(init, reference, "init", executable=True, elf=True)
     check_locked(rooted(unpack, "/usr/sbin/nft"), reference, "nft", executable=True, elf=True)
 
-    unit_dirs = tuple(dict.fromkeys(rooted(unpack, prefix) for prefix in (
-        "/etc/systemd/system.control", "/run/systemd/system.control", "/run/systemd/transient",
-        "/run/systemd/generator.early", "/etc/systemd/system", "/etc/systemd/system.attached",
-        "/run/systemd/system", "/run/systemd/system.attached", "/run/systemd/generator",
-        "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system",
-        "/run/systemd/generator.late",
-    )))
-    selected = {}
-    unit_names = ("default.target", "initrd.target", "dracut-cmdline.service")
-    for directory in unit_dirs:
-        for name in unit_names:
-            path = directory / name
-            if path.exists() or path.is_symlink():
-                selected.setdefault(name, rooted(unpack, path.relative_to(unpack)))
-        for prefix in (*unit_names, "dracut-.service", "target", "service"):
-            if any(rooted(unpack, (directory / f"{prefix}.d").relative_to(unpack)).glob("*.conf")):
-                raise ValueError("the boot UKI initrd overrides the Dracut startup units")
-    if set(selected) != set(unit_names) or selected["default.target"] != selected["initrd.target"]:
+    units = UnitPolicy(unpack, "initrd")
+    target_name, runner_name = "initrd.target", "dracut-cmdline.service"
+    target, target_masked = units.fragment([target_name])
+    unit, unit_masked = units.fragment([runner_name])
+    if (target is None or target_masked or units.canonical(target_name) != target_name or
+            units.canonical("default.target") != target_name or units.fragment(["default.target"]) != (target, False)):
         raise ValueError("the boot UKI initrd does not select the Dracut initrd target")
-    target, unit = selected["initrd.target"], selected["dracut-cmdline.service"]
+    if unit is None or unit_masked or units.canonical(runner_name) != runner_name:
+        raise ValueError("the boot UKI initrd does not select the Dracut command line unit")
+    if any(path for name in (target_name, runner_name) for path in units.dropins(name, None)):
+        raise ValueError("the boot UKI initrd overrides the Dracut startup units")
     check_locked(target, reference, "target")
     check_locked(unit, reference, "unit")
 
     activations = (directory / f"{name}.{kind}" / "dracut-cmdline.service"
-                   for directory in unit_dirs for name in ("initrd.target", "default.target")
+                   for directory in units.dirs for name in (target_name, *sorted(units.alias_names.get(target_name, ())))
                    for kind in ("wants", "requires"))
     if not any(path.is_symlink() and rooted(unpack, path.relative_to(unpack)) == unit for path in activations):
         raise ValueError("the boot UKI initrd does not activate the Dracut command line runner")
@@ -311,6 +330,8 @@ def verify(image, recipe, reference_file):
         offset, identifiers = disk_layout(image)
         uki = read_boot_uki(image, esp, offset)
         entry, sections = read_pe(uki)
+        if ".ucode" in sections:
+            raise ValueError("the boot UKI contains a separate early initramfs archive")
         base = set(sections) - UKI_DATA
         if (stub_identity(uki, entry, sections, base) != reference["stub"] or
                 any(sections[name][-1] & EXECUTABLE for name in (set(sections) & UKI_DATA))):
@@ -319,6 +340,7 @@ def verify(image, recipe, reference_file):
         if not all(payload.values()) or hashlib.sha256(payload[".linux"]).hexdigest() != reference["kernel"]:
             raise ValueError("the boot UKI lacks the locked kernel, initrd or command line")
         verify_cmdline(recipe, payload[".cmdline"], identifiers)
+        verify_initrd_archive(payload[".initrd"])
         initrd = work / "initrd"
         initrd.write_bytes(payload[".initrd"])
         verify_initrd(recipe, initrd, unpack, reference)
@@ -332,5 +354,5 @@ try:
         image, recipe, reference = (Path(argument).absolute() for argument in sys.argv[1:])
         verify(image, recipe, reference)
 except (IndexError, KeyError, OSError, RuntimeError, StopIteration, TypeError, ValueError,
-        struct.error, subprocess.CalledProcessError) as err:
+        struct.error, subprocess.CalledProcessError, zlib.error) as err:
     sys.exit(f"enclave guest UKI verification: {err}")

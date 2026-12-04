@@ -3,6 +3,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/md5"
 	"encoding/base64"
 	"encoding/binary"
@@ -91,10 +93,12 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 	requires("guest/mkosi.conf", read("guest/mkosi.conf"), "Bootloader=uki", "systemd.getty_auto=0", "rd.shell=0 rd.emergency=poweroff", "rd.neednet=1 ip=dhcp")
 	requires("guest/repart/10-root.conf", read("guest/repart/10-root.conf"), "Verity=data", "ReadOnly=yes")
 	requires("guest/repart/20-root-verity.conf", read("guest/repart/20-root-verity.conf"), "Verity=hash", "VerityMatchKey=root")
+	requires("dracut/ur-enclave.conf", read("dracut/ur-enclave.conf"), `compress="gzip"`, `early_microcode="no"`)
 
 	kernel := read("kernel.config")
 	requires("kernel.config", kernel, "CONFIG_INTEL_TDX_GUEST=y", "CONFIG_SEV_GUEST=y", "CONFIG_TSM_REPORTS=y",
 		"CONFIG_DM_CRYPT=y", "CONFIG_DM_INTEGRITY=y", "CONFIG_DM_VERITY=y", "CONFIG_NF_TABLES=y",
+		"CONFIG_BLK_DEV_INITRD=y", `CONFIG_INITRAMFS_SOURCE=""`, "CONFIG_RD_GZIP=y",
 		"CONFIG_USER_NS=y", "CONFIG_BPF_UNPRIV_DEFAULT_OFF=y", "# CONFIG_IO_URING is not set",
 		"CONFIG_NETFILTER=y", "CONFIG_NF_TABLES_INET=y", "# CONFIG_IP_PNP is not set")
 	if strings.Contains(kernel, "CONFIG_IO_URING=y") {
@@ -132,13 +136,14 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 	}
 	recipe := filepath.Join("enclave", "image")
 	for _, example := range []struct {
-		name    string
-		file    string
-		content string
-		change  func([]byte) []byte
-		refusal string
-		mask    string
-		alias   string
+		name      string
+		file      string
+		content   string
+		change    func([]byte) []byte
+		refusal   string
+		mask      string
+		alias     string
+		bootAlias bool
 	}{
 		{name: "measured guest"},
 		{
@@ -169,6 +174,10 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 		},
 		{
 			name: "ordinary installed alias", alias: "platform-settings.service",
+		},
+		{
+			name: "higher-priority alias replaces measured boot", bootAlias: true,
+			refusal: "the staged boot service is missing or overridden",
 		},
 		{
 			name: "local active unit replacement", file: "etc/systemd/system/systemd-sysctl.service",
@@ -249,6 +258,15 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if example.bootAlias {
+			higher := filepath.Join(root, "etc/systemd/system.control")
+			if err := os.MkdirAll(higher, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("/"+vendor+"systemd-sysctl.service", filepath.Join(higher, filepath.Base(unitPath))); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if example.mask != "" {
 			if err := os.Symlink("/dev/null", filepath.Join(units, example.mask)); err != nil {
 				t.Fatal(err)
@@ -311,6 +329,33 @@ func testEnclaveImagePE(sections ...testEnclaveImagePESection) []byte {
 	return image
 }
 
+// The archive tools are faked below, while the section and archive boundaries are parsed from fixture bytes.
+func testEnclaveImageCPIOEntry(name string, data []byte) []byte {
+	header := fmt.Sprintf("070701%s%08x%s%08x%s", strings.Repeat("0", 48), len(data), strings.Repeat("0", 32), len(name)+1, strings.Repeat("0", 8))
+	entry := []byte(header + name + "\x00")
+	for len(entry)%4 != 0 {
+		entry = append(entry, 0)
+	}
+	entry = append(entry, data...)
+	for len(entry)%4 != 0 {
+		entry = append(entry, 0)
+	}
+	return entry
+}
+
+func testEnclaveImageGzip(t *testing.T, data []byte) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	compressed := gzip.NewWriter(&buffer)
+	if _, err := compressed.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
 // TestEnclaveImageVerifiesBootUKIFromDisk uses synthetic package and PE data with fake disk and archive tools.
 func TestEnclaveImageVerifiesBootUKIFromDisk(t *testing.T) {
 	python, err := exec.LookPath("python3")
@@ -338,7 +383,9 @@ func TestEnclaveImageVerifiesBootUKIFromDisk(t *testing.T) {
 	const nft = "usr/sbin/nft"
 	const runner = "usr/bin/dracut-cmdline"
 	const library = "usr/lib/dracut-lib.sh"
-	const initrd = "initrd fixture"
+	cpio := append(testEnclaveImageCPIOEntry("etc/initrd-release", []byte("ID=example\n")), testEnclaveImageCPIOEntry("TRAILER!!!", nil)...)
+	initrd := testEnclaveImageGzip(t, cpio)
+	write("checked-initrd.gz", initrd)
 	elf := []byte("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x3e\x00")
 	stubCode := testEnclaveImagePESection{name: ".text", data: []byte("fixture EFI stub")}
 	kernel := []byte("fixture kernel")
@@ -428,7 +475,7 @@ fi
 `,
 		"lsinitrd": `
 test "$1" = --unpack
-test "$(cat "$2")" = 'initrd fixture'
+cmp -s "$2" "$UR_ENCLAVE_TEST_INITRD_ARCHIVE"
 cp -RP "$UR_ENCLAVE_TEST_INITRD/." .
 hooks=usr/lib/dracut/hooks/cmdline
 mkdir -p "$hooks"
@@ -443,6 +490,16 @@ fi
 case "$UR_ENCLAVE_TEST_CASE" in
     missing-init) rm init ;;
     missing-activation) rm usr/lib/systemd/system/initrd.target.wants/dracut-cmdline.service ;;
+    ordinary-initrd-alias)
+        ln -s dracut-cmdline.service usr/lib/systemd/system/early-runner.service ;;
+    runner-alias-override)
+        ln -s dracut-cmdline.service usr/lib/systemd/system/early-runner.service
+        mkdir -p etc/systemd/system/early-runner.service.d
+        printf '[Service]\nExecStart=\n' > etc/systemd/system/early-runner.service.d/80-extra.conf ;;
+    target-alias-override)
+        ln -s initrd.target usr/lib/systemd/system/early-start.target
+        mkdir -p etc/systemd/system/early-start.target.d
+        printf '[Unit]\nConditionPathExists=/fixture/missing\n' > etc/systemd/system/early-start.target.d/80-extra.conf ;;
     missing-shell) rm usr/bin/sh ;;
     changed-runner) printf '# different runner\n' >> usr/bin/dracut-cmdline ;;
     changed-nft) printf 'executable fixture text' > usr/sbin/nft ;;
@@ -457,10 +514,21 @@ esac
 		{name: "alternate", refusal: "single x86-64 fallback UKI"},
 		{name: "wrong-stub", refusal: "does not use the locked systemd EFI stub"},
 		{name: "wrong-verity", refusal: "roothash does not bind the disk"},
+		{name: "mapped-root"},
+		{name: "raw-root-partuuid", refusal: "root selector bypasses the verity mapping"},
+		{name: "raw-root-path", refusal: "root selector bypasses the verity mapping"},
+		{name: "noncanonical-mapper", refusal: "root selector bypasses the verity mapping"},
 		{name: "unapproved-argument", refusal: "unapproved or repeated kernel argument"},
 		{name: "duplicate-root", refusal: "unapproved or repeated kernel argument"},
 		{name: "missing-init", refusal: "does not select the systemd initrd manager"},
 		{name: "missing-activation", refusal: "does not activate the Dracut command line runner"},
+		{name: "ordinary-initrd-alias"},
+		{name: "runner-alias-override", refusal: "overrides the Dracut startup units"},
+		{name: "target-alias-override", refusal: "overrides the Dracut startup units"},
+		{name: "separate-microcode", refusal: "contains a separate early initramfs archive"},
+		{name: "leading-cpio", refusal: "unexpected leading archive or compression"},
+		{name: "second-gzip", refusal: "needs exactly one gzip member"},
+		{name: "second-cpio", refusal: "data after its CPIO trailer"},
 		{name: "missing-shell", refusal: "initrd sh differs from the locked guest package"},
 		{name: "changed-runner", refusal: "runner differs from the locked guest package"},
 		{name: "changed-nft", refusal: "nft differs from the locked guest package"},
@@ -473,24 +541,46 @@ esac
 		} else {
 			arguments += strings.Repeat("1", 32) + strings.Repeat("2", 32)
 		}
-		if example.name == "unapproved-argument" {
+		switch example.name {
+		case "unapproved-argument":
 			arguments += " rd.shell=1"
-		}
-		if example.name == "duplicate-root" {
+		case "duplicate-root":
 			arguments += " root=gpt-auto root=gpt-auto"
+		case "mapped-root":
+			arguments += " root=/dev/mapper/root"
+		case "raw-root-partuuid":
+			arguments += " root=PARTUUID=11111111-1111-1111-1111-111111111111"
+		case "raw-root-path":
+			arguments += " root=/dev/disk/by-partuuid/11111111-1111-1111-1111-111111111111"
+		case "noncanonical-mapper":
+			arguments += " root=/dev/mapper/ROOT"
 		}
 		code := stubCode
 		if example.name == "wrong-stub" {
 			code.data = []byte("other EFI application")
 		}
-		write("uki-"+example.name+".efi", testEnclaveImagePE(code,
-			testEnclaveImagePESection{name: ".linux", data: kernel},
-			testEnclaveImagePESection{name: ".initrd", data: []byte(initrd)},
-			testEnclaveImagePESection{name: ".cmdline", data: []byte(arguments + "\x00")},
-		))
+		archive := initrd
+		switch example.name {
+		case "leading-cpio":
+			archive = append(bytes.Clone(cpio), initrd...)
+		case "second-gzip":
+			archive = append(bytes.Clone(initrd), initrd...)
+		case "second-cpio":
+			archive = testEnclaveImageGzip(t, append(bytes.Clone(cpio), cpio...))
+		}
+		sections := []testEnclaveImagePESection{code,
+			{name: ".linux", data: kernel},
+			{name: ".initrd", data: archive},
+			{name: ".cmdline", data: []byte(arguments + "\x00")},
+		}
+		if example.name == "separate-microcode" {
+			sections = append(sections, testEnclaveImagePESection{name: ".ucode", data: cpio})
+		}
+		write("uki-"+example.name+".efi", testEnclaveImagePE(sections...))
 		command := exec.CommandContext(t.Context(), python, verifier, raw, recipe, reference)
 		command.Env = append(os.Environ(), "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"UR_ENCLAVE_TEST_RAW="+raw, "UR_ENCLAVE_TEST_RECIPE="+recipe, "UR_ENCLAVE_TEST_CASE="+example.name,
+			"UR_ENCLAVE_TEST_INITRD_ARCHIVE="+filepath.Join(fixture, "checked-initrd.gz"),
 			"UR_ENCLAVE_TEST_UKI="+filepath.Join(fixture, "uki-"+example.name+".efi"), "UR_ENCLAVE_TEST_INITRD="+filepath.Join(fixture, "initrd"))
 		output, err := command.CombinedOutput()
 		if example.refusal == "" {
