@@ -352,10 +352,11 @@ func (self *memberSearchSource) directoryAge(repo Id) (time.Duration, func() boo
 	reader.stateLock.Unlock()
 	retention := self.record.Retention()
 	age := memberSearchAge(retention.SearchableDays(repo, RecordClassCoordination), retention.settings.Day)
+	// a sync that changes nothing the policy reads leaves the revision, and ends nothing (record_reader.go's search row)
 	valid := func() bool {
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		return log.complete && log.searchRevision == revision
+		return log.searchRevision == revision
 	}
 	if !valid() {
 		return 0, nil
