@@ -178,6 +178,8 @@ type HarnessArgs struct {
 	// Nil takes DefaultHarnessSettings.
 	Settings *HarnessSettings
 	Log      Logger
+	// The skill's reminder settings. Nil takes DefaultSkillSettings.
+	SkillSettings *SkillSettings
 	// The loop's clock, its retries' and held retries' waits among them; nil for real time.
 	Clock Clock
 	// Required: the router every call goes through.
@@ -389,6 +391,7 @@ func (self *harnessSubscribers) close() {
 // One sidecar host's Harness.
 type Harness struct {
 	settings        *HarnessSettings
+	skillSettings   *SkillSettings
 	log             Logger
 	clock           Clock
 	router          InferRouter
@@ -444,6 +447,10 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	if settings == nil {
 		settings = DefaultHarnessSettings()
 	}
+	skillSettings := args.SkillSettings
+	if skillSettings == nil {
+		skillSettings = DefaultSkillSettings()
+	}
 	log := args.Log
 	if log == nil {
 		log = NewNoopLogger()
@@ -458,6 +465,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	}
 	harness := &Harness{
 		settings:        settings,
+		skillSettings:   skillSettings,
 		log:             log,
 		clock:           clockOrReal(args.Clock),
 		router:          args.Router,

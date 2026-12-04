@@ -49,6 +49,9 @@ type harnessOpenRun struct {
 	MaxTurnCount int            `json:"max_turn_count,omitempty"`
 	Parent       *Id            `json:"parent,omitempty"`
 	Depth        int            `json:"depth,omitempty"`
+
+	// Slots spent before their reminder messages reach the vault.
+	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
 }
 
 // The registry of open runs: a sealed store's files on a Sidecar, or a test's.
@@ -56,6 +59,12 @@ type HarnessOpenRuns interface {
 	Put(run *harnessOpenRun) error
 	Remove(runId Id) error
 	List() ([]*harnessOpenRun, error)
+}
+
+// The production registry can spend a reminder before the encrypted session entry has reached the vault.
+type harnessWorkPlanReminderStore interface {
+	// On failure, returns the count known or presumed durable. Zero when the read could not establish a count.
+	spendWorkPlanReminder(runId Id, count int) (int, error)
 }
 
 // A run's journaled nodes read back: CTXH's SessionReader on a Sidecar, or a test's. Each node's entry, trust and
@@ -91,29 +100,87 @@ func harnessOpenRunName(runId Id) string {
 
 // Writes run's record, replacing any before.
 func (self *harnessStoreOpenRuns) Put(run *harnessOpenRun) error {
-	encoded, err := json.Marshal(run)
-	if err != nil {
-		return err
-	}
 	store, err := self.store()
 	if err != nil {
 		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
+// Reports whether a failed write may have reached the sealed store.
+func (self *harnessStoreOpenRuns) putWithLock(store SidecarStore, run *harnessOpenRun) (bool, error) {
+	encoded, err := json.Marshal(run)
+	if err != nil {
+		return false, err
+	}
 	writer, err := store.Create(harnessOpenRunName(run.RunId))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := writer.Write(encoded); err != nil {
 		writer.Close()
-		return err
+		return false, err
 	}
 	if err := writer.Commit(); err != nil {
 		writer.Close()
-		return err
+		return true, err
 	}
-	return writer.Close()
+	return true, writer.Close()
+}
+
+func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (int, error) {
+	store, err := self.store()
+	if err != nil {
+		return 0, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	name := harnessOpenRunName(runId)
+	run, err := readHarnessOpenRun(store, name)
+	if err != nil {
+		return 0, err
+	}
+	if run.RunId != runId {
+		return 0, fmt.Errorf("%w: the work plan reminder's run changed", ErrHarnessRunInvalid)
+	}
+	previous := run.WorkPlanReminderCount
+	if count <= previous {
+		return previous, fmt.Errorf("%w: the work plan reminder was already reserved", ErrHarnessRunInvalid)
+	}
+
+	run.WorkPlanReminderCount = count
+	commitAttempted, err := self.putWithLock(store, run)
+	if err == nil {
+		return count, nil
+	}
+	if !commitAttempted {
+		return previous, err
+	}
+	if saved, readErr := readHarnessOpenRun(store, name); readErr == nil && saved.RunId == runId {
+		return max(previous, saved.WorkPlanReminderCount), err
+	}
+	// A commit was attempted and cannot be checked. Treat the slot as spent without sending the reminder.
+	return count, err
+}
+
+func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {
+	reader, err := store.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	encoded, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	run := &harnessOpenRun{}
+	if err := json.Unmarshal(encoded, run); err != nil {
+		return nil, err
+	}
+	return run, nil
 }
 
 // Removes a closed run's record; a record that is not there removes nothing.
@@ -141,17 +208,7 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 	}
 	runs := []*harnessOpenRun{}
 	for _, listed := range entries {
-		reader, err := store.Open(listed.Name)
-		if err != nil {
-			continue
-		}
-		encoded, err := io.ReadAll(reader)
-		reader.Close()
-		if err != nil {
-			continue
-		}
-		run := &harnessOpenRun{}
-		if json.Unmarshal(encoded, run) == nil && run.RunId != (Id{}) {
+		if run, err := readHarnessOpenRun(store, listed.Name); err == nil && run.RunId != (Id{}) {
 			runs = append(runs, run)
 		}
 	}
@@ -373,6 +430,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
+	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
 	systemSeen := false
 	saltSeen := false
 	for _, node := range path {

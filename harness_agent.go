@@ -145,6 +145,8 @@ type harnessAgent struct {
 	contextNodes []*harnessContextNode
 	// an item the loop paused before, when the app left the foreground
 	paused *harnessPause
+	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
+	workPlanReminder agentWorkPlanReminder
 	// what the run's calls were charged, in nano-USD
 	chargeNanoUsd uint64
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
