@@ -133,6 +133,12 @@ func TestDirectoryTeamInboxRefusesRequestsBeforeAndAfterRepair(t *testing.T) {
 	if writes, err := env.approver.client.MaintainRepos(t.Context()); err != nil || len(writes) != 0 {
 		t.Fatalf("maintenance rewrote a deliberate private marker: %+v, %v", writes, err)
 	}
+	// Another item kind can have the same announcement id without changing the Team repo marker.
+	writer.announce(testRunItem(writer.sidecarId, &env.approverMember, sidecar.DirectoryRepoAnnouncementId(team), 1, world.clock.Now().UnixMilli()))
+	env.approver.mustSync(t)
+	if items, err := env.approver.client.List(&sidecar.DirectoryFilter{Kind: sidecar.DirectoryAnnouncementKindRun}); err != nil || len(items) != 1 {
+		t.Fatalf("same-id run fixture did not land: %+v, %v", items, err)
+	}
 	resumed, err := env.approver.client.AnnounceNewRepo(t.Context(), &sidecar.EvsRepoCreated{
 		RepoId: team, Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: "agents-team",
 	})

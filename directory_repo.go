@@ -306,9 +306,18 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 		return nil, err
 	}
 	if repo.TeamInbox && !args.Private {
-		if held, ok := self.RepoItem(repo.RepoId); ok && (teamInboxAnnouncementMatches(repo, held.Announcement) ||
-			(args.preserveTeamPrivacy && held.Announcement.GetWhere().GetPrivate())) {
-			return &DirectoryRepoWrite{Item: held.Announcement}, nil
+		items, err := self.List(&DirectoryFilter{Kind: DirectoryAnnouncementKindRepo, RepoId: &repo.RepoId, IncludePrivate: true})
+		if err != nil {
+			return nil, err
+		}
+		held, err := directoryGetItem(items, DirectoryRepoAnnouncementId(repo.RepoId), nil)
+		if err == nil && teamInboxAnnouncementFor(repo, held.Announcement) {
+			item := held.Announcement
+			if teamInboxAnnouncementMatches(repo, item) || (args.preserveTeamPrivacy && item.GetWhere().GetPrivate()) {
+				return &DirectoryRepoWrite{Item: item}, nil
+			}
+		} else if err != nil && !errors.Is(err, ErrDirectoryItemNone) {
+			return nil, err
 		}
 	}
 	item, err := self.repoItemFor(auth, repo, args)
@@ -329,10 +338,14 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 // An accepted announcement can satisfy a resumed Team inbox provision if it names this live dedicated repo and
 // carries the fixed label and request policy.
 func teamInboxAnnouncementMatches(repo *DirectoryRepo, item *protocol.Announcement) bool {
-	return repo.TeamInbox && repo.Live && item.GetKind() == uint32(DirectoryAnnouncementKindRepo) &&
-		recordIdOf(item.GetWhere().GetRepoId()) == repo.RepoId && protocol.RepoKind(item.GetWhat().GetRepoKind()) == repo.Kind &&
-		!item.GetWhere().GetPrivate() && item.GetWhat().GetTitle() == agentsTeamInboxLabel &&
+	return teamInboxAnnouncementFor(repo, item) && !item.GetWhere().GetPrivate() && item.GetWhat().GetTitle() == agentsTeamInboxLabel &&
 		item.GetWhat().GetRequests() == uint32(DirectoryRequestsClosed) && len(item.GetWhat().GetRoles()) == 0
+}
+
+// The signed repo row and announcement must identify the same dedicated inbox, including for a private marker.
+func teamInboxAnnouncementFor(repo *DirectoryRepo, item *protocol.Announcement) bool {
+	return repo.TeamInbox && repo.Live && item.GetKind() == uint32(DirectoryAnnouncementKindRepo) &&
+		recordIdOf(item.GetWhere().GetRepoId()) == repo.RepoId && protocol.RepoKind(item.GetWhat().GetRepoKind()) == repo.Kind
 }
 
 // Whether this device holds D-MCP-35's right on repoId now, as a reader would judge what it is about to write.
