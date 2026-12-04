@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -207,6 +210,41 @@ func TestRemoteCatalogDirectFieldsFromPolicyOnly(t *testing.T) {
 		if entry := direct(change); entry.Unavailable == "" || !strings.Contains(entry.Unavailable, "policy") {
 			t.Errorf("a catalog naming %s left the model usable: %q", name, entry.Unavailable)
 		}
+	}
+}
+
+// Neither a broker row nor a policy decoded without verification can select lean.
+func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
+	legacy, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
+	unknown := protowire.AppendTag(nil, 99, protowire.BytesType)
+	model.ProtoReflect().SetUnknown(protowire.AppendString(unknown, "lean"))
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{model}}
+	remote := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, legacy, newTestEnvelopeClock())
+	entries, err := remote.Entries(t.Context())
+	if err != nil || len(entries) != 1 || entries[0].HarnessMode != HarnessModeGuided || entries[0].Unavailable != "" {
+		t.Fatalf("the broker changed the signed legacy policy's guided default: %+v, %v", entries, err)
+	}
+
+	const pin = `"provider_model_id": "chute-test-0001"`
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	var unsigned ComputePolicy
+	if err := json.Unmarshal(document, &unsigned); err != nil {
+		t.Fatal(err)
+	}
+	if unsigned.Provider("teetest").Model("test-model-27b").HarnessMode != HarnessModeLean {
+		t.Fatal("unsigned fixture did not decode lean")
+	}
+	parsed, faults, err := InferCatalogAnswerEntries(answer, DefaultInferSettings())
+	if err != nil || len(parsed) != 1 || len(faults) != 0 {
+		t.Fatalf("could not read the broker fixture: %v, %v", faults, err)
+	}
+	parsed[0].Entry.HarnessMode = HarnessModeLean
+	if entry := inferJoinCatalogEntry(parsed[0], &unsigned); entry.HarnessMode != HarnessModeGuided {
+		t.Fatalf("an unsigned row survived the policy join: %s", entry.HarnessMode)
 	}
 }
 

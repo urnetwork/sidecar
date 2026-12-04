@@ -7,6 +7,7 @@
 //
 //   - a model the policy does not cover, in a TEE or not, is listed unusable and never run;
 //   - a TEE model's label and its provider's id for it come from the policy's providers line, never the catalog's;
+//   - a model's Harness mode comes from its verified policy row, with guided as the default;
 //   - a direct model's provider id, zero-retention rule and upstreams come from the policy's models map alone, and the
 //     host, receiver and targets the catalog names must equal the policy's, else it is listed unusable;
 //   - a catalog in which two entries share a name is refused whole, and the last good one is kept;
@@ -168,11 +169,12 @@ func InferCatalogAnswerEntries(answer *protocol.InferCatalogAnswer, settings *In
 	return entries, faults, nil
 }
 
-// entry joined with policy (§6.3's sources row): the label and the provider's id from the policy, a direct model's
-// host, receiver and targets held to the policy's, and unusable, with why, where the policy does not cover it. A nil
-// policy covers nothing.
+// entry joined with policy (§6.3's sources row): the label, provider id and Harness mode from the policy, a direct
+// model's host, receiver and targets held to the policy's, and unusable, with why, where the policy does not cover it.
+// A nil policy covers nothing.
 func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *ComputePolicy) *InferCatalogEntry {
 	entry := answerEntry.Entry.clone()
+	entry.HarnessMode = HarnessModeGuided
 	model := answerEntry.Model
 	unusable := func(reason string) *InferCatalogEntry {
 		entry.Unavailable = reason
@@ -181,19 +183,21 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	if policy == nil {
 		return unusable("no verified compute policy is current, so no remote model is usable")
 	}
+	var measuredMode HarnessMode
 	switch entry.Kind {
 	case InferCatalogKindTee:
 		provider := policy.Provider(entry.Provider)
 		if provider == nil || !provider.Label.Tee() {
 			return unusable("the compute policy lists no TEE provider " + entry.Provider + ", so the model is unusable")
 		}
-		providerModelId := provider.ProviderModelId(entry.Model)
-		if providerModelId == "" {
+		policyModel := provider.Model(entry.Model)
+		if policyModel == nil || policyModel.ProviderModelId == "" {
 			return unusable("the compute policy does not cover the model, so it is unusable")
 		}
 		// the label is the policy's: A2 is an instance's, which the TEE path holds each instance to (§4.3)
 		entry.Label = provider.Label
-		entry.Remote.ProviderModelId = providerModelId
+		entry.Remote.ProviderModelId = policyModel.ProviderModelId
+		measuredMode = policyModel.HarnessMode
 		entry.Remote.Profiles = []string{}
 		for _, profile := range provider.Profiles {
 			if profile != nil && !policy.ProfileRevoked(profile.Id) {
@@ -226,8 +230,13 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		}
 		entry.Label = ComputeLabelNone
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
+		measuredMode = policyModel.HarnessMode
 		entry.Remote.Profiles = nil
 		entry.Remote.ServingCodeUnmeasured = false
+	}
+	// Only the verifier attaches a signature to a parsed policy.
+	if 0 < len(policy.signature) {
+		entry.HarnessMode = measuredMode.effective()
 	}
 	return entry
 }

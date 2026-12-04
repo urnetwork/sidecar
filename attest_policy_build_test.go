@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A builder pinning the test release key, on a clock at at.
@@ -485,6 +487,26 @@ func TestPolicyBuilderBytesAreCanonical(t *testing.T) {
 	if bytes.Contains(first.Document, []byte(`"search"`)) || bytes.Contains(first.Document, []byte(`"services"`)) {
 		t.Error("a raw line the policy does not carry is written")
 	}
+	if bytes.Contains(first.Document, []byte(`"harness_mode"`)) {
+		t.Error("an unmeasured model changes the canonical policy bytes")
+	}
+	for _, row := range []struct {
+		model any
+		want  string
+	}{
+		{
+			model: first.Policy.Provider("teetest").Model("test-model-27b"),
+			want:  `{"model":"test-model-27b","provider_model_id":"chute-test-0001"}`,
+		},
+		{
+			model: first.Policy.DirectProvider("directtest").Model("test-model-35b"),
+			want:  `{"model":"test-model-35b","provider_model_id":"test/test-model-35b","aliases":[],"zero_retention":true,"upstreams":[]}`,
+		},
+	} {
+		if data, err := json.Marshal(row.model); err != nil || string(data) != row.want {
+			t.Errorf("legacy policy model bytes %s, want %s: %v", data, row.want, err)
+		}
+	}
 	escaped, err := builder.Build(&ComputePolicyBuildArgs{
 		Previous: first.Policy,
 		Changes: &ComputePolicyChangeSet{Disclosures: []*ComputePolicyDisclosureChange{{
@@ -493,6 +515,118 @@ func TestPolicyBuilderBytesAreCanonical(t *testing.T) {
 	})
 	if err != nil || !bytes.Contains(escaped.Document, []byte("teetest <one> & more")) {
 		t.Errorf("HTML escaping in the bytes: %v", err)
+	}
+}
+
+// A present harness mode must be one of the two enum values in either signed model row.
+func TestComputePolicyHarnessModeRefusesMalformedValues(t *testing.T) {
+	for _, field := range []string{`"provider_model_id": "chute-test-0001"`, `"provider_model_id": "test/model-35b"`} {
+		for _, value := range []string{`""`, `"Lean"`, `"auto"`, `null`, `true`, `"guided", "harness_mode": "lean"`} {
+			document := testAttestPolicyEdit(t, field, field+`, "harness_mode": `+value)
+			testAttestWantFormatRefusal(t, field+" with harness mode "+value, document)
+		}
+	}
+}
+
+// Cached broker rows take their modes from the current verified policy on every join. A new pin needs its own
+// measurement, and an older catalog snapshot keeps the modes it resolved.
+func TestRemoteCatalogHarnessModeUsesCurrentVerifiedPolicy(t *testing.T) {
+	world := newTestAttestGateWorld(t, false)
+	settings := DefaultInferSettings()
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
+		testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1"),
+		testInferCatalogAnswerModel("directtest", "test-model-35b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT, "none"),
+		testInferCatalogAnswerModel("teetest", "uncovered-model", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1"),
+	}}
+	fetcher := &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}
+	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
+		Ctx:     t.Context(),
+		Fetcher: fetcher,
+		Policy: func() (*ComputePolicy, error) {
+			return world.gate.PolicyCurrent()
+		},
+		Settings: settings,
+		Clock:    world.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkModes := func(catalog *InferCatalog, teeMode HarnessMode, directMode HarnessMode) {
+		t.Helper()
+		for _, model := range []struct {
+			name string
+			mode HarnessMode
+		}{
+			{name: "teetest-test-model-27b-high", mode: teeMode},
+			{name: "directtest-test-model-35b", mode: directMode},
+		} {
+			resolved, err := catalog.Resolve(model.name, "")
+			if err != nil || resolved.Entry.HarnessMode != model.mode {
+				t.Fatalf("%s should resolve in %s mode, got %+v, %v", model.name, model.mode, resolved, err)
+			}
+		}
+		if _, err := catalog.Resolve("teetest-uncovered-model-high", ""); !errors.Is(err, ErrInferModelUnavailable) {
+			t.Fatalf("an uncovered model resolved: %v", err)
+		}
+	}
+	snapshot := func(teeMode HarnessMode, directMode HarnessMode) *InferCatalog {
+		t.Helper()
+		entries, err := catalog.Entries(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined, err := NewInferCatalog(entries, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkModes(joined, teeMode, directMode)
+		return joined
+	}
+	snapshot(HarnessModeGuided, HarnessModeGuided)
+
+	legacy, legacySignature := world.policy(t, 4)
+	measured := bytes.Replace(legacy, []byte(`"provider_model_id": "chute-test-0001"`),
+		[]byte(`"provider_model_id": "chute-test-0001", "harness_mode": "lean"`), 1)
+	measured = bytes.Replace(measured, []byte(`"provider_model_id": "test/model-35b"`),
+		[]byte(`"provider_model_id": "test/model-35b", "harness_mode": "guided"`), 1)
+	if _, err := world.policyStore.Offer(measured, legacySignature); !errors.Is(err, errComputePolicySignature) {
+		t.Fatalf("an edit outside the signature was accepted: %v", err)
+	}
+	snapshot(HarnessModeGuided, HarnessModeGuided)
+	active, err := world.policyStore.Offer(measured, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, measured))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(active.Document(), measured) || active.DirectProvider("directtest").Model("test-model-35b").HarnessMode != HarnessModeGuided {
+		t.Fatal("the verified policy did not retain the signed bytes and explicit guided mode")
+	}
+	measuredSnapshot := snapshot(HarnessModeLean, HarnessModeGuided)
+	world.reopen(t)
+	snapshot(HarnessModeLean, HarnessModeGuided)
+
+	direct, err := computePolicyJsonCopy(&active.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct.Providers[0].Model("test-model-35b").HarnessMode = HarnessModeLean
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
+	next, err := builder.Build(&ComputePolicyBuildArgs{Previous: active, Changes: &ComputePolicyChangeSet{
+		Models: []*ComputePolicyModelChange{{Provider: "teetest", Model: "test-model-27b", ProviderModelId: "chute-test-0002"}},
+		Direct: direct,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.policyStore.Offer(next.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, next.Document)); err != nil {
+		t.Fatal(err)
+	}
+	snapshot(HarnessModeGuided, HarnessModeLean)
+	checkModes(measuredSnapshot, HarnessModeLean, HarnessModeGuided)
+	fetcher.stateLock.Lock()
+	fetches := fetcher.fetches
+	fetcher.stateLock.Unlock()
+	if fetches != 1 {
+		t.Fatalf("policy changes triggered %d broker fetches, want 1", fetches)
 	}
 }
 

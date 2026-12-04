@@ -49,6 +49,41 @@ const (
 	InferCatalogKindSearch InferCatalogKind = "search"
 )
 
+// How the Harness runs a model (§7.4), as measured by the Harness bench.
+type HarnessMode string
+
+const (
+	HarnessModeGuided HarnessMode = "guided"
+	HarnessModeLean   HarnessMode = "lean"
+)
+
+// Whether the value names a mode.
+func (self HarnessMode) valid() bool {
+	return self == HarnessModeGuided || self == HarnessModeLean
+}
+
+// The mode a model runs, with guided as the default.
+func (self HarnessMode) effective() HarnessMode {
+	if self == HarnessModeLean {
+		return self
+	}
+	return HarnessModeGuided
+}
+
+// A present mode must name one of the two values. An omitted field keeps its zero value for encoding.
+func (self *HarnessMode) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	mode := HarnessMode(text)
+	if !mode.valid() {
+		return errors.New("the harness mode must be guided or lean")
+	}
+	*self = mode
+	return nil
+}
+
 // The device classes §6.5's defaults name.
 type InferDeviceClass string
 
@@ -194,6 +229,8 @@ type InferCatalogEntry struct {
 	// The tokens a request's tool schemas and the skill may take (§7.4): its window over the settings'
 	// ToolBudgetWindowDivisor, a quarter. The catalog sets it from the window, whatever an entry given to it held.
 	ToolBudget int64 `json:"tool_budget,omitempty"`
+	// The effective Harness mode from the release manifest or verified compute policy. Empty for a search endpoint.
+	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
 	// Whether it gives structured output.
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in.
@@ -284,7 +321,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" {
+		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessMode != "" {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -333,6 +370,9 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 		}
 	default:
 		return "the entry " + name + " of an unknown kind"
+	}
+	if self.HarnessMode != "" && !self.HarnessMode.valid() {
+		return "the entry " + name + " with an unknown harness mode"
 	}
 	if len(self.Efforts) == 0 {
 		return "the entry " + name + " with no effort"
@@ -434,6 +474,7 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 			catalog.entries = append(catalog.entries, entry)
 			continue
 		}
+		entry.HarnessMode = entry.HarnessMode.effective()
 		entry.ToolBudget = 0
 		if 0 < settings.ToolBudgetWindowDivisor {
 			entry.ToolBudget = entry.ContextWindow / settings.ToolBudgetWindowDivisor
@@ -528,6 +569,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 			ContextWindow:    model.ContextWindow,
 			MaxOutput:        model.MaxOutput,
 			Tools:            model.Tools,
+			HarnessMode:      model.HarnessMode,
 			StructuredOutput: model.StructuredOutput,
 			Modalities:       model.Modalities,
 			License:          model.License,
