@@ -550,8 +550,9 @@ func (self *RecordReader) addSyncHook(hook func(ctx context.Context, logId Id)) 
 // Runs view on logId as its last sync left it, nil for a log this reader has never read, with the log's sync lock and
 // the reader's state lock held: once the sync or body fetch now reading the log ends, so a search view never opens on
 // a log read halfway and takes it for one unread (the file header's search row; QD-1718). ctx's error, view unrun,
-// where ctx ends first. view only reads the log, and never calls this reader.
-func (self *RecordReader) viewSynced(ctx context.Context, logId Id, view func(log *recordReadLog)) error {
+// where ctx ends first. Where there is a wait, bound, unless nil, gives the context that ends it and a release run after
+// (search_sync_wait.go). view only reads the log, and never calls this reader.
+func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(ctx context.Context) (context.Context, func()), view func(log *recordReadLog)) error {
 	log := func() *recordReadLog {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -563,6 +564,11 @@ func (self *RecordReader) viewSynced(ctx context.Context, logId Id, view func(lo
 	}
 	if !log.syncLock.TryLock() {
 		testHookBarrier("record.view.wait", recordChainIdText(logId))
+		if bound != nil {
+			waitCtx, release := bound(ctx)
+			defer release()
+			ctx = waitCtx
+		}
 		if err := recordLockContext(ctx, &log.syncLock); err != nil {
 			return err
 		}
@@ -577,6 +583,9 @@ func (self *RecordReader) viewSynced(ctx context.Context, logId Id, view func(lo
 // Takes lock once its holder lets it go, or answers ctx's error where ctx ends first; the lock, taken after that, goes
 // back at once. The goroutine waiting for it ends as the holder lets go.
 func recordLockContext(ctx context.Context, lock *sync.Mutex) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	locked := make(chan struct{})
 	go func() {
 		lock.Lock()
