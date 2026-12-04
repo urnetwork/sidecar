@@ -88,7 +88,7 @@ func takeSearchSignerPasses(t testing.TB, ran chan string, host string) {
 				t.Fatalf("%s ran while %s leads (seen %v)", entry, host, seen)
 			}
 			seen[job] = true
-		case <-time.After(30 * time.Second):
+		case <-time.After(sidecartest.Scaled(30 * time.Second)):
 			t.Fatalf("%s's passes did not run: %v", host, seen)
 		}
 	}
@@ -97,7 +97,7 @@ func takeSearchSignerPasses(t testing.TB, ran chan string, host string) {
 // Waits until at least count timers are pending on the world's clock: every loop waiting on it.
 func awaitSearchSignerTimers(t testing.TB, world *testSearchSignerWorld, count int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecartest.Scaled(30*time.Second))
 	defer cancel()
 	if err := world.clock.AwaitTimers(ctx, count); err != nil {
 		t.Fatalf("%d timers did not come: %v", count, world.clock.PendingTimers())

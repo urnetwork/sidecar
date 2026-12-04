@@ -198,7 +198,7 @@ func (self *linkTest) signedDelegations() []*bridge.WindowDelegation {
 // Waits until done says so, checking again after each pass of the manager and each build's end.
 func (self *linkTest) await(what string, done func() bool) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for !done() {
 		select {
@@ -301,7 +301,7 @@ func (self *linkTestHeldClock) AfterFuncAt(at time.Time, function func()) (stop 
 // Waits until run is held at the hold's arm; the context is the guard that fails a test it never reaches.
 func (self *linkTest) awaitHeld(hold *linkTestHold) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case <-hold.held:
@@ -355,7 +355,7 @@ func (self *linkTest) awaitDown() device.BridgeLinkId {
 	select {
 	case link := <-self.downs:
 		return link
-	case <-time.After(time.Minute):
+	case <-time.After(sidecartest.Scaled(time.Minute)):
 		self.t.Fatal("no link was reported down")
 		return 0
 	}

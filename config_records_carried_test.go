@@ -89,7 +89,7 @@ func testCarriedAdmit(world *testWriterWorld, signer testWriterDevice, device te
 // A publish bounded so a base no follower takes fails the test rather than hanging it.
 func testCarriedPublish(world *testWriterWorld, label string, publish func(ctx context.Context) (*bridge.AuthPin, error)) *bridge.AuthPin {
 	world.t.Helper()
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	pin, err := publish(ctx)
 	if err != nil || pin == nil {

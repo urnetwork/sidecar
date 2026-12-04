@@ -101,7 +101,7 @@ func (self *reachTest) follow() {
 // The next event the callback took. The context is the guard that fails a test no event comes to.
 func (self *reachTest) next() device.BridgeReachEvent {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case event := <-self.events:
@@ -650,7 +650,7 @@ func TestBridgeReachSlowCallbackNeverHoldsADecision(t *testing.T) {
 	}
 	close(release)
 	streamCount := uint64(0)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for streamCount < 5 {
 		select {

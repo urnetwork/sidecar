@@ -163,7 +163,7 @@ func awaitClosed(t *testing.T, channel <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-channel:
-	case <-time.After(10 * time.Second):
+	case <-time.After(sidecartest.Scaled(10 * time.Second)):
 		t.Fatalf("%s never happened", what)
 	}
 }

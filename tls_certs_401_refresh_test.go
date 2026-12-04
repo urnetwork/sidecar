@@ -170,7 +170,7 @@ func tlsCertsRenewAwait(t *testing.T, done chan *tlsCertsRenewOutcome) *tlsCerts
 	select {
 	case outcome := <-done:
 		return outcome
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		// a guard against a broken test, never the proof
 		t.Fatal("EnsureTlsCertificate did not end")
 		return nil

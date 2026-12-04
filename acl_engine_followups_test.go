@@ -783,7 +783,7 @@ func testAclFollowupsWaitKeys(t *testing.T, follower *AclFollower) {
 		}
 		select {
 		case <-changed:
-		case <-time.After(time.Minute):
+		case <-time.After(testScaled(time.Minute)):
 			t.Fatal("the follower's grants still wait on a key a minute on")
 		}
 	}

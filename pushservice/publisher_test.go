@@ -29,7 +29,7 @@ import (
 )
 
 // How long a test waits for the publisher before it fails. Real time, only ever a failure's bound.
-const testPublisherTimeout = 10 * time.Second
+var testPublisherTimeout = sidecartest.Scaled(10 * time.Second)
 
 // FakeRedis, telling the test each call the publisher makes, by its op or script name, once it has
 // answered. A hook set in afterRange runs once, after the next XRANGE has answered and before the

@@ -68,7 +68,7 @@ type sendingWorld struct {
 
 func newSendingWorld(t *testing.T, setup func(world *sidecartest.MxWorld)) *sendingWorld {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(30*time.Second))
 	t.Cleanup(cancel)
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	host := sidecartest.NewFakeHost(ctx, clock, nil, nil, nil)

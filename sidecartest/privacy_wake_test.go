@@ -25,7 +25,7 @@ import (
 )
 
 // The bound on a wake's settlement, a guard that fails the test: the sender settles on the fake clock.
-const privacyWakeTimeout = 30 * time.Second
+var privacyWakeTimeout = sidecartest.Scaled(30 * time.Second)
 
 // A waking writer and a push sender over one FakeRedis, with an APNs and an FCM fake the capture reads.
 type privacyWakeWorld struct {

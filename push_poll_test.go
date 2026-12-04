@@ -25,7 +25,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-const testPushPollAwaitTimeout = 30 * time.Second
+var testPushPollAwaitTimeout = sidecar.ScaledForTest(30 * time.Second)
 
 func testPushPollAwait[T any](t testing.TB, values <-chan T, what string) T {
 	t.Helper()

@@ -139,7 +139,7 @@ func (self *testMailImapListener) offer(t *testing.T, conn net.Conn, loopback bo
 	t.Helper()
 	select {
 	case self.conns <- &DaemonLocalConn{Conn: conn, Loopback: loopback, Tls: isTls}:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("the server took no connection")
 	}
 }
@@ -310,7 +310,7 @@ func TestMailImapStockClientTranscript(t *testing.T) {
 			if 3 < count {
 				t.Fatalf("EXISTS %d", count)
 			}
-		case <-time.After(30 * time.Second):
+		case <-time.After(testScaled(30 * time.Second)):
 			t.Fatal("no EXISTS 3 during IDLE")
 		}
 	}
