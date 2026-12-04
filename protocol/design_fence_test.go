@@ -1003,9 +1003,6 @@ func testWireReport(
 			if fence.path != path {
 				report(fence.computeWire, "%s is in %s, and its fence puts it in %s", name, path, fence.path)
 			}
-			if fence.pendingTrack != "" {
-				report(false, "message %s is declared while its owner decision 821 entry is pending (%s)", name, fence.pendingTrack)
-			}
 			compareMessage(name, fence, message)
 		}
 		enums := file.Enums()
@@ -1026,12 +1023,19 @@ func testWireReport(
 		return true
 	})
 	for _, name := range slices.Sorted(maps.Keys(fences.messages)) {
+		fence := fences.messages[name]
 		switch {
-		case declared[name], fences.messages[name].pendingTrack != "":
-		case fences.messages[name].compute:
+		case fence.pendingTrack != "":
+			// A pending core name must stay absent in every file, including compute's report-only files.
+			fullName := protoreflect.FullName(testProtoPackage).Append(protoreflect.Name(name))
+			if _, err := files.FindDescriptorByName(fullName); err == nil {
+				report(false, "%s is declared while its owner decision 821 entry is pending (%s)", fullName, fence.pendingTrack)
+			}
+		case declared[name]:
+		case fence.compute:
 			unbuilt = append(unbuilt, "message "+name)
 		default:
-			report(fences.messages[name].computeWire, "message %s is written and no file declares it", name)
+			report(fence.computeWire, "message %s is written and no file declares it", name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(fences.enums)) {
@@ -1257,10 +1261,23 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 		},
 		{
 			name: "declaring the pending owner decision 821 message in a compute file",
-			want: "message SessionProof is declared while its owner decision 821 entry is pending",
+			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
 			mutate: func(fileProtos testFileProtos) {
 				file := fileProtos["protocol/compute.proto"]
 				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("SessionProof")})
+			},
+		},
+		{
+			name: "declaring an enum with the pending owner decision 821 name in a compute file",
+			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/compute.proto"]
+				file.EnumType = append(file.EnumType, &descriptorpb.EnumDescriptorProto{
+					Name: proto.String("SessionProof"),
+					Value: []*descriptorpb.EnumValueDescriptorProto{
+						{Name: proto.String("SESSION_PROOF_TEST_UNSPECIFIED"), Number: proto.Int32(0)},
+					},
+				})
 			},
 		},
 		{
