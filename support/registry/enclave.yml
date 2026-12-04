@@ -1,2 +1,12 @@
 # enclave owns identifiers 32000–32999. Bump version when adding definitions.
-version: 1
+version: 2
+codes:
+  - code: daemon_serving
+    number: 32000
+    severity: info
+  - code: daemon_failed
+    number: 32001
+    severity: failed
+  - code: daemon_revoked
+    number: 32002
+    severity: info

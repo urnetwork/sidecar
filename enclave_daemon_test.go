@@ -1,0 +1,365 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// testEnclaveDaemonClock gives each lifecycle check its next tick without waiting on wall time.
+type testEnclaveDaemonClock struct{ RealClock }
+
+func (self testEnclaveDaemonClock) After(time.Duration) <-chan time.Time {
+	tick := make(chan time.Time)
+	close(tick)
+	return tick
+}
+
+// testEnclaveDaemonArgs is one enrolled guest with controlled role, evidence and lifecycle dependencies.
+func testEnclaveDaemonArgs(t *testing.T) *EnclaveDaemonArgs {
+	t.Helper()
+	bootstrapBytes, bootstrap := testEnclaveGuestBootstrap(t)
+	seed := sha256.Sum256([]byte("test enclave daemon SSH key"))
+	services := func() *EnclaveDaemonService {
+		done := make(chan struct{})
+		return &EnclaveDaemonService{Done: done, Close: func() { close(done) }}
+	}
+	return &EnclaveDaemonArgs{
+		Joined: &EnclaveGuestJoined{
+			BootstrapBytes: bootstrapBytes, Bootstrap: bootstrap,
+			SidecarId: testConfigId("daemon incarnation"), SshHostKey: ed25519.NewKeyFromSeed(seed[:]),
+		},
+		Clock:          testEnclaveDaemonClock{},
+		JoinNetwork:    func(context.Context) (netip.Addr, error) { return netip.MustParseAddr("192.0.2.1"), nil },
+		AttachEvidence: func(*EnclaveEvidenceServer) (func(), error) { return func() {}, nil },
+		Quote: func(context.Context, []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+			return nil, ErrEnclaveGuestQuote
+		},
+		AuthorizeEvidence: func(Id) bool { return false },
+		Logout:            func(context.Context) error { return nil },
+		Agents: &EnclaveDaemonAgents{
+			ReadSettings: func(context.Context) (*EnclaveDaemonSponsorSettings, error) {
+				return &EnclaveDaemonSponsorSettings{Enclave: &EnclaveSettingsFile{}, Harness: &MemberHarnessConfigRead{}}, nil
+			},
+			RegisterHostKey: func(context.Context, ed25519.PublicKey) error { return nil },
+			StartSSH: func(context.Context, netip.Addr, *EnclaveHostKeySigner) (*EnclaveDaemonService, error) {
+				return services(), nil
+			},
+			StartHarness: func(context.Context, netip.Addr, func(context.Context) (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonService, error) {
+				return services(), nil
+			},
+			TakeOverCards: func(context.Context) error { return nil },
+		},
+	}
+}
+
+// TestEnclaveDaemonAgentsRole holds the measured key, start order, role readiness and cleanup.
+func TestEnclaveDaemonAgentsRole(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	public := args.Joined.SshHostKey.Public().(ed25519.PublicKey)
+	order := []string{}
+	runCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var daemon *EnclaveDaemon
+	var signer *EnclaveHostKeySigner
+	args.Agents.RegisterHostKey = func(ctx context.Context, key ed25519.PublicKey) error {
+		order = append(order, "key")
+		if !bytes.Equal(key, public) {
+			return errors.New("registered another SSH key")
+		}
+		return nil
+	}
+	startSSH := args.Agents.StartSSH
+	args.Agents.StartSSH = func(ctx context.Context, address netip.Addr, hostKey *EnclaveHostKeySigner) (*EnclaveDaemonService, error) {
+		order = append(order, "ssh")
+		signer = hostKey
+		if address != netip.MustParseAddr("192.0.2.1") || !bytes.Equal(signer.PublicKey(), public) {
+			return nil, errors.New("SSH began on another address or key")
+		}
+		return startSSH(ctx, address, hostKey)
+	}
+	startHarness := args.Agents.StartHarness
+	args.Agents.StartHarness = func(ctx context.Context, address netip.Addr, readSettings func(context.Context) (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonService, error) {
+		order = append(order, "harness")
+		return startHarness(ctx, address, readSettings)
+	}
+	args.Agents.TakeOverCards = func(context.Context) error {
+		order = append(order, "cards")
+		if health := daemon.Readiness(); health != (EnclaveReadiness{HarnessServing: true}) {
+			return fmt.Errorf("readiness before cards: %+v", health)
+		}
+		return nil
+	}
+	first := true
+	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+		if first {
+			first = false
+			if health := daemon.Readiness(); health != (EnclaveReadiness{}) {
+				return 0, fmt.Errorf("readiness before role start: %+v", health)
+			}
+		} else {
+			if health := daemon.Readiness(); health != (EnclaveReadiness{HarnessServing: true, CardsTakenOver: true}) {
+				t.Fatalf("readiness when serving: %+v", health)
+			}
+			cancel()
+		}
+		return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
+	}
+	var err error
+	daemon, err = NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(runCtx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []string{"key", "ssh", "harness", "cards"}) {
+		t.Fatalf("role order: %v", order)
+	}
+	if health := daemon.Readiness(); health != (EnclaveReadiness{}) {
+		t.Fatalf("readiness after shutdown: %+v", health)
+	}
+	if _, err := signer.sign([]byte("SSH transcript")); !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+		t.Fatalf("host key used after shutdown: %v", err)
+	}
+	if !bytes.Equal(args.Joined.SshHostKey, make([]byte, ed25519.PrivateKeySize)) {
+		t.Fatal("boot's copy of the SSH host key was retained")
+	}
+}
+
+// TestEnclaveDaemonSelfRevokesOnStopping distinguishes a failed liveness read from an authenticated stop.
+func TestEnclaveDaemonSelfRevokesOnStopping(t *testing.T) {
+	testEnclaveDaemonStop(t, nil)
+}
+
+// testEnclaveDaemonStop drives the same lifecycle when the support canary owns the writer.
+func testEnclaveDaemonStop(t *testing.T, support SupportLogWriter) {
+	t.Helper()
+	args := testEnclaveDaemonArgs(t)
+	args.Support = support
+	reads := 0
+	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+		reads++
+		if reads == 1 {
+			return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, errors.New(testSupportLogCanaryStrings[0])
+		}
+		return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, nil
+	}
+	revoked := 0
+	var daemon *EnclaveDaemon
+	args.Logout = func(context.Context) error {
+		revoked++
+		if reads != 2 || daemon.Readiness() != (EnclaveReadiness{}) {
+			t.Fatal("self-revocation ran without a verified stop or with live readiness")
+		}
+		if revoked == 1 {
+			return ErrSidecarLogoutPending
+		}
+		return nil
+	}
+	var err error
+	daemon, err = NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 2 || revoked != 2 {
+		t.Fatalf("liveness reads %d, logout attempts %d", reads, revoked)
+	}
+}
+
+// TestEnclaveDaemonSignsNothingButItsOwn exercises the consumer-facing operation boundary when a role cannot serve.
+func TestEnclaveDaemonSignsNothingButItsOwn(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	args.Agents.StartSSH = nil
+	args.Agents.RegisterHostKey = func(context.Context, ed25519.PublicKey) error {
+		t.Fatal("the daemon filed a key without required role services")
+		return nil
+	}
+	args.Logout = func(context.Context) error {
+		t.Fatal("the daemon revoked itself without a stop")
+		return nil
+	}
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(t.Context()); !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+		t.Fatalf("missing SSH service: %v", err)
+	}
+	if daemon.Readiness() != (EnclaveReadiness{}) {
+		t.Fatal("the absent agents' role became ready")
+	}
+	daemon.MarkTaintedInput(EnclaveEgressExits)
+	if daemon.TaintedInput() {
+		t.Fatal("the flag was set outside egress none")
+	}
+	daemon.MarkTaintedInput(EnclaveEgressNone)
+	daemon.MarkTaintedInput(EnclaveEgressAuto)
+	if !daemon.TaintedInput() {
+		t.Fatal("a tainted input taken at egress none was forgotten")
+	}
+}
+
+// TestEnclaveDaemonReadsSponsorSettingsOnly holds both vault paths to ordinary sponsor devices.
+func TestEnclaveDaemonReadsSponsorSettingsOnly(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	delete(world.authority.members, world.enclave)
+	authority := &enclaveDaemonSponsorAuthority{
+		MemberHarnessConfigAuthority: world.authority, sidecarId: world.enclave, sponsorId: world.member,
+	}
+	self := func() (Id, error) { return world.enclave, nil }
+	verified := func() (MemberHarnessConfigAuthority, error) { return authority, nil }
+	vault := func(repoId Id) MemberHarnessConfigVault {
+		if repoId == world.vaultId {
+			return world.vault
+		}
+		return nil
+	}
+	enclave, err := NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{Self: self, Authority: verified, Vault: vault})
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{Self: self, Authority: verified, Vault: vault})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepAdmitted)
+	data, err := MarshalEnclaveSettingsFile(file, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := EnclaveSettingsPath(file.EnclaveId)
+	world.vault.put(path, world.phone, data)
+	world.vault.put(path, world.enclave, nil)
+	world.vault.put(MemberHarnessConfigPath, world.phone, []byte(`{"version":1,"approvals":{"strict":true}}`))
+	world.vault.put(MemberHarnessConfigPath, world.other, []byte(`{"version":1,"approvals":{"strict":false}}`))
+	world.vault.put(MemberHarnessConfigPath, world.enclave, nil)
+	settings, err := readEnclaveDaemonSponsorSettings(t.Context(), file.EnclaveId, enclave, harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, found := settings.Harness.Key("approvals", "strict")
+	if settings.Enclave.Name != file.Name || !found || string(approved) != "true" || settings.Harness.Version != 1 {
+		t.Fatal("the daemon did not read the ordinary sponsor device's settings")
+	}
+	if len(world.vault.written) != 0 {
+		t.Fatal("the daemon wrote to the sponsor's vault")
+	}
+}
+
+// TestEnclaveHostKeyStaysInDaemon exercises the same signing frames used by the isolated Linux transport.
+func TestEnclaveHostKeyStaysInDaemon(t *testing.T) {
+	key := sha256.Sum256([]byte("test signing channel seed"))
+	private := ed25519.NewKeyFromSeed(key[:])
+	public := private.Public().(ed25519.PublicKey)
+	signer, err := NewEnclaveHostKeySigner(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer signer.Close()
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	result := make(chan error, 1)
+	bound := DefaultEnclaveDaemonSettings().HostKeySignMaxByteCount
+	go func() {
+		defer server.Close()
+		result <- serveEnclaveHostKey(server, signer, bound)
+	}()
+	message := []byte("test SSH exchange")
+	signature, err := requestEnclaveHostKeySignature(client, message, bound)
+	if err != nil || !ed25519.Verify(public, message, signature) || bytes.Contains(signature, key[:]) {
+		t.Fatalf("the signing client did not receive only a valid signature: %v", err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(private, make([]byte, ed25519.PrivateKeySize)) {
+		t.Fatal("the key input was not wiped")
+	}
+}
+
+func init() {
+	registerSupportLogCanaryDriver("enclave", func(t *testing.T, log *SupportLog) {
+		testEnclaveDaemonStop(t, log)
+		args := testEnclaveDaemonArgs(t)
+		args.Support = log
+		args.JoinNetwork = func(context.Context) (netip.Addr, error) {
+			return netip.Addr{}, errors.New(testSupportLogCanaryStrings[1])
+		}
+		daemon, err := NewEnclaveDaemon(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := daemon.Run(t.Context()); err == nil {
+			t.Fatal("the controlled join error was dropped")
+		}
+	})
+}
+
+// TestEnclaveDaemonIndexerRole starts only the indexer and keeps the agents' readiness and SSH dark.
+func TestEnclaveDaemonIndexerRole(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	_, bootstrapArgs := testEnclaveBootstrap(t)
+	bootstrapArgs.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+	formats := DefaultEnclaveFormatSettings()
+	var err error
+	args.Joined.BootstrapBytes, err = NewEnclaveBootstrap(bootstrapArgs, formats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Joined.Bootstrap, err = ParseEnclaveBootstrap(args.Joined.BootstrapBytes, formats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Agents.ReadSettings = func(context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		t.Fatal("the indexer read the sponsor's vault")
+		return nil, nil
+	}
+	args.Agents.RegisterHostKey = func(context.Context, ed25519.PublicKey) error {
+		t.Fatal("the indexer registered an SSH key")
+		return nil
+	}
+	done := make(chan struct{})
+	args.StartIndexer = func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error) {
+		return &EnclaveDaemonIndexer{
+			Service: &EnclaveDaemonService{Done: done, Close: func() { close(done) }},
+			Health:  func() (bool, bool) { return true, false },
+		}, nil
+	}
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	argsReads := 0
+	daemon.args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+		argsReads++
+		if argsReads == 2 {
+			if got := daemon.Readiness(); got != (EnclaveReadiness{MailReceiverUp: true}) {
+				t.Fatalf("indexer readiness: %+v", got)
+			}
+			cancel()
+		}
+		return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
+	}
+	if err := daemon.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
