@@ -96,7 +96,7 @@ type testIntake struct {
 // An intake whose reporters' keys are in DNS. withJoin gives it SMTP-M9-15's place, faked.
 func newTestIntake(t *testing.T, withJoin bool) *testIntake {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(30*time.Second))
 	t.Cleanup(cancel)
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	faults := sidecartest.NewFaultQueue()

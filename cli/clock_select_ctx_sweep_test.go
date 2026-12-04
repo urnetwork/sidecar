@@ -27,7 +27,7 @@ func clockSelectUrAwait(t *testing.T, done <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-done:
-	case <-time.After(time.Minute):
+	case <-time.After(sidecartest.Scaled(time.Minute)):
 		t.Fatalf("%s did not end within a minute", what)
 	}
 }

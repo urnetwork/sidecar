@@ -16,7 +16,7 @@ import (
 )
 
 // How long a test waits on loopback before it fails: a guard, never the proof.
-const recordingTestTimeout = 10 * time.Second
+var recordingTestTimeout = Scaled(10 * time.Second)
 
 // Writes data to conn and reads it back from an echo, so the backend has logged it when this returns: its reader
 // logs a read before it keeps it for the echo.

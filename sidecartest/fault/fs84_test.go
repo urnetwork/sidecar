@@ -222,7 +222,7 @@ func dirRunItem(writer *dirDevice, announcementId sidecar.Id, version uint64, re
 			MemberId:   writer.memberId.Bytes(),
 			AgentId:    sidecar.NewId().Bytes(),
 			AgentLabel: "builder",
-			Harness:    "claude-code",
+			Harness:    "claude",
 		},
 		What:  &protocol.AnnounceWhat{Title: title, RunId: sidecar.NewId().Bytes()},
 		Where: &protocol.AnnounceWhere{Project: "example.org/team/app", Branch: "main"},

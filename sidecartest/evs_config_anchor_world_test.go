@@ -289,7 +289,7 @@ func (self *configAnchorWorld) saveNames(names string) *bridge.ProjectionHeader 
 
 // One follow of client now, bounded.
 func (self *configHeadWorld) catchUp(client *sidecar.ConfigClient) error {
-	ctx, cancel := context.WithTimeout(self.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.ctx, Scaled(30*time.Second))
 	defer cancel()
 	return client.CatchUp(ctx)
 }

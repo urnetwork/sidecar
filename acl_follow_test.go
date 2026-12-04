@@ -88,7 +88,7 @@ func (self *aclTestAckSender) next(t *testing.T) aclTestAck {
 	select {
 	case ack := <-self.acks:
 		return ack
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no ack")
 	}
 	return aclTestAck{}
@@ -110,7 +110,7 @@ func aclTestArmed(t *testing.T, clock *testConfigClock) time.Duration {
 	select {
 	case timeout := <-clock.armed:
 		return timeout
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("nothing armed the clock")
 	}
 	return 0
@@ -267,7 +267,7 @@ func TestAclFollowerKeepsTheEngineOnARowsMismatch(t *testing.T) {
 	})
 	world.publish()
 	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	if err := client.CatchUp(ctx); !errors.Is(err, ErrConfigFork) && !errors.Is(err, ErrConfigRunRefused) {
 		t.Fatalf("the mismatched base: %v", err)

@@ -97,7 +97,7 @@ func newTestServiceWorld(t *testing.T, store *sidecartest.FakeTlsEdgeStore, dial
 // Waits until monitor reaches at least target, failing the test past the guard.
 func testAwaitCount(t *testing.T, monitor *sidecar.MonitorValue[uint64], target uint64) {
 	t.Helper()
-	guard := time.After(30 * time.Second)
+	guard := time.After(sidecartest.Scaled(30 * time.Second))
 	for {
 		value, changed := monitor.Get()
 		if target <= value {
@@ -303,7 +303,7 @@ func TestTlsEdgeServiceKillReadRetries(t *testing.T) {
 	}
 	service.KillChanged(networkId)
 	// the failed read leaves the loop waiting KillRetryDelay; nothing landed
-	timerCtx, timerCancel := context.WithTimeout(ctx, 30*time.Second)
+	timerCtx, timerCancel := context.WithTimeout(ctx, sidecartest.Scaled(30*time.Second))
 	defer timerCancel()
 	for {
 		pending, added := clock.WatchTimers()
@@ -412,7 +412,7 @@ func TestTlsEdgeServiceServeAnswersInternalErrorBehindAClosedGate(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn.SetDeadline(time.Now().Add(30 * time.Second))
+		conn.SetDeadline(time.Now().Add(sidecartest.Scaled(30 * time.Second)))
 		if _, err := conn.Write(testEdgeHello("blog.a1b2c3d4e5."+testServiceRoot, []string{"h2"}, 0)); err != nil {
 			t.Fatal(err)
 		}
@@ -451,7 +451,7 @@ func TestTlsEdgeServiceCloseEndsEverything(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		t.Fatal("Serve outlived Close")
 	}
 	if world.service.Ready() {

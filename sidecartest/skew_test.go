@@ -23,7 +23,7 @@ import (
 
 // How long, in real time, a sidecar here may take to come back Online: only a failure's bound, since connect's timers
 // are real (X9).
-const testSkewOnlineTimeout = 30 * time.Second
+var testSkewOnlineTimeout = Scaled(30 * time.Second)
 
 // A Net whose api holds a DPoP iat within production's window, §7.4's 60 s, and a sidecar enrolled on it at the shared
 // clock and then restarted on its pairing's clock, Online. The caller closes the Net, before the next pairing's, since

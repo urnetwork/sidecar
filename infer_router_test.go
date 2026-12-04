@@ -15,7 +15,7 @@ import (
 )
 
 // How long a test waits for something that should already be on its way, before it fails rather than hangs.
-const testInferWait = 30 * time.Second
+var testInferWait = testScaled(30 * time.Second)
 
 // A script an engine or a path runs for one call.
 type testInferScript func(ctx context.Context, call *InferCall, emit InferEmit) error
