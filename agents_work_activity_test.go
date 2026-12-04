@@ -313,3 +313,63 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 	}
 	viewOf(AgentStateIdle, 0, time.Minute)
 }
+
+func TestHarnessMeasuredWorkExcludesRetryAndNativeApprovalWaits(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	const toolName = "outward_test"
+	approval := newHarnessApprovalWorld(t, nil)
+	request := approval.request(t)
+	pending := make(chan struct{}, 1)
+	tool := &harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
+		name: toolName, tier: HarnessToolTierOutward,
+		outward: func(_ *HarnessCall, _ []byte) (*HarnessAuthorizeRequest, error) { return request, nil },
+	}}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{toolName: harnessTestSpec(tool, false, HarnessProfileLocal)},
+		&HarnessArgs{Gate: approval.gate, Approvals: approval.approvals, Observer: func(_ Id, event *HarnessEvent) {
+			if event.Type == HarnessEventApprovalPending {
+				pending <- struct{}{}
+			}
+		}})
+	approval.gate.runs = world.runs
+	agent := world.agent(t, nil).(*harnessAgent)
+	world.router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorCapacity, Message: "capacity"}},
+		harnessToolsCall([3]string{"requires-approval", toolName, "{}"}))
+	if err := agent.Prompt(ctx, "Run the gated check.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	retrying, err := world.harness.WorkActivity(agent.id, agent.run.Id())
+	if err != nil || retrying.Busy != AgentStateWaiting || retrying.Activity != "waiting to retry" ||
+		retrying.NeedsYou != 0 || !retrying.LastActive.IsZero() {
+		t.Fatalf("retry ran without an admitted model: %+v, %v", retrying, err)
+	}
+	world.clock.Advance(world.harness.settings.RetryBase)
+	select {
+	case <-pending:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	world.clock.Advance(10 * time.Minute)
+	waiting, err := world.harness.WorkActivity(agent.id, agent.run.Id())
+	if err != nil || waiting.Busy != AgentStateWaiting || waiting.NeedsYou != 1 ||
+		waiting.Oldest == nil || waiting.Oldest.Id != approval.gate.approvalId.String() ||
+		waiting.Oldest.Kind != AgentWorkAttentionApproval {
+		t.Fatalf("approval wait: %+v, %v", waiting, err)
+	}
+	agent.Abort()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	settled, own, total := agent.workMember(world.clock.Now())
+	if settled.Busy != AgentStateIdle || len(settled.Attention) != 0 || own != 0 || total != 0 || approval.effect.count() != 0 {
+		t.Fatalf("cancelled approval left activity, or spent working time: %+v, %v, %v", settled, own, total)
+	}
+	progress, err := world.harness.WorkProgress(agent.id, agent.run.Id())
+	if err != nil || progress.Kind != AgentWorkProgressNone || progress.Ended == nil || *progress.Ended != AgentWorkOutcomeStopped {
+		t.Fatalf("cancelled no-goal run: %+v, %v", progress, err)
+	}
+}
