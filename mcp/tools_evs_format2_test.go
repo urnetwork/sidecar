@@ -319,6 +319,7 @@ func TestPreviewRefusedOnSecret(t *testing.T) {
 		{repoId: directory, path: "a/1", messagePart: "team directory"},
 		{repoId: mailbox, path: "vault/m1", messagePart: "vault"},
 		{repoId: mailbox, path: "rcpt/ab/x", messagePart: "approved-recipient"},
+		{repoId: mailbox, path: sidecar.MailInboxPreferencesPath, messagePart: "private inbox settings"},
 		{repoId: env.general, path: ".ur-index/i1/b0", messagePart: "search index"},
 	} {
 		wantMcpError(t, env.callTool(conn, "2025-11-25", "evs_drop_preview", map[string]any{"repo": c.repoId.String(), "path": c.path}), McpCodeRefused, c.messagePart)
@@ -327,6 +328,43 @@ func TestPreviewRefusedOnSecret(t *testing.T) {
 		if len(repo.previews) != 0 {
 			t.Errorf("a refused dry run reached repo %s", repoId)
 		}
+	}
+}
+
+// The mailbox preference file is withheld from agents and cannot be written, read, or removed through EVS tools.
+func TestMailInboxSettingsEvsGuard(t *testing.T) {
+	env, _ := newTestFormat2EvsEnv(t)
+	mailboxId := sidecar.NewId()
+	env.tools.repoKinds[mailboxId] = protocol.RepoKind_REPO_KIND_MAILBOX
+	repo := newFakeMcpEvsRepo()
+	env.evs.repos[mailboxId] = repo
+	repo.children["s"] = []string{"inboxes", "model"}
+	for _, action := range []protocol.AclAction{protocol.AclAction_ACL_ACTION_READ, protocol.AclAction_ACL_ACTION_WRITE} {
+		env.tools.allow(McpAccess{Action: action, Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: mailboxId}})
+	}
+	conn := env.conn("2025-11-25")
+	path := sidecar.MailInboxPreferencesPath
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{name: "evs_read", args: map[string]any{"path": path}},
+		{name: "evs_history", args: map[string]any{"path": path}},
+		{name: "evs_write", args: map[string]any{"path": path, "base_version": 1, "content": "synthetic"}},
+		{name: "evs_delete", args: map[string]any{"path": path, "base_version": 1}},
+		{name: "evs_delete", args: map[string]any{"path": "s", "base_version": 1}},
+	} {
+		call.args["repo"] = mailboxId.String()
+		wantMcpError(t, env.callTool(conn, "2025-11-25", call.name, call.args), McpCodeRefused, "private inbox settings")
+	}
+	wantMcpError(t, conn.call("resources/read", map[string]any{"uri": McpEvsUri(mailboxId, path)}), McpCodeRefused, "private inbox settings")
+	listing := &mcpEvsListOut{}
+	testViewData(t, env.callTool(conn, "2025-11-25", "evs_list", map[string]any{"repo": mailboxId.String(), "path": "s"}), listing)
+	if len(listing.Entries) != 1 || listing.Entries[0].Name != "model" {
+		t.Fatalf("the mailbox's s/ listing: %+v", listing.Entries)
+	}
+	if len(repo.readArgs) != 0 || len(repo.writeArgs) != 0 {
+		t.Fatal("a refused operation touched EVS")
 	}
 }
 

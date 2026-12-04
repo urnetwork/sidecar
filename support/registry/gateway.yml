@@ -1,0 +1,2 @@
+# gateway owns identifiers 23000–23999. Bump version when adding definitions.
+version: 1

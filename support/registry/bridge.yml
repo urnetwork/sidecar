@@ -1,0 +1,2 @@
+# bridge owns identifiers 10000–10999. Bump version when adding definitions.
+version: 1

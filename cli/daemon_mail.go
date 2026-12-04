@@ -28,6 +28,9 @@
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
 //	                     (MailClient.SetMessageFlags): a Confirm method, so no agent's MCP session or hook flags mail
 //	                     (Q-MAILCAL-4), and ur native-host relays none
+//	mail.inbox_settings      the member's private inbox preferences (MailClient.InboxSettings)
+//	mail.inbox_settings.set  a person's change to one inbox (MailClient.SetInboxSettings)
+//	                         Both require a confirmed control call and the mailbox owner's consented device
 //
 // mail.list and mail.read are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
 // answer holding any first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
@@ -61,22 +64,24 @@ import (
 
 // The methods.
 const (
-	urMethodMailCoverage    = "mail.coverage"
-	urMethodMailPeople      = "mail.people"
-	urMethodMailVaultList   = "mail.vault.ls"
-	urMethodMailVaultGet    = "mail.vault.get"
-	urMethodMailVaultPut    = "mail.vault.put"
-	urMethodMailVaultRemove = "mail.vault.rm"
-	urMethodMailVaultUsedAt = "mail.vault.used_at"
-	urMethodMailCodes       = "mail.codes"
-	urMethodMailList        = "mail.list"
-	urMethodMailRead        = "mail.read"
-	urMethodMailUnread      = "mail.unread"
-	urMethodMailFlags       = "mail.flags"
+	urMethodMailCoverage         = "mail.coverage"
+	urMethodMailPeople           = "mail.people"
+	urMethodMailVaultList        = "mail.vault.ls"
+	urMethodMailVaultGet         = "mail.vault.get"
+	urMethodMailVaultPut         = "mail.vault.put"
+	urMethodMailVaultRemove      = "mail.vault.rm"
+	urMethodMailVaultUsedAt      = "mail.vault.used_at"
+	urMethodMailCodes            = "mail.codes"
+	urMethodMailList             = "mail.list"
+	urMethodMailRead             = "mail.read"
+	urMethodMailUnread           = "mail.unread"
+	urMethodMailFlags            = "mail.flags"
+	urMethodMailInboxSettings    = "mail.inbox_settings"
+	urMethodMailInboxSettingsSet = "mail.inbox_settings.set"
 )
 
 func init() {
-	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailAppMethods, urMailInboxMethods)
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailAppMethods, urMailInboxMethods, urMailInboxSettingsMethods)
 }
 
 // The daemon's MailClient as these methods use it: *sidecar.MailClient is one, and a test stands a fake in.
@@ -532,8 +537,8 @@ type urMailReadReply struct {
 	Message *sidecar.MailInboxRead `json:"message"`
 }
 
-// mail.unread's params.
-type urMailUnreadParams struct {
+// A mail read which only names its network.
+type urMailNetworkParams struct {
 	Network string `json:"network,omitempty"`
 }
 
@@ -647,7 +652,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodMailUnread,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urMailUnreadParams{}
+				params := &urMailNetworkParams{}
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
@@ -680,6 +685,74 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				return inbox.SetMessageFlags(ctx, refs, &params.MailInboxFlags)
+			},
+		},
+	}
+}
+
+// The member's private Burner settings, both operations bound to a consented device by the core.
+type urMailInboxSettingsClient interface {
+	InboxSettings(ctx context.Context) (map[string]*sidecar.MailInboxPreference, error)
+	SetInboxSettings(ctx context.Context, update *sidecar.MailInboxPreferenceUpdate) error
+}
+
+var _ urMailInboxSettingsClient = (*sidecar.MailClient)(nil)
+
+// A change to one address's private inbox preferences on the paired network.
+type urMailInboxSettingsParams struct {
+	Network string `json:"network,omitempty"`
+	sidecar.MailInboxPreferenceUpdate
+}
+
+// The confirmed settings methods over target, when it hosts Sidecars that run mail.
+func urMailInboxSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	mail, ok := target.(urMailTarget)
+	if !ok {
+		return nil
+	}
+	client := func(network string) (urMailInboxSettingsClient, error) {
+		mailClient, err := mail.mailClient(network)
+		if err != nil {
+			return nil, err
+		}
+		settings, ok := mailClient.(urMailInboxSettingsClient)
+		if !ok {
+			return nil, errors.New("this daemon's mail has no inbox settings")
+		}
+		return settings, nil
+	}
+	return []*sidecar.DaemonMethod{
+		{
+			Name:    urMethodMailInboxSettings,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				settings, err := client(params.Network)
+				if err != nil {
+					return nil, err
+				}
+				return settings.InboxSettings(ctx)
+			},
+		},
+		{
+			Name:    urMethodMailInboxSettingsSet,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailInboxSettingsParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				settings, err := client(params.Network)
+				if err != nil {
+					return nil, err
+				}
+				if err := settings.SetInboxSettings(ctx, &params.MailInboxPreferenceUpdate); err != nil {
+					return nil, err
+				}
+				return &urMailDoneReply{}, nil
 			},
 		},
 	}
