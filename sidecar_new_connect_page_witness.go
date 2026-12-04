@@ -402,6 +402,7 @@ type pageWitness struct {
 	closed      bool
 }
 
+// A witness on running over sources, which joins nothing until a generation attaches; it ends with ctx or its close.
 func newPageWitness(ctx context.Context, running *Sidecar, sources *pageWitnessSources, settings *PageWitnessSettings) *pageWitness {
 	cancelCtx, cancel := context.WithCancel(ctx)
 	return &pageWitness{

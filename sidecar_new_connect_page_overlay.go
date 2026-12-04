@@ -223,6 +223,7 @@ type pageOverlayWindow struct {
 	stopIdle  func() bool
 }
 
+// An overlay on running over network and links, its watch started; it ends with ctx or its close.
 func newPageOverlay(ctx context.Context, running *Sidecar, network pageOverlayNetwork, links PageOverlayLinks, settings *PageOverlaySettings) (*PageOverlay, error) {
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &PageOverlay{
@@ -275,6 +276,7 @@ func (self *PageOverlay) wakeWatch() {
 // The overlay's inner egress opens no session, so it takes no auto link.
 type pageOverlayNoLinks struct{}
 
+// See SidecarEgressLinks: refuses.
 func (self pageOverlayNoLinks) OpenLink(ctx context.Context, args *SidecarEgressLinkArgs, receive connect.ReceivePacketFunction) (SidecarEgressLink, error) {
 	return nil, ErrPageOverlayUnavailable
 }
@@ -282,10 +284,12 @@ func (self pageOverlayNoLinks) OpenLink(ctx context.Context, args *SidecarEgress
 // The overlay's inner egress opens no session, so it reads no network.
 type pageOverlayNoNetwork struct{}
 
+// See SidecarEgressNetwork: unknown.
 func (self pageOverlayNoNetwork) Prefixes(ctx context.Context) ([]netip.Prefix, error) {
 	return nil, ErrPageOverlayUnavailable
 }
 
+// See SidecarEgressNetwork: unknown.
 func (self pageOverlayNoNetwork) PrivateSuffixes(ctx context.Context) ([]string, error) {
 	return nil, ErrPageOverlayUnavailable
 }
@@ -741,6 +745,7 @@ type pageOverlaySidecarNetwork struct {
 	blockRecord []byte
 }
 
+// running's network as an overlay on settings reads it.
 func newPageOverlaySidecarNetwork(running *Sidecar, settings *PageOverlaySettings) *pageOverlaySidecarNetwork {
 	return &pageOverlaySidecarNetwork{
 		sidecar:  running,
