@@ -28,15 +28,17 @@ type agentsTeamAuthority interface {
 	teamInboxCreatedBy(repoId Id, sidecarId Id) bool
 }
 
+// Whether a verified directory row proves the network's Team tier. The row survives deletion.
 func (self *agentsStateAuthority) hasTeamDirectory() bool {
-	// The sequencer only accepts the directory's RepoCreate on the Team tier. Its row survives deletion.
 	return self.state.teamDirectoryRepo() != nil
 }
 
+// Whether this sidecar has config-writing authority to provision the Team inbox.
 func (self *agentsStateAuthority) teamInboxConfigWriter(sidecarId Id) bool {
 	return self.state.IsConfigWriter(sidecarId)
 }
 
+// Whether the verified Team inbox still records this sidecar as its creator, so it may resume activation.
 func (self *agentsStateAuthority) teamInboxCreatedBy(repoId Id, sidecarId Id) bool {
 	repo := self.acl.Repo(repoId)
 	return AclRepoIsTeamInbox(repo) && teamDirectoryCreatedBy(repo, sidecarId)
@@ -55,6 +57,7 @@ func (self *Sidecar) watchAgentsTeamInbox(notify func()) func() {
 	})
 }
 
+// Whether an applied authority entry can change the inbox the watcher follows.
 func agentsTeamInboxConfigChanged(entry *SidecarAuthorityEntry) bool {
 	if entry == nil || !entry.Applied {
 		return false

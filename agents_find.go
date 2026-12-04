@@ -94,6 +94,7 @@ type AgentFindTeamMatch struct {
 	DepositOnly bool             `json:"deposit_only"`
 }
 
+// Matches from other Team members, with search completeness and a count of withheld identities.
 type AgentFindTeamResult struct {
 	Matches  []*AgentFindTeamMatch `json:"matches"`
 	Complete bool                  `json:"complete"`

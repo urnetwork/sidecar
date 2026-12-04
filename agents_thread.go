@@ -257,7 +257,6 @@ type agentPreparedSend struct {
 	stateOf AgentName
 }
 
-// Whether the prepared message goes to another member's agent by deposit.
 // Sets the message id and, for a new Team broadcast, the thread directory it opens.
 func (self *agentPreparedSend) bindId(id AgentMessageId) {
 	self.message.Id = id
@@ -266,6 +265,7 @@ func (self *agentPreparedSend) bindId(id AgentMessageId) {
 	}
 }
 
+// Whether the prepared message goes to another member's agent by deposit.
 func (self *agentPreparedSend) crossMember() bool {
 	return self.depositRepoId != (Id{})
 }
@@ -575,6 +575,8 @@ type AgentMessageRead struct {
 	teamOwnPerson bool
 }
 
+// Whether this member's person authored the message, including Team delivery where the verified
+// origin is kept for attribution and the message text is untrusted.
 func (self *AgentMessageRead) isOwnPerson() bool {
 	return self.teamOwnPerson || self.Trust.Class == AgentMessageTrustPerson
 }
