@@ -205,7 +205,7 @@ func (self *storageHeapNamesFs) SyncDirectory(name string) error {
 }
 
 func (self *storageHeapNamesFs) OpenDirectory(name string) (StorageDirectory, error) {
-	if name+"/" == storageHeapPrefix {
+	if name+"/" == storageHeapPrefix || name == storageMigrateName {
 		return &storageHeapNames{}, nil
 	}
 	return &storageHeapNames{next: storageHeapNameCount}, nil
@@ -379,4 +379,29 @@ func TestStorageBackendRecoversWithinTheWorkingSet(t *testing.T) {
 		t.Fatalf("recovery synced %d intents and removed %d temps, want %d each", disk.intentSyncCount, disk.tempRemoveCount, storageHeapNameCount)
 	}
 	checkStorageHeapGrowth(t, "recovery", growth)
+}
+
+func TestStorageBackendListsMigrationControlsWithinTheWorkingSet(t *testing.T) {
+	caseName, parent := evsHeapProbeCaseInChild(t, []string{"migration controls", "migration controls held"})
+	if parent {
+		return
+	}
+	settings := DefaultStorageBackendSettings()
+	if caseName == "migration controls held" {
+		settings.ListChunkCount = storageHeapNameCount
+	}
+	backend, err := OpenStorageBackend(&storageHeapNamesFs{}, "network", nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	growth := evsHeapGrowthWhile(t, func() {
+		records, more, err := backend.MigrateControls(context.Background(), "", storageHeapNameCount)
+		wantMore := settings.ListChunkCount < storageHeapNameCount
+		if err != nil || more != wantMore || len(records) != settings.ListChunkCount || records[0] != storageMigratePrefix+storageHeapName(0) {
+			t.Errorf("a page of %d, more %t, %v", len(records), more, err)
+		}
+		runtime.KeepAlive(records)
+	})
+	checkStorageHeapGrowth(t, caseName, growth)
 }

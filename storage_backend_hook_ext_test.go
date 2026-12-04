@@ -25,8 +25,10 @@ import (
 
 // The steps a test may step in on beside FakeFs's own.
 const (
-	storageTestLstat = "lstat"
-	storageTestList  = "list"
+	storageTestLstat          = "lstat"
+	storageTestList           = "list"
+	storageTestDirectoryBatch = "directory batch"
+	storageTestOpenFile       = "open file"
 )
 
 // What a test does at one step of a disk, the next of its kind, before the disk takes it.
@@ -84,6 +86,11 @@ func (self *storageTestHookRoot) Lstat(name string) (sidecar.StorageFileInfo, er
 	return self.StorageRoot.Lstat(name)
 }
 
+func (self *storageTestHookRoot) OpenFile(name string) (sidecar.StorageFile, error) {
+	self.hooks.before(storageTestOpenFile, name)
+	return self.StorageRoot.OpenFile(name)
+}
+
 func (self *storageTestHookRoot) CreateFile(name string) (sidecar.StorageFile, error) {
 	self.hooks.before(sidecartest.FakeFsCreate, name)
 	return self.StorageRoot.CreateFile(name)
@@ -111,7 +118,25 @@ func (self *storageTestHookRoot) SyncDirectory(name string) error {
 
 func (self *storageTestHookRoot) OpenDirectory(name string) (sidecar.StorageDirectory, error) {
 	self.hooks.before(storageTestList, name)
-	return self.StorageRoot.OpenDirectory(name)
+	directory, err := self.StorageRoot.OpenDirectory(name)
+	if err != nil {
+		return nil, err
+	}
+	return &storageTestHookDirectory{StorageDirectory: directory, name: name, hooks: self.hooks}, nil
+}
+
+type storageTestHookDirectory struct {
+	sidecar.StorageDirectory
+	name  string
+	hooks *storageTestHooks
+}
+
+func (self *storageTestHookDirectory) Next(count int) ([]sidecar.StorageDirectoryEntry, error) {
+	entries, err := self.StorageDirectory.Next(count)
+	if len(entries) != 0 {
+		self.hooks.before(storageTestDirectoryBatch, self.name)
+	}
+	return entries, err
 }
 
 // A store on a fake disk and clock, with hooks on the disk's steps.
@@ -521,4 +546,44 @@ func TestStorageBackendClosesAfterWhatIsLanding(t *testing.T) {
 		}
 		wantStorageTestObject(t, storageTestCluster(t, openTestStorage(t, hooked.disk, nil)), "head/a/b", "v2")
 	})
+}
+
+// A cancellation from the disk's first directory batch ends both listing routes before reading any object headers.
+func TestStorageBackendListCancelsDuringADirectoryBatch(t *testing.T) {
+	for _, list := range []string{"cluster", "export"} {
+		t.Run(list, func(t *testing.T) {
+			hooked := openHookedStorage(t)
+			const key = "head/a/a"
+			putStorageTestObject(t, hooked.cluster, key, "a head")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			didCancel := false
+			hooked.hooks.arm(storageTestDirectoryBatch, "head/a", func() {
+				didCancel = true
+				cancel()
+				hooked.hooks.arm(storageTestOpenFile, "head/a/", func() {
+					t.Error("opened an object after cancellation")
+				})
+			})
+			var err error
+			if list == "cluster" {
+				var objects []*sidecar.BlobInfo
+				var more bool
+				objects, more, err = hooked.cluster.List(ctx, "head/a/", "", 10)
+				if len(objects) != 0 || more {
+					t.Errorf("cancelled list returned %v, more %t", objects, more)
+				}
+			} else {
+				var objects []*sidecar.StorageObject
+				var more bool
+				objects, more, err = hooked.backend.ListObjects(ctx, "", 10)
+				if len(objects) != 0 || more {
+					t.Errorf("cancelled export returned %v, more %t", objects, more)
+				}
+			}
+			if !didCancel || !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled in batch %t, list returned %v", didCancel, err)
+			}
+		})
+	}
 }

@@ -1109,8 +1109,8 @@ func TestStorageBackendKeepsControlFiles(t *testing.T) {
 	if ceiling, err := backend.ReadSequenceCeiling(); ceiling != 0 || err != nil {
 		t.Fatalf("no ceiling yet: %d, %v", ceiling, err)
 	}
-	if records, err := backend.MigrateControls(t.Context()); len(records) != 0 || err != nil {
-		t.Fatalf("no record yet: %q, %v", records, err)
+	if records, more, err := backend.MigrateControls(t.Context(), "", 10); len(records) != 0 || more || err != nil {
+		t.Fatalf("no record yet: %q, more %t, %v", records, more, err)
 	}
 	for ceiling := uint64(1); ceiling < 4; ceiling += 1 {
 		if err := backend.WriteSequenceCeiling(ceiling << 60); err != nil {
@@ -1130,10 +1130,13 @@ func TestStorageBackendKeepsControlFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend = openTestStorage(t, disk, nil)
-	records, err := backend.MigrateControls(t.Context())
-	slices.Sort(records)
-	if err != nil || !slices.Equal(records, []string{"migrate/one", "migrate/two"}) {
-		t.Fatalf("records %q, %v", records, err)
+	records, more, err := backend.MigrateControls(t.Context(), "", 1)
+	if err != nil || !more || !slices.Equal(records, []string{"migrate/one"}) {
+		t.Fatalf("first page %q, more %t, %v", records, more, err)
+	}
+	records, more, err = backend.MigrateControls(t.Context(), records[0], 1)
+	if err != nil || more || !slices.Equal(records, []string{"migrate/two"}) {
+		t.Fatalf("second page %q, more %t, %v", records, more, err)
 	}
 	if record, err := backend.ReadControl(t.Context(), "migrate/two"); string(record) != "the record migrate/two" || err != nil {
 		t.Fatalf("read %q, %v", record, err)
@@ -1144,8 +1147,8 @@ func TestStorageBackendKeepsControlFiles(t *testing.T) {
 	if err := backend.DeleteControl(t.Context(), "migrate/one"); err != nil {
 		t.Fatalf("deleted again: %v", err)
 	}
-	if records, err := backend.MigrateControls(t.Context()); !slices.Equal(records, []string{"migrate/two"}) || err != nil {
-		t.Fatalf("records %q, %v", records, err)
+	if records, more, err := backend.MigrateControls(t.Context(), "", 10); !slices.Equal(records, []string{"migrate/two"}) || more || err != nil {
+		t.Fatalf("records %q, more %t, %v", records, more, err)
 	}
 	for _, name := range []string{"", "format", "lock", ".tmp/a", "repo/a", "migrate", "migrate/", "migrate/a/b", "migrate/..", "../a"} {
 		_, readErr := backend.ReadControl(t.Context(), name)

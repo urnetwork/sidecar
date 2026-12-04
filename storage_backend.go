@@ -338,7 +338,7 @@ func (self *StorageBackend) writeFormat() error {
 // Whether the directory holds no file of a store's: the lock, .tmp/ and names no store writes aside.
 func (self *StorageBackend) holdsNothing() (bool, error) {
 	holdsNothing := true
-	err := self.readNames(".", self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
+	err := self.readNames(context.Background(), ".", self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
 		if _, ok := parseStoragePartName(entry.Name); ok && entry.Name != storageLockName {
 			holdsNothing = false
 		}
@@ -353,7 +353,7 @@ func (self *StorageBackend) sweepTemp() error {
 	if err := self.intents.remove(storageIntentsName); err != nil {
 		return err
 	}
-	return self.readNames(storageTempName, self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
+	return self.readNames(context.Background(), storageTempName, self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
 		name := storageTempName + "/" + entry.Name
 		if name != storageIntentLayoutName {
 			self.root.Remove(name)
@@ -363,17 +363,26 @@ func (self *StorageBackend) sweepTemp() error {
 }
 
 // Visits the entries in a directory. A missing directory can be treated as empty only before its iteration begins.
-func (self *StorageBackend) readNames(directory string, readCount int, allowMissing bool, visit func(entry StorageDirectoryEntry) error) error {
+func (self *StorageBackend) readNames(ctx context.Context, directory string, readCount int, allowMissing bool, visit func(entry StorageDirectoryEntry) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	opened, err := self.root.OpenDirectory(directory)
 	if allowMissing && errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return ctx.Err()
 	}
 	if err != nil {
 		return err
 	}
 	defer opened.Close()
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		entries, err := opened.Next(readCount)
+		if cancelErr := ctx.Err(); cancelErr != nil {
+			return cancelErr
+		}
 		if err == io.EOF {
 			return nil
 		}
@@ -381,6 +390,9 @@ func (self *StorageBackend) readNames(directory string, readCount int, allowMiss
 			return err
 		}
 		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err := visit(entry); err != nil {
 				return err
 			}
@@ -689,25 +701,42 @@ func (self *StorageBackend) DeleteControl(ctx context.Context, name string) erro
 	return err
 }
 
-// Every migration's record, by its control name, in no order.
-func (self *StorageBackend) MigrateControls(ctx context.Context) ([]string, error) {
+// Migration control names after the full control name after, in key order, and whether more follow. A page holds
+// at most limit and at most ListChunkCount names. The caller can resume a migration after it receives the page.
+func (self *StorageBackend) MigrateControls(ctx context.Context, after string, limit int) ([]string, bool, error) {
+	if limit <= 0 {
+		return nil, false, fmt.Errorf("a migration list limit of %d", limit)
+	}
 	if err := self.begin(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer self.end()
 	release, err := self.lock(ctx, storageLockList, storageMigratePrefix, time.Time{})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer release()
+	pageCount := min(limit, self.settings.ListChunkCount)
 	names := []string{}
-	err = self.readNames(storageMigrateName, self.settings.ListReadCount, true, func(entry StorageDirectoryEntry) error {
-		if part, ok := parseStoragePartName(entry.Name); ok && entry.Kind == StorageFileRegular {
-			names = append(names, storageMigratePrefix+part)
+	more := false
+	err = self.readNames(ctx, storageMigrateName, self.settings.ListReadCount, true, func(entry StorageDirectoryEntry) error {
+		part, ok := parseStoragePartName(entry.Name)
+		if !ok || entry.Kind != StorageFileRegular {
+			return nil
 		}
+		name := storageMigratePrefix + part
+		if name <= after {
+			return nil
+		}
+		var dropped bool
+		names, dropped = storageInsertInPage(names, name, pageCount, strings.Compare)
+		more = more || dropped
 		return nil
 	})
-	return names, err
+	if err != nil {
+		return nil, false, err
+	}
+	return names, more, nil
 }
 
 // The push sequence's ceiling as last written, 0 for a store that has none yet (StorageSequenceCeiling, §11.10).

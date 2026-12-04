@@ -17,6 +17,7 @@ package sidecar
 
 import (
 	"container/list"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -70,7 +71,7 @@ func (self *StorageBackend) syncDirectoryTree(directory string, parentCount int)
 		return valid
 	}
 	if parentCount < self.settings.RecoveryOpenDirectoryCount {
-		return self.readNames(directory, 1, false, func(entry StorageDirectoryEntry) error {
+		return self.readNames(context.Background(), directory, 1, false, func(entry StorageDirectoryEntry) error {
 			if isStoreDirectory(entry) {
 				return syncChild(entry.Name)
 			}
@@ -81,7 +82,7 @@ func (self *StorageBackend) syncDirectoryTree(directory string, parentCount int)
 	// between passes.
 	for after := ""; ; {
 		next := ""
-		err := self.readNames(directory, self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
+		err := self.readNames(context.Background(), directory, self.settings.ListReadCount, false, func(entry StorageDirectoryEntry) error {
 			if after < entry.Name && (next == "" || entry.Name < next) && isStoreDirectory(entry) {
 				next = entry.Name
 			}

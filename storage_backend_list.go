@@ -241,11 +241,14 @@ func (self *StorageBackend) walk(ctx context.Context, directoryKey string, nameP
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		names, isLastSet, err := self.walkSet(directoryKey, namePrefix, after, last)
+		names, isLastSet, err := self.walkSet(ctx, directoryKey, namePrefix, after, last)
 		if err != nil {
 			return false, err
 		}
 		for _, name := range names {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
 			last = name.order
 			key := directoryKey + name.order
 			var goOn bool
@@ -265,25 +268,28 @@ func (self *StorageBackend) walk(ctx context.Context, directoryKey string, nameP
 			default:
 				err = fmt.Errorf("%w: not a file", ErrStorageDamaged)
 			}
-			if err != nil || !goOn {
+			if err != nil {
 				return false, err
+			}
+			if !goOn {
+				return false, ctx.Err()
 			}
 		}
 		if isLastSet {
-			return true, nil
+			return true, ctx.Err()
 		}
 	}
 }
 
 // The next names of a directory past last, in order, at most ListChunkCount of them, and whether none follow: each one
 // that begins with namePrefix and is, or may hold, a key past after. A directory that is gone holds none.
-func (self *StorageBackend) walkSet(directoryKey string, namePrefix string, after string, last string) (names []*storageWalkName, isLastSet bool, err error) {
+func (self *StorageBackend) walkSet(ctx context.Context, directoryKey string, namePrefix string, after string, last string) (names []*storageWalkName, isLastSet bool, err error) {
 	path, ok := storageScopePath(directoryKey, self.settings.Format)
 	if !ok {
 		return nil, true, nil
 	}
 	isLastSet = true
-	err = self.readNames(path, self.settings.ListReadCount, true, func(entry StorageDirectoryEntry) error {
+	err = self.readNames(ctx, path, self.settings.ListReadCount, true, func(entry StorageDirectoryEntry) error {
 		part, ok := parseStoragePartName(entry.Name)
 		if !ok || !strings.HasPrefix(part, namePrefix) {
 			return nil
@@ -300,23 +306,28 @@ func (self *StorageBackend) walkSet(directoryKey string, namePrefix string, afte
 		if name.order <= last || key <= after && !(entry.Kind == StorageFileDirectory && strings.HasPrefix(after, key)) {
 			return nil
 		}
-		index, _ := slices.BinarySearchFunc(names, name, func(a *storageWalkName, b *storageWalkName) int {
+		var dropped bool
+		names, dropped = storageInsertInPage(names, name, self.settings.ListChunkCount, func(a *storageWalkName, b *storageWalkName) int {
 			return strings.Compare(a.order, b.order)
 		})
-		if index == self.settings.ListChunkCount {
-			isLastSet = false
-			return nil
-		}
-		names = slices.Insert(names, index, name)
-		if self.settings.ListChunkCount < len(names) {
-			names[len(names)-1] = nil
-			names = names[:len(names)-1]
-			isLastSet = false
-		}
+		isLastSet = isLastSet && !dropped
 		return nil
 	})
 	if err != nil {
 		return nil, false, err
 	}
 	return names, isLastSet, nil
+}
+
+// Keeps the earliest names in order, and whether one was left for the next page.
+func storageInsertInPage[T any](names []T, name T, limit int, compare func(T, T) int) ([]T, bool) {
+	index, _ := slices.BinarySearchFunc(names, name, compare)
+	if len(names) < limit {
+		return slices.Insert(names, index, name), false
+	}
+	if index < limit {
+		copy(names[index+1:], names[index:])
+		names[index] = name
+	}
+	return names, true
 }

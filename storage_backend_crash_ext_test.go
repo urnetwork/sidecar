@@ -238,9 +238,9 @@ func readStorageCrashContents(disk *sidecartest.FakeFs) (map[string]string, erro
 		}
 		contents[object.Key] = body
 	}
-	records, err := backend.MigrateControls(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("records: %w", err)
+	records, more, err := backend.MigrateControls(ctx, "", 1000)
+	if err != nil || more {
+		return nil, fmt.Errorf("records: more %t, %w", more, err)
 	}
 	for _, name := range append(records, "sequence") {
 		body, err := backend.ReadControl(ctx, name)
