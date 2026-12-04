@@ -83,7 +83,7 @@ func (self *clockWaitAtRacingClock) AfterFuncAt(at time.Time, function func()) (
 // Waits for done; the context is the guard that fails a test it never closes for.
 func clockWaitAtAwait(t *testing.T, done <-chan struct{}, what string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(time.Minute))
 	defer cancel()
 	select {
 	case <-done:

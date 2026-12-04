@@ -27,7 +27,7 @@ func testSyncWaitArms[T any](t *testing.T, clock *testConfigClock, answered <-ch
 // What answered gives. Real time bounds only the failure, where it gives nothing.
 func testSyncWaitAnswer[T any](t *testing.T, answered <-chan T) T {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(time.Minute))
 	defer cancel()
 	select {
 	case answer := <-answered:

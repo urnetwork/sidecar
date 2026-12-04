@@ -163,7 +163,7 @@ func (self *testRunsEnv) start(claims sidecar.DirectoryRunClaims) *sidecar.Direc
 		ProjectKey: "example.com/team/app",
 		AgentId:    &agentId,
 		AgentLabel: "builder",
-		Harness:    "claude-code",
+		Harness:    "claude",
 		Model:      "a-model",
 		Title:      "fix the retry path",
 		Project:    "example.com/team/app",
@@ -202,7 +202,7 @@ func TestDirectoryRunStartWithinTenSeconds(t *testing.T) {
 	item := items[0]
 	if item.GetVersion() != 1 || item.GetState() != uint32(sidecar.DirectoryAnnouncementStateActive) || item.GetKind() != uint32(sidecar.DirectoryAnnouncementKindRun) ||
 		!bytes.Equal(item.GetWho().GetMemberId(), env.memberId.Bytes()) || !bytes.Equal(item.GetWho().GetSidecarId(), env.sidecarId.Bytes()) ||
-		item.GetWho().GetAgentLabel() != "builder" || item.GetWho().GetHarness() != "claude-code" || item.GetWhat().GetTitle() != "fix the retry path" ||
+		item.GetWho().GetAgentLabel() != "builder" || item.GetWho().GetHarness() != "claude" || item.GetWhat().GetTitle() != "fix the retry path" ||
 		!bytes.Equal(item.GetWhat().GetRunId(), start.RunId.Bytes()) || item.GetWhere().GetProject() != "example.com/team/app" ||
 		item.GetWhere().GetBranch() != "main" || item.GetWhere().GetPrivate() || item.GetTainted() {
 		t.Fatalf("item %v", item)

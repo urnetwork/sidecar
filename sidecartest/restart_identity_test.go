@@ -64,7 +64,7 @@ type restartIdentitySettings struct {
 func defaultRestartIdentitySettings() *restartIdentitySettings {
 	return &restartIdentitySettings{
 		RecoveryTimeout: 20 * time.Second,
-		StepTimeout:     45 * time.Second,
+		StepTimeout:     Scaled(45 * time.Second),
 		Target:          "restart-identity",
 	}
 }

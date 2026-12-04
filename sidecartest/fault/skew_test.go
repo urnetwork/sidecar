@@ -168,7 +168,7 @@ func TestClockSkewPushPastTheBoundCommitsNothing(t *testing.T) {
 
 // How long, in real time, one pairing's sidecar may take over any one wait: only a failure's bound, since connect's
 // timers are real (X9).
-const clockSkewTokenTimeout = 30 * time.Second
+var clockSkewTokenTimeout = sidecartest.Scaled(30 * time.Second)
 
 // Hands a sidecar's own api client to the test, as each of its components gets it (SidecarEnv.SidecarApi): the client
 // that holds the generation's token and signs the ClientKey's proofs.

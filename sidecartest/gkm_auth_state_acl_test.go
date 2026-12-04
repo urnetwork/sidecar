@@ -207,7 +207,7 @@ func gkmAclStateAwait[T any](t *testing.T, what string, values chan T) T {
 	select {
 	case value := <-values:
 		return value
-	case <-time.After(60 * time.Second):
+	case <-time.After(Scaled(60 * time.Second)):
 		t.Fatalf("no %s", what)
 	}
 	var none T
@@ -227,7 +227,7 @@ func gkmAclStateAwaitFirstPass(t *testing.T, reconciler *gkmservice.GkmReconcile
 		}
 		select {
 		case <-changed:
-		case <-time.After(60 * time.Second):
+		case <-time.After(Scaled(60 * time.Second)):
 			t.Fatal("no first pass of the reconciler")
 		}
 	}

@@ -25,7 +25,7 @@ import (
 )
 
 // How long a test waits for what must arrive before it fails: a broken test's bound, never a proof.
-const storageTestGuard = 30 * time.Second
+var storageTestGuard = sidecar.ScaledForTest(30 * time.Second)
 
 // A value from channel, or the test fails once the guard passes.
 func storageTestReceive[T any](t *testing.T, channel chan T) T {

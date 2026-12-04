@@ -317,7 +317,7 @@ func (self *testLabelRefreshClock) requireArmed(t *testing.T) time.Duration {
 	select {
 	case timeout := <-self.armed:
 		return timeout
-	case <-time.After(10 * time.Second):
+	case <-time.After(testScaled(10 * time.Second)):
 		t.Fatal("the refresh armed no wait")
 		return 0
 	}
@@ -368,7 +368,7 @@ func requireLabelRequest(t *testing.T, requests chan int) int {
 	select {
 	case number := <-requests:
 		return number
-	case <-time.After(10 * time.Second):
+	case <-time.After(testScaled(10 * time.Second)):
 		t.Fatal("the refresh asked api nothing")
 		return 0
 	}

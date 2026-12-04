@@ -9,7 +9,8 @@
 //
 // Nothing here writes to stdout, which the MCP relay owns: logs go to settings' Log. A line past the request bound
 // closes its session. An auto-spawned daemon exits once no session is open and none has made a request for
-// IdleExitTimeout, unless its busy rule holds (mail, sockets, bridge or an indexer); one a unit runs never idles out.
+// IdleExitTimeout, unless its busy rule holds (mail, sockets, bridge, an indexer, a gateway grant or a model pull);
+// one a unit runs never idles out.
 //
 // A Daemon is safe for concurrent use: methods and modes register before or while it serves.
 
@@ -48,9 +49,11 @@ type DaemonSettings struct {
 	// The daemon was spawned by a ur that found none running, and exits when idle. A unit-run daemon sets false
 	// and never idles out (§5.8).
 	AutoSpawned bool
-	// Whether something keeps the daemon from idling out: mail, sockets or bridge on, or an indexer (§5.8). Nil:
-	// nothing does.
+	// The host's additional idle rule, including gateway grants and model pulls. Nil adds no rule.
 	Busy func() bool
+	// Drains host-owned work that needs the instance lock. Called after closing the daemon's sessions and
+	// before releasing the lock.
+	BeforeUnlock func()
 	// The version a hello must name. Empty is a development build's, and matches only another's.
 	Version string
 	// --listen: the addresses the local services bind, each an IP literal (DaemonLocalListen). Empty: every interface,
@@ -230,8 +233,8 @@ func (self *Daemon) Addr() net.Addr {
 	return self.listener.Addr()
 }
 
-// Serves sessions until ctx ends, Close, or an auto-spawned daemon's idle exit, then closes every session and
-// releases the lock. Returns nil for an idle exit or a close.
+// Serves until ctx ends, Close, or an auto-spawned daemon's idle exit, then closes sessions, drains host-owned work
+// and releases the lock. Returns nil for an idle exit or a close.
 func (self *Daemon) Run() error {
 	defer self.shutdown()
 	go self.idle()
@@ -261,7 +264,7 @@ func (self *Daemon) Close() {
 	self.listener.Close()
 }
 
-// Closes the listener and every session, and releases the lock.
+// Closes the listener and every session, drains host-owned work, and releases the lock.
 func (self *Daemon) shutdown() {
 	self.cancel()
 	self.listener.Close()
@@ -285,6 +288,9 @@ func (self *Daemon) shutdown() {
 	}()
 	if sockets != nil {
 		sockets.close()
+	}
+	if self.settings.BeforeUnlock != nil {
+		self.settings.BeforeUnlock()
 	}
 	self.lock.Close()
 }
@@ -349,6 +355,19 @@ func (self *Daemon) idle() {
 			if self.busy() {
 				idleAt = self.clock.Now().Add(timeout)
 			} else {
+				// A session may open while the busy rule runs. Recheck and shut admission atomically.
+				exiting := func() bool {
+					self.stateLock.Lock()
+					defer self.stateLock.Unlock()
+					if 0 < len(self.sessions) || !self.lastActivity.Add(timeout).Equal(idleAt) {
+						return false
+					}
+					self.closed = true
+					return true
+				}()
+				if !exiting {
+					continue
+				}
 				self.log.Infof("[daemon]idle for %s, exiting", timeout)
 				self.Close()
 				return
