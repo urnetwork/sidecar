@@ -1,0 +1,24 @@
+[Unit]
+Description=URnetwork enclave measured boot
+DefaultDependencies=no
+Requires=systemd-sysctl.service
+Wants=sys-kernel-config.mount
+After=local-fs.target systemd-sysctl.service sys-kernel-config.mount
+Before=multi-user.target shutdown.target
+Conflicts=shutdown.target
+ConditionVirtualization=vm
+
+[Service]
+Type=exec
+User=root
+RuntimeDirectory=ur-enclave
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/bin/install -d -m 0700 /run/ur-enclave/launch
+ExecStartPre=/usr/bin/mount -o ro,nodev,nosuid,noexec /dev/disk/by-label/ur-launch /run/ur-enclave/launch
+ExecStart=/usr/bin/ur enclave boot
+ExecStopPost=-/usr/bin/umount /run/ur-enclave/launch
+StandardInput=null
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

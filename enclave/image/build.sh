@@ -1,0 +1,102 @@
+#!/bin/sh
+set -eu
+
+if test "$#" -ne 3; then
+    echo 'usage: build.sh ABSOLUTE_INPUT_DIRECTORY ABSOLUTE_OUTPUT_DIRECTORY IMAGE_VERSION' >&2
+    exit 2
+fi
+case "$1:$2" in
+    /*:/*) ;;
+    *) echo 'use absolute input and output directories' >&2; exit 2 ;;
+esac
+case "$3" in
+    ''|*[!0-9A-Za-z._+-]*) echo 'invalid image version' >&2; exit 2 ;;
+esac
+
+input=$1
+output=$2
+version=$3
+recipe=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export LC_ALL=C
+# The pinned snapshot's timestamp, shared with mkosi.
+SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$recipe/snapshot.conf")
+case "$SOURCE_DATE_EPOCH" in
+    ''|*[!0-9]*) echo 'missing snapshot build epoch' >&2; exit 1 ;;
+esac
+export SOURCE_DATE_EPOCH
+
+# The release pipeline supplies this exact list of checked inputs. No packages or binaries are resolved here.
+for artifact in ur pig rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
+    test -s "$input/$artifact"
+    if ! awk -v name="$artifact" 'length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ && substr($0, 67) == name { count++ } END { exit count != 1 }' "$input/artifacts.sha256"; then
+        echo "missing digest for $artifact" >&2
+        exit 1
+    fi
+done
+test "$(wc -l < "$input/artifacts.sha256")" -eq 6
+(cd "$input" && sha256sum --check --strict artifacts.sha256)
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+
+# Validate the entire exact-version closure and require every named package to be in it.
+for role in container guest; do
+    profile="$work/$role"
+    mkdir -p "$profile/mkosi.pkgmngr/etc/apt/apt.conf.d" "$profile/mkosi.extra"
+    cp "$input/$role.packages.lock" "$profile/packages.lock"
+    cp "$recipe/mkosi.finalize" "$profile/mkosi.finalize"
+    sort -cu "$profile/packages.lock"
+    if grep -vqE '^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?=[0-9][0-9A-Za-z+.:~_-]*$' "$profile/packages.lock"; then
+        echo "an unlocked package in $role" >&2
+        exit 1
+    fi
+    if grep -Eq '^(openssh-server|dropbear|dropbear-bin|cloud-init|qemu-guest-agent|waagent)(:[a-z0-9-]+)?=' "$profile/packages.lock"; then
+        echo "an access or provisioning service was locked into $role" >&2
+        exit 1
+    fi
+    for package in $(cat "$recipe/$role/packages"); do
+        if ! grep -Eq "^${package}(:amd64)?=" "$profile/packages.lock"; then
+            echo "no $role version for $package" >&2
+            exit 1
+        fi
+    done
+    # Snapshot Release files can be old. APT still verifies their signatures and package hashes.
+    echo 'Acquire::Check-Valid-Until "false";' > "$profile/mkosi.pkgmngr/etc/apt/apt.conf.d/99snapshot"
+    cat "$recipe/$role/mkosi.conf" "$recipe/snapshot.conf" > "$profile/mkosi.conf"
+    {
+        echo '[Output]'
+        printf 'ImageVersion=%s\n' "$version"
+        echo '[Content]'
+        printf 'Packages=%s\n' "$(paste -sd ' ' "$profile/packages.lock")"
+    } >> "$profile/mkosi.conf"
+done
+
+container="$work/container/mkosi.extra"
+install -D -m 0755 "$input/pig" "$container/usr/bin/pig"
+mkdir -p "$container/opt/rust-toolchain" "$container/usr/local/bin"
+tar --extract --file "$input/rust-toolchain.tar" --directory "$container/opt/rust-toolchain" --no-same-owner
+for tool in cargo rustc rustdoc; do
+    test -x "$container/opt/rust-toolchain/bin/$tool"
+    ln -s "/opt/rust-toolchain/bin/$tool" "$container/usr/local/bin/$tool"
+done
+(cd "$work/container" && mkosi build)
+
+guest="$work/guest/mkosi.extra"
+root="$work/container/ur-enclave-container"
+test -d "$root"
+mkdir -p "$guest/usr/lib/ur/container" "$guest/var/lib/ur/scratch" "$work/guest/mkosi.packages"
+cp -a "$root" "$guest/usr/lib/ur/container/rootfs"
+cp "$input/linux-image-ur-enclave.deb" "$work/guest/mkosi.packages/"
+cp -a "$recipe/guest/repart" "$work/guest/mkosi.repart"
+cp "$recipe/kernel.config" "$work/guest/kernel.config"
+install -D -m 0755 "$input/ur" "$guest/usr/bin/ur"
+install -D -m 0644 "$recipe/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
+install -D -m 0644 "$recipe/../container/90-ur-enclave-container.conf" "$guest/etc/sysctl.d/90-ur-enclave-container.conf"
+for name in ur-agents.nspawn ur-edit.nspawn; do
+    install -D -m 0644 "$recipe/../container/$name" "$guest/etc/systemd/nspawn/$name"
+done
+install -D -m 0644 "$recipe/../container/seccomp.json" "$guest/usr/lib/ur/container/seccomp.json"
+(cd "$work/guest" && mkosi build)
+
+mkdir -p "$output"
+install -m 0644 "$work/guest/ur-enclave.raw" "$output/ur-enclave.raw"

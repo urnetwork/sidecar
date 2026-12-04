@@ -1,0 +1,52 @@
+#!/bin/sh
+set -eu
+
+root=${BUILDROOT:?}
+source=${SRCDIR:?}
+expected="$source/packages.lock"
+actual=$(mktemp)
+trap 'rm -f "$actual"' EXIT HUP INT TERM
+
+dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${binary:Package}=${Version}\n' |
+    LC_ALL=C sort > "$actual"
+if ! cmp -s "$expected" "$actual"; then
+    echo "the image's installed package versions differ from its lock" >&2
+    exit 1
+fi
+
+units="$root/etc/systemd/system"
+mkdir -p "$units"
+for unit in getty.target getty@.service serial-getty@.service container-getty@.service \
+    console-getty.service debug-shell.service emergency.service rescue.service \
+    ssh.service ssh.socket sshd.service sshd.socket systemd-ssh-generator.service \
+    systemd-networkd.service systemd-networkd.socket systemd-resolved.service \
+    cloud-init-local.service cloud-init.service cloud-config.service cloud-final.service
+do
+    ln -sf /dev/null "$units/$unit"
+done
+
+# Only the internal journal and device-event sockets may be activated by the base system.
+for installed_socket in "$root"/usr/lib/systemd/system/*.socket; do
+    test -e "$installed_socket" || continue
+    unit=${installed_socket##*/}
+    case "$unit" in
+        systemd-journald.socket|systemd-journald-dev-log.socket|systemd-journald-audit.socket|\
+        systemd-udevd-control.socket|systemd-udevd-kernel.socket) continue ;;
+    esac
+    ln -sf /dev/null "$units/$unit"
+done
+
+if test -f "$source/kernel.config"; then
+    set -- "$root"/boot/config-*-ur-enclave
+    test "$#" -eq 1 && test -f "$1"
+    while IFS= read -r setting; do
+        if ! grep -Fxq -- "$setting" "$1"; then
+            echo "the enclave kernel does not satisfy $setting" >&2
+            exit 1
+        fi
+    done < "$source/kernel.config"
+    mkdir -p "$units/multi-user.target.wants" "$root/etc/systemd/system-generators"
+    ln -sf /dev/null "$root/etc/systemd/system-generators/systemd-getty-generator"
+    ln -sf /dev/null "$root/etc/systemd/system-generators/systemd-ssh-generator"
+    ln -sf ../ur-enclave-boot.service "$units/multi-user.target.wants/ur-enclave-boot.service"
+fi

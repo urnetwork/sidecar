@@ -1,0 +1,9 @@
+# ur-enclave image
+
+The measured guest and its container filesystem use Debian 13 on x86-64. Both use the same signed Debian snapshot and build epoch. The container filesystem is packaged under `/usr/lib/ur/container/rootfs`. The daemon uses it to build the agents' overlay and the image carries the edit definition for a later release.
+
+ENC-M14-17 supplies an input directory for `build.sh <input> <output> <version>` on a Linux mkosi builder. It contains the enclave-tagged `ur` binary, `pig` built from `pig.lock`, a Linux x86-64 rustup toolchain archive from `rust-toolchain.toml`, and a Debian kernel package named `linux-image-ur-enclave.deb` built against `kernel.config`. A current upstream kernel security fix requires a new input, image version and measurement profile.
+
+The input directory also contains `guest.packages.lock` and `container.packages.lock`. Each is the complete, sorted `dpkg-query -W` list of `binary-package=version` entries for its profile and includes the selected distribution packages and their dependencies. `artifacts.sha256` pins those locks and all four artifacts. The build verifies all inputs and checks the installed package closure against each lock. The release pipeline resolves the locks from the pinned snapshot and signs and measures the resulting images.
+
+The guest boots with a unified kernel image and a verified, read-only root. The image mounts a launch volume labeled `ur-launch` read-only at `/run/ur-enclave/launch`. Measured boot reads the two files `bootstrap` and `vm_token` there and applies its firewall before it dials. The provider supplies a scratch device labeled `ur-scratch`. The image's initial network configuration supports DHCP in the initramfs. The guest starts the enclave boot service with its default launch, evidence and scratch sources.
