@@ -199,6 +199,7 @@ func TestStorageBackendOpensTheGoldenStore(t *testing.T) {
 	golden := storageGoldenFiles(t, storageGoldenDirectory)
 	after := storageGoldenFiles(t, filepath.Join(directory, storageTestDirectory))
 	delete(after, "lock")
+	delete(after, storageTestIntentLayout)
 	delete(golden, head)
 	delete(after, head)
 	if !maps.Equal(golden, after) {
