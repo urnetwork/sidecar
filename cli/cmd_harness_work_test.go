@@ -154,23 +154,29 @@ func TestUrHarnessWorkPollRefreshesMatchingEstimate(t *testing.T) {
 	}
 }
 
-// The close reply can identify a plan even before the first view reply. Keep
-// the poll open until the terminal work event and close marker are delivered.
-func TestUrHarnessWorkCloseDrainsTerminalUpdate(t *testing.T) {
-	fake := newTestUrHarnessDaemon()
-	runId, _ := sidecar.ParseId(fake.agent.Run)
-	fake.holdCloseEvents = true
-	fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId}
-	stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
-	fake.await(t, sidecar.HarnessDaemonMethodEvents)
-	tty.lines <- "/close"
-	stdout.awaitContains(t, "Waiting for the final work update.")
+// One selected run's frozen plan, for the close result and event fixtures.
+func testUrHarnessTerminalWork(t *testing.T, runId sidecar.Id) *sidecar.HarnessWorkUpdate {
+	t.Helper()
 	plan := testUrHarnessWorkSnapshot(t)
 	fraction, outcome := 0.5, sidecar.AgentWorkOutcomeStopped
 	plan.Progress = &sidecar.AgentWorkProgress{Kind: sidecar.AgentWorkProgressSteps, Done: 1, Total: 2,
 		Fraction: &fraction, Ended: &outcome}
-	terminal := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2, ProgressRevision: 4, Work: plan}
-	foreign, otherPlan := *terminal, *plan
+	return &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2, ProgressRevision: 4, Work: plan}
+}
+
+// The close reply can identify a plan even before the first view reply. Keep
+// the poll open until the terminal event and close marker are delivered.
+func TestUrHarnessWorkCloseDrainsTerminalUpdate(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	terminal := testUrHarnessTerminalWork(t, runId)
+	fake.holdCloseEvents = true
+	fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: terminal}
+	stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+	fake.await(t, sidecar.HarnessDaemonMethodEvents)
+	tty.lines <- "/close"
+	stdout.awaitContains(t, "Waiting for the final work update.")
+	foreign, otherPlan := *terminal, *terminal.Work
 	otherPlan.Goal = "Other run's plan"
 	foreign.RunId, foreign.Work = sidecar.NewId(), &otherPlan
 	fake.replies <- &sidecar.HarnessEventsReply{Next: 2, Closed: true, Events: []json.RawMessage{
@@ -180,8 +186,46 @@ func TestUrHarnessWorkCloseDrainsTerminalUpdate(t *testing.T) {
 	wait()
 	output := stdout.String()
 	terminalAt, closedAt := strings.Index(output, "Stopped at 1 of 2 steps"), strings.Index(output, "the run is closed")
-	if terminalAt < 0 || closedAt <= terminalAt || strings.Contains(output, otherPlan.Goal) {
-		t.Fatalf("final work was lost on close: %q", output)
+	if terminalAt < 0 || closedAt <= terminalAt || strings.Count(output, "Stopped at 1 of 2 steps") != 1 ||
+		strings.Contains(output, otherPlan.Goal) {
+		t.Fatalf("close did not retain one terminal update for the selected run: %q", output)
+	}
+}
+
+// A closed gap can use the final close snapshot. Newer accepted reports
+// delivered by the event worker still take precedence.
+func TestUrHarnessWorkCloseRecoversMissingTerminal(t *testing.T) {
+	for _, mode := range []string{"missing", "cleared", "replaced"} {
+		t.Run(mode, func(t *testing.T) {
+			fake := newTestUrHarnessDaemon()
+			runId, _ := sidecar.ParseId(fake.agent.Run)
+			terminal := testUrHarnessTerminalWork(t, runId)
+			fake.holdCloseEvents = true
+			fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: terminal}
+			stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+			fake.await(t, sidecar.HarnessDaemonMethodEvents)
+			tty.lines <- "/close"
+			stdout.awaitContains(t, "Waiting for the final work update.")
+			reply := &sidecar.HarnessEventsReply{Next: 8, Gap: true, Closed: true}
+			want := "Stopped at 1 of 2 steps"
+			if mode != "missing" {
+				newer := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3}
+				want = "Work · No goal"
+				if mode == "replaced" {
+					replacement := *terminal.Work
+					replacement.GoalRevision, replacement.Revision, replacement.Goal = 3, 3, "New plan"
+					newer.Work, newer.ProgressRevision = &replacement, 5
+					want = "Work reported by the agent · New plan"
+				}
+				reply.Events = []json.RawMessage{testUrHarnessWorkEvent(t, fake.agent.Agent, 8, newer)}
+			}
+			fake.replies <- reply
+			wait()
+			output := stdout.String()
+			if !strings.Contains(output, want) || mode != "missing" && strings.Contains(output, terminal.Work.Goal) {
+				t.Fatalf("expected %q without reviving a newer report's predecessor: %q", want, output)
+			}
+		})
 	}
 }
 

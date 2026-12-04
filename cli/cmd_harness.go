@@ -271,7 +271,8 @@ func (self *urHarnessView) run(ctx context.Context) error {
 			self.notice(fmt.Sprintf("left the view; the run stays open (ur harness --agent=%s returns to it, /close ends it)", self.agent.Name))
 			return nil
 		case line := <-lines:
-			action, err := self.line(ctx, line)
+			closeReply := &sidecar.HarnessCloseReply{}
+			action, err := self.line(ctx, line, closeReply)
 			if err != nil {
 				self.notice(err.Error())
 			}
@@ -279,9 +280,16 @@ func (self *urHarnessView) run(ctx context.Context) error {
 			case urHarnessLeave:
 				return nil
 			case urHarnessDrainClose:
+				finishClose := func(err error) error {
+					if snapshot := closeReply.Work; snapshot != nil && snapshot.Work != nil &&
+						snapshot.Work.Progress != nil && snapshot.Work.Progress.Ended != nil {
+						self.work.accept(snapshot, self.notice)
+					}
+					return ended(err)
+				}
 				select {
 				case err := <-eventsDone:
-					return ended(err)
+					return finishClose(err)
 				default:
 				}
 				self.notice("Waiting for the final work update.")
@@ -289,7 +297,7 @@ func (self *urHarnessView) run(ctx context.Context) error {
 				defer cancelDrain()
 				select {
 				case err := <-eventsDone:
-					return ended(err)
+					return finishClose(err)
 				case <-drain.Done():
 					return drain.Err()
 				}
@@ -408,7 +416,7 @@ const (
 )
 
 // Handles a dialog answer, a view command, or a prompt or steer.
-func (self *urHarnessView) line(ctx context.Context, line string) (urHarnessLineAction, error) {
+func (self *urHarnessView) line(ctx context.Context, line string, closeReply *sidecar.HarnessCloseReply) (urHarnessLineAction, error) {
 	agentId := self.agent.Agent
 	if self.renderer != nil && self.renderer.Dialog() != nil {
 		answer := self.renderer.Answer(ctx, line, self.acker)
@@ -441,14 +449,13 @@ func (self *urHarnessView) line(ctx context.Context, line string) (urHarnessLine
 	case trimmed == "/close":
 		params := &sidecar.HarnessCloseParams{Network: self.network, Agent: agentId}
 		var result any
-		reply := &sidecar.HarnessCloseReply{}
 		if self.work != nil {
-			result = reply
+			result = closeReply
 		}
 		if err := self.call(ctx, sidecar.HarnessDaemonMethodClose, params, result); err != nil {
 			return urHarnessContinue, err
 		}
-		if self.work != nil && reply.WorkRunId == self.work.runId {
+		if self.work != nil && closeReply.WorkRunId == self.work.runId {
 			return urHarnessDrainClose, nil
 		}
 		return urHarnessLeave, nil
