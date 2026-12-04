@@ -15,23 +15,24 @@ import (
 
 // One enrolled network's replica, closed by its host or when either owner context ends.
 type MemberReplica struct {
-	running        *Sidecar
-	ctx            context.Context
-	cancel         context.CancelFunc
-	identity       SidecarIdentity
-	trustFirstUse  bool
-	presenceLock   sync.Mutex
-	presence       SidecarPresenceCheck
-	headsLock      sync.Mutex
-	heads          *EvsConfigHeadReader
-	configRepoId   Id
-	evs            *EvsClient
-	group          *GkmGroupClient
-	hints          *GkmHints
-	upkeep         *GkmUpkeep
-	removeRecovery func()
-	follower       *SidecarConfigFollower
-	closeOnce      sync.Once
+	running          *Sidecar
+	ctx              context.Context
+	cancel           context.CancelFunc
+	identity         SidecarIdentity
+	trustFirstUse    bool
+	pageConfigWrites bool
+	presenceLock     sync.Mutex
+	presence         SidecarPresenceCheck
+	headsLock        sync.Mutex
+	heads            *EvsConfigHeadReader
+	configRepoId     Id
+	evs              *EvsClient
+	group            *GkmGroupClient
+	hints            *GkmHints
+	upkeep           *GkmUpkeep
+	removeRecovery   func()
+	follower         *SidecarConfigFollower
+	closeOnce        sync.Once
 
 	removeSearchRequester func()
 }
@@ -44,6 +45,10 @@ func (self *Sidecar) OpenMemberReplica(ctx context.Context) (*MemberReplica, err
 // The native SDK marks a child in its durable network record. An HTTP member
 // identifies its top-level browser sign-in explicitly after the account handoff.
 func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) (*MemberReplica, error) {
+	return self.openMemberReplicaWithPageWriter(ctx, browserSignIn, false)
+}
+
+func (self *Sidecar) openMemberReplicaWithPageWriter(ctx context.Context, browserSignIn bool, pageConfigWrites bool) (*MemberReplica, error) {
 	self.memberReplicaLock.Lock()
 	defer self.memberReplicaLock.Unlock()
 	if self.ctx == nil || self.ctx.Err() != nil || ctx.Err() != nil {
@@ -56,13 +61,15 @@ func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) 
 	if current, ok := self.memberReplica.(*MemberReplica); ok {
 		sameIdentity := current.identity.SidecarId == identity.SidecarId && current.identity.NetworkId == identity.NetworkId &&
 			bytes.Equal(current.identity.IdentityPublicKey, identity.IdentityPublicKey)
-		if current.ctx.Err() == nil && sameIdentity && (!browserSignIn || current.trustFirstUse || current.Config() != nil) {
+		if current.ctx.Err() == nil && sameIdentity && current.pageConfigWrites == pageConfigWrites &&
+			(!browserSignIn || current.trustFirstUse || current.Config() != nil) {
 			return current, nil
 		}
 		current.Close()
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	replica := &MemberReplica{ctx: runCtx, cancel: cancel, running: self, identity: *identity, trustFirstUse: browserSignIn || self.Paired()}
+	replica := &MemberReplica{ctx: runCtx, cancel: cancel, running: self, identity: *identity,
+		trustFirstUse: browserSignIn || self.Paired(), pageConfigWrites: pageConfigWrites}
 	if err := replica.open(); err != nil {
 		replica.Close()
 		return nil, err

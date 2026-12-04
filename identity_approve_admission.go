@@ -40,11 +40,11 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	}
 	// a page Worker's admission carries §7.10's stale revocations of its member's other Workers (D-TEAM-29)
 	var workerId *Id
-	if sidecarIsPageWorker(request.Capabilities) {
+	if sidecarIsPageWorker(request.Capabilities) || request.browser != nil && request.browser.Mode == BrowserAdmissionMemberPage {
 		workerId = &request.SidecarId
 	}
 	var confirm *protocol.OwnerConfirm
-	if request.browser != nil && request.browser.Mode == BrowserAdmissionPage {
+	if request.browser != nil {
 		// A pre-existing personal vault's consent list grows on OwnerConfirm.
 		confirm = &protocol.OwnerConfirm{SidecarId: request.SidecarId.Bytes()}
 	}

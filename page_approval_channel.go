@@ -1,0 +1,470 @@
+//go:build !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// PageApprovalSettings bounds each wait on the key origin's Worker.
+type PageApprovalSettings struct {
+	// The API's usual long-poll hold. A completed wait always rereads the signed logs.
+	WatchTimeout time.Duration
+	// The number of recent decisions retained while their record entries become readable.
+	DecidedCount int
+}
+
+func DefaultPageApprovalSettings() *PageApprovalSettings {
+	return &PageApprovalSettings{WatchTimeout: 25 * time.Second, DecidedCount: 1024}
+}
+
+// A card is the information presented to the person before a decision. It has
+// display fields and a confirmation digest, but no stored statement or credential.
+type PageApprovalItem struct {
+	Id           string   `json:"approval_id"`
+	Kind         string   `json:"kind"`
+	SidecarId    string   `json:"sidecar_id,omitempty"`
+	MemberId     string   `json:"member_id,omitempty"`
+	RaisedMillis int64    `json:"raised_millis,omitempty"`
+	Position     string   `json:"position,omitempty"`
+	SafetyNumber string   `json:"safety_number,omitempty"`
+	Action       string   `json:"action,omitempty"`
+	Channel      string   `json:"channel,omitempty"`
+	Text         string   `json:"text,omitempty"`
+	Decisions    []string `json:"decisions"`
+	Confirmation string   `json:"confirmation"`
+	entry        *pageApprovalEntryRef
+}
+
+// A snapshot of pending cards, with the revision that the next watch waits on.
+type PageApprovalView struct {
+	Items    []PageApprovalItem `json:"items"`
+	Revision string             `json:"revision"`
+}
+
+// One explicit decision in the page's approval UI.
+type PageApprovalDecision struct {
+	ApprovalId   Id
+	Decision     string
+	Confirmation string
+	SafetyNumber string
+}
+
+// PageApprovalChannel is owned by the open browser worker and never wakes a
+// closed page. It uses the native approver and checked config acts to sign.
+// Safe for concurrent use.
+type PageApprovalChannel struct {
+	ctx          context.Context
+	cancel       context.CancelFunc
+	replica      *MemberReplica
+	sidecar      *Sidecar
+	sessionId    Id
+	settings     PageApprovalSettings
+	standing     func() error
+	stateLock    sync.Mutex
+	changed      chan struct{}
+	deciding     map[Id]bool
+	decided      []Id
+	pollCursor   []byte
+	removeEvents func()
+	closeOnce    sync.Once
+	leaseLock    sync.Mutex
+	leases       map[Id]*EvsSubscription
+}
+
+func (self *MemberReplica) OpenPageApprovals(ctx context.Context, settings *PageApprovalSettings) (*PageApprovalChannel, error) {
+	if err := self.pageMemberStanding(); err != nil {
+		return nil, err
+	}
+	channel, err := newPageApprovalChannel(ctx, self.running, self.pageMemberStanding, settings)
+	if err != nil {
+		return nil, err
+	}
+	channel.replica = self
+	channel.leases = map[Id]*EvsSubscription{}
+	return channel, nil
+}
+
+func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func() error, settings *PageApprovalSettings) (*PageApprovalChannel, error) {
+	if settings == nil {
+		settings = DefaultPageApprovalSettings()
+	}
+	if settings.WatchTimeout <= 0 || settings.DecidedCount <= 0 {
+		return nil, errInvalidSettings
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	channel := &PageApprovalChannel{ctx: ctx, cancel: cancel, sidecar: running, sessionId: NewId(), settings: *settings, standing: standing,
+		changed: make(chan struct{}), deciding: map[Id]bool{}}
+	channel.removeEvents = running.AddEventCallback(func(event SidecarEvent) {
+		switch event.Kind {
+		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired:
+			channel.notify()
+		}
+	})
+	return channel, nil
+}
+
+func (self *PageApprovalChannel) notify() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	close(self.changed)
+	self.changed = make(chan struct{})
+}
+
+func (self *PageApprovalChannel) Close() {
+	self.closeOnce.Do(func() {
+		self.cancel()
+		self.removeEvents()
+		self.leaseLock.Lock()
+		defer self.leaseLock.Unlock()
+		for _, lease := range self.leases {
+			lease.Close()
+		}
+		clear(self.leases)
+	})
+}
+
+func (self *PageApprovalChannel) ready(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := self.ctx.Err(); err != nil {
+		return err
+	}
+	return self.standing()
+}
+
+func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView, *ApprovalApprover, error) {
+	if err := self.ready(ctx); err != nil {
+		return nil, nil, err
+	}
+	pending, err := self.sidecar.PendingApprovals()
+	if err != nil {
+		return nil, nil, err
+	}
+	items := []PageApprovalItem{}
+	for _, item := range pending {
+		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm) || len(item.Decisions) == 0 {
+			continue
+		}
+		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: item.Kind, RaisedMillis: item.RaisedAt.UnixMilli(),
+			Position: strconv.FormatUint(item.Position, 10), SafetyNumber: FormatSafetyNumber(item.SafetyNumber),
+			Decisions: slices.Clone(item.Decisions)}
+		if item.SidecarId != nil {
+			view.SidecarId = item.SidecarId.String()
+		}
+		if item.MemberId != nil {
+			view.MemberId = item.MemberId.String()
+		}
+		if item.SafetyNumber == "" {
+			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
+		}
+		items = append(items, view)
+	}
+	approver, err := self.sidecar.ApprovalApprover()
+	if err != nil {
+		return nil, nil, err
+	}
+	approver = approver.ForHost(ApprovalHostAppLocal)
+	requests, err := approver.Pending(ctx)
+	if err != nil && !errors.Is(err, ErrRecordNotReader) {
+		return nil, nil, err
+	}
+	for _, item := range requests {
+		// The browser host has no installed presence signer. A device decision
+		// only covers another sidecar's request for this member.
+		if item.Render == nil || item.ApprovalId == (Id{}) || len(item.Decisions) == 0 ||
+			item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE {
+			continue
+		}
+		items = append(items, PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
+			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
+			Text: item.Render.Text(), Decisions: slices.Clone(item.Decisions),
+			entry: &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}})
+	}
+	if err := self.ready(ctx); err != nil {
+		return nil, nil, err
+	}
+	decided := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.decided)
+	}()
+	items = slices.DeleteFunc(items, func(item PageApprovalItem) bool {
+		return slices.ContainsFunc(decided, func(id Id) bool { return item.Id == id.String() })
+	})
+	for i := range items {
+		items[i].Confirmation = self.confirmation(struct {
+			Card  PageApprovalItem
+			Entry *pageApprovalEntryRef
+		}{items[i], items[i].entry})
+	}
+	return &PageApprovalView{Items: items, Revision: pageApprovalDigest(items)}, approver, nil
+}
+
+func pageApprovalDigest(value any) string {
+	wire, _ := json.Marshal(value)
+	digest := sha256.Sum256(wire)
+	return hex.EncodeToString(digest[:])
+}
+
+func (self *PageApprovalChannel) confirmation(value any) string {
+	return pageApprovalDigest(struct {
+		Session Id
+		Card    any
+	}{self.sessionId, value})
+}
+
+// Pending returns cards immediately, or waits up to the configured interval for
+// a new revision. API poll results are hints to refresh, never authority.
+func (self *PageApprovalChannel) Pending(ctx context.Context, after string) (*PageApprovalView, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(self.ctx, cancel)
+	defer stop()
+	changed := func() <-chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.changed
+	}()
+	view, approver, err := self.pending(ctx)
+	if err != nil || view.Revision != after {
+		return view, err
+	}
+	wait, cancelWait := context.WithTimeout(ctx, self.settings.WatchTimeout)
+	defer cancelWait()
+	if self.replica != nil {
+		self.refreshLeases(wait, approver)
+		self.poll(wait, changed)
+	} else {
+		select {
+		case <-wait.Done():
+		case <-changed:
+		}
+	}
+	view, _, err = self.pending(ctx)
+	return view, err
+}
+
+// The same vault notice prefix and team-record lease as a local app. Changes
+// are hints and are never displayed until the approval logs verify them.
+func (self *PageApprovalChannel) refreshLeases(ctx context.Context, approver *ApprovalApprover) {
+	source, ok := approver.log.(approvalPhoneLogSource)
+	if !ok || !self.leaseLock.TryLock() {
+		return
+	}
+	defer self.leaseLock.Unlock()
+	evs := self.replica.Evs()
+	if evs == nil || self.ctx.Err() != nil {
+		return
+	}
+	logs, err := source.approvalPhoneLogs()
+	if err != nil || evs.StartSubscriptions() != nil {
+		return
+	}
+	for id, lease := range self.leases {
+		if !slices.ContainsFunc(logs, func(log ApprovalPhoneLog) bool { return log.LogId == id }) {
+			lease.Close()
+			delete(self.leases, id)
+		}
+	}
+	for _, log := range logs {
+		if self.leases[log.LogId] != nil {
+			continue
+		}
+		args := &EvsSubscribeArgs{Changes: func(*EvsRepoChange) { self.notify() }}
+		if log.Vault {
+			args.RefName = EvsMainRefName
+			args.Paths = []string{approvalNoticeDirectory}
+		}
+		lease, err := evs.Repo(log.LogId).Subscribe(ctx, args)
+		if err == nil {
+			self.leases[log.LogId] = lease
+		}
+	}
+}
+
+// poll uses the established HTTPS hint route while a page is waiting. The
+// cursor stays in the key origin and each result is checked against the logs.
+func (self *PageApprovalChannel) poll(ctx context.Context, changed <-chan struct{}) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-ctx.Done():
+		case <-changed:
+			cancel()
+		}
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	cursor := func() []byte {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return bytes.Clone(self.pollCursor)
+	}()
+	response, err := self.sidecar.sidecarApi.SyncPoll(ctx, cursor)
+	if err == nil {
+		if len(response.GetCursor()) != 0 {
+			self.stateLock.Lock()
+			if bytes.Equal(self.pollCursor, cursor) {
+				self.pollCursor = bytes.Clone(response.GetCursor())
+			}
+			self.stateLock.Unlock()
+		}
+		if follower := self.sidecar.ConfigFollower(); follower != nil {
+			for _, hint := range response.GetHints() {
+				if hint.GetTopic() == PushTopicTeam {
+					follower.receiveNotice(PushNotice{Topic: PushTopicTeam, Version: hint.GetVersion(), Kind: hint.GetKind(), Hint: hint.GetHint()})
+				}
+			}
+			for _, version := range response.GetReset_().GetVersions() {
+				if version.GetTopic() == PushTopicTeam {
+					follower.receiveNotice(PushNotice{Topic: PushTopicTeam, Version: version.GetVersion(), Resync: true})
+				}
+			}
+		}
+		if len(response.GetCursor()) != 0 || len(response.GetHints()) != 0 {
+			return
+		}
+	}
+	select {
+	case <-ctx.Done():
+	case <-changed:
+	}
+}
+
+// Decides a card shown by the page. The signer rereads standing and the exact
+// card before using the same native decision paths as a local app.
+func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprovalDecision) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(self.ctx, cancel)
+	defer stop()
+	if err := self.ready(ctx); err != nil {
+		return err
+	}
+	if decision.ApprovalId == (Id{}) || decision.Confirmation == "" {
+		return ErrSidecarApprovalDecision
+	}
+	if !func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.deciding[decision.ApprovalId] || slices.Contains(self.decided, decision.ApprovalId) {
+			return false
+		}
+		self.deciding[decision.ApprovalId] = true
+		return true
+	}() {
+		return ErrSidecarApprovalUnknown
+	}
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.deciding, decision.ApprovalId)
+	}()
+	view, approver, err := self.pending(ctx)
+	if err != nil {
+		return err
+	}
+	for _, item := range view.Items {
+		if item.Id != decision.ApprovalId.String() {
+			continue
+		}
+		if item.Confirmation != decision.Confirmation || !slices.Contains(item.Decisions, decision.Decision) {
+			return ErrSidecarApprovalDecision
+		}
+		if item.Kind == SidecarApprovalRequest {
+			err = approver.Decide(ctx, decision.ApprovalId,
+				&SidecarRequestDecision{Decision: decision.Decision, pageEntry: item.entry}, SidecarActConfirmed, nil)
+		} else {
+			if decision.Decision == SidecarDecisionApprove && (item.SafetyNumber == "" || decision.SafetyNumber != item.SafetyNumber) {
+				return ErrBrowserAdmissionConfirmation
+			}
+			err = self.sidecar.DecideApproval(ctx, decision.ApprovalId, decision.Decision, SidecarActConfirmed, nil)
+		}
+		if err == nil || errors.Is(err, ErrSidecarActPending) {
+			self.stateLock.Lock()
+			self.decided = append(self.decided, decision.ApprovalId)
+			if len(self.decided) > self.settings.DecidedCount {
+				self.decided = slices.Delete(self.decided, 0, 1)
+			}
+			self.stateLock.Unlock()
+			self.notify()
+		}
+		return err
+	}
+	return ErrSidecarApprovalUnknown
+}
+
+// PageBrowserAdmission is the browser admission that the verified device would
+// sign on confirmation, including the number the person must compare.
+type PageBrowserAdmission struct {
+	SidecarId    string `json:"sidecar_id"`
+	MemberId     string `json:"member_id"`
+	Mode         string `json:"mode"`
+	SafetyNumber string `json:"safety_number"`
+	Confirmation string `json:"confirmation"`
+}
+
+func (self *PageApprovalChannel) browserAdmission(ctx context.Context, target Id, full bool) (*PageBrowserAdmission, *BrowserAdmissionPreview, error) {
+	if err := self.ready(ctx); err != nil {
+		return nil, nil, err
+	}
+	terms := BrowserAdmissionTerms{Mode: BrowserAdmissionPage}
+	if full {
+		terms.Mode = BrowserAdmissionMemberPage
+	}
+	preview, err := self.sidecar.PreviewBrowserAdmission(ctx, target, terms)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := self.ready(ctx); err != nil {
+		return nil, nil, err
+	}
+	view := &PageBrowserAdmission{SidecarId: target.String(), MemberId: preview.MemberId.String(), Mode: preview.Terms.Mode,
+		SafetyNumber: FormatSafetyNumber(preview.SafetyNumber)}
+	view.Confirmation = self.confirmation(view)
+	return view, preview, nil
+}
+
+func (self *PageApprovalChannel) PreviewBrowserAdmission(ctx context.Context, target Id, full bool) (*PageBrowserAdmission, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(self.ctx, cancel)
+	defer stop()
+	view, _, err := self.browserAdmission(ctx, target, full)
+	return view, err
+}
+
+// Admits the browser only after the person compared its displayed number and
+// confirmed the same mode on this open page.
+func (self *PageApprovalChannel) ConfirmBrowserAdmission(ctx context.Context, target Id, full bool, safetyNumber string, confirmation string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(self.ctx, cancel)
+	defer stop()
+	view, preview, err := self.browserAdmission(ctx, target, full)
+	if err != nil {
+		return err
+	}
+	if view.SafetyNumber != safetyNumber || view.Confirmation != confirmation {
+		return ErrBrowserAdmissionConfirmation
+	}
+	return self.sidecar.ConfirmBrowserAdmission(ctx, target, *preview, nil)
+}

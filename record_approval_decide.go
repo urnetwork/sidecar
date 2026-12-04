@@ -141,6 +141,13 @@ type SidecarRequestDecision struct {
 	// approves every event as shown, every switch on; a list approves those alone, and an empty one, which approves
 	// none, is refused. Any other kind, and a denial, take none (ErrApprovalSelected).
 	Selected []uint32
+	// The verified request entry an open page showed, when the caller is the page.
+	pageEntry *pageApprovalEntryRef
+}
+
+type pageApprovalEntryRef struct {
+	LogId   Id
+	EntryId Id
 }
 
 // The uses an approval of request signs, asked being the count the person gave, 0 for none (the file's uses row):
@@ -467,6 +474,9 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	waiting, err := self.find(ctx, approvalId)
 	if err != nil {
 		return err
+	}
+	if expected := decision.pageEntry; expected != nil && (waiting.LogId != expected.LogId || waiting.EntryId != expected.EntryId) {
+		return ErrSidecarApprovalUnknown
 	}
 	request := waiting.Request
 	channel, decisions := approverChannel(self.host, request, identity, own)
