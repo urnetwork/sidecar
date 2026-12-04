@@ -335,10 +335,14 @@ func (self *GkmEngine) guard(route *GkmRoute, serve func(engine *GkmEngine, requ
 
 // Steps 1 and 2 of the guard: the token and the gate.
 func (self *GkmEngine) authenticate(request *GkmRequest) bool {
-	jwt, ok := strings.CutPrefix(request.Http.Header.Get("Authorization"), "Bearer ")
-	if !ok || jwt == "" {
-		request.Unauthorized()
-		return false
+	var jwt string
+	if authorization := request.Http.Header.Values("Authorization"); 0 < len(authorization) {
+		var ok bool
+		jwt, ok = strings.CutPrefix(authorization[0], "Bearer ")
+		if !ok || jwt == "" {
+			request.Unauthorized()
+			return false
+		}
 	}
 	principal, err := self.host.Authenticate(request.Ctx, GkmAudience, jwt)
 	switch {

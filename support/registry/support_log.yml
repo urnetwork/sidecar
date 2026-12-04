@@ -1,0 +1,20 @@
+# support_log owns identifiers 1000–1999. Bump version when adding definitions.
+version: 1
+
+enums:
+  prune_reason: {1: age, 2: size}
+  unreadable_reason: {1: truncated, 2: checksum, 3: malformed, 4: unopened}
+
+fields:
+  - {name: segments, number: 6, type: count}
+  - {name: ring_bytes, number: 7, type: size}
+  - {name: prune_reason, number: 8, type: enum, enum: prune_reason}
+  - {name: unreadable_reason, number: 9, type: enum, enum: unreadable_reason}
+
+codes:
+  - {code: opened, number: 1, severity: info, fields: [segments, ring_bytes]}
+  - {code: events_dropped, number: 2, severity: degraded, fields: [count]}
+  - {code: segment_pruned, number: 3, severity: info, fields: [prune_reason, segments]}
+  - {code: segment_unreadable, number: 4, severity: degraded, fields: [unreadable_reason]}
+  - {code: field_refused, number: 5, severity: degraded, fields: [count]}
+  - {code: write_failed, number: 6, severity: failed, fields: [count]}

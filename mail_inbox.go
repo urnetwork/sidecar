@@ -7,15 +7,16 @@
 //
 //	select   ListSelected: one page of a folder of the messages a selection takes, some addresses, some burners'
 //	         labels (a category is every name at its burner's <blabel>.<net>.<root>, B14), or every inbox and group
-//	         but the categories (All inboxes, Q-UI-7), read through until a page's worth or SelectScanMaxCount
-//	         entries, as ListAddress reads, so a mailbox of other mail costs a bounded read. Each message is a
+//	         the member includes in All inboxes (QD-1727), with categories always excluded (Q-UI-7).
+//	         Read through until a page's worth or SelectScanMaxCount entries, as ListAddress reads, so a mailbox
+//	         of other mail costs a bounded read. Each message is a
 //	         MailInboxMessage: where it landed, its receiver label (validated, opportunistic, member-signed), its
 //	         trust, its sign-in code, its flags and, for spam, why: the person's verdict, a failed DMARC check, or
 //	         the filter's score
 //	read     ReadMessage: MailClient.Read's message as MailInboxRead, with the label's stated basis and the address a
 //	         reply goes out from. It carries the text alone, never an HTML part, so no remote image loads (Q-UI-21)
 //	unread   Unread: the unread messages of the Inbox folder by address, a burner's by its label, and every inbox's
-//	         and group's together but the categories', from the newest UnreadScanMaxCount, with whether the scan read
+//	         and group's included in All inboxes, from the newest UnreadScanMaxCount, with whether the scan read
 //	         them all, so a count past it reads as at least what it says
 //	archive  the archive label (QD-1477, MAIL-FORMAT.md): the word archive names MailView's Archive folder. An archived
 //	         message leaves the Inbox folder, and so Unread's counts, and each message names it as archived.
@@ -163,8 +164,8 @@ type MailInboxSelect struct {
 	// Messages that landed at any name of these burners: their categories (B14). A label is a burner's word-number
 	// label.
 	BurnerLabels []string
-	// Every message but a burner's: All inboxes, where the categories stay out (Q-UI-7). Takes neither of the two
-	// above.
+	// The member's All inboxes selection, with categories always excluded (Q-UI-7, QD-1727).
+	// Takes neither of the two above.
 	Inboxes bool
 }
 
@@ -272,7 +273,7 @@ type MailInboxUnread struct {
 	Addresses []*MailInboxUnreadAddress `json:"addresses"`
 	// Each burner with unread mail, by label.
 	Burners []*MailInboxUnreadBurner `json:"burners"`
-	// Every inbox's and group's unread together, the categories' left out: All inboxes (Q-UI-7).
+	// Unread mail in the member's All inboxes selection (Q-UI-7, QD-1727).
 	Inboxes int `json:"inboxes"`
 	// Whether the scan read every message of the folder; false once UnreadScanMaxCount cut it, each count then the
 	// unread among the newest it read.
@@ -312,11 +313,16 @@ func (self *MailClient) inboxSettings() *MailInboxSettings {
 
 // The network's root as the binding's row names it, "" where none is bound.
 func (self *MailClient) inboxRoot() string {
+	return self.inboxNetwork().Root
+}
+
+// The network's address labels, zero until bound.
+func (self *MailClient) inboxNetwork() NetworkLabelRow {
 	binding, _, err := self.bound()
 	if err != nil || binding.Network == nil {
-		return ""
+		return NetworkLabelRow{}
 	}
-	return binding.Network().Root
+	return binding.Network()
 }
 
 // mailcfg's kind of each address it holds, by its lowercase address: empty where mailcfg cannot be read, so a message
@@ -466,8 +472,16 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 	if err != nil {
 		return nil, err
 	}
+	var preferences map[string]*MailInboxPreference
+	if selection.Inboxes {
+		preferences, err = self.InboxSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	settings := self.inboxSettings()
-	root := self.inboxRoot()
+	network := self.inboxNetwork()
+	root := network.Root
 	kinds := self.inboxAddressKinds(ctx)
 	scan := &MailListArgs{Limit: settings.ScanPageEntryCount}
 	limit := self.settings.Store.PageEntryCount
@@ -482,7 +496,7 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 	selects := func(entry *protocol.IndexEntry) bool {
 		if selection.Inboxes {
 			label, _ := mailInboxBurnerOf(root, entry.GetAddress())
-			return label == ""
+			return label == "" && mailInboxInAllInboxes(preferences, entry.GetAddress(), network)
 		}
 		if len(addresses) == 0 && len(labels) == 0 {
 			return true
@@ -584,8 +598,13 @@ func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
 	if err != nil {
 		return nil, err
 	}
+	preferences, err := self.InboxSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	settings := self.inboxSettings()
-	root := self.inboxRoot()
+	network := self.inboxNetwork()
+	root := network.Root
 	kinds := self.inboxAddressKinds(ctx)
 	addressCounts := map[string]int{}
 	addressSpellings := map[string]string{}
@@ -615,7 +634,9 @@ func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
 							addressSpellings[address] = entry.Entry.GetAddress()
 						}
 						addressCounts[address] += 1
-						result.Inboxes += 1
+						if mailInboxInAllInboxes(preferences, address, network) {
+							result.Inboxes += 1
+						}
 					}
 				}
 				if settings.UnreadScanMaxCount <= scanned {

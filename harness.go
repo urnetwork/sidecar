@@ -63,6 +63,8 @@ type HarnessAgentRegistration struct {
 	Profile HarnessProfile
 	// The launching agent, for a sub-agent.
 	Parent *Id
+	// The status card authenticated by the native registration, when present.
+	statusCardId Id
 }
 
 // One node the loop journals (§24.4, §24.5): an entry of the run's session tree, which CTXH's journal records as a
@@ -82,6 +84,8 @@ type HarnessJournalNode struct {
 	Sender    string
 	// A tool result's tool, for the form the record keeps it in (§24.9); nil for any other node.
 	Tool *HarnessJournalTool
+	// The verified record identity when this node is read back for a reopen.
+	recorded *sessionRecordedNode
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
@@ -174,6 +178,8 @@ type HarnessArgs struct {
 	// Nil takes DefaultHarnessSettings.
 	Settings *HarnessSettings
 	Log      Logger
+	// The skill's reminder settings. Nil takes DefaultSkillSettings.
+	SkillSettings *SkillSettings
 	// The loop's clock, its retries' and held retries' waits among them; nil for real time.
 	Clock Clock
 	// Required: the router every call goes through.
@@ -228,6 +234,7 @@ type HarnessArgs struct {
 type harnessSubscriber struct {
 	queue    chan *HarnessEvent
 	done     chan struct{}
+	graceful chan struct{}
 	listener func(event *HarnessEvent)
 	stopOnce sync.Once
 }
@@ -237,19 +244,49 @@ func newHarnessSubscriber(settings *HarnessSettings, listener func(event *Harnes
 	subscriber := &harnessSubscriber{
 		queue:    make(chan *HarnessEvent, max(1, settings.EventSubscriberBufferCount)),
 		done:     make(chan struct{}),
+		graceful: make(chan struct{}),
 		listener: listener,
 	}
 	go subscriber.run()
 	return subscriber
 }
 
-// Delivers each queued event until stopped.
+// Delivers queued events in order. Graceful close retains queued final work;
+// unsubscribe or overflow stops without draining.
 func (self *harnessSubscriber) run() {
 	for {
+		select {
+		case <-self.done:
+			return
+		default:
+		}
 		select {
 		case event := <-self.queue:
 			self.listener(event)
 		case <-self.done:
+			return
+		case <-self.graceful:
+			self.drainWork()
+			return
+		}
+	}
+}
+
+// Keeps the remaining work updates at a graceful close. The producer and
+// other subscribers never wait for a blocked callback.
+func (self *harnessSubscriber) drainWork() {
+	for {
+		select {
+		case <-self.done:
+			return
+		default:
+		}
+		select {
+		case event := <-self.queue:
+			if event.Type == HarnessEventWorkUpdate {
+				self.listener(event)
+			}
+		default:
 			return
 		}
 	}
@@ -305,6 +342,13 @@ func (self *harnessSubscribers) add(listener func(event *HarnessEvent)) func() {
 	}
 }
 
+// Whether this set currently contains a live view.
+func (self *harnessSubscribers) hasListeners() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.idSubs) != 0
+}
+
 // Hands event to each subscriber without waiting: a full queue drops a message_update, and a subscriber whose queue is
 // full for anything else is dropped.
 func (self *harnessSubscribers) deliver(event *HarnessEvent) {
@@ -333,20 +377,21 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent) {
 	}
 }
 
-// Stops every subscriber.
+// Closes each subscribed view after its queued work updates.
 func (self *harnessSubscribers) close() {
 	self.stateLock.Lock()
 	subscribers := self.idSubs
 	self.idSubs = map[int]*harnessSubscriber{}
 	self.stateLock.Unlock()
 	for _, subscriber := range subscribers {
-		subscriber.stop()
+		close(subscriber.graceful)
 	}
 }
 
 // One sidecar host's Harness.
 type Harness struct {
 	settings        *HarnessSettings
+	skillSettings   *SkillSettings
 	log             Logger
 	clock           Clock
 	router          InferRouter
@@ -402,6 +447,10 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	if settings == nil {
 		settings = DefaultHarnessSettings()
 	}
+	skillSettings := args.SkillSettings
+	if skillSettings == nil {
+		skillSettings = DefaultSkillSettings()
+	}
 	log := args.Log
 	if log == nil {
 		log = NewNoopLogger()
@@ -416,6 +465,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	}
 	harness := &Harness{
 		settings:        settings,
+		skillSettings:   skillSettings,
 		log:             log,
 		clock:           clockOrReal(args.Clock),
 		router:          args.Router,
@@ -552,6 +602,7 @@ func (self *Harness) Close() {
 	self.unlistenSupport()
 	for _, agent := range agents {
 		agent.Close()
+		agent.waitWorkClosed()
 	}
 	self.subscribers.close()
 }

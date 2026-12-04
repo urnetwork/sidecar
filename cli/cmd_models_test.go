@@ -16,6 +16,36 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// Model RPCs and the daemon lifecycle use the same instance's pull coordinator.
+func TestUrDaemonModelMethodsShareInstancePulls(t *testing.T) {
+	pulls := sidecar.NewInferPulls(t.Context(), func(ctx context.Context, _ string, _ func(*sidecar.InferPullProgress)) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil)
+	local := &urLocalInference{pulls: pulls}
+	t.Cleanup(local.closePulls)
+	network := &urDaemonNetwork{localInference: local}
+	methods := urModelsMethods(network)
+	i := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool {
+		return method.Name == sidecar.DaemonMethodModelsPull
+	})
+	if i < 0 {
+		t.Fatal("models.pull is missing")
+	}
+	reply, err := methods[i].Handler(t.Context(), &sidecar.DaemonCall{
+		Params:  json.RawMessage(`{"name":"synthetic-model"}`),
+		Sidecar: &sidecar.Sidecar{},
+	})
+	status, ok := reply.(*sidecar.DaemonModelsPullReply)
+	if err != nil || !ok || status == nil || status.State != sidecar.InferPullRunning || !local.pulling() {
+		t.Fatalf("models.pull answered %+v, %v, pulling=%v", reply, err, local.pulling())
+	}
+	local.closePulls()
+	if local.pulling() {
+		t.Fatal("pull survived closing the instance coordinator")
+	}
+}
+
 // Stand-ins of the daemon's model methods: what each was sent, and what each answers in turn.
 type testUrModelsStand struct {
 	stateLock sync.Mutex
