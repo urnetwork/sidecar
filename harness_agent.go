@@ -4,8 +4,9 @@
 // writes *HarnessAgent, a pointer to an interface, whose intended reading is the interface itself). An agent is one
 // run: NewAgent registers it (§20.5), opens its run (a RunStore run of ur-harness, harness_run.go), makes its workspace
 // in the local profile, picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
-// system message, the recURd skill first (R-SKILL-1, R-HARN-7), then the spec's instructions, then each tool's
-// schema. The cache salt line §6.6 puts first in a remote call's system text is the remote path's, INFER's, to put.
+// system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the recURd skill, before any
+// other instruction (R-SKILL-1, R-HARN-7), then the spec's instructions, then each tool's schema. A run that continues
+// or forks another keeps that run's salt; any other draws its own.
 //
 //   - Prompt starts a run of turns and returns once it is accepted, refused while the agent runs (use Steer or
 //     FollowUp); WaitForIdle waits for the run to settle.
@@ -24,6 +25,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -172,6 +174,9 @@ type HarnessContinuation struct {
 	// The continued run's model where the new run takes another: its first model_change names it as the one it
 	// replaced (§24.7, CTXH-M11-05). Empty where the model is the same.
 	PreviousModel string
+	// The cache salt's line the continued run's system text starts with, which the new run keeps (§6.6). Empty where the
+	// text taken over starts with none: the new run draws its own.
+	CacheSaltLine string
 }
 
 // Starts an agent's run on a context the journal rebuilt (CTXH's continue and fork): its first node hangs from the
@@ -316,11 +321,16 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	return agent, nil
 }
 
-// Journals the agent's first nodes: Pi's versioned system message (the skill, the instructions, each tool's schema) and
-// the run's first model_change, a root, or for a continuation hanging from the continued run's node, or for a launched
-// child hanging from its root link back to the parent (§24.4).
+// Journals the agent's first nodes: Pi's versioned system message (the run's cache salt as its first line, the skill,
+// the instructions, each tool's schema) and the run's first model_change, a root, or for a continuation hanging from the
+// continued run's node, or for a launched child hanging from its root link back to the parent (§24.4).
 func (self *harnessAgent) journalStart(ctx context.Context, skillText string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
-	sections := []*HarnessPiSection{{Name: "skill", Text: skillText}}
+	saltLine, err := harnessCacheSaltLine(continuation)
+	if err != nil {
+		return err
+	}
+	// the skill's section renders first, so the salt is the system text's first line
+	sections := []*HarnessPiSection{{Name: "skill", Text: inferCacheSaltText(saltLine, skillText)}}
 	// the skills the agent's tools come with, after recURd's (§28.4's support)
 	for _, skill := range self.toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
@@ -364,6 +374,32 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	}
 	change := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), self.leafNodeId, now, modelChange)
 	return self.journalWith(ctx, change, nil, false, "")
+}
+
+// The cache salt's line of a run that starts on continuation, nil for none: the continued run's where it has one, else a
+// fresh one.
+func harnessCacheSaltLine(continuation *HarnessContinuation) (string, error) {
+	if continuation != nil {
+		if line, rest := InferCacheSaltCut(continuation.CacheSaltLine); line != "" && rest == "" {
+			return line, nil
+		}
+	}
+	return NewInferCacheSalt(nil)
+}
+
+// The cache salt's line message's system text starts with, "" for none; whether message sets that text's start, as only
+// one that holds the skill's section does.
+func harnessSystemCacheSaltLine(message *HarnessPiMessage) (string, bool) {
+	sections := map[string]string{}
+	if raw := message.Field("sections"); raw == nil || json.Unmarshal(raw, &sections) != nil {
+		return "", false
+	}
+	text, ok := sections[sessionHarnessSectionFirst]
+	if !ok {
+		return "", false
+	}
+	line, _ := InferCacheSaltCut(text)
+	return line, true
 }
 
 // The tokens an entry's context takes, estimated as Pi does.
