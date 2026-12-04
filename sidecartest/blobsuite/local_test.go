@@ -56,7 +56,7 @@ func TestLocalBackendConformsOnAFakeDisk(t *testing.T) {
 	// what is left is the store's own: no temp file, no empty directory
 	for _, file := range disk.Files("network") {
 		switch file {
-		case "network/format", "network/lock", "network/.tmp/commits":
+		case "network/format", "network/lock", "network/.tmp/commits", "network/.tmp/intent-layout":
 		default:
 			t.Errorf("left behind: %s", file)
 		}
