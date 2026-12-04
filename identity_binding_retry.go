@@ -31,28 +31,36 @@ const (
 	bindingBurner   sidecarBindingOperation = "burner"
 )
 
+// The operation and, for a child, the device client that requested the mint.
+type sidecarBindingSource struct {
+	operation      sidecarBindingOperation
+	parentClientId Id
+}
+
 // An immutable candidate for the next generation, stored only inside the existing network's keychain.
 type sidecarPendingBinding struct {
-	Operation     sidecarBindingOperation `json:",omitempty"`
-	Signed        []byte
-	ClientKeySeed []byte
-	ByJwt         string
-	PreviousByJwt string
-	Child         bool
-	Replace       bool
-	MachineIdHash string
-	Anchor        []byte
+	Operation      sidecarBindingOperation `json:",omitempty"`
+	Signed         []byte
+	ClientKeySeed  []byte
+	ByJwt          string
+	PreviousByJwt  string
+	Child          bool
+	ParentClientId Id `json:",omitzero"`
+	Replace        bool
+	MachineIdHash  string
+	Anchor         []byte
 }
 
 // Journals a re-enrollment or re-pair after the mint's marks have been checked and before the first POST.
 func (self *Sidecar) changeBinding(ctx context.Context, previous *sidecarIdentityRecord, keys *sidecarIdentityKeys, signed []byte,
-	byJwt string, previousByJwt string, operation sidecarBindingOperation, replace bool, anchor *SidecarAnchor) error {
+	byJwt string, previousByJwt string, source sidecarBindingSource, replace bool, anchor *SidecarAnchor) error {
 	networkId := previous.identity.NetworkId
 	secrets := self.instance.secrets(networkId, sidecarCoreSecretsNamespace)
 	pending := &sidecarPendingBinding{
 		Signed: signed, ClientKeySeed: keys.clientKeySeed, ByJwt: byJwt, PreviousByJwt: previousByJwt,
-		Operation: operation, Child: operation == bindingChild || operation == bindingPair,
-		Replace: replace, MachineIdHash: stateMachineIdHash(self.instance.currentDocument().InstanceId, self.instance.machineId),
+		Operation: source.operation, Child: source.operation == bindingChild || source.operation == bindingPair,
+		ParentClientId: source.parentClientId,
+		Replace:        replace, MachineIdHash: stateMachineIdHash(self.instance.currentDocument().InstanceId, self.instance.machineId),
 	}
 	abandonBeforeWrite := func(cause error) error {
 		if _, clientId, ok := sidecarJwtClient(byJwt); ok {
@@ -87,7 +95,7 @@ func (self *Sidecar) changeBinding(ctx context.Context, previous *sidecarIdentit
 }
 
 // Continues the exact candidate a previous process may have posted. Called with enrollLock held.
-func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace bool, operation sidecarBindingOperation, clientId *Id) (*SidecarIdentityBinding, error) {
+func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace bool, source sidecarBindingSource, clientId *Id) (*SidecarIdentityBinding, error) {
 	if networkId == nil {
 		return nil, nil
 	}
@@ -112,11 +120,16 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 	if hold && !replace || fromOtherMachine && !restored {
 		return nil, ErrSidecarRestored
 	}
-	if operation != bindingRecovery && !hold && !pending.matches(operation, clientId) {
-		// The lifecycle will finish its original candidate. This caller may retry its
-		// own action after that commit, without assuming the other action succeeded.
-		self.wake()
-		return nil, ErrSidecarBindingPending
+	var previousChild bool
+	sameParent := source.operation != bindingChild || pending.ParentClientId == source.parentClientId
+	if source.operation != bindingRecovery && !hold && (!sameParent || !pending.matches(source.operation, clientId)) {
+		previousChild = source.operation == bindingChild && pending.Child &&
+			(pending.Operation == bindingChild || pending.Operation == bindingRecovery)
+		if !previousChild {
+			// The lifecycle owns candidates from other actions.
+			self.wake()
+			return nil, ErrSidecarBindingPending
+		}
 	}
 	previous, err := loadSidecarIdentity(secrets)
 	if err != nil {
@@ -125,6 +138,10 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 	defer previous.keys.erase()
 	if err := self.finishBinding(ctx, *networkId, secrets, pending, previous, hold); err != nil {
 		return nil, err
+	}
+	if previousChild {
+		// A retry under another parent can recover the previous bind, but must retry its own mint.
+		return nil, ErrSidecarBindingPending
 	}
 	if hold {
 		// Explicit replacement can confirm the original machine's last bind, but only a newly minted client can run here.
@@ -218,8 +235,10 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 		if !ok {
 			return ErrSidecarStoreFailed
 		}
-		if err := self.instance.recordNetwork(SidecarNetworkRecord{NetworkId: networkId, ClientId: binding.ClientId,
-			SidecarId: binding.SidecarId, ConnectInstanceId: connectId, Child: pending.Child}, pending.Replace); err != nil {
+		if err := self.instance.recordNetwork(SidecarNetworkRecord{
+			NetworkId: networkId, ClientId: binding.ClientId, SidecarId: binding.SidecarId, ConnectInstanceId: connectId,
+			Child: pending.Child, ParentClientId: pending.ParentClientId, Generation: binding.Generation,
+		}, pending.Replace); err != nil {
 			return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
 		}
 	}

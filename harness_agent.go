@@ -108,16 +108,18 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	harness     *Harness
-	id          Id
-	name        string
-	spec        *HarnessAgentSpec
-	profile     HarnessProfile
-	run         *HarnessRun
-	workspace   *harnessWorkspace
-	toolSet     *harnessToolSet
-	subscribers *harnessSubscribers
-	maxTurns    int
+	harness      *Harness
+	id           Id
+	statusCardId Id
+	name         string
+	spec         *HarnessAgentSpec
+	profile      HarnessProfile
+	run          *HarnessRun
+	workspace    *harnessWorkspace
+	toolSet      *harnessToolSet
+	subscribers  *harnessSubscribers
+	workEvents   harnessWorkEvents
+	maxTurns     int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -129,6 +131,7 @@ type harnessAgent struct {
 	pendingChangedBy string
 	running          bool
 	closed           bool
+	closeWorkDone    chan struct{}
 	idle             chan struct{}
 	cancelRun        context.CancelFunc
 	steering         []*harnessQueued
@@ -266,8 +269,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 
 	agentId, runId := NewId(), NewId()
-	name, err := self.skill.Register(ctx, &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
-		Model: resolution.Name, Profile: profile, Parent: spec.Parent})
+	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
+		Model: resolution.Name, Profile: profile, Parent: spec.Parent}
+	name, err := self.skill.Register(ctx, registration)
 	if err != nil {
 		return nil, err
 	}
@@ -292,22 +296,23 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
-		harness:     self,
-		id:          agentId,
-		name:        name,
-		spec:        &specCopy,
-		profile:     profile,
-		run:         run,
-		workspace:   workspace,
-		toolSet:     toolSet,
-		subscribers: newHarnessSubscribers(self.settings, self.log),
-		maxTurns:    maxTurns,
-		lifeCtx:     lifeCtx,
-		lifeCancel:  lifeCancel,
-		model:       resolution.Name,
-		idle:        make(chan struct{}),
-		parent:      start.parent,
-		depth:       max(start.depth, 1),
+		harness:      self,
+		id:           agentId,
+		statusCardId: registration.statusCardId,
+		name:         name,
+		spec:         &specCopy,
+		profile:      profile,
+		run:          run,
+		workspace:    workspace,
+		toolSet:      toolSet,
+		subscribers:  newHarnessSubscribers(self.settings, self.log),
+		maxTurns:     maxTurns,
+		lifeCtx:      lifeCtx,
+		lifeCancel:   lifeCancel,
+		model:        resolution.Name,
+		idle:         make(chan struct{}),
+		parent:       start.parent,
+		depth:        max(start.depth, 1),
 	}
 	close(agent.idle)
 	if err := agent.journalStart(ctx, skillText, resolution, continuation, start.link); err != nil {
@@ -768,16 +773,17 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 
 // Ends the run for good: its loop stops and its workspace is removed. The card stays (§20.7).
 func (self *harnessAgent) Close() {
-	first := func() bool {
+	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed {
-			return false
+			return nil
 		}
 		self.closed = true
-		return true
+		self.closeWorkDone = make(chan struct{})
+		return self.closeWorkDone
 	}()
-	if !first {
+	if done == nil {
 		return
 	}
 	self.lifeCancel()
@@ -787,6 +793,9 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	self.workEvents.wait()
+	close(done)
+	self.releaseWorkStatus()
 	if err := self.workspace.Remove(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
@@ -802,6 +811,22 @@ func (self *harnessAgent) Close() {
 	self.harness.childClosed(self)
 	// a closed run is not reopened (harness_reopen.go)
 	self.harness.openRunClosed(self)
+}
+
+// Keeps the Harness's global views alive if this agent is already closing.
+func (self *harnessAgent) waitWorkClosed() {
+	self.stateLock.Lock()
+	done := self.closeWorkDone
+	self.stateLock.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	default:
+		testHookBarrier("harness.shutdown.waiting_agent", self.id.String())
+		<-done
+	}
 }
 
 // What a run was started on, and where it came from.

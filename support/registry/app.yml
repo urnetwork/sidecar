@@ -1,0 +1,6 @@
+# app owns identifiers 3000–3999. Bump version when adding definitions.
+version: 1
+
+codes:
+  - {code: started, number: 9, severity: info, fields: [release]}
+  - {code: stopped, number: 10, severity: info, fields: [uptime]}

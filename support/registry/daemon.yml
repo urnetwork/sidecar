@@ -1,0 +1,13 @@
+# daemon owns identifiers 2000–2999. Bump version when adding definitions.
+version: 1
+
+enums:
+  stop_reason: {1: idle, 2: signal, 3: closed, 4: failed}
+
+fields:
+  - {name: auto_spawned, number: 3, type: boolean}
+  - {name: stop_reason, number: 5, type: enum, enum: stop_reason}
+
+codes:
+  - {code: started, number: 7, severity: info, fields: [release, auto_spawned]}
+  - {code: stopped, number: 8, severity: info, fields: [stop_reason, uptime]}

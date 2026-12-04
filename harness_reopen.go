@@ -39,6 +39,7 @@ var (
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
 	AgentId      Id             `json:"agent_id"`
+	StatusCardId Id             `json:"status_card_id,omitzero"`
 	RunId        Id             `json:"run_id"`
 	Name         string         `json:"name"`
 	Model        string         `json:"model"`
@@ -222,7 +223,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	if self.openRuns == nil {
 		return
 	}
-	run := &harnessOpenRun{AgentId: agent.id, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth}
 	if agent.parent != nil {
@@ -379,6 +380,15 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
+	if _, err := run.replayWork(ctx, nodes, 0, self.workSettings()); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// A pruned or redacted report cannot establish a plan. The ordinary run
+		// can still reopen from the context the record holds.
+		self.log.Warningf("[harness]a reopened run's work history is incomplete")
+		run.work = agentWorkRun{}
+	}
 	if adder, ok := self.runs.(interface {
 		AddGap(ctx context.Context, runId Id, code string) error
 	}); ok {
@@ -401,6 +411,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	agent := &harnessAgent{
 		harness:      self,
 		id:           open.AgentId,
+		statusCardId: open.StatusCardId,
 		name:         open.Name,
 		spec:         spec,
 		profile:      profile,
@@ -454,11 +465,15 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			return nil, err
 		}
 	}
+	restoredWork := run.work.revision != 0
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.agents[agent.id] = agent
 	}()
+	if restoredWork {
+		agent.workChanged()
+	}
 	self.listenSupport()
 	return agent, nil
 }

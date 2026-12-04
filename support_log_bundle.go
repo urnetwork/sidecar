@@ -223,11 +223,9 @@ func (self *SupportLog) renderRecord(record *supportLogRecord, salt []byte) *Sup
 		var value any
 		switch field.fieldType {
 		case supportLogFieldTypeEnum:
-			values := self.registry.enums[row.enum]
-			if field.value == 0 || uint64(len(values)) < field.value {
-				continue
+			if label := self.registry.enums[row.enum][field.value]; label != "" {
+				value = label
 			}
-			value = values[field.value-1]
 		case supportLogFieldTypeCount:
 			value = supportLogBucketLabel(self.registry.countBuckets, field.value)
 		case supportLogFieldTypeDuration:
