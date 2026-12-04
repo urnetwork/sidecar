@@ -848,6 +848,8 @@ type recordSpoolDraft struct {
 	// a session_blob's body past 1 MiB from its source in place of Body, which is then nil: never spooled
 	// (RecordDraft.BodyContent)
 	bodySource BlobSource
+	// A ProgramStore write must extend this exact audited head. The check is never spooled.
+	expectedHead *RecordChainHead
 }
 
 // The draft's own content refs as a header carries them.
@@ -956,6 +958,11 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 
 // Appends draft: section 4.2's route, then section 5.3's seal and journal, or the spool. See the file's header.
 func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
+	return self.appendAtHead(draft, nil)
+}
+
+// Appends through the usual routing and spool ordering. A supplied head is checked at signing time.
+func (self *recordWriter) appendAtHead(draft *RecordDraft, expectedHead *RecordChainHead) ([]*RecordEntryRef, error) {
 	if draft == nil {
 		return nil, fmt.Errorf("%w: no draft", ErrRecordDraftInvalid)
 	}
@@ -995,6 +1002,7 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 		Body:        body,
 		bodySource:  bodySource,
 	}
+	spoolDraft.expectedHead = expectedHead
 	if draft.RunId != nil {
 		spoolDraft.Tainted = self.runs.RunTainted(*draft.RunId)
 	}
@@ -1037,7 +1045,7 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 		}
 	}
 	refs, err := self.sealRoutes(spoolDraft, routes, nil)
-	if err != nil && recordDraftNeverSeals(err) {
+	if err != nil && (recordDraftNeverSeals(err) || errors.Is(err, ErrProgramJournalUnavailable)) {
 		return nil, err
 	}
 	if err != nil {
@@ -1068,8 +1076,17 @@ type recordSealedOpening struct {
 }
 
 // Seals one entry of draft into route's log, kind and body its own, and queues it for the log's next push or
-// deposit. captureId names a spooled capture.
+// deposit. captureId names a spooled capture. The caller holds sealLock.
 func (self *recordWriter) sealOne(env *RecordSealEnv, draft *recordSpoolDraft, route *recordRoute, kind RecordKind, body []byte, content []*protocol.ContentRef, captureId []byte) (*recordSealedOpening, error) {
+	if draft.expectedHead != nil {
+		head, err := self.chain.Head(route.logId)
+		if err != nil {
+			return nil, errors.Join(ErrProgramJournalUnavailable, err)
+		}
+		if head != *draft.expectedHead {
+			return nil, fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
+		}
+	}
 	sealed, err := RecordSeal(env, self.sealArgs(draft, route.logId, kind, body, content, captureId))
 	if err != nil {
 		return nil, err

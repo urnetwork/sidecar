@@ -114,7 +114,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if !ok {
 		return nil, ErrProgramVaultUnavailable
 	}
-	pending, err := self.pendingVersions(vaultId)
+	pending, err := self.pendingJournal(vaultId)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +139,9 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 		if syncErr != nil || !complete {
 			return nil, errors.Join(fmt.Errorf("%w: the program history is incomplete", ErrProgramVaultUnavailable), syncErr)
 		}
+		if history.journalPinned {
+			return nil, fmt.Errorf("%w: the program history has a gap before the writer's pin", ErrProgramVaultUnavailable)
+		}
 	} else {
 		predecessor := programVersionLineage(history)[*args.Replaces]
 		if predecessor == nil || predecessor.version.Program.Id != program.Id {
@@ -149,9 +152,13 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 		}
 		content = []*RecordContentRef{&predecessor.ref}
 	}
-	refs, err := writer.Append(&RecordDraft{
+	if !history.journalProved {
+		return nil, errors.Join(fmt.Errorf("%w: the writer's journal does not extend the verified vault history",
+			ErrProgramVersionConflict), syncErr)
+	}
+	refs, err := writer.appendAtHead(&RecordDraft{
 		Kind: RecordKindProgram, Source: args.Source, NoSession: true, Body: body, LogId: &vaultId, Content: content,
-	})
+	}, &pending.head)
 	if err != nil {
 		return nil, err
 	}
@@ -161,13 +168,36 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	return refs[0], nil
 }
 
-// Opens signed program journal entries before a predecessor check, including entries replayed at open.
-func (self *ProgramStore) pendingVersions(vaultId Id) ([]*programHistoryEntry, error) {
+// A signed link in the local writer's journal. Only program records contribute a definition.
+type programJournalEntry struct {
+	head     RecordChainHead
+	previous [sha256.Size]byte
+	program  *programHistoryEntry
+}
+
+// The writer's head and pending links captured before syncing the vault.
+type programJournal struct {
+	head    RecordChainHead
+	entries []programJournalEntry
+}
+
+// Reads the signed links that a pending program must follow, including journal entries replayed at open.
+func (self *ProgramStore) pendingJournal(vaultId Id) (*programJournal, error) {
 	writer := self.record.writer
 	if err := writer.load(); err != nil {
 		return nil, err
 	}
-	pending, err := writer.chain.Pending(vaultId)
+	journal := &programJournal{}
+	pending, err := func() ([]*RecordSealedEntry, error) {
+		writer.sealLock.RLock()
+		defer writer.sealLock.RUnlock()
+		head, err := writer.chain.Head(vaultId)
+		if err != nil {
+			return nil, err
+		}
+		journal.head = head
+		return writer.chain.Pending(vaultId)
+	}()
 	if err != nil {
 		return nil, err
 	}
@@ -176,34 +206,35 @@ func (self *ProgramStore) pendingVersions(vaultId Id) ([]*programHistoryEntry, e
 			entry.Clear()
 		}
 	}()
-	versions := []*programHistoryEntry{}
+	journal.entries = make([]programJournalEntry, 0, len(pending))
 	for _, sealed := range pending {
 		header, signed, err := recordSignedHeader(sealed.Signed)
 		if err != nil {
 			return nil, err
 		}
-		if header.Kind() != RecordKindProgram {
-			continue
-		}
 		if !bytes.Equal(header.Header.GetWriterSidecarId(), writer.sidecarId[:]) || !bytes.Equal(signed.GetSignerId(), writer.sidecarId[:]) {
-			return nil, fmt.Errorf("%w: a program journal entry names another writer", ErrRecordChainCorrupt)
+			return nil, fmt.Errorf("%w: journal entry %d names another writer", ErrRecordChainCorrupt, sealed.Seq)
 		}
 		if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
 			bridge.SignedKeyAlgEd25519, writer.identityPublicKey); err != nil {
-			return nil, fmt.Errorf("%w: a program journal entry's signature", ErrRecordChainCorrupt)
+			return nil, fmt.Errorf("%w: journal entry %d's signature", ErrRecordChainCorrupt, sealed.Seq)
 		}
-		body, err := RecordOpen(header, sealed.SealedBody, sealed.Key, sealed.Salt)
-		if err != nil {
-			return nil, fmt.Errorf("%w: a program journal entry's body", ErrRecordChainCorrupt)
+		link := programJournalEntry{
+			head:     RecordChainHead{Seq: sealed.Seq, Leaf: sealed.Leaf},
+			previous: [sha256.Size]byte(header.Header.GetPrevSha256()),
 		}
-		entry := &RecordReadEntry{LogId: vaultId, EntryId: sealed.EntryId, Header: header, State: RecordEntryLive, Body: body}
-		version := self.programHistoryEntry(entry, true)
-		clear(body)
-		if version != nil {
-			versions = append(versions, version)
+		if header.Kind() == RecordKindProgram {
+			body, err := RecordOpen(header, sealed.SealedBody, sealed.Key, sealed.Salt)
+			if err != nil {
+				return nil, fmt.Errorf("%w: a program journal entry's body", ErrRecordChainCorrupt)
+			}
+			entry := &RecordReadEntry{LogId: vaultId, EntryId: sealed.EntryId, Header: header, State: RecordEntryLive, Body: body}
+			link.program = self.programHistoryEntry(entry, true)
+			clear(body)
 		}
+		journal.entries = append(journal.entries, link)
 	}
-	return versions, nil
+	return journal, nil
 }
 
 // Reads the newest definition of id with a proved and unambiguous lineage.
@@ -340,7 +371,6 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id) (map[Id]*Program
 // A verified definition, or the signed header that remains after its body has been erased or expired.
 type programHistoryEntry struct {
 	ref            RecordContentRef
-	leaf           [sha256.Size]byte
 	writer         Id
 	seq            uint64
 	pushTimeMillis int64
@@ -351,17 +381,22 @@ type programHistoryEntry struct {
 	content        *protocol.ContentRef
 }
 
+// The entries and gaps used to select a program's first definition and its proved versions.
 type programHistory struct {
 	entries map[Id]*programHistoryEntry
 	// A gap in verified history or an existing erasure can leave this predecessor unavailable.
 	missing map[Id]bool
+	// The writer can append at the head captured for this audit.
+	journalProved bool
+	// An existing reader pin anchors the journal past a gap. Only a committed program can be edited there.
+	journalPinned bool
 }
 
 // Reads program entries and completeness atomically. A verified disposition, including an erasure or fork, takes
 // precedence over a journal copy captured before the sync.
-func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pending []*programHistoryEntry) (
+func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pending *programJournal) (
 	programHistory, bool, error) {
-	history := programHistory{entries: make(map[Id]*programHistoryEntry, len(pending))}
+	history := programHistory{entries: map[Id]*programHistoryEntry{}}
 	complete := false
 	err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		mayHaveMissingEntries := true
@@ -397,23 +432,8 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 				history.entries[id] = self.programHistoryEntry(entry, false)
 			}
 		}
-		for _, entry := range pending {
-			id := entry.ref.EntryId
-			if _, seen := history.entries[id]; seen {
-				continue
-			}
-			if log != nil {
-				if log.erasedEntryIds[id] {
-					continue
-				}
-				if chain := log.writerChains[entry.writer]; chain != nil {
-					if leaf, held := chain.seqLeafs[entry.seq]; held && leaf != entry.leaf {
-						history.entries[id] = nil
-						continue
-					}
-				}
-			}
-			history.entries[id] = entry
+		if pending != nil {
+			history.journalProved = history.addJournal(log, self.record.writer.sidecarId, pending)
 		}
 		for _, entry := range history.entries {
 			if entry == nil || entry.replaces == nil {
@@ -436,6 +456,113 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 	return history, complete, err
 }
 
+// Extends the verified writer chain in journal order. A gap or fork cannot vouch for a later pending record,
+// even when the records across that gap or fork are of other kinds. Reports whether it reaches the writer's head.
+func (self *programHistory) addJournal(log *recordReadLog, writer Id, journal *programJournal) bool {
+	var chain *recordReadChain
+	var head RecordChainHead
+	var pin RecordChainHead
+	var highest uint64
+	pinMatches := true
+	if log != nil {
+		chain = log.writerChains[writer]
+		if chain != nil {
+			head = programVerifiedHead(log, chain, head)
+			highest = chain.highest()
+		}
+		if log.pins != nil {
+			pin = log.pins.writerHeads[writer]
+			// A still-live verified leaf can confirm the reader's prior contiguous head even after BASE removed
+			// earlier files. The pin can anchor the writer's journal without supplying a program definition.
+			if chain != nil && programLivePinAgrees(log, chain, head, pin) {
+				head = programVerifiedHead(log, chain, pin)
+				self.journalPinned = true
+			}
+			pinMatches = pin.Seq == 0
+		}
+	}
+	for _, link := range journal.entries {
+		forked := false
+		if chain != nil {
+			leaf, held := chain.seqLeafs[link.head.Seq]
+			forked = held && leaf != link.head.Leaf || chain.forkedLeafs[link.head.Leaf] || chain.forkedLeafs[link.previous]
+		}
+		extends := !forked && head.Seq == link.head.Seq-1 && head.Leaf == link.previous
+		if extends {
+			head = link.head
+			if head.Seq == pin.Seq {
+				pinMatches = head == pin
+			}
+			if chain != nil {
+				head = programVerifiedHead(log, chain, head)
+			}
+		}
+		// A pin can anchor the writer's append position after BASE. An edit in that case uses only
+		// committed program entries at every step of its definition's lineage.
+		entry := link.program
+		if entry == nil || self.journalPinned {
+			continue
+		}
+		id := entry.ref.EntryId
+		if _, seen := self.entries[id]; seen || log != nil && log.erasedEntryIds[id] {
+			continue
+		}
+		if !extends {
+			entry = nil
+		}
+		self.entries[id] = entry
+	}
+	if !pinMatches && chain != nil && pin.Seq <= head.Seq {
+		pinMatches = chain.seqLeafs[pin.Seq] == pin.Leaf
+	}
+	return pinMatches && highest <= head.Seq && head == journal.head
+}
+
+// Checks the pin against the remaining writer headers. A missing file can explain a hole, but the exact pinned
+// leaf must survive and every retained adjacent pair must still link, including pairs that arrived out of order.
+func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head RecordChainHead, pin RecordChainHead) bool {
+	if pin.Seq <= head.Seq || chain.seqLeafs[pin.Seq] != pin.Leaf || chain.forkedLeafs[pin.Leaf] {
+		return false
+	}
+	if _, held := chain.seqLeafs[head.Seq+1]; held {
+		// This is a known link that the ordinary walk could not follow.
+		return false
+	}
+	entry := log.leafEntries[pin.Leaf]
+	if entry == nil || entry.State != RecordEntryLive {
+		return false
+	}
+	for seq, leaf := range chain.seqLeafs {
+		if seq <= head.Seq || pin.Seq < seq {
+			continue
+		}
+		entry := log.leafEntries[leaf]
+		if entry == nil || entry.State == RecordEntryForked || chain.forkedLeafs[leaf] {
+			return false
+		}
+		previous := [sha256.Size]byte(entry.Header.Header.GetPrevSha256())
+		if known, held := chain.seqLeafs[seq-1]; chain.forkedLeafs[previous] || held && previous != known {
+			return false
+		}
+	}
+	return true
+}
+
+// Follows each available verified header from head, rechecking its link even when the reader saw it before
+// its predecessor. This can continue from a surviving pin past BASE or a journal entry that landed during the read.
+func programVerifiedHead(log *recordReadLog, chain *recordReadChain, head RecordChainHead) RecordChainHead {
+	for seq := head.Seq + 1; seq != 0; seq++ {
+		leaf, held := chain.seqLeafs[seq]
+		entry := log.leafEntries[leaf]
+		if !held || chain.forkedLeafs[leaf] || chain.forkedLeafs[head.Leaf] || entry == nil || entry.State == RecordEntryForked ||
+			[sha256.Size]byte(entry.Header.Header.GetPrevSha256()) != head.Leaf {
+			break
+		}
+		head = RecordChainHead{Seq: seq, Leaf: leaf}
+	}
+	return head
+}
+
 // Matches a live version's predecessor to its signed content reference. An erased entry has only the signed
 // reference. Older body-only links still work when the predecessor's definition is readable.
 func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bool) *programHistoryEntry {
@@ -451,7 +578,6 @@ func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bo
 	}
 	candidate := &programHistoryEntry{
 		ref:    RecordContentRef{LogId: entry.LogId, EntryId: entry.EntryId, Commitment: [sha256.Size]byte(commitment)},
-		leaf:   entry.Header.LeafHash(),
 		writer: recordIdOf(header.GetWriterSidecarId()), seq: header.GetSeq(),
 		pushTimeMillis: entry.PushTimeMillis, pending: pending, source: source,
 	}
@@ -488,6 +614,7 @@ func programVersionLineage(history programHistory) map[Id]*programHistoryEntry {
 		entry   *programHistoryEntry
 		root    *programHistoryEntry
 		program *Program
+		kind    ProgramKind
 		proved  bool
 	}
 	children := map[Id][]*programHistoryEntry{}
@@ -532,9 +659,22 @@ func programVersionLineage(history programHistory) map[Id]*programHistoryEntry {
 		queue[0] = path{}
 		queue = queue[1:]
 		step.proved = step.proved && step.entry.version != nil
+		var kind ProgramKind
+		if step.entry.source == RecordSourceObserved {
+			// The signed source still limits an erased definition to a Prompt.
+			kind = ProgramKindPrompt
+		} else if step.entry.version != nil {
+			kind = step.entry.version.Program.Kind
+		}
+		if kind != "" {
+			if step.kind != "" && step.kind != kind {
+				continue
+			}
+			step.kind = kind
+		}
 		if version := step.entry.version; version != nil {
 			program := version.Program
-			if step.program != nil && (step.program.Id != program.Id || step.program.Kind != program.Kind) {
+			if step.program != nil && step.program.Id != program.Id {
 				continue
 			}
 			step.program = program
@@ -547,7 +687,7 @@ func programVersionLineage(history programHistory) map[Id]*programHistoryEntry {
 			}
 		}
 		for _, child := range children[step.entry.ref.EntryId] {
-			queue = append(queue, path{entry: child, root: step.root, program: step.program, proved: step.proved})
+			queue = append(queue, path{entry: child, root: step.root, program: step.program, kind: step.kind, proved: step.proved})
 		}
 	}
 	roots := map[Id]*programHistoryEntry{}
