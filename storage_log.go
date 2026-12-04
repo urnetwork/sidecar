@@ -279,6 +279,9 @@ func configSequencerRefused(tip *bridge.AuthPin, err error) error {
 		return &ConfigSequencerError{Status: http.StatusConflict, Code: "config_tip_moved", Tip: tip, Err: err}
 	}
 	if errors.Is(err, ErrAuthFeatureUnsupported) {
+		if tip.GetVersion() == 0 {
+			tip = nil
+		}
 		return &ConfigSequencerError{Status: http.StatusForbidden, Code: "feature_unsupported", Tip: tip, Err: err}
 	}
 	return &ConfigSequencerError{Status: http.StatusForbidden, Code: "config_refused", Tip: tip, Err: err}

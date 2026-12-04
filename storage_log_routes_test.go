@@ -67,14 +67,6 @@ func TestConfigSequencerRoutesBindThePeer(t *testing.T) {
 	if _, err := routes.PostConfigProjection(ctx, badCaller, base); !errors.Is(err, sidecar.ErrStoragePeerRefused) {
 		t.Fatalf("base 1 accepted a different identity key: %v", err)
 	}
-	pin, err := client.PublishConfigBase(ctx, base)
-	if err != nil || pin.GetVersion() != 1 {
-		t.Fatalf("the local owner's base did not land: %v %v", pin, err)
-	}
-	proposedOwner.Class = sidecar.StoragePeerAdmitted
-	if response := publish(); response.Code != http.StatusOK {
-		t.Fatalf("the owner could not retry its committed base: %d %s", response.Code, response.Body)
-	}
 	projectionRows := &bridge.ProjectionRows{}
 	if err := proto.Unmarshal(rows, projectionRows); err != nil {
 		t.Fatal(err)
@@ -93,18 +85,59 @@ func TestConfigSequencerRoutesBindThePeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(badRows)
-	unsupported.Version = 2
-	unsupported.FoldedThrough = 1
-	unsupported.PrevChain = pin.GetChain()
 	unsupported.RowsSha256 = digest[:]
 	unsupported.RowsByteCount = uint32(len(badRows))
-	_, err = client.PostConfigProjection(ctx, &sidecar.ConfigBasePublish{
-		SignedHeader: world.SignAsOwner(bridge.SignedType_SIGNED_PROJECTION_HEADER, unsupported), Rows: badRows,
-	})
-	var feature *sidecar.ConfigSequencerError
-	if !errors.As(err, &feature) || feature.Code != "feature_unsupported" || feature.Status != http.StatusForbidden || !proto.Equal(feature.Tip, pin) {
-		t.Fatalf("unsupported authority feature returned %v", err)
+	expectUnsupported := func(pin *bridge.AuthPin) {
+		t.Helper()
+		requestBody := map[string]any{"rows": badRows}
+		if pin == nil {
+			requestBody["genesis"] = genesis
+			requestBody["config_pushes"] = pushes
+		} else {
+			unsupported.Version = pin.GetVersion() + 1
+			unsupported.FoldedThrough = pin.GetVersion()
+			unsupported.PrevChain = pin.GetChain()
+		}
+		requestBody["signed_header"] = world.SignAsOwner(bridge.SignedType_SIGNED_PROJECTION_HEADER, unsupported)
+		wire, err := json.Marshal(requestBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		local := *proposedOwner
+		local.InProcess = true
+		request := httptest.NewRequestWithContext(sidecar.WithStoragePeer(ctx, &local), http.MethodPost, "/network/config/projection", bytes.NewReader(wire))
+		response := httptest.NewRecorder()
+		routes.ServeHTTP(response, request)
+		var reply struct {
+			Code string          `json:"code"`
+			Tip  json.RawMessage `json:"tip"`
+		}
+		if response.Code != http.StatusForbidden || json.Unmarshal(response.Body.Bytes(), &reply) != nil || reply.Code != "feature_unsupported" {
+			t.Fatalf("unsupported authority feature returned %d %s", response.Code, response.Body)
+		}
+		if pin == nil && reply.Tip != nil {
+			t.Fatalf("a refused first base returned a tip: %s", response.Body)
+		}
+		if pin != nil {
+			var current configLogTestWirePin
+			if json.Unmarshal(reply.Tip, &current) != nil || current.N != pin.GetVersion() || !bytes.Equal(current.Chain, pin.GetChain()) {
+				t.Fatalf("a refused later base returned the wrong tip: %s", response.Body)
+			}
+		}
+		if held, err := core.Tip(ctx, id); err != nil || !proto.Equal(held, pin) {
+			t.Fatalf("the feature refusal changed the durable tip: %v %v", held, err)
+		}
 	}
+	expectUnsupported(nil)
+	pin, err := client.PublishConfigBase(ctx, base)
+	if err != nil || pin.GetVersion() != 1 {
+		t.Fatalf("the local owner's base did not land: %v %v", pin, err)
+	}
+	proposedOwner.Class = sidecar.StoragePeerAdmitted
+	if response := publish(); response.Code != http.StatusOK {
+		t.Fatalf("the owner could not retry its committed base: %d %s", response.Code, response.Body)
+	}
+	expectUnsupported(pin)
 	world.SetTip(pin)
 
 	joinKey, _, err := ed25519.GenerateKey(rand.Reader)
@@ -275,23 +308,7 @@ func TestConfigSequencerRoutesRestoreFullAndPinsOnlyWitnesses(t *testing.T) {
 		IdentityPublicKey: witnesses.phoneKey, Class: sidecar.StoragePeerUnadmitted,
 	}
 	postPins := func(peer *sidecar.StoragePeer, genesis []byte, pins []*bridge.AuthPin) *httptest.ResponseRecorder {
-		t.Helper()
-		type wirePin struct {
-			N     uint64 `json:"n"`
-			Chain []byte `json:"chain"`
-		}
-		wirePins := make([]wirePin, 0, len(pins))
-		for _, pin := range pins {
-			wirePins = append(wirePins, wirePin{N: pin.GetVersion(), Chain: pin.GetChain()})
-		}
-		body, err := json.Marshal(map[string]any{"genesis": genesis, "pins": wirePins})
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := httptest.NewRequestWithContext(sidecar.WithStoragePeer(ctx, peer), http.MethodPost, "/network/config/reseed", bytes.NewReader(body))
-		recorder := httptest.NewRecorder()
-		routes.ServeHTTP(recorder, request)
-		return recorder
+		return postConfigLogTestPins(t, routes, peer, genesis, pins)
 	}
 	expectStatus := func(got *httptest.ResponseRecorder, want int) {
 		t.Helper()
@@ -325,5 +342,146 @@ func TestConfigSequencerRoutesRestoreFullAndPinsOnlyWitnesses(t *testing.T) {
 	}
 	if tip, err := core.Tip(ctx, id); err != nil || !proto.Equal(tip, witnesses.projection.Tip) {
 		t.Fatalf("the restored tip did not match the witnessed run: %v %v", tip, err)
+	}
+}
+
+type configLogTestWirePin struct {
+	N     uint64 `json:"n"`
+	Chain []byte `json:"chain"`
+}
+
+func postConfigLogTestPins(t *testing.T, routes *sidecar.ConfigLogRoutes, peer *sidecar.StoragePeer, genesis []byte, pins []*bridge.AuthPin) *httptest.ResponseRecorder {
+	t.Helper()
+	wirePins := make([]configLogTestWirePin, 0, len(pins))
+	for _, pin := range pins {
+		wirePins = append(wirePins, configLogTestWirePin{N: pin.GetVersion(), Chain: pin.GetChain()})
+	}
+	body, err := json.Marshal(map[string]any{"genesis": genesis, "pins": wirePins})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequestWithContext(sidecar.WithStoragePeer(t.Context(), peer), http.MethodPost, "/network/config/reseed", bytes.NewReader(body))
+	recorder := httptest.NewRecorder()
+	routes.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestConfigSequencerRoutesRestoreUsesNewerStanding(t *testing.T) {
+	cases := []struct {
+		name   string
+		lifted bool
+	}{
+		{"suspension lifted after export", true},
+		{"phone suspended after export", false},
+	}
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx := t.Context()
+			witnesses := newConfigAdoptWitnesses(t)
+			world := witnesses.world
+			id := world.NetworkId()
+			phone := &sidecar.StoragePeer{
+				NetworkId: id, ClientId: sidecar.NewId(), SidecarId: witnesses.phoneId,
+				IdentityPublicKey: witnesses.phoneKey, Class: sidecar.StoragePeerAdmitted,
+			}
+			suspension := sidecar.NewId()
+			suspend := func() {
+				witnesses.post(t, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+					Header: world.Header(), Subject: phone.SidecarId.Bytes(), SuspendId: suspension.Bytes(),
+				})
+			}
+			var standingPhone *sidecar.StoragePeer
+			if scenario.lifted {
+				suspend()
+			} else {
+				memberId := sidecar.NewId()
+				witnesses.post(t, bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{
+					Header: world.Header(), MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER,
+				})
+				deviceId, key := witnesses.admit(t, memberId)
+				standingPhone = &sidecar.StoragePeer{
+					NetworkId: id, ClientId: sidecar.NewId(), SidecarId: deviceId,
+					IdentityPublicKey: key, Class: sidecar.StoragePeerAdmitted,
+				}
+			}
+			witnesses.capture(t)
+			exported := witnesses.projection
+			exportRun, err := sidecar.VerifyConfigHandoff(exported.SignedGenesis, exported.Entries, exported.Rows, witnesses.full.ConfigPushes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := sidecartest.NewFakeBlobs(world.Clock(), nil, nil, nil).FirstCluster()
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := sidecartest.NewConfigLogFixtureSequencer(world.Clock(), target, &sidecartest.ConfigLogMemoryControl{}, nil)
+			if err := holder.WriteRun(ctx, id, exportRun); err != nil {
+				t.Fatal(err)
+			}
+			if state, err := holder.State(ctx, id); err != nil || state == nil || state.Suspended(phone.SidecarId) != scenario.lifted {
+				t.Fatalf("the exported suspension state was not restored: %v", err)
+			}
+			if scenario.lifted {
+				witnesses.post(t, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{
+					Header: world.Header(), Subject: phone.SidecarId.Bytes(), SuspendId: suspension.Bytes(),
+				})
+			} else {
+				suspend()
+			}
+			witnesses.capture(t)
+			live := witnesses.projection
+			if state, err := witnesses.core.State(ctx, id); err != nil || state == nil || state.Suspended(phone.SidecarId) == scenario.lifted {
+				t.Fatalf("the tail did not change suspension: %v", err)
+			}
+			routes := sidecar.NewConfigLogRoutes(holder, id, nil)
+			owner := sidecar.NewConfigSequencerClient(routes, sidecar.ConfigLogCaller{SidecarId: world.OwnerSidecarId()})
+			postPins := func(peer *sidecar.StoragePeer) *httptest.ResponseRecorder {
+				return postConfigLogTestPins(t, routes, peer, live.SignedGenesis, witnesses.pins)
+			}
+			expectReseed := func(got *httptest.ResponseRecorder, written bool) {
+				t.Helper()
+				var reply struct {
+					Written bool `json:"written"`
+				}
+				if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &reply) != nil || reply.Written != written {
+					t.Fatalf("reseed responded %d %s, want written=%t", got.Code, got.Body, written)
+				}
+			}
+			if !scenario.lifted {
+				// Its pins arrive while the holder still knows the export's standing.
+				if err := holder.RequireRestore(ctx, id, exported.Tip); err != nil {
+					t.Fatal(err)
+				}
+				expectReseed(postPins(phone), false)
+			}
+			if err := holder.RequireRestore(ctx, id, live.Tip); err != nil {
+				t.Fatal(err)
+			}
+			answer, err := owner.PostConfigReseed(ctx, witnesses.full)
+			if err != nil || answer == nil || answer.Written {
+				t.Fatalf("the full upload alone completed restore: %v %v", answer, err)
+			}
+			if tip, err := holder.Tip(ctx, id); err != nil || !proto.Equal(tip, exported.Tip) {
+				t.Fatalf("restore advanced before an eligible second witness: %v %v", tip, err)
+			}
+			if scenario.lifted {
+				expectReseed(postPins(phone), true)
+			} else {
+				if refused := postPins(phone); refused.Code != http.StatusForbidden {
+					t.Fatalf("the suspended phone's retry was accepted: %d %s", refused.Code, refused.Body)
+				}
+				uploads := []sidecar.ConfigAdoptUpload{
+					{SidecarId: world.OwnerSidecarId(), Upload: witnesses.full},
+					{SidecarId: phone.SidecarId, Upload: &sidecar.ConfigReseedUpload{SignedGenesis: live.SignedGenesis, Pins: witnesses.pins}},
+				}
+				if _, err := sidecar.AdoptConfigUploads(live.Tip, uploads); !errors.Is(err, sidecar.ErrConfigAdoptNoRun) {
+					t.Fatalf("the adoption verifier counted the suspended member: %v", err)
+				}
+				expectReseed(postPins(standingPhone), true)
+			}
+			if tip, err := holder.Tip(ctx, id); err != nil || !proto.Equal(tip, live.Tip) {
+				t.Fatalf("the eligible witnesses did not restore the latest tip: %v %v", tip, err)
+			}
+		})
 	}
 }

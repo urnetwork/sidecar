@@ -510,6 +510,10 @@ func configAdoptUploader(state *ConfigState, id Id) (Id, bool) {
 	if !standing || !configRowMemberDevice(row) || configRowReadOnly(row) || configSequencerPaired(row) {
 		return Id{}, false
 	}
+	acl, err := state.Acl()
+	if err != nil || acl.Suspended(id) {
+		return Id{}, false
+	}
 	return configRowMember(row)
 }
 
@@ -529,25 +533,28 @@ func configAdoptMemberCount(state *ConfigState) int {
 // The site-loss rule counts distinct eligible members, allowing a personal
 // run whose verified state admits uploaders for a single member.
 func AdoptConfigUploads(floor *bridge.AuthPin, uploads []ConfigAdoptUpload) (*ConfigAdoptedRun, error) {
-	return adoptConfigUploads(DefaultConfigLogSettings(), floor, uploads)
+	return adoptConfigUploads(DefaultConfigLogSettings(), floor, uploads, nil)
 }
 
 // Uses the destination's configured keyless verdict rules.
 func (self *ConfigSequencer) AdoptConfigUploads(floor *bridge.AuthPin, uploads []ConfigAdoptUpload) (*ConfigAdoptedRun, error) {
-	return adoptConfigUploads(self.settings.Verifier, floor, uploads)
+	return adoptConfigUploads(self.settings.Verifier, floor, uploads, nil)
 }
 
-func adoptConfigUploads(settings *ConfigLogSettings, floor *bridge.AuthPin, uploads []ConfigAdoptUpload) (*ConfigAdoptedRun, error) {
+func adoptConfigUploads(settings *ConfigLogSettings, floor *bridge.AuthPin, uploads []ConfigAdoptUpload, guard *ConfigAdoptedRun) (*ConfigAdoptedRun, error) {
 	geneses := map[[sha256.Size]byte][]byte{}
 	for _, upload := range uploads {
 		if upload.Upload != nil && len(upload.Upload.Entries) != 0 && upload.Upload.SignedGenesis != nil {
-			geneses[sha256.Sum256(upload.Upload.SignedGenesis)] = upload.Upload.SignedGenesis
+			digest := bridge.GenesisChain(upload.Upload.SignedGenesis)
+			if guard == nil || guard.state.genesisChain == digest {
+				geneses[digest] = upload.Upload.SignedGenesis
+			}
 		}
 	}
 	var adopted *ConfigAdoptedRun
 	var lastErr error = ErrConfigAdoptNoRun
 	for digest, genesis := range geneses {
-		run, err := adoptConfigUploadsUnder(settings, floor, uploads, digest, genesis)
+		run, err := adoptConfigUploadsUnder(settings, floor, uploads, digest, genesis, guard)
 		if err != nil {
 			lastErr = err
 			continue
@@ -564,7 +571,21 @@ func adoptConfigUploads(settings *ConfigLogSettings, floor *bridge.AuthPin, uplo
 	return adopted, nil
 }
 
-func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin, uploads []ConfigAdoptUpload, digest [sha256.Size]byte, genesis []byte) (*ConfigAdoptedRun, error) {
+// Select the latest proved state without switching to a different history.
+func latestConfigAdoptRun(latest, candidate *ConfigAdoptedRun) (*ConfigAdoptedRun, error) {
+	if latest == nil {
+		return candidate, nil
+	}
+	if latest.state.n < candidate.state.n {
+		latest, candidate = candidate, latest
+	}
+	if !latest.onChain(candidate.Tip()) {
+		return nil, ErrConfigAdoptDisagrees
+	}
+	return latest, nil
+}
+
+func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin, uploads []ConfigAdoptUpload, digest [sha256.Size]byte, genesis []byte, guard *ConfigAdoptedRun) (*ConfigAdoptedRun, error) {
 	rows := make(map[[sha256.Size]byte][]byte)
 	toVerify := make([]ConfigAdoptUpload, 0, len(uploads))
 	for _, input := range uploads {
@@ -581,7 +602,7 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 		run *ConfigAdoptedRun
 	}
 	var verified []verifiedUpload
-	var best *ConfigState
+	latest := guard
 	for _, input := range toVerify {
 		if len(input.Upload.Entries) == 0 {
 			continue
@@ -590,19 +611,21 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 		if err != nil {
 			continue
 		}
-		if _, ok := configAdoptUploader(run.state, input.SidecarId); !ok {
-			continue
-		}
 		verified = append(verified, verifiedUpload{id: input.SidecarId, run: run})
-		if best == nil || best.n < run.state.n {
-			best = run.state
-		} else if best.n == run.state.n && best.chain != run.state.chain {
-			return nil, ErrConfigAdoptDisagrees
+		if guard == nil && run.onChain(floor) {
+			latest, err = latestConfigAdoptRun(latest, run)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
-	if best == nil {
+	if len(verified) == 0 {
 		return nil, ErrConfigAdoptNoRun
 	}
+	if latest == nil {
+		return nil, ErrConfigAdoptDisagrees
+	}
+	best := latest.state
 
 	type vote struct {
 		entry   []byte
@@ -627,6 +650,9 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 		candidate.members[member] = true
 	}
 	for _, input := range verified {
+		if !latest.onChain(input.run.Tip()) {
+			continue
+		}
 		member, ok := configAdoptUploader(best, input.id)
 		if !ok {
 			continue
@@ -710,7 +736,8 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 		return nil, ErrConfigAdoptNoRun
 	}
 	for _, input := range toVerify {
-		if !run.state.IsConfigWriter(input.SidecarId) || len(input.Upload.ConfigPushes) == 0 {
+		_, eligible := configAdoptUploader(best, input.SidecarId)
+		if !eligible || !run.state.IsConfigWriter(input.SidecarId) || len(input.Upload.ConfigPushes) == 0 {
 			continue
 		}
 		if run.checkDescent(nil, input.Upload.ConfigPushes) == nil {

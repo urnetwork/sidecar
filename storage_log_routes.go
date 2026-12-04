@@ -45,9 +45,10 @@ func DefaultConfigLogRouteSettings() *ConfigLogRouteSettings {
 }
 
 type configLogRouteUpload struct {
-	at    time.Time
-	bytes int64
-	value *ConfigReseedUpload
+	at     time.Time
+	bytes  int64
+	caller ConfigLogCaller
+	value  *ConfigReseedUpload
 }
 
 // One store's log routes. The stream server supplies the authenticated
@@ -222,8 +223,13 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	if checkpoint.Writing != nil {
 		floor = checkpoint.Writing
 	}
-	if checkpoint.restoring() && (state == nil || state.SidecarRow(caller.SidecarId) == nil) {
-		state = self.restoreCallerState(floor, upload)
+	var guard *ConfigAdoptedRun
+	if checkpoint.restoring() {
+		guard = self.restoreCallerState(floor, state, caller.SidecarId, upload)
+		if guard == nil {
+			return nil, configLogUnadmitted()
+		}
+		state = guard.state
 	}
 	admitted, err := self.admitted(state, caller)
 	if err != nil || !admitted {
@@ -238,14 +244,21 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 		}
 		return nil, configSequencerRestoreRequired()
 	}
-	if err := self.holdUpload(caller.SidecarId, upload, owned); err != nil {
+	if err := self.holdUpload(caller, upload, owned); err != nil {
 		return nil, err
 	}
 	uploads := make([]ConfigAdoptUpload, 0, len(self.uploads))
 	for id, record := range self.uploads {
+		if !bytes.Equal(record.value.SignedGenesis, upload.SignedGenesis) {
+			continue
+		}
+		admitted, err := self.admitted(state, record.caller)
+		if err != nil || !admitted {
+			continue
+		}
 		uploads = append(uploads, ConfigAdoptUpload{SidecarId: id, Upload: record.value})
 	}
-	run, err := self.sequencer.AdoptConfigUploads(floor, uploads)
+	run, err := adoptConfigUploads(self.sequencer.settings.Verifier, floor, uploads, guard)
 	if errors.Is(err, ErrConfigAdoptNoRun) {
 		return &ConfigReseedAnswer{}, nil
 	}
@@ -259,41 +272,39 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	return &ConfigReseedAnswer{Tip: run.Tip(), StoppedAt: run.StoppedAt(), Written: true}, nil
 }
 
-// A phone contributes pins after a signed run has proved its standing and
-// identity under the holder's recovery pin and the same signed Genesis.
-func (self *ConfigLogRoutes) restoreCallerState(floor *bridge.AuthPin, upload *ConfigReseedUpload) *ConfigState {
-	if !validConfigAdoptionPin(floor) {
+// Resolve caller standing from the newest proved state on the floor's chain.
+func (self *ConfigLogRoutes) restoreCallerState(floor *bridge.AuthPin, local *ConfigState, callerId Id, upload *ConfigReseedUpload) *ConfigAdoptedRun {
+	if !validConfigAdoptionPin(floor) || (local != nil && local.genesisChain != bridge.GenesisChain(upload.SignedGenesis)) {
 		return nil
 	}
-	verify := func(proof *ConfigReseedUpload) *ConfigState {
+	var latest *ConfigAdoptedRun
+	if local != nil {
+		latest = &ConfigAdoptedRun{state: local}
+	}
+	verify := func(proof *ConfigReseedUpload) error {
+		if len(proof.Entries) == 0 || !bytes.Equal(upload.SignedGenesis, proof.SignedGenesis) {
+			return nil
+		}
 		run, err := verifyConfigAdoptRun(self.sequencer.settings.Verifier, proof.SignedGenesis, proof.Entries, configAdoptRows(proof.Rows))
 		if err != nil || run.state.NetworkId() != self.networkId || !run.onChain(floor) {
 			return nil
 		}
-		return run.state
+		latest, err = latestConfigAdoptRun(latest, run)
+		return err
 	}
-	if len(upload.Entries) != 0 {
-		return verify(upload)
+	if err := verify(upload); err != nil {
+		return nil
 	}
-	var latest *ConfigState
-	disagrees := false
 	now := self.sequencer.settings.Clock.Now()
-	for _, previous := range self.uploads {
-		if self.settings.ReseedUploadTtl <= now.Sub(previous.at) || len(previous.value.Entries) == 0 ||
-			!bytes.Equal(upload.SignedGenesis, previous.value.SignedGenesis) {
+	for id, previous := range self.uploads {
+		if id == callerId || self.settings.ReseedUploadTtl <= now.Sub(previous.at) {
 			continue
 		}
-		candidate := verify(previous.value)
-		if candidate == nil {
-			continue
-		}
-		if latest == nil || latest.n < candidate.n {
-			latest, disagrees = candidate, false
-		} else if latest.n == candidate.n && latest.chain != candidate.chain {
-			disagrees = true
+		if err := verify(previous.value); err != nil {
+			return nil
 		}
 	}
-	if disagrees {
+	if latest == nil || !latest.onChain(floor) {
 		return nil
 	}
 	return latest
@@ -336,7 +347,7 @@ func configUploadHoldsPin(id Id, upload *ConfigReseedUpload, pin *bridge.AuthPin
 	return false
 }
 
-func (self *ConfigLogRoutes) holdUpload(id Id, upload *ConfigReseedUpload, owned bool) error {
+func (self *ConfigLogRoutes) holdUpload(caller ConfigLogCaller, upload *ConfigReseedUpload, owned bool) error {
 	now := self.sequencer.settings.Clock.Now()
 	size := int64(len(upload.SignedGenesis))
 	for _, bodies := range [][][]byte{upload.Entries, upload.Rows, upload.ConfigPushes} {
@@ -351,7 +362,7 @@ func (self *ConfigLogRoutes) holdUpload(id Id, upload *ConfigReseedUpload, owned
 	for other, record := range self.uploads {
 		if self.settings.ReseedUploadTtl <= now.Sub(record.at) {
 			delete(self.uploads, other)
-		} else if other != id {
+		} else if other != caller.SidecarId {
 			total += record.bytes
 			count++
 		}
@@ -380,7 +391,8 @@ func (self *ConfigLogRoutes) holdUpload(id Id, upload *ConfigReseedUpload, owned
 		}
 		upload = copied
 	}
-	self.uploads[id] = configLogRouteUpload{at: now, bytes: size, value: upload}
+	caller.IdentityPublicKey = bytes.Clone(caller.IdentityPublicKey)
+	self.uploads[caller.SidecarId] = configLogRouteUpload{at: now, bytes: size, caller: caller, value: upload}
 	return nil
 }
 

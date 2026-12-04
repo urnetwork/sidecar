@@ -38,6 +38,7 @@ func TestConfigAdoptCountsDistinctMembersWithStandingDevices(t *testing.T) {
 
 type configAdoptWitnesses struct {
 	world         *sidecartest.ConfigLogSuiteWorld
+	core          *sidecar.ConfigSequencer
 	projection    *sidecar.ConfigProjection
 	full          *sidecar.ConfigReseedUpload
 	pins          []*bridge.AuthPin
@@ -64,50 +65,55 @@ func newConfigAdoptWitnesses(t *testing.T) configAdoptWitnesses {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pins := []*bridge.AuthPin{basePin}
-	post := func(typ bridge.SignedType, body proto.Message) {
-		t.Helper()
-		pin, err := core.AppendStatement(ctx, id, world.SignAsOwner(typ, body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		world.SetTip(pin)
-		pins = append(pins, pin)
-	}
+	witnesses := configAdoptWitnesses{world: world, core: core, pins: []*bridge.AuthPin{basePin}}
 	memberId := sidecar.NewId()
-	post(bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{
+	witnesses.post(t, bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{
 		Header: world.Header(), MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER,
 	})
-	admit := func(memberId sidecar.Id) (sidecar.Id, ed25519.PublicKey) {
-		t.Helper()
-		key, _, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		deviceId := sidecar.NewId()
-		post(bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
-			Header: world.Header(), NetworkId: id.Bytes(), SidecarId: deviceId.Bytes(),
-			IdentityPublicKey: key, IdentityAlg: "ed25519", MemberId: memberId.Bytes(),
-		})
-		return deviceId, key
-	}
-	ownerDeviceId, _ := admit(world.OwnerMemberId())
-	phoneId, phoneKey := admit(memberId)
-	projection, err := core.Read(ctx, id, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	witnesses.ownerDeviceId, _ = witnesses.admit(t, world.OwnerMemberId())
+	witnesses.phoneId, witnesses.phoneKey = witnesses.admit(t, memberId)
+	witnesses.capture(t)
 	state, err := core.State(ctx, id)
 	if err != nil || sidecar.ConfigAdmissionCount(state, world.Clock().Now().UnixMilli()) != 3 {
 		t.Fatalf("admission occupancy is not three: %v", err)
 	}
-	upload := &sidecar.ConfigReseedUpload{
-		SignedGenesis: projection.SignedGenesis, Entries: projection.Entries, Rows: projection.Rows,
-		ConfigPushes: world.ConfigPushes(0, 1),
+	return witnesses
+}
+
+func (self *configAdoptWitnesses) post(t *testing.T, typ bridge.SignedType, body proto.Message) {
+	t.Helper()
+	pin, err := self.core.AppendStatement(t.Context(), self.world.NetworkId(), self.world.SignAsOwner(typ, body))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return configAdoptWitnesses{
-		world: world, projection: projection, full: upload, pins: pins,
-		ownerDeviceId: ownerDeviceId, phoneId: phoneId, phoneKey: phoneKey,
+	self.world.SetTip(pin)
+	self.pins = append(self.pins, pin)
+}
+
+func (self *configAdoptWitnesses) admit(t *testing.T, memberId sidecar.Id) (sidecar.Id, ed25519.PublicKey) {
+	t.Helper()
+	key, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deviceId := sidecar.NewId()
+	self.post(t, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
+		Header: self.world.Header(), NetworkId: self.world.NetworkId().Bytes(), SidecarId: deviceId.Bytes(),
+		IdentityPublicKey: key, IdentityAlg: "ed25519", MemberId: memberId.Bytes(),
+	})
+	return deviceId, key
+}
+
+func (self *configAdoptWitnesses) capture(t *testing.T) {
+	t.Helper()
+	projection, err := self.core.Read(t.Context(), self.world.NetworkId(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.projection = projection
+	self.full = &sidecar.ConfigReseedUpload{
+		SignedGenesis: projection.SignedGenesis, Entries: projection.Entries, Rows: projection.Rows,
+		ConfigPushes: self.world.ConfigPushes(0, 1),
 	}
 }
 
