@@ -6,8 +6,11 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The salt's line each request's system text starts with, failing the test where one starts with none.
@@ -65,9 +68,141 @@ func TestHarnessRunRecordsItsOwnSalt(t *testing.T) {
 		line  string
 	}{{agent: first, line: lines[0]}, {agent: second, line: lines[3]}} {
 		node := world.journal.node(c.agent.Run().Id(), c.agent.(*harnessAgent).systemNodeId)
-		if line, ok := harnessSystemCacheSaltLine(node.Entry.Message()); !ok || line != c.line {
+		section, _ := harnessSystemSkillText(node.Entry.Message())
+		if line, _ := InferCacheSaltCut(section); line != c.line {
 			t.Errorf("a run's system message records %q, its calls send %q", line, c.line)
 		}
+	}
+}
+
+const testLegacyHarnessSkill = "Original skill."
+const testLegacyHarnessInstructions = "Be brief."
+
+// An unsalted open run, backed by the real session journal and a test record.
+type testLegacyHarnessRun struct {
+	world    *harnessRecordTestWorld
+	openRuns *harnessTestOpenRuns
+	runId    Id
+	userKey  string
+}
+
+// Opens an old run with one user message.
+func newTestLegacyHarnessRun(t *testing.T, router *harnessScriptedRouter, prompt string) *testLegacyHarnessRun {
+	t.Helper()
+	world := newHarnessRecordTestWorld(t, router, nil)
+	openRuns := newHarnessTestOpenRuns()
+	runId, agentId := NewId(), NewId()
+	if err := openRuns.Put(&harnessOpenRun{AgentId: agentId, RunId: runId, Name: "keeper", Model: harnessTestModel}); err != nil {
+		t.Fatal(err)
+	}
+	now := world.clock.Now()
+	system := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, NewHarnessPiSystemMessage(
+		[]*HarnessPiSection{{Name: "skill", Text: testLegacyHarnessSkill}, {Name: "instructions", Text: testLegacyHarnessInstructions}}, nil, now.UnixMilli()))
+	user := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), system.Id(), now, NewHarnessPiUserMessage(prompt, nil, now.UnixMilli()))
+	for _, entry := range []*HarnessPiEntry{system, user} {
+		if err := world.journal.Journal(t.Context(), &HarnessJournalNode{RunId: runId, AgentId: agentId, Entry: entry}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &testLegacyHarnessRun{world: world, openRuns: openRuns, runId: runId, userKey: user.Id()}
+}
+
+// Reads the fixtures' session entries back from the record.
+func (self *testLegacyHarnessRun) Nodes(_ context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	drafts, _ := self.world.record.ofKind(RecordKindSessionEntry)
+	nodes := []*HarnessJournalNode{}
+	for _, draft := range drafts {
+		if *draft.RunId != runId {
+			continue
+		}
+		body := draft.Body.(*protocol.SessionEntryBody)
+		entry := &HarnessPiEntry{}
+		if err := json.Unmarshal(body.GetItem(), entry); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, &HarnessJournalNode{RunId: runId, AgentId: *draft.AgentId, Entry: entry})
+	}
+	return nodes, nil
+}
+
+// Reopens the run on a new Harness and a new in-memory view of its journal.
+func (self *testLegacyHarnessRun) reopen(t *testing.T) *harnessAgent {
+	t.Helper()
+	world := self.world
+	journal := newHarnessSessionJournal(func() (harnessSessionStore, error) { return world.sessions, nil })
+	restarted, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: journal, Runs: world.runs, Skill: world.skill, Clock: world.clock,
+		Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
+		OpenRuns: self.openRuns, RunReader: self,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	agents, err := restarted.Reopen(t.Context())
+	if err != nil || len(agents) != 1 {
+		t.Fatalf("reopened %d runs: %v", len(agents), err)
+	}
+	return agents[0].(*harnessAgent)
+}
+
+// An open run from before per-run salting gets one append-only system patch. Two restarts retain its instructions,
+// conversation and salt, and the old system message keeps its bytes.
+func TestHarnessReopenRecordsSaltForAnOlderRun(t *testing.T) {
+	const priorQuestion = "Prior question."
+	legacy := newTestLegacyHarnessRun(t, nil, priorQuestion)
+	legacy.world.router.script(harnessTextCall("First answer."), harnessTextCall("Second answer."))
+	for _, prompt := range []string{"After the upgrade.", "After the next restart."} {
+		agent := legacy.reopen(t)
+		if len(agent.contextNodes) == 0 || agent.contextNodes[0].entry.Id() != legacy.userKey {
+			t.Fatal("the original prompt disappeared from the agent's context")
+		}
+		testHarnessSaltPrompt(t, agent, prompt)
+	}
+	requests := legacy.world.router.made()
+	if lines := testHarnessSaltLines(t, requests); len(lines) != 2 || lines[0] != lines[1] {
+		t.Fatal("the reopened run needs one salt across both restarts")
+	}
+	for _, request := range requests {
+		_, text := InferCacheSaltCut(request.Messages[0].Text())
+		if text != testLegacyHarnessSkill+"\n\n"+testLegacyHarnessInstructions || request.Messages[1].Text() != priorQuestion {
+			t.Fatal("the upgraded run changed its original system text or conversation")
+		}
+	}
+	nodes, err := legacy.Nodes(t.Context(), legacy.runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var systemCount int
+	for _, node := range nodes {
+		if sessionHarnessIsSystem(node.Entry) {
+			systemCount++
+		}
+	}
+	storedLegacySkill, _ := harnessSystemSkillText(nodes[0].Entry.Message())
+	if systemCount != 2 || storedLegacySkill != testLegacyHarnessSkill {
+		t.Fatal("the upgrade must append one system patch and preserve the original")
+	}
+}
+
+// A reopened run can compact a branch whose last message was recorded before the salt patch.
+func TestHarnessReopenCompactsAnOlderRunWithItsRecordedSalt(t *testing.T) {
+	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	entry.ContextWindow, entry.MaxOutput = 1024, 256
+	router := newHarnessScriptedRouter(t, entry)
+	priorQuestion := strings.Repeat("a", 3600)
+	legacy := newTestLegacyHarnessRun(t, router, priorQuestion)
+	router.script(harnessTextCall("Old question summarized."), harnessTextCall("Answer after upgrade."))
+	testHarnessSaltPrompt(t, legacy.reopen(t), "After the upgrade.")
+	requests := router.made()
+	if len(requests) != 2 || !strings.HasPrefix(requests[0].Messages[len(requests[0].Messages)-1].Text(), harnessCompactionInstruction) {
+		t.Fatalf("expected a summary call followed by a turn, got %d calls", len(requests))
+	}
+	if lines := testHarnessSaltLines(t, requests); lines[0] != lines[1] {
+		t.Fatal("the compaction and the turn should use the run's recorded salt")
+	}
+	if requests[0].Messages[1].Text() != priorQuestion {
+		t.Fatal("the summary's request lost the original context")
 	}
 }
 

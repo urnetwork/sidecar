@@ -102,6 +102,8 @@ type HarnessAgent interface {
 type harnessContextNode struct {
 	entry  *HarnessPiEntry
 	tokens int64
+	// The node predates the salt patch of a reopened run.
+	needsCacheSaltPatch bool
 }
 
 // One agent.
@@ -134,6 +136,8 @@ type harnessAgent struct {
 	// the session tree: the system node in force, and the leaf the next node hangs from
 	systemNodeId string
 	leafNodeId   string
+	// The salted skill to record on summaries that branch before a reopened run's patch.
+	reopenedSaltedSkill string
 	// the context the next request carries, for compaction: the nodes after the system message, oldest first
 	contextNodes []*harnessContextNode
 	// an item the loop paused before, when the app left the foreground
@@ -330,7 +334,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 		return err
 	}
 	// the skill's section renders first, so the salt is the system text's first line
-	sections := []*HarnessPiSection{{Name: "skill", Text: inferCacheSaltText(saltLine, skillText)}}
+	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, skillText)}}
 	// the skills the agent's tools come with, after recURd's (§28.4's support)
 	for _, skill := range self.toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
@@ -387,19 +391,14 @@ func harnessCacheSaltLine(continuation *HarnessContinuation) (string, error) {
 	return NewInferCacheSalt(nil)
 }
 
-// The cache salt's line message's system text starts with, "" for none; whether message sets that text's start, as only
-// one that holds the skill's section does.
-func harnessSystemCacheSaltLine(message *HarnessPiMessage) (string, bool) {
+// Reads the lead section from a system message that sets it.
+func harnessSystemSkillText(message *HarnessPiMessage) (string, bool) {
 	sections := map[string]string{}
 	if raw := message.Field("sections"); raw == nil || json.Unmarshal(raw, &sections) != nil {
 		return "", false
 	}
 	text, ok := sections[sessionHarnessSectionFirst]
-	if !ok {
-		return "", false
-	}
-	line, _ := InferCacheSaltCut(text)
-	return line, true
+	return text, ok
 }
 
 // The tokens an entry's context takes, estimated as Pi does.

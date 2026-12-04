@@ -265,8 +265,8 @@ func sessionContinueEntryOf(item []byte) *HarnessPiEntry {
 	return entry
 }
 
-// The run's tip: the newest held node by its writer's seq that is no failed or aborted answer, as Reopen takes a run's
-// leaf. ErrSessionContinueUnheld where the run's newest node is not held here.
+// The newest held node by its writer's seq, skipping failed answers and detached compaction branches like Reopen.
+// ErrSessionContinueUnheld where the run's newest node is not held here.
 func sessionContinueTip(view *SessionRunView) (*SessionReadNode, error) {
 	nodes := slices.Clone(view.Nodes)
 	slices.SortStableFunc(nodes, func(a *SessionReadNode, b *SessionReadNode) int {
@@ -294,6 +294,19 @@ func sessionContinueTip(view *SessionRunView) (*SessionReadNode, error) {
 		entry := sessionContinueEntryOf(itemNode.Body.GetItem())
 		if entry == nil {
 			return nil, fmt.Errorf("%w: a node that is no Harness entry", ErrSessionContinueRefused)
+		}
+		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
+			if len(node.Body.GetParentRunId()) != 0 {
+				return nil
+			}
+			if parent, ok := view.Node(recordIdOf(node.Body.GetParentNodeId())); ok {
+				if held, ok := view.itemOf(parent); ok {
+					return sessionContinueEntryOf(held.Body.GetItem())
+				}
+			}
+			return nil
+		}) {
+			continue
 		}
 		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
 			(message.StopReason() == HarnessPiStopError || message.StopReason() == HarnessPiStopAborted) {
@@ -661,7 +674,8 @@ func (self *SessionContinue) Continue(ctx context.Context, spec *SessionContinue
 		if message := node.entry.Message(); message != nil && message.Role() == HarnessPiRoleSystem {
 			// the salt of the system text taken over, which the newest message that sets its start gives (§6.6); never
 			// one an untrusted writer recorded, who knows it and could test guesses of this run's prompts with it
-			if line, ok := harnessSystemCacheSaltLine(message); ok {
+			if text, ok := harnessSystemSkillText(message); ok {
+				line, _ := InferCacheSaltCut(text)
 				if node.read.Untrusted || node.untrusted {
 					line = ""
 				}

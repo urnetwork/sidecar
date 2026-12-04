@@ -29,6 +29,14 @@ const harnessCompactionInstruction = "Summarize the conversation above for your 
 // The customType of the node holding a compaction call's instruction.
 const harnessCompactionCustomType = "ur-harness-compaction"
 
+// Identifies a detached summary request or the salt patch it parents.
+func harnessIsCompactionBranch(entry *HarnessPiEntry, parent func() *HarnessPiEntry) bool {
+	isRequest := func(entry *HarnessPiEntry) bool {
+		return entry != nil && entry.Type() == HarnessPiEntryCustomMessage && entry.object.str("customType") == harnessCompactionCustomType
+	}
+	return isRequest(entry) || (sessionHarnessIsSystem(entry) && isRequest(parent()))
+}
+
 // No message can be compacted: the context is all kept.
 var errHarnessNothingToCompact = errors.New("nothing to compact")
 
@@ -126,7 +134,7 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	}
 	tokensBefore := self.contextTokens()
 	self.emit(NewHarnessCompactionStartEvent(reason))
-	summary, err := self.summarize(ctx, nodes[cut-1].entry.Id(), instructions)
+	summary, err := self.summarize(ctx, nodes[cut-1], instructions)
 	if err != nil {
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
@@ -168,21 +176,24 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	return nil
 }
 
-// The summary of the context ending at lastId: the instruction journaled as a node hanging from it, off the path, and
-// one call rendered from that node, on the agent's model, through the router. Its text is the summary.
-func (self *harnessAgent) summarize(ctx context.Context, lastId string, instructions string) (string, error) {
+// Summarizes the context ending at last. The instruction hangs from it in a separate branch, with the run's salt
+// patched onto the branch when its context predates the salt.
+func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNode, instructions string) (string, error) {
 	instruction := harnessCompactionInstruction
 	if instructions != "" {
 		instruction += "\n\n" + instructions
 	}
-	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), lastId, self.harness.clock.Now(),
+	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), last.entry.Id(), self.harness.clock.Now(),
 		harnessCompactionCustomType, instruction, false)
 	marks, err := self.run.Marks()
 	if err != nil {
 		marks = harnessMarkAll
 	}
-	if err := self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: request,
-		Tainted: self.run.Tainted(), Marks: marks}); err != nil {
+	journal := func(entry *HarnessPiEntry) error {
+		return self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
+			Tainted: self.run.Tainted(), Marks: marks})
+	}
+	if err := journal(request); err != nil {
 		return "", fmt.Errorf("the compaction's context did not journal: %w", err)
 	}
 	systemNodeId := func() string {
@@ -190,8 +201,16 @@ func (self *harnessAgent) summarize(ctx context.Context, lastId string, instruct
 		defer self.stateLock.Unlock()
 		return self.systemNodeId
 	}()
+	inputNodeId := request.Id()
+	if last.needsCacheSaltPatch {
+		patch := self.newCacheSaltPatch(inputNodeId)
+		if err := journal(patch); err != nil {
+			return "", fmt.Errorf("the compaction's cache salt did not journal: %w", err)
+		}
+		systemNodeId, inputNodeId = patch.Id(), patch.Id()
+	}
 	model := self.currentModel()
-	rendered, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: request.Id(),
+	rendered, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
 		SystemNodeId: systemNodeId, Model: model})
 	if err != nil {
 		return "", err

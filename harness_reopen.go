@@ -12,6 +12,7 @@
 //	          system message in force there, and the run's taint and marks from its run file, which never lose a bit;
 //	          the time the daemon was down is the run's downtime gap, never silence (D-HARN-3). A run whose nodes do
 //	          not read back stays registered and is refused, so a later reopen can take it, and nothing of it is sent
+//	          an older run with unsalted system text records a salt in a new system message patch before it can call
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
 //	          HarnessSources.Untaken and is called once each agent is open again
@@ -197,10 +198,14 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 	reopened := []HarnessAgent{}
 	var firstErr error
 	for _, run := range runs {
-		if _, open := self.agentOf(run.AgentId); open {
-			continue
-		}
-		agent, err := self.reopen(ctx, run)
+		agent, err := func() (*harnessAgent, error) {
+			self.reopenLock.Lock()
+			defer self.reopenLock.Unlock()
+			if _, open := self.agentOf(run.AgentId); open {
+				return nil, nil
+			}
+			return self.reopen(ctx, run)
+		}()
 		if err != nil {
 			self.log.Warningf("[harness]a run was not reopened: %v", err)
 			if firstErr == nil {
@@ -208,7 +213,9 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 			}
 			continue
 		}
-		reopened = append(reopened, agent)
+		if agent != nil {
+			reopened = append(reopened, agent)
+		}
 	}
 	for _, agent := range reopened {
 		if self.untaken != nil {
@@ -245,6 +252,15 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	leafKey := ""
 	for i := len(order) - 1; 0 <= i; i-- {
 		entry := keyNodes[order[i]].Entry
+		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
+			parentKey, _ := entry.ParentId()
+			if parent := keyNodes[parentKey]; parent != nil {
+				return parent.Entry
+			}
+			return nil
+		}) {
+			continue
+		}
 		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
 			(message.StopReason() == HarnessPiStopError || message.StopReason() == HarnessPiStopAborted) {
 			continue
@@ -264,9 +280,20 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	slices.Reverse(path)
 	systemKey := ""
+	firstSaltKey := ""
+	var recordedSkill string
+	var trustedSalt bool
 	for _, node := range path {
 		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleSystem {
 			systemKey = node.Entry.Id()
+			if text, ok := harnessSystemSkillText(message); ok {
+				recordedSkill = text
+				line, _ := InferCacheSaltCut(text)
+				trustedSalt = line != "" && !node.Untrusted
+				if trustedSalt && firstSaltKey == "" {
+					firstSaltKey = systemKey
+				}
+			}
 		}
 	}
 	if leafKey == "" || systemKey == "" {
@@ -336,18 +363,32 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
 	systemSeen := false
+	saltSeen := false
 	for _, node := range path {
-		if node.Entry.Id() == systemKey {
+		if sessionHarnessIsSystem(node.Entry) {
 			systemSeen = true
+			saltSeen = saltSeen || (trustedSalt && node.Entry.Id() == firstSaltKey)
 			continue
 		}
 		if systemSeen {
-			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{entry: node.Entry, tokens: agent.entryTokens(node.Entry)})
+			if !saltSeen {
+				agent.reopenedSaltedSkill = recordedSkill
+			}
+			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{
+				entry: node.Entry, tokens: agent.entryTokens(node.Entry), needsCacheSaltPatch: !saltSeen,
+			})
 		}
 	}
 	if reopener, ok := self.journal.(harnessJournalReopener); ok {
 		// the journal takes the run's nodes back, so the reopened run's next call renders from them
 		if err := reopener.Reopened(ctx, open.RunId, nodes); err != nil {
+			workspace.Remove()
+			lifeCancel()
+			return nil, err
+		}
+	}
+	if !trustedSalt {
+		if err := agent.journalReopenedSalt(ctx, recordedSkill); err != nil {
 			workspace.Remove()
 			lifeCancel()
 			return nil, err
@@ -360,4 +401,27 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}()
 	self.listenSupport()
 	return agent, nil
+}
+
+// Adds the run's salt without altering its earlier system messages or their call contexts.
+func (self *harnessAgent) journalReopenedSalt(ctx context.Context, recordedSkill string) error {
+	line, err := NewInferCacheSalt(nil)
+	if err != nil {
+		return err
+	}
+	self.reopenedSaltedSkill = inferCacheSaltText(line, recordedSkill)
+	entry := self.newCacheSaltPatch(self.leafNodeId)
+	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
+		return err
+	}
+	self.systemNodeId = entry.Id()
+	return nil
+}
+
+// The patch that brings a reopened run's salt onto a journal branch.
+func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
+	now := self.harness.clock.Now()
+	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: self.reopenedSaltedSkill}}
+	message := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli())
+	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
 }

@@ -7,6 +7,7 @@ package sidecar_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -141,6 +142,38 @@ func TestSessionContinueOfAnUnsaltedRunDrawsASalt(t *testing.T) {
 	}
 	if lines[0] == "" || lines[1] == "" || lines[0] == lines[1] {
 		t.Errorf("two continuations of a run with no salt take %q", lines)
+	}
+}
+
+// An unfinished compaction branch leaves the default continuation on the conversation's tip. A fork can still name
+// an entry of that branch explicitly.
+func TestSessionContinueSkipsAnUnfinishedSaltedCompaction(t *testing.T) {
+	const answer = "The group can meet at the library."
+	world := newTestSessionJournalWorld(t, nil, nil)
+	source, tip := testSessionContinueSource(t, world, "Where can the group meet?", answer)
+	parent, _ := source.nodes[tip].entry.ParentId()
+	summaryId := sidecar.NewHarnessPiEntryId()
+	source.journal(sidecar.NewHarnessPiCustomMessageEntry(summaryId, parent, source.now(), "ur-harness-compaction", "Summarize the plan.", false), "", nil)
+	salt, err := sidecar.NewInferCacheSalt(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := source.message(summaryId, sidecar.NewHarnessPiSystemMessage(
+		[]*sidecar.HarnessPiSection{{Name: "skill", Text: salt + "\nPlan the launch."}}, nil, source.now().UnixMilli()), "")
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	desktop := newTestSessionHarnessHost(t, world.world, false)
+	fork, err := desktop.continues.Plan(t.Context(), &sidecar.SessionContinueSpec{
+		RunId: source.run.RunId, Act: sidecar.SessionContinueActFork, At: source.nodes[branch].journaled.NodeId.String(),
+	})
+	if err != nil || fork.NodeId != source.nodes[branch].journaled.NodeId {
+		t.Fatalf("the explicitly named branch could not be planned: %v", err)
+	}
+	_, _ = testSessionContinuedSalt(t, desktop, &sidecar.SessionContinueSpec{RunId: source.run.RunId})
+	texts := testSessionContinueTexts(desktop.router.made()[0])
+	if !slices.Contains(texts, answer) || slices.Contains(texts, "Summarize the plan.") {
+		t.Fatalf("the continuation used the compaction branch: %q", texts)
 	}
 }
 
