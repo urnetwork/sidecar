@@ -125,10 +125,12 @@ message BridgeLedgerAliases { repeated BridgeLedgerAliasRow rows = 1; }
 message BridgeLedgerAliasRow {
   BridgeAliasBody body = 1; bytes signer = 2; uint64 at = 3; uint64 released_at = 4; int64 released_ms = 5;
 }
-// §7.8's client-only bundle, a field list without numbers.
+// §7.8's client-only bundle, a field list without numbers, holder_sidecar_id last as the field list writes it (owner
+// decision 816; storage-plan-wire-numbers, QD-1580).
 message AuthKeyBundle {
   uint32 version = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes delegation_id = 4;
   bytes delegation_signing_seed = 5; bytes delegation_reader_seed = 6; repeated bytes tag_ids = 7;
+  bytes holder_sidecar_id = 8;
 }
 
 // sidecar/protocol/bridge/auth.proto
@@ -332,6 +334,12 @@ enum EvsNewObjectKind {
 enum EvsRepoState {
   EVS_REPO_STATE_UNSPECIFIED = 0; EVS_REPO_KEYING = 1; EVS_REPO_ACTIVE = 2; EVS_REPO_DELETED = 3;
   EVS_REPO_SHREDDING = 4; EVS_REPO_SHREDDED = 5;
+  // 11.12's Migration's three states, in the order written (owner decision 816; storage-plan-wire-numbers, QD-1580)
+  EVS_REPO_ARRIVING = 6; EVS_REPO_MOVING = 7; EVS_REPO_MOVED = 8;
+}
+// 11.13.1's three stores a moved repo's destination may be (storage-plan-wire-numbers, QD-1580).
+enum EvsStoreMode {
+  EVS_STORE_MODE_UNSPECIFIED = 0; EVS_STORE_HOSTED = 1; EVS_STORE_NETWORK = 2; EVS_STORE_ISLAND = 3;
 }
 enum EvsRefusalCode {
   EVS_REFUSAL_CODE_UNSPECIFIED = 0; EVS_REFUSAL_SCOPE = 1; EVS_REFUSAL_TIME_STALE = 2; EVS_REFUSAL_REPO_KEYING = 3;
@@ -352,6 +360,10 @@ enum EvsRefusalCode {
   EVS_REFUSAL_INVALID = 128; EVS_REFUSAL_NOT_FOUND = 129; EVS_REFUSAL_PARTS_MISSING = 130; EVS_REFUSAL_BUSY = 131;
   EVS_REFUSAL_FOLD_BEHIND = 132; EVS_REFUSAL_TIME_AHEAD = 133; EVS_REFUSAL_RESOURCE_EXHAUSTED = 134;
   EVS_REFUSAL_WAIT = 135; EVS_REFUSAL_UNAVAILABLE = 136; EVS_REFUSAL_UNAUTHENTICATED = 137;
+  // 11.12's Migration's 409s (owner decision 816; storage-plan-wire-numbers, QD-1580): MOVED final, the next of its
+  // range, and MOVING refusing nothing, the write queue keeping the same statement, the next of its
+  // (storage-wire-readings, QD-1714)
+  EVS_REFUSAL_MOVED = 77; EVS_REFUSAL_MOVING = 138;
 }
 enum EvsPushOutcome { EVS_PUSH_OUTCOME_SETTLED = 0; EVS_PUSH_OUTCOME_UNKNOWN = 1; }
 enum EvsReadPathState {
@@ -364,10 +376,12 @@ enum EvsReadObjectKind {
   // QD-725 (question evsb-m2-19-reseed-route-body): the ref's Signed EvsReseed, served with the head.
   EVS_READ_OBJECT_RESEED = 6;
 }
-// 11.8's repo/, place and slot/ rows, by plan-EVS1-format-bytes#9 and plan-EVSB-repo-network.
+// 11.8's repo/, place and slot/ rows, by plan-EVS1-format-bytes#9 and plan-EVSB-repo-network, with 11.12's
+// Migration's migration_id and destination mode (owner decision 816; storage-plan-wire-numbers, QD-1580).
 message EvsRepoObject {
   bytes repo_id = 1; RepoKind kind = 2; bytes owner_member_id = 3; EvsRepoState state = 4; int64 state_ms = 5;
   bytes state_signer = 6; bytes deletion_id = 7; uint32 format = 8; bytes sealed_name = 9; bytes network_id = 10;
+  bytes migration_id = 11; EvsStoreMode moved_to = 12;
 }
 message EvsRepoPlacement { string cluster_id = 1; bytes creator_sidecar_id = 2; }
 // 11.13's index row, by EVSB-M2-10's plan line: pidx/ entries and the containers they name.
@@ -442,6 +456,18 @@ message EvsReseedRequest {
   // parts' places.
   uint32 part_number = 6; repeated EvsPlace part_places = 7;
 }
+// 11.12's Migration's take, list, cut and store rows (owner decision 816), the storage plan's bodies
+// (storage-plan-wire-numbers, QD-1580): take is the re-seed body with the merge's Signed EvsMoved after it, the list
+// pages logical keys hashed as served (QD-1558), and the cut is the row's {migration_id, to} with the destination's mode
+// a move to moved names (storage-wire-readings, QD-1714).
+message EvsMigrateRequest {
+  bytes statement = 1; bytes payload = 2; repeated bytes parts = 3; bytes slot_id = 4; bytes slot = 5;
+  uint32 part_number = 6; repeated EvsPlace part_places = 7; bytes moved = 8;
+}
+message EvsObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
+message EvsListedObject { string key = 1; uint64 byte_count = 2; bytes sha256 = 3; }
+message EvsMoveRequest { bytes migration_id = 1; EvsRepoState to = 2; EvsStoreMode moved_to = 3; }
+message EvsStoreObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
 message EvsLeaseRequest { bytes ref_id = 1; uint64 base_version = 2; uint32 ms = 3; }
 // 11.6's map and block rows and 11.10's lease row, whose bodies plan-EVS1-format-bytes#8 does not list: proposed by
 // EVS1-M2-15 and EVS1-M2-16, in the order the rows write their fields.
@@ -457,6 +483,8 @@ message EvsRefusalReply {
   bytes push_id = 1; EvsRefusalCode code = 2; bool recorded = 3; uint32 retry_after_ms = 4;
   repeated EvsTokenPath paths = 5; EvsPushOutcome outcome = 6; uint32 needs_format = 7; EvsQuotaRefusal quota = 8;
   EvsDepositHead deposit_head = 9;
+  // 11.12's 409 MOVED naming the destination's mode (storage-plan-wire-numbers, QD-1580)
+  EvsStoreMode moved_to = 10;
 }
 message EvsQuotaRefusal {
   string limit_key = 1; int64 limit = 2; int64 used = 3; uint32 retry_after_ms = 4; bool upgrade = 5;
@@ -530,11 +558,47 @@ message EvsDropPreviewReply {
 message EvsDropPreviewPath { bool list_match = 1; uint32 count = 2; repeated uint32 map_parts = 3; bool linked = 4; }
 
 // sidecar/protocol/socket.proto
-// §9.5's Claim, the tuple its comment lists, in that order, its name or token path written as SocketTicket's two.
+// §9.5's Claim, the tuple its comment lists, in that order, its name or token path written as SocketTicket's two, and
+// store_genesis the tuple's last (owner decision 816's answer 23; storage-plan-wire-numbers, QD-1580).
 message SocketRegistrationClaim {
   bytes network_id = 1; string name = 2; bytes name_token = 3; bytes listen_id = 4; string protocol = 5;
-  string app_mode = 6;
+  string app_mode = 6; bytes store_genesis = 7;
 }
+
+// sidecar/protocol/storage.proto
+// The storage family's wire (owner decisions 816 and 817; storage-plan-wire-numbers, QD-1580): 11.13.1's export manifest
+// in the shape storage-plan-manifest-shape gives it (QD-1553), the field list the design writes numbered in its order
+// with the object list's SHA-256 and count in the list's place; the status row's answer; the resume row's migrate/
+// record; and §9.9's StoreOpen kinds, whose header is a fixed layout EVS-FORMAT.md gives. What the design and the plan
+// leave open the owner's answer to storage-wire-readings takes as written (QD-1714).
+message EvsStoreManifest {
+  uint32 format = 1; bytes network_id = 2; bytes genesis_sha256 = 3; bytes export_id = 4; int64 time_ms = 5;
+  AuthPin tip = 6; repeated EvsStoreManifestRepo repos = 7; bytes objects_sha256 = 8; uint64 object_count = 9;
+}
+message EvsStoreManifestRepo { bytes repo_id = 1; RepoKind kind = 2; repeated EvsStoreManifestRef refs = 3; }
+message EvsStoreManifestRef { bytes ref_id = 1; uint64 version = 2; bytes chain = 3; }
+message EvsStoreStatus {
+  uint64 store_byte_count = 1; uint64 cap_byte_count = 2; uint64 disk_byte_count = 3; uint64 disk_free_byte_count = 4;
+  uint64 reserve_byte_count = 5; repeated EvsStoreMigration migrations = 6;
+}
+message EvsStoreMigration {
+  bytes migration_id = 1; StorageMigrationState state = 2; uint64 byte_count = 3; uint64 moved_byte_count = 4;
+}
+enum StorageMigrationState {
+  STORAGE_MIGRATION_STATE_UNSPECIFIED = 0; STORAGE_MIGRATION_PENDING = 1; STORAGE_MIGRATION_CLASH = 2;
+  STORAGE_MIGRATION_RUNNING = 3; STORAGE_MIGRATION_PAUSED = 4; STORAGE_MIGRATION_DONE = 5;
+  STORAGE_MIGRATION_FAILED = 6;
+}
+message StorageMigrateRecord {
+  bytes migration_id = 1; StorageMigrationState state = 2; repeated StorageMigrateRepo repos = 3;
+}
+message StorageMigrateRepo { bytes repo_id = 1; StorageMigrateRepoPhase phase = 2; string cursor = 3; }
+enum StorageMigrateRepoPhase {
+  STORAGE_MIGRATE_REPO_PHASE_UNSPECIFIED = 0; STORAGE_MIGRATE_REPO_INVENTORY = 1; STORAGE_MIGRATE_REPO_COPY = 2;
+  STORAGE_MIGRATE_REPO_CUT = 3; STORAGE_MIGRATE_REPO_VERIFY = 4; STORAGE_MIGRATE_REPO_FREE = 5;
+  STORAGE_MIGRATE_REPO_DONE = 6; STORAGE_MIGRATE_REPO_SKIPPED = 7; STORAGE_MIGRATE_REPO_FAILED = 8;
+}
+enum StoreOpenKind { STORE_OPEN_KIND_UNSPECIFIED = 0; STORE_OPEN_HTTP = 1; STORE_OPEN_HINTS = 2; }
 
 // sidecar/protocol/tls.proto
 // §13.7's TlsChargeBindResult statuses, which its fence writes as a comment with their numbers and no names: the

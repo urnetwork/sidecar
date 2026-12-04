@@ -1,7 +1,8 @@
 // §9's protobuf wire: the hint that revokes or drains a listener (§9.5), the claim a listener signs and a
 // dialer checks (§9.5), and the ticket a Find signs and a dialer presents (§9.6). Numbers are §9's as
-// written, and the claim's follow §9.5's tuple, which gives none. Registrations and Find are JSON on §9's
-// routes, so they are not here.
+// written, and the claim's follow §9.5's tuple, which gives none, store_genesis as the storage plan numbers it
+// (storage-plan-wire-numbers). Registrations, Find and the listeners list are JSON on §9's routes, so they are
+// not here.
 //
 // No oneof: SocketHint rides PushHint.hint and SignedSocketTicket StreamOpen.ticket (§6.11).
 
@@ -25,24 +26,27 @@ enum SocketHintKind {
 message SocketRegistrationClaim { // §9.5's Claim: the body of SocketRegistration.claim, a §6 Signed by the
                                  // identity key, purpose socket-registration; Find returns it with tickets
   bytes network_id = 1;
-  string name = 2;               // tls/, smtp/ and ur/ names only
+  string name = 2;               // tls/, smtp/ and ur/ names, and evs/store
   bytes name_token = 3;          // other names: the token path (9.4)
   bytes listen_id = 4;           // 16 B
   string protocol = 5;
   string app_mode = 6;
+  bytes store_genesis = 7;       // evs/store: SHA-256 of its store's Signed Genesis, 32 B, beside its mark in app_mode
+                                 // (9.9; owner decision 816's answer 23); other names: empty
 }
 
 message SocketTicket {           // signed: <= 370 B with a 112-byte name and dialer_sidecar_id, or an 8-segment token path
   bytes ticket_id = 1;           // 16 random bytes, single use
   bytes network_id = 2;
-  string name = 3;               // tls/, smtp/ and ur/ names only
+  string name = 3;               // tls/, smtp/ and ur/ names, and evs/store
   bytes listener_client_id = 4;
   bytes listen_id = 5;           // 16 B
   bytes dialer_client_id = 6;    // edges: one of the caller's K clients
   bytes dialer_network_id = 7;
   uint64 issue_time_millis = 8;
   uint64 expire_time_millis = 9; // issue + 30 s
-  uint64 policy_version = 10;    // §7.9 log position n that allowed it, at or after any GrantActivate
+  uint64 policy_version = 10;    // §7.9 log position n that allowed it, at or after any GrantActivate; 0 on
+                                 // Community, whose log the service never holds (owner decision 816)
   bytes grant_id = 11;           // projection or requested grant: receipts, revocation
   bool backup = 12;
   uint64 grant_expire_time_millis = 13; // streams end here; 0: none; ur/: issue + 60 min
