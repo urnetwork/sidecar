@@ -274,8 +274,10 @@ func TestHarnessWorkPlanReminderKeepsCapBeforeVaultSync(t *testing.T) {
 
 type testWorkPlanReminderFaultStore struct {
 	SidecarStore
-	readFailures int
-	failCommit   bool
+	readFailures       int
+	failCommit         bool
+	replaceOnCommit    bool
+	failCommitReadback bool
 }
 
 func (self *testWorkPlanReminderFaultStore) Open(name string) (io.ReadCloser, error) {
@@ -292,18 +294,24 @@ func (self *testWorkPlanReminderFaultStore) Create(name string) (SidecarStoreWri
 		return writer, err
 	}
 	self.failCommit = false
-	return &testWorkPlanReminderCommitWriter{SidecarStoreWriter: writer}, nil
+	return &testWorkPlanReminderCommitWriter{SidecarStoreWriter: writer, store: self}, nil
 }
 
 type testWorkPlanReminderCommitWriter struct {
 	SidecarStoreWriter
+	store *testWorkPlanReminderFaultStore
 }
 
 func (self *testWorkPlanReminderCommitWriter) Commit() error {
-	if err := self.SidecarStoreWriter.Commit(); err != nil {
-		return err
+	if self.store.replaceOnCommit {
+		if err := self.SidecarStoreWriter.Commit(); err != nil {
+			return err
+		}
 	}
-	return errors.New("the commit completed without a receipt")
+	if self.store.failCommitReadback {
+		self.store.readFailures++
+	}
+	return errors.New("the commit result was uncertain")
 }
 
 // Read failures before the write leave both slots available for later turns.
@@ -325,19 +333,34 @@ func TestHarnessWorkPlanReminderRetriesRegistryRead(t *testing.T) {
 	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
 }
 
-// A reservation that reached disk counts even when Commit returned an error and its reminder was withheld.
-func TestHarnessWorkPlanReminderReconcilesAmbiguousCommit(t *testing.T) {
-	store := &testWorkPlanReminderFaultStore{SidecarStore: testWorkPlanReminderRegistryStore(t)}
-	registry := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
-	world := newHarnessTestWorld(t, nil, testWorkPlanReminderTools(), &HarnessArgs{OpenRuns: registry})
-	agent := world.agent(t, nil)
-	for range 5 {
+func TestHarnessWorkPlanReminderReconcilesCommitErrors(t *testing.T) {
+	cases := []struct {
+		name               string
+		replaceOnCommit    bool
+		failCommitReadback bool
+		remainingReminders int
+	}{
+		{name: "the previous count reads back", remainingReminders: 2},
+		{name: "the advanced count reads back", replaceOnCommit: true, remainingReminders: 1},
+		{name: "the count cannot be read back", failCommitReadback: true, remainingReminders: 1},
+	}
+	for _, c := range cases {
+		t.Log(c.name)
+		store := &testWorkPlanReminderFaultStore{SidecarStore: testWorkPlanReminderRegistryStore(t),
+			replaceOnCommit: c.replaceOnCommit, failCommitReadback: c.failCommitReadback}
+		registry := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+		world := newHarnessTestWorld(t, nil, testWorkPlanReminderTools(), &HarnessArgs{OpenRuns: registry})
+		agent := world.agent(t, nil)
+		for range 5 {
+			testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
+		}
+		store.failCommit = true
+		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
+		for range c.remainingReminders {
+			testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")), 1)
+		}
 		testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
 	}
-	store.failCommit = true
-	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
-	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")), 1)
-	testWorkPlanReminderRequests(t, testWorkPlanReminderPrompt(t, world, agent, harnessTextCall("worked")))
 }
 
 func TestHarnessWorkPlanReminderRestoresAcceptedReport(t *testing.T) {
