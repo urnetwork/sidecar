@@ -14,6 +14,8 @@ package sidecar
 
 import (
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // DESIGN-COMPUTE §9, the device's compute client: the balance, purchases, auto-renew and the spend view
@@ -52,7 +54,8 @@ type ComputeClientSettings struct {
 	PromoCodeMinCharacterCount int
 	PromoCodeMaxCharacterCount int
 
-	// The spend view's recent window (Q-UI-13, Q-BAL-8): today so far and the 29 UTC days before it.
+	// How many UTC days the client requests for the spend view, including today so far (Q-UI-13, Q-BAL-8).
+	// The default is 30. A legacy server may return its verified seven-day window instead.
 	SpendDayCount int
 	// The spend route's 16 MiB response bound accounts for an extra 23 figures per row that fit the former 7-day
 	// response. Non-positive inherits the API's ordinary response bound.
@@ -96,7 +99,7 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		CheckoutUrlMaxByteCount:    2 * 1024,
 		PromoCodeMinCharacterCount: 8,
 		PromoCodeMaxCharacterCount: 32,
-		SpendDayCount:              30,
+		SpendDayCount:              protocol.DefaultComputeSpendSettings().DayCount,
 		SpendAnswerMaxByteCount:    16 * 1024 * 1024,
 		LabelMaxCharacterCount:     96,
 		AgentNameMaxByteCount:      48,

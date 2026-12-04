@@ -1,11 +1,11 @@
-// GET /compute/spend?by= (DESIGN-COMPUTE §9.10, §9.13, §14.3, D-BAL-6, D-BAL-7, CO-22; BAL-M12-15): §9.13's spend view,
+// GET /compute/spend?by=&days= (DESIGN-COMPUTE §9.10, §9.13, §14.3, D-BAL-6, D-BAL-7, CO-22; BAL-M12-15): §9.13's spend view,
 // registered with the api/compute frame (compute_api.go), which has checked by then that the call comes from the
 // person's consented device, untagged and neither an enclave, ephemeral nor Delegation-admitted (DESIGN §8.5, owner
 // decision 126; Q-BAL-11), and that the caller sees the network's charges or a Member's own:
 //
 //	lines   one a charge kind with any figure, in kind order: remote inference (1), an enclave's running time (2)
 //	        and its host egress (4), each its own line, adjustments (5, net) and web search (6); each with its
-//	        total since the network's first charge, from compute_charge_total, and each of the last SpendDayCount
+//	        total since the network's first charge, from compute_charge_total, and each of the requested recent
 //	        UTC days, ending today, from compute_charge_day, in nano-USD net of refunds with the
 //	        refunds apart, the charges counted and their typed units
 //	rows    by the breakdown: provider, model (a shape for an enclave), enclave or member, each with its total and its
@@ -20,6 +20,8 @@
 // per-request row; a direct call's charge past its budget reservation is in every figure, as the network's spend, since
 // URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678). The days are UTC days the route computes
 // from its own clock, never a session's zone (Q-BAL-8), and the device shows their local bounds beside "UTC".
+// A request that omits days uses the established window, SpendDayCount. Explicit requests can ask for up to
+// SpendMaxDayCount.
 //
 // The answer is the device's computeSpend body (sidecar/compute_client_api.go): ids and typed numbers only (I-13); the
 // device names the ids (BAL-M12-17's labeler). An answer past the ledger's AnswerMaxRowCount is refused as too_large,
@@ -33,12 +35,15 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar/model"
 )
+
+const ComputeApiRefusalInvalidDayCount = "invalid_day_count"
 
 func init() {
 	RegisterComputeApiHandler(http.MethodGet, "/compute/spend", NewComputeSpendHandler(nil))
@@ -326,13 +331,18 @@ func ComputeSpendAnswerOf(read *ComputeSpendRead, maxRowCount int) (*ComputeSpen
 	return answer, nil
 }
 
-// The view's read for caller's role by by at now, in one REPEATABLE READ, read-only transaction.
+// The view's read for caller's role by by at now, in the configured default window.
 func ComputeSpendReadOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, memberId *operator.Id, by model.ComputeSpendBy, now time.Time) (*ComputeSpendRead, error) {
+	return computeSpendReadOf(env, ctx, settings, networkId, memberId, by, now, settings.SpendDayCount)
+}
+
+// Reads the selected window in one REPEATABLE READ, read-only transaction.
+func computeSpendReadOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, memberId *operator.Id, by model.ComputeSpendBy, now time.Time, dayCount int) (*ComputeSpendRead, error) {
 	db, err := env.Db()
 	if err != nil {
 		return nil, err
 	}
-	read := &ComputeSpendRead{By: by, Days: ComputeSpendWindow(now, settings.SpendDayCount)}
+	read := &ComputeSpendRead{By: by, Days: ComputeSpendWindow(now, dayCount)}
 	if len(read.Days) == 0 {
 		return read, nil
 	}
@@ -374,14 +384,22 @@ func NewComputeSpendHandler(settings *model.ComputeLedgerSettings) ComputeApiHan
 		if err != nil {
 			return nil, computeApiBadRequest()
 		}
-		if settings.SpendDayCount <= 0 {
+		dayCount := settings.SpendDayCount
+		if request.Query.Has("days") {
+			text := request.Query.Get("days")
+			dayCount, err = strconv.Atoi(text)
+			if err != nil || dayCount <= 0 || settings.SpendMaxDayCount < dayCount || strconv.Itoa(dayCount) != text {
+				return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalInvalidDayCount)
+			}
+		}
+		if dayCount <= 0 {
 			return nil, computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal)
 		}
 		clock, err := env.Clock()
 		if err != nil {
 			return nil, err
 		}
-		read, err := ComputeSpendReadOf(env, ctx, settings, caller.NetworkId, computeApiViewMember(caller), by, clock.Now())
+		read, err := computeSpendReadOf(env, ctx, settings, caller.NetworkId, computeApiViewMember(caller), by, clock.Now(), dayCount)
 		if err != nil {
 			return nil, err
 		}

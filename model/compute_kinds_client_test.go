@@ -78,7 +78,7 @@ func TestComputeLedgerSettingsMatchTheClient(t *testing.T) {
 	for _, pair := range [][3]any{
 		{"PromoCodeMinCharacterCount", ledger.PromoCodeMinCharacterCount, client.PromoCodeMinCharacterCount},
 		{"PromoCodeMaxCharacterCount", ledger.PromoCodeMaxCharacterCount, client.PromoCodeMaxCharacterCount},
-		{"SpendDayCount", ledger.SpendDayCount, client.SpendDayCount},
+		{"SpendDayCount", ledger.SpendMaxDayCount, client.SpendDayCount},
 		{"ChargesPageRowCount", ledger.ChargesPageRowCount, client.ChargesPageRowCount},
 		{"AnswerMaxRowCount", ledger.AnswerMaxRowCount, client.AnswerMaxRowCount},
 	} {

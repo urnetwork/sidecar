@@ -116,7 +116,8 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		// §9.7's lost cache answers held with a one-second retry
 		{name: "ProjectionRebuildRetry", got: settings.ProjectionRebuildRetry, want: time.Second},
 		// §9.13 and §14.3
-		{name: "SpendDayCount", got: settings.SpendDayCount, want: 30},
+		{name: "SpendDayCount", got: settings.SpendDayCount, want: 7},
+		{name: "SpendMaxDayCount", got: settings.SpendMaxDayCount, want: 30},
 		{name: "ChargesPageRowCount", got: settings.ChargesPageRowCount, want: 100},
 	} {
 		if f.got != f.want {

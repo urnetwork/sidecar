@@ -333,7 +333,7 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	wantQueries := map[string]string{
 		"charges":   "cursor=page-2&limit=100",
 		"statement": "month=2026-11",
-		"spend":     "by=provider",
+		"spend":     "by=provider&days=30",
 	}
 	for route, want := range wantQueries {
 		if queries[route] != want {
@@ -391,6 +391,111 @@ func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 	}
 	if count := transport.requestCount(); count != 0 {
 		t.Errorf("%d requests sent", count)
+	}
+}
+
+func TestComputeSpendNegotiatesLegacyWindows(t *testing.T) {
+	const legacyDayCount = 7
+	const customDayCount = 14
+	fixture := func(days []string, figureCount int, rowFigureCount int) string {
+		figures := func(count int) string {
+			entries := make([]string, count)
+			for index := range entries {
+				entries[index] = testComputeFigures(int64(index)+1, 0, 1)
+			}
+			return "[" + strings.Join(entries, ",") + "]"
+		}
+		total := testComputeFigures(300, 0, 30)
+		return fmt.Sprintf(`{"by":"provider","days":[%s],"first_charge_day":"2026-10-01","held_nano_usd":0,"update_time_ms":1,`+
+			`"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"provider":1,"total":%s,"days":%s}]}]}`,
+			strings.Join(days, ","), total, figures(figureCount), total, figures(rowFigureCount))
+	}
+	answer := func(dayCount int) string { return fixture(testComputeSpendWindow(dayCount), dayCount, dayCount) }
+	unordered := testComputeSpendWindow(legacyDayCount)
+	unordered[1], unordered[2] = unordered[2], unordered[1]
+	for _, scenario := range []struct {
+		name     string
+		asked    int
+		legacy   bool
+		body     string
+		wantDays int
+	}{
+		{name: "new default on new server", asked: testComputeSpendDayCount, body: answer(testComputeSpendDayCount), wantDays: testComputeSpendDayCount},
+		{name: "new default on old server", asked: testComputeSpendDayCount, legacy: true, body: answer(legacyDayCount), wantDays: legacyDayCount},
+		{name: "custom window on new server", asked: customDayCount, body: answer(customDayCount), wantDays: customDayCount},
+		{name: "custom window on matching old server", asked: customDayCount, legacy: true, body: answer(customDayCount), wantDays: customDayCount},
+		{name: "custom window on default old server", asked: customDayCount, legacy: true, body: answer(legacyDayCount)},
+		{name: "an undersized explicit reply", asked: testComputeSpendDayCount, body: answer(legacyDayCount)},
+		{name: "a nonlegacy retry window", asked: testComputeSpendDayCount, legacy: true, body: answer(customDayCount)},
+		{name: "legacy days out of order", asked: testComputeSpendDayCount, legacy: true, body: fixture(unordered, legacyDayCount, legacyDayCount)},
+		{name: "an undersized legacy line", asked: testComputeSpendDayCount, legacy: true, body: fixture(testComputeSpendWindow(legacyDayCount), legacyDayCount-1, legacyDayCount)},
+		{name: "an undersized legacy row", asked: testComputeSpendDayCount, legacy: true, body: fixture(testComputeSpendWindow(legacyDayCount), legacyDayCount, legacyDayCount-1)},
+	} {
+		var queries []string
+		transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+			"GET /compute/spend": func(request *http.Request, _ []byte) (int, string) {
+				if request.Header.Get("Authorization") != "Bearer "+testByJwt {
+					t.Errorf("%s: request is missing its authorization", scenario.name)
+				}
+				queries = append(queries, request.URL.RawQuery)
+				if scenario.legacy && request.URL.Query().Has("days") {
+					return http.StatusBadRequest, `{"code":"bad_request","retry_after_ms":0}`
+				}
+				return http.StatusOK, scenario.body
+			},
+		})
+		api := newTestSidecarApi(t, transport)
+		api.settings.Compute.SpendDayCount = scenario.asked
+		spend, err := api.ComputeSpend(t.Context(), ComputeSpendByProvider)
+		wantQueries := []string{fmt.Sprintf("by=provider&days=%d", scenario.asked)}
+		if scenario.legacy {
+			wantQueries = append(wantQueries, "by=provider")
+		}
+		if !slices.Equal(queries, wantQueries) {
+			t.Errorf("%s: queries %v, want %v", scenario.name, queries, wantQueries)
+		}
+		if scenario.wantDays == 0 {
+			if !errors.Is(err, ErrSidecarApiReply) || spend != nil {
+				t.Errorf("%s: invalid reply was not refused: %v", scenario.name, err)
+			}
+			continue
+		}
+		if err != nil || len(spend.Days) != scenario.wantDays || len(spend.Lines) != 1 || len(spend.Lines[0].Rows) != 1 {
+			t.Fatalf("%s: missing the %d-day reply: %v", scenario.name, scenario.wantDays, err)
+		}
+		firstDay := testComputeSpendWindow(scenario.wantDays)[0]
+		row := spend.Lines[0].Rows[0]
+		if fmt.Sprintf("%q", spend.Days[0]) != firstDay || spend.Days[scenario.wantDays-1] != "2026-11-24" ||
+			spend.FirstChargeDay != "2026-10-01" || len(row.Days) != scenario.wantDays || row.Days[0].AmountNanoUsd != 1 ||
+			row.Days[scenario.wantDays-1].AmountNanoUsd != int64(scenario.wantDays) || row.Total.AmountNanoUsd != 300 {
+			t.Errorf("%s: the returned dates or amounts changed", scenario.name)
+		}
+	}
+}
+
+func TestComputeSpendDoesNotRetryOtherRefusals(t *testing.T) {
+	for _, scenario := range []struct {
+		status int
+		code   string
+	}{
+		{status: http.StatusBadRequest, code: "invalid_day_count"},
+		{status: http.StatusBadRequest, code: ""},
+		{status: http.StatusUnauthorized, code: "bad_request"},
+		{status: http.StatusForbidden, code: "consented_device_required"},
+		{status: http.StatusRequestEntityTooLarge, code: "too_large"},
+		{status: http.StatusInternalServerError, code: "bad_request"},
+	} {
+		transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+			"GET /compute/spend": func(*http.Request, []byte) (int, string) {
+				return scenario.status, fmt.Sprintf(`{"code":%q}`, scenario.code)
+			},
+		})
+		api := newTestSidecarApi(t, transport)
+		_, err := api.ComputeSpend(t.Context(), ComputeSpendByNone)
+		var refusal *SidecarApiError
+		if !errors.As(err, &refusal) || refusal.Status != scenario.status || refusal.Code != scenario.code || transport.requestCount() != 1 {
+			t.Errorf("%d %q: %d requests, %v", scenario.status, scenario.code, transport.requestCount(), err)
+		}
 	}
 }
 

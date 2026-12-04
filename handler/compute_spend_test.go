@@ -144,7 +144,7 @@ func testComputeSpendRead(by model.ComputeSpendBy) *ComputeSpendRead {
 	}
 	return &ComputeSpendRead{
 		By:          by,
-		Days:        ComputeSpendWindow(time.Date(2026, time.November, 24, 23, 59, 0, 0, time.UTC), model.DefaultComputeLedgerSettings().SpendDayCount),
+		Days:        ComputeSpendWindow(time.Date(2026, time.November, 24, 23, 59, 0, 0, time.UTC), model.DefaultComputeLedgerSettings().SpendMaxDayCount),
 		Totals:      project(totals, true),
 		DayRows:     project(days, false),
 		Account:     account,
@@ -218,7 +218,7 @@ func TestComputeSpendLinesTotalsAndDays(t *testing.T) {
 // day. Lifetime totals include spend before the window. An agent's lifetime total is absent.
 func TestComputeSpendThirtyDaysByAgentAndMember(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
-	days := ComputeSpendWindow(testComputeReadDay(24), settings.SpendDayCount)
+	days := ComputeSpendWindow(testComputeReadDay(24), settings.SpendMaxDayCount)
 	memberA, memberB := testComputeReadId(1), testComputeReadId(2)
 	agentA, agentB := testComputeReadId(3), testComputeReadId(4)
 	kind := model.ComputeChargeKindInference
@@ -279,7 +279,7 @@ func TestComputeSpendWindowIsUtcDays(t *testing.T) {
 	kiritimati := time.FixedZone("UTC+14", 14*60*60)
 	// 20:30 UTC on the 24th is already the 25th at UTC+14
 	now := time.Date(2026, time.November, 25, 10, 30, 0, 0, kiritimati)
-	days := ComputeSpendWindow(now, model.DefaultComputeLedgerSettings().SpendDayCount)
+	days := ComputeSpendWindow(now, model.DefaultComputeLedgerSettings().SpendMaxDayCount)
 	if len(days) != 30 || days[len(days)-1] != testComputeReadDay(24) || days[0] != testComputeReadDay(24).AddDate(0, 0, -29) {
 		t.Errorf("the window %v", days)
 	}
@@ -436,6 +436,20 @@ func TestComputeReadRoutesRefuseBadQueries(t *testing.T) {
 	}
 }
 
+func TestComputeSpendRouteRefusesInvalidDayCount(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	settings.SpendMaxDayCount = 21
+	handler := NewComputeSpendHandler(settings)
+	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	for _, text := range []string{"", "0", "-2", "02", "+2", " 2", "2.0", "ten", "22", "999999999999999999999"} {
+		_, err := handler(nil, context.Background(), owner, &ComputeApiRequest{Query: url.Values{"days": {text}}})
+		var refusal *ComputeApiRefusal
+		if !errors.As(err, &refusal) || refusal.Status != http.StatusBadRequest || refusal.Code != ComputeApiRefusalInvalidDayCount {
+			t.Errorf("days=%q: %v", text, err)
+		}
+	}
+}
+
 // The spend view is refused to a tagged sidecar, an enclave, an ephemeral and a Delegation-admitted one and the network's
 // own credential, whatever role stands behind them, before any handler runs; the person's consented device reaches it.
 func TestComputeSpendRouteRefusesWhatIsNoConsentedDevice(t *testing.T) {
@@ -474,12 +488,16 @@ func TestComputeSpendRouteRefusesWhatIsNoConsentedDevice(t *testing.T) {
 		t.Fatalf("a refused caller reached the handler")
 	}
 	for _, role := range []bridge.MemberRole{bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_MEMBER, bridge.MemberRole_MEMBER_ROLE_AUDITOR} {
-		if answer := route.Serve(context.Background(), testComputeMemberDevice(role), url.Values{"by": {"model"}}, nil); answer.Status != http.StatusOK {
+		if answer := route.Serve(context.Background(), testComputeMemberDevice(role), url.Values{"by": {"model"}, "days": {"30"}}, nil); answer.Status != http.StatusOK {
 			t.Errorf("a consented device of role %v answers %d", role, answer.Status)
 		}
 	}
 	if reached != 3 {
 		t.Errorf("the consented devices reached the handler %d times", reached)
+	}
+	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	if answer := route.Serve(context.Background(), owner, url.Values{"days": {"2", "3"}}, nil); answer.Status != http.StatusBadRequest || reached != 3 {
+		t.Errorf("a duplicated day count answered %d after %d handler calls", answer.Status, reached)
 	}
 }
 

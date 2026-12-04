@@ -14,6 +14,8 @@ package model
 
 import (
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One credit, a US dollar, in nano-USD (D-BAL-2): a unit, not a limit.
@@ -272,8 +274,11 @@ type ComputeLedgerSettings struct {
 	// names no figure.
 	BudgetRaiseDecisionMaxCount int
 
-	// The spend view (Q-UI-13): today so far and the 29 UTC days before it.
+	// The spend view's window for callers that omit the days parameter, including today so far. The established
+	// default is seven UTC days.
 	SpendDayCount int
+	// The most UTC days a caller can request explicitly. The default is 30 (Q-UI-13).
+	SpendMaxDayCount int
 	// §14.3's charges route: 100 rows a page, the device's ChargesPageRowCount.
 	ChargesPageRowCount int
 	// The most rows a charges, statement or spend answer holds: 10,000, the device's AnswerMaxRowCount, past which
@@ -283,6 +288,7 @@ type ComputeLedgerSettings struct {
 
 // The ledger's defaults, the only place one is set.
 func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
+	spend := protocol.DefaultComputeSpendSettings()
 	usd := func(dollars int64) int64 {
 		return dollars * ComputeCreditNanoUsd
 	}
@@ -415,7 +421,8 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 
 		BudgetRaiseDecisionMaxCount: 16,
 
-		SpendDayCount:       30,
+		SpendDayCount:       spend.LegacyDayCount,
+		SpendMaxDayCount:    spend.DayCount,
 		ChargesPageRowCount: 100,
 		AnswerMaxRowCount:   10_000,
 	}
