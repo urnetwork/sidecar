@@ -129,38 +129,55 @@ func TestSidecarForegroundPauseDrainsItemAndResumesUnlocked(t *testing.T) {
 	}
 }
 
-// A cold background open runs only during the OS grant. Each supported kind has the same budget fence.
-func TestSidecarForegroundWindowsExpire(t *testing.T) {
-	for _, kind := range []string{SidecarWindowBackgroundSync, SidecarWindowWake, SidecarWindowFill, SidecarWindowPicker} {
-		t.Run(kind, func(t *testing.T) {
-			local, _, platform, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})
-			awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
-			if !local.ForegroundPaused() || len(platform.openedClients()) != 0 {
-				t.Fatal("the cold background open started a generation before a grant")
-			}
-			done, release, err := local.OpenForegroundWindow(kind, 200)
-			if err != nil || done == nil || release == nil {
-				t.Fatalf("opening the OS grant: %v", err)
-			}
-			defer release()
-			first := platform.awaitOpened(t, 1)
-			clock.Advance(199 * time.Millisecond)
-			select {
-			case <-done:
-				t.Fatal("the grant ended before its budget")
-			default:
-			}
-			if local.ForegroundPaused() {
-				t.Fatal("the app role paused within a live grant")
-			}
-			clock.Advance(time.Millisecond)
-			testAwait(t, done, "the grant's budget")
-			testAwait(t, first.closed, "the grant's client to close")
-			awaitForegroundGenerationStopped(t, local)
-			if !local.ForegroundPaused() {
-				t.Fatal("the app role stayed up past the last grant")
-			}
-		})
+// A cold background sync runs within its OS grant.
+func TestSidecarForegroundWindowsExpireBackgroundSync(t *testing.T) {
+	testSidecarForegroundWindowExpires(t, SidecarWindowBackgroundSync)
+}
+
+// A cold wake ends at its grant's deadline.
+func TestSidecarForegroundWindowsExpireWake(t *testing.T) {
+	testSidecarForegroundWindowExpires(t, SidecarWindowWake)
+}
+
+// A cold fill ends at its grant's deadline.
+func TestSidecarForegroundWindowsExpireFill(t *testing.T) {
+	testSidecarForegroundWindowExpires(t, SidecarWindowFill)
+}
+
+// A cold picker ends at its grant's deadline.
+func TestSidecarForegroundWindowsExpirePicker(t *testing.T) {
+	testSidecarForegroundWindowExpires(t, SidecarWindowPicker)
+}
+
+// A cold background open runs only during the given OS grant.
+func testSidecarForegroundWindowExpires(t *testing.T, kind string) {
+	t.Helper()
+	local, _, platform, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})
+	awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
+	if !local.ForegroundPaused() || len(platform.openedClients()) != 0 {
+		t.Fatal("the cold background open started a generation before a grant")
+	}
+	done, release, err := local.OpenForegroundWindow(kind, 200)
+	if err != nil || done == nil || release == nil {
+		t.Fatalf("opening the OS grant: %v", err)
+	}
+	defer release()
+	first := platform.awaitOpened(t, 1)
+	clock.Advance(199 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatal("the grant ended before its budget")
+	default:
+	}
+	if local.ForegroundPaused() {
+		t.Fatal("the app role paused within a live grant")
+	}
+	clock.Advance(time.Millisecond)
+	testAwait(t, done, "the grant's budget")
+	testAwait(t, first.closed, "the grant's client to close")
+	awaitForegroundGenerationStopped(t, local)
+	if !local.ForegroundPaused() {
+		t.Fatal("the app role stayed up past the last grant")
 	}
 }
 
@@ -194,58 +211,57 @@ func TestSidecarForegroundColdPauseVerifiesEnrollment(t *testing.T) {
 		}},
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				var instance *SidecarInstance
-				var networkId *Id
-				if c.unbound {
-					instance = newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
-					if err := instance.Unlock(testPass); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					var enrollment *testEnrollment
-					instance, enrollment = newTestEnrolledInstance(t)
-					networkId = &enrollment.networkId
-					if c.mutate != nil {
-						c.mutate(t, instance, enrollment)
-					}
-				}
-				instance.Lock()
-				policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
-				local, platform, _ := openForegroundTestInstance(t, instance, networkId, policy)
-				states := make(chan SidecarState, 4)
-				remove := local.AddEventCallback(func(event SidecarEvent) {
-					if event.Kind == SidecarEventState {
-						states <- event.State
-					}
-				})
-				defer remove()
-				if err := local.Unlock(testPass); err != nil {
+		synctest.Test(t, func(t *testing.T) {
+			t.Log(c.name)
+			var instance *SidecarInstance
+			var networkId *Id
+			if c.unbound {
+				instance = newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+				if err := instance.Unlock(testPass); err != nil {
 					t.Fatal(err)
 				}
-				if state := testAwait(t, states, "the first unlocked state"); state != c.want {
-					t.Fatalf("first unlocked state = %s, want %s", state, c.want)
+			} else {
+				var enrollment *testEnrollment
+				instance, enrollment = newTestEnrolledInstance(t)
+				networkId = &enrollment.networkId
+				if c.mutate != nil {
+					c.mutate(t, instance, enrollment)
 				}
-				if status := local.Status(); status.State != c.want || (c.want == SidecarStateOffline && status.Generation != 1) {
-					t.Fatalf("unexpected paused state: %s generation %d", status.State, status.Generation)
-				}
-				if !local.ForegroundPaused() || len(platform.openedClients()) != 0 || local.sidecarApi.currentByJwt() != "" {
-					t.Fatal("the paused instance started or authenticated a client")
-				}
-				if c.want == SidecarStateUnenrolled {
-					_, release, err := local.OpenForegroundWindow(SidecarWindowFill, 200)
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer release()
-					synctest.Wait()
-					if local.ForegroundPaused() || local.Status().State != SidecarStateUnenrolled ||
-						len(platform.openedClients()) != 0 || local.sidecarApi.currentByJwt() != "" {
-						t.Fatal("a grant started or authenticated a client without a verified enrollment")
-					}
+			}
+			instance.Lock()
+			policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
+			local, platform, _ := openForegroundTestInstance(t, instance, networkId, policy)
+			states := make(chan SidecarState, 4)
+			remove := local.AddEventCallback(func(event SidecarEvent) {
+				if event.Kind == SidecarEventState {
+					states <- event.State
 				}
 			})
+			defer remove()
+			if err := local.Unlock(testPass); err != nil {
+				t.Fatal(err)
+			}
+			if state := testAwait(t, states, "the first unlocked state"); state != c.want {
+				t.Fatalf("first unlocked state = %s, want %s", state, c.want)
+			}
+			if status := local.Status(); status.State != c.want || (c.want == SidecarStateOffline && status.Generation != 1) {
+				t.Fatalf("unexpected paused state: %s generation %d", status.State, status.Generation)
+			}
+			if !local.ForegroundPaused() || len(platform.openedClients()) != 0 || local.sidecarApi.currentByJwt() != "" {
+				t.Fatal("the paused instance started or authenticated a client")
+			}
+			if c.want == SidecarStateUnenrolled {
+				_, release, err := local.OpenForegroundWindow(SidecarWindowFill, 200)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+				synctest.Wait()
+				if local.ForegroundPaused() || local.Status().State != SidecarStateUnenrolled ||
+					len(platform.openedClients()) != 0 || local.sidecarApi.currentByJwt() != "" {
+					t.Fatal("a grant started or authenticated a client without a verified enrollment")
+				}
+			}
 		})
 	}
 }
