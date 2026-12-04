@@ -589,7 +589,7 @@ func NewApprovalWorldWith(net *Net, name string, options *ApprovalWorldOptions) 
 	if err != nil {
 		return nil, err
 	}
-	if err := runs.Create(net.Context(), &sidecar.RunFile{RunId: world.RunId, Harness: "claude-code"}); err != nil {
+	if err := runs.Create(net.Context(), &sidecar.RunFile{RunId: world.RunId, Harness: "claude"}); err != nil {
 		return nil, err
 	}
 	if _, err := net.AddProcess(name, world.open); err != nil {

@@ -27,7 +27,7 @@ import (
 )
 
 // How long a test waits for what it expects: only a broken run's bound.
-const httpSidecarTestTimeout = 30 * time.Second
+var httpSidecarTestTimeout = testScaled(30 * time.Second)
 
 // api as the page Worker's tests script it: polls answer from a queue and otherwise hold until their request ends, as
 // api's 25 s hold does; refresh answers the next token; every request's bearer and proof are kept.

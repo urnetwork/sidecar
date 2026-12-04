@@ -184,7 +184,7 @@ func (self *generatorTestInner) close(t *testing.T) {
 	self.control.failPending()
 	for _, client := range clients {
 		client.Cancel()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(30*time.Second))
 		if err := client.CloseAndWait(ctx); err != nil {
 			t.Error(err)
 		}

@@ -66,7 +66,7 @@ func (self *mailAuthTestWorld) txtNames(n int, tag string) []string {
 // Waits until count queries wait in the zone.
 func (self *mailAuthTestWorld) awaitInFlight(t *testing.T, count int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(10*time.Second))
 	defer cancel()
 	if err := self.zone.AwaitInFlight(ctx, count); err != nil {
 		t.Fatalf("waiting for %d in flight: %v", count, err)
@@ -77,7 +77,7 @@ func (self *mailAuthTestWorld) awaitInFlight(t *testing.T, count int) {
 // waits for before it moves the clock past the answers, since a query counts as in flight before its timer is set.
 func awaitMailZoneDelays(t *testing.T, clock *sidecartest.FakeClock, count int, delay time.Duration) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(10*time.Second))
 	defer cancel()
 	for {
 		pending, added := clock.WatchTimers()

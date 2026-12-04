@@ -279,7 +279,7 @@ func (self *testConnect) ownDefinition() *sidecar.ServiceDefinition {
 // A guard on a test's waits: a context its test ends, and a minute's bound whose end fails the test.
 func testConnectContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(time.Minute))
 	t.Cleanup(cancel)
 	return ctx
 }

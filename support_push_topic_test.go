@@ -287,7 +287,7 @@ func newTestSupportLoopWorld(t *testing.T, holdFirst bool) *testSupportLoopWorld
 // Returns once count passes of the loop have ended.
 func (self *testSupportLoopWorld) awaitPasses(t *testing.T, count uint64) {
 	t.Helper()
-	guard := time.After(30 * time.Second)
+	guard := time.After(testScaled(30 * time.Second))
 	for {
 		passes, changed := self.client.passes.Get()
 		if count <= passes.ended {

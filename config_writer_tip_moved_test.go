@@ -112,7 +112,7 @@ func (self *testWriterWorld) landAndApply(ctx context.Context, client *sidecar.C
 		self.t.Errorf("admitting %s: %v", label, err)
 		return nil
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	waitCtx, cancel := context.WithTimeout(ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if _, err := client.WaitFor(waitCtx, pin.GetVersion()); err != nil {
 		self.t.Errorf("applying %s at %d: %v", label, pin.GetVersion(), err)

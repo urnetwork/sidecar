@@ -205,7 +205,7 @@ func TestDirectoryIndexAnnouncementDocument(t *testing.T) {
 		State: uint32(DirectoryAnnouncementStateActive),
 		Who:   &protocol.AnnounceWho{MemberId: evsTestId("dana").Bytes(), SidecarId: writer.Bytes()},
 		What: &protocol.AnnounceWhat{
-			Description: "a build host", Harnesses: []string{"codex", "claude-code"}, AgentLabels: []string{"builder", "reviewer"},
+			Description: "a build host", Harnesses: []string{"codex", "claude"}, AgentLabels: []string{"builder", "reviewer"},
 			Services: []*protocol.Service{{Kind: 1, Name: "build/cache", Description: "the shared cache"}}, Requests: 1,
 		},
 		Where: &protocol.AnnounceWhere{HostLabel: "buildbox", Platform: 2},
@@ -216,7 +216,7 @@ func TestDirectoryIndexAnnouncementDocument(t *testing.T) {
 	}
 	if len(workerDocument.Fields[indexFieldTitle]) != 0 || string(workerDocument.Fields[searchFieldKind]) != "worker" ||
 		string(workerDocument.Fields[searchFieldAgentLabel]) != "builder reviewer" ||
-		string(workerDocument.Fields[indexFieldBody]) != "a build host\nthe shared cache\ncodex\nclaude-code\nbuildbox\nbuild/cache" {
+		string(workerDocument.Fields[indexFieldBody]) != "a build host\nthe shared cache\ncodex\nclaude\nbuildbox\nbuild/cache" {
 		t.Fatalf("a worker's document: title %q, kind %q, label %q, text %q", workerDocument.Fields[indexFieldTitle], workerDocument.Fields[searchFieldKind],
 			workerDocument.Fields[searchFieldAgentLabel], workerDocument.Fields[indexFieldBody])
 	}

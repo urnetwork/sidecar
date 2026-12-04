@@ -25,7 +25,7 @@ import (
 // Waits until slots holds taken slots and waiting arrivals.
 func awaitMailAuthSlots(t *testing.T, slots *sidecar.MailAuthSlots, taken int, waiting int) {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(sidecar.ScaledForTest(10 * time.Second))
 	for {
 		takenCount, waitingCount := sidecar.MailAuthSlotsStateForTest(slots)
 		if takenCount == taken && waitingCount == waiting {

@@ -80,7 +80,7 @@ func (self *discoveryTestClock) AfterFunc(timeout time.Duration, function func()
 // Waits until some goroutine waits for the clock to reach at, failing after a minute.
 func (self *discoveryTestClock) awaitWaitAt(t *testing.T, at time.Time) {
 	t.Helper()
-	timeout := time.After(time.Minute)
+	timeout := time.After(testScaled(time.Minute))
 	for {
 		_, armed := self.armed.Get()
 		found := func() bool {
@@ -246,7 +246,7 @@ func (self *discoveryTestGatherer) set(gathered ...*BridgeDiscoveryGathered) {
 // Waits until value's monitor satisfies done, failing after a minute.
 func discoveryTestAwait[T comparable](t *testing.T, value *MonitorValue[T], done func(value T) bool) {
 	t.Helper()
-	timeout := time.After(time.Minute)
+	timeout := time.After(testScaled(time.Minute))
 	for {
 		current, changed := value.Get()
 		if done(current) {

@@ -32,7 +32,7 @@ import (
 const testPrivacyPlanted = true
 
 // How long a test waits on a stand-in before it fails rather than hangs: a bound on a failure, never an ordering.
-const testPrivacyHangGuard = 60 * time.Second
+var testPrivacyHangGuard = sidecartest.Scaled(60 * time.Second)
 
 // Fails unless every finding of needle is in CC1's handler items and there is at least one: the capture read the
 // bytes in transit, so the scan that found none of them elsewhere looked.

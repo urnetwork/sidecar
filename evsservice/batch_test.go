@@ -81,7 +81,7 @@ func (self *batchFixture) awaitAppended(count int) {
 		}
 		select {
 		case <-changed:
-		case <-time.After(10 * time.Second):
+		case <-time.After(sidecartest.Scaled(10 * time.Second)):
 			self.t.Fatalf("%d of %d records appended", appended, count)
 		}
 	}
@@ -93,7 +93,7 @@ func awaitResult(t *testing.T, results chan *appendResult) *appendResult {
 	select {
 	case result := <-results:
 		return result
-	case <-time.After(10 * time.Second):
+	case <-time.After(sidecartest.Scaled(10 * time.Second)):
 		t.Fatal("an append never answered")
 		return nil
 	}
@@ -104,7 +104,7 @@ func awaitFired(t *testing.T, fired <-chan struct{}) {
 	t.Helper()
 	select {
 	case <-fired:
-	case <-time.After(10 * time.Second):
+	case <-time.After(sidecartest.Scaled(10 * time.Second)):
 		t.Fatal("a fault never fired")
 	}
 }

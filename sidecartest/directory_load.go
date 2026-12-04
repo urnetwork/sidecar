@@ -1384,7 +1384,7 @@ func (self *DirectoryLoad) runItem(writer *directoryLoadWriter, state sidecar.Di
 			MemberId:   writer.planned.MemberId.Bytes(),
 			AgentId:    writer.runAnnouncementId.Bytes(),
 			AgentLabel: "builder",
-			Harness:    "claude-code",
+			Harness:    "claude",
 		},
 		What:  &protocol.AnnounceWhat{Title: "refactor the settings loader and its tests", RunId: writer.runAnnouncementId.Bytes()},
 		Where: &protocol.AnnounceWhere{Project: "example.org/team/app", Branch: "main"},
