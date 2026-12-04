@@ -136,7 +136,7 @@ func agentWorkProgressOf(plan *agentWorkSnapshot, runningAgents int) AgentWorkPr
 		fraction = completed / float64(progress.Total)
 	}
 	progress.Fraction = &fraction
-	if len(plan.Steps) == 1 && progress.Total == 1 {
+	if len(plan.Steps) == 1 && progress.Total == 1 && !plan.Steps[0].State.finished() {
 		if batch := plan.Steps[0].batch(); 0 < batch.total {
 			progress.Kind, progress.Unit = AgentWorkProgressCount, batch.unit
 			progress.Done, progress.Failed, progress.Skipped = batch.done, batch.failed, batch.skipped
@@ -239,7 +239,9 @@ func (self *agentWorkEstimator) observe(plan *agentWorkSnapshot, working time.Du
 			units := batch.finished()
 			if self.planRevision == 0 {
 				begin = self.goalWorkBegin
-				units = 0
+				if begin < working {
+					units = 0
+				}
 			}
 			pace = agentWorkStepPace{workBegin: begin, unitBegin: units, workFinished: begin}
 		} else if pace.state == AgentWorkTodo && step.State == AgentWorkDoing && batch.finished() == pace.batch.finished() {
@@ -328,8 +330,9 @@ func roundAgentWorkEstimate(seconds float64, settings *AgentWorkEstimateSettings
 
 // A terminal projection remains paired with the accepted plan it describes.
 type agentWorkTerminal struct {
-	revision uint64
-	progress AgentWorkProgress
+	revision    uint64
+	publication uint64
+	progress    AgentWorkProgress
 }
 
 // A prior queued report keeps its own numbers if the latest one has settled.
@@ -371,7 +374,7 @@ func (self *agentWorkActivity) measureWithLock(agentId Id, forRun bool, at time.
 
 // Samples committed progress once. The publication serial can later advance
 // without making the terminal observation another plan revision.
-func (self *agentWorkActivity) observePlan(agentId Id, forRun bool, update *HarnessWorkUpdate, at time.Time) uint64 {
+func (self *agentWorkActivity) observePlan(agentId Id, forRun bool, update *HarnessWorkUpdate, at time.Time, restored bool) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	state := self.stateWithLock(agentId)
@@ -380,6 +383,9 @@ func (self *agentWorkActivity) observePlan(agentId Id, forRun bool, update *Harn
 	}
 	if state.reportRevision < update.Revision {
 		measurement := self.measureWithLock(agentId, forRun, self.observeWithLock(at))
+		if restored {
+			state.estimate = agentWorkEstimator{observed: true, goalWorkBegin: measurement.working}
+		}
 		state.estimate.observe(update.Work, measurement.working)
 		state.reportRevision = update.Revision
 		state.publication++
@@ -388,27 +394,45 @@ func (self *agentWorkActivity) observePlan(agentId Id, forRun bool, update *Harn
 }
 
 // A later prompt can continue a native agent's accepted plan.
-func (self *agentWorkActivity) openProgress(agentId Id) {
+func (self *agentWorkActivity) openProgress(agentId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	state := self.stateWithLock(agentId)
+	reopened := state.terminal != nil
 	state.pendingStop, state.terminal = "", nil
+	if reopened {
+		state.publication++
+	}
+	return reopened
 }
 
-// Freezes the plan at settle. A run's entry can settle before its last helper.
-func (self *agentWorkActivity) endProgress(agentId Id, forRun bool, plan *agentWorkSnapshot, stopReason string, at time.Time) bool {
+// Freezes a settled plan or a closing agent's last snapshot. An entry can
+// settle before its helpers, while closing the entry ends its own run.
+func (self *agentWorkActivity) endProgress(agentId Id, forRun bool, plan *agentWorkSnapshot, stopReason string,
+	stopping, closingAgent bool, at time.Time) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	state := self.stateWithLock(agentId)
+	if state.terminal != nil {
+		return false
+	}
 	if stopReason != "" {
 		state.pendingStop = stopReason
 	}
-	if state.terminal != nil || state.pendingStop == "" {
+	if stopping && (state.pendingStop != "" || closingAgent && (state.running || plan != nil)) {
+		switch state.pendingStop {
+		case HarnessStopError, HarnessStopDisclosureRequired:
+			// A failure already observed belongs to the run, including on shutdown.
+		default:
+			state.pendingStop = HarnessStopAborted
+		}
+	}
+	if state.pendingStop == "" {
 		return false
 	}
 	at = self.observeWithLock(at)
 	measurement := self.measureWithLock(agentId, forRun, at)
-	if forRun && 0 < measurement.running {
+	if forRun && !closingAgent && 0 < measurement.running {
 		return false
 	}
 	progress := agentWorkProgressOf(plan, 0).end(plan, state.pendingStop, at.UTC())
@@ -416,34 +440,35 @@ func (self *agentWorkActivity) endProgress(agentId Id, forRun bool, plan *agentW
 	if plan != nil {
 		revision = plan.Revision
 	}
-	state.terminal = &agentWorkTerminal{revision: revision, progress: progress}
 	state.publication++
+	state.terminal = &agentWorkTerminal{revision: revision, publication: state.publication, progress: progress}
 	return true
 }
 
 // Produces progress for a live or queued snapshot without borrowing memory
 // owned by the tracker or treating time since replay as earlier working time.
-func (self *agentWorkActivity) progress(agentId Id, forRun bool, plan *agentWorkSnapshot, at time.Time) AgentWorkProgress {
+func (self *agentWorkActivity) progress(agentId Id, forRun bool, plan *agentWorkSnapshot, at time.Time) (AgentWorkProgress, uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	measurement := self.measureWithLock(agentId, forRun, self.observeWithLock(at))
 	state := self.agentIdStates[agentId]
 	if state != nil && state.terminal.matches(plan) {
-		return state.terminal.progress.copy()
+		return state.terminal.progress.copy(), state.terminal.publication
 	}
 	progress := agentWorkProgressOf(plan, measurement.running)
-	if state != nil {
-		progress.TimeLeftS = state.estimate.timeLeft(plan, measurement.working, measurement.needsPerson, DefaultAgentWorkEstimateSettings())
+	if plan == nil || state == nil || plan.Revision != state.reportRevision {
+		return progress, 0
 	}
-	return progress
+	progress.TimeLeftS = state.estimate.timeLeft(plan, measurement.working, measurement.needsPerson, DefaultAgentWorkEstimateSettings())
+	return progress, state.publication
 }
 
 // Reads the entry's shared progress or a helper's own progress.
-func (self *harnessAgent) workProgress(plan *agentWorkSnapshot, at time.Time) AgentWorkProgress {
+func (self *harnessAgent) workProgress(plan *agentWorkSnapshot, at time.Time) (AgentWorkProgress, uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closedWorkProgress.matches(plan) {
-		return self.closedWorkProgress.progress.copy()
+		return self.closedWorkProgress.progress.copy(), self.closedWorkProgress.publication
 	}
 	entry := self.workEntryAgent()
 	return entry.workActivity.progress(self.id, self == entry, plan, at)
@@ -457,17 +482,17 @@ func (self *harnessAgent) finishWorkProgress(stopReason string) {
 	}
 	entry := self.workEntryAgent()
 	if self != entry {
-		self.freezeWorkProgress(stopReason)
+		self.freezeWorkProgress(stopReason, false)
 		stopReason = ""
 	}
-	entry.freezeWorkProgress(stopReason)
+	entry.freezeWorkProgress(stopReason, false)
 }
 
 // A helper leaving its work can finish the entry's already-settled run.
 func (self *harnessAgent) refreshEntryWorkProgress() {
 	entry := self.workEntryAgent()
 	if entry != self && !entry.isClosed() {
-		entry.freezeWorkProgress("")
+		entry.freezeWorkProgress("", false)
 	}
 }
 
@@ -481,17 +506,20 @@ func (self *agentWorkActivity) workEndPending(agentId Id) bool {
 
 // Holds the plan's numeric projection at its terminal value, even if the
 // open-ended plan's item view ages or the device goes offline.
-func (self *harnessAgent) freezeWorkProgress(stopReason string) {
+func (self *harnessAgent) freezeWorkProgress(stopReason string, closingAgent bool) {
 	entry := self.workEntryAgent()
-	if stopReason == "" && !entry.workActivity.workEndPending(self.id) {
+	if stopReason == "" && !closingAgent && !entry.workActivity.workEndPending(self.id) {
 		return
 	}
+	self.harness.stateLock.Lock()
+	stopping := closingAgent || self.harness.closed
+	self.harness.stateLock.Unlock()
 	at := self.harness.clock.Now()
 	var plan *agentWorkSnapshot
 	if update := self.run.workUpdate(at, self.harness.workSettings()); update != nil {
 		plan = update.Work
 	}
-	if entry.workActivity.endProgress(self.id, self == entry, plan, stopReason, at) {
+	if entry.workActivity.endProgress(self.id, self == entry, plan, stopReason, stopping, closingAgent, at) {
 		self.workChanged()
 	}
 }
@@ -507,7 +535,8 @@ func (self *Harness) WorkProgress(agentId Id, runId Id) (AgentWorkProgress, erro
 	if update := agent.run.workUpdate(at, self.workSettings()); update != nil {
 		plan = update.Work
 	}
-	return agent.workProgress(plan, at), nil
+	progress, _ := agent.workProgress(plan, at)
+	return progress, nil
 }
 
 // Reads the same projection on an already authorized attached agent.
@@ -544,7 +573,7 @@ func (self *Harness) RunWork(agentId Id, runId Id) (AgentWorkRunProjection, erro
 	if update := entry.run.workUpdate(at, self.workSettings()); update != nil {
 		plan = update.Work
 	}
-	progress := entry.workProgress(plan, at)
+	progress, _ := entry.workProgress(plan, at)
 	members := make([]AgentWorkMember, 0, len(agents))
 	for _, agent := range agents {
 		if agent.isClosed() {

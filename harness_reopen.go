@@ -464,6 +464,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		}
 	}
 	restoredWork := run.work.revision != 0
+	if restoredWork {
+		agent.restoreWorkProgress()
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

@@ -884,10 +884,7 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 			member, _, _ := native.workMember(now)
 			status.State = member.Busy
 			status.Activity = AgentStatusText(member.Activity, self.settings.StatusActivityCharCount)
-			if snapshot != nil {
-				progress := native.workProgress(snapshot, now)
-				snapshot.Progress = &progress
-			}
+			native.projectWorkSnapshot(snapshot, now)
 		}
 		if agentStatusWorkValid(snapshot, DefaultAgentWorkSettings()) {
 			status.Work = projectAgentStatusWork(snapshot, job.work.settings.StatusByteCount)

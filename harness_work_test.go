@@ -44,6 +44,19 @@ func harnessWorkPrompt(t *testing.T, world *harnessTestWorld, agent HarnessAgent
 	}
 }
 
+// Compares the accepted plan independently of the observed runtime progress.
+func harnessReportedWork(update *HarnessWorkUpdate) *HarnessWorkUpdate {
+	if update == nil || update.Work == nil {
+		return update
+	}
+	report := *update
+	report.ProgressRevision = 0
+	work := *update.Work
+	work.Progress = nil
+	report.Work = &work
+	return &report
+}
+
 // A clear coalesced behind more reports still reaches the view at its normal
 // deadline, before the agent's view closes.
 func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
@@ -392,7 +405,8 @@ func TestHarnessWorkJournalRefusalDoesNotInstallStagedItems(t *testing.T) {
 	}
 	<-held
 	during, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
-	if err != nil || !reflect.DeepEqual(during, previous) {
+	if err != nil || !reflect.DeepEqual(harnessReportedWork(during), harnessReportedWork(previous)) ||
+		during.Work.Progress == nil || during.Work.Progress.Ended != nil {
 		t.Fatalf("uncommitted state reached the live view: %+v, %v", during, err)
 	}
 	if _, err := world.harness.WorkItems(agent.Id(), agent.Run().Id(), HarnessWorkItemQuery{Step: "audit"}); !errors.Is(err, ErrAgentToolArguments) {
@@ -982,7 +996,8 @@ func TestHarnessWorkReceiptCommitAgreesWithReopenAcrossJournalFaults(t *testing.
 	}
 	reopened, last := reopen()
 	restored, err := reopened.WorkState(last.Id(), last.Run().Id())
-	if err != nil || !reflect.DeepEqual(current, restored) {
+	if err != nil || !reflect.DeepEqual(harnessReportedWork(current), harnessReportedWork(restored)) ||
+		restored.Work.Progress == nil || restored.Work.Progress.TimeLeftS != nil {
 		t.Fatalf("replay disagreed with live commitment: %+v, %+v, %v", current, restored, err)
 	}
 }
@@ -1017,7 +1032,8 @@ func TestHarnessWorkReopenReplaysCurrentAndEarlierGoals(t *testing.T) {
 		t.Fatalf("reopened %d: %v", len(reopened), err)
 	}
 	after, err := restarted.WorkState(agent.Id(), agent.Run().Id())
-	if err != nil || !reflect.DeepEqual(after, before) {
+	if err != nil || !reflect.DeepEqual(harnessReportedWork(after), harnessReportedWork(before)) ||
+		after.Work.Progress == nil || after.Work.Progress.Ended != nil || after.Work.Progress.TimeLeftS != nil {
 		t.Fatalf("work changed at restart: %+v / %+v, %v", before, after, err)
 	}
 	history := reopened[0].Run().work.history(0, restarted.workSettings())
@@ -1087,6 +1103,13 @@ func TestHarnessWorkAttachScopesReadToAuthorizedRunAndPerson(t *testing.T) {
 	if err != nil || event.WorkUpdate() == nil || event.WorkUpdate().Work.Goal != "Review boxes" {
 		t.Fatalf("remote event: %+v, %v", event, err)
 	}
+	late, stopLate, err := attachment.Subscribe(func(event *HarnessEvent) {})
+	if err != nil || late == nil || late.Revision != 2 || late.ProgressRevision == 0 || late.Work == nil || late.Work.Progress == nil ||
+		late.Work.Progress.Ended == nil || *late.Work.Progress.Ended != AgentWorkOutcomeEnded ||
+		late.Work.Progress.Kind != AgentWorkProgressCount || late.Work.Progress.Total != 1 {
+		t.Fatalf("late attach did not start with numeric progress: %+v, %v", late, err)
+	}
+	t.Cleanup(stopLate)
 	page, err := attachment.Items(HarnessWorkItemQuery{Step: "box"})
 	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "Private box" {
 		t.Fatalf("remote item: %+v, %v", page, err)
@@ -1151,14 +1174,14 @@ func TestHarnessWorkDaemonWithholdsReportAndStreamingArguments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if person.Work == nil || person.Work.Work.Goal != secret || model.Work != nil || person.Next != model.Next ||
-		len(person.Events) != len(model.Events) {
+	if person.Work == nil || person.Work.ProgressRevision == 0 || person.Work.Work == nil || person.Work.Work.Goal != secret ||
+		model.Work != nil || person.Next != model.Next || len(person.Events) != len(model.Events) {
 		t.Fatalf("unexpected view envelopes: person=%+v model=%+v", person.Work, model.Work)
 	}
 	sawPrivate, sawStub, sawPublic := false, false, false
 	for i, raw := range model.Events {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("the model received private work text in event %d: %s", i, raw)
+		if bytes.Contains(raw, []byte(secret)) || bytes.Contains(raw, []byte(`"progress_revision"`)) {
+			t.Fatalf("the model received private work data in event %d: %s", i, raw)
 		}
 		sawPrivate = sawPrivate || bytes.Contains(person.Events[i], []byte(secret))
 		sawStub = sawStub || bytes.Contains(raw, []byte("Work report withheld."))

@@ -65,7 +65,9 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
-	self.workEntryAgent().workActivity.openProgress(self.id)
+	if self.workEntryAgent().workActivity.openProgress(self.id) {
+		self.workChanged()
+	}
 	self.workActivityChanged()
 	if err := self.takeWorkSlot(ctx); err != nil {
 		self.settle(nil, self.slotEnd(ctx, err))

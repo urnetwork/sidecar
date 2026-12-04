@@ -373,3 +373,36 @@ func TestHarnessMeasuredWorkExcludesRetryAndNativeApprovalWaits(t *testing.T) {
 		t.Fatalf("cancelled no-goal run: %+v, %v", progress, err)
 	}
 }
+
+func TestAgentWorkRunProjectionKeepsOlderNativeStatusPlan(t *testing.T) {
+	now := newHarnessTestClock().Now()
+	runId, agentId := NewId(), NewId()
+	status := &AgentStatus{State: AgentStateIdle, Updated: now, RunId: runId,
+		Work: &AgentWorkSnapshot{Goal: "Read entries", GoalRevision: 1, Revision: 1, Source: "agent", UpdatedAt: now,
+			Counts: agentWorkCounts{Done: 1, Doing: 1}, Steps: []agentWorkStepView{
+				{Id: "intro", Title: "Check headers", State: AgentWorkDone},
+				{Id: "batch", Title: "Read entries", State: AgentWorkDoing, Count: &AgentWorkCount{Done: 2, Total: 4}},
+			}}}
+	settings := DefaultSkillSettings()
+	data, err := encodeCompatibleAgentStatus(status, settings)
+	if err != nil || len(data) > settings.StatusMaxByteCount {
+		t.Fatalf("legacy envelope: %d bytes, %v", len(data), err)
+	}
+	stored, err := ParseAgentStatus(data, settings)
+	if err != nil || stored.Work == nil || stored.Work.Progress != nil {
+		t.Fatalf("legacy stored plan: %+v, %v", stored, err)
+	}
+	member := AgentWorkMember{AgentId: agentId, RunId: stored.RunId, ScopeRunId: runId, Reachable: true, Busy: stored.State,
+		Work: stored.Work}
+	projection := ProjectAgentWorkRun(runId, agentId, []AgentWorkMember{member}, nil)
+	if projection.Busy != AgentStateIdle || projection.Activity != "" || projection.Progress.Goal != "Read entries" ||
+		projection.Progress.Kind != AgentWorkProgressSteps || projection.Progress.Done != 1 || projection.Progress.Total != 2 ||
+		projection.Progress.Fraction == nil || *projection.Progress.Fraction != 0.75 || projection.Progress.TimeLeftS != nil {
+		t.Fatalf("legacy native view: %+v", projection)
+	}
+	member.External = true
+	projection = ProjectAgentWorkRun(runId, agentId, []AgentWorkMember{member}, nil)
+	if projection.Progress.Kind != AgentWorkProgressNone || projection.Progress.Fraction != nil {
+		t.Fatalf("external status produced native work: %+v", projection)
+	}
+}

@@ -142,7 +142,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 				at := self.harness.clock.Now()
 				update := self.run.workUpdate(at, settings)
 				entry := self.workEntryAgent()
-				entry.workActivity.observePlan(self.id, self == entry, update, at)
+				entry.workActivity.observePlan(self.id, self == entry, update, at, false)
 			}
 		}
 		return message, err
@@ -190,19 +190,25 @@ func (self *Harness) workAgent(agentId Id, runId Id) (*harnessAgent, error) {
 	return agent, nil
 }
 
-// Returns the current state for the person's local Harness view, even if it
-// subscribed after the last report. An unreported run has no work state.
+// Returns the current plan and its numeric projection, including for a view
+// that first opens after the report. An unreported run has no work state.
 func (self *Harness) WorkState(agentId Id, runId Id) (*HarnessWorkUpdate, error) {
 	agent, err := self.workAgent(agentId, runId)
 	if err != nil {
 		return nil, err
 	}
-	return agent.run.workUpdate(self.clock.Now(), self.workSettings()), nil
+	at := self.clock.Now()
+	update := agent.run.workUpdate(at, self.workSettings())
+	if update != nil {
+		update.ProgressRevision = agent.projectWorkSnapshot(update.Work, at)
+	}
+	return update, nil
 }
 
 // Registers a local run view before reading its current work revision. A
 // report before registration is in the snapshot, and later reports can reach
-// the listener. Revisions order a queued update with the returned snapshot.
+// the listener. Compare accepted plan revisions first, then progress revisions
+// for the same plan. A fresh snapshot starts a new subscription's ordering.
 func (self *Harness) SubscribeWork(agentId Id, runId Id, listener func(*HarnessEvent)) (*HarnessWorkUpdate, func(), error) {
 	if listener == nil {
 		return nil, nil, ErrHarnessSpecInvalid
@@ -261,15 +267,34 @@ func (self *harnessAgent) workChanged() {
 		return
 	}
 	entry := self.workEntryAgent()
-	serial := entry.workActivity.observePlan(self.id, self == entry, update, self.harness.clock.Now())
+	serial := entry.workActivity.observePlan(self.id, self == entry, update, self.harness.clock.Now(), false)
+	if update.Work != nil {
+		update.ProgressRevision = serial
+	}
 	interval := max(self.harness.settings.WorkUpdateMinInterval, DefaultHarnessSettings().WorkUpdateMinInterval)
 	self.workEvents.offer(update, serial, self.workObserved(), self.harness.clock, interval, func(update *HarnessWorkUpdate) {
-		if update.Work != nil {
-			progress := self.workProgress(update.Work, self.harness.clock.Now())
-			update.Work.Progress = &progress
-		}
+		self.projectWorkSnapshot(update.Work, self.harness.clock.Now())
 		self.emit(NewHarnessWorkUpdateEvent(update))
 	})
+}
+
+// Carries the numeric addendum on each copy held by a person's work view.
+func (self *harnessAgent) projectWorkSnapshot(snapshot *agentWorkSnapshot, at time.Time) uint64 {
+	if snapshot == nil {
+		return 0
+	}
+	progress, publication := self.workProgress(snapshot, at)
+	snapshot.Progress = &progress
+	return publication
+}
+
+// Primes the estimator from the recovered counts before the agent is visible.
+func (self *harnessAgent) restoreWorkProgress() {
+	at := self.harness.clock.Now()
+	if update := self.run.workUpdate(at, self.harness.workSettings()); update != nil {
+		entry := self.workEntryAgent()
+		entry.workActivity.observePlan(self.id, self == entry, update, at, true)
+	}
 }
 
 // A view attaching later reads current state through the subscription handoff.

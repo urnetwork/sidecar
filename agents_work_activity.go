@@ -46,6 +46,8 @@ type AgentWorkMember struct {
 	LastActive time.Time
 	Attention  []AgentWorkAttention
 	Progress   *AgentWorkProgress
+	// Authenticated status work for older native writers or a current fallback.
+	Work *AgentWorkSnapshot
 }
 
 // A work view's four-state busy indicator and its independent human waits.
@@ -101,6 +103,13 @@ func ProjectAgentWorkRun(runId Id, entryAgentId Id, members []AgentWorkMember, r
 		}
 		if member.AgentId == entryAgentId && member.RunId == runId && !member.External {
 			entryProgress = member.Progress
+			if entryProgress == nil && agentStatusWorkValid(member.Work, DefaultAgentWorkSettings()) {
+				entryProgress = member.Work.Progress
+				if entryProgress == nil {
+					progress := agentWorkProgressOf(member.Work, 0)
+					entryProgress = &progress
+				}
+			}
 		}
 		if !member.Reachable || member.Busy == AgentStateOffline {
 			if member.DeviceId != (Id{}) {

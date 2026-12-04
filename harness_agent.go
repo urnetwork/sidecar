@@ -808,6 +808,7 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
 	self.stateLock.Unlock()

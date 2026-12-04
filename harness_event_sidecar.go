@@ -40,6 +40,8 @@ type HarnessWorkUpdate struct {
 	ProgramId *Id                `json:"program,omitempty"`
 	Revision  uint64             `json:"revision"`
 	Work      *AgentWorkSnapshot `json:"work"`
+	// Orders changes to progress for the same report within one subscription.
+	ProgressRevision uint64 `json:"progress_revision,omitempty"`
 }
 
 // Makes a work event for the run's private views.
@@ -47,6 +49,9 @@ func NewHarnessWorkUpdateEvent(update *HarnessWorkUpdate) *HarnessEvent {
 	event := newHarnessEventOf(HarnessEventWorkUpdate, "run", update.RunId, "revision", update.Revision, "work", update.Work)
 	if update.ProgramId != nil {
 		event.SetField("program", update.ProgramId)
+	}
+	if update.Work != nil && update.ProgressRevision != 0 {
+		event.SetField("progress_revision", update.ProgressRevision)
 	}
 	return event
 }
@@ -63,6 +68,10 @@ func (self *HarnessEvent) WorkUpdate() *HarnessWorkUpdate {
 	if self.Field("program") != nil && !self.Decode("program", &update.ProgramId) {
 		return nil
 	}
+	if self.Field("progress_revision") != nil && (update.Work == nil ||
+		!self.Decode("progress_revision", &update.ProgressRevision) || update.ProgressRevision == 0) {
+		return nil
+	}
 	return update
 }
 
@@ -73,6 +82,7 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 	case HarnessEventWorkUpdate:
 		event := self.Clone()
 		event.fields.remove("work")
+		event.fields.remove("progress_revision")
 		event.fields.set("withheld", true)
 		return event
 	case HarnessEventToolExecutionStart, HarnessEventToolExecutionUpdate, HarnessEventToolExecutionEnd:

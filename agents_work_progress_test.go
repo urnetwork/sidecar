@@ -231,30 +231,30 @@ func TestAgentWorkProgressEntryFreezesAfterItsHelper(t *testing.T) {
 	plan := &agentWorkSnapshot{Goal: "Answer mail", Source: "agent", OpenEnded: true, GoalRevision: 1, Revision: 1,
 		UpdatedAt: clock.Now(), Counts: agentWorkCounts{Done: 2, Todo: 1}, Done24h: &recent}
 	update := &HarnessWorkUpdate{Revision: 1, Work: plan}
-	first := activity.observePlan(entry, true, update, clock.Now())
+	first := activity.observePlan(entry, true, update, clock.Now(), false)
 	activity.setRunning(entry, false)
-	if activity.endProgress(entry, true, plan, HarnessStopEnded, clock.Now()) {
+	if activity.endProgress(entry, true, plan, HarnessStopEnded, false, false, clock.Now()) {
 		t.Fatal("entry settlement froze an active run")
 	}
 
 	clock.Advance(time.Minute)
 	activity.setRunning(child, false)
-	if !activity.endProgress(entry, true, plan, "", clock.Now()) {
+	if !activity.endProgress(entry, true, plan, "", false, false, clock.Now()) {
 		t.Fatal("last helper did not end the entry run")
 	}
-	serial := activity.observePlan(entry, true, update, clock.Now())
+	serial := activity.observePlan(entry, true, update, clock.Now(), false)
 	if serial != first+1 {
 		t.Fatalf("terminal publication serial %d, report %d", serial, first)
 	}
 	recent = 0
 	clock.Advance(24 * time.Hour)
-	progress := activity.progress(entry, true, plan, clock.Now())
+	progress, _ := activity.progress(entry, true, plan, clock.Now())
 	if progress.Ended == nil || *progress.Ended != AgentWorkOutcomeEnded || progress.Open != 1 ||
 		progress.Done24h == nil || *progress.Done24h != 2 || progress.TimeLeftS != nil {
 		t.Fatalf("terminal progress changed after the daily window: %+v", progress)
 	}
 	activity.openProgress(entry)
-	if opened := activity.progress(entry, true, plan, clock.Now()); opened.Ended != nil || *opened.Done24h != 0 {
+	if opened, _ := activity.progress(entry, true, plan, clock.Now()); opened.Ended != nil || *opened.Done24h != 0 {
 		t.Fatalf("next prompt did not reopen the live projection: %+v", opened)
 	}
 }
@@ -347,8 +347,8 @@ func TestAgentWorkProgressStaleReportCannotTakeTheLatestPublication(t *testing.T
 	agentId := NewId()
 	old := &HarnessWorkUpdate{Revision: 1, Work: &agentWorkSnapshot{Goal: "Old", GoalRevision: 1, Revision: 1}}
 	current := &HarnessWorkUpdate{Revision: 2, Work: &agentWorkSnapshot{Goal: "Current", GoalRevision: 2, Revision: 2}}
-	currentSerial := measured.observePlan(agentId, true, current, clock.Now())
-	staleSerial := measured.observePlan(agentId, true, old, clock.Now())
+	currentSerial := measured.observePlan(agentId, true, current, clock.Now(), false)
+	staleSerial := measured.observePlan(agentId, true, old, clock.Now(), false)
 	var delivered *HarnessWorkUpdate
 	emit := func(update *HarnessWorkUpdate) { delivered = update }
 	events.offer(old, staleSerial, true, clock, time.Second, emit)
@@ -456,7 +456,7 @@ func TestHarnessMeasuredProgressSurvivesCloseInDelayedEncryptedStatus(t *testing
 		t.Fatalf("the closed agent retained its activity state: %+v", member)
 	}
 	earlier := &agentWorkSnapshot{Goal: "Earlier plan", Revision: 0}
-	if progress := agent.workProgress(earlier, world.clock.Now()); progress.Ended != nil || progress.Goal != earlier.Goal {
+	if progress, _ := agent.workProgress(earlier, world.clock.Now()); progress.Ended != nil || progress.Goal != earlier.Goal {
 		t.Fatalf("a stale delivery took the closed plan's progress: %+v", progress)
 	}
 
@@ -465,5 +465,251 @@ func TestHarnessMeasuredProgressSurvivesCloseInDelayedEncryptedStatus(t *testing
 	if terminal.Revision != 1 || terminal.Progress.Ended == nil || *terminal.Progress.Ended != AgentWorkOutcomeEnded ||
 		terminal.Progress.Open != 1 || terminal.Progress.TimeLeftS != nil {
 		t.Fatalf("delayed final status lost its frozen progress: %+v", terminal.Progress)
+	}
+}
+
+func TestAgentWorkProgressTerminalSingleStepKeepsItsState(t *testing.T) {
+	for _, state := range []AgentWorkState{AgentWorkDone, AgentWorkFailed, AgentWorkSkipped} {
+		for _, details := range []agentWorkStepView{
+			{Count: &AgentWorkCount{Done: 1, Total: 10, Unit: "entries"}},
+			{Items: &agentWorkItemSummary{Known: 1, Total: 10, Counts: agentWorkCounts{Done: 1}}},
+		} {
+			details.Id, details.State = "batch", state
+			plan := &agentWorkSnapshot{Goal: "Batch", Steps: []agentWorkStepView{details}}
+			plan.Counts.add(state, 1)
+			progress := agentWorkProgressOf(plan, 0)
+			if progress.Kind != AgentWorkProgressSteps || progress.Total != 1 || progress.Open != 0 ||
+				progress.Fraction == nil || *progress.Fraction != 1 || progress.Done != int64(plan.Counts.Done) ||
+				progress.Failed != int64(plan.Counts.Failed) || progress.Skipped != int64(plan.Counts.Skipped) {
+				t.Errorf("terminal %s with details %+v: %+v", state, details, progress)
+			}
+			batch := plan.Steps[0].batch()
+			if batch.done != 1 || batch.total != 10 {
+				t.Errorf("terminal %s changed reported batch: %+v", state, batch)
+			}
+		}
+	}
+}
+
+func TestHarnessMeasuredProgressLateViewAndSameRevisionContinuation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+		`{"goal":"Review the list","steps":[{"id":"list","title":"Read entries","state":"todo"}]}`}),
+		harnessTextCall("The step remains open."))
+	if err := agent.Prompt(ctx, "Begin the check.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	continued := make(chan *HarnessWorkUpdate, 4)
+	initial, stop, err := world.harness.SubscribeWork(agent.Id(), agent.Run().Id(), func(event *HarnessEvent) {
+		continued <- event.WorkUpdate()
+	})
+	if err != nil || initial == nil || initial.ProgressRevision == 0 || initial.Work == nil || initial.Work.Progress == nil ||
+		initial.Work.Progress.Ended == nil || *initial.Work.Progress.Ended != AgentWorkOutcomeEnded {
+		t.Fatalf("late local subscription had no settled progress: %+v, %v", initial, err)
+	}
+	t.Cleanup(stop)
+
+	reply := harnessTextCall("Continuing from the same plan.")
+	reply.release = make(chan struct{})
+	release := sync.OnceFunc(func() { close(reply.release) })
+	t.Cleanup(release)
+	world.router.script(reply)
+	if err := agent.Prompt(ctx, "Continue the check.", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case update := <-continued:
+		if update == nil || update.Revision != initial.Revision || update.ProgressRevision <= initial.ProgressRevision ||
+			update.Work == nil || update.Work.Progress == nil || update.Work.Progress.Ended != nil || update.Work.Progress.Open != 1 {
+			t.Fatalf("the continued prompt did not reopen the same plan: %+v", update)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	release()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHarnessMeasuredProgressReopenTimesOnlyNewBatchUnits(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	openRuns := newHarnessTestOpenRuns()
+	tools := map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
+	entry := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	world.router.script(harnessToolsCall([3]string{"old", AgentToolWorkPlan,
+		`{"goal":"Check records","steps":[{"id":"batch","title":"Check records","state":"doing","count":{"done":90,"total":100,"unit":"records"}}]}`}),
+		harnessTextCall("The previous report has 90 records."))
+	if err := entry.Prompt(ctx, "Report the old batch.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := entry.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	modelStarts := make(chan struct{}, 8)
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
+		RunReader: &harnessTestRunReader{journal: world.journal}, WorkspaceParent: t.TempDir(),
+		Observer: func(_ Id, event *HarnessEvent) {
+			if event.Type == HarnessEventMessageStart && event.Message() != nil && event.Message().Role() == HarnessPiRoleAssistant {
+				modelStarts <- struct{}{}
+			}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	reopened, err := restarted.Reopen(ctx)
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d agents: %v", len(reopened), err)
+	}
+	agent := reopened[0]
+	view := func() *AgentWorkProgress {
+		t.Helper()
+		update, err := restarted.WorkState(agent.Id(), agent.Run().Id())
+		if err != nil || update == nil || update.Work == nil || update.Work.Progress == nil {
+			t.Fatalf("numeric work state: %+v, %v", update, err)
+		}
+		return update.Work.Progress
+	}
+	if old := view(); old.Done != 90 || old.Total != 100 || old.TimeLeftS != nil {
+		t.Fatalf("replayed counts became timed work: %+v", old)
+	}
+	waitStart := func() {
+		t.Helper()
+		select {
+		case <-modelStarts:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	report := func(id string, arguments string, worked time.Duration) AgentWorkProgress {
+		t.Helper()
+		calls := harnessToolsCall([3]string{id, AgentToolWorkPlan, arguments})
+		reply := harnessTextCall("Updated the batch.")
+		calls.release, reply.release = make(chan struct{}), make(chan struct{})
+		releaseCalls := sync.OnceFunc(func() { close(calls.release) })
+		releaseReply := sync.OnceFunc(func() { close(reply.release) })
+		t.Cleanup(releaseCalls)
+		t.Cleanup(releaseReply)
+		world.router.script(calls, reply)
+		if err := agent.Prompt(ctx, "Continue the recovered batch.", nil); err != nil {
+			t.Fatal(err)
+		}
+		waitStart()
+		world.clock.Advance(worked)
+		releaseCalls()
+		waitStart()
+		result := *view()
+		releaseReply()
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := report("one", `{"goal":"Check records","steps":[{"id":"batch","title":"Check records","state":"doing","count":{"done":91,"total":100,"unit":"records"}}]}`, time.Minute)
+	if first.Done != 91 || first.TimeLeftS != nil {
+		t.Fatalf("a single measured completion produced a guess: %+v", first)
+	}
+	next := report("more", `{"goal":"Check records","steps":[{"id":"batch","title":"Check records","state":"doing","count":{"done":102,"total":120,"unit":"records"}}]}`, 2*time.Minute)
+	if next.Done != 102 || next.Open != 18 || next.TimeLeftS == nil || *next.TimeLeftS != 300 {
+		t.Fatalf("the guess reused unmeasured batch work: %+v", next)
+	}
+}
+
+func TestHarnessMeasuredProgressClosesPausedEntry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	foreground := &harnessTestForeground{foreground: true}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
+		&HarnessArgs{Foreground: foreground})
+	entry := world.agent(t, &HarnessAgentSpec{Name: "entry"}).(*harnessAgent)
+	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+		`{"goal":"Check the list","steps":[{"id":"inspect","title":"Inspect the list","state":"doing"}]}`}),
+		harnessTextCall("The list is still open."))
+	if err := entry.Prompt(ctx, "Start the plan.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := entry.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	foreground.set(false)
+	if err := entry.Prompt(ctx, "Continue the plan.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := entry.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	active, err := world.harness.WorkState(entry.id, entry.run.Id())
+	if err != nil || active == nil || active.Work == nil || active.Work.Progress == nil || active.Work.Progress.Ended != nil {
+		t.Fatalf("paused entry already settled: %+v, %v", active, err)
+	}
+	entry.Close()
+	if ended, _ := entry.workProgress(active.Work, world.clock.Now()); ended.Ended == nil ||
+		*ended.Ended != AgentWorkOutcomeStopped || ended.Open != 1 {
+		t.Fatalf("permanent close did not stop the paused entry: %+v", ended)
+	}
+}
+
+func TestHarnessMeasuredProgressFreezesBothHarnessCloseOrders(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	for _, entryFirst := range []bool{true, false} {
+		foreground := &harnessTestForeground{}
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
+			&HarnessArgs{Foreground: foreground})
+		entry := world.agent(t, &HarnessAgentSpec{Name: "entry"}).(*harnessAgent)
+		helper, err := world.harness.Launch(ctx, entry.id, &HarnessLaunchSpec{
+			Name: "helper", Model: harnessTestModel, Instructions: "Check entries.",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := helper.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		foreground.set(true)
+		world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+			`{"goal":"Check entries","steps":[{"id":"entries","title":"Read entries","state":"todo"}]}`}),
+			harnessTextCall("The helper is still waiting."))
+		if err := entry.Prompt(ctx, "Set the plan.", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := entry.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		active, err := world.harness.WorkState(entry.id, entry.run.Id())
+		if err != nil || active == nil || active.Work == nil || active.Work.Progress == nil || active.Work.Progress.Ended != nil {
+			t.Fatalf("entry settled before the helper's work: %+v, %v", active, err)
+		}
+
+		// Shutdown has marked the Harness closed when it removes its support
+		// listener, so this callback chooses the first agent the shutdown closes.
+		world.harness.supportLock.Lock()
+		world.harness.supportUnlisten = func() {
+			if entryFirst {
+				entry.Close()
+			} else {
+				helper.Close()
+			}
+		}
+		world.harness.supportLock.Unlock()
+		world.harness.Close()
+		ended, _ := entry.workProgress(active.Work, world.clock.Now())
+		if ended.Ended == nil || *ended.Ended != AgentWorkOutcomeStopped || ended.Open != 1 {
+			t.Errorf("entry closed first %v: %+v", entryFirst, ended)
+		}
 	}
 }
