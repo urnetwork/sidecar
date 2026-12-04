@@ -412,7 +412,7 @@ func TestTlsEdgeServiceServeAnswersInternalErrorBehindAClosedGate(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn.SetDeadline(time.Now().Add(30 * time.Second))
+		conn.SetDeadline(time.Now().Add(sidecartest.Scaled(30 * time.Second)))
 		if _, err := conn.Write(testEdgeHello("blog.a1b2c3d4e5."+testServiceRoot, []string{"h2"}, 0)); err != nil {
 			t.Fatal(err)
 		}
