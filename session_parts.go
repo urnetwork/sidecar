@@ -50,17 +50,25 @@ func sessionStringSha256(s string) [sha256.Size]byte {
 	return [sha256.Size]byte(digest.Sum(nil))
 }
 
-// One string of an item, by its pointer.
-type sessionItemString struct {
-	pointer string
-	value   string
+// A string or structured work object that can stand by a reference in the item.
+type sessionPartCandidate struct {
+	pointer   string
+	text      string
+	arguments []byte
+	savings   int
 }
 
-// Every string of value with its pointer, objects' members in key order, so a cut is the same every time.
-func sessionItemStrings(value any, pointer string, strings *[]*sessionItemString) {
+// Collect in member order so equal savings have stable ties. A structured
+// argument candidate replaces the whole object, including its strings.
+func sessionItemStrings(value any, pointer string, skip map[string]bool, candidates *[]sessionPartCandidate) {
+	if skip[pointer] {
+		return
+	}
 	switch typed := value.(type) {
 	case string:
-		*strings = append(*strings, &sessionItemString{pointer: pointer, value: typed})
+		if len(pointer)+sha256.Size*2+32 < len(typed) && utf8.ValidString(typed) {
+			*candidates = append(*candidates, sessionPartCandidate{pointer: pointer, text: typed})
+		}
 	case map[string]any:
 		keys := make([]string, 0, len(typed))
 		for key := range typed {
@@ -68,27 +76,42 @@ func sessionItemStrings(value any, pointer string, strings *[]*sessionItemString
 		}
 		slices.Sort(keys)
 		for _, key := range keys {
-			sessionItemStrings(typed[key], pointer+"/"+SessionPointerEscape(key), strings)
+			sessionItemStrings(typed[key], pointer+"/"+SessionPointerEscape(key), skip, candidates)
 		}
 	case []any:
 		for index, element := range typed {
-			sessionItemStrings(element, fmt.Sprintf("%s/%d", pointer, index), strings)
+			sessionItemStrings(element, fmt.Sprintf("%s/%d", pointer, index), skip, candidates)
 		}
 	}
 }
 
-// A canonical work argument object and the number of item bytes its reference saves.
-type sessionWorkPartCandidate struct {
-	part    *protocol.SessionPart
-	ref     *SessionPartRef
-	content []byte
-	savings int
+// The RFC 8785 string length, without building a second copy of a large string.
+func sessionCanonicalStringByteCount(value string) int {
+	count := len(value) + 2
+	for i := 0; i < len(value); i++ {
+		switch b := value[i]; b {
+		case '"', '\\', '\b', '\t', '\n', '\f', '\r':
+			count++
+		default:
+			if b < 0x20 {
+				count += len(`\u0000`) - 1
+			}
+		}
+	}
+	return count
 }
 
-// Ranks work objects by their reduction in the item, with stable pointer order
-// for ties. Tiny early calls cannot exhaust the part limit ahead of a large one.
-func sessionWorkPartCandidates(value any, pointers []string) ([]sessionWorkPartCandidate, error) {
-	candidates := make([]sessionWorkPartCandidate, 0, len(pointers))
+// The item's byte change when a value is replaced by its reference. The
+// actual digest will use the same number of hex characters.
+func sessionPartSavings(pointer string, size int, encodedSize int) (int, error) {
+	var digest [sha256.Size]byte
+	ref, err := sessionPartRefText(&protocol.SessionPart{Pointer: pointer, Sha256: digest[:], Size: uint64(size)})
+	return encodedSize - len(ref), err
+}
+
+// Each work object that can be held as a bounded part and saves room in the item.
+func sessionWorkPartCandidates(value any, pointers []string) ([]sessionPartCandidate, error) {
+	candidates := make([]sessionPartCandidate, 0, len(pointers))
 	maxSize := DefaultRecordBodySettings().BlobByteCount
 	for _, pointer := range pointers {
 		arguments, err := SessionPointerGet(value, pointer)
@@ -102,24 +125,20 @@ func sessionWorkPartCandidates(value any, pointers []string) ([]sessionWorkPartC
 		if maxSize < len(content) {
 			continue
 		}
-		digest := sha256.Sum256(content)
-		part := &protocol.SessionPart{Pointer: pointer, Sha256: digest[:], Size: uint64(len(content)), MediaType: sessionWorkPartMediaType}
-		ref := SessionPartRefOf(part)
-		refJson, err := sessionPartRefText(part)
+		savings, err := sessionPartSavings(pointer, len(content), len(content))
 		if err != nil {
 			return nil, err
 		}
-		if savings := len(content) - len(refJson); 0 < savings {
-			candidates = append(candidates, sessionWorkPartCandidate{part: part, ref: ref, content: content, savings: savings})
+		if 0 < savings {
+			candidates = append(candidates, sessionPartCandidate{pointer: pointer, arguments: content, savings: savings})
 		}
 	}
-	slices.SortStableFunc(candidates, func(a, b sessionWorkPartCandidate) int { return b.savings - a.savings })
 	return candidates, nil
 }
 
-// Cuts native work arguments and then the largest strings until the item fits
-// SessionItemByteCount. keepWhole says whether a part may be kept within the
-// run-hour budget. An item that cannot fit within SessionPartCount is refused.
+// Retains the existing string-part choices whenever they can fit the item.
+// Otherwise work objects and ordinary strings compete by bytes saved under
+// the same part cap. keepWhole applies the run-hour budget to the chosen parts.
 func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(size uint64) bool, workPointers ...string) ([]byte, []*sessionPartCut, error) {
 	item, err := sessionCanonical(value)
 	if err != nil {
@@ -128,59 +147,38 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 	if len(item) <= settings.SessionItemByteCount {
 		return item, nil, nil
 	}
-	work, err := sessionWorkPartCandidates(value, workPointers)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+	var candidates []sessionPartCandidate
+	sessionItemStrings(value, "", nil, &candidates)
+	slices.SortStableFunc(candidates, func(a, b sessionPartCandidate) int { return len(b.text) - len(a.text) })
+	if 0 < len(workPointers) {
+		remaining := len(item)
+		for i, candidate := range candidates {
+			if settings.SessionPartCount <= i || remaining <= settings.SessionItemByteCount {
+				break
+			}
+			savings, err := sessionPartSavings(candidate.pointer, len(candidate.text), sessionCanonicalStringByteCount(candidate.text))
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+			}
+			remaining -= savings
+		}
+		if settings.SessionItemByteCount < remaining {
+			if candidates, err = sessionMixedPartCandidates(value, workPointers); err != nil {
+				return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+			}
+		}
 	}
 	cuts := []*sessionPartCut{}
-	for _, candidate := range work {
-		if settings.SessionPartCount <= len(cuts) {
-			break
-		}
-		part := candidate.part
-		cut := &sessionPartCut{part: part}
-		if part.GetSize() <= settings.SessionPartWholeByteCount && keepWhole(part.GetSize()) {
-			cut.content = bytes.NewReader(candidate.content)
-		} else {
-			part.Omitted = true
-		}
-		if err := SessionPointerSet(value, part.GetPointer(), candidate.ref); err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
-		}
-		cuts = append(cuts, cut)
-		if item, err = sessionCanonical(value); err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
-		}
-		if len(item) <= settings.SessionItemByteCount {
-			return item, cuts, nil
-		}
-	}
-	candidates := []*sessionItemString{}
-	sessionItemStrings(value, "", &candidates)
-	// the largest first; a string no larger than its reference saves nothing
-	slices.SortStableFunc(candidates, func(a *sessionItemString, b *sessionItemString) int { return len(b.value) - len(a.value) })
 	for _, candidate := range candidates {
-		if len(item) <= settings.SessionItemByteCount {
+		if len(item) <= settings.SessionItemByteCount || settings.SessionPartCount <= len(cuts) {
 			break
 		}
-		if settings.SessionPartCount <= len(cuts) {
-			break
-		}
-		digest := sessionStringSha256(candidate.value)
-		part := &protocol.SessionPart{Pointer: candidate.pointer, Sha256: digest[:], Size: uint64(len(candidate.value)), MediaType: sessionPartMediaType}
-		ref := SessionPartRefOf(part)
-		if len(candidate.value) <= len(ref.Pointer)+len(ref.Sha256)+32 || !utf8.ValidString(candidate.value) {
-			continue
-		}
-		if err := SessionPointerSet(value, candidate.pointer, ref); err != nil {
+		cut := candidate.cut()
+		if err := SessionPointerSet(value, candidate.pointer, SessionPartRefOf(cut.part)); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
-		cut := &sessionPartCut{part: part}
-		if part.GetSize() <= settings.SessionPartWholeByteCount && keepWhole(part.GetSize()) {
-			// a view of the string, which the caller's item holds: no copy of a part is ever made
-			cut.content = strings.NewReader(candidate.value)
-		} else {
-			part.Omitted = true
+		if settings.SessionPartWholeByteCount < cut.part.GetSize() || !keepWhole(cut.part.GetSize()) {
+			cut.part.Omitted, cut.content = true, nil
 		}
 		cuts = append(cuts, cut)
 		if item, err = sessionCanonical(value); err != nil {
@@ -191,6 +189,53 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 		return nil, nil, fmt.Errorf("%w: an item of %d bytes past its cap in %d parts", ErrSessionNodeRefused, len(item), len(cuts))
 	}
 	return item, cuts, nil
+}
+
+// Only disjoint values enter the mixed ranking. A work object's overall
+// reduction includes the strings underneath it.
+func sessionMixedPartCandidates(value any, workPointers []string) ([]sessionPartCandidate, error) {
+	candidates, err := sessionWorkPartCandidates(value, workPointers)
+	if err != nil {
+		return nil, err
+	}
+	skip := make(map[string]bool, len(candidates))
+	for _, candidate := range candidates {
+		skip[candidate.pointer] = true
+	}
+	var ordinary []sessionPartCandidate
+	sessionItemStrings(value, "", skip, &ordinary)
+	for _, candidate := range ordinary {
+		saving, err := sessionPartSavings(candidate.pointer, len(candidate.text), sessionCanonicalStringByteCount(candidate.text))
+		if err != nil {
+			return nil, err
+		}
+		if 0 < saving {
+			candidate.savings = saving
+			candidates = append(candidates, candidate)
+		}
+	}
+	slices.SortStableFunc(candidates, func(a, b sessionPartCandidate) int { return b.savings - a.savings })
+	return candidates, nil
+}
+
+// Text parts retain a view of the original string. Structured parts keep the
+// bounded canonical object prepared during selection.
+func (self sessionPartCandidate) cut() *sessionPartCut {
+	var digest [sha256.Size]byte
+	var source BlobSource
+	mediaType := sessionPartMediaType
+	if self.arguments != nil {
+		digest = sha256.Sum256(self.arguments)
+		source = bytes.NewReader(self.arguments)
+		mediaType = sessionWorkPartMediaType
+	} else {
+		digest = sessionStringSha256(self.text)
+		source = strings.NewReader(self.text)
+	}
+	return &sessionPartCut{
+		part:    &protocol.SessionPart{Pointer: self.pointer, Sha256: digest[:], Size: uint64(source.Size()), MediaType: mediaType},
+		content: source,
+	}
 }
 
 // A part's bytes in pieces of at most pieceByteCount, in order, each a view of content, so nothing is copied (owner
