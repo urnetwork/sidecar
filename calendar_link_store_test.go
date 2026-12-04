@@ -57,6 +57,7 @@ func (self *testCalendarLinkRepos) versionlessAdmitted() bool {
 type testCalendarLinkReadRepos struct {
 	calendarLinkRepos
 	members   []Id
+	readErr   error
 	afterRead func()
 }
 
@@ -70,7 +71,23 @@ func (self *testCalendarLinkReadRepos) readFile(ctx context.Context, repoId Id, 
 	if self.afterRead != nil {
 		self.afterRead()
 	}
+	if self.readErr != nil {
+		return nil, self.readErr
+	}
 	return file, err
+}
+
+// A device whose verified admission lookup can fail before the link store enumerates any repos.
+type testCalendarLinkReadHost struct {
+	deviceSealHost
+	admissionErr error
+}
+
+func (self *testCalendarLinkReadHost) self() (*deviceSealSelf, error) {
+	if self.admissionErr != nil {
+		return nil, self.admissionErr
+	}
+	return self.deviceSealHost.self()
 }
 
 // A logger that keeps every line, for the scan of what a store logged. Safe for concurrent use.
@@ -201,8 +218,9 @@ func testCalendarLinkIcsArgs(label string, address string) *CalendarLinkSaveArgs
 	}
 }
 
-// A member-bound list uses its admitted member for enumeration and withholds the result after consent changes.
-func TestCalendarLinkStoreForMemberUsesAdmission(t *testing.T) {
+// A member-bound list uses its admitted member for enumeration, refuses an unproven admission, and preserves an I/O
+// error only while the read's authority still holds.
+func TestCalendarLinksForMemberUsesAdmission(t *testing.T) {
 	ctx := t.Context()
 	world := newTestDeviceSealWorld(t)
 	member, other := NewId(), NewId()
@@ -214,27 +232,48 @@ func TestCalendarLinkStoreForMemberUsesAdmission(t *testing.T) {
 	}
 	repos := &testCalendarLinkReadRepos{calendarLinkRepos: viewer.repos}
 	viewer.store.repos = repos
-	if entries, err := viewer.store.listForMember(ctx, other, viewer.id); entries != nil || !errors.Is(err, ErrCalendarLinkRefused) {
-		t.Fatalf("a different member's read returned %d entries and %v", len(entries), err)
-	}
-	if entries, err := viewer.store.listForMember(ctx, member, owner.id); entries != nil || !errors.Is(err, ErrCalendarLinkRefused) {
-		t.Fatalf("a different device's read returned %d entries and %v", len(entries), err)
+	host := &testCalendarLinkReadHost{deviceSealHost: viewer.store.sealer.host}
+	viewer.store.sealer.host = host
+	core, _ := newTestCalendarLinkReadCore(t, viewer)
+	if views, err := core.CalendarLinksForMember(ctx, other); views != nil || !errors.Is(err, ErrCalendarLinkRefused) {
+		t.Fatalf("a different member's read returned %d views and %v", len(views), err)
 	}
 	if len(repos.members) != 0 {
-		t.Fatal("an admission mismatch enumerated repos")
+		t.Fatal("a mismatched member enumerated repos")
 	}
-	if entries, err := viewer.store.listForMember(ctx, member, viewer.id); err != nil || len(entries) != 1 || entries[0].RepoId != link.RepoId {
-		t.Fatalf("a matching read-only device returned %d entries and %v", len(entries), err)
+	if views, err := core.CalendarLinksForMember(ctx, member); err != nil || len(views) != 1 || views[0].RepoId != link.RepoId {
+		t.Fatalf("a matching read-only device returned %d views and %v", len(views), err)
+	}
+	for _, missing := range []string{"no verified authorization state", "the admission is absent"} {
+		host.admissionErr = errors.New(missing)
+		if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, ErrCalendarLinkRefused) {
+			t.Fatalf("an unproven read returned %d views and %v", len(views), err)
+		}
+	}
+	host.admissionErr = nil
+	if len(repos.members) != 1 {
+		t.Fatal("a refresh without verified authority enumerated repos")
+	}
+	storageErr := errors.New("a temporary calendar read failure")
+	repos.readErr = storageErr
+	if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, storageErr) {
+		t.Fatalf("a storage failure with current authority returned %d views and %v", len(views), err)
 	}
 	repos.afterRead = func() {
 		world.stateLock.Lock()
 		defer world.stateLock.Unlock()
 		world.consentIds[member] = []Id{owner.id}
 	}
-	if entries, err := viewer.store.listForMember(ctx, member, viewer.id); entries != nil || !errors.Is(err, ErrCalendarLinkRefused) {
-		t.Fatalf("a read whose consent ended returned %d entries and %v", len(entries), err)
+	for _, scanErr := range []error{nil, storageErr} {
+		world.stateLock.Lock()
+		world.consentIds[member] = []Id{owner.id, viewer.id}
+		world.stateLock.Unlock()
+		repos.readErr = scanErr
+		if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, ErrCalendarLinkRefused) {
+			t.Fatalf("a read whose consent ended returned %d views and %v with storage failure %v", len(views), err, scanErr)
+		}
 	}
-	if !slices.Equal(repos.members, []Id{member, member}) {
+	if !slices.Equal(repos.members, []Id{member, member, member, member}) {
 		t.Fatal("a scan did not use the admitted member")
 	}
 }

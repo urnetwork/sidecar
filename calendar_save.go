@@ -679,20 +679,21 @@ func (self *Sidecar) CalendarLinksForMember(ctx context.Context, expectedMemberI
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	generation := self.calendarLinkReadGeneration()
-	if generation == nil {
-		return nil, ErrCalendarLinkRefused
-	}
 	store, err := self.CalendarLinkStore()
 	if err != nil {
-		return nil, err
+		return nil, ErrCalendarLinkRefused
 	}
-	entries, err := store.listForMember(ctx, expectedMemberId, generation.identity.SidecarId)
+	scope := self.calendarLinkReadScope(store, expectedMemberId)
+	if scope.generation == nil {
+		return nil, ErrCalendarLinkRefused
+	}
+	entries, err := store.list(ctx, scope.memberId)
 	var views []*CalendarLinkView
 	if err == nil {
 		views = calendarLinkViews(entries)
 	}
-	if self.calendarLinkReadGeneration() != generation {
+	// Even a storage failure must prove that the caller still owns the list before it can keep its previous rows.
+	if self.calendarLinkReadScope(store, expectedMemberId) != scope {
 		return nil, ErrCalendarLinkRefused
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -701,42 +702,52 @@ func (self *Sidecar) CalendarLinksForMember(ctx context.Context, expectedMemberI
 	return views, err
 }
 
-// Checks the running identity against the local keychain and committed network record. A pairing or logout in
-// progress refuses the read without waiting. No lock from this check is held during the link scan.
-func (self *Sidecar) calendarLinkReadGeneration() *sidecarGeneration {
+// The generation and verified admission member that own a link read. A zero scope is a refusal.
+type calendarLinkReadScope struct {
+	generation *sidecarGeneration
+	memberId   Id
+}
+
+// Checks the running identity against the keychain and committed network record, then reads its verified admission
+// and consent. A pairing or logout in progress refuses without waiting. The scan holds none of these locks.
+func (self *Sidecar) calendarLinkReadScope(store *CalendarLinkStore, expectedMemberId Id) calendarLinkReadScope {
 	if self.instance == nil || !self.enrollLock.TryLock() {
-		return nil
+		return calendarLinkReadScope{}
 	}
 	defer self.enrollLock.Unlock()
 	state, changed := self.instance.State()
 	if state != SidecarInstanceOpen {
-		return nil
+		return calendarLinkReadScope{}
 	}
 	generation := self.runningGeneration()
 	if generation == nil || generation.identity == nil {
-		return nil
+		return calendarLinkReadScope{}
 	}
 	identity := generation.identity
 	row, known := self.networkRecordOf(identity.NetworkId)
 	if !known || row.ReplaceRequired || row.SidecarId != identity.SidecarId || row.ClientId != identity.ClientId ||
 		(row.Generation != 0 && row.Generation != generation.generation) || self.BoundGeneration() != generation.generation {
-		return nil
+		return calendarLinkReadScope{}
+	}
+	me, memberId, err := store.member(false)
+	if err != nil || memberId != expectedMemberId || me.SidecarId != identity.SidecarId {
+		return calendarLinkReadScope{}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed || self.generation != generation || generation.ctx.Err() != nil || generation.generation <= self.endedGeneration {
-		return nil
+		return calendarLinkReadScope{}
 	}
 	current := self.identity
 	if current == nil || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId ||
 		current.ClientId != identity.ClientId || current.Generation != generation.generation {
-		return nil
+		return calendarLinkReadScope{}
 	}
 	select {
 	case <-changed:
-		return nil
+		return calendarLinkReadScope{}
 	default:
-		return generation
+		return calendarLinkReadScope{generation: generation, memberId: memberId}
 	}
 }
 
