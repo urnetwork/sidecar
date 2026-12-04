@@ -734,8 +734,8 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 		}
 		journaled := &SessionJournaled{Key: key, NodeId: nodeId, ChainSha256: chain}
 		if node.recorded != nil && node.recorded.workEntry != nil {
-			// The live entry holds the work object. Hash the same archived
-			// reference a subsequent SessionRebuild reads for this call.
+			// The live entry holds its restored values. Hash the archived
+			// references a subsequent SessionRebuild reads for this call.
 			if nodeId != node.recorded.NodeId || chain != node.recorded.ChainSha256 {
 				return fmt.Errorf("%w: an archived work node disagrees with its index", ErrHarnessReopenUnread)
 			}
@@ -788,17 +788,18 @@ type harnessSidecarRunReader struct {
 
 var _ HarnessRunReader = (*harnessSidecarRunReader)(nil)
 
-// Carries the verified identity of an observed node, and its archive when
-// the original request hash uses a structured work argument reference.
-func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody) *sessionRecordedNode {
+// Carries the verified identity of an observed node. A Work call recorded
+// alongside large text needs its archived references on reopen as well.
+func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *HarnessPiEntry) *sessionRecordedNode {
 	node := &sessionRecordedNode{
 		NodeId: Id(body.GetNodeId()), ItemSha256: [sha256.Size]byte(body.GetItemSha256()),
 		ChainSha256: [sha256.Size]byte(body.GetChainSha256()),
 	}
-	if slices.ContainsFunc(held.GetParts(), func(part *protocol.SessionPart) bool {
-		return part.GetMediaType() == sessionWorkPartMediaType
-	}) {
-		node.workEntry = held
+	if 0 < len(held.GetParts()) {
+		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
+			slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return harnessWorkToolName(call.Name) }) {
+			node.workEntry = held
+		}
 	}
 	return node
 }
@@ -837,7 +838,7 @@ func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 		node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
 			Untrusted: untrusted || read.Untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
 		if read.Source == RecordSourceObserved && read.WriterSidecarId == record.writer.sidecarId {
-			node.recorded = harnessRecordedSessionNode(read.Body, held.Body)
+			node.recorded = harnessRecordedSessionNode(read.Body, held.Body, entry)
 		}
 		nodes = append(nodes, node)
 	}

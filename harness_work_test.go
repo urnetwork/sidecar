@@ -565,7 +565,7 @@ func (self *harnessWorkAppendFaults) Nodes(ctx context.Context, runId Id) ([]*Ha
 		if entry == nil {
 			return nil, ErrHarnessReopenUnread
 		}
-		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, recorded: harnessRecordedSessionNode(read.Body, held.Body)})
+		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, recorded: harnessRecordedSessionNode(read.Body, held.Body, entry)})
 	}
 	return nodes, ctx.Err()
 }
@@ -602,11 +602,19 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 		escaped := strings.NewReplacer("📦", `\ud83d\udce6`, "🛰", `\ud83d\udef0`).Replace(string(arguments))
 		return [3]string{callId, AgentToolWorkItems, escaped}
 	}
-	harnessWorkPrompt(t, world.harnessTestWorld, agent,
-		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Pack the list","steps":[{"id":"items","title":"Items","state":"doing"}]}`},
-		batch("at-limit", settings.ItemUpdateCount))
-	if count := len(world.router.made()); count != 2 {
-		t.Fatalf("the legal batch used %d model requests, want 2", count)
+	plan := harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Pack the list","steps":[{"id":"items","title":"Items","state":"doing"}]}`})
+	legacyText := strings.Repeat("The initial plan includes ordinary model text.\n", 420)
+	plan.events = append([]*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: legacyText}}, plan.events[1:]...)
+	world.router.script(plan, harnessTextCall("The list is ready for items."))
+	if err := agent.Prompt(t.Context(), "Plan the work.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	harnessWorkPrompt(t, world.harnessTestWorld, agent, batch("at-limit", settings.ItemUpdateCount))
+	if count := len(world.router.made()); count != 4 {
+		t.Fatalf("the mixed plan and legal batch used %d model requests, want 4", count)
 	}
 	assertWork := func(harness *Harness) {
 		t.Helper()
@@ -633,8 +641,8 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	}
 	assertWork(world.harness)
 	harnessWorkPrompt(t, world.harnessTestWorld, agent, batch("over-limit", settings.ItemUpdateCount+1))
-	if count := len(world.router.made()); count != 4 {
-		t.Fatalf("the refused batch brought model requests to %d, want 4", count)
+	if count := len(world.router.made()); count != 6 {
+		t.Fatalf("the refused batch brought model requests to %d, want 6", count)
 	}
 	assertWork(world.harness)
 
@@ -688,18 +696,18 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	if err != nil || rebuilt.Check != SessionCheckVerified || !bytes.Equal(rebuilt.RequestSha256[:], last.Body.GetContext().GetRequestSha256()) {
 		t.Fatalf("post-reopen request hash did not match the archive: %+v, %v", rebuilt, err)
 	}
-	workParts := 0
+	var hadWorkPart, hadLegacyText bool
 	for _, step := range rebuilt.Path {
-		if node, ok := archived.Node(step.NodeId); ok && node.Body.GetParts() != nil {
+		if node, ok := archived.Node(step.NodeId); ok {
 			for _, part := range node.Body.GetParts() {
-				if part.GetMediaType() == sessionWorkPartMediaType {
-					workParts++
-				}
+				hadWorkPart = hadWorkPart || part.GetMediaType() == sessionWorkPartMediaType
+				hadLegacyText = hadLegacyText || (part.GetMediaType() == sessionPartMediaType &&
+					bytes.Equal(node.PartBytes[part.GetPointer()], []byte(legacyText)))
 			}
 		}
 	}
-	if workParts == 0 {
-		t.Fatal("the rebuilt request did not use a recorded structured work argument")
+	if !hadWorkPart || !hadLegacyText {
+		t.Fatalf("the rebuilt request did not use both recorded representations: work %t, text %t", hadWorkPart, hadLegacyText)
 	}
 }
 
