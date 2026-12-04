@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -42,9 +43,18 @@ func networkScratchPath(path string) string {
 
 var errInvalidInstanceName = errors.New("instance name is not [a-z0-9][a-z0-9-]{0,31}")
 
+// The bounds on §5.9's instance names.
+type sidecarInstanceNameSettings struct {
+	MaxByteCount int
+}
+
+func defaultSidecarInstanceNameSettings() sidecarInstanceNameSettings {
+	return sidecarInstanceNameSettings{MaxByteCount: 32}
+}
+
 // Whether name fits §5.9's form, which also keeps a path out of a directory name.
 func isSidecarInstanceName(name string) bool {
-	if name == "" || 32 < len(name) || name[0] == '-' {
+	if name == "" || defaultSidecarInstanceNameSettings().MaxByteCount < len(name) || name[0] == '-' {
 		return false
 	}
 	for i := 0; i < len(name); i += 1 {
@@ -53,6 +63,15 @@ func isSidecarInstanceName(name string) bool {
 		}
 	}
 	return true
+}
+
+// The stable instance name for an app's network, using the same lowercase hex as its existing state directories.
+func SidecarInstanceForNetwork(networkId Id) string {
+	name := hex.EncodeToString(networkId[:])
+	if !isSidecarInstanceName(name) {
+		return ""
+	}
+	return name
 }
 
 // The instance a process runs as: flagValue if a host read --instance, else UR_INSTANCE, else

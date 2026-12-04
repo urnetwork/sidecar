@@ -43,6 +43,9 @@ var (
 	ErrSidecarPairSame = errors.New("this sidecar runs on that client already")
 )
 
+// The optional parent attribution from a control-mode pair request. Direct Pair callers have no attribution.
+type sidecarPairParentContextKey struct{}
+
 // Whether byJwt's claims carry both marks a pairing requires (§5.4, D-CORE-7; owner decision 291), each true as a JSON
 // boolean: strict_exp, which confines the token to §7.4's allowlist with no admin route, and admin_refused, which api
 // sets from the client's owner row at mint, so a daemon handed a token it did not mint reads the row's mark. Read
@@ -134,7 +137,9 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	if knownNetworkId != nil && *knownNetworkId != networkId {
 		return 0, fmt.Errorf("%w: the device is another network's than this sidecar's", ErrSidecarPairToken)
 	}
-	if bound, err := self.resumeBinding(ctx, knownNetworkId, false, bindingPair, &clientId); err != nil {
+	parentClientId, _ := ctx.Value(sidecarPairParentContextKey{}).(Id)
+	source := sidecarBindingSource{operation: bindingPair, parentClientId: parentClientId}
+	if bound, err := self.resumeBinding(ctx, knownNetworkId, false, source, &clientId); err != nil {
 		return 0, err
 	} else if bound != nil && bound.ClientId == clientId {
 		return bound.Generation, nil
@@ -208,7 +213,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		return abandon(err)
 	}
 	if previous != nil {
-		err := self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, bindingPair, false, nil)
+		err := self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, source, false, nil)
 		if err != nil {
 			return 0, err
 		}
@@ -251,6 +256,8 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		SidecarId:         sidecarId,
 		ConnectInstanceId: connectInstanceId,
 		Child:             true,
+		ParentClientId:    source.parentClientId,
+		Generation:        generation,
 	})
 	testHookBarrier("identity.pair.record.after", sidecarId.String())
 	if err != nil {

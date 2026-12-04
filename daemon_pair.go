@@ -3,9 +3,9 @@
 // Pairing over the daemon's sockets (§5.8's pair and Pairing rows, §5.9's socket row; owner decisions 4, 87;
 // CORE-M8-02).
 //
-//	method     pair: the app's own control call, no person act, its one param the child's jwt, which the app minted
-//	           under its device client and gives up here; its reply is the network and the generation bound, never a
-//	           token (I-7). A token Pair refuses on its claims alone, one naming no network or client or lacking the
+//	method     pair: the app's own control call, no person act. It gives up the child's jwt, which the app minted
+//	           under its device client, and can name that parent for the enrollment record. Its reply is the network
+//	           and the generation bound (I-7). A token Pair refuses on its claims alone, one naming no network or client or lacking the
 //	           strict_exp or the admin_refused claim (owner decision 291), reaches no host. A host picks the Sidecar
 //	           that takes the rest: the hosted one of the token's network, else its unenrolled one, as an enrollment
 //	           does (CORE-M6-01)
@@ -36,6 +36,8 @@ const DaemonMethodPair = "pair"
 type DaemonPairParams struct {
 	// The child's token, which the app minted and gives up: the daemon keeps it in the network's keychain.
 	ChildJwt string `json:"child_jwt"`
+	// An app's attribution of the mint, which carries no authority and is optional for older callers.
+	ParentClientId Id `json:"parent_client_id,omitzero"`
 }
 
 // pair's reply: no token.
@@ -74,6 +76,13 @@ func DaemonPairMethod(target DaemonPairTarget) *DaemonMethod {
 			if _, ok := DaemonPairNetwork(params.ChildJwt); !ok {
 				params.ChildJwt = ""
 				return nil, ErrSidecarPairToken
+			}
+			if params.ParentClientId != (Id{}) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl {
+					params.ChildJwt = ""
+					return nil, errors.New("pairing attribution requires a control session")
+				}
+				ctx = context.WithValue(ctx, sidecarPairParentContextKey{}, params.ParentClientId)
 			}
 			reply, err := target.PairChild(ctx, params.ChildJwt)
 			params.ChildJwt = ""
