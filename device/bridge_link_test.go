@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -227,7 +228,7 @@ type linkTestHeldClock struct {
 	holds []*linkTestHold
 }
 
-// One hold of an arm: held closes once run waits at it, and released lets it arm its timer.
+// One clock hold. The call signals held and waits for released. The at field selects a timer arm.
 type linkTestHold struct {
 	at       time.Time
 	held     chan struct{}
@@ -520,6 +521,88 @@ func TestBridgeLinkSignErrorFailsClosed(t *testing.T) {
 	if count := test.host.BuildCount(linkTestTarget(4).ClientId); count != 1 {
 		t.Fatalf("%d links built once the role signed", count)
 	}
+}
+
+// A fake clock that can hold its next reading while later reads proceed.
+type linkTestReadClock struct {
+	*sidecartest.FakeClock
+	holds chan *linkTestHold
+}
+
+// Waits if the test armed this reading.
+func (self *linkTestReadClock) Now() time.Time {
+	select {
+	case hold := <-self.holds:
+		close(hold.held)
+		<-hold.released
+	default:
+	}
+	return self.FakeClock.Now()
+}
+
+// A packet can queue a second build while the first failure is reading the clock. The queued build waits for the
+// failure's full retry interval even when run handles the packet's wake before the deadline is published.
+func TestBridgeLinkWaitsForRetryAfterAFailedBuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		downTimeout := 45 * time.Second
+		clock := &linkTestReadClock{
+			FakeClock: sidecartest.NewFakeClock(time.UnixMilli(linkTestTimeMs)),
+			holds:     make(chan *linkTestHold, 1),
+		}
+		signHold := &linkTestHold{held: make(chan struct{}), released: make(chan struct{})}
+		retryHold := &linkTestHold{held: make(chan struct{}), released: make(chan struct{})}
+		test := newClockSelectLinkTest(t, t.Context(), clock, downTimeout, func() {
+			close(signHold.held)
+			<-signHold.released
+		})
+		t.Cleanup(test.manager.Close)
+		t.Cleanup(signHold.release)
+		t.Cleanup(retryHold.release)
+
+		link := test.link(4)
+		test.manager.RouteForTest(link)
+		synctest.Wait()
+		select {
+		case <-signHold.held:
+		default:
+			t.Fatal("the first build did not reach its signer")
+		}
+
+		// The manager is waiting for a wake. The failed build makes the next clock read.
+		clock.holds <- retryHold
+		signHold.release()
+		synctest.Wait()
+		select {
+		case <-retryHold.held:
+		default:
+			t.Fatal("the failed build did not read the clock for its retry deadline")
+		}
+
+		if _, route := test.manager.RouteForTest(link); route != "wait" {
+			t.Fatalf("a packet routes %s while the failed build is setting its deadline", route)
+		}
+		synctest.Wait()
+		if builds := test.host.Builds(); len(builds) != 1 || builds[0].Err == nil {
+			t.Fatalf("builds before the retry deadline is published: %+v, want one failed build", builds)
+		}
+
+		retryHold.release()
+		synctest.Wait()
+		clock.Advance(downTimeout - time.Nanosecond)
+		synctest.Wait()
+		if _, route := test.manager.RouteForTest(link); route != "reject" {
+			t.Fatalf("a packet routes %s just before the retry deadline", route)
+		}
+		if builds := test.host.Builds(); len(builds) != 1 {
+			t.Fatalf("%d builds before the retry deadline, want 1", len(builds))
+		}
+
+		clock.Advance(time.Nanosecond)
+		synctest.Wait()
+		if builds := test.host.Builds(); len(builds) != 2 || builds[1].Link == nil {
+			t.Fatalf("builds at the retry deadline: %+v, want one failed build and one successful retry", builds)
+		}
+	})
 }
 
 // A link that carried nothing for 600 s closes, one that carried a packet since stays open until 600 s after it, and
