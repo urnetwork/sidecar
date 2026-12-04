@@ -131,6 +131,7 @@ func (self *harnessStoreOpenRuns) putWithLock(store SidecarStore, run *harnessOp
 	return true, writer.Close()
 }
 
+// Reserves a reminder in the sealed registry and returns the count to honor on commit errors.
 func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (int, error) {
 	store, err := self.store()
 	if err != nil {
@@ -166,6 +167,7 @@ func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (in
 	return count, err
 }
 
+// Reads and authenticates the complete sealed record before decoding it.
 func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {
 	reader, err := store.Open(name)
 	if err != nil {
