@@ -39,3 +39,10 @@ type QuotaLimits struct {
 	// never dark. Absent reads false, so an older api's answer refuses nothing locally.
 	Enforced bool `json:"enforced"`
 }
+
+// A local store's refusals' limit_key, as api_quota.go declares them on every other leg: the holder's cap and its
+// disk's reserve (§11.13.1's refusal row; QD-1534).
+const (
+	QuotaLimitKeyStoreCap  = "store_cap"
+	QuotaLimitKeyStoreDisk = "store_disk"
+)

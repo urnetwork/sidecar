@@ -227,6 +227,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				SessionCursorCount:     16,
 				DaemonSearchCount:      4,
 				PageCpu:                2 * time.Second,
+				RecordSyncWaitTimeout:  2 * time.Second,
 				PageCandidateCount:     1000,
 				TooBroadCandidateCount: 20000,
 				PageByteCount:          64 * 1024,

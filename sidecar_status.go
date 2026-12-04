@@ -3,6 +3,9 @@
 // network's §6.4 state, HeadStopState, which the transport builds (PROTO-M2-03) and installs here; with none
 // installed, Status shows no witness and no pin.
 //
+// The same installed state also says when to stop sealing: the member replica's key client asks it before it seals, and
+// its config follower hands it a fork (member_replica.go). A host that installs none is stopped by neither.
+//
 // On every leg: root Id, no connect type.
 
 package sidecar
@@ -55,5 +58,37 @@ func (self *Sidecar) fillHeadCheckStatus(status *SidecarStatus) {
 	status.WitnessedAt = headCheck.WitnessedAt()
 	for _, pin := range headCheck.Unverified() {
 		status.Unverified = append(status.Unverified, bytes.Clone(pin))
+	}
+}
+
+// What the member replica asks of the installed §6.4 state, beside what Status reads. HeadStopState implements it. Safe
+// for concurrent use.
+type sidecarHeadCheckStops interface {
+	SealAllowed(groupId Id) error
+	ReportFork(fork HeadFork)
+}
+
+// The installed §6.4 state's stops, nil where none is installed.
+func (self *Sidecar) headCheckStops() sidecarHeadCheckStops {
+	self.headCheckStatuses.stateLock.Lock()
+	defer self.headCheckStatuses.stateLock.Unlock()
+	stops, _ := self.headCheckStatuses.status.(sidecarHeadCheckStops)
+	return stops
+}
+
+// Whether new content may be sealed in a group now, as the installed §6.4 state says: nil where none is installed, as
+// on a host that runs no HeadCheck.
+func (self *Sidecar) headSealAllowed(groupId Id) error {
+	if stops := self.headCheckStops(); stops != nil {
+		return stops.SealAllowed(groupId)
+	}
+	return nil
+}
+
+// Hands a fork found outside HeadCheck to the installed §6.4 state, which stops sealing in what it is in. Nothing takes
+// it where none is installed, as on a host that runs no HeadCheck: the fork's own alarm was raised either way.
+func (self *Sidecar) reportHeadFork(fork HeadFork) {
+	if stops := self.headCheckStops(); stops != nil {
+		stops.ReportFork(fork)
 	}
 }
