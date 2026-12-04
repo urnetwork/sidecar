@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"os"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -45,6 +46,29 @@ func TestComputeReleaseSignatureRefusesWithNoKey(t *testing.T) {
 	if computePolicyReleaseKeys == "" && len(ComputeReleaseKeys()) != 0 {
 		t.Fatal("a build with an empty pin reads a release key")
 	}
+}
+
+// Before the D-REPO-12 key ceremony, the production pin trusts no key from a release's own files.
+func TestDRepo12DefaultReleasePinRefusesAnOtherwiseValidArtifact(t *testing.T) {
+	if computePolicyReleaseKeys != "" {
+		t.Fatal("sig-release must replace the D-REPO-12 pre-ceremony evidence for a provisioned build")
+	}
+	sums := testAttestVector(t, "SHA256SUMS")
+	signature := testAttestVector(t, "SHA256SUMS.sig")
+	artifactKey := newTestAttestKeys(t).release.PublicKey()
+	if err := VerifyComputeReleaseSignature(sums, signature, []ssh.PublicKey{artifactKey}); err != nil {
+		t.Fatalf("the fixture's signature must verify with its own key: %v", err)
+	}
+
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("RELEASE-KEY.pub", ssh.MarshalAuthorizedKey(artifactKey), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	releaseKeys := ComputeReleaseKeys()
+	if len(releaseKeys) != 0 {
+		t.Fatal("the empty build pin trusted a key from the artifact directory")
+	}
+	testComputeReleaseWantRefused(t, VerifyComputeReleaseSignature(sums, signature, releaseKeys), ErrComputeReleaseKeyAbsent)
 }
 
 // A signature by a key no pin names: another release key, and the pinned key's own certificate presented as a pin.
