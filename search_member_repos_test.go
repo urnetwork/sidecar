@@ -1,0 +1,110 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+// The member search's listing of its repos beside a sync of the team directory (search_member_host.go's Repos;
+// search_sync_wait.go; QD-1721): a search's listing waits for the sync and takes the directory's age, and a listing that
+// carries no wait, as a status's, leaves the directory out.
+
+package sidecar
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The search source of a team's owner device, whose reader holds the team directory's log read whole, and that log.
+func newTestMemberRepos(t *testing.T) (*memberSearchSource, Id, *recordReadLog) {
+	t.Helper()
+	net := newTestConfigNet(t)
+	directoryId := testConfigId("directory repo")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: directoryId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY,
+	})
+	host := newSearchTestSidecar(t, nil)
+	running := host.sidecar
+	if _, err := host.instance.createKeychain(net.networkId); err != nil {
+		t.Fatal(err)
+	}
+	running.networkId = &net.networkId
+	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+	client.configLog.Store(net.log)
+	running.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+	authority := newTestActAuthority()
+	authority.sidecars[net.owner.sidecarId] = net.log.State().Sidecar(net.owner.sidecarId)
+	t.Cleanup(running.InstallAuthority(authority))
+	member := &memberSearchHost{running: running, ctx: t.Context()}
+	search := running.searchOf()
+	search.stateLock.Lock()
+	search.member = member
+	search.stateLock.Unlock()
+	log := &recordReadLog{logId: directoryId, complete: true, searchRevision: 3}
+	source := &memberSearchSource{
+		host: member, evs: &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId}},
+		record: &SidecarRecord{
+			writer: &recordWriter{sidecarId: net.owner.sidecarId, authFunc: func() RecordAuthView { return NewRecordAuthView(net.log.State()) }},
+			reader: &RecordReader{logs: map[Id]*recordReadLog{directoryId: log}},
+		},
+	}
+	return source, directoryId, log
+}
+
+// The directory as the source lists it, failing the test where it lists none.
+func testMemberReposDirectory(t *testing.T, ctx context.Context, source *memberSearchSource, directoryId Id) *SearchScopeRepo {
+	t.Helper()
+	repos, err := source.Repos(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range repos {
+		if repo.RepoId == directoryId {
+			return repo
+		}
+	}
+	t.Fatalf("the directory is not among %d repos", len(repos))
+	return nil
+}
+
+// A search's listing that starts during a sync of the directory waits for it to end, then takes the directory's age,
+// which stands. A listing that carries no wait takes no age while the sync reads.
+func TestMemberSearchReposWaitOutASyncOfTheDirectory(t *testing.T) {
+	source, directoryId, log := newTestMemberRepos(t)
+	want := memberSearchAge(DefaultRecordRetentionSettings().DirectorySearchableDays, DefaultRecordRetentionSettings().Day)
+	if repo := testMemberReposDirectory(t, t.Context(), source, directoryId); repo.SearchableAge != want || !repo.valid() {
+		t.Fatalf("the directory read whole: age %s, want %s", repo.SearchableAge, want)
+	}
+	reader := source.record.Reader()
+	log.syncLock.Lock()
+	reader.stateLock.Lock()
+	log.complete = false
+	reader.stateLock.Unlock()
+	if repo := testMemberReposDirectory(t, t.Context(), source, directoryId); repo.SearchableAge != 0 {
+		t.Fatalf("a listing with no wait took the age of a log being read: %s", repo.SearchableAge)
+	}
+	clock := newTestConfigClock()
+	listed := make(chan *SearchScopeRepo, 1)
+	go func() {
+		repos, err := source.Repos(withSearchSyncWait(t.Context(), clock, 2*time.Second))
+		if err != nil {
+			t.Error(err)
+		}
+		var directory *SearchScopeRepo
+		for _, repo := range repos {
+			if repo.RepoId == directoryId {
+				directory = repo
+			}
+		}
+		listed <- directory
+	}()
+	testSyncWaitArms(t, clock, listed)
+	reader.stateLock.Lock()
+	log.complete = true
+	reader.stateLock.Unlock()
+	log.syncLock.Unlock()
+	if repo := testSyncWaitAnswer(t, listed); repo == nil || repo.SearchableAge != want || !repo.valid() {
+		t.Fatalf("the directory once its sync ended: %+v", repo)
+	}
+}

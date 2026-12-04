@@ -99,18 +99,35 @@ func (self *memberSearchSource) scan(ctx context.Context, repo, ref Id) (*Search
 	return &SearchScanView{Source: memberFileSearchScan(rows), RefKey: key, valid: valid}, nil
 }
 
+// The log as its last sync left it and its revision, nil where this device has not read it whole. A search's context
+// carries its wait, so a sync that is reading the log is waited out for what is left of it. Past that, or where ctx
+// carries no wait, the log is taken as it stands (search_sync_wait.go; QD-1721).
+func (self *memberSearchSource) wholeLog(ctx context.Context, repo Id) (*recordReadLog, uint64) {
+	reader := self.record.Reader()
+	var whole *recordReadLog
+	var revision uint64
+	take := func(log *recordReadLog) {
+		if log != nil && log.complete {
+			whole, revision = log, log.searchRevision
+		}
+	}
+	if wait := searchSyncWaitOf(ctx); wait != nil && reader.viewSynced(ctx, repo, wait.bound, take) == nil {
+		return whole, revision
+	}
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	take(reader.logs[repo])
+	return whole, revision
+}
+
 // A verified reader supplies the per-class searchable lifetime and the current liveness of each stream's
 // documents. A card requires every contributing copy to stand under its own class's policy.
-func (self *memberSearchSource) recordIndexRows(repo *SearchScopeRepo) (func(*indexRow) bool, func() bool) {
+func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *SearchScopeRepo) (func(*indexRow) bool, func() bool) {
 	reader := self.record.Reader()
-	reader.stateLock.Lock()
-	log := reader.logs[repo.RepoId]
-	if log == nil || !log.complete {
-		reader.stateLock.Unlock()
+	log, revision := self.wholeLog(ctx, repo.RepoId)
+	if log == nil {
 		return nil, nil
 	}
-	revision := log.searchRevision
-	reader.stateLock.Unlock()
 	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)
 	valid := func() bool {
 		reader.stateLock.Lock()
@@ -228,7 +245,7 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 	retention := record.Retention()
 	scan := &memberRecordSearchScan{record: record, ref: ref, kind: kind, day: retention.settings.Day}
 	var erased bool
-	err := reader.viewSynced(ctx, repo, func(log *recordReadLog) {
+	err := reader.viewSynced(ctx, repo, nil, func(log *recordReadLog) {
 		if log == nil || !log.complete {
 			return
 		}
