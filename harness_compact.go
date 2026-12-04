@@ -103,7 +103,7 @@ func harnessCompactionCut(nodes []*harnessContextNode, keep int64) int {
 		// the newest message alone passes what is kept: it is kept whole
 		cut -= 1
 	}
-	for 0 < cut {
+	for 0 < cut && cut < len(nodes) {
 		message := nodes[cut].entry.Message()
 		if message == nil || message.Role() != HarnessPiRoleToolResult {
 			break
