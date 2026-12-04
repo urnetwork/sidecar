@@ -755,20 +755,19 @@ func TestHarnessWorkJournalPrefersLargerWorkArguments(t *testing.T) {
 	}
 
 	text := NewHarnessPiTextBlock(strings.Repeat("Ordinary \"quoted\" model text with a line break.\n", 1000))
-	legacy, item := journal(append(append([]*HarnessPiBlock{}, blocks[:count]...), text))
+	const legacyCalls = 60
+	legacy, item := journal(append(append([]*HarnessPiBlock{}, blocks[:legacyCalls]...), text))
 	value, err := sessionItemDecode(item)
 	if err != nil {
 		t.Fatal(err)
 	}
 	legacyItem, legacyCuts, err := sessionCutParts(value, DefaultRecordBodySettings(), func(uint64) bool { return true })
-	if err != nil || !bytes.Equal(legacy.Item, legacyItem) || len(legacy.Parts) != len(legacyCuts) || len(legacy.Parts) == 0 {
+	if err != nil || !bytes.Equal(legacy.Item, legacyItem) || len(legacy.Parts) != 1 || len(legacyCuts) != 1 {
 		t.Fatalf("a legacy-sized mixed item changed its archived bytes or part count: %v", err)
 	}
-	for i, cut := range legacyCuts {
-		part := legacy.Parts[i]
-		if part.GetMediaType() != sessionPartMediaType || *SessionPartRefOf(part) != *SessionPartRefOf(cut.part) {
-			t.Fatalf("legacy cut %d changed its text reference", i)
-		}
+	if part := legacy.Parts[0]; part.GetMediaType() != sessionPartMediaType || part.GetPointer() != fmt.Sprintf("/message/content/%d/text", legacyCalls) ||
+		*SessionPartRefOf(part) != *SessionPartRefOf(legacyCuts[0].part) {
+		t.Fatal("the legacy cut changed its text reference")
 	}
 
 	mixed, _ := journal(append(blocks, text))
