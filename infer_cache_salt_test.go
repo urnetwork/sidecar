@@ -15,10 +15,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 )
 
-// A cache salt's line: [ur:<32 lowercase hex>].
-var testInferCacheSaltLine = regexp.MustCompile(`^\[ur:[0-9a-f]{32}\]$`)
+// The line format for newly drawn salts.
+var testInferCacheSaltLine = regexp.MustCompile(`^\[ur:[0-9a-f]{64}\]$`)
 
 // Run salts over the default settings, drawing from random, crypto/rand where nil.
 func newTestInferRunSalts(t testing.TB, random io.Reader, edit func(settings *InferSettings)) *InferRunSalts {
@@ -52,7 +53,7 @@ func testInferSaltLineOf(t testing.TB, salts *InferRunSalts, request *InferReque
 		t.Fatalf("no salt: %v", err)
 	}
 	if !testInferCacheSaltLine.MatchString(line) {
-		t.Fatalf("%q is not [ur:<32 hex>]", line)
+		t.Fatalf("%q is not [ur:<64 hex>]", line)
 	}
 	return line
 }
@@ -84,10 +85,9 @@ func TestCacheSaltDiffersAcrossRuns(t *testing.T) {
 	}
 }
 
-// A salt is the random source's next 16 bytes and nothing else: the run's id, the request and the settings change none
-// of it, so no key another sidecar holds, nor the run id a Team's directory announces, gives it.
+// A salt uses the random source's next 32 bytes regardless of the request, settings or run id.
 func TestCacheSaltIsOnlyRandom(t *testing.T) {
-	drawn := bytes.Repeat([]byte{0x5a, 0xc3}, 8)
+	drawn := bytes.Repeat([]byte{0x5a, 0xc3}, 16)
 	want := "[ur:" + hex.EncodeToString(drawn) + "]"
 	line, err := NewInferCacheSalt(bytes.NewReader(drawn))
 	if err != nil || line != want {
@@ -100,10 +100,10 @@ func TestCacheSaltIsOnlyRandom(t *testing.T) {
 		}
 	}
 	// too few random bytes is no salt, never a short one
-	salts := newTestInferRunSalts(t, bytes.NewReader(drawn[:15]), nil)
+	salts := newTestInferRunSalts(t, bytes.NewReader(drawn[:31]), nil)
 	runId := NewId()
 	if _, _, err := salts.SaltRequest(testInferSaltRequest(&runId, "You help.")); !errors.Is(err, errInferCacheSalt) {
-		t.Errorf("15 random bytes: %v", err)
+		t.Errorf("31 random bytes: %v", err)
 	}
 
 	// and the file that draws it holds no hash, HMAC, HKDF or cipher to derive one with
@@ -188,15 +188,32 @@ func TestCacheSaltNeverTakenFromAGatewaysInstructions(t *testing.T) {
 	}
 }
 
+// A call without a run has a fresh salt even when its system text starts with a line of the same form.
+func TestCacheSaltWithoutARunIgnoresSystemPrefix(t *testing.T) {
+	firstDraw := bytes.Repeat([]byte{0xab}, 32)
+	secondDraw := bytes.Repeat([]byte{0xcd}, 32)
+	salts := newTestInferRunSalts(t, bytes.NewReader(append(firstDraw, secondDraw...)), nil)
+	request := testInferSaltRequest(nil, inferCacheSaltText("[ur:"+strings.Repeat("0", 64)+"]", "You help."))
+	for _, draw := range [][]byte{firstDraw, secondDraw} {
+		line, keptRequest, err := salts.SaltRequest(request)
+		want := "[ur:" + hex.EncodeToString(draw) + "]"
+		if err != nil || line != want || keptRequest != request {
+			t.Fatalf("call without a run got %q and unchanged request %t, error %v", line, keptRequest == request, err)
+		}
+	}
+}
+
 // A system text's first line is a salt's only in its exact form.
 func TestCacheSaltCut(t *testing.T) {
-	salt := "[ur:00112233445566778899aabbccddeeff]"
+	const salt = "[ur:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff]"
+	const legacySalt = "[ur:00112233445566778899aabbccddeeff]"
 	for _, c := range []struct {
 		text string
 		line string
 		rest string
 	}{
 		{text: salt + "\nYou help.\nMore.", line: salt, rest: "You help.\nMore."},
+		{text: legacySalt + "\nYou help.", line: legacySalt, rest: "You help."},
 		{text: salt, line: salt, rest: ""},
 		{text: "", rest: ""},
 		{text: "You help.\n" + salt, rest: "You help.\n" + salt},
@@ -271,7 +288,53 @@ func TestCacheSaltRacingFirstCallsTakeOne(t *testing.T) {
 		}
 	}
 	// a draw that lost the race is never kept over the one that won
-	if kept := salts.keepLine(runId, "[ur:"+strings.Repeat("f", 32)+"]"); kept != lines[0] {
+	if kept := salts.keepLine(runId, "[ur:"+strings.Repeat("f", 64)+"]"); kept != lines[0] {
 		t.Errorf("a later draw was kept: %q", kept)
 	}
+}
+
+// A read stops at the test's barrier until it supplies the next draw.
+type testInferCacheSaltReader struct {
+	entered chan struct{}
+	draws   chan []byte
+}
+
+func (self *testInferCacheSaltReader) Read(buffer []byte) (int, error) {
+	self.entered <- struct{}{}
+	return copy(buffer, <-self.draws), nil
+}
+
+// Concurrent calls can read from an injected reader that permits just one read at a time.
+func TestCacheSaltSerializesInjectedReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		random := &testInferCacheSaltReader{entered: make(chan struct{}, 2), draws: make(chan []byte)}
+		salts := newTestInferRunSalts(t, random, nil)
+		lines := make(chan string, 2)
+		for range 2 {
+			go func() {
+				runId := NewId()
+				line, _, err := salts.SaltRequest(testInferSaltRequest(&runId, "You help."))
+				if err != nil {
+					t.Error(err)
+				}
+				lines <- line
+			}()
+		}
+		synctest.Wait()
+		select {
+		case <-random.entered:
+		default:
+			t.Error("the first draw should be reading")
+		}
+		select {
+		case <-random.entered:
+			t.Error("the second draw entered before the first completed")
+		default:
+		}
+		random.draws <- bytes.Repeat([]byte{0x01}, 32)
+		random.draws <- bytes.Repeat([]byte{0x02}, 32)
+		if first, second := <-lines, <-lines; first == "" || second == "" || first == second {
+			t.Error("each run should receive its own salt")
+		}
+	})
 }

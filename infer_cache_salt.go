@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The cache salt (DESIGN-COMPUTE §6.6, D-INFER-8 and Q-INFER-3 as the owner's QD-1653 has them; R-INFER-5): the line a
-// remote call's system text starts with, [ur:<32 hex>], the hex of 16 random bytes. A provider's shared cache matches
+// remote call's system text starts with, [ur:<64 hex>], the hex of 32 random bytes. A provider's shared cache matches
 // only identical prefixes, so a prompt that starts with one run's salt never matches another caller's, whatever text the
 // two share. Each run has one salt, the same on the TEE path and the direct path: a run's own calls keep their cache
 // hits, and no two runs share any. A salt is drawn, never derived: no key, member id or run id goes into it, so nothing
@@ -38,17 +38,17 @@ import (
 
 // The line's frame and the salt's size, which §6.6's format fixes, and the component's name (compute_sidecar.go).
 const (
-	inferCacheSaltLinePrefix = "[ur:"
-	inferCacheSaltLineSuffix = "]"
-	// 16 bytes, 32 hex characters in the line.
-	inferCacheSaltByteCount    = 16
+	inferCacheSaltLinePrefix   = "[ur:"
+	inferCacheSaltLineSuffix   = "]"
+	inferCacheSaltByteCount    = 32
+	inferLegacySaltByteCount   = 16
 	inferRunSaltsComponentName = "infer-run-salts"
 )
 
 // No salt was drawn: the random source gave too few bytes.
 var errInferCacheSalt = errors.New("no cache salt drawn")
 
-// A fresh salt's line, [ur:<32 hex>], of random's next 16 bytes; nil draws from crypto/rand.
+// A fresh salt's line from 32 bytes of randomness. A nil reader uses crypto/rand.
 func NewInferCacheSalt(random io.Reader) (string, error) {
 	if random == nil {
 		random = cryptorand.Reader
@@ -61,8 +61,8 @@ func NewInferCacheSalt(random io.Reader) (string, error) {
 	return inferCacheSaltLinePrefix + hex.EncodeToString(salt) + inferCacheSaltLineSuffix, nil
 }
 
-// The salt's line a system text starts with, and the text after that line; no line, and the text whole, where it starts
-// with none.
+// Reads the salt's first line and the remaining text. The earlier 16-byte format is valid in existing records.
+// Text with no salt line is returned whole.
 func InferCacheSaltCut(text string) (string, string) {
 	line, rest, _ := strings.Cut(text, "\n")
 	framed, ok := strings.CutPrefix(line, inferCacheSaltLinePrefix)
@@ -73,8 +73,11 @@ func InferCacheSaltCut(text string) (string, string) {
 	if !ok {
 		return "", text
 	}
+	if len(saltHex) != hex.EncodedLen(inferCacheSaltByteCount) && len(saltHex) != hex.EncodedLen(inferLegacySaltByteCount) {
+		return "", text
+	}
 	salt, err := hex.DecodeString(saltHex)
-	if err != nil || len(salt) != inferCacheSaltByteCount || hex.EncodeToString(salt) != saltHex {
+	if err != nil || hex.EncodeToString(salt) != saltHex {
 		return "", text
 	}
 	return line, rest
@@ -136,19 +139,35 @@ type InferRunSalts struct {
 	runIdSalts map[Id]*inferRunSalt
 }
 
-// An InferRunSalts that has kept nothing. A nil random draws from crypto/rand.
+// Creates an empty salt keeper. It takes ownership of an injected reader and uses crypto/rand when the reader is nil.
 func NewInferRunSalts(settings *InferSettings, random io.Reader) (*InferRunSalts, error) {
 	if settings == nil {
 		return nil, errors.New("run salts: settings")
 	}
+	if random != nil {
+		random = &inferRunSaltReader{source: random, drawing: make(chan struct{}, 1)}
+	}
 	return &InferRunSalts{settings: settings, random: random, runIdSalts: map[Id]*inferRunSalt{}}, nil
+}
+
+// Serializes complete draws from an injected reader, which may itself be unsafe for concurrent use.
+type inferRunSaltReader struct {
+	source  io.Reader
+	drawing chan struct{}
+}
+
+// Reads one draw while holding the reader exclusively.
+func (self *inferRunSaltReader) Read(salt []byte) (int, error) {
+	self.drawing <- struct{}{}
+	defer func() { <-self.drawing }()
+	return io.ReadFull(self.source, salt)
 }
 
 // The salt's line of request's call, and the request with that line taken out of its system text, for the half to write
 // the line first. A Harness's call carries its run's salt in its system text; any other takes its run's kept one, or a
 // fresh one where it is bound to no run.
 func (self *InferRunSalts) SaltRequest(request *InferRequest) (string, *InferRequest, error) {
-	if request.Binding == nil {
+	if request.RunId != nil && request.Binding == nil {
 		if line, cutRequest := inferCacheSaltRequestCut(request); line != "" {
 			return line, cutRequest, nil
 		}
