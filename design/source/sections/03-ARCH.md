@@ -286,7 +286,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    admin's approval through §16.6's channels; Community publishes need a verified account and last at
    most 7 days, renewable (owner decisions 41, 74, 75, 96; §8 D-ACL-7; §13.9-13.10). Hosts are one
    label or @, below a scope sublabel where needed (Q-TLS-6 (a); owner decision 40)
-2  POST /tls/cert-order: a CSR for {*.<net>.<root>, <net>.<root>} from this device's own P-256 key plus
+2  POST /tls/cert-order: a CSR for {*.<net>.<root>, <net>.<root>} from this device's own P-384 key plus
    a Signed attestation; certs orders under URnetwork's ACME accounts and writes the DNS-01 record to
    the self-hosted dns (owner decisions 39, 40, 69; §13 D-TLS-6, D-TLS-7)
 3  register tls/443/app with AppMode http (45 s lease, 15 s heartbeat), or tls/<port>/app on 8443,

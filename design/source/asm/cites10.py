@@ -5,8 +5,8 @@ Usage: python3 -I cites6.py <design_dir> <out_json>
 """
 import re, sys, json, pathlib, collections
 base = pathlib.Path(sys.argv[1])
-MAXD = 820
-# No number is kept for a later fold (assemble10.py's RESERVED): 819 landed after 820 (2026-12-01).
+MAXD = 822
+# No number is kept for a later fold (assemble10.py's RESERVED): 819 landed after 820 (2026-12-01); 822 is 2026-12-04's.
 RESERVED = set()
 MAXSPAN = 10
 summary = []

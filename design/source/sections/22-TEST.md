@@ -3844,6 +3844,27 @@ FS-149 §9     sockets' listeners list (owner decision 816's answer 23; D-SOCK-2
               mail_network.receiver_sidecar_id column and no /network/store or /mail/receiver
               route, as 22.7's schema guard checks; twin: each list equals the oracle of the
               network's live registrations
+FS-150 §2,6,  double signatures and what else rested on a 256-bit curve (owner decision 821;   I-2,4,8,16  T2+T3  M1-out
+       7,9,   D-TRUST-14), with a forger F who holds every Ed25519, P-256 and ClientKey                           (Hello and
+       10,13, private half the test network made, never an ML-DSA-65, RSA or P-384 one, and                       tokens);
+       16     serves what api, gkm, sockets and a relay serve: F's admission, revocation,                         M2-out
+              ReaderKey, GenRotate, push, record entry, approval, share and delegation, and
+              each true statement with its ML-DSA-65 half dropped, zeroed, truncated or taken
+              from another body, type or key, are refused by every verifier (a device, api,
+              gkm, evs, sockets, a Community store's holder), raise the alarm their kind has
+              and change nothing, so no reader seals to F and F reads nothing, older
+              generations included; the same with F holding every ML-DSA-65 half and no
+              Ed25519 one; F between two sidecars, posing to each as the other's client, is
+              refused by both session proofs, as is a proof replayed on another session,
+              epoch, pair or direction; F's tokens and rev/ objects, with one signature true,
+              are refused by each service; F's ticket, its signature true, is refused for its
+              MAC; a passkey's or a chip's signature alone decides nothing, and beside
+              another device's double signature only what that device may; a host, a relay or
+              a middlebox that offers X25519 or P-256 alone, or a chain holding a P-256 key,
+              gets no connection from a device or an edge, and a visitor's and a sender's old
+              software still connects and is counted; twin: the same network with no forger
+              reaches the same state, and §2.6's Algorithms equals the inventory that a check
+              of the code finds, key by key
 ```
 
 Beyond the schedules:
@@ -3894,8 +3915,9 @@ credential 0xF552, suite      machines (their owning sections);        FS-18, FS
                                                                        format vectors in testdata/, the wrap
                                                                        paths and wrap_aad among them;
                                                                        FS-102 to FS-106, FS-113, FS-114's head and
-                                                                       marker cases, FS-116 to FS-118 and FS-124's
-                                                                       M2 cases; TLC passes StoreSettle.tla
+                                                                       marker cases, FS-116 to FS-118, FS-124's
+                                                                       M2 cases and FS-150; TLC passes
+                                                                       StoreSettle.tla
 local store layout and        peer review of §11.13.1's layout and     FS-127, FS-128, FS-131, FS-133, FS-134 and
 export manifest (M2; owner    §11.13.1's export manifest; FS-127 to    FS-139, FS-132's, FS-135's, FS-136's and
 decision 816)                 FS-141 written against the fakes         FS-138's island and hosted cases and FS-141's
@@ -3996,7 +4018,7 @@ gaps      any other step tmc/mls lacks is named in the artifact as a gap; mlswg 
 
 **D-TEST-9 (proposed).** Freezes pass 22.10's gates in D-PHASE-7's two steps. *Why:* one conditional write orders storage (owner decision 2), and nothing is audited (owner decision 99).
 
-**D-TEST-10 (proposed).** Every state machine of §7-§21, and §5.6's device revocation, is tested by deterministic fault schedules (FS-1 to FS-149), each run on the tiers its row names (T2's fakes, T3's real stores) against FI-1 to FI-35, beside TLA+ models of the separate durable objects (`EvsCommit.tla`), of the index roll-up (`IndexRollup.tla`) and of the store's settle rule (`StoreSettle.tla`) and a Porcupine check, in server's tests, of T3 histories with unknown outcomes, T3 moving stores' time in one reviewed file (22.8's real rule). *Why:* single-object conditional writes order storage (owner decision 2) and no transaction spans objects, so every commit point, retry and cleanup must be shown under lost responses, crashes and stale processes, and the roll-up is a multi-push protocol whose lock, CAS and erasure race no schedule alone exhausts; nothing is audited (owner decision 99).
+**D-TEST-10 (proposed).** Every state machine of §7-§21, and §5.6's device revocation, is tested by deterministic fault schedules (FS-1 to FS-150), each run on the tiers its row names (T2's fakes, T3's real stores) against FI-1 to FI-35, beside TLA+ models of the separate durable objects (`EvsCommit.tla`), of the index roll-up (`IndexRollup.tla`) and of the store's settle rule (`StoreSettle.tla`) and a Porcupine check, in server's tests, of T3 histories with unknown outcomes, T3 moving stores' time in one reviewed file (22.8's real rule). *Why:* single-object conditional writes order storage (owner decision 2) and no transaction spans objects, so every commit point, retry and cleanup must be shown under lost responses, crashes and stale processes, and the roll-up is a multi-push protocol whose lock, CAS and erasure race no schedule alone exhausts; nothing is audited (owner decision 99).
 
 **D-TEST-11 (proposed).** §22.8's `nvme` run on the PM9A3 set gates M2's exit and format 1's freeze: at 2× year one's mix with the write budget on, refilled at 0.8 DWPD for the run, the budget refuses no push, at most 43 KiB is written per push per drive, its P2 work included and charged once from the wallet (FS-116, which runs first, on exact costs), P0's bytes by kind are measured against the refill, setting §19.8's P0 warn line at four times their hourly share, at most half the refill, with the P0 page silent at that mix (P0 past the refill is FS-117's, owner decision 186), and writes stay within 50% of rated write IOPS, on 1 KiB XFS blocks, or on 4 KiB only if format 2's projected mix (format 1's measured price table applied to §11.13's per-push index operations, the index on in every eligible repo) also fits there; its per-operation costs become §11.13's price table. *Why:* owner decision 140's binding limits, at most 0.8 DWPD and 50% of rated write IOPS, which the design meets at ~27-43 KiB a push, 43 KiB being 0.8 DWPD at 400 pushes/s; the run refills at that limit, not production's 0.768, which leaves room for the bucket's 1 h of depth (§11.13); the head's If-Match overwrite alone writes ~14 KiB (owner decision 2), so the record's first ~10-15 KiB estimate was withdrawn (Q-EVS-9, decided); mkfs fixes the block size for format 2 too: at 2× year one format 1 writes ~40-43 KiB a push on 4 KiB blocks (~30-33 on 1 KiB), and the default-on index (owner decision 156) adds ~4 on 1 KiB blocks at one companion push a minute per writer, and ~2 on 4 KiB blocks at one every 5 minutes (owner decision 172; §11.13).
 
@@ -4042,7 +4064,7 @@ None. PLAN.md says nothing about testing.
 
 ### 22.15 Interfaces
 
-- **Provides:** `sidecartest` (harness, fakes, store suites, `PrivacyCapture`, `SearchOracle`, `DirectoryCostOracle`, which computes FS-86's expected reads and bytes from a schedule's events and sync times alone) and `sidecartest/fault` (schedules, faults, barriers); `sidecar/test.sh`; fuzz corpora; the `metadata_list.yml` guard; 22.7's suites; FI-1 to FI-35 and FS-1 to FS-149; the fake filesystem with `PowerLoss` and the fake `evs/store` transport (owner decision 816); fakes of GCP's and AWS's APIs (owner decision 817); the drop oracle (D-TEST-18); the storage benchmark, whose `nvme` costs become §11.13's price table (D-TEST-11); model checks (`EvsCommit.tla`, `IndexRollup.tla`, `StoreSettle.tla`); testdata/index/; the ZK corpus; the 0x0010 interop artifact.
+- **Provides:** `sidecartest` (harness, fakes, store suites, `PrivacyCapture`, `SearchOracle`, `DirectoryCostOracle`, which computes FS-86's expected reads and bytes from a schedule's events and sync times alone) and `sidecartest/fault` (schedules, faults, barriers); `sidecar/test.sh`; fuzz corpora; the `metadata_list.yml` guard; 22.7's suites; FI-1 to FI-35 and FS-1 to FS-150; the fake filesystem with `PowerLoss` and the fake `evs/store` transport (owner decision 816); fakes of GCP's and AWS's APIs (owner decision 817); the drop oracle (D-TEST-18); the storage benchmark, whose `nvme` costs become §11.13's price table (D-TEST-11); model checks (`EvsCommit.tla`, `IndexRollup.tla`, `StoreSettle.tla`); testdata/index/; the ZK corpus; the 0x0010 interop artifact.
 - **Consumes:** §2.8's list; `make check` (§4); `testHookSecret` sites (§5, §9's `K_sock`, `K_tok` and `K_seal`, §10, §11, §13-§15, §17's ShareKey and ShareSigner seeds) and `testHookBarrier` sites at every linearization point (§7-§21, and §5.6's revocation posts); §5-§21's targets; §19's environments, W2, drive counters and M2's staging cluster (§19.11); §23's milestones and gate map; from M6, §16.11's directory; from M10, the barriers of the purge, the sweep, evacuation's staged decision, seals, merges, the roll-up lock, the migration and the drop job (§11), §11.14's remote search, §16's search tools, §18's injected network and charging state, RECORD.md's search fields and, after format 2's freeze, production's write-budget counters (owner decision 174); from M2 (owner decision 816), §11.13.1's local backend and storage service, §11.12's store migration and export, §7.9's adoption and continuation of a log and §11.11's write queue, each with barriers at its steps (22.8's barriers rule), §9's `evs/store` socket, §18's `Storage()` and kind `storage`, and §20's tier changes on the fake clock; from M5 (owner decision 816's answers 19, 23 and 25), §9.6's listeners list, §7.9's pairing route, `POST /evs/v1/store/pair`, with barriers at each confirmation and at the admission and revocation each island writes, §15.4's one receiver with its race order and D-MAIL-22's remote mail, and §18's `Pairings()` and `GetMailPlace`; from M8 (owner decision 817), §18's `CloudSetup()`, DESIGN-COMPUTE.md §11's cloud adapters, images and evidence, with barriers at each cloud call, and the measurements the release's signed sums and the signed policy hold.
 - **Subprotocol messages, API routes, tables:** none; release builds carry no test route.
 - **Services and config:** server/local's 3-master Redis Cluster and 8-drive MinIO, T3's MinIO clusters (22.4); RUN-ALL, TEST-PERF and test-main cells; the nightly form, `sidecar/test.sh --cadence nightly`, run by a launchd job on a host the owner names, with T3's private stores on that host, each gate sweep of the build running that form, and never taking tests/network-intensive-suite-lock.sh (owner decision 539).

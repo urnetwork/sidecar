@@ -93,7 +93,7 @@ INTRO = {
           "decision 145), and Redis holds only their soft state (owner decision 136)."),
     'E_CONNECT': ("§4.6's rows for connect's `sidecar` branch, verbatim (X9). Dispositions follow owner decisions 22, "
                   "85 and 86 (C14 into M4, C18 in M6), 609, which withdraws C19, 691 and 692 (C21 and C22), 730 "
-                  "(C23) and 794, which brings C4 forward to M13a, under D-REPO-5: each change is generic, additive, off by default and wire-compatible, tested in "
+                  "(C23), 794, which brings C4 forward to M13a, and 821 (C24 and C25), under D-REPO-5: each change is generic, additive, off by default and wire-compatible, tested in "
                   "connect and merged to connect `main` first, but C21 and C23, which correct connect's own session "
                   "recovery and restart path, are on by default, and C21 to C23 reach `main` by the owner's upstreaming."),
     'F': ("Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections that carry it. Status values: kept, "
@@ -455,10 +455,11 @@ def connect_rows(t4):
 _T4 = _section(4)
 CONNECT = connect_rows(_T4)
 assert [r[0] for r in CONNECT] == ['C1', 'C2', 'C3', 'C4', 'C5', 'C6a', 'C6b', 'C7', 'C8', 'C9', 'C10', 'C11', 'C12',
-                                   'C13', 'C14', 'C15', 'C16', 'C17', 'C18', 'C19', 'C20', 'C21', 'C22', 'C23'], \
+                                   'C13', 'C14', 'C15', 'C16', 'C17', 'C18', 'C19', 'C20', 'C21', 'C22', 'C23',
+                                   'C24', 'C25'], \
     [r[0] for r in CONNECT]
 assert ('Dispositions follow owner decisions 22, 85 (C14 into M4), 86 (C18), 609 (C19 withdrawn, reversing owner '
-        'decision 176), 691 and 692 (C21 and C22), 730 (C23) and 794 (C4 into M13a), under D-REPO-5') in _T4, \
+        'decision 176), 691 and 692 (C21 and C22), 730 (C23), 794 (C4 into M13a) and 821 (C24 and C25), under D-REPO-5') in _T4, \
     "§4.6's lead changed: update INTRO['E_CONNECT']"
 
 # ------------------------------------------------------------------ Appendix F
@@ -851,3 +852,9 @@ SERVICES[_i[0]] = (SERVICES[_i[0]][0], SERVICES[_i[0]][1],
                    SERVICES[_i[0]][2].replace(_a, 'the recurd.dev redirect to https://ur.io/app, the domain deprecated '
                                                   '(owner decisions 818 and 820),'),
                    SERVICES[_i[0]][3])
+
+# Owner decision 821 (2026-12-03): signing keys are fetched by hash (D-TEAM-44).
+_k = [i for i, r in enumerate(ROUTES) if r[0].startswith("`GET /sidecar/identity/<sidecar_id>`")]
+assert len(_k) == 1, _k
+ROUTES.insert(_k[0] + 1, ("`GET /sidecar/signing-key/<hex hash>`", ROUTES[_k[0]][1],
+                          "A signing key's bytes by its hash, which the caller checks", "§5.15"))

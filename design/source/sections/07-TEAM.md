@@ -137,10 +137,10 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             (api-3's column)
   fragment  never sent to a server and no proto message, a fixed 153-byte layout:
             u8 version (1) || genesis_sha256 (32) || u64be authorization pin version || pin chain (32) ||
-            inviter sidecar_id (16) || inviter Ed25519 identity key (32) || join secret (32)
+            inviter sidecar_id (16) || inviter identity key's hash (32; §6.9) || join secret (32)
             a later form takes another version byte, so links already sent keep working
   join MAC  HMAC-SHA256(join secret, "urnetwork-sidecar-v1/invite-join" || 0x00 || network_id || invite_id ||
-            sidecar_id || identity key || member_id), over the joining device's request; a join that is
+            sidecar_id || identity key's hash || member_id), over the joining device's request; a join that is
             ephemeral or read_only is refused; the admitting device sets SIDECAR_CAPABILITY_INVITED on the
             admission only after this MAC verifies (7.9's record bytes; §8.5)
   redact    redaction treats the whole string as an auth key's bundle (7.8)
@@ -215,7 +215,8 @@ POST /oauth/token  grant_type=urn:ietf:params:oauth:grant-type:token-exchange
                    ur_subject_client_id, ur_sidecar_id, member_id, act?}, beside the registered claims iss,
                    iat, exp and jti; network_id, the claim name the ID token uses, is the subject client's
                    network, set by the exchange, and a service refuses a token without it
-     at most 64 repo: scopes, keeping the bearer under the lb's 8 KiB header line
+     at most 64 repo: scopes, keeping the bearer, about 5 KB of it the two signatures (Keys, below), under the lb's header line, 16 KiB on
+     the sidecar hosts (owner decision 821's answer 3)
      (warp/warpctl/config.go:1299); 300 repos cost 5 exchanges per audience per 15 min
 ```
 
@@ -250,7 +251,7 @@ POST /oauth/token  grant_type=urn:ietf:params:oauth:grant-type:token-exchange
   ```
 - **ur.io's key origin** (§18.8) has no public client of its own: a ur.io page hands it a one-time `/auth/code-create` code by postMessage, which it redeems at `/auth/code-login` for a network token, mints the page Worker's `admin_refused`, `strict_exp` client with `POST /network/auth-client` and drops the token, and it re-mints the same way after a lapse (owner decision 219).
 - **Token exchange** (RFC 8693) checks the ClientKey's DPoP proof (RFC 9449; 7.4's proof rule, jti single-use), refuses expired subject tokens and inactive, reaped or unadmitted clients (an unadmitted client of member M may get only `recovery:<member_id>` at gkm, for M's own recovery wraps, 7.9), and never issues the API audience. sockets is an audience beside evs, gkm and dns: an admitted sidecar's client is granted it with no scope, its token naming the sidecar in `ur_sidecar_id`, the member and the subject client, which is all `/socket/*` reads (§9.8; owner decision 588). api issues itself two more kinds: a 15-minute token of audience sockets for each `urnetwork-edge` platform client, naming `network_id` and `ur_client_id` with no sidecar, member or scope, which its internal edge-client route answers (§9.8, §13.6; owner decision 589); and a 15-minute `repo:<id>:deposit` token, aud gkm, with which §14.8's report intake reads a network mail repo's drop key, a scope reaching only that public-key read and refused by evs. evs and gkm capabilities (`scope=repo:<id>:r|rw|admin|deposit`, owner decision 2) come from §8's rows in the newest projection: a read-only sidecar gets only `r` scopes and §16.8's receipt deposit, whatever else it is, that deposit only in an owner-bound repo it reads, never in a general one (§8.12; owner decision 704); a `forward_only` client (7.4), which acts as its sidecar, gets only `repo:<config_repo_id>:r` at evs and gkm, while that sidecar's forwarding Delegation is live (7.9) and the client is the newest active forwarding child of that sidecar's current bound client, whatever its sidecar reads (owner decision 197): since every forwarding setup files its Delegation and then mints a new forwarding client, a Delegation superseded by one naming other keys ends the old client's exchange at the new one's mint, however long the old component keeps refreshing, while a repeat setup for the same key reissues the client; two windows are accepted, the old client exchanging between the new Delegation and the new mint, and the component's follow refused between that mint and its taking the hand-off (§18.6); binding the client to its delegation_id can replace this later without changing what the sidecar sends (owner decision 331); a repo's writers also get `repo:<id>:deposit` wherever the repo takes deposits, since write implies deposit there (§8.4's readings; owner decision 688), and readers of an owner-bound repo who are not its writers get it for receipts (§16.8); member devices other than read-only ones get gkm `rw` on the config group (7.9's `commit`); in a team network every admitted sidecar that is not read_only gets `repo:<directory>:rw` (read_only ones `r`), and only the directory's admins, its creator and the config writers, each consented (§8.5) and not read_only, get its `admin`, which alone carries its ERASE, CUT and CLOSURE pushes, their `?closure=1` uploads and `POST .../slots/delete`, as in every repo (§11.12's directory row, §16.11). **Re-seed mode** (§19.10): while `sidecar.yml`'s `reseed` is true and the network's log has not resumed (7.9's site loss), which api reads per network from the resumed marker of `{acl_<networkId>}r`, `reseed` staying the switch that allows the mode at all (owner decision 312), the exchange mints only `repo:<id>:admin`, honored only by evs's `POST /evs/v1/repos/<id>/reseed` and gkm's GroupForm with its ladder route (§10.8), to the sidecars the restored rows list under the network's Owners and Admins, and answers other requests `restore_required`. **Community** (owner decision 816; D-TEAM-38): api holds no Community projection, so for a Community network the exchange refuses expired subject tokens and inactive or reaped clients but checks no admission, issues its sockets, dns, certs and mail audiences to any active sidecar client of the network with `proj_v` 0, the gates behind them checking only that both ends are the network's clients (§8.10), and issues no evs or gkm audience, its local stores authorizing each caller by its socket identity instead (7.9's Local stores); in a downgrade's grace alone, a lapse's included, it issues evs and gkm scopes for the hosted copies from api's last state, the tip at which it stopped writing, §20.7's over-limit list refusing their payload-adding pushes but a lapse's mail deposits (owner decision 816's answer 14). Tokens stay in the daemon (I-7).
-- **Keys.** Admin, service and ID tokens and charge grants use disjoint ES256 key sets (`kid` prefixes `adm-`, `svc-`, `id-`, and `chg-` for owner decision 812's grants), private to api's issuer, `auth.bringyour.com` (owner decisions 16, 108; server/oauth/keys.go:3-13).
+- **Keys (owner decision 821's answer 3; D-TEAM-43).** Admin and service tokens, charge grants, the edge-login tokens a sidecar's own front reads, and `rev/` objects use disjoint key sets (`kid` prefixes `adm-`, `svc-`, `id-`, and `chg-` for owner decision 812's grants), private to api's issuer, `auth.bringyour.com` (owner decisions 16, 108; server/oauth/keys.go:3-13). Each `kid` names a pair, an RSA-3072 and an ML-DSA-65 key, and a token is a compact JWS whose protected `alg` is `PS256+ML-DSA-65` and whose signature is the RSA-PSS signature (384 B) followed by the ML-DSA-65 one (3,309 B), both over the JWS signing input; a verifier takes that `alg` alone and needs both. A token grows by about 4.8 KB; HTTP/2 and HTTP/3 send a repeated one by its table entry where the lb's table holds it (§19). The network and client tokens (`by_jwt`, `by_client_jwt`; server/session/by_jwt.go) take the same pair for every client minted `admin_refused`, as a sidecar's are; other apps' tokens keep jwt.yml's key until a release of theirs carries the longer form. An ID token for a relying party outside URnetwork is RS256 by its `kid`'s RSA key alone, which is what a standard library checks. DPoP's proof stays the ClientKey's Ed25519 signature (7.4): it stops only someone who holds a token already, which a 15-minute life and TLS on X25519MLKEM768 alone (§6.9) bound.
 - **Notices.** New credentials, IdPs, domains, Delegations and admin-set changes notify Owners and Admins, a notice being owed by a path that can admit devices or sign people in: a forwarding Delegation, which admits nothing and whose device's own admission already carried its notice, owes none (owner decision 308). A personal network's notices go to its owner's sign-in addresses; a team's go to its members by role, never to its owner of record, which has no sign-in (7.5): its auth key, API key and authority notices, those of the keys a removal ends included (7.10), to each standing, not pending Owner and Admin, and its payout and subnet wallet notices and the billing and earnings mail §20.9 lists (owner decision 723), §20.7's storage grace warnings among them, 30, 7 and 1 days before a lapse's end, a lapsed Team's included, and 7 and 1 before a chosen downgrade's (owner decision 816's answers 13 and 18), to each standing, not pending member whose role holds billing, its Owners and Billing admins, since Admins hold none, each at its member user's sign-in addresses. A team's list takes every Owner first, at all its addresses, then each other member it tells, person by person in `member_id` order, until it reaches `SecurityNoticeSettings.TeamRecipientMemberMaxCount` people (50), so a cut falls on whole people and never on an Owner before another member, and an address two members share is owed a notice once; one account's addresses, a personal network's, are bounded by `RecipientMaxCount` (8). A team with no such member that has an address is told nothing, as before. Every notice that can reach a team names the network it is about, §21.8's abuse action notice among them, read at delivery from the outbox row's network, so a renamed network's waiting notice shows its current name, and the API key notice says network where it said account (owner decisions 720, 725). The account message outbox, which sends a notice once its change commits, records each send's outcome on a context it makes after the send, with the whole record timeout, so a slow send that succeeded is recorded once and never sent again (owner decision 721). Auth codes carry their `api_key_id`, so removing the key ends the code and its network token, closing server/session/AUTH.md:202's gap (7.4). Tokens are never stored (§2.8 api-11). On Community api sees no log, so it owes no notice for a Delegation, an AdminSet change or any other statement, which the network's own devices show (§5.4's alarms), and sends those its own rows give it, credentials, keys and sign-ins among them (owner decision 816).
 
 **Revocation objects** (owner decision 2):
@@ -334,14 +335,14 @@ IndexerSet{sidecar_id, scope: network | member, retire, services:      network: 
                                                                        member; retire: also the subject itself;
                                                                        store: an Owner's device, at network
                                                                        scope (Indexers; owner decision 816)
-RecoveryBind{member_id, xwing_public_key, ed25519_public_key,          the member's consented device (§8.5);
+RecoveryBind{member_id, xwing_public_key, signing_public_key,          the member's consented device (§8.5);
              prev_sha256 (the replaced binding's key hash),            authority for an AdminSet member; in
              genesis_sig (Recovery's anchor)}; RecoveryRebind{...,     the log only member_id, reason,
-             reason: routine | lost | compromise} succeeds it          prev_sha256 and SHA-256 of the Ed25519
-                                                                       key show, the rest sealed as rule
-                                                                       bodies are (§17.8)
+             reason: routine | lost | compromise} succeeds it          prev_sha256 and the signing key's hash
+                                                                       show, the rest sealed as rule bodies
+                                                                       are (§17.8)
 KeyRegister{member_id, key_id, alg (webauthn-es256 | ecdsa-p256-sha256 the member's consented, approval-capable
-            | ssh-ed25519), public_key, attestation,                    device after a device or presence
+            | an ssh key's), public_key, attestation,                   device after a device or presence
             purpose (presence | sshsig), not_after}                     decision, never harness (a first
   | KeyRevoke{key_id}                                                    presence key: after a /dev/tty-
                                                                          confirmed command or in ur login),
@@ -504,8 +505,8 @@ message SidecarAdmit {
   StatementHeader header = 1;
   bytes network_id = 2;
   bytes sidecar_id = 3;
-  bytes identity_public_key = 4;
-  string identity_alg = 5;             // ed25519 in v0
+  bytes identity_public_key = 4;       // 1,984 B, the whole key (§6.9)
+  string identity_alg = 5;             // "mldsa65-ed25519", the one value
   bytes member_id = 6;                 // or tag_ids, opaque ids of 16 B
   repeated bytes tag_ids = 7;
   bool ephemeral = 8;
@@ -533,19 +534,19 @@ message RecoveryBind {
   StatementHeader header = 1;
   bytes member_id = 2;
   bytes prev_sha256 = 3;               // the replaced binding's key hash
-  bytes ed25519_public_key_sha256 = 4;
+  bytes signing_key_sha256 = 4;         // the key's hash (§6.9)
   bytes sealed_body = 5;               // RecoveryBindBody
 }
 message RecoveryBindBody {
   bytes xwing_public_key = 1;
-  bytes ed25519_public_key = 2;
+  bytes signing_public_key = 2;         // 1,984 B
   bytes genesis_sig = 3;               // Recovery's anchor
 }
 message RecoveryRebind {
   StatementHeader header = 1;
   bytes member_id = 2;
   bytes prev_sha256 = 3;
-  bytes ed25519_public_key_sha256 = 4;
+  bytes signing_key_sha256 = 4;         // the key's hash (§6.9)
   bytes sealed_body = 5;               // RecoveryBindBody
   RecoveryRebindReason reason = 6;
 }
@@ -668,6 +669,8 @@ enum SidecarCapability {               // bits of SidecarAdmit's and SidecarRow'
 }
 enum KeyAlg {
   KEY_ALG_UNSPECIFIED = 0; KEY_ALG_WEBAUTHN_ES256 = 1; KEY_ALG_ECDSA_P256_SHA256 = 2; KEY_ALG_SSH_ED25519 = 3;
+  KEY_ALG_SSH_RSA = 4; KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // RSA of 3,072 bits or more; OpenSSH's composite
+                                       //   (owner decision 821): sshsig evidence alone
 }
 enum KeyPurpose { KEY_PURPOSE_UNSPECIFIED = 0; KEY_PURPOSE_PRESENCE = 1; KEY_PURPOSE_SSHSIG = 2; }
 enum RecoveryRebindReason {
@@ -1018,7 +1021,7 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
                                      // newest AdmissionConfirm), owner_confirm_signer, owner_confirmed_at,
                                      // revoked_at, parked_at, sponsor, capabilities, delegation_id,
                                      // live_since (leaves), not_after (tombstones until then); 16-20 its
-                                     // admission's identity_public_key, identity_alg, member_id, tag_ids
+                                     // admission's identity_key_sha256, identity_alg, member_id, tag_ids
                                      // and ephemeral, about 80 B a sidecar; 21 confirmations, every
                                      // AdmissionConfirm and OwnerConfirm that took effect; 22 cascades
                                      // (spans; owner decision 330); 23 admitted_time_ms, the time_ms of the
@@ -1084,7 +1087,7 @@ message SidecarRow {
   bytes delegation_id = 13;
   uint64 live_since = 14;            // the config leaf rank (leaves)
   int64 not_after = 15;              // a revoked row stays a tombstone until then
-  bytes identity_public_key = 16;    // its admission's, or the Genesis's for the owner's first device
+  bytes identity_key_sha256 = 16;    // the key's hash: its admission's, or the Genesis's for the owner's first device
   string identity_alg = 17;
   bytes member_id = 18;              // an untagged admission's member; else tag_ids
   repeated bytes tag_ids = 19;
@@ -1315,11 +1318,16 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
   STATEMENT  its header, its type's signer rule and 7.9's presence row at S(my.n); apply
   TICK       every reaped id is an ephemeral admission (7.7); every activated proposal meets the window
   my.(n, A) := (e.n, A_n)
+keys       rows and pins hold a signing key's hash (§6.9), and the whole key, 1,984 B, is kept once: in the admission
+           that named it, and by hash at keys/<hex hash> in the config repo, which the admitting device writes with
+           the statement; a reader that meets a signer it has no key for reads that file, or asks api's
+           GET /sidecar/signing-key/<hex hash>, which answers the bytes of an admitted key, and refuses bytes whose
+           hash differs; readers keep the keys they have used (owner decision 821; D-TEAM-44)
 retain     A_k for every k from api's retention point (below) on, and each base's (n, A_n) for 30 days, 40 B
            each; the previous and current bases' rows; the ring, the first 16 B of the id of each statement
            that took effect among the last 4,096 entries (64 KiB at most; ids); every sidecar, phones, page
            Workers and agents included, its newest entries' verbatim
-           bytes up to a HeadCheckProof's 64 KiB (bases as headers, §6.5) and, while it sends proven, the
+           bytes up to a HeadCheckProof's 1 MiB (bases as headers, §6.5) and, while it sends proven, the
            proof it verified, so any holder or relayer answers §6.4's HeadCheckProofRequest; member devices on
            §18.4's desktop and CLI hosts (ur daemon) also every entry's verbatim bytes from that point, for a
            site loss or, on Community, a store's restore (Local stores), about two fold spans (fold); a
@@ -1584,7 +1592,7 @@ removal    a signed revocation binds the holder and every device, never api, whi
 
 ```text
 member                    admission by the recovery key               takes effect
-outside the AdminSet,     SidecarAdmit signed by its Ed25519 key      at its position; M's devices alarm (§5.4)
+outside the AdminSet,     SidecarAdmit signed by its signing key      at its position; M's devices alarm (§5.4)
   self_admit on             (scoped)
 outside the AdminSet,     the same as an AuthorityProposal, plus one  at the cosign; the recovery signature is
   self_admit off            cosign by an Owner, Admin or IT admin       M's consent (§8.5)
@@ -1608,7 +1616,7 @@ admission   /network/config/projection?after=), submit a recovery-signed stateme
             the member's recovery binding opens (§10.5's recovery row; owner decision 816's answer 16), every
             other island having died with its device (owner decision 816); the
             window and veto bound the admission, not what a code holder reads (§10.8, §2.10); the statement
-            carries the recovery Ed25519 public key, raw in Signed.key_id with signer_id the member_id (§6.9's
+            carries the recovery signing key in Signed.public_key, its hash in key_id with signer_id the member_id (§6.9's
             signers), whose hash api and readers match to MemberRow.recovery_key_sha256, compiled from
             RecoveryBind
 pending     an authority statement with a recovery-key signature, in its proposal or a cosign, is pending and
@@ -1643,7 +1651,7 @@ restart     the recovering device keeps its identity key, sidecar_id and proposa
 anchor      once admitted, before any commit, wrap, sealed write or further statement, it opens the config head
             its newest verified base names, down the ladder from an RK_g matching gen/<g>'s C_g (§10.5), and
             requires the head's records to chain to a genesis whose SHA-256 its own binding's genesis_sig there
-            signs under the Ed25519 key its code derives, else it raises head_alarm (fork, with that base's
+            signs under the signing key its code derives, else it raises head_alarm (fork, with that base's
             AuthPin) and acts no further; that RK_g is its config-group RecoveryWrap's; genesis_sig, that key's
             signature over ("urnetwork-sidecar-v1/recovery-genesis" || network_id || SHA-256(Signed Genesis)),
             is the one input only the code produces, and only this check reads it, so api, which sees it sealed,
@@ -1881,6 +1889,10 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 **D-TEAM-41 (decided; owner decision 816, answer 19).** With no store indexer, two Community devices holding islands pair directly: both show one pairing number, made from both identity keys, and the person confirms it on both devices; each island then admits the other device in its own config, under its own authority, no server being trusted for it, the comparison the only trust step; paired devices reach each other's services under each island's policy, which the design reads as reach alone, their listed services, bridge entries and a remote Harness's attach, never their storage (D-TEAM-42, §8's D-ACL-29), at overlay addresses derived from each device's id within the network's block, so islands never collide (§17's D-BRIDGE-29); unpairing is a revocation in either island's config, of that admission alone, the device staying a client of the network (D-TEAM-42); designating a store indexer retires the pairings, the network store's config admitting every device that joins through the migration's admission step; pairing rides sockets, so it lands at M5 (7.9's pair, unpair and retire rows). *Why:* the owner's answer 19, "Pair islands (Recommended)": "Two devices pair directly, comparing a safety number on both, and each island admits the other device in its own config. Paired devices reach each other's services under each island's policy, with addresses derived from each device's id so islands never collide. No server is trusted, and a later store indexer replaces the pairings."; reach only through a store indexer, and trusting api's client list for reach, were not taken.
 
 **D-TEAM-42 (proposed).** Pairing's mechanics, for reach alone, since owner decision 816 has each device see only its own storage: an island's holder answers another member device's pairing route, `POST /evs/v1/store/pair {offer | confirm | cancel}`, a pre-admission route on its `evs/store`, only while its person has pairing open, refusing a client api lists as tagged, and gives a device it is paired with that route's `unpair` and `reach` forms and, where its device is the network's mail receiver, its remote mail routes (§15.4's D-MAIL-22), never evs's, gkm's or the log's; both devices show §5.6's pairing number, over the network's id and the two identity keys in byte order, and each signs on a match its person confirms, filing once the other confirmed too, a mismatch cancelling both (§5.8's `storage.pair`, `ur pair add`, never MCP); the admission is a `SidecarAdmit` under the member with capability bit 5, `paired` (`SIDECAR_CAPABILITY_PAIRED` = 32), which readers take as the member's device for reach rules and a remote Harness's attach alone, never for a kind default, grant, share, deposit, key, config read, signature or count toward k of n, so the island delivers it no key and it reads none of the island's storage or config; each device answers the other, by the route's `reach` form, only what reach needs, its derived address with its i, the subnet routes it serves the other and the token path of each blinded name it listens on that its policy lets the other dial, never `K_sock`, the config or the policy, listed entries' badges coming by the live `LISTENERS` ask, so a paired device reaches only the device it paired with, never that island's other sidecars but by §8's D-ACL-28; browser devices, the page Worker and the extension, pair with none ([Later](DESIGN-DEFER.md#sdk-browser-island-pairing); §18's D-SDK-40); a bit-5 admission grants reach only while its store is an island, so a store indexer's designation retires it in the seeding island and a device's full join there replaces it; an unpairing is a `SidecarRevoke` with reason `unpaired` (`SidecarRevokeReason` 5), which readers take as `removed`, which rotates nothing, the device holding no key, and which removes nothing at api, the device staying a client of the network, api refusing `remove-client` with it; the unpairing device hands that revocation to the other by the route's `unpair` form, and the other revokes in turn, so one unpairing ends both directions, and a later pairing's bit-5 admission lifts an `unpaired` revocation alone; a store's removal or a downgrade to one device leaves the other devices paired with it, each new island admitting it with bit 5 first and the removal's wizard re-admitting them with bit 5 in its island in place of their full admissions; bit 5 and reason 5 are reserved at M2 with 7.9's records and filed from M5 (7.9's pair, unpair, retire and handoff rows). *Why:* the owner's answer 19 gives paired devices each other's services, and owner decision 816's words, "each device sees its own storage", keep storage, keys and the config with their own island, a token path per dialable name being the least that reaches a blinded socket, so the admission must say it is for reach alone, which readers can check only from a mark it carries; one number both devices show binds both keys only if each person sees it; an answer never confirmed must admit nothing; api's tagged flag can only refuse; an unpairing ends an admission in one island, not the device's place in the network, so it must not reach api, and only a mark on the statement tells the other device and api which it was; devices that shared a store already compared their keys at their joins, and a person who removes the store indexer still expects their devices to reach the device that took the store.
+
+**D-TEAM-43 (proposed).** api's tokens and `rev/` objects carry RSA-3072 (PS256) and ML-DSA-65, both of which must verify; an ID token for an outside relying party is RS256 alone. *Why:* owner decision 821's answer 3, "Both in version 0"; whoever could find a P-256 issuer key could pose as any device to the services.
+
+**D-TEAM-44 (proposed).** Rows, pins and links hold a signing key's 32-byte hash; the whole key is kept once, in its admission and at `keys/<hash>` in the config, and fetched by hash. *Why:* owner decision 821; a 1,984-byte key in every row would make a 5,000-device network's state 10 MB, past an iOS extension's memory.
 
 ### 7.15 Open questions
 
