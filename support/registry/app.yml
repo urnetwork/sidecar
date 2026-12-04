@@ -1,6 +1,10 @@
 # app owns identifiers 3000–3999. Bump version when adding definitions.
-version: 1
+version: 2
 
 codes:
   - {code: started, number: 9, severity: info, fields: [release]}
   - {code: stopped, number: 10, severity: info, fields: [uptime]}
+  - {code: page_approval_decided, number: 3000, severity: info, fields: []}
+  - {code: page_approval_post_pending, number: 3001, severity: degraded, fields: []}
+  - {code: page_approval_refused, number: 3002, severity: degraded, fields: []}
+  - {code: page_approval_failed, number: 3003, severity: failed, fields: []}

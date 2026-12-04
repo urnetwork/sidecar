@@ -356,11 +356,12 @@ func (self *PageApprovalChannel) poll(ctx context.Context, changed <-chan struct
 
 // Decides a card shown by the page. The signer rereads standing and the exact
 // card before using the same native decision paths as a local app.
-func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprovalDecision) error {
+func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprovalDecision) (err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(self.ctx, cancel)
 	defer stop()
+	defer func() { self.sidecar.logPageApprovalDecision(err, ctx.Err() != nil || self.ctx.Err() != nil) }()
 	if err := self.ready(ctx); err != nil {
 		return err
 	}
@@ -477,11 +478,14 @@ func (self *PageApprovalChannel) ConfirmBrowserAdmission(ctx context.Context, ta
 	stop := context.AfterFunc(self.ctx, cancel)
 	defer stop()
 	view, preview, err := self.browserAdmission(ctx, target, full)
-	if err != nil {
-		return err
+	if err == nil && (view.SafetyNumber != safetyNumber || view.Confirmation != confirmation) {
+		err = ErrBrowserAdmissionConfirmation
 	}
-	if view.SafetyNumber != safetyNumber || view.Confirmation != confirmation {
-		return ErrBrowserAdmissionConfirmation
+	if err != nil {
+		if full {
+			self.sidecar.logMemberPageAdmission(err, ctx.Err() != nil || self.ctx.Err() != nil)
+		}
+		return err
 	}
 	return self.sidecar.ConfirmBrowserAdmission(ctx, target, *preview, nil)
 }

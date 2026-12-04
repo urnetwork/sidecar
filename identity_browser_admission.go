@@ -190,8 +190,16 @@ func (self *Sidecar) PreviewBrowserAdmission(ctx context.Context, target Id, ter
 }
 
 // Rechecks the displayed network, member, safety number and terms before completing the admission.
-func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, preview BrowserAdmissionPreview, check SidecarPresenceCheck) error {
+func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, preview BrowserAdmissionPreview, check SidecarPresenceCheck) (err error) {
 	terms := preview.Terms
+	alreadyConfirmed := false
+	if terms.Mode == BrowserAdmissionMemberPage {
+		defer func() {
+			if !alreadyConfirmed {
+				self.logMemberPageAdmission(err, ctx.Err() != nil)
+			}
+		}()
+	}
 	request, actual, err := self.browserAdmissionRequest(ctx, target, terms)
 	if err != nil {
 		return err
@@ -206,6 +214,7 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 		return ErrSidecarActNoAuthority
 	}
 	existing := authority.Admission(target)
+	wasAdmitted := existing != nil
 	if existing == nil {
 		previous, err := self.previousBrowserApproval(target, request.MemberId, request.IdentityPublicKey)
 		if err != nil {
@@ -244,6 +253,8 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 			return ErrSidecarApprovalAuthority
 		}
 		if existing.Row.GetOwnerConfirmedAt() != 0 && authority.Consented(target, request.MemberId) {
+			// A retry can finish the pending post above, even with nothing left to sign here.
+			alreadyConfirmed = wasAdmitted
 			return nil
 		}
 		return self.runAdmissionAct(ctx, SidecarActConfirmed, check, request.MemberId, &target, bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: target.Bytes()}, nil)

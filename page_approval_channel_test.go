@@ -3,8 +3,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +16,98 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+func init() {
+	registerSupportLogCanaryDriver("app", drivePageApprovalSupportLog)
+}
+
+func TestPageApprovalDecisionSupportLog(t *testing.T) {
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	drivePageApprovalSupportLog(t, log)
+	checkPageSupportEvents(t, log, "app", []string{
+		"page_approval_refused degraded",
+		"page_approval_refused degraded",
+		"page_approval_failed failed",
+		"page_approval_decided info",
+		"page_approval_refused degraded",
+		"page_approval_post_pending degraded",
+	})
+}
+
+func drivePageApprovalSupportLog(t *testing.T, log *SupportLog) {
+	t.Helper()
+	world := newTestApproverWorld(t)
+	running := world.sidecar
+	running.settings.SupportLog = log
+	approvalLog := &pageSupportApprovalLog{testApproverLog: world.log}
+	t.Cleanup(running.InstallApproverLog(approvalLog))
+	request := world.put(Id(testSupportLogCanaryIds[0]), testApproverDnsSet(t, "198.51.100.7"), testSupportLogCanaryStrings[0])
+	channel, err := newPageApprovalChannel(t.Context(), running, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	view, err := channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 {
+		t.Fatalf("pending request: %+v %v", view, err)
+	}
+	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: testSupportLogCanaryStrings[2]}
+	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) {
+		t.Fatalf("changed confirmation: %v", err)
+	}
+	decision.Confirmation = view.Items[0].Confirmation
+	approvalLog.err = fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, testSupportLogCanaryStrings[7])
+	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrRecordApprovalUnknown) {
+		t.Fatalf("missing request at file time: %v", err)
+	}
+	failure := fmt.Errorf("%w: %s", context.DeadlineExceeded, testSupportLogCanaryStrings[8])
+	approvalLog.err = failure
+	if err := channel.Decide(t.Context(), decision); !errors.Is(err, failure) || world.decisionCount() != 0 {
+		t.Fatalf("file failure: %v, filed %d", err, world.decisionCount())
+	}
+	approvalLog.err = nil
+	if err := channel.Decide(t.Context(), decision); err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalUnknown) || world.decisionCount() != 1 {
+		t.Fatalf("repeated decision: %v, filed %d", err, world.decisionCount())
+	}
+
+	if err := running.TrustFirstUse(bytes.Repeat([]byte{1}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	targetKey := bytes.Repeat(testSupportLogCanaryIds[1], 2)
+	admission, err := running.OpenAdmission(&SidecarAdmissionRequest{SidecarId: Id(testSupportLogCanaryIds[2]), MemberId: world.memberId, IdentityPublicKey: targetKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err = channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || view.Items[0].Id != admission.String() {
+		t.Fatalf("pending admission: %+v %v", view, err)
+	}
+	item := view.Items[0]
+	running.sidecarApi.setTransport(pageSupportFailureTransport{fallback: running.sidecarApi.Transport(), method: http.MethodPost, err: failure})
+	decision = PageApprovalDecision{ApprovalId: admission, Decision: SidecarDecisionApprove, Confirmation: item.Confirmation, SafetyNumber: item.SafetyNumber}
+	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("lost admission decision post: %v", err)
+	}
+	channel.Close()
+	if err := channel.Decide(t.Context(), decision); !errors.Is(err, context.Canceled) {
+		t.Fatalf("decision on closed channel: %v", err)
+	}
+}
+
+type pageSupportApprovalLog struct {
+	*testApproverLog
+	err error
+}
+
+func (self *pageSupportApprovalLog) FileDecision(ctx context.Context, logId Id, storedSigned []byte, runId *Id) (*RecordEntryRef, error) {
+	if self.err != nil {
+		return nil, self.err
+	}
+	return self.testApproverLog.FileDecision(ctx, logId, storedSigned, runId)
+}
 
 func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	world := newTestApproverWorld(t)

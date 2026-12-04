@@ -4,7 +4,11 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,12 +18,16 @@ import (
 
 func pageMemberTestBinding(t *testing.T, world *testCleanupWorld) *SidecarIdentity {
 	t.Helper()
+	return pageMemberTestBindingFor(t, world, NewId(), NewId())
+}
+
+func pageMemberTestBindingFor(t *testing.T, world *testCleanupWorld, target, client Id) *SidecarIdentity {
+	t.Helper()
 	running := world.sidecar
 	chain := world.net.log.State().genesisChain
 	if err := running.TrustFirstUse(chain[:]); err != nil {
 		t.Fatal(err)
 	}
-	target, client := NewId(), NewId()
 	signed, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{NetworkId: world.net.networkId, SidecarId: target,
 		ClientId: client, Generation: 1, IssuedAt: running.clock.Now()}, bytes.Repeat([]byte{78}, 32), bytes.Repeat([]byte{79}, 32))
 	if err != nil {
@@ -34,6 +42,136 @@ func pageMemberTestBinding(t *testing.T, world *testCleanupWorld) *SidecarIdenti
 		Binding: signed, BrowserAdmission: BrowserAdmissionPage,
 	}})
 	return &SidecarIdentity{NetworkId: world.net.networkId, SidecarId: target, ClientId: client, IdentityPublicKey: binding.IdentityPublicKey}
+}
+
+func init() {
+	registerSupportLogCanaryDriver("config", driveMemberPageAdmissionSupportLog)
+}
+
+func TestPageMemberAdmissionSupportLog(t *testing.T) {
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	driveMemberPageAdmissionSupportLog(t, log)
+	checkPageSupportEvents(t, log, "config", []string{
+		"member_page_admission_refused degraded",
+		"member_page_admission_refused degraded",
+		"member_page_admission_refused degraded",
+		"member_page_admission_failed failed",
+		"member_page_admission_failed failed",
+		"member_page_admission_confirmed info",
+		"member_page_admission_post_pending degraded",
+	})
+}
+
+func driveMemberPageAdmissionSupportLog(t *testing.T, log *SupportLog) {
+	t.Helper()
+	world := newTestCleanupWorld(t, 100, nil)
+	running := world.sidecar
+	running.settings.SupportLog = log
+	identity := pageMemberTestBindingFor(t, world, Id(testSupportLogCanaryIds[0]), Id(testSupportLogCanaryIds[1]))
+	terms := BrowserAdmissionTerms{Mode: BrowserAdmissionMemberPage}
+	preview, err := running.PreviewBrowserAdmission(t.Context(), identity.SidecarId, terms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := *preview
+	wrong.SafetyNumber = testSupportLogCanaryStrings[12]
+	if err := running.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, wrong, nil); !errors.Is(err, ErrBrowserAdmissionConfirmation) {
+		t.Fatalf("changed safety number: %v", err)
+	}
+	channel, err := newPageApprovalChannel(t.Context(), running, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	if err := channel.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, true, FormatSafetyNumber(preview.SafetyNumber), testSupportLogCanaryStrings[1]); !errors.Is(err, ErrBrowserAdmissionConfirmation) {
+		t.Fatalf("changed page confirmation: %v", err)
+	}
+
+	transport := running.sidecarApi.Transport()
+	for _, status := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
+		running.sidecarApi.setTransport(pageSupportFailureTransport{fallback: transport, method: http.MethodGet, status: status})
+		var apiErr *SidecarApiError
+		if err := running.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, *preview, nil); !errors.As(err, &apiErr) || apiErr.Status != status {
+			t.Fatalf("identity lookup status %d: %v", status, err)
+		}
+	}
+	failure := fmt.Errorf("%w: %s", context.DeadlineExceeded, testSupportLogCanaryStrings[3])
+	running.sidecarApi.setTransport(pageSupportFailureTransport{fallback: transport, method: http.MethodGet, err: failure})
+	if err := running.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, *preview, nil); !errors.Is(err, failure) {
+		t.Fatalf("identity lookup failure: %v", err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	running.sidecarApi.setTransport(pageSupportFailureTransport{fallback: transport, method: http.MethodGet, err: context.Canceled})
+	if err := running.ConfirmBrowserAdmission(canceled, identity.SidecarId, *preview, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled confirmation: %v", err)
+	}
+	if world.api.postCount() != 0 {
+		t.Fatal("a refused confirmation posted a statement")
+	}
+	running.sidecarApi.setTransport(transport)
+	if err := running.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, *preview, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.catchUp()
+	if err := running.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, *preview, nil); err != nil {
+		t.Fatalf("idempotent admission: %v", err)
+	}
+	legacy := *preview
+	legacy.Terms.Mode = BrowserAdmissionPage
+	if err := running.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, legacy, nil); !errors.Is(err, ErrSidecarApprovalAuthority) {
+		t.Fatalf("changed admission mode: %v", err)
+	}
+
+	pending := pageMemberTestBindingFor(t, world, Id(testSupportLogCanaryIds[2]), NewId())
+	preview, err = running.PreviewBrowserAdmission(t.Context(), pending.SidecarId, terms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running.sidecarApi.setTransport(pageSupportFailureTransport{fallback: running.sidecarApi.Transport(), method: http.MethodPost, err: failure})
+	if err := running.ConfirmBrowserAdmission(t.Context(), pending.SidecarId, *preview, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("lost admission post: %v", err)
+	}
+}
+
+type pageSupportFailureTransport struct {
+	fallback http.RoundTripper
+	method   string
+	status   int
+	err      error
+}
+
+func (self pageSupportFailureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method != self.method {
+		return self.fallback.RoundTrip(request)
+	}
+	if request.Body != nil {
+		request.Body.Close()
+	}
+	if self.status != 0 {
+		return testApiAnswer(self.status, map[string]string{"error": testSupportLogCanaryStrings[4]})
+	}
+	return nil, self.err
+}
+
+func checkPageSupportEvents(t *testing.T, log *SupportLog, component string, want []string) {
+	t.Helper()
+	document := testSupportLogBundle(t, log, nil).Document
+	var got []string
+	for _, event := range document.Events {
+		if event.Component == component {
+			got = append(got, event.Code+" "+event.Severity)
+			if len(event.Fields) != 0 {
+				t.Errorf("%s has fields %v", event.Code, event.Fields)
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%s events %q, want %q", component, got, want)
+	}
+	if refused := testSupportLogEvents(document, "support_log.field_refused"); len(refused) != 0 {
+		t.Errorf("passed undeclared fields: %v", refused)
+	}
 }
 
 func approvePageMemberForTest(t *testing.T, world *testCleanupWorld, identity *SidecarIdentity, mode string) *ConfigState {
