@@ -122,48 +122,61 @@ func TestStoredProgramRefusesPerRunAgentSettings(t *testing.T) {
 }
 
 func TestStoredProgramRefusesAmbiguousAgentFields(t *testing.T) {
+	testStoredProgramRefusesAmbiguousAgentFields(t, "model alias")
+}
+
+func TestStoredProgramRefusesAmbiguousAgentFieldsBudgetAlias(t *testing.T) {
+	testStoredProgramRefusesAmbiguousAgentFields(t, "budget alias")
+}
+
+func TestStoredProgramRefusesAmbiguousAgentFieldsMissingTools(t *testing.T) {
+	testStoredProgramRefusesAmbiguousAgentFields(t, "missing tools")
+}
+
+func TestStoredProgramRefusesAmbiguousAgentFieldsNullTools(t *testing.T) {
+	testStoredProgramRefusesAmbiguousAgentFields(t, "null tools")
+}
+
+func testStoredProgramRefusesAmbiguousAgentFields(t *testing.T, name string) {
+	t.Helper()
 	program := testProgramDefinition()
 	program.Agents[0].Spec.Budget = &HarnessBudget{Id: Id{2}, DayNanoUsd: 25}
-	for _, name := range []string{"model alias", "budget alias", "missing tools", "null tools"} {
-		t.Run(name, func(t *testing.T) {
-			body, err := programBodyOf(program, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			spec := map[string]json.RawMessage{}
-			if err := json.Unmarshal(body.Agents[0].SpecJson, &spec); err != nil {
-				t.Fatal(err)
-			}
-			switch name {
-			case "model alias":
-				spec["Model"] = json.RawMessage(`"other-model"`)
-			case "budget alias":
-				budget := map[string]json.RawMessage{}
-				if err := json.Unmarshal(spec["budget"], &budget); err != nil {
-					t.Fatal(err)
-				}
-				budget["dayNanoUsd"] = budget["DayNanoUsd"]
-				budget["DayNanoUsd"] = json.RawMessage("99")
-				spec["budget"], err = json.Marshal(budget)
-				if err != nil {
-					t.Fatal(err)
-				}
-			case "missing tools":
-				delete(spec, "tools")
-			case "null tools":
-				spec["tools"] = json.RawMessage("null")
-			}
-			raw, err := json.Marshal(spec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			body.Agents[0].SpecJson, err = CanonicalJson(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := programFromBody(body, DefaultProgramSettings()); !errors.Is(err, ErrProgramInvalid) {
-				t.Errorf("stored agent with %s: %v", name, err)
-			}
-		})
+	body, err := programBodyOf(program, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := map[string]json.RawMessage{}
+	if err := json.Unmarshal(body.Agents[0].SpecJson, &spec); err != nil {
+		t.Fatal(err)
+	}
+	switch name {
+	case "model alias":
+		spec["Model"] = json.RawMessage(`"other-model"`)
+	case "budget alias":
+		budget := map[string]json.RawMessage{}
+		if err := json.Unmarshal(spec["budget"], &budget); err != nil {
+			t.Fatal(err)
+		}
+		budget["dayNanoUsd"] = budget["DayNanoUsd"]
+		budget["DayNanoUsd"] = json.RawMessage("99")
+		spec["budget"], err = json.Marshal(budget)
+		if err != nil {
+			t.Fatal(err)
+		}
+	case "missing tools":
+		delete(spec, "tools")
+	case "null tools":
+		spec["tools"] = json.RawMessage("null")
+	}
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Agents[0].SpecJson, err = CanonicalJson(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := programFromBody(body, DefaultProgramSettings()); !errors.Is(err, ErrProgramInvalid) {
+		t.Errorf("stored agent with %s: %v", name, err)
 	}
 }
