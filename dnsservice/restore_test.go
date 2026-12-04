@@ -521,7 +521,7 @@ func TestRestoreStepLeavesEveryEarlierChallengeStale(t *testing.T) {
 // it and posting its diff, as a block does at its next poll. Safe for concurrent use.
 type restoreTestBlocks struct {
 	store   *sidecartest.FakeDnsStore
-	reports *sidecartest.FakeDnsEdgeReportStore
+	reports dnsservice.DnsEdgeReportStore
 	reader  *dnsservice.DnsReportedSoaReader
 	clock   *sidecartest.FakeClock
 	keep    time.Duration
@@ -532,9 +532,8 @@ type restoreTestBlocks struct {
 	reloaded map[string]bool
 }
 
-// Blocks over a fake report store of their own, on test's store, clock and settings.
-func newRestoreTestBlocks(test *restoreTest) *restoreTestBlocks {
-	reports := sidecartest.NewFakeDnsEdgeReportStore(nil)
+// Blocks over the given fake report store, on test's store, clock and settings.
+func newRestoreTestBlocks(test *restoreTest, reports dnsservice.DnsEdgeReportStore) *restoreTestBlocks {
 	return &restoreTestBlocks{
 		store:    test.store,
 		reports:  reports,
@@ -615,7 +614,7 @@ func TestRestoreLandsAboveEveryBlockAndStopsAnNsWithASilentOne(t *testing.T) {
 	dumped := test.writeMany(t, 3)
 	test.takeDump(t)
 	test.loseAndLoad(t)
-	blocks := newRestoreTestBlocks(test)
+	blocks := newRestoreTestBlocks(test, sidecartest.NewFakeDnsEdgeReportStore(nil))
 	// edge-a's g2 last reported a while ago and is silent now
 	blocks.report(t, "edge-a", "g2", dumped+5, "ns1")
 	test.clock.Advance(time.Duration(test.settings.Api.EdgeReportFreshSeconds+1) * time.Second)
@@ -652,7 +651,7 @@ func TestRestoreEndsBeforeItsTransactionWhenTheReportsDoNotRead(t *testing.T) {
 	dumped := test.writeMany(t, 2)
 	test.takeDump(t)
 	test.loseAndLoad(t)
-	blocks := newRestoreTestBlocks(test)
+	blocks := newRestoreTestBlocks(test, sidecartest.NewFakeDnsEdgeReportStore(nil))
 	blocks.report(t, "edge-a", "g1", dumped+2, "ns1")
 	blocks.report(t, "edge-b", "g1", dumped+2, "ns2")
 	blocks.follow("edge-a", "g1", "ns1")
