@@ -8,16 +8,34 @@ track folds CO-45 and CO-46, and RECORD.md's kind 30, into the design documents.
 
 | Piece | Where |
 |---|---|
-| The registry: components, codes, fields, enums and buckets, each numbered for good | `support/registry.yml` |
-| The generated code constants, enum types and one constructor per field | `support_log_registry.go`, from `check/support_log_test.go` (`SIDECAR_REGENERATE_SUPPORT_LOG=1 go test -tags sidecar_check -run '^TestSupportLogRegistryIsCurrent$' ./check`) |
+| The registry's component assignments, shared fields, enums and buckets | `support/registry/common.yml` |
+| Each component's codes, fields, enums and version | `support/registry/<component>.yml` |
+| Generated code constants, enum types and field constructors | `support_log_registry.go` and `support_log_registry_<component>.go` |
 | The typed API, `supportLog.Event(code, fields...)`, and the ring: segments of CRC-framed records, 7 days or 8 MiB, written by one goroutine, never blocking a caller | `support_log.go` |
 | Bundles: the window, per-bundle salted tokens, the header, the 4 MiB bound, the manifest | `support_log_bundle.go` |
 | The vet analyzer: every write passes a code constant and that code's constructors, directly | `check/support_log_test.go` (sidecar), `sdk/sidecar_support_log_vet_test.go` (sdk) |
-| The canary corpus, driven through every field of every code and the bundle's header, scanning rings, bundles and their JSON | `support_log_canary_test.go`; a component adds its driver to `testSupportLogCanaryDrivers` |
+| The canary corpus, driven through every field of every code and the bundle's header, scanning rings, bundles and their JSON | `support_log_canary_test.go`; each component calls `registerSupportLogCanaryDriver` from its test file's `init` |
 | The daemon's ring, `<state>/support-log`, with `daemon.started` and `daemon.stopped` | `cli/cmd_support.go`'s `startUrSupportLog`, called from `cli/cmd_daemon.go` |
 | The app's ring, under the sdk Sidecar's state directory, with `app.started` and `app.stopped`, opened deferred (`SupportLogArgs.Deferred`) and started once the instance opens, so a locked or failed key store's sidecar creates nothing there | `sdk/sidecar_support.go` |
 | `ur support logs [--json]`, printed on /dev/tty alone, refused to a caller under a harness | `cli/cmd_support.go` |
 | Settings | `support_settings.go`, `SidecarSettings.Support`; the process's ring is `SidecarSettings.SupportLog` |
+
+To add a code under QD-1693, edit its component's registry file. Each component number is permanent.
+Component number `n` owns the IDs from `n*1000` through `n*1000+999` and the common file uses block 0.
+Assign each new code, field and enum value a distinct unused ID in that block. In `enums`, list each value
+as `number: name`. Codes may use fields from their component file and the common file. Prefer names
+that include the component for local fields and enums so their generated names stay distinct.
+
+Increase the edited file's version when adding definitions. The bundle header keeps one registry version,
+the sum of the common and component versions. The v2 assignments in `support/registry.yml` are frozen for
+compatibility. They keep their numbers, including the enum ordinals, so events written by v2 still read.
+
+Regenerate and commit the owning component's generated Go file with the YAML change. For shared changes,
+regenerate the common file.
+
+```sh
+SIDECAR_REGENERATE_SUPPORT_LOG=1 go test -tags sidecar_check -run '^TestSupportLogRegistryIsCurrent$' ./check
+```
 
 Readings, each changing no format the design fixes:
 
