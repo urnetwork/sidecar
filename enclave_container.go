@@ -848,6 +848,9 @@ func (self *EnclaveContainer) Plan() *EnclaveContainerPlan {
 // it can carry a packet, the runtime started, its first process found, its veth configured and its root opened. A
 // failure anywhere stops what started and answers the error; nothing is left half up.
 func (self *EnclaveContainer) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := func() error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -879,6 +882,10 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 	if err := self.system.PrepareRoot(ctx, self.plan); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		self.releaseRoot()
+		return err
+	}
 	if err := self.firewall.AdmitContainer(ctx, self.plan.Network); err != nil {
 		self.releaseRoot()
 		return fmt.Errorf("%w: %w", ErrEnclaveContainerNoFirewall, err)
@@ -896,6 +903,10 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 		return err
 	}
 	command.CgroupPath = self.plan.ScopeCgroupPath
+	if err := ctx.Err(); err != nil {
+		withdraw()
+		return err
+	}
 	supervisor, err := self.system.Start(ctx, command)
 	if err != nil {
 		withdraw()
@@ -917,14 +928,27 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
 	if err := self.system.PrepareExecCgroup(self.plan); err != nil {
+		return fail(err)
+	}
+	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
 	if err := self.system.ConfigureNetwork(ctx, leaderPid, self.plan.Network); err != nil {
 		return fail(err)
 	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
 	root, err := self.system.OpenRoot(leaderPid)
 	if err != nil {
+		return fail(err)
+	}
+	if err := ctx.Err(); err != nil {
+		root.Close()
 		return fail(err)
 	}
 	self.stateLock.Lock()
@@ -943,6 +967,9 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 func (self *EnclaveContainer) waitLeader(ctx context.Context, supervisorDone <-chan struct{}) (int, error) {
 	deadline := self.clock.After(self.settings.StartTimeout)
 	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		leaderPid, err := self.system.Leader(self.plan)
 		if err != nil {
 			return 0, err

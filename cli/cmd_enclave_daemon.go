@@ -41,7 +41,7 @@ func init() {
 // runUrEnclaveDaemon takes over after enrollment and keeps everything under the private, volatile runtime directory.
 func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootState, joined *sidecar.EnclaveGuestJoined) error {
 	defer clear(joined.SshHostKey)
-	if boot.AuthorityContext == nil || boot.OwnerOperated == (boot.Lifecycle != nil) {
+	if boot.AuthorityContext == nil || boot.ReleaseAuthority == nil || boot.OwnerOperated == (boot.Lifecycle != nil) {
 		return fmt.Errorf("%w: no authenticated lifecycle for this launch", sidecar.ErrEnclaveDaemonUnavailable)
 	}
 	running := boot.Sidecar
@@ -135,6 +135,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		Joined: joined, Formats: boot.Settings.Enclave.Formats, Settings: settings,
 		Clock: boot.Settings.Clock, Support: boot.Settings.SupportLog,
 		OwnerOperated: boot.OwnerOperated, Lifecycle: boot.Lifecycle,
+		ReleaseAuthority: boot.ReleaseAuthority,
 		JoinNetwork: func(ctx context.Context) (netip.Addr, error) {
 			// Cancel the bridge's initial TUN work if joining ends before the bridge is ready.
 			stopJoinCancellation := context.AfterFunc(ctx, cancelBridge)
@@ -290,6 +291,9 @@ func startUrEnclaveSsh(ctx context.Context, running *sidecar.Sidecar, address ne
 
 // startUrEnclaveHarness mounts just the established container socket before starting the agents' container.
 func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), markTaintedInput func()) (*sidecar.EnclaveDaemonService, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	containerSettings := *boot.Settings.Enclave.Container
 	socketSettings := *containerSettings.Socket
 	socketSettings.Path = filepath.Join(runtime, "container", "ur.sock")
@@ -314,6 +318,9 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtim
 		InboxGuard: harness.InboxGuard, Log: boot.Settings.Log,
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	listener, err := socket.Listen()

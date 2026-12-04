@@ -361,13 +361,15 @@ func (self *EnclaveContainerSocket) Listen() (net.Listener, error) {
 // Serves listener's sessions until ctx ends or listener fails, then closes it.
 func (self *EnclaveContainerSocket) Serve(ctx context.Context, listener net.Listener) error {
 	serveCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	go func() {
 		<-serveCtx.Done()
 		listener.Close()
 	}()
 	waitGroup := sync.WaitGroup{}
-	defer waitGroup.Wait()
+	defer func() {
+		cancel()
+		waitGroup.Wait()
+	}()
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -375,6 +377,10 @@ func (self *EnclaveContainerSocket) Serve(ctx context.Context, listener net.List
 				return nil
 			}
 			return err
+		}
+		if serveCtx.Err() != nil {
+			conn.Close()
+			return nil
 		}
 		admitted := func() bool {
 			self.stateLock.Lock()

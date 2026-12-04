@@ -64,6 +64,7 @@ type urEnclaveBootState struct {
 	Settings *sidecar.SidecarSettings
 	// AuthorityContext keeps the enrolled Sidecar alive for bounded stop cleanup.
 	AuthorityContext context.Context
+	ReleaseAuthority context.CancelFunc
 	// The trusted own-cloud boot path selects OwnerOperated; the broker launch requires its authenticated lifecycle.
 	OwnerOperated bool
 	Lifecycle     func(context.Context) (protocol.EnclaveState, error)
@@ -145,20 +146,10 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 
 	// the enrollment's Sidecar, on an instance in memory alone, as an ephemeral daemon's
 	authorityCtx, releaseAuthority := context.WithCancel(context.WithoutCancel(ctx))
-	authorityDone := make(chan struct{})
-	stopAuthorityTimeout := context.AfterFunc(ctx, func() {
-		defer close(authorityDone)
-		// Work still follows ctx. Keep only the enrolled client and its config authority while a witnessed stop posts.
-		timeoutCtx, cancel := context.WithTimeout(authorityCtx, sidecar.DefaultEnclaveDaemonSettings().StopTimeout)
-		defer cancel()
-		<-timeoutCtx.Done()
-		releaseAuthority()
-	})
+	releaseOnBootCancellation := context.AfterFunc(ctx, releaseAuthority)
 	defer func() {
+		releaseOnBootCancellation()
 		releaseAuthority()
-		if !stopAuthorityTimeout() {
-			<-authorityDone
-		}
 	}()
 
 	keyStore := sidecar.NewSidecarMemoryKeyStore()
@@ -186,7 +177,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 
 	state := &urEnclaveBootState{
 		Instance: instance, Sidecar: running, Firewall: firewall, Settings: settings,
-		AuthorityContext: authorityCtx,
+		AuthorityContext: authorityCtx, ReleaseAuthority: releaseAuthority,
 	}
 	guest, err := sidecar.NewEnclaveGuest(&sidecar.EnclaveGuestArgs{
 		Settings: guestSettings,
@@ -214,6 +205,11 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		Join: func(ctx context.Context, joined *sidecar.EnclaveGuestJoined) error {
 			if urEnclaveBootJoin == nil {
 				return errors.New("the daemon's enclave mode is not built (ENC-M14-15), so nothing joins the network")
+			}
+			// The enrolled daemon takes ownership until its lifecycle reader and bounded revoke finish.
+			if !releaseOnBootCancellation() {
+				clear(joined.SshHostKey)
+				return ctx.Err()
 			}
 			return urEnclaveBootJoin(ctx, cli, state, joined)
 		},

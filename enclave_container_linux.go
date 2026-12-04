@@ -340,7 +340,10 @@ func (self *enclaveContainerLinuxProcess) Kill() error {
 }
 
 // Starts command with its own process group, a parent-death kill and, for a leaf, in a cgroup of its own.
-func (self *enclaveContainerLinuxSystem) run(command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
+func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(command.Argv) == 0 {
 		return nil, fmt.Errorf("%w: no program", ErrEnclaveContainerRefused)
 	}
@@ -376,7 +379,12 @@ func (self *enclaveContainerLinuxSystem) run(command *EnclaveContainerCommand) (
 		process.cgroupPath = leaf
 		process.cgroupLeaf = true
 	}
-	if err := cmd.Start(); err != nil {
+	// Admission ends with ctx. The caller owns the started process and joins its normal teardown.
+	err := ctx.Err()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
 		if process.cgroupLeaf {
 			os.Remove(process.cgroupPath)
 		}
@@ -387,12 +395,12 @@ func (self *enclaveContainerLinuxSystem) run(command *EnclaveContainerCommand) (
 
 // Starts the runtime's supervisor.
 func (self *enclaveContainerLinuxSystem) Start(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
-	return self.run(command)
+	return self.run(ctx, command)
 }
 
 // Starts an Exec's shim in a leaf of its own.
 func (self *enclaveContainerLinuxSystem) Run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
-	return self.run(command)
+	return self.run(ctx, command)
 }
 
 // The container's first process: the process of the scope's tree one PID namespace deeper than the daemon's, pid 1
@@ -450,6 +458,9 @@ func enclaveContainerWriteSysctl(name string, value string) error {
 // Sets the veth's host end's settings, address and link up in the daemon's namespace, then its container end's
 // address, link and default route from a thread moved into the container's namespace.
 func (self *enclaveContainerLinuxSystem) ConfigureNetwork(ctx context.Context, leaderPid int, network *EnclaveContainerNetwork) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// the host end, in the daemon's namespace
 	hostInterface, err := net.InterfaceByName(network.HostInterface)
 	if err != nil {
@@ -469,11 +480,17 @@ func (self *enclaveContainerLinuxSystem) ConfigureNetwork(ctx context.Context, l
 	if err := enclaveNetlinkAddAddress(hostInterface.Index, network.HostPrefix); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := enclaveNetlinkSetUp(hostInterface.Index); err != nil {
 		return err
 	}
 	// the container end, from a thread of the daemon's moved into the container's namespace and back
 	return enclaveContainerInNetns(leaderPid, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		containerInterface, err := net.InterfaceByName(network.ContainerInterface)
 		if err != nil {
 			return fmt.Errorf("the veth's container end: %w", err)
@@ -482,7 +499,13 @@ func (self *enclaveContainerLinuxSystem) ConfigureNetwork(ctx context.Context, l
 		if err := enclaveNetlinkAddAddress(containerInterface.Index, prefix); err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := enclaveNetlinkSetUp(containerInterface.Index); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		return enclaveNetlinkAddDefaultRoute(containerInterface.Index, network.HostPrefix.Addr())

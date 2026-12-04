@@ -138,6 +138,8 @@ type EnclaveDaemonArgs struct {
 	Quote             func(context.Context, []byte) (*protocol.EnclaveEvidenceAnswer, error)
 	AuthorizeEvidence func(Id) bool
 	Logout            func(context.Context) error
+	// ReleaseAuthority ends the retained enrollment after the last lifecycle read or stop revocation.
+	ReleaseAuthority func()
 	// OwnerOperated is set only by the owner's authenticated cloud launch path, which has no broker.
 	OwnerOperated bool
 	// Lifecycle reads only this incarnation's authenticated managed state and returns when its context ends.
@@ -223,7 +225,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	stopJoinCancellation := context.AfterFunc(joinCtx, cancelServices)
 	defer stopJoinCancellation()
 	joined := make(chan struct{})
-	var lifecycleDone <-chan struct{}
+	var lifecycleResult <-chan error
 	var evidence *EnclaveEvidenceServer
 	var removeEvidence func()
 	var signer *EnclaveHostKeySigner
@@ -237,11 +239,12 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		if signer != nil {
 			signer.Close()
 		}
-		if lifecycleDone != nil {
-			<-lifecycleDone
-		}
-		if self.stopping.Load() {
-			runErr = self.revokeOnStop(ctx)
+		if lifecycleResult != nil {
+			for stopErr := range lifecycleResult {
+				runErr = stopErr
+			}
+		} else if self.args.ReleaseAuthority != nil {
+			self.args.ReleaseAuthority()
 		}
 		for i := len(services) - 1; i >= 0; i-- {
 			if services[i] != nil && services[i].Close != nil {
@@ -253,11 +256,16 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		}
 	}()
 	if self.args.Lifecycle != nil {
-		if self.readStopping(joinCtx) {
+		stop := func() error {
 			self.stopping.Store(true)
-			return nil
+			cancelServices()
+			return self.revokeOnStop(ctx)
 		}
-		lifecycleDone = self.watchLifecycle(serviceCtx, joinCtx, joined, cancelServices)
+		poll := self.clock.After(self.settings.LivenessInterval)
+		if self.readStopping(joinCtx) {
+			return stop()
+		}
+		lifecycleResult = self.watchLifecycle(serviceCtx, joinCtx, joined, poll, stop)
 	}
 	if err := joinCtx.Err(); err != nil {
 		return err
@@ -517,21 +525,26 @@ func (self *EnclaveDaemon) readStopping(ctx context.Context) bool {
 	return err == nil && state == protocol.EnclaveState_ENCLAVE_STATE_STOPPING
 }
 
-// watchLifecycle observes a stop while joining or serving. An in-flight startup poll keeps its joining deadline.
-func (self *EnclaveDaemon) watchLifecycle(ctx, joinCtx context.Context, joined <-chan struct{}, cancelServices context.CancelFunc) <-chan struct{} {
+// watchLifecycle polls while joining or serving and owns the retained authority until a witnessed stop has posted.
+func (self *EnclaveDaemon) watchLifecycle(ctx, joinCtx context.Context, joined <-chan struct{}, poll <-chan time.Time, stop func() error) <-chan error {
 	deadline, _ := joinCtx.Deadline()
-	done := make(chan struct{})
+	result := make(chan error, 1)
 	go func() {
-		defer close(done)
+		defer close(result)
+		if self.args.ReleaseAuthority != nil {
+			defer self.args.ReleaseAuthority()
+		}
 		for ctx.Err() == nil {
 			select {
 			case <-ctx.Done():
 				return
-			case <-self.clock.After(self.settings.LivenessInterval):
+			case <-poll:
 			}
 			if ctx.Err() != nil {
 				return
 			}
+			// Schedule the next read from this read's start, while allowing only one in flight.
+			poll = self.clock.After(self.settings.LivenessInterval)
 			readCtx := ctx
 			cancel := func() {}
 			select {
@@ -542,13 +555,12 @@ func (self *EnclaveDaemon) watchLifecycle(ctx, joinCtx context.Context, joined <
 			stopping := self.readStopping(readCtx)
 			cancel()
 			if stopping {
-				self.stopping.Store(true)
-				cancelServices()
+				result <- stop()
 				return
 			}
 		}
 	}()
-	return done
+	return result
 }
 
 // revokeOnStop keeps the Sidecar alive until Logout has sequenced its self-revocation, allowing pending retries.

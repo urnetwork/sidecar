@@ -21,13 +21,17 @@ import (
 // testEnclaveDaemonClock releases lifecycle checks from the test while delivering other timers immediately.
 type testEnclaveDaemonClock struct {
 	RealClock
-	held     time.Duration
-	liveness <-chan time.Time
+	held              time.Duration
+	liveness          <-chan time.Time
+	livenessScheduled chan<- struct{}
 }
 
 // After supplies an immediate tick for each timer the test does not hold.
 func (self testEnclaveDaemonClock) After(duration time.Duration) <-chan time.Time {
 	if duration == DefaultEnclaveDaemonSettings().LivenessInterval {
+		if self.livenessScheduled != nil {
+			self.livenessScheduled <- struct{}{}
+		}
 		return self.liveness
 	}
 	if duration == self.held {
@@ -290,13 +294,25 @@ func TestEnclaveDaemonStopsDuringHarnessStartup(t *testing.T) {
 	args.Settings = DefaultEnclaveDaemonSettings()
 	args.Settings.JoiningTimeout = 5 * time.Second
 	liveness := make(chan time.Time, 1)
-	args.Clock = testEnclaveDaemonClock{liveness: liveness}
+	scheduled := make(chan struct{}, 2)
+	args.Clock = testEnclaveDaemonClock{liveness: liveness, livenessScheduled: scheduled}
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	defer cancelRun()
+	authorityCtx, releaseAuthority := context.WithCancel(t.Context())
+	defer releaseAuthority()
+	args.ReleaseAuthority = releaseAuthority
 	reads := 0
 	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+		select {
+		case <-scheduled:
+		default:
+			t.Error("the next lifecycle read was not scheduled from the current read's start")
+		}
 		reads++
 		if reads == 1 {
 			return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
 		}
+		cancelRun()
 		return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, nil
 	}
 	var serviceCtx context.Context
@@ -308,6 +324,14 @@ func TestEnclaveDaemonStopsDuringHarnessStartup(t *testing.T) {
 		serviceCtx = ctx
 		liveness <- time.Time{}
 		<-ctx.Done()
+		// A role can still be waiting for its supervisor to exit after admission stops.
+		cleanup, cancel := context.WithTimeout(t.Context(), args.Settings.JoiningTimeout)
+		defer cancel()
+		select {
+		case <-authorityCtx.Done():
+		case <-cleanup.Done():
+			t.Error("revocation and authority release waited for role cleanup")
+		}
 		return &EnclaveDaemonService{Done: harnessDone, Close: func() { close(harnessDone) }}, nil
 	}
 	args.Agents.TakeOverCards = func(context.Context) error {
@@ -316,14 +340,15 @@ func TestEnclaveDaemonStopsDuringHarnessStartup(t *testing.T) {
 	}
 	var evidence *EnclaveEvidenceServer
 	removed := false
+	args.AuthorizeEvidence = func(Id) bool { return true }
 	args.AttachEvidence = func(server *EnclaveEvidenceServer) (func(), error) {
 		evidence = server
 		return func() { removed = true }, nil
 	}
 	revoked := false
 	args.Logout = func(ctx context.Context) error {
-		if serviceCtx.Err() == nil || ctx.Err() != nil || !evidence.closed.Load() {
-			t.Fatal("revocation ran before closing evidence or without a live authority context")
+		if serviceCtx.Err() == nil || ctx.Err() != nil || authorityCtx.Err() != nil || evidence.authorize(args.Joined.SidecarId) {
+			t.Error("revocation ran with evidence admission or without live authority")
 		}
 		revoked = true
 		return nil
@@ -332,7 +357,7 @@ func TestEnclaveDaemonStopsDuringHarnessStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := daemon.Run(t.Context()); err != nil || !revoked || !removed {
+	if err := daemon.Run(runCtx); err != nil || !revoked || !removed || !evidence.closed.Load() {
 		t.Fatalf("stop during Harness startup: revoked %t, evidence removed %t, error %v", revoked, removed, err)
 	}
 	for _, done := range []<-chan struct{}{sshDone, harnessDone} {
@@ -341,6 +366,135 @@ func TestEnclaveDaemonStopsDuringHarnessStartup(t *testing.T) {
 		default:
 			t.Fatal("a partially started service was left open")
 		}
+	}
+}
+
+type testEnclaveStartupFirewall struct {
+	EnclaveContainerFirewall
+	cancel          context.CancelFunc
+	cleanupCanceled bool
+}
+
+func (self *testEnclaveStartupFirewall) AdmitContainer(ctx context.Context, network *EnclaveContainerNetwork) error {
+	err := self.EnclaveContainerFirewall.AdmitContainer(ctx, network)
+	self.cancel()
+	return err
+}
+
+func (self *testEnclaveStartupFirewall) WithdrawContainer(ctx context.Context, network *EnclaveContainerNetwork) error {
+	self.cleanupCanceled = ctx.Err() != nil
+	return self.EnclaveContainerFirewall.WithdrawContainer(ctx, network)
+}
+
+// TestEnclaveContainerCanceledAdmissionLeavesNoSupervisor stops startup after installing the veth rules.
+func TestEnclaveContainerCanceledAdmissionLeavesNoSupervisor(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	container, system, firewall := newEnclaveContainerTest(t)
+	wrapped := &testEnclaveStartupFirewall{EnclaveContainerFirewall: firewall, cancel: cancel}
+	container.firewall = wrapped
+	if err := container.Start(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled admission: %v", err)
+	}
+	if got := system.noted(); !slices.Equal(got, []string{"kernel", "root", "admit ve-ur-agents", "withdraw ve-ur-agents", "release"}) || wrapped.cleanupCanceled {
+		t.Fatalf("canceled admission did not withdraw its resources: %v", got)
+	}
+}
+
+type testEnclaveStartupSystem struct {
+	EnclaveContainerSystem
+	cancel context.CancelFunc
+}
+
+func (self *testEnclaveStartupSystem) Start(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
+	process, err := self.EnclaveContainerSystem.Start(ctx, command)
+	self.cancel()
+	return process, err
+}
+
+// TestEnclaveContainerCancellationJoinsRacingSupervisor handles a launch already in progress when admission ends.
+func TestEnclaveContainerCancellationJoinsRacingSupervisor(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	container, system, _ := newEnclaveContainerTest(t)
+	container.system = &testEnclaveStartupSystem{EnclaveContainerSystem: system, cancel: cancel}
+	if err := container.Start(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled supervisor launch: %v", err)
+	}
+	want := []string{"kernel", "root", "admit ve-ur-agents", "start", "terminate", "kill", "withdraw ve-ur-agents", "release"}
+	if got := system.noted(); !slices.Equal(got, want) {
+		t.Fatalf("canceled supervisor launch ran %v, want %v", got, want)
+	}
+}
+
+type testEnclaveIdleSocketScope struct{}
+
+func (self testEnclaveIdleSocketScope) Contains(pid int) (int, bool) { return pid, true }
+
+func (self testEnclaveIdleSocketScope) OwnsUid(uid uint32) bool { return true }
+
+func (self testEnclaveIdleSocketScope) Process(pid int) (*ProcessInfo, error) {
+	return nil, ErrProcessUnknown
+}
+
+type testEnclaveIdleSocketConn struct {
+	net.Conn
+	reading chan struct{}
+}
+
+func (self *testEnclaveIdleSocketConn) Read(data []byte) (int, error) {
+	close(self.reading)
+	return self.Conn.Read(data)
+}
+
+type testEnclaveFailingListener struct {
+	first   net.Conn
+	reading <-chan struct{}
+	err     error
+}
+
+func (self *testEnclaveFailingListener) Accept() (net.Conn, error) {
+	if self.first != nil {
+		first := self.first
+		self.first = nil
+		return first, nil
+	}
+	<-self.reading
+	return nil, self.err
+}
+
+func (self *testEnclaveFailingListener) Close() error { return nil }
+
+func (self *testEnclaveFailingListener) Addr() net.Addr { return nil }
+
+// TestEnclaveContainerSocketDrainsIdleSessionAfterAcceptFailure holds a live session in its first read.
+func TestEnclaveContainerSocketDrainsIdleSessionAfterAcceptFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	reading := make(chan struct{})
+	listener := &testEnclaveFailingListener{
+		first: &testEnclaveIdleSocketConn{Conn: server, reading: reading}, reading: reading,
+		err: errors.New("test listener ended"),
+	}
+	settings := DefaultSidecarSettings()
+	scope := testEnclaveIdleSocketScope{}
+	socket := &EnclaveContainerSocket{
+		settings: DefaultEnclaveContainerSocketSettings(), local: settings.LocalSettings, ingest: settings.Ingest,
+		container: scope, processes: scope, log: NewNoopLogger(),
+		peer: func(net.Conn) (EnclaveContainerPeer, error) { return EnclaveContainerPeer{Pid: 2}, nil },
+	}
+	result := make(chan error, 1)
+	go func() { result <- socket.Serve(ctx, listener) }()
+	select {
+	case err := <-result:
+		if !errors.Is(err, listener.err) || ctx.Err() != nil {
+			t.Fatalf("listener shutdown: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("listener failure did not close the idle session")
 	}
 }
 
