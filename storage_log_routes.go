@@ -1,0 +1,585 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+type ConfigLogCaller struct {
+	SidecarId         Id
+	IdentityPublicKey []byte
+	InProcess         bool
+}
+
+type ConfigLogRouteSettings struct {
+	RequestMaxByteCount   int64
+	ReseedUploadCount     int
+	ReseedUploadByteCount int64
+	ReseedUploadTtl       time.Duration
+}
+
+func DefaultConfigLogRouteSettings() *ConfigLogRouteSettings {
+	return &ConfigLogRouteSettings{
+		RequestMaxByteCount:   16 * 1024 * 1024,
+		ReseedUploadCount:     32,
+		ReseedUploadByteCount: 16 * 1024 * 1024,
+		ReseedUploadTtl:       24 * time.Hour,
+	}
+}
+
+type configLogRouteUpload struct {
+	at    time.Time
+	bytes int64
+	value *ConfigReseedUpload
+}
+
+// One store's log routes. The stream server supplies the authenticated
+// StoragePeer, and the sequencer rechecks standing at the write it judges.
+type ConfigLogRoutes struct {
+	sequencer *ConfigSequencer
+	networkId Id
+	settings  ConfigLogRouteSettings
+
+	uploadLock sync.Mutex
+	uploads    map[Id]configLogRouteUpload
+}
+
+func NewConfigLogRoutes(sequencer *ConfigSequencer, networkId Id, settings *ConfigLogRouteSettings) *ConfigLogRoutes {
+	if settings == nil {
+		settings = DefaultConfigLogRouteSettings()
+	}
+	return &ConfigLogRoutes{sequencer: sequencer, networkId: networkId, settings: *settings, uploads: make(map[Id]configLogRouteUpload)}
+}
+
+func configLogUnadmitted() error {
+	return &ConfigSequencerError{Status: http.StatusForbidden, Code: "config_unadmitted", Err: ErrStoragePeerRefused}
+}
+
+func (self *ConfigLogRoutes) admitted(state *ConfigState, caller ConfigLogCaller) (bool, error) {
+	if caller.SidecarId == (Id{}) || (!caller.InProcess && !configIdentityKeyValid(caller.IdentityPublicKey, "")) {
+		return false, configLogUnadmitted()
+	}
+	if state == nil {
+		return false, nil
+	}
+	row := state.SidecarRow(caller.SidecarId)
+	if row == nil {
+		return false, nil
+	}
+	if configSequencerPaired(row) || state.Suspended(caller.SidecarId) {
+		return false, configLogUnadmitted()
+	}
+	if _, standing := state.standingSidecar(caller.SidecarId, self.sequencer.settings.Clock.Now().UnixMilli()); !standing {
+		return false, configLogUnadmitted()
+	}
+	if len(caller.IdentityPublicKey) == 0 && caller.InProcess {
+		return true, nil
+	}
+	if !bytes.Equal(caller.IdentityPublicKey, row.GetIdentityPublicKey()) {
+		return false, configLogUnadmitted()
+	}
+	return true, nil
+}
+
+func (self *ConfigLogRoutes) ReadConfigProjection(ctx context.Context, caller ConfigLogCaller, after uint64) (*ConfigProjection, error) {
+	return self.sequencer.read(ctx, self.networkId, after, true, func(state *ConfigState) error {
+		_, err := self.admitted(state, caller)
+		return err
+	})
+}
+
+func (self *ConfigLogRoutes) PostConfigDelta(ctx context.Context, caller ConfigLogCaller, signedBytes []byte) (*bridge.AuthPin, error) {
+	if len(signedBytes) == 0 {
+		return nil, configLogBadRequest(errors.New("a statement is required"))
+	}
+	return self.sequencer.appendStatement(ctx, self.networkId, signedBytes, func(state *ConfigState) error {
+		admitted, err := self.admitted(state, caller)
+		if admitted || err != nil {
+			return err
+		}
+		signed := &bridge.Signed{}
+		if proto.Unmarshal(signedBytes, signed) != nil {
+			return configLogUnadmitted()
+		}
+		if len(signed.GetSignerId()) == len(Id{}) && len(signed.GetKeyId()) == sha256.Size {
+			return nil
+		}
+		if bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_SIDECAR_ADMIT {
+			admit := &protocol.SidecarAdmit{}
+			if proto.Unmarshal(signed.GetBody(), admit) == nil && bytes.Equal(admit.GetSidecarId(), caller.SidecarId.Bytes()) &&
+				len(caller.IdentityPublicKey) != 0 && bytes.Equal(admit.GetIdentityPublicKey(), caller.IdentityPublicKey) {
+				return nil
+			}
+		}
+		return configLogUnadmitted()
+	})
+}
+
+func (self *ConfigLogRoutes) PostConfigProjection(ctx context.Context, caller ConfigLogCaller, base *ConfigBasePublish) (*bridge.AuthPin, error) {
+	if base == nil || len(base.SignedHeader) == 0 {
+		return nil, configLogBadRequest(errors.New("a signed header is required"))
+	}
+	return self.sequencer.appendBase(ctx, self.networkId, &ConfigLogBase{
+		SignedHeader: base.SignedHeader, Rows: base.Rows, Genesis: base.Genesis, ConfigPushes: base.ConfigPushes,
+	}, func(state *ConfigState) error {
+		admitted, err := self.admitted(state, caller)
+		if err != nil {
+			return err
+		}
+		if base.Genesis == nil {
+			if !admitted {
+				return configLogUnadmitted()
+			}
+			return nil
+		}
+		genesis, err := configParseGenesis(base.Genesis)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(genesis.GetOwnerSidecarId(), caller.SidecarId.Bytes()) || (!(caller.InProcess && len(caller.IdentityPublicKey) == 0) &&
+			!bytes.Equal(genesis.GetOwnerIdentityPublicKey(), caller.IdentityPublicKey)) {
+			return configLogUnadmitted()
+		}
+		return nil
+	})
+}
+
+type ConfigSequencerClient struct {
+	routes *ConfigLogRoutes
+	caller ConfigLogCaller
+}
+
+var (
+	_ ConfigProjectionReader = (*ConfigSequencerClient)(nil)
+	_ ConfigBasePublisher    = (*ConfigSequencerClient)(nil)
+	_ ConfigReseedPoster     = (*ConfigSequencerClient)(nil)
+)
+
+func NewConfigSequencerClient(routes *ConfigLogRoutes, caller ConfigLogCaller) *ConfigSequencerClient {
+	caller.InProcess = true
+	caller.IdentityPublicKey = bytes.Clone(caller.IdentityPublicKey)
+	return &ConfigSequencerClient{routes: routes, caller: caller}
+}
+
+func (self *ConfigSequencerClient) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return self.routes.ReadConfigProjection(ctx, self.caller, after)
+}
+
+func (self *ConfigSequencerClient) PostConfigDelta(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
+	return self.routes.PostConfigDelta(ctx, self.caller, signed)
+}
+
+func (self *ConfigSequencerClient) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
+	return self.routes.PostConfigProjection(ctx, self.caller, base)
+}
+
+func (self *ConfigSequencerClient) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
+	return self.PostConfigProjection(ctx, base)
+}
+
+func (self *ConfigSequencerClient) PostConfigReseed(ctx context.Context, upload *ConfigReseedUpload) (*ConfigReseedAnswer, error) {
+	return self.routes.PostConfigReseed(ctx, self.caller, upload)
+}
+
+func (self *ConfigLogRoutes) PostConfigReseed(ctx context.Context, caller ConfigLogCaller, upload *ConfigReseedUpload) (*ConfigReseedAnswer, error) {
+	return self.postConfigReseed(ctx, caller, upload, false)
+}
+
+func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller ConfigLogCaller, upload *ConfigReseedUpload, owned bool) (*ConfigReseedAnswer, error) {
+	if upload == nil {
+		return nil, configLogBadRequest(errors.New("a config reseed upload is required"))
+	}
+	self.uploadLock.Lock()
+	defer self.uploadLock.Unlock()
+	if err := self.sequencer.checkMoved(self.networkId); err != nil {
+		return nil, err
+	}
+	checkpoint, state, err := self.reseedState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !checkpoint.restoring() && (state == nil || checkpoint.Committed == nil) {
+		return nil, configSequencerRestoreRequired()
+	}
+	if state == nil {
+		// A first upload proves standing on a full signed run that agrees
+		// with the recovery pin the holder already trusts.
+		run, err := verifyConfigAdoptRun(self.sequencer.settings.Verifier, upload.SignedGenesis, upload.Entries, configAdoptRows(upload.Rows))
+		floor := checkpoint.Floor
+		if floor == nil {
+			floor = checkpoint.Writing
+		}
+		if err != nil || run.state.NetworkId() != self.networkId || !run.onChain(floor) {
+			return nil, configLogUnadmitted()
+		}
+		state = run.state
+	}
+	admitted, err := self.admitted(state, caller)
+	if err != nil || !admitted {
+		return nil, configLogUnadmitted()
+	}
+	if _, ok := configAdoptUploader(state, caller.SidecarId); !ok {
+		return nil, configLogUnadmitted()
+	}
+	if !checkpoint.restoring() {
+		if configUploadHoldsPin(self.networkId, upload, checkpoint.Committed) {
+			return &ConfigReseedAnswer{Tip: checkpoint.Committed, Written: true}, nil
+		}
+		return nil, configSequencerRestoreRequired()
+	}
+	if err := self.holdUpload(caller.SidecarId, upload, owned); err != nil {
+		return nil, err
+	}
+	floor := checkpoint.Floor
+	if checkpoint.Writing != nil {
+		floor = checkpoint.Writing
+	}
+	uploads := make([]ConfigAdoptUpload, 0, len(self.uploads))
+	for id, record := range self.uploads {
+		uploads = append(uploads, ConfigAdoptUpload{SidecarId: id, Upload: record.value})
+	}
+	run, err := adoptConfigUploads(self.sequencer.settings.Verifier, floor, uploads)
+	if errors.Is(err, ErrConfigAdoptNoRun) {
+		return &ConfigReseedAnswer{}, nil
+	}
+	if err != nil {
+		return nil, configSequencerRefused(nil, err)
+	}
+	if err := self.sequencer.Restore(ctx, self.networkId, run); err != nil {
+		return nil, err
+	}
+	clear(self.uploads)
+	return &ConfigReseedAnswer{Tip: run.Tip(), StoppedAt: run.StoppedAt(), Written: true}, nil
+}
+
+func (self *ConfigLogRoutes) reseedState(ctx context.Context) (ConfigSequencerCheckpoint, *ConfigState, error) {
+	network, err := self.sequencer.acquire(ctx, self.networkId)
+	if err != nil {
+		return ConfigSequencerCheckpoint{}, nil, err
+	}
+	defer self.sequencer.release(network, true)
+	if err := self.sequencer.checkpointRead(ctx, network); err != nil {
+		return ConfigSequencerCheckpoint{}, nil, err
+	}
+	if err := self.sequencer.catchUp(ctx, network); err != nil {
+		if network.checkpoint.Writing != nil && errors.Is(err, ErrConfigSequencerGenesisMissing) {
+			return network.checkpoint, nil, nil
+		}
+		return ConfigSequencerCheckpoint{}, nil, err
+	}
+	var state *ConfigState
+	if network.log != nil {
+		state = network.log.State()
+	}
+	return network.checkpoint, state, nil
+}
+
+func configUploadHoldsPin(id Id, upload *ConfigReseedUpload, pin *bridge.AuthPin) bool {
+	for _, candidate := range upload.Pins {
+		if equalConfigAdoptionPin(candidate, pin) {
+			return true
+		}
+	}
+	for _, body := range upload.Entries {
+		entry, err := parseConfigSequencerEntry(id, body)
+		if err == nil && equalConfigAdoptionPin(entry.pin, pin) {
+			return true
+		}
+	}
+	return false
+}
+
+func (self *ConfigLogRoutes) holdUpload(id Id, upload *ConfigReseedUpload, owned bool) error {
+	now := self.sequencer.settings.Clock.Now()
+	size := int64(len(upload.SignedGenesis))
+	for _, bodies := range [][][]byte{upload.Entries, upload.Rows, upload.ConfigPushes} {
+		for _, body := range bodies {
+			size += int64(len(body))
+		}
+	}
+	for _, pin := range upload.Pins {
+		size += int64(proto.Size(pin))
+	}
+	total, count := size, 1
+	for other, record := range self.uploads {
+		if self.settings.ReseedUploadTtl <= now.Sub(record.at) {
+			delete(self.uploads, other)
+		} else if other != id {
+			total += record.bytes
+			count++
+		}
+	}
+	if self.settings.ReseedUploadCount < count || self.settings.ReseedUploadByteCount < total {
+		return configSequencerUnavailable(nil, errors.New("config reseed uploads exceed the store's budget"))
+	}
+	// The wire decoder owns its buffers. A typed caller may reuse its
+	// buffers when PostConfigReseed returns.
+	if !owned {
+		clone := func(bodies [][]byte) [][]byte {
+			cloned := make([][]byte, 0, len(bodies))
+			for _, body := range bodies {
+				cloned = append(cloned, bytes.Clone(body))
+			}
+			return cloned
+		}
+		copied := &ConfigReseedUpload{
+			SignedGenesis: bytes.Clone(upload.SignedGenesis), Entries: clone(upload.Entries),
+			Rows: clone(upload.Rows), ConfigPushes: clone(upload.ConfigPushes),
+		}
+		for _, pin := range upload.Pins {
+			if pin != nil {
+				copied.Pins = append(copied.Pins, proto.Clone(pin).(*bridge.AuthPin))
+			}
+		}
+		upload = copied
+	}
+	self.uploads[id] = configLogRouteUpload{at: now, bytes: size, value: upload}
+	return nil
+}
+
+func configLogPinReply(pin *bridge.AuthPin) *sidecarConfigPinReply {
+	if pin == nil {
+		return nil
+	}
+	return &sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()}
+}
+
+func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	peer, ok := StoragePeerOf(req.Context())
+	if !ok || peer.NetworkId != self.networkId ||
+		(!peer.InProcess && (peer.ClientId == (Id{}) ||
+			(peer.Class != StoragePeerAdmitted && peer.Class != StoragePeerUnadmitted))) {
+		configLogWriteError(w, configLogUnadmitted())
+		return
+	}
+	caller := ConfigLogCaller{SidecarId: peer.SidecarId, IdentityPublicKey: peer.IdentityPublicKey, InProcess: peer.InProcess}
+	ctx := req.Context()
+	var result any
+	var err error
+	switch {
+	case req.Method == http.MethodGet && req.URL.Path == "/network/config/projection":
+		var after uint64
+		if query := req.URL.Query().Get("after"); query != "" {
+			after, err = strconv.ParseUint(query, 10, 64)
+			if err != nil {
+				configLogWriteError(w, configLogBadRequest(err))
+				return
+			}
+		}
+		projection, err := self.ReadConfigProjection(ctx, caller, after)
+		if err != nil {
+			configLogWriteError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = writeConfigLogProjection(w, projection)
+		return
+	case req.Method == http.MethodPost && req.URL.Path == "/network/config/delta":
+		var args sidecarConfigDeltaWire
+		if err = self.decode(w, req, &args); err == nil {
+			var pin *bridge.AuthPin
+			pin, err = self.PostConfigDelta(ctx, caller, args.Signed)
+			result = configLogPinReply(pin)
+		}
+	case req.Method == http.MethodPost && req.URL.Path == "/network/config/projection":
+		var args sidecarConfigProjectionPublishWire
+		if err = self.decode(w, req, &args); err == nil {
+			var pin *bridge.AuthPin
+			pin, err = self.PostConfigProjection(ctx, caller, &ConfigBasePublish{
+				SignedHeader: args.SignedHeader, Rows: args.Rows, Genesis: args.Genesis, ConfigPushes: args.ConfigPushes,
+			})
+			result = configLogPinReply(pin)
+		}
+	case req.Method == http.MethodPost && req.URL.Path == "/network/config/reseed":
+		var args sidecarConfigReseedWire
+		if err = self.decode(w, req, &args); err == nil {
+			upload := &ConfigReseedUpload{SignedGenesis: args.Genesis, Entries: args.Entries, Rows: args.Rows, ConfigPushes: args.ConfigPushes}
+			for _, pin := range args.Pins {
+				if pin != nil {
+					upload.Pins = append(upload.Pins, &bridge.AuthPin{Version: pin.N, Chain: pin.Chain})
+				}
+			}
+			var answer *ConfigReseedAnswer
+			answer, err = self.postConfigReseed(ctx, caller, upload, true)
+			if err == nil {
+				result = &sidecarConfigReseedReply{
+					Tip: configLogPinReply(answer.Tip), StoppedAt: answer.StoppedAt, Written: answer.Written,
+				}
+			}
+		}
+	default:
+		http.NotFound(w, req)
+		return
+	}
+	if err != nil {
+		configLogWriteError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+func configLogBadRequest(err error) error {
+	return &ConfigSequencerError{Status: http.StatusBadRequest, Code: "config_refused", Err: err}
+}
+
+func (self *ConfigLogRoutes) decode(w http.ResponseWriter, req *http.Request, result any) error {
+	if self.settings.RequestMaxByteCount <= 0 {
+		return configSequencerUnavailable(nil, errors.New("config request limit is unconfigured"))
+	}
+	body := http.MaxBytesReader(w, req.Body, self.settings.RequestMaxByteCount)
+	defer body.Close()
+	decoder := json.NewDecoder(body)
+	if err := decoder.Decode(result); err != nil {
+		return configLogBadRequest(err)
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return configLogBadRequest(errors.New("a config request carries one JSON body"))
+	}
+	return nil
+}
+
+func configLogWriteError(w http.ResponseWriter, err error) {
+	var details *ConfigSequencerError
+	var limit *ConfigSequencerLimitError
+	var quota *ConfigSequencerQuotaError
+	var result any
+	status := http.StatusServiceUnavailable
+	switch {
+	case errors.As(err, &details):
+		status, result = details.Status, details.HttpErrorResultBody()
+	case errors.As(err, &limit):
+		status, result = http.StatusTooManyRequests, limit.HttpErrorResultBody()
+		w.Header().Set("Retry-After", strconv.Itoa(limit.RetryAfterSeconds()))
+	case errors.As(err, &quota):
+		status, result = http.StatusTooManyRequests, quota.Refusal
+	default:
+		result = (&ConfigSequencerError{Status: status, Code: "unavailable"}).HttpErrorResultBody()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (self *ConfigSequencerError) HttpErrorResultBody() any {
+	message := "The log is unavailable."
+	switch self.Code {
+	case "config_refused":
+		message = "The statement fails at the tip."
+	case "config_unadmitted", "config_no_log":
+		message = "The caller is not admitted to the log."
+	case "config_tip_moved":
+		message = "The tip moved."
+	case "local_store":
+		message = "The log is held in a local store."
+	case "local_store_moved":
+		message = "The local store has moved."
+	case "restore_required":
+		message = "The local store must restore its log."
+	}
+	body := struct {
+		Error  string                 `json:"error"`
+		Code   string                 `json:"code"`
+		Tip    *sidecarConfigPinReply `json:"tip,omitempty"`
+		Holder string                 `json:"holder,omitempty"`
+	}{Error: message, Code: self.Code, Tip: configLogPinReply(self.Tip)}
+	if self.Holder != (Id{}) {
+		body.Holder = self.Holder.String()
+	}
+	return body
+}
+
+func (self *ConfigSequencerLimitError) HttpErrorResultBody() any {
+	return struct {
+		Error        string `json:"error"`
+		Code         string `json:"code"`
+		RetryAfterMs uint32 `json:"retry_after_ms"`
+	}{"The network's log is at its append limit.", "rate_limited", self.RetryAfterMs}
+}
+
+// Writes base64 directly to the socket without a second, encoded page.
+func writeConfigLogProjection(w io.Writer, projection *ConfigProjection) error {
+	write := func(s string) error {
+		_, err := io.WriteString(w, s)
+		return err
+	}
+	writeBody := func(body []byte) error {
+		if err := write("\""); err != nil {
+			return err
+		}
+		encoder := base64.NewEncoder(base64.StdEncoding, w)
+		if _, err := encoder.Write(body); err != nil {
+			return err
+		}
+		if err := encoder.Close(); err != nil {
+			return err
+		}
+		return write("\"")
+	}
+	writeList := func(field string, values [][]byte) error {
+		if err := write("\"" + field + "\":["); err != nil {
+			return err
+		}
+		for i, body := range values {
+			if i != 0 {
+				if err := write(","); err != nil {
+					return err
+				}
+			}
+			if err := writeBody(body); err != nil {
+				return err
+			}
+		}
+		return write("],")
+	}
+	if err := write("{"); err != nil {
+		return err
+	}
+	if len(projection.SignedGenesis) != 0 {
+		if err := write("\"genesis\":"); err != nil {
+			return err
+		}
+		if err := writeBody(projection.SignedGenesis); err != nil {
+			return err
+		}
+		if err := write(","); err != nil {
+			return err
+		}
+	}
+	if err := writeList("entries", projection.Entries); err != nil {
+		return err
+	}
+	if err := writeList("rows", projection.Rows); err != nil {
+		return err
+	}
+	if projection.Tip != nil {
+		if err := write("\"tip\":"); err != nil {
+			return err
+		}
+		if err := json.NewEncoder(w).Encode(configLogPinReply(projection.Tip)); err != nil {
+			return err
+		}
+		if err := write(","); err != nil {
+			return err
+		}
+	}
+	return write(fmt.Sprintf("\"more\":%t}\n", projection.More))
+}

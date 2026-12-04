@@ -1,0 +1,1119 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The keyless authorization-log sequencer used by a store holder or api.
+type ConfigSequencer struct {
+	cluster  BlobCluster
+	settings ConfigSequencerSettings
+	hooks    ConfigSequencerHooks
+
+	stateLock sync.Mutex
+	networks  map[Id]*configSequencerNetwork
+	idle      chan struct{}
+}
+
+type ConfigSequencerSettings struct {
+	AppendAttemptCount    int
+	ImmutableAttemptCount int
+	ReadPageCount         int
+	ReadPageByteCount     int64
+	ListPageCount         int
+	NetworkCount          int
+	EntryMaxByteCount     int64
+	Clock                Clock
+	Verifier             *ConfigLogSettings
+	// A holder persists restores and interrupted adoptions in its store's control
+	// files. A hosted writer instead uses its caller's adoption and reseed gates.
+	Control ConfigSequencerControl
+}
+
+func DefaultConfigSequencerSettings() *ConfigSequencerSettings {
+	return &ConfigSequencerSettings{
+		AppendAttemptCount:    64,
+		ImmutableAttemptCount: 2,
+		ReadPageCount:         1024,
+		ReadPageByteCount:     int64(configRowsMaxByteCount),
+		ListPageCount:         999,
+		NetworkCount:          10000,
+		EntryMaxByteCount:     16 * 1024 * 1024,
+		Clock:                RealClock{},
+		Verifier:             DefaultConfigLogSettings(),
+	}
+}
+
+// A conditional write's settlement for the hosted write budget.
+type ConfigSequencerWriteOutcome int
+
+const (
+	ConfigSequencerWritten ConfigSequencerWriteOutcome = iota + 1
+	ConfigSequencerUnsettled
+	ConfigSequencerAlreadyHeld
+)
+
+// Hooks run at the network's serialized writer. A hook must not call the
+// sequencer again for that network. Borrowed log state and bytes are read-only.
+type ConfigSequencerHooks struct {
+	PutContext     func(context.Context, Id, string, int64) context.Context
+	Wrote          func(context.Context, Id, string, int64, ConfigSequencerWriteOutcome)
+	CheckStatement func(context.Context, Id, *ConfigState, []byte, ConfigVerdict, int64) error
+	CheckTick      func(context.Context, Id, *ConfigState, *bridge.ApiTick, int64) error
+	Limiter        ConfigSequencerLimiter
+	Intent         func(context.Context, Id)
+	Landed         func(context.Context, Id, *bridge.AuthPin, *ConfigState, []byte)
+	// Runs for both a new entry and a retry. A failure leaves the durable entry
+	// standing, so the next identical request can publish its answer again.
+	Answered func(context.Context, Id, *bridge.AuthPin, *ConfigState, bool) error
+	// A zero holder names api's local_store answer. A nonzero holder names a
+	// completed handoff and is included in local_store_moved.
+	Moved func(Id) (holder Id, moved bool)
+	// Test fixtures can stop the writer after a durable step and reopen it.
+	Barrier func(context.Context, string, Id, uint64) error
+	// A test fixture may simulate a sequencer withholding an entry.
+	HideRead func(Id, uint64) bool
+}
+
+type configSequencerNetwork struct {
+	id          Id
+	gate        chan struct{}
+	users       int
+	lastUse     time.Time
+	log         *ConfigLog
+	genesis     []byte
+	basePins    map[[sha256.Size]byte]*bridge.AuthPin
+	bases       []configSequencerBase
+	lastTick    *time.Time
+	checkpoint ConfigSequencerCheckpoint
+}
+
+type configSequencerBase struct {
+	pin           *bridge.AuthPin
+	digest        [sha256.Size]byte
+	timeMs        int64
+	foldedThrough uint64
+	rowsSha256    [sha256.Size]byte
+}
+
+func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, hooks *ConfigSequencerHooks) *ConfigSequencer {
+	defaults := DefaultConfigSequencerSettings()
+	if settings == nil {
+		settings = defaults
+	}
+	resolved := *settings
+	if resolved.AppendAttemptCount <= 0 {
+		resolved.AppendAttemptCount = defaults.AppendAttemptCount
+	}
+	if resolved.ImmutableAttemptCount <= 0 {
+		resolved.ImmutableAttemptCount = defaults.ImmutableAttemptCount
+	}
+	if resolved.ReadPageCount <= 0 {
+		resolved.ReadPageCount = defaults.ReadPageCount
+	}
+	if resolved.ReadPageByteCount <= 0 {
+		resolved.ReadPageByteCount = defaults.ReadPageByteCount
+	}
+	if resolved.ListPageCount <= 0 {
+		resolved.ListPageCount = defaults.ListPageCount
+	}
+	if resolved.NetworkCount <= 0 {
+		resolved.NetworkCount = defaults.NetworkCount
+	}
+	if resolved.EntryMaxByteCount <= 0 {
+		resolved.EntryMaxByteCount = defaults.EntryMaxByteCount
+	}
+	if resolved.Clock == nil {
+		resolved.Clock = defaults.Clock
+	}
+	if resolved.Verifier == nil {
+		resolved.Verifier = defaults.Verifier
+	}
+	verifier := *resolved.Verifier
+	resolved.Verifier = &verifier
+	sequencer := &ConfigSequencer{
+		cluster:  cluster,
+		settings: resolved,
+		networks: map[Id]*configSequencerNetwork{},
+		idle:     make(chan struct{}),
+	}
+	if hooks != nil {
+		sequencer.hooks = *hooks
+	}
+	return sequencer
+}
+
+// An active writer or waiter keeps its slot through eviction. Only an idle
+// verifier may be replaced, so one network never gets a second lock.
+func (self *ConfigSequencer) acquire(ctx context.Context, id Id) (*configSequencerNetwork, error) {
+	if self.cluster == nil {
+		return nil, ErrBlobClusterUnknown
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		self.stateLock.Lock()
+		network := self.networks[id]
+		if network == nil && self.settings.NetworkCount <= len(self.networks) {
+			var oldest *configSequencerNetwork
+			for _, candidate := range self.networks {
+				if candidate.users == 0 && (oldest == nil || candidate.lastUse.Before(oldest.lastUse)) {
+					oldest = candidate
+				}
+			}
+			if oldest == nil {
+				idle := self.idle
+				self.stateLock.Unlock()
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-idle:
+					continue
+				}
+			}
+			delete(self.networks, oldest.id)
+		}
+		if network == nil {
+			network = &configSequencerNetwork{id: id, gate: make(chan struct{}, 1)}
+			network.gate <- struct{}{}
+			self.networks[id] = network
+		}
+		network.users++
+		network.lastUse = self.settings.Clock.Now()
+		self.stateLock.Unlock()
+
+		select {
+		case <-ctx.Done():
+			self.release(network, false)
+			return nil, ctx.Err()
+		case <-network.gate:
+			return network, nil
+		}
+	}
+}
+
+func (self *ConfigSequencer) release(network *configSequencerNetwork, held bool) {
+	if held {
+		network.gate <- struct{}{}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	network.users--
+	if network.users == 0 {
+		close(self.idle)
+		self.idle = make(chan struct{})
+	}
+}
+
+func (self *ConfigSequencer) Forget(ctx context.Context, id Id) error {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	network.clearVerifier()
+	return nil
+}
+
+func (self *configSequencerNetwork) clearVerifier() {
+	self.log = nil
+	self.genesis = nil
+	self.basePins = nil
+	self.bases = nil
+	self.lastTick = nil
+}
+
+type ConfigSequencerError struct {
+	Status int
+	Code   string
+	Tip    *bridge.AuthPin
+	Holder Id
+	Err    error
+}
+
+func (self *ConfigSequencerError) Error() string {
+	return fmt.Sprintf("%d %s: %v", self.Status, self.Code, self.Err)
+}
+
+func (self *ConfigSequencerError) Unwrap() error {
+	return self.Err
+}
+
+func configSequencerUnavailable(tip *bridge.AuthPin, err error) error {
+	return &ConfigSequencerError{Status: http.StatusServiceUnavailable, Code: "unavailable", Tip: tip, Err: err}
+}
+
+func configSequencerRefused(tip *bridge.AuthPin, err error) error {
+	var status *ConfigSequencerError
+	var limit *ConfigSequencerLimitError
+	var quota *ConfigSequencerQuotaError
+	if errors.As(err, &status) || errors.As(err, &limit) || errors.As(err, &quota) {
+		return err
+	}
+	if errors.Is(err, ErrConfigTipMoved) {
+		return &ConfigSequencerError{Status: http.StatusConflict, Code: "config_tip_moved", Tip: tip, Err: err}
+	}
+	return &ConfigSequencerError{Status: http.StatusForbidden, Code: "config_refused", Tip: tip, Err: err}
+}
+
+func (self *ConfigSequencer) checkMoved(id Id) error {
+	if self.hooks.Moved == nil {
+		return nil
+	}
+	holder, moved := self.hooks.Moved(id)
+	if !moved {
+		return nil
+	}
+	code := "local_store"
+	if holder != (Id{}) {
+		code = "local_store_moved"
+	}
+	return &ConfigSequencerError{Status: http.StatusConflict, Code: code, Holder: holder}
+}
+
+func (self *ConfigSequencer) get(ctx context.Context, key string, limit int64) ([]byte, error) {
+	object, err := self.cluster.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer object.Body.Close()
+	if object.ByteCount < 0 || limit < object.ByteCount {
+		return nil, fmt.Errorf("config object %s is %d bytes, limit %d", key, object.ByteCount, limit)
+	}
+	body := make([]byte, int(object.ByteCount))
+	if _, err := io.ReadFull(object.Body, body); err != nil {
+		return nil, err
+	}
+	var extra [1]byte
+	if _, err := io.ReadFull(object.Body, extra[:]); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("config object %s outlasted its reported size", key)
+	}
+	return body, nil
+}
+
+func (self *ConfigSequencer) ReadRows(ctx context.Context, networkId Id, digest []byte) ([]byte, error) {
+	if self.cluster == nil {
+		return nil, ErrBlobClusterUnknown
+	}
+	if len(digest) != sha256.Size {
+		return nil, errors.New("config rows digest has the wrong length")
+	}
+	rows, err := self.get(ctx, ConfigRowsKey(networkId, digest), int64(configRowsMaxByteCount))
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(rows)
+	if !bytes.Equal(sum[:], digest) {
+		return nil, errors.New("config rows do not match their key")
+	}
+	return rows, nil
+}
+
+func (self *ConfigSequencer) rowsSource(ctx context.Context) ConfigRowsOnlySource {
+	return func(id Id, digest []byte) ([]byte, error) { return self.ReadRows(ctx, id, digest) }
+}
+
+type configSequencerEntry struct {
+	bytes  []byte
+	value  *bridge.AuthEntry
+	pin    *bridge.AuthPin
+	header *bridge.ProjectionHeader
+}
+
+func parseConfigSequencerEntry(id Id, body []byte) (*configSequencerEntry, error) {
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(body, entry); err != nil {
+		return nil, err
+	}
+	if entry.GetN() == 0 || !bytes.Equal(id.Bytes(), entry.GetNetworkId()) {
+		return nil, errors.New("config entry has the wrong network or position")
+	}
+	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+	if err != nil {
+		return nil, err
+	}
+	parsed := &configSequencerEntry{
+		bytes: body,
+		value: entry,
+		pin:   &bridge.AuthPin{Version: entry.GetN(), Chain: chain[:]},
+	}
+	if entry.GetKind() == bridge.AuthEntryKindBase {
+		_, header, err := configParseBase(entry)
+		if err != nil {
+			return nil, err
+		}
+		if len(header.GetRowsSha256()) != sha256.Size {
+			return nil, errors.New("config base has no rows digest")
+		}
+		parsed.header = header
+	}
+	return parsed, nil
+}
+
+func (self *ConfigSequencer) entry(ctx context.Context, id Id, position uint64) (*configSequencerEntry, error) {
+	body, err := self.get(ctx, ConfigEntryKey(id, position), self.settings.EntryMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := parseConfigSequencerEntry(id, body)
+	if err == nil && entry.pin.GetVersion() != position {
+		err = fmt.Errorf("entry %d is stored at position %d", entry.pin.GetVersion(), position)
+	}
+	return entry, err
+}
+
+// Visits the position keys in bounded pages. stop may end the walk without
+// loading the rest of the network's objects.
+func (self *ConfigSequencer) walkPositions(ctx context.Context, id Id, after uint64, stop func(uint64) (bool, error)) error {
+	start := ConfigEntryKey(id, after)
+	for {
+		objects, more, err := self.cluster.List(ctx, ConfigEntryKeyPrefix(id), start, self.settings.ListPageCount)
+		if err != nil {
+			return err
+		}
+		for _, object := range objects {
+			if object.Key <= start {
+				return errors.New("config entry listing did not advance")
+			}
+			start = object.Key
+			if n, ok := ParseConfigEntryKey(id, start); ok && after < n {
+				done, err := stop(n)
+				if done || err != nil {
+					return err
+				}
+			}
+		}
+		if !more {
+			return nil
+		}
+		if len(objects) == 0 {
+			return errors.New("empty config entry listing with more keys")
+		}
+	}
+}
+
+var ErrConfigSequencerGenesisMissing = errors.New("config entries exist without their signed genesis")
+
+func (self *configSequencerNetwork) remember(entry *configSequencerEntry) {
+	if entry.header != nil {
+		digest := sha256.Sum256(entry.value.GetBody())
+		if self.basePins == nil {
+			self.basePins = map[[sha256.Size]byte]*bridge.AuthPin{}
+		}
+		self.basePins[digest] = entry.pin
+		self.bases = append(self.bases, configSequencerBase{
+			pin: entry.pin, digest: digest, timeMs: entry.value.GetTimeMs(),
+			foldedThrough: entry.header.GetFoldedThrough(),
+			rowsSha256: [sha256.Size]byte(entry.header.GetRowsSha256()),
+		})
+	}
+	if entry.value.GetKind() == bridge.AuthEntryKindTick {
+		tickTime := time.UnixMilli(entry.value.GetTimeMs())
+		self.lastTick = &tickTime
+	}
+}
+
+func (self *ConfigSequencer) apply(ctx context.Context, network *configSequencerNetwork, entry *configSequencerEntry) error {
+	if _, err := network.log.Apply(entry.bytes, self.rowsSource(ctx)); err != nil {
+		return err
+	}
+	if !proto.Equal(network.log.Pin(), entry.pin) {
+		return errors.New("stored entry did not advance the config verifier")
+	}
+	network.remember(entry)
+	return nil
+}
+
+// Loads a cold verifier. From Genesis, and after the first retained base, it
+// verifies one entry at a time. A retained anchor uses the existing rows-only
+// start rule and need only keep the first base's tail.
+func (self *ConfigSequencer) load(ctx context.Context, network *configSequencerNetwork, genesisHint []byte) error {
+	if network.log != nil {
+		return nil
+	}
+	genesis, err := self.get(ctx, ConfigEntryKey(network.id, 0), self.settings.EntryMaxByteCount)
+	if err != nil && !errors.Is(err, ErrBlobNotFound) {
+		return err
+	}
+	genesisMissing := errors.Is(err, ErrBlobNotFound)
+	if genesisMissing {
+		first, err := self.entry(ctx, network.id, 1)
+		if errors.Is(err, ErrBlobNotFound) {
+			if genesisHint == nil {
+				return nil
+			}
+			genesis = genesisHint
+		} else if err != nil {
+			return err
+		} else {
+			chain := bridge.GenesisChain(genesisHint)
+			if genesisHint == nil || first.header == nil || !bytes.Equal(chain[:], first.value.GetPrevChain()) {
+				return ErrConfigSequencerGenesisMissing
+			}
+			genesis = genesisHint
+		}
+	}
+	log, err := NewConfigLogRowsOnly(self.settings.Verifier, genesis)
+	if err != nil {
+		return err
+	}
+	if log.State().NetworkId() != network.id {
+		return errors.New("genesis names another network")
+	}
+
+	var anchor []*configSequencerEntry
+	haveStart := false
+	network.genesis = bytes.Clone(genesis)
+	err = self.walkPositions(ctx, network.id, 0, func(n uint64) (bool, error) {
+		entry, err := self.entry(ctx, network.id, n)
+		if err != nil {
+			return false, err
+		}
+		if network.log != nil {
+			return false, self.apply(ctx, network, entry)
+		}
+		if !haveStart && n == 1 {
+			network.log = log
+			return false, self.apply(ctx, network, entry)
+		}
+		haveStart = true
+		anchor = append(anchor, entry)
+		if entry.header == nil {
+			return false, nil
+		}
+		retained := &ConfigRetained{SignedGenesis: genesis}
+		for _, part := range anchor {
+			retained.Entries = append(retained.Entries, part.bytes)
+		}
+		network.log, err = RestoreConfigLogRowsOnly(self.settings.Verifier, retained, self.rowsSource(ctx), nil)
+		if err != nil {
+			return false, err
+		}
+		for _, part := range anchor {
+			network.remember(part)
+		}
+		anchor = nil
+		return false, nil
+	})
+	if err != nil {
+		network.clearVerifier()
+		return err
+	}
+	if network.log == nil {
+		if haveStart {
+			network.clearVerifier()
+			return errors.New("stored config run contains no base")
+		}
+		network.log = log
+	}
+	return nil
+}
+
+// Brings a cached verifier up to every consecutive durable entry this store
+// currently holds. A store write remains the linearization point.
+func (self *ConfigSequencer) catchUp(ctx context.Context, network *configSequencerNetwork) error {
+	if network.log == nil {
+		return self.load(ctx, network, nil)
+	}
+	for network.log.Pin().GetVersion() < math.MaxUint64 {
+		n := network.log.Pin().GetVersion() + 1
+		entry, err := self.entry(ctx, network.id, n)
+		if errors.Is(err, ErrBlobNotFound) {
+			return nil
+		}
+		if err == nil {
+			err = self.apply(ctx, network, entry)
+		}
+		if err != nil {
+			network.clearVerifier()
+			return err
+		}
+	}
+	return nil
+}
+
+func (self *ConfigSequencer) WithNetwork(ctx context.Context, id Id, visit func(*ConfigLog) error) error {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	if err := self.readable(ctx, network); err != nil {
+		return err
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return err
+	}
+	return visit(network.log)
+}
+
+func (self *ConfigSequencer) State(ctx context.Context, id Id) (state *ConfigState, err error) {
+	err = self.WithNetwork(ctx, id, func(log *ConfigLog) error {
+		if log != nil {
+			state = log.State()
+		}
+		return nil
+	})
+	return
+}
+
+func (self *ConfigSequencer) Tip(ctx context.Context, id Id) (*bridge.AuthPin, error) {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer self.release(network, true)
+	if err := self.readable(ctx, network); err != nil {
+		return nil, err
+	}
+	var last uint64
+	if err := self.walkPositions(ctx, id, 0, func(n uint64) (bool, error) {
+		last = n
+		return false, nil
+	}); err != nil || last == 0 {
+		return nil, err
+	}
+	entry, err := self.entry(ctx, id, last)
+	if err != nil {
+		return nil, err
+	}
+	return entry.pin, nil
+}
+
+// The hosted admission lookup. Holder routes apply the socket peer's
+// standing, time and identity-key checks within their serialized operation.
+func (self *ConfigSequencer) Admitted(ctx context.Context, id Id, sidecarId Id) (bool, error) {
+	state, err := self.State(ctx, id)
+	if err != nil || state == nil {
+		return false, err
+	}
+	row := state.SidecarRow(sidecarId)
+	return row != nil && row.GetRevokedAt() == 0 && row.GetParkedAt() == 0, nil
+}
+
+type configSequencerAppend struct {
+	kind      uint32
+	body      []byte
+	genesis   []byte
+	authorize func(*ConfigState) error
+	check     func(*configSequencerNetwork, int64) (*bridge.AuthPin, error)
+	charge    func(*configSequencerNetwork, bool) (*bridge.AuthPin, error)
+	before    func() error
+}
+
+func (self *ConfigSequencer) barrier(ctx context.Context, name string, id Id, n uint64) error {
+	if self.hooks.Barrier != nil {
+		return self.hooks.Barrier(ctx, name, id, n)
+	}
+	return nil
+}
+
+func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSequencerAppend) (*bridge.AuthPin, error) {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return nil, configSequencerUnavailable(nil, err)
+	}
+	defer self.release(network, true)
+	if err := self.checkMoved(id); err != nil {
+		return nil, err
+	}
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return nil, configSequencerUnavailable(nil, err)
+	}
+	if network.checkpoint.restoring() {
+		return nil, configSequencerRestoreRequired()
+	}
+	if err := self.load(ctx, network, request.genesis); err != nil {
+		return nil, configSequencerUnavailable(nil, err)
+	}
+	if network.log == nil {
+		return nil, &ConfigSequencerError{Status: http.StatusForbidden, Code: "config_no_log", Err: errors.New("only base 1 with its genesis starts a log")}
+	}
+	if request.genesis != nil {
+		if !bytes.Equal(request.genesis, network.genesis) {
+			return nil, configSequencerRefused(network.log.Pin(), ErrConfigTipMoved)
+		}
+		// A failed base must never leave its uncommitted Genesis in cache.
+		// Even a successful retry can reload the canonical committed bytes.
+		defer network.clearVerifier()
+	}
+	if request.authorize != nil {
+		// A holder checks the peer against the current durable state even
+		// when the request would return an earlier entry's retry pin.
+		if err := self.catchUp(ctx, network); err != nil {
+			return nil, configSequencerUnavailable(nil, err)
+		}
+	}
+
+	charged, intended := false, false
+	for range self.settings.AppendAttemptCount {
+		tip := network.log.Pin()
+		if tip.GetVersion() == math.MaxUint64 {
+			return nil, configSequencerUnavailable(tip, errors.New("authorization-log positions exhausted"))
+		}
+		if request.authorize != nil {
+			if err := request.authorize(network.log.State()); err != nil {
+				return nil, configSequencerRefused(tip, err)
+			}
+		}
+		timeMs := self.settings.Clock.Now().UnixMilli()
+		found, err := request.check(network, timeMs)
+		if err != nil {
+			if request.kind == bridge.AuthEntryKindStatement && (errors.Is(err, ErrConfigReplay) || errors.Is(err, ErrConfigSigner)) {
+				progressed, followErr := self.followStatementPin(ctx, network, request.body, timeMs)
+				if followErr != nil {
+					return nil, followErr
+				}
+				if progressed {
+					continue
+				}
+			}
+			return nil, configSequencerRefused(tip, err)
+		}
+		if found != nil {
+			return self.answer(ctx, network, request, found, nil)
+		}
+		if request.charge != nil {
+			existing, err := request.charge(network, !charged)
+			charged = true
+			if err != nil {
+				return nil, err
+			} else if existing != nil {
+				return self.answer(ctx, network, request, existing, nil)
+			}
+		}
+		n := tip.GetVersion() + 1
+		body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.AuthEntry{
+			NetworkId: id.Bytes(), N: n, PrevChain: tip.GetChain(), Kind: request.kind, TimeMs: timeMs, Body: request.body,
+		})
+		if err != nil {
+			return nil, configSequencerUnavailable(tip, err)
+		}
+		if self.settings.EntryMaxByteCount < int64(len(body)) {
+			return nil, configSequencerRefused(tip, errors.New("config entry exceeds the object limit"))
+		}
+		if request.before != nil {
+			if err := request.before(); err != nil {
+				return nil, configSequencerUnavailable(tip, err)
+			}
+		}
+		testHookBarrier("config_sequencer.verified", id.String())
+		if err := self.barrier(ctx, "verified", id, n); err != nil {
+			return nil, configSequencerUnavailable(tip, err)
+		}
+		if !intended && self.hooks.Intent != nil {
+			intended = true
+			self.hooks.Intent(ctx, id)
+		}
+		if err := self.checkMoved(id); err != nil {
+			return nil, err
+		}
+		testHookBarrier("config_sequencer.put.before", id.String())
+		if err := self.barrier(ctx, "put.before", id, n); err != nil {
+			return nil, configSequencerUnavailable(tip, err)
+		}
+		key := ConfigEntryKey(id, n)
+		held, err := self.create(ctx, id, key, body, false, func() ([]byte, error) {
+			return self.get(ctx, key, self.settings.EntryMaxByteCount)
+		})
+		testHookBarrier("config_sequencer.put.after", id.String())
+		barrierErr := self.barrier(ctx, "put.after", id, n)
+		if err != nil {
+			return nil, configSequencerUnavailable(tip, err)
+		}
+		if barrierErr != nil {
+			network.clearVerifier()
+			return nil, configSequencerUnavailable(tip, barrierErr)
+		}
+		if held == nil {
+			held = body
+		}
+		entry, err := parseConfigSequencerEntry(id, held)
+		if err == nil && entry.pin.GetVersion() != n {
+			err = fmt.Errorf("entry %d is stored at position %d", entry.pin.GetVersion(), n)
+		}
+		if err == nil {
+			err = self.apply(ctx, network, entry)
+		}
+		if err != nil {
+			network.clearVerifier()
+			return nil, configSequencerUnavailable(tip, err)
+		}
+		if !bytes.Equal(held, body) {
+			continue
+		}
+		return self.answer(ctx, network, request, entry.pin, held)
+	}
+	return nil, configSequencerUnavailable(network.log.Pin(), errors.New("too many lost config positions"))
+}
+
+// create returns the bytes already present on a collision, or nil for a
+// confirmed create. An absent read-back retries the exact same request body.
+func (self *ConfigSequencer) create(ctx context.Context, id Id, key string, body []byte, immutable bool, readBack func() ([]byte, error)) ([]byte, error) {
+	size := int64(len(body))
+	note := func(outcome ConfigSequencerWriteOutcome) {
+		if self.hooks.Wrote != nil {
+			self.hooks.Wrote(ctx, id, key, size, outcome)
+		}
+	}
+	options := &BlobPutOptions{}
+	digest := sha256.Sum256(body)
+	options.Sha256 = digest[:]
+	attempts := self.settings.AppendAttemptCount
+	if immutable {
+		attempts = self.settings.ImmutableAttemptCount
+	}
+	for range attempts {
+		putCtx := ctx
+		if self.hooks.PutContext != nil {
+			putCtx = self.hooks.PutContext(ctx, id, key, size)
+		}
+		_, err := self.cluster.PutIfNoneMatch(putCtx, key, body, options)
+		if err == nil {
+			note(ConfigSequencerWritten)
+			return nil, nil
+		}
+		var unknown *BlobUnknownError
+		precondition := errors.Is(err, ErrBlobPrecondition)
+		if !precondition && !errors.As(err, &unknown) {
+			return nil, err
+		}
+		held, readErr := readBack()
+		if errors.Is(readErr, ErrBlobNotFound) {
+			if immutable && precondition {
+				return nil, err
+			}
+			continue
+		}
+		if errors.Is(readErr, ErrBlobImmutableMismatch) {
+			note(ConfigSequencerAlreadyHeld)
+			return nil, readErr
+		}
+		if readErr != nil {
+			if unknown != nil {
+				note(ConfigSequencerUnsettled)
+			}
+			return nil, fmt.Errorf("read config write outcome: %w", readErr)
+		}
+		if unknown != nil && bytes.Equal(held, body) {
+			note(ConfigSequencerWritten)
+		} else {
+			note(ConfigSequencerAlreadyHeld)
+		}
+		return held, nil
+	}
+	return nil, errors.New("config store did not settle the create")
+}
+
+// Compares an existing immutable body a block at a time without holding a
+// second copy of it, including after a lost create response.
+func (self *ConfigSequencer) immutableMatch(ctx context.Context, key string, body []byte) error {
+	object, err := self.cluster.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer object.Body.Close()
+	if object.ByteCount != int64(len(body)) {
+		return fmt.Errorf("%w: %s", ErrBlobImmutableMismatch, key)
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(object.Body, object.ByteCount+1))
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(body)
+	if n != object.ByteCount || !bytes.Equal(hash.Sum(nil), digest[:]) {
+		return fmt.Errorf("%w: %s", ErrBlobImmutableMismatch, key)
+	}
+	return nil
+}
+
+func (self *ConfigSequencer) putImmutable(ctx context.Context, id Id, key string, body []byte) error {
+	readBack := func() ([]byte, error) {
+		return body, self.immutableMatch(ctx, key, body)
+	}
+	err := self.immutableMatch(ctx, key, body)
+	if errors.Is(err, ErrBlobNotFound) {
+		_, err = self.create(ctx, id, key, body, true, readBack)
+	} else if err == nil && self.hooks.Wrote != nil {
+		self.hooks.Wrote(ctx, id, key, int64(len(body)), ConfigSequencerAlreadyHeld)
+	}
+	return err
+}
+
+func (self *ConfigSequencer) publishGenesis(ctx context.Context, network *configSequencerNetwork, genesis []byte) error {
+	if genesis == nil {
+		return nil
+	}
+	return self.putImmutable(ctx, network.id, ConfigEntryKey(network.id, 0), genesis)
+}
+
+func (self *ConfigSequencer) answer(ctx context.Context, network *configSequencerNetwork, request configSequencerAppend, pin *bridge.AuthPin, landed []byte) (*bridge.AuthPin, error) {
+	if err := self.publishGenesis(ctx, network, request.genesis); err != nil {
+		return nil, configSequencerUnavailable(pin, err)
+	}
+	if landed != nil {
+		if self.hooks.Landed != nil {
+			self.hooks.Landed(ctx, network.id, pin, network.log.State(), landed)
+		}
+		testHookBarrier("config_sequencer.appended", network.id.String())
+		if err := self.barrier(ctx, "appended", network.id, pin.GetVersion()); err != nil {
+			return nil, configSequencerUnavailable(pin, err)
+		}
+	}
+	if self.hooks.Answered != nil {
+		state, err := network.log.StateAt(pin)
+		if err != nil {
+			return nil, configSequencerUnavailable(pin, err)
+		}
+		if err := self.hooks.Answered(ctx, network.id, pin, state, request.kind == bridge.AuthEntryKindBase); err != nil {
+			return nil, configSequencerUnavailable(pin, err)
+		}
+	}
+	return proto.Clone(pin).(*bridge.AuthPin), nil
+}
+
+func (self *ConfigSequencer) AppendStatement(ctx context.Context, id Id, signed []byte) (*bridge.AuthPin, error) {
+	return self.appendStatement(ctx, id, signed, nil)
+}
+
+func (self *ConfigSequencer) appendStatement(ctx context.Context, id Id, signed []byte, authorize func(*ConfigState) error) (*bridge.AuthPin, error) {
+	return self.append(ctx, id, configSequencerAppend{
+		kind: bridge.AuthEntryKindStatement, body: signed, authorize: authorize,
+		check: func(network *configSequencerNetwork, timeMs int64) (*bridge.AuthPin, error) {
+			verdict := network.log.Check(signed, timeMs)
+			if pin, found := network.log.FindStatement(verdict.StatementId); found {
+				return pin, nil
+			}
+			if verdict.Refusal != nil {
+				return nil, verdict.Refusal
+			}
+			if self.settings.Control != nil && AclStatementNeedsTeamTier(signed) {
+				return nil, fmt.Errorf("%w: the directory is the team tier's", ErrConfigRule)
+			}
+			if self.hooks.CheckStatement != nil {
+				return nil, self.hooks.CheckStatement(ctx, id, network.log.State(), signed, verdict, timeMs)
+			}
+			return nil, nil
+		},
+		charge: func(network *configSequencerNetwork, first bool) (*bridge.AuthPin, error) {
+			return self.chargeStatement(ctx, network, signed, first)
+		},
+	})
+}
+
+type ConfigLogBase struct {
+	SignedHeader []byte
+	Rows         []byte
+	Genesis      []byte
+	ConfigPushes [][]byte
+}
+
+func (self *ConfigSequencer) AppendBase(ctx context.Context, id Id, base *ConfigLogBase) (*bridge.AuthPin, error) {
+	return self.appendBase(ctx, id, base, nil)
+}
+
+func (self *ConfigSequencer) appendBase(ctx context.Context, id Id, base *ConfigLogBase, authorize func(*ConfigState) error) (*bridge.AuthPin, error) {
+	if base == nil {
+		return nil, configSequencerRefused(nil, errors.New("missing config base"))
+	}
+	header, err := configBaseHeader(base.SignedHeader)
+	if err != nil {
+		return nil, configSequencerRefused(nil, err)
+	}
+	if (header.GetVersion() == 1) != (base.Genesis != nil) {
+		return nil, configSequencerRefused(nil, errors.New("only base 1 comes with its genesis"))
+	}
+	if base.Genesis != nil {
+		genesis, err := configParseGenesis(base.Genesis)
+		if err != nil {
+			return nil, configSequencerRefused(nil, err)
+		}
+		if !bytes.Equal(genesis.GetNetworkId(), id.Bytes()) {
+			return nil, configSequencerRefused(nil, errors.New("genesis names another network"))
+		}
+		chain := bridge.GenesisChain(base.Genesis)
+		if !bytes.Equal(header.GetPrevChain(), chain[:]) {
+			return nil, configSequencerRefused(nil, errors.New("base 1 does not chain onto its genesis"))
+		}
+	}
+	digest := sha256.Sum256(base.SignedHeader)
+	return self.append(ctx, id, configSequencerAppend{
+		kind: bridge.AuthEntryKindBase, body: base.SignedHeader, genesis: base.Genesis, authorize: authorize,
+		check: func(network *configSequencerNetwork, timeMs int64) (*bridge.AuthPin, error) {
+			if pin := network.basePins[digest]; pin != nil {
+				return pin, nil
+			}
+			if err := network.log.CheckBase(base.SignedHeader, base.Rows, timeMs); err != nil {
+				return nil, err
+			}
+			return nil, network.log.CheckConfigPushes(base.SignedHeader, base.ConfigPushes)
+		},
+		charge: func(_ *configSequencerNetwork, first bool) (*bridge.AuthPin, error) {
+			if !first || self.hooks.Limiter == nil {
+				return nil, nil
+			}
+			return nil, self.hooks.Limiter.ChargeBase(ctx, id)
+		},
+		before: func() error {
+			sum := sha256.Sum256(base.Rows)
+			return self.putImmutable(ctx, id, ConfigRowsKey(id, sum[:]), base.Rows)
+		},
+	})
+}
+
+type ConfigSequencerTickSpacingError struct {
+	After time.Time
+}
+
+func (self *ConfigSequencerTickSpacingError) Error() string {
+	return fmt.Sprintf("the next tick may land at %v", self.After)
+}
+
+func (self *ConfigSequencer) AppendTick(ctx context.Context, id Id, tick *bridge.ApiTick) (*bridge.AuthPin, error) {
+	return self.AppendTickSpaced(ctx, id, tick, 0)
+}
+
+func (self *ConfigSequencer) AppendTickSpaced(ctx context.Context, id Id, tick *bridge.ApiTick, interval time.Duration) (*bridge.AuthPin, error) {
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(tick)
+	if err != nil {
+		return nil, err
+	}
+	return self.append(ctx, id, configSequencerAppend{
+		kind: bridge.AuthEntryKindTick, body: body,
+		check: func(network *configSequencerNetwork, timeMs int64) (*bridge.AuthPin, error) {
+			if network.log.State().Base() == nil {
+				return nil, errors.New("no tick before base 1")
+			}
+			if network.lastTick != nil && 0 < interval {
+				next := network.lastTick.Add(interval)
+				if timeMs < next.UnixMilli() {
+					return nil, &ConfigSequencerTickSpacingError{After: next}
+				}
+			}
+			if err := network.log.CheckTick(tick, timeMs); err != nil {
+				return nil, err
+			}
+			if self.hooks.CheckTick != nil {
+				return nil, self.hooks.CheckTick(ctx, id, network.log.State(), tick, timeMs)
+			}
+			return nil, nil
+		},
+	})
+}
+
+// The page after a position includes the Genesis on a first read and every
+// base's rows. Pages never return a tip beyond the entries they contain.
+func (self *ConfigSequencer) Read(ctx context.Context, id Id, after uint64) (*ConfigProjection, error) {
+	return self.read(ctx, id, after, true, nil)
+}
+
+func (self *ConfigSequencer) ReadEntries(ctx context.Context, id Id, after uint64) (*ConfigProjection, error) {
+	return self.read(ctx, id, after, false, nil)
+}
+
+func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*ConfigProjection, error) {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer self.release(network, true)
+	if err := self.readable(ctx, network); err != nil {
+		return nil, err
+	}
+	if authorize != nil {
+		if err := self.catchUp(ctx, network); err != nil {
+			return nil, err
+		}
+		var state *ConfigState
+		if network.log != nil {
+			state = network.log.State()
+		}
+		if err := authorize(state); err != nil {
+			return nil, err
+		}
+	}
+	projection := &ConfigProjection{Entries: [][]byte{}, Rows: [][]byte{}}
+	genesis, err := self.get(ctx, ConfigEntryKey(id, 0), self.settings.EntryMaxByteCount)
+	hasGenesis := err == nil
+	if err != nil && !errors.Is(err, ErrBlobNotFound) {
+		return nil, err
+	}
+	if after == 0 {
+		projection.SignedGenesis = genesis
+	}
+	size := int64(len(projection.SignedGenesis))
+	err = self.walkPositions(ctx, id, after, func(n uint64) (bool, error) {
+		if !hasGenesis {
+			return false, ErrConfigSequencerGenesisMissing
+		}
+		if self.settings.ReadPageCount <= len(projection.Entries) || (self.hooks.HideRead != nil && self.hooks.HideRead(id, n)) {
+			projection.More = true
+			return true, nil
+		}
+		entry, err := self.entry(ctx, id, n)
+		if errors.Is(err, ErrBlobNotFound) {
+			// A hosted retention pass may remove a key after List.
+			projection.More = true
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		entrySize := int64(len(entry.bytes))
+		if withRows && entry.header != nil {
+			entrySize += int64(entry.header.GetRowsByteCount())
+		}
+		if 0 < len(projection.Entries) && self.settings.ReadPageByteCount-size < entrySize {
+			projection.More = true
+			return true, nil
+		}
+		if withRows && entry.header != nil {
+			rows, err := self.ReadRows(ctx, id, entry.header.GetRowsSha256())
+			if err == nil {
+				projection.Rows = append(projection.Rows, rows)
+			} else if !errors.Is(err, ErrBlobNotFound) {
+				return false, err
+			}
+		}
+		projection.Entries = append(projection.Entries, entry.bytes)
+		projection.Tip = entry.pin
+		size += entrySize
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return projection, nil
+}
+
+func configBaseHeader(signedHeader []byte) (*bridge.ProjectionHeader, error) {
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(signedHeader, signed); err != nil {
+		return nil, err
+	}
+	header := &bridge.ProjectionHeader{}
+	if err := proto.Unmarshal(signed.GetBody(), header); err != nil {
+		return nil, err
+	}
+	return header, nil
+}

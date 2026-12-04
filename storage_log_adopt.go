@@ -1,0 +1,848 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+var (
+	ErrConfigAdoptNoRun       = errors.New("config adoption has no witnessed run")
+	ErrConfigAdoptDisagrees   = errors.New("config adoption disagrees with the store's pin")
+	ErrConfigRestoreRequired = errors.New("config restore is required")
+)
+
+// StorageBackend supplies the durable control files outside the objects a
+// migration exports. A holder opens a single writer on its storage backend.
+type ConfigSequencerControl interface {
+	ReadControl(context.Context, string) ([]byte, error)
+	WriteControl(context.Context, string, []byte) error
+	DeleteControl(context.Context, string) error
+}
+
+type ConfigSequencerCheckpoint struct {
+	Committed *bridge.AuthPin `json:"committed,omitempty"`
+	Floor     *bridge.AuthPin `json:"floor,omitempty"`
+	Writing   *bridge.AuthPin `json:"writing,omitempty"`
+}
+
+func (self ConfigSequencerCheckpoint) restoring() bool {
+	return self.Floor != nil || self.Writing != nil
+}
+
+func configSequencerControlName(id Id) string {
+	return "migrate/config-log-" + id.String()
+}
+
+func validConfigAdoptionPin(pin *bridge.AuthPin) bool {
+	return pin != nil && len(pin.GetChain()) == sha256.Size
+}
+
+func equalConfigAdoptionPin(a *bridge.AuthPin, b *bridge.AuthPin) bool {
+	return a != nil && b != nil && a.GetVersion() == b.GetVersion() && bytes.Equal(a.GetChain(), b.GetChain())
+}
+
+func (self *ConfigSequencer) checkpointRead(ctx context.Context, network *configSequencerNetwork) error {
+	if self.settings.Control == nil {
+		return nil
+	}
+	body, err := self.settings.Control.ReadControl(ctx, configSequencerControlName(network.id))
+	if errors.Is(err, ErrBlobNotFound) {
+		network.checkpoint = ConfigSequencerCheckpoint{}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var checkpoint ConfigSequencerCheckpoint
+	if err := json.Unmarshal(body, &checkpoint); err != nil {
+		return err
+	}
+	if (checkpoint.Committed != nil && !validConfigAdoptionPin(checkpoint.Committed)) ||
+		(checkpoint.Floor != nil && !validConfigAdoptionPin(checkpoint.Floor)) ||
+		(checkpoint.Writing != nil && !validConfigAdoptionPin(checkpoint.Writing)) {
+		return errors.New("malformed config recovery checkpoint")
+	}
+	network.checkpoint = checkpoint
+	return nil
+}
+
+func (self *ConfigSequencer) checkpointWrite(ctx context.Context, network *configSequencerNetwork, checkpoint ConfigSequencerCheckpoint) error {
+	if control := self.settings.Control; control != nil {
+		name := configSequencerControlName(network.id)
+		if checkpoint.restoring() || checkpoint.Committed != nil {
+			body, err := json.Marshal(checkpoint)
+			if err != nil {
+				return err
+			}
+			if err := control.WriteControl(ctx, name, body); err != nil {
+				return err
+			}
+		} else if err := control.DeleteControl(ctx, name); err != nil {
+			return err
+		}
+	}
+	network.checkpoint = checkpoint
+	return nil
+}
+
+func configSequencerRestoreRequired() error {
+	return &ConfigSequencerError{Status: http.StatusConflict, Code: "restore_required", Err: ErrConfigRestoreRequired}
+}
+
+func (self *ConfigSequencer) readable(ctx context.Context, network *configSequencerNetwork) error {
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return configSequencerUnavailable(nil, err)
+	}
+	// A rolled-back store may serve its old verified prefix to help devices
+	// find it. Adoption's partial durable writes must stay private.
+	if network.checkpoint.Writing != nil {
+		return configSequencerRestoreRequired()
+	}
+	return nil
+}
+
+// Before opening an exported store to writers, its holder records the known
+// floor and waits for devices to witness the retained continuation.
+func (self *ConfigSequencer) RequireRestore(ctx context.Context, id Id, floor *bridge.AuthPin) error {
+	if self.settings.Control == nil || !validConfigAdoptionPin(floor) {
+		return errors.New("config restore requires durable control and a valid pin")
+	}
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return err
+	}
+	return self.requireRestore(ctx, network, floor)
+}
+
+func (self *ConfigSequencer) requireRestore(ctx context.Context, network *configSequencerNetwork, floor *bridge.AuthPin) error {
+	checkpoint := network.checkpoint
+	if checkpoint.Floor != nil && floor.GetVersion() <= checkpoint.Floor.GetVersion() {
+		if floor.GetVersion() == checkpoint.Floor.GetVersion() && !equalConfigAdoptionPin(floor, checkpoint.Floor) {
+			return ErrConfigAdoptDisagrees
+		}
+		return nil
+	}
+	checkpoint.Floor = proto.Clone(floor).(*bridge.AuthPin)
+	return self.checkpointWrite(ctx, network, checkpoint)
+}
+
+func (self *ConfigSequencer) followStatementPin(ctx context.Context, network *configSequencerNetwork, signedBytes []byte, timeMs int64) (bool, error) {
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(signedBytes, signed) != nil {
+		return false, nil
+	}
+	kind := bridge.SignedType(signed.GetType())
+	purpose, ok := ConfigStatementPurpose(kind)
+	if !ok {
+		return false, nil
+	}
+	body, err := ParseConfigStatement(purpose, kind, signed.GetBody())
+	statement, ok := body.(configHeaderMessage)
+	if err != nil || !ok {
+		return false, nil
+	}
+	header := statement.GetHeader()
+	tip := network.log.Pin()
+	at := header.GetAt()
+	if !bytes.Equal(header.GetNetworkId(), network.id.Bytes()) || !validConfigAdoptionPin(at) || at.GetVersion() <= tip.GetVersion() {
+		return false, nil
+	}
+	entry, err := self.entry(ctx, network.id, tip.GetVersion()+1)
+	if err == nil {
+		if err := self.apply(ctx, network, entry); err != nil {
+			network.clearVerifier()
+			return false, configSequencerUnavailable(tip, err)
+		}
+		return true, nil
+	}
+	if !errors.Is(err, ErrBlobNotFound) {
+		return false, configSequencerUnavailable(tip, err)
+	}
+	if self.settings.Control == nil {
+		return false, nil
+	}
+	state := network.log.State()
+	signer, err := state.verifySigner(signed, purpose, kind, timeMs)
+	if err != nil || signer.Kind != ConfigSignerSidecar {
+		return false, nil
+	}
+	row, standing := state.standingSidecar(signer.SidecarId, timeMs)
+	if !standing || !configRowMemberDevice(row) || configRowReadOnly(row) || configSequencerPaired(row) ||
+		len(header.GetNonce()) != configNonceByteCount || header.GetNotAfterMs() < timeMs ||
+		timeMs+configStatementMaxLifetimeMs < header.GetNotAfterMs() {
+		return false, nil
+	}
+	if err := self.requireRestore(ctx, network, at); err != nil {
+		return false, configSequencerUnavailable(tip, err)
+	}
+	return false, configSequencerRestoreRequired()
+}
+
+type configAdoptEntry struct {
+	position uint64
+	chain    [sha256.Size]byte
+	digest   [sha256.Size]byte
+	rows     *[sha256.Size]byte
+	bytes    []byte
+}
+
+// Evidence consumed by WriteRun. An entry's original bytes and the signed
+// Genesis remain at their original positions. Inputs are borrowed until that
+// call returns, and WriteRun checks their digests again before it writes.
+type ConfigAdoptedRun struct {
+	genesis    []byte
+	genesisSum [sha256.Size]byte
+	from       *bridge.AuthPin
+	entries    []configAdoptEntry
+	rows       map[[sha256.Size]byte][]byte
+	state      *ConfigState
+	stoppedAt  uint64
+	witnessed  bool
+	descended  bool
+}
+
+func (self *ConfigAdoptedRun) Tip() *bridge.AuthPin {
+	if self == nil || self.state == nil {
+		return nil
+	}
+	return self.state.Pin()
+}
+
+func (self *ConfigAdoptedRun) State() *ConfigState {
+	if self == nil {
+		return nil
+	}
+	return self.state
+}
+
+func (self *ConfigAdoptedRun) StoppedAt() uint64 {
+	if self == nil {
+		return 0
+	}
+	return self.stoppedAt
+}
+
+func (self *ConfigAdoptedRun) onChain(pin *bridge.AuthPin) bool {
+	if pin == nil {
+		return true
+	}
+	if self.state.OnChain(pin) || equalConfigAdoptionPin(self.from, pin) {
+		return true
+	}
+	i, found := slices.BinarySearchFunc(self.entries, pin.GetVersion(), func(entry configAdoptEntry, position uint64) int {
+		switch {
+		case entry.position < position:
+			return -1
+		case position < entry.position:
+			return 1
+		default:
+			return 0
+		}
+	})
+	return found && bytes.Equal(self.entries[i].chain[:], pin.GetChain())
+}
+
+func configAdoptRows(rows [][]byte) map[[sha256.Size]byte][]byte {
+	byDigest := make(map[[sha256.Size]byte][]byte, len(rows))
+	for _, value := range rows {
+		byDigest[sha256.Sum256(value)] = value
+	}
+	return byDigest
+}
+
+func configAdoptRowsSource(rows map[[sha256.Size]byte][]byte) ConfigRowsOnlySource {
+	return func(_ Id, digest []byte) ([]byte, error) {
+		if len(digest) != sha256.Size {
+			return nil, errors.New("config adoption rows digest has the wrong length")
+		}
+		if body, ok := rows[[sha256.Size]byte(digest)]; ok {
+			return body, nil
+		}
+		return nil, errors.New("config adoption is missing a base's rows")
+	}
+}
+
+func newConfigAdoptedRun(genesis []byte, from *bridge.AuthPin) *ConfigAdoptedRun {
+	return &ConfigAdoptedRun{
+		genesis: genesis, genesisSum: sha256.Sum256(genesis), from: from,
+		rows: make(map[[sha256.Size]byte][]byte),
+	}
+}
+
+func (self *ConfigAdoptedRun) add(entry *configSequencerEntry, rows map[[sha256.Size]byte][]byte) error {
+	part := configAdoptEntry{
+		position: entry.pin.GetVersion(), chain: [sha256.Size]byte(entry.pin.GetChain()),
+		digest: sha256.Sum256(entry.bytes), bytes: entry.bytes,
+	}
+	if entry.header != nil {
+		digest := [sha256.Size]byte(entry.header.GetRowsSha256())
+		body, ok := rows[digest]
+		if !ok || len(body) != int(entry.header.GetRowsByteCount()) {
+			return errors.New("config adoption is missing the exact rows of a base")
+		}
+		self.rows[digest] = body
+		part.rows = &digest
+	}
+	self.entries = append(self.entries, part)
+	return nil
+}
+
+func applyConfigAdoption(log *ConfigLog, entry *configSequencerEntry, rows ConfigRowsSource) error {
+	verdict, err := log.Apply(entry.bytes, rows)
+	if err != nil {
+		return err
+	}
+	if !verdict.Accepted() {
+		return fmt.Errorf("config adoption entry %d: %w", entry.pin.GetVersion(), verdict.Refusal)
+	}
+	return nil
+}
+
+// Verifies from the first retained base onward, then verifies starting at the
+// newest base independently. A new store must already have an authentic
+// Genesis; the caller supplies its out-of-band owner or holder binding.
+func verifyConfigAdoptRun(settings *ConfigLogSettings, genesis []byte, entries [][]byte, rows map[[sha256.Size]byte][]byte) (*ConfigAdoptedRun, error) {
+	if len(entries) == 0 {
+		return nil, ErrConfigAdoptNoRun
+	}
+	log, err := NewConfigLogRowsOnly(settings, genesis)
+	if err != nil {
+		return nil, err
+	}
+	run := newConfigAdoptedRun(genesis, nil)
+	source := configAdoptRowsSource(rows)
+	anchored := false
+	for i, body := range entries {
+		entry, err := parseConfigSequencerEntry(log.networkId, body)
+		if err != nil {
+			return nil, err
+		}
+		if err := run.add(entry, rows); err != nil {
+			return nil, err
+		}
+		if i == 0 && entry.pin.GetVersion() == 1 {
+			anchored = true
+		}
+		if anchored {
+			if err := applyConfigAdoption(log, entry, source); err != nil {
+				return nil, err
+			}
+		} else if entry.header != nil {
+			log, err = RestoreConfigLogRowsOnly(settings, &ConfigRetained{SignedGenesis: genesis, Entries: entries[:i+1]}, source, nil)
+			if err != nil {
+				return nil, err
+			}
+			anchored = true
+		}
+	}
+	if !anchored || log.State().Base() == nil {
+		return nil, errors.New("config adoption holds no base")
+	}
+	newest, err := RestoreConfigLogRowsOnly(settings, &ConfigRetained{SignedGenesis: genesis, Entries: entries}, source, nil)
+	if err != nil {
+		return nil, err
+	}
+	if !equalConfigAdoptionPin(log.Pin(), newest.Pin()) {
+		return nil, ErrConfigAdoptDisagrees
+	}
+	run.state = log.State()
+	return run, nil
+}
+
+func VerifyConfigHandoff(genesis []byte, entries [][]byte, rows [][]byte, configPushes [][]byte) (*ConfigAdoptedRun, error) {
+	return verifyConfigHandoff(DefaultConfigLogSettings(), genesis, entries, rows, configPushes)
+}
+
+func verifyConfigHandoff(settings *ConfigLogSettings, genesis []byte, entries [][]byte, rows [][]byte, configPushes [][]byte) (*ConfigAdoptedRun, error) {
+	run, err := verifyConfigAdoptRun(settings, genesis, entries, configAdoptRows(rows))
+	if err != nil {
+		return nil, err
+	}
+	if err := run.checkDescent(nil, configPushes); err != nil {
+		return nil, err
+	}
+	run.descended = true
+	return run, nil
+}
+
+func (self *ConfigAdoptedRun) checkDescent(previous *bridge.ProjectionHeader, configPushes [][]byte) error {
+	repo, err := IdFromBytes(self.state.Genesis().GetConfigRepoId())
+	if err != nil {
+		return err
+	}
+	if err := CheckConfigPushes(repo, previous, self.state.Base(), configPushes); err != nil {
+		return err
+	}
+	for i, body := range configPushes {
+		signed := &bridge.Signed{}
+		push := &protocol.EvsPush{}
+		if proto.Unmarshal(body, signed) != nil || proto.Unmarshal(signed.GetBody(), push) != nil {
+			return fmt.Errorf("config adoption push %d does not parse", i)
+		}
+		signer, err := IdFromBytes(push.GetSignerSidecarId())
+		if err != nil || !bytes.Equal(signed.GetSignerId(), push.GetSignerSidecarId()) || len(signed.GetKeyId()) != 0 {
+			return fmt.Errorf("config adoption push %d has no identity signer", i)
+		}
+		if err := bridge.VerifySigned(signed, evsPushPurpose, bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgEd25519, self.state.IdentityKey(signer)); err != nil {
+			return fmt.Errorf("config adoption push %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// Verifies a renewal's continuation on the receiving log's exact pin, with
+// overlap checked before the continuation is replayed. The receiving verifier
+// is untouched. An empty continuation has to be authorized by its caller.
+func (self *ConfigLog) VerifyContinuation(entries [][]byte, rows [][]byte, configPushes [][]byte) (*ConfigAdoptedRun, error) {
+	if !self.RowsOnly() || self.State().Base() == nil {
+		return nil, ErrConfigAdoptNoRun
+	}
+	old := self.State()
+	run := newConfigAdoptedRun(self.signedGenesis, old.Pin())
+	run.state = old
+	byDigest := configAdoptRows(rows)
+	var log *ConfigLog
+	var previous *configSequencerEntry
+	for _, body := range entries {
+		entry, err := parseConfigSequencerEntry(self.networkId, body)
+		if err != nil {
+			return nil, err
+		}
+		if previous != nil && (entry.pin.GetVersion()-1 != previous.pin.GetVersion() ||
+			!bytes.Equal(entry.value.GetPrevChain(), previous.pin.GetChain())) {
+			return nil, ErrConfigAdoptDisagrees
+		}
+		previous = entry
+		if entry.pin.GetVersion() <= old.Pin().GetVersion() {
+			if !old.OnChain(entry.pin) {
+				return nil, ErrConfigAdoptDisagrees
+			}
+			continue
+		}
+		if log == nil {
+			if entry.pin.GetVersion()-1 != old.Pin().GetVersion() || !bytes.Equal(entry.value.GetPrevChain(), old.Pin().GetChain()) {
+				return nil, ErrConfigAdoptDisagrees
+			}
+			retained := &ConfigRetained{SignedGenesis: self.signedGenesis, Rows: self.baseRows}
+			for _, kept := range self.kept {
+				retained.Entries = append(retained.Entries, kept.entryBytes)
+			}
+			log, err = RestoreConfigLogRowsOnly(self.settings, retained, configAdoptRowsSource(byDigest), old.Pin())
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := run.add(entry, byDigest); err != nil {
+			return nil, err
+		}
+		if err := applyConfigAdoption(log, entry, configAdoptRowsSource(byDigest)); err != nil {
+			return nil, err
+		}
+	}
+	if log != nil {
+		run.state = log.State()
+	}
+	base := old.Base()
+	if uint64(len(configPushes)) == run.state.Base().GetConfigVersion() {
+		base = nil
+	}
+	if err := run.checkDescent(base, configPushes); err != nil {
+		return nil, err
+	}
+	run.descended = true
+	return run, nil
+}
+
+type ConfigAdoptUpload struct {
+	SidecarId Id
+	Upload    *ConfigReseedUpload
+}
+
+func configAdoptUploader(state *ConfigState, id Id) (Id, bool) {
+	row, standing := state.standingSidecar(id, state.timeMs)
+	if !standing || !configRowMemberDevice(row) || configRowReadOnly(row) || configSequencerPaired(row) {
+		return Id{}, false
+	}
+	return configRowMember(row)
+}
+
+func configAdoptMemberCount(state *ConfigState) int {
+	memberIds := map[Id]bool{}
+	for id := range state.sidecars {
+		if member, ok := configAdoptUploader(state, id); ok {
+			memberIds[member] = true
+			if 2 <= len(memberIds) {
+				return 2
+			}
+		}
+	}
+	return max(1, len(memberIds))
+}
+
+// The site-loss rule counts distinct eligible members, allowing a personal
+// run whose verified state admits uploaders for a single member.
+func AdoptConfigUploads(floor *bridge.AuthPin, uploads []ConfigAdoptUpload) (*ConfigAdoptedRun, error) {
+	return adoptConfigUploads(DefaultConfigLogSettings(), floor, uploads)
+}
+
+func adoptConfigUploads(settings *ConfigLogSettings, floor *bridge.AuthPin, uploads []ConfigAdoptUpload) (*ConfigAdoptedRun, error) {
+	geneses := map[[sha256.Size]byte][]byte{}
+	for _, upload := range uploads {
+		if upload.Upload != nil && len(upload.Upload.Entries) != 0 && upload.Upload.SignedGenesis != nil {
+			geneses[sha256.Sum256(upload.Upload.SignedGenesis)] = upload.Upload.SignedGenesis
+		}
+	}
+	var adopted *ConfigAdoptedRun
+	var lastErr error = ErrConfigAdoptNoRun
+	for digest, genesis := range geneses {
+		run, err := adoptConfigUploadsUnder(settings, floor, uploads, digest, genesis)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if adopted != nil {
+			return nil, ErrConfigAdoptDisagrees
+		}
+		adopted = run
+	}
+	if adopted == nil {
+		return nil, lastErr
+	}
+	adopted.witnessed = true
+	return adopted, nil
+}
+
+func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin, uploads []ConfigAdoptUpload, digest [sha256.Size]byte, genesis []byte) (*ConfigAdoptedRun, error) {
+	rows := make(map[[sha256.Size]byte][]byte)
+	toVerify := make([]ConfigAdoptUpload, 0, len(uploads))
+	for _, input := range uploads {
+		if input.Upload == nil || sha256.Sum256(input.Upload.SignedGenesis) != digest {
+			continue
+		}
+		for _, body := range input.Upload.Rows {
+			rows[sha256.Sum256(body)] = body
+		}
+		toVerify = append(toVerify, input)
+	}
+	type verifiedUpload struct {
+		id  Id
+		run *ConfigAdoptedRun
+	}
+	var verified []verifiedUpload
+	var best *ConfigState
+	for _, input := range toVerify {
+		if len(input.Upload.Entries) == 0 {
+			continue
+		}
+		run, err := verifyConfigAdoptRun(settings, genesis, input.Upload.Entries, rows)
+		if err != nil {
+			continue
+		}
+		if _, ok := configAdoptUploader(run.state, input.SidecarId); !ok {
+			continue
+		}
+		verified = append(verified, verifiedUpload{id: input.SidecarId, run: run})
+		if best == nil || best.n < run.state.n {
+			best = run.state
+		} else if best.n == run.state.n && best.chain != run.state.chain {
+			return nil, ErrConfigAdoptDisagrees
+		}
+	}
+	if best == nil {
+		return nil, ErrConfigAdoptNoRun
+	}
+
+	type vote struct {
+		entry   []byte
+		members map[Id]bool
+	}
+	candidates := map[uint64]map[[sha256.Size]byte]*vote{}
+	genesisMembers := map[Id]bool{}
+	add := func(n uint64, chain [sha256.Size]byte, member Id, body []byte) {
+		at := candidates[n]
+		if at == nil {
+			at = make(map[[sha256.Size]byte]*vote)
+			candidates[n] = at
+		}
+		candidate := at[chain]
+		if candidate == nil {
+			candidate = &vote{members: make(map[Id]bool)}
+			at[chain] = candidate
+		}
+		if body != nil {
+			candidate.entry = body
+		}
+		candidate.members[member] = true
+	}
+	for _, input := range verified {
+		member, ok := configAdoptUploader(best, input.id)
+		if !ok {
+			continue
+		}
+		genesisMembers[member] = true
+		for _, entry := range input.run.entries {
+			add(entry.position, entry.chain, member, entry.bytes)
+		}
+	}
+	for _, input := range toVerify {
+		if len(input.Upload.Entries) != 0 {
+			continue
+		}
+		member, ok := configAdoptUploader(best, input.SidecarId)
+		if !ok {
+			continue
+		}
+		for _, pin := range input.Upload.Pins {
+			if !validConfigAdoptionPin(pin) {
+				continue
+			}
+			chain := [sha256.Size]byte(pin.GetChain())
+			if pin.GetVersion() != 0 {
+				add(pin.GetVersion(), chain, member, nil)
+			}
+		}
+	}
+	required := configAdoptMemberCount(best)
+	if len(genesisMembers) < required {
+		return nil, ErrConfigAdoptNoRun
+	}
+	var entries [][]byte
+	var last *configSequencerEntry
+	var stoppedAt uint64
+	positions := make([]uint64, 0, len(candidates))
+	for n := range candidates {
+		positions = append(positions, n)
+	}
+	slices.Sort(positions)
+	for _, n := range positions {
+		if last != nil && n-1 != last.pin.GetVersion() {
+			stoppedAt = last.pin.GetVersion() + 1
+			break
+		}
+		var next *configSequencerEntry
+		for _, candidate := range candidates[n] {
+			if candidate.entry == nil || len(candidate.members) < required {
+				continue
+			}
+			entry, err := parseConfigSequencerEntry(best.NetworkId(), candidate.entry)
+			if err != nil {
+				return nil, err
+			}
+			if next != nil {
+				return nil, ErrConfigAdoptDisagrees
+			}
+			next = entry
+		}
+		if next == nil && last == nil {
+			continue
+		}
+		if next == nil || (last != nil && !bytes.Equal(next.value.GetPrevChain(), last.pin.GetChain())) {
+			stoppedAt = n
+			break
+		}
+		entries = append(entries, next.bytes)
+		last = next
+	}
+	run, err := verifyConfigAdoptRun(settings, genesis, entries, rows)
+	if err != nil {
+		return nil, err
+	}
+	if !run.onChain(floor) {
+		return nil, ErrConfigAdoptDisagrees
+	}
+	if required < configAdoptMemberCount(run.state) {
+		return nil, ErrConfigAdoptNoRun
+	}
+	for _, input := range toVerify {
+		if !run.state.IsConfigWriter(input.SidecarId) || len(input.Upload.ConfigPushes) == 0 {
+			continue
+		}
+		if run.checkDescent(nil, input.Upload.ConfigPushes) == nil {
+			run.descended = true
+			break
+		}
+	}
+	run.stoppedAt = stoppedAt
+	return run, nil
+}
+
+func (self *ConfigSequencer) WriteRun(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
+	return self.writeRun(ctx, id, run, false)
+}
+
+func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
+	return self.writeRun(ctx, id, run, true)
+}
+
+func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, restore bool) error {
+	if run == nil || run.state == nil || run.state.NetworkId() != id || sha256.Sum256(run.genesis) != run.genesisSum {
+		return ErrConfigAdoptNoRun
+	}
+	if restore && (!run.witnessed || self.settings.Control == nil) {
+		return ErrConfigAdoptNoRun
+	}
+	if !restore && !run.descended {
+		return ErrConfigAdoptNoRun
+	}
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	if err := self.checkMoved(id); err != nil {
+		return err
+	}
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return err
+	}
+	checkpoint := network.checkpoint
+	if checkpoint.Floor != nil && !restore {
+		return configSequencerRestoreRequired()
+	}
+	tip := run.Tip()
+	if checkpoint.Writing != nil && !equalConfigAdoptionPin(checkpoint.Writing, tip) {
+		return ErrConfigAdoptDisagrees
+	}
+	if !run.onChain(checkpoint.Floor) {
+		return ErrConfigAdoptDisagrees
+	}
+
+	// Compare existing objects before any new writes. The immutable creates
+	// then make a retry safe even if an answer to the original write was lost.
+	genesisKey := ConfigEntryKey(id, 0)
+	err = self.immutableMatch(ctx, genesisKey, run.genesis)
+	fresh := errors.Is(err, ErrBlobNotFound)
+	if !fresh && err != nil {
+		return err
+	}
+	if fresh && run.from != nil {
+		return ErrConfigAdoptDisagrees
+	}
+	var have *bridge.AuthPin
+	if !fresh {
+		if err := self.catchUp(ctx, network); err != nil {
+			return err
+		}
+		if network.log == nil {
+			return ErrConfigAdoptDisagrees
+		}
+		have = network.log.Pin()
+		if tip.GetVersion() < have.GetVersion() || !run.onChain(have) {
+			return ErrConfigAdoptDisagrees
+		}
+		if run.from != nil && !network.log.State().OnChain(run.from) {
+			return ErrConfigAdoptDisagrees
+		}
+	}
+	if !checkpoint.restoring() && equalConfigAdoptionPin(checkpoint.Committed, tip) && equalConfigAdoptionPin(have, tip) {
+		return nil
+	}
+	if restore && !run.descended {
+		var previous *bridge.ProjectionHeader
+		if network.log != nil {
+			previous = network.log.State().Base()
+		}
+		base := run.state.Base()
+		if previous == nil || previous.GetConfigVersion() != base.GetConfigVersion() ||
+			!bytes.Equal(previous.GetConfigHeadSha256(), base.GetConfigHeadSha256()) {
+			return errors.New("restore needs the adopted config head's descent proof")
+		}
+	}
+	started := fresh
+	for _, entry := range run.entries {
+		if sha256.Sum256(entry.bytes) != entry.digest {
+			return ErrConfigAdoptDisagrees
+		}
+		if !started && have.GetVersion() < entry.position {
+			if entry.position-1 != have.GetVersion() {
+				return ErrConfigAdoptDisagrees
+			}
+			started = true
+		}
+		if err := self.immutableMatch(ctx, ConfigEntryKey(id, entry.position), entry.bytes); err != nil && !errors.Is(err, ErrBlobNotFound) {
+			return err
+		}
+	}
+	for digest, rows := range run.rows {
+		if sha256.Sum256(rows) != digest {
+			return ErrConfigAdoptDisagrees
+		}
+		if err := self.immutableMatch(ctx, ConfigRowsKey(id, digest[:]), rows); err != nil && !errors.Is(err, ErrBlobNotFound) {
+			return err
+		}
+	}
+	testHookBarrier("config_sequencer.adopt.verified", id.String())
+	if err := self.barrier(ctx, "adopt.verified", id, tip.GetVersion()); err != nil {
+		return err
+	}
+	checkpoint.Writing = tip
+	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
+		return err
+	}
+	if err := self.writeRunObjects(ctx, network, run, have); err != nil {
+		return err
+	}
+	testHookBarrier("config_sequencer.adopt.written", id.String())
+	if err := self.barrier(ctx, "adopt.written", id, tip.GetVersion()); err != nil {
+		return err
+	}
+
+	network.clearVerifier()
+	if err := self.load(ctx, network, nil); err != nil {
+		return err
+	}
+	if network.log == nil || !equalConfigAdoptionPin(network.log.Pin(), tip) {
+		network.clearVerifier()
+		return ErrConfigAdoptDisagrees
+	}
+	testHookBarrier("config_sequencer.adopt.published", id.String())
+	if err := self.barrier(ctx, "adopt.published", id, tip.GetVersion()); err != nil {
+		return err
+	}
+	if self.hooks.Answered != nil {
+		if err := self.hooks.Answered(ctx, id, tip, network.log.State(), false); err != nil {
+			return err
+		}
+	}
+	return self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip})
+}
+
+func (self *ConfigSequencer) writeRunObjects(ctx context.Context, network *configSequencerNetwork, run *ConfigAdoptedRun, have *bridge.AuthPin) error {
+	writtenRows := make(map[[sha256.Size]byte]bool)
+	for _, entry := range run.entries {
+		if entry.position <= have.GetVersion() {
+			continue
+		}
+		if entry.rows != nil && !writtenRows[*entry.rows] {
+			if err := self.putImmutable(ctx, network.id, ConfigRowsKey(network.id, entry.rows[:]), run.rows[*entry.rows]); err != nil {
+				return err
+			}
+			writtenRows[*entry.rows] = true
+		}
+		if err := self.putImmutable(ctx, network.id, ConfigEntryKey(network.id, entry.position), entry.bytes); err != nil {
+			return err
+		}
+	}
+	return self.publishGenesis(ctx, network, run.genesis)
+}
+
+func configSequencerPaired(row *bridge.SidecarRow) bool {
+	return row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0
+}

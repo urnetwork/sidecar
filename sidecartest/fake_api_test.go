@@ -411,3 +411,47 @@ func TestTheConfigLogStoreSuiteFailsASequencerThatTriesOnePosition(t *testing.T)
 		t.Errorf("the suite failed %d cases", len(recorder.failures))
 	}
 }
+
+func TestConfigSequencerPassesTheConfigLogStoreSuite(t *testing.T) {
+	clock := NewFakeClock(DefaultClockStart())
+	blobs := NewFakeBlobs(clock, NewFaultQueue(), nil, DefaultFakeBlobsSettings())
+	cluster, err := blobs.FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	RunConfigLogStoreSuite(t, cluster, func(clock sidecar.Clock, cluster sidecar.BlobCluster) ConfigLogSequencer {
+		return ConfigSequencerAdmission{Core: NewConfigLogFixtureSequencer(clock, cluster, nil, nil)}
+	})
+}
+
+func TestConfigSequencerAdmissionRows(t *testing.T) {
+	clock := NewFakeClock(DefaultClockStart())
+	blobs := NewFakeBlobs(clock, NewFaultQueue(), nil, DefaultFakeBlobsSettings())
+	cluster, err := blobs.FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultAdmissionSuiteSettings()
+	settings.ForgedAppends = false
+	for _, row := range AdmissionRows() {
+		RunAdmissionRow(t, row.Name, &AdmissionTier{
+			Context: t.Context(), Cluster: cluster, Clock: clock, Settings: settings,
+			NewApi: func(clock sidecar.Clock, cluster sidecar.BlobCluster) AdmissionApi {
+				return ConfigSequencerAdmission{Core: NewConfigLogFixtureSequencer(clock, cluster, &ConfigLogMemoryControl{}, nil)}
+			},
+		})
+	}
+}
+
+func TestConfigLogAdoptSuite(t *testing.T) {
+	clock := NewFakeClock(DefaultClockStart())
+	source, err := NewFakeBlobs(clock, NewFaultQueue(), nil, DefaultFakeBlobsSettings()).FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination, err := NewFakeBlobs(clock, NewFaultQueue(), nil, DefaultFakeBlobsSettings()).FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	RunConfigLogAdoptSuite(t, source, destination, nil)
+}
