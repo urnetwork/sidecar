@@ -21,6 +21,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Where FuzzDirectoryDecode's seeds are.
 const testDirectorySeedsDirectory = "testdata/fuzz/FuzzDirectoryDecode"
 
 // One seed file's selector and bytes, from go's fuzz corpus form: a header, a uint and a []byte, a line each.
@@ -47,35 +48,35 @@ func testDirectorySeed(t *testing.T, name string) (uint, []byte) {
 	return uint(selector), []byte(data)
 }
 
-// Every seed in the directory, with its selector and what decoding it answers: "" for a seed that is taken, and else
-// words of its refusal. A seed this table does not list, or one it lists that is gone, fails.
+// Lists every seed in the directory with its selector and, for one that must be refused, words of that refusal. A seed
+// the table does not list fails, and so does one it lists that is gone.
 func TestDirectoryFuzzSeedsHoldTheirProperties(t *testing.T) {
 	seeds := map[string]struct {
 		selector uint
 		refusal  string
 	}{
-		"announce-cut":                     {testDirectoryDecodeAnnouncement, "an announce entry that does not parse"},
-		"announce-empty":                   {testDirectoryDecodeAnnouncement, "kind 0"},
-		"announce-private-marker":          {testDirectoryDecodeAnnouncement, ""},
-		"announce-repo":                    {testDirectoryDecodeAnnouncement, ""},
-		"announce-run":                     {testDirectoryDecodeAnnouncement, ""},
-		"announce-title-past-cap":          {testDirectoryDecodeAnnouncement, "title of 121 bytes"},
-		"announce-withdrawal":              {testDirectoryDecodeAnnouncement, ""},
-		"announce-worker":                  {testDirectoryDecodeAnnouncement, ""},
-		"announce-worker-platform-unknown": {testDirectoryDecodeAnnouncement, ""},
-		"decision-denial":                  {testDirectoryDecodeDecision, ""},
-		"decision-denial-naming-a-subject": {testDirectoryDecodeDecision, "naming a statement, subject or expiry"},
-		"decision-reach-approval":          {testDirectoryDecodeDecision, ""},
-		"decision-repo-approval":           {testDirectoryDecodeDecision, ""},
-		"erasure-request":                  {testDirectoryDecodeErasureRequest, ""},
-		"erasure-request-no-marker":        {testDirectoryDecodeErasureRequest, "marker_version 0"},
-		"notice-approved":                  {testDirectoryDecodeNotice, ""},
-		"notice-pending":                   {testDirectoryDecodeNotice, ""},
-		"notice-three-decisions":           {testDirectoryDecodeNotice, "naming 3 decisions"},
-		"request-cut":                      {testDirectoryDecodeRequest, "a request that does not parse"},
-		"request-reach":                    {testDirectoryDecodeRequest, ""},
-		"request-reason-past-cap":          {testDirectoryDecodeRequest, "reason of 513 bytes"},
-		"request-repo":                     {testDirectoryDecodeRequest, ""},
+		"announce-cut":                     {selector: testDirectoryDecodeAnnouncement, refusal: "an announce entry that does not parse"},
+		"announce-empty":                   {selector: testDirectoryDecodeAnnouncement, refusal: "kind 0"},
+		"announce-private-marker":          {selector: testDirectoryDecodeAnnouncement},
+		"announce-repo":                    {selector: testDirectoryDecodeAnnouncement},
+		"announce-run":                     {selector: testDirectoryDecodeAnnouncement},
+		"announce-title-past-cap":          {selector: testDirectoryDecodeAnnouncement, refusal: "title of 121 bytes"},
+		"announce-withdrawal":              {selector: testDirectoryDecodeAnnouncement},
+		"announce-worker":                  {selector: testDirectoryDecodeAnnouncement},
+		"announce-worker-platform-unknown": {selector: testDirectoryDecodeAnnouncement},
+		"decision-denial":                  {selector: testDirectoryDecodeDecision},
+		"decision-denial-naming-a-subject": {selector: testDirectoryDecodeDecision, refusal: "naming a statement, subject or expiry"},
+		"decision-reach-approval":          {selector: testDirectoryDecodeDecision},
+		"decision-repo-approval":           {selector: testDirectoryDecodeDecision},
+		"erasure-request":                  {selector: testDirectoryDecodeErasureRequest},
+		"erasure-request-no-marker":        {selector: testDirectoryDecodeErasureRequest, refusal: "marker_version 0"},
+		"notice-approved":                  {selector: testDirectoryDecodeNotice},
+		"notice-pending":                   {selector: testDirectoryDecodeNotice},
+		"notice-three-decisions":           {selector: testDirectoryDecodeNotice, refusal: "naming 3 decisions"},
+		"request-cut":                      {selector: testDirectoryDecodeRequest, refusal: "a request that does not parse"},
+		"request-reach":                    {selector: testDirectoryDecodeRequest},
+		"request-reason-past-cap":          {selector: testDirectoryDecodeRequest, refusal: "reason of 513 bytes"},
+		"request-repo":                     {selector: testDirectoryDecodeRequest},
 	}
 	entries, err := os.ReadDir(testDirectorySeedsDirectory)
 	if err != nil {
