@@ -93,6 +93,18 @@ func TestDirectoryTeamInboxRefusesRequestsBeforeAndAfterRepair(t *testing.T) {
 	}
 	env.approver.client.Bind(nil, auth)
 	env.requester.client.Bind(nil, auth)
+	// Seed the historical announcements through the approver's RecordWriter so the same stream assigns their paths
+	// and the paths for the directory client's repairs and privacy changes.
+	appendAnnouncement := func(item *protocol.Announcement) {
+		t.Helper()
+		refs, err := env.approver.record.Writer().Append(&sidecar.RecordDraft{
+			Kind: sidecar.RecordKindAnnounce, Source: sidecar.RecordSourceObserved, NoSession: true, Body: item,
+		})
+		if err != nil || len(refs) != 1 || refs[0].LogId != world.directoryId || refs[0].Spooled {
+			t.Fatalf("seed directory announcement: %+v, %v", refs, err)
+		}
+		env.approver.flush(t)
+	}
 	ask := env.ask()
 	ask.Target = &protocol.RequestTarget{RepoId: team.Bytes()}
 	if filed, err := env.requester.client.Request(t.Context(), ask); !errors.Is(err, sidecar.ErrDirectoryRequestsClosed) || filed != nil {
@@ -102,7 +114,7 @@ func TestDirectoryTeamInboxRefusesRequestsBeforeAndAfterRepair(t *testing.T) {
 	old := testRepoItem(t, writer.sidecarId, &env.approverMember, team, protocol.RepoKind_REPO_KIND_GENERAL,
 		1, world.clock.Now().UnixMilli(), "old Team inbox", false)
 	old.What.Requests = uint32(sidecar.DirectoryRequestsOpen)
-	writer.announce(old)
+	appendAnnouncement(old)
 	env.requester.mustSync(t)
 	if held := testRepoItemShown(t, env.requester.testDirectoryReader, team); held == nil ||
 		held.Announcement.GetWhat().GetRequests() != uint32(sidecar.DirectoryRequestsOpen) {
@@ -134,10 +146,14 @@ func TestDirectoryTeamInboxRefusesRequestsBeforeAndAfterRepair(t *testing.T) {
 		t.Fatalf("maintenance rewrote a deliberate private marker: %+v, %v", writes, err)
 	}
 	// Another item kind can have the same announcement id without changing the Team repo marker.
-	writer.announce(testRunItem(writer.sidecarId, &env.approverMember, sidecar.DirectoryRepoAnnouncementId(team), 1, world.clock.Now().UnixMilli()))
+	announcementId := sidecar.DirectoryRepoAnnouncementId(team)
+	appendAnnouncement(testRunItem(writer.sidecarId, &env.approverMember, announcementId, 1, world.clock.Now().UnixMilli()))
 	env.approver.mustSync(t)
-	if items, err := env.approver.client.List(&sidecar.DirectoryFilter{Kind: sidecar.DirectoryAnnouncementKindRun}); err != nil || len(items) != 1 {
+	if items, err := env.approver.client.List(&sidecar.DirectoryFilter{Kind: sidecar.DirectoryAnnouncementKindRun}); err != nil || len(items) != 1 || items[0].Key.AnnouncementId != announcementId {
 		t.Fatalf("same-id run fixture did not land: %+v, %v", items, err)
+	}
+	if _, err := env.approver.client.Get(announcementId, nil); !errors.Is(err, sidecar.ErrDirectoryItemAmbiguous) {
+		t.Fatalf("untyped lookup did not see the collision: %v", err)
 	}
 	resumed, err := env.approver.client.AnnounceNewRepo(t.Context(), &sidecar.EvsRepoCreated{
 		RepoId: team, Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: "agents-team",
