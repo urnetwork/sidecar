@@ -271,6 +271,57 @@ func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
 	}
 }
 
+// An exported entry can keep its measured mode through a clone. Edits to what the signature vouches for drop it.
+func TestRemoteCatalogHarnessModeRecompositionBindsSignedSelection(t *testing.T) {
+	const pin = `"provider_model_id": "chute-test-0001"`
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	lean, err := testAttestVerifyDocument(t, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guided, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
+	raw := &InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}
+	settings := DefaultInferSettings()
+	compose := func(entry *InferCatalogEntry) *InferCatalogEntry {
+		t.Helper()
+		catalog, err := NewInferCatalog([]*InferCatalogEntry{entry}, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return catalog.Entries()[0]
+	}
+	measured := compose(inferJoinCatalogEntry(raw, lean))
+	if restored := compose(measured); restored.HarnessMode != HarnessModeLean || !restored.matchesPolicyModel() {
+		t.Fatalf("an unchanged copy lost the signed mode: %+v", restored)
+	}
+	for _, edit := range []struct {
+		name  string
+		apply func(entry *InferCatalogEntry)
+	}{
+		{name: "provider", apply: func(entry *InferCatalogEntry) { entry.Provider = "anothertee" }},
+		{name: "model", apply: func(entry *InferCatalogEntry) { entry.Model = "another-model" }},
+		{name: "provider pin", apply: func(entry *InferCatalogEntry) { entry.Remote.ProviderModelId = "another-pin" }},
+		{name: "label", apply: func(entry *InferCatalogEntry) { entry.Label = ComputeLabelA1 }},
+	} {
+		copy := measured.clone()
+		edit.apply(copy)
+		if restored := compose(copy); restored.HarnessMode != HarnessModeGuided || restored.policyModel != nil {
+			t.Errorf("an edited %s kept the signed mode: %+v", edit.name, restored)
+		}
+	}
+	populated := compose(inferJoinCatalogEntry(raw, guided))
+	if err := json.Unmarshal([]byte(`{"harness_mode":"lean"}`), populated); err != nil {
+		t.Fatal(err)
+	}
+	if restored := compose(populated); restored.HarnessMode != HarnessModeGuided || restored.policyModel != nil {
+		t.Fatalf("decoding into a populated copy conferred a signed mode: %+v", restored)
+	}
+}
+
 // A catalog in which two entries share a name is refused whole and the last good one kept, and so is one older than
 // the version kept.
 func TestRemoteCatalogCollisionKeepsLastGood(t *testing.T) {

@@ -153,10 +153,8 @@ func InferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			if listed.Unavailable == "" {
 				listed.Unavailable = inferPolicyChangedMessage
 			}
-		}
-		if entry.remote() && policy != nil {
-			_, _, uncovered := inferPolicyCovers(policy, entry)
-			listed.Signed = uncovered == ""
+		} else if entry.remote() && policy != nil {
+			listed.Signed = entry.matchesPolicyModel()
 		}
 		if entry.Kind == InferCatalogKindLocal && entry.Local != nil {
 			local := &InferModelsLocal{

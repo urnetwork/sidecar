@@ -175,7 +175,7 @@ func InferCatalogAnswerEntries(answer *protocol.InferCatalogAnswer, settings *In
 func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *ComputePolicy) *InferCatalogEntry {
 	entry := answerEntry.Entry.clone()
 	entry.HarnessMode = HarnessModeGuided
-	entry.remotePolicy = nil
+	entry.policyModel = nil
 	model := answerEntry.Model
 	unusable := func(reason string) *InferCatalogEntry {
 		entry.Unavailable = reason
@@ -236,9 +236,17 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Remote.ServingCodeUnmeasured = false
 	}
 	// Only the verifier attaches a signature to a parsed policy.
-	if 0 < len(policy.signature) {
+	if entry.remote() && 0 < len(policy.signature) {
 		entry.HarnessMode = measuredMode.effective()
-		entry.remotePolicy = policy
+		entry.policyModel = &inferCatalogPolicyModel{
+			policy:          policy,
+			provider:        entry.Provider,
+			model:           entry.Model,
+			kind:            entry.Kind,
+			label:           entry.Label,
+			providerModelId: entry.Remote.ProviderModelId,
+			harnessMode:     entry.HarnessMode,
+		}
 	}
 	return entry
 }

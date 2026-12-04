@@ -207,6 +207,17 @@ type InferSearchEndpoint struct {
 	NanoUsdPerSearch int64 `json:"nano_usd_per_search"`
 }
 
+// The exact signed selection behind a joined remote entry. Immutable and shared by the entry's copies.
+type inferCatalogPolicyModel struct {
+	policy          *ComputePolicy
+	provider        string
+	model           string
+	kind            InferCatalogKind
+	label           ComputeLabel
+	providerModelId string
+	harnessMode     HarnessMode
+}
+
 // One entry of §6.3's catalog: a model, or a search endpoint.
 type InferCatalogEntry struct {
 	// The provider's slug: local for this device's models, a remote provider's, or a search endpoint's engine.
@@ -246,11 +257,11 @@ type InferCatalogEntry struct {
 	Search *InferSearchEndpoint `json:"search,omitempty"`
 	// Why this device may not use it; empty when it may.
 	Unavailable string `json:"unavailable,omitempty"`
-	// The verified policy that supplied the remote pin and mode. Never part of a catalog's JSON.
-	remotePolicy *ComputePolicy
+	// The signed remote selection. Never part of a catalog's JSON.
+	policyModel *inferCatalogPolicyModel
 }
 
-// A copy with its own model fields. The verified policy, when present, is immutable and shared.
+// A copy with its own model fields. The signed selection, when present, is immutable and shared.
 func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	clone := *self
 	clone.Efforts = slices.Clone(self.Efforts)
@@ -268,13 +279,22 @@ func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	return &clone
 }
 
+// Whether the entry still matches the signed selection. A caller can edit the model fields of a copied entry.
+func (self *InferCatalogEntry) matchesPolicyModel() bool {
+	signed := self.policyModel
+	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
+		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
+		self.HarnessMode == signed.harnessMode
+}
+
 // Whether a remote entry's pin and mode must be resolved again under the current policy.
 func (self *InferCatalogEntry) policyChanged(policy *ComputePolicy) bool {
-	if self.remotePolicy == nil || self.remotePolicy == policy {
+	signed := self.policyModel
+	if signed == nil || signed.policy == policy {
 		return false
 	}
-	return policy == nil || len(policy.signature) == 0 || self.remotePolicy.Version != policy.Version ||
-		!bytes.Equal(self.remotePolicy.document, policy.document)
+	return policy == nil || len(policy.signature) == 0 || signed.policy.Version != policy.Version ||
+		!bytes.Equal(signed.policy.document, policy.document)
 }
 
 // The canonical name of the model at effort, <provider>-<model>-<effort>; empty for a search endpoint.
@@ -487,8 +507,9 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 			continue
 		}
 		entry.HarnessMode = entry.HarnessMode.effective()
-		if entry.remote() && entry.remotePolicy == nil {
+		if entry.remote() && !entry.matchesPolicyModel() {
 			entry.HarnessMode = HarnessModeGuided
+			entry.policyModel = nil
 		}
 		entry.ToolBudget = 0
 		if 0 < settings.ToolBudgetWindowDivisor {
