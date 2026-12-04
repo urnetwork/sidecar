@@ -44,6 +44,10 @@ func (self *harnessAgent) retryTime(now time.Time, attempt int, failure *InferEr
 // Waits on the Harness's clock until at, which a wait sets for that time itself (QD-1425), false where ctx ended
 // first.
 func (self *harnessAgent) waitUntil(ctx context.Context, at time.Time) bool {
+	if self.harness.clock.Now().Before(at) {
+		wait := self.beginWorkOperation("waiting to retry", true)
+		defer wait.finish()
+	}
 	select {
 	case <-ClockAfterAt(self.harness.clock, at):
 		return true

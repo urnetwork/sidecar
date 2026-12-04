@@ -103,7 +103,7 @@ func harnessCompactionCut(nodes []*harnessContextNode, keep int64) int {
 		// the newest message alone passes what is kept: it is kept whole
 		cut -= 1
 	}
-	for 0 < cut {
+	for 0 < cut && cut < len(nodes) {
 		message := nodes[cut].entry.Message()
 		if message == nil || message.Role() != HarnessPiRoleToolResult {
 			break
@@ -223,13 +223,9 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 	if self.spec.Budget != nil {
 		rendered.Budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
-	events, err := self.harness.router.Infer(ctx, rendered)
-	if err != nil {
-		return "", err
-	}
 	text := strings.Builder{}
 	var failure *InferError
-	for event := range events {
+	err = self.inferWithWork(ctx, rendered, "compacting context", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventText:
 			text.WriteString(event.Text)
@@ -238,6 +234,9 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 		case InferEventError:
 			failure = event.Error
 		}
+	})
+	if err != nil {
+		return "", err
 	}
 	if failure != nil {
 		return "", failure

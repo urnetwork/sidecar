@@ -152,6 +152,10 @@ type harnessAgent struct {
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	depth  int
+	// The entry agent owns the observed working clock of its tree.
+	workActivity agentWorkActivity
+	// The final numbers kept by a closing agent while its last private views drain.
+	closedWorkProgress *agentWorkTerminal
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
@@ -499,6 +503,12 @@ func (self *harnessAgent) isClosed() bool {
 
 // Emits event as the agent's.
 func (self *harnessAgent) emit(event *HarnessEvent) {
+	if event.Type == HarnessEventQueueUpdate {
+		self.stateLock.Lock()
+		self.workEntryAgent().workActivity.setQueued(self.id, len(self.steering)+len(self.followUps) != 0)
+		self.stateLock.Unlock()
+		self.workActivityChanged()
+	}
 	if err := self.harness.Emit(self.id, event); err != nil {
 		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
 	}
@@ -575,22 +585,26 @@ func (self *harnessAgent) startRun() (context.Context, error) {
 		return nil, ErrHarnessAgentRunning
 	}
 	self.running = true
+	self.workEntryAgent().workActivity.setRunning(self.id, true)
 	self.idle = make(chan struct{})
 	runCtx, cancel := context.WithCancel(self.lifeCtx)
 	self.cancelRun = cancel
-	return runCtx, nil
+	return self.workContext(runCtx), nil
 }
 
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	if self.cancelRun != nil {
 		self.cancelRun()
 		self.cancelRun = nil
 	}
 	self.running = false
+	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	close(self.idle)
+	self.stateLock.Unlock()
+	self.refreshEntryWorkProgress()
+	self.workActivityChanged()
 }
 
 // Queues text for after the current turn, as the person's.
@@ -768,6 +782,7 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 		return err
 	}
 	defer self.endRun()
+	self.workActivityChanged()
 	return self.compact(runCtx, HarnessCompactionManual, instructions)
 }
 
@@ -793,6 +808,11 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	self.freezeWorkProgress("", true)
+	self.stateLock.Lock()
+	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
+	self.stateLock.Unlock()
+	self.refreshEntryWorkProgress()
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
