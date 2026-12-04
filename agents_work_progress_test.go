@@ -1,9 +1,13 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"math"
+	"sync"
 	"testing"
 	"time"
 )
@@ -175,5 +179,163 @@ func TestAgentWorkEstimateRoundsToTheSpecifiedBuckets(t *testing.T) {
 		if got == nil || time.Duration(*got)*time.Second != test.want {
 			t.Errorf("%v rounds to %v seconds, want %v", test.elapsed, got, test.want)
 		}
+	}
+}
+
+func TestAgentWorkProgressSharesTheExistingStatusEnvelope(t *testing.T) {
+	policy := DefaultSkillSettings()
+	at := newHarnessTestClock().Now()
+	status := &AgentStatus{State: AgentStateIdle, Activity: "idle", Updated: at, RunId: NewId()}
+	legacy, err := encodeCompatibleAgentStatus(status, policy)
+	if err != nil || bytes.Contains(legacy, []byte(`"work"`)) {
+		t.Fatalf("no-plan bytes: %s, %v", legacy, err)
+	}
+	plan := &agentWorkSnapshot{Goal: "Process records", Source: "agent", Revision: 1, GoalRevision: 1,
+		UpdatedAt: at, Counts: agentWorkCounts{Doing: 1}, Steps: []agentWorkStepView{
+			{Id: "batch", Title: "Process records", State: AgentWorkDoing, Count: &AgentWorkCount{Done: 2, Total: 10, Unit: "records"}},
+		}}
+	status.Work = plan
+	withoutProjection, err := encodeCompatibleAgentStatus(status, policy)
+	if err != nil || bytes.Contains(withoutProjection, []byte(`"progress"`)) {
+		t.Fatalf("older work bytes: %s, %v", withoutProjection, err)
+	}
+	if old, err := ParseAgentStatus(withoutProjection, policy); err != nil || old.Work == nil || old.Work.Progress != nil {
+		t.Fatalf("old work does not read: %+v, %v", old, err)
+	}
+	seconds := int64(600)
+	progress := agentWorkProgressOf(plan, 0)
+	progress.TimeLeftS = &seconds
+	plan.Progress = &progress
+	projected, err := encodeCompatibleAgentStatus(status, policy)
+	if err != nil || len(projected) > policy.StatusMaxByteCount {
+		t.Fatalf("compatible projected envelope: %d bytes, %v", len(projected), err)
+	}
+	read, err := ParseAgentStatus(projected, policy)
+	if err != nil || read.Work == nil || read.Work.Progress == nil || read.Work.Progress.TimeLeftS == nil ||
+		*read.Work.Progress.TimeLeftS != seconds || *read.Work.Progress.Fraction != 0.2 {
+		t.Fatalf("incomplete private status projection: %+v (%s), %v", read, projected, err)
+	}
+	progress.Goal = "Unrelated goal"
+	if _, err := encodeCompatibleAgentStatus(status, policy); !errors.Is(err, ErrAgentStatusInvalid) {
+		t.Fatalf("status accepted numeric data from a different plan: %v", err)
+	}
+}
+
+func TestAgentWorkProgressEntryFreezesAfterItsHelper(t *testing.T) {
+	clock := newHarnessTestClock()
+	var activity agentWorkActivity
+	entry, child := NewId(), NewId()
+	activity.setRunning(entry, true)
+	activity.setRunning(child, true)
+	recent := 2
+	plan := &agentWorkSnapshot{Goal: "Answer mail", Source: "agent", OpenEnded: true, GoalRevision: 1, Revision: 1,
+		UpdatedAt: clock.Now(), Counts: agentWorkCounts{Done: 2, Todo: 1}, Done24h: &recent}
+	update := &HarnessWorkUpdate{Revision: 1, Work: plan}
+	first := activity.observePlan(entry, true, update, clock.Now())
+	activity.setRunning(entry, false)
+	if activity.endProgress(entry, true, plan, HarnessStopEnded, clock.Now()) {
+		t.Fatal("entry settlement froze an active run")
+	}
+
+	clock.Advance(time.Minute)
+	activity.setRunning(child, false)
+	if !activity.endProgress(entry, true, plan, "", clock.Now()) {
+		t.Fatal("last helper did not end the entry run")
+	}
+	serial := activity.observePlan(entry, true, update, clock.Now())
+	if serial != first+1 {
+		t.Fatalf("terminal publication serial %d, report %d", serial, first)
+	}
+	recent = 0
+	clock.Advance(24 * time.Hour)
+	progress := activity.progress(entry, true, plan, clock.Now())
+	if progress.Ended == nil || *progress.Ended != AgentWorkOutcomeEnded || progress.Open != 1 ||
+		progress.Done24h == nil || *progress.Done24h != 2 || progress.TimeLeftS != nil {
+		t.Fatalf("terminal progress changed after the daily window: %+v", progress)
+	}
+	activity.openProgress(entry)
+	if opened := activity.progress(entry, true, plan, clock.Now()); opened.Ended != nil || *opened.Done24h != 0 {
+		t.Fatalf("next prompt did not reopen the live projection: %+v", opened)
+	}
+}
+
+func TestHarnessMeasuredProgressPublishesEstimateAndFreezesWithSameRevision(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	reports := make(chan *HarnessWorkUpdate, 8)
+	assistantStarts := make(chan struct{}, 8)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
+		&HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+			if update := event.WorkUpdate(); update != nil {
+				reports <- update
+			}
+			if event.Type == HarnessEventMessageStart && event.Message() != nil && event.Message().Role() == HarnessPiRoleAssistant {
+				assistantStarts <- struct{}{}
+			}
+		}})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "progress"})
+	planning := harnessToolsCall([3]string{"initial", AgentToolWorkPlan, `{"goal":"Check files","steps":[{"id":"a","title":"A","state":"todo"},{"id":"b","title":"B","state":"todo"},{"id":"c","title":"C","state":"todo"},{"id":"d","title":"D","state":"todo"}]}`})
+	reporting := harnessToolsCall([3]string{"progress", AgentToolWorkPlan, `{"goal":"Check files","steps":[{"id":"a","title":"A","state":"done"},{"id":"b","title":"B","state":"skipped"},{"id":"c","title":"C","state":"doing"},{"id":"d","title":"D","state":"todo"}]}`})
+	answer := harnessTextCall("Two steps are still open.")
+	reporting.release, answer.release = make(chan struct{}), make(chan struct{})
+	releaseReport := sync.OnceFunc(func() { close(reporting.release) })
+	releaseAnswer := sync.OnceFunc(func() { close(answer.release) })
+	t.Cleanup(releaseReport)
+	t.Cleanup(releaseAnswer)
+	world.router.script(planning, reporting, answer)
+	if err := agent.Prompt(ctx, "Check the files.", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitForAssistant := func() {
+		t.Helper()
+		select {
+		case <-assistantStarts:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	readReport := func() *HarnessWorkUpdate {
+		t.Helper()
+		select {
+		case update := <-reports:
+			return update
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return nil
+		}
+	}
+
+	waitForAssistant()
+	waitForAssistant()
+	if first := readReport(); first.Revision != 1 || first.Work == nil || first.Work.Progress == nil || first.Work.Progress.TimeLeftS != nil {
+		t.Fatalf("initial projection: %+v", first)
+	}
+	world.clock.Advance(time.Minute)
+	releaseReport()
+	waitForAssistant()
+	report := readReport()
+	if report.Revision != 2 || report.Work == nil || report.Work.Progress == nil || report.Work.Progress.TimeLeftS == nil ||
+		*report.Work.Progress.TimeLeftS != 60 || report.Work.Progress.Ended != nil {
+		t.Fatalf("projected working ETA: %+v", report)
+	}
+	projection, err := world.harness.RunWork(agent.Id(), agent.Run().Id())
+	if err != nil || projection.Busy != AgentStateWorking || projection.Progress.TimeLeftS == nil || *projection.Progress.TimeLeftS != 60 {
+		t.Fatalf("live run view disagreed: %+v, %v", projection, err)
+	}
+	releaseAnswer()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
+	last := readReport()
+	if last.Revision != report.Revision || last.Work == nil || last.Work.Progress == nil || last.Work.Progress.Ended == nil ||
+		*last.Work.Progress.Ended != AgentWorkOutcomeEnded || last.Work.Progress.TimeLeftS != nil ||
+		last.Work.Progress.Open != 2 || *last.Work.Progress.Fraction != 0.5 {
+		t.Fatalf("terminal projection: %+v", last)
+	}
+	view, err := world.harness.WorkProgress(agent.Id(), agent.Run().Id())
+	if err != nil || view.Ended == nil || *view.Ended != AgentWorkOutcomeEnded || view.Open != 2 || view.TimeLeftS != nil {
+		t.Fatalf("terminal projection read: %+v, %v", view, err)
 	}
 }

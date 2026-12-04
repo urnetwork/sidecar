@@ -65,6 +65,7 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	self.workEntryAgent().workActivity.openProgress(self.id)
 	self.workActivityChanged()
 	if err := self.takeWorkSlot(ctx); err != nil {
 		self.settle(nil, self.slotEnd(ctx, err))
@@ -142,6 +143,7 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 		}
 	}()
 	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
+	self.finishWorkProgress(end.stopReason)
 	self.workActivityChanged()
 	self.emit(NewHarnessAgentEndEvent(newMessages, false))
 	settled := NewHarnessAgentSettledEvent(end.aborted, end.stopReason)

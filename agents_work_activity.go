@@ -217,6 +217,12 @@ type agentWorkActivityState struct {
 	lastActive time.Time
 	clock      agentWorkTime
 	operations map[*agentWorkOperationState]bool
+
+	reportRevision uint64
+	publication    uint64
+	estimate       agentWorkEstimator
+	pendingStop    string
+	terminal       *AgentWorkProgress
 }
 
 // Scope for local observations that share a program run. External agents and
@@ -541,10 +547,11 @@ func (self *harnessAgent) workMember(at time.Time) (AgentWorkMember, time.Durati
 
 // Refreshes the existing native writer without pushing to another network.
 func (self *harnessAgent) workActivityChanged() {
-	if writer, _ := self.statusWriter(); writer != nil {
-		member, _, _ := self.workMember(self.harness.clock.Now())
-		agentsHarnessTurnHook.note(self, member.Busy, member.Activity, nil)
-	}
+	self.hooks(func(hook HarnessTurnHook) {
+		if status, ok := hook.(*agentsTurnHook); ok {
+			status.noteMeasured(self, nil)
+		}
+	})
 }
 
 // Reads the measured activity of the exact local agent and run.

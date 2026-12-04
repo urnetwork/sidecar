@@ -138,6 +138,12 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 		message, err := self.journalToolResult(ctx, result)
 		if err == nil && !result.isError {
 			changed = work.commitWorkWithLock(&staged.work, settings)
+			if changed {
+				at := self.harness.clock.Now()
+				update := self.run.workUpdate(at, settings)
+				entry := self.workEntryAgent()
+				entry.workActivity.observePlan(self.id, self == entry, update, at)
+			}
 		}
 		return message, err
 	}()
@@ -254,8 +260,14 @@ func (self *harnessAgent) workChanged() {
 	if update == nil {
 		return
 	}
+	entry := self.workEntryAgent()
+	serial := entry.workActivity.observePlan(self.id, self == entry, update, self.harness.clock.Now())
 	interval := max(self.harness.settings.WorkUpdateMinInterval, DefaultHarnessSettings().WorkUpdateMinInterval)
-	self.workEvents.offer(update, self.workObserved(), self.harness.clock, interval, func(update *HarnessWorkUpdate) {
+	self.workEvents.offer(update, serial, self.workObserved(), self.harness.clock, interval, func(update *HarnessWorkUpdate) {
+		if update.Work != nil {
+			progress := self.workProgress(update.Work, self.harness.clock.Now())
+			update.Work.Progress = &progress
+		}
 		self.emit(NewHarnessWorkUpdateEvent(update))
 	})
 }
@@ -275,13 +287,13 @@ func (self *harnessAgent) workObserved() bool {
 }
 
 // Gives this agent's latest revision to the existing publication or starts one.
-func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, observed bool, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
+func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, serial uint64, observed bool, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
 	self.stateLock.Lock()
-	if update.Revision <= self.latest {
+	if serial <= self.latest {
 		self.stateLock.Unlock()
 		return
 	}
-	self.latest = update.Revision
+	self.latest = serial
 	if !observed && self.active == nil {
 		self.stateLock.Unlock()
 		return
