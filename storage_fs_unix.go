@@ -24,6 +24,11 @@ func syncStorageOsDirectory(path string) error {
 	return syncStorageOsDirectoryFile(directory)
 }
 
+// The directory's read handle is also the handle fsync uses.
+func probeStorageOsDirectoryFile(_ *os.File) error {
+	return nil
+}
+
 // Syncs an open directory: its names, and on darwin the drive's cache too.
 func syncStorageOsDirectoryFile(directory *os.File) error {
 	return storageFsError(directory.Sync())

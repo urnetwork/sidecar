@@ -27,13 +27,33 @@ func syncStorageOsDirectory(path string) error {
 	return syncStorageOsDirectoryFile(directory)
 }
 
-// Flushes an open directory. The handle Go opens it with may only read, so the directory is opened again to write.
-func syncStorageOsDirectoryFile(directory *os.File) error {
-	path, err := storageOsFinalPath(directory)
+// Checks for a flush-capable handle without issuing a flush.
+func probeStorageOsDirectoryFile(directory *os.File) error {
+	handle, err := openStorageOsDirectoryFlushHandle(directory)
 	if err != nil {
 		return err
 	}
-	flushed, err := windows.CreateFile(
+	windows.CloseHandle(handle)
+	return nil
+}
+
+// Flushes an open directory. The handle Go opens it with may only read, so the directory is opened again to write.
+func syncStorageOsDirectoryFile(directory *os.File) error {
+	handle, err := openStorageOsDirectoryFlushHandle(directory)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(handle)
+	return storageFsError(windows.FlushFileBuffers(handle))
+}
+
+// Opens the write handle a directory's native flush requires.
+func openStorageOsDirectoryFlushHandle(directory *os.File) (windows.Handle, error) {
+	path, err := storageOsFinalPath(directory)
+	if err != nil {
+		return 0, err
+	}
+	handle, err := windows.CreateFile(
 		&path[0],
 		windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
@@ -42,11 +62,7 @@ func syncStorageOsDirectoryFile(directory *os.File) error {
 		windows.FILE_FLAG_BACKUP_SEMANTICS,
 		0,
 	)
-	if err != nil {
-		return storageFsError(err)
-	}
-	defer windows.CloseHandle(flushed)
-	return storageFsError(windows.FlushFileBuffers(flushed))
+	return handle, storageFsError(err)
 }
 
 // The full path the system gives an open file, which has no limit on its length.
