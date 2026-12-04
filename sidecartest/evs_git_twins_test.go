@@ -190,7 +190,7 @@ func evsGitTwinAwait(t *testing.T, arrived <-chan struct{}, why string) {
 	t.Helper()
 	select {
 	case <-arrived:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		t.Fatal(why)
 	}
 }

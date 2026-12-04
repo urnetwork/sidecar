@@ -97,7 +97,7 @@ func newTestServiceWorld(t *testing.T, store *sidecartest.FakeTlsEdgeStore, dial
 // Waits until monitor reaches at least target, failing the test past the guard.
 func testAwaitCount(t *testing.T, monitor *sidecar.MonitorValue[uint64], target uint64) {
 	t.Helper()
-	guard := time.After(30 * time.Second)
+	guard := time.After(sidecartest.Scaled(30 * time.Second))
 	for {
 		value, changed := monitor.Get()
 		if target <= value {

@@ -17,7 +17,7 @@ import (
 // A gate on a fake host of its own over source, the poll at its defaults, and the host's faults.
 func testOverLimitGate(t *testing.T, source sidecar.AclGateSource) (*socketsservice.SocketProjectionGate, *sidecartest.FakeHost, context.Context, *sidecartest.FaultQueue) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(60*time.Second))
 	t.Cleanup(cancel)
 	faults := sidecartest.NewFaultQueue()
 	host := sidecartest.NewFakeHost(ctx, nil, faults, nil, nil)

@@ -99,7 +99,7 @@ func newClockCheckStateTest(t *testing.T, interval time.Duration) (*stateTest, *
 // Waits until clock has a timer at at; the context is the guard that fails a test it never comes to.
 func clockCheckTestAwaitTimer(t *testing.T, clock *sidecartest.FakeClock, at time.Time) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for {
 		pending, added := clock.WatchTimers()

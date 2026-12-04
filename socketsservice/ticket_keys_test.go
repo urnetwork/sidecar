@@ -60,7 +60,7 @@ func testTicketVerifyKeyIds(keySet *socketsservice.SocketTicketKeySet) []string 
 // same time and the first sight is the hand's time either way.
 func testTicketKeySet(t *testing.T, clock *sidecartest.FakeClock, file *testTicketKeyFile) (*socketsservice.SocketTicketKeySet, func()) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(60*time.Second))
 	t.Cleanup(cancel)
 	keySet, err := socketsservice.NewSocketTicketKeySet(ctx, file.read, clock, nil, nil)
 	if err != nil {

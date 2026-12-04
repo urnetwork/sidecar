@@ -236,7 +236,7 @@ func (self *pushFixture) head() *EvsStoredHead {
 // Waits for every started step 8 to finish.
 func (self *pushFixture) awaitStepEights() {
 	self.t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(sidecartest.Scaled(10 * time.Second))
 	for {
 		started, finished, changed := self.engine.StepEights()
 		if started == finished {

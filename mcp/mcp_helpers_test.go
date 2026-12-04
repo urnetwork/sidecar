@@ -25,7 +25,7 @@ import (
 )
 
 // How long a test waits on a session before calling itself broken. It bounds a hang and proves nothing.
-const mcpTestTimeout = 30 * time.Second
+var mcpTestTimeout = sidecartest.Scaled(30 * time.Second)
 
 // One network of a fake daemon: its run files in a fake store, which a restart reopens with nothing in memory.
 type fakeMcpNetwork struct {

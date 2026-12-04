@@ -15,10 +15,11 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // How long a test waits on a daemon before calling itself broken. Every wait is on a channel; this bounds a hang.
-const urTestTimeout = 30 * time.Second
+var urTestTimeout = sidecartest.Scaled(30 * time.Second)
 
 // A short directory for a socket, since a test's temp directory can pass sun_path's 104 bytes on macOS.
 func shortTestDirectory(t *testing.T) string {

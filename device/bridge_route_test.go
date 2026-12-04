@@ -102,7 +102,7 @@ func newRouteTest(t testing.TB, fixture *sidecartest.BridgeRulesFixture, edit fu
 // Waits until the clock has a timer at at, so moving the clock there fires it.
 func (self *routeTest) awaitTimerAt(at time.Time) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for {
 		pending, added := self.clock.WatchTimers()
@@ -131,7 +131,7 @@ func (self *routeTest) takeReceived() [][]byte {
 // Routes packet until a link carries it, and returns that link: the first packet asks for the build.
 func (self *routeTest) awaitLink(packet []byte) *sidecartest.FakeBridgeLink {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for {
 		if link, ok := self.bridge.Route(packet).(*sidecartest.FakeBridgeLink); ok {
