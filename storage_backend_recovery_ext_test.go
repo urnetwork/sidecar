@@ -76,7 +76,12 @@ func testStorageBackendIntentRestart(t *testing.T, beforeSlotByteCount int, afte
 	hooks := &storageTestHooks{}
 	settings := sidecar.DefaultStorageBackendSettings()
 	settings.IntentSlotByteCount = beforeSlotByteCount
-	cluster := storageTestCluster(t, openTestStorage(t, &storageTestHookFs{StorageFs: process, hooks: hooks}, settings))
+	opened, err := sidecar.OpenStorageBackend(&storageTestHookFs{StorageFs: process, hooks: hooks}, storageTestDirectory, nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { opened.Close() })
+	cluster := storageTestCluster(t, opened)
 	const first = "head/a/a"
 	const second = "head/b/b"
 	firstEtag := putStorageTestObject(t, cluster, first, "v1")
