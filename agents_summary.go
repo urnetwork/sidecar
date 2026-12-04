@@ -428,6 +428,7 @@ func (self *agentWorkPlanReminder) setPlan(present bool) bool {
 	return true
 }
 
+// Counts a completed turn without a plan until a reminder is due.
 func (self *agentWorkPlanReminder) worked(settings *SkillSettings) {
 	if !self.hasPlan && self.workedTurns < settings.WorkPlanReminderTurnCount {
 		self.workedTurns++
@@ -440,6 +441,7 @@ func (self *agentWorkPlanReminder) reminded(settings *SkillSettings, count int) 
 	self.workedTurns = min(self.workedTurns, max(0, settings.WorkPlanReminderTurnCount-1))
 }
 
+// Whether reminders are enabled, the run has a slot left, and the model has the plan tool.
 func (self *harnessAgent) canRemindWorkPlan() bool {
 	settings := self.harness.skillSettings
 	reminder := &self.workPlanReminder
@@ -461,6 +463,7 @@ func (self *harnessAgent) refreshWorkPlanReminder() bool {
 	return self.workPlanReminder.setPlan(present)
 }
 
+// Reads plan presence and the run's work revision under the same lock.
 func (self *agentWorkRun) reminderPlan() (bool, uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
