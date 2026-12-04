@@ -35,6 +35,7 @@ const (
 	AgentWorkBlocked AgentWorkState = "blocked"
 )
 
+// The stored state for an input state or alias, empty for an unknown value.
 func (self AgentWorkState) canonical() AgentWorkState {
 	switch self {
 	case "pending":
@@ -49,6 +50,7 @@ func (self AgentWorkState) canonical() AgentWorkState {
 	return ""
 }
 
+// Whether the report marks the step as terminal.
 func (self AgentWorkState) finished() bool {
 	return self == AgentWorkDone || self == AgentWorkFailed || self == AgentWorkSkipped
 }
@@ -84,6 +86,7 @@ type AgentWorkPlan struct {
 	Steps     []AgentWorkStep `json:"steps"`
 }
 
+// One reported step. A batch count and a named item list are mutually exclusive.
 type AgentWorkStep struct {
 	Id    string          `json:"id"`
 	Title string          `json:"title"`
@@ -149,6 +152,7 @@ const agentWorkIdPattern = `^[A-Za-z0-9._:/-]+$`
 
 var agentWorkIdRegexp = regexp.MustCompile(agentWorkIdPattern)
 
+// Whether the label fits the grammar and length used in tool schemas.
 func agentWorkIdValid(id string, settings *AgentWorkSettings) bool {
 	return len(id) <= settings.IdCharCount && agentWorkIdRegexp.MatchString(id)
 }
@@ -179,6 +183,7 @@ func checkAgentWorkEntry(id string, title string, state AgentWorkState, titleFie
 	return state, nil
 }
 
+// A batch of item upserts and an optional declared total for one step.
 type agentWorkItemUpdate struct {
 	Step  string          `json:"step"`
 	Total *int            `json:"total,omitempty"`
@@ -314,6 +319,7 @@ type agentWorkCounts struct {
 	Blocked int `json:"blocked,omitempty"`
 }
 
+// Adjusts one state's tally when a step or item enters or leaves it.
 func (self *agentWorkCounts) add(state AgentWorkState, delta int) {
 	switch state {
 	case AgentWorkTodo:
@@ -331,6 +337,7 @@ func (self *agentWorkCounts) add(state AgentWorkState, delta int) {
 	}
 }
 
+// Named items for one step, their exact tallies, and the revision used to scope item cursors.
 type agentWorkItemList struct {
 	idItems  map[string]AgentWorkItem
 	counts   agentWorkCounts
@@ -338,21 +345,25 @@ type agentWorkItemList struct {
 	revision uint64
 }
 
+// The current definition and live details for one reported step.
 type agentWorkStepState struct {
 	step       AgentWorkStep
 	finishedAt time.Time
 	items      *agentWorkItemList
 }
 
+// Whether a terminal step's details have reached the open-ended plan's age limit.
 func (self *agentWorkStepState) expired(cutoff time.Time) bool {
 	return self.step.State.finished() && !self.finishedAt.After(cutoff)
 }
 
+// A retired step's state and finish time for subsequent reports of the same id.
 type agentWorkFinish struct {
 	state AgentWorkState
 	at    time.Time
 }
 
+// One goal's live steps and compact accounting for retired terminal steps.
 type agentWorkGoal struct {
 	revision          uint64
 	updatedAt         time.Time
@@ -409,6 +420,7 @@ func (self *agentWorkGoal) expireWithLock(cutoff time.Time) {
 	}
 }
 
+// A receipt from a successful call, paired with a digest of its normalized report.
 type agentWorkAppliedCall struct {
 	fingerprint [sha256.Size]byte
 	revision    uint64
@@ -585,6 +597,7 @@ type agentWorkItemSummary struct {
 	ProblemItems []AgentWorkItem `json:"problem_items,omitempty"`
 }
 
+// Copies the exact tallies and selects a bounded preview, with failures first.
 func (self *agentWorkItemList) summaryWithLock(previewCount int) *agentWorkItemSummary {
 	summary := &agentWorkItemSummary{Known: len(self.idItems), Total: max(self.total, len(self.idItems)), Counts: self.counts}
 	limit := min(previewCount, self.counts.Failed+self.counts.Blocked)
@@ -637,6 +650,7 @@ type agentWorkSnapshot struct {
 	OmittedSteps int                 `json:"omitted_steps,omitempty"`
 }
 
+// A step's text and state, with either a batch count or a summary of its item list.
 type agentWorkStepView struct {
 	Id    string                `json:"id"`
 	Title string                `json:"title,omitempty"`
@@ -769,6 +783,7 @@ func (self *agentWorkRun) history(before uint64, settings *AgentWorkSettings) []
 
 var errAgentWorkCursor = errors.New("the item page cursor is invalid or stale")
 
+// A private view's filter and cursor for a single step's live items.
 type agentWorkItemQuery struct {
 	Step   string
 	State  AgentWorkState
@@ -776,6 +791,7 @@ type agentWorkItemQuery struct {
 	Cursor string
 }
 
+// One page of matching items, accompanied by the totals for the whole step.
 type agentWorkItemPage struct {
 	Summary *agentWorkItemSummary `json:"summary"`
 	Items   []AgentWorkItem       `json:"items"`

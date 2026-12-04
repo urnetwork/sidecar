@@ -1761,11 +1761,20 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 	return tool, nil
 }
 
-func (self *harnessWorkTool) Name() string        { return self.name }
+// The tool's registered name.
+func (self *harnessWorkTool) Name() string { return self.name }
+
+// The model's instructions for reporting work.
 func (self *harnessWorkTool) Description() string { return self.description }
-func (self *harnessWorkTool) Schema() []byte      { return self.schema }
-func (self *harnessWorkTool) Mode() string        { return HarnessToolSequential }
-func (self *harnessWorkTool) Tier() string        { return HarnessToolTierWrite }
+
+// The tool's argument schema for this Harness's limits.
+func (self *harnessWorkTool) Schema() []byte { return self.schema }
+
+// A turn's reports run in call order.
+func (self *harnessWorkTool) Mode() string { return HarnessToolSequential }
+
+// Reports write to the calling Harness run.
+func (self *harnessWorkTool) Tier() string { return HarnessToolTierWrite }
 
 // Refuses calls outside their native run and keeps goal and item text out of model-facing results.
 func (self *harnessWorkTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {

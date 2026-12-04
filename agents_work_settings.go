@@ -6,6 +6,7 @@ package sidecar
 
 import "time"
 
+// Bounds for validating reported work and projecting it for Harness views.
 type AgentWorkSettings struct {
 	TitleCharCount        int
 	NoteCharCount         int
