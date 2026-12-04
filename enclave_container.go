@@ -883,17 +883,22 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 		self.releaseRoot()
 		return fmt.Errorf("%w: %w", ErrEnclaveContainerNoFirewall, err)
 	}
+	withdraw := func() {
+		// A canceled start still owns the rules it installed before launching the container.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.StopTimeout)
+		defer cancel()
+		self.withdraw(cleanupCtx)
+		self.releaseRoot()
+	}
 	command, err := self.runtime.StartCommand(self.plan)
 	if err != nil {
-		self.withdraw(ctx)
-		self.releaseRoot()
+		withdraw()
 		return err
 	}
 	command.CgroupPath = self.plan.ScopeCgroupPath
 	supervisor, err := self.system.Start(ctx, command)
 	if err != nil {
-		self.withdraw(ctx)
-		self.releaseRoot()
+		withdraw()
 		return err
 	}
 	supervisorDone := make(chan struct{})
@@ -905,8 +910,7 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 	}()
 	fail := func(err error) error {
 		self.kill(supervisor, supervisorDone)
-		self.withdraw(ctx)
-		self.releaseRoot()
+		withdraw()
 		return err
 	}
 	leaderPid, err := self.waitLeader(ctx, supervisorDone)

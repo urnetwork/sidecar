@@ -124,7 +124,9 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		}
 		return wire.network(), nil
 	}
-	bridges = newUrBridgeDaemon(ctx, bridgeArgs)
+	bridgeCtx, cancelBridge := context.WithCancel(ctx)
+	defer cancelBridge()
+	bridges = newUrBridgeDaemon(bridgeCtx, bridgeArgs)
 	defer bridges.close()
 	settings := sidecar.DefaultEnclaveDaemonSettings()
 	settings.JoiningTimeout = boot.Settings.Enclave.JoiningTimeout
@@ -134,11 +136,18 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		Clock: boot.Settings.Clock, Support: boot.Settings.SupportLog,
 		OwnerOperated: boot.OwnerOperated, Lifecycle: boot.Lifecycle,
 		JoinNetwork: func(ctx context.Context) (netip.Addr, error) {
+			// Cancel the bridge's initial TUN work if joining ends before the bridge is ready.
+			stopJoinCancellation := context.AfterFunc(ctx, cancelBridge)
+			defer stopJoinCancellation()
 			address, err := joinUrEnclaveNetwork(ctx, running, follower, bridges, joined, networkId, enclaveId, boot.Settings.ClockOrReal())
 			if err != nil {
 				return netip.Addr{}, err
 			}
 			if err := egress.Apply(ctx, &sidecar.EnclaveEgressState{Mode: sidecar.EnclaveEgressNone}); err != nil {
+				return netip.Addr{}, err
+			}
+			stopJoinCancellation()
+			if err := ctx.Err(); err != nil {
 				return netip.Addr{}, err
 			}
 			return address, nil
@@ -237,8 +246,14 @@ func joinUrEnclaveNetwork(ctx context.Context, running *sidecar.Sidecar, followe
 	if err != nil {
 		return netip.Addr{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return netip.Addr{}, err
+	}
 	filing, err := filer.ClaimAddress(ctx, &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActUnconfirmed}, netip.Addr{})
 	if err != nil {
+		return netip.Addr{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return netip.Addr{}, err
 	}
 	// Keep the measured init's firewall in none. Wider modes need the enclave policy and its matching tun routes.
@@ -322,7 +337,7 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtim
 		defer close(socketDone)
 		_ = socket.Serve(socketCtx, listener)
 	}()
-	service, err := harness.Serve(ctx, address)
+	var service *sidecar.EnclaveDaemonService
 	stop := func() {
 		cancel()
 		<-socketDone
@@ -335,6 +350,11 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtim
 			boot.Settings.Log.Warningf("[enclave]the agents' container did not stop: %v", err)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		stop()
+		return nil, err
+	}
+	service, err = harness.Serve(ctx, address)
 	if err != nil || service == nil || service.Done == nil || service.Close == nil {
 		stop()
 		return nil, errors.Join(err, sidecar.ErrEnclaveDaemonUnavailable)
@@ -349,7 +369,8 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, runtim
 		case <-socketCtx.Done():
 		}
 	}()
+	dependencies := append([]<-chan struct{}{supervisorDone, service.Done, socketDone}, service.Dependencies...)
 	return &sidecar.EnclaveDaemonService{
-		Done: done, Close: stop, Dependencies: []<-chan struct{}{supervisorDone, service.Done, socketDone},
+		Done: done, Close: stop, Dependencies: dependencies,
 	}, nil
 }

@@ -140,7 +140,7 @@ type EnclaveDaemonArgs struct {
 	Logout            func(context.Context) error
 	// OwnerOperated is set only by the owner's authenticated cloud launch path, which has no broker.
 	OwnerOperated bool
-	// Lifecycle reads only this incarnation's authenticated managed state.
+	// Lifecycle reads only this incarnation's authenticated managed state and returns when its context ends.
 	Lifecycle    func(context.Context) (protocol.EnclaveState, error)
 	Agents       *EnclaveDaemonAgents
 	StartIndexer func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error)
@@ -154,6 +154,7 @@ type EnclaveDaemon struct {
 	clock     Clock
 	support   SupportLogWriter
 	started   atomic.Bool
+	stopping  atomic.Bool
 	tainted   atomic.Bool
 	lock      sync.Mutex
 	ssh       *EnclaveDaemonService
@@ -216,62 +217,85 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		}
 	}()
 
-	joinCtx, cancelJoin := context.WithTimeout(ctx, self.settings.JoiningTimeout)
-	defer cancelJoin()
-	address, err := self.args.JoinNetwork(joinCtx)
-	if err != nil {
-		return err
-	}
-	if !address.Is4() || address.IsUnspecified() || address.IsLoopback() || address.IsMulticast() {
-		return fmt.Errorf("%w: no overlay address", ErrEnclaveDaemonUnavailable)
-	}
-	evidence, err := NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
-		Bootstrap: self.args.Joined.BootstrapBytes, Formats: self.args.Formats,
-		Quote: self.args.Quote, Readiness: self.Readiness,
-		Authorize: func(peerId Id) bool { return ctx.Err() == nil && self.args.AuthorizeEvidence(peerId) },
-	})
-	if err != nil {
-		return err
-	}
-	remove, err := self.args.AttachEvidence(evidence)
-	if err != nil {
-		evidence.Close()
-		return err
-	}
-	defer func() {
-		evidence.Close()
-		if remove != nil {
-			remove()
-		}
-	}()
-
 	serviceCtx, cancelServices := context.WithCancel(ctx)
-	defer cancelServices()
+	joinCtx, cancelJoin := context.WithTimeout(serviceCtx, self.settings.JoiningTimeout)
+	defer cancelJoin()
 	stopJoinCancellation := context.AfterFunc(joinCtx, cancelServices)
 	defer stopJoinCancellation()
-	// Positively observed stopping is acted on even before any role service starts.
-	if self.stopping(joinCtx) {
-		evidence.Close()
-		return self.revokeOnStop(ctx)
-	}
+	joined := make(chan struct{})
+	var lifecycleDone <-chan struct{}
+	var evidence *EnclaveEvidenceServer
+	var removeEvidence func()
+	var signer *EnclaveHostKeySigner
 	var services []*EnclaveDaemonService
 	defer func() {
-		self.clearReadiness()
 		cancelServices()
+		self.clearReadiness()
+		if evidence != nil {
+			evidence.Close()
+		}
+		if signer != nil {
+			signer.Close()
+		}
+		if lifecycleDone != nil {
+			<-lifecycleDone
+		}
+		if self.stopping.Load() {
+			runErr = self.revokeOnStop(ctx)
+		}
 		for i := len(services) - 1; i >= 0; i-- {
 			if services[i] != nil && services[i].Close != nil {
 				services[i].Close()
 			}
 		}
+		if removeEvidence != nil {
+			removeEvidence()
+		}
 	}()
+	if self.args.Lifecycle != nil {
+		if self.readStopping(joinCtx) {
+			self.stopping.Store(true)
+			return nil
+		}
+		lifecycleDone = self.watchLifecycle(serviceCtx, joinCtx, joined, cancelServices)
+	}
+	if err := joinCtx.Err(); err != nil {
+		return err
+	}
+	address, err := self.args.JoinNetwork(joinCtx)
+	if err != nil {
+		return err
+	}
+	if err := joinCtx.Err(); err != nil {
+		return err
+	}
+	if !address.Is4() || address.IsUnspecified() || address.IsLoopback() || address.IsMulticast() {
+		return fmt.Errorf("%w: no overlay address", ErrEnclaveDaemonUnavailable)
+	}
+	evidence, err = NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
+		Bootstrap: self.args.Joined.BootstrapBytes, Formats: self.args.Formats,
+		Quote: self.args.Quote, Readiness: self.Readiness,
+		Authorize: func(peerId Id) bool {
+			return serviceCtx.Err() == nil && !self.stopping.Load() && self.args.AuthorizeEvidence(peerId)
+		},
+	})
+	if err != nil {
+		return err
+	}
+	removeEvidence, err = self.args.AttachEvidence(evidence)
+	if err != nil {
+		return err
+	}
+	if err := joinCtx.Err(); err != nil {
+		return err
+	}
 
 	switch self.bootstrap.GetRole() {
 	case protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS:
-		signer, err := NewEnclaveHostKeySigner(self.args.Joined.SshHostKey)
+		signer, err = NewEnclaveHostKeySigner(self.args.Joined.SshHostKey)
 		if err != nil {
 			return err
 		}
-		defer signer.Close()
 		services, err = self.startAgents(joinCtx, serviceCtx, address, signer)
 		if err != nil {
 			return err
@@ -287,6 +311,9 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		if err != nil {
 			return err
 		}
+		if err := joinCtx.Err(); err != nil {
+			return err
+		}
 		if indexer == nil || indexer.Health == nil || !enclaveDaemonServiceRunning(indexer.Service) {
 			return fmt.Errorf("%w: no indexer health source", ErrEnclaveDaemonUnavailable)
 		}
@@ -299,7 +326,11 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		if !stopJoinCancellation() {
 			return joinCtx.Err()
 		}
+		if err := joinCtx.Err(); err != nil {
+			return err
+		}
 		joining = nil
+		close(joined)
 		cancelJoin()
 		self.support.Event(SupportLogCodeEnclaveDaemonServing)
 		return nil
@@ -325,14 +356,13 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	if len(services) > 1 {
 		second = services[1].Done
 	}
-	var poll <-chan time.Time
-	if self.args.Lifecycle != nil {
-		poll = self.clock.After(self.settings.LivenessInterval)
-	}
 	for {
 		select {
-		case <-ctx.Done():
-			return nil
+		case <-serviceCtx.Done():
+			if ctx.Err() != nil || self.stopping.Load() {
+				return nil
+			}
+			return joinCtx.Err()
 		case <-joining:
 			return joinCtx.Err()
 		case <-first:
@@ -348,14 +378,6 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 			} else {
 				readinessCheck = self.clock.After(self.settings.ReadinessPollInterval)
 			}
-		case <-poll:
-			if self.stopping(ctx) {
-				self.clearReadiness()
-				evidence.Close()
-				cancelServices()
-				return self.revokeOnStop(ctx)
-			}
-			poll = self.clock.After(self.settings.LivenessInterval)
 		}
 	}
 }
@@ -367,6 +389,9 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 		agents.StartSSH == nil || agents.StartHarness == nil || agents.TakeOverCards == nil {
 		return nil, fmt.Errorf("%w: no agents services", ErrEnclaveDaemonUnavailable)
 	}
+	if err := joinCtx.Err(); err != nil {
+		return nil, err
+	}
 	settings, err := agents.ReadSettings(joinCtx)
 	if err != nil {
 		return nil, err
@@ -374,7 +399,13 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	if settings == nil || settings.Enclave == nil || settings.Harness == nil {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
+	if err := joinCtx.Err(); err != nil {
+		return nil, err
+	}
 	if err := agents.RegisterHostKey(joinCtx, signer.PublicKey()); err != nil {
+		return nil, err
+	}
+	if err := joinCtx.Err(); err != nil {
 		return nil, err
 	}
 	ssh, err := agents.StartSSH(serviceCtx, address, signer)
@@ -384,6 +415,9 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	if !enclaveDaemonServiceRunning(ssh) {
 		return []*EnclaveDaemonService{ssh}, fmt.Errorf("%w: SSH did not start", ErrEnclaveDaemonUnavailable)
 	}
+	if err := joinCtx.Err(); err != nil {
+		return []*EnclaveDaemonService{ssh}, err
+	}
 	harness, err := agents.StartHarness(serviceCtx, address, agents.ReadSettings)
 	services := []*EnclaveDaemonService{ssh, harness}
 	if err != nil {
@@ -392,10 +426,16 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	if !enclaveDaemonServiceRunning(harness) {
 		return services, fmt.Errorf("%w: Harness did not start", ErrEnclaveDaemonUnavailable)
 	}
+	if err := joinCtx.Err(); err != nil {
+		return services, err
+	}
 	self.lock.Lock()
 	self.ssh, self.harness = ssh, harness
 	self.lock.Unlock()
 	if err := agents.TakeOverCards(joinCtx); err != nil {
+		return services, err
+	}
+	if err := joinCtx.Err(); err != nil {
 		return services, err
 	}
 	testHookBarrier("enclave.daemon.cards_taken_over", self.args.Joined.SidecarId.String())
@@ -430,14 +470,20 @@ func enclaveDaemonServiceRunning(service *EnclaveDaemonService) bool {
 
 // Readiness returns this role's live status. SSH loss also withdraws the agents' readiness.
 func (self *EnclaveDaemon) Readiness() EnclaveReadiness {
+	if self.stopping.Load() {
+		return EnclaveReadiness{}
+	}
 	self.lock.Lock()
 	ssh, harness, cards, indexer := self.ssh, self.harness, self.cards, self.indexer
 	self.lock.Unlock()
 	if indexer != nil && enclaveDaemonServiceRunning(indexer.Service) {
 		mail, search := indexer.Health()
+		if self.stopping.Load() {
+			return EnclaveReadiness{}
+		}
 		return EnclaveReadiness{MailReceiverUp: mail, SearchUp: search}
 	}
-	serving := enclaveDaemonServiceRunning(ssh) && enclaveDaemonServiceRunning(harness)
+	serving := enclaveDaemonServiceRunning(ssh) && enclaveDaemonServiceRunning(harness) && !self.stopping.Load()
 	return EnclaveReadiness{HarnessServing: serving, CardsTakenOver: serving && cards}
 }
 
@@ -460,16 +506,49 @@ func (self *EnclaveDaemon) TaintedInput() bool {
 	return self.tainted.Load()
 }
 
-// stopping takes an affirmative transition from this incarnation's authenticated lifecycle source.
-// A read failure never turns unreachability into a stop.
-func (self *EnclaveDaemon) stopping(ctx context.Context) bool {
-	if self.args.Lifecycle == nil {
+// readStopping accepts an affirmative transition from this incarnation's authenticated lifecycle source.
+func (self *EnclaveDaemon) readStopping(ctx context.Context) bool {
+	if ctx.Err() != nil {
 		return false
 	}
 	readCtx, cancel := context.WithTimeout(ctx, self.settings.LivenessTimeout)
 	defer cancel()
 	state, err := self.args.Lifecycle(readCtx)
 	return err == nil && state == protocol.EnclaveState_ENCLAVE_STATE_STOPPING
+}
+
+// watchLifecycle observes a stop while joining or serving. An in-flight startup poll keeps its joining deadline.
+func (self *EnclaveDaemon) watchLifecycle(ctx, joinCtx context.Context, joined <-chan struct{}, cancelServices context.CancelFunc) <-chan struct{} {
+	deadline, _ := joinCtx.Deadline()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-self.clock.After(self.settings.LivenessInterval):
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			readCtx := ctx
+			cancel := func() {}
+			select {
+			case <-joined:
+			default:
+				readCtx, cancel = context.WithDeadline(ctx, deadline)
+			}
+			stopping := self.readStopping(readCtx)
+			cancel()
+			if stopping {
+				self.stopping.Store(true)
+				cancelServices()
+				return
+			}
+		}
+	}()
+	return done
 }
 
 // revokeOnStop keeps the Sidecar alive until Logout has sequenced its self-revocation, allowing pending retries.

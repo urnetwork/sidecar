@@ -18,20 +18,30 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// testEnclaveDaemonClock gives each lifecycle check its next tick without waiting on wall time.
+// testEnclaveDaemonClock releases lifecycle checks from the test while delivering other timers immediately.
 type testEnclaveDaemonClock struct {
 	RealClock
-	held time.Duration
+	held     time.Duration
+	liveness <-chan time.Time
 }
 
 // After supplies an immediate tick for each timer the test does not hold.
 func (self testEnclaveDaemonClock) After(duration time.Duration) <-chan time.Time {
+	if duration == DefaultEnclaveDaemonSettings().LivenessInterval {
+		return self.liveness
+	}
 	if duration == self.held {
 		return nil
 	}
 	tick := make(chan time.Time)
 	close(tick)
 	return tick
+}
+
+type testEnclaveDaemonSupport func(SupportLogCode, ...SupportLogField)
+
+func (self testEnclaveDaemonSupport) Event(code SupportLogCode, fields ...SupportLogField) {
+	self(code, fields...)
 }
 
 // testEnclaveDaemonArgs is one enrolled guest with controlled role, evidence and lifecycle dependencies.
@@ -112,21 +122,20 @@ func TestEnclaveDaemonAgentsRole(t *testing.T) {
 		}
 		return nil
 	}
-	first := true
 	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
-		if first {
-			first = false
-			if health := daemon.Readiness(); health != (EnclaveReadiness{}) {
-				return 0, fmt.Errorf("readiness before role start: %+v", health)
-			}
-		} else {
-			if health := daemon.Readiness(); health != (EnclaveReadiness{HarnessServing: true, CardsTakenOver: true}) {
-				t.Fatalf("readiness when serving: %+v", health)
-			}
-			cancel()
+		if health := daemon.Readiness(); health != (EnclaveReadiness{}) {
+			t.Errorf("readiness before role start: %+v", health)
 		}
 		return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
 	}
+	args.Support = testEnclaveDaemonSupport(func(code SupportLogCode, fields ...SupportLogField) {
+		if code == SupportLogCodeEnclaveDaemonServing {
+			if health := daemon.Readiness(); health != (EnclaveReadiness{HarnessServing: true, CardsTakenOver: true}) {
+				t.Errorf("readiness when serving: %+v", health)
+			}
+			cancel()
+		}
+	})
 	var err error
 	daemon, err = NewEnclaveDaemon(args)
 	if err != nil {
@@ -160,7 +169,16 @@ func testEnclaveDaemonStop(t *testing.T, support SupportLogWriter) {
 	args := testEnclaveDaemonArgs(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	args.Support = support
+	liveness := make(chan time.Time, 1)
+	args.Clock = testEnclaveDaemonClock{liveness: liveness}
+	args.Support = testEnclaveDaemonSupport(func(code SupportLogCode, fields ...SupportLogField) {
+		if support != nil {
+			support.Event(code, fields...)
+		}
+		if code == SupportLogCodeEnclaveDaemonServing {
+			liveness <- time.Time{}
+		}
+	})
 	reads := 0
 	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
 		reads++
@@ -195,6 +213,134 @@ func testEnclaveDaemonStop(t *testing.T, support SupportLogWriter) {
 	}
 	if reads != 2 || revoked != 2 {
 		t.Fatalf("liveness reads %d, logout attempts %d", reads, revoked)
+	}
+}
+
+// TestEnclaveDaemonStopsBeforeNetworkAdmission keeps a stopped incarnation from claiming an address.
+func TestEnclaveDaemonStopsBeforeNetworkAdmission(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+		return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, nil
+	}
+	args.JoinNetwork = func(context.Context) (netip.Addr, error) {
+		t.Fatal("a stopped incarnation started network admission")
+		return netip.Addr{}, nil
+	}
+	revoked := false
+	args.Logout = func(context.Context) error {
+		revoked = true
+		return nil
+	}
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(t.Context()); err != nil || !revoked {
+		t.Fatalf("confirmed stop: revoked %t, error %v", revoked, err)
+	}
+}
+
+// TestEnclaveDaemonStopsDuringNetworkAdmission drives a second lifecycle read while address admission waits.
+func TestEnclaveDaemonStopsDuringNetworkAdmission(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	args.Settings = DefaultEnclaveDaemonSettings()
+	args.Settings.JoiningTimeout = 5 * time.Second
+	liveness := make(chan time.Time, 1)
+	args.Clock = testEnclaveDaemonClock{liveness: liveness}
+	var joinDeadline time.Time
+	args.JoinNetwork = func(ctx context.Context) (netip.Addr, error) {
+		joinDeadline, _ = ctx.Deadline()
+		liveness <- time.Time{}
+		<-ctx.Done()
+		// An admission implementation may return success concurrently with cancellation.
+		return netip.MustParseAddr("192.0.2.1"), nil
+	}
+	reads := 0
+	args.Lifecycle = func(ctx context.Context) (protocol.EnclaveState, error) {
+		reads++
+		if reads == 1 {
+			return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
+		}
+		if got, ok := ctx.Deadline(); !ok || !got.Equal(joinDeadline) {
+			t.Errorf("startup liveness deadline %v, joining deadline %v", got, joinDeadline)
+		}
+		return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, nil
+	}
+	args.AttachEvidence = func(*EnclaveEvidenceServer) (func(), error) {
+		t.Fatal("evidence attached after stop canceled admission")
+		return nil, nil
+	}
+	revoked := false
+	args.Logout = func(context.Context) error {
+		revoked = true
+		return nil
+	}
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(t.Context()); err != nil || !revoked {
+		t.Fatalf("stop during network admission: revoked %t, error %v", revoked, err)
+	}
+}
+
+// TestEnclaveDaemonStopsDuringHarnessStartup cancels admissions and tears down the partially started services.
+func TestEnclaveDaemonStopsDuringHarnessStartup(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	args.Settings = DefaultEnclaveDaemonSettings()
+	args.Settings.JoiningTimeout = 5 * time.Second
+	liveness := make(chan time.Time, 1)
+	args.Clock = testEnclaveDaemonClock{liveness: liveness}
+	reads := 0
+	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+		reads++
+		if reads == 1 {
+			return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
+		}
+		return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, nil
+	}
+	var serviceCtx context.Context
+	sshDone, harnessDone := make(chan struct{}), make(chan struct{})
+	args.Agents.StartSSH = func(context.Context, netip.Addr, *EnclaveHostKeySigner) (*EnclaveDaemonService, error) {
+		return &EnclaveDaemonService{Done: sshDone, Close: func() { close(sshDone) }}, nil
+	}
+	args.Agents.StartHarness = func(ctx context.Context, _ netip.Addr, _ func(context.Context) (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonService, error) {
+		serviceCtx = ctx
+		liveness <- time.Time{}
+		<-ctx.Done()
+		return &EnclaveDaemonService{Done: harnessDone, Close: func() { close(harnessDone) }}, nil
+	}
+	args.Agents.TakeOverCards = func(context.Context) error {
+		t.Fatal("card takeover started after Harness startup was canceled")
+		return nil
+	}
+	var evidence *EnclaveEvidenceServer
+	removed := false
+	args.AttachEvidence = func(server *EnclaveEvidenceServer) (func(), error) {
+		evidence = server
+		return func() { removed = true }, nil
+	}
+	revoked := false
+	args.Logout = func(ctx context.Context) error {
+		if serviceCtx.Err() == nil || ctx.Err() != nil || !evidence.closed.Load() {
+			t.Fatal("revocation ran before closing evidence or without a live authority context")
+		}
+		revoked = true
+		return nil
+	}
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(t.Context()); err != nil || !revoked || !removed {
+		t.Fatalf("stop during Harness startup: revoked %t, evidence removed %t, error %v", revoked, removed, err)
+	}
+	for _, done := range []<-chan struct{}{sshDone, harnessDone} {
+		select {
+		case <-done:
+		default:
+			t.Fatal("a partially started service was left open")
+		}
 	}
 }
 
@@ -331,7 +477,8 @@ func init() {
 // TestEnclaveDaemonIndexerRole starts only the indexer and keeps the agents' readiness and SSH dark.
 func TestEnclaveDaemonIndexerRole(t *testing.T) {
 	args := testEnclaveDaemonArgs(t)
-	args.Clock = testEnclaveDaemonClock{held: DefaultEnclaveDaemonSettings().ReadinessPollInterval}
+	liveness := make(chan time.Time, 1)
+	args.Clock = testEnclaveDaemonClock{held: DefaultEnclaveDaemonSettings().ReadinessPollInterval, liveness: liveness}
 	_, bootstrapArgs := testEnclaveBootstrap(t)
 	bootstrapArgs.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
 	formats := DefaultEnclaveFormatSettings()
@@ -356,7 +503,13 @@ func TestEnclaveDaemonIndexerRole(t *testing.T) {
 	args.StartIndexer = func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error) {
 		return &EnclaveDaemonIndexer{
 			Service: &EnclaveDaemonService{Done: done, Close: func() { close(done) }},
-			Health:  func() (bool, bool) { return true, false },
+			Health: func() (bool, bool) {
+				select {
+				case liveness <- time.Time{}:
+				default:
+				}
+				return true, false
+			},
 		}, nil
 	}
 	var joinCtx context.Context
@@ -371,13 +524,13 @@ func TestEnclaveDaemonIndexerRole(t *testing.T) {
 	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
 		argsReads++
 		if argsReads == 2 {
+			defer cancel()
 			if got := daemon.Readiness(); got != (EnclaveReadiness{MailReceiverUp: true}) {
-				t.Fatalf("indexer readiness: %+v", got)
+				t.Errorf("indexer readiness: %+v", got)
 			}
 			if joinCtx.Err() != nil {
-				t.Fatal("partial indexer health disarmed the joining deadline")
+				t.Error("partial indexer health disarmed the joining deadline")
 			}
-			cancel()
 		}
 		return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
 	}
