@@ -51,6 +51,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -183,6 +184,81 @@ func NewSessionContinue(args *SessionContinueArgs) (*SessionContinue, error) {
 		settings = DefaultSessionSettings()
 	}
 	return &SessionContinue{reader: args.Reader, harness: args.Harness, live: args.Live, settings: settings}, nil
+}
+
+// The current plan and one page of earlier goals from the member's vault.
+type SessionWorkHistory struct {
+	Current *HarnessWorkUpdate   `json:"current,omitempty"`
+	Earlier []*AgentWorkSnapshot `json:"earlier"`
+}
+
+// Reads work from the person's existing record, with its normal read admission.
+// Before is the previous page's last goal revision, or zero for the first page.
+func (self *SessionContinue) WorkHistory(ctx context.Context, runId Id, before uint64) (*SessionWorkHistory, error) {
+	run, now, settings, err := self.readWork(ctx, runId, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &SessionWorkHistory{Current: run.workUpdate(now, settings), Earlier: run.work.history(before, settings)}, nil
+}
+
+// Reads one item page from a native run in the member's vault. A goal revision
+// selects that goal just before it closed, or zero selects the current goal.
+func (self *SessionContinue) WorkItems(ctx context.Context, runId Id, goalRevision uint64, query HarnessWorkItemQuery) (*HarnessWorkItemPage, error) {
+	run, now, settings, err := self.readWork(ctx, runId, goalRevision)
+	if err != nil {
+		return nil, err
+	}
+	return run.workItemPage(query, now, settings)
+}
+
+// Replays only the device's admitted vault and only native, verified session
+// entries of this run. Callers cannot choose another log.
+func (self *SessionContinue) readWork(ctx context.Context, runId Id, goalRevision uint64) (*HarnessRun, time.Time, *AgentWorkSettings, error) {
+	if runId == (Id{}) {
+		return nil, time.Time{}, nil, ErrSessionRunUnknown
+	}
+	vaultId, err := self.reader.VaultId()
+	if err != nil {
+		return nil, time.Time{}, nil, err
+	}
+	view, err := self.reader.Open(ctx, vaultId, runId)
+	if err != nil {
+		return nil, time.Time{}, nil, err
+	}
+	nodes := make([]*HarnessJournalNode, 0, len(view.Nodes))
+	for _, read := range view.Nodes {
+		if read.Source != RecordSourceObserved {
+			continue
+		}
+		held, ok := view.itemOf(read)
+		if !ok || read.Invalid != nil {
+			return nil, time.Time{}, nil, ErrHarnessWorkHistory
+		}
+		item, err := SessionItemRestore(held.Body.GetItem(), held.Body.GetParts(), held.PartBytes)
+		if err != nil {
+			return nil, time.Time{}, nil, ErrHarnessWorkHistory
+		}
+		entry := sessionContinueEntryOf(item)
+		if entry == nil {
+			return nil, time.Time{}, nil, ErrHarnessWorkHistory
+		}
+		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry})
+	}
+	clock := Clock(RealClock{})
+	settings := DefaultAgentWorkSettings()
+	if self.harness != nil {
+		clock, settings = self.harness.clock, self.harness.workSettings()
+	}
+	run := &HarnessRun{runId: runId}
+	closedAt, err := run.replayWork(ctx, nodes, goalRevision, settings)
+	if err != nil {
+		return nil, time.Time{}, nil, err
+	}
+	if closedAt.IsZero() {
+		closedAt = clock.Now()
+	}
+	return run, closedAt, settings, nil
 }
 
 // One node of a continuation's path, as it is adopted into the Harness's journal.
@@ -384,18 +460,12 @@ func (self *SessionContinue) walk(ctx context.Context, view *SessionRunView, sta
 func sessionContinueEntries(path []*sessionContinueNode) error {
 	for i, node := range path {
 		body := node.itemNode.Body
-		partBytes := map[string][]byte{}
 		for _, part := range body.GetParts() {
-			if held, ok := node.itemNode.PartBytes[part.GetPointer()]; ok {
-				partBytes[part.GetPointer()] = held
-				continue
-			}
-			partBytes[part.GetPointer()] = []byte(SessionPartMarker(part))
-			if !part.GetOmitted() {
+			if _, held := node.itemNode.PartBytes[part.GetPointer()]; !held && !part.GetOmitted() {
 				node.pruned = append(node.pruned, part)
 			}
 		}
-		item, err := SessionItemRestore(body.GetItem(), body.GetParts(), partBytes)
+		item, err := sessionItemRestore(body.GetItem(), body.GetParts(), node.itemNode.PartBytes, sessionPartRestoreDisplay)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrSessionContinueRefused, err)
 		}
