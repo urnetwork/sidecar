@@ -29,11 +29,46 @@ type sidecarWorkBoundary interface {
 	close()
 }
 
+// Optional admission of an instance-owned worker's next item.
+type sidecarWorkWait func(context.Context) (release func(), err error)
+
+// A worker with no app policy can proceed while its context is open.
+func (self sidecarWorkWait) begin(ctx context.Context) (func(), error) {
+	if self == nil {
+		return func() {}, ctx.Err()
+	}
+	return self(ctx)
+}
+
 // The host's optional work admission fence.
 func (self *Sidecar) workBoundaryOf() sidecarWorkBoundary {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.workBoundary
+}
+
+// Parks an instance-owned worker between items until the app can run and its client is installed. The worker keeps
+// its local state between grants, and an admitted item can finish before the generation releases its token.
+func (self *Sidecar) awaitWorkItem(ctx context.Context) (func(), error) {
+	if boundary := self.workBoundaryOf(); boundary != nil {
+		for ctx.Err() == nil && self.ctx.Err() == nil {
+			_, wake := self.wakes.Get()
+			generation, changed := self.runningGenerationNumber.Get()
+			if generation != 0 {
+				if finish, allowed := boundary.beginItem(); allowed {
+					return finish, nil
+				}
+			}
+			select {
+			case <-ctx.Done():
+			case <-self.ctx.Done():
+			case <-wake:
+			case <-changed:
+			}
+		}
+		return nil, errors.Join(ctx.Err(), self.ctx.Err())
+	}
+	return func() {}, ctx.Err()
 }
 
 // Starts the run loop on what the leg's NewSidecar built, until ctx ends or cancel. networkId is the host store's, nil
@@ -243,11 +278,9 @@ func (self *Sidecar) Unlock(passphrase []byte) error {
 // The state, its reason, the bound client generation, and §6.4's witnessed_at and open UNVERIFIED pins, for `ur
 // status` and §18.5's GetState.
 //
-// Offline and Online name their client generation. A paused app with a bound client stays Offline while its
-// generation is stopped, and its separate foreground admission read reports the pause. A pairing or a
-// re-enrollment binds generation n+1 while n's client is up, and Status names n+1 only once the run
-// loop has ended n, installed n+1's token and proof signer, and moved to it, Offline (§18.5's State block;
-// startGeneration). So whoever acts on a status at a generation finds that generation's token in the api client.
+// Offline and Online name their client generation. While a generation is running, Status names a replacement
+// generation only after the run loop has ended its predecessor and installed its token and proof signer. A paused
+// app reports a verified enrollment as Offline with its bound generation and has no running client.
 // Short of a client, in Locked, Unenrolled and Revoked, the generation is the
 // keychain's, which a binding may have moved past the last client's. BoundGeneration answers the keychain's at
 // any time.

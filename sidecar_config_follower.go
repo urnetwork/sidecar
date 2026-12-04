@@ -207,6 +207,7 @@ func (self *Sidecar) FollowConfig(args *SidecarConfigFollowerArgs) (*SidecarConf
 	if self.ctx == nil {
 		return nil, ErrSidecarClosed
 	}
+	self.foregroundOf()
 	ctx, cancel := context.WithCancel(self.ctx)
 	follower := &SidecarConfigFollower{
 		sidecar:  self,
@@ -583,7 +584,12 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 		}
 		return
 	}
+	release, err := self.sidecar.awaitWorkItem(self.ctx)
+	if err != nil {
+		return
+	}
 	client, err := self.startClient(networkId, [sha256.Size]byte(anchor.GenesisSha256))
+	release()
 	if err != nil {
 		if self.ctx.Err() == nil {
 			self.refuse(fmt.Errorf("%w: the client did not start: %w", ErrSidecarConfigRefused, err))
@@ -603,6 +609,14 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 			return
 		}
 	}
+	release, err = self.sidecar.awaitWorkItem(self.ctx)
+	if err != nil {
+		if removeRecord != nil {
+			removeRecord()
+		}
+		return
+	}
+	defer release()
 	self.stand(networkId, sidecarId, client, removeRecord)
 }
 
@@ -612,7 +626,12 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 func (self *SidecarConfigFollower) bindRecordWithRetry(client *ConfigClient) (func(), bool) {
 	// select takes either of its ready cases at random: the retry's wait taken as the follower ended reads as the end
 	for self.ctx.Err() == nil {
+		release, err := self.sidecar.awaitWorkItem(self.ctx)
+		if err != nil {
+			return nil, false
+		}
 		removeRecord, err := self.bindRecord(client)
+		release()
 		if err == nil {
 			return removeRecord, true
 		}
@@ -631,8 +650,13 @@ func (self *SidecarConfigFollower) bindRecordWithRetry(client *ConfigClient) (fu
 func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor, error) {
 	wait := self.settings.AnchorRetryInterval
 	for {
+		release, err := self.sidecar.awaitWorkItem(self.ctx)
+		if err != nil {
+			return nil, err
+		}
 		self.moveTo(SidecarConfigFollowerAnchoring, "")
 		anchor, err := self.anchor(networkId)
+		release()
 		if err == nil || errors.Is(err, ErrSidecarConfigRefused) {
 			return anchor, err
 		}
@@ -750,6 +774,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		ReportFork: self.args.ReportFork,
 		Clock:      self.clock,
 		Settings:   settings,
+		beforeWork: self.sidecar.awaitWorkItem,
 	}
 	if self.gkm != nil {
 		clientArgs.Gkm = self.gkm

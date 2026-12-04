@@ -7,8 +7,13 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
+	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -27,12 +32,20 @@ func (self *foregroundTestHost) SidecarForegroundSettings() SidecarForegroundSet
 func openForegroundTestSidecar(t *testing.T, policy SidecarForegroundSettings, components ...SidecarComponent) (*Sidecar, *SidecarInstance, *testSidecarPlatform, *testConfigClock) {
 	t.Helper()
 	instance, enrollment := newTestEnrolledInstance(t)
+	local, platform, clock := openForegroundTestInstance(t, instance, &enrollment.networkId, policy, components...)
+	return local, instance, platform, clock
+}
+
+// Opens the supplied instance using a host with the selected foreground policy.
+func openForegroundTestInstance(t *testing.T, instance *SidecarInstance, networkId *Id, policy SidecarForegroundSettings, components ...SidecarComponent) (*Sidecar, *testSidecarPlatform, *testConfigClock) {
+	t.Helper()
 	platform := newTestSidecarPlatform()
 	platform.connected.Set(true)
 	clock := newTestConfigClock()
+	clock.now = time.Now()
 	settings := testSidecarSettings(platform)
 	settings.Clock = clock
-	host := &foregroundTestHost{testSidecarHost: &testSidecarHost{store: instance.Store(&enrollment.networkId)}, policy: policy}
+	host := &foregroundTestHost{testSidecarHost: &testSidecarHost{store: instance.Store(networkId)}, policy: policy}
 	local, err := NewSidecar(t.Context(), host, components, settings)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +57,7 @@ func openForegroundTestSidecar(t *testing.T, policy SidecarForegroundSettings, c
 			t.Errorf("closing the test app role: %v", err)
 		}
 	})
-	return local, instance, platform, clock
+	return local, platform, clock
 }
 
 // The generation has released its client and token once the monitor reaches zero.
@@ -119,7 +132,7 @@ func TestSidecarForegroundWindowsExpire(t *testing.T) {
 	for _, kind := range []string{SidecarWindowBackgroundSync, SidecarWindowWake, SidecarWindowFill, SidecarWindowPicker} {
 		t.Run(kind, func(t *testing.T) {
 			local, _, platform, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true})
-			awaitSidecarStatus(t, local, atStatus(SidecarStateUnenrolled, 1))
+			awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
 			if !local.ForegroundPaused() || len(platform.openedClients()) != 0 {
 				t.Fatal("the cold background open started a generation before a grant")
 			}
@@ -147,6 +160,140 @@ func TestSidecarForegroundWindowsExpire(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An unlocked paused app reports the verified enrollment immediately and never emits an intermediate Unenrolled
+// event. An absent or inconsistent credential still reports Unenrolled, and no case opens a client.
+func TestSidecarForegroundColdPauseVerifiesEnrollment(t *testing.T) {
+	cases := []struct {
+		name    string
+		unbound bool
+		mutate  func(t *testing.T, instance *SidecarInstance, enrollment *testEnrollment)
+		want    SidecarState
+	}{
+		{name: "committed", want: SidecarStateOffline},
+		{name: "unbound", unbound: true, want: SidecarStateUnenrolled},
+		{name: "other client token", want: SidecarStateUnenrolled, mutate: func(t *testing.T, instance *SidecarInstance, enrollment *testEnrollment) {
+			if err := persistSidecarByJwt(enrollment.secrets, testClientTokenOf(enrollment.networkId, NewId())); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "other network token", want: SidecarStateUnenrolled, mutate: func(t *testing.T, instance *SidecarInstance, enrollment *testEnrollment) {
+			if err := persistSidecarByJwt(enrollment.secrets, testClientTokenOf(NewId(), enrollment.clientId)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "mismatched network record", want: SidecarStateUnenrolled, mutate: func(t *testing.T, instance *SidecarInstance, enrollment *testEnrollment) {
+			row := instance.Networks()[0]
+			row.Generation = 2
+			if err := instance.RecordNetwork(row); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var instance *SidecarInstance
+			var networkId *Id
+			if c.unbound {
+				instance = newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+				if err := instance.Unlock(testPass); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var enrollment *testEnrollment
+				instance, enrollment = newTestEnrolledInstance(t)
+				networkId = &enrollment.networkId
+				if c.mutate != nil {
+					c.mutate(t, instance, enrollment)
+				}
+			}
+			instance.Lock()
+			policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
+			local, platform, _ := openForegroundTestInstance(t, instance, networkId, policy)
+			states := make(chan SidecarState, 4)
+			remove := local.AddEventCallback(func(event SidecarEvent) {
+				if event.Kind == SidecarEventState {
+					states <- event.State
+				}
+			})
+			defer remove()
+			if err := local.Unlock(testPass); err != nil {
+				t.Fatal(err)
+			}
+			if state := testAwait(t, states, "the first unlocked state"); state != c.want {
+				t.Fatalf("first unlocked state = %s, want %s", state, c.want)
+			}
+			if status := local.Status(); status.State != c.want || (c.want == SidecarStateOffline && status.Generation != 1) {
+				t.Fatalf("unexpected paused state: %s generation %d", status.State, status.Generation)
+			}
+			if !local.ForegroundPaused() || len(platform.openedClients()) != 0 || local.sidecarApi.currentByJwt() != "" {
+				t.Fatal("the paused instance started or authenticated a client")
+			}
+		})
+	}
+}
+
+// The live member replica keeps its EVS and configuration handles. Its background upkeep and configuration
+// client wait for a generation before following or changing the keychain, including after the next pause.
+func TestSidecarForegroundParksMemberReplicaWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		instance, enrollment := newTestEnrolledInstance(t)
+		anchor := [32]byte{1}
+		if err := persistSidecarAnchor(enrollment.secrets, &SidecarAnchor{GenesisSha256: anchor[:], Source: SidecarAnchorInvite}); err != nil {
+			t.Fatal(err)
+		}
+		policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
+		local, platform, clock := openForegroundTestInstance(t, instance, &enrollment.networkId, policy)
+		awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
+		var follows atomic.Int64
+		local.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if request.URL.Path == "/network/config/projection" {
+				follows.Add(1)
+			}
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}))
+		replica, err := local.OpenMemberReplica(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(local.settings.Gkm.UpkeepInterval)
+		synctest.Wait()
+		if passes, _ := replica.upkeep.Passes(); passes != 0 || follows.Load() != 0 ||
+			replica.follower.Status().State != SidecarConfigFollowerWaiting {
+			t.Fatal("the replica began upkeep or configuration before the cold grant")
+		}
+		window, end, err := local.OpenForegroundWindow(SidecarWindowFill, (5 * time.Minute).Milliseconds())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer end()
+		first := platform.awaitOpened(t, 1)
+		synctest.Wait()
+		activePasses, _ := replica.upkeep.Passes()
+		activeFollows := follows.Load()
+		if activePasses == 0 || activeFollows == 0 {
+			t.Fatalf("the grant resumed %d upkeep passes and %d configuration reads", activePasses, activeFollows)
+		}
+		end()
+		testAwait(t, window, "the member's grant to end")
+		testAwait(t, first.closed, "the member's first generation to close")
+		awaitForegroundGenerationStopped(t, local)
+		clock.Advance(local.settings.Gkm.UpkeepInterval)
+		synctest.Wait()
+		if passes, _ := replica.upkeep.Passes(); passes != activePasses || follows.Load() != activeFollows {
+			t.Fatal("a recurring replica worker continued after the generation stopped")
+		}
+		local.SetForeground(true)
+		platform.awaitOpened(t, 2)
+		synctest.Wait()
+		if passes, _ := replica.upkeep.Passes(); passes <= activePasses || follows.Load() <= activeFollows {
+			t.Fatal("a parked member replica worker did not resume")
+		}
+		if state, _ := instance.State(); state != SidecarInstanceOpen || local.MemberReplica() != replica {
+			t.Fatal("pausing replaced the member's replica or locked the instance")
+		}
+	})
 }
 
 // A picker beginning in grace keeps the live client through the grace deadline and ends early on return.
