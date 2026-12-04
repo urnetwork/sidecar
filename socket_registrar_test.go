@@ -38,7 +38,7 @@ var testSocketNow = time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
 
 // How long a test waits for what it expects before it fails, so a broken loop fails with a message instead of
 // hanging. No outcome depends on it.
-const testSocketAwaitTimeout = 30 * time.Second
+var testSocketAwaitTimeout = testScaled(30 * time.Second)
 
 // One value, failing the test after testSocketAwaitTimeout.
 func testSocketAwait[T any](t testing.TB, values <-chan T, what string) T {

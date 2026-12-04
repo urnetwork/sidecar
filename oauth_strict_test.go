@@ -70,7 +70,7 @@ func (self *testConnectTokenCall) wait(t *testing.T) (*sidecar.ConnectionAccess,
 	select {
 	case <-self.done:
 		return self.access, self.err
-	case <-time.After(time.Minute):
+	case <-time.After(sidecar.ScaledForTest(time.Minute)):
 		t.Fatal("the token call did not end")
 		return nil, nil
 	}
@@ -81,7 +81,7 @@ func testConnectReached(t *testing.T, stop *computetest.FakeOauthStop) {
 	t.Helper()
 	select {
 	case <-stop.Reached():
-	case <-time.After(time.Minute):
+	case <-time.After(sidecar.ScaledForTest(time.Minute)):
 		t.Fatal("no refresh reached the issuer")
 	}
 }
@@ -373,7 +373,7 @@ func TestStrictRefreshTwoDevicesRaceKeepGrant(t *testing.T) {
 	for range 2 {
 		select {
 		case <-arrived:
-		case <-time.After(time.Minute):
+		case <-time.After(sidecar.ScaledForTest(time.Minute)):
 			t.Fatal("the devices did not reach their attempts' writes")
 		}
 	}
@@ -384,7 +384,7 @@ func TestStrictRefreshTwoDevicesRaceKeepGrant(t *testing.T) {
 	close(releases[laptop.Id])
 	select {
 	case <-conflicted:
-	case <-time.After(time.Minute):
+	case <-time.After(sidecar.ScaledForTest(time.Minute)):
 		t.Fatal("the laptop's attempt did not lose its race")
 	}
 	if count := connect.strict.PresentationCount(first); count != 1 {

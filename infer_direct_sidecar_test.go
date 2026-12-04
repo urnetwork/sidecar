@@ -21,13 +21,6 @@ func (self testDirectOpenGate) RemoteWork(ctx context.Context, operation Compute
 	return nil
 }
 
-// A salt that is the test's own.
-type testDirectFixedSalts struct{}
-
-func (self testDirectFixedSalts) DirectSaltLine(ctx context.Context, scopeId *Id) (string, error) {
-	return "[ur:" + strings.Repeat("0", 32) + "]", nil
-}
-
 // The least half that writes a request.
 type testDirectBareHalf struct{}
 
@@ -97,7 +90,6 @@ func TestDirectPathOnASidecarFailsClosed(t *testing.T) {
 	}
 	// with the gate open, a provider no half serves is refused
 	path.gate = testDirectOpenGate{}
-	path.salts = testDirectFixedSalts{}
 	SetInferDirectPathHalvesForTest(path, map[string]InferProviderHalfConstructor{})
 	err = path.Infer(context.Background(), call, emit)
 	if InferErrorCodeOf(err) != InferErrorModelRefused || !strings.Contains(err.Error(), "reaches no provider") {

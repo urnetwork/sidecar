@@ -33,7 +33,7 @@ func testStubItem(memberId *sidecar.Id, memberDevice bool, tainted bool) *sideca
 			RenewedMillis:  1000,
 			ExpiresMillis:  2000,
 			Tainted:        tainted,
-			Who:            &protocol.AnnounceWho{MemberLabel: "ada", AgentLabel: "builder", Harness: "claude-code"},
+			Who:            &protocol.AnnounceWho{MemberLabel: "ada", AgentLabel: "builder", Harness: "claude"},
 			What: &protocol.AnnounceWhat{
 				Title:       testStubTitle,
 				Description: "a box that " + testStubTitle,
@@ -81,7 +81,7 @@ func TestDirectoryStubWithholdsProse(t *testing.T) {
 		t.Fatalf("the attested fields %+v", stub)
 	}
 	for field, want := range map[string]string{
-		"who.agent_label": "builder", "who.harness": "claude-code", "what.agent_labels[0]": "builder",
+		"who.agent_label": "builder", "who.harness": "claude", "what.agent_labels[0]": "builder",
 		"what.services[0].name": "tcp:8080", "who.member_label": "ada", "where.host_label": "build-box",
 	} {
 		if stub.Identifiers[field] != want {

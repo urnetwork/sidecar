@@ -7,9 +7,9 @@
 // enclaves see one more secret repo id and nothing of the connection.
 //
 //   - List: the member's consented devices find their connections by reading connection.json in each of the member's
-//     own secret repos in the verified state, where one stands (the same kind holds calendar links, the cache secret
-//     and the ACME key), at most the seal's RepoScanMaxCount repos in id order, as its keeper scans them. Read reads one
-//     repo's record for any sidecar that reads the repo, a Team's audit reader among them, which opens no token.
+//     own secret repos in the verified state, where one stands (the same kind holds calendar links and the ACME key), at
+//     most the seal's RepoScanMaxCount repos in id order, as its keeper scans them. Read reads one repo's record for any
+//     sidecar that reads the repo, a Team's audit reader among them, which opens no token.
 //   - Save: a person, on their own device that is not read_only, after a sign-in (CONN-M13-05; Confirmed): a new repo,
 //     the record and its credentials written in it create-only before any token is used, at most ConnectionMaxCount a
 //     member, one label once. The definition is the newest verified policy's under its id, read here, else none is

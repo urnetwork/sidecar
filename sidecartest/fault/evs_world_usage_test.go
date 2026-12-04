@@ -93,7 +93,7 @@ type evsWorldUsageMove struct {
 func evsWorldUsageReportInMove(t *testing.T, usageSettings *sidecar.QuotaUsageBatcherSettings) *evsWorldUsageMove {
 	t.Helper()
 	// a guard, never a wait the test orders (§22.8's 60 s)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), sidecartest.Scaled(60*time.Second))
 	defer cancel()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	faults := sidecartest.NewFaultQueue()

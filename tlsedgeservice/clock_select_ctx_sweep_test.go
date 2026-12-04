@@ -21,7 +21,7 @@ import (
 )
 
 // How long a case waits on a loop it drives: a guard against a broken test, never the proof.
-const clockSelectTestGuard = 30 * time.Second
+var clockSelectTestGuard = sidecartest.Scaled(30 * time.Second)
 
 // An accept that failed for now, as a descriptor running out does.
 type clockSelectTemporaryError struct{}

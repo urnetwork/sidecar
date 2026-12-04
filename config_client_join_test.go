@@ -23,7 +23,7 @@ import (
 )
 
 // How long, in real time, a join step waits before it fails: a guard only, since every wait is on a monitor.
-const testConfigJoinTimeout = 30 * time.Second
+var testConfigJoinTimeout = testScaled(30 * time.Second)
 
 // A key client's config join as a ConfigClient meets it (GkmConfigJoiner): whether the keychain holds the config key,
 // the channel the next key taken closes, and each unconfirmed state handed over.

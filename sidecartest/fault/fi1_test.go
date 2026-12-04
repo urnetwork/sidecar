@@ -278,7 +278,7 @@ func (self *fiWorld) call(ctx context.Context, run func(ctx context.Context) err
 
 // Waits out the engine's step 8s, in real time only as a failure's bound.
 func (self *fiWorld) settle() error {
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(sidecartest.Scaled(10 * time.Second))
 	for {
 		started, finished, changed := self.engine.StepEights()
 		if started == finished {

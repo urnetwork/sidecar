@@ -62,7 +62,7 @@ func (self *testListenersBindWorld) holdBind(barrier string) *testListenersHeldB
 	}()
 	select {
 	case <-reached:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatalf("no bind reached %s", barrier)
 	}
 	return bind
@@ -75,7 +75,7 @@ func (self *testListenersHeldBind) finish(t *testing.T) *testListenersBindAnswer
 	select {
 	case answer := <-self.answer:
 		return answer
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("the bind did not answer")
 		return nil
 	}
@@ -87,7 +87,7 @@ func (self *testListenersHeldBind) finish(t *testing.T) *testListenersBindAnswer
 func TestListenersComponentBindingIsWholeOnceAReaderFindsIt(t *testing.T) {
 	world := newTestListenersBindWorld(t)
 	bind := world.holdBind("listeners_component.bind.after")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	component, host := world.component, bind.host
 	tcp := protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP
@@ -195,7 +195,7 @@ func TestListenersComponentCloseEndsABindingItsBindHasNotAnswered(t *testing.T) 
 	}()
 	select {
 	case <-closed:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("the close waits for the bind to answer")
 	}
 	if closeCount := bind.host.discoverer.closeCount.Load(); closeCount != 1 {

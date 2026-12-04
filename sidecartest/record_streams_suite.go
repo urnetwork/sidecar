@@ -47,7 +47,7 @@ type RecordStreamsSuiteSettings struct {
 // 30 s a case, far past what any case takes on a loaded host.
 func DefaultRecordStreamsSuiteSettings() *RecordStreamsSuiteSettings {
 	return &RecordStreamsSuiteSettings{
-		CaseTimeout: 30 * time.Second,
+		CaseTimeout: Scaled(30 * time.Second),
 	}
 }
 
