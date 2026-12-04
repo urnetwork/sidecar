@@ -12,11 +12,12 @@ import (
 // A closed UTC day's reconciliation, such as the web search balance. The host supplies the run through this seam.
 type ComputeReconcileStep func(ctx context.Context, day time.Time) error
 
-// Runs the provider report and its independent steps for day, which the caller selects from the scheduled time so
-// retries use the same window. It attempts independent steps even if an earlier one failed, up to cancellation.
-func ComputeReconcileTask(ctx context.Context, day time.Time, providers ComputeReconcileStep, steps ...ComputeReconcileStep) error {
-	if day.IsZero() || !day.Equal(model.ComputeUtcDay(day)) {
-		return fmt.Errorf("%w: reconciliation takes a closed UTC day at midnight", ErrComputeJobArgs)
+// Runs the provider report and its independent steps once day has ended as of asOf. The caller selects day from
+// the scheduled time so retries use the same window. Independent steps run even if an earlier one failed, up to
+// cancellation.
+func ComputeReconcileTask(ctx context.Context, day time.Time, asOf time.Time, providers ComputeReconcileStep, steps ...ComputeReconcileStep) error {
+	if !model.ComputeReconcileDayClosed(day, asOf) {
+		return fmt.Errorf("%w: reconciliation takes a UTC day that has ended", ErrComputeJobArgs)
 	}
 	if providers == nil {
 		return fmt.Errorf("%w: no provider reconciliation run", ErrComputeJobDepsNotInstalled)

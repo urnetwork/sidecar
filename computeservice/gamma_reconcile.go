@@ -19,9 +19,9 @@ type ComputeProviderBilling interface {
 
 // The report's read-only inputs. The first two readers return one total per provider and UTC day in [start, end),
 // or an error if the window is incomplete. An absent row in a complete window means no activity. ChargeDays uses
-// model.ComputeProviderCostDays, which reads compute_charge.cost_nano_usd. RecordedPaymentDays groups recorded
-// compute_payout dollars by paid_time, without any status page limits. BalanceDay returns nil for insufficient
-// coverage. A nil BalanceDay leaves the balance estimate unavailable.
+// model.ComputeProviderCostDays, which reads compute_charge.cost_nano_usd. RecordedPaymentDays uses
+// model.ComputeRecordedPaymentDays, which groups recorded compute_payout dollars by paid_time. BalanceDay returns
+// nil for insufficient coverage. A nil BalanceDay leaves the balance estimate unavailable.
 type ComputeReconcileReader struct {
 	ChargeDays          func(ctx context.Context, start time.Time, end time.Time) ([]*model.ComputeProviderCostDay, error)
 	RecordedPaymentDays func(ctx context.Context, start time.Time, end time.Time) ([]model.ComputeProviderPaymentDay, error)
@@ -59,15 +59,15 @@ type ComputeProviderReconcileDay struct {
 	NeedsReview   bool
 }
 
-// One provider's realized margin for a completed ISO week. Its rate is (cost - paid) / cost, defined for positive
-// cost. MarginNanoUsd and BelowMargin apply when MarginAvailable is true.
+// One provider's realized margin for a completed ISO week. MarginNanoUsd is cost less dollars paid. The rate is
+// margin / cost, defined for positive cost. BelowMargin applies when MarginRateAvailable is true.
 type ComputeProviderReconcileWeek struct {
-	Provider        ComputeProviderCode
-	CostNanoUsd     int64
-	PaidNanoUsd     int64
-	MarginNanoUsd   int64
-	MarginAvailable bool
-	BelowMargin     bool
+	Provider            ComputeProviderCode
+	CostNanoUsd         int64
+	PaidNanoUsd         int64
+	MarginNanoUsd       int64
+	MarginRateAvailable bool
+	BelowMargin         bool
 }
 
 // The completed day's report, with rows ordered by provider code. Sunday's report includes the completed ISO week.
@@ -125,14 +125,14 @@ type computeReconcileTotals struct {
 	weeklyPaid big.Int
 }
 
-// Compares the caller's closed UTC day. An incomplete charge or payment window suppresses all decisions. Missing
-// billing evidence leaves only that provider's daily comparison unavailable.
-func (self *GammaReconciler) Reconcile(ctx context.Context, day time.Time) (*ComputeGammaReconcileReport, error) {
+// Compares the caller's UTC day once it has closed as of asOf. An incomplete charge or payment window suppresses
+// all decisions. Missing billing evidence leaves only that provider's daily comparison unavailable.
+func (self *GammaReconciler) Reconcile(ctx context.Context, day time.Time, asOf time.Time) (*ComputeGammaReconcileReport, error) {
 	if self == nil || self.reader.ChargeDays == nil {
 		return nil, fmt.Errorf("%w: no reconciliation readers", ErrComputeReconcileData)
 	}
-	if day.IsZero() || !day.Equal(model.ComputeUtcDay(day)) {
-		return nil, fmt.Errorf("%w: expected a closed UTC day at midnight", ErrComputeReconcileData)
+	if !model.ComputeReconcileDayClosed(day, asOf) {
+		return nil, fmt.Errorf("%w: expected a UTC day that has ended", ErrComputeReconcileData)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -223,16 +223,15 @@ func (self *GammaReconciler) Reconcile(ctx context.Context, day time.Time) (*Com
 	for _, provider := range providers {
 		total := totals[provider]
 		if report.WeekStart != nil {
-			if !total.weeklyCost.IsInt64() || !total.weeklyPaid.IsInt64() {
+			margin := new(big.Int).Sub(&total.weeklyCost, &total.weeklyPaid)
+			if !total.weeklyCost.IsInt64() || !total.weeklyPaid.IsInt64() || !margin.IsInt64() {
 				return nil, fmt.Errorf("%w: weekly amount out of range", ErrComputeReconcileData)
 			}
 			week := ComputeProviderReconcileWeek{
 				Provider: provider, CostNanoUsd: total.weeklyCost.Int64(), PaidNanoUsd: total.weeklyPaid.Int64(),
-				MarginAvailable: total.weeklyCost.Sign() > 0,
+				MarginNanoUsd: margin.Int64(), MarginRateAvailable: total.weeklyCost.Sign() > 0,
 			}
-			if week.MarginAvailable {
-				margin := new(big.Int).Sub(&total.weeklyCost, &total.weeklyPaid)
-				week.MarginNanoUsd = margin.Int64()
+			if week.MarginRateAvailable {
 				week.BelowMargin = computeReconcileRatioCompare(margin, &total.weeklyCost, self.settings.WeeklyMarginBasisPoints) < 0
 			}
 			report.WeekProviders = append(report.WeekProviders, week)

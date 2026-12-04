@@ -64,7 +64,7 @@ func TestReconcileFlagsAGapPastOnePercentForReview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		report, err := reconciler.Reconcile(context.Background(), day)
+		report, err := reconciler.Reconcile(context.Background(), day, day.AddDate(0, 0, 1))
 		if err != nil || report == nil || len(report.Providers) != 1 || report.WeekStart != nil {
 			t.Fatalf("cost %d bill %d: report %+v, error %v", c.cost, c.bill, report, err)
 		}
@@ -80,16 +80,18 @@ func TestReconcileFlagsWeeklyMarginUnderFivePercent(t *testing.T) {
 	day := time.Date(2026, time.November, 22, 0, 0, 0, 0, time.UTC)
 	start, end := day.AddDate(0, 0, -6), day.AddDate(0, 0, 1)
 	first, second := computeservice.ComputeProviderCodeChutes, computeservice.ComputeProviderCodeEngy
-	paidOnly := computeservice.ComputeProviderCodeSaygm
+	paidOnly, refunded := computeservice.ComputeProviderCodeSaygm, computeservice.ComputeProviderCodeHippius
 	reader := reconcileTestReader([]*model.ComputeProviderCostDay{
 		{Provider: int16(second), Day: day, CostNanoUsd: 20},
 		{Provider: int16(first), Day: start, CostNanoUsd: 60},
 		{Provider: int16(second), Day: start, CostNanoUsd: 80},
 		{Provider: int16(first), Day: day, CostNanoUsd: 40},
+		{Provider: int16(refunded), Day: start, CostNanoUsd: -35},
 	}, []model.ComputeProviderPaymentDay{
 		{Provider: int16(second), Day: start, PaidNanoUsd: 96},
 		{Provider: int16(paidOnly), Day: start, PaidNanoUsd: 10},
 		{Provider: int16(first), Day: day, PaidNanoUsd: 95},
+		{Provider: int16(refunded), Day: start, PaidNanoUsd: 6},
 	})
 	costDays := reader.ChargeDays
 	reader.ChargeDays = func(ctx context.Context, gotStart time.Time, gotEnd time.Time) ([]*model.ComputeProviderCostDay, error) {
@@ -109,17 +111,36 @@ func TestReconcileFlagsWeeklyMarginUnderFivePercent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := reconciler.Reconcile(context.Background(), day)
+	report, err := reconciler.Reconcile(context.Background(), day, end)
 	if err != nil || report == nil || report.WeekStart == nil || !report.WeekStart.Equal(start) || len(report.Providers) != 2 {
 		t.Fatalf("weekly report %+v, error %v", report, err)
 	}
 	want := []computeservice.ComputeProviderReconcileWeek{
-		{Provider: first, CostNanoUsd: 100, PaidNanoUsd: 95, MarginNanoUsd: 5, MarginAvailable: true},
-		{Provider: second, CostNanoUsd: 100, PaidNanoUsd: 96, MarginNanoUsd: 4, MarginAvailable: true, BelowMargin: true},
-		{Provider: paidOnly, PaidNanoUsd: 10},
+		{Provider: first, CostNanoUsd: 100, PaidNanoUsd: 95, MarginNanoUsd: 5, MarginRateAvailable: true},
+		{Provider: second, CostNanoUsd: 100, PaidNanoUsd: 96, MarginNanoUsd: 4, MarginRateAvailable: true, BelowMargin: true},
+		{Provider: paidOnly, PaidNanoUsd: 10, MarginNanoUsd: -10},
+		{Provider: refunded, CostNanoUsd: -35, PaidNanoUsd: 6, MarginNanoUsd: -41},
 	}
 	if !slices.Equal(report.WeekProviders, want) || report.Providers[0].PaidNanoUsd != 95 || report.Providers[1].PaidNanoUsd != 0 {
 		t.Fatalf("weekly report %+v, daily providers %+v", report.WeekProviders, report.Providers)
+	}
+}
+
+func TestReconcileRejectsWeeklyMarginSubtractionOverflow(t *testing.T) {
+	day := time.Date(2026, time.November, 22, 0, 0, 0, 0, time.UTC)
+	provider := int16(computeservice.ComputeProviderCodeEngy)
+	reader := reconcileTestReader([]*model.ComputeProviderCostDay{
+		{Provider: provider, Day: day, CostNanoUsd: math.MinInt64},
+	}, []model.ComputeProviderPaymentDay{
+		{Provider: provider, Day: day, PaidNanoUsd: 1},
+	})
+	reconciler, err := computeservice.NewGammaReconciler(reader, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := reconciler.Reconcile(context.Background(), day, day.AddDate(0, 0, 1))
+	if !errors.Is(err, computeservice.ErrComputeReconcileData) || report != nil {
+		t.Fatalf("report %+v, error %v", report, err)
 	}
 }
 
@@ -138,7 +159,7 @@ func TestReconcileReadsRecordedPayments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := reconciler.Reconcile(context.Background(), day)
+	report, err := reconciler.Reconcile(context.Background(), day, day.AddDate(0, 0, 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +205,7 @@ func TestReconcileSaysWhenTheBillWasReadAsBalanceDeltas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := reconciler.Reconcile(context.Background(), day)
+	report, err := reconciler.Reconcile(context.Background(), day, day.AddDate(0, 0, 1))
 	if err != nil || report == nil || len(report.Providers) != 3 {
 		t.Fatalf("report %+v, error %v", report, err)
 	}
@@ -227,15 +248,58 @@ func TestReconcileRejectsAnIncompleteLedger(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		report, err := reconciler.Reconcile(context.Background(), day)
+		report, err := reconciler.Reconcile(context.Background(), day, day.AddDate(0, 0, 1))
 		if !errors.Is(err, computeservice.ErrComputeReconcileData) || report != nil || strings.Contains(err.Error(), "synthetic partial response") {
 			t.Fatalf("report %+v, error %v", report, err)
 		}
 	}
 }
 
+func TestReconcileRefusesBeforeTheUtcDayCloses(t *testing.T) {
+	ctx := context.Background()
+	day := time.Date(2026, time.November, 22, 0, 0, 0, 0, time.UTC)
+	end := day.AddDate(0, 0, 1)
+	var reads int
+	reader := computeservice.ComputeReconcileReader{
+		ChargeDays: func(ctx context.Context, start time.Time, end time.Time) ([]*model.ComputeProviderCostDay, error) {
+			reads++
+			return nil, nil
+		},
+		RecordedPaymentDays: func(ctx context.Context, start time.Time, end time.Time) ([]model.ComputeProviderPaymentDay, error) {
+			reads++
+			return nil, nil
+		},
+	}
+	reconciler, err := computeservice.NewGammaReconciler(reader, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs int
+	run := func(ctx context.Context, day time.Time) error {
+		runs++
+		return nil
+	}
+	for _, asOf := range []time.Time{day.Add(-time.Nanosecond), end.Add(-time.Nanosecond)} {
+		report, err := reconciler.Reconcile(ctx, day, asOf)
+		if !errors.Is(err, computeservice.ErrComputeReconcileData) || report != nil || reads != 0 {
+			t.Fatalf("as of %v: reads %d, report %+v, error %v", asOf, reads, report, err)
+		}
+		if err := work.ComputeReconcileTask(ctx, day, asOf, run, run); !errors.Is(err, work.ErrComputeJobArgs) || runs != 0 {
+			t.Fatalf("as of %v: runs %d, error %v", asOf, runs, err)
+		}
+	}
+	report, err := reconciler.Reconcile(ctx, day, end)
+	if err != nil || report == nil || report.WeekStart == nil || reads != 2 {
+		t.Fatalf("as of %v: reads %d, report %+v, error %v", end, reads, report, err)
+	}
+	if err := work.ComputeReconcileTask(ctx, day, end, run, run); err != nil || runs != 2 {
+		t.Fatalf("as of %v: runs %d, error %v", end, runs, err)
+	}
+}
+
 func TestReconcileRunsSuppliedSteps(t *testing.T) {
 	day := time.Date(2026, time.November, 24, 0, 0, 0, 0, time.UTC)
+	asOf := day.AddDate(0, 0, 1)
 	var calls []string
 	readError := errors.New("synthetic provider read failed")
 	searchError := errors.New("synthetic search balance failed")
@@ -248,13 +312,13 @@ func TestReconcileRunsSuppliedSteps(t *testing.T) {
 			return err
 		}
 	}
-	err := work.ComputeReconcileTask(context.Background(), day, step("providers", readError), step("search", searchError), step("other", nil))
+	err := work.ComputeReconcileTask(context.Background(), day, asOf, step("providers", readError), step("search", searchError), step("other", nil))
 	if !errors.Is(err, readError) || !errors.Is(err, searchError) || !slices.Equal(calls, []string{"providers", "search", "other"}) {
 		t.Fatalf("calls %v, error %v", calls, err)
 	}
 	calls = nil
 	ctx, cancel := context.WithCancel(context.Background())
-	err = work.ComputeReconcileTask(ctx, day, func(ctx context.Context, gotDay time.Time) error {
+	err = work.ComputeReconcileTask(ctx, day, asOf, func(ctx context.Context, gotDay time.Time) error {
 		cancel()
 		return nil
 	}, step("search", nil))
