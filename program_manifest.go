@@ -1,5 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
+// Format 1 of the standing-approval manifest binds the parts of a program that determine its execution (QD-1514).
+
 package sidecar
 
 import (
@@ -13,6 +15,7 @@ import (
 
 const programManifestFormat = 1
 
+// The fields of one agent a standing approval covers.
 type programManifestAgent struct {
 	Name         string         `json:"name"`
 	Model        string         `json:"model"`
@@ -23,6 +26,7 @@ type programManifestAgent struct {
 	Role         string         `json:"role"`
 }
 
+// The canonical JSON definition covered by a standing approval.
 type programManifest struct {
 	Format int                    `json:"format"`
 	Kind   ProgramKind            `json:"kind"`

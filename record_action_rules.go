@@ -112,7 +112,7 @@ type CanonicalActionSettings struct {
 	SupportTextMaxByteCount int
 	// A kind-27 message's files, field 80's: 3 (§28.7).
 	SupportFileMaxCount int
-	// A device action's exact body, which its card shows whole: 32 KiB (QD-1675).
+	// Bytes in a device action's exact body, which its card shows whole: 32 KiB (QD-1675). Zero allows an empty body.
 	DeviceActionBodyMaxByteCount int
 }
 

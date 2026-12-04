@@ -1,5 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
+// Settings for program definitions and the program features that build on them (DESIGN-COMPUTE §29).
+
 package sidecar
 
 import "time"
@@ -8,38 +10,49 @@ import "time"
 type ProgramSettings struct {
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
-	// Description and role characters. Zero requires the corresponding text to be empty.
+	// Description characters. Zero requires an empty description.
 	DescriptionMaxCharCount int
-	RoleMaxCharCount        int
-	// Agents, edges and inputs per definition. Zero allows none of that type.
+	// Characters per agent's role. Zero requires an empty role.
+	RoleMaxCharCount int
+	// Agents per definition. Zero allows none.
 	AgentMaxCount int
-	EdgeMaxCount  int
+	// Edges per definition. Zero allows none.
+	EdgeMaxCount int
+	// Inputs per definition. Zero allows none.
 	InputMaxCount int
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
-	// Bytes in an archive before and after expansion. Zero allows no archive data.
+	// Bytes in a compressed archive. Zero allows no archive data.
 	CompressedMaxByteCount int64
-	ExpandedMaxByteCount   int64
+	// Bytes in an expanded archive. Zero allows no archive data.
+	ExpandedMaxByteCount int64
 	// Entries per archive. Zero allows none.
 	EntryMaxCount int
 	// Bytes per archive path. Zero allows no path.
 	NameMaxByteCount int
-	// Schedules per member and runs per schedule per day. Zero allows none.
-	ScheduleMaxCount       int
+	// Schedules per member. Zero allows none.
+	ScheduleMaxCount int
+	// Scheduled runs per program per day. Zero allows none.
 	ScheduleRunDayMaxCount int
-	// Whole-hour bounds for an "every" trigger. Zero is an excluded interval.
+	// Minimum whole hours for an "every" trigger. Zero is outside the trigger's range.
 	EveryMinHours int
+	// Maximum whole hours for an "every" trigger. Zero allows none.
 	EveryMaxHours int
-	// Catch-up age, including the default. A zero window skips missed runs.
+	// Default catch-up window. Zero skips missed runs.
 	CatchUpDefault time.Duration
-	CatchUpMin     time.Duration
-	CatchUpMax     time.Duration
-	// Approval pause duration, including the default. The permitted range excludes zero.
+	// Shortest catch-up window. Zero permits skipping missed runs.
+	CatchUpMin time.Duration
+	// Longest catch-up window. Zero disables catch-up.
+	CatchUpMax time.Duration
+	// Default wait for approval after pausing. The permitted range excludes zero.
 	PauseLimitDefault time.Duration
-	PauseLimitMin     time.Duration
-	PauseLimitMax     time.Duration
-	// Random bytes per share id and base32 characters per host hash. The format requires both.
-	ShareIdByteCount  int
+	// Shortest wait for approval after pausing. The permitted range excludes zero.
+	PauseLimitMin time.Duration
+	// Longest wait for approval after pausing. The permitted range excludes zero.
+	PauseLimitMax time.Duration
+	// Random bytes per share id. The wire format requires a positive count.
+	ShareIdByteCount int
+	// Base32 characters in the share host's member hash. The format requires a positive count.
 	HostHashCharCount int
 	// Proposals per editor review. Zero allows none.
 	EditorProposalMaxCount int

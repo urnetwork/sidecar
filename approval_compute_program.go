@@ -1,3 +1,5 @@
+// Program approval kinds and the generic version-5 device action shape they share (QD-1675).
+
 package sidecar
 
 import (

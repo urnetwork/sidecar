@@ -1,5 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
+// Writes and projects program version records in the member's vault (DESIGN-COMPUTE §29.13). The store is safe for
+// concurrent use, and its listeners run outside record locks.
+
 package sidecar
 
 import (
@@ -187,6 +190,7 @@ func (self *ProgramStore) AddListener(listener func()) (func(), error) {
 	}, nil
 }
 
+// Resolves the member's own vault and checks its current read rights.
 func (self *ProgramStore) readableVault() (Id, error) {
 	writer := self.record.writer
 	auth := writer.auth()
@@ -246,6 +250,7 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id) (map[Id]*Program
 	return newest, nil
 }
 
+// Encodes a validated definition, including the manifest digest and the predecessor's entry id.
 func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error) {
 	hash, err := ProgramManifestSha256(program)
 	if err != nil {
@@ -278,6 +283,7 @@ func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error
 	return body, nil
 }
 
+// Reads a program version and its verified record provenance.
 func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*ProgramVersion, error) {
 	body := &protocol.ProgramBody{}
 	if entry.BodyInvalid || proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
@@ -312,6 +318,7 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	return version, nil
 }
 
+// Decodes a definition, enforcing settings and the stored manifest binding.
 func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Program, error) {
 	if len(body.GetAgents()) > settings.AgentMaxCount || len(body.GetEdges()) > settings.EdgeMaxCount ||
 		len(body.GetInputs()) > settings.InputMaxCount {

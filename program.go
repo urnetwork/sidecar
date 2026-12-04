@@ -1,5 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
+// Member-owned program definitions and their validation (DESIGN-COMPUTE §29.4).
+
 package sidecar
 
 import (
@@ -157,6 +159,7 @@ func ProgramNameFromFirstPrompt(firstPrompt string, settings *ProgramSettings) s
 	return line
 }
 
+// Holds a display field to valid UTF-8 and printable text, with spacing for a multiline field.
 func programPlainText(value string, multiline bool) bool {
 	if !utf8.ValidString(value) {
 		return false

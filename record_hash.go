@@ -721,7 +721,7 @@ func CheckApprovalDecisionSelection(decision *StoredApprovalDecision, action *St
 	if protocol.ApprovalVerdict(body.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 		return nil
 	}
-	if len(selected) == 0 {
+	if body.GetVersion() == approvalDecisionVersion1 || len(selected) == 0 {
 		return fmt.Errorf("%w: a kind-25 approval selecting no events", ErrRecordStoredInvalid)
 	}
 	eventCount := len(action.Action.GetCalendarEvents())
