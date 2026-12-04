@@ -225,7 +225,10 @@ func (self *storageOsFile) Close() error {
 
 // One open directory.
 type storageOsDirectory struct {
-	file *os.File
+	file interface {
+		io.Closer
+		ReadDir(count int) ([]os.DirEntry, error)
+	}
 }
 
 // Up to count further names.
@@ -234,18 +237,17 @@ func (self *storageOsDirectory) Next(count int) ([]StorageDirectoryEntry, error)
 		return nil, errors.New("storage: a read of no names")
 	}
 	osEntries, err := self.file.ReadDir(count)
+	if err != nil && err != io.EOF {
+		return nil, storageFsError(err)
+	}
+	if len(osEntries) == 0 {
+		return nil, io.EOF
+	}
 	entries := make([]StorageDirectoryEntry, 0, len(osEntries))
 	for _, osEntry := range osEntries {
 		entries = append(entries, StorageDirectoryEntry{Name: osEntry.Name(), Kind: storageOsKind(osEntry.Type())})
 	}
-	switch {
-	case 0 < len(entries):
-		// an error after some names comes back at the next read
-		return entries, nil
-	case err == nil || err == io.EOF:
-		return nil, io.EOF
-	}
-	return nil, storageFsError(err)
+	return entries, nil
 }
 
 // Closes the directory.
