@@ -477,9 +477,11 @@ return {'confirmed'}
 	}
 
 	// Settlement's first script (§9.7): the hold becomes an unsettled charge of the outcome's amount, never above the
-	// hold for a kind held at its worst case (cap 1), a direct call's up to its reservation, to which its row cut it
-	// (cap 0; BAL-M12-21), each counter moving from reservation to charge, capped at the reservation. With no hold, as
-	// after a sweep or a lost write, the charge is still counted, at the periods of its start, since its row committed.
+	// hold for a kind held at its worst case (cap 1), each counter moving from reservation to charge, capped at the
+	// reservation, which is that hold. A direct call (cap 0; BAL-M12-21) is charged the provider's whole charge, past its
+	// reservation where it runs over, and every counter takes the whole of it, the network paying the overrun past its
+	// budgets (Q-BAL-16 by the owner, QD-1678). With no hold, as after a sweep or a lost write, the charge is still
+	// counted, at the periods of its start, since its row committed.
 	//
 	// KEYS: the projection, the unconfirmed set, the counters of every subject the operation names.
 	// ARGV: op, kind, amount, cap at the hold (1 or 0), reserve, start ms, unconfirmed max age ms, memo ttl ms,
@@ -534,7 +536,7 @@ else
 	end
 end
 local counted = charged
-if reserve < counted then
+if ARGV[4] == '1' and reserve < counted then
 	counted = reserve
 end
 local ttl = cmp_int(ARGV[9], 'the counter ttl')
@@ -595,8 +597,9 @@ return {'void'}
 	}
 
 	// Settlement's last script (§9.7): for a booked batch, each operation's unsettled charge dropped, a hold it still
-	// held released with its charge counted, and settled, promo, floor and state set from the committed account only
-	// when the version passed is newer than the projection's.
+	// held released with its charge counted, capped at the hold's reservation but for a direct call's, which counts
+	// whole (QD-1678), and settled, promo, floor and state set from the committed account only when the version passed
+	// is newer than the projection's.
 	//
 	// KEYS: the projection, the unconfirmed set, the counters of every subject the batch's operations name.
 	// ARGV: version, settled, promo, floor, state, unconfirmed max age ms, memo ttl ms, counter ttl ms, the
@@ -639,7 +642,7 @@ for i = 0, count - 1 do
 		end
 		redis.call('HDEL', KEYS[1], 'h:' .. op)
 		local counted = amount
-		if hold.reserve < counted then
+		if not hold.costliest and hold.reserve < counted then
 			counted = hold.reserve
 		end
 		for _, line in ipairs(hold.lines) do

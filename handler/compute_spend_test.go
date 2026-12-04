@@ -280,6 +280,7 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 
 	agent, member, enclave := testComputeReadId(0x1a), testComputeReadId(0x0a), testComputeReadId(0x2e)
 	modelId := "chutes-qwen3.8-27b-tee-high"
+	directId := "engy-glm-5.2"
 	start := time.Date(2026, time.November, 24, 13, 0, 0, 0, time.UTC)
 	charges := &ComputeChargesAnswer{Charges: []*ComputeChargeBody{
 		computeChargeBodyOf(&model.ComputeCharge{
@@ -287,6 +288,15 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 			SidecarId: testComputeReadId(0x51), AgentId: &agent, MemberId: &member, CatalogId: &modelId, Provider: 1,
 			Units: model.ComputeUnits{InputTokens: 1200, OutputTokens: 300, CachedTokens: 40}, AmountNanoUsd: 25_000_000,
 			StartTime: start, EndTime: start.Add(4 * time.Second), SettleTime: start.Add(5 * time.Second),
+		}),
+		// a direct call charged $2.40, $2.15 of it past its $0.25 budget reservation (QD-1678, QD-1713), its times its
+		// minutes
+		computeChargeBodyOf(&model.ComputeCharge{
+			ChargeId: testComputeReadId(0x33), Kind: model.ComputeChargeKindInference, SubjectRef: testComputeReadId(0x43),
+			SidecarId: testComputeReadId(0x51), AgentId: &agent, MemberId: &member, CatalogId: &directId, Provider: 2,
+			Units: model.ComputeUnits{InputTokens: 100_000, OutputTokens: 10_000}, AmountNanoUsd: 2_400_000_000,
+			OverrunNanoUsd: 2_150_000_000, StartTime: start.Add(-5 * time.Minute), EndTime: start.Add(-4 * time.Minute),
+			SettleTime: start.Add(-4 * time.Minute),
 		}),
 		computeChargeBodyOf(&model.ComputeCharge{
 			ChargeId: testComputeReadId(0x32), Kind: model.ComputeChargeKindEnclaveRun, SubjectRef: enclave,

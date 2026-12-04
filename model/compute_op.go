@@ -5,7 +5,8 @@
 //
 //	ComputeOpInsertOpen     an admission's row, open, before anything binds URnetwork to a provider for it
 //	ComputeOpSettle         open to settled, with its outcome, a kind held at its worst case never past its hold and a
-//	                        direct call never past its budget reservation, the rest absorbed (BAL-M12-21)
+//	                        direct call charged whole, past its budget reservation where it runs over, nothing absorbed
+//	                        (BAL-M12-21; Q-BAL-16 by the owner, QD-1678)
 //	ComputeOpVoid           open to void: released at no charge
 //	ComputeOpInsertSettled  a host egress hour's, a refund's or an adjustment's row, written already settled, its key
 //	                        claiming its subject once
@@ -192,10 +193,14 @@ func ComputeOpInsertOpen(env operator.Env, ctx context.Context, settings *Comput
 
 // Inserts op's row already settled, with its outcome (§9.7): a host egress hour's, a refund's or an adjustment's. The
 // key claims its subject once: a row of its key that stands is left as it is, inserted is false, and the row answered
-// is the claim's.
+// is the claim's. An outcome naming absorbed_nano_usd is refused, as a settlement's is: URnetwork absorbs nothing
+// (QD-1678).
 func ComputeOpInsertSettled(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, op *ComputeOp) (inserted bool, stands *ComputeOp, returnErr error) {
 	if op.State != ComputeOpStateSettled || op.Outcome == nil {
 		return false, nil, fmt.Errorf("%w: a row written settled carries its outcome", ErrComputeOpArgs)
+	}
+	if op.Outcome.AbsorbedNanoUsd != 0 {
+		return false, nil, fmt.Errorf("%w: a settled write absorbs nothing (QD-1678)", ErrComputeOpArgs)
 	}
 	if err := ComputeOpCheck(settings, op); err != nil {
 		return false, nil, err
@@ -259,7 +264,8 @@ func ComputeOpGet(env operator.Env, ctx context.Context, networkId operator.Id, 
 }
 
 // Whether a kind is held at its worst case and so never charged past its hold: every kind with a hold but a direct
-// call's, which is charged up to its budget reservation (§9.7, BAL-M12-21).
+// call's, which is charged the provider's whole charge, past its budget reservation where it runs over (§9.7,
+// BAL-M12-21; Q-BAL-16 by the owner, QD-1678).
 func ComputeOpHeldAtWorstCase(kind ComputeChargeKind, direct bool) bool {
 	return !direct && (kind == ComputeChargeKindInference || kind == ComputeChargeKindWebSearch || kind == ComputeChargeKindEnclaveRun)
 }
@@ -275,14 +281,20 @@ type ComputeOpSettleResult struct {
 
 // Moves opKey's row from open to settled with outcome (§9.7, step 4): the outcome is committed to the row before the
 // hold becomes an unsettled charge. A kind held at its worst case (ComputeOpHeldAtWorstCase) is never charged past its
-// hold, and a direct call never past its budget reservation (D-BAL-15, Q-BAL-16's (b)): an amount above it is cut to
-// it and the rest kept as absorbed, URnetwork's. direct names the path the caller settles by, which must be the row's
-// (a direct call's row carries its costliest worst case): a settlement that names another path changes nothing and is
-// refused, so no direct call is cut at its hold and no TEE call at a reservation. A row not open is left as it is and
-// answered; no row answers ErrComputeOpNotFound, and nothing is booked for it.
+// hold: a usage priced past its model's own worst case is no charge its network owes, cut to the hold, its cost kept
+// for §10.7's reconciliation with the provider. A direct call is charged the provider's whole charge at the markup,
+// past its budget reservation where it runs over (Q-BAL-16 by the owner, QD-1678): the network pays the overrun, past
+// its budgets, and URnetwork absorbs nothing, so no outcome is committed with absorbed_nano_usd above zero and one that
+// names it is refused. direct names the path the caller settles by, which must be the row's (a direct call's row
+// carries its costliest worst case): a settlement that names another path changes nothing and is refused, so no direct
+// call is cut at its hold. A row not open is left as it is and answered; no row answers ErrComputeOpNotFound, and
+// nothing is booked for it.
 func ComputeOpSettle(env operator.Env, ctx context.Context, networkId operator.Id, opKey operator.Id, direct bool, outcome *ComputeOpOutcome) (*ComputeOpSettleResult, error) {
-	if !outcome.Units.Valid() || outcome.AmountNanoUsd < 0 || outcome.CostNanoUsd < 0 || outcome.AbsorbedNanoUsd < 0 {
+	if !outcome.Units.Valid() || outcome.AmountNanoUsd < 0 || outcome.CostNanoUsd < 0 {
 		return nil, fmt.Errorf("%w: a settlement's outcome is a charge, never a negative amount", ErrComputeOpArgs)
+	}
+	if outcome.AbsorbedNanoUsd != 0 {
+		return nil, fmt.Errorf("%w: a settlement absorbs nothing (QD-1678)", ErrComputeOpArgs)
 	}
 	if computeLuaMaxExactInteger < outcome.AmountNanoUsd {
 		return nil, fmt.Errorf("%w: the charge is out of range", ErrComputeOpArgs)
@@ -312,13 +324,10 @@ func ComputeOpSettle(env operator.Env, ctx context.Context, networkId operator.I
 		committed.EndTime = committed.EndTime.UTC()
 		committed.SettleTime = committed.SettleTime.UTC()
 		if ComputeOpHeldAtWorstCase(op.Kind, direct) && op.HoldNanoUsd < committed.AmountNanoUsd {
-			committed.AbsorbedNanoUsd += committed.AmountNanoUsd - op.HoldNanoUsd
 			committed.AmountNanoUsd = op.HoldNanoUsd
 		}
-		if direct && op.ReserveNanoUsd < committed.AmountNanoUsd {
-			committed.AbsorbedNanoUsd += committed.AmountNanoUsd - op.ReserveNanoUsd
-			committed.AmountNanoUsd = op.ReserveNanoUsd
-		}
+		// a direct call's amount stands whole, its reservation's room the most its admission took, never a cap on its
+		// charge (QD-1678)
 		data, err := committed.Json()
 		if err != nil {
 			return err

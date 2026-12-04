@@ -3,8 +3,9 @@ package computeservice
 // POST compute/v1/infer/settle (INFER-M12-05; DESIGN-COMPUTE §6.6's step 4, §9.7's direct row, §18's names and direct
 // path row and its ledger row): the route behind the engine's whole guard on the authorization's world, its calls
 // admitted by POST compute/v1/infer/authorize, a settlement adapter that keeps the receipts it issued and answers its
-// lookups by nonce, and the authorization's ledger fake, which settles as BAL-M12-21 will: never past the call's budget
-// reservation, the rest absorbed, and a network's direct calls refused at its second mismatch in 30 days.
+// lookups by nonce, and the authorization's ledger fake, which settles as BAL-M12-21 does since QD-1678: the network
+// charged the provider's whole charge, past the call's budget reservation where it runs over, nothing absorbed, and a
+// network's direct calls refused at its second mismatch in 30 days.
 
 import (
 	"context"
@@ -258,6 +259,24 @@ func (self *testSettleWorld) settled(opKey []byte) (*ComputeDirectSettleRequest,
 	return self.ledger.settled[id], self.ledger.charged[id]
 }
 
+// What the ledger charged opKey's network past the call's budget reservation, with the rest of its charge.
+func (self *testSettleWorld) overrun(opKey []byte) int64 {
+	self.ledger.stateLock.Lock()
+	defer self.ledger.stateLock.Unlock()
+	id, err := sidecar.IdFromBytes(opKey)
+	if err != nil {
+		return 0
+	}
+	return self.ledger.overruns[id]
+}
+
+// The network's balance as the ledger keeps it, settled less unsettled charges.
+func (self *testSettleWorld) balance() int64 {
+	self.ledger.stateLock.Lock()
+	defer self.ledger.stateLock.Unlock()
+	return self.ledger.balanceNanoUsd
+}
+
 // Whether the ledger holds opKey open.
 func (self *testSettleWorld) open(opKey []byte) bool {
 	self.ledger.stateLock.Lock()
@@ -426,20 +445,32 @@ func TestSettleRefusesARequestNotWholeOrAnotherCalls(t *testing.T) {
 	}
 }
 
-// A device whose body named a costlier model than it declared is charged the served model's catalog price never past
-// the call's budget reservation, here a budget's last $0.25, URnetwork covering the rest, and its network is flagged
-// (§9.7's budgets as caps, §18's ledger row with BAL's fake).
-func TestSettleCostlierReceiptChargesNoOnePastTheReservation(t *testing.T) {
+// A device whose body named a costlier model than it declared is charged the served model's whole catalog price, here
+// $1.40 against a budget's last $0.25, the $1.15 past the call's budget reservation charged to the network too and
+// nothing covered by URnetwork (Q-BAL-16 by the owner, QD-1678), and its network is flagged; a repeat of the
+// settlement answers the same whole charge, covered zero, and charges nothing more (§9.7, §18's ledger row with BAL's
+// fake).
+func TestSettleCostlierReceiptChargedWholeToTheNetwork(t *testing.T) {
 	world := newTestSettleWorld(t, func(world *testDirectWorld) {
 		world.ledger.roomNanoUsd = 250_000_000
 	})
 	world.publishModels(2)
 	request, authorized := world.admit(testComputeId("request-1"), `{"model":"glm-5.2-max"}`, 2)
 	receipt := world.adapter.issue(request.GetBodySha256(), &ComputeUsage{ModelId: "glm-5.2-max", InputTokens: 100_000, OutputTokens: 10_000})
-	answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
-	// 100,000 at $10 a million and 10,000 at $40: $1.40, of which $0.25 is charged
-	if answer.GetProviderChargeNanoUsd() != 1_400_000_000 || answer.GetChargeNanoUsd() != 250_000_000 || answer.GetCoveredNanoUsd() != 1_150_000_000 {
-		t.Fatalf("answer %v", answer)
+	// 100,000 at $10 a million and 10,000 at $40: $1.40, all of it charged
+	const whole = 1_400_000_000
+	for _, delivery := range []string{"the settlement", "a repeat"} {
+		answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
+		if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED || answer.GetProviderChargeNanoUsd() != whole ||
+			answer.GetChargeNanoUsd() != whole || answer.GetCoveredNanoUsd() != 0 {
+			t.Fatalf("%s answered %v", delivery, answer)
+		}
+	}
+	if settled, _ := world.settled(authorized.GetOpKey()); settled == nil || settled.ChargeNanoUsd != whole {
+		t.Fatalf("the ledger was asked to settle %+v, want the whole charge", settled)
+	}
+	if balance, overrun := world.balance(), world.overrun(authorized.GetOpKey()); balance != 10*1_000_000_000-whole || overrun != whole-250_000_000 {
+		t.Errorf("the balance is %d and the overrun %d after the whole charge", balance, overrun)
 	}
 	world.ledger.stateLock.Lock()
 	mismatches := slices.Clone(world.ledger.mismatches)

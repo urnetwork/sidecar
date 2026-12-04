@@ -4,8 +4,9 @@ package model
 
 // The direct path's stores as far as the sidecar repo sees them (BAL-M12-21): the hold's keys on the network's slot and
 // its ARGV, its replies read as the script gives them, its sources keeping the scripts' rules, the mismatch record the
-// last steps of BAL's registered part (QD-1476), and what the record refuses before any store. The script's behavior,
-// and the record's on PostgreSQL, run on the private stack in server/computet3/compute_direct_t3_test.go.
+// last steps of BAL's registered part but compute_charge's overrun column (QD-1476, QD-1713), what the record refuses
+// before any store, and the overrun a booked charge keeps (QD-1678, QD-1713). The script's behavior, and the record's
+// and the booking's on PostgreSQL, run on the private stack in server/computet3/compute_direct_t3_test.go.
 
 import (
 	"context"
@@ -184,21 +185,24 @@ func TestComputeDirectScriptsReadOnlyDeclaredKeys(t *testing.T) {
 	}
 }
 
-// The mismatch record is registered (QD-1476): BAL's part of MG-C1 ends with its steps, in their order, so every
-// database built from the registered groups holds compute_direct_mismatch and the index its refusal reads; its table
-// holds the nine columns compute-1's words name, each classified with the ledger's (TestComputeSchemaHoldsNoContentColumn
-// reads them with the rest).
+// The mismatch record is registered (QD-1476): BAL's part of MG-C1 ends with its steps, in their order, and then the
+// one step after them, compute_charge's overrun column (QD-1713), so every database built from the registered groups
+// holds compute_direct_mismatch and the index its refusal reads; its table holds the nine columns compute-1's words
+// name, each classified with the ledger's (TestComputeSchemaHoldsNoContentColumn reads them with the rest).
 func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
-	declared := ComputeDirectMismatchMigrations()
+	declared := append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...)
 	part := ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal)
 	if len(declared) == 0 || len(part) < len(declared) {
-		t.Fatalf("BAL's part holds %d steps, the record %d", len(part), len(declared))
+		t.Fatalf("BAL's part holds %d steps, the record and the overrun column %d", len(part), len(declared))
 	}
 	last := part[len(part)-len(declared):]
 	for i, step := range declared {
 		if last[i].Id != step.Id || last[i].Sql != step.Sql {
-			t.Errorf("BAL's part does not end with the record's step %s", step.Id)
+			t.Errorf("BAL's part does not end with the record's steps and the overrun column, at step %s", step.Id)
 		}
+	}
+	if overrun := part[len(part)-1]; overrun.Id != "compute_charge_overrun" {
+		t.Errorf("BAL's part ends with %s, not compute_charge's overrun column", overrun.Id)
 	}
 	match := testCreateTablePattern.FindStringSubmatch(declared[0].Sql)
 	if match == nil || match[1] != computeDirectMismatchTable {
@@ -282,5 +286,52 @@ func TestComputeDirectMismatchRefusesBeforeAnyStore(t *testing.T) {
 	}
 	if len(env.redis.calls) != 0 {
 		t.Errorf("a refusal reached Redis: %d calls", len(env.redis.calls))
+	}
+}
+
+// A booked charge keeps what of a direct call's amount ran past its budget reservation (QD-1713): the amount less the
+// row's reservation for a direct call that ran over, which its network was charged with the rest (QD-1678), and zero
+// within the reservation, for a TEE call held at its worst case, for a refund and for a row not settled; absorbed is
+// zero on every one.
+func TestComputeChargeOfKeepsADirectOverrun(t *testing.T) {
+	start := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	costliest := int64(3_000_000_000)
+	row := func(direct bool, amount int64) *ComputeOp {
+		op := &ComputeOp{
+			OpKey: operator.Id(sidecar.NewId()), NetworkId: operator.Id(sidecar.NewId()), State: ComputeOpStateSettled,
+			Kind: ComputeChargeKindInference, SubjectRef: operator.Id(sidecar.NewId()), SidecarId: operator.Id(sidecar.NewId()),
+			Provider: 2, HoldNanoUsd: 50_000_000, ReserveNanoUsd: 250_000_000, StartTime: start,
+			Outcome: &ComputeOpOutcome{AmountNanoUsd: amount, CostNanoUsd: max(0, amount) * 5 / 6, EndTime: start, SettleTime: start},
+		}
+		if direct {
+			op.CostliestNanoUsd = &costliest
+		} else {
+			op.HoldNanoUsd, op.ReserveNanoUsd = 2_580_000_000, 2_580_000_000
+		}
+		return op
+	}
+	for _, c := range []struct {
+		name    string
+		op      *ComputeOp
+		overrun int64
+	}{
+		{name: "a direct call past its reservation", op: row(true, 2_400_000_000), overrun: 2_150_000_000},
+		{name: "a direct call at its reservation", op: row(true, 250_000_000), overrun: 0},
+		{name: "a direct call within it", op: row(true, 20_000_000), overrun: 0},
+		{name: "a TEE call", op: row(false, 1_000_000_000), overrun: 0},
+		{name: "a refund", op: row(false, -1_000_000_000), overrun: 0},
+	} {
+		charge, err := ComputeChargeOf(c.op)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if charge.OverrunNanoUsd != c.overrun || charge.AmountNanoUsd != c.op.Outcome.AmountNanoUsd || charge.AbsorbedNanoUsd != 0 {
+			t.Errorf("%s: the charge %+v, want the overrun %d", c.name, charge, c.overrun)
+		}
+	}
+	open := row(true, 0)
+	open.Outcome = nil
+	if overrun := ComputeOpOverrunNanoUsd(open); overrun != 0 {
+		t.Errorf("an open row's overrun %d", overrun)
 	}
 }

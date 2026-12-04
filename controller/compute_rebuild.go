@@ -212,7 +212,13 @@ func computeRebuildSnapshot(ctx context.Context, networkId operator.Id, account 
 				continue
 			}
 			snapshot.Charges = append(snapshot.Charges, &model.ComputeProjectionChargeRow{OpKey: op.OpKey, Kind: op.Kind, AmountNanoUsd: op.Outcome.AmountNanoUsd})
-			count(lines, op.StartTime, min(op.Outcome.AmountNanoUsd, op.ReserveNanoUsd))
+			// as the settlement's script counts it: a direct call's charge whole, past its reservation where it ran over
+			// (QD-1678), as its booked day will; every other kind's at most its reservation, its hold
+			counted := op.Outcome.AmountNanoUsd
+			if op.CostliestNanoUsd == nil {
+				counted = min(counted, op.ReserveNanoUsd)
+			}
+			count(lines, op.StartTime, counted)
 		}
 	}
 	for _, day := range days {
