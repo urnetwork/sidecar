@@ -32,18 +32,19 @@ func DefaultPageApprovalSettings() *PageApprovalSettings {
 // A card is the information presented to the person before a decision. It has
 // display fields and a confirmation digest, but no stored statement or credential.
 type PageApprovalItem struct {
-	Id           string   `json:"approval_id"`
-	Kind         string   `json:"kind"`
-	SidecarId    string   `json:"sidecar_id,omitempty"`
-	MemberId     string   `json:"member_id,omitempty"`
-	RaisedMillis int64    `json:"raised_millis,omitempty"`
-	Position     string   `json:"position,omitempty"`
-	SafetyNumber string   `json:"safety_number,omitempty"`
-	Action       string   `json:"action,omitempty"`
-	Channel      string   `json:"channel,omitempty"`
-	Text         string   `json:"text,omitempty"`
-	Decisions    []string `json:"decisions"`
-	Confirmation string   `json:"confirmation"`
+	Id           string               `json:"approval_id"`
+	Kind         string               `json:"kind"`
+	SidecarId    string               `json:"sidecar_id,omitempty"`
+	MemberId     string               `json:"member_id,omitempty"`
+	RaisedMillis int64                `json:"raised_millis,omitempty"`
+	Position     string               `json:"position,omitempty"`
+	SafetyNumber string               `json:"safety_number,omitempty"`
+	Action       string               `json:"action,omitempty"`
+	Channel      string               `json:"channel,omitempty"`
+	Text         string               `json:"text,omitempty"`
+	Decisions    []string             `json:"decisions"`
+	Confirmation string               `json:"confirmation"`
+	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
 	entry        *pageApprovalEntryRef
 }
 
@@ -59,6 +60,7 @@ type PageApprovalDecision struct {
 	Decision     string
 	Confirmation string
 	SafetyNumber string
+	Selected     []uint32
 }
 
 // PageApprovalChannel is owned by the open browser worker and never wakes a
@@ -72,6 +74,7 @@ type PageApprovalChannel struct {
 	sessionId    Id
 	settings     PageApprovalSettings
 	standing     func() error
+	approver     func() (*ApprovalApprover, error)
 	stateLock    sync.Mutex
 	changed      chan struct{}
 	deciding     map[Id]bool
@@ -105,7 +108,8 @@ func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	channel := &PageApprovalChannel{ctx: ctx, cancel: cancel, sidecar: running, sessionId: NewId(), settings: *settings, standing: standing,
-		changed: make(chan struct{}), deciding: map[Id]bool{}}
+		approver: running.ApprovalApprover,
+		changed:  make(chan struct{}), deciding: map[Id]bool{}}
 	channel.removeEvents = running.AddEventCallback(func(event SidecarEvent) {
 		switch event.Kind {
 		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired:
@@ -172,7 +176,7 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		}
 		items = append(items, view)
 	}
-	approver, err := self.sidecar.ApprovalApprover()
+	approver, err := self.approver()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -191,7 +195,8 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		items = append(items, PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
 			Text: item.Render.Text(), Decisions: slices.Clone(item.Decisions),
-			entry: &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}})
+			Calendar: item.Calendar,
+			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}})
 	}
 	if err := self.ready(ctx); err != nil {
 		return nil, nil, err
@@ -389,9 +394,21 @@ func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprov
 		if item.Confirmation != decision.Confirmation || !slices.Contains(item.Decisions, decision.Decision) {
 			return ErrSidecarApprovalDecision
 		}
+		if item.Calendar != nil && decision.Decision == SidecarDecisionApprove {
+			if len(decision.Selected) == 0 {
+				return ErrApprovalSelected
+			}
+			for _, index := range decision.Selected {
+				if !slices.ContainsFunc(item.Calendar.Events, func(event *CalendarActionCard) bool { return event.Index == index }) {
+					return ErrApprovalSelected
+				}
+			}
+		} else if decision.Selected != nil {
+			return ErrApprovalSelected
+		}
 		if item.Kind == SidecarApprovalRequest {
 			err = approver.Decide(ctx, decision.ApprovalId,
-				&SidecarRequestDecision{Decision: decision.Decision, pageEntry: item.entry}, SidecarActConfirmed, nil)
+				&SidecarRequestDecision{Decision: decision.Decision, Selected: decision.Selected, pageEntry: item.entry}, SidecarActConfirmed, nil)
 		} else {
 			if decision.Decision == SidecarDecisionApprove && (item.SafetyNumber == "" || decision.SafetyNumber != item.SafetyNumber) {
 				return ErrBrowserAdmissionConfirmation

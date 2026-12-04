@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -144,5 +145,36 @@ func TestPageWorkerConfirmsAnAdmissionOnThePage(t *testing.T) {
 	own := PageDeviceAdmission(state, identity, false)
 	if own == nil || own.Row.GetOwnerConfirmedAt() == 0 {
 		t.Fatalf("missing confirmed page admission: %+v", own)
+	}
+}
+
+func TestPageWorkerApprovesOnlyTheSelectedCalendarEvents(t *testing.T) {
+	world := newTestCalendarApproveWorld(t)
+	entry := world.save("fixture", "calendar")
+	request := world.put(world.requesterId, testCalendarApproveAction(t, entry,
+		testCalendarApproveAddition("First", 10, ""), testCalendarApproveAddition("Second", 11, "")), "")
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	channel.approver = func() (*ApprovalApprover, error) { return world.approver, nil }
+	view, err := channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || view.Items[0].Calendar == nil || len(view.Items[0].Calendar.Events) != 2 {
+		t.Fatalf("calendar cards: %+v %v", view, err)
+	}
+	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: view.Items[0].Confirmation}
+	for _, selection := range [][]uint32{nil, {}, {2}, {^uint32(0)}} {
+		decision.Selected = selection
+		if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrApprovalSelected) || world.decisionCount() != 0 {
+			t.Fatalf("accepted an out-of-range or missing selection %v: %v", selection, err)
+		}
+	}
+	decision.Selected = []uint32{view.Items[0].Calendar.Events[1].Index}
+	if err := channel.Decide(t.Context(), decision); err != nil {
+		t.Fatal(err)
+	}
+	if got := world.lastDecision().Decision.GetSelected(); !slices.Equal(got, []uint32{1}) {
+		t.Fatalf("signed events %v", got)
 	}
 }
