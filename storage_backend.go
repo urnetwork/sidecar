@@ -89,6 +89,9 @@ type StorageBackendSettings struct {
 	// One slot of the notes of writes in progress, 4 KiB: more than any path, whose bytes are three times its key's at
 	// most.
 	IntentSlotByteCount int
+	// How a request waits for its key, given the wait to make. Nil makes it as it is. A wait for a key passes no
+	// barrier, so a test whose schedule runs one actor at a time hands its turn on here for as long as it takes.
+	Blocking func(wait func())
 }
 
 // A store's values on any device, a fresh value each call.
@@ -474,15 +477,17 @@ func (self *StorageBackend) lock(ctx context.Context, mode storageLockMode, key 
 			stop := ClockAfterFuncAtAsync(self.clock, deadline, func() { close(timedOut) })
 			defer stop()
 		}
-		select {
-		case <-request.held:
-		case <-ctx.Done():
-			err = ctx.Err()
-		case <-self.closing:
-			err = ErrStorageClosed
-		case <-timedOut:
-			err = ErrBlobHeld
-		}
+		self.blocking(func() {
+			select {
+			case <-request.held:
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-self.closing:
+				err = ErrStorageClosed
+			case <-timedOut:
+				err = ErrBlobHeld
+			}
+		})
 	}
 	if err == nil {
 		err = self.usable()
@@ -492,6 +497,15 @@ func (self *StorageBackend) lock(ctx context.Context, mode storageLockMode, key 
 		return nil, err
 	}
 	return func() { self.locks.release(request) }, nil
+}
+
+// Makes a wait as the settings say.
+func (self *StorageBackend) blocking(wait func()) {
+	if self.settings.Blocking != nil {
+		self.settings.Blocking(wait)
+		return
+	}
+	wait()
 }
 
 // The store's clusters, for a ServiceHost.Blobs.
