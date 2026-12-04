@@ -57,6 +57,7 @@ var (
 type harnessSessionStore interface {
 	Journal(ctx context.Context, run *SessionRun, nodes ...*SessionNode) ([]*SessionJournaled, error)
 	Node(runId Id, key string) (Id, [sha256.Size]byte, bool)
+	restoreRecordedWorkNode(runId Id, key string, recorded *sessionRecordedNode) error
 	TurnEnd(ctx context.Context, runId Id) error
 }
 
@@ -723,17 +724,35 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 		key := node.Entry.Id()
 		nodeId, chain, ok := store.Node(runId, key)
 		if !ok {
-			return fmt.Errorf("%w: a node of the run is not in the journal's state", ErrHarnessReopenUnread)
+			if node.recorded == nil {
+				return fmt.Errorf("%w: a node of the run is not in the journal's state", ErrHarnessReopenUnread)
+			}
+			if err := store.restoreRecordedWorkNode(runId, key, node.recorded); err != nil {
+				return fmt.Errorf("%w: a recorded work node's index did not restore: %w", ErrHarnessReopenUnread, err)
+			}
+			nodeId, chain = node.recorded.NodeId, node.recorded.ChainSha256
 		}
-		item, err := SessionHarnessEntryWithTrust(node.Entry, node.Untrusted, node.Sender).Json()
-		if err != nil {
-			return err
+		journaled := &SessionJournaled{Key: key, NodeId: nodeId, ChainSha256: chain}
+		if node.recorded != nil && node.recorded.workEntry != nil {
+			// The live entry holds its restored values. Hash the archived
+			// references a subsequent SessionRebuild reads for this call.
+			if nodeId != node.recorded.NodeId || chain != node.recorded.ChainSha256 {
+				return fmt.Errorf("%w: an archived work node disagrees with its index", ErrHarnessReopenUnread)
+			}
+			body := node.recorded.workEntry
+			journaled.Item, journaled.Parts = body.GetItem(), body.GetParts()
+			journaled.ItemSha256 = node.recorded.ItemSha256
+			journaled.Redactions, journaled.Stubs = int(body.GetRedactions()), int(body.GetStubs())
+		} else {
+			item, err := SessionHarnessEntryWithTrust(node.Entry, node.Untrusted, node.Sender).Json()
+			if err != nil {
+				return err
+			}
+			if journaled.Item, err = CanonicalJson(item); err != nil {
+				return err
+			}
 		}
-		if item, err = CanonicalJson(item); err != nil {
-			return err
-		}
-		sessionRun.keyNodes[key] = &harnessSessionNode{node: node, journaled: &SessionJournaled{Key: key, NodeId: nodeId,
-			ChainSha256: chain, Item: item}}
+		sessionRun.keyNodes[key] = &harnessSessionNode{node: node, journaled: journaled}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -769,6 +788,22 @@ type harnessSidecarRunReader struct {
 
 var _ HarnessRunReader = (*harnessSidecarRunReader)(nil)
 
+// Carries the verified identity of an observed node. A Work call recorded
+// alongside large text needs its archived references on reopen as well.
+func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *HarnessPiEntry) *sessionRecordedNode {
+	node := &sessionRecordedNode{
+		NodeId: Id(body.GetNodeId()), ItemSha256: [sha256.Size]byte(body.GetItemSha256()),
+		ChainSha256: [sha256.Size]byte(body.GetChainSha256()),
+	}
+	if 0 < len(held.GetParts()) {
+		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
+			slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return harnessWorkToolName(call.Name) }) {
+			node.workEntry = held
+		}
+	}
+	return node
+}
+
 // The run's nodes in the vault's read order; an error where one is not held, so the run is not reopened on less.
 func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
 	record, err := self.sidecar.Record()
@@ -800,8 +835,12 @@ func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 		}
 		untrusted, sender := sessionHarnessEntryTrust(entry)
 		entry.object.remove(sessionHarnessUntrustedMember)
-		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
-			Untrusted: untrusted || read.Untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())})
+		node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
+			Untrusted: untrusted || read.Untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
+		if read.Source == RecordSourceObserved && read.WriterSidecarId == record.writer.sidecarId {
+			node.recorded = harnessRecordedSessionNode(read.Body, held.Body, entry)
+		}
+		nodes = append(nodes, node)
 	}
 	return nodes, nil
 }

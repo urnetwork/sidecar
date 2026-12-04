@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,6 +160,26 @@ func testNetworkDisclosureReach(rows *protocol.AclRows) *protocol.AclRows {
 		reach.ComputeRows = nil
 	}
 	return reach
+}
+
+// Attached harness disclosures require the person's acknowledgment. An owner's network acknowledgment leaves the head untouched.
+func TestNetworkDisclosureHarnessRefused(t *testing.T) {
+	world := newTestNetworkDisclosureSaveWorld(t)
+	disclosure, err := world.registry.Disclosure("harness:codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, beforeVersion := world.head()
+	pin, err := sidecar.AckNetworkDisclosureOnWriterForTest(world.ctx, world.parts(), &sidecar.ComputeNetworkDisclosureAckArgs{
+		Id: disclosure.Id.String(), Version: disclosure.Version(), Locale: "en", Revision: disclosure.Revision(),
+		Origin: sidecar.SidecarActConfirmed,
+	})
+	if pin != nil || !errors.Is(err, sidecar.ErrNetworkDisclosureUncovered) {
+		t.Fatalf("network acknowledgment of %s: %v, %v", disclosure.Id, pin, err)
+	}
+	if _, afterVersion := world.head(); afterVersion != beforeVersion {
+		t.Fatalf("network acknowledgment moved the head from %d to %d", beforeVersion, afterVersion)
+	}
 }
 
 // With no document the acknowledgment lands in the block-alone record: has_document stays false, the readers' reach is

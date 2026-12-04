@@ -82,7 +82,7 @@ func newTestDiscloseWorldWith(t *testing.T, options *testDiscloseOptions, witnes
 	sha := bytes.Repeat([]byte{0x42}, sha256.Size)
 	drafts := []*sidecar.RecordDraft{
 		{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook, RunId: &world.runId, Body: &protocol.ContextBody{
-			Stage: 1, Harness: "claude-code", Model: "example-model", AgentLabel: "limiter-fix", Title: "tune the limiter",
+			Stage: 1, Harness: "claude", Model: "example-model", AgentLabel: "limiter-fix", Title: "tune the limiter",
 		}},
 		{Kind: sidecar.RecordKindChange, Source: sidecar.RecordSourceObserved, RunId: &world.runId, Body: &protocol.ChangeBody{
 			PathCount: 1, EditCount: 1, Capture: 1,
@@ -94,7 +94,7 @@ func newTestDiscloseWorldWith(t *testing.T, options *testDiscloseOptions, witnes
 			ApprovalId: request.Request.GetApprovalId(), PayloadSha256: payload[:], EffectKey: effectKey[:], State: 1,
 		}},
 		{Kind: sidecar.RecordKindCoverage, Source: sidecar.RecordSourceObserved, RunId: &world.runId, Body: &protocol.Coverage{
-			RunId: world.runId.Bytes(), Harness: "claude-code", Sources: []string{sidecar.RecordCoverageSourceHooks}, FirstSeq: 1, LastSeq: 5,
+			RunId: world.runId.Bytes(), Harness: "claude", Sources: []string{sidecar.RecordCoverageSourceHooks}, FirstSeq: 1, LastSeq: 5,
 		}},
 	}
 	for i, draft := range drafts {

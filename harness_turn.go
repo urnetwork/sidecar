@@ -65,6 +65,10 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	if self.workEntryAgent().workActivity.openProgress(self.id) {
+		self.workProgressChanged()
+	}
+	self.workActivityChanged()
 	if err := self.takeWorkSlot(ctx); err != nil {
 		self.settle(nil, self.slotEnd(ctx, err))
 		return
@@ -113,6 +117,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 	}
 	go func() {
 		defer self.endRun()
+		self.workActivityChanged()
 		if err := self.takeWorkSlot(runCtx); err != nil {
 			self.settle(nil, self.slotEnd(runCtx, err))
 			return
@@ -139,6 +144,9 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 			}
 		}
 	}()
+	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
+	self.finishWorkProgress(end.stopReason)
+	self.workActivityChanged()
 	self.emit(NewHarnessAgentEndEvent(newMessages, false))
 	settled := NewHarnessAgentSettledEvent(end.aborted, end.stopReason)
 	if end.errorMessage != "" {
@@ -162,11 +170,16 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		if _, err := self.journalMessage(ctx, message, untrusted, sender); err != nil {
 			return err
 		}
-		self.emit(NewHarnessMessageStartEvent(message))
-		self.emit(NewHarnessMessageEndEvent(message))
-		*newMessages = append(*newMessages, message)
+		self.emitDeliveredMessage(message, newMessages)
 	}
 	return nil
+}
+
+// Emits a steering message once it is in the journal.
+func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMessages *[]*HarnessPiMessage) {
+	self.emit(NewHarnessMessageStartEvent(message))
+	self.emit(NewHarnessMessageEndEvent(message))
+	*newMessages = append(*newMessages, message)
 }
 
 // The turns of one run, from a fresh prompt or from where a pause left them, until no work remains: what it came to.
@@ -213,6 +226,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					self.pause(nil, nil, nil)
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
+				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
 				if end != nil {
@@ -238,6 +252,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			self.emit(NewHarnessTurnEndEvent(message, results))
 			self.hooks(func(hook HarnessTurnHook) { hook.TurnEnd(self) })
+			self.countWorkPlanTurn()
 			if err := self.harness.journal.TurnEnd(ctx, self.run.Id()); err != nil {
 				self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 			}
@@ -390,7 +405,7 @@ func (self *harnessStream) take(event *InferEvent) {
 		block := self.blocks[index]
 		block.text.WriteString(event.ToolCall.Arguments)
 		self.update(&HarnessAssistantMessageEvent{Type: HarnessAssistantEventToolCallDelta, ContentIndex: index,
-			Delta: event.ToolCall.Arguments})
+			Delta: event.ToolCall.Arguments, workPayload: block.toolCall.Name == "" || harnessWorkToolName(block.toolCall.Name)})
 	case InferEventToolCallEnd:
 		index, ok := self.toolIndexes[event.ToolCall.Id]
 		if !ok {
@@ -493,12 +508,8 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	}
 	stream := &harnessStream{agent: self, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
-	events, err := self.harness.router.Infer(ctx, request)
-	if err != nil {
-		return nil, inferErrorOf(err), nil
-	}
 	var failure *InferError
-	for event := range events {
+	err = self.inferWithWork(ctx, request, "working on a turn", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 		case InferEventError:
@@ -509,6 +520,9 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		default:
 			stream.take(event)
 		}
+	})
+	if err != nil {
+		return nil, inferErrorOf(err), nil
 	}
 	stream.closeOpen()
 	if failure != nil {

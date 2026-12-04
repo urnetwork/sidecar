@@ -529,10 +529,11 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestHygieneFailsOnAVulnerableCallOnALeg", "TestHygieneFailsOnAnUnreachableVulnDatabase"},
 	},
 	{
-		row: "hygiene", item: "DESIGN-COMPUTE §28.7's support log registry malformed, or support_log_registry.go not what it generates",
+		row: "hygiene", item: "DESIGN-COMPUTE §28.7's support log registry malformed or a generated registry file out of date",
 		checkoutTest: "TestSupportLogRegistryIsCurrent",
 		plantedTests: []string{
 			"TestSupportLogRegistryFailsOnAPlantedRepeatedNumber", "TestSupportLogRegistryFailsOnAPlantedUndeclaredField",
+			"TestSupportLogRegistryFailsWhenComponentsClaimOneNumber", "TestSupportLogRegistryFailsOnAnIdentifierOutsideItsBlock",
 			"TestSupportLogRegistryFailsOnAPlantedFreeTextType", "TestSupportLogRegistryFailsOnAPlantedStaleGeneratedFile",
 			"TestSupportLogRegistryFailsOnAGeneratedFileWithoutItsRegistry",
 		},
