@@ -1072,6 +1072,16 @@ barrier state.commit.after keys_keychain.go
 barrier state.commit.before keys_keychain.go
 barrier state.remove.after keys_keychain.go
 barrier state.remove.before keys_keychain.go
+barrier storage.backend.delete.after storage_backend_object.go
+barrier storage.backend.delete.before storage_backend_object.go
+barrier storage.backend.dirsync.after storage_backend_object.go
+barrier storage.backend.dirsync.before storage_backend_object.go
+barrier storage.backend.rename.after storage_backend_object.go
+barrier storage.backend.rename.before storage_backend_object.go
+barrier storage.backend.sync.after storage_backend_object.go
+barrier storage.backend.sync.before storage_backend_object.go
+barrier storage.backend.write.after storage_backend_object.go
+barrier storage.backend.write.before storage_backend_object.go
 barrier storage_clock.deletion.after storage_clock.go
 barrier storage_clock.deletion.before storage_clock.go
 barrier storage_gates.inbound.begin.after storage_gates.go

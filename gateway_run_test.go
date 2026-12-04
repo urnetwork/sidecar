@@ -392,6 +392,20 @@ func TestRunnerAnswersUnavailableWithoutAToken(t *testing.T) {
 		mints <- struct{}{}
 		return nil, errors.New("the daemon is down")
 	})
+	awaitMint := func(attempt int) {
+		t.Helper()
+		select {
+		case <-mints:
+		case <-time.After(testGatewayWait):
+			t.Fatalf("mint %d was not asked while the daemon was down", attempt)
+		}
+	}
+	// Wait for the first failure to arm the retry before starting the request.
+	retryInterval := world.settings.RunnerMintRetryInterval
+	tokenWait := world.settings.RunnerTokenWait
+	awaitMint(1)
+	world.clock.awaitArmed(t, retryInterval)
+
 	answered := make(chan string, 1)
 	go func() {
 		request, err := http.NewRequest(http.MethodPost, world.runner.BaseUrl()+"/chat/completions", strings.NewReader(`{}`))
@@ -410,8 +424,15 @@ func TestRunnerAnswersUnavailableWithoutAToken(t *testing.T) {
 		body, _ := io.ReadAll(response.Body)
 		answered <- fmt.Sprintf("%d %s", response.StatusCode, body)
 	}()
-	world.clock.awaitArmed(t, world.settings.RunnerTokenWait)
-	world.clock.advance(world.settings.RunnerTokenWait)
+	world.clock.awaitArmed(t, tokenWait)
+	world.clock.advance(retryInterval)
+	awaitMint(2)
+	select {
+	case answer := <-answered:
+		t.Fatalf("the call answered before RunnerTokenWait with %s", answer)
+	default:
+	}
+	world.clock.advance(tokenWait - retryInterval)
 	select {
 	case answer := <-answered:
 		if !strings.HasPrefix(answer, "503 ") || !strings.Contains(answer, gatewayRunErrorNoToken) {
@@ -419,14 +440,6 @@ func TestRunnerAnswersUnavailableWithoutAToken(t *testing.T) {
 		}
 	case <-time.After(testGatewayWait):
 		t.Fatal("the call was held past RunnerTokenWait")
-	}
-	// the first mint, then the next once RunnerMintRetryInterval passed within the wait
-	for i := range 2 {
-		select {
-		case <-mints:
-		case <-time.After(testGatewayWait):
-			t.Fatalf("mint %d was not asked while the daemon was down", i+1)
-		}
 	}
 	world.gateway.stateLock.Lock()
 	defer world.gateway.stateLock.Unlock()
