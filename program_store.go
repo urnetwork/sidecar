@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,7 +38,6 @@ type ProgramVersion struct {
 	Seq             uint64
 	PushTimeMillis  int64
 	Source          RecordSource
-	pending         bool
 }
 
 // One version to append. The first prompt supplies a missing name only when its program starts.
@@ -75,7 +75,8 @@ func (self *Sidecar) ProgramStore() (*ProgramStore, error) {
 	return NewProgramStore(record, self.settings.Program)
 }
 
-// Appends a version to the direct journal. The reader sees it once its stream is pushed.
+// Appends a version to the direct journal. A first version requires a complete vault view. A confirmed edit can
+// use a known predecessor from the journal or verified history. The reader sees a version once its stream is pushed.
 func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -113,7 +114,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if !ok {
 		return nil, ErrProgramVaultUnavailable
 	}
-	pending, err := self.pendingVersions(vaultId, program.Id)
+	pending, err := self.pendingVersions(vaultId)
 	if err != nil {
 		return nil, err
 	}
@@ -124,24 +125,32 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	entries, _ := reader.EntriesOfKinds(vaultId, 0, RecordKindProgram)
-	published := self.readProgramVersions(entries, &program.Id)
-	lineage := programVersionLineage(append(published, pending...))
+	history, complete, err := self.readProgramHistory(ctx, vaultId, pending)
+	if err != nil {
+		return nil, err
+	}
+	var content []*RecordContentRef
 	if args.Replaces == nil {
-		if len(lineage) != 0 {
-			return nil, fmt.Errorf("%w: the program already has a first version", ErrProgramVersionConflict)
+		for _, entry := range history {
+			if entry != nil && entry.version != nil && entry.version.Program.Id == program.Id {
+				return nil, fmt.Errorf("%w: the program already has a version", ErrProgramVersionConflict)
+			}
+		}
+		if syncErr != nil || !complete {
+			return nil, errors.Join(fmt.Errorf("%w: the program history is incomplete", ErrProgramVaultUnavailable), syncErr)
 		}
 	} else {
-		predecessor := lineage[*args.Replaces]
-		if predecessor == nil {
+		predecessor := programVersionLineage(history)[*args.Replaces]
+		if predecessor == nil || predecessor.version.Program.Id != program.Id {
 			return nil, errors.Join(fmt.Errorf("%w: no such predecessor in this program", ErrProgramVersionConflict), syncErr)
 		}
-		if predecessor.Program.Kind != program.Kind {
+		if predecessor.version.Program.Kind != program.Kind {
 			return nil, fmt.Errorf("%w: a version changes the program's kind", ErrProgramVersionConflict)
 		}
+		content = []*RecordContentRef{&predecessor.ref}
 	}
 	refs, err := writer.Append(&RecordDraft{
-		Kind: RecordKindProgram, Source: args.Source, NoSession: true, Body: body, LogId: &vaultId,
+		Kind: RecordKindProgram, Source: args.Source, NoSession: true, Body: body, LogId: &vaultId, Content: content,
 	})
 	if err != nil {
 		return nil, err
@@ -152,8 +161,8 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	return refs[0], nil
 }
 
-// Opens this program's signed local journal entries before a predecessor check, including entries replayed at open.
-func (self *ProgramStore) pendingVersions(vaultId Id, programId Id) ([]*ProgramVersion, error) {
+// Opens signed program journal entries before a predecessor check, including entries replayed at open.
+func (self *ProgramStore) pendingVersions(vaultId Id) ([]*programHistoryEntry, error) {
 	writer := self.record.writer
 	if err := writer.load(); err != nil {
 		return nil, err
@@ -167,7 +176,7 @@ func (self *ProgramStore) pendingVersions(vaultId Id, programId Id) ([]*ProgramV
 			entry.Clear()
 		}
 	}()
-	versions := []*ProgramVersion{}
+	versions := []*programHistoryEntry{}
 	for _, sealed := range pending {
 		header, signed, err := recordSignedHeader(sealed.Signed)
 		if err != nil {
@@ -184,10 +193,10 @@ func (self *ProgramStore) pendingVersions(vaultId Id, programId Id) ([]*ProgramV
 		if err != nil {
 			return nil, fmt.Errorf("%w: a program journal entry's body", ErrRecordChainCorrupt)
 		}
-		version, err := programVersionOf(&RecordReadEntry{EntryId: sealed.EntryId, Header: header, Body: body}, &self.settings, &programId)
+		entry := &RecordReadEntry{LogId: vaultId, EntryId: sealed.EntryId, Header: header, State: RecordEntryLive, Body: body}
+		version := self.programHistoryEntry(entry, true)
 		clear(body)
-		if err == nil && version != nil {
-			version.pending = true
+		if version != nil {
 			versions = append(versions, version)
 		}
 	}
@@ -291,11 +300,17 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id) (map[Id]*Program
 	if current, err := self.readableVault(); err != nil || current != vaultId {
 		return nil, ErrProgramVaultUnavailable
 	}
-	entries, _ := reader.EntriesOfKinds(vaultId, 0, RecordKindProgram)
-	lineage := programVersionLineage(self.readProgramVersions(entries, id))
+	history, _, err := self.readProgramHistory(ctx, vaultId, nil)
+	if err != nil {
+		return nil, err
+	}
 	byWriter := map[Id]map[Id]*ProgramVersion{}
-	for _, version := range lineage {
+	for _, entry := range programVersionLineage(history) {
+		version := entry.version
 		programId := version.Program.Id
+		if id != nil && programId != *id {
+			continue
+		}
 		if byWriter[programId] == nil {
 			byWriter[programId] = map[Id]*ProgramVersion{}
 		}
@@ -319,78 +334,215 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id) (map[Id]*Program
 	return newest, nil
 }
 
-// Parses verified history into candidate versions. Erased entries and record-chain forks carry no definition.
-func (self *ProgramStore) readProgramVersions(entries []*RecordReadEntry, id *Id) []*ProgramVersion {
-	versions := []*ProgramVersion{}
-	for _, entry := range entries {
-		if entry.State == RecordEntryForked || entry.State.KeyGone() {
-			continue
-		}
-		version, err := programVersionOf(entry, &self.settings, id)
-		if err == nil && version != nil {
-			versions = append(versions, version)
-		}
-	}
-	return versions
+// A verified definition, or the signed header that remains after its body has been erased or expired.
+type programHistoryEntry struct {
+	ref            RecordContentRef
+	leaf           [sha256.Size]byte
+	writer         Id
+	seq            uint64
+	pushTimeMillis int64
+	pending        bool
+	version        *ProgramVersion
+	replaces       *Id
+	content        *protocol.ContentRef
 }
 
-// Keeps the first valid root of each program and the branches using its predecessors. Published versions precede
-// pending snapshots of the same entry, so a push that lands during a snapshot retains its verified push time.
-func programVersionLineage(candidates []*ProgramVersion) map[Id]*ProgramVersion {
+// Reads program entries and completeness atomically. A verified disposition, including an erasure or fork, takes
+// precedence over a journal copy captured before the sync.
+func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pending []*programHistoryEntry) (
+	map[Id]*programHistoryEntry, bool, error) {
+	entries := map[Id]*RecordReadEntry{}
+	complete := false
+	err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
+		if log == nil {
+			return
+		}
+		complete = log.complete
+		for _, entry := range log.ordered {
+			if entry.Kind() != RecordKindProgram {
+				continue
+			}
+			if held, seen := entries[entry.EntryId]; seen {
+				if held != nil {
+					clear(held.Body)
+				}
+				entries[entry.EntryId] = nil
+				continue
+			}
+			writer := recordIdOf(entry.Header.Header.GetWriterSidecarId())
+			chain := log.writerChains[writer]
+			if entry.State == RecordEntryForked || chain != nil && chain.forkedLeafs[entry.Leaf] {
+				entries[entry.EntryId] = nil
+				continue
+			}
+			snapshot := *entry
+			snapshot.Body = bytes.Clone(entry.Body)
+			entries[entry.EntryId] = &snapshot
+		}
+		for _, entry := range pending {
+			id := entry.ref.EntryId
+			if _, seen := entries[id]; seen {
+				continue
+			}
+			if log.erasedEntryIds[id] {
+				entries[id] = nil
+				continue
+			}
+			if chain := log.writerChains[entry.writer]; chain != nil {
+				if leaf, held := chain.seqLeafs[entry.seq]; held && leaf != entry.leaf {
+					entries[id] = nil
+				}
+			}
+		}
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	history := make(map[Id]*programHistoryEntry, len(entries)+len(pending))
+	for id, entry := range entries {
+		history[id] = nil
+		if entry != nil {
+			history[id] = self.programHistoryEntry(entry, false)
+			clear(entry.Body)
+		}
+	}
+	for _, entry := range pending {
+		if _, seen := history[entry.ref.EntryId]; !seen {
+			history[entry.ref.EntryId] = entry
+		}
+	}
+	return history, complete, nil
+}
+
+// Matches a live version's predecessor to its signed content reference. An erased entry has only the signed
+// reference. Older body-only links still work when the predecessor's definition is readable.
+func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bool) *programHistoryEntry {
+	header := entry.Header.Header
+	commitment := header.GetBodyCommitment()
+	if len(commitment) != sha256.Size || !bytes.Equal(header.GetLogId(), entry.LogId[:]) ||
+		!bytes.Equal(header.GetEntryId(), entry.EntryId[:]) {
+		return nil
+	}
+	source := RecordSource(header.GetSource())
+	if source != RecordSourceObserved && source != RecordSourceApprover {
+		return nil
+	}
+	candidate := &programHistoryEntry{
+		ref:    RecordContentRef{LogId: entry.LogId, EntryId: entry.EntryId, Commitment: [sha256.Size]byte(commitment)},
+		leaf:   entry.Header.LeafHash(),
+		writer: recordIdOf(header.GetWriterSidecarId()), seq: header.GetSeq(),
+		pushTimeMillis: entry.PushTimeMillis, pending: pending,
+	}
+	if !entry.State.KeyGone() {
+		version, err := programVersionOf(entry, &self.settings)
+		if err != nil {
+			return nil
+		}
+		candidate.version = version
+		candidate.replaces = version.Replaces
+	}
+	if refs := header.GetContent(); len(refs) != 0 {
+		if len(refs) != 1 || source != RecordSourceApprover {
+			return nil
+		}
+		ref := refs[0]
+		id, err := IdFromBytes(ref.GetObjectId())
+		if err != nil || id == (Id{}) || !bytes.Equal(ref.GetRepoId(), entry.LogId[:]) ||
+			len(ref.GetCommitment()) != sha256.Size {
+			return nil
+		}
+		if candidate.version != nil && (candidate.replaces == nil || *candidate.replaces != id) {
+			return nil
+		}
+		candidate.replaces = &id
+		candidate.content = ref
+	}
+	return candidate
+}
+
+// Finds surviving definitions under their first root. Signed headers keep erased or expired ancestors in the
+// lineage. A predecessor whose header is missing after BASE cannot establish ancestry.
+func programVersionLineage(history map[Id]*programHistoryEntry) map[Id]*programHistoryEntry {
+	type path struct {
+		entry   *programHistoryEntry
+		root    *programHistoryEntry
+		program *Program
+	}
+	children := map[Id][]*programHistoryEntry{}
+	queue := []path{}
+	for _, entry := range history {
+		if entry == nil {
+			continue
+		}
+		if entry.replaces == nil {
+			queue = append(queue, path{entry: entry, root: entry})
+			continue
+		}
+		parent := history[*entry.replaces]
+		if parent == nil || (parent.writer == entry.writer && parent.seq >= entry.seq) {
+			continue
+		}
+		if entry.content == nil {
+			if parent.version == nil {
+				continue
+			}
+		} else if !bytes.Equal(entry.content.GetCommitment(), parent.ref.Commitment[:]) {
+			continue
+		}
+		children[parent.ref.EntryId] = append(children[parent.ref.EntryId], entry)
+	}
+
 	type writerProgram struct {
 		programId Id
 		writerId  Id
 	}
-	firstByWriter := map[writerProgram]*ProgramVersion{}
-	successors := map[Id][]*ProgramVersion{}
-	seen := map[Id]bool{}
-	for _, version := range candidates {
-		if seen[version.EntryId] {
-			continue
+	firstByWriter := map[writerProgram]*programHistoryEntry{}
+	reachable := map[Id]path{}
+	for len(queue) != 0 {
+		step := queue[0]
+		queue[0] = path{}
+		queue = queue[1:]
+		if version := step.entry.version; version != nil {
+			program := version.Program
+			if step.program != nil && (step.program.Id != program.Id || step.program.Kind != program.Kind) {
+				continue
+			}
+			step.program = program
+			reachable[version.EntryId] = step
+			key := writerProgram{programId: program.Id, writerId: step.root.writer}
+			if held := firstByWriter[key]; held == nil || step.root.seq < held.seq {
+				firstByWriter[key] = step.root
+			}
 		}
-		seen[version.EntryId] = true
-		if version.Replaces != nil {
-			successors[*version.Replaces] = append(successors[*version.Replaces], version)
-			continue
-		}
-		key := writerProgram{programId: version.Program.Id, writerId: version.WriterSidecarId}
-		if root := firstByWriter[key]; root == nil || version.Seq < root.Seq {
-			firstByWriter[key] = version
+		for _, child := range children[step.entry.ref.EntryId] {
+			queue = append(queue, path{entry: child, root: step.root, program: step.program})
 		}
 	}
-	roots := map[Id]*ProgramVersion{}
+	roots := map[Id]*programHistoryEntry{}
 	for key, version := range firstByWriter {
 		id := key.programId
 		if root := roots[id]; root == nil || programRootBefore(version, root) {
 			roots[id] = version
 		}
 	}
-	queue := slices.Collect(maps.Values(roots))
-	linked := make(map[Id]*ProgramVersion, len(candidates))
-	for len(queue) != 0 {
-		version := queue[0]
-		queue[0] = nil
-		queue = queue[1:]
-		linked[version.EntryId] = version
-		for _, next := range successors[version.EntryId] {
-			if next.Program.Id == version.Program.Id && next.Program.Kind == version.Program.Kind &&
-				(next.WriterSidecarId != version.WriterSidecarId || next.Seq > version.Seq) {
-				queue = append(queue, next)
-			}
+	linked := make(map[Id]*programHistoryEntry, len(reachable))
+	for id, step := range reachable {
+		if roots[step.program.Id] == step.root {
+			linked[id] = step.entry
 		}
 	}
 	return linked
 }
 
 // Orders different writers' first versions by their effective publication order.
-func programRootBefore(a *ProgramVersion, b *ProgramVersion) bool {
+func programRootBefore(a *programHistoryEntry, b *programHistoryEntry) bool {
 	if a.pending != b.pending {
 		return !a.pending
 	}
-	if a.PushTimeMillis != b.PushTimeMillis {
-		return a.PushTimeMillis < b.PushTimeMillis
+	if a.pushTimeMillis != b.pushTimeMillis {
+		return a.pushTimeMillis < b.pushTimeMillis
 	}
-	return a.WriterSidecarId.Cmp(b.WriterSidecarId) < 0
+	return a.writer.Cmp(b.writer) < 0
 }
 
 // Encodes a validated definition, including the manifest digest and the predecessor's entry id.
@@ -430,14 +582,11 @@ func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error
 	return body, nil
 }
 
-// Reads a program version and its verified record provenance. With a selected id, a different program is skipped.
-func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings, id *Id) (*ProgramVersion, error) {
+// Reads a program version and its verified record provenance.
+func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*ProgramVersion, error) {
 	body := &protocol.ProgramBody{}
 	if entry.BodyInvalid || proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
 		return nil, ErrProgramInvalid
-	}
-	if id != nil && !bytes.Equal(body.GetProgramId(), id[:]) {
-		return nil, nil
 	}
 	header := entry.Header.Header
 	source := RecordSource(header.GetSource())
@@ -501,14 +650,12 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 	}
 	for _, agent := range body.GetAgents() {
 		raw := agent.GetSpecJson()
-		canonical, err := CanonicalJson(raw)
-		if err != nil || !bytes.Equal(canonical, raw) {
+		var definition programAgentSpec
+		if err := json.Unmarshal(raw, &definition); err != nil || definition.Tools == nil {
 			return nil, ErrProgramInvalid
 		}
-		var definition programAgentSpec
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&definition); err != nil {
+		canonical, err := programCanonicalJson(definition)
+		if err != nil || !bytes.Equal(canonical, raw) {
 			return nil, ErrProgramInvalid
 		}
 		spec := HarnessAgentSpec{
