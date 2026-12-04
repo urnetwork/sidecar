@@ -86,6 +86,12 @@ type HarnessJournalNode struct {
 	Tool *HarnessJournalTool
 	// The verified record identity when this node is read back for a reopen.
 	recorded *sessionRecordedNode
+	// The reader could not establish native Harness authorship for the node.
+	// Tool-payload trust and a run's taint are independent of this decision.
+	untrustedAccounting bool
+	// The verified run writer's sequence. Vault delivery can arrive in a
+	// different order. Meter restore uses this order independently of context.
+	recordSequence uint64
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built

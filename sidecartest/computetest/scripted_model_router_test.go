@@ -61,9 +61,9 @@ func (self *scriptedTestJournal) Journal(ctx context.Context, node *sidecar.Harn
 	return nil
 }
 
-// The call's request, by harness-1 from the path ending at its input node.
+// The call's request, by the current renderer from the path ending at its input node.
 func (self *scriptedTestJournal) Render(ctx context.Context, args *sidecar.HarnessRenderArgs) (*sidecar.InferRequest, error) {
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		return nil, err
 	}

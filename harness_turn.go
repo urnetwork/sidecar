@@ -84,10 +84,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if untrusted {
 		sender = input.origin.SenderLabel()
 	}
-	if _, err := self.journalMessage(ctx, message, untrusted, sender); err != nil {
+	entry, err := self.journalMessage(ctx, message, untrusted, sender)
+	if err != nil {
 		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
+	self.startMeter(entry.Timestamp())
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
 	newMessages = append(newMessages, message)
@@ -237,11 +239,18 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 
 			if 0 < len(toolCalls) {
-				batch, err := self.runTools(ctx, message, toolCalls, results)
+				response := harnessResponseUsageOf(message)
+				var meter *HarnessTurnMeter
+				settleMeter := func() *HarnessTurnMeter {
+					meter = self.settleMeter(ctx, response)
+					return meter
+				}
+				batch, err := self.runTools(ctx, message, toolCalls, results, settleMeter)
 				if err != nil {
 					if errors.Is(err, errHarnessBackgrounded) {
 						return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 					}
+					self.emitResponseUsage(message, response, nil)
 					if ctx.Err() != nil {
 						return self.aborted()
 					}
@@ -249,6 +258,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 				results = batch
 				*newMessages = append(*newMessages, results...)
+				self.emitResponseUsage(message, response, meter)
 			}
 			self.emit(NewHarnessTurnEndEvent(message, results))
 			self.hooks(func(hook HarnessTurnHook) { hook.TurnEnd(self) })
@@ -297,7 +307,7 @@ type harnessStream struct {
 	blocks      []*harnessStreamBlock
 	toolIndexes map[string]int
 	usage       *HarnessPiUsage
-	charge      uint64
+	actualUsage *InferUsage
 	started     bool
 }
 
@@ -429,18 +439,11 @@ func (self *harnessStream) take(event *InferEvent) {
 			ToolCall: block.toolCall})
 	case InferEventUsage:
 		usage := event.Usage
-		self.usage = &HarnessPiUsage{Input: int64(usage.InputTokens), Output: int64(usage.OutputTokens),
-			CacheRead: int64(usage.CachedTokens), TotalTokens: int64(usage.InputTokens + usage.OutputTokens)}
-		if 0 < usage.ReasoningTokens {
-			reasoning := int64(usage.ReasoningTokens)
-			self.usage.Reasoning = &reasoning
+		if usage == nil {
+			return
 		}
-		self.usage.Cost.Total = float64(usage.ChargeNanoUsd) / 1e9
-		self.charge += usage.ChargeNanoUsd
-		self.agent.addCharge(usage.ChargeNanoUsd)
-		self.agent.emit(NewHarnessUsageEvent(&HarnessUsage{Model: self.model, InputTokens: usage.InputTokens,
-			OutputTokens: usage.OutputTokens, CachedTokens: usage.CachedTokens, ReasoningTokens: usage.ReasoningTokens,
-			ChargeNanoUsd: usage.ChargeNanoUsd, RunNanoUsd: self.agent.runCharge()}))
+		self.usage = harnessPiUsageOf(usage)
+		self.actualUsage = usage
 	case InferEventAttestation:
 		self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest))
 	}
@@ -450,20 +453,6 @@ func (self *harnessStream) take(event *InferEvent) {
 // asked, the model's. The router's end names no stop reason, so the usage tells it.
 func (self *harnessStream) cutByLength() bool {
 	return self.usage != nil && 0 < self.maxOutput && self.maxOutput <= self.usage.Output
-}
-
-// Adds a call's charge to the run's total.
-func (self *harnessAgent) addCharge(nanoUsd uint64) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.chargeNanoUsd += nanoUsd
-}
-
-// The run's total charge.
-func (self *harnessAgent) runCharge() uint64 {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.chargeNanoUsd
 }
 
 // One call: the request rendered from the journal, sent through the router, its stream turned into Pi's events; the
@@ -525,14 +514,19 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		return nil, inferErrorOf(err), nil
 	}
 	stream.closeOpen()
+	response := &harnessResponseUsage{Call: stream.actualUsage, ContextWindow: uint64(max(resolution.Entry.ContextWindow, 0)),
+		Billing: harnessMeterBilling(resolution.Entry)}
+	response.RunNanoUsd = self.countUsage(response.Call, failure == nil)
 	if failure != nil {
 		stopReason := HarnessPiStopError
 		if failure.Code == InferErrorCanceled && ctx.Err() != nil {
 			stopReason = HarnessPiStopAborted
 		}
 		partial := stream.message(stopReason, failure.Error())
+		partial.object.set(harnessResponseUsageMember, response)
 		// the failed call's partial output is kept beside the leaf, off the context's path
 		self.journalAside(partial)
+		self.emitResponseUsage(partial, response, nil)
 		if stream.started {
 			self.emit(NewHarnessMessageEndEvent(partial))
 		}
@@ -546,8 +540,13 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	}
 	stream.start()
 	message := stream.message(stopReason, "")
+	message.object.set(harnessResponseUsageMember, response)
 	if _, err := self.journalMessage(ctx, message, false, ""); err != nil {
+		self.emitResponseUsage(message, response, nil)
 		return nil, nil, err
+	}
+	if len(message.ToolCalls()) == 0 {
+		self.emitResponseUsage(message, response, nil)
 	}
 	self.emit(NewHarnessMessageEndEvent(message))
 	return message, nil, nil

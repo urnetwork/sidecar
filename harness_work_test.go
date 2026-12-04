@@ -914,7 +914,7 @@ func TestHarnessWorkArgumentPartsPreserveSessionRendering(t *testing.T) {
 		if _, err := SessionItemRestore(recorded, parts, node.PartBytes); !errors.Is(err, ErrSessionPartInvalid) {
 			t.Fatalf("omitted=%t accepted a held marker as work bytes: %v", omitted, err)
 		}
-		if _, err := SessionRenderRequest(sessionHarness1Renderer{}, &SessionRenderInput{Nodes: []*SessionRenderNode{node}}); !errors.Is(err, ErrSessionPartInvalid) {
+		if _, err := SessionRenderRequest(sessionHarnessRenderer{}, &SessionRenderInput{Nodes: []*SessionRenderNode{node}}); !errors.Is(err, ErrSessionPartInvalid) {
 			t.Fatalf("omitted=%t sent a held marker as work bytes: %v", omitted, err)
 		}
 		node.PartBytes = nil
