@@ -85,9 +85,9 @@ func (self *memberSearchSource) remoteRowsFor(ctx context.Context, state *Config
 	if mail {
 		valid = self.heldMail(repo)
 	} else if scope.Kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
-		age, valid = self.directoryAge(repo)
+		age, valid = self.directoryAge(ctx, repo)
 	} else if memberSearchRecordKind(scope.Kind) {
-		record, valid = self.remoteRecordRows(repo, scope.Kind)
+		record, valid = self.remoteRecordRows(ctx, repo, scope.Kind)
 	}
 	if (mail || memberSearchRecordKind(scope.Kind)) && valid == nil {
 		return nil
@@ -127,16 +127,12 @@ func (self *memberSearchSource) remoteRowsFor(ctx context.Context, state *Config
 
 // A signed stream copy fixes the entry's class, version, locator, signer and commit time. Only that class's current
 // searchable_days and an entry whose key still stands can admit a record claim.
-func (self *memberSearchSource) remoteRecordRows(repo Id, kind protocol.RepoKind) (func(SearchHit, time.Time) bool, func() bool) {
+func (self *memberSearchSource) remoteRecordRows(ctx context.Context, repo Id, kind protocol.RepoKind) (func(SearchHit, time.Time) bool, func() bool) {
 	reader := self.record.Reader()
-	reader.stateLock.Lock()
-	log := reader.logs[repo]
-	if log == nil || !log.complete {
-		reader.stateLock.Unlock()
+	log, revision := self.wholeLog(ctx, repo)
+	if log == nil {
 		return nil, nil
 	}
-	revision := log.searchRevision
-	reader.stateLock.Unlock()
 	retention := self.record.Retention()
 	policies := retention.governing(repo)
 	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)

@@ -30,7 +30,7 @@ func (self *RecordReader) SearchRevisionForTest(logId Id) (uint64, bool) {
 // ctx ends first.
 func (self *RecordReader) ViewSyncedForTest(ctx context.Context, logId Id) (*RecordSearchViewForTest, error) {
 	var seen *RecordSearchViewForTest
-	err := self.viewSynced(ctx, logId, func(log *recordReadLog) {
+	err := self.viewSynced(ctx, logId, nil, func(log *recordReadLog) {
 		if log != nil {
 			seen = &RecordSearchViewForTest{Complete: log.complete, Revision: log.searchRevision, EntryCount: len(log.ordered)}
 		}

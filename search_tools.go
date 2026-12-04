@@ -14,10 +14,10 @@
 //	          wait_ms (0-25,000, default 2,000), cursor; a value outside them is refused with constant text that
 //	          names no argument's value
 //	pages     a call computes its first page whatever its wait, then pages on until it holds limit hits, the search
-//	          is done or wait_ms passes on the engine's clock, and answers what landed, with complete false and
-//	          next_cursor; hits past limit go back to the cursor, first on its next page, so no page is revised; a
-//	          cursor of another session or a forged one is refused, and one an erasure, a CUT, a drop or a lost read
-//	          in scope ended answers cursor_expired
+//	          is done or wait_ms passes on the engine's clock, counted from before the search opens, and answers what
+//	          landed, with complete false and next_cursor; hits past limit go back to the cursor, first on its next
+//	          page, so no page is revised; a cursor of another session or a forged one is refused, and one an erasure,
+//	          a CUT, a drop or a lost read in scope ended answers cursor_expired
 //	group_by  a call collects up to HitMaxCount hits and groups those (search_group.go), limit counting groups; the
 //	          hits ride in the groups' tops, and a next_cursor groups the hits after them on its own
 //	trust     each hit judged for the reader (search_trust.go): untrusted text withheld as stubs unless include, whose
@@ -571,6 +571,12 @@ func (self *SearchTools) wait(waitMs *int) (time.Duration, error) {
 	return wait, nil
 }
 
+// ctx with the call's wait for syncs: Search.RecordSyncWaitTimeout, and never more than the call's own wait
+// (search_sync_wait.go).
+func (self *SearchTools) syncWait(ctx context.Context, wait time.Duration) context.Context {
+	return withSearchSyncWait(ctx, self.engine.clock, min(self.engine.args.Settings.RecordSyncWaitTimeout, wait))
+}
+
 // Whether an untrusted argument asks for untrusted text.
 func searchToolInclude(untrusted string) (bool, error) {
 	switch untrusted {
@@ -836,10 +842,13 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 		return nil, err
 	}
 	reader := self.reader()
-	stream, token, err := self.stream(ctx, env.Session, args, reader, count)
+	started := self.engine.clock.Now()
+	stream, token, err := self.stream(self.syncWait(ctx, wait), env.Session, args, reader, count)
 	if err != nil {
 		return nil, err
 	}
+	// the open's own wait for a sync comes out of the call's, so the call still returns by wait_ms
+	wait = max(0, wait-self.engine.clock.Now().Sub(started))
 	var report func(progress SearchProgress)
 	if env.Report != nil {
 		report = func(progress SearchProgress) {
@@ -955,7 +964,7 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if request.Repos, err = searchToolRepoIds(args.Repos); err != nil {
 		return nil, err
 	}
-	agents, err := self.engine.Agents(ctx, env.Session, self.networkId, request)
+	agents, err := self.engine.Agents(self.syncWait(ctx, wait), env.Session, self.networkId, request)
 	if err != nil {
 		return nil, err
 	}
