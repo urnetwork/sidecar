@@ -1,0 +1,84 @@
+# Shared definitions and component assignments (DESIGN-COMPUTE §28.7, QD-1693).
+# Component numbers are permanent. Component n owns identifiers n*1000 through n*1000+999.
+# Each component adds its codes, local fields and enums in its own file.
+# Bump this version when changing shared definitions, or the component's version for its changes.
+version: 2
+
+# How a count, a duration and a size are told: the first bucket whose max the value is at or under, else the last,
+# which has none. Counts are FB section 10.3's occurrences, with 0 before them.
+buckets:
+  count:
+    - {label: "0", max: 0}
+    - {label: "1", max: 1}
+    - {label: "2-9", max: 9}
+    - {label: "10-99", max: 99}
+    - {label: "100+"}
+  # milliseconds
+  duration:
+    - {label: "<10ms", max: 9}
+    - {label: "10-99ms", max: 99}
+    - {label: "100-999ms", max: 999}
+    - {label: "1-9s", max: 9999}
+    - {label: "10-59s", max: 59999}
+    - {label: "1-9m", max: 599999}
+    - {label: "10-59m", max: 3599999}
+    - {label: "1-23h", max: 86399999}
+    - {label: "1d+"}
+  # bytes
+  size:
+    - {label: "0", max: 0}
+    - {label: "<1KiB", max: 1023}
+    - {label: "1-63KiB", max: 65535}
+    - {label: "64KiB-1MiB", max: 1048575}
+    - {label: "1-15MiB", max: 16777215}
+    - {label: "16-255MiB", max: 268435455}
+    - {label: "256MiB+"}
+
+components:
+  - {name: support_log, number: 1}
+  - {name: daemon, number: 2}
+  - {name: app, number: 3}
+  - {name: support, number: 4}
+  - {name: evs, number: 5}
+  - {name: gkm, number: 6}
+  - {name: config, number: 7}
+  - {name: record, number: 8}
+  - {name: directory, number: 9}
+  - {name: bridge, number: 10}
+  - {name: discovery, number: 11}
+  - {name: listeners, number: 12}
+  - {name: socket, number: 13}
+  - {name: dns, number: 14}
+  - {name: tls, number: 15}
+  - {name: push, number: 16}
+  - {name: mail, number: 17}
+  - {name: calendar, number: 18}
+  - {name: connections, number: 19}
+  - {name: harness, number: 20}
+  - {name: session, number: 21}
+  - {name: safety, number: 22}
+  - {name: gateway, number: 23}
+  - {name: infer, number: 24}
+  - {name: models, number: 25}
+  - {name: websearch, number: 26}
+  - {name: fetch, number: 27}
+  - {name: attest, number: 28}
+  - {name: git, number: 29}
+  - {name: agents, number: 30}
+  - {name: programs, number: 31}
+  - {name: enclave, number: 32}
+  - {name: ssh, number: 33}
+  - {name: storage, number: 34}
+  - {name: cloud, number: 35}
+  - {name: compute, number: 36}
+  - {name: vpn, number: 37}
+
+fields:
+  - {name: count, number: 1, type: count}
+  - {name: release, number: 2, type: version}
+  - {name: uptime, number: 4, type: duration}
+  - {name: entry, number: 10, type: token, object: entry}
+  - {name: run, number: 11, type: token, object: run}
+  - {name: agent, number: 12, type: token, object: agent}
+  - {name: request, number: 13, type: token, object: request}
+  - {name: sidecar, number: 26, type: token, object: sidecar}

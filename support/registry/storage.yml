@@ -1,0 +1,7 @@
+# storage owns identifiers 34000–34999. Bump version when adding definitions.
+version: 2
+
+codes:
+  - {code: full_recovery_scan, number: 34000, severity: info, fields: []}
+  - {code: open_failed, number: 34001, severity: failed, fields: []}
+  - {code: directory_sync_failed, number: 34002, severity: failed, fields: []}

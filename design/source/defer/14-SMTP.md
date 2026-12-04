@@ -1,3 +1,13 @@
+### smtp-hash-proofs: Mail proofs built on hashes
+Stage: Later
+- **Deferred:** Replacing the BN254 proofs of TLS delivery (§14.5) with proofs whose soundness rests on hashes alone (§14.15's risk rows; §14.16; owner decision 821's answer 8).
+- **Why:** The owner kept the BN254 proofs for version 0: only abuse control rests on them, and hash-based proofs are far larger and slower, with months of new work before anyone could send mail.
+- **Launch instead:** The proofs as designed (D-SMTP-16, D-SMTP-22). The security page says that they may be forged if 256-bit curves are weak, and that mail's contents stay hidden either way.
+- **Lost:** If the curve is weak, someone could forge a proof and hide where spam comes from, until §14.8's report joins and halts stop the sender.
+- **Dark in code:** Nothing is built. `SmtpProver` (sidecar/smtp_proof.go) is the one seam a new prover replaces.
+- **Held:** Nothing: no task or track waits on it.
+- **To bring back:** A hash-based proof system whose prover meets D-SMTP-16's times on its hardware, a soundness review under the gate owner decision 35 set, and a second implementation behind `SmtpProver`.
+
 ### smtp-designated-verifier-prover: A designated-verifier prover
 Stage: Later
 - **Deferred:** A designated-verifier (VOLE) prover for the proofs of TLS delivery, so that phones can prove and DATA mode carries megabytes a message (§14.15's risk rows; §14.16; §23.4).

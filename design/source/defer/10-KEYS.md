@@ -8,15 +8,15 @@ Stage: Later
 - **Held:** The MLS interop freeze (KEYS-M2-11's 0x0010), fuzzing of the `mls_*` decoders, and the MLS legs of FS-15, FS-20, FS-24, FS-97 and FS-104 leave the gates; QD-641's MLS engine rewrite is dropped; the core lane's gkm-guard-right-set is re-briefed to the routes wraps-only keeps. One fold of owner decision 610 waits for the review phase: §22.8's FS-15, FS-20, FS-24 and FS-104 rows, §22.10's table, §23.6's M2 row, §23.8's freezes and D-KEYS-10 still put the MLS legs and the 0x0010 interop at M2's exit, because the fault catalog is held to §22.8's text and KEYS reworks the four rows onto deliveries in the review phase; until then M2's gate runs the rows' drafted schedules, its sweep saying in an open item that their MLS legs count toward nothing (owner decision 627; ledger id QD-1086).
 - **To bring back:** An owner decision that reverses owner decision 610. Then: freeze the MLS wire and suite 0x0010 on §22.10's interop artifact; return KF1-KF7's MLS steps, §7.9's leaves rule and DESIGN-DETAILS.md section 6's MLS rules; restore the interop, fuzzing and FS legs to their gates; and move existing groups onto MLS by a GroupForm under the ladder, which the generations carry unchanged.
 
-### keys-suite-0x0020-hybrid-signatures: Suite 0x0020 with hybrid authority signatures
-Stage: Later
-- **Deferred:** Moving groups to ciphersuite 0x0020 by migration, with hybrid Ed25519 and ML-DSA-65 authority signatures (§10.16; owner decision 358's not-taken option (3)).
-- **Why:** v0 freezes draft suite 0x0010. Owner decision 358 declined ML-DSA signatures on ReaderKeys from v0: they close one forgery route only, add ML-DSA keys to admissions and about 3.3 KB to each ReaderKey, and pull this Later work forward.
-- **Launch instead:** Suite 0x0010, post-quantum against passive adversaries only, with Ed25519 authority signatures (§10.4, §10.5).
-- **Lost:** A future forgery of an Ed25519 signature, by a forged admission or ReaderKey, would be retroactive. §2.18's risk row states it and the security page discloses it.
-- **Dark in code:** Nothing is built.
+### keys-suite-0x0020-hybrid-signatures: An MLS suite whose signatures are ML-DSA
+Stage: Later, with MLS
+- **Deferred:** The ciphersuite MLS takes when it returns: one whose credentials and messages are signed by ML-DSA, such as 0x0020 or its successor (§10.4, §10.16).
+- **Why:** MLS is dark (owner decision 610), so its suite, 0x0010 with Ed25519, signs nothing in version 0. Every statement outside MLS is double-signed, Ed25519 and ML-DSA-65 (owner decision 821), which brought back this entry's hybrid authority signatures.
+- **Launch instead:** Wraps alone, their admissions, ReaderKeys and GenRotates double-signed (§10.5, §6.9).
+- **Lost:** Nothing while MLS is dark.
+- **Dark in code:** The drafted MLS code names 0x0010.
 - **Held:** Nothing: no task or track waits on it.
-- **To bring back:** A design for the migration: the new suite's objects beside the old, ML-DSA keys in admissions, and how a group moves without a gap in its ladder.
+- **To bring back:** With `keys-mls`: the suite's number as IANA assigns it, its vectors, and a credential that holds the identity key of §6.9.
 
 ### keys-safe-export-secret: SafeExportSecret
 Stage: Later

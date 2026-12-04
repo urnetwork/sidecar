@@ -275,12 +275,11 @@ func (self *QuotaReadPace) ChunkByteCount() int {
 
 // The refusal the list holds for a spent network, nil while it is not spent. A storage limit is not this.
 func (self *QuotaGate) spentRefusal(networkId connect.Id) *sidecar.QuotaRefusal {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.overLimit == nil {
+	overLimit := self.overLimitSnapshot()
+	if overLimit == nil {
 		return nil
 	}
-	if refusal, ok := self.overLimit.SpentNetworkIdRefusals[networkId]; ok && refusal != nil {
+	if refusal := overLimit.SpentNetworkIdRefusals[networkId]; refusal != nil {
 		copied := *refusal
 		return &copied
 	}
@@ -292,7 +291,7 @@ func (self *QuotaGate) Spent(networkId connect.Id) bool {
 	return self.spentRefusal(networkId) != nil
 }
 
-// A read by callerNetworkId, the token's network, of a repo of repoNetworkId. No I/O. A caller that is not spent
+// A read by callerNetworkId, the token's network, of a repo of repoNetworkId. A caller that is not spent
 // reads anything it is authorized for: nil and nil, with no bucket made. A spent caller reads its own network's
 // repos through the pace returned, and no other network's: the refusal, with upgrade set. See the file header.
 func (self *QuotaGate) CheckRead(callerNetworkId connect.Id, repoNetworkId connect.Id) (*QuotaReadPace, *sidecar.QuotaRefusal) {

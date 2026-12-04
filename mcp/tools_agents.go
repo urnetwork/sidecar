@@ -80,7 +80,7 @@ func init() {
 	})
 }
 
-// Whether §16.5's design table names every agent_* tool (CSURF-M11-02's compute rows).
+// Whether §16.5's design table names every shared agent_* tool. Work reports use the native Harness's run binding.
 func mcpAgentsToolsDesigned() bool {
 	for _, spec := range sidecar.AgentToolSpecs() {
 		if _, found := mcpAgentsDesignRow(spec.Name); !found {

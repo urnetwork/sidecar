@@ -27,7 +27,6 @@ package sidecar
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,55 +157,23 @@ const (
 	sessionRenderDisplay
 )
 
-// A part's reference as its RFC 8785 text: what request_sha256 holds in place of its bytes.
-func sessionPartRefText(part *protocol.SessionPart) ([]byte, error) {
-	encoded, err := json.Marshal(SessionPartRefOf(part))
-	if err != nil {
-		return nil, err
-	}
-	return CanonicalJson(encoded)
-}
-
-// The marker a person reads where a part this device does not hold stood (§24.10's after row): pruned for a part kept
-// whole and gone since, omitted for one kept by hash and size from the start.
-func SessionPartMarker(part *protocol.SessionPart) string {
-	digest := hex.EncodeToString(part.GetSha256())
-	if len(digest) > 8 {
-		digest = digest[:8]
-	}
-	if part.GetOmitted() {
-		return fmt.Sprintf("[omitted: %d, sha256 %s]", part.GetSize(), digest)
-	}
-	return fmt.Sprintf("[pruned: %d, sha256 %s]", part.GetSize(), digest)
-}
-
 // A node's item with each part put back in form.
 func sessionRenderItemOf(node *SessionRenderNode, form sessionRenderForm) (*SessionRenderItem, error) {
-	partBytes := map[string][]byte{}
-	for _, part := range node.Parts {
-		pointer := part.GetPointer()
-		held, ok := node.PartBytes[pointer]
-		switch form {
-		case sessionRenderHash:
-			text, err := sessionPartRefText(part)
-			if err != nil {
-				return nil, err
-			}
-			partBytes[pointer] = text
-		case sessionRenderSend:
-			if !ok {
+	restoreForm := sessionPartRestoreHeld
+	switch form {
+	case sessionRenderSend:
+		for _, part := range node.Parts {
+			pointer := part.GetPointer()
+			if _, held := node.PartBytes[pointer]; !held {
 				return nil, fmt.Errorf("%w: a part at %s this device does not hold", ErrSessionRenderRefused, pointer)
 			}
-			partBytes[pointer] = held
-		case sessionRenderDisplay:
-			if ok {
-				partBytes[pointer] = held
-			} else {
-				partBytes[pointer] = []byte(SessionPartMarker(part))
-			}
 		}
+	case sessionRenderDisplay:
+		restoreForm = sessionPartRestoreDisplay
+	case sessionRenderHash:
+		restoreForm = sessionPartRestoreHash
 	}
-	item, err := SessionItemRestore(node.Item, node.Parts, partBytes)
+	item, err := sessionItemRestore(node.Item, node.Parts, node.PartBytes, restoreForm)
 	if err != nil {
 		return nil, err
 	}
