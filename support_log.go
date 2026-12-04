@@ -333,9 +333,8 @@ type SupportLog struct {
 	log       Logger
 	key       []byte
 	registry  *supportLogRegistryTable
-	// The protected page keeps only field-free member-page events. Its store attaches under fileLock at Start.
-	memberPage      bool
-	memberPageStore SidecarStore
+	// The protected page keeps only field-free member-page events.
+	memberPage bool
 	// one wake for the writer, when the held events pass half their bound
 	flushSignal chan struct{}
 	runDone     chan struct{}
@@ -351,6 +350,9 @@ type SupportLog struct {
 	// deferred one until Start; and whether its key was drawn and is not on disk yet
 	started    bool
 	keyUnsaved bool
+	// The page's attached keychain, and when the writer may retry an attachment. Both are guarded by fileLock.
+	memberPageKeychain    *keychain
+	memberPageAttachAfter time.Time
 
 	stateLock sync.Mutex
 	// guarded by stateLock
@@ -359,6 +361,8 @@ type SupportLog struct {
 	refusedCount     int64
 	writeFailedCount int64
 	closed           bool
+	// The exact keychain permitted by the verified page channel, guarded by stateLock.
+	memberPageAttachKeychain *keychain
 }
 
 // One segment file of the ring.
@@ -444,11 +448,6 @@ func newSupportLog(args *SupportLogArgs) *SupportLog {
 // again under fileLock, so a Start that Close overtook does no file work, and one whose file work began first holds
 // fileLock through it, which the writer's last flush waits for: what the ring held is on disk when Close returns.
 func (self *SupportLog) Start() error {
-	return self.start(nil)
-}
-
-// Attaches the sealed page store or starts the native directory while excluding Close's last flush.
-func (self *SupportLog) start(memberPageStore SidecarStore) error {
 	if self == nil {
 		return nil
 	}
@@ -475,21 +474,14 @@ func (self *SupportLog) start(memberPageStore SidecarStore) error {
 		// with fileLock held, which stalls the writer, a bundle and Close's last step but never Event: a Close begun
 		// from here waits for this Start's file work
 		testHookBarrier("support_log.start.after", self.directory)
-		if self.memberPage {
-			if memberPageStore == nil {
-				return 0, 0, ErrSidecarStoreLocked
+		if err := os.MkdirAll(self.directory, 0o700); err != nil {
+			return 0, 0, fmt.Errorf("support log: %w", err)
+		}
+		if self.keyUnsaved {
+			if err := self.saveKey(self.key); err != nil {
+				return 0, 0, err
 			}
-			self.memberPageStore = memberPageStore
-		} else {
-			if err := os.MkdirAll(self.directory, 0o700); err != nil {
-				return 0, 0, fmt.Errorf("support log: %w", err)
-			}
-			if self.keyUnsaved {
-				if err := self.saveKey(self.key); err != nil {
-					return 0, 0, err
-				}
-				self.keyUnsaved = false
-			}
+			self.keyUnsaved = false
 		}
 		segments, err := self.readSegments()
 		if err != nil {
@@ -549,9 +541,6 @@ func (self *SupportLog) saveKey(key []byte) error {
 
 // The directory's segments, oldest first. A file of another name is left alone.
 func (self *SupportLog) readSegments() ([]*supportLogSegment, error) {
-	if self.memberPage {
-		return self.readMemberPageSegments()
-	}
 	entries, err := os.ReadDir(self.directory)
 	if err != nil {
 		return nil, fmt.Errorf("support log: %w", err)
@@ -713,7 +702,7 @@ func (self *SupportLog) run() {
 	for {
 		select {
 		case <-self.ctx.Done():
-			self.flush()
+			self.flushEvents(true)
 			return
 		case <-self.flushSignal:
 		case <-self.clock.After(self.settings.FlushInterval):
@@ -725,8 +714,16 @@ func (self *SupportLog) run() {
 // Writes the held events to the ring, with the counts of what was dropped, refused or not written since the last
 // flush, and prunes.
 func (self *SupportLog) flush() {
+	self.flushEvents(false)
+}
+
+// The writer tries the protected page's authorized attachment before draining its queue. Close makes one last attempt.
+func (self *SupportLog) flushEvents(closing bool) {
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
+	if self.memberPage && !self.started {
+		self.attachMemberPageWithFileLock(closing)
+	}
 	self.flushWithFileLock()
 }
 
@@ -761,6 +758,9 @@ func (self *SupportLog) flushWithFileLock() {
 		pending = append(pending, record...)
 	}
 	if len(pending) == 0 {
+		if self.memberPage {
+			self.pruneWithFileLock(now)
+		}
 		return
 	}
 	if err := self.appendWithFileLock(now, pending); err != nil {
@@ -856,17 +856,24 @@ func (self *SupportLog) byteCountWithFileLock() int64 {
 	return byteCount
 }
 
-// Removes the oldest segments while the ring passes RingMaxByteCount, keeping the newest, and every segment whose
-// successor began past RingMaxAge, whose events are all older. Each removal is recorded as segment_pruned.
+// Prunes old and oversized segments. The native ring keeps its newest segment. A protected page can also remove
+// a singleton once its whole possible span has expired or its sealed size exceeds the byte limit.
 func (self *SupportLog) pruneWithFileLock(now int64) {
 	ageCount, sizeCount := 0, 0
-	for 1 < len(self.segments) && now-self.segments[1].start >= int64(self.settings.RingMaxAge/time.Second) {
+	maxAgeSeconds := int64(self.settings.RingMaxAge / time.Second)
+	for len(self.segments) != 0 {
+		oldSuccessor := 1 < len(self.segments) && now-self.segments[1].start >= maxAgeSeconds
+		oldPageSegment := self.memberPage && now-self.segments[0].start >= maxAgeSeconds+int64(self.settings.SegmentMaxAge/time.Second)
+		if !oldSuccessor && !oldPageSegment {
+			break
+		}
 		if !self.removeOldestWithFileLock() {
 			break
 		}
 		ageCount += 1
 	}
-	for 1 < len(self.segments) && self.settings.RingMaxByteCount < self.byteCountWithFileLock() {
+	for len(self.segments) != 0 && (self.memberPage || 1 < len(self.segments)) &&
+		self.settings.RingMaxByteCount < self.byteCountWithFileLock() {
 		if !self.removeOldestWithFileLock() {
 			break
 		}
@@ -898,7 +905,7 @@ func (self *SupportLog) pruneWithFileLock(now int64) {
 func (self *SupportLog) removeOldestWithFileLock() bool {
 	oldest := self.segments[0]
 	if self.memberPage {
-		if err := self.memberPageStore.Remove(oldest.name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		if err := self.removeMemberPageSegment(oldest.name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 			return false
 		}
 		self.segments = self.segments[1:]
