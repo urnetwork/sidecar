@@ -29,7 +29,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, and for CO-53 to CO-55 2026-12-03, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 and CO-57 2026-12-04, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -88,6 +88,8 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-53 | Answers 7 and 9 of DESIGN.md's [owner decision 821](DESIGN.md#od-821), on the NSA's advisory of 2026-12-01: Intel's TDX proof, "Verified, risk stated": "They keep the verified label, and its text adds that Intel's signature might be forged. Version 0 still waits for a verified model provider, as you decided."; URnetwork's wallets, "Same limits, plus a stop (Recommended)": "Keep the two-day limits and add one switch that stops all chain payments at once. If it's used, paid models, enclaves and search pause, and customers' balances stay safe with us in dollars." (2026-12-03) | §2.6, §2.8, §10, §17, §21; Appendix I |
 | CO-54 | "Can our harness support connecting chatgpt, claude, grok, and antigravity subscription plans?" […] "Ideally the subscription/auth details would be shared with all devices on the network to make it easy to log in once and use everywhere" […] "i want to include chatgpt and grok login in our version 1."; then, asked its owner questions one at a time: Q-PLAN-1 "Your own devices (Recommended)"; Q-PLAN-2 "In the first release (Recommended)"; Q-PLAN-3 "turn on both, ignore approval at the moment"; Q-PLAN-4 "Yes, and say so (Recommended)"; Q-PLAN-5 "Stop and ask (Recommended)"; Q-PLAN-6 "In the browser, encrypted"; Q-PLAN-7 "Straight (Recommended)"; Q-PLAN-8 "If you picked that model (Recommended)"; Q-PLAN-9 "Yes, if you turn it on" (2026-12-03) | §30; the questions named; §1, §2, §3, §5.4, §6.3, §6.4, §8, §15, §16, §18, §19, §25; Appendices A to I |
 | CO-55 | "I want the person to be able to choose the egress for their model calls. The user can choose "this device" or any other egress available to them." (2026-12-03) | §30.8; §6.6, §15, §16.4, §18; Appendices A, C, D, F |
+| CO-56 | "Are there any good ideas from this paper that we can use to improve our harness design? `https://arxiv.org/pdf/2612.02442`" […] "go ahead", the second on the five ideas this design drew from that paper (Freehand, arXiv 2612.02442: two modes by model strength, a meter after every turn, command time limits the model sets, context the model trims with the record kept whole, and a shorter prompt with fewer tools up front) and on asking its questions one at a time (2026-12-04) | §7.4, §7.5; §6.3, §20.6 |
+| CO-57 | Asked CO-56's questions one at a time: Q-HARN-26 "Guided and lean (Recommended)"; Q-HARN-27 "Measured, in the catalog (Recommended)"; Q-HARN-28 "Every model (Recommended)"; Q-HARN-29 "Model sets it, 2 min default (Recommended)"; Q-HARN-30 "Lean mode, kept in the record (Recommended)"; Q-HARN-31 "Short prompt, tools on demand (Recommended)"; Q-HARN-32 "Budget caps lean runs (Recommended)"; Q-HARN-33 "Guided mode only (Recommended)" (2026-12-04) | the questions named; §7.4, §7.5, §20.6; DESIGN-UI.md Q-UI-101 |
 
 CO-14 sets how questions are handled here. Every Q- item below carries an **Answer**: the design's recommendation, which stands as the design unless the owner overrides it. None is left open. A Q- item whose answer turns on something only the owner can settle, such as a price or a commercial risk, says so and gives the answer the design builds on.
 
@@ -1426,7 +1428,7 @@ harness ids   harness/<binary>/<model>, outside the model namespace too: a model
               read from the person's vault alone, never from the broker or the policy, so no server sees one
 fields        name, kind (local|tee|direct|plan|search), label (A1|A2|AP|none, §4.3, or local: on this device, which
               every floor, provider list and tee_only admits, since nothing leaves it, CO-9), efforts, context
-              window, max output, tools (yes/no) and a tool budget (§7.4), structured output, modalities (text, image), license, and
+              window, max output, tools (yes/no) and a tool budget (§7.4), the Harness mode, guided or lean, which the harness bench sets (§7.4), structured output, modalities (text, image), license, and
               local:  file, size, SHA-256, minimum RAM, accelerators, measured decode tokens/s on reference devices;
                       the file a GPU loads, which ur.io's pages load too (§6.5); each file's chunk index's SHA-256 (CO-49)
               remote: the provider and its own id for the model, and the network's three prices per million
@@ -1894,6 +1896,7 @@ This section designs the Harness: the agent harness embedded in sidecar that tak
 | R-HARN-12 | Every agent belongs to the program that created it, a prompt or an imported program, and the Harness lists, exports, imports, shares and schedules programs (§29) | CO-50, CO-51 |
 | R-HARN-13 | On Community a Harness's runs and record entries live in the network's current store, and a run goes on while the store's holder is away, its writes queued and its reads from the device's cache | [owner decision 816](DESIGN.md#od-816) |
 | R-HARN-14 | An external harness's session that runs `ur mcp` offers its models to the person's own devices while it is open, and runs the tasks they send it inside that session, with its own loop and tools, returning progress, permission prompts and the result, and taking steer, follow-up and stop | CO-52 |
+| R-HARN-15 | Each model runs in a guided or a lean mode, set by measuring it; every model sees a meter after each turn and sets its own command time limits; in lean mode a model trims its own context, and the record stays whole | CO-56, CO-57 |
 
 ### 7.3 PiG, and what is taken from it
 
@@ -1942,11 +1945,46 @@ type HarnessAgent interface {
 | Turn | stream one assistant response; run its tool calls; poll steering; when no calls remain, poll follow-ups |
 | Tools | parallel by default; a tool marked sequential makes its batch sequential; `tool_execution_start` in call order, ends as tools settle; file writes ordered by a mutation queue |
 | Length stop | a response cut by length fails every tool call it carries, since their arguments may be truncated |
-| Compaction | when context > window - r, r being 16,384 tokens or a quarter of the window, whichever is less, or a provider refuses a request as too large; keeps the last 20,000 tokens or a quarter of the window, whichever is less, so a 32k-token phone model compacts at 24,576 and keeps 8,192; never splits a call from its result |
-| Tool budget | (ours) a request's tool schemas and the skill take at most a quarter of the model's window (§6.3): an agent whose spec names no tools gets the profile's set where it fits, and otherwise the small set: `read`, `write`, `edit`, `ls`, `grep`, `git`, `evs_read`, `evs_list`, `web_search`, `web_fetch`, `agent_register`, `agent_summary`, `agent_send` and `agent_inbox`; a spec or `agent_launch` that names more than the budget holds is refused |
+| Compaction | when context > window - r, r being 16,384 tokens or a quarter of the window, whichever is less, or a provider refuses a request as too large; keeps the last 20,000 tokens or a quarter of the window, whichever is less, so a 32k-token phone model compacts at 24,576 and keeps 8,192; never splits a call from its result; in lean mode the agent also trims its own context with `context_edit`, and this threshold stays as the backstop (Modes, below) |
+| Tool budget | (ours) a request's tool schemas and the skill take at most a quarter of the model's window (§6.3): an agent whose spec names no tools gets the profile's set where it fits, and otherwise the small set: `read`, `write`, `edit`, `ls`, `grep`, `git`, `evs_read`, `evs_list`, `web_search`, `web_fetch`, `agent_register`, `agent_summary`, `agent_send` and `agent_inbox`; a spec or `agent_launch` that names more than the budget holds is refused; in lean mode, the small set up front and `tools_load` for the rest (Modes, below) |
 | Retry | 3 tries, 2 s base, only on retryable errors (capacity, transport); never to another model (R-INFER-3) |
-| Max turns | 100 per prompt (Pi: unlimited), settable per agent; the cap ends the run with a `max_turns` stop |
+| Max turns | in guided mode, 100 per prompt (Pi: unlimited), settable per agent; in lean mode, the run's budget, with 1,000 turns per prompt as a backstop against loops (Q-HARN-32); the cap ends the run with a `max_turns` stop |
 | Model failure | an error names the model and code; the Harness offers "retry", "another model" and "local" as an `ui_request` (7.6), and the person picks; for `insufficient_quota` (§6.6) it also offers "add credit" where the balance ran out, to a person who may buy (§9.10: the apps' purchase sheet, `ur compute buy`), else naming who may, and "raise the budget" where the agent's budget ran out, which files `compute_budget_raise` (kind 21, §16.3) for the person to approve; for its reason `held` it offers nothing, and retries at the time the broker gives, at most 3 times, before it reports the error |
+
+**Modes** (CO-56, CO-57). The Harness runs each model in one of two modes. The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with a guided harness (its pp. 6, 9-10). Approvals, taint, budgets, profiles and the record are the same in both modes: they limit what an agent may do, not how it does the task.
+
+| | Guided | Lean |
+|---|---|---|
+| Which models | every model until the harness bench has measured it, and every model it finds better guided | models the harness bench finds as good or better lean (Q-HARN-27) |
+| Prompt | Pi's system message with its tool rules, then the sidecar skill | the short description below, then the sidecar skill's core (§20.9) |
+| Tools up front | the profile's set within the tool budget, or the small set | the small set, `bash` in an enclave, `context_edit` and `tools_load`; any other tool of the profile loads when the model asks (Q-HARN-31) |
+| Context | compaction at the threshold | the agent trims its own with `context_edit`; compaction at the threshold stays as the backstop (Q-HARN-30) |
+| Turn cap | 100 per prompt | the run's budget, with 1,000 turns per prompt as a backstop (Q-HARN-32) |
+| Reminders | summary reminders (§20.6) and plan reminders (DESIGN-UI.md Q-UI-101) | none; the Harness writes a due summary itself (Q-HARN-33) |
+| The meter, `bash`'s `timeout_s`, approvals, taint and budgets | the same | the same |
+
+The lean prompt, which the sidecar skill's core follows:
+
+```text
+You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
+call and adds their results. Nothing else is decided for you. How you approach the task and how you use
+your context are yours to manage. Tools that aren't listed load with tools_load. context_edit drops or
+shortens earlier tool results and summarizes finished work; the full record is kept either way. After
+each turn the Harness adds one line: the turn, the context in use, tokens and cost so far, the budget
+left, and the time elapsed. Some actions ask the person first. When the task is done, reply without
+calling a tool, and say what you produced and where.
+```
+
+**The meter** (Q-HARN-28). In both modes, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request:
+
+```text
+[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M) out 41K | $1.84 | budget left $8.16 (run) | 23 min
+```
+
+- `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which. A local model's line reads `local, no charge`, and a plan's model `on your plan` (§30).
+- The line is the Harness's own text, trusted, about 30 tokens. It never says what to do. The record keeps it with the result it ends (§24.4), and the person sees the same numbers through §7.6's `usage`.
+
+**The harness bench** (Q-HARN-27). A fixed set of about 50 tasks of the Harness's own kinds of work, run in an enclave with test accounts and fakes: code changes with their tests, research with `web_search` and `web_fetch`, mail and calendars against fakes, and work split among sub-agents. Each new model runs every task in both modes, 3 rounds each. It runs lean when its mean lean score is within 1 point of its guided score or above it and its lean cost is lower; otherwise it runs guided. The result is the model's mode in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either mode. A model it hasn't measured runs guided. Its results are kept with §18's conformance runs, and its spend is URnetwork's.
 
 ### 7.5 Tools
 
@@ -1969,7 +2007,9 @@ type HarnessToolResult struct {
 | Tool | Local | Enclave | Tier | What it does |
 |---|---|---|---|---|
 | `read`, `write`, `edit`, `ls`, `grep`, `find` | in the workspace only | in the agents' container's file system, which the Harness, outside it, opens beneath the container's root (`openat2` with `RESOLVE_IN_ROOT`), so a link an agent planted resolves inside it (§11.10) | R; W; in the enclave profile every result untrusted (7.8) | Pi's file tools, same names and arguments, since models are trained on them; local paths resolve inside the workspace root and refuse `..`, symlinks out, absolute host paths and any `.git` component, in every spelling git itself refuses (case, Unicode folding, NTFS's `git~1`), so only `git` writes a worktree's git directory (§13.7) |
-| `bash` | **no** | yes, as root in the agents' container (§11.10) | W | runs a command with a timeout (10 min) and output caps (256 KiB a stream) |
+| `bash` | **no** | yes, as root in the agents' container (§11.10) | W | runs a command for up to `timeout_s` seconds, which the model sets from 1 to 86,400, 120 by default (Q-HARN-29); a command still running at its limit is stopped and its output so far returned, marked `timed_out`; the run's budget and the enclave's own limits still apply; output caps 256 KiB a stream |
+| `context_edit(op, ids?, summary?)` | lean mode | lean mode | W | trims the agent's own context (Q-HARN-30): `drop` replaces earlier tool results with a one-line stub naming the tool and the size, `shorten` keeps a result's first and last lines, and `summarize` replaces finished turns with the agent's own summary; never the system prompt, the skill, the person's messages or an approval's outcome, and never a call without its result; each edit is a new branch of the session record, which keeps what it replaced (§24.4); the run's taint and `private` mark stay whatever it drops |
+| `tools_load(names)` | lean mode | lean mode | R | adds tools of the agent's profile that lean mode didn't describe up front, from the next turn, each with its own tier, approvals and taint (Q-HARN-31); the record keeps the tool list's change as a patch message (§24.4) |
 | `git` | yes (§13) | the system git and `ur git`, run in the agents' container, their pushes and fetches carried to the local tier over the tool call's own pipe (§11.10) | W; never under an inbox (§20.4); a fetch that takes a push of untrusted provenance taints the run before the worktree is written (7.8, §13.6) | one argv-style tool |
 | `evs_*`, `search`, `record_query`, `record_append` | yes | yes, over what the sponsor's devices read (CO-43); a read of the mailbox, a vault file or a marked node gives the run the `private` mark (7.8) | DESIGN §16.5's tiers | as the MCP tools of the same names, in process, but `evs_read` reads a file only up to 256 KiB, the most a Harness result holds, refusing a larger one by its sealed size, unread, with "narrow the call" ([owner decision 815](DESIGN.md#od-815)); `record_query` lets an agent review other agents' runs within its reach (CO-19) |
 | `agent_*` (§20.10) | yes | yes | R; W; O (kind 24) for a tainted run's sends (7.8) | the sidecar skill's tools |
@@ -2357,6 +2397,10 @@ The two clauses that bear on runs, Anthropic's on access "through automated or n
 | A run in a new background session (ACP, headless mode or the harness's SDK) | full control of the model, the effort, events and permissions; no idle wait | not the open session the owner chose (Q-HARN-16); a second session on the person's plan | rejected |
 | Undocumented paths into an idle session (Claude Code's inbox socket, Copilot CLI's `--ui-server`, Grok Build's leader socket, Antigravity's language-server RPCs) | wake an idle session where documented paths cannot | formats no vendor promises; the owner refused them (Q-HARN-21) | rejected |
 | MCP sampling, the asking harness keeping its loop | one protocol for every harness | deprecated in MCP 2026-07-28; of these harnesses only Copilot CLI supports it; the owner chose whole runs (Q-HARN-14) | rejected |
+| Freehand's single `bash` tool for every agent | the paper's best results; one tool to build | the local profile has no shell by the owner's rule (R-HARN-4, CO-6), approvals and taint live in the typed tools, and the paper runs its shell only in isolated containers | rejected; lean mode keeps the typed tools and loads the rare ones on request |
+| The model edits its own transcript file, as Freehand's does | the model shapes its context freely | the record would lose what the model read and when (I-7, I-8) | rejected; `context_edit` branches the record and keeps it whole |
+| Lean mode for every model | one mode | weaker models scored 5 to 7 points lower without guidance (Freehand p. 10) | rejected (Q-HARN-26) |
+| The person picks each model's mode | flexible | few people can judge it | rejected (Q-HARN-27) |
 
 ### 7.14 Decisions proposed
 
@@ -2414,6 +2458,14 @@ The two clauses that bear on runs, Anthropic's on access "through automated or n
 
 **D-HARN-27 (proposed).** A run is paid by the harness's plan: no compute charge, reserve, budget or Gamma, and URnetwork charges nothing. A limit that ends a run comes back in its result. Every harness ships, its disclosure saying that a run uses the person's own plan, whose terms apply and are the person's to follow. *Why:* CO-52's "Ship it, disclose it" (Q-HARN-17), and its answer on timing, "It's free to URnetwork (your plan pays)" (Q-CPHASE-6).
 
+**D-HARN-28 (proposed).** Two modes, guided and lean. Lean mode gives a short prompt that describes the loop, the small tool set up front with the rest through `tools_load`, `context_edit` with compaction as the backstop, the run's budget as the turn limit with 1,000 turns as a backstop, and no reminders; guided mode keeps today's rules. Approvals, taint, budgets, profiles and the record are the same in both (7.4). *Why:* CO-56, CO-57 (Q-HARN-26, Q-HARN-30 to Q-HARN-33); Freehand, arXiv 2612.02442, pp. 9-10.
+
+**D-HARN-29 (proposed).** A model's mode is measured by the harness bench, both modes over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; a model it hasn't measured runs guided, and the bench runs again at each model release and at each Harness release that changes a mode (7.4, §6.3). *Why:* Q-HARN-27; where the line falls moves with each model.
+
+**D-HARN-30 (proposed).** Every model sees the meter after each turn: the turn, the context in use of its window, tokens and cost so far, the budget left and the time elapsed, in one trusted line that never says what to do (7.4). *Why:* Q-HARN-28.
+
+**D-HARN-31 (proposed).** `bash` takes `timeout_s`, from 1 to 86,400 seconds, 120 by default (7.5). *Why:* Q-HARN-29; a fixed limit turns long waits into polling (Freehand p. 12).
+
 ### 7.15 Questions
 
 **Q-HARN-1.** Fork PiG or reimplement? *Options:* (a) vendor PiG; (b) reimplement on Pi's formats; (c) import `agent` + `ai`. *Answer:* (b), for 7.3's reasons. *Decider:* owner.
@@ -2466,6 +2518,22 @@ The two clauses that bear on runs, Anthropic's on access "through automated or n
 
 **Q-HARN-25.** Where are a session's offers kept? *Options:* (a) on its agent's card and status in the agents repo (§20.5, §20.6); (b) in the listeners repo, as a listed service (§26); (c) in the person's vault, one file a device; (d) nowhere: each device is asked live. *Answer:* (c). The agents repo is also read by the cloud agents a member sponsors, by EvsShare, and the listeners repo by every device of the network, so (a) and (b) would show models and session labels beyond the person's own devices. (d) leaves nothing to grey while a device sleeps, and needs a live path between devices that M11 does not otherwise build. The vault is owner-bound: only the member's consented devices read it, their agents' enclaves among them, and servers see its ciphertext's sizes and times. *Decider:* peer review.
 
+**Q-HARN-26.** Should the Harness have two modes, chosen by model strength? *Options:* (a) guided and lean: small and local models keep today's rules, and the strongest get a short prompt, fewer tools up front, time limits they set and context they trim; (b) lean for every model; (c) one guided mode, as before. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Guided and lean (Recommended)". In Freehand's tests guidance cost the strongest models about 5 points and about twice the money, while weaker models, Sonnet 5.5 among them, scored 5 to 7 points higher with it (pp. 6, 10). *Decider:* owner.
+
+**Q-HARN-27.** How is a model's mode chosen? *Options:* (a) measured by the harness bench and kept in the signed catalog, guided until measured; (b) a fixed rule, remote frontier models lean; (c) the person picks for each model. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Measured, in the catalog (Recommended)". Even Sonnet 5.5 did better guided in the paper, so no fixed rule draws the line, and few people could judge it. *Decider:* owner.
+
+**Q-HARN-28.** Which models see the meter? *Options:* (a) every model, budget left included; (b) lean mode only; (c) none, `compute_balance` on request. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Every model (Recommended)". The numbers already exist for §7.6's `usage` event, and the line costs about 30 tokens a turn. *Decider:* owner.
+
+**Q-HARN-29.** What limits a `bash` command's time? *Options:* (a) `timeout_s`, set by the model, 2 minutes by default and up to 24 hours; (b) the same with today's 10 minutes as the default; (c) a fixed 10 minutes. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Model sets it, 2 min default (Recommended)". In the paper a fixed 30-second limit turned one wait into 334 polling calls costing $70.77, against $2.28 for the harness whose model set its own (p. 12). `ssh_exec` already takes a timeout (§12). *Decider:* owner.
+
+**Q-HARN-30.** May models trim their own context? *Options:* (a) in lean mode, through `context_edit`, each edit a new branch of the record and compaction the backstop; (b) in both modes; (c) no, compaction only. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Lean mode, kept in the record (Recommended)". In the paper it kept accuracy and cut cost by 7 to 19% (p. 9); it wasn't tried on weaker models. *Decider:* owner.
+
+**Q-HARN-31.** What does lean mode change in the prompt and the tools? *Options:* (a) a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request, the typed tools kept; (b) also drop the file tools in an enclave for `bash`; (c) the same prompt and tools. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Short prompt, tools on demand (Recommended)". Adding a heavy prompt and tool set back cost 2.5 to 3.8 points and 53 to 68% more money in the paper (p. 9); it didn't test file tools on their own. *Decider:* owner.
+
+**Q-HARN-32.** What caps a run's turns? *Options:* (a) 100 per prompt in guided mode, and in lean mode the run's budget, with 1,000 turns as a backstop; (b) 100 everywhere; (c) 1,000 in both modes. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Budget caps lean runs (Recommended)". Single tasks in the paper ran to 104 and 114 turns (p. 11). *Decider:* owner.
+
+**Q-HARN-33.** Which models get plan and summary reminders? *Options:* (a) guided mode only, the Harness writing lean mode's summaries itself; (b) every model, as DESIGN-UI.md's Q-UI-101 decided on 2026-12-03; (c) no plan reminders at all. *Answer:* (a), decided by the owner 2026-12-04 (CO-57): "Guided mode only (Recommended)". In the paper's audit Claude Code adds 38 to 199 reminders a task, about doubling its turns (p. 10). *Decider:* owner.
+
 ### 7.16 Risks
 
 | Risk | Likelihood | Impact | Mitigation |
@@ -2483,10 +2551,15 @@ The two clauses that bear on runs, Anthropic's on access "through automated or n
 | A harness release changes or drops a preview path (Claude Code's channels, Codex's app-server) or a hook's meaning | high | runs stop reaching an idle session that way | §18's conformance run per pinned release turns the path off, the next rank or the end-of-turn fallback taking over; the offer names the path (7.12) |
 | A session that asks nothing, in a mode that skips its permission prompts, runs a task with nothing asked | medium | a run does on that device whatever the session allows | the offer shows the session's permission mode; the disclosure says the session's own permissions apply; a tainted run's request waits for the person's kind 24 |
 | A run sent to an idle session by the fallback waits for that session's next turn | high | the asker waits while the person is away from that device | the asker is told so; the preview paths where the person turns them on; the skill's watcher where the harness has one (7.12) |
+| The bench's tasks differ from people's work, so a model runs in its worse mode | medium | lower scores or higher cost with that model | the bench covers the Harness's kinds of work and runs again at each release; unmeasured models run guided; the record shows each run's mode |
+| A lean agent trims away something it needs | medium | it redoes work, at some cost | the record keeps everything; compaction is the backstop; the meter shows the cost |
+| A long `timeout_s` keeps an enclave busy | low | spend while it waits | the run's budget, the enclave's own limits, and the meter |
 
 ### 7.17 Phasing
 
 M11: the loop, local profile, events, sdk and CLI hosts, the record, the skill, taint between parent and child (7.9); the local profile's `git` comes with §13 in M13, its agents keeping work with `evs_*` until then. M11 also brings models in attached harnesses (7.12), as the owner decided (Q-CPHASE-6): the offers in the vault; harness entries in `ur models`, `models_list` and the sdk's `Catalog()`; the run tools and `ur run`, with their matching; §20.7's `run` messages; each harness's documented paths behind §18's conformance switches, with the end-of-turn fallback; the approvals relay; and the `harness:<binary>` disclosures. The apps' picker lists harness models when the picker lands. M13a: ur.io's Harness, the apps' local profile in the page Worker, with the browser's local models (§6.5), C4's carrier and the page Worker's connect client (Q-HARN-13). M14, and M11 already for enclaves in the person's own cloud, whose platform lands at M8 ([owner decision 817](DESIGN.md#od-817)): the enclave profile, RPC mode and attach, with attach's management mode, `harness_list`, `harness_continue` and the remote reach of 7.9's tools (7.10), the person's own devices as remote harnesses and the sdk's remote-harness view controller in every app (7.10, CO-48), and the Harness outside the agents' container (§11.10), with 7.8's hold on tainted versions, its `private` mark, and the enclave as its sponsor's device (§11.4). On Community each step builds on DESIGN's local stores, islands from M2 and the network store over `evs/store` from M5, both before M10's exit (§19.1): M11 records runs in the current store, working from the cache with writes queued while the holder is away (D-HARN-17); M13a gives ur.io's page Worker its browser island or the network store over C4; M14 has an enclave reach its store over `evs/store`, and the network's indexer enclave hold it on a persistent volume where a provider offers one (§11.10), and a device attach to a paired island's harness, on DESIGN's pairing from M5 (7.10; [owner decision 816](DESIGN.md#od-816)'s answer 19). §19.
+
+The modes (CO-56, CO-57) come with the loop in M11: the meter, both modes, `context_edit`, `tools_load` and the harness bench, every model running guided until the bench has measured it. `bash`'s `timeout_s` comes with the enclave profile.
 
 ## 8. The local gateway
 
@@ -5187,7 +5260,7 @@ Two writes, for two questions:
 | Content | `{"state": "working\|waiting\|idle\|blocked\|offline", "activity": "<= 200 chars", "task": "<= 120 chars", "updated": "…", "run_id": "…"}` | sections Completed, In progress, Blocked, Next; at most 8 KiB |
 | History | versionless (DESIGN §11.7): only the latest | versioned: each summary is a version |
 
-When a summary is due the Harness puts a reminder into the agent's next turn; an agent that has not written one after two reminders gets a mechanical one written for it (files touched, commands run, the last user request), marked `"source": "harness"`. A status older than 15 minutes whose sidecar holds no live client reads `offline`. An external harness's status comes from its hooks: `ur hook` writes the status line at SessionStart, PreToolUse and Stop (DESIGN §16.7), and the skill's text asks the agent to call `agent_summary`.
+When a summary is due the Harness puts a reminder into the agent's next turn; an agent that has not written one after two reminders gets a mechanical one written for it (files touched, commands run, the last user request), marked `"source": "harness"`. A model in lean mode (§7.4) gets no reminders: when its summary is due, the Harness writes the mechanical one at once (Q-HARN-33). A status older than 15 minutes whose sidecar holds no live client reads `offline`. An external harness's status comes from its hooks: `ur hook` writes the status line at SessionStart, PreToolUse and Stop (DESIGN §16.7), and the skill's text asks the agent to call `agent_summary`.
 
 A status or summary push carries the same sealed provenance as an inbox message (20.7), and its text is trusted on IC-12's terms: an untainted run on the member's untagged device or in their own enclave (CO-43). Text any other writer wrote, another member's agent or enclave, another tagged sidecar or a tainted run, reaches a model only as a stub, its identifier fields (name, host, model, state and its age, run, parent) between untrusted-data markers, labeled with their writer, which do not taint, each held to its grammar: a name's (20.5) for the name and parent, §6.3's for the model, the state's enum, an id's hex for the run, and for the host the client or enclave name the config gives the card's `sidecar_id`, never the card's own text; a field that fails shows as `(withheld)`, and one result carries at most 4 KiB of other writers' fields, further agents counted, not listed, with a cursor; `untrusted: include` returns the text, tainting the run first (DESIGN §16.11's rule). The person's views show it all, since they feed no model.
 
@@ -9142,7 +9215,7 @@ M12a, on track H with the gateway and the balance (§19.1): plan definitions and
 
 ## Appendix A. Decision register
 
-Every D- item, 271 in all, all proposed; each stands as the design unless the owner overrides it.
+Every D- item, 275 in all, all proposed; each stands as the design unless the owner overrides it.
 
 | Id | § | Decision |
 |---|---|---|
@@ -9212,6 +9285,10 @@ Every D- item, 271 in all, all proposed; each stands as the design unless the ow
 | D-HARN-25 | §7 | Where the harness can relay a session's permission prompt for a run, it comes to the device the run was sent from, answered only by the person, allow or deny for that one prompt; elsewhere, or with no answer in time, the run waits at the prompt on the session's device and the asker is told so; no run, agent or classifier answers one, and "always allow" is never relayed. |
 | D-HARN-26 | §7 | The harnesses are `claude`, `codex`, `grok` (the Grok Build TUI, the Agents Window and the legacy Cursor CLI), `agy` (Antigravity's CLI, App and IDE), `gemini` (Gemini CLI) and `copilot`, each named by its executable; `ur install` gains the last three. |
 | D-HARN-27 | §7 | A run is paid by the harness's plan, with no compute charge, reserve, budget or Gamma, URnetwork charging nothing; a limit that ends a run comes back in its result; every harness ships, its disclosure saying that a run uses the person's own plan, whose terms apply and are the person's to follow. |
+| D-HARN-28 | §7 | Two modes, guided and lean. Lean mode gives a short prompt that describes the loop, the small tool set up front with the rest through `tools_load`, `context_edit` with compaction as the backstop, the run's budget as the turn limit with 1,000 turns as a backstop, and no reminders; guided mode keeps today's rules. Approvals, taint, budgets, profiles and the record are the same in both (7.4). |
+| D-HARN-29 | §7 | A model's mode is measured by the harness bench, both modes over about 50 tasks, 3 rounds each, and kept in the signed policy or the release's manifest; a model it hasn't measured runs guided, and the bench runs again at each model release and at each Harness release that changes a mode (7.4, §6.3). |
+| D-HARN-30 | §7 | Every model sees the meter after each turn: the turn, the context in use of its window, tokens and cost so far, the budget left and the time elapsed, in one trusted line that never says what to do (7.4). |
+| D-HARN-31 | §7 | `bash` takes `timeout_s`, from 1 to 86,400 seconds, 120 by default (7.5). |
 | D-GW-1 | §8 | Three API fronts (Responses, Chat Completions, Messages) over one router; Gemini later. |
 | D-GW-2 | §8 | Stateless to its callers: no response is served from storage beyond D-GW-5's ten minutes, `store: true` and `previous_response_id` stay refused, and reasoning round-trips in a sealed blob the gateway alone opens; each call's request and response are recorded in the caller's run, sealed and deduplicated, and never read back to answer a call (§24.8). |
 | D-GW-3 | §8 | Per-harness grants, hour-long tokens minted by the harness's own credential command, budgets per grant under server-enforced defaults per device and agent; while a grant exists the daemon's unit holds the port, and a token goes only to a port whose listener proves it is the daemon (8.4). |
@@ -9428,7 +9505,7 @@ Every D- item, 271 in all, all proposed; each stands as the design unless the ow
 
 ## Appendix B. Question register
 
-Every Q- item, 240 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 248 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -9490,6 +9567,14 @@ Every Q- item, 240 in all, each answered (CO-14). An answer stands as the design
 | Q-HARN-23 | §7 | What may an offer list? | (b). Only what the session can run on the named model and effort, by switching or a subagent; anything else would run another model against the person's words. | peer review |
 | Q-HARN-24 | §7 | Which harnesses? | (b). `claude`, `codex` and `grok`, with `agy`, `gemini` and `copilot`: each runs stdio MCP servers and documents hooks; another joins when its vendor documents the same and §18's run covers it. | peer review |
 | Q-HARN-25 | §7 | Where are a session's offers kept? | (c). In the person's vault, one file a device: only the member's consented devices read it, where the agents repo is read by sponsored cloud agents and the listeners repo by every device of the network. | peer review |
+| Q-HARN-26 | §7 | Should the Harness have two modes, chosen by model strength? | (a), decided by the owner (CO-57): guided and lean: small and local models keep today's rules, and the strongest get a short prompt, fewer tools up front, time limits they set and context they trim. | owner |
+| Q-HARN-27 | §7 | How is a model's mode chosen? | (a), decided by the owner (CO-57): measured by the harness bench and kept in the signed catalog, guided until measured. | owner |
+| Q-HARN-28 | §7 | Which models see the meter? | (a), decided by the owner (CO-57): every model, budget left included. | owner |
+| Q-HARN-29 | §7 | What limits a `bash` command's time? | (a), decided by the owner (CO-57): `timeout_s`, set by the model, 2 minutes by default and up to 24 hours. | owner |
+| Q-HARN-30 | §7 | May models trim their own context? | (a), decided by the owner (CO-57): in lean mode, through `context_edit`, each edit a new branch of the record and compaction the backstop. | owner |
+| Q-HARN-31 | §7 | What does lean mode change in the prompt and the tools? | (a), decided by the owner (CO-57): a short prompt describing the loop, the sidecar skill's core, and rarely used tools loaded on request, the typed tools kept. | owner |
+| Q-HARN-32 | §7 | What caps a run's turns? | (a), decided by the owner (CO-57): 100 per prompt in guided mode, and in lean mode the run's budget, with 1,000 turns as a backstop. | owner |
+| Q-HARN-33 | §7 | Which models get plan and summary reminders? | (a), decided by the owner (CO-57): guided mode only, the Harness writing lean mode's summaries itself. | owner |
 | Q-GW-1 | §8 | CO-4 says "responses api"; is that the only API? | (b), as 8.3 shows: Claude Code speaks only Messages, and most open harnesses speak Chat Completions. | owner |
 | Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. | owner |
 | Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand. | owner |
@@ -10024,6 +10109,8 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-53 | Intel's proof keeps its label with its risk stated, and one switch stops all chain payments; e.g. an operator stops payments the day a chain's keys are shown broken, and a customer's balance is the same the next day | the chutes, lium and gcp texts say that Intel's check may be faked (§2.6, §2.8) → `sidecarctl compute chains stop` → the mint, spend and search-signing jobs sign nothing more (§10.4) → paid work answers `paused` → balances unchanged (§9) → two operators clear it; tests in §18's gamma and search rows; M12a, M12b, M13b (§19.1) | supported |
 | CO-54 | a person signs in to ChatGPT on their laptop and to Grok on their phone, then uses both plans' models from either and from ur.io, with nothing charged | Plans → the disclosure → OpenAI's page, or xAI's code with its notice (§30.5) → the login sealed to each of their devices (§30.6) → the picker lists "your ChatGPT plan" (§30.7) → a call from the phone with the shared token, by the exit chosen → a limit stops the run and asks (§30.9); tests in §18's plans row; M12a, ur.io at M13a (§19.1) | supported; neither company approved it (Q-PLAN-3) |
 | CO-55 | a person has their model calls leave from this device, from a country of URnetwork's, or from their own server | the picker's "Leaves from" or `ur models set --egress` (§30.8) → the router dials by that exit (§6.4) → the company sees its address alone → the exit away, the call fails and names it; tests in §18's plans row; M12a (§19.1) | supported |
+| CO-56 | the strongest models work with fewer rules and pace themselves by a meter, while small models keep their guidance; e.g. Opus 5.5 in an enclave gives a long build a 30-minute limit and then drops the build's log from its context | the harness bench sets each model's mode in the signed policy (§7.4, §6.3) → the Harness runs it lean or guided → the meter after each turn → `bash`'s `timeout_s` and `context_edit` (§7.5) → the record keeps every edit (§24.4); M11 (§7.17) | supported |
+| CO-57 | the owner's answers to CO-56's eight questions; e.g. a small model on a phone keeps today's prompt, tools and reminders, while the same task on Opus 5.5 runs lean | as CO-56 | supported |
 
 ## Appendix G. The owner's open decisions, by what they block
 

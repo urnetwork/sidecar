@@ -12,7 +12,7 @@ The owner asked for this on 2026-12-03 (UI-27) and decided every choice one at a
 - **A time-left guess**, such as "about 10 min left".
 - **Size tiers.** A plan shows in one of three forms, by size: small (up to 12 steps), medium (up to 100 steps) and large (a step's list of up to 10,000 items). The owner made this a rule for every list in the apps.
 - **The desktop menu** gets a Programs submenu (D4).
-- **Reminders.** The Harness reminds an agent that has worked for five turns without a plan, at most twice in a run.
+- **Reminders.** The Harness reminds an agent that has worked for five turns without a plan, at most twice in a run. Since 2026-12-04, only models in guided mode get reminders (DESIGN-COMPUTE.md §7.4, Q-HARN-33).
 
 ## Read first
 
@@ -31,7 +31,7 @@ DESIGN-COMPUTE.md doesn't have these changes yet. Until it does, follow DESIGN-U
 | 3 | A `work` field in the agent's status file, written whenever the status is written (at most once a minute) | the same | `agents_status.go`. Make the field `omitempty`, so a status with no plan keeps today's bytes and `agents_status_test.go` still passes |
 | 4 | The busy state and Needs you, for each agent and each program | "The busy indicator" | the Harness's events; on the person's other devices, the status file |
 | 5 | The time-left guess | "Time left" | beside the totals |
-| 6 | Plan reminders | Q-UI-101 | beside the summary reminders: `agents_summary.go`, `harness.go`, `skill_settings.go` |
+| 6 | Plan reminders, for models in guided mode only | Q-UI-101; DESIGN-COMPUTE.md Q-HARN-33 | beside the summary reminders: `agents_summary.go`, `harness.go`, `skill_settings.go` |
 | 7 | `ur harness` prints the plan as a checklist. `ur program list` and `show`, with `--items`, print the bar and the dot | "Where they show" | `cli/cmd_harness.go`; `ur program` arrives with programs |
 | 8 | With programs (M13a): `Programs()`'s status object and `Subscribe`; `work` in the program and in `.agentx`; export for a goal writes steps; the import sheet and the share page list a program's steps | the sdk object; Q-UI-87, Q-UI-105 | not written yet |
 | 9 | The desktop menu's Programs submenu | D4 | the sdk's `NetworkMenuViewController` |
