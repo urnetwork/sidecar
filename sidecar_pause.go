@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"math"
 	"sync"
@@ -65,10 +66,11 @@ type SidecarForegroundHost interface {
 
 // A grant in the lifecycle. The private grace grant has an empty kind.
 type sidecarForegroundWindow struct {
-	kind  string
-	until time.Time
-	done  chan struct{}
-	stop  func() bool
+	kind   string
+	until  time.Time
+	ctx    context.Context
+	cancel context.CancelFunc
+	stop   func() bool
 }
 
 // A foreground-only Sidecar's admission and timers. The run loop alone stops or restarts its generation.
@@ -191,12 +193,13 @@ func (self *sidecarForeground) openWindow(kind string, budget time.Duration) (<-
 	}
 	window := self.grantWithLock(kind, budget)
 	self.core.wake()
-	return window.done, func() { self.end(window) }, nil
+	return window.ctx.Done(), func() { self.end(window) }, nil
 }
 
 // Arms a grant while stateLock protects its publication. The timer may block on this lock on its own goroutine.
 func (self *sidecarForeground) grantWithLock(kind string, budget time.Duration) *sidecarForegroundWindow {
-	window := &sidecarForegroundWindow{kind: kind, until: self.core.clock.Now().Add(budget), done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(self.core.ctx)
+	window := &sidecarForegroundWindow{kind: kind, until: self.core.clock.Now().Add(budget), ctx: ctx, cancel: cancel}
 	self.windows[window] = struct{}{}
 	window.stop = ClockAfterFuncAtAsync(self.core.clock, window.until, func() { self.end(window) })
 	return window
@@ -221,8 +224,22 @@ func (self *sidecarForeground) endWithLock(window *sidecarForegroundWindow) bool
 	}
 	delete(self.windows, window)
 	window.stop()
-	close(window.done)
+	window.cancel()
 	return true
+}
+
+// Captures a fill's own deadline. Reading across overlapping windows takes the first deadline.
+func (self *sidecarForeground) fillWindow() *sidecarForegroundWindow {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.core.clock.Now()
+	var fill *sidecarForegroundWindow
+	for window := range self.windows {
+		if window.kind == SidecarWindowFill && now.Before(window.until) && (fill == nil || window.until.Before(fill.until)) {
+			fill = window
+		}
+	}
+	return fill
 }
 
 // Checks time at every admission, including if an OS timer has yet to run after a process wake.
