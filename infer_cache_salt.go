@@ -13,9 +13,9 @@
 //	             system text it takes over (session_continue.go). The line is there whatever model the run starts on,
 //	             since a run can move to a remote model at any call
 //	gateway run  the recorded system text is the external harness's own, which holds no salt, so the run's salt is drawn
-//	             at its first remote call and kept in this process (InferRunSalts). A restart draws another, at the cost
-//	             of one cache miss a run. A line of a salt's form at the head of that text is the harness's words, never
-//	             its salt
+//	             at its first remote call and kept in this process's memory (InferRunSalts, QD-1747). A restart draws
+//	             another, at the cost of one cache miss a run. A line of a salt's form at the head of that text is the
+//	             harness's words, never its salt
 //	no run       a fresh salt for each call
 //
 // The line is the system text's first, never appended (§6.6). A remote path takes a call's salt by SaltRequest, which
