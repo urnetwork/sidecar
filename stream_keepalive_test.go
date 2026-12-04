@@ -18,10 +18,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Waits until side's stream keepalive has armed its wait for at, failing past 10 s of real time.
+// Waits until side's stream keepalive has armed its wait for at, failing past 10 s of real time, scaled.
 func testAwaitStreamKeepaliveArmed(t *testing.T, side *testRpcSide, at time.Time) {
 	t.Helper()
-	guard := time.After(10 * time.Second)
+	guard := time.After(testScaled(10 * time.Second))
 	for {
 		armed, changed := side.subprotocol.streamKeepaliveArmed.Get()
 		if armed.Equal(at) {

@@ -934,7 +934,7 @@ func testDirectorySyncViewCoalesce(t *testing.T, backend testDirectoryBackend) {
 		t.Helper()
 		select {
 		case <-reader.synced:
-		case <-time.After(10 * time.Second):
+		case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
 			t.Fatal("no sync")
 		}
 	}
@@ -1002,7 +1002,7 @@ func testDirectorySyncSessionInterval(t *testing.T, backend testDirectoryBackend
 	for i := 0; i < 3; i += 1 {
 		select {
 		case <-reader.synced:
-		case <-time.After(10 * time.Second):
+		case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
 			t.Fatalf("no sync %d", i)
 		}
 		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {

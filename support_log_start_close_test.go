@@ -73,7 +73,7 @@ func (self *supportLogStartBarriers) await(t *testing.T, want string) {
 		if name != want {
 			t.Fatalf("Start reached %s, want %s", name, want)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatalf("Start never reached %s", want)
 	}
 }
@@ -83,7 +83,7 @@ func (self *supportLogStartBarriers) release(t *testing.T) {
 	t.Helper()
 	select {
 	case self.proceed <- struct{}{}:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no Start held to release")
 	}
 }
@@ -135,7 +135,7 @@ func TestSupportLogStartRefusesOnceACloseLandsBetweenItsReads(t *testing.T) {
 		}
 	case name := <-barriers.reached:
 		t.Fatalf("a Start that Close overtook reached %s", name)
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("Start never returned")
 	}
 	if testSupportLogDirectoryExists(t, directory) {
@@ -158,7 +158,7 @@ func TestSupportLogStartRefusesOnceACloseLandsBetweenItsReads(t *testing.T) {
 		}
 	case name := <-barriers.reached:
 		t.Fatalf("a Start after Close reached %s", name)
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("a Start after Close never returned")
 	}
 }
@@ -190,7 +190,7 @@ func TestSupportLogCloseWaitsForAStartWhoseFileWorkBeganFirst(t *testing.T) {
 	// Close cancels the writer once it has marked the ring closed
 	select {
 	case <-log.ctx.Done():
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("Close never stopped the writer")
 	}
 	select {
@@ -204,7 +204,7 @@ func TestSupportLogCloseWaitsForAStartWhoseFileWorkBeganFirst(t *testing.T) {
 	barriers.release(t)
 	select {
 	case <-closed:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("Close never returned")
 	}
 	select {
@@ -214,7 +214,7 @@ func TestSupportLogCloseWaitsForAStartWhoseFileWorkBeganFirst(t *testing.T) {
 		}
 	case name := <-barriers.reached:
 		t.Fatalf("Start reached %s past its file work", name)
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("Start never returned")
 	}
 

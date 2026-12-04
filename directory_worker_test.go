@@ -83,7 +83,7 @@ func newTestWorkerEnv(t *testing.T) *testWorkerEnv {
 		memberId:  sidecar.NewId(),
 		auth:      sidecartest.NewFakeDirectoryAuth(),
 		services: &testWorkerServices{serving: &sidecar.DirectoryWorkerServing{
-			Harnesses:   []string{"claude-code"},
+			Harnesses:   []string{"claude"},
 			AgentLabels: []string{"builder"},
 			Services: []*sidecar.DirectoryWorkerService{
 				{Kind: sidecar.DirectoryServiceKindBridgePort, Name: "tcp:8080", Description: "a dev server"},

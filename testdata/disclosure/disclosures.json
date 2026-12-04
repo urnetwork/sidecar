@@ -113,6 +113,156 @@
     ]
   },
   {
+    "id": "harness:claude",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Runs on your own Claude Code session on one of your devices, under your own Anthropic plan; the task and everything the session does for it go to Anthropic.",
+        "exposed": [
+          "The run uses your own plan with Anthropic. That plan's terms apply to it, as to all your use of Claude Code, and following them is up to you.",
+          "The task, and everything the session reads, writes and runs for it, goes to Anthropic, as your own use of Claude Code does. Anthropic's terms and your account's settings decide what is kept or used for training.",
+          "The session's tools act on the device where it runs, with that session's own permissions: what it may read, run or change there without asking, it may do for this task too.",
+          "Anyone who can use that device unlocked sees the task and its work in the session's window.",
+          "URnetwork's servers see that your devices exchanged encrypted messages, with their sizes and times."
+        ],
+        "private": [
+          "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
+          "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "harness:codex",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Runs on your own Codex session on one of your devices, under your own OpenAI plan; the task and everything the session does for it go to OpenAI.",
+        "exposed": [
+          "The run uses your own plan with OpenAI. That plan's terms apply to it, as to all your use of Codex, and following them is up to you.",
+          "The task, and everything the session reads, writes and runs for it, goes to OpenAI, as your own use of Codex does. OpenAI's terms and your account's settings decide what is kept or used for training.",
+          "The session's tools act on the device where it runs, with that session's own permissions: what it may read, run or change there without asking, it may do for this task too.",
+          "Anyone who can use that device unlocked sees the task and its work in the session's window.",
+          "URnetwork's servers see that your devices exchanged encrypted messages, with their sizes and times."
+        ],
+        "private": [
+          "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
+          "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "harness:grok",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Runs on your own Grok Build session on one of your devices, under your own SpaceXSI plan; the task and everything the session does for it go to SpaceXSI, and for another company's model, that company.",
+        "exposed": [
+          "The run uses your own plan with SpaceXSI. That plan's terms apply to it, as to all your use of Grok Build, and following them is up to you.",
+          "The task, and everything the session reads, writes and runs for it, goes to SpaceXSI, and for another company's model, that company, as your own use of Grok Build does. SpaceXSI's terms and your account's settings decide what is kept or used for training.",
+          "The session's tools act on the device where it runs, with that session's own permissions: what it may read, run or change there without asking, it may do for this task too.",
+          "Anyone who can use that device unlocked sees the task and its work in the session's window.",
+          "URnetwork's servers see that your devices exchanged encrypted messages, with their sizes and times."
+        ],
+        "private": [
+          "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
+          "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "harness:agy",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Runs on your own Antigravity session on one of your devices, under your own Google plan; the task and everything the session does for it go to Google, and for another company's model, that company.",
+        "exposed": [
+          "The run uses your own plan with Google. That plan's terms apply to it, as to all your use of Antigravity, and following them is up to you.",
+          "The task, and everything the session reads, writes and runs for it, goes to Google, and for another company's model, that company, as your own use of Antigravity does. Google's terms and your account's settings decide what is kept or used for training.",
+          "The session's tools act on the device where it runs, with that session's own permissions: what it may read, run or change there without asking, it may do for this task too.",
+          "Anyone who can use that device unlocked sees the task and its work in the session's window.",
+          "URnetwork's servers see that your devices exchanged encrypted messages, with their sizes and times."
+        ],
+        "private": [
+          "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
+          "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "harness:gemini",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Runs on your own Gemini CLI session on one of your devices, under your own Google plan; the task and everything the session does for it go to Google.",
+        "exposed": [
+          "The run uses your own plan with Google. That plan's terms apply to it, as to all your use of Gemini CLI, and following them is up to you.",
+          "The task, and everything the session reads, writes and runs for it, goes to Google, as your own use of Gemini CLI does. Google's terms and your account's settings decide what is kept or used for training.",
+          "The session's tools act on the device where it runs, with that session's own permissions: what it may read, run or change there without asking, it may do for this task too.",
+          "Anyone who can use that device unlocked sees the task and its work in the session's window.",
+          "URnetwork's servers see that your devices exchanged encrypted messages, with their sizes and times."
+        ],
+        "private": [
+          "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
+          "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "harness:copilot",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Runs on your own Copilot CLI session on one of your devices, under your own GitHub plan; the task and everything the session does for it go to GitHub, and for another company's model, that company.",
+        "exposed": [
+          "The run uses your own plan with GitHub. That plan's terms apply to it, as to all your use of Copilot CLI, and following them is up to you.",
+          "The task, and everything the session reads, writes and runs for it, goes to GitHub, and for another company's model, that company, as your own use of Copilot CLI does. GitHub's terms and your account's settings decide what is kept or used for training.",
+          "The session's tools act on the device where it runs, with that session's own permissions: what it may read, run or change there without asking, it may do for this task too.",
+          "Anyone who can use that device unlocked sees the task and its work in the session's window.",
+          "URnetwork's servers see that your devices exchanged encrypted messages, with their sizes and times."
+        ],
+        "private": [
+          "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
+          "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+        ]
+      }
+    ]
+  },
+  {
     "id": "enclave:hippius",
     "version": 1,
     "revision": 0,

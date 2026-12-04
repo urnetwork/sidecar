@@ -166,11 +166,11 @@ func Fs88SearchAgents(net *Net) *Schedule {
 					Project: "example.org/team/app", Branch: "main",
 				},
 				{
-					RunId: taintedRun, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "app", AgentLabel: "reviewer", Harness: "claude-code",
+					RunId: taintedRun, Claims: sidecar.DirectoryRunClaimsAuto, ProjectKey: "app", AgentLabel: "reviewer", Harness: "claude",
 					Title: fs88SearchTaintedTitle + "\n" + fs88TitleCanary, Project: "example.org/team/app", Branch: "review",
 				},
 				{
-					RunId: quietRun, Claims: sidecar.DirectoryRunClaimsOff, ProjectKey: "quiet", AgentLabel: "quiet", Harness: "cursor",
+					RunId: quietRun, Claims: sidecar.DirectoryRunClaimsOff, ProjectKey: "quiet", AgentLabel: "quiet", Harness: "grok",
 					Title: fs88SearchQuietTitle, Project: "example.org/team/quiet", Branch: "main",
 				},
 			}

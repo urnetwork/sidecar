@@ -562,10 +562,14 @@ func (self *EvsEngine) serveUnrouted(writer http.ResponseWriter, httpRequest *ht
 // Steps 1 to 4 of the guard: the token, a sidecar's, the gate and the binding. A token that does not authenticate is
 // 401 UNAUTHENTICATED, which refuses nothing: the daemon mints a new one and asks again (§11.20).
 func (self *EvsEngine) authenticate(request *EvsRequest) bool {
-	jwt, ok := strings.CutPrefix(request.Http.Header.Get("Authorization"), "Bearer ")
-	if !ok || jwt == "" {
-		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED)
-		return false
+	var jwt string
+	if authorization := request.Http.Header.Values("Authorization"); 0 < len(authorization) {
+		var ok bool
+		jwt, ok = strings.CutPrefix(authorization[0], "Bearer ")
+		if !ok || jwt == "" {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED)
+			return false
+		}
 	}
 	principal, err := self.host.Authenticate(request.Ctx, EvsAudience, jwt)
 	switch {

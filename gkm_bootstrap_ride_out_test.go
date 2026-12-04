@@ -96,7 +96,7 @@ func (self *gkmGrantLagWorld) joinUnconfirmed(view sidecar.GkmAuthView) {
 	self.device.client.AuthUnconfirmed(view, self.repoId)
 	select {
 	case <-joining:
-	case <-time.After(time.Minute):
+	case <-time.After(sidecar.ScaledForTest(time.Minute)):
 		// only a failure's bound: the join never reached its read
 		self.t.Fatal("the join's sync never read the config repo's forms")
 	}

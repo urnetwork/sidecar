@@ -161,7 +161,7 @@ func aclGateTestNextLoad(t *testing.T, loads chan aclGateTestLoad) aclGateTestLo
 	select {
 	case load := <-loads:
 		return load
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no load finished")
 	}
 	return aclGateTestLoad{}

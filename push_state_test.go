@@ -105,7 +105,7 @@ func testPushAwait[T any](t testing.TB, values <-chan T, what string) T {
 	select {
 	case value := <-values:
 		return value
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatalf("no %s", what)
 		var zero T
 		return zero
@@ -701,7 +701,7 @@ func (self *testPushHeldVersions) answer(t testing.TB, topicVersions ...any) {
 	t.Helper()
 	select {
 	case self.pages <- &protocol.PollResponse{Reset_: testPushPart(1, true, topicVersions...)}:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatalf("no refetch took the page")
 	}
 }

@@ -56,7 +56,7 @@ func (self *testBridgeEvents) list() []string {
 // is on the recorder's monitor, never a sleep.
 func (self *testBridgeEvents) waitFor(t testing.TB, what string, match func(event string) bool) {
 	t.Helper()
-	timeout := time.After(time.Minute)
+	timeout := time.After(testScaled(time.Minute))
 	for {
 		_, changed := self.count.Get()
 		if slices.ContainsFunc(self.list(), match) {

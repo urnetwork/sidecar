@@ -1,0 +1,383 @@
+package evsservice
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/gkmservice"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+type localEvsTestAuthenticator func(context.Context, string, string) (*sidecar.Principal, error)
+
+func (self localEvsTestAuthenticator) Authenticate(ctx context.Context, audience string, jwt string) (*sidecar.Principal, error) {
+	return self(ctx, audience, jwt)
+}
+
+func TestEvsEnginePassesAnEmptyBearerToTheLocalAuthenticator(t *testing.T) {
+	const path = "/evs/v1/probe"
+	probe := newProbeRoute(http.MethodGet, path, 0, false, false, false)
+	fixture := newEvsFixture(t, probe.route)
+	principal, err := fixture.host.Authenticator.Authenticate(t.Context(), EvsAudience, fixture.token(testId("sidecar")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type callerKey struct{}
+	checks := 0
+	fixture.engine.host.Authenticator = localEvsTestAuthenticator(func(ctx context.Context, audience string, jwt string) (*sidecar.Principal, error) {
+		checks += 1
+		if jwt != "" || audience != EvsAudience || ctx.Value(callerKey{}) != principal {
+			return nil, sidecar.ErrAuthenticationRefused
+		}
+		return principal, nil
+	})
+	ctx := context.WithValue(t.Context(), callerKey{}, principal)
+	request := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	recorder := httptest.NewRecorder()
+	fixture.engine.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || checks != 1 || probe.calls != 1 {
+		t.Fatalf("context authenticated request returned %d, %d checks, %d route calls", recorder.Code, checks, probe.calls)
+	}
+
+	request = httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	request.Header.Set("Authorization", "Basic invalid")
+	recorder = httptest.NewRecorder()
+	fixture.engine.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized || checks != 1 || probe.calls != 1 {
+		t.Fatalf("malformed bearer returned %d, %d checks, %d route calls", recorder.Code, checks, probe.calls)
+	}
+}
+
+type localTestTasks struct {
+	sidecar.Tasks
+	names []string
+}
+
+func (self *localTestTasks) Register(name string, function sidecar.TaskFunction) {
+	self.names = append(self.names, name)
+	self.Tasks.Register(name, function)
+}
+
+func localTestEvsDeps(host *sidecar.ServiceHost) LocalEvsDeps {
+	return LocalEvsDeps{
+		Revocations: evsDeletionRowRevocations{},
+		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+			return gkmservice.ShredGroup(ctx, host, cluster, repoId, final, nil)
+		},
+		DropVerifier: &fakeDropVerifier{events: &dropJobEvents{}},
+	}
+}
+
+func TestLocalEnginesShareOneStoreAndRunMaintenance(t *testing.T) {
+	ctx := t.Context()
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	hostSettings := sidecartest.DefaultFakeHostSettings()
+	hostSettings.Blobs.MetadataClusterIds = []string{"local"}
+	hostSettings.Blobs.SegmentClusterId = "local-segments"
+	faults := sidecartest.NewFaultQueue()
+	fake := sidecartest.NewFakeHost(ctx, clock, faults, nil, hostSettings)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	tasks := &localTestTasks{Tasks: host.Tasks}
+	host.Tasks = tasks
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := faults.Add(&sidecartest.FaultPlan{
+		Op: sidecartest.FaultOpRedis, KeyPrefix: "{nvb_", Result: sidecartest.FailBeforeApply, Repeat: -1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deps := localTestEvsDeps(host)
+	evs, err := NewLocalEvs(ctx, host, nil, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	gkm, err := gkmservice.NewLocalGkm(ctx, host, nil, gkmservice.LocalGkmDeps{NetworkId: testId("network"), Gate: evs.GateCache(), Revocations: deps.Revocations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gkm.Close()
+	want := []string{
+		EvsEvacuateTaskName, EvsNightlyTaskName, EvsNightlyCloseTaskName, EvsCollectTaskName, localEvsLeaseSweepTaskName,
+		EvsEpochCopyTaskName, localEpochRecoveryTaskName, EvsShredTaskName, EvsReconcileTaskName, EvsErasureFinishTaskName,
+		EvsDropTaskName, EvsSweepTaskName,
+		gkmservice.GkmReconcilerSweepTaskName,
+	}
+	slices.Sort(want)
+	slices.Sort(tasks.names)
+	if !slices.Equal(tasks.names, want) {
+		t.Fatalf("registered %v, want %v", tasks.names, want)
+	}
+	if _, err := fake.Tasks.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{EvsEvacuateTaskName, EvsNightlyTaskName, localEvsLeaseSweepTaskName, localEpochRecoveryTaskName, EvsReconcileTaskName,
+		EvsDropTaskName, EvsSweepTaskName, gkmservice.GkmReconcilerSweepTaskName} {
+		if fake.Tasks.RunCount(name) == 0 {
+			t.Errorf("%s did not run", name)
+		}
+	}
+	if len(faults.Unfired()) != 1 {
+		t.Fatal("the local host read a hosted drive-budget key")
+	}
+}
+
+func TestLocalEvsReceiptKeysRotateWithOverlap(t *testing.T) {
+	settings := LocalEvsSettings(4 * 1024 * 1024)
+	keys := newLocalReceiptKeys(settings)
+	rotateAt := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
+	before, ok := keys.issuing(rotateAt.Add(-time.Millisecond))
+	if !ok {
+		t.Fatal("no receipt key before rotation")
+	}
+	after, ok := keys.issuing(rotateAt)
+	if !ok || before.KeyId == after.KeyId || slices.Equal(before.Key, after.Key) {
+		t.Fatal("the calendar boundary did not rotate the key")
+	}
+	expireAt := rotateAt.Add(settings.Receipts.KeyRetainAfterRotation)
+	if _, ok := keys.verifying(before.KeyId, expireAt.Add(-time.Millisecond)); !ok {
+		t.Fatal("the previous key expired before the overlap ended")
+	}
+	if _, ok := keys.verifying(before.KeyId, expireAt); ok {
+		t.Fatal("the previous key survived the overlap")
+	}
+}
+
+// Switches a push fixture to the same write order a holder installs on its engine.
+func installFixtureLocalWriteOrder(t *testing.T, fixture *pushFixture) *sidecar.ServiceHost {
+	t.Helper()
+	host := fixture.host.ServiceHost()
+	order, err := NewLocalWriteOrder(fixture.clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Budget = order
+	before := fixture.engine
+	before.Close()
+	fixture.engine, err = NewEvsEngine(fixture.ctx, host, fixture.settings, before.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fixture.engine.Close)
+	return host
+}
+
+func TestLocalPushPagesOutOnItsForegroundGrant(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	installFixtureLocalWriteOrder(t, fixture)
+	for version := uint64(1); version <= EvsWindowPageOutEntryCount+1; version += 1 {
+		plan := fixture.plan()
+		fixture.create(plan, fmt.Sprintf("file %d", version))
+		fixture.requireCommitted(fixture.push(plan), version)
+		fixture.awaitStepEights()
+	}
+	head := fixture.head()
+	if first := EvsHeadWindowFirstVersion(head.Head); first != 64 {
+		t.Fatalf("the commit at version %d left the window starting at %d", head.Version(), first)
+	}
+	if _, err := fixture.cluster.Head(fixture.ctx, LogPageKey(fixture.check.repoId, fixture.check.refId, 0)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLocalHolderRebuildsItsEpochCopyQueueAfterRestart(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	fixture.committedEpochTwo()
+	fixture.awaitStepEights()
+	fixture.engine.Close()
+	fixture.clock.Advance(DefaultNightlyPassSettings().HeadWindowAge + time.Hour)
+
+	// Force recovery through a cursor the size of an ordinary copy's binary args.
+	cursor := headKeyPrefix + "." + strings.Repeat("a", evsEpochCopyArgsByteCount-len(headKeyPrefix)-1)
+	if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, cursor, []byte("not a ref"), nil); err != nil {
+		t.Fatal(err)
+	}
+	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	host.Tasks = tasks
+	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	settings.Jobs.EpochRecoveryPageCount = 1
+	opened, err := NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if _, err := tasks.RunDue(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if tasks.RunCount(localEpochRecoveryTaskName) < 2 || tasks.RunCount(EvsEpochCopyTaskName) == 0 {
+		t.Fatalf("the replacement queue did not reach the standing source: %v", tasks.AllRequests())
+	}
+	if sources := fixture.head().Head.GetPathEpoch().GetSources(); len(sources) != 0 {
+		t.Fatalf("the head kept its sources after restart: %v", sources)
+	}
+	if fixture.entryAt(2, "epoch 2", "a").Absent() || fixture.entryAt(2, "epoch 2", "late").Absent() {
+		t.Fatal("the resumed copy left paths behind")
+	}
+}
+
+func TestLocalDropCheckpointKeepsUsageInsideTheHolder(t *testing.T) {
+	fixture := newDropDeleteFixture(t)
+	world := fixture.world
+	host := world.host.ServiceHost()
+	holder, err := NewLocalEvs(world.ctx, host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	fixture.deleter, err = NewDropDelete(holder.host, &DropDeleteDeps{
+		Format2: fixture.format2, Settings: dropTestSettings(), EvsSettings: world.settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fixture.putSegment("ripe segment", 100)
+	world.clock.Advance(30 * time.Hour)
+	fixture.horizon = world.clock.Now()
+	fixture.run(id)
+	if fixture.stored(id) || len(fixture.checkpoints) != 1 || fixture.checkpoints[0].FreedByteCount != 100 {
+		t.Fatalf("the delete did not checkpoint its freed bytes: %+v", fixture.checkpoints)
+	}
+	if len(world.host.Quota.Batches()) != 0 {
+		t.Fatal("the local checkpoint reported usage to the injected host")
+	}
+}
+
+func TestLocalClientReuploadsWhenTheHolderLosesItsReceiptKeys(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	source := world.engine
+	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	settings.Engine = source.settings
+
+	host := world.host.ServiceHost()
+	order, err := NewLocalWriteOrder(world.clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Budget = order
+	open := func() (*LocalEvs, error) {
+		// Each boot gets an empty queue and a new keyring over the same blobs.
+		host.Tasks = sidecartest.NewFakeTasks(world.clock, sidecartest.NewFaultQueue(), nil)
+		holder, err := NewLocalEvs(world.ctx, host, settings, localTestEvsDeps(host))
+		if err == nil {
+			// Use the composed client fixture's ACL projection for its existing repo.
+			holder.deps.AuthState = source.deps.AuthState
+			holder.deps.GateViews = source.deps.GateViews
+		}
+		return holder, err
+	}
+	before, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(before.Close)
+	source.Close()
+	beforeKeys := before.deps.Uploads.Keys
+
+	var uploads atomic.Int64
+	var restartLock sync.Mutex
+	var after *LocalEvs
+	var restartErr error
+	var responsesLock sync.Mutex
+	var statuses []int
+	var refusals []protocol.EvsRefusalCode
+	source.handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPut && strings.Contains(request.URL.Path, "/segments/") {
+			uploads.Add(1)
+		}
+		isPush := request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push")
+		restartLock.Lock()
+		if isPush && after == nil && restartErr == nil {
+			before.Close()
+			after, restartErr = open()
+			if after != nil {
+				t.Cleanup(after.Close)
+			}
+		}
+		current, err := after, restartErr
+		restartLock.Unlock()
+		if err != nil {
+			http.Error(writer, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if current == nil {
+			current = before
+		}
+		current.Handler().ServeHTTP(writer, request)
+		if isPush {
+			recorder := writer.(*httptest.ResponseRecorder)
+			responsesLock.Lock()
+			statuses = append(statuses, recorder.Code)
+			if recorder.Code != http.StatusOK {
+				refusals = append(refusals, refusalOf(t, recorder).GetCode())
+			}
+			responsesLock.Unlock()
+			for {
+				started, finished, changed := current.StepEights()
+				if started == finished {
+					break
+				}
+				select {
+				case <-changed:
+				case <-request.Context().Done():
+					return
+				}
+			}
+		}
+	})
+	content := make([]byte, 2*sidecar.EvsInlineMaxByteCount)
+	if _, err := rand.NewChaCha8([32]byte{1}).Read(content); err != nil {
+		t.Fatal(err)
+	}
+	const path = "upload.bin"
+	_, err = world.repo.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{
+		Writes: []*sidecar.EvsPathWrite{{Path: path, Content: bytes.NewReader(content)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(statuses, []int{http.StatusConflict, http.StatusOK}) ||
+		!slices.Equal(refusals, []protocol.EvsRefusalCode{protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_GONE}) || uploads.Load() < 2 {
+		t.Fatalf("%d uploads, push statuses %v and refusals %v", uploads.Load(), statuses, refusals)
+	}
+	if got, info := world.read(path); !bytes.Equal(got, content) || info.Version != 1 {
+		t.Fatalf("the retried upload did not adopt the original content at version 1: %v", info)
+	}
+
+	now := world.clock.Now()
+	signer := testId("receipt signer")
+	segment := sha256.Sum256([]byte("segment"))
+	current, err := IssueUploadReceipt(after.deps.Uploads.Keys, world.repoId, segment, 4096, now, signer, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.Mac[0] ^= 1
+	if err := CheckUploadReceipt(after.deps.Uploads.Keys, current, world.repoId, signer, now); !errors.Is(err, ErrUploadReceiptInvalid) {
+		t.Fatalf("a tampered receipt under the current key returned %v", err)
+	}
+	prior, err := IssueUploadReceipt(beforeKeys, world.repoId, segment, 4096, now, signer, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckUploadReceipt(source.deps.Uploads.Keys, prior, world.repoId, signer, now); !errors.Is(err, ErrUploadReceiptInvalid) {
+		t.Fatalf("the hosted keyring returned %v for the local receipt", err)
+	}
+}

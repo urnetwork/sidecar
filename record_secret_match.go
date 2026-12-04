@@ -14,9 +14,9 @@
 //	             (§5.9's connect_identity): its seed and the keys that derive from it, the sequence certificate's key
 //	             and each provide secret key (record_secret_match_connect.go); and, on a leg that runs compute, the
 //	             compute credentials each area registers for this Sidecar (DESIGN-COMPUTE §2.5, compute_custody.go,
-//	             record_secret_match_custody.go): the cache secret, SSH keys, calendar links' secrets, connections'
-//	             OAuth credentials and access tokens, and an incarnation's provisioning key. Each matches raw, as hex in
-//	             either case and as base64 in the standard and URL alphabets, padded and not
+//	             record_secret_match_custody.go): SSH keys, calendar links' secrets, connections' OAuth credentials and
+//	             access tokens, and an incarnation's provisioning key. Each matches raw, as hex in either case and as
+//	             base64 in the standard and URL alphabets, padded and not
 //	token forms  every rule of the redactor's (record_redact_rules.go), PII aside, which is no credential: the shapes a
 //	             leaked token of any service takes, the daemon's own or not
 //

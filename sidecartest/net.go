@@ -95,10 +95,10 @@ func DefaultNetSettings() *NetSettings {
 		Barriers:                 DefaultBarrierDriverSettings(),
 		Host:                     DefaultFakeHostSettings(),
 		LinkSeed:                 1,
-		SendTimeout:              30 * time.Second,
-		SubprotocolAttachTimeout: 30 * time.Second,
-		SidecarOnlineTimeout:     30 * time.Second,
-		ClientCloseTimeout:       30 * time.Second,
+		SendTimeout:              Scaled(30 * time.Second),
+		SubprotocolAttachTimeout: Scaled(30 * time.Second),
+		SidecarOnlineTimeout:     Scaled(30 * time.Second),
+		ClientCloseTimeout:       Scaled(30 * time.Second),
 		CloseDumpByteCount:       1024 * 1024,
 	}
 }

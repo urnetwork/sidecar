@@ -101,6 +101,50 @@ func TestQuotaGateAcceptsEverythingUnderTheLimit(t *testing.T) {
 	}
 }
 
+func TestQuotaGateOverLimitEveryCheck(t *testing.T) {
+	fixture := newQuotaGateFixture(t)
+	settings := DefaultQuotaGateSettings()
+	settings.OverLimitEveryCheck = true
+	gate, err := newQuotaGate(fixture.ctx, fixture.host.ServiceHost(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	networkId := connect.Id(testId("network"))
+	gate.refresh(fixture.ctx)
+	push := &QuotaPush{NetworkId: networkId, NewSegmentCount: 1}
+	if refusal := gate.CheckPush(push); refusal != nil {
+		t.Fatalf("refused below the cap: %+v", refusal)
+	}
+	want := &sidecar.QuotaRefusal{LimitKey: "store_cap", Used: 100, Limit: 100}
+	fixture.host.Quota.SetStorageRefusal(networkId, want)
+	for _, refusal := range []*sidecar.QuotaRefusal{gate.CheckPush(push), gate.CheckUpload(networkId, false)} {
+		if refusal == nil || *refusal != *want {
+			t.Fatalf("a changed cap returned %+v, want %+v", refusal, want)
+		}
+	}
+	fixture.host.Quota.SetStorageRefusal(networkId, nil)
+	if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+		Op: sidecartest.FaultOpHost, KeyPrefix: "quota.OverLimit", Result: sidecartest.FailBeforeApply,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if refusal := gate.CheckUpload(networkId, false); refusal == nil || *refusal != *want {
+		t.Fatalf("a failed read discarded the last refusal: %+v", refusal)
+	}
+	if refusal := gate.CheckPush(push); refusal != nil {
+		t.Fatalf("refused after lifting the cap: %+v", refusal)
+	}
+	fixture.host.Quota.SetSpentRefusal(networkId, &sidecar.QuotaRefusal{LimitKey: "transfer"})
+	if _, refusal := gate.CheckRead(networkId, connect.Id(testId("another network"))); refusal == nil || refusal.LimitKey != "transfer" {
+		t.Fatalf("a spent network's cross-network read got %+v", refusal)
+	}
+	fixture.host.Quota.SetSpentRefusal(networkId, nil)
+	if gate.Spent(networkId) {
+		t.Fatal("the network stayed spent after its balance changed")
+	}
+}
+
 // FS-47's gate clauses at the exact storage limit and while spent: maintenance, config and re-seed pass, and
 // new payload is refused with the list's own refusal.
 func TestQuotaGateRefusesNewPayloadAtTheLimitAndSpent(t *testing.T) {

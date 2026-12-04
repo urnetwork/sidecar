@@ -4,9 +4,10 @@
 //
 //	canaries   a test plants canaries in every compute field no server may see, prompts and system text, outputs, tool
 //	           calls and results, files, a search's query, objective and nonce, a calendar link's secret, a connection's
-//	           token, an enclave's commands and files, a provisioning bundle (ComputeCanary...), and hands the member's
-//	           cache secret and the payee over as values no capture may hold; the scan finds none of them anywhere, in
+//	           token, an enclave's commands and files, a provisioning bundle (ComputeCanary...), and hands each call's
+//	           cache salt and the payee over as values no capture may hold; the scan finds none of them anywhere, in
 //	           plaintext or any encoding, a canary inside an envelope being ciphertext there
+//	salts      independent runs use distinct salts (CheckCacheSalts, QD-1653)
 //	ciphertext the envelope's, the sealed payee's and any other body's ciphertext a test sends, and each admission's
 //	           address, forbidden by value in what servers keep and log alone, CC3 and CC4 (ForbidKept): the row's log
 //	           scan for envelope or body bytes. CC1 holds them in transit, as compute-5 and compute-10 say it may
@@ -38,6 +39,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,8 +79,8 @@ const (
 
 // The values a test hands over that are not canaries, as a finding names each.
 const (
-	// The member's cache secret, S_m (§6.6): a key, looked for as testHookSecret's are.
-	ComputeSecretCacheSecret = "member cache secret"
+	// The cache salt a run sends to the provider as the system text's first line (§6.6), looked for as testHookSecret's are.
+	ComputeSecretCacheSalt = "run cache salt"
 	// A search's payee, 20 bytes no broker sees (§21.5, IC-15).
 	ComputeValuePayee = "web search payee"
 	// Each admission's address, read in memory and kept nowhere (compute-5, I-13).
@@ -116,6 +118,12 @@ func DefaultComputePrivacySettings() *ComputePrivacySettings {
 	}
 }
 
+// A run observed using a salt, with the id of the run that originally drew it.
+type computeCacheSaltUse struct {
+	runId      sidecar.Id
+	firstRunId sidecar.Id
+}
+
 // See the file header.
 type ComputePrivacy struct {
 	settings *ComputePrivacySettings
@@ -128,6 +136,8 @@ type ComputePrivacy struct {
 	brokers   []*Broker
 	// what a store or route that could not be read reported, which Scan returns beside the captures' findings
 	refusals []*sidecartest.PrivacyFinding
+	// the runs that sent each cache salt, by the salt's line
+	saltLineUses map[string][]computeCacheSaltUse
 	// compute-11's stores beyond the brokers' Redis: an area's table rows
 	outcomeSources []func() []*sidecartest.PrivacyItem
 }
@@ -138,9 +148,10 @@ func NewComputePrivacy(settings *ComputePrivacySettings) *ComputePrivacy {
 		settings = DefaultComputePrivacySettings()
 	}
 	return &ComputePrivacy{
-		settings: settings,
-		capture:  sidecartest.NewPrivacyCapture(),
-		kept:     sidecartest.NewPrivacyCapture(),
+		settings:     settings,
+		capture:      sidecartest.NewPrivacyCapture(),
+		kept:         sidecartest.NewPrivacyCapture(),
+		saltLineUses: map[string][]computeCacheSaltUse{},
 	}
 }
 
@@ -159,9 +170,30 @@ func (self *ComputePrivacy) CanaryText(kind string) string {
 	return self.capture.CanaryText(kind)
 }
 
-// A key no capture may hold, looked for as testHookSecret's are: the member's cache secret.
+// A key no capture may hold, looked for as testHookSecret's are.
 func (self *ComputePrivacy) Secret(kind string, secret []byte) {
 	self.capture.AddSecret(kind, secret)
+}
+
+// Records the cache salt at the start of a call's system text and marks it forbidden in every capture. Supply the
+// same id for firstRunId when the run drew its own salt. For a continuation or fork that inherited the salt, supply
+// the id of the run that drew it, as established by the session record.
+func (self *ComputePrivacy) CacheSalt(runId sidecar.Id, firstRunId sidecar.Id, systemText string) error {
+	line, _ := sidecar.InferCacheSaltCut(systemText)
+	// a line's salt is the hex between its brackets
+	_, saltHex, _ := strings.Cut(strings.TrimSuffix(line, "]"), ":")
+	salt, err := hex.DecodeString(saltHex)
+	if err != nil || len(salt) == 0 {
+		return errors.New("the call's system text starts with no cache salt")
+	}
+	self.Secret(ComputeSecretCacheSalt, salt)
+	use := computeCacheSaltUse{runId: runId, firstRunId: firstRunId}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !slices.Contains(self.saltLineUses[line], use) {
+		self.saltLineUses[line] = append(self.saltLineUses[line], use)
+	}
+	return nil
 }
 
 // A value no capture may hold, CC1 included: a payee, a name.
@@ -460,6 +492,27 @@ func (self *ComputePrivacy) CheckOutcomeCounts() []*sidecartest.PrivacyFinding {
 	return outcomes.Scan()
 }
 
+// A finding for each cache salt shared by independent runs, naming the runs that sent it (QD-1653).
+func (self *ComputePrivacy) CheckCacheSalts() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	findings := []string{}
+	for _, line := range slices.Sorted(maps.Keys(self.saltLineUses)) {
+		uses := self.saltLineUses[line]
+		if len(uses) < 2 || !slices.ContainsFunc(uses[1:], func(use computeCacheSaltUse) bool {
+			return use.firstRunId != uses[0].firstRunId
+		}) {
+			continue
+		}
+		names := []string{}
+		for _, use := range uses {
+			names = append(names, use.runId.String())
+		}
+		findings = append(findings, "independent runs "+strings.Join(names, " and ")+" send one cache salt")
+	}
+	return findings
+}
+
 // Every service log line of a route the design flags NoLog, which leaves none at all: the search authorize route
 // (§21.5, §14.2's Logs row). Each finding names the route and the line's request id.
 func (self *ComputePrivacy) CheckNoLogRoutes() []string {
@@ -480,8 +533,9 @@ func (self *ComputePrivacy) CheckNoLogRoutes() []string {
 	return findings
 }
 
-// Fails t for every finding: the scan, D-CSRV-2's stores, compute-11's counts and the routes that leave no line, each
-// prefixed with name; and for a scan that read no CC1 or CC4 item at all, which has not looked.
+// Fails t for every finding: the scan, D-CSRV-2's stores, compute-11's counts, the routes that leave no line and the
+// salts two runs share, each prefixed with name; and for a scan that read no CC1 or CC4 item at all, which has not
+// looked.
 func (self *ComputePrivacy) Require(t testing.TB, name string) {
 	t.Helper()
 	for _, finding := range self.Scan() {
@@ -498,6 +552,9 @@ func (self *ComputePrivacy) Require(t testing.TB, name string) {
 		t.Errorf("%s: compute-11: %s", name, finding)
 	}
 	for _, finding := range self.CheckNoLogRoutes() {
+		t.Errorf("%s: %s", name, finding)
+	}
+	for _, finding := range self.CheckCacheSalts() {
 		t.Errorf("%s: %s", name, finding)
 	}
 	if self.ItemCount("CC1") == 0 || self.ItemCount("CC4") == 0 {
