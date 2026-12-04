@@ -42,12 +42,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The journal state's format values.
@@ -67,6 +71,11 @@ type SessionRecord interface {
 	Writer() RecordWriter
 	ReleaseRides()
 	SetRideInterval(interval time.Duration)
+}
+
+// What confirms a work receipt when its ordinary index did not materialize.
+type sessionRecordedWork interface {
+	hasRecordedWorkNode(ctx context.Context, runId Id, recorded *sessionRecordedNode) (bool, error)
 }
 
 // What a SessionJournal runs on.
@@ -129,6 +138,7 @@ type SessionJournal struct {
 // One run's state: its nodes by key, its items by hash, its parts' blobs by hash, and its run-hour's bytes.
 type sessionJournalRun struct {
 	keyNodes        map[string]*sessionJournalNodeState
+	preparedKeys    map[string]bool
 	itemNodeIds     map[[sha256.Size]byte]Id
 	partBlobs       map[[sha256.Size]byte][][]byte
 	hourStartMillis int64
@@ -241,9 +251,10 @@ func (self *SessionJournal) runState(runId Id) (*sessionJournalRun, error) {
 		return held, nil
 	}
 	run := &sessionJournalRun{
-		keyNodes:    map[string]*sessionJournalNodeState{},
-		itemNodeIds: map[[sha256.Size]byte]Id{},
-		partBlobs:   map[[sha256.Size]byte][][]byte{},
+		keyNodes:     map[string]*sessionJournalNodeState{},
+		preparedKeys: map[string]bool{},
+		itemNodeIds:  map[[sha256.Size]byte]Id{},
+		partBlobs:    map[[sha256.Size]byte][][]byte{},
 	}
 	directory := sessionJournalRunDirectory(runId)
 	entries, err := self.store.List(directory)
@@ -254,6 +265,9 @@ func (self *SessionJournal) runState(runId Id) (*sessionJournalRun, error) {
 		name := strings.TrimPrefix(entry.Name, directory)
 		if strings.HasPrefix(name, sessionJournalWorkPrefix) {
 			// A preparation alone is neither a parent nor a journaled key.
+			if key, err := hex.DecodeString(strings.TrimPrefix(name, sessionJournalWorkPrefix)); err == nil {
+				run.preparedKeys[string(key)] = true
+			}
 			continue
 		}
 		content, err := self.readState(entry.Name)
@@ -336,14 +350,33 @@ func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes 
 	if run == nil || run.RunId == (Id{}) {
 		return nil, fmt.Errorf("%w: no run", ErrSessionNodeRefused)
 	}
-	self.journalLock.Lock()
-	defer self.journalLock.Unlock()
 	state, err := self.runState(run.RunId)
 	if err != nil {
 		return nil, err
 	}
+	// Only a missing key with a prepared index needs a record read. Do it
+	// before entering the journal's append lock, then check the keys again
+	// under that lock when appending.
+	verifiedCount := len(nodes)
+	var proofErr error
+	for i, node := range nodes {
+		if node == nil {
+			continue
+		}
+		for _, key := range []string{node.Key, node.ParentKey} {
+			if err := self.confirmWorkKey(ctx, run.RunId, state, key); err != nil {
+				verifiedCount, proofErr = i, err
+				break
+			}
+		}
+		if proofErr != nil {
+			break
+		}
+	}
+	self.journalLock.Lock()
+	defer self.journalLock.Unlock()
 	journaled := []*SessionJournaled{}
-	for _, node := range nodes {
+	for _, node := range nodes[:verifiedCount] {
 		if err := ctx.Err(); err != nil {
 			return journaled, err
 		}
@@ -353,7 +386,7 @@ func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes 
 		}
 		journaled = append(journaled, written)
 	}
-	return journaled, nil
+	return journaled, proofErr
 }
 
 // One node: its parent, its exceptions and parts, its blobs, then its entry
@@ -457,6 +490,7 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		if err := self.writeState(stateDirectory+sessionJournalWorkPrefix+keyText, nodeState); err != nil {
 			return nil, err
 		}
+		state.preparedKeys[node.Key] = true
 	}
 	source := RecordSourceObserved
 	if node.FromHarness {
@@ -475,9 +509,14 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		if err := self.writeState(stateDirectory+sessionJournalNodePrefix+keyText, nodeState); err != nil {
 			return nil, err
 		}
+	} else {
+		// This is a cache of an already durable receipt. A failed cache write
+		// cannot turn the committed tool report into a refusal.
+		_ = self.writeState(stateDirectory+sessionJournalNodePrefix+keyText, nodeState)
 	}
 	state.keyNodes[node.Key] = nodeState
-	if !nodeState.SameAs && !workReceipt {
+	delete(state.preparedKeys, node.Key)
+	if !nodeState.SameAs {
 		state.itemNodeIds[itemSha256] = nodeId
 	}
 	for range oversize {
@@ -564,7 +603,7 @@ func (self *SessionJournal) drawNodeId() (Id, error) {
 // The node a key of a run names, false for one the run has not journaled: what a caller builds a call's context from.
 func (self *SessionJournal) Node(runId Id, key string) (Id, [sha256.Size]byte, bool) {
 	state, err := self.runState(runId)
-	if err != nil {
+	if err != nil || self.confirmWorkKey(context.Background(), runId, state, key) != nil {
 		return Id{}, [sha256.Size]byte{}, false
 	}
 	self.journalLock.Lock()
@@ -576,6 +615,62 @@ func (self *SessionJournal) Node(runId Id, key string) (Id, [sha256.Size]byte, b
 	return node.NodeId, [sha256.Size]byte(node.ChainSha256), true
 }
 
+// Consults the record only for a prepared key missing from the normal index.
+func (self *SessionJournal) confirmWorkKey(ctx context.Context, runId Id, state *sessionJournalRun, key string) error {
+	if key == "" {
+		return nil
+	}
+	self.journalLock.Lock()
+	_, known := state.keyNodes[key]
+	prepared := state.preparedKeys[key]
+	self.journalLock.Unlock()
+	if known || !prepared {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	node, err := self.preparedWorkNode(runId, key)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	record, ok := self.record.(sessionRecordedWork)
+	if !ok {
+		return ErrHarnessWorkHistory
+	}
+	found, err := record.hasRecordedWorkNode(ctx, runId, &sessionRecordedNode{
+		NodeId: node.NodeId, ItemSha256: [sha256.Size]byte(node.ItemSha256), ChainSha256: [sha256.Size]byte(node.ChainSha256),
+	})
+	if err != nil || !found {
+		return err
+	}
+	self.journalLock.Lock()
+	defer self.journalLock.Unlock()
+	if _, known := state.keyNodes[key]; !known {
+		state.keyNodes[key] = node
+		delete(state.preparedKeys, key)
+	}
+	return nil
+}
+
+// Loads a preparation without giving it the authority of a journaled key.
+func (self *SessionJournal) preparedWorkNode(runId Id, key string) (*sessionJournalNodeState, error) {
+	path := sessionJournalRunDirectory(runId) + sessionJournalWorkPrefix + hex.EncodeToString([]byte(key))
+	content, err := self.readState(path)
+	if err != nil {
+		return nil, err
+	}
+	node := &sessionJournalNodeState{}
+	if err := recordChainDecode(content, node); err != nil || node.Version != sessionJournalStateVersion ||
+		node.Key != key || node.NodeId == (Id{}) || len(node.ItemSha256) != sha256.Size || len(node.ChainSha256) != sha256.Size {
+		return nil, ErrRecordChainCorrupt
+	}
+	return node, nil
+}
+
 // Restores a prepared work key only when the verified record holds the same
 // node, item and chain. An abandoned preparation remains invisible to Node.
 func (self *SessionJournal) restoreRecordedWorkNode(runId Id, key string, recorded *sessionRecordedNode) error {
@@ -585,17 +680,117 @@ func (self *SessionJournal) restoreRecordedWorkNode(runId Id, key string, record
 	if err != nil {
 		return err
 	}
-	path := sessionJournalRunDirectory(runId) + sessionJournalWorkPrefix + hex.EncodeToString([]byte(key))
-	content, err := self.readState(path)
+	node, err := self.preparedWorkNode(runId, key)
 	if err != nil {
 		return err
 	}
-	node := &sessionJournalNodeState{}
-	if err := recordChainDecode(content, node); err != nil || node.Version != sessionJournalStateVersion ||
-		node.Key != key || node.NodeId != recorded.NodeId ||
+	if node.NodeId != recorded.NodeId ||
 		!bytes.Equal(node.ItemSha256, recorded.ItemSha256[:]) || !bytes.Equal(node.ChainSha256, recorded.ChainSha256[:]) {
 		return ErrRecordChainCorrupt
 	}
 	state.keyNodes[key] = node
+	delete(state.preparedKeys, key)
 	return nil
+}
+
+// Checks the writer's durable local queue before reading the verified vault.
+// A missing or pruned body cannot prove a prepared work node was committed.
+func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, recorded *sessionRecordedNode) (bool, error) {
+	reader := self.SessionReader()
+	vaultId, err := reader.VaultId()
+	if err != nil {
+		return false, err
+	}
+	pending, err := self.writer.chain.Pending(vaultId)
+	defer func() {
+		for _, entry := range pending {
+			entry.Clear()
+		}
+	}()
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range pending {
+		header, signed, err := recordSignedHeader(entry.Signed)
+		if err != nil {
+			return false, err
+		}
+		if RecordKind(header.Header.GetKind()) != RecordKindSessionEntry ||
+			RecordSource(header.Header.GetSource()) != RecordSourceObserved ||
+			!bytes.Equal(header.Header.GetRunId(), runId[:]) {
+			continue
+		}
+		if !bytes.Equal(signed.GetSignerId(), self.writer.sidecarId[:]) ||
+			bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
+				bridge.SignedKeyAlgEd25519, self.writer.identityPublicKey) != nil {
+			return false, ErrRecordEntryRefused
+		}
+		node, err := self.pendingSessionWorkNode(header, entry)
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(node.GetNodeId(), recorded.NodeId[:]) {
+			if !recorded.matches(node) {
+				return false, ErrRecordChainCorrupt
+			}
+			return true, nil
+		}
+	}
+	view, err := reader.Open(ctx, vaultId, runId)
+	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
+		return false, err
+	}
+	if view != nil {
+		if node, ok := view.Node(recorded.NodeId); ok {
+			if node.Invalid != nil {
+				return false, node.Invalid
+			}
+			if node.Source != RecordSourceObserved || node.WriterSidecarId != self.writer.sidecarId || !recorded.matches(node.Body) {
+				return false, ErrRecordChainCorrupt
+			}
+			return true, nil
+		}
+		if view.unheld {
+			return false, ErrHarnessWorkHistory
+		}
+	}
+	if self.writer.spool != nil && self.writer.backlogged() {
+		return false, ErrHarnessWorkHistory
+	}
+	return false, nil
+}
+
+// Opens one of this writer's sealed session entries still in the record queue.
+func (self *SidecarRecord) pendingSessionWorkNode(header *StoredRecordHeader, entry *RecordSealedEntry) (*protocol.SessionEntryBody, error) {
+	if entry.bodyFile != nil {
+		// Work receipts are small. This may be an unrelated entry whose body
+		// can be judged by the vault once its push lands.
+		return nil, nil
+	}
+	body, err := RecordOpen(header, entry.SealedBody, entry.Key, entry.Salt)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(body)
+	if recordEntryVersionAgentSigned(entry.Version) && recordAgentBodyOpener != nil {
+		body, _, err = recordAgentBodyOpener(&recordAgentBodyOpenArgs{
+			header: header, sealed: body, version: entry.Version, identityPublicKey: self.writer.identityPublicKey,
+			settings: self.reader.agentSubkeys,
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer clear(body)
+	}
+	node := &protocol.SessionEntryBody{}
+	if err := proto.Unmarshal(body, node); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+// A receipt's own record node and its two chain commitments match its preparation.
+func (self *sessionRecordedNode) matches(node *protocol.SessionEntryBody) bool {
+	return bytes.Equal(node.GetNodeId(), self.NodeId[:]) &&
+		bytes.Equal(node.GetItemSha256(), self.ItemSha256[:]) && bytes.Equal(node.GetChainSha256(), self.ChainSha256[:])
 }

@@ -384,8 +384,9 @@ func (self *harnessWorkIndexFaults) Create(name string) (SidecarStoreWriter, err
 // and can then make an index write fail after an accepted append.
 type harnessWorkAppendFaults struct {
 	*harnessTestRecordLog
-	index     *harnessWorkIndexFaults
-	orphanKey string
+	index        *harnessWorkIndexFaults
+	orphanKey    string
+	committedKey string
 }
 
 // Returns the writer through the normal SessionRecord path.
@@ -404,13 +405,25 @@ func (self *harnessWorkAppendFaults) Append(draft *RecordDraft) ([]*RecordEntryR
 						return nil, errors.New("synthetic record append refusal")
 					}
 				case "post-append":
-					self.index.afterAppend = sessionJournalRunDirectory(*draft.RunId) + sessionJournalWorkPrefix +
+					self.committedKey = entry.Id()
+					self.index.afterAppend = sessionJournalRunDirectory(*draft.RunId) + sessionJournalNodePrefix +
 						hex.EncodeToString([]byte(entry.Id()))
 				}
 			}
 		}
 	}
 	return self.harnessTestRecordLog.Append(draft)
+}
+
+// Confirms only a body that the test record actually accepted.
+func (self *harnessWorkAppendFaults) hasRecordedWorkNode(ctx context.Context, runId Id, recorded *sessionRecordedNode) (bool, error) {
+	drafts, _ := self.ofKind(RecordKindSessionEntry)
+	for _, draft := range drafts {
+		if *draft.RunId == runId && recorded.matches(draft.Body.(*protocol.SessionEntryBody)) {
+			return true, nil
+		}
+	}
+	return false, ctx.Err()
 }
 
 // Reads the accepted short session entries of one run from the test record.
@@ -510,8 +523,35 @@ func TestHarnessWorkReceiptCommitAgreesWithReopenAcrossJournalFaults(t *testing.
 		[3]string{"next", AgentToolWorkPlan, `{"goal":"Next report","steps":[]}`})
 	current, err := restarted.WorkState(again.Id(), again.Run().Id())
 	if err != nil || current == nil || current.Revision != 3 || current.Work.Goal != "Next report" ||
-		index.afterAppend == "" || index.rejected != 1 {
+		index.afterAppend == "" || index.rejected != 2 {
 		t.Fatalf("live commitment did not follow record append: %+v, index rejections %d, %v", current, index.rejected, err)
+	}
+	newJournal := func() *SessionJournal {
+		t.Helper()
+		session, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: index, Redactor: world.sessions.redactor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	runId := agent.Run().Id()
+	id, chain, found := newJournal().Node(runId, record.committedKey)
+	if !found || id == (Id{}) || chain == ([32]byte{}) {
+		t.Fatal("a fresh session journal lost an acknowledged receipt after its cache write failed")
+	}
+	if _, err := newJournal().Journal(t.Context(), &SessionRun{RunId: runId}, &SessionNode{
+		Key: record.committedKey, Type: SessionNodeMessage, Item: []byte(`{}`),
+	}); !errors.Is(err, ErrSessionNodeRefused) {
+		t.Fatalf("a fresh session journal accepted a duplicate committed key: %v", err)
+	}
+	parent := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), record.committedKey, world.clock.Now(),
+		NewHarnessPiUserMessage("After the confirmed report.", nil, world.clock.Now().UnixMilli()))
+	run, child, err := SessionNodeOfHarness(&HarnessJournalNode{RunId: runId, AgentId: agent.Id(), Entry: parent}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newJournal().Journal(t.Context(), run, child); err != nil {
+		t.Fatalf("a fresh session journal could not attach a child to a confirmed receipt: %v", err)
 	}
 	reopened, last := reopen()
 	restored, err := reopened.WorkState(last.Id(), last.Run().Id())
