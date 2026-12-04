@@ -574,9 +574,10 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 	if err != nil {
 		return nil, err
 	}
-	// the deliverer: a holder, or covered, standing and not read_only
+	// A deliverer needs standing, signing authority and a key, directly or through a Delegation.
 	selfRow := state.SidecarRow(client.args.SidecarId)
-	if !gkmRowStanding(selfRow) || gkmRowReadOnly(selfRow) || !gkmHolderOrCovered(state, holders, self.repoId, client.args.SidecarId, at) {
+	if !gkmRowStanding(selfRow) || gkmRowReadOnly(selfRow) || configRowEnclave(selfRow) ||
+		!gkmHolderOrCovered(state, holders, self.repoId, client.args.SidecarId, at) {
 		return nil, nil
 	}
 	return &gkmLateDelivery{state: state, pins: pins, top: top, at: at, holders: holders}, nil

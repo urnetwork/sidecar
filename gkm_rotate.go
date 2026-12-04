@@ -139,6 +139,9 @@ func (self *gkmGroupManager) mayRotate(state GkmAuthView, holders GkmHolders, at
 	if !gkmRowStanding(row) || gkmRowReadOnly(row) {
 		return fmt.Errorf("%w: a revoked, parked or read_only device signs no rotation", ErrGkmNotWriter)
 	}
+	if configRowEnclave(row) {
+		return fmt.Errorf("%w: an agents' enclave cannot sign a rotation", ErrGkmNotWriter)
+	}
 	if !gkmHolderOrCovered(state, holders, self.repoId, sidecarId, at) {
 		return fmt.Errorf("%w: no key holder at this state", ErrGkmNotWriter)
 	}
