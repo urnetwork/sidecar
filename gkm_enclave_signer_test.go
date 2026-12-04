@@ -15,14 +15,19 @@ import (
 
 // A bit-3 admission in a GKM test state. The fixture supplies repo access independently of the enclave feature.
 func (self *gkmWorld) admitEnclaveSigner() *gkmWorldDevice {
-	enclave := self.admit("agents enclave", sidecar.EnclaveTagAtom(), sidecar.EnclaveIdTagAtom(sidecar.NewId()))
-	enclave.row.MemberId = self.memberId.Bytes()
-	enclave.row.Sponsor = self.memberId.Bytes()
-	enclave.row.LiveSince = 0
-	enclave.row.AdmittedTimeMs = self.now.UnixMilli()
-	enclave.row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
-	enclave.row.NotAfter = self.now.Add(time.Hour).UnixMilli()
+	enclave := self.admit("agents enclave")
+	self.setEnclaveAdmission(enclave)
 	return enclave
+}
+
+func (self *gkmWorld) setEnclaveAdmission(device *gkmWorldDevice) {
+	device.row.TagIds = [][]byte{sidecar.EnclaveTagAtom().Bytes(), sidecar.EnclaveIdTagAtom(sidecar.NewId()).Bytes()}
+	device.row.MemberId = self.memberId.Bytes()
+	device.row.Sponsor = self.memberId.Bytes()
+	device.row.LiveSince = 0
+	device.row.AdmittedTimeMs = self.now.UnixMilli()
+	device.row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+	device.row.NotAfter = self.now.Add(time.Hour).UnixMilli()
 }
 
 func TestGkmFormSignerRefusesEnclaveAdmission(t *testing.T) {
@@ -127,6 +132,64 @@ func TestGkmEnclaveCannotStageWrapsForHeldFirstGeneration(t *testing.T) {
 			}
 		} else if err != nil || key == nil || wrapSignatures == 0 || sent == 0 {
 			t.Fatalf("resumed create by ordinary signer: %v, %d wrap signatures, %d uploads", err, wrapSignatures, sent)
+		}
+	}
+}
+
+func TestGkmEnclaveCannotSubmitSignedCreationDraft(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	creator := world.flows[world.a]
+	world.store.plantCount("CreateGroup", true, 3)
+	if _, err := creator.client.CreateGroup(world.ctx, world.createArgs()); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("interrupted group creation: %v", err)
+	}
+	if kept, signed, err := creator.client.TestCreateDraft(world.repoId); !kept || !signed || err != nil {
+		t.Fatalf("expected a cached signed creation: kept %t, signed %t, %v", kept, signed, err)
+	}
+
+	// Model persisted signed bytes alongside a bit-3 row in the fake log.
+	world.setEnclaveAdmission(world.a)
+	world.stateFor()
+	creator.restart()
+	submissions := world.store.callCount("CreateGroup")
+	if _, err := creator.client.CreateGroup(world.ctx, world.createArgs()); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("resumed group creation by an enclave: %v", err)
+	}
+	if world.store.callCount("CreateGroup") != submissions {
+		t.Fatal("a cached signed creation reached the gkm API")
+	}
+}
+
+func TestGkmEnclaveCannotSubmitOrAdoptOwnRotationDraft(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+		rotator := world.hold(world.a, world.gen1)
+		world.store.plantHook("a", "ClaimGeneration", func() { world.store.plant("Generations", true) })
+		world.store.plant("ClaimGeneration", !landed)
+		if _, err := rotator.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, errGkmFakeFault) {
+			t.Fatalf("interrupted rotation, landed %t: %v", landed, err)
+		}
+		generation := uint64(1)
+		if landed {
+			generation = 2
+		}
+		if !rotator.client.TestHasRotateDraft(world.repoId) || world.store.newestGeneration(world.groupId) != generation ||
+			world.store.callCount("UploadWraps") != 0 {
+			t.Fatalf("expected a cached rotation with no signed wraps, landed %t", landed)
+		}
+
+		// Use the same draft in the fake keychain after the client reads a bit-3 row.
+		world.setEnclaveAdmission(world.a)
+		world.stateFor()
+		claims := world.store.callCount("ClaimGeneration")
+		if _, err := rotator.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+			t.Fatalf("resumed rotation by an enclave, landed %t: %v", landed, err)
+		}
+		if world.store.callCount("ClaimGeneration") != claims || !rotator.client.TestHasRotateDraft(world.repoId) {
+			t.Fatalf("a cached rotation was submitted or removed, landed %t", landed)
+		}
+		if _, _, found, err := rotator.client.TestHeldGeneration(world.repoId, 2); found || err != nil {
+			t.Fatalf("cached rotation adoption, landed %t: held %t, %v", landed, found, err)
 		}
 	}
 }
