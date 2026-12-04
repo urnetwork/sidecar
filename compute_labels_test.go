@@ -230,7 +230,7 @@ func TestComputeSpendAnswerKeepsOnlyIdsAndNumbers(t *testing.T) {
 		view.AllDays[0].AmountNanoUsd != 1 {
 		t.Errorf("figures %+v %+v", view.Lines[0].Total, view.AllTotal)
 	}
-	if !view.WindowStart.Equal(time.Date(2026, time.November, 18, 0, 0, 0, 0, time.UTC)) ||
+	if !view.WindowStart.Equal(time.Date(2026, time.October, 26, 0, 0, 0, 0, time.UTC)) ||
 		!view.WindowEnd.Equal(time.Date(2026, time.November, 25, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("window %s to %s", view.WindowStart, view.WindowEnd)
 	}
