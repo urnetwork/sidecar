@@ -50,9 +50,10 @@ const (
 	scenarioLbAddress = "192.0.2.25"
 	// A network whose mail a report encloses, under the root.
 	scenarioNetDomain = "quietnet.root.example"
-	// How long one step may wait before the test fails: a bound on a hang, never a pause.
-	scenarioStepTimeout = 30 * time.Second
 )
+
+// How long one step may wait before the test fails: a bound on a hang, never a pause.
+var scenarioStepTimeout = sidecartest.Scaled(30 * time.Second)
 
 // A Logger keeping every line, for a scan.
 type scenarioLogger struct {

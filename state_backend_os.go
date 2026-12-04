@@ -36,20 +36,22 @@ func NewSidecarOsBackend(directory string) (SidecarStoreBackend, error) {
 	if !filepath.IsAbs(directory) {
 		return nil, errors.New("a state directory must be absolute")
 	}
-	tempDirectory := filepath.Join(directory, osBackendTempDirectoryName)
-	if err := makeOsDirectory(tempDirectory); err != nil {
+	backend := &osStoreBackend{
+		directory:     directory,
+		tempDirectory: filepath.Join(directory, osBackendTempDirectoryName),
+		directorySync: syncOsDirectory,
+	}
+	if err := backend.makeDirectory(backend.tempDirectory); err != nil {
 		return nil, err
 	}
-	return &osStoreBackend{
-		directory:     directory,
-		tempDirectory: tempDirectory,
-	}, nil
+	return backend, nil
 }
 
 // Files under one directory. Holds no state of its own, so it is safe for concurrent use.
 type osStoreBackend struct {
 	directory     string
 	tempDirectory string
+	directorySync func(string) error
 }
 
 // The OS path of path, refusing one that would leave the directory. The layers above only build
@@ -93,7 +95,7 @@ func (self *osStoreBackend) SyncDirectory(storePath string) error {
 	if err != nil {
 		return err
 	}
-	return syncOsDirectory(filepath.Dir(osPath))
+	return self.directorySync(filepath.Dir(osPath))
 }
 
 // Windows opens no directory for fsync, and NTFS journals the rename itself.
@@ -218,7 +220,7 @@ func (self *osStoreBackend) OpenAppend(storePath string) (SidecarStoreBackendApp
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil, false, storeFault(err)
 	}
-	if err := makeOsDirectory(filepath.Dir(osPath)); err != nil {
+	if err := self.makeDirectory(filepath.Dir(osPath)); err != nil {
 		return nil, false, err
 	}
 	file, err = os.OpenFile(osPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, osBackendFileMode)
@@ -287,9 +289,9 @@ func (self *osAppendFile) Close() error {
 	return nil
 }
 
-// Makes directory and whatever is missing above it, fsyncing each new one's parent so a power cut
-// cannot take a directory out from under a file renamed into it.
-func makeOsDirectory(directory string) error {
+// Makes missing directories. Syncs each new durable directory's parent so the path survives a power
+// cut. A restart sweeps the scratch subtree, so its directories need no sync.
+func (self *osStoreBackend) makeDirectory(directory string) error {
 	missing := []string{}
 	for current := directory; ; current = filepath.Dir(current) {
 		info, err := os.Stat(current)
@@ -309,7 +311,11 @@ func makeOsDirectory(directory string) error {
 		if err := os.Mkdir(current, osBackendDirectoryMode); err != nil && !errors.Is(err, fs.ErrExist) {
 			return storeFault(err)
 		}
-		if err := syncOsDirectory(filepath.Dir(current)); err != nil {
+		relative, err := filepath.Rel(self.directory, current)
+		if err == nil && isNetworkScratchPath(filepath.ToSlash(relative)+"/") {
+			continue
+		}
+		if err := self.directorySync(filepath.Dir(current)); err != nil {
 			return err
 		}
 	}
@@ -369,7 +375,7 @@ func (self *osStoreFile) Rename(storePath string) error {
 	if err := self.file.Close(); err != nil {
 		return storeFault(err)
 	}
-	if err := makeOsDirectory(filepath.Dir(osPath)); err != nil {
+	if err := self.backend.makeDirectory(filepath.Dir(osPath)); err != nil {
 		return err
 	}
 	if err := os.Rename(self.file.Name(), osPath); err != nil {

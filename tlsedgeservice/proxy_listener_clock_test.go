@@ -28,7 +28,7 @@ import (
 )
 
 // Long enough that a test never reaches it by accident, and short enough to fail rather than hang.
-const testClockGuardTimeout = 30 * time.Second
+var testClockGuardTimeout = sidecartest.Scaled(30 * time.Second)
 
 // A v1 line from a documentation address, as the lb's nginx writes one.
 func testClockProxyV1(sourcePort int) []byte {

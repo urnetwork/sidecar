@@ -16,7 +16,7 @@ import (
 )
 
 // How long one request through the proxy may take before it fails: a guard, never the proof.
-const interceptingTestTimeout = 10 * time.Second
+var interceptingTestTimeout = Scaled(10 * time.Second)
 
 // The sandbox's fixture: an origin serving the cloud agent's hosts, a proxy in front of it whose decrypted bytes are
 // capture's, and the roots the sandbox's system trusts, its proxy's CA installed among them.

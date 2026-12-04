@@ -236,7 +236,7 @@ func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListe
 	}
 	world.unbind = unbind
 	t.Cleanup(unbind)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := component.AwaitAcknowledgmentsForTest(ctx); err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func newTestListenersWorld(t *testing.T, device *testListenersDevice) *testListe
 // Waits for the newest write's result to be taken (SettleWriteForTest): for a write whose answer the test knows comes.
 func (self *testListenersWorld) settle() {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := self.component.SettleWriteForTest(ctx); err != nil {
 		self.t.Fatal(err)
@@ -295,7 +295,7 @@ func (self *testListenersWorld) setRuleMaps(maps ...*bridge.BridgeRuleMap) {
 // changed what its fake acknowledgments answer, or to hold that a round claimed nothing.
 func (self *testListenersWorld) reread() {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := self.component.RereadAcknowledgmentsForTest(ctx); err != nil {
 		self.t.Fatal(err)
@@ -317,7 +317,7 @@ func (self *testListenersWorld) expectClaim() {
 	self.t.Helper()
 	select {
 	case <-self.claims:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		self.t.Fatal("no address was claimed")
 	}
 }
@@ -325,7 +325,7 @@ func (self *testListenersWorld) expectClaim() {
 // Every pass the clock's time asked for has ended (SyncForTest).
 func (self *testListenersWorld) sync() {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := self.component.SyncForTest(ctx); err != nil {
 		self.t.Fatal(err)
@@ -345,7 +345,7 @@ func (self *testListenersWorld) next() *testListenersEvent {
 	select {
 	case event := <-self.events:
 		return event
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		self.t.Fatal("nothing happened")
 		return nil
 	}

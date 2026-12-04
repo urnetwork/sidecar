@@ -30,7 +30,7 @@ import (
 const testStreamTarget = "stream-test"
 
 // How long, in real time, a stream step may take before the test fails: only a failure's bound.
-const testStreamTimeout = 60 * time.Second
+var testStreamTimeout = Scaled(60 * time.Second)
 
 // Two admitted sidecars, b accepting every stream to testStreamTarget onto the channel answered.
 func newTestStreamPair(t *testing.T) (*Net, *SubprotocolSidecar, *SubprotocolSidecar, chan *sidecar.SubprotocolStream) {

@@ -37,7 +37,7 @@ import (
 )
 
 // How long a step that waits on another goroutine may take before the test fails: a guard, never the proof.
-const fsKeysBudgetStepTimeout = 30 * time.Second
+var fsKeysBudgetStepTimeout = Scaled(30 * time.Second)
 
 // The busiest drive's written bytes, moved by hand.
 type fsKeysBudgetCounters struct {

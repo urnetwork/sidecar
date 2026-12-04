@@ -113,7 +113,7 @@ func (self *tlsCertTestClock) advance(by time.Duration) {
 func (self *tlsCertTestClock) awaitTimer(t *testing.T, timeout time.Duration) {
 	t.Helper()
 	// a guard against a broken test, never the proof
-	guard := time.After(30 * time.Second)
+	guard := time.After(testScaled(30 * time.Second))
 	for {
 		found, added := func() (bool, chan struct{}) {
 			self.stateLock.Lock()

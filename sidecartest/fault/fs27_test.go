@@ -56,7 +56,7 @@ const (
 )
 
 // How long a relay waits on its session before the schedule calls itself broken. It bounds a hang and proves nothing.
-const fsHookSessionTimeout = 30 * time.Second
+var fsHookSessionTimeout = sidecartest.Scaled(30 * time.Second)
 
 var errFsHookNoDaemon = errors.New("no daemon is running")
 

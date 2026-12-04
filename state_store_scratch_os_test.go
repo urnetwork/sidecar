@@ -1,8 +1,8 @@
 //go:build !js && !ios_extension
 
 // A store's scratch twin on the OS backend (state_store.go's scratchStoreOf): the next instance's start takes the
-// scratch directory away on disk, the store's own files standing; and a blob's write, its chunks scratch files, is no
-// longer bound to fsync's pace, as a durable file of each chunk is. js has no files.
+// scratch directory away on disk, the store's own files standing. Blob chunks and other scratch files commit and
+// disappear without fsync. A throughput measurement compares blob writes and durable writes on the same medium.
 
 package sidecar
 
@@ -11,25 +11,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // An enrolled instance on the OS backend at directory, and the evs component's store of it.
-func scratchTestOsInstance(t *testing.T, directory string, keyStore SidecarKeyStore, enroll bool) (*SidecarInstance, SidecarStore) {
+func scratchTestOsInstance(t *testing.T, directory string, keyStore SidecarKeyStore) (*SidecarInstance, SidecarStore) {
 	t.Helper()
 	backend, err := NewSidecarOsBackend(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	instance := newInstanceOn(t, backend, keyStore)
-	if err := instance.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	if enroll {
-		enrollTestNetwork(t, instance, testNetworkId)
-	}
-	return instance, storeOf(t, instance, testNetworkId, evsComponentName)
+	return scratchTestEnrolledInstance(t, backend, keyStore)
 }
 
 // What an instance left in its networks' scratch directories, a blob's chunks and a component's temporary files, is
@@ -37,7 +31,7 @@ func scratchTestOsInstance(t *testing.T, directory string, keyStore SidecarKeySt
 func TestScratchFilesGoFromTheDiskAtTheNextStart(t *testing.T) {
 	directory := t.TempDir()
 	keyStore := newFakeKeyStore()
-	instance, store := scratchTestOsInstance(t, directory, keyStore, true)
+	instance, store := scratchTestOsInstance(t, directory, keyStore)
 	content := blobTestContent("left on disk", 2*blobChunkByteCount+5)
 	blob, err := CopyToBlob(store, NewBlobBudget(0), newBlobTestSource("left on disk", int64(len(content))), -1)
 	if err != nil {
@@ -81,15 +75,79 @@ func TestScratchFilesGoFromTheDiskAtTheNextStart(t *testing.T) {
 	}
 }
 
-// A blob's write is no longer bound to fsync's pace: 128 chunks through a blob on the disk, each a scratch file, take
-// a fraction of what the same chunks take as the store's durable files, each two fsyncs (F_FULLFSYNC on darwin), on a
-// medium where an fsync costs anything. On one where it costs nothing, a tmpfs's, both are logged and neither held.
+// A first spill and scratch reuse work on disk with syncs rejected, including syncs from creating directories.
+// Fresh durable paths still sync the file, each new directory's parent and the rename's directory.
 func TestABlobWriteIsNotFsyncBound(t *testing.T) {
+	medium, err := NewSidecarOsBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &scratchTestCountingBackend{SidecarStoreBackend: medium}
+	var directorySyncs atomic.Int64
+	var rejectDirectorySync atomic.Bool
+	medium.(*osStoreBackend).directorySync = func(directory string) error {
+		directorySyncs.Add(1)
+		if rejectDirectorySync.Load() {
+			return errScratchTestSync
+		}
+		return syncOsDirectory(directory)
+	}
+	_, store := scratchTestEnrolledInstance(t, backend, newFakeKeyStore())
+	backend.fileSyncs.Store(0)
+	directorySyncs.Store(0)
+	backend.rejectFileSync.Store(true)
+	rejectDirectorySync.Store(true)
+	defer backend.rejectFileSync.Store(false)
+	defer rejectDirectorySync.Store(false)
+
+	requireScratchBlobAndFileRoundTrip(t, store)
+	if files, directories := backend.fileSyncs.Load(), directorySyncs.Load(); files != 0 || directories != 0 {
+		t.Fatalf("OS scratch writes and removals attempted %d file and %d directory syncs", files, directories)
+	}
+
+	content := []byte("durable bytes")
+	if err := putStoreFile(store, "failed-file-sync", content); !errors.Is(err, errScratchTestSync) {
+		t.Fatalf("durable write with file sync rejected returned %v, want injected sync failure", err)
+	}
+	if files, directories := backend.fileSyncs.Load(), directorySyncs.Load(); files != 1 || directories != 0 {
+		t.Fatalf("file sync failure attempted %d file and %d directory syncs, want 1 and 0", files, directories)
+	}
+
+	backend.rejectFileSync.Store(false)
+	rejectDirectorySync.Store(false)
+	backend.fileSyncs.Store(0)
+	durableName := "durable/nested/file"
+	writeStoreFile(t, store, durableName, content)
+	requireStoreFile(t, store, durableName, content)
+	// Three newly made directories (evs, durable, nested) and the directory of the renamed file.
+	if files, directories := backend.fileSyncs.Load(), directorySyncs.Load(); files != 1 || directories != 4 {
+		t.Fatalf("nested durable write attempted %d file and %d directory syncs, want 1 and 4", files, directories)
+	}
+
+	rejectDirectorySync.Store(true)
+	failedName := "failed-parent-sync/nested/file"
+	if err := putStoreFile(store, failedName, content); !errors.Is(err, errScratchTestSync) {
+		t.Errorf("durable write with parent sync rejected returned %v, want injected sync failure", err)
+	}
+	if _, err := readStoreFile(store, failedName); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Errorf("durable file with parent sync rejected returned %v on open, want absent", err)
+	}
+	if files, directories := backend.fileSyncs.Load(), directorySyncs.Load(); files != 2 || directories != 5 {
+		t.Errorf("parent sync failure brought totals to %d file and %d directory syncs, want 2 and 5", files, directories)
+	}
+	if err := store.Remove(durableName); !errors.Is(err, errScratchTestSync) {
+		t.Errorf("durable removal with directory sync rejected returned %v, want injected sync failure", err)
+	}
+}
+
+// Records wall-clock throughput for the same chunks committed as blob scratch files and as durable files.
+// The ratio varies with filesystem and shared machine load.
+func TestBlobScratchAndDurableThroughput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("16 MiB through a sealed store on disk, half of it fsynced")
 	}
-	const chunkCount = 128
-	_, store := scratchTestOsInstance(t, t.TempDir(), newFakeKeyStore(), true)
+	chunkCount := 128
+	_, store := scratchTestOsInstance(t, t.TempDir(), newFakeKeyStore())
 	content := blobTestContent("paced", blobChunkByteCount)
 
 	start := time.Now()
@@ -121,8 +179,4 @@ func TestABlobWriteIsNotFsyncBound(t *testing.T) {
 	durableRate := float64(chunkCount*blobChunkByteCount) / durableElapsed.Seconds() / (1024 * 1024)
 	t.Logf("%d chunks of 64 KiB: a blob's scratch files in %v (%.1f MiB/s), the store's durable files in %v (%.1f MiB/s)",
 		chunkCount, scratchElapsed.Round(time.Millisecond), scratchRate, durableElapsed.Round(time.Millisecond), durableRate)
-	// where an fsync costs at least a millisecond a file, a blob's write takes under a quarter of the durable files'
-	if time.Millisecond*chunkCount <= durableElapsed && durableElapsed/4 <= scratchElapsed {
-		t.Errorf("a blob's write took %v, the durable files' %v: still bound to fsync's pace", scratchElapsed, durableElapsed)
-	}
 }

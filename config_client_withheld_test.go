@@ -64,7 +64,7 @@ func (self *testWithheldProjection) letOne(t *testing.T) {
 	}()
 	select {
 	case release <- struct{}{}:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("no held read took its release")
 	}
 }
@@ -93,7 +93,7 @@ func (self *testWithheldProjection) waitAnswered(t *testing.T) uint64 {
 	select {
 	case after := <-self.answered:
 		return after
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("no follow read api")
 		return 0
 	}
@@ -264,7 +264,7 @@ func (self *testWithheldSaving) answer(t *testing.T) testWithheldSave {
 	select {
 	case save := <-self.saved:
 		return save
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("the save never answered")
 		return testWithheldSave{}
 	}
@@ -273,7 +273,7 @@ func (self *testWithheldSaving) answer(t *testing.T) testWithheldSave {
 // Starts a follow of client now on its own goroutine; the channel answers its error.
 func testWithheldCatchUp(t *testing.T, world *testWriterWorld, client *sidecar.ConfigClient) chan error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	t.Cleanup(cancel)
 	followed := make(chan error, 1)
 	go func() {
@@ -353,13 +353,13 @@ func TestAPositionApiReallyWithholdsAlarmsOnce(t *testing.T) {
 	projection.letAll()
 	select {
 	case <-alarms.first:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("api withholding the base the device's own writer landed raised no head_alarm withheld")
 	}
 	if err := <-followed; err != nil {
 		t.Fatalf("the follow under way as the base landed answered %v", err)
 	}
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	for range 2 {
 		if err := client.CatchUp(ctx); err != nil {

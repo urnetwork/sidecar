@@ -70,7 +70,7 @@ func newTestComputeCustodySidecar(t *testing.T) *Sidecar {
 	return sidecar
 }
 
-// A synthetic credential of 32 bytes, binary as a seed or a cache secret is, distinct by fill.
+// A synthetic credential of 32 bytes, binary as a seed is, distinct by fill.
 func testComputeCustodyBinary(fill byte) []byte {
 	credential := make([]byte, 32)
 	for i := range credential {
@@ -83,7 +83,6 @@ func testComputeCustodyBinary(fill byte) []byte {
 // token.
 func testComputeCustodyCanaries() map[ComputeCustodyKind][]byte {
 	return map[ComputeCustodyKind][]byte{
-		ComputeCustodyKindCacheSecret:            testComputeCustodyBinary(0x81),
 		ComputeCustodyKindSshKey:                 testComputeCustodyBinary(0x91),
 		ComputeCustodyKindCalendarLinkSecret:     []byte("synthetic-calendar-app-password-qwer-tyui-opas"),
 		ComputeCustodyKindConnectionCredential:   []byte("1//synthetic-refresh-token-for-a-test-Zx9Kq2Lm7Np4"),
@@ -240,7 +239,7 @@ func TestComputeCustodySourceFailsClosed(t *testing.T) {
 	unregister()
 
 	locked := &testComputeCustodySource{err: fmt.Errorf("the keychain: %w", ErrSidecarStoreLocked)}
-	if _, err := sidecar.RegisterComputeCustody(ComputeCustodyKindCacheSecret, locked); err != nil {
+	if _, err := sidecar.RegisterComputeCustody(ComputeCustodyKindConnectionCredential, locked); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sidecar.SecretMatcher(); !errors.Is(err, ErrComputeCustodyUnavailable) || !errors.Is(err, ErrSidecarStoreLocked) {
@@ -257,7 +256,8 @@ func TestComputeCustodySourceFailsClosed(t *testing.T) {
 		t.Errorf("locked: %v, %d reads", err, healthy.reads-reads)
 	}
 
-	for _, kind := range []ComputeCustodyKind{0, 6, -1} {
+	// 1 was the member's cache secret's (QD-1653): its number stays refused
+	for _, kind := range []ComputeCustodyKind{0, 1, 6, -1} {
 		if _, err := sidecar.RegisterComputeCustody(kind, healthy); !errors.Is(err, ErrComputeCustodyRefused) {
 			t.Errorf("kind %d: %v", int(kind), err)
 		}
@@ -269,16 +269,23 @@ func TestComputeCustodySourceFailsClosed(t *testing.T) {
 
 // §2.5's rows, in order, each found by its key in the design's table; each device-held row names one kind, no other
 // row names one, each kind is named once and the registry takes exactly those; and the rows held off the device are the
-// nine §2.5 gives URnetwork's hosts, its owners and its custodians.
+// nine §2.5 gives URnetwork's hosts, its owners and its custodians. The member's compute cache secret, which QD-1653
+// removed, is no row of the table, whether or not the design has dropped its own yet (CA-146).
 func TestComputeCustodyTableRows(t *testing.T) {
+	const cacheSecretKey = "compute cache secret"
 	designKeys := []string{}
 	for _, line := range testComputeDesignSection(t, "### 2.5 Key custody") {
 		if !strings.HasPrefix(line, "| ") {
 			continue
 		}
 		cell, _, _ := strings.Cut(strings.TrimPrefix(line, "| "), " | ")
-		if cell != "Key" {
+		if cell != "Key" && !strings.Contains(cell, cacheSecretKey) {
 			designKeys = append(designKeys, cell)
+		}
+	}
+	for _, row := range computeCustodyTable {
+		if strings.Contains(row.key, cacheSecretKey) || strings.Contains(row.designKey, cacheSecretKey) {
+			t.Errorf("the table still holds %s", row.key)
 		}
 	}
 	if len(designKeys) != len(computeCustodyTable) {
@@ -300,7 +307,6 @@ func TestComputeCustodyTableRows(t *testing.T) {
 	}
 
 	kinds := []ComputeCustodyKind{
-		ComputeCustodyKindCacheSecret,
 		ComputeCustodyKindSshKey,
 		ComputeCustodyKindCalendarLinkSecret,
 		ComputeCustodyKindConnectionCredential,
@@ -321,7 +327,7 @@ func TestComputeCustodyTableRows(t *testing.T) {
 		t.Errorf("the rows name %d kinds, %d declared", len(named), len(kinds))
 	}
 	sidecar := newTestComputeCustodySidecar(t)
-	for kind := ComputeCustodyKind(-1); kind <= ComputeCustodyKind(len(kinds)+1); kind += 1 {
+	for kind := ComputeCustodyKind(-1); kind <= ComputeCustodyKindEnclaveProvisioningKey+1; kind += 1 {
 		_, err := sidecar.RegisterComputeCustody(kind, &testComputeCustodySource{})
 		if slices.Contains(kinds, kind) != (err == nil) {
 			t.Errorf("kind %d: %v", int(kind), err)

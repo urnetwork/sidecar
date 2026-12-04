@@ -240,7 +240,7 @@ func expectGkmWakes(t *testing.T, wakes []*sidecar.GkmHintWake, want []testGkmWa
 
 // How long a Net test waits for any one step before it fails: the Net's push tests' bound, since a whole
 // Net is slower than a fake resident under load. Real time, only ever a failure's bound.
-const testPublisherNetTimeout = 45 * time.Second
+var testPublisherNetTimeout = sidecartest.Scaled(45 * time.Second)
 
 // One client on T2's Net (Q-TEST-1) with its resident's own publisher started on a clock only the test
 // moves and its reset taken, so hints written as owners write them, on the Net's FakeRedis, go from

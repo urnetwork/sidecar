@@ -41,7 +41,7 @@ func testDaemonEvent(kind SidecarEventKind, generation int64) *DaemonEvent {
 // Waits until count events calls wait. The real-time bound only stops a broken test from hanging.
 func awaitTestDaemonEventsWaiting(t *testing.T, events *DaemonEvents, count int) {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(testScaled(10 * time.Second))
 	for {
 		waiting, changed := events.waitingCount.Get()
 		if waiting == count {
@@ -77,7 +77,7 @@ func awaitTestDaemonEventsCall(t *testing.T, answered chan testDaemonEventsCall)
 	select {
 	case call := <-answered:
 		return call
-	case <-time.After(10 * time.Second):
+	case <-time.After(testScaled(10 * time.Second)):
 		t.Fatal("the events call did not answer")
 		return testDaemonEventsCall{}
 	}

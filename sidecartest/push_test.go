@@ -42,7 +42,7 @@ import (
 )
 
 // How long a push test waits, in real time, for what it expects: only a broken run's bound.
-const testPushTimeout = 45 * time.Second
+var testPushTimeout = Scaled(45 * time.Second)
 
 // Sends one push message as ControlId to laptop's client over P2P, what a P2P peer forging ControlId delivers, and
 // checks that connect drops every frame of it as a forged source, failing t when ctx ends first. Since connect's main

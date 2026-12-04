@@ -13,7 +13,7 @@ import (
 
 // How long a test waits on the run before it fails rather than hangs: a bound on a broken test, never
 // the proof, since time here moves only on the fake clock.
-const loadTestGuardTimeout = 10 * time.Second
+var loadTestGuardTimeout = sidecartest.Scaled(10 * time.Second)
 
 // One server, first come first served: each request holds it for service on the fake clock, and a
 // service of zero answers at once. It counts requests entered and released, so a test knows when the

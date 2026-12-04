@@ -875,7 +875,8 @@ func TestDeviceSealAuditReaderOpensNone(t *testing.T) {
 	if world.writes() != writes {
 		t.Error("the audit reader's keeper wrote")
 	}
-	if _, err := (&deviceSealInferSealer{sealer: auditor.sealer}).Seal(ctx, repoId, "cache", auditor.id, value); !errors.Is(err, ErrDeviceSealRefused) {
+	secret := &DeviceSealedSecret{Purpose: "caldav", Platform: DeviceSealPlatformAny}
+	if err := secret.Seal(ctx, auditor.sealer, repoId, value); !errors.Is(err, ErrDeviceSealRefused) {
 		t.Errorf("the audit reader sealed in another member's repo: %v", err)
 	}
 }
@@ -971,9 +972,6 @@ func TestDeviceSealTaggedSidecarOpensNone(t *testing.T) {
 	}
 	if world.record(repoId).Secrets[0].Entry(tagged.id) != nil {
 		t.Error("an entry sealed to the tagged sidecar")
-	}
-	if _, err := (&deviceSealInferSealer{sealer: desktop.sealer}).Seal(ctx, repoId, "cache", tagged.id, value); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Errorf("a copy sealed to the tagged sidecar: %v", err)
 	}
 }
 
@@ -1128,54 +1126,6 @@ func TestDeviceSealPlatformOfGoos(t *testing.T) {
 	secret := &DeviceSealedSecret{Purpose: "public-client.example", Platform: DeviceSealPlatformAny}
 	if err := secret.Seal(context.Background(), page.sealer, repoId, []byte("a token the page made")); !errors.Is(err, ErrDeviceSealRefused) {
 		t.Errorf("the page Worker's seal: %v", err)
-	}
-}
-
-// CONN's inner seal as INFER's cache secret takes it: a copy sealed to a consented device opens there alone, and none
-// goes to a device that is not consented.
-func TestDeviceSealInferCacheSealer(t *testing.T) {
-	world := newTestDeviceSealWorld(t)
-	ctx := context.Background()
-	member, otherMember := NewId(), NewId()
-	desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
-	laptop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
-	stranger := world.device(&testDeviceSealDeviceArgs{member: &otherMember, consented: true})
-	repoId := world.newRepo(member)
-	desktopSeal := &deviceSealInferSealer{sealer: desktop.sealer}
-	laptopSeal := &deviceSealInferSealer{sealer: laptop.sealer}
-	secret := testDeviceSealVectorBytes("cache secret", 32)
-	purpose := inferCachePurpose("0123456789abcdef0123456789abcdef")
-
-	keySha256, err := desktopSeal.ReaderKeySha256(ctx)
-	if err != nil || !bytes.Equal(keySha256, desktop.newestKey().sha256) {
-		t.Fatalf("the desktop's key %x: %v", keySha256, err)
-	}
-	copy, err := desktopSeal.Seal(ctx, repoId, purpose, laptop.id, secret)
-	if err != nil || copy.SidecarId != laptop.id || copy.ReaderKeySha256 != hex.EncodeToString(laptop.newestKey().sha256) {
-		t.Fatalf("a copy for the laptop: %+v %v", copy, err)
-	}
-	if opened, err := laptopSeal.Open(ctx, repoId, purpose, copy); err != nil || !bytes.Equal(opened, secret) {
-		t.Errorf("the laptop opened %x: %v", opened, err)
-	}
-	if _, err := desktopSeal.Open(ctx, repoId, purpose, copy); !errors.Is(err, ErrDeviceSealNoEntry) {
-		t.Errorf("the desktop opened the laptop's copy: %v", err)
-	}
-	if _, err := laptopSeal.Open(ctx, repoId, inferCachePurpose("fedcba9876543210fedcba9876543210"), copy); !errors.Is(err, ErrDeviceSealNoEntry) {
-		t.Errorf("a copy of another draw: %v", err)
-	}
-	own, err := desktopSeal.Seal(ctx, repoId, purpose, desktop.id, secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if opened, err := desktopSeal.Open(ctx, repoId, purpose, own); err != nil || !bytes.Equal(opened, secret) {
-		t.Errorf("the desktop's own copy: %v", err)
-	}
-	if _, err := desktopSeal.Seal(ctx, repoId, purpose, stranger.id, secret); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Errorf("a copy for another member's device: %v", err)
-	}
-	world.withdraw(member, laptop.id)
-	if _, err := desktopSeal.Seal(ctx, repoId, purpose, laptop.id, secret); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Errorf("a copy for a device no longer consented: %v", err)
 	}
 }
 

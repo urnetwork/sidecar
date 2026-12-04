@@ -130,9 +130,9 @@ func DefaultPebbleSettings() *PebbleSettings {
 		AuthzRetryAfter:       0,
 		OrderRetryAfter:       0,
 		DnsTxtTtl:             60 * time.Second,
-		StartTimeout:          30 * time.Second,
-		ValidationWaitTimeout: 30 * time.Second,
-		CloseTimeout:          10 * time.Second,
+		StartTimeout:          Scaled(30 * time.Second),
+		ValidationWaitTimeout: Scaled(30 * time.Second),
+		CloseTimeout:          Scaled(10 * time.Second),
 	}
 }
 
