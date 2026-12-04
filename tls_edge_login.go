@@ -4,13 +4,16 @@
 // signs its visitors in through the issuer, whose word it checks against this device's own config and never takes
 // alone. It serves the four sign-in audiences, members, members-device, accounts and invited.
 //
-//	start     a navigation with no counted session on a required route: a fresh state, nonce and PKCE verifier,
-//	          sealed into __Host-ur-pre (HttpOnly, Secure, SameSite=Lax, PreLoginLifetime) and bound to the audience
-//	          it began under where that is accounts or invited, the state kept pending here; 302 to
-//	          <issuer>/oauth/authorize with client_id and redirect_uri the origin's, scope openid, the nonce, the
-//	          state and the S256 challenge, which is all the issuer accepts for an origin (TEAM-M5-01), and under
-//	          invited each of the endpoint's invites as a ur_invite, TlsInviteHash's of the origin and the email,
-//	          sorted, at most InviteMaxCount, an endpoint holding more signing no one in (503)
+//	start     a navigation with no counted session on a required route, or a signed-in visitor's whose charge
+//	          grant needs another sign-in (tls_charge_bind.go): a fresh state, nonce and PKCE verifier, sealed into
+//	          __Host-ur-pre (HttpOnly, Secure, SameSite=Lax, PreLoginLifetime) and bound to the audience it began
+//	          under where that is accounts or invited, the state kept pending here; 302 to <issuer>/oauth/authorize
+//	          with client_id and redirect_uri the origin's, scope openid, the nonce, the state and the S256
+//	          challenge, which is all the issuer accepts for an origin (TEAM-M5-01); under invited each of the
+//	          endpoint's invites as a ur_invite, TlsInviteHash's of the origin and the email, sorted, at most
+//	          InviteMaxCount, an endpoint holding more signing no one in (503); where the endpoint's visitors pay,
+//	          its mode as ur_visitor_pays, ask or required (QD-1712); and prompt=consent where the front asks for
+//	          accept_charge again, so the issuer shows its consent though a remembered sign-in would skip it
 //	callback  GET /.well-known/ur/callback: the counted pre-cookie opens under the endpoint's audience and its state
 //	          is the query's and still pending, then leaves the pending set, so a copied pre-cookie never completes
 //	          twice; the code redeems at <issuer>/oauth/token for an ID token, which must verify under the issuer's id-
@@ -20,18 +23,20 @@
 //	                    member's user where the issuer names it (tls-signin-issuer), network_name where it names one
 //	          accounts, invited  network_id the visitor's own network, whichever it is, sub the visitor's user,
 //	                    network_name that network's, and ur_client_id the client that signed in where it names one
-//	          the token response's charge_grant, where it carries one, is kept in the session for
-//	          tls-signin-front-charge within ChargeGrantMaxByteCount, and a longer or malformed one is dropped and
+//	          the token response's charge_grant, where it carries one, is kept in the session for the charge binds
+//	          (tls_charge_bind.go) within ChargeGrantMaxByteCount, and a longer or malformed one is dropped and
 //	          counted (chargeGrantDropCount); then __Host-ur-session (HttpOnly, Secure, SameSite=Lax, 12 h), and 302
 //	          back to where the visitor began, or under members-device no session yet: the device step begins
-//	          (tls_members_device.go)
+//	          (tls_members_device.go). A visitor who declined at the issuer (access_denied) gets 403, and where the
+//	          endpoint's visitors must pay the top-up page (§13.7's visitors-pay row: a visitor who refuses gets it)
 //
 // The login path and the callback are the front's (/.well-known/ur/), so neither reaches the local service. An origin
 // is https://<sni>, with :<port> where the endpoint's port is not 443 and never :443, which is how the issuer takes
 // each of tlsedge's four ports (QD-723): every endpoint is its own origin, client and audience, so a code, an ID
 // token, a pending login and a session of the host's 443 endpoint count for nothing on its 8443 one, or the reverse.
-// With no issuer set every login answers 503. On Community, where the issuer holds no grant, the front's request does
-// not yet state the endpoint's visitors-pay mode (§13.7, D-TLS-16), so such an issuer asks no visitor to pay.
+// With no issuer set every login answers 503. Every request states the endpoint's visitors-pay mode as this device's
+// grant holds it, which an issuer reads only where it holds no grant, on Community (§13.7, D-TLS-16; QD-1712), and
+// ignores where it holds one, so a Pro or Team front's statement loosens nothing the grant says.
 //
 // Nothing here logs a code, a token, a grant, a cookie, a state, an invite, a hash or a name (I-7, I-13). Safe for
 // concurrent use.
@@ -81,6 +86,15 @@ const (
 	// The authorize request's repeated parameter carrying an invited endpoint's invite hashes
 	// (tls-signin-plan-invite-identity).
 	tlsEdgeLoginInviteParameter = "ur_invite"
+	// The authorize request's statement of the endpoint's visitors-pay mode, ask or required, left out for off
+	// (QD-1712, which the issuer's track T55 reads by the same name).
+	tlsEdgeLoginVisitorPaysParameter = "ur_visitor_pays"
+	// OpenID Connect's prompt, whose consent has the issuer ask again though a remembered sign-in covers the request.
+	tlsEdgeLoginPromptParameter = "prompt"
+	tlsEdgeLoginPromptConsent   = "consent"
+	// OAuth's error (RFC 6749 §4.1.2.1) for a visitor who declined, which the issuer's consent page sends back.
+	tlsEdgeLoginErrorParameter    = "error"
+	tlsEdgeLoginErrorAccessDenied = "access_denied"
 )
 
 var (
@@ -170,9 +184,10 @@ func tlsEdgeLoginReturnPath(r *http.Request, maxByteCount int) string {
 	return returnPath
 }
 
-// Sends a navigation with no counted session on a required route of grant's endpoint to the issuer (see the file
-// header).
-func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn, grant *TlsPublishGrant) {
+// Sends a navigation of grant's endpoint to the issuer (see the file header): one with no counted session on a
+// required route, or a signed-in visitor's whose charge grant needs another sign-in, askConsent where the issuer must
+// ask for accept_charge again (prompt=consent).
+func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn, grant *TlsPublishGrant, askConsent bool) {
 	if self.issuerUrl == "" || grant == nil || !tlsEdgeLoginAudience(grant.Audience) {
 		tlsHttpAnswer(w, http.StatusServiceUnavailable)
 		return
@@ -228,6 +243,12 @@ func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *Tl
 	if 0 < len(inviteHashes) {
 		query[tlsEdgeLoginInviteParameter] = inviteHashes
 	}
+	if visitorPays := tlsEdgeLoginVisitorPays(grant.VisitorPays); visitorPays != "" {
+		query.Set(tlsEdgeLoginVisitorPaysParameter, visitorPays)
+	}
+	if askConsent {
+		query.Set(tlsEdgeLoginPromptParameter, tlsEdgeLoginPromptConsent)
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     tlsPreLoginCookieName,
 		Value:    value,
@@ -242,6 +263,18 @@ func (self *tlsEdgeLogin) start(w http.ResponseWriter, r *http.Request, conn *Tl
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("Location", self.issuerUrl+tlsEdgeLoginAuthorizePath+"?"+query.Encode())
 	w.WriteHeader(http.StatusFound)
+}
+
+// The ur_visitor_pays a grant's visitors-pay mode states (QD-1712): ask or required, the words a charge grant's
+// visitor_pays claim takes; "" for off, which the request leaves out, and for a mode this build does not name.
+func tlsEdgeLoginVisitorPays(visitorPays protocol.AclVisitorPays) string {
+	switch visitorPays {
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK:
+		return TlsChargeVisitorPaysAsk
+	case protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED:
+		return TlsChargeVisitorPaysRequired
+	}
+	return ""
 }
 
 // Records state as pending until expireTime, dropping what ended, and the oldest past PendingLoginMaxCount.
@@ -308,6 +341,10 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 	http.SetCookie(w, &http.Cookie{Name: tlsPreLoginCookieName, Value: "", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	code := query.Get("code")
 	if code == "" {
+		if grant.VisitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED && query.Get(tlsEdgeLoginErrorParameter) == tlsEdgeLoginErrorAccessDenied {
+			self.front.charges.serveTopUp(w, r, http.StatusPaymentRequired, preLogin.returnPath)
+			return
+		}
 		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}

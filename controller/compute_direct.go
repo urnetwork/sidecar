@@ -1,6 +1,7 @@
 // Direct calls in the ledger (DESIGN-COMPUTE §9.7's direct row and Budgets as caps, §9.11's mismatch row, §6.6's
-// direct path; D-BAL-5, D-BAL-9, D-BAL-15, R-BAL-8, IC-6; Q-BAL-14 by CO-42, Q-BAL-16's (b) by QD-1260; BAL-M12-21):
-// the calls the broker's direct authorization and its settlements make, beside the handoff compute_ledger.go keeps.
+// direct path; D-BAL-5, D-BAL-9, D-BAL-15, R-BAL-8, IC-6; Q-BAL-14 by CO-42; BAL-M12-21; Q-BAL-16 by the owner,
+// QD-1678, which replaced QD-1260's (b)): the calls the broker's direct authorization and its settlements make, beside
+// the handoff compute_ledger.go keeps.
 //
 //	ComputeDirectHold      a direct call's admission: ComputeDirectAllowed, then ComputeHold on the direct path, which
 //	                       holds the declared model's worst case against the balance (CO-42), reserves in every
@@ -20,17 +21,20 @@
 //	                       or a prefixed form recorded at the provider's gate), the provider's substitution (an id it
 //	                       listed only after the call's admission) or a mismatch
 //	ComputeDirectSettle    a direct call's settlement whole: ComputeSettle on the direct path, then the served model
-//	                       judged and a mismatch recorded, answering the provider's charge, the part charged, what
-//	                       URnetwork covered and whether the network's direct calls are now refused
+//	                       judged and a mismatch recorded, answering the charge, the provider's whole charge, and
+//	                       whether the network's direct calls are now refused
 //
 // Settling a direct call is ComputeSettle on the direct path (INFER's receipt or usage lookup, compute_direct_settle):
-// the outcome's amount is the provider's whole charge at the call's catalog version's prices of the model served, which
-// the row cuts to the call's budget reservation, the rest kept as absorbed_nano_usd, URnetwork's, in no spend figure;
-// the answer's outcome gives the part charged and what URnetwork covered for the call's usage event (§7.6).
-// ComputeDirectSettle adds the served model's judgment for a caller that brings the provider's ids. A call whose lookup
-// cannot answer stays open, pending and never charged, and compute_op_recover releases it at no charge at 24 hours
-// (BAL-M12-04). Where the provider enforces a bound the broker signs, the broker asks the declared worst case as the
-// costliest, so the reservation is the declared worst case, nothing is short and nothing is absorbed.
+// the outcome's amount is the provider's whole charge at the call's catalog version's prices of the model served, or
+// outside the catalog its own charge times the markup, and the network is charged all of it (Q-BAL-16 by the owner,
+// QD-1678): where it runs past the call's budget reservation, the overrun is charged past the budget's room, counted to
+// every budget the call reserved in and to every spend figure, and URnetwork absorbs nothing, the charge row's
+// absorbed_nano_usd kept zero for the record's shape. A charge that takes the balance under the floor is booked as any
+// charge is, and the states suspend the network by the floor's rule (§9.9). ComputeDirectSettle adds the served model's
+// judgment for a caller that brings the provider's ids. A call whose lookup cannot answer stays open, pending and never
+// charged, and compute_op_recover releases it at no charge at 24 hours (BAL-M12-04). Where the provider enforces a
+// bound the broker signs, the broker asks the declared worst case as the costliest, so the reservation is the declared
+// worst case and nothing runs short.
 //
 // A price or alias counts from the point the broker read it: a call is held, reserved and charged by the catalog
 // version and price read its row records, which a later read never changes, and a receipt naming an id the provider
@@ -38,10 +42,11 @@
 //
 // The mismatch record is compute_direct_mismatch, under compute-1 by the owner's answer QD-1476
 // (model/compute_hold_direct.go): its refusal is what bounds a lying device over time, so the direct hold's shortfall
-// bound is the settings' DirectExposureNanoUsd (computeHoldShortfallMax), URnetwork absorbing at most that across a
-// network's open direct calls and, the second mismatch within the window refusing the network, at most twice that for
-// a device's lies in the window (§9.7). The row names the network for a review; no alarm does (IC-13). A row is kept
-// the settings' DirectMismatchRetention and deleted with its network (ComputeCloseNetwork, compute_rollup_day).
+// bound is the settings' DirectExposureNanoUsd (computeHoldShortfallMax), the network's exposure: its open direct calls
+// run at most that past their reservations, which the network is charged, and, the second mismatch within the window
+// refusing the network, a device's lies at most twice that in the window (§9.7). The row names the network for a
+// review; no alarm does (IC-13). A row is kept the settings' DirectMismatchRetention and deleted with its network
+// (ComputeCloseNetwork, compute_rollup_day).
 //
 // Each function takes the Env first (owner decision 594). Safe for concurrent use: the network's script, the rows'
 // conditional moves and the mismatch record's key are the serialization.
@@ -243,8 +248,8 @@ type ComputeDirectSettleRequest struct {
 	NetworkId operator.Id
 	OpKey     operator.Id
 	// The provider's usage and its whole charge at the call's catalog version's prices of the model served, or outside
-	// the catalog its own charge times the markup; the cost; the end and settle times. Nothing absorbed: the ledger
-	// finds that from the call's reservation.
+	// the catalog its own charge times the markup, which the network is charged whole; the cost; the end and settle
+	// times. Nothing absorbed: an outcome naming an absorbed amount is refused (QD-1678).
 	Outcome *ComputeOutcome
 	// The provider's code, the catalog id the call was admitted for and the provider's id of the model its receipt or
 	// usage record named.
@@ -262,11 +267,9 @@ type ComputeDirectSettleRequest struct {
 // What a direct call's settlement came to.
 type ComputeDirectSettleAnswer struct {
 	State ComputeSettleState
-	// For settled and repeat: the provider's whole charge, the part the network was charged, at most the reservation,
-	// and what URnetwork covered, which the call's usage event shows (§7.6).
-	ProviderChargeNanoUsd int64
-	ChargedNanoUsd        int64
-	AbsorbedNanoUsd       int64
+	// For settled and repeat: what the network was charged, the provider's whole charge as its row holds it, past the
+	// call's budget reservation where it ran over (QD-1678), which the call's usage event shows (§7.6).
+	ChargedNanoUsd int64
 	// The served model's judgment.
 	Served ComputeDirectServed
 	// For a mismatch: whether this call's mismatch is recorded (now or by an earlier delivery), and whether the
@@ -296,8 +299,6 @@ func ComputeDirectSettle(env operator.Env, ctx context.Context, settings *model.
 	}
 	if settled.Outcome != nil {
 		answer.ChargedNanoUsd = settled.Outcome.AmountNanoUsd
-		answer.AbsorbedNanoUsd = settled.Outcome.AbsorbedNanoUsd
-		answer.ProviderChargeNanoUsd = settled.Outcome.AmountNanoUsd + settled.Outcome.AbsorbedNanoUsd
 	}
 	if answer.Served != ComputeDirectServedMismatch || (settled.State != ComputeSettleSettled && settled.State != ComputeSettleRepeat) {
 		return answer, nil

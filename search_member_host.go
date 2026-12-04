@@ -261,7 +261,7 @@ func (self *memberSearchSource) Repos(ctx context.Context) ([]*SearchScopeRepo, 
 			}
 		}
 		if memberSearchCompanion(repo.Kind) && slices.ContainsFunc(repo.Refs, func(ref *SearchScopeRef) bool { return !ref.Unbuilt && !ref.IndexOff }) {
-			rows, valid := self.recordIndexRows(repo)
+			rows, valid := self.recordIndexRows(ctx, repo)
 			if valid == nil {
 				for _, ref := range repo.Refs {
 					ref.Unbuilt = true
@@ -273,7 +273,7 @@ func (self *memberSearchSource) Repos(ctx context.Context) ([]*SearchScopeRepo, 
 			}
 		}
 		if repo.Kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
-			age, policy := self.directoryAge(id)
+			age, policy := self.directoryAge(ctx, id)
 			repo.SearchableAge = age
 			for _, ref := range repo.Refs {
 				if policy == nil {
@@ -336,20 +336,16 @@ func memberSearchIndexRow(repo *SearchScopeRepo, row *indexRow) bool {
 
 // QD-1138 uses the directory's signed coordination policy for every indexed card. Only a complete local read
 // establishes which policy stands. A new reader revision expires every page opened at the preceding cut.
-func (self *memberSearchSource) directoryAge(repo Id) (time.Duration, func() bool) {
+func (self *memberSearchSource) directoryAge(ctx context.Context, repo Id) (time.Duration, func() bool) {
 	_, directory := recordTeamLogs(self.record.writer.auth())
 	if directory == nil || *directory != repo {
 		return 0, nil
 	}
 	reader := self.record.Reader()
-	reader.stateLock.Lock()
-	log := reader.logs[repo]
-	if log == nil || !log.complete {
-		reader.stateLock.Unlock()
+	log, revision := self.wholeLog(ctx, repo)
+	if log == nil {
 		return 0, nil
 	}
-	revision := log.searchRevision
-	reader.stateLock.Unlock()
 	retention := self.record.Retention()
 	age := memberSearchAge(retention.SearchableDays(repo, RecordClassCoordination), retention.settings.Day)
 	// a sync that changes nothing the policy reads leaves the revision, and ends nothing (record_reader.go's search row)

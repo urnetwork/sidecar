@@ -312,6 +312,16 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-08",
 				why:   "the instance lock waits in real time, until CORE-M1-08's NewSidecar passes SidecarSettings.Clock",
 			},
+			"storage_clock_windows.go time.Now": {
+				since: "2026-12-03",
+				why: "a holder's deletion view checks the OS's wall clock against its monotonic one for steps (QD-1550, " +
+					"storage-plan-holder-clock), and one time.Now is the one reading Windows gives of both together; no " +
+					"injected Clock can be the OS's own",
+			},
+			"storage_clock_other.go time.Now": {
+				since: "2026-12-03",
+				why:   "storage_clock_windows.go's reading on every OS but linux, darwin and windows (QD-1550)",
+			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
 			"evs_heap_probe_test.go time.After": {

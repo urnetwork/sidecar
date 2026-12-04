@@ -295,16 +295,18 @@ func TestComputeHoldRefusalsNameWhatRefused(t *testing.T) {
 	}
 }
 
-// A direct call's settlement naming what URnetwork absorbed, which is the ledger's to find from the reservation, and
-// one with no outcome are refused before any store is asked.
+// A settlement naming an absorbed amount on any path, since URnetwork absorbs nothing (Q-BAL-16 by the owner,
+// QD-1678), and one with no outcome are refused before any store is asked.
 func TestComputeSettleRefusesBeforeAnyStore(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	outcome := &ComputeOutcome{AmountNanoUsd: 1, EndTime: time.Unix(1764000000, 0), SettleTime: time.Unix(1764000000, 0)}
 	env := newTestLedgerEnv()
 	absorbed := *outcome
 	absorbed.AbsorbedNanoUsd = 1
-	if _, err := ComputeSettle(env, context.Background(), settings, &ComputeSettleRequest{NetworkId: testOpKeyId(1), OpKey: testOpKeyId(2), Path: model.ComputeHoldPathDirect, Outcome: &absorbed}); !errors.Is(err, ErrComputeLedgerArgs) {
-		t.Errorf("a direct settlement naming what was absorbed: %v", err)
+	for _, path := range []model.ComputeHoldPath{model.ComputeHoldPathDirect, model.ComputeHoldPathTee, model.ComputeHoldPathSearch, model.ComputeHoldPathInterval} {
+		if _, err := ComputeSettle(env, context.Background(), settings, &ComputeSettleRequest{NetworkId: testOpKeyId(1), OpKey: testOpKeyId(2), Path: path, Outcome: &absorbed}); !errors.Is(err, ErrComputeLedgerArgs) {
+			t.Errorf("a settlement by path %d naming what was absorbed: %v", path, err)
+		}
 	}
 	if _, err := ComputeSettle(env, context.Background(), settings, &ComputeSettleRequest{NetworkId: testOpKeyId(1), OpKey: testOpKeyId(2), Path: model.ComputeHoldPathTee}); !errors.Is(err, ErrComputeLedgerArgs) {
 		t.Errorf("no outcome: %v", err)
@@ -320,7 +322,8 @@ func TestComputeSettleRefusesBeforeAnyStore(t *testing.T) {
 }
 
 // A settled write is one of §9.7's three, each held to its shape before any store is asked: a refund keyed by the
-// charge it returns, an adjustment on the network's own line, a host egress hour naming its enclave and provider.
+// charge it returns, an adjustment on the network's own line, a host egress hour naming its enclave and provider; and
+// none names an absorbed amount, since URnetwork absorbs nothing (QD-1678).
 func TestComputeWriteSettledChecksItsShape(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	start := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
@@ -328,6 +331,11 @@ func TestComputeWriteSettledChecksItsShape(t *testing.T) {
 	chargeId := testOpKeyId(0xa0)
 	outcome := func(amount int64) *ComputeOutcome {
 		return &ComputeOutcome{AmountNanoUsd: amount, EndTime: start, SettleTime: start}
+	}
+	absorbed := func(amount int64) *ComputeOutcome {
+		named := outcome(amount)
+		named.AbsorbedNanoUsd = 1
+		return named
 	}
 	cases := []struct {
 		name  string
@@ -357,6 +365,16 @@ func TestComputeWriteSettledChecksItsShape(t *testing.T) {
 			name: "a reserved kind's refund",
 			write: &ComputeSettledWrite{NetworkId: testOpKeyId(1), OpKey: ComputeOpKeyForRefund(chargeId), Kind: model.ComputeChargeKindEnclaveDisk,
 				SubjectRef: chargeId, SidecarId: testOpKeyId(2), Provider: 4, StartTime: start, Outcome: outcome(-5)},
+		},
+		{
+			name: "a refund naming an absorbed amount",
+			write: &ComputeSettledWrite{NetworkId: testOpKeyId(1), OpKey: ComputeOpKeyForRefund(chargeId), Kind: model.ComputeChargeKindInference,
+				SubjectRef: chargeId, SidecarId: testOpKeyId(2), Provider: 1, StartTime: start, Outcome: absorbed(-5)},
+		},
+		{
+			name: "an egress hour naming an absorbed amount",
+			write: &ComputeSettledWrite{NetworkId: testOpKeyId(1), OpKey: testOpKeyId(4), Kind: model.ComputeChargeKindEnclaveHostEgress,
+				SubjectRef: enclaveId, SidecarId: testOpKeyId(2), EnclaveId: &enclaveId, Provider: 4, StartTime: start, Outcome: absorbed(5)},
 		},
 	}
 	for _, c := range cases {

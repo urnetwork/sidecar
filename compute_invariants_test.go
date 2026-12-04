@@ -366,7 +366,7 @@ var computeInvariantMatrix = []*computeInvariant{
 	},
 	{
 		id:      "IC-6",
-		summary: "every compute debit is one charge row booked once under its operation key, its row committed before a provider is bound; no subject is charged past a budget that caps it",
+		summary: "every compute debit is one charge row booked once under its operation key, its row committed before a provider is bound; no call or search is admitted past a budget that caps it, and a direct call's charge past its budget reservation is its network's, URnetwork absorbing nothing (Q-BAL-16 by the owner, QD-1678)",
 		areas:   []string{"BAL", "CACL"},
 		rows: []*computeInvariantRow{
 			{
@@ -398,10 +398,10 @@ var computeInvariantMatrix = []*computeInvariant{
 			},
 			{
 				area:      "BAL",
-				point:     "a direct call charged never past a cap, the rest absorbed by URnetwork",
+				point:     "a direct call's charge past its budget reservation charged whole to its network, nothing absorbed on any path",
 				repo:      computeInvariantRepoServer,
 				pkg:       "computet3",
-				tests:     []string{"TestDirectCostlierReceiptChargesNoOnePastACap", "TestDirectBoundEnforcedAbsorbsNothing"},
+				tests:     []string{"TestDirectCostlierReceiptChargedWholeToTheNetwork", "TestDirectAbsorbsNothingOnEveryPath", "TestDirectBoundEnforcedAbsorbsNothing"},
 				milestone: computeMilestoneM12b,
 				task:      "BAL-M12-21",
 			},

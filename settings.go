@@ -378,6 +378,9 @@ type SidecarSearchSettings struct {
 	DaemonSearchCount int
 	// CPU a page, local or remote: 2 s (§16.10).
 	PageCpu time.Duration
+	// The most one search waits in all for syncs that are reading the signed logs it opens: 2 s, wait_ms's default, a
+	// reading (QD-1721). Past it a log still being read is reported as a gap (search_sync_wait.go).
+	RecordSyncWaitTimeout time.Duration
 	// Candidates verified a page: 1,000 (§16.10).
 	PageCandidateCount int
 	// Candidates in a partition past which it answers too_broad: 20,000 (§16.10).
@@ -1256,6 +1259,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			SessionCursorCount:     16,
 			DaemonSearchCount:      4,
 			PageCpu:                2 * time.Second,
+			RecordSyncWaitTimeout:  2 * time.Second,
 			PageCandidateCount:     1000,
 			TooBroadCandidateCount: 20000,
 			PageByteCount:          64 * 1024,

@@ -36,8 +36,9 @@
 //
 // The answer carries the six headers, the method and target they sign, the operation key, the settlement tag and its
 // epoch, and the broker's clock. The hash and the nonce live only in {cmpd_<k_p>}: never in a log line, a metric, an
-// error or the operation row (compute-1). Q-BAL-16 is recorded as (b) (QD-1260): a costlier model served past the
-// reservation is URnetwork's to absorb, at most $5 across a network's open direct calls, which BAL's script holds.
+// error or the operation row (compute-1). Q-BAL-16 is the owner's (a) (QD-1678, replacing QD-1260's (b)): a costlier
+// model served past the reservation is charged to the network, past its budgets, and URnetwork absorbs nothing; BAL's
+// script holds the network's exposure, how far its open direct calls may run past their reservations, within $5.
 //
 // Safe for concurrent use: the per-request work runs on the request's goroutine, the settlement keys are read under
 // their source's lock, and every shared step is one Redis call or the ledger's script.
@@ -130,10 +131,11 @@ type ComputeDirectHoldAnswer struct {
 	Refusal *ComputeRefusal
 }
 
-// BAL's direct calls (§9.7, D-BAL-15, Q-BAL-16's (b); BAL-M12-21): the hold, its reservation and the exposure rule in
-// the network's one script, the operation row before the headers, the release a retry's unknown lookup makes, and the
-// settlement, the mismatch flags and the refusal of a flagged network's direct calls (§9.11). A refusal is an answer,
-// never an error; an error means the ledger could not say, and nothing is signed. Safe for concurrent use.
+// BAL's direct calls (§9.7, D-BAL-15; BAL-M12-21; Q-BAL-16 by the owner, QD-1678): the hold, its reservation and the
+// exposure rule in the network's one script, the operation row before the headers, the release a retry's unknown
+// lookup makes, and the settlement, which charges the network the provider's whole charge, the mismatch flags and the
+// refusal of a flagged network's direct calls (§9.11). A refusal is an answer, never an error; an error means the
+// ledger could not say, and nothing is signed. Safe for concurrent use.
 type ComputeDirectLedger interface {
 	Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error)
 	Release(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id) (controller.ComputeReleaseState, error)
