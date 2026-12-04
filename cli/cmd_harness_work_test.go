@@ -192,6 +192,53 @@ func TestUrHarnessWorkCloseDrainsTerminalUpdate(t *testing.T) {
 	}
 }
 
+// The terminal event may have measured activity even though the next closed
+// response cannot measure the removed agent. Its fallback is the same sample.
+func TestUrHarnessWorkCloseKeepsDisplayedTerminalActivity(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	terminal := testUrHarnessTerminalWork(t, runId)
+	fake.holdCloseEvents = true
+	fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: terminal}
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateIdle},
+		Events: []json.RawMessage{testUrHarnessWorkEvent(t, fake.agent.Agent, 1, terminal)}}
+	stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+	stdout.awaitContains(t, "Idle · [#####-----] Stopped at 1 of 2 steps")
+	tty.lines <- "/close"
+	stdout.awaitContains(t, "Waiting for the final work update.")
+	fake.queue(1, true)
+	wait()
+	output := stdout.String()
+	if strings.Count(output, "Stopped at 1 of 2 steps") != 1 || !strings.Contains(output, "the run is closed") {
+		t.Fatalf("an empty close poll repeated the displayed terminal state: %q", output)
+	}
+}
+
+// A retained measurement belongs to its terminal cursor. An accepted
+// lifecycle change or a fresh measurement can give the view a new status.
+func TestUrHarnessWorkClosedActivityStaysWithTerminalCursor(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	view := newUrHarnessWorkView(fake.agent.Agent, fake.agent.Run)
+	terminal := testUrHarnessTerminalWork(t, view.runId)
+	notice := func(string) {}
+	view.setActivity(&sidecar.AgentWorkActivity{Busy: sidecar.AgentStateIdle}, false)
+	view.accept(terminal, notice)
+	view.setActivity(nil, true)
+	newer, plan, progress := *terminal, *terminal.Work, *terminal.Work.Progress
+	outcome := sidecar.AgentWorkOutcomeFailed
+	progress.Ended, plan.Progress, newer.Work = &outcome, &progress, &plan
+	newer.ProgressRevision++
+	view.accept(&newer, notice)
+	if view.activity != nil || !strings.Contains(view.lastStatus, "Failed at") {
+		t.Fatalf("the newer cursor used an older measurement: %q", view.lastStatus)
+	}
+	view.setActivity(&sidecar.AgentWorkActivity{Busy: sidecar.AgentStateOffline}, true)
+	view.showStatus(notice)
+	if !strings.Contains(view.lastStatus, "Offline") {
+		t.Fatalf("the terminal view lost an explicit activity transition: %q", view.lastStatus)
+	}
+}
+
 // A closed gap can use the final close snapshot. Newer accepted reports
 // delivered by the event worker still take precedence.
 func TestUrHarnessWorkCloseRecoversMissingTerminal(t *testing.T) {

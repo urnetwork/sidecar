@@ -281,8 +281,7 @@ func (self *urHarnessView) run(ctx context.Context) error {
 				return nil
 			case urHarnessDrainClose:
 				finishClose := func(err error) error {
-					if snapshot := closeReply.Work; snapshot != nil && snapshot.Work != nil &&
-						snapshot.Work.Progress != nil && snapshot.Work.Progress.Ended != nil {
+					if snapshot := closeReply.Work; urHarnessWorkEnded(snapshot) {
 						self.work.accept(snapshot, self.notice)
 					}
 					return ended(err)
@@ -340,7 +339,7 @@ func (self *urHarnessView) events(ctx context.Context) error {
 			return err
 		}
 		if self.work != nil {
-			self.work.activity = reply.Activity
+			self.work.setActivity(reply.Activity, reply.Closed)
 		}
 		if reply.Gap {
 			self.notice("(some of the run's events are no longer kept, so they are not shown)")

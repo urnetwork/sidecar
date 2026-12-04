@@ -20,10 +20,11 @@ const urHarnessSmallPlanSteps = 12
 
 // The current projection and ordering for a single agent and run view.
 type urHarnessWorkView struct {
-	agentId, runId sidecar.Id
-	latest         *sidecar.HarnessWorkUpdate
-	activity       *sidecar.AgentWorkActivity
-	lastStatus     string
+	agentId, runId           sidecar.Id
+	latest                   *sidecar.HarnessWorkUpdate
+	activity                 *sidecar.AgentWorkActivity
+	retainedTerminalActivity bool
+	lastStatus               string
 }
 
 // Opens a view over the agent and run selected by the authorized connection.
@@ -52,6 +53,20 @@ func urHarnessWorkSample(update *sidecar.HarnessWorkUpdate) time.Time {
 	return update.Work.Progress.SampledAt
 }
 
+// Whether the update carries a frozen terminal projection.
+func urHarnessWorkEnded(update *sidecar.HarnessWorkUpdate) bool {
+	return update != nil && update.Work != nil && update.Work.Progress != nil && update.Work.Progress.Ended != nil
+}
+
+// A closed poll may omit activity because the agent was removed. Keep its
+// last measurement for the already displayed terminal work cursor.
+func (self *urHarnessWorkView) setActivity(activity *sidecar.AgentWorkActivity, closed bool) {
+	self.retainedTerminalActivity = closed && activity == nil && self.activity != nil && urHarnessWorkEnded(self.latest)
+	if !self.retainedTerminalActivity {
+		self.activity = activity
+	}
+}
+
 // Accepts the newest report, progress revision and sample in this view.
 // Initial and gap snapshots use the same ordering as live events.
 func (self *urHarnessWorkView) accept(update *sidecar.HarnessWorkUpdate, notice func(string)) {
@@ -64,6 +79,11 @@ func (self *urHarnessWorkView) accept(update *sidecar.HarnessWorkUpdate, notice 
 		(update.ProgressRevision < previous.ProgressRevision || update.ProgressRevision == previous.ProgressRevision &&
 			!urHarnessWorkSample(previous).Before(urHarnessWorkSample(update)))) {
 		return
+	}
+	if self.retainedTerminalActivity && (update.Revision != previous.Revision ||
+		update.ProgressRevision != previous.ProgressRevision || !urHarnessWorkEnded(update)) {
+		self.activity = nil
+		self.retainedTerminalActivity = false
 	}
 	self.latest = update
 	var lastPlan *sidecar.AgentWorkSnapshot
