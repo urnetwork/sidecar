@@ -14,7 +14,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -387,24 +386,9 @@ func (self *ConfigAdoptedRun) checkDescent(previous *bridge.ProjectionHeader, co
 	if err != nil {
 		return err
 	}
-	if err := CheckConfigPushes(repo, previous, self.state.Base(), configPushes); err != nil {
-		return err
-	}
-	for i, body := range configPushes {
-		signed := &bridge.Signed{}
-		push := &protocol.EvsPush{}
-		if proto.Unmarshal(body, signed) != nil || proto.Unmarshal(signed.GetBody(), push) != nil {
-			return fmt.Errorf("config adoption push %d does not parse", i)
-		}
-		signer, err := IdFromBytes(push.GetSignerSidecarId())
-		if err != nil || !bytes.Equal(signed.GetSignerId(), push.GetSignerSidecarId()) || len(signed.GetKeyId()) != 0 {
-			return fmt.Errorf("config adoption push %d has no identity signer", i)
-		}
-		if err := bridge.VerifySigned(signed, evsPushPurpose, bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgEd25519, self.state.IdentityKey(signer)); err != nil {
-			return fmt.Errorf("config adoption push %d: %w", i, err)
-		}
-	}
-	return nil
+	// The signed base commits to the exact config head. The repo's readers
+	// authenticate historical pushes at their own positions.
+	return CheckConfigPushes(repo, previous, self.state.Base(), configPushes)
 }
 
 // Verifies a renewal's continuation on the receiving log's exact pin, with
@@ -461,6 +445,19 @@ func (self *ConfigLog) VerifyContinuation(entries [][]byte, rows [][]byte, confi
 	}
 	base := old.Base()
 	if uint64(len(configPushes)) == run.state.Base().GetConfigVersion() {
+		// The full walk must pass through the receiving verifier's config
+		// head as well as reach the newly signed base.
+		oldVersion := base.GetConfigVersion()
+		if uint64(len(configPushes)) < oldVersion {
+			return nil, ErrConfigAdoptDisagrees
+		}
+		repo, err := IdFromBytes(old.Genesis().GetConfigRepoId())
+		if err != nil {
+			return nil, err
+		}
+		if err := CheckConfigPushes(repo, nil, base, configPushes[:oldVersion]); err != nil {
+			return nil, err
+		}
 		base = nil
 	}
 	if err := run.checkDescent(base, configPushes); err != nil {
@@ -610,12 +607,16 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 			continue
 		}
 		for _, pin := range input.Upload.Pins {
-			if !validConfigAdoptionPin(pin) {
+			if !validConfigAdoptionPin(pin) || pin.GetVersion() == 0 {
 				continue
 			}
 			chain := [sha256.Size]byte(pin.GetChain())
-			if pin.GetVersion() != 0 {
-				add(pin.GetVersion(), chain, member, nil)
+			candidate := candidates[pin.GetVersion()][chain]
+			if candidate != nil && candidate.entry != nil {
+				candidate.members[member] = true
+				// The phone holds the same signed Genesis and a pin
+				// for an independently verified entry.
+				genesisMembers[member] = true
 			}
 		}
 	}
@@ -764,6 +765,26 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			!bytes.Equal(previous.GetConfigHeadSha256(), base.GetConfigHeadSha256()) {
 			return errors.New("restore needs the adopted config head's descent proof")
 		}
+	}
+	// A genesis can be absent after a base-one write or a partial adoption.
+	// Refuse unrelated positions before installing the checkpoint.
+	if err := self.walkPositions(ctx, id, have.GetVersion(), func(n uint64) (bool, error) {
+		_, found := slices.BinarySearchFunc(run.entries, n, func(entry configAdoptEntry, n uint64) int {
+			switch {
+			case entry.position < n:
+				return -1
+			case n < entry.position:
+				return 1
+			default:
+				return 0
+			}
+		})
+		if !found {
+			return false, ErrConfigAdoptDisagrees
+		}
+		return false, nil
+	}); err != nil {
+		return err
 	}
 	started := fresh
 	for _, entry := range run.entries {

@@ -143,10 +143,10 @@ func (self *ConfigLogRoutes) PostConfigProjection(ctx context.Context, caller Co
 		if err != nil {
 			return err
 		}
+		if !admitted && (!caller.InProcess || base.Genesis == nil) {
+			return configLogUnadmitted()
+		}
 		if base.Genesis == nil {
-			if !admitted {
-				return configLogUnadmitted()
-			}
 			return nil
 		}
 		genesis, err := configParseGenesis(base.Genesis)
@@ -218,18 +218,12 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	if !checkpoint.restoring() && (state == nil || checkpoint.Committed == nil) {
 		return nil, configSequencerRestoreRequired()
 	}
-	if state == nil {
-		// A first upload proves standing on a full signed run that agrees
-		// with the recovery pin the holder already trusts.
-		run, err := verifyConfigAdoptRun(self.sequencer.settings.Verifier, upload.SignedGenesis, upload.Entries, configAdoptRows(upload.Rows))
-		floor := checkpoint.Floor
-		if floor == nil {
-			floor = checkpoint.Writing
-		}
-		if err != nil || run.state.NetworkId() != self.networkId || !run.onChain(floor) {
-			return nil, configLogUnadmitted()
-		}
-		state = run.state
+	floor := checkpoint.Floor
+	if checkpoint.Writing != nil {
+		floor = checkpoint.Writing
+	}
+	if checkpoint.restoring() && (state == nil || state.SidecarRow(caller.SidecarId) == nil) {
+		state = self.restoreCallerState(floor, upload)
 	}
 	admitted, err := self.admitted(state, caller)
 	if err != nil || !admitted {
@@ -247,10 +241,6 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	if err := self.holdUpload(caller.SidecarId, upload, owned); err != nil {
 		return nil, err
 	}
-	floor := checkpoint.Floor
-	if checkpoint.Writing != nil {
-		floor = checkpoint.Writing
-	}
 	uploads := make([]ConfigAdoptUpload, 0, len(self.uploads))
 	for id, record := range self.uploads {
 		uploads = append(uploads, ConfigAdoptUpload{SidecarId: id, Upload: record.value})
@@ -267,6 +257,46 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	}
 	clear(self.uploads)
 	return &ConfigReseedAnswer{Tip: run.Tip(), StoppedAt: run.StoppedAt(), Written: true}, nil
+}
+
+// A phone contributes pins after a signed run has proved its standing and
+// identity under the holder's recovery pin and the same signed Genesis.
+func (self *ConfigLogRoutes) restoreCallerState(floor *bridge.AuthPin, upload *ConfigReseedUpload) *ConfigState {
+	if !validConfigAdoptionPin(floor) {
+		return nil
+	}
+	verify := func(proof *ConfigReseedUpload) *ConfigState {
+		run, err := verifyConfigAdoptRun(self.sequencer.settings.Verifier, proof.SignedGenesis, proof.Entries, configAdoptRows(proof.Rows))
+		if err != nil || run.state.NetworkId() != self.networkId || !run.onChain(floor) {
+			return nil
+		}
+		return run.state
+	}
+	if len(upload.Entries) != 0 {
+		return verify(upload)
+	}
+	var latest *ConfigState
+	disagrees := false
+	now := self.sequencer.settings.Clock.Now()
+	for _, previous := range self.uploads {
+		if self.settings.ReseedUploadTtl <= now.Sub(previous.at) || len(previous.value.Entries) == 0 ||
+			!bytes.Equal(upload.SignedGenesis, previous.value.SignedGenesis) {
+			continue
+		}
+		candidate := verify(previous.value)
+		if candidate == nil {
+			continue
+		}
+		if latest == nil || latest.n < candidate.n {
+			latest, disagrees = candidate, false
+		} else if latest.n == candidate.n && latest.chain != candidate.chain {
+			disagrees = true
+		}
+	}
+	if disagrees {
+		return nil
+	}
+	return latest
 }
 
 func (self *ConfigLogRoutes) reseedState(ctx context.Context) (ConfigSequencerCheckpoint, *ConfigState, error) {

@@ -17,6 +17,37 @@ import (
 )
 
 func TestConfigAdoptCountsDistinctMembersWithStandingDevices(t *testing.T) {
+	witnesses := newConfigAdoptWitnesses(t)
+	projection := witnesses.projection
+	upload := witnesses.full
+	sameMember := []sidecar.ConfigAdoptUpload{
+		{SidecarId: witnesses.world.OwnerSidecarId(), Upload: upload},
+		{SidecarId: witnesses.ownerDeviceId, Upload: upload},
+	}
+	if _, err := sidecar.AdoptConfigUploads(projection.Tip, sameMember); !errors.Is(err, sidecar.ErrConfigAdoptNoRun) {
+		t.Fatalf("two devices of one member satisfied the two-member rule: %v", err)
+	}
+	twoMembers := []sidecar.ConfigAdoptUpload{
+		sameMember[0], {SidecarId: witnesses.phoneId, Upload: upload},
+	}
+	run, err := sidecar.AdoptConfigUploads(projection.Tip, twoMembers)
+	if err != nil || !proto.Equal(run.Tip(), projection.Tip) {
+		t.Fatalf("two standing members did not restore the witnessed tip: %v", err)
+	}
+}
+
+type configAdoptWitnesses struct {
+	world         *sidecartest.ConfigLogSuiteWorld
+	projection    *sidecar.ConfigProjection
+	full          *sidecar.ConfigReseedUpload
+	pins          []*bridge.AuthPin
+	ownerDeviceId sidecar.Id
+	phoneId       sidecar.Id
+	phoneKey      ed25519.PublicKey
+}
+
+func newConfigAdoptWitnesses(t *testing.T) configAdoptWitnesses {
+	t.Helper()
 	ctx := t.Context()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	cluster, err := sidecartest.NewFakeBlobs(clock, nil, nil, nil).FirstCluster()
@@ -29,6 +60,11 @@ func TestConfigAdoptCountsDistinctMembersWithStandingDevices(t *testing.T) {
 	if err := world.Start(sidecartest.ConfigSequencerAdmission{Core: core}); err != nil {
 		t.Fatal(err)
 	}
+	basePin, err := core.Tip(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := []*bridge.AuthPin{basePin}
 	post := func(typ bridge.SignedType, body proto.Message) {
 		t.Helper()
 		pin, err := core.AppendStatement(ctx, id, world.SignAsOwner(typ, body))
@@ -36,12 +72,13 @@ func TestConfigAdoptCountsDistinctMembersWithStandingDevices(t *testing.T) {
 			t.Fatal(err)
 		}
 		world.SetTip(pin)
+		pins = append(pins, pin)
 	}
 	memberId := sidecar.NewId()
 	post(bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{
 		Header: world.Header(), MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER,
 	})
-	admit := func(memberId sidecar.Id) sidecar.Id {
+	admit := func(memberId sidecar.Id) (sidecar.Id, ed25519.PublicKey) {
 		t.Helper()
 		key, _, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
@@ -52,10 +89,10 @@ func TestConfigAdoptCountsDistinctMembersWithStandingDevices(t *testing.T) {
 			Header: world.Header(), NetworkId: id.Bytes(), SidecarId: deviceId.Bytes(),
 			IdentityPublicKey: key, IdentityAlg: "ed25519", MemberId: memberId.Bytes(),
 		})
-		return deviceId
+		return deviceId, key
 	}
-	ownerDeviceId := admit(world.OwnerMemberId())
-	memberDeviceId := admit(memberId)
+	ownerDeviceId, _ := admit(world.OwnerMemberId())
+	phoneId, phoneKey := admit(memberId)
 	projection, err := core.Read(ctx, id, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -68,18 +105,9 @@ func TestConfigAdoptCountsDistinctMembersWithStandingDevices(t *testing.T) {
 		SignedGenesis: projection.SignedGenesis, Entries: projection.Entries, Rows: projection.Rows,
 		ConfigPushes: world.ConfigPushes(0, 1),
 	}
-	sameMember := []sidecar.ConfigAdoptUpload{
-		{SidecarId: world.OwnerSidecarId(), Upload: upload}, {SidecarId: ownerDeviceId, Upload: upload},
-	}
-	if _, err := sidecar.AdoptConfigUploads(projection.Tip, sameMember); !errors.Is(err, sidecar.ErrConfigAdoptNoRun) {
-		t.Fatalf("two devices of one member satisfied the two-member rule: %v", err)
-	}
-	twoMembers := []sidecar.ConfigAdoptUpload{
-		sameMember[0], {SidecarId: memberDeviceId, Upload: upload},
-	}
-	run, err := sidecar.AdoptConfigUploads(projection.Tip, twoMembers)
-	if err != nil || !proto.Equal(run.Tip(), projection.Tip) {
-		t.Fatalf("two standing members did not restore the witnessed tip: %v", err)
+	return configAdoptWitnesses{
+		world: world, projection: projection, full: upload, pins: pins,
+		ownerDeviceId: ownerDeviceId, phoneId: phoneId, phoneKey: phoneKey,
 	}
 }
 

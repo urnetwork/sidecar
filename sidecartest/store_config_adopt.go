@@ -3,6 +3,7 @@ package sidecartest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -108,6 +109,15 @@ func RunConfigLogAdoptSuite(t testing.TB, source, destination sidecar.BlobCluste
 		t.Error(err)
 	}
 	if err := configLogAdoptRestores(t.Context(), source, destination, factory); err != nil {
+		t.Error(err)
+	}
+	if err := configLogAdoptHistoricalDescent(t.Context(), source, factory); err != nil {
+		t.Error(err)
+	}
+	if err := configLogAdoptContinuationDescent(t.Context(), source, factory); err != nil {
+		t.Error(err)
+	}
+	if err := configLogAdoptKeepsOrphan(t.Context(), source, destination, factory); err != nil {
 		t.Error(err)
 	}
 }
@@ -301,6 +311,193 @@ func configLogAdoptRestores(ctx context.Context, source, destination sidecar.Blo
 	var refused *sidecar.ConfigSequencerError
 	if !errors.As(err, &refused) || refused.Code != "local_store_moved" || refused.Holder != newHolder {
 		return fmt.Errorf("the old holder did not name the new holder: %v", err)
+	}
+	return nil
+}
+
+func configLogAdoptHistoricalDescent(ctx context.Context, cluster sidecar.BlobCluster, factory ConfigLogAdoptFactory) error {
+	world := NewConfigLogSuiteWorld(ctx, cluster)
+	env := world.env
+	core := factory(world.Clock(), cluster, nil, nil)
+	sequencer := ConfigSequencerAdmission{Core: core}
+	if err := env.start(sequencer); err != nil {
+		return err
+	}
+	writer := env.device(world.OwnerMemberId())
+	if _, err := env.post(sequencer, env.sidecarAdmit(writer)); err != nil {
+		return err
+	}
+	state, err := core.State(ctx, world.NetworkId())
+	if err != nil {
+		return err
+	}
+	writerKey := state.IdentityKey(writer.sidecarId)
+	env.configRepo.signer = writer
+	pushes := env.configRepo.pushes(0, 2)
+	historical := &bridge.Signed{}
+	if err := proto.Unmarshal(pushes[1], historical); err != nil {
+		return err
+	}
+	if err := bridge.VerifySigned(historical, "evs-push", bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgEd25519, writerKey); err != nil {
+		return fmt.Errorf("the historical writer's push did not verify at its own state: %w", err)
+	}
+	postBase := func(rows *bridge.ProjectionRows, configPushes [][]byte) error {
+		body, err := proto.MarshalOptions{Deterministic: true}.Marshal(rows)
+		if err != nil {
+			return err
+		}
+		header := env.base(env.owner, env.tip, body, env.tip.GetVersion(), 2)
+		pin, err := sequencer.AppendBase(ctx, world.NetworkId(), header, body, nil, configPushes)
+		if err == nil {
+			world.SetTip(pin)
+		}
+		return err
+	}
+	if err := postBase(state.Rows(), pushes[1:]); err != nil {
+		return err
+	}
+	revoked := env.sign(env.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: env.header(), SidecarId: writer.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+	})
+	if _, err := env.post(sequencer, revoked); err != nil {
+		return err
+	}
+	state, err = core.State(ctx, world.NetworkId())
+	if err != nil {
+		return err
+	}
+	rows := state.Rows()
+	rows.Sidecars = slices.DeleteFunc(rows.Sidecars, func(row *bridge.SidecarRow) bool {
+		return bytes.Equal(row.GetSidecarId(), writer.sidecarId.Bytes())
+	})
+	if err := postBase(rows, nil); err != nil {
+		return err
+	}
+	read, err := core.Read(ctx, world.NetworkId(), 0)
+	if err != nil {
+		return err
+	}
+	adopted, err := sidecar.VerifyConfigHandoff(read.SignedGenesis, read.Entries, read.Rows, pushes)
+	if err != nil {
+		return fmt.Errorf("adoption did not accept the same history as the hosted descent check: %w", err)
+	}
+	if adopted.State().IdentityKey(writer.sidecarId) != nil || !proto.Equal(adopted.Tip(), read.Tip) {
+		return errors.New("the folded run did not omit the historical writer at its adopted tip")
+	}
+	historical.Signature[0] ^= 1
+	forged, err := proto.MarshalOptions{Deterministic: true}.Marshal(historical)
+	if err != nil {
+		return err
+	}
+	if _, err := sidecar.VerifyConfigHandoff(read.SignedGenesis, read.Entries, read.Rows, [][]byte{pushes[0], forged}); !errors.Is(err, sidecar.ErrConfigRule) {
+		return fmt.Errorf("changed push bytes matched the signed base's head: %v", err)
+	}
+	return nil
+}
+
+func configLogAdoptContinuationDescent(ctx context.Context, cluster sidecar.BlobCluster, factory ConfigLogAdoptFactory) error {
+	world := NewConfigLogSuiteWorld(ctx, cluster)
+	env := world.env
+	core := factory(world.Clock(), cluster, nil, nil)
+	if err := world.Start(ConfigSequencerAdmission{Core: core}); err != nil {
+		return err
+	}
+	rows := env.baseOneRows(env.owner, env.signedGenesis)
+	entryFor := func(head [sha256.Size]byte) ([]byte, error) {
+		return proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.AuthEntry{
+			NetworkId: world.NetworkId().Bytes(), N: 2, PrevChain: env.tip.GetChain(),
+			TimeMs: env.clock.Now().UnixMilli(), Kind: bridge.AuthEntryKindBase,
+			Body: env.baseNaming(env.owner, env.tip, rows, 1, 2, head),
+		})
+	}
+	pushes := world.ConfigPushes(0, 2)
+	valid, err := entryFor(env.configRepo.head(2))
+	if err != nil {
+		return err
+	}
+	repoId, refId := env.configRepo.repoId, env.configRepo.refId
+	fork := &configLogSuiteConfigRepo{
+		repoId: repoId, refId: refId, signer: env.owner, newId: configLogSuiteId,
+		chains: [][sha256.Size]byte{sidecar.EvsChainStart(repoId, refId)},
+	}
+	forked, err := entryFor(fork.head(2))
+	if err != nil {
+		return err
+	}
+	return core.WithNetwork(ctx, world.NetworkId(), func(log *sidecar.ConfigLog) error {
+		for _, walk := range [][][]byte{pushes, pushes[1:]} {
+			run, err := log.VerifyContinuation([][]byte{valid}, [][]byte{rows}, walk)
+			if err != nil || run.Tip().GetVersion() != 2 {
+				return fmt.Errorf("continuation from the known head failed: %v", err)
+			}
+		}
+		if _, err := log.VerifyContinuation([][]byte{forked}, [][]byte{rows}, fork.pushes(0, 2)); !errors.Is(err, sidecar.ErrConfigRule) {
+			return fmt.Errorf("a complete walk on another config head passed: %v", err)
+		}
+		return nil
+	})
+}
+
+func configLogAdoptKeepsOrphan(ctx context.Context, source, destination sidecar.BlobCluster, factory ConfigLogAdoptFactory) error {
+	world := NewConfigLogSuiteWorld(ctx, source)
+	env := world.env
+	id := world.NetworkId()
+	core := factory(world.Clock(), source, nil, nil)
+	sequencer := ConfigSequencerAdmission{Core: core}
+	if err := world.Start(sequencer); err != nil {
+		return err
+	}
+	initial, err := core.Read(ctx, id, 0)
+	if err != nil {
+		return err
+	}
+	for range 2 {
+		pin, err := core.AppendTick(ctx, id, &bridge.ApiTick{})
+		if err != nil {
+			return err
+		}
+		world.SetTip(pin)
+	}
+	// Bases 4 and 5 retain a suffix from 4. It shares the true Genesis
+	// with the orphan, so preflight has to compare the stored positions.
+	for range 2 {
+		header := env.base(env.owner, env.tip, initial.Rows[0], 3, 1)
+		pin, err := sequencer.AppendBase(ctx, id, header, initial.Rows[0], nil, nil)
+		if err != nil {
+			return err
+		}
+		world.SetTip(pin)
+	}
+	suffix, err := core.Read(ctx, id, 3)
+	if err != nil {
+		return err
+	}
+	run, err := sidecar.VerifyConfigHandoff(initial.SignedGenesis, suffix.Entries, suffix.Rows, world.ConfigPushes(0, 1))
+	if err != nil {
+		return err
+	}
+	rowsDigest := sha256.Sum256(initial.Rows[0])
+	if _, err := destination.PutIfNoneMatch(ctx, sidecar.ConfigRowsKey(id, rowsDigest[:]), initial.Rows[0], nil); err != nil {
+		return err
+	}
+	if _, err := destination.PutIfNoneMatch(ctx, sidecar.ConfigEntryKey(id, 1), initial.Entries[0], nil); err != nil {
+		return err
+	}
+	control := &ConfigLogMemoryControl{}
+	holder := factory(world.Clock(), destination, control, nil)
+	if err := holder.WriteRun(ctx, id, run); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
+		return fmt.Errorf("a retained run ignored the existing orphan: %v", err)
+	}
+	if _, err := holder.Read(ctx, id, 0); !errors.Is(err, sidecar.ErrConfigSequencerGenesisMissing) {
+		return fmt.Errorf("refusal fenced the recoverable orphan: %v", err)
+	}
+	reopened := factory(world.Clock(), destination, control, nil)
+	if err := world.Start(ConfigSequencerAdmission{Core: reopened}); err != nil {
+		return fmt.Errorf("the original base could not finish: %w", err)
+	}
+	read, err := reopened.Read(ctx, id, 0)
+	if err != nil || len(read.Entries) != 1 || !proto.Equal(read.Tip, initial.Tip) {
+		return fmt.Errorf("the resumed base has a different log: %v", err)
 	}
 	return nil
 }
