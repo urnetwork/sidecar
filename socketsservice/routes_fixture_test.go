@@ -77,7 +77,7 @@ func newTestSocketWorld(t *testing.T) *testSocketWorld {
 // A world on clock, which another fixture shares, with no process yet.
 func newTestSocketWorldOn(t *testing.T, clock *sidecartest.FakeClock) *testSocketWorld {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(60*time.Second))
 	t.Cleanup(cancel)
 	fakeStore := sidecartest.NewFakeSocketStore(clock, nil, nil)
 	_, privateKey, err := ed25519.GenerateKey(nil)

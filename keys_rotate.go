@@ -448,6 +448,7 @@ func (self *keychain) resealFiles(ctx context.Context) error {
 func (self *keychain) resealFile(path string) (bool, error) {
 	self.instance.touch()
 	backendPath := networkFilePath(self.networkId, path)
+	scratch := isNetworkScratchPath(backendPath)
 	in, err := self.instance.backend.Open(backendPath)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return false, nil
@@ -515,15 +516,17 @@ func (self *keychain) resealFile(path string) (bool, error) {
 		if !bytes.Equal(current.encode(), header.encode()) {
 			return false, nil
 		}
-		if err := writer.file.Sync(); err != nil {
-			return false, err
+		if !scratch {
+			if err := writer.file.Sync(); err != nil {
+				return false, err
+			}
 		}
 		if err := writer.file.Rename(backendPath); err != nil {
 			return false, err
 		}
 		return true, nil
 	}()
-	if err != nil || !replaced {
+	if err != nil || !replaced || scratch {
 		return true, err
 	}
 	return true, self.instance.backend.SyncDirectory(backendPath)
@@ -605,8 +608,8 @@ func (self *SidecarInstance) dropOldRootsWithLock(opened *keychain, staleCommitC
 	return true, nil
 }
 
-// Makes durable every rename and remove in the network's directories, which a re-seal whose directory
-// sync failed left to chance: once the old roots go, a file a power cut put back on one would be gone.
+// Makes durable any rename or removal that failed its directory sync before the old root goes.
+// A restart sweeps the scratch subtree before reading any files.
 func (self *SidecarInstance) syncNetworkDirectories(networkId Id) error {
 	entries, err := self.backend.List(networkDirectoryPath(networkId) + "/")
 	if err != nil {
@@ -614,6 +617,9 @@ func (self *SidecarInstance) syncNetworkDirectories(networkId Id) error {
 	}
 	syncedDirectories := map[string]bool{}
 	for _, entry := range entries {
+		if isNetworkScratchPath(entry.Name) {
+			continue
+		}
 		directory := path.Dir(entry.Name)
 		if syncedDirectories[directory] {
 			continue

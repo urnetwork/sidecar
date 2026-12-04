@@ -244,7 +244,7 @@ func TestCertsNameWritesRefusalNamingNoNameHoldsEveryName(t *testing.T) {
 
 // How long one order pass on Pebble may take before the test fails: a pass takes well under a second,
 // so a Pebble that stops answering fails the test in seconds, not at the package's timeout.
-const testNameWritesPassTimeout = 20 * time.Second
+var testNameWritesPassTimeout = sidecartest.Scaled(20 * time.Second)
 
 // On Pebble, with the network's _acme-challenge name at its ten writes in the fake dns's hour: an order of
 // a set with a live alias's pair beside the network's sends its newOrder, its write at the network's name

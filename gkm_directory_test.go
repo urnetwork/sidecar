@@ -17,7 +17,7 @@ import (
 )
 
 // How long a test waits, in real time, for a push to reach its wait before it fails.
-const gkmDirectoryTestTimeout = 30 * time.Second
+var gkmDirectoryTestTimeout = sidecar.ScaledForTest(30 * time.Second)
 
 // What one EnsureWritable answered.
 type gkmDirectoryPush struct {

@@ -18,7 +18,7 @@ import (
 )
 
 // How long a test waits on the scoring worker before it fails.
-const testSafetyWait = 30 * time.Second
+var testSafetyWait = testScaled(30 * time.Second)
 
 // Inputs over a run store on a memory instance, scored by the synthetic set on a scripted runtime.
 type testSafetyInputs struct {

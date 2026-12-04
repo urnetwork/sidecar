@@ -41,7 +41,7 @@ import (
 
 // How long a schedule waits on the sender or a timer before calling itself broken. Every wait is on an
 // event.
-const fs36Timeout = 30 * time.Second
+var fs36Timeout = sidecartest.Scaled(30 * time.Second)
 
 // One FS-36 world: the fake cluster, its clock, the writers, the vendors and what the senders settled.
 type fs36World struct {

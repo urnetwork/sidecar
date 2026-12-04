@@ -26,7 +26,7 @@ import (
 	"github.com/urnetwork/sidecar/tlsedgeservice"
 )
 
-const testGuardTimeout = 30 * time.Second
+var testGuardTimeout = sidecartest.Scaled(30 * time.Second)
 
 // One direction of a stream: bytes written wait until they are read, and an end is either a clean
 // close, which reads as EOF once the bytes are drained, or a failure, which every later call returns.

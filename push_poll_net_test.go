@@ -23,7 +23,7 @@ import (
 )
 
 // How long the test waits, in real time, for what it expects: only a broken run's bound.
-const testPushPollNetTimeout = 45 * time.Second
+var testPushPollNetTimeout = sidecar.ScaledForTest(45 * time.Second)
 
 // One notice, with the client whose subscriber heard it.
 type testPushNotice struct {

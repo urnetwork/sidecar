@@ -13,6 +13,8 @@ reads disclosure texts only from the newest compute policy it verified (§5.4), 
   filled with the service's name and its `<revocation>` line, its first letter raised to a capital since it opens a
   list item, and `connect:custom` (below); `listeners:publish` (§26.6), `approvals:auto` (§27.11) and
   `support:urnetwork` (§28.13).
+- The six `harness:<binary>` texts fill §2.8's attached harness form from the `<harness>`, `<vendor>` and `<readers>`
+  lists for each binary (§7.12, CO-52).
 - `support:urnetwork`'s `<retention>` holds a test value, `30 days`, not the words of any agreement: a policy's text
   takes them from the policy's support line, which the agreement with the triage model's provider sets (§28.13).
 - `connect:custom` is §25.12's form with `<service>` worded generically, as the owner's answer to question

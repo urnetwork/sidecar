@@ -378,6 +378,8 @@ type Harness struct {
 	view atomic.Pointer[harnessViewLog]
 	// held across one emission: never stateLock
 	emitLock sync.Mutex
+	// Serializes opening a registered run and appending its initial salt when needed.
+	reopenLock sync.Mutex
 	// §7.9's agents at work: a token for each running prompt, at most AgentConcurrentCount (harness_launch.go)
 	workSlots chan struct{}
 

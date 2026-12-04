@@ -102,7 +102,7 @@ func (self *pushFixture) slotCounts() (foreign float64, mismatch float64) {
 // Waits, with no sleep, until a timer at at is pending on the fake clock: a takeover waiting out the settle age.
 func (self *pushFixture) awaitTimerAt(at time.Time) {
 	self.t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(sidecartest.Scaled(10 * time.Second))
 	for {
 		pending, added := self.clock.WatchTimers()
 		if slices.ContainsFunc(pending, at.Equal) {

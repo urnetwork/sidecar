@@ -98,7 +98,7 @@ func (self *evsTestPinAheadWorld) nextWait(t *testing.T) uint64 {
 	select {
 	case n := <-self.waits:
 		return n
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no reader asked its log to reach a pin")
 		return 0
 	}
@@ -139,7 +139,7 @@ func evsTestAnswer[T any](t *testing.T, label string, done chan T) T {
 	select {
 	case answer := <-done:
 		return answer
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatalf("%s did not answer", label)
 		var none T
 		return none
@@ -271,7 +271,7 @@ func TestEvsPinTheLogDoesNotReachWithinTheBoundIsWithheld(t *testing.T) {
 	if _, ok, _ := reader.client.pins.Pin(ahead.repoId, ahead.world.refId); ok {
 		t.Error("the reader pinned a head it withheld")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	if err := ahead.client.CatchUp(ctx); err != nil {
 		t.Fatal(err)
