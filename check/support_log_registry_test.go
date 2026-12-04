@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/build"
 	"io"
 	"math"
 	"os"
@@ -167,6 +168,10 @@ func (self *repository) supportLogRegistry() (*supportLogRegistry, []string) {
 		componentNumbers[component.Number] = true
 		name := component.Name + ".yml"
 		declaredFiles[name] = true
+		if !supportLogComponentOutputIsPortable(component.Name) {
+			findings = append(findings, findingf("component %s would generate the reserved Go filename %s", component.Name, supportLogGeneratedComponentPath(component.Name)))
+			continue
+		}
 		part := &supportLogRegistryComponentPart{}
 		if err := readSupportLogRegistryFile(root, supportLogRegistryPath+"/"+name, part); err != nil {
 			findings = append(findings, findingf("reading %s/%s: %v", supportLogRegistryPath, name, err))
@@ -200,7 +205,10 @@ func (self *supportLogRegistry) version() int {
 }
 
 func (self *supportLogRegistry) findings(legacy *supportLogLegacyRegistry) []string {
-	findings := supportLogBucketFindings(self.common.Buckets)
+	findings := supportLogBucketFindings(self.common.Buckets, legacy.Buckets)
+	if self.common.Definitions.Version < legacy.Version {
+		findings = append(findings, findingf("common registry version %d must keep at least version %d", self.common.Definitions.Version, legacy.Version))
+	}
 
 	// Version 2 used overlapping identifiers in separate categories and enum ordinals.
 	// Only the exact old assignments may keep those numbers.
@@ -375,26 +383,31 @@ func (self *supportLogRegistry) findings(legacy *supportLogLegacyRegistry) []str
 			findings = append(findings, findingf("component %s must keep its version 2 number %d", component.Name, component.Number))
 		}
 	}
-	if version < int64(legacy.Version) {
-		findings = append(findings, findingf("registry version %d predates version %d", version, legacy.Version))
-	}
 	slices.Sort(findings)
 	return findings
 }
 
-func supportLogBucketFindings(groups *supportLogRegistryBuckets) []string {
+func supportLogBucketFindings(groups *supportLogRegistryBuckets, legacy *supportLogRegistryBuckets) []string {
 	if groups == nil {
 		return []string{findingf("%s declares no buckets", supportLogCommonPath)}
+	}
+	previous := supportLogRegistryBuckets{}
+	if legacy != nil {
+		previous = *legacy
 	}
 	findings := []string{}
 	for _, group := range []struct {
 		name    string
 		buckets []*supportLogRegistryBucket
+		old     []*supportLogRegistryBucket
 	}{
-		{name: "count", buckets: groups.Count},
-		{name: "duration", buckets: groups.Duration},
-		{name: "size", buckets: groups.Size},
+		{name: "count", buckets: groups.Count, old: previous.Count},
+		{name: "duration", buckets: groups.Duration, old: previous.Duration},
+		{name: "size", buckets: groups.Size, old: previous.Size},
 	} {
+		if legacy != nil && !slices.EqualFunc(group.buckets, group.old, sameSupportLogBucket) {
+			findings = append(findings, findingf("the %s buckets must keep their version 2 positions, labels and bounds", group.name))
+		}
 		if len(group.buckets) < 2 {
 			findings = append(findings, findingf("the %s buckets need two at least", group.name))
 			continue
@@ -423,6 +436,35 @@ func supportLogBucketFindings(groups *supportLogRegistryBuckets) []string {
 	return findings
 }
 
+func sameSupportLogBucket(a *supportLogRegistryBucket, b *supportLogRegistryBucket) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Label != b.Label {
+		return false
+	}
+	if a.Max == nil || b.Max == nil {
+		return a.Max == b.Max
+	}
+	return *a.Max == *b.Max
+}
+
+// The generated file must be ordinary Go source on every build leg. A build context
+// without a target detects implicit OS and architecture suffixes.
+func supportLogComponentOutputIsPortable(component string) bool {
+	name := supportLogGeneratedComponentPath(component)
+	if strings.HasSuffix(name, "_test.go") {
+		return false
+	}
+	context := build.Context{
+		OpenFile: func(string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("package sidecar\n")), nil
+		},
+	}
+	matches, err := context.MatchFile(".", name)
+	return err == nil && matches
+}
+
 func supportLogGeneratedComponentPath(name string) string {
 	return supportLogGeneratedPrefix + name + ".go"
 }
@@ -443,4 +485,36 @@ func TestSupportLogRegistryIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	failFindings(t, "support log", repository.supportLogGeneratedFindings(os.Getenv("SIDECAR_REGENERATE_SUPPORT_LOG") == "1"))
+}
+
+// v1's component numbers are reserved even for components that have no events yet.
+func TestSupportLogV1ComponentsStayReserved(t *testing.T) {
+	repository, err := thisCheckout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, findings := repository.supportLogRegistry()
+	failFindings(t, "support log", findings)
+	if registry == nil || len(findings) != 0 {
+		t.Fatalf("the support log registry is unavailable")
+	}
+	numbers := map[string]uint32{}
+	for _, component := range registry.common.Components {
+		numbers[component.Name] = component.Number
+	}
+	names := []string{
+		"support_log", "daemon", "app", "support", "evs", "gkm", "config", "record", "directory",
+		"bridge", "discovery", "listeners", "socket", "dns", "tls", "push", "mail", "calendar",
+		"connections", "harness", "session", "safety", "gateway", "infer", "models", "websearch",
+		"fetch", "attest", "git", "agents", "programs", "enclave", "ssh", "storage", "cloud",
+		"compute", "vpn",
+	}
+	for index, name := range names {
+		if want := uint32(index + 1); numbers[name] != want {
+			t.Errorf("component %s's number = %d, want %d", name, numbers[name], want)
+		}
+	}
+	if version := registry.version(); version < 39 {
+		t.Errorf("support log registry version %d predates the split's version 39", version)
+	}
 }

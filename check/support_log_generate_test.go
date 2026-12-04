@@ -262,27 +262,50 @@ func (self *repository) supportLogGeneratedFindings(regenerate bool) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	root := self.moduleDirectory
+	root, err := os.OpenRoot(self.moduleDirectory)
+	if err != nil {
+		return []string{findingf("opening the support log registry's module: %v", err)}
+	}
+	defer root.Close()
+
+	updates := []string{}
 	for _, name := range slices.Sorted(maps.Keys(generated)) {
-		path := filepath.Join(root, name)
-		want := generated[name]
-		have, err := os.ReadFile(path)
+		info, err := root.Lstat(name)
 		switch {
-		case err == nil && bytes.Equal(have, want):
-			continue
-		case err != nil && !errors.Is(err, os.ErrNotExist):
-			findings = append(findings, findingf("reading %s: %v", name, err))
-		case regenerate:
-			if err := os.WriteFile(path, want, 0o644); err != nil {
-				findings = append(findings, findingf("writing %s: %v", name, err))
+		case errors.Is(err, os.ErrNotExist):
+			if regenerate {
+				updates = append(updates, name)
+			} else {
+				findings = append(findings, findingf("reading %s: %v; regenerate the support log registry", name, err))
 			}
+			continue
 		case err != nil:
-			findings = append(findings, findingf("reading %s: %v; regenerate the support log registry", name, err))
-		default:
+			findings = append(findings, findingf("reading %s: %v", name, err))
+			continue
+		case !info.Mode().IsRegular():
+			findings = append(findings, findingf("%s is not a regular generated file", name))
+			continue
+		}
+		have, err := root.ReadFile(name)
+		if err != nil {
+			findings = append(findings, findingf("reading %s: %v", name, err))
+			continue
+		}
+		want := generated[name]
+		if bytes.Equal(have, want) {
+			continue
+		}
+		switch {
+		case !regenerate:
 			findings = append(findings, findingf("%s is not what %s generates; regenerate the support log registry", name, supportLogRegistryPath))
+		case !isSupportLogGeneratedOutput(name, have, want):
+			findings = append(findings, findingf("%s does not belong to the support log registry generator", name))
+		default:
+			updates = append(updates, name)
 		}
 	}
-	existing, err := filepath.Glob(filepath.Join(root, supportLogGeneratedPrefix+"*.go"))
+
+	existing, err := filepath.Glob(filepath.Join(self.moduleDirectory, supportLogGeneratedPrefix+"*.go"))
 	if err != nil {
 		findings = append(findings, findingf("listing generated support log files: %v", err))
 	}
@@ -292,5 +315,39 @@ func (self *repository) supportLogGeneratedFindings(regenerate bool) []string {
 			findings = append(findings, findingf("%s has no component in %s", name, supportLogRegistryPath))
 		}
 	}
-	return findings
+	if len(findings) != 0 {
+		return findings
+	}
+	for _, name := range updates {
+		if err := writeSupportLogGeneratedOutput(root, name, generated[name]); err != nil {
+			return []string{findingf("writing %s: %v", name, err)}
+		}
+	}
+	return nil
+}
+
+func isSupportLogGeneratedOutput(name string, have []byte, want []byte) bool {
+	header, _, _ := bytes.Cut(have, []byte("\n"))
+	expected, _, _ := bytes.Cut(want, []byte("\n"))
+	return bytes.Equal(header, expected) || name == supportLogGeneratedPath &&
+		string(header) == "// Code generated from support/registry.yml by check/support_log_test.go. DO NOT EDIT."
+}
+
+// The rename replaces one complete file and does not follow links at the destination.
+func writeSupportLogGeneratedOutput(root *os.Root, name string, data []byte) error {
+	file, err := os.CreateTemp(root.Name(), ".support-log-registry-")
+	if err != nil {
+		return err
+	}
+	tempName := filepath.Base(file.Name())
+	defer root.Remove(tempName)
+	if err := file.Chmod(0o644); err != nil {
+		file.Close()
+		return err
+	}
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return root.Rename(tempName, name)
 }

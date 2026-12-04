@@ -28,7 +28,8 @@ that include the component for local fields and enums so their generated names s
 
 Increase the edited file's version when adding definitions. The bundle header keeps one registry version,
 the sum of the common and component versions. The v2 assignments in `support/registry.yml` are frozen for
-compatibility. They keep their numbers, including the enum ordinals, so events written by v2 still read.
+compatibility. They keep their numbers, including the enum ordinals and bucket positions. The checker
+also holds each bucket's label and boundary, so old ring records render as they did in v2.
 
 Regenerate and commit the owning component's generated Go file with the YAML change. For shared changes,
 regenerate the common file.

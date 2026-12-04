@@ -744,7 +744,6 @@ func supportLogErrorClass(err error) string {
 		return "short write"
 	}
 	return "io"
-	"maps"
 }
 
 // Appends records to the newest segment, beginning a new one first when the newest would pass its size or its span.
