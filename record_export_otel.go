@@ -19,8 +19,8 @@ import (
 
 // OTLP's and the conventions' values for the records an export writes.
 const (
-	recordOtelServiceName   = "recurd"
-	recordOtelScopeName     = "urnetwork.recurd"
+	recordOtelServiceName   = "sidecar"
+	recordOtelScopeName     = "urnetwork.sidecar"
 	recordOtelScopeVersion  = "1"
 	recordOtelSeverityInfo  = 9
 	recordOtelSeverityText  = "INFO"

@@ -18,9 +18,9 @@
 // spent from the listening lease past the end.
 //
 // Locks: TlsEdgeService.stateLock holds the indexes and each binding's state; each connection's payer lock holds
-// the binding its splice spends from, and is held across a visitor lease's Spend, an atomic count with no I/O,
-// so an end never gives back a lease a spend is still using. The order is the service's lock, then a payer's.
-// The splice takes a payer's alone, and calls the spent notice only once it has let go.
+// the binding its splice spends from, and is held across admission so an end takes effect for every later chunk.
+// A reservation is completed on the lease that admitted it, even when the connection has since changed payer.
+// The order is the service's lock, then a payer's. The splice releases its payer lock before any write or spent notice.
 
 package tlsedgeservice
 
@@ -94,12 +94,11 @@ func (self *tlsEdgeConnection) payerNetworkIdWithLock() sidecar.Id {
 	return self.target.NetworkId
 }
 
-// Spends a chunk's bytes, before they move, from whoever pays for the connection now. A visitor's lease that runs
-// out ends its binding, and the bytes then go on the listening lease under ask. False when nothing took them:
-// the listening lease ran out too, or a required binding ended, and the caller ends the connection.
-func (self *tlsEdgeConnection) spendChunk(byteCount int) bool {
+// Admits a chunk from whoever pays for the connection now and reports whether the visitor paid. A visitor's lease
+// that runs out ends its binding, so under ask the listening lease may admit it. A nil lease refuses the chunk.
+func (self *tlsEdgeConnection) reserveChunk(byteCount int) (*tlsEdgeLease, bool) {
 	service := self.service
-	binding, spent, firstOut, refused := func() (*tlsChargeBinding, bool, bool, bool) {
+	binding, reserved, firstOut, refused := func() (*tlsChargeBinding, bool, bool, bool) {
 		self.payer.stateLock.Lock()
 		defer self.payer.stateLock.Unlock()
 		if self.payer.noFallback {
@@ -109,18 +108,15 @@ func (self *tlsEdgeConnection) spendChunk(byteCount int) bool {
 		if binding == nil {
 			return nil, false, false, false
 		}
-		spent, firstOut := service.leases.spend(binding.lease, byteCount)
-		if spent {
-			self.payer.boundByteCount += int64(byteCount)
-		}
-		return binding, spent, firstOut, false
+		reserved, firstOut := service.leases.reserve(binding.lease, byteCount)
+		return binding, reserved, firstOut, false
 	}()
 	if refused {
-		return false
+		return nil, false
 	}
 	if binding != nil {
-		if spent {
-			return true
+		if reserved {
+			return binding.lease, true
 		}
 		if firstOut {
 			// every connection the visitor's network pays for, this one's binding among them
@@ -134,10 +130,13 @@ func (self *tlsEdgeConnection) spendChunk(byteCount int) bool {
 			defer self.payer.stateLock.Unlock()
 			return self.payer.noFallback
 		}() {
-			return false
+			return nil, false
 		}
 	}
-	return service.leases.Spend(self.lease, byteCount)
+	if !service.leases.Reserve(self.lease, byteCount) {
+		return nil, false
+	}
+	return self.lease, false
 }
 
 // Ends what a network whose lease ran out pays for (§13.6, §20.6): its own listeners' connections it pays for
@@ -320,8 +319,8 @@ func (self *TlsEdgeService) armBindingExpiry(binding *tlsChargeBinding) {
 // Takes a live binding off: ended, out of the grant index, its connection paying from the listening lease again
 // and indexed under the listening network where it is still spliced. noFallback, for an end that resets, keeps
 // the splice off the listening lease from this moment. Gives what the caller releases once it holds no lock: the
-// expiry's stop and the visitor's lease. The payer lock is taken and let go here, so no spend of the binding's
-// lease is under way once this returns.
+// expiry's stop and the visitor's lease. The payer lock excludes any new reservation on the binding's lease.
+// An already-admitted write can complete its reservation after the lease closes.
 func (self *TlsEdgeService) unbindWithLock(binding *tlsChargeBinding, noFallback bool) (stopExpiry func() bool, lease *tlsEdgeLease) {
 	binding.state = tlsChargeBindingEnded
 	self.removeGrantBindingWithLock(binding)
@@ -361,7 +360,6 @@ func (self *TlsEdgeService) endBinding(binding *tlsChargeBinding, cause string) 
 	if stopExpiry != nil {
 		stopExpiry()
 	}
-	self.leases.Release(lease)
 	// counted before the reset, so whatever sees the connection end sees the count
 	if binding.required {
 		self.metrics.chargeEnds.Add(1, cause, tlsChargeEndActionReset)
@@ -369,5 +367,6 @@ func (self *TlsEdgeService) endBinding(binding *tlsChargeBinding, cause string) 
 	} else {
 		self.metrics.chargeEnds.Add(1, cause, tlsChargeEndActionFallback)
 	}
+	self.leases.Release(lease)
 	testHookBarrier("tlsedge.charge_end.after", binding.connection.connectionId.String())
 }
