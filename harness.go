@@ -340,6 +340,13 @@ func (self *harnessSubscribers) add(listener func(event *HarnessEvent)) func() {
 	}
 }
 
+// Whether this set currently contains a live view.
+func (self *harnessSubscribers) hasListeners() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.idSubs) != 0
+}
+
 // Hands event to each subscriber without waiting: a full queue drops a message_update, and a subscriber whose queue is
 // full for anything else is dropped.
 func (self *harnessSubscribers) deliver(event *HarnessEvent) {

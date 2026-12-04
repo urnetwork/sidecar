@@ -122,6 +122,29 @@ func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
 	}
 }
 
+// A late view gets the latest quiet state and subsequently sees live work.
+func TestHarnessWorkSubscriptionStartsAtLatestQuietRevision(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"first", AgentToolWorkPlan, `{"goal":"First","steps":[]}`},
+		[3]string{"next", AgentToolWorkPlan, `{"goal":"Second","steps":[]}`})
+	if world.clock.TimerCount() != 0 {
+		t.Fatal("a run without a view scheduled work delivery")
+	}
+	updates := make(chan *HarnessWorkUpdate, 4)
+	state, stop, err := world.harness.SubscribeWork(agent.Id(), agent.Run().Id(), func(event *HarnessEvent) {
+		updates <- event.WorkUpdate()
+	})
+	if err != nil || state == nil || state.Revision != 2 || state.Work.Goal != "Second" {
+		t.Fatalf("a late view missed quiet work: %+v, %v", state, err)
+	}
+	t.Cleanup(stop)
+	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	if update := <-updates; update == nil || update.Revision != 3 || update.Work != nil {
+		t.Fatalf("a subscribed view missed live work: %+v", update)
+	}
+}
+
 // Harness shutdown overlaps an agent already waiting for its final work, and
 // a global subscriber can itself close the Harness without blocking dispatch.
 func TestHarnessWorkGlobalViewSurvivesConcurrentClose(t *testing.T) {

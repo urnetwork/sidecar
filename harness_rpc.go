@@ -975,22 +975,20 @@ func (self *HarnessRpcWorkView) Subscribe(listener func(*HarnessEvent)) (*Harnes
 	if err := self.admit(); err != nil {
 		return nil, nil, err
 	}
-	agentId := self.agentId.String()
-	unsubscribe := self.harness.Subscribe(func(event *HarnessEvent) {
-		if event.Type != HarnessEventWorkUpdate || event.Agent != agentId || self.admit() != nil {
-			return
-		}
-		if update := event.WorkUpdate(); update != nil && update.RunId == self.runId {
+	state, unsubscribe, err := self.harness.SubscribeWork(self.agentId, self.runId, func(event *HarnessEvent) {
+		if self.admit() == nil {
 			listener(event)
 		}
 	})
+	if err != nil {
+		return nil, nil, err
+	}
 	stop := context.AfterFunc(self.ctx, unsubscribe)
 	closeView := func() {
 		stop()
 		unsubscribe()
 	}
-	state, err := self.harness.WorkState(self.agentId, self.runId)
-	if err != nil {
+	if err := self.admit(); err != nil {
 		closeView()
 		return nil, nil, err
 	}

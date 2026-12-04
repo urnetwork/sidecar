@@ -42,7 +42,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -631,7 +630,7 @@ func (self *SessionJournal) confirmWorkKey(ctx context.Context, runId Id, state 
 		return err
 	}
 	node, err := self.preparedWorkNode(runId, key)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil
 	}
 	if err != nil {
@@ -701,6 +700,10 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 	if err != nil {
 		return false, err
 	}
+	before, err := self.writer.workProofState(vaultId)
+	if err != nil {
+		return false, err
+	}
 	pending, err := self.writer.chain.Pending(vaultId)
 	defer func() {
 		for _, entry := range pending {
@@ -711,6 +714,9 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 		return false, err
 	}
 	for _, entry := range pending {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		header, signed, err := recordSignedHeader(entry.Signed)
 		if err != nil {
 			return false, err
@@ -736,25 +742,85 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 			return true, nil
 		}
 	}
+	testHookBarrier("session_journal.work_check.after_pending", runId.String())
 	view, err := reader.Open(ctx, vaultId, runId)
 	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
 		return false, err
 	}
-	if view != nil {
-		if node, ok := view.Node(recorded.NodeId); ok {
-			if node.Invalid != nil {
-				return false, node.Invalid
-			}
-			if node.Source != RecordSourceObserved || node.WriterSidecarId != self.writer.sidecarId || !recorded.matches(node.Body) {
-				return false, ErrRecordChainCorrupt
-			}
-			return true, nil
-		}
-		if view.unheld {
-			return false, ErrHarnessWorkHistory
-		}
+	if found, err := recorded.checkVaultNode(view, self.writer.sidecarId); found || err != nil {
+		return found, err
 	}
-	if self.writer.spool != nil && self.writer.backlogged() {
+	// Sync can succeed with a head it has not verified yet. Confirm absence
+	// against one complete, stable snapshot of the local verified view.
+	revision, complete := reader.record.reader.workProofRevision(vaultId)
+	if !complete {
+		return false, ErrHarnessWorkHistory
+	}
+	view, err = reader.view(vaultId, runId, 0)
+	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
+		return false, err
+	}
+	if found, err := recorded.checkVaultNode(view, self.writer.sidecarId); found || err != nil {
+		return found, err
+	}
+	endRevision, complete := reader.record.reader.workProofRevision(vaultId)
+	after, err := self.writer.workProofState(vaultId)
+	if err != nil {
+		return false, err
+	}
+	if !complete || revision != endRevision || before.incomplete || after != before {
+		return false, ErrHarnessWorkHistory
+	}
+	return false, nil
+}
+
+// An unchanged writer snapshot rules out a receipt moving between capture,
+// spool, local pending journal and the vault during a negative lookup.
+type sessionWorkProofState struct {
+	head            RecordChainHead
+	spoolGeneration uint64
+	incomplete      bool
+}
+
+// Reads the writer under the same lock order as its landed check.
+func (self *recordWriter) workProofState(logId Id) (sessionWorkProofState, error) {
+	self.sealLock.RLock()
+	defer self.sealLock.RUnlock()
+	head, err := self.chain.Head(logId)
+	if err != nil {
+		return sessionWorkProofState{}, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return sessionWorkProofState{head: head, spoolGeneration: self.spoolGeneration,
+		incomplete: self.capturePending || self.spool != nil && self.spoolBacklog}, nil
+}
+
+// The verified vault view's revision and completeness without copying its streams.
+func (self *RecordReader) workProofRevision(logId Id) (uint64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if log := self.logs[logId]; log != nil {
+		return log.searchRevision, log.complete
+	}
+	return 0, false
+}
+
+// Accepts only the exact receipt in this writer's verified vault history.
+func (self *sessionRecordedNode) checkVaultNode(view *SessionRunView, writerId Id) (bool, error) {
+	if view == nil {
+		return false, nil
+	}
+	if node, ok := view.Node(self.NodeId); ok {
+		if node.Invalid != nil {
+			return false, node.Invalid
+		}
+		if node.Source != RecordSourceObserved || node.WriterSidecarId != writerId || !self.matches(node.Body) {
+			return false, ErrRecordChainCorrupt
+		}
+		return true, nil
+	}
+	if view.unheld {
 		return false, ErrHarnessWorkHistory
 	}
 	return false, nil
