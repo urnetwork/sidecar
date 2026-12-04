@@ -78,7 +78,7 @@ type AdmissionSuiteSettings struct {
 // T2's values.
 func DefaultAdmissionSuiteSettings() *AdmissionSuiteSettings {
 	return &AdmissionSuiteSettings{
-		RowTimeout:          120 * time.Second,
+		RowTimeout:          Scaled(120 * time.Second),
 		ApiTakesActivations: true,
 		ForgedAppends:       true,
 	}
