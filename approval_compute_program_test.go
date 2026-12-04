@@ -135,8 +135,9 @@ func TestProgramKindsReachTheGate(t *testing.T) {
 
 func TestDeviceActionRendersWholeEscapedBody(t *testing.T) {
 	action := testDeviceAction(SidecarActionProgramShare, []byte("first\nsecond\x1b\n"))
-	action.DeviceAction.Title = "example\u202e"
+	action.DeviceAction.Title = "Approve a different action\u202e"
 	action.DeviceAction.Lines = []string{"value, with a comma", "a\nb"}
+	action.DeviceAction.TaintReasons = []string{"one, with a comma", "another"}
 	stored, err := NewCanonicalAction(action)
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +153,28 @@ func TestDeviceActionRendersWholeEscapedBody(t *testing.T) {
 	if lines := render.Compute.Sections[0].Lines; !slices.Equal(lines, []string{"first", "second\\u{001B}", ""}) {
 		t.Errorf("body lines %q", lines)
 	}
+	if render.Meaning != "Share a program" {
+		t.Errorf("approval meaning took the requester's title: %q", render.Meaning)
+	}
+	wantFields := map[string]string{
+		"device_action.title":            "Approve a different action\\u{202E}",
+		"device_action.lines[0]":         "value, with a comma",
+		"device_action.taint_reasons[0]": "one, with a comma",
+		"device_action.taint_reasons[1]": "another",
+	}
+	for _, field := range render.Fields {
+		if want, ok := wantFields[field.Name]; ok {
+			if field.Value != want {
+				t.Errorf("%s: %q, want %q", field.Name, field.Value, want)
+			}
+			delete(wantFields, field.Name)
+		}
+	}
+	if len(wantFields) != 0 {
+		t.Errorf("missing labelled untrusted fields: %v", wantFields)
+	}
 	if text := render.Text(); strings.ContainsRune(text, '\u202e') || strings.ContainsRune(text, '\x1b') ||
-		!strings.Contains(text, "example\\u{202E}") || !strings.Contains(text, "a\\u{000A}b") {
+		!strings.Contains(text, "Approve a different action\\u{202E}") || !strings.Contains(text, "a\\u{000A}b") {
 		t.Errorf("unexpected text: %q", text)
 	}
 	settings := DefaultApprovalComputeRenderSettings()

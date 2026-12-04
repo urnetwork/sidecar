@@ -284,7 +284,7 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 			self.withhold("%s holds %d entries, more than this device shows whole", name, list.Len())
 			return
 		}
-		if key == "DeviceActionFields.lines" {
+		if key == "DeviceActionFields.lines" || key == "DeviceActionFields.taint_reasons" {
 			for i := 0; i < list.Len(); i += 1 {
 				lineName := fmt.Sprintf("%s[%d]", name, i)
 				self.field(lineName, self.text(lineName, list.Get(i).String()))
@@ -440,9 +440,6 @@ func (self *approvalComputeRenderer) named(path string, otherwise string) string
 
 // What approving the action allows, in words around its daemon-built fields, never from an agent's text (§16.3).
 func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDetail5) string {
-	if self.action.GetDeviceAction() != nil {
-		return self.named("device_action.title", "")
-	}
 	action := self.action
 	enclave := action.GetEnclave()
 	enclaveName := func() string {
@@ -519,6 +516,10 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			meaning += ", continuing item " + self.named("support.entry", "")
 		}
 		return meaning
+	case SidecarActionProgramShare:
+		return "Share a program"
+	case SidecarActionProgramSchedule:
+		return "Give a program schedule standing approval"
 	}
 	return ""
 }
