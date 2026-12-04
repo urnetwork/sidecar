@@ -44,6 +44,11 @@ type SidecarNetworkRecord struct {
 	ReplaceRequired bool `json:"replace_required,omitempty"`
 }
 
+// Zero generation and an absent parent are the encodings of older records.
+func (self SidecarNetworkRecord) validEnrollment() bool {
+	return 0 <= self.Generation && (self.Child || self.ParentClientId == (Id{}))
+}
+
 // The service urls an instance was set up against.
 type sidecarStateUrls struct {
 	ApiUrl      string `json:"api_url,omitempty"`
@@ -124,7 +129,7 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 	networkIds := map[Id]bool{}
 	for _, record := range document.NetworkRecords {
 		if record.NetworkId == (Id{}) || record.ClientId == (Id{}) || record.SidecarId == (Id{}) ||
-			record.ConnectInstanceId == (Id{}) || networkIds[record.NetworkId] {
+			record.ConnectInstanceId == (Id{}) || networkIds[record.NetworkId] || !record.validEnrollment() {
 			return nil, errStateJsonFormat
 		}
 		networkIds[record.NetworkId] = true

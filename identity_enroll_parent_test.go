@@ -116,7 +116,7 @@ func TestSdkChildEnrollmentReplaysJournalAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestDaemonEnrollmentReadsPairingParentForControl(t *testing.T) {
+func TestDaemonEnrollmentDoesNotTrustPairingAttribution(t *testing.T) {
 	world := newPairTestWorld(t)
 	pair := DaemonPairMethod(&testPairTarget{sidecar: world.sidecar})
 	read := DaemonSidecarEnrollmentMethod()
@@ -125,14 +125,11 @@ func TestDaemonEnrollmentReadsPairingParentForControl(t *testing.T) {
 	}
 	parent := NewId()
 	childToken := testPairChildToken(world.api.networkId, NewId(), true)
-	params, err := json.Marshal(&DaemonPairParams{ChildJwt: childToken, ParentClientId: parent})
+	params, err := json.Marshal(map[string]any{"child_jwt": childToken, "parent_client_id": parent})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hook := &DaemonHello{Mode: DaemonModeHook}
-	if _, err := pair.Handler(t.Context(), &DaemonCall{Hello: hook, Params: params}); err == nil {
-		t.Fatal("a hook supplied pairing attribution")
-	}
 	if _, err := read.Handler(t.Context(), &DaemonCall{Hello: hook, Sidecar: world.sidecar}); err == nil {
 		t.Fatal("a hook read enrollment attribution")
 	}
@@ -147,11 +144,29 @@ func TestDaemonEnrollmentReadsPairingParentForControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := SidecarEnrollment{Version: SidecarEnrollmentVersion, Enrolled: true, ParentClientId: parent.String(), Generation: 2}
+	want := SidecarEnrollment{Version: SidecarEnrollmentVersion, Enrolled: true, Generation: 2}
 	if result != want {
-		t.Fatal("the daemon did not read the committed enrollment")
+		t.Fatal("the daemon did not read the committed enrollment with unknown parent")
 	}
 	if err := checkDaemonReply(result); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEnrollmentStateRejectsInvalidNewFields(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	for _, row := range []SidecarNetworkRecord{{Generation: -1}, {ParentClientId: NewId()}} {
+		row.NetworkId, row.ClientId, row.SidecarId, row.ConnectInstanceId = NewId(), NewId(), NewId(), NewId()
+		if err := world.instance.RecordNetwork(row); err == nil || len(world.instance.Networks()) != 0 {
+			t.Fatal("an invalid enrollment was recorded")
+		}
+		document := &sidecarStateDocument{Version: stateJsonVersion, InstanceId: NewId(), NetworkRecords: []SidecarNetworkRecord{row}}
+		encoded, err := document.encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeStateDocument(encoded); !errors.Is(err, ErrSidecarStoreFailed) {
+			t.Fatalf("an invalid enrollment was read: %v", err)
+		}
 	}
 }
