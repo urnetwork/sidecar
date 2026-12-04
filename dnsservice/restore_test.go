@@ -570,18 +570,13 @@ func (self *restoreTestBlocks) ReadSoa(ctx context.Context, root string, ns stri
 		return 0, err
 	}
 	if state.RestoreIncidentId != nil {
-		reloads := map[string][]string{}
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			for key, followNs := range self.follows {
-				if !self.reloaded[key] {
-					self.reloaded[key] = true
-					reloads[key] = followNs
-				}
+		// Concurrent SOA reads must wait until every followed block's report and diff are published.
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for key, followNs := range self.follows {
+			if self.reloaded[key] {
+				continue
 			}
-		}()
-		for key, followNs := range reloads {
 			host, block, _ := strings.Cut(key, "/")
 			report := &dnsservice.DnsEdgeReport{Format: dnsservice.DnsFormat, Host: host, Block: block, Ns: followNs, ServedSerial: state.RestoreSerial, ReportTime: self.clock.Now()}
 			if err := self.reports.RecordEdgeReport(ctx, root, report, self.keep); err != nil {
@@ -590,6 +585,7 @@ func (self *restoreTestBlocks) ReadSoa(ctx context.Context, root string, ns stri
 			if err := self.store.RecordReloadDiff(ctx, &dnsservice.DnsReloadDiff{Root: root, ReplacedSerial: 1, Serial: state.RestoreSerial}); err != nil {
 				return 0, err
 			}
+			self.reloaded[key] = true
 		}
 	}
 	return self.reader.ReadSoa(ctx, root, ns)
