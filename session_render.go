@@ -27,7 +27,6 @@ package sidecar
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,19 +166,6 @@ func sessionPartRefText(part *protocol.SessionPart) ([]byte, error) {
 	return CanonicalJson(encoded)
 }
 
-// The marker a person reads where a part this device does not hold stood (§24.10's after row): pruned for a part kept
-// whole and gone since, omitted for one kept by hash and size from the start.
-func SessionPartMarker(part *protocol.SessionPart) string {
-	digest := hex.EncodeToString(part.GetSha256())
-	if len(digest) > 8 {
-		digest = digest[:8]
-	}
-	if part.GetOmitted() {
-		return fmt.Sprintf("[omitted: %d, sha256 %s]", part.GetSize(), digest)
-	}
-	return fmt.Sprintf("[pruned: %d, sha256 %s]", part.GetSize(), digest)
-}
-
 // A node's item with each part put back in form.
 func sessionRenderItemOf(node *SessionRenderNode, form sessionRenderForm) (*SessionRenderItem, error) {
 	partBytes := map[string][]byte{}
@@ -206,7 +192,7 @@ func sessionRenderItemOf(node *SessionRenderNode, form sessionRenderForm) (*Sess
 			}
 		}
 	}
-	item, err := SessionItemRestore(node.Item, node.Parts, partBytes)
+	item, err := sessionItemRestore(node.Item, node.Parts, partBytes, form != sessionRenderHash)
 	if err != nil {
 		return nil, err
 	}
