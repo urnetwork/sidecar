@@ -236,6 +236,26 @@ func (self *CalendarLinkStore) List(ctx context.Context) ([]*CalendarLinkEntry, 
 	return self.list(ctx, memberId)
 }
 
+// Lists only after the admission used for the scan matches the selected member and device. A read-only device may list.
+func (self *CalendarLinkStore) listForMember(ctx context.Context, expectedMemberId Id, sidecarId Id) ([]*CalendarLinkEntry, error) {
+	me, memberId, err := self.member(false)
+	if err != nil {
+		return nil, err
+	}
+	if memberId != expectedMemberId || me.SidecarId != sidecarId {
+		return nil, ErrCalendarLinkRefused
+	}
+	entries, err := self.list(ctx, memberId)
+	if err != nil {
+		return nil, err
+	}
+	current, currentMemberId, err := self.member(false)
+	if err != nil || currentMemberId != memberId || current.SidecarId != sidecarId {
+		return nil, ErrCalendarLinkRefused
+	}
+	return entries, nil
+}
+
 // The links of memberId's secret repos.
 func (self *CalendarLinkStore) list(ctx context.Context, memberId Id) ([]*CalendarLinkEntry, error) {
 	repoIds, err := self.repos.secretRepos(memberId)
