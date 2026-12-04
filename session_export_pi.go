@@ -154,18 +154,12 @@ func (self *SessionPiExport) Export(ctx context.Context, args *SessionPiExportAr
 			exported.UnheldCount += 1
 			continue
 		}
-		partBytes := map[string][]byte{}
 		for _, part := range itemNode.Body.GetParts() {
-			if held, ok := itemNode.PartBytes[part.GetPointer()]; ok {
-				partBytes[part.GetPointer()] = held
-				continue
-			}
-			partBytes[part.GetPointer()] = []byte(SessionPartMarker(part))
-			if !part.GetOmitted() {
+			if _, held := itemNode.PartBytes[part.GetPointer()]; !held && !part.GetOmitted() {
 				exported.PrunedPartCount += 1
 			}
 		}
-		item, err := SessionItemRestore(itemNode.Body.GetItem(), itemNode.Body.GetParts(), partBytes)
+		item, err := sessionItemRestore(itemNode.Body.GetItem(), itemNode.Body.GetParts(), itemNode.PartBytes, sessionPartRestoreDisplay)
 		if err != nil {
 			return nil, err
 		}

@@ -221,9 +221,19 @@ func newMailEvsStore(repo *EvsRepo, refName []byte, settings *MailStoreSettings)
 
 // ReadHead's verified newest version, held to maxByteCount.
 func (self *mailEvsStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	return self.read(ctx, path, maxByteCount, false)
+}
+
+// Re-reads the path from the current head, bypassing the cache.
+func (self *mailEvsStore) readFresh(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	return self.read(ctx, path, maxByteCount, true)
+}
+
+// The bounded file read, with or without the EVS head cache.
+func (self *mailEvsStore) read(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, uint64, error) {
 	out := &mailBoundedBuffer{maxByteCount: maxByteCount}
 	_, _, segment := parseMailIndexPath(path)
-	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path}, out, segment)
+	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Fresh: fresh}, out, segment)
 	if err != nil {
 		if errors.Is(err, ErrMailStoreTooLarge) {
 			return nil, 0, ErrMailStoreTooLarge

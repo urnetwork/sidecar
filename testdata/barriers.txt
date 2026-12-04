@@ -597,6 +597,10 @@ barrier gkm.wrap_put.before gkmservice/recovery.go
 barrier gkm.wrap_put.before gkmservice/wraps.go
 barrier harness.evidence.after mcp/harness_evidence.go
 barrier harness.evidence.before mcp/harness_evidence.go
+barrier harness.shutdown.waiting_agent harness_agent.go
+barrier harness.work_subscribe.registered harness_work.go
+barrier harness_work.write.after harness_work.go
+barrier harness_work.write.before harness_work.go
 barrier hold.list.after host_hold.go
 barrier hold.list.before host_hold.go
 barrier identity.agent_label.register.after identity_agent.go
@@ -742,6 +746,8 @@ barrier mail.imap.uids.before mail_imap_uid.go
 barrier mail.imap.validity mail_imap_uid.go
 barrier mail.inbox.flags.after mail_inbox.go
 barrier mail.inbox.flags.before mail_inbox.go
+barrier mail.inbox_preferences.write.after mail_inbox_own.go
+barrier mail.inbox_preferences.write.before mail_inbox_own.go
 barrier mail.index.write.after mail_index_segment.go
 barrier mail.index.write.before mail_index_segment.go
 barrier mail.ingest.consume.after mail_ingest.go
@@ -979,6 +985,7 @@ barrier searchsigner.settle.block.after searchsigner/settle.go
 barrier searchsigner.settle.block.before searchsigner/settle.go
 barrier searchsigner.sign.issue.after searchsigner/sign.go
 barrier searchsigner.sign.issue.before searchsigner/sign.go
+barrier session_journal.work_check.after_pending session_journal.go
 barrier setup_cache.rename.after smtpproof/setup_cache.go
 barrier setup_cache.rename.before smtpproof/setup_cache.go
 barrier setup_keys.shape_state.after smtpproof/setup_keys.go
@@ -1067,6 +1074,16 @@ barrier state.commit.after keys_keychain.go
 barrier state.commit.before keys_keychain.go
 barrier state.remove.after keys_keychain.go
 barrier state.remove.before keys_keychain.go
+barrier storage.backend.delete.after storage_backend_object.go
+barrier storage.backend.delete.before storage_backend_object.go
+barrier storage.backend.dirsync.after storage_backend_object.go
+barrier storage.backend.dirsync.before storage_backend_object.go
+barrier storage.backend.rename.after storage_backend_object.go
+barrier storage.backend.rename.before storage_backend_object.go
+barrier storage.backend.sync.after storage_backend_object.go
+barrier storage.backend.sync.before storage_backend_object.go
+barrier storage.backend.write.after storage_backend_object.go
+barrier storage.backend.write.before storage_backend_object.go
 barrier storage_clock.deletion.after storage_clock.go
 barrier storage_clock.deletion.before storage_clock.go
 barrier storage_gates.inbound.begin.after storage_gates.go

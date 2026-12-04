@@ -86,6 +86,10 @@ type SkillSettings struct {
 	// How many reminders an agent leaves unanswered before the Harness writes a mechanical summary for it (§20.6): 2.
 	// Positive.
 	SummaryReminderCount int
+	// Waits for five completed turns without a plan (Q-UI-101). Non-positive disables reminders.
+	WorkPlanReminderTurnCount int
+	// Allows up to two plan reminders in a run (Q-UI-101). Non-positive disables reminders.
+	WorkPlanReminderMaxCount int
 	// How many files and how many commands a mechanical summary lists: 16 of each, the newest. Positive.
 	SummaryFactCount int
 	// How many versions of a status or summary path a reader walks for the newest one its writer pushed: 256, past
@@ -235,6 +239,9 @@ func DefaultSkillSettings() *SkillSettings {
 		SummaryFactCount:        16,
 		SummaryHistoryMaxCount:  256,
 		StubByteCount:           4 * 1024,
+
+		WorkPlanReminderTurnCount: 5,
+		WorkPlanReminderMaxCount:  2,
 
 		SubjectCharCount:         120,
 		BodyByteCount:            32 * 1024,

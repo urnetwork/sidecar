@@ -15,6 +15,7 @@
 //	harness config  evs_write and evs_delete on a vault's harness/ path (QD-104)
 //	mailbox vault   every evs and search call on a mailbox's vault/ family, its directory and shards as well as its
 //	                entries (QD-673)
+//	inbox settings  the member's private preferences in the mailbox (QD-1727)
 //	recipients      the rcpt/ family on a mailbox or a general repo mailcfg cannot rule out as a group inbox
 //	mail            every evs call but a naming on a mailbox's or a group inbox's m/, r/, i/ and f/ families
 //	                (MailAgentRefusedPath; DESIGN-COMPUTE §23.4): mail reaches an agent only through mail_list and
@@ -141,6 +142,7 @@ const (
 	harnessGuardRowWrites          = "writes"
 	harnessGuardRowHarnessConfig   = "harness config"
 	harnessGuardRowMailboxVault    = "mailbox vault"
+	harnessGuardRowInboxSettings   = "inbox settings"
 	harnessGuardRowRecipients      = "recipients"
 	harnessGuardRowMail            = "mail"
 	harnessGuardRowAgentsInbox     = "agents' inbox"
@@ -273,6 +275,13 @@ var harnessGuardRows = []harnessGuardRow{
 		refusal: newHarnessGuardRefusal(harnessGuardRowMailboxVault, "the Harness never reaches a mailbox's vault entries"),
 		refuses: func(target *harnessGuardTarget) bool {
 			return target.Kind == harnessTargetRepo && target.onMailboxVault()
+		},
+	},
+	{
+		refusal: newHarnessGuardRefusal(harnessGuardRowInboxSettings, "the Harness never reaches private inbox settings"),
+		refuses: func(target *harnessGuardTarget) bool {
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_MAILBOX &&
+				MailInboxPreferencesProtectedPath(target.Path, target.repoWrite())
 		},
 	},
 	{

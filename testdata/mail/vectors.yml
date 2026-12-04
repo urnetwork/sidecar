@@ -457,6 +457,21 @@ messages:
       counts: 1048575
       counts: 0
 
+  - name: inbox-preferences
+    type: MailInboxPreferences
+    hex: "0a240a14626f4061636d652e726f6f742e6578616d706c6512085265636569707473180120010a230a156f70734061636d652e726f6f742e6578616d706c65120a4f7065726174696f6e73"
+    text: |
+      entries {
+        address: "bo@acme.root.example"
+        display_name: "Receipts"
+        exclude_from_all: true
+        mute_notifications: true
+      }
+      entries {
+        address: "ops@acme.root.example"
+        display_name: "Operations"
+      }
+
 # A deposit's plaintext: the message as received, its MailDeposit, then u32be of that MailDeposit's length.
 trailers:
   - name: trailer-receiver

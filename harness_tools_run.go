@@ -52,7 +52,7 @@ func (self *harnessCallResult) payload() *HarnessToolResultPayload {
 }
 
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
-func (self *harnessAgent) runCall(ctx context.Context, toolCall *HarnessPiToolCall) *harnessCallResult {
+func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall) *harnessCallResult {
 	result := &harnessCallResult{toolCall: toolCall, keep: true}
 	tool, spec, ok := self.toolSet.tool(toolCall.Name)
 	if !ok {
@@ -62,7 +62,7 @@ func (self *harnessAgent) runCall(ctx context.Context, toolCall *HarnessPiToolCa
 	}
 	result.builtIn = spec.BuiltIn
 	call := NewHarnessCall(&HarnessCallArgs{
-		Run:        self.run,
+		Run:        run,
 		AgentName:  self.name,
 		Profile:    self.profile,
 		ToolCallId: toolCall.Id,
@@ -145,9 +145,16 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				return nil, errHarnessBackgrounded
 			}
 			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
-			results[i] = self.runCall(ctx, toolCall)
-			emitEnd(results[i])
-			resultMessage, err := self.persistResult(ctx, results[i])
+			var resultMessage *HarnessPiMessage
+			var err error
+			tool, _, _ := self.toolSet.tool(toolCall.Name)
+			if work, ok := tool.(*harnessWorkTool); ok {
+				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd)
+			} else {
+				result := self.runCall(ctx, self.run, toolCall)
+				emitEnd(result)
+				resultMessage, err = self.persistResult(ctx, result)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -184,7 +191,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				case <-ctx.Done():
 				}
 			}
-			results[i] = self.runCall(ctx, toolCall)
+			results[i] = self.runCall(ctx, self.run, toolCall)
 			emitEnd(results[i])
 		}()
 	}
@@ -202,6 +209,16 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 // Journals a settled call's result, before its message's events, its details left out of the journal where they are
 // not to be kept, and emits its message_start and message_end with them.
 func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCallResult) (*HarnessPiMessage, error) {
+	shown, err := self.journalToolResult(ctx, result)
+	if err != nil {
+		return nil, err
+	}
+	self.emitToolResult(shown)
+	return shown, nil
+}
+
+// Writes the ordinary result entry before work state or result messages become visible.
+func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult) (*HarnessPiMessage, error) {
 	timestampMs := self.harness.clock.Now().UnixMilli()
 	journaled := result.message(timestampMs, true)
 	tool := &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
@@ -213,9 +230,13 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
 	}
+	return shown, nil
+}
+
+// Emits the result messages of a journaled call.
+func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) {
 	self.emit(NewHarnessMessageStartEvent(shown))
 	self.emit(NewHarnessMessageEndEvent(shown))
-	return shown, nil
 }
 
 // Fails every tool call of a response cut by length, as Pi does: none runs.
