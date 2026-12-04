@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+//go:build (darwin || linux || windows) && !sidecar_http && !sidecar_page && !ios_extension
 
 package sidecar
 
