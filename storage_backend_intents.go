@@ -1,0 +1,187 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// Notes of the writes in progress, so that a restarted store never serves what a power cut could still undo.
+//
+// A write renames its file and then syncs the directory. Suppose the process is killed between the two. Every reader sees
+// the new name, but it is not durable yet. Without notes, the next process would serve it, a device would remember that
+// version, and a power cut a moment later would bring the old one back.
+//
+// So each write and delete first notes its path in .tmp/commits, which a kill leaves behind. When a store opens, it syncs
+// the directory of each noted path before it serves anything.
+//
+// A note is one write into a slot of that file, and it is never synced. A power cut may lose it, and that is fine: after a
+// power cut, everything on the disk is durable. A slot keeps its last note until it is used again, which only costs the
+// next open an extra sync. Closing the store cleanly removes the file.
+//
+// Safe for concurrent use.
+
+package sidecar
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"io"
+	"io/fs"
+	"sync"
+)
+
+// The notes' file.
+const storageIntentsName = storageTempName + "/commits"
+
+// A slot's path length and the first bytes of its path's SHA-256.
+const (
+	storageIntentLengthByteCount = 2
+	storageIntentCheckByteCount  = 8
+)
+
+// One store's notes: see the file header.
+type storageIntents struct {
+	root StorageRoot
+	// a slot's size, over any path's
+	slotByteCount int
+
+	// held while the file is made, and by nothing else
+	makeLock sync.Mutex
+
+	stateLock sync.Mutex
+	// nil until the file could be made, which a full disk may refuse
+	file StorageFile
+	// slots no commit holds, and how many slots there are
+	freeSlots []int
+	slotCount int
+}
+
+func newStorageIntents(root StorageRoot, slotByteCount int) *storageIntents {
+	return &storageIntents{root: root, slotByteCount: slotByteCount}
+}
+
+// Notes path in a slot, held until end.
+func (self *storageIntents) begin(path string) (slot int, err error) {
+	record := make([]byte, self.slotByteCount)
+	if len(record) < storageIntentLengthByteCount+storageIntentCheckByteCount+len(path) {
+		return 0, errors.New("storage: a path too long to note")
+	}
+	binary.BigEndian.PutUint16(record, uint16(len(path)))
+	sum := sha256.Sum256([]byte(path))
+	copy(record[storageIntentLengthByteCount:], sum[:storageIntentCheckByteCount])
+	copy(record[storageIntentLengthByteCount+storageIntentCheckByteCount:], path)
+
+	file, err := self.makeFile()
+	if err != nil {
+		return 0, err
+	}
+	slot = self.takeSlot()
+	if _, err := file.WriteAt(record, int64(slot)*int64(self.slotByteCount)); err != nil {
+		self.end(slot)
+		return 0, err
+	}
+	return slot, nil
+}
+
+// The notes' file, made by the first commit, and by a later one where a full disk refused it before.
+func (self *storageIntents) makeFile() (StorageFile, error) {
+	self.makeLock.Lock()
+	defer self.makeLock.Unlock()
+	file := func() StorageFile {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.file
+	}()
+	if file != nil {
+		return file, nil
+	}
+	file, err := self.root.CreateFile(storageIntentsName)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.file = file
+	return file, nil
+}
+
+// A slot no other commit holds.
+func (self *storageIntents) takeSlot() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if count := len(self.freeSlots); 0 < count {
+		slot := self.freeSlots[count-1]
+		self.freeSlots = self.freeSlots[:count-1]
+		return slot
+	}
+	slot := self.slotCount
+	self.slotCount += 1
+	return slot
+}
+
+// Gives the slot back.
+func (self *storageIntents) end(slot int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.freeSlots = append(self.freeSlots, slot)
+}
+
+// The paths the last process noted, its slots' newest notes alone. A slot it died writing names a commit it had not
+// begun, and is passed by.
+func (self *storageIntents) read() ([]string, error) {
+	file, err := self.root.OpenFile(storageIntentsName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	paths := []string{}
+	record := make([]byte, self.slotByteCount)
+	for slot := 0; ; slot += 1 {
+		count, err := file.ReadAt(record, int64(slot)*int64(self.slotByteCount))
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		if path, ok := parseStorageIntent(record[:count]); ok {
+			paths = append(paths, path)
+		}
+		if err == io.EOF {
+			return paths, nil
+		}
+	}
+}
+
+// The path a slot notes, false for an unused slot or one cut short.
+func parseStorageIntent(record []byte) (string, bool) {
+	const pathOffset = storageIntentLengthByteCount + storageIntentCheckByteCount
+	if len(record) < pathOffset {
+		return "", false
+	}
+	pathByteCount := int(binary.BigEndian.Uint16(record))
+	if pathByteCount == 0 || len(record) < pathOffset+pathByteCount {
+		return "", false
+	}
+	path := record[pathOffset : pathOffset+pathByteCount]
+	sum := sha256.Sum256(path)
+	if string(sum[:storageIntentCheckByteCount]) != string(record[storageIntentLengthByteCount:pathOffset]) {
+		return "", false
+	}
+	return string(path), true
+}
+
+// Closes the notes, and removes them when every commit they note is durable.
+func (self *storageIntents) close(durable bool) {
+	file := func() StorageFile {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		file := self.file
+		self.file = nil
+		return file
+	}()
+	if file == nil {
+		return
+	}
+	file.Close()
+	if durable {
+		// one left behind only costs the next open a sync
+		self.root.Remove(storageIntentsName)
+	}
+}
