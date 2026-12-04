@@ -185,7 +185,7 @@ func TestLocalPushPagesOutOnItsForegroundGrant(t *testing.T) {
 	installFixtureLocalWriteOrder(t, fixture)
 	for version := uint64(1); version <= EvsWindowPageOutEntryCount+1; version += 1 {
 		plan := fixture.plan()
-		fixture.create(plan, fmt.Sprintf("version-%d", version))
+		fixture.create(plan, fmt.Sprintf("file %d", version))
 		fixture.requireCommitted(fixture.push(plan), version)
 		fixture.awaitStepEights()
 	}
@@ -211,7 +211,7 @@ func TestLocalHolderRebuildsItsEpochCopyQueueAfterRestart(t *testing.T) {
 	if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, cursor, []byte("not a ref"), nil); err != nil {
 		t.Fatal(err)
 	}
-	tasks := sidecartest.NewFakeTasks(fixture.clock, nil, nil)
+	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
 	host.Tasks = tasks
 	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
 	settings.Jobs.EpochRecoveryPageCount = 1
@@ -275,7 +275,7 @@ func TestLocalClientReuploadsWhenTheHolderLosesItsReceiptKeys(t *testing.T) {
 	host.Budget = order
 	open := func() (*LocalEvs, error) {
 		// Each boot gets an empty queue and a new keyring over the same blobs.
-		host.Tasks = sidecartest.NewFakeTasks(world.clock, nil, nil)
+		host.Tasks = sidecartest.NewFakeTasks(world.clock, sidecartest.NewFaultQueue(), nil)
 		holder, err := NewLocalEvs(world.ctx, host, settings, localTestEvsDeps(host))
 		if err == nil {
 			// Use the composed client fixture's ACL projection for its existing repo.
