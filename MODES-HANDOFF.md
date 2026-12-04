@@ -1,6 +1,6 @@
-# Handoff: the Harness's guided and lean modes
+# Handoff to the implementation developer: the Harness's guided and lean modes
 
-*2026-12-04. For the build. The design is in DESIGN-COMPUTE.md §7. No code has changed.*
+*2026-12-04. For the developer who builds the Harness. The design is in DESIGN-COMPUTE.md §7 and §18.1. No code has changed. The end-to-end tests are the integration test developer's: [E2E-HANDOFF.md](E2E-HANDOFF.md).*
 
 ## What was decided
 
@@ -21,7 +21,9 @@ Also on 2026-12-04, the release keys became RSA-4096 and ML-DSA-87 instead of ML
 1. [DESIGN-COMPUTE.md §7.4](DESIGN-COMPUTE.md#74-the-loop), from "Modes" to the section's end: the table, the lean prompt, the meter and the harness bench.
 2. [§7.5](DESIGN-COMPUTE.md#75-tools): the rows for `bash`, `context_edit` and `tools_load`.
 3. D-HARN-28 to D-HARN-31, Q-HARN-26 to Q-HARN-33 with the owner's answers, the last three risks in [§7.16](DESIGN-COMPUTE.md#716-risks), and the modes paragraph in §7.17.
-4. [§20.6](DESIGN-COMPUTE.md#206-status-and-summaries) (no reminders in lean mode) and DESIGN-UI.md's Q-UI-101 (plan reminders only in guided mode).
+4. [§18.1](DESIGN-COMPUTE.md#181-the-harness-bench): the harness bench's 50 tasks, its fixtures, how it scores, and what it costs.
+5. [§20.6](DESIGN-COMPUTE.md#206-status-and-summaries) (no reminders in lean mode) and DESIGN-UI.md's Q-UI-101 (plan reminders only in guided mode).
+6. INTEGRATION.md's BOT-7, BOT-8 and ENC-2's hold on `timeout_s`: the end-to-end tests your code has to pass.
 
 ## Build this
 
@@ -37,9 +39,9 @@ Also on 2026-12-04, the release keys became RSA-4096 and ML-DSA-87 instead of ML
 | 8 | Turn caps: 100 per prompt in guided mode. In lean mode, the run's budget, with 1,000 turns per prompt as a backstop | §7.4's max turns row | `harness_agent.go` (`maxTurns`), `harness_turn.go` |
 | 9 | No reminders in lean mode. When a summary is due, the Harness writes the mechanical one at once. Plan reminders are for guided mode only too | §20.6; DESIGN-UI.md Q-UI-101 | `agents_summary.go`; PROGRESS-HANDOFF.md item 6 |
 | 10 | `bash`'s `timeout_s`: 1 to 86,400 seconds, 120 by default. A command still running at its limit is stopped, and its output so far is returned, marked `timed_out` | §7.5 | arrives with the enclave profile. The Harness has no `bash` tool yet |
-| 11 | The harness bench: about 50 tasks of the kinds of work the Harness does, run in an enclave with test accounts and fakes. It runs both modes, 3 rounds each, and writes each model's mode. It runs again at each model release and at each Harness release that changes a mode | §7.4, "The harness bench" | not written yet. Keep its results with §18's conformance runs |
+| 11 | The harness bench: 50 tasks of the kinds of work the Harness does, each with a Go checker, run in fresh enclaves against fixed repositories, a saved web, a fake mailbox, a CalDAV server and a scripted person. It runs both modes, 3 rounds each, and writes each model's mode. It runs again at each model release and at each Harness release that changes a mode | §7.4, "The harness bench"; §18.1 | not written yet. Its fixtures, keys and checkers go in a private repository, so no model trains on them. Keep its results with §18's conformance runs |
 
-Items 1 to 9 and 11 arrive with the loop in M11. Item 10 arrives with the enclave profile. A model runs guided until the bench measures it, so lean mode's code can land before the bench does.
+Items 1 to 9 and 11 arrive with the loop in M11. Item 10 arrives with the enclave profile. A model runs guided until the bench measures it, so lean mode's code can land before the bench does. The bench's tasks join as their tools ship: 32 of the 50 at M11, 44 from M13a and all 50 from M13b. Lean mode's first candidates arrive with M12a's plan models.
 
 ## Rules
 
@@ -50,7 +52,11 @@ Items 1 to 9 and 11 arrive with the loop in M11. Item 10 arrives with the enclav
 - The local profile still has no shell, and lean mode keeps the typed tools (R-HARN-4).
 - No AI attribution in commits.
 
-## Tests to write
+## Tests
+
+The end-to-end tests, BOT-7, BOT-8 and ENC-2's new hold, are the integration test developer's ([E2E-HANDOFF.md](E2E-HANDOFF.md)). They drive the Harness through the sdk with a scripted model, so they need two things from your code: a model's mode read from a test policy as from the real one, and the scripted model's calls to `tools_load` and `context_edit` handled like a real model's.
+
+Unit tests are yours:
 
 - The meter's line: which budget it names, and the local and plan cases.
 - `timeout_s` at 1 and at 86,400, outside that range, and a command stopped at its limit.
@@ -62,8 +68,17 @@ Items 1 to 9 and 11 arrive with the loop in M11. Item 10 arrives with the enclav
 
 No existing test reads the changed sections, so none should fail. No Go test was run for this change.
 
+## Estimate
+
+About 4.25 to 6.25 engineer-months, in M11 on track H ([DESIGN-COMPUTE.md §19.4](DESIGN-COMPUTE.md#194-effort-and-staffing)):
+
+- 2.25 to 3.25 for the modes in the loop: items 1 to 10.
+- 2 to 3 for the harness bench: its runner, fixtures and fakes, the 50 tasks with their checkers, its scoring, and its writes into the policy and the manifests.
+
+The modes lengthen the first release's path by about half a month to three quarters. The bench stays off that path, since a model it hasn't measured runs guided. The whole build is now about 98 to 135 engineer-months.
+
+The bench itself costs about 300 runs for each model it measures. On open models that's roughly $50 to $300, and the runs' budgets cap it at about $900 (§18.1).
+
 ## Not done yet
 
-- The harness bench's tasks.
-- INTEGRATION.md has no map rows or section 10 tests for CO-56 and CO-57, or for UI-27 and UI-28. The owner's rule of 2026-12-02 says a design change adds its map row and test in the same change. `TestIntegrationMapCoversTheDesign` isn't written yet, so nothing fails today.
-- An estimate of the work.
+Nothing in the design. The bench's fixtures, keys and checkers are build work.
