@@ -117,7 +117,7 @@ func testRunItem(writerId sidecar.Id, memberId *sidecar.Id, announcementId sidec
 			SidecarId:  writerId.Bytes(),
 			AgentId:    sidecar.NewId().Bytes(),
 			AgentLabel: "builder",
-			Harness:    "claude-code",
+			Harness:    "claude",
 		},
 		What:  &protocol.AnnounceWhat{Title: "refactor the settings loader", RunId: sidecar.NewId().Bytes()},
 		Where: &protocol.AnnounceWhere{Project: "example.org/team/app", Branch: "main"},
