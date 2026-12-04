@@ -632,9 +632,20 @@ func (self *MailConfig) updateRecord(ctx context.Context, name *mailConfigName, 
 			_, err = self.refresh(ctx, name)
 			return err
 		}
-		if !errors.Is(err, ErrMailStoreConflict) || self.settings.WriteRetryCount <= attempt {
+		if !errors.Is(err, ErrMailStoreConflict) {
 			return err
 		}
+		if attempt < self.settings.WriteRetryCount {
+			continue
+		}
+		if expectedGroupRepoId != nil {
+			// Identify a replacement even when the writer has no retry left.
+			current, readErr := self.refresh(ctx, name)
+			if readErr == nil && !current.matchesGroup(*expectedGroupRepoId) {
+				return ErrMailConfigGroupChanged
+			}
+		}
+		return err
 	}
 }
 

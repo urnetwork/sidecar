@@ -130,6 +130,38 @@ func TestMailReposGroupRemoveRefusesReplacementOnRetry(t *testing.T) {
 	}
 }
 
+// Mailcfg can retain the earlier group after an unauthorized removal.
+// A held record cannot authorize a new revoke, even on a membership no-op.
+func TestMailReposGroupRemoveRefusesAHeldRecord(t *testing.T) {
+	for _, stillManages := range []bool{true, false} {
+		fixture := newMailGroupReplacementTest(t)
+		ctx := t.Context()
+		// The record is already clear, leaving only the grant half of an
+		// interrupted removal.
+		if err := fixture.world.file(fixture.adminDeviceId, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+			RepoId: fixture.groupRepoId.Bytes(), Subject: fixture.memberId.Bytes(),
+			Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, repoId, err := fixture.config.GroupMembers(ctx, "team"); err != nil || repoId != fixture.groupRepoId {
+			t.Fatal("the original group was not read")
+		}
+		fixture.mailcfg.commit(fixture.path, evsTestId("unauthorized group record signer"), nil)
+		if !stillManages {
+			fixture.authority.own(fixture.groupRepoId)
+		}
+		if err := fixture.repos.RemoveGroupMember(ctx, fixture.config, "team", fixture.memberId); !errors.Is(err, ErrMailConfigGroupChanged) {
+			t.Fatalf("a held group record with ownership %t: %v", stillManages, err)
+		}
+		if fixture.mailcfg.writeCount != 0 || fixture.mailcfg.versionCount(fixture.path) != 2 ||
+			fixture.world.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 0 ||
+			!mailRepoGrantStands(fixture.world.state().Repo(fixture.groupRepoId), fixture.memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+			t.Fatal("a held group record produced a membership write or revocation")
+		}
+	}
+}
+
 // App-facing mail calls apply to a matching group and refuse a stale repo.
 func TestMailClientGroupWritesUseSelectedRepo(t *testing.T) {
 	ctx := t.Context()

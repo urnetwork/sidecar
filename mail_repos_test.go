@@ -580,6 +580,7 @@ type mailGroupReplacementTest struct {
 	world             *mailReposTestWorld
 	mailcfg           *mailConfigTestRepo
 	config            *MailConfig
+	authority         *mailConfigTestAuthority
 	repos             *MailRepos
 	adminDeviceId     Id
 	memberId          Id
@@ -602,6 +603,7 @@ func newMailGroupReplacementTest(t *testing.T) *mailGroupReplacementTest {
 		world:             world,
 		mailcfg:           mailcfg,
 		config:            newMailConfigTestDevice(t, mailcfg, authority, adminDeviceId, nil).config,
+		authority:         authority,
 		repos:             world.repos(adminDeviceId),
 		adminDeviceId:     adminDeviceId,
 		memberId:          memberId,
@@ -682,6 +684,43 @@ func TestMailReposGroupAddRetriesTheSameRepo(t *testing.T) {
 		fixture.mailcfg.versionCount(fixture.path) != 3 ||
 		!mailRepoGrantStands(fixture.world.state().Repo(repoId), fixture.memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
 		t.Fatal("the same-repo retry did not preserve the competing member and file its own grant")
+	}
+}
+
+// The last conflict is classified by a read, without another write attempt.
+func TestMailReposGroupAddClassifiesTheFinalConflict(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		bound   bool
+		replace bool
+		want    error
+	}{
+		{name: "bound replacement", bound: true, replace: true, want: ErrMailConfigGroupChanged},
+		{name: "bound same repo", bound: true, want: ErrMailStoreConflict},
+		{name: "unbound replacement", replace: true, want: ErrMailStoreConflict},
+	} {
+		fixture := newMailGroupReplacementTest(t)
+		fixture.config.settings.WriteRetryCount = 0
+		fixture.mailcfg.beforeWrite = func() {
+			if test.replace {
+				fixture.replace(t, nil)
+				return
+			}
+			fixture.putGroup(t, fixture.groupRepoId, []Id{evsTestId("competing member")})
+		}
+		ctx := t.Context()
+		var err error
+		if test.bound {
+			err = fixture.repos.addGroupMember(ctx, fixture.config, "team", &fixture.groupRepoId, fixture.memberId)
+		} else {
+			err = fixture.config.AddGroupMember(ctx, "team", fixture.memberId)
+		}
+		if !errors.Is(err, test.want) {
+			t.Fatalf("%s: unexpected final conflict: %v", test.name, err)
+		}
+		if fixture.mailcfg.writeCount != 1 || fixture.world.filedCount(bridge.SignedType_SIGNED_REPO_GRANT) != 0 {
+			t.Fatalf("%s: classifying a conflict attempted another write or filed a grant", test.name)
+		}
 	}
 }
 

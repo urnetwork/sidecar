@@ -151,10 +151,6 @@ func (self *MailRepos) removeGroupMember(ctx context.Context, config *MailConfig
 	if err != nil {
 		return err
 	}
-	if !config.mayChange(groupRepoId) {
-		// nothing written and nothing filed, the grant of a member no longer in the record included
-		return ErrMailConfigNotOwner
-	}
 	if err := config.removeGroupMember(ctx, localPart, &groupRepoId, memberId); err != nil {
 		return err
 	}

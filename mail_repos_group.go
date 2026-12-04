@@ -250,6 +250,9 @@ func (self *MailRepos) AddGroupMember(ctx context.Context, config *MailConfig, l
 func (self *MailRepos) addGroupMember(ctx context.Context, config *MailConfig, localPart string, expectedGroupRepoId *Id, memberId Id) error {
 	groupRepoId, repo, err := self.groupRepoForMembership(ctx, config, localPart, expectedGroupRepoId, memberId)
 	if err != nil {
+		if err == ErrMailReposAbsent {
+			return fmt.Errorf("%w: the group's repo", err)
+		}
 		return err
 	}
 	// the record: the bound, and whether this device may change it, are MailConfig's to refuse, before any grant
@@ -299,7 +302,7 @@ func (self *MailRepos) groupRepoForMembership(
 	}
 	repo := state.Repo(groupRepoId)
 	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_GROUP || !mailRepoStands(repo) {
-		return Id{}, nil, fmt.Errorf("%w: the group's repo", ErrMailReposAbsent)
+		return Id{}, nil, ErrMailReposAbsent
 	}
 	return groupRepoId, repo, nil
 }
