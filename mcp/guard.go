@@ -18,6 +18,7 @@
 //	                shards as well as its entries, on any ref, so a listing names none of it and an agent holding an
 //	                EvsShare of the mailbox, whose keys open the entries, reaches them by no path (QD-673; §15.7,
 //	                §15.8): only the owner's consented devices read them, through MailVault
+//	inbox settings  the member's private preferences in the mailbox (QD-1727)
 //	recipients      the rcpt/ family on a mailbox or group inbox, including a general repo mailcfg cannot classify
 //	mail            every evs tool but a naming, and the ur://evs resource, on a mailbox's or a group inbox's m/, r/,
 //	                i/ and f/ families, including a general repo mailcfg cannot classify (sidecar.MailAgentRefusedPath;
@@ -289,6 +290,13 @@ var mcpGuardRows = []mcpGuardRow{
 		refusal: NewMcpError(McpCodeRefused, "MCP never reaches a mailbox's vault entries", false),
 		refuses: func(target *McpTarget) bool {
 			return target.Kind == McpTargetRepo && target.onMailboxVault()
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "MCP never reaches private inbox settings", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_MAILBOX &&
+				sidecar.MailInboxPreferencesProtectedPath(target.Path, target.repoWrite())
 		},
 	},
 	{

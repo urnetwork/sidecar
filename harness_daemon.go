@@ -124,6 +124,8 @@ type HarnessEventsReply struct {
 	Closed bool   `json:"closed,omitempty"`
 	// The ui requests waiting on the agent's run now, for a view that missed the event that raised one.
 	Pending []*HarnessUiRequest `json:"pending,omitempty"`
+	// The current private work state for a person's view opening or recovering the log.
+	Work *HarnessWorkUpdate `json:"work,omitempty"`
 }
 
 // harness.respond_ui's params.
@@ -347,9 +349,10 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, fmt.Errorf("%w: %q", ErrHarnessAgentUnknown, params.Agent)
 				}
 				view := harness.viewLog()
+				personView := person(ctx, call)
 				if agent, ok := harness.Agent(agentId); ok {
 					view.open(agentId, harness.stamper.seqOf(agentId))
-					if person(ctx, call) {
+					if personView {
 						// the person's view watches the run for the life of its session, so the run may ask them
 						defer view.attachSession(harness.UiBroker(), call.SessionDone, agent.Run().Id())()
 					}
@@ -373,8 +376,18 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					if !read.known {
 						return nil, fmt.Errorf("%w: %s", ErrHarnessAgentUnknown, agentId)
 					}
-					if 0 < len(read.events) || read.gap || read.closed || timeout == nil {
-						reply := &HarnessEventsReply{Events: read.events, Next: read.next, Gap: read.gap, Closed: read.closed}
+					var work *HarnessWorkUpdate
+					if personView && (params.After == 0 || read.gap) {
+						if agent, ok := harness.Agent(agentId); ok {
+							work, _ = harness.WorkState(agentId, agent.Run().Id())
+						}
+					}
+					if 0 < len(read.events) || read.gap || read.closed || timeout == nil || work != nil {
+						events := read.events
+						if !personView {
+							events = harnessDaemonWithholdWork(events)
+						}
+						reply := &HarnessEventsReply{Events: events, Next: read.next, Gap: read.gap, Closed: read.closed, Work: work}
 						if agent, ok := harness.Agent(agentId); ok {
 							reply.Pending = harness.UiBroker().Pending(agent.Run().Id())
 						}
@@ -444,4 +457,20 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 	}
+}
+
+// Preserves the log's envelopes and sequences while withholding private reports.
+func harnessDaemonWithholdWork(events []json.RawMessage) []json.RawMessage {
+	for i, raw := range events {
+		event := &HarnessEvent{}
+		if err := event.UnmarshalJSON(raw); err != nil {
+			// The view log only stores validated event JSON or its own stub.
+			events[i] = json.RawMessage(`{}`)
+			continue
+		}
+		if visible := event.WithholdWork(); visible != event {
+			events[i], _ = visible.Json()
+		}
+	}
+	return events
 }

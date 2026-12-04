@@ -428,6 +428,7 @@ type agentWorkAppliedCall struct {
 
 // State is scoped to one run. Retries remember the accepted report without keeping another copy of its text.
 type agentWorkRun struct {
+	writeLock    sync.Mutex
 	stateLock    sync.Mutex
 	revision     uint64
 	observedAt   time.Time
@@ -441,6 +442,8 @@ func (self *agentWorkRun) apply(ctx context.Context, callId string, update *agen
 	if callId == "" || update == nil {
 		return 0, ErrHarnessRunInvalid
 	}
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
 	encoded, err := json.Marshal(update)
 	if err != nil {
 		return 0, ErrAgentToolArguments
