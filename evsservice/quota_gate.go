@@ -55,6 +55,8 @@ type QuotaGateSettings struct {
 	OverLimitInterval time.Duration
 	// Bounds one read. Non-positive leaves it to the gate's context: 4 s, inside the interval.
 	OverLimitTimeout time.Duration
+	// Reads the in-process quota at each decision so a changed local cap takes effect immediately.
+	OverLimitEveryCheck bool
 	// A spent network's reads (quota_read_gate.go). nil takes the defaults.
 	Read *QuotaReadSettings
 }
@@ -173,16 +175,26 @@ func (self *QuotaGate) refresh(ctx context.Context) {
 // The refusal the list holds for the network, its storage limit's first, nil while it is under the limit and
 // not spent.
 func (self *QuotaGate) refusal(networkId connect.Id) *sidecar.QuotaRefusal {
+	if self.settings.OverLimitEveryCheck {
+		if overLimit, err := self.quota.OverLimit(self.ctx); err == nil && overLimit != nil {
+			return quotaRefusalForNetwork(overLimit, networkId)
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.overLimit == nil {
+	return quotaRefusalForNetwork(self.overLimit, networkId)
+}
+
+// Copies the refusal so the caller cannot modify the quota snapshot.
+func quotaRefusalForNetwork(overLimit *sidecar.QuotaOverLimit, networkId connect.Id) *sidecar.QuotaRefusal {
+	if overLimit == nil {
 		return nil
 	}
-	if refusal, ok := self.overLimit.StorageNetworkIdRefusals[networkId]; ok && refusal != nil {
+	if refusal := overLimit.StorageNetworkIdRefusals[networkId]; refusal != nil {
 		copied := *refusal
 		return &copied
 	}
-	if refusal, ok := self.overLimit.SpentNetworkIdRefusals[networkId]; ok && refusal != nil {
+	if refusal := overLimit.SpentNetworkIdRefusals[networkId]; refusal != nil {
 		copied := *refusal
 		return &copied
 	}

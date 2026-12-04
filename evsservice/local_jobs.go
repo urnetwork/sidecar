@@ -1,0 +1,328 @@
+package evsservice
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+)
+
+const (
+	localEvsLeaseSweepTaskName = "evs.lease_sweep"
+	localDropRepoArgs          = "repo"
+)
+
+// Intervals for maintenance chains that the holder starts itself.
+type LocalEvsJobSettings struct {
+	LeaseSweepInterval time.Duration
+	ReconcileInterval  time.Duration
+	DropScanInterval   time.Duration
+	DropHintCount      int
+	DropHintRetry      time.Duration
+}
+
+// Uses the same daily maintenance intervals as the hosted chains.
+func DefaultLocalEvsJobSettings() *LocalEvsJobSettings {
+	return &LocalEvsJobSettings{
+		LeaseSweepInterval: 24 * time.Hour,
+		ReconcileInterval:  24 * time.Hour,
+		DropScanInterval:   24 * time.Hour,
+		DropHintCount:      10000,
+		DropHintRetry:      10 * time.Second,
+	}
+}
+
+type localEvsJob struct {
+	name  string
+	run   sidecar.TaskFunction
+	first *sidecar.TaskRequest
+}
+
+// Starts the same job chains a hosted taskworker runs, within this store's task queue.
+func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsJobSettings, deps LocalEvsDeps, authState *AclEvsAuthState) error {
+	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 {
+		return errors.New("local evs needs positive maintenance intervals and a drop hint queue")
+	}
+	clock := host.ClockOrReal()
+	now := clock.Now()
+	segmentBusy := func(context.Context, string) bool { return false }
+	evacuator := &EvacuatorDeps{
+		EvsSettings: self.settings, Format2: self.format2, Newest: self.PurgeNewest(),
+		Usage: self.usage.batcher, Drops: self.drops, Log: deps.Log,
+	}
+	nightly := &NightlyPassDeps{EvsSettings: self.settings, Holds: self.holds, SegmentClusterBusy: segmentBusy, Log: deps.Log}
+	closeNight := &NightlyCloseDeps{Counts: localEvsNightlyCounts{}, Log: deps.Log}
+	collector := &MarkerCollectorDeps{EvsSettings: self.settings, Log: deps.Log}
+	copyEpoch := &EvsEpochCopyDeps{Settings: self.settings, Log: deps.Log}
+	shred := &EvsShredDeps{ShredGroup: deps.ShredGroup, Deletions: authState, Settings: self.settings, Log: deps.Log}
+	reconcile := &EvsReconcileDeps{Deletions: authState, Settings: self.settings, Log: deps.Log}
+	repeat := func(ctx context.Context, name string, interval time.Duration) error {
+		return host.Tasks.Schedule(ctx, localEvsJobStart(name, clock.Now().Add(interval)))
+	}
+	jobs := []localEvsJob{
+		{name: EvsEvacuateTaskName, first: EvsEvacuateStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
+			_, err := RunEvacuation(ctx, host, evacuator, args)
+			return err
+		}},
+		{name: EvsNightlyTaskName, first: EvsNightlyStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
+			_, err := RunNightlyPass(ctx, host, nightly, args)
+			return err
+		}},
+		{name: EvsNightlyCloseTaskName, run: func(ctx context.Context, args []byte) error {
+			_, err := RunNightlyClose(ctx, host, closeNight, args)
+			return err
+		}},
+		{name: EvsCollectTaskName, run: func(ctx context.Context, args []byte) error {
+			_, err := RunMarkerCollection(ctx, host, collector, args)
+			return err
+		}},
+		{name: localEvsLeaseSweepTaskName, first: localEvsJobStart(localEvsLeaseSweepTaskName, now), run: func(ctx context.Context, args []byte) error {
+			if err := repeat(ctx, localEvsLeaseSweepTaskName, settings.LeaseSweepInterval); err != nil {
+				return err
+			}
+			_, err := SweepAllLeases(ctx, host, clock.Now())
+			return err
+		}},
+		{name: EvsEpochCopyTaskName, run: func(ctx context.Context, args []byte) error {
+			_, err := RunPathEpochCopy(ctx, host, copyEpoch, args)
+			return err
+		}},
+		{name: EvsShredTaskName, run: func(ctx context.Context, args []byte) error {
+			_, err := RunShred(ctx, host, shred, args)
+			return err
+		}},
+		{name: EvsReconcileTaskName, first: localEvsJobStart(EvsReconcileTaskName, now), run: func(ctx context.Context, args []byte) error {
+			if err := repeat(ctx, EvsReconcileTaskName, settings.ReconcileInterval); err != nil {
+				return err
+			}
+			_, err := RunReconcile(ctx, host, reconcile)
+			return err
+		}},
+		{name: EvsErasureFinishTaskName, run: func(ctx context.Context, args []byte) error {
+			repoId, through, ok := ParseErasureFinishArgs(args)
+			if !ok {
+				return nil
+			}
+			return RunErasureFinish(ctx, host, repoId, through)
+		}},
+	}
+	if self.settings.InstanceFormat == sidecar.EvsRepoFormat2 {
+		drop, err := self.localDropTask(host, settings.DropScanInterval, deps, segmentBusy)
+		if err != nil {
+			return err
+		}
+		sweep := &SweepDeps{EvsSettings: self.settings, Format2: self.format2, Holds: self.holds, Newest: self.PurgeNewest(), Log: deps.Log}
+		jobs = append(jobs,
+			localEvsJob{name: EvsDropTaskName, first: localEvsJobStart(EvsDropTaskName, now), run: drop},
+			localEvsJob{name: EvsSweepTaskName, first: EvsSweepTurnOnTaskRequest(), run: func(ctx context.Context, args []byte) error {
+				_, err := RunSweepTask(ctx, host, sweep, args)
+				return err
+			}},
+		)
+	}
+	// Schedule before registering so a retry can reuse the once keys if a queue refuses part of the startup batch.
+	for _, job := range jobs {
+		if job.first != nil {
+			if err := host.Tasks.Schedule(ctx, job.first); err != nil {
+				return err
+			}
+		}
+	}
+	if self.settings.InstanceFormat == sidecar.EvsRepoFormat2 {
+		stop, err := self.watchLocalDrops(host, settings)
+		if err != nil {
+			return err
+		}
+		self.stopDropWatch = stop
+	}
+	for _, job := range jobs {
+		host.Tasks.Register(job.name, func(ctx context.Context, args []byte) error {
+			if self.ctx.Err() != nil {
+				return nil
+			}
+			runCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			stop := context.AfterFunc(self.ctx, cancel)
+			defer stop()
+			return job.run(runCtx, args)
+		})
+	}
+	return nil
+}
+
+func localEvsJobStart(name string, runAt time.Time) *sidecar.TaskRequest {
+	return &sidecar.TaskRequest{Name: name, OnceKey: name, RunAt: runAt}
+}
+
+// Local bytes are read from the store itself. The nightly close consumes its sums without a billing write.
+type localEvsNightlyCounts struct{}
+
+func (self localEvsNightlyCounts) SetStoredByteCount(ctx context.Context, networkId sidecar.Id, storedByteCount int64) error {
+	return nil
+}
+
+func (self localEvsNightlyCounts) NetworkIdsWithStoredByteCount(ctx context.Context, after *sidecar.Id, limit int) ([]sidecar.Id, error) {
+	return nil, nil
+}
+
+// Builds one drop worker for this store, including its daily scan and each repo's preview and deletion work.
+func (self *LocalEvs) localDropTask(host *sidecar.ServiceHost, scanInterval time.Duration, deps LocalEvsDeps, segmentBusy func(context.Context, string) bool) (sidecar.TaskFunction, error) {
+	dropSettings := self.settings.Drop
+	resolver, err := NewDropResolve(host, &DropResolveDeps{Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log})
+	if err != nil {
+		return nil, err
+	}
+	marker, err := NewDropMark(host, &DropMarkDeps{Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log})
+	if err != nil {
+		return nil, err
+	}
+	deleter, err := NewDropDelete(host, &DropDeleteDeps{Settings: dropSettings, EvsSettings: self.settings, Format2: self.format2, Log: deps.Log})
+	if err != nil {
+		return nil, err
+	}
+	jobDeps := &DropJobDeps{
+		Resolver: resolver, Marker: marker, Verifier: deps.DropVerifier, Deleter: deleter,
+		Locks: NewAclDropLocks(self.gate), Format2: self.format2, Holds: self.holds,
+		SegmentClusterBusy: segmentBusy, Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log,
+	}
+	previews, err := NewDropPreviews(host, &DropPreviewDeps{Resolver: resolver, Marker: marker, EvsSettings: self.settings, Log: deps.Log})
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, args []byte) error {
+		if len(args) == 0 {
+			now := host.ClockOrReal().Now()
+			if err := host.Tasks.Schedule(ctx, localEvsJobStart(EvsDropTaskName, now.Add(scanInterval))); err != nil {
+				return err
+			}
+			return queueLocalDropRepos(ctx, host, now, dropSettings.ListLimit)
+		}
+		parts := strings.Split(string(args), "\n")
+		if len(parts) != 3 || parts[0] != localDropRepoArgs || parts[1] == "" {
+			return nil
+		}
+		clusterId := parts[1]
+		repoId, err := sidecar.ParseId(parts[2])
+		if err != nil || sidecar.EvsKeyId(repoId) != parts[2] {
+			return nil
+		}
+		job, err := NewDropJob(host, jobDeps)
+		if err != nil {
+			return err
+		}
+		result, err := job.Run(ctx, clusterId, repoId)
+		if err != nil {
+			return err
+		}
+		preview, err := previews.Run(ctx, clusterId, repoId)
+		if err != nil {
+			return err
+		}
+		next := result.Next
+		if !preview.Next.IsZero() && (next.IsZero() || preview.Next.Before(next)) {
+			next = preview.Next
+		}
+		if next.IsZero() {
+			return nil
+		}
+		return host.Tasks.Schedule(ctx, localDropRepoRequest(clusterId, repoId, next))
+	}, nil
+}
+
+func localDropRepoRequest(clusterId string, repoId sidecar.Id, runAt time.Time) *sidecar.TaskRequest {
+	id := sidecar.EvsKeyId(repoId)
+	args := strings.Join([]string{localDropRepoArgs, clusterId, id}, "\n")
+	return &sidecar.TaskRequest{Name: EvsDropTaskName, OnceKey: EvsDropTaskName + ":" + id, Args: []byte(args), RunAt: runAt}
+}
+
+// Queues the store's drop tables a page at a time.
+func queueLocalDropRepos(ctx context.Context, host *sidecar.ServiceHost, runAt time.Time, pageCount int) error {
+	for _, clusterId := range host.Blobs.MetadataClusterIds() {
+		cluster, err := host.Blobs.Cluster(clusterId)
+		if err != nil {
+			return err
+		}
+		for after := ""; ; {
+			objects, more, err := cluster.List(ctx, "drops/", after, pageCount)
+			if err != nil {
+				return err
+			}
+			for _, object := range objects {
+				repoText, ok := strings.CutSuffix(strings.TrimPrefix(object.Key, "drops/"), "/_")
+				if !ok {
+					continue
+				}
+				repoId, err := sidecar.ParseId(repoText)
+				if err != nil || DropsKey(repoId) != object.Key {
+					continue
+				}
+				if err := host.Tasks.Schedule(ctx, localDropRepoRequest(clusterId, repoId, runAt)); err != nil {
+					return err
+				}
+			}
+			if !more || len(objects) == 0 {
+				break
+			}
+			after = objects[len(objects)-1].Key
+		}
+	}
+	return nil
+}
+
+// Queues newly committed drops and requested previews. The daily scan recovers missed hints.
+func (self *LocalEvs) watchLocalDrops(host *sidecar.ServiceHost, settings *LocalEvsJobSettings) (func(), error) {
+	keys := make(chan string, settings.DropHintCount)
+	remove, err := host.Redis.AddKeyEventCallback("{evsd_*}", func(event sidecar.RedisKeyEvent) {
+		if event.Resync || event.Key == "" {
+			return
+		}
+		select {
+		case keys <- event.Key:
+		default:
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for self.ctx.Err() == nil {
+			select {
+			case <-self.ctx.Done():
+				return
+			case key := <-keys:
+				if err := self.queueLocalDropHint(host, key); err != nil && self.ctx.Err() == nil {
+					self.log.Errorf("[evs]local drop hint could not be queued: %v", err)
+					select {
+					case <-self.ctx.Done():
+						return
+					case <-self.clock.After(settings.DropHintRetry):
+					}
+				}
+			}
+		}
+	}()
+	return func() {
+		remove()
+		<-done
+	}, nil
+}
+
+func (self *LocalEvs) queueLocalDropHint(host *sidecar.ServiceHost, key string) error {
+	repoId, ok := DropHintRepoId(key)
+	if !ok {
+		return nil
+	}
+	clusterId, found, err := host.Redis.Get(self.ctx, key)
+	if err != nil || !found || len(clusterId) == 0 {
+		return err
+	}
+	if err := host.Tasks.Schedule(self.ctx, localDropRepoRequest(string(clusterId), repoId, self.clock.Now())); err != nil {
+		return err
+	}
+	_, err = host.Redis.CompareAndDelete(self.ctx, key, clusterId)
+	return err
+}

@@ -101,6 +101,33 @@ func TestQuotaGateAcceptsEverythingUnderTheLimit(t *testing.T) {
 	}
 }
 
+func TestQuotaGateOverLimitEveryCheck(t *testing.T) {
+	fixture := newQuotaGateFixture(t)
+	settings := DefaultQuotaGateSettings()
+	settings.OverLimitEveryCheck = true
+	gate, err := newQuotaGate(fixture.ctx, fixture.host.ServiceHost(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	networkId := connect.Id(testId("network"))
+	push := &QuotaPush{NetworkId: networkId, NewSegmentCount: 1}
+	if refusal := gate.CheckPush(push); refusal != nil {
+		t.Fatalf("refused below the cap: %+v", refusal)
+	}
+	want := &sidecar.QuotaRefusal{LimitKey: "store_cap", Used: 100, Limit: 100}
+	fixture.host.Quota.SetStorageRefusal(networkId, want)
+	for _, refusal := range []*sidecar.QuotaRefusal{gate.CheckPush(push), gate.CheckUpload(networkId, false)} {
+		if refusal == nil || *refusal != *want {
+			t.Fatalf("a changed cap returned %+v, want %+v", refusal, want)
+		}
+	}
+	fixture.host.Quota.SetStorageRefusal(networkId, nil)
+	if refusal := gate.CheckPush(push); refusal != nil {
+		t.Fatalf("refused after lifting the cap: %+v", refusal)
+	}
+}
+
 // FS-47's gate clauses at the exact storage limit and while spent: maintenance, config and re-seed pass, and
 // new payload is refused with the list's own refusal.
 func TestQuotaGateRefusesNewPayloadAtTheLimitAndSpent(t *testing.T) {

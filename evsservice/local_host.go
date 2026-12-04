@@ -1,0 +1,231 @@
+package evsservice
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Settings for evs and its maintenance jobs on a holder.
+type LocalEvsHostSettings struct {
+	Engine                *EvsSettings
+	Gate                  *sidecar.AclGateSettings
+	Quota                 *QuotaGateSettings
+	Usage                 *sidecar.QuotaUsageBatcherSettings
+	Purger                *PurgerSettings
+	Jobs                  *LocalEvsJobSettings
+	Receipts              *UploadReceiptSettings
+	ReceiptRotationMonths int
+}
+
+// Uses the holder's memory setting to size evs's reusable caches.
+func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
+	settings := DefaultEvsSettings()
+	cacheByteCount := max(0, memoryByteCount) / 4
+	settings.RecordCacheByteCount = min(settings.RecordCacheByteCount, cacheByteCount)
+	settings.LogPageCacheByteCount = min(settings.LogPageCacheByteCount, cacheByteCount)
+	cacheCount := int(min(cacheByteCount/int64(settings.PriceBlockByteCount)/6, int64(math.MaxInt)))
+	settings.Place.CacheCount = min(settings.Place.CacheCount, cacheCount)
+	settings.RepoCacheCount = min(settings.RepoCacheCount, cacheCount)
+	settings.OverlayCacheCount = min(settings.OverlayCacheCount, cacheCount)
+	settings.FoldRefStateCount = min(settings.FoldRefStateCount, cacheCount)
+	settings.GenerationCacheCount = min(settings.GenerationCacheCount, cacheCount)
+	settings.GroupFormCacheCount = min(settings.GroupFormCacheCount, cacheCount)
+	gate := sidecar.DefaultAclGateSettings()
+	gate.LoadConcurrency = 1
+	gate.UnloadedCount = 1
+	if memoryByteCount > 0 {
+		gate.ByteBudget = min(gate.ByteBudget, memoryByteCount)
+	}
+	quota := DefaultQuotaGateSettings()
+	quota.OverLimitEveryCheck = true
+	return &LocalEvsHostSettings{
+		Engine: settings, Gate: gate, Quota: quota,
+		Usage: sidecar.DefaultQuotaUsageBatcherSettings(), Purger: DefaultPurgerSettings(),
+		Jobs: DefaultLocalEvsJobSettings(), Receipts: DefaultUploadReceiptSettings(), ReceiptRotationMonths: 1,
+	}
+}
+
+// Services supplied by the holder without linking either peer engine or a hosted block.
+type LocalEvsDeps struct {
+	Revocations  EvsRevocationReader
+	ShredGroup   func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error
+	DropVerifier DropVerifier
+	Log          sidecar.Logger
+}
+
+// The engine and the per-store services it owns.
+type LocalEvs struct {
+	*EvsEngine
+	gate          *sidecar.AclGateCache
+	stopWatch     func()
+	stopDropWatch func()
+	quota         *QuotaGate
+	usage         *UsageBatcher
+	purger        *Purger
+	closeOnce     sync.Once
+}
+
+var _ sidecar.HttpEngine = (*LocalEvs)(nil)
+
+// Starts the holder's engine and registers its maintenance jobs. The caller owns the shared host and task queue.
+func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsHostSettings, deps LocalEvsDeps) (*LocalEvs, error) {
+	if host == nil || host.Blobs == nil || host.Redis == nil || host.Quota == nil || host.Budget == nil || host.Tasks == nil || host.Metrics == nil {
+		return nil, errors.New("local evs needs a store, soft state, quota, write order, tasks, and metrics")
+	}
+	if settings == nil {
+		settings = LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	}
+	if settings.Engine == nil || settings.Jobs == nil || settings.Receipts == nil || settings.ReceiptRotationMonths <= 0 {
+		return nil, errors.New("local evs needs engine, job, and receipt rotation settings")
+	}
+	if err := settings.Engine.Validate(); err != nil {
+		return nil, err
+	}
+	clock := host.ClockOrReal()
+	receipts := &ReceiptKeys{
+		settings: settings.Receipts,
+		local:    &localReceiptKeys{months: settings.ReceiptRotationMonths, overlap: settings.Receipts.KeyRetainAfterRotation},
+	}
+	if _, ok := receipts.issuing(clock.Now()); !ok {
+		return nil, errors.New("local evs could not create a receipt key")
+	}
+	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, settings.Gate), clock, settings.Gate)}
+	fail := func(err error) (*LocalEvs, error) {
+		self.Close()
+		return nil, err
+	}
+	var err error
+	self.stopWatch, err = self.gate.Watch(host.Redis)
+	if err != nil {
+		return fail(err)
+	}
+	quotaSettings := settings.Quota
+	if quotaSettings == nil {
+		quotaSettings = DefaultQuotaGateSettings()
+	}
+	localQuotaSettings := *quotaSettings
+	localQuotaSettings.OverLimitEveryCheck = true
+	self.quota, err = NewQuotaGate(ctx, host, &localQuotaSettings)
+	if err != nil {
+		return fail(err)
+	}
+	usageHost := *host
+	usageHost.Quota = localUsageQuota{Quota: host.Quota}
+	self.usage, err = NewUsageBatcher(ctx, &usageHost, settings.Usage)
+	if err != nil {
+		return fail(err)
+	}
+	authState := NewAclEvsAuthState(self.gate, deps.Revocations)
+	engineDeps := &EvsEngineDeps{
+		AuthState: authState,
+		Log:       deps.Log,
+		Uploads:   &EvsUploadDeps{Keys: receipts, Quota: self.quota, Usage: self.usage, Settings: settings.Receipts},
+		GateViews: NewAclGateViews(self.gate),
+	}
+	self.EvsEngine, err = NewEvsEngine(ctx, host, settings.Engine, engineDeps)
+	if err != nil {
+		return fail(err)
+	}
+	self.purger, err = NewPurger(ctx, host, &PurgerDeps{
+		Format2: self.format2, Newest: self.PurgeNewest(), Holds: self.holds,
+		Usage: self.usage, Settings: settings.Purger, Log: deps.Log,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	// Only the store probe runs before this constructor returns. Requests can use the sink once it is installed.
+	engineDeps.Purge = self.purger
+	if err := self.registerJobs(ctx, host, settings.Jobs, deps, authState); err != nil {
+		return fail(err)
+	}
+	return self, nil
+}
+
+// Shares the verified gate with gkm for the same store.
+func (self *LocalEvs) GateCache() *sidecar.AclGateCache {
+	return self.gate
+}
+
+// Drains requests and their pending purges before the holder closes.
+func (self *LocalEvs) Drain() {
+	self.EvsEngine.Drain()
+	self.purger.Drain()
+}
+
+// Ends evs, its watch, and its per-store services.
+func (self *LocalEvs) Close() {
+	self.closeOnce.Do(func() {
+		if self.EvsEngine != nil {
+			self.EvsEngine.Close()
+		}
+		if self.stopDropWatch != nil {
+			self.stopDropWatch()
+		}
+		if self.purger != nil {
+			self.purger.Close()
+		}
+		if self.usage != nil {
+			self.usage.Close()
+		}
+		if self.quota != nil {
+			self.quota.Close()
+		}
+		if self.stopWatch != nil {
+			self.stopWatch()
+		}
+		self.gate.CloseAndWait()
+	})
+}
+
+// Store usage is counted by the holder. This usage producer has no remote reporting path.
+type localUsageQuota struct {
+	sidecar.Quota
+}
+
+func (self localUsageQuota) ReportUsage(ctx context.Context, batch *sidecar.UsageBatch) error {
+	return nil
+}
+
+// Receipt keys drawn for one process. The prior key expires after the rotation overlap.
+type localReceiptKeys struct {
+	months  int
+	overlap time.Duration
+
+	stateLock     sync.Mutex
+	current       *ReceiptKey
+	previous      *ReceiptKey
+	rotateAt      time.Time
+	previousUntil time.Time
+}
+
+// Returns the current and previous keys at now, rotating them when the next calendar month arrives.
+func (self *localReceiptKeys) at(now time.Time) (current *ReceiptKey, previous *ReceiptKey) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.current == nil || !now.Before(self.rotateAt) {
+		key := make([]byte, receiptKeyByteCount)
+		if _, err := rand.Read(key); err != nil {
+			return nil, nil
+		}
+		testHookSecret("evs_receipt_key", key)
+		keyId := uint32(1)
+		if self.current != nil {
+			keyId = self.current.KeyId + 1
+		}
+		self.previous = self.current
+		self.previousUntil = self.rotateAt.Add(self.overlap)
+		self.current = &ReceiptKey{KeyId: keyId, Key: key, IssueFrom: now}
+		year, month, _ := now.UTC().Date()
+		self.rotateAt = time.Date(year, month+time.Month(self.months), 1, 0, 0, 0, 0, time.UTC)
+	}
+	if !now.Before(self.previousUntil) {
+		self.previous = nil
+	}
+	return self.current, self.previous
+}
