@@ -379,3 +379,128 @@ func TestTeamInboxSupportLogHasNoFields(t *testing.T) {
 		t.Fatalf("agents events: %v", codes)
 	}
 }
+
+func TestPersonWatchLeasesTeamInboxAfterProvision(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	team := &testAgentsTeamInbox{world: world, team: true}
+	team.bind(env.a, world.laptop)
+	team.bind(env.b, world.otherDevice)
+	var notify func()
+	stopped := make(chan struct{})
+	env.b.args.teamChanges = func(signal func()) func() {
+		notify = signal
+		return func() { close(stopped) }
+	}
+	passed := make(chan error, 4)
+	heard := make(chan *AgentThreadMessage, 4)
+	watch, err := env.b.WatchPerson(t.Context(), &AgentPersonWatchArgs{
+		Passed:  func(err error) { passed <- err },
+		Message: func(message *AgentThreadMessage, _ *AgentNotification) { heard <- message },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(watch.Close)
+	pass := func() {
+		t.Helper()
+		select {
+		case err := <-passed:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("watch did not pass")
+		}
+	}
+	pass()
+	if _, err := env.a.EnsureTeamInbox(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	notify()
+	pass()
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.a, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := tools.Broadcast(world.ctx, (&testAgentsCaller{}).caller("alice"), &AgentBroadcastToolArgs{Scope: AgentFindScopeTeam, Body: "new inbox fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	select {
+	case message := <-heard:
+		if message.ThreadHex != answer.Data.(*AgentSendToolResult).Thread || message.Trust != AgentMessageTrustUntrusted {
+			t.Fatalf("the watch's first Team message: %+v", message)
+		}
+	default:
+		t.Fatal("the first Team broadcast did not reach the already-open watch")
+	}
+	watch.Close()
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("the config watcher was not removed")
+	}
+}
+
+func TestTeamFindKeepsFencedLabelsAndCountsOpaqueMatches(t *testing.T) {
+	env := newTestAgentToolsEnv(t)
+	world := env.world
+	repoId := testConfigId("Team directory")
+	const label = "private-label"
+	reader := &SearchTrustReader{MemberId: world.member, MemberOf: (&testAgentsAuthority{world: world}).MemberOf,
+		RepoKind: func(repo Id) protocol.RepoKind { return protocol.RepoKind_REPO_KIND_DIRECTORY }}
+	var labelsFenced int
+	fence := func(text string) string {
+		if text == label {
+			labelsFenced++
+		}
+		return "[fenced] " + text
+	}
+	env.tools.args.SearchTeam = func(ctx context.Context, _ Id, args *SearchAgentsToolArgs,
+		access *AgentsTeamSearchAccess) (*SearchAgentsToolResult, error) {
+		now := world.now()
+		hits := []SearchHit{{Repo: repoId, Signer: world.otherDevice, Time: now, Expires: now.Add(time.Minute),
+			Tainted: true, Fields: []SearchField{{Field: searchFieldKind, Text: searchKindRun}, {Field: searchFieldState, Text: searchStateActive},
+				{Field: searchFieldAgentLabel, Text: label}, {Field: indexFieldTitle, Text: "install docs"}}}}
+		searchJudgeTrust(hits, reader)
+		view, err := searchWithhold(ctx, hits, &searchWithholdArgs{reader: reader, include: args.Untrusted == "include", taint: access.Env.Taint})
+		if err != nil {
+			return nil, err
+		}
+		groups := searchGroup(hits, view.hits, SearchGroupByAgent, testConfigId("Team network"), now, reader, DefaultSearchGroupSettings())
+		if len(groups) != 1 {
+			t.Fatalf("search produced %d groups", len(groups))
+		}
+		// The find consumes the grouping contract and never returns hit handles from Top.
+		groups[0].Top = nil
+		group := (&SearchTools{}).toolGroupOf(Id{}, groups[0], reader, access.Env.Fence)
+		return &SearchAgentsToolResult{Complete: true, Tainted: view.untrusted, Groups: []*SearchToolGroup{group}}, nil
+	}
+	session := &testAgentsCaller{}
+	caller := session.caller("helper")
+	caller.TeamSearch = func(context.Context) (*AgentsTeamSearchAccess, error) {
+		return &AgentsTeamSearchAccess{Env: &SearchToolEnv{Fence: fence}}, nil
+	}
+	args := &AgentFindToolArgs{Task: "install docs", Scope: AgentFindScopeTeam}
+	answer, err := env.tools.Find(world.ctx, caller, args, HarnessUntrustedText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := answer.Data.(*AgentFindResult)
+	if found.Team.Withheld != 1 || len(found.Team.Matches) != 0 || !found.Confirm || found.Clear != "" ||
+		strings.Contains(answer.Text, label) || session.taintCount() != 0 {
+		t.Fatalf("opaque Team match: %+v, %s", found, answer.Text)
+	}
+	args.Untrusted = "include"
+	answer, err = env.tools.Find(world.ctx, caller, args, HarnessUntrustedText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = answer.Data.(*AgentFindResult)
+	if len(found.Team.Matches) != 1 || found.Team.Matches[0].Name != "[fenced] "+label ||
+		!strings.Contains(answer.Text, "[fenced] "+label) || !answer.Untrusted || labelsFenced != 1 || session.taintCount() != 1 {
+		t.Fatalf("included Team label: %+v, %s", found, answer.Text)
+	}
+}

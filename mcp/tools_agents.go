@@ -62,8 +62,8 @@ var (
 	errMcpAgentsThreadFull = NewMcpError(McpCodeRefused,
 		"the thread holds as many messages as a thread may: open another", false)
 	errMcpAgentsOutward = NewMcpError(McpCodeRefused,
-		"this send leaves your member's own agents from a run that read untrusted content, an outward action this daemon "+
-			"does not file yet: ask your person to send it", false)
+		"a tainted send outside your member's agents requires approval. This MCP tool cannot file that approval; "+
+			"ask your person to send it", false)
 	errMcpAgentsRecipient = NewMcpError(McpCodeInvalidArguments,
 		"name to: the thread's last sender cannot be verified", false)
 	errMcpAgentsScope = NewMcpError(McpCodeRefused,

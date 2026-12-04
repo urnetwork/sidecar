@@ -1098,6 +1098,7 @@ func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToo
 	if err != nil {
 		return nil, err
 	}
+	tainted = caller.tainted()
 	outward := tainted && teamInboxId != (Id{})
 	if teamInboxId == (Id{}) {
 		outward, err = self.broadcastOutward(ctx, client, tainted)

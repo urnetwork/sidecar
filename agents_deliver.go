@@ -100,7 +100,7 @@ func agentThreadMessageOf(read *AgentMessageRead) *AgentThreadMessage {
 		SenderSidecarId: read.Trust.Sender.SidecarId, SenderName: read.Trust.Sender.Name, Trust: read.Trust.Class,
 		ToAll: message.ToAll(), Created: message.Created, Support: message.Support,
 	}
-	view.SenderPerson = read.Trust.Class == AgentMessageTrustPerson
+	view.SenderPerson = read.isOwnPerson()
 	if message.To != nil {
 		view.ToName = message.To.Name
 	}
@@ -241,8 +241,9 @@ type AgentInboxWatch struct {
 	settings *SkillSettings
 	clock    Clock
 
-	stateLock     sync.Mutex
-	subscriptions map[Id]*EvsSubscription
+	stopTeamChanges func()
+	stateLock       sync.Mutex
+	subscriptions   map[Id]*EvsSubscription
 }
 
 // What a repo is leased through: EvsRepo.Subscribe. A repo access without it is read at each pass alone.
@@ -269,6 +270,9 @@ func (self *AgentsClient) Watch(ctx context.Context, args *AgentWatchArgs) (*Age
 	}
 	if watch.limiter == nil {
 		watch.limiter = NewAgentWakeLimiter(self.settings)
+	}
+	if self.args.teamChanges != nil {
+		watch.stopTeamChanges = self.args.teamChanges(watch.signal)
 	}
 	watch.signal()
 	go watch.run()
@@ -311,6 +315,9 @@ func (self *AgentInboxWatch) Poke() {
 // an agent or taken past the end, and an ended watch asks the clock for nothing.
 func (self *AgentInboxWatch) run() {
 	defer close(self.done)
+	if self.stopTeamChanges != nil {
+		defer self.stopTeamChanges()
+	}
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
 	// end
 	for self.ctx.Err() == nil {

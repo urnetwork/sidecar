@@ -89,6 +89,7 @@ type AgentsClientArgs struct {
 	// Team provisioning uses the existing tier and follower and reports field-free support events.
 	teamTier    func(ctx context.Context) (bool, error)
 	teamCatchUp func(ctx context.Context) error
+	teamChanges func(notify func()) (unsubscribe func())
 	teamLog     SupportLogWriter
 }
 
@@ -195,7 +196,8 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 			}
 			return authority.CatchUp(ctx)
 		},
-		teamLog: sidecar.settings.SupportLog,
+		teamChanges: sidecar.watchAgentsTeamInbox,
+		teamLog:     sidecar.settings.SupportLog,
 	})
 }
 

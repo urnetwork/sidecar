@@ -84,9 +84,10 @@ type AgentFindMatch struct {
 
 // Another member's announced runs. The project repo on an announcement conveys no access to an agent inbox.
 type AgentFindTeamMatch struct {
-	Member      string           `json:"member"`
-	Device      string           `json:"device"`
-	AgentId     string           `json:"agent_id,omitempty"`
+	Member  string `json:"member"`
+	Device  string `json:"device"`
+	AgentId string `json:"agent_id,omitempty"`
+	// A display label, which may be fenced when untrusted text was included.
 	Name        string           `json:"name,omitempty"`
 	Runs        []*SearchToolRun `json:"runs"`
 	Stub        bool             `json:"stub,omitempty"`
@@ -96,6 +97,8 @@ type AgentFindTeamMatch struct {
 type AgentFindTeamResult struct {
 	Matches  []*AgentFindTeamMatch `json:"matches"`
 	Complete bool                  `json:"complete"`
+	// Matching groups whose identities were withheld by search_agents.
+	Withheld int `json:"withheld,omitempty"`
 }
 
 // A find's answer.
@@ -400,22 +403,31 @@ func (self *AgentsClient) findTeam(ctx context.Context, memberId Id, args *Agent
 		if group == nil || len(group.Runs) == 0 || !group.Active {
 			continue
 		}
+		if group.Stub && group.Member == "" && group.Device == "" {
+			team.Withheld++
+			continue
+		}
 		member, memberErr := ParseId(group.Member)
 		device, deviceErr := ParseId(group.Device)
 		if memberErr != nil || member == (Id{}) || member == memberId || deviceErr != nil || device == (Id{}) {
 			continue
 		}
 		name, _ := ParseAgentName(group.AgentLabel, self.settings)
+		displayName := string(name)
+		if args.Include && found.Tainted && group.Trust == string(SearchTrustUntrusted) {
+			// The search surface already fenced this label along with the run's prose.
+			displayName = group.AgentLabel
+		}
 		agent := ""
 		if agentId, err := ParseId(group.AgentId); err == nil && agentId != (Id{}) {
 			agent = agentId.String()
 		}
 		team.Matches = append(team.Matches, &AgentFindTeamMatch{Member: member.String(), Device: device.String(),
-			AgentId: agent, Name: string(name), Runs: group.Runs, Stub: group.Stub, DepositOnly: true})
+			AgentId: agent, Name: displayName, Runs: group.Runs, Stub: group.Stub, DepositOnly: true})
 	}
 	result.Team = team
 	result.Untrusted = result.Untrusted || found.Tainted
-	if len(team.Matches) != 0 || !team.Complete {
+	if len(team.Matches) != 0 || 0 < team.Withheld || !team.Complete {
 		result.Clear, result.Confirm = "", true
 	}
 	return nil
@@ -471,12 +483,18 @@ func (self *AgentFindResult) ModelText(fence func(sender string, text string) st
 			if name == "" {
 				name = match.AgentId
 			}
-			builder.WriteString(fmt.Sprintf("\nTeam announcement from member %s, agent %s (deposit only)\n", match.Member, name))
+			builder.WriteString(fmt.Sprintf("\nTeam announcement from member %s (deposit only)\n", match.Member))
+			if name != "" {
+				builder.WriteString(name + "\n")
+			}
 			for _, run := range match.Runs {
 				if run != nil && run.Title != "" {
 					builder.WriteString(run.Title + "\n")
 				}
 			}
+		}
+		if 0 < self.Team.Withheld {
+			builder.WriteString(fmt.Sprintf("\nTeam matches with identity withheld: %d.\n", self.Team.Withheld))
 		}
 		if !self.Team.Complete {
 			builder.WriteString("\nTeam search is incomplete.\n")

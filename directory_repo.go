@@ -303,7 +303,7 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 		return nil, err
 	}
 	if repo.TeamInbox && !args.Private {
-		if held, ok := self.RepoItem(repo.RepoId); ok && teamInboxAnnouncementMatches(repo, held) {
+		if held, ok := self.RepoItem(repo.RepoId); ok && teamInboxAnnouncementMatches(repo, held.Announcement) {
 			return &DirectoryRepoWrite{Item: held.Announcement}, nil
 		}
 	}
@@ -324,9 +324,8 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 
 // An accepted announcement can satisfy a resumed Team inbox provision if it names this live dedicated repo and
 // carries the fixed label and request policy.
-func teamInboxAnnouncementMatches(repo *DirectoryRepo, held *DirectoryItem) bool {
-	item := held.Announcement
-	return repo.TeamInbox && repo.Live && held.Key.Kind == DirectoryAnnouncementKindRepo &&
+func teamInboxAnnouncementMatches(repo *DirectoryRepo, item *protocol.Announcement) bool {
+	return repo.TeamInbox && repo.Live && item.GetKind() == uint32(DirectoryAnnouncementKindRepo) &&
 		recordIdOf(item.GetWhere().GetRepoId()) == repo.RepoId && protocol.RepoKind(item.GetWhat().GetRepoKind()) == repo.Kind &&
 		!item.GetWhere().GetPrivate() && item.GetWhat().GetTitle() == agentsTeamInboxLabel &&
 		item.GetWhat().GetRequests() == uint32(DirectoryRequestsClosed) && len(item.GetWhat().GetRoles()) == 0
@@ -531,6 +530,9 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		args := (*DirectoryRepoAnnounceArgs)(nil)
 		if winner := judge.repoWinner(versions); winner != nil {
 			switch {
+			case repo.TeamInbox && !winner.item.GetWhere().GetPrivate() && !teamInboxAnnouncementMatches(repo, winner.item):
+				// Repair a preexisting ordinary-repo announcement under the dedicated Team marker's defaults.
+				args = &DirectoryRepoAnnounceArgs{}
 			case winner.writerId != self.sidecarId && auth.Masked(winner.writerId):
 				// the standing version's signer was revoked, reaped or its member removed: the same item, re-signed
 				args = directoryRepoArgsOf(winner.item, true)

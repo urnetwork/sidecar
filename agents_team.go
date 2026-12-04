@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -38,6 +39,34 @@ func (self *agentsStateAuthority) teamInboxConfigWriter(sidecarId Id) bool {
 func (self *agentsStateAuthority) teamInboxCreatedBy(repoId Id, sidecarId Id) bool {
 	repo := self.acl.Repo(repoId)
 	return AclRepoIsTeamInbox(repo) && teamDirectoryCreatedBy(repo, sidecarId)
+}
+
+// The watcher leases a new inbox after the verified log learns of it, including when catch-up imports a newer base.
+func (self *Sidecar) watchAgentsTeamInbox(notify func()) func() {
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok {
+		return nil
+	}
+	return authority.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
+		if agentsTeamInboxConfigChanged(entry) {
+			notify()
+		}
+	})
+}
+
+func agentsTeamInboxConfigChanged(entry *SidecarAuthorityEntry) bool {
+	if entry == nil || !entry.Applied {
+		return false
+	}
+	if entry.Kind == bridge.AuthEntryKindBase {
+		return true
+	}
+	if entry.Signed == nil || bridge.SignedType(entry.Signed.GetType()) != bridge.SignedType_SIGNED_REPO_CREATE {
+		return false
+	}
+	statement, err := ParseConfigStatement(bridge.SignedPurposeAcl, bridge.SignedType_SIGNED_REPO_CREATE, entry.Signed.GetBody())
+	create, ok := statement.(*protocol.RepoCreate)
+	return err == nil && ok && create.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && create.GetInbox() == protocol.RepoInbox_REPO_INBOX_TEAM
 }
 
 // The inbox's calling device and its authority. Before a directory exists, the existing tier answer supplies the
@@ -209,7 +238,7 @@ type AgentsTeamSearchAccess struct {
 // Reads only live run announcements of other members, through the existing search_agents engine and trust rules.
 func (self *Sidecar) agentsSearchTeam(ctx context.Context, memberId Id, args *SearchAgentsToolArgs,
 	access *AgentsTeamSearchAccess) (*SearchAgentsToolResult, error) {
-	if access == nil || access.AllowRepo == nil || access.Env == nil || access.Env.Admit == nil || access.Env.Secret == nil {
+	if access == nil || access.AllowRepo == nil || access.Env == nil || access.Env.Admit == nil || access.Env.Secret == nil || access.Env.Fence == nil {
 		return nil, ErrAgentsTeamSearch
 	}
 	directory, err := self.DirectoryClient()

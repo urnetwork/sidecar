@@ -3,6 +3,7 @@
 package sidecar_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -79,5 +80,57 @@ func TestDirectoryTeamInboxMaintenanceAndResumeKeepRequestsClosed(t *testing.T) 
 	if err != nil || resumed == nil || resumed.Item == nil || resumed.Item.GetVersion() != 1 || resumed.Entry != nil ||
 		resumed.Item.GetWhat().GetRequests() != uint32(sidecar.DirectoryRequestsClosed) {
 		t.Fatalf("resume should find the existing closed announcement: %+v, %v", resumed, err)
+	}
+}
+
+func TestDirectoryTeamInboxRefusesRequestsBeforeAndAfterRepair(t *testing.T) {
+	env := newTestRequestsEnv(t)
+	world := env.world
+	writer := env.approver.writer
+	team := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, writer)
+	auth := func() sidecar.DirectoryAuthView {
+		return &testDirectoryTeamInboxView{DirectoryAuthView: world.directoryAuth.Tip(), repoId: team}
+	}
+	env.approver.client.Bind(nil, auth)
+	env.requester.client.Bind(nil, auth)
+	ask := env.ask()
+	ask.Target = &protocol.RequestTarget{RepoId: team.Bytes()}
+	if filed, err := env.requester.client.Request(t.Context(), ask); !errors.Is(err, sidecar.ErrDirectoryRequestsClosed) || filed != nil {
+		t.Fatalf("request before the Team announcement: %+v, %v", filed, err)
+	}
+	// A prior release announced this general repo as open despite its signed Team marker.
+	old := testRepoItem(t, writer.sidecarId, &env.approverMember, team, protocol.RepoKind_REPO_KIND_GENERAL,
+		1, world.clock.Now().UnixMilli(), "old Team inbox", false)
+	old.What.Requests = uint32(sidecar.DirectoryRequestsOpen)
+	writer.announce(old)
+	env.requester.mustSync(t)
+	if held := testRepoItemShown(t, env.requester.testDirectoryReader, team); held == nil ||
+		held.Announcement.GetWhat().GetRequests() != uint32(sidecar.DirectoryRequestsOpen) {
+		t.Fatalf("old accepted announcement did not stand: %+v", held)
+	}
+	if filed, err := env.requester.client.Request(t.Context(), ask); !errors.Is(err, sidecar.ErrDirectoryRequestsClosed) || filed != nil {
+		t.Fatalf("request despite old open announcement: %+v, %v", filed, err)
+	}
+	if filed := env.mustFile(env.requester, env.ask()); filed == nil || !filed.NoticeWritten {
+		t.Fatalf("ordinary general repo request: %+v", filed)
+	}
+	env.approver.mustSync(t)
+	writes, err := env.approver.client.MaintainRepos(t.Context())
+	if err != nil || len(writes) != 1 || sidecar.Id(writes[0].Item.GetWhere().GetRepoId()) != team {
+		t.Fatalf("repair wrote %+v, %v", writes, err)
+	}
+	if what := writes[0].Item.GetWhat(); what.GetRequests() != uint32(sidecar.DirectoryRequestsClosed) ||
+		len(what.GetRoles()) != 0 || what.GetTitle() != "agents-team" {
+		t.Fatalf("repaired Team inbox announcement: %v", what)
+	}
+	env.approver.flush(t)
+	env.approver.mustSync(t)
+	if _, err := env.approver.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: team, Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	env.approver.flush(t)
+	env.approver.mustSync(t)
+	if writes, err := env.approver.client.MaintainRepos(t.Context()); err != nil || len(writes) != 0 {
+		t.Fatalf("maintenance rewrote a deliberate private marker: %+v, %v", writes, err)
 	}
 }

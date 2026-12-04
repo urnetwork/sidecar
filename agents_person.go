@@ -77,9 +77,10 @@ type AgentPersonWatch struct {
 	wake   chan struct{}
 	done   chan struct{}
 
-	stateLock     sync.Mutex
-	subscriptions map[Id]*EvsSubscription
-	changed       bool
+	stopTeamChanges func()
+	stateLock       sync.Mutex
+	subscriptions   map[Id]*EvsSubscription
+	changed         bool
 }
 
 // Starts the person's watch (see the file header), its first pass at once.
@@ -93,6 +94,9 @@ func (self *AgentsClient) WatchPerson(ctx context.Context, args *AgentPersonWatc
 	watchCtx, cancel := context.WithCancel(context.Background())
 	watch := &AgentPersonWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
 		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}}
+	if self.args.teamChanges != nil {
+		watch.stopTeamChanges = self.args.teamChanges(watch.signal)
+	}
 	watch.signal()
 	go watch.run()
 	return watch, nil
@@ -128,6 +132,9 @@ func (self *AgentPersonWatch) signal() {
 // person's view or recorded seen past the end, and an ended watch asks the clock for nothing.
 func (self *AgentPersonWatch) run() {
 	defer close(self.done)
+	if self.stopTeamChanges != nil {
+		defer self.stopTeamChanges()
+	}
 	settings := self.client.settings
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
 	// end
