@@ -247,6 +247,20 @@ func TestValidateAclPolicyRefusesExactlyTheSavingList(t *testing.T) {
 	}
 }
 
+// A document may narrow listener dial grants by port (§26.7).
+func TestValidateAclPolicyAcceptsListenerPorts(t *testing.T) {
+	world := newAclValidateWorld()
+	world.setPolicy(t, aclValidateDocument(`"grants": [
+	  {"src": ["autogroup:member"], "dst": ["listener:*"], "allow": ["dial"], "ip": ["tcp:443"]},
+	  {"src": ["autogroup:member"], "dst": ["listener:tag:db"], "allow": ["dial"], "ip": ["tcp:8000-8999"]}
+	]`))
+	input := world.input()
+	input.AuthFeatures = AuthFeatureListeners
+	if err := ValidateAclPolicy(&AclValidateInput{Compile: input, Limits: aclTestProLimits()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A Community document with group: refuses and a Pro one passes (owner decision 73, §20.4's acl_groups).
 func TestValidateAclPolicyHoldsTheTiersFeatures(t *testing.T) {
 	world := newAclValidateWorld()
