@@ -706,7 +706,7 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 	for _, arrival := range arrivals {
 		header := arrival.verified.Header
 		writerId := recordIdOf(header.Header.GetWriterSidecarId())
-		if !self.kindAdmitted(auth, log.logId, writerId, header) {
+		if !self.kindAdmitted(auth, log.logId, streamId, writerId, header) {
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			continue
 		}
@@ -830,11 +830,15 @@ func (self *RecordReader) readVersion(ctx context.Context, streams RecordStreams
 
 // Section 6.3's writer column where it narrows what step 3 admits: a receipt-only depositor files read entries of
 // source observed alone, and a vault's membership and key entries come only from its own member's devices.
-func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, writerId Id, header *StoredRecordHeader) bool {
+func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, streamId Id, writerId Id, header *StoredRecordHeader) bool {
 	kind := header.Kind()
 	judged, err := auth.AtPosition(max(header.Header.GetPolicyVersion(), 1))
 	if err != nil {
 		judged = auth
+	}
+	if recordProgramKind(kind) {
+		vaultId, ok := recordProgramVault(judged, writerId)
+		return ok && logId == vaultId && streamId == writerId
 	}
 	if judged.ReceiptOnly(logId, writerId) {
 		return kind == RecordKindRead && RecordSource(header.Header.GetSource()) == RecordSourceObserved

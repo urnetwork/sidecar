@@ -140,6 +140,7 @@ var approvalComputeSectionFields = map[string]string{
 	"ServiceCallFields.body":          "the whole body the call sends",
 	"SupportFields.text":              "the whole message",
 	"CalendarEventAction.description": "the event's whole description",
+	"DeviceActionFields.body":         "the whole action body",
 }
 
 // The fields that hold nano-USD, by message and field name.
@@ -283,6 +284,13 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 			self.withhold("%s holds %d entries, more than this device shows whole", name, list.Len())
 			return
 		}
+		if key == "DeviceActionFields.lines" {
+			for i := 0; i < list.Len(); i += 1 {
+				lineName := fmt.Sprintf("%s[%d]", name, i)
+				self.field(lineName, self.text(lineName, list.Get(i).String()))
+			}
+			return
+		}
 		if !nested {
 			values := make([]string, 0, list.Len())
 			for i := 0; i < list.Len(); i += 1 {
@@ -300,9 +308,15 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 		self.message(name, value.Message())
 		return
 	}
-	if title, ok := approvalComputeSectionFields[key]; ok && field.Kind() == protoreflect.StringKind {
-		self.section(name, title, value.String())
-		return
+	if title, ok := approvalComputeSectionFields[key]; ok {
+		switch field.Kind() {
+		case protoreflect.StringKind:
+			self.section(name, title, value.String())
+			return
+		case protoreflect.BytesKind:
+			self.section(name, title, string(value.Bytes()))
+			return
+		}
 	}
 	self.field(name, self.scalar(name, key, field, value))
 }
@@ -426,6 +440,9 @@ func (self *approvalComputeRenderer) named(path string, otherwise string) string
 
 // What approving the action allows, in words around its daemon-built fields, never from an agent's text (§16.3).
 func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDetail5) string {
+	if self.action.GetDeviceAction() != nil {
+		return self.named("device_action.title", "")
+	}
 	action := self.action
 	enclave := action.GetEnclave()
 	enclaveName := func() string {

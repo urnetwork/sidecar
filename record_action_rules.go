@@ -86,7 +86,7 @@ const (
 	canonicalActionVersionAccessRequest = 3
 	// A dial or route grant's version, its prefixes and ports in sealed_detail (QD-740).
 	canonicalActionVersionSealedGrant = 4
-	// DESIGN-COMPUTE.md's version (§16.3): kinds 19 to 26 alone, and kind 5 with field 49.
+	// DESIGN-COMPUTE.md's version (§16.3): kinds 19 to 29, and kind 5 with field 49.
 	canonicalActionVersionCompute = 5
 	// A publish setting field 120 or 121 (owner decisions 811, 812; QD-1510).
 	canonicalActionVersionTlsSignIn = 6
@@ -112,17 +112,20 @@ type CanonicalActionSettings struct {
 	SupportTextMaxByteCount int
 	// A kind-27 message's files, field 80's: 3 (§28.7).
 	SupportFileMaxCount int
+	// A device action's exact body, which its card shows whole: 32 KiB (QD-1675).
+	DeviceActionBodyMaxByteCount int
 }
 
 // §16.8's values, and DESIGN-COMPUTE.md's for version 5. A fresh value each call.
 func DefaultCanonicalActionSettings() *CanonicalActionSettings {
 	return &CanonicalActionSettings{
-		PreviewMaxByteCount:     2 * 1024,
-		SendStdinMaxByteCount:   32 * 1024,
-		ServiceBodyMaxByteCount: 32 * 1024,
-		CalendarEventMaxCount:   20,
-		SupportTextMaxByteCount: 16 * 1024,
-		SupportFileMaxCount:     3,
+		PreviewMaxByteCount:          2 * 1024,
+		SendStdinMaxByteCount:        32 * 1024,
+		ServiceBodyMaxByteCount:      32 * 1024,
+		CalendarEventMaxCount:        20,
+		SupportTextMaxByteCount:      16 * 1024,
+		SupportFileMaxCount:          3,
+		DeviceActionBodyMaxByteCount: 32 * 1024,
 	}
 }
 
