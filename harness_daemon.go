@@ -19,11 +19,12 @@
 //	                    longer holds, or never held, what follows after; closed once the agent closed and nothing more
 //	                    follows; and the ui requests waiting on its run. The person's view marks the person attached to
 //	                    the agent's run until its session ends (HarnessUiBroker.AttachPerson), so the run may ask them
-//	                    and the view can receive its private work and measured activity
+//	                    and the view can receive its private work, measured activity and time-left samples
 //	harness.work.earlier {agent, run, before}: a page of earlier goals of the named run, for the person's view
 //	harness.respond_ui  {agent, response}: a select, confirm or input's answer, or a disclosure's decline, the person's
 //	                    alone; a disclosure's acknowledgment is CTRUST's act, never this (D-HARN-10)
-//	harness.close       {agent}: ends the agent's run for good, its card staying (§20.7), the person's alone
+//	harness.close       {agent}: ends the agent's run for good, its card staying (§20.7), the person's alone. The
+//	                    reply names the closed work run where the view has final plan events to drain
 //
 // Nothing here carries a secret, so every reply passes the reply walk. Safe for concurrent use.
 
@@ -131,6 +132,17 @@ type HarnessEventsReply struct {
 	Work *HarnessWorkUpdate `json:"work,omitempty"`
 	// Measured activity for a person's view of a run with a current plan.
 	Activity *AgentWorkActivity `json:"activity,omitempty"`
+	// A time-only refresh sampled after the person's caught-up poll waited.
+	WorkEstimate *HarnessWorkEstimateSample `json:"work_estimate,omitempty"`
+}
+
+// The estimate and the exact run, report and progress cursor sampled with it.
+type HarnessWorkEstimateSample struct {
+	RunId            Id        `json:"run"`
+	Revision         uint64    `json:"revision"`
+	ProgressRevision uint64    `json:"progress_revision"`
+	SampledAt        time.Time `json:"sampled_at"`
+	TimeLeftS        *int64    `json:"time_left_s"`
 }
 
 // A page request for an authorized agent and its exact run.
@@ -158,6 +170,11 @@ type HarnessRespondUiParams struct {
 type HarnessCloseParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
+}
+
+// A planned close leaves a terminal work view to drain for this exact run.
+type HarnessCloseReply struct {
+	WorkRunId Id `json:"work_run"`
 }
 
 // What the methods are built on: the Harness a call reaches, and whether its caller runs under a harness.
@@ -241,13 +258,17 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 	}
 }
 
+// Whether the run still has a current reported plan.
+func harnessDaemonHasWorkPlan(run *HarnessRun) bool {
+	run.work.stateLock.Lock()
+	defer run.work.stateLock.Unlock()
+	return run.work.current != nil
+}
+
 // The person's view adds measured activity only for an open plan.
 func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) *AgentWorkActivity {
 	run := agent.Run()
-	run.work.stateLock.Lock()
-	planned := run.work.current != nil
-	run.work.stateLock.Unlock()
-	if !planned {
+	if !harnessDaemonHasWorkPlan(run) {
 		return nil
 	}
 	activity, err := harness.WorkActivity(agent.Id(), run.Id())
@@ -255,6 +276,23 @@ func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) *AgentWorkA
 		return nil
 	}
 	return &activity
+}
+
+// Samples time-left through the same projection and cursor as the work view.
+func harnessDaemonWorkEstimate(harness *Harness, agent HarnessAgent) *HarnessWorkEstimateSample {
+	update, err := harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || update == nil || update.Work == nil || update.ProgressRevision == 0 {
+		return nil
+	}
+	progress := update.Work.Progress
+	if progress == nil || progress.Ended != nil ||
+		(progress.Kind != AgentWorkProgressSteps && progress.Kind != AgentWorkProgressCount) {
+		return nil
+	}
+	return &HarnessWorkEstimateSample{
+		RunId: update.RunId, Revision: update.Revision, ProgressRevision: update.ProgressRevision,
+		SampledAt: progress.SampledAt, TimeLeftS: progress.TimeLeftS,
+	}
 }
 
 // The methods over source.
@@ -398,6 +436,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					wait = settings.DaemonViewWait
 				}
 				var timeout chan struct{}
+				waitExpired := false
 				if 0 < wait {
 					timeout = make(chan struct{})
 					stop := harness.clock.AfterFunc(wait, func() {
@@ -423,13 +462,16 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 							events = harnessDaemonWithholdWork(events)
 						}
 						reply := &HarnessEventsReply{Events: events, Next: read.next, Gap: read.gap, Closed: read.closed, Work: work}
-						if work != nil && read.gap && len(events) == 0 {
+						if personView && read.gap && len(events) == 0 && (work != nil || read.resumeClosed) {
 							reply.Next, reply.Closed = read.resumeAfter, read.resumeClosed
 						}
 						if agent, ok := harness.Agent(agentId); ok {
 							reply.Pending = harness.UiBroker().Pending(agent.Run().Id())
 							if personView {
 								reply.Activity = harnessDaemonWorkActivity(harness, agent)
+								if reply.Activity != nil && waitExpired && params.After != 0 && !read.gap && !read.closed && len(events) == 0 {
+									reply.WorkEstimate = harnessDaemonWorkEstimate(harness, agent)
+								}
 							}
 						}
 						return reply, nil
@@ -438,6 +480,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					case <-read.changed:
 					case <-timeout:
 						timeout = nil
+						waitExpired = true
 					case <-call.SessionDone:
 						return &HarnessEventsReply{Events: read.events, Next: read.next}, nil
 					case <-ctx.Done():
@@ -522,7 +565,11 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				run := agent.Run()
 				agent.Close()
+				if harnessDaemonHasWorkPlan(run) {
+					return &HarnessCloseReply{WorkRunId: run.Id()}, nil
+				}
 				return nil, nil
 			},
 		},

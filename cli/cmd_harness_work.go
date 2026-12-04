@@ -79,6 +79,21 @@ func (self *urHarnessWorkView) accept(update *sidecar.HarnessWorkUpdate, notice 
 	self.showStatus(notice)
 }
 
+// A time-only sample can refresh the same report and progress cursor.
+// Lifecycle and plan changes still arrive as full snapshots.
+func (self *urHarnessWorkView) sampleEstimate(sample *sidecar.HarnessWorkEstimateSample, notice func(string)) {
+	current := self.latest
+	if sample == nil || current == nil || current.Work == nil || current.Work.Progress == nil ||
+		current.Work.Progress.Ended != nil || sample.RunId != current.RunId ||
+		sample.Revision != current.Revision || sample.ProgressRevision != current.ProgressRevision {
+		return
+	}
+	update, plan, progress := *current, *current.Work, *current.Work.Progress
+	progress.SampledAt, progress.TimeLeftS = sample.SampledAt, sample.TimeLeftS
+	plan.Progress, update.Work = &progress, &plan
+	self.accept(&update, notice)
+}
+
 // Prints current measured activity and progress as a single status line.
 func (self *urHarnessWorkView) showStatus(notice func(string)) {
 	if self.latest == nil {
@@ -147,14 +162,19 @@ func urHarnessWorkRows(plan *sidecar.AgentWorkSnapshot) map[string]string {
 		} else if items := step.Items; items != nil {
 			counts := items.Counts
 			row += fmt.Sprintf(" · %d of %d items finished", counts.Done+counts.Failed+counts.Skipped, items.Total)
-			if counts.Failed > 0 {
-				row += fmt.Sprintf(" · %d failed", counts.Failed)
-			}
-			if counts.Blocked > 0 {
-				row += fmt.Sprintf(" · %d blocked", counts.Blocked)
-			}
-			if counts.Skipped > 0 {
-				row += fmt.Sprintf(" · %d skipped", counts.Skipped)
+			for _, detail := range []struct {
+				count int
+				state string
+			}{
+				{count: counts.Todo, state: "to do"},
+				{count: counts.Doing, state: "doing"},
+				{count: counts.Failed, state: "failed"},
+				{count: counts.Blocked, state: "blocked"},
+				{count: counts.Skipped, state: "skipped"},
+			} {
+				if detail.count > 0 {
+					row += fmt.Sprintf(" · %d %s", detail.count, detail.state)
+				}
 			}
 		}
 		rows[step.Id] = row
@@ -162,13 +182,39 @@ func urHarnessWorkRows(plan *sidecar.AgentWorkSnapshot) map[string]string {
 	return rows
 }
 
+// Identifies changes to the relative order of steps present in both views.
+// Inserting or removing another step does not move a retained one.
+func urHarnessMovedSteps(previous, plan *sidecar.AgentWorkSnapshot, rows map[string]string) map[string]bool {
+	previousPositions := map[string]int{}
+	for _, step := range previous.Steps {
+		if _, retained := rows[step.Id]; retained {
+			previousPositions[step.Id] = len(previousPositions)
+		}
+	}
+	moved := map[string]bool{}
+	position := 0
+	for _, step := range plan.Steps {
+		if old, retained := previousPositions[step.Id]; retained {
+			if old != position {
+				moved[step.Id] = true
+			}
+			position++
+		}
+	}
+	return moved
+}
+
 // Prints a new goal or small checklist in full, and changes to larger ones
 // by step identity. An incomplete projection can omit still-current steps.
 func urHarnessChecklist(previous, plan *sidecar.AgentWorkSnapshot) string {
 	newGoal := previous == nil || previous.GoalRevision != plan.GoalRevision || previous.Source != plan.Source
 	rows, previousRows := urHarnessWorkRows(plan), urHarnessWorkRows(previous)
-	if !newGoal && maps.Equal(rows, previousRows) && previous.OmittedSteps == plan.OmittedSteps {
-		return ""
+	var moved map[string]bool
+	if !newGoal {
+		moved = urHarnessMovedSteps(previous, plan, rows)
+		if len(moved) == 0 && maps.Equal(rows, previousRows) && previous.OmittedSteps == plan.OmittedSteps {
+			return ""
+		}
 	}
 	label := "Work reported by the agent"
 	if plan.Source == "manifest" {
@@ -176,8 +222,12 @@ func urHarnessChecklist(previous, plan *sidecar.AgentWorkSnapshot) string {
 	}
 	lines := []string{label + " · " + sidecar.HarnessSanitizeLine(plan.Goal)}
 	full := newGoal || len(plan.Steps)+plan.OmittedSteps <= urHarnessSmallPlanSteps
-	for _, step := range plan.Steps {
-		if row := rows[step.Id]; full || row != previousRows[step.Id] {
+	for position, step := range plan.Steps {
+		row := rows[step.Id]
+		if !full && moved[step.Id] {
+			row += fmt.Sprintf(" · now row %d", position+1)
+			lines = append(lines, row)
+		} else if full || row != previousRows[step.Id] {
 			lines = append(lines, row)
 		}
 	}

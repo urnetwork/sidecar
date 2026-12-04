@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -167,6 +168,161 @@ func TestHarnessDaemonWorkRecoversEmptyGap(t *testing.T) {
 	}
 }
 
+// A close may outlive the live agent and the retained events. The person's
+// view can still advance to the terminal boundary of the known ring.
+func TestHarnessDaemonWorkRecoversClosedEmptyGap(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.DaemonViewEventCount = 0
+	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{Settings: settings})
+	world.harness.OpenView(agent.Id())
+	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[]}`})
+	world.clock.Advance(time.Second)
+	methods := newTestHarnessDaemonMethods(world, nil)
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	closed := &HarnessCloseReply{}
+	if err := person.call(methods[HarnessDaemonMethodClose], &HarnessCloseParams{Agent: agent.Id().String()}, closed); err != nil ||
+		closed.WorkRunId != agent.Run().Id() {
+		t.Fatalf("planned close reply: %+v, %v", closed, err)
+	}
+	last := world.harness.stamper.seqOf(agent.Id())
+	if _, open := world.harness.Agent(agent.Id()); open {
+		t.Fatal("the closed agent is still registered")
+	}
+	params := &HarnessEventsParams{Agent: agent.Id().String()}
+	personView := &HarnessEventsReply{}
+	if err := person.call(methods[HarnessDaemonMethodEvents], params, personView); err != nil {
+		t.Fatal(err)
+	}
+	if last == 0 || personView.Next != last || !personView.Closed || !personView.Gap ||
+		len(personView.Events) != 0 || personView.Work != nil {
+		t.Fatalf("closed gap recovery: %+v", personView)
+	}
+	restricted := &HarnessEventsReply{}
+	if err := (&testHarnessCaller{pid: 100}).call(methods[HarnessDaemonMethodEvents], params, restricted); err != nil ||
+		restricted.Next != 0 || restricted.Work != nil || restricted.Activity != nil || restricted.WorkEstimate != nil {
+		t.Fatalf("restricted gap: %+v, %v", restricted, err)
+	}
+	unreported := world.agent(t, &HarnessAgentSpec{Name: "unreported"})
+	var ordinary json.RawMessage
+	if err := person.call(methods[HarnessDaemonMethodClose], &HarnessCloseParams{Agent: unreported.Id().String()}, &ordinary); err != nil ||
+		len(ordinary) != 0 {
+		t.Fatalf("an unreported close added a result: %s, %v", ordinary, err)
+	}
+}
+
+// Two steps finish while under one measured minute. A later, eventless poll
+// observes the new ETA on the same report and progress cursor after waiting.
+func TestHarnessDaemonWorkEstimateAfterCaughtUpWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	starts := make(chan struct{}, 3)
+	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		if event.Type == HarnessEventMessageStart && event.Message() != nil && event.Message().Role() == HarnessPiRoleAssistant {
+			starts <- struct{}{}
+		}
+	}})
+	world.harness.OpenView(agent.Id())
+	first := harnessToolsCall([3]string{"initial", AgentToolWorkPlan, `{"goal":"Check files","steps":[
+		{"id":"a","title":"A","state":"todo"},{"id":"b","title":"B","state":"todo"},
+		{"id":"c","title":"C","state":"todo"},{"id":"d","title":"D","state":"todo"}]}`})
+	report := harnessToolsCall([3]string{"report", AgentToolWorkPlan, `{"goal":"Check files","steps":[
+		{"id":"a","title":"A","state":"done"},{"id":"b","title":"B","state":"done"},
+		{"id":"c","title":"C","state":"doing"},{"id":"d","title":"D","state":"todo"}]}`})
+	answer := &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventEnd}}, release: make(chan struct{})}
+	report.release = make(chan struct{})
+	finishReport := sync.OnceFunc(func() { close(report.release) })
+	finishAnswer := sync.OnceFunc(func() { close(answer.release) })
+	t.Cleanup(finishReport)
+	t.Cleanup(finishAnswer)
+	world.router.script(first, report, answer)
+	if err := agent.Prompt(ctx, "Check the files.", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitStart := func() {
+		t.Helper()
+		select {
+		case <-starts:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	waitStart()
+	waitStart()
+	world.clock.Advance(45 * time.Second)
+	finishReport()
+	waitStart()
+	// The wait-only reply follows the last stamped event from this held call.
+	world.harness.emitLock.Lock()
+	world.harness.emitLock.Unlock()
+	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodEvents]
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	params := &HarnessEventsParams{Agent: agent.Id().String()}
+	initial := &HarnessEventsReply{}
+	if err := person.call(method, params, initial); err != nil {
+		t.Fatal(err)
+	}
+	if initial.Work == nil || initial.Work.Revision != 2 || initial.Work.Work == nil ||
+		initial.Work.Work.Progress == nil || initial.Work.Work.Progress.TimeLeftS != nil || initial.WorkEstimate != nil ||
+		initial.Next != world.harness.stamper.seqOf(agent.Id()) {
+		t.Fatalf("projection below the minimum time: %+v", initial)
+	}
+	params.After = initial.Next
+	immediate := &HarnessEventsReply{}
+	if err := person.call(method, params, immediate); err != nil || immediate.WorkEstimate != nil {
+		t.Fatalf("immediate caught-up reply: %+v, %v", immediate, err)
+	}
+	params.WaitMs = (15 * time.Second).Milliseconds()
+	pollsDone := make(chan struct{})
+	defer close(pollsDone)
+	person.session = pollsDone
+	type answerRead struct {
+		reply *HarnessEventsReply
+		err   error
+	}
+	poll := func(caller *testHarnessCaller) <-chan answerRead {
+		answered := make(chan answerRead, 1)
+		go func() {
+			reply := &HarnessEventsReply{}
+			answered <- answerRead{reply: reply, err: caller.call(method, params, reply)}
+		}()
+		return answered
+	}
+	timers := world.clock.TimerCount()
+	authorized, restricted := poll(person), poll(&testHarnessCaller{pid: 100, session: pollsDone})
+	if err := world.clock.AwaitTimers(ctx, timers+2); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(15 * time.Second)
+	read := func(answers <-chan answerRead) *HarnessEventsReply {
+		t.Helper()
+		select {
+		case answer := <-answers:
+			if answer.err != nil {
+				t.Fatal(answer.err)
+			}
+			return answer.reply
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return nil
+		}
+	}
+	current := read(authorized)
+	sample := current.WorkEstimate
+	if current.Next != initial.Next || len(current.Events) != 0 || current.Work != nil || sample == nil ||
+		sample.RunId != initial.Work.RunId || sample.Revision != initial.Work.Revision ||
+		sample.ProgressRevision != initial.Work.ProgressRevision || !sample.SampledAt.After(initial.Work.Work.Progress.SampledAt) ||
+		sample.TimeLeftS == nil || *sample.TimeLeftS != 60 {
+		t.Fatalf("time-only refresh: %+v, sample %+v", current, sample)
+	}
+	if hidden := read(restricted); hidden.WorkEstimate != nil || hidden.Work != nil || hidden.Activity != nil {
+		t.Fatalf("restricted estimate: %+v", hidden)
+	}
+	finishAnswer()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Private work and measured activity share the person's view authorization.
 // A run without a report keeps the old poll reply bytes.
 func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
@@ -188,7 +344,7 @@ func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
 		if err := caller.call(method, params, restricted); err != nil {
 			t.Fatal(err)
 		}
-		if restricted.Work != nil || restricted.Activity != nil {
+		if restricted.Work != nil || restricted.Activity != nil || restricted.WorkEstimate != nil {
 			t.Fatalf("private work appeared in a restricted view: %+v", restricted)
 		}
 	}
@@ -197,7 +353,7 @@ func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
 	if err := person.call(method, params, cleared); err != nil {
 		t.Fatal(err)
 	}
-	if cleared.Work == nil || cleared.Work.Revision != 2 || cleared.Work.Work != nil || cleared.Activity != nil {
+	if cleared.Work == nil || cleared.Work.Revision != 2 || cleared.Work.Work != nil || cleared.Activity != nil || cleared.WorkEstimate != nil {
 		t.Fatalf("the cleared plan was indistinguishable from an unreported run: %+v", cleared)
 	}
 }
@@ -460,7 +616,7 @@ func TestHarnessDaemonEventsLongPoll(t *testing.T) {
 	world.clock.Advance(settings.DaemonViewWait)
 	select {
 	case events := <-answered:
-		if len(events.Events) != 0 || events.Next != 1 || events.Gap {
+		if len(events.Events) != 0 || events.Next != 1 || events.Gap || events.WorkEstimate != nil {
 			t.Fatalf("the passed wait answered %+v", events)
 		}
 	case <-time.After(60 * time.Second):

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -118,6 +119,102 @@ func TestUrHarnessWorkPollRendersPlanAndTerminal(t *testing.T) {
 	}
 }
 
+// A caught-up reply can refresh the estimate without a new event or plan.
+func TestUrHarnessWorkPollRefreshesMatchingEstimate(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	plan := testUrHarnessWorkSnapshot(t)
+	fraction := 0.5
+	plan.Progress = &sidecar.AgentWorkProgress{Kind: sidecar.AgentWorkProgressSteps, Done: 1, Total: 2,
+		Fraction: &fraction, SampledAt: plan.UpdatedAt}
+	activity := &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking}
+	initial := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2, ProgressRevision: 4, Work: plan}
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 5, Work: initial, Activity: activity}
+	stdout, _, wait := testUrHarnessWorkCommand(t, fake)
+	stdout.awaitContains(t, "Working · [#####-----] 1 of 2 steps finished")
+	left := int64(120)
+	sample := &sidecar.HarnessWorkEstimateSample{RunId: runId, Revision: 2, ProgressRevision: 4,
+		SampledAt: plan.Progress.SampledAt.Add(time.Minute), TimeLeftS: &left}
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 5, Activity: activity, WorkEstimate: sample}
+	stdout.awaitContains(t, "about 2 min left")
+	wrongLeft := int64(600)
+	wrongCursor := *sample
+	wrongCursor.ProgressRevision++
+	wrongCursor.TimeLeftS = &wrongLeft
+	wrongCursor.SampledAt = sample.SampledAt.Add(time.Second)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 5, Activity: activity, WorkEstimate: &wrongCursor}
+	stale := *sample
+	stale.TimeLeftS = &wrongLeft
+	stale.SampledAt = sample.SampledAt.Add(-time.Second)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 5, Activity: activity, WorkEstimate: &stale, Closed: true}
+	wait()
+	output := stdout.String()
+	if strings.Contains(output, "about 10 min left") || strings.Count(output, "Work reported by the agent") != 1 {
+		t.Fatalf("a stale or mismatched sample changed the view: %q", output)
+	}
+}
+
+// The close reply can identify a plan even before the first view reply. Keep
+// the poll open until the terminal work event and close marker are delivered.
+func TestUrHarnessWorkCloseDrainsTerminalUpdate(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	fake.holdCloseEvents = true
+	fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId}
+	stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+	fake.await(t, sidecar.HarnessDaemonMethodEvents)
+	tty.lines <- "/close"
+	stdout.awaitContains(t, "Waiting for the final work update.")
+	plan := testUrHarnessWorkSnapshot(t)
+	fraction, outcome := 0.5, sidecar.AgentWorkOutcomeStopped
+	plan.Progress = &sidecar.AgentWorkProgress{Kind: sidecar.AgentWorkProgressSteps, Done: 1, Total: 2,
+		Fraction: &fraction, Ended: &outcome}
+	terminal := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2, ProgressRevision: 4, Work: plan}
+	foreign, otherPlan := *terminal, *plan
+	otherPlan.Goal = "Other run's plan"
+	foreign.RunId, foreign.Work = sidecar.NewId(), &otherPlan
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 2, Closed: true, Events: []json.RawMessage{
+		testUrHarnessWorkEvent(t, fake.agent.Agent, 1, &foreign),
+		testUrHarnessWorkEvent(t, fake.agent.Agent, 2, terminal),
+	}}
+	wait()
+	output := stdout.String()
+	terminalAt, closedAt := strings.Index(output, "Stopped at 1 of 2 steps"), strings.Index(output, "the run is closed")
+	if terminalAt < 0 || closedAt <= terminalAt || strings.Contains(output, otherPlan.Goal) {
+		t.Fatalf("final work was lost on close: %q", output)
+	}
+}
+
+// A null or different-run close result has no work to drain for this view.
+// A failed close leaves the input and event view running.
+func TestUrHarnessWorkCloseOnlyDrainsMatchingRun(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		reply *sidecar.HarnessCloseReply
+		err   error
+	}{
+		{name: "no plan"},
+		{name: "different run", reply: &sidecar.HarnessCloseReply{WorkRunId: sidecar.NewId()}},
+		{name: "failed close", err: errors.New("close refused")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake := newTestUrHarnessDaemon()
+			fake.closeReply, fake.closeError, fake.holdCloseEvents = c.reply, c.err, true
+			stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+			fake.await(t, sidecar.HarnessDaemonMethodEvents)
+			tty.lines <- "/close"
+			if c.err != nil {
+				stdout.awaitContains(t, c.err.Error())
+				tty.lines <- "/quit"
+			}
+			wait()
+			if strings.Contains(stdout.String(), "Waiting for the final work update.") {
+				t.Fatalf("a close without a matching work run started to drain: %q", stdout.String())
+			}
+		})
+	}
+}
+
 // Compatibility with an older poll that supplies only ordinary events.
 func TestUrHarnessWorkOldPollKeepsOrdinaryOutput(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
@@ -139,7 +236,11 @@ func TestUrHarnessWorkJsonKeepsWireEvents(t *testing.T) {
 	update := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2, ProgressRevision: 1, Work: testUrHarnessWorkSnapshot(t)}
 	raw := testUrHarnessWorkEvent(t, fake.agent.Agent, 1, update)
 	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Work: update, Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateIdle},
-		Events: []json.RawMessage{raw}, Closed: true}
+		Events: []json.RawMessage{raw}}
+	left := int64(600)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Closed: true, WorkEstimate: &sidecar.HarnessWorkEstimateSample{
+		RunId: runId, Revision: 2, ProgressRevision: 1, SampledAt: update.Work.UpdatedAt, TimeLeftS: &left,
+	}}
 	stdout, _, wait := testUrHarnessWorkCommand(t, fake, "--json")
 	wait()
 	if got := stdout.String(); got != string(raw)+"\n" {
@@ -226,14 +327,31 @@ func TestUrHarnessWorkShowsChangedSteps(t *testing.T) {
 	current := *plan
 	current.Steps = nil
 	steps[4] = json.RawMessage(`{"id":"step-4","title":"Step 04","state":"doing",
-		"items":{"known":3,"total":20,"counts":{"done":1,"failed":1,"blocked":1}}}`)
+		"items":{"known":4,"total":20,"counts":{"todo":1,"done":1,"failed":1,"blocked":1}}}`)
 	setSteps(&current)
 	if first := strings.Split(urHarnessChecklist(nil, plan), "\n"); len(first) != 14 {
 		t.Fatalf("initial checklist: %v", first)
 	}
-	want := "Work reported by the agent · Review records\n  [Doing] Step 04 · 2 of 20 items finished · 1 failed · 1 blocked"
+	want := "Work reported by the agent · Review records\n  [Doing] Step 04 · 2 of 20 items finished · 1 to do · 1 failed · 1 blocked"
 	if diff := urHarnessChecklist(plan, &current); diff != want {
 		t.Fatalf("checklist changes: %q, want %q", diff, want)
+	}
+	doing := *plan
+	doing.Steps = nil
+	steps[4] = json.RawMessage(`{"id":"step-4","title":"Step 04","state":"doing",
+		"items":{"known":4,"total":20,"counts":{"doing":1,"done":1,"failed":1,"blocked":1}}}`)
+	setSteps(&doing)
+	want = strings.Replace(want, "1 to do", "1 doing", 1)
+	if diff := urHarnessChecklist(&current, &doing); diff != want {
+		t.Fatalf("item activity change: %q, want %q", diff, want)
+	}
+	steps[0], steps[1] = steps[1], steps[0]
+	reordered := *plan
+	reordered.Steps = nil
+	setSteps(&reordered)
+	want = "Work reported by the agent · Review records\n  [To do] Step 01 · now row 1\n  [To do] Step 00 · now row 2"
+	if diff := urHarnessChecklist(&doing, &reordered); diff != want {
+		t.Fatalf("reordered checklist: %q, want %q", diff, want)
 	}
 }
 

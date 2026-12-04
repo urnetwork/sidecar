@@ -187,7 +187,7 @@ type harnessViewRead struct {
 	gap bool
 	// the agent closed and nothing past next follows
 	closed bool
-	// the boundary of an empty gap that an authoritative snapshot can cover
+	// the last sequence and closure bit at a gap with no events retained
 	resumeAfter  uint64
 	resumeClosed bool
 	// the log holds the agent
