@@ -79,16 +79,22 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 	if err != nil {
 		return err
 	}
-	for attempt := 0; ; attempt += 1 {
+	fresh := false
+	for attempt := 0; ; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		preferences, version, err := readMailInboxPreferences(ctx, mailbox.store, format, attempt != 0)
+		preferences, version, err := readMailInboxPreferences(ctx, mailbox.store, format, fresh)
 		if err != nil {
 			return err
 		}
 		if !applyMailInboxPreference(preferences, address, update) {
-			return nil
+			if fresh {
+				return nil
+			}
+			// The cache may still show the requested value even after another device changed it.
+			fresh = true
+			continue
 		}
 		if format.EntryMaxCount < len(preferences.Entries) || format.FileMaxByteCount < proto.Size(preferences) {
 			return fmt.Errorf("%w: inbox settings are full", ErrMailClientInvalid)
@@ -103,6 +109,8 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 		if !mailStoreConflictOn(err, MailInboxPreferencesPath) || self.settings.Store.WriteRetryCount <= attempt {
 			return err
 		}
+		attempt += 1
+		fresh = true
 	}
 }
 

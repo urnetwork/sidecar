@@ -224,7 +224,7 @@ func (self *mailEvsStore) Read(ctx context.Context, path string, maxByteCount in
 	return self.read(ctx, path, maxByteCount, false)
 }
 
-// Re-reads the path from the current head after its conditional write conflicts.
+// Re-reads the path from the current head, bypassing the cache.
 func (self *mailEvsStore) readFresh(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
 	return self.read(ctx, path, maxByteCount, true)
 }

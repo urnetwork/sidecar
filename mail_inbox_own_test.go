@@ -81,7 +81,7 @@ type testMailInboxPreferenceRacingStore struct {
 }
 
 func (self *testMailInboxPreferenceRacingStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
-	if path == MailInboxPreferencesPath && 0 < self.attempts && self.freshReads == 0 {
+	if path == MailInboxPreferencesPath && self.freshReads == 0 {
 		return self.stale.content, self.stale.version, nil
 	}
 	return self.mailTestStore.Read(ctx, path, maxByteCount)
@@ -178,6 +178,72 @@ func TestMailInboxSettingsMergeConcurrentDevices(t *testing.T) {
 		if err != nil || settings[testMailIngestRecipient] == nil || *settings[testMailIngestRecipient] != want {
 			t.Fatalf("device settings: %+v, %v", settings, err)
 		}
+	}
+}
+
+// A cached value already matching a requested reset must not make the editor skip a later committed change.
+func TestMailInboxSettingsVerifyACachedNoop(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	phoneId := world.repos.fixture.device(world.member, world.device.Bytes())
+	world.repos.rebuild()
+	world.enable()
+	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bo"}); err != nil {
+		t.Fatal(err)
+	}
+	name, notify, silent := "Receipts", true, false
+	if err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, DisplayName: &name}); err != nil {
+		t.Fatal(err)
+	}
+	mailbox := &testMailInboxPreferenceRacingStore{
+		mailTestStore: world.ingest.store, writing: make(chan struct{}), proceed: make(chan struct{}),
+		stale: world.ingest.store.file(MailInboxPreferencesPath),
+	}
+	close(mailbox.proceed)
+	phone := newTestMailInboxPreferenceDevice(t, world, phoneId, mailbox)
+	if err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, Notify: &silent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := phone.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, Notify: &notify}); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := world.client.InboxSettings(ctx)
+	want := MailInboxPreference{DisplayName: name, InAllInboxes: true, Notify: true}
+	if err != nil || settings[testMailIngestRecipient] == nil || *settings[testMailIngestRecipient] != want ||
+		mailbox.freshReads != 1 || mailbox.attempts != 1 {
+		t.Fatalf("a confirmed reset: settings %+v, fresh reads %d, writes %d, %v", settings, mailbox.freshReads, mailbox.attempts, err)
+	}
+}
+
+// A group member's settings go to their personal mailbox and do not change the group's address book entry.
+func TestMailInboxSettingsKeepGroupPreferencesInTheMemberMailbox(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	world.enable()
+	repo, err := world.client.CreateGroup(ctx, &MailCreateGroupArgs{LocalPart: "team", Confirmed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupId := repo.RepoId()
+	world.configAuthority.own(groupId, world.device)
+	groupStore := newMailIngestTestWorld(t)
+	world.groups = map[Id]*mailIngestTestWorld{groupId: groupStore}
+	if err := world.client.AddGroupMember(ctx, "team", world.member); err != nil {
+		t.Fatal(err)
+	}
+	address, name := "team@acme.root.example", "My team"
+	configPath := testMailConfigAddressPath(t, address)
+	configVersions := world.configRepo.versionCount(configPath)
+	if err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: address, DisplayName: &name}); err != nil {
+		t.Fatal(err)
+	}
+	preferences, err := world.client.InboxSettings(ctx)
+	if err != nil || preferences[address] == nil || preferences[address].DisplayName != name {
+		t.Fatalf("group preferences: %+v, %v", preferences, err)
+	}
+	if world.ingest.store.file(MailInboxPreferencesPath) == nil || groupStore.store.file(MailInboxPreferencesPath) != nil ||
+		world.configRepo.versionCount(configPath) != configVersions {
+		t.Fatal("group preferences missed the private mailbox or changed a shared record")
 	}
 }
 
