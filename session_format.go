@@ -362,7 +362,7 @@ func SessionPartAssemble(part *protocol.SessionPart, pieces []*protocol.SessionB
 	return assembled, nil
 }
 
-// SessionPartMarker describes a part whose content was omitted or pruned.
+// The display text for an omitted or pruned part.
 func SessionPartMarker(part *protocol.SessionPart) string {
 	digest := hex.EncodeToString(part.GetSha256())
 	if len(digest) > 8 {
@@ -390,6 +390,7 @@ func SessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes ma
 	return sessionItemRestore(item, parts, partBytes, sessionPartRestoreHeld)
 }
 
+// What a reader places at a part's reference during restoration.
 type sessionPartRestoreForm int
 
 const (
