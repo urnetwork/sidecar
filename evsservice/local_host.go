@@ -3,6 +3,7 @@ package evsservice
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"math"
 	"sync"
@@ -87,11 +88,14 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 	if err := settings.Engine.Validate(); err != nil {
 		return nil, err
 	}
-	clock := host.ClockOrReal()
-	receipts := &ReceiptKeys{
-		settings: settings.Receipts,
-		local:    &localReceiptKeys{months: settings.ReceiptRotationMonths, overlap: settings.Receipts.KeyRetainAfterRotation},
+	if deps.Revocations == nil || deps.ShredGroup == nil || settings.Engine.InstanceFormat == sidecar.EvsRepoFormat2 && deps.DropVerifier == nil {
+		return nil, errors.New("local evs needs state revocations, group shredding, and a verifier for format 2 drops")
 	}
+	localHost := *host
+	localHost.Quota = localUsageQuota{Quota: host.Quota}
+	host = &localHost
+	clock := host.ClockOrReal()
+	receipts := newLocalReceiptKeys(settings)
 	if _, ok := receipts.issuing(clock.Now()); !ok {
 		return nil, errors.New("local evs could not create a receipt key")
 	}
@@ -115,9 +119,7 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 	if err != nil {
 		return fail(err)
 	}
-	usageHost := *host
-	usageHost.Quota = localUsageQuota{Quota: host.Quota}
-	self.usage, err = NewUsageBatcher(ctx, &usageHost, settings.Usage)
+	self.usage, err = NewUsageBatcher(ctx, host, settings.Usage)
 	if err != nil {
 		return fail(err)
 	}
@@ -204,19 +206,28 @@ type localReceiptKeys struct {
 	previousUntil time.Time
 }
 
+// Starts a process-local keyring with the holder's rotation policy.
+func newLocalReceiptKeys(settings *LocalEvsHostSettings) *ReceiptKeys {
+	return &ReceiptKeys{
+		settings: settings.Receipts,
+		local:    &localReceiptKeys{months: settings.ReceiptRotationMonths, overlap: settings.Receipts.KeyRetainAfterRotation},
+	}
+}
+
 // Returns the current and previous keys at now, rotating them when the next calendar month arrives.
 func (self *localReceiptKeys) at(now time.Time) (current *ReceiptKey, previous *ReceiptKey) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.current == nil || !now.Before(self.rotateAt) {
-		key := make([]byte, receiptKeyByteCount)
-		if _, err := rand.Read(key); err != nil {
+		material := make([]byte, receiptKeyIdByteCount+receiptKeyByteCount)
+		if _, err := rand.Read(material); err != nil {
 			return nil, nil
 		}
+		key := material[receiptKeyIdByteCount:]
 		testHookSecret("evs_receipt_key", key)
-		keyId := uint32(1)
-		if self.current != nil {
-			keyId = self.current.KeyId + 1
+		keyId := binary.BigEndian.Uint32(material[:receiptKeyIdByteCount])
+		for keyId == 0 || self.current != nil && keyId == self.current.KeyId {
+			keyId += 1
 		}
 		self.previous = self.current
 		self.previousUntil = self.rotateAt.Add(self.overlap)

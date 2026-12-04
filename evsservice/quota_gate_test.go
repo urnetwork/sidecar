@@ -111,6 +111,7 @@ func TestQuotaGateOverLimitEveryCheck(t *testing.T) {
 	}
 	defer gate.Close()
 	networkId := connect.Id(testId("network"))
+	gate.refresh(fixture.ctx)
 	push := &QuotaPush{NetworkId: networkId, NewSegmentCount: 1}
 	if refusal := gate.CheckPush(push); refusal != nil {
 		t.Fatalf("refused below the cap: %+v", refusal)
@@ -123,8 +124,24 @@ func TestQuotaGateOverLimitEveryCheck(t *testing.T) {
 		}
 	}
 	fixture.host.Quota.SetStorageRefusal(networkId, nil)
+	if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+		Op: sidecartest.FaultOpHost, KeyPrefix: "quota.OverLimit", Result: sidecartest.FailBeforeApply,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if refusal := gate.CheckUpload(networkId, false); refusal == nil || *refusal != *want {
+		t.Fatalf("a failed read discarded the last refusal: %+v", refusal)
+	}
 	if refusal := gate.CheckPush(push); refusal != nil {
 		t.Fatalf("refused after lifting the cap: %+v", refusal)
+	}
+	fixture.host.Quota.SetSpentRefusal(networkId, &sidecar.QuotaRefusal{LimitKey: "transfer"})
+	if _, refusal := gate.CheckRead(networkId, connect.Id(testId("another network"))); refusal == nil || refusal.LimitKey != "transfer" {
+		t.Fatalf("a spent network's cross-network read got %+v", refusal)
+	}
+	fixture.host.Quota.SetSpentRefusal(networkId, nil)
+	if gate.Spent(networkId) {
+		t.Fatal("the network stayed spent after its balance changed")
 	}
 }
 

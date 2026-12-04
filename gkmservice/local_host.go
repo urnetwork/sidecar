@@ -26,8 +26,8 @@ var _ sidecar.HttpEngine = (*LocalGkm)(nil)
 
 // Starts gkm on the cache and write order it shares with evs, and schedules its retention sweep.
 func NewLocalGkm(ctx context.Context, host *sidecar.ServiceHost, settings *GkmServiceSettings, deps LocalGkmDeps) (*LocalGkm, error) {
-	if host == nil || host.Tasks == nil || host.Redis == nil || deps.Gate == nil || deps.NetworkId == (sidecar.Id{}) {
-		return nil, errors.New("local gkm needs tasks, soft state, a verified gate cache, and one network")
+	if host == nil || host.Tasks == nil || host.Redis == nil || deps.Gate == nil || deps.Revocations == nil || deps.NetworkId == (sidecar.Id{}) {
+		return nil, errors.New("local gkm needs tasks, soft state, a verified gate cache, state revocations, and one network")
 	}
 	engine, err := NewGkmEngine(ctx, host, settings, &GkmEngineDeps{
 		AuthState: NewAclGkmAuthState(deps.Gate, deps.Revocations, host.ClockOrReal()),

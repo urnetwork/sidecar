@@ -12,6 +12,7 @@ import (
 const (
 	localEvsLeaseSweepTaskName = "evs.lease_sweep"
 	localDropRepoArgs          = "repo"
+	localEpochRecoveryTaskName = EvsEpochCopyTaskName + ".recover"
 )
 
 // Intervals for maintenance chains that the holder starts itself.
@@ -21,16 +22,19 @@ type LocalEvsJobSettings struct {
 	DropScanInterval   time.Duration
 	DropHintCount      int
 	DropHintRetry      time.Duration
+	// The number of durable heads one startup copy recovery job checks.
+	EpochRecoveryPageCount int
 }
 
 // Uses the same daily maintenance intervals as the hosted chains.
 func DefaultLocalEvsJobSettings() *LocalEvsJobSettings {
 	return &LocalEvsJobSettings{
-		LeaseSweepInterval: 24 * time.Hour,
-		ReconcileInterval:  24 * time.Hour,
-		DropScanInterval:   24 * time.Hour,
-		DropHintCount:      10000,
-		DropHintRetry:      10 * time.Second,
+		LeaseSweepInterval:     24 * time.Hour,
+		ReconcileInterval:      24 * time.Hour,
+		DropScanInterval:       24 * time.Hour,
+		DropHintCount:          10000,
+		DropHintRetry:          10 * time.Second,
+		EpochRecoveryPageCount: 128,
 	}
 }
 
@@ -42,8 +46,8 @@ type localEvsJob struct {
 
 // Starts the same job chains a hosted taskworker runs, within this store's task queue.
 func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsJobSettings, deps LocalEvsDeps, authState *AclEvsAuthState) error {
-	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 {
-		return errors.New("local evs needs positive maintenance intervals and a drop hint queue")
+	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.EpochRecoveryPageCount <= 0 {
+		return errors.New("local evs needs positive maintenance intervals, a drop hint queue, and an epoch recovery page size")
 	}
 	clock := host.ClockOrReal()
 	now := clock.Now()
@@ -88,6 +92,9 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		{name: EvsEpochCopyTaskName, run: func(ctx context.Context, args []byte) error {
 			_, err := RunPathEpochCopy(ctx, host, copyEpoch, args)
 			return err
+		}},
+		{name: localEpochRecoveryTaskName, first: localEpochRecoveryRequest("", now), run: func(ctx context.Context, args []byte) error {
+			return self.recoverEpochCopies(ctx, host, string(args), settings.EpochRecoveryPageCount)
 		}},
 		{name: EvsShredTaskName, run: func(ctx context.Context, args []byte) error {
 			_, err := RunShred(ctx, host, shred, args)
@@ -154,6 +161,52 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 
 func localEvsJobStart(name string, runAt time.Time) *sidecar.TaskRequest {
 	return &sidecar.TaskRequest{Name: name, OnceKey: name, RunAt: runAt}
+}
+
+func localEpochRecoveryRequest(after string, runAt time.Time) *sidecar.TaskRequest {
+	return &sidecar.TaskRequest{Name: localEpochRecoveryTaskName, OnceKey: localEpochRecoveryTaskName, Args: []byte(after), RunAt: runAt}
+}
+
+// Re-derives path-epoch copies after the holder loses its task queue. Sources remain in durable heads until drained.
+func (self *LocalEvs) recoverEpochCopies(ctx context.Context, host *sidecar.ServiceHost, after string, pageCount int) error {
+	cluster, err := host.Blobs.FirstCluster()
+	if err != nil {
+		return err
+	}
+	objects, more, err := cluster.List(ctx, headKeyPrefix, after, pageCount)
+	if err != nil {
+		return err
+	}
+	now := self.clock.Now()
+	for _, object := range objects {
+		repoText, refText, ok := strings.Cut(strings.TrimPrefix(object.Key, headKeyPrefix), "/")
+		if !ok {
+			continue
+		}
+		repoId, err := parseEvsHexId(repoText)
+		if err != nil {
+			continue
+		}
+		refId, err := parseEvsHexId(refText)
+		if err != nil {
+			continue
+		}
+		head, err := self.heads.ReadCluster(ctx, cluster, repoId, refId)
+		if err != nil {
+			return err
+		}
+		if len(head.Head.GetPathEpoch().GetSources()) == 0 {
+			continue
+		}
+		request := EvsEpochCopyTaskRequest(repoId, refId, EvsHeadCurrentEpoch(head.Head), now)
+		if err := host.Tasks.Schedule(ctx, request); err != nil {
+			return err
+		}
+	}
+	if more && len(objects) != 0 {
+		return host.Tasks.Schedule(ctx, localEpochRecoveryRequest(objects[len(objects)-1].Key, now))
+	}
+	return nil
 }
 
 // Local bytes are read from the store itself. The nightly close consumes its sums without a billing write.

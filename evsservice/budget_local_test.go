@@ -56,9 +56,36 @@ func TestLocalWriteOrderWaitsForEveryForegroundWrite(t *testing.T) {
 		if len(done) != 0 || rechecked {
 			t.Fatal("deferred work ran while foreground writes were active")
 		}
+		pageOut := &sidecar.WriteP2Work{Rank: sidecar.WriteP2RankPageOutFold}
+		if grant, ok, err := order.TryAcquireP2(p1b.Context(), clusterId, pageOut); grant != nil || ok || err != nil {
+			t.Fatalf("page-out while another foreground grant is open returned %v, %t, %v", grant, ok, err)
+		}
 		p1a.Close()
 		p1a.Close()
 		synctest.Wait()
+		if grant, ok, err := order.TryAcquireP2(p1a.Context(), clusterId, pageOut); grant != nil || ok || err != nil {
+			t.Fatalf("page-out from a closed grant returned %v, %t, %v", grant, ok, err)
+		}
+		other, err := NewLocalWriteOrder(clock, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foreign, err := other.AdmitP1(ctx, clusterId, networkId, sidecar.WriteCost{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer foreign.Close()
+		if grant, ok, err := order.TryAcquireP2(foreign.Context(), clusterId, pageOut); grant != nil || ok || err != nil {
+			t.Fatalf("page-out from another holder's grant returned %v, %t, %v", grant, ok, err)
+		}
+		pageGrant, ok, err := order.TryAcquireP2(p1b.Context(), clusterId, pageOut)
+		if err != nil || !ok || pageGrant == nil {
+			t.Fatalf("page-out required by the active push returned %v, %t, %v", pageGrant, ok, err)
+		}
+		pageGrant.Close()
+		if grant, ok, err := order.TryAcquireP2(p1b.Context(), clusterId, work); grant != nil || ok || err != nil {
+			t.Fatalf("unrelated work from an active grant returned %v, %t, %v", grant, ok, err)
+		}
 		if grant, ok, err := order.TryAcquireP2(ctx, clusterId, work); grant != nil || ok || err != nil {
 			t.Fatalf("deferred write with a foreground grant still open returned %v, %t, %v", grant, ok, err)
 		}

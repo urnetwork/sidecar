@@ -95,6 +95,8 @@ type QuotaGate struct {
 	quota    sidecar.Quota
 	// spent networks' reads, paced here (quota_read_gate.go)
 	reads *quotaReadGate
+	// Serializes reads and publication when the quota source runs in process.
+	liveReadLock sync.Mutex
 
 	stateLock sync.Mutex
 	overLimit *sidecar.QuotaOverLimit
@@ -108,7 +110,9 @@ func NewQuotaGate(ctx context.Context, host *sidecar.ServiceHost, settings *Quot
 	if err != nil {
 		return nil, err
 	}
-	go self.run()
+	if !self.settings.OverLimitEveryCheck {
+		go self.run()
+	}
 	return self, nil
 }
 
@@ -151,6 +155,10 @@ func (self *QuotaGate) run() {
 
 // One read, then the spent readers' rates. A failed read keeps the last list and every rate.
 func (self *QuotaGate) refresh(ctx context.Context) {
+	if self.settings.OverLimitEveryCheck {
+		self.liveReadLock.Lock()
+		defer self.liveReadLock.Unlock()
+	}
 	readCtx := ctx
 	if 0 < self.settings.OverLimitTimeout {
 		var cancel context.CancelFunc
@@ -168,21 +176,24 @@ func (self *QuotaGate) refresh(ctx context.Context) {
 		self.overLimit = overLimit
 		self.readTime = readTime
 	}()
-	// the limits of the spent networks reading here, under the same bound and off every read's path
+	// Update the limits of the spent networks reading here under the same bound.
 	self.reads.refresh(readCtx, overLimit)
 }
 
 // The refusal the list holds for the network, its storage limit's first, nil while it is under the limit and
 // not spent.
 func (self *QuotaGate) refusal(networkId connect.Id) *sidecar.QuotaRefusal {
+	return quotaRefusalForNetwork(self.overLimitSnapshot(), networkId)
+}
+
+// Returns the latest successful quota snapshot, refreshing it inline for a local store.
+func (self *QuotaGate) overLimitSnapshot() *sidecar.QuotaOverLimit {
 	if self.settings.OverLimitEveryCheck {
-		if overLimit, err := self.quota.OverLimit(self.ctx); err == nil && overLimit != nil {
-			return quotaRefusalForNetwork(overLimit, networkId)
-		}
+		self.refresh(self.ctx)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return quotaRefusalForNetwork(self.overLimit, networkId)
+	return self.overLimit
 }
 
 // Copies the refusal so the caller cannot modify the quota snapshot.
@@ -206,7 +217,7 @@ func (self *QuotaGate) Over(networkId connect.Id) bool {
 	return self.refusal(networkId) != nil
 }
 
-// A segment upload to a repo of the network: nil admits it. A re-seed upload passes at the limit. No I/O.
+// A segment upload to a repo of the network: nil admits it. A re-seed upload passes at the limit.
 func (self *QuotaGate) CheckUpload(networkId connect.Id, reseed bool) *sidecar.QuotaRefusal {
 	if reseed {
 		return nil
@@ -214,7 +225,7 @@ func (self *QuotaGate) CheckUpload(networkId connect.Id, reseed bool) *sidecar.Q
 	return self.refusal(networkId)
 }
 
-// Step 5c's check: nil accepts the push. See the file header. No I/O.
+// Step 5c's check: nil accepts the push. See the file header.
 func (self *QuotaGate) CheckPush(push *QuotaPush) *sidecar.QuotaRefusal {
 	refusal := self.refusal(push.NetworkId)
 	if refusal == nil || !QuotaRefusesAtLimit(push) {

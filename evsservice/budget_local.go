@@ -3,7 +3,7 @@ package evsservice
 import (
 	"context"
 	"errors"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -24,7 +24,7 @@ func DefaultLocalWriteOrderSettings() *LocalWriteOrderSettings {
 	}
 }
 
-// Orders writes on one holder. P0 and P1 enter immediately. P2 runs once foreground writes have drained.
+// Orders writes on one holder. P0 and P1 enter immediately. Background writes wait for foreground writes to drain.
 type LocalWriteOrder struct {
 	clock    sidecar.Clock
 	settings LocalWriteOrderSettings
@@ -63,13 +63,10 @@ func (self *LocalWriteOrder) AdmitP1(ctx context.Context, clusterId string, netw
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	grant := &localWriteGrant{order: self}
+	grant.ctx = context.WithValue(sidecar.WithWriteClass(ctx, sidecar.WriteClassP1), localForegroundGrantKey{}, grant)
 	self.p1Count.Update(func(count int) int { return count + 1 })
-	return &localWriteGrant{
-		ctx: sidecar.WithWriteClass(ctx, sidecar.WriteClassP1),
-		release: func() {
-			self.p1Count.Update(func(count int) int { return count - 1 })
-		},
-	}, nil
+	return grant, nil
 }
 
 // Waits for foreground writes before taking a deferred write.
@@ -93,7 +90,7 @@ func (self *LocalWriteOrder) AcquireP2(ctx context.Context, clusterId string, wo
 			return nil, context.DeadlineExceeded
 		}
 		count, changed := self.p1Count.Get()
-		if count == 0 {
+		if self.canIssueP2(ctx, work, count) {
 			return issueLocalP2(ctx, work)
 		}
 		select {
@@ -111,11 +108,25 @@ func (self *LocalWriteOrder) TryAcquireP2(ctx context.Context, clusterId string,
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	if self.p1Count.Value() != 0 {
+	if !self.canIssueP2(ctx, work, self.p1Count.Value()) {
 		return nil, false, nil
 	}
 	grant, err := issueLocalP2(ctx, work)
 	return grant, err == nil, err
+}
+
+type localForegroundGrantKey struct{}
+
+// A push uses P2 for the page-out or fold its own commit requires. Count every other foreground write against it.
+func (self *LocalWriteOrder) canIssueP2(ctx context.Context, work *sidecar.WriteP2Work, count int) bool {
+	if count == 0 {
+		return true
+	}
+	if count != 1 || work.Rank != sidecar.WriteP2RankPageOutFold {
+		return false
+	}
+	grant, _ := ctx.Value(localForegroundGrantKey{}).(*localWriteGrant)
+	return grant != nil && grant.order == self && !grant.closed.Load()
 }
 
 // Checks the deferred work at admission and gives it its write class.
@@ -142,9 +153,9 @@ func (self *LocalWriteOrder) CopyOpsPerSecond(clusterId string) int {
 
 // A local write's permission and, for P1, its place in flight.
 type localWriteGrant struct {
-	ctx       context.Context
-	release   func()
-	closeOnce sync.Once
+	ctx    context.Context
+	order  *LocalWriteOrder
+	closed atomic.Bool
 }
 
 func (self *localWriteGrant) Context() context.Context {
@@ -152,7 +163,7 @@ func (self *localWriteGrant) Context() context.Context {
 }
 
 func (self *localWriteGrant) Close() {
-	if self.release != nil {
-		self.closeOnce.Do(self.release)
+	if self.order != nil && self.closed.CompareAndSwap(false, true) {
+		self.order.p1Count.Update(func(count int) int { return count - 1 })
 	}
 }
