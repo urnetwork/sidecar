@@ -276,7 +276,7 @@ func TestStorageBackendRefusesSettingsItCannotRunBy(t *testing.T) {
 			settings.Format.KeyMaxByteCount = math.MaxInt
 			settings.IntentSlotByteCount = -1
 		},
-		"slot overflow": func(settings *sidecar.StorageBackendSettings) { settings.IntentSlotByteCount = math.MaxInt },
+		"slot negative": func(settings *sidecar.StorageBackendSettings) { settings.IntentSlotByteCount = -1 },
 		"metadata overflow": func(settings *sidecar.StorageBackendSettings) {
 			settings.Format.MetadataMaxByteCount = 65536
 		},

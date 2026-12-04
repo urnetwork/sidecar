@@ -59,11 +59,24 @@ func TestStorageBackendFullDiskDeleteSurvivesRestartAndPowerLoss(t *testing.T) {
 }
 
 func TestStorageBackendRecoversIntentsAfterSlotSizeChanges(t *testing.T) {
+	slotByteCount := sidecar.DefaultStorageBackendSettings().IntentSlotByteCount
+	testStorageBackendIntentRestart(t, slotByteCount, 2*slotByteCount)
+}
+
+func TestStorageBackendRecoversPaddedIntentSlots(t *testing.T) {
+	const slotByteCount = 128 * 1024
+	testStorageBackendIntentRestart(t, slotByteCount, slotByteCount)
+}
+
+func testStorageBackendIntentRestart(t *testing.T, beforeSlotByteCount int, afterSlotByteCount int) {
+	t.Helper()
 	disk := sidecartest.NewFakeFs(nil, nil)
 	process := disk.Process(t.Context())
 	defer process.Kill()
 	hooks := &storageTestHooks{}
-	cluster := storageTestCluster(t, openTestStorage(t, &storageTestHookFs{StorageFs: process, hooks: hooks}, nil))
+	settings := sidecar.DefaultStorageBackendSettings()
+	settings.IntentSlotByteCount = beforeSlotByteCount
+	cluster := storageTestCluster(t, openTestStorage(t, &storageTestHookFs{StorageFs: process, hooks: hooks}, settings))
 	const first = "head/a/a"
 	const second = "head/b/b"
 	firstEtag := putStorageTestObject(t, cluster, first, "v1")
@@ -106,8 +119,8 @@ func TestStorageBackendRecoversIntentsAfterSlotSizeChanges(t *testing.T) {
 		t.Fatal("the process did not die with both slots occupied")
 	}
 
-	settings := sidecar.DefaultStorageBackendSettings()
-	settings.IntentSlotByteCount *= 2
+	settings = sidecar.DefaultStorageBackendSettings()
+	settings.IntentSlotByteCount = afterSlotByteCount
 	reopened, err := sidecar.OpenStorageBackend(disk, storageTestDirectory, nil, settings)
 	if err != nil {
 		t.Fatal(err)

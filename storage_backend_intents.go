@@ -107,7 +107,7 @@ func (self *storageIntents) begin(path string) (slot int, err error) {
 	if math.MaxUint16 < len(path) || self.slotByteCount-storageIntentHeaderByteCount < len(path) {
 		return 0, errors.New("storage: a path too long to note")
 	}
-	record := make([]byte, self.slotByteCount)
+	record := make([]byte, storageIntentHeaderByteCount+len(path))
 	binary.BigEndian.PutUint16(record, uint16(len(path)))
 	sum := sha256.Sum256([]byte(path))
 	copy(record[storageIntentLengthByteCount:], sum[:storageIntentCheckByteCount])
@@ -118,7 +118,12 @@ func (self *storageIntents) begin(path string) (slot int, err error) {
 		return 0, err
 	}
 	slot = self.takeSlot()
-	if _, err := file.WriteAt(record, int64(slot)*int64(self.slotByteCount)); err != nil {
+	stride := int64(self.slotByteCount)
+	if (math.MaxInt64-int64(len(record)))/stride < int64(slot) {
+		self.end(slot)
+		return 0, errors.New("storage: a journal offset too large to write")
+	}
+	if _, err := file.WriteAt(record, int64(slot)*stride); err != nil {
 		self.end(slot)
 		return 0, err
 	}
@@ -178,9 +183,10 @@ func (self *storageIntents) recover(visit func(path string) error) error {
 		return err
 	}
 	defer file.Close()
-	record := make([]byte, self.slotByteCount)
-	for slot := 0; ; slot += 1 {
-		count, err := file.ReadAt(record, int64(slot)*int64(self.slotByteCount))
+	record := make([]byte, min(self.slotByteCount, storageIntentHeaderByteCount+math.MaxUint16))
+	stride := int64(self.slotByteCount)
+	for offset := int64(0); ; offset += stride {
+		count, err := file.ReadAt(record, offset)
 		if err != nil && err != io.EOF {
 			return err
 		}
@@ -189,7 +195,7 @@ func (self *storageIntents) recover(visit func(path string) error) error {
 				return err
 			}
 		}
-		if err == io.EOF {
+		if err == io.EOF || math.MaxInt64-stride < offset {
 			return nil
 		}
 	}
