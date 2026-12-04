@@ -277,19 +277,32 @@ func TestTlsChargeRevocationEventFallsBackAnAskBinding(t *testing.T) {
 	}
 	world.roundTrip(t, visitor, 20)
 	testNotReset(t, visitor.stream)
-	// an event for a grant bound nowhere here reads nothing
-	reads := world.host.Redis.OpCounts()["get"]
-	passes = world.service.ChargePassCountForTest().Value()
-	world.service.ChargeGrantRevoked(sidecar.NewId())
-	world.service.ChargeRevocationsResync()
-	world.awaitChargePass(t, passes)
-	if got := world.host.Redis.OpCounts()["get"]; got != reads {
-		t.Fatalf("%d mark reads for grants bound nowhere", got-reads)
-	}
 	world.closeClean(t, visitor, 1)
 	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+20) || visitorBytes != 10 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}
+
+	control := world.open(t, "shop", "192.0.2.10")
+	controlClaims := world.claims("shop", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	world.mustBind(t, control, controlClaims)
+	reads := world.host.Redis.OpCounts()["get"]
+	world.holdChargeMarkRead(t, controlClaims.GrantId, sidecartest.DelayInNetwork, func() {
+		world.service.ChargeGrantRevoked(sidecar.NewId())
+		world.service.ChargeGrantRevoked(controlClaims.GrantId)
+	})
+	// Sample while the control read is parked, then wait for the live pass that includes it.
+	passes = world.service.ChargeEventPassCountForTest().Value()
+	if got := world.host.Redis.DeliverDelayed(); got != 1 {
+		t.Fatalf("delivered %d delayed reads, want 1", got)
+	}
+	world.awaitChargeEventPass(t, passes)
+	if got := world.host.Redis.OpCounts()["get"] - reads; got != 1 {
+		t.Fatalf("%d mark reads for both events, want 1 for the bound grant", got)
+	}
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 1 || counts[controlClaims.GrantId] != 1 {
+		t.Fatalf("live bindings after the unmarked event: %v", counts)
+	}
+	world.closeClean(t, control, 2)
 }
 
 // Under required the same event resets the connection with RST_QUOTA.
