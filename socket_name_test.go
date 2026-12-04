@@ -118,6 +118,14 @@ func TestParseSocketNameAccepts(t *testing.T) {
 		{text: "smtp/25/@", name: "smtp/25/@", namespace: SocketNamespaceSmtp},
 		{text: "ur/smtpedge", name: "ur/smtpedge", namespace: SocketNamespacePlatform},
 		{text: "share/" + testSocketShareToken, name: "share/" + testSocketShareToken, namespace: SocketNamespaceShare},
+		// the store socket, its one name however spelled (owner decision 816)
+		{text: "evs/store", name: SocketStoreName, namespace: SocketNamespaceStore},
+		{text: "EVS/Store", name: SocketStoreName, namespace: SocketNamespaceStore},
+		{text: "evs/STORE", name: SocketStoreName, namespace: SocketNamespaceStore},
+		// evs is a whole first segment: a longer word, or evs deeper in, is an application name
+		{text: "evstore/x", name: "evstore/x", namespace: SocketNamespaceApplication},
+		{text: "evs.x/store", name: "evs.x/store", namespace: SocketNamespaceApplication},
+		{text: "db/evs/store", name: "db/evs/store", namespace: SocketNamespaceApplication},
 		// reserved, with no owner, parse as that
 		{text: "c/invite", name: "c/invite", namespace: SocketNamespaceReserved},
 		{text: "c", name: "c", namespace: SocketNamespaceReserved},
@@ -166,9 +174,12 @@ func TestParseSocketNameRefuses(t *testing.T) {
 		// U+212A folds to "k" in Unicode and must not here, nor U+0130 to "i"
 		"\xe2\x84\xaa/x", "ab/\xe2\x84\xaa", "\xc4\xb0x/y",
 		// the owners' forms are exact: too short
-		"tls", "tls/443", "smtp", "smtp/25", "ur", "share",
+		"tls", "tls/443", "smtp", "smtp/25", "ur", "share", "evs",
 		// deeper names are refused, not read as a shallower one
-		"tls/443/blog/x", "smtp/25/mx/x", "ur/smtpedge/x", "share/" + testSocketShareToken + "/x",
+		"tls/443/blog/x", "smtp/25/mx/x", "ur/smtpedge/x", "share/" + testSocketShareToken + "/x", "evs/store/x",
+		"evs/store/@",
+		// evs/ holds evs/store alone (owner decision 816): no other name, and none blinded under it
+		"evs/x", "evs/stores", "evs/stor", "evs/store.x", "evs/store-x", "evs/@", "evs/_store", "evs/db/store",
 		// ports, with no leading zeros, nor anything else that reads the same
 		"tls/80/blog", "tls/444/blog", "tls/25/blog", "tls/0443/blog", "tls/00443/blog", "tls/443x/blog", "tls/+443/blog", "tls/4.43/blog",
 		"tls/@/blog", "smtp/587/mx", "smtp/465/mx", "smtp/443/mx", "smtp/025/mx", "smtp/25x/mx",
@@ -485,9 +496,32 @@ func TestSealsOfOneNameDiffer(t *testing.T) {
 	}
 }
 
+// The store socket's namespace (owner decision 816; D-SOCK-17): a first segment evs is it whatever follows, so no
+// application name hides under evs/; its one name reaches the service in the clear, never as a token path or a seal;
+// no policy glob reaches it, a policy naming none (§9.4); and an address carries it like any edge name.
+func TestParseSocketNameKeepsTheStoreNamespaceApart(t *testing.T) {
+	for _, segment := range []string{"evs", "EVS", "Evs"} {
+		if namespace := socketFirstSegmentNamespace(foldSocketText(segment)); namespace != SocketNamespaceStore {
+			t.Errorf("%q reads as %d", segment, namespace)
+		}
+	}
+	if SocketNamespaceStore.blinded() {
+		t.Error("the store namespace is blinded")
+	}
+	for _, name := range []string{SocketStoreName, "evs/x", "evs/*", "evs"} {
+		if !aclSocketMustBeNamed(name) {
+			t.Errorf("a glob reaches %q", name)
+		}
+	}
+	networkLabel, name, err := parseSocketAddressText("acme:EVS/Store")
+	if err != nil || networkLabel != "acme" || name != SocketStoreName {
+		t.Errorf("the address read as %q %q %v", networkLabel, name, err)
+	}
+}
+
 func TestEdgeAndReservedNamesHaveNoTokenPath(t *testing.T) {
 	keys := testSocketKeys(t, testSocketNetworkId, testSocketKey)
-	for _, name := range []string{"tls/443/blog", "smtp/25/mx", "ur/smtpedge", "TLS/443/blog", "sys/x", "c/x", "x", "@", "_x"} {
+	for _, name := range []string{"tls/443/blog", "smtp/25/mx", "ur/smtpedge", "TLS/443/blog", "evs/store", "EVS/store", "sys/x", "c/x", "x", "@", "_x"} {
 		if nameToken, err := keys.TokenPath(name); err == nil {
 			t.Errorf("%q: token path %x", name, nameToken)
 		}
@@ -495,7 +529,7 @@ func TestEdgeAndReservedNamesHaveNoTokenPath(t *testing.T) {
 			t.Errorf("%q: seal %x", name, sealed)
 		}
 	}
-	for _, prefix := range []string{"tls", "smtp", "ur", "tls/443", "SMTP/25", "sys", "c", "x", "@", "_x"} {
+	for _, prefix := range []string{"tls", "smtp", "ur", "tls/443", "SMTP/25", "evs", "evs/store", "sys", "c", "x", "@", "_x"} {
 		if nameToken, err := keys.TokenPrefix(prefix); err == nil {
 			t.Errorf("%q: prefix %x", prefix, nameToken)
 		}

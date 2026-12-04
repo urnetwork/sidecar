@@ -2,8 +2,9 @@
 
 // §9's protobuf wire: the hint that revokes or drains a listener (§9.5), the claim a listener signs and a
 // dialer checks (§9.5), and the ticket a Find signs and a dialer presents (§9.6). Numbers are §9's as
-// written, and the claim's follow §9.5's tuple, which gives none. Registrations and Find are JSON on §9's
-// routes, so they are not here.
+// written, and the claim's follow §9.5's tuple, which gives none, store_genesis as the storage plan numbers it
+// (storage-plan-wire-numbers). Registrations, Find and the listeners list are JSON on §9's routes, so they are
+// not here.
 //
 // No oneof: SocketHint rides PushHint.hint and SignedSocketTicket StreamOpen.ticket (§6.11).
 
@@ -137,11 +138,12 @@ type SocketRegistrationClaim struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// identity key, purpose socket-registration; Find returns it with tickets
 	NetworkId     []byte `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
-	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                            // tls/, smtp/ and ur/ names only
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                            // tls/, smtp/ and ur/ names, and evs/store
 	NameToken     []byte `protobuf:"bytes,3,opt,name=name_token,json=nameToken,proto3" json:"name_token,omitempty"` // other names: the token path (9.4)
 	ListenId      []byte `protobuf:"bytes,4,opt,name=listen_id,json=listenId,proto3" json:"listen_id,omitempty"`    // 16 B
 	Protocol      string `protobuf:"bytes,5,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	AppMode       string `protobuf:"bytes,6,opt,name=app_mode,json=appMode,proto3" json:"app_mode,omitempty"`
+	StoreGenesis  []byte `protobuf:"bytes,7,opt,name=store_genesis,json=storeGenesis,proto3" json:"store_genesis,omitempty"` // evs/store: SHA-256 of its store's Signed Genesis, 32 B, beside its mark in app_mode
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -218,23 +220,31 @@ func (x *SocketRegistrationClaim) GetAppMode() string {
 	return ""
 }
 
+func (x *SocketRegistrationClaim) GetStoreGenesis() []byte {
+	if x != nil {
+		return x.StoreGenesis
+	}
+	return nil
+}
+
 type SocketTicket struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	TicketId              []byte                 `protobuf:"bytes,1,opt,name=ticket_id,json=ticketId,proto3" json:"ticket_id,omitempty"` // 16 random bytes, single use
-	NetworkId             []byte                 `protobuf:"bytes,2,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
-	Name                  string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"` // tls/, smtp/ and ur/ names only
-	ListenerClientId      []byte                 `protobuf:"bytes,4,opt,name=listener_client_id,json=listenerClientId,proto3" json:"listener_client_id,omitempty"`
-	ListenId              []byte                 `protobuf:"bytes,5,opt,name=listen_id,json=listenId,proto3" json:"listen_id,omitempty"`                     // 16 B
-	DialerClientId        []byte                 `protobuf:"bytes,6,opt,name=dialer_client_id,json=dialerClientId,proto3" json:"dialer_client_id,omitempty"` // edges: one of the caller's K clients
-	DialerNetworkId       []byte                 `protobuf:"bytes,7,opt,name=dialer_network_id,json=dialerNetworkId,proto3" json:"dialer_network_id,omitempty"`
-	IssueTimeMillis       uint64                 `protobuf:"varint,8,opt,name=issue_time_millis,json=issueTimeMillis,proto3" json:"issue_time_millis,omitempty"`
-	ExpireTimeMillis      uint64                 `protobuf:"varint,9,opt,name=expire_time_millis,json=expireTimeMillis,proto3" json:"expire_time_millis,omitempty"` // issue + 30 s
-	PolicyVersion         uint64                 `protobuf:"varint,10,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`           // §7.9 log position n that allowed it, at or after any GrantActivate
-	GrantId               []byte                 `protobuf:"bytes,11,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`                              // projection or requested grant: receipts, revocation
-	Backup                bool                   `protobuf:"varint,12,opt,name=backup,proto3" json:"backup,omitempty"`
-	GrantExpireTimeMillis uint64                 `protobuf:"varint,13,opt,name=grant_expire_time_millis,json=grantExpireTimeMillis,proto3" json:"grant_expire_time_millis,omitempty"` // streams end here; 0: none; ur/: issue + 60 min
-	NameToken             []byte                 `protobuf:"bytes,14,opt,name=name_token,json=nameToken,proto3" json:"name_token,omitempty"`                                          // other names: the token path (9.4)
-	DialerSidecarId       []byte                 `protobuf:"bytes,16,opt,name=dialer_sidecar_id,json=dialerSidecarId,proto3" json:"dialer_sidecar_id,omitempty"`                      // 16 B, ur/ tickets alone: the dialer's sidecar, its listener's subject (QD-989)
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	TicketId         []byte                 `protobuf:"bytes,1,opt,name=ticket_id,json=ticketId,proto3" json:"ticket_id,omitempty"` // 16 random bytes, single use
+	NetworkId        []byte                 `protobuf:"bytes,2,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
+	Name             string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"` // tls/, smtp/ and ur/ names, and evs/store
+	ListenerClientId []byte                 `protobuf:"bytes,4,opt,name=listener_client_id,json=listenerClientId,proto3" json:"listener_client_id,omitempty"`
+	ListenId         []byte                 `protobuf:"bytes,5,opt,name=listen_id,json=listenId,proto3" json:"listen_id,omitempty"`                     // 16 B
+	DialerClientId   []byte                 `protobuf:"bytes,6,opt,name=dialer_client_id,json=dialerClientId,proto3" json:"dialer_client_id,omitempty"` // edges: one of the caller's K clients
+	DialerNetworkId  []byte                 `protobuf:"bytes,7,opt,name=dialer_network_id,json=dialerNetworkId,proto3" json:"dialer_network_id,omitempty"`
+	IssueTimeMillis  uint64                 `protobuf:"varint,8,opt,name=issue_time_millis,json=issueTimeMillis,proto3" json:"issue_time_millis,omitempty"`
+	ExpireTimeMillis uint64                 `protobuf:"varint,9,opt,name=expire_time_millis,json=expireTimeMillis,proto3" json:"expire_time_millis,omitempty"` // issue + 30 s
+	PolicyVersion    uint64                 `protobuf:"varint,10,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`           // §7.9 log position n that allowed it, at or after any GrantActivate; 0 on
+	// Community, whose log the service never holds (owner decision 816)
+	GrantId               []byte `protobuf:"bytes,11,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"` // projection or requested grant: receipts, revocation
+	Backup                bool   `protobuf:"varint,12,opt,name=backup,proto3" json:"backup,omitempty"`
+	GrantExpireTimeMillis uint64 `protobuf:"varint,13,opt,name=grant_expire_time_millis,json=grantExpireTimeMillis,proto3" json:"grant_expire_time_millis,omitempty"` // streams end here; 0: none; ur/: issue + 60 min
+	NameToken             []byte `protobuf:"bytes,14,opt,name=name_token,json=nameToken,proto3" json:"name_token,omitempty"`                                          // other names: the token path (9.4)
+	DialerSidecarId       []byte `protobuf:"bytes,16,opt,name=dialer_sidecar_id,json=dialerSidecarId,proto3" json:"dialer_sidecar_id,omitempty"`                      // 16 B, ur/ tickets alone: the dialer's sidecar, its listener's subject (QD-989)
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -442,7 +452,7 @@ const file_protocol_socket_proto_rawDesc = "" +
 	"\n" +
 	"SocketHint\x125\n" +
 	"\x04kind\x18\x01 \x01(\x0e2!.urnetwork.sidecar.SocketHintKindR\x04kind\x12\x1b\n" +
-	"\tlisten_id\x18\x02 \x01(\fR\blistenId\"\xbf\x01\n" +
+	"\tlisten_id\x18\x02 \x01(\fR\blistenId\"\xe4\x01\n" +
 	"\x17SocketRegistrationClaim\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x12\n" +
@@ -451,7 +461,8 @@ const file_protocol_socket_proto_rawDesc = "" +
 	"name_token\x18\x03 \x01(\fR\tnameToken\x12\x1b\n" +
 	"\tlisten_id\x18\x04 \x01(\fR\blistenId\x12\x1a\n" +
 	"\bprotocol\x18\x05 \x01(\tR\bprotocol\x12\x19\n" +
-	"\bapp_mode\x18\x06 \x01(\tR\aappMode\"\xbd\x04\n" +
+	"\bapp_mode\x18\x06 \x01(\tR\aappMode\x12#\n" +
+	"\rstore_genesis\x18\a \x01(\fR\fstoreGenesis\"\xbd\x04\n" +
 	"\fSocketTicket\x12\x1b\n" +
 	"\tticket_id\x18\x01 \x01(\fR\bticketId\x12\x1d\n" +
 	"\n" +

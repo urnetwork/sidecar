@@ -77,6 +77,9 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_EVS_RESEED, number: 0x1402},
 		{signedType: SignedType_SIGNED_EVS_PATH_MAP, number: 0x1403},
 		{signedType: SignedType_SIGNED_EVS_IMPORT, number: 0x1404},
+		// owner decision 816's two, as §6.11 numbers them
+		{signedType: SignedType_SIGNED_EVS_MOVED, number: 0x1405},
+		{signedType: SignedType_SIGNED_EVS_STORE_MANIFEST, number: 0x1406},
 
 		{signedType: SignedType_SIGNED_TLS_KEY_ATTESTATION, number: 0x1501},
 		{signedType: SignedType_SIGNED_TLS_EDGE_LOGIN, number: 0x1502},
