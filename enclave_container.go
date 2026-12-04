@@ -1018,6 +1018,16 @@ func (self *EnclaveContainer) Stop(ctx context.Context) error {
 	return nil
 }
 
+// SupervisorDone closes as soon as this start's supervisor exits, including an unexpected exit.
+func (self *EnclaveContainer) SupervisorDone() (<-chan struct{}, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.state != enclaveContainerRunning {
+		return nil, ErrEnclaveContainerState
+	}
+	return self.supervisorDone, nil
+}
+
 // The first process's pid as the daemon sees it, while the container runs: the daemon, root outside, reads its
 // namespaces, its network namespace's socket tables among them, for LSTN (C§26.4).
 func (self *EnclaveContainer) LeaderPid() (int, error) {

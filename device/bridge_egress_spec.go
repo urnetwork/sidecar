@@ -14,13 +14,21 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The rules the router reads: rules, or under EgressSpecOff a copy whose egress spec is auto, today's route, with no
-// exit. Off the packet path, once a publish.
+// The sender's rules, projected with the bridge's local egress restriction at each publication.
 func bridgeRouteRulesFor(rules *bridge.BridgeRules, settings *BridgeSettings) *bridge.BridgeRules {
-	if rules == nil || !settings.EgressSpecOff || rules.GetEgress() == nil {
+	if rules == nil {
+		return nil
+	}
+	var mode bridge.BridgeEgressMode
+	switch {
+	case settings.EnclaveEgressNone:
+		mode = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	case settings.EgressSpecOff && rules.GetEgress() != nil:
+		mode = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO
+	default:
 		return rules
 	}
 	routeRules := proto.Clone(rules).(*bridge.BridgeRules)
-	routeRules.Egress = &bridge.BridgeRuleEgress{Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO}
+	routeRules.Egress = &bridge.BridgeRuleEgress{Mode: mode}
 	return routeRules
 }

@@ -161,6 +161,8 @@ type urBridgeWireArgs struct {
 	SidecarSettings *sidecar.SidecarSettings
 	// The component's settings, nil its defaults; ur tun ip reads AutoAddressEnabled from it.
 	ComponentSettings *sidecar.BridgeComponentSettings
+	// The measured enclave daemon's immutable default-egress restriction.
+	EnclaveEgressNone bool
 	Log               sidecar.Logger
 }
 
@@ -198,7 +200,8 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	settings := device.DefaultBridgeSettings()
 	settings.LinkSign = self.sign
 	settings.LinkTargetKey = self.targetKey
-	if urBridgeResolverUpstream != nil {
+	settings.EnclaveEgressNone = args.EnclaveEgressNone
+	if !args.EnclaveEgressNone && urBridgeResolverUpstream != nil {
 		settings.ResolverUpstream = urBridgeResolverUpstream(self.routed)
 	}
 	self.host = newUrBridgeHost(cancelCtx, settings)
@@ -242,7 +245,9 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		return nil, err
 	}
 	// the egress's links to the compute block's exits open over this bridge (cmd_fetch_egress.go; QD-1478)
-	self.removeExitDialer = installUrFetchExitLinks(args.Sidecar, newUrFetchExitLinks(self), args.Log)
+	if !args.EnclaveEgressNone {
+		self.removeExitDialer = installUrFetchExitLinks(args.Sidecar, newUrFetchExitLinks(self), args.Log)
+	}
 	return self, nil
 }
 

@@ -29,6 +29,7 @@ var ErrEnclaveDaemonUnavailable = errors.New("enclave daemon is unavailable")
 // EnclaveDaemonSettings are the daemon's bounds for joining, observing a stop and serving its SSH key.
 type EnclaveDaemonSettings struct {
 	JoiningTimeout          time.Duration
+	ReadinessPollInterval   time.Duration
 	LivenessInterval        time.Duration
 	LivenessTimeout         time.Duration
 	StopTimeout             time.Duration
@@ -39,8 +40,9 @@ type EnclaveDaemonSettings struct {
 
 // DefaultEnclaveDaemonSettings uses the enclave's joining bound and the broker's minute liveness interval.
 func DefaultEnclaveDaemonSettings() *EnclaveDaemonSettings {
+	enclave := DefaultEnclaveSettings()
 	return &EnclaveDaemonSettings{
-		JoiningTimeout:   DefaultEnclaveSettings().JoiningTimeout,
+		JoiningTimeout: enclave.JoiningTimeout, ReadinessPollInterval: enclave.ReadinessPollInterval,
 		LivenessInterval: time.Minute, LivenessTimeout: 30 * time.Second,
 		StopTimeout: 30 * time.Second, StopRetryInterval: time.Second,
 		HostKeySocketTimeout: 5 * time.Second, HostKeySignMaxByteCount: 1024,
@@ -97,6 +99,8 @@ func (self *EnclaveHostKeySigner) Close() {
 type EnclaveDaemonService struct {
 	Done  <-chan struct{}
 	Close func()
+	// Dependencies are the underlying processes or transports whose exit withdraws readiness immediately.
+	Dependencies []<-chan struct{}
 }
 
 // EnclaveDaemonSponsorSettings contains the two read-only vault results the agents' role consumes.
@@ -134,7 +138,9 @@ type EnclaveDaemonArgs struct {
 	Quote             func(context.Context, []byte) (*protocol.EnclaveEvidenceAnswer, error)
 	AuthorizeEvidence func(Id) bool
 	Logout            func(context.Context) error
-	// Lifecycle reads only this incarnation's state. Nil is for an owner-operated launch with no broker.
+	// OwnerOperated is set only by the owner's authenticated cloud launch path, which has no broker.
+	OwnerOperated bool
+	// Lifecycle reads only this incarnation's authenticated managed state.
 	Lifecycle    func(context.Context) (protocol.EnclaveState, error)
 	Agents       *EnclaveDaemonAgents
 	StartIndexer func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error)
@@ -167,7 +173,10 @@ func NewEnclaveDaemon(args *EnclaveDaemonArgs) (*EnclaveDaemon, error) {
 	if settings == nil {
 		settings = DefaultEnclaveDaemonSettings()
 	}
-	if settings.JoiningTimeout <= 0 || settings.LivenessInterval <= 0 || settings.LivenessTimeout <= 0 ||
+	if args.OwnerOperated == (args.Lifecycle != nil) {
+		return nil, fmt.Errorf("%w: the launch needs an owner-operated or managed lifecycle", ErrEnclaveDaemonUnavailable)
+	}
+	if settings.JoiningTimeout <= 0 || settings.ReadinessPollInterval <= 0 || settings.LivenessInterval <= 0 || settings.LivenessTimeout <= 0 ||
 		settings.StopTimeout <= 0 || settings.StopRetryInterval <= 0 || settings.HostKeySocketTimeout <= 0 ||
 		settings.HostKeySignMaxByteCount <= 0 {
 		return nil, fmt.Errorf("%w: invalid daemon settings", ErrEnclaveDaemonUnavailable)
@@ -218,7 +227,8 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	}
 	evidence, err := NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
 		Bootstrap: self.args.Joined.BootstrapBytes, Formats: self.args.Formats,
-		Quote: self.args.Quote, Authorize: self.args.AuthorizeEvidence, Readiness: self.Readiness,
+		Quote: self.args.Quote, Readiness: self.Readiness,
+		Authorize: func(peerId Id) bool { return ctx.Err() == nil && self.args.AuthorizeEvidence(peerId) },
 	})
 	if err != nil {
 		return err
@@ -284,31 +294,60 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		self.indexer = indexer
 		self.lock.Unlock()
 	}
-	if !stopJoinCancellation() {
-		return joinCtx.Err()
+	joining := joinCtx.Done()
+	finishJoin := func() error {
+		if !stopJoinCancellation() {
+			return joinCtx.Err()
+		}
+		joining = nil
+		cancelJoin()
+		self.support.Event(SupportLogCodeEnclaveDaemonServing)
+		return nil
 	}
-	cancelJoin()
-	self.support.Event(SupportLogCodeEnclaveDaemonServing)
+	roleReady := func() bool {
+		status := self.Readiness()
+		if self.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			return status.MailReceiverUp && status.SearchUp
+		}
+		return status.HarnessServing && status.CardsTakenOver
+	}
+	var readinessCheck <-chan time.Time
+	if roleReady() {
+		if err := finishJoin(); err != nil {
+			return err
+		}
+	} else {
+		readinessCheck = self.clock.After(self.settings.ReadinessPollInterval)
+	}
 
-	var first, second <-chan struct{}
-	if len(services) != 0 {
-		first = services[0].Done
-	}
+	first := services[0].Done
+	var second <-chan struct{}
 	if len(services) > 1 {
 		second = services[1].Done
 	}
+	var poll <-chan time.Time
+	if self.args.Lifecycle != nil {
+		poll = self.clock.After(self.settings.LivenessInterval)
+	}
 	for {
-		var poll <-chan time.Time
-		if self.args.Lifecycle != nil {
-			poll = self.clock.After(self.settings.LivenessInterval)
-		}
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-joining:
+			return joinCtx.Err()
 		case <-first:
 			return fmt.Errorf("%w: a role service ended", ErrEnclaveDaemonUnavailable)
 		case <-second:
 			return fmt.Errorf("%w: a role service ended", ErrEnclaveDaemonUnavailable)
+		case <-readinessCheck:
+			if roleReady() {
+				if err := finishJoin(); err != nil {
+					return err
+				}
+				readinessCheck = nil
+			} else {
+				readinessCheck = self.clock.After(self.settings.ReadinessPollInterval)
+			}
 		case <-poll:
 			if self.stopping(ctx) {
 				self.clearReadiness()
@@ -316,6 +355,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 				cancelServices()
 				return self.revokeOnStop(ctx)
 			}
+			poll = self.clock.After(self.settings.LivenessInterval)
 		}
 	}
 }
@@ -374,8 +414,18 @@ func enclaveDaemonServiceRunning(service *EnclaveDaemonService) bool {
 	case <-service.Done:
 		return false
 	default:
-		return true
 	}
+	for _, dependency := range service.Dependencies {
+		if dependency == nil {
+			return false
+		}
+		select {
+		case <-dependency:
+			return false
+		default:
+		}
+	}
+	return true
 }
 
 // Readiness returns this role's live status. SSH loss also withdraws the agents' readiness.

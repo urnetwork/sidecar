@@ -87,3 +87,34 @@ func TestLinkCountMaxZeroBuildsNothingAndRejects(t *testing.T) {
 		t.Errorf("%d links were built", len(builds))
 	}
 }
+
+// TestMeasuredEnclaveBridgeKeepsDefaultEgressNone holds the opted-in bridge across rule publication.
+func TestMeasuredEnclaveBridgeKeepsDefaultEgressNone(t *testing.T) {
+	fixture := egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS)
+	fixture.Egress.RequireDefaultEgress = true
+	measured := newRouteTest(t, fixture, func(settings *device.BridgeSettings) {
+		settings.EnclaveEgressNone = true
+	})
+	check := func() {
+		t.Helper()
+		status := measured.bridge.Status()
+		if status.EgressMode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE ||
+			status.EgressExitCount != 0 || status.DefaultEgressRequired {
+			t.Fatalf("the enclave took the config's default exit: %+v", status)
+		}
+		if _, ok := measured.bridge.Route(routeTestUdp(routeTestSource, "203.0.113.9", 443)).(*device.BridgeRejectClient); !ok {
+			t.Fatal("the enclave's public packet was not rejected")
+		}
+	}
+	check()
+	measured.bridge.CheckClock()
+	check()
+	if link := measured.awaitLink(routeTestUdp(routeTestSource, "100.80.1.4", 9)); link.Target != sidecartest.BridgeFixtureClientId(4) {
+		t.Fatalf("the overlay route reached %v", link.Target)
+	}
+
+	ordinary := newRouteTest(t, fixture, nil)
+	if status := ordinary.bridge.Status(); !status.DefaultEgressRequired || status.EgressExitCount != 1 {
+		t.Fatalf("ordinary default egress changed: %+v", status)
+	}
+}

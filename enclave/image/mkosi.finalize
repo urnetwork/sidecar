@@ -20,7 +20,8 @@ for unit in getty.target getty@.service serial-getty@.service container-getty@.s
     console-getty.service debug-shell.service emergency.service rescue.service \
     ssh.service ssh.socket sshd.service sshd.socket systemd-ssh-generator.service \
     systemd-networkd.service systemd-networkd.socket systemd-resolved.service \
-    cloud-init-local.service cloud-init.service cloud-config.service cloud-final.service
+    cloud-init-local.service cloud-init.service cloud-config.service cloud-final.service \
+    systemd-firstboot.service systemd-logind.service systemd-user-sessions.service systemd-timesyncd.service
 do
     ln -sf /dev/null "$units/$unit"
 done
@@ -31,12 +32,14 @@ for installed_socket in "$root"/usr/lib/systemd/system/*.socket; do
     unit=${installed_socket##*/}
     case "$unit" in
         systemd-journald.socket|systemd-journald-dev-log.socket|systemd-journald-audit.socket|\
-        systemd-udevd-control.socket|systemd-udevd-kernel.socket) continue ;;
+        systemd-udevd-control.socket|systemd-udevd-kernel.socket|dbus.socket) continue ;;
     esac
     ln -sf /dev/null "$units/$unit"
 done
 
+role=container
 if test -f "$source/kernel.config"; then
+    role=guest
     set -- "$root"/boot/config-*-ur-enclave
     test "$#" -eq 1 && test -f "$1"
     while IFS= read -r setting; do
@@ -50,3 +53,5 @@ if test -f "$source/kernel.config"; then
     ln -sf /dev/null "$root/etc/systemd/system-generators/systemd-ssh-generator"
     ln -sf ../ur-enclave-boot.service "$units/multi-user.target.wants/ur-enclave-boot.service"
 fi
+
+sh "$source/verify-staged-image.sh" "$role" "$root"

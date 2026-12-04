@@ -25,26 +25,32 @@ case "$SOURCE_DATE_EPOCH" in
 esac
 export SOURCE_DATE_EPOCH
 
-# The release pipeline supplies this exact list of checked inputs. No packages or binaries are resolved here.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+
+# Take private copies before checking hashes, and use those bytes for every later build input.
+staged="$work/inputs"
+mkdir -m 0700 "$staged"
+cp "$input/artifacts.sha256" "$staged/artifacts.sha256"
 for artifact in ur pig rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
-    test -s "$input/$artifact"
-    if ! awk -v name="$artifact" 'length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ && substr($0, 67) == name { count++ } END { exit count != 1 }' "$input/artifacts.sha256"; then
+    cp "$input/$artifact" "$staged/$artifact"
+    test -s "$staged/$artifact"
+    if ! awk -v name="$artifact" 'length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ && substr($0, 67) == name { count++ } END { exit count != 1 }' "$staged/artifacts.sha256"; then
         echo "missing digest for $artifact" >&2
         exit 1
     fi
 done
-test "$(wc -l < "$input/artifacts.sha256")" -eq 6
-(cd "$input" && sha256sum --check --strict artifacts.sha256)
-
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+test "$(wc -l < "$staged/artifacts.sha256")" -eq 6
+chmod 0400 "$staged"/*
+(cd "$staged" && sha256sum --check --strict artifacts.sha256)
 
 # Validate the entire exact-version closure and require every named package to be in it.
 for role in container guest; do
     profile="$work/$role"
     mkdir -p "$profile/mkosi.pkgmngr/etc/apt/apt.conf.d" "$profile/mkosi.extra"
-    cp "$input/$role.packages.lock" "$profile/packages.lock"
+    cp "$staged/$role.packages.lock" "$profile/packages.lock"
     cp "$recipe/mkosi.finalize" "$profile/mkosi.finalize"
+    cp "$recipe/verify-staged-image.sh" "$profile/verify-staged-image.sh"
     sort -cu "$profile/packages.lock"
     if grep -vqE '^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?=[0-9][0-9A-Za-z+.:~_-]*$' "$profile/packages.lock"; then
         echo "an unlocked package in $role" >&2
@@ -72,9 +78,9 @@ for role in container guest; do
 done
 
 container="$work/container/mkosi.extra"
-install -D -m 0755 "$input/pig" "$container/usr/bin/pig"
+install -D -m 0755 "$staged/pig" "$container/usr/bin/pig"
 mkdir -p "$container/opt/rust-toolchain" "$container/usr/local/bin"
-tar --extract --file "$input/rust-toolchain.tar" --directory "$container/opt/rust-toolchain" --no-same-owner
+tar --extract --file "$staged/rust-toolchain.tar" --directory "$container/opt/rust-toolchain" --no-same-owner
 for tool in cargo rustc rustdoc; do
     test -x "$container/opt/rust-toolchain/bin/$tool"
     ln -s "/opt/rust-toolchain/bin/$tool" "$container/usr/local/bin/$tool"
@@ -86,16 +92,21 @@ root="$work/container/ur-enclave-container"
 test -d "$root"
 mkdir -p "$guest/usr/lib/ur/container" "$guest/var/lib/ur/scratch" "$work/guest/mkosi.packages"
 cp -a "$root" "$guest/usr/lib/ur/container/rootfs"
-cp "$input/linux-image-ur-enclave.deb" "$work/guest/mkosi.packages/"
+cp "$staged/linux-image-ur-enclave.deb" "$work/guest/mkosi.packages/"
 cp -a "$recipe/guest/repart" "$work/guest/mkosi.repart"
 cp "$recipe/kernel.config" "$work/guest/kernel.config"
-install -D -m 0755 "$input/ur" "$guest/usr/bin/ur"
+install -D -m 0755 "$staged/ur" "$guest/usr/bin/ur"
 install -D -m 0644 "$recipe/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
 install -D -m 0644 "$recipe/../container/90-ur-enclave-container.conf" "$guest/etc/sysctl.d/90-ur-enclave-container.conf"
 for name in ur-agents.nspawn ur-edit.nspawn; do
     install -D -m 0644 "$recipe/../container/$name" "$guest/etc/systemd/nspawn/$name"
 done
 install -D -m 0644 "$recipe/../container/seccomp.json" "$guest/usr/lib/ur/container/seccomp.json"
+dracut="$guest/usr/lib/dracut/modules.d/32ur-enclave-firewall"
+install -D -m 0755 "$recipe/dracut/module-setup.sh" "$dracut/module-setup.sh"
+install -D -m 0755 "$recipe/dracut/early-firewall.sh" "$dracut/early-firewall.sh"
+install -D -m 0644 "$recipe/dracut/early-firewall.nft" "$dracut/early-firewall.nft"
+install -D -m 0644 "$recipe/dracut/ur-enclave.conf" "$guest/etc/dracut.conf.d/90-ur-enclave.conf"
 (cd "$work/guest" && mkosi build)
 
 mkdir -p "$output"

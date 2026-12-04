@@ -19,9 +19,16 @@ import (
 )
 
 // testEnclaveDaemonClock gives each lifecycle check its next tick without waiting on wall time.
-type testEnclaveDaemonClock struct{ RealClock }
+type testEnclaveDaemonClock struct {
+	RealClock
+	held time.Duration
+}
 
-func (self testEnclaveDaemonClock) After(time.Duration) <-chan time.Time {
+// After supplies an immediate tick for each timer the test does not hold.
+func (self testEnclaveDaemonClock) After(duration time.Duration) <-chan time.Time {
+	if duration == self.held {
+		return nil
+	}
 	tick := make(chan time.Time)
 	close(tick)
 	return tick
@@ -49,6 +56,9 @@ func testEnclaveDaemonArgs(t *testing.T) *EnclaveDaemonArgs {
 		},
 		AuthorizeEvidence: func(Id) bool { return false },
 		Logout:            func(context.Context) error { return nil },
+		Lifecycle: func(context.Context) (protocol.EnclaveState, error) {
+			return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
+		},
 		Agents: &EnclaveDaemonAgents{
 			ReadSettings: func(context.Context) (*EnclaveDaemonSponsorSettings, error) {
 				return &EnclaveDaemonSponsorSettings{Enclave: &EnclaveSettingsFile{}, Harness: &MemberHarnessConfigRead{}}, nil
@@ -148,6 +158,8 @@ func TestEnclaveDaemonSelfRevokesOnStopping(t *testing.T) {
 func testEnclaveDaemonStop(t *testing.T, support SupportLogWriter) {
 	t.Helper()
 	args := testEnclaveDaemonArgs(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	args.Support = support
 	reads := 0
 	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
@@ -155,12 +167,16 @@ func testEnclaveDaemonStop(t *testing.T, support SupportLogWriter) {
 		if reads == 1 {
 			return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, errors.New(testSupportLogCanaryStrings[0])
 		}
+		cancel()
 		return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, nil
 	}
 	revoked := 0
 	var daemon *EnclaveDaemon
-	args.Logout = func(context.Context) error {
+	args.Logout = func(revokeCtx context.Context) error {
 		revoked++
+		if ctx.Err() == nil || revokeCtx.Err() != nil {
+			t.Fatal("the confirmed stop could not use the bounded authority after process cancellation")
+		}
 		if reads != 2 || daemon.Readiness() != (EnclaveReadiness{}) {
 			t.Fatal("self-revocation ran without a verified stop or with live readiness")
 		}
@@ -174,7 +190,7 @@ func testEnclaveDaemonStop(t *testing.T, support SupportLogWriter) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := daemon.Run(t.Context()); err != nil {
+	if err := daemon.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if reads != 2 || revoked != 2 {
@@ -315,6 +331,7 @@ func init() {
 // TestEnclaveDaemonIndexerRole starts only the indexer and keeps the agents' readiness and SSH dark.
 func TestEnclaveDaemonIndexerRole(t *testing.T) {
 	args := testEnclaveDaemonArgs(t)
+	args.Clock = testEnclaveDaemonClock{held: DefaultEnclaveDaemonSettings().ReadinessPollInterval}
 	_, bootstrapArgs := testEnclaveBootstrap(t)
 	bootstrapArgs.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
 	formats := DefaultEnclaveFormatSettings()
@@ -342,24 +359,81 @@ func TestEnclaveDaemonIndexerRole(t *testing.T) {
 			Health:  func() (bool, bool) { return true, false },
 		}, nil
 	}
-	daemon, err := NewEnclaveDaemon(args)
-	if err != nil {
-		t.Fatal(err)
+	var joinCtx context.Context
+	args.JoinNetwork = func(ctx context.Context) (netip.Addr, error) {
+		joinCtx = ctx
+		return netip.MustParseAddr("192.0.2.1"), nil
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	argsReads := 0
-	daemon.args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+	var daemon *EnclaveDaemon
+	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
 		argsReads++
 		if argsReads == 2 {
 			if got := daemon.Readiness(); got != (EnclaveReadiness{MailReceiverUp: true}) {
 				t.Fatalf("indexer readiness: %+v", got)
 			}
+			if joinCtx.Err() != nil {
+				t.Fatal("partial indexer health disarmed the joining deadline")
+			}
 			cancel()
 		}
 		return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
 	}
+	daemon, err = NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := daemon.Run(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestEnclaveDaemonNeedsLifecycleMode refuses a broker launch without an authenticated status reader.
+func TestEnclaveDaemonNeedsLifecycleMode(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	args.Lifecycle = nil
+	if _, err := NewEnclaveDaemon(args); !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+		t.Fatalf("a managed daemon without lifecycle status was accepted: %v", err)
+	}
+	args.OwnerOperated = true
+	if _, err := NewEnclaveDaemon(args); err != nil {
+		t.Fatalf("an explicit owner-operated mode was refused: %v", err)
+	}
+	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+		return protocol.EnclaveState_ENCLAVE_STATE_RUNNING, nil
+	}
+	if _, err := NewEnclaveDaemon(args); !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+		t.Fatalf("ambiguous lifecycle mode was accepted: %v", err)
+	}
+}
+
+// TestEnclaveDaemonWithdrawsReadinessWhenContainerExits keeps the parent service live while its supervisor ends.
+func TestEnclaveDaemonWithdrawsReadinessWhenContainerExits(t *testing.T) {
+	settings := DefaultEnclaveContainerSettings()
+	container, system, _ := newEnclaveContainerTest(t, settings.StartPollInterval)
+	if err := container.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer container.Stop(t.Context())
+	supervisorDone, err := container.SupervisorDone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := &EnclaveDaemon{
+		ssh: &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}},
+		harness: &EnclaveDaemonService{
+			Done: make(chan struct{}), Close: func() {}, Dependencies: []<-chan struct{}{supervisorDone},
+		},
+		cards: true,
+	}
+	if got := daemon.Readiness(); got != (EnclaveReadiness{HarnessServing: true, CardsTakenOver: true}) {
+		t.Fatalf("starting readiness %+v", got)
+	}
+	system.supervisor.exit()
+	<-supervisorDone
+	if got := daemon.Readiness(); got != (EnclaveReadiness{}) {
+		t.Fatalf("readiness after supervisor exit: %+v", got)
 	}
 }
