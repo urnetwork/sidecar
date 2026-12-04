@@ -7,13 +7,16 @@
 # invariants  FI-1 to FI-35: §22.8's name for each, and the task whose oracle answers it (base: the
 #             running sidecartest base already holds it). That task binds the check with
 #             fault.RegisterInvariant, so fault.FI(n) answers its check, and until it does fault.FI(n)
-#             fails closed. Owner decisions 816's and 817's FI-31 to FI-35 name tasks minted here, as
-#             S14's EVS1-M5-01 was, each needing its ledger entry when its milestone's tasks are cut.
+#             fails closed. FI-31 to FI-35, owner decisions 816's and 817's, name the tasks question
+#             storage-plan-task-ids gives them (QD-1575).
 # rows        FS-1 to FS-149, each with §22.8's owning sections, checks (FI ids with their clause letter,
 #             invariants, and named checks such as "hint SLO", WK1-WK4 and D-PROTO-8) and tiers, and its
 #             cases.
 # cases       the parts of a row a gate reports one by one, so a gate can report one part without
-#             implying another (§23.6). The row's main part has no name; a later part has one.
+#             implying another (§23.6). The row's main part has no name; a later part has one. A case
+#             named community is §22.8's tier rule: what the row says of api as the authorization log's
+#             verifier or sequencer, run again on a Community network's store, its holder in api's place
+#             (owner decision 816; FI-34). community-forged is the part of it where the holder lies.
 #   gates     where the case must pass: Mn-out at milestone n's exit review, M6-in at M6's entry
 #             (FS-46's escrow run on M4's build), every-out at each Gn-out (FS-55), next-cluster
 #             before place_new names a new metadata cluster (§23.6's last row).
@@ -28,6 +31,9 @@
 #             every case of a T2 row.
 #   open      what outside the build the case waits on: production, hardware or people. A gate reports
 #             it open, never pass and never missing.
+#   question  the case's gate is an owner's answer, under this question's name, and neither §22.8's gate
+#             column nor §23.6's map names the row at it yet. Once a fold writes the gate into the design,
+#             the tests fail until this field leaves.
 #   store_clock  a T3 case whose stored state ages across a clock move, so its run reads LastModified or
 #             a Redis ttl that T3's store clock translates onto the schedule's clock (server/sidecart3/clock.go,
 #             plan-TEST-clock-seam #2): server's RunRow runs a flagged case with the store clock and only a
@@ -73,11 +79,11 @@ invariants:
   - {id: FI-28, name: "deliveries", oracle: KEYS-M2-29}
   - {id: FI-29, name: "copies", oracle: KEYS-M2-28}
   - {id: FI-30, name: "store settle", oracle: base, note: "the BlobRecorder check in fi30.go, with EVSB-M2-17 on T3"}
-  - {id: FI-31, name: "local stores", oracle: TEST-M2-20}
+  - {id: FI-31, name: "local stores", oracle: EVS1-M2-51}
   - {id: FI-32, name: "away from the holder", oracle: EVS1-M5-01}
-  - {id: FI-33, name: "store migration", oracle: TEST-M2-20}
-  - {id: FI-34, name: "log custody", oracle: TEST-M2-20}
-  - {id: FI-35, name: "cloud custody", oracle: TEST-M8-02}
+  - {id: FI-33, name: "store migration", oracle: EVS1-M2-52}
+  - {id: FI-34, name: "log custody", oracle: TEAM-M2-22}
+  - {id: FI-35, name: "cloud custody", oracle: ENC-M8-01}
 
 rows:
   - {id: FS-1, sections: [11], checks: [FI-1, FI-2, FI-9], tiers: [T2, T3], unknown: true, cases: [{gates: [M2-out]}]}
@@ -93,17 +99,18 @@ rows:
   - {id: FS-11, sections: [11], checks: [FI-1], tiers: [T2, T3], cases: [{gates: [M2-out]}]}
   - {id: FS-12, sections: [11], checks: ["hint SLO"], tiers: [T2, T3], cases: [{gates: [M2-out]}]}
   - {id: FS-13, sections: [15], checks: [FI-1, FI-5], tiers: [T2], cases: [{gates: [M7-out]}]}
-  - {id: FS-14, sections: [7, 8], checks: [FI-3, FI-10], tiers: [T2], forged: true, cases: [{gates: [M2-out]}]}
+  - {id: FS-14, sections: [7, 8], checks: [FI-3, FI-10], tiers: [T2], forged: true, cases: [{gates: [M2-out]}, {name: community, gates: [M2-out]}]}
   - {id: FS-15, sections: [10], checks: [FI-4], tiers: [T2, T3], unknown: true, cases: [{gates: [M2-out]}]}
-  - {id: FS-16, sections: [7], checks: [FI-3], tiers: [T2], forged: true, cases: [{gates: [M2-out]}]}
-  - {id: FS-17, sections: [6, 11], checks: [FI-10], tiers: [T2], forged: true, cases: [{gates: [M2-out]}]}
-  - {id: FS-18, sections: [10], checks: [FI-3, FI-4], tiers: [T2], cases: [{gates: [M2-out]}]}
+  - {id: FS-16, sections: [7], checks: [FI-3], tiers: [T2], forged: true, cases: [{gates: [M2-out]}, {name: community, gates: [M2-out]}]}
+  - {id: FS-17, sections: [6, 11], checks: [FI-10], tiers: [T2], forged: true, cases: [{gates: [M2-out]}, {name: community, gates: [M2-out]}]}
+  - {id: FS-18, sections: [10], checks: [FI-3, FI-4], tiers: [T2], cases: [{gates: [M2-out]}, {name: community, gates: [M2-out]}]}
   - id: FS-19
     sections: [8]
     checks: [I-15]
     tiers: [T2, T3]
     cases:
       - {name: config-read, gates: [M2-out]}
+      - {name: community, gates: [M2-out]}
       - {name: grant, gates: [M4-out]}
       - {name: share, gates: [M4-out]}
       - {name: team, gates: [M6-out]}
@@ -376,6 +383,7 @@ rows:
     tiers: [T2, T3, T4]
     cases:
       - {name: cli, gates: [M3-out], tiers: [T2, T3]}
+      - {name: community, gates: [M3-out], tiers: [T2, T3]}
       - {name: team, gates: [M6-out], tiers: [T2, T3]}
       - {name: app-host, gates: [M8-out]}
   - id: FS-99
@@ -407,6 +415,8 @@ rows:
     cases:
       - {gates: [M2-out]}
       - {name: forged, gates: [M2-out], tiers: [T2], forged: true}
+      - {name: community, gates: [M2-out]}
+      - {name: community-forged, gates: [M2-out], tiers: [T2], forged: true}
   - {id: FS-103, sections: [10], checks: [FI-28], tiers: [T2, T3], cases: [{gates: [M2-out], store_clock: true}]}
   - {id: FS-104, sections: [10], checks: [FI-28], tiers: [T2], forged: true, cases: [{gates: [M2-out]}]}
   - {id: FS-105, sections: [10, 2], checks: [FI-29], tiers: [T2], cases: [{gates: [M2-out]}]}
@@ -480,6 +490,8 @@ rows:
     cases:
       - {gates: [M2-out], tiers: [T2, T3]}
       - {name: forged, gates: [M2-out], tiers: [T2], forged: true}
+      - {name: community, gates: [M2-out], tiers: [T2, T3]}
+      - {name: community-forged, gates: [M2-out], tiers: [T2], forged: true}
       - {name: cli, gates: [M3-out], tiers: [T2, T3]}
       - {name: team, gates: [M6-out], tiers: [T2, T3]}
       - {name: app-host, gates: [M8-out]}
@@ -526,6 +538,8 @@ rows:
     cases:
       - {gates: [M5-out]}
       - {name: forged, gates: [M5-out], tiers: [T2], forged: true}
+      # a sleeping phone's wake: the route that asks for it, POST /sidecar/hint, lands at M8 (§6.18, §9.17)
+      - {name: wakes, gates: [M8-out], question: storage-plan-phasing}
       - {name: search, gates: [M10-out]}
   - id: FS-130
     sections: [11]
