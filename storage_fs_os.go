@@ -28,7 +28,8 @@ const (
 
 // Stores as directories under one directory of this system's disk.
 type storageOsFs struct {
-	directory string
+	directory     string
+	directorySync func(string) error
 }
 
 // The stores under directory, §5.9's <state>/store, made when the first of them opens. directory must be absolute.
@@ -36,7 +37,7 @@ func NewStorageOsFs(directory string) (StorageFs, error) {
 	if !filepath.IsAbs(directory) {
 		return nil, errors.New("storage: a store directory must be absolute")
 	}
-	return &storageOsFs{directory: filepath.Clean(directory)}, nil
+	return &storageOsFs{directory: filepath.Clean(directory), directorySync: syncStorageOsDirectory}, nil
 }
 
 // Opens one store's directory. A directory made by a process that died before it synced may stand and not be durable,
@@ -46,11 +47,11 @@ func (self *storageOsFs) OpenStorageRoot(directory string) (StorageRoot, error) 
 		return nil, fmt.Errorf("storage: %q names no store directory", directory)
 	}
 	storePath := filepath.Join(self.directory, directory)
-	if err := makeStorageOsDirectory(storePath); err != nil {
+	if err := self.makeDirectory(storePath); err != nil {
 		return nil, err
 	}
 	for _, parent := range []string{self.directory, filepath.Dir(self.directory)} {
-		if err := syncStorageOsDirectory(parent); err != nil {
+		if err := self.directorySync(parent); err != nil {
 			return nil, err
 		}
 	}
@@ -61,14 +62,46 @@ func (self *storageOsFs) OpenStorageRoot(directory string) (StorageRoot, error) 
 	return &storageOsRoot{root: root}, nil
 }
 
+// Checks that the platform can open the directory with the access its sync operation needs.
+func probeStorageOsDirectory(directory string) error {
+	file, err := os.Open(directory)
+	if err != nil {
+		return storageFsError(err)
+	}
+	defer file.Close()
+	return probeStorageOsDirectoryFile(file)
+}
+
+// The first visible ancestor may be one a previous open made and could not make durable.
+func (self *storageOsFs) syncBootstrapAncestor(directory string) error {
+	parent := filepath.Dir(directory)
+	if parent == directory {
+		return nil
+	}
+	if err := probeStorageOsDirectory(parent); err != nil {
+		// A directory under an inaccessible parent is provisioned by the host. This backend
+		// checks that it can open the parent before creating any directory of its own.
+		if errors.Is(err, fs.ErrPermission) {
+			return nil
+		}
+		return err
+	}
+	return self.directorySync(parent)
+}
+
 // Makes the missing ancestors in order and syncs each new directory's entry in its parent.
-func makeStorageOsDirectory(path string) error {
+func (self *storageOsFs) makeDirectory(path string) error {
 	missing := []string{}
 	for current := path; ; current = filepath.Dir(current) {
 		info, err := os.Stat(current)
 		if err == nil {
 			if !info.IsDir() {
 				return storageFsError(syscall.ENOTDIR)
+			}
+			if len(missing) != 0 {
+				if err := self.syncBootstrapAncestor(current); err != nil {
+					return err
+				}
 			}
 			break
 		}
@@ -78,10 +111,14 @@ func makeStorageOsDirectory(path string) error {
 		missing = append(missing, current)
 	}
 	for _, current := range slices.Backward(missing) {
+		parent := filepath.Dir(current)
+		if err := probeStorageOsDirectory(parent); err != nil {
+			return err
+		}
 		if err := os.Mkdir(current, storageOsDirectoryMode); err != nil && !errors.Is(err, fs.ErrExist) {
 			return storageFsError(err)
 		}
-		if err := syncStorageOsDirectory(filepath.Dir(current)); err != nil {
+		if err := self.directorySync(parent); err != nil {
 			return err
 		}
 	}
