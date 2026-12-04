@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -96,6 +97,15 @@ func TestPageWorkerReadOnlyAdmissionNotPromoted(t *testing.T) {
 	if err != nil || own == nil || !sidecarIsPageWorker(own.Row.GetCapabilities()) ||
 		acl.ApprovalCapable(identity.SidecarId) || acl.ConfigSigner(identity.SidecarId, world.net.ownerMemberId) {
 		t.Fatalf("old admission changed: %+v %v", own, err)
+	}
+	burner := world.net.device("older browser burner", world.net.ownerMemberId)
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		world.net.admission(burner, nil, true, world.net.timeMs+time.Hour.Milliseconds(),
+			uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)))
+	state = world.catchUp()
+	if PageDeviceAdmission(state, &SidecarIdentity{NetworkId: state.NetworkId(), SidecarId: burner.sidecarId,
+		IdentityPublicKey: burner.publicKey()}, true) == nil {
+		t.Fatal("the verified legacy burner lost its separate mailbox admission path")
 	}
 }
 

@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // PageDeviceAdmission checks the enrolled identity against this network's verified
@@ -20,11 +18,6 @@ func PageDeviceAdmission(state *ConfigState, identity *SidecarIdentity, ephemera
 	if own == nil || own.Row == nil || own.MemberId == (Id{}) || len(own.TagIds) != 0 ||
 		own.Ephemeral != ephemeral || own.Row.GetRevokedAt() != 0 || own.Row.GetParkedAt() != 0 ||
 		state.Suspended(identity.SidecarId) || !bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
-		return nil
-	}
-	caps := own.Row.GetCapabilities()
-	readOnly := uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
-	if caps != 0 && (ephemeral || caps != readOnly) {
 		return nil
 	}
 	if !ephemeral {
