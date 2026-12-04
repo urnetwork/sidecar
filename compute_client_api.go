@@ -1261,7 +1261,7 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 			return nil, err
 		}
 		defaults := protocol.DefaultComputeSpendSettings()
-		if dayCount == defaults.DayCount {
+		if dayCount == defaults.DayCount && len(answer.Days) == defaults.LegacyDayCount {
 			dayCount = defaults.LegacyDayCount
 		}
 	}

@@ -422,8 +422,10 @@ func TestComputeSpendNegotiatesLegacyWindows(t *testing.T) {
 	}{
 		{name: "new default on new server", asked: testComputeSpendDayCount, body: answer(testComputeSpendDayCount), wantDays: testComputeSpendDayCount},
 		{name: "new default on old server", asked: testComputeSpendDayCount, legacy: true, body: answer(legacyDayCount), wantDays: legacyDayCount},
+		{name: "new default on matching old server", asked: testComputeSpendDayCount, legacy: true, body: answer(testComputeSpendDayCount), wantDays: testComputeSpendDayCount},
 		{name: "custom window on new server", asked: customDayCount, body: answer(customDayCount), wantDays: customDayCount},
 		{name: "custom window on matching old server", asked: customDayCount, legacy: true, body: answer(customDayCount), wantDays: customDayCount},
+		{name: "wide custom window on matching old server", asked: 45, legacy: true, body: answer(45), wantDays: 45},
 		{name: "custom window on default old server", asked: customDayCount, legacy: true, body: answer(legacyDayCount)},
 		{name: "an undersized explicit reply", asked: testComputeSpendDayCount, body: answer(legacyDayCount)},
 		{name: "a nonlegacy retry window", asked: testComputeSpendDayCount, legacy: true, body: answer(customDayCount)},

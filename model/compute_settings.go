@@ -277,13 +277,22 @@ type ComputeLedgerSettings struct {
 	// The spend view's window for callers that omit the days parameter, including today so far. The established
 	// default is seven UTC days.
 	SpendDayCount int
-	// The most UTC days a caller can request explicitly. The default is 30 (Q-UI-13).
+	// The explicit request limit in UTC days. Zero uses the larger of 30 days (Q-UI-13) and the configured
+	// legacy window. A positive value caps explicit requests, while an omitted day count uses SpendDayCount.
 	SpendMaxDayCount int
 	// §14.3's charges route: 100 rows a page, the device's ChargesPageRowCount.
 	ChargesPageRowCount int
 	// The most rows a charges, statement or spend answer holds: 10,000, the device's AnswerMaxRowCount, past which
 	// the device refuses an answer whole.
 	AnswerMaxRowCount int
+}
+
+// The most UTC days an explicit spend request can ask for.
+func (self *ComputeLedgerSettings) SpendRequestMaxDayCount() int {
+	if self.SpendMaxDayCount == 0 {
+		return max(protocol.DefaultComputeSpendSettings().DayCount, self.SpendDayCount)
+	}
+	return self.SpendMaxDayCount
 }
 
 // The ledger's defaults, the only place one is set.
@@ -422,7 +431,6 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		BudgetRaiseDecisionMaxCount: 16,
 
 		SpendDayCount:       spend.LegacyDayCount,
-		SpendMaxDayCount:    spend.DayCount,
 		ChargesPageRowCount: 100,
 		AnswerMaxRowCount:   10_000,
 	}

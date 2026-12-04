@@ -20,8 +20,7 @@
 // per-request row; a direct call's charge past its budget reservation is in every figure, as the network's spend, since
 // URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678). The days are UTC days the route computes
 // from its own clock, never a session's zone (Q-BAL-8), and the device shows their local bounds beside "UTC".
-// A request that omits days uses the established window, SpendDayCount. Explicit requests can ask for up to
-// SpendMaxDayCount.
+// A request that omits days uses the established window, SpendDayCount. SpendRequestMaxDayCount bounds explicit requests.
 //
 // The answer is the device's computeSpend body (sidecar/compute_client_api.go): ids and typed numbers only (I-13); the
 // device names the ids (BAL-M12-17's labeler). An answer past the ledger's AnswerMaxRowCount is refused as too_large,
@@ -388,7 +387,7 @@ func NewComputeSpendHandler(settings *model.ComputeLedgerSettings) ComputeApiHan
 		if request.Query.Has("days") {
 			text := request.Query.Get("days")
 			dayCount, err = strconv.Atoi(text)
-			if err != nil || dayCount <= 0 || settings.SpendMaxDayCount < dayCount || strconv.Itoa(dayCount) != text {
+			if err != nil || dayCount <= 0 || settings.SpendRequestMaxDayCount() < dayCount || strconv.Itoa(dayCount) != text {
 				return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalInvalidDayCount)
 			}
 		}

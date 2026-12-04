@@ -144,7 +144,7 @@ func testComputeSpendRead(by model.ComputeSpendBy) *ComputeSpendRead {
 	}
 	return &ComputeSpendRead{
 		By:          by,
-		Days:        ComputeSpendWindow(time.Date(2026, time.November, 24, 23, 59, 0, 0, time.UTC), model.DefaultComputeLedgerSettings().SpendMaxDayCount),
+		Days:        ComputeSpendWindow(time.Date(2026, time.November, 24, 23, 59, 0, 0, time.UTC), model.DefaultComputeLedgerSettings().SpendRequestMaxDayCount()),
 		Totals:      project(totals, true),
 		DayRows:     project(days, false),
 		Account:     account,
@@ -218,7 +218,7 @@ func TestComputeSpendLinesTotalsAndDays(t *testing.T) {
 // day. Lifetime totals include spend before the window. An agent's lifetime total is absent.
 func TestComputeSpendThirtyDaysByAgentAndMember(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
-	days := ComputeSpendWindow(testComputeReadDay(24), settings.SpendMaxDayCount)
+	days := ComputeSpendWindow(testComputeReadDay(24), settings.SpendRequestMaxDayCount())
 	memberA, memberB := testComputeReadId(1), testComputeReadId(2)
 	agentA, agentB := testComputeReadId(3), testComputeReadId(4)
 	kind := model.ComputeChargeKindInference
@@ -279,7 +279,7 @@ func TestComputeSpendWindowIsUtcDays(t *testing.T) {
 	kiritimati := time.FixedZone("UTC+14", 14*60*60)
 	// 20:30 UTC on the 24th is already the 25th at UTC+14
 	now := time.Date(2026, time.November, 25, 10, 30, 0, 0, kiritimati)
-	days := ComputeSpendWindow(now, model.DefaultComputeLedgerSettings().SpendMaxDayCount)
+	days := ComputeSpendWindow(now, model.DefaultComputeLedgerSettings().SpendRequestMaxDayCount())
 	if len(days) != 30 || days[len(days)-1] != testComputeReadDay(24) || days[0] != testComputeReadDay(24).AddDate(0, 0, -29) {
 		t.Errorf("the window %v", days)
 	}
@@ -438,6 +438,7 @@ func TestComputeReadRoutesRefuseBadQueries(t *testing.T) {
 
 func TestComputeSpendRouteRefusesInvalidDayCount(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
+	settings.SpendDayCount = 45
 	settings.SpendMaxDayCount = 21
 	handler := NewComputeSpendHandler(settings)
 	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
