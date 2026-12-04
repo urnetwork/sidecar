@@ -47,6 +47,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
@@ -77,6 +79,8 @@ type AgentSendArgs struct {
 	// The thread to continue and the repo it lives in; zero opens one.
 	Thread       AgentThreadId
 	ThreadRepoId Id
+	// A new Team broadcast's destination, resolved from this network's standing Team inbox.
+	teamInboxId Id
 	// Where a report goes, nil for none: the person's me for work the person asked for.
 	ReplyTo *AgentAddress
 	// The id's key: a kind-24 send's effect key; else a Harness run's run and tool call; else random.
@@ -185,6 +189,9 @@ func (self *AgentsClient) Broadcast(ctx context.Context, args *AgentSendArgs) (*
 	if args == nil || args.To != "" || args.ToAddress != nil {
 		return nil, fmt.Errorf("%w: a broadcast names no recipient", errInvalidSettings)
 	}
+	if args.teamInboxId != (Id{}) && args.Tainted {
+		return nil, ErrAgentSendOutward
+	}
 	return self.send(ctx, args, true)
 }
 
@@ -274,6 +281,9 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 	if err != nil {
 		return nil, err
 	}
+	if args.teamInboxId != (Id{}) && (!all || args.Thread != (AgentThreadId{}) || args.ThreadRepoId != (Id{}) || args.teamInboxId != place.teamInboxId) {
+		return nil, ErrAgentsTeamInboxAbsent
+	}
 	from, agentId, tainted, err := self.sendFrom(ctx, place, args)
 	if err != nil {
 		return nil, err
@@ -281,6 +291,15 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 	message := &AgentMessage{From: from, Kind: kind, Subject: args.Subject, Body: args.Body, Refs: args.Refs,
 		ReplyTo: args.ReplyTo, Effect: args.EffectKey, Created: self.clock.Now(), Seq: 1}
 	prepared := &agentPreparedSend{place: place, message: message, agentId: agentId, tainted: tainted, repoId: place.agentsRepoId}
+	if args.teamInboxId != (Id{}) {
+		prepared.repoId = args.teamInboxId
+		if args.Person {
+			// An outside agent can answer a person by the person's verified me address in the same thread.
+			if name, repoId := self.personRepo(ctx, place); repoId != (Id{}) {
+				message.ReplyTo = &AgentAddress{MemberId: place.memberId, Name: name, RepoId: repoId}
+			}
+		}
+	}
 	inTeamInbox := args.Thread != (AgentThreadId{}) && args.ThreadRepoId != (Id{}) && args.ThreadRepoId == place.teamInboxId
 	switch {
 	case all:
@@ -511,7 +530,7 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 }
 
 // Raises record_alarm reason for a version, once a push.
-func (self *AgentsClient) alarmReason(repoId Id, version *EvsHistoryVersion, reason SidecarRecordAlarm) {
+func (self *AgentsClient) alarmReason(repoId Id, version *EvsHistoryVersion, reason SidecarRecordAlarm) bool {
 	first := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -521,11 +540,11 @@ func (self *AgentsClient) alarmReason(repoId Id, version *EvsHistoryVersion, rea
 		self.alarmedPushIds[version.PushId] = true
 		return true
 	}()
-	if !first || self.args.Alarm == nil {
-		return
+	if first && self.args.Alarm != nil {
+		signerId := version.SignerSidecarId
+		self.args.Alarm(&RecordAlarm{Reason: reason, LogId: repoId, SidecarId: &signerId})
 	}
-	signerId := version.SignerSidecarId
-	self.args.Alarm(&RecordAlarm{Reason: reason, LogId: repoId, SidecarId: &signerId})
+	return first
 }
 
 // One message as a reader took it.
@@ -540,6 +559,12 @@ type AgentMessageRead struct {
 	Time            time.Time
 	// Later versions of the file, each another write over the message, alarmed.
 	Rewritten []uint64
+	// The verified origin before Team inbox delivery removes text trust, for reply routing and notifications.
+	teamOwnPerson bool
+}
+
+func (self *AgentMessageRead) isOwnPerson() bool {
+	return self.teamOwnPerson || self.Trust.Class == AgentMessageTrustPerson
 }
 
 // One thread as a reader took it.
@@ -612,6 +637,7 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 		if read.Trust.Class == AgentMessageTrustSupport {
 			read.Trust.Class = AgentMessageTrustRefused
 		} else {
+			read.teamOwnPerson = read.Trust.Class == AgentMessageTrustPerson
 			read.Trust.Class = AgentMessageTrustUntrusted
 		}
 	}
@@ -643,6 +669,11 @@ func (self *AgentsClient) readThread(ctx context.Context, place *agentsPlace, re
 			break
 		}
 		path := AgentThreadPath(thread) + "/" + string(entry.Name)
+		if repoId == place.teamInboxId && (entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE || !evsInboxMessagePath(path)) {
+			self.alarmTeamInboxEntry(ctx, repoId, repo, path)
+			read.Withheld += 1
+			continue
+		}
 		message, err := self.readMessage(ctx, place, repoId, repo, judge, path)
 		if err != nil {
 			return nil, err
@@ -693,11 +724,18 @@ func (self *AgentsClient) Threads(ctx context.Context, repoId Id) ([]AgentThread
 	if !ok {
 		return nil, ErrAgentThreadAbsent
 	}
-	return self.threadIds(ctx, repo)
+	return self.threadIds(ctx, place, repoId, repo)
 }
 
-// The thread directories of repo's inbox/.
-func (self *AgentsClient) threadIds(ctx context.Context, repo AgentsRepoAccess) ([]AgentThreadId, error) {
+// The thread directories of repo's inbox/, checking a Team inbox against its complete path layout.
+func (self *AgentsClient) threadIds(ctx context.Context, place *agentsPlace, repoId Id, repo AgentsRepoAccess) ([]AgentThreadId, error) {
+	isTeamInbox := repoId == place.teamInboxId
+	if isTeamInbox {
+		inbox, err := self.auditTeamInboxRoot(ctx, repoId, repo)
+		if err != nil || !inbox {
+			return nil, err
+		}
+	}
 	listing, err := repo.List(ctx, &EvsReadArgs{Path: agentInboxDirectory})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, nil
@@ -706,9 +744,15 @@ func (self *AgentsClient) threadIds(ctx context.Context, repo AgentsRepoAccess) 
 		return nil, err
 	}
 	threads := []AgentThreadId{}
+	alarms := 0
 	for _, entry := range listing.Entries {
-		thread, err := ParseAgentThreadId(strings.TrimSpace(string(entry.Name)))
-		if err != nil || string(entry.Name) != thread.String() {
+		name := string(entry.Name)
+		thread, err := ParseAgentThreadId(strings.TrimSpace(name))
+		if err != nil || name != thread.String() || (isTeamInbox && entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY) {
+			if isTeamInbox && alarms < self.settings.ThreadListMaxCount {
+				self.alarmTeamInboxEntry(ctx, repoId, repo, agentInboxDirectory+"/"+name)
+				alarms++
+			}
 			continue
 		}
 		threads = append(threads, thread)

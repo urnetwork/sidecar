@@ -86,6 +86,10 @@ type AgentsClientArgs struct {
 	// The device's sealed store, read at each use, which holds the outbox of messages composed and not yet landed
 	// (agents_outbox.go). Nil, or an error, sends no message.
 	Store func() (SidecarStore, error)
+	// Team provisioning uses the existing tier and follower and reports field-free support events.
+	teamTier    func(ctx context.Context) (bool, error)
+	teamCatchUp func(ctx context.Context) error
+	teamLog     SupportLogWriter
 }
 
 // One network's agents: see the file header.
@@ -98,6 +102,9 @@ type AgentsClient struct {
 	alarmedPushIds map[Id]bool
 	// held across a taken record's read and rewrite in the sealed store (agents_deliver.go), never with stateLock
 	takenLock sync.Mutex
+	// Serializes Team inbox provision and resume on this device, and protects teamInboxReady.
+	teamInboxToken chan struct{}
+	teamInboxReady Id
 }
 
 // A client over args: Self, Authority and Repo are required.
@@ -113,7 +120,7 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{}}, nil
+	return &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{}, teamInboxToken: make(chan struct{}, 1)}, nil
 }
 
 // Registers the client on every Sidecar of a compute leg.
@@ -180,6 +187,15 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 		Store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(agentsStoreName, agentsStoreName)
 		},
+		teamTier: sidecar.teamTier,
+		teamCatchUp: func(ctx context.Context) error {
+			authority, ok := sidecar.authority().(*ConfigAuthority)
+			if !ok {
+				return ErrAgentsUnavailable
+			}
+			return authority.CatchUp(ctx)
+		},
+		teamLog: sidecar.settings.SupportLog,
 	})
 }
 

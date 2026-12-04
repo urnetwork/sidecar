@@ -283,7 +283,7 @@ func (self *AgentsClient) graphConversations(ctx context.Context, place *agentsP
 		if repo == nil {
 			continue
 		}
-		threadIds, err := self.threadIds(ctx, repo)
+		threadIds, err := self.threadIds(ctx, place, repoId, repo)
 		if err != nil {
 			return nil, nil, 0, err
 		}

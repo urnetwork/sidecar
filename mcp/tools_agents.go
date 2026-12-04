@@ -28,9 +28,11 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"time"
 	"weak"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What the tools reach the network's agents through: *sidecar.Sidecar's AgentsTools.
@@ -65,7 +67,9 @@ var (
 	errMcpAgentsRecipient = NewMcpError(McpCodeInvalidArguments,
 		"name to: the thread's last sender cannot be verified", false)
 	errMcpAgentsScope = NewMcpError(McpCodeRefused,
-		"scope team is not built yet: use scope mine", false)
+		"scope team requires access to the Team inbox or directory; scope mine reaches your member's agents", false)
+	errMcpAgentsTeamInboxAbsent = NewMcpError(McpCodeRefused,
+		"an Owner or Admin device must set up the Team inbox first", true)
 	errMcpAgentsTaint = NewMcpError(McpCodeFailed,
 		"the run's taint could not be written, so nothing untrusted is returned", true)
 )
@@ -194,8 +198,11 @@ func mcpAgentsError(err error) error {
 		return errMcpAgentsOutward
 	case errors.Is(err, sidecar.ErrAgentSendRecipient):
 		return errMcpAgentsRecipient
-	case errors.Is(err, sidecar.ErrAgentFindScope), errors.Is(err, sidecar.ErrAgentBroadcastScope):
+	case errors.Is(err, sidecar.ErrAgentFindScope), errors.Is(err, sidecar.ErrAgentBroadcastScope),
+		errors.Is(err, sidecar.ErrAgentsTeamSearch), errors.Is(err, sidecar.ErrAgentsTeamNetwork):
 		return errMcpAgentsScope
+	case errors.Is(err, sidecar.ErrAgentsTeamInboxAbsent):
+		return errMcpAgentsTeamInboxAbsent
 	case errors.Is(err, sidecar.ErrAgentCardAbsent):
 		return errMcpAgentsNoAgent
 	case errors.Is(err, sidecar.ErrAgentThreadAbsent):
@@ -305,6 +312,22 @@ func addAgentsTools(catalog *McpCatalog) {
 		}
 		result.SetSource("agents")
 		result.Member()
+		if in.Scope == sidecar.AgentFindScopeTeam {
+			caller.TeamSearch = func(ctx context.Context) (*sidecar.AgentsTeamSearchAccess, error) {
+				env, err := mcpSearchEnv(ctx, call, result)
+				if err != nil {
+					return nil, err
+				}
+				network, ok := mcpToolNetworkOf(call)
+				if !ok {
+					return nil, errMcpNoToolNetwork
+				}
+				return &sidecar.AgentsTeamSearchAccess{Env: env, AllowRepo: func(repoId sidecar.Id, now time.Time) bool {
+					check, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: repoId}, now)
+					return installed && check.Allowed
+				}}, nil
+			}
+		}
 		answer, err := tools.Find(ctx, caller, in, nil)
 		if err != nil {
 			return nil, mcpAgentsError(err)

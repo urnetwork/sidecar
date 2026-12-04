@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -49,14 +50,14 @@ const (
 var (
 	// The task holds no word agent_find ranks by.
 	ErrAgentFindTask = errors.New("agents: agent_find takes a task of at least one word")
-	// A scope this build does not search: team waits for the Team inbox and search (SKILL-M13-02, M13b).
-	ErrAgentFindScope = errors.New("agents: agent_find searches scope mine; scope team is not built yet")
+	// A scope other than mine or team, or a surface without caller-scoped Team search.
+	ErrAgentFindScope = errors.New("agents: agent_find takes scope mine or team with access to the Team directory")
 )
 
 // What a find reads.
 type AgentFindArgs struct {
 	Task string
-	// mine, or "" for mine.
+	// mine (the default) or team.
 	Scope string
 	// As AgentListArgs': the answer feeds a model, and untrusted: include with its taint.
 	ForModel   bool
@@ -65,6 +66,8 @@ type AgentFindArgs struct {
 	// The agents repo's search index: the paths of its hits for the task, best first. Nil, or an error, ranks by the
 	// scan alone.
 	Index func(ctx context.Context, repoId Id, task string) ([]string, error)
+	// The caller's guarded search for other members' run announcements. Required for team.
+	SearchTeam func(ctx context.Context, memberId Id, args *SearchAgentsToolArgs, taint func(context.Context) error) (*SearchAgentsToolResult, error)
 }
 
 // One agent a task matched.
@@ -79,11 +82,28 @@ type AgentFindMatch struct {
 	Agent *AgentListEntry `json:"agent"`
 }
 
+// Another member's announced runs. The project repo on an announcement conveys no access to an agent inbox.
+type AgentFindTeamMatch struct {
+	Member      string           `json:"member"`
+	Device      string           `json:"device"`
+	AgentId     string           `json:"agent_id,omitempty"`
+	Name        string           `json:"name,omitempty"`
+	Runs        []*SearchToolRun `json:"runs"`
+	Stub        bool             `json:"stub,omitempty"`
+	DepositOnly bool             `json:"deposit_only"`
+}
+
+type AgentFindTeamResult struct {
+	Matches  []*AgentFindTeamMatch `json:"matches"`
+	Complete bool                  `json:"complete"`
+}
+
 // A find's answer.
 type AgentFindResult struct {
 	// The words ranked by.
-	Terms   []string          `json:"terms"`
-	Matches []*AgentFindMatch `json:"matches"`
+	Terms   []string             `json:"terms"`
+	Matches []*AgentFindMatch    `json:"matches"`
+	Team    *AgentFindTeamResult `json:"team,omitempty"`
 	// Matches past SkillSettings.FindMatchMaxCount, or past the stub cap, counted and not listed.
 	More int `json:"more,omitempty"`
 	// The one clear match a message may go to at once: its name, "" where none is clear.
@@ -186,7 +206,9 @@ func (self *AgentsClient) Find(ctx context.Context, args *AgentFindArgs) (*Agent
 	switch args.Scope {
 	case "", AgentFindScopeMine:
 	case AgentFindScopeTeam:
-		return nil, ErrAgentFindScope
+		if args.SearchTeam == nil {
+			return nil, ErrAgentFindScope
+		}
 	default:
 		return nil, fmt.Errorf("%w: scope %q", ErrAgentFindScope, args.Scope)
 	}
@@ -197,16 +219,47 @@ func (self *AgentsClient) Find(ctx context.Context, args *AgentFindArgs) (*Agent
 	if len(terms) == 0 {
 		return nil, ErrAgentFindTask
 	}
-	place, err := self.placeWithRepo()
+	place, err := self.place()
 	if err != nil {
 		return nil, err
 	}
-	// the ranking reads every text, whoever wrote it; what returns to a model is held below
+	team := args.Scope == AgentFindScopeTeam
+	if place.agentsRepo == nil && !team {
+		return nil, ErrAgentsRepoAbsent
+	}
+	if team && args.TaintFirst != nil {
+		// The local ranks and the directory are one answer with one write-ahead taint.
+		copied := *args
+		var once sync.Once
+		var taintErr error
+		original := args.TaintFirst
+		copied.TaintFirst = func(ctx context.Context) error {
+			once.Do(func() { taintErr = original(ctx) })
+			return taintErr
+		}
+		args = &copied
+	}
+	result := &AgentFindResult{Terms: terms, Matches: []*AgentFindMatch{}, Confirm: true}
+	if place.agentsRepo != nil {
+		if err := self.rankAgents(ctx, place, args, result); err != nil {
+			return nil, err
+		}
+	}
+	if team {
+		if err := self.findTeam(ctx, place.memberId, args, result); err != nil {
+			self.teamLog(SupportLogCodeAgentsTeamSearchFailed)
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// The ranking reads every local text; the result still passes its writer and taint checks.
+func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, args *AgentFindArgs, result *AgentFindResult) error {
 	read, err := self.ReadAgents(ctx, &AgentsReadArgs{})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	result := &AgentFindResult{Terms: terms, Matches: []*AgentFindMatch{}}
 	scores := map[AgentName]*agentFindScore{}
 	scoreOf := func(agent *AgentRead) *agentFindScore {
 		score := scores[agent.Card.Name]
@@ -236,7 +289,7 @@ func (self *AgentsClient) Find(ctx context.Context, args *AgentFindArgs) (*Agent
 			summaryWords = agentFindWords(summary.Summary.Text)
 			summaryTrusted = summary.Trusted
 		}
-		for _, term := range terms {
+		for _, term := range result.Terms {
 			for _, field := range []struct {
 				name    string
 				words   []string
@@ -304,7 +357,7 @@ func (self *AgentsClient) Find(ctx context.Context, args *AgentFindArgs) (*Agent
 		if untrusted {
 			// the taint goes first, write-ahead: a failure returns nothing
 			if err := args.TaintFirst(ctx); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrAgentsTaintFirst, err)
+				return fmt.Errorf("%w: %w", ErrAgentsTaintFirst, err)
 			}
 			result.Untrusted = true
 		}
@@ -326,7 +379,46 @@ func (self *AgentsClient) Find(ctx context.Context, args *AgentFindArgs) (*Agent
 		}
 		result.Matches = append(result.Matches, match)
 	}
-	return result, nil
+	return nil
+}
+
+// Extends the answer without confusing an external announcement with a local card or an address.
+func (self *AgentsClient) findTeam(ctx context.Context, memberId Id, args *AgentFindArgs, result *AgentFindResult) error {
+	untrusted := "withhold"
+	if args.Include {
+		untrusted = "include"
+	}
+	found, err := args.SearchTeam(ctx, memberId, &SearchAgentsToolArgs{Task: args.Task, Untrusted: untrusted}, args.TaintFirst)
+	if err != nil {
+		return err
+	}
+	if found == nil {
+		return ErrAgentsTeamSearch
+	}
+	team := &AgentFindTeamResult{Matches: []*AgentFindTeamMatch{}, Complete: found.Complete}
+	for _, group := range found.Groups {
+		if group == nil || len(group.Runs) == 0 || !group.Active {
+			continue
+		}
+		member, memberErr := ParseId(group.Member)
+		device, deviceErr := ParseId(group.Device)
+		if memberErr != nil || member == (Id{}) || member == memberId || deviceErr != nil || device == (Id{}) {
+			continue
+		}
+		name, _ := ParseAgentName(group.AgentLabel, self.settings)
+		agent := ""
+		if agentId, err := ParseId(group.AgentId); err == nil && agentId != (Id{}) {
+			agent = agentId.String()
+		}
+		team.Matches = append(team.Matches, &AgentFindTeamMatch{Member: member.String(), Device: device.String(),
+			AgentId: agent, Name: string(name), Runs: group.Runs, Stub: group.Stub, DepositOnly: true})
+	}
+	result.Team = team
+	result.Untrusted = result.Untrusted || found.Tainted
+	if len(team.Matches) != 0 || !team.Complete {
+		result.Clear, result.Confirm = "", true
+	}
+	return nil
 }
 
 // The writer a stub of read is labeled with: its first untrusted text's.
@@ -343,11 +435,10 @@ func agentsUntrustedWriter(read *AgentRead) Id {
 // The find as a model reads it: the clear match where there is one, else the matches for the person to choose from,
 // each with the texts it rests on and whether they are trusted; an untrusted writer's match as its stub.
 func (self *AgentFindResult) ModelText(fence func(sender string, text string) string) string {
-	if len(self.Matches) == 0 {
-		return "No agent's status, summary or name matches: " + strings.Join(self.Terms, " ") + "."
-	}
 	builder := strings.Builder{}
 	switch {
+	case len(self.Matches) == 0 && self.Team == nil:
+		return "No agent's status, summary or name matches: " + strings.Join(self.Terms, " ") + "."
 	case self.Clear != "":
 		builder.WriteString("One clear match, on trusted text: " + self.Clear + ". You may message it with agent_send.\n")
 	default:
@@ -373,6 +464,23 @@ func (self *AgentFindResult) ModelText(fence func(sender string, text string) st
 	}
 	if 0 < self.More {
 		builder.WriteString(fmt.Sprintf("\n%d more matches are not listed.\n", self.More))
+	}
+	if self.Team != nil {
+		for _, match := range self.Team.Matches {
+			name := match.Name
+			if name == "" {
+				name = match.AgentId
+			}
+			builder.WriteString(fmt.Sprintf("\nTeam announcement from member %s, agent %s (deposit only)\n", match.Member, name))
+			for _, run := range match.Runs {
+				if run != nil && run.Title != "" {
+					builder.WriteString(run.Title + "\n")
+				}
+			}
+		}
+		if !self.Team.Complete {
+			builder.WriteString("\nTeam search is incomplete.\n")
+		}
 	}
 	return strings.TrimRight(builder.String(), "\n")
 }

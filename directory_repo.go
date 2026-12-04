@@ -73,6 +73,9 @@ var (
 // names it to every admitted sidecar outside the directory.
 const DirectoryRepoLabelWarning = "a config label may still name this repo to every admitted sidecar"
 
+// The display label for the general repo with the verified Team inbox marker (§20.4, QD-1352).
+const agentsTeamInboxLabel = "agents-team"
+
 // A repo's item as a repo admin writes it (§16.11's Repos block).
 type DirectoryRepoAnnounceArgs struct {
 	RepoId Id
@@ -299,6 +302,11 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 	if err := self.holdsRepoRight(auth, args.RepoId); err != nil {
 		return nil, err
 	}
+	if repo.TeamInbox && !args.Private {
+		if held, ok := self.RepoItem(repo.RepoId); ok && teamInboxAnnouncementMatches(repo, held) {
+			return &DirectoryRepoWrite{Item: held.Announcement}, nil
+		}
+	}
 	item, err := self.repoItemFor(auth, repo, args)
 	if err != nil {
 		return nil, err
@@ -312,6 +320,16 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 		write.Warnings = append(write.Warnings, DirectoryRepoLabelWarning)
 	}
 	return write, nil
+}
+
+// An accepted announcement can satisfy a resumed Team inbox provision if it names this live dedicated repo and
+// carries the fixed label and request policy.
+func teamInboxAnnouncementMatches(repo *DirectoryRepo, held *DirectoryItem) bool {
+	item := held.Announcement
+	return repo.TeamInbox && repo.Live && held.Key.Kind == DirectoryAnnouncementKindRepo &&
+		recordIdOf(item.GetWhere().GetRepoId()) == repo.RepoId && protocol.RepoKind(item.GetWhat().GetRepoKind()) == repo.Kind &&
+		!item.GetWhere().GetPrivate() && item.GetWhat().GetTitle() == agentsTeamInboxLabel &&
+		item.GetWhat().GetRequests() == uint32(DirectoryRequestsClosed) && len(item.GetWhat().GetRoles()) == 0
 }
 
 // Whether this device holds D-MCP-35's right on repoId now, as a reader would judge what it is about to write.
@@ -338,7 +356,9 @@ func (self *DirectoryClient) repoItemFor(auth DirectoryAuthView, repo *Directory
 	version, startedMillis := self.repoVersionAbove(auth, repo.RepoId, nowMillis)
 	ownerBound := aclRepoKindOwnerBound(repo.Kind)
 	requests := args.Requests
-	if requests == 0 {
+	if repo.TeamInbox {
+		requests = DirectoryRequestsClosed
+	} else if requests == 0 {
 		requests = DirectoryRequestsOpen
 		if ownerBound {
 			requests = DirectoryRequestsClosed
@@ -363,7 +383,9 @@ func (self *DirectoryClient) repoItemFor(auth DirectoryAuthView, repo *Directory
 		item.Where.Private = true
 	} else {
 		roles := args.Roles
-		if roles == nil {
+		if repo.TeamInbox {
+			roles = nil
+		} else if roles == nil {
 			roles = []protocol.RepoGrantRole{protocol.RepoGrantRole_REPO_GRANT_ROLE_READER}
 			if !ownerBound {
 				roles = append(roles, protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)
@@ -372,9 +394,13 @@ func (self *DirectoryClient) repoItemFor(auth DirectoryAuthView, repo *Directory
 		for _, role := range roles {
 			item.What.Roles = append(item.What.Roles, uint32(role))
 		}
-		item.What.Title = args.DisplayName
-		item.What.Description = args.Description
-		item.What.Topics = slices.Clone(args.Topics)
+		if repo.TeamInbox {
+			item.What.Title = agentsTeamInboxLabel
+		} else {
+			item.What.Title = args.DisplayName
+			item.What.Description = args.Description
+			item.What.Topics = slices.Clone(args.Topics)
+		}
 		if _, err := DirectoryRedact(self.redactorNow(), item); err != nil {
 			return nil, err
 		}

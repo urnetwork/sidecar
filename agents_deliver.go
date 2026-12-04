@@ -475,7 +475,7 @@ func (self *AgentInboxWatch) pass() error {
 			continue
 		}
 		self.lease(repoId, repo)
-		threads, err := self.client.threadIds(ctx, repo)
+		threads, err := self.client.threadIds(ctx, place, repoId, repo)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -604,7 +604,7 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 		if repo == nil {
 			continue
 		}
-		threads, err := self.threadIds(ctx, repo)
+		threads, err := self.threadIds(ctx, place, repoId, repo)
 		if err != nil {
 			return nil, err
 		}
