@@ -165,15 +165,15 @@ var metadataListAdditions = []metadataListAddition{
 		// simplify-s-money-1 (QD-1637), which supersedes QD-1491's words: compute_payout is one recorded payment, with no rail,
 		// asset, chain, deposit address, venue ids or state
 		question: "simplify-s-money-1",
-		block:    "URnetwork's payouts to providers that take no gamma: each payout's provider, rail, asset, chain, amount and USD cost, the venue's order and withdrawal ids, the provider's deposit address and the transaction (public on chain), the credit the provider reported, and an operator's reference for a card or invoice payment (owner decision 826; QD-1491);",
-		list:     "URnetwork's payments to providers, each as the operator who made it recorded it: its provider, its method (card, TAO or USDC to a provider that takes no gamma, or gamma's top-up), the dollars paid, the payment's reference (a receipt, a venue's withdrawal or a transaction, public on chain), who recorded it and why, when it was paid and recorded, and when and for how many dollars the provider credited it, naming no user, network or device (owner decision 826; QD-1637);",
+		block:    "URnetwork's payouts to providers that take no gamma: each payout's provider, rail, asset, chain, amount and USD cost, the venue's order and withdrawal ids, the provider's deposit address and the transaction (public on chain), the credit the provider reported, and an operator's reference for a card or invoice payment (owner decision 906; QD-1491);",
+		list:     "URnetwork's payments to providers, each as the operator who made it recorded it: its provider, its method (card, TAO or USDC to a provider that takes no gamma, or gamma's top-up), the dollars paid, the payment's reference (a receipt, a venue's withdrawal or a transaction, public on chain), who recorded it and why, when it was paid and recorded, and when and for how many dollars the provider credited it, naming no user, network or device (owner decision 906; QD-1637);",
 	},
 	{
 		// simplify-s-money-4-6 (QD-1638): reconciliation in dollars opens a review of a provider's day past 1%, which
 		// compute_provider_ledger keeps
 		question: "simplify-s-money-4-6",
-		block:    "(owner decision 826; QD-1637); per provider, its id",
-		list:     "(owner decision 826; QD-1637); reconciliation's reviews of a provider's UTC day in dollars, each its gap, the job's note and an operator's close (QD-1638); per provider, its id",
+		block:    "(owner decision 906; QD-1637); per provider, its id",
+		list:     "(owner decision 906; QD-1637); reconciliation's reviews of a provider's UTC day in dollars, each its gap, the job's note and an operator's close (QD-1638); per provider, its id",
 	},
 	{
 		// simplify-s-money-4-6 (QD-1638): with the capacity's words gone, the catalog's are the sees' last

@@ -274,7 +274,7 @@ func (self *SidecarInstance) Networks() []SidecarNetworkRecord {
 }
 
 // Records a network, the last step of an enrollment (CORE-M1-09). From here a lost key for this network
-// is a loss and not a first run. Every id must be set.
+// is a loss and not a first run. A parent client id is optional and belongs only to a child.
 func (self *SidecarInstance) RecordNetwork(record SidecarNetworkRecord) error {
 	return self.recordNetwork(record, false)
 }
@@ -284,6 +284,9 @@ func (self *SidecarInstance) recordNetwork(record SidecarNetworkRecord, replace 
 	if record.NetworkId == (Id{}) || record.ClientId == (Id{}) || record.SidecarId == (Id{}) ||
 		record.ConnectInstanceId == (Id{}) {
 		return errNetworkRecord
+	}
+	if !record.validEnrollment() {
+		return errors.New("a network record has invalid enrollment data")
 	}
 	testHookBarrier("keys.record_network.before", record.NetworkId.String())
 	err := func() error {

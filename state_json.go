@@ -36,8 +36,17 @@ type SidecarNetworkRecord struct {
 	// The client is a child of a device client, an sdk host's or a pairing's, so a confirmed rejection
 	// of it reads as parent_lost (plan-CORE-parent-lost-signal).
 	Child bool `json:"child,omitempty"`
+	// The device client that minted this child, when the host supplied it. Older records omit it.
+	ParentClientId Id `json:"parent_client_id,omitzero"`
+	// The binding generation committed with ClientId. Older records name it only in the keychain.
+	Generation int64 `json:"generation,omitempty"`
 	// This network's recorded client belongs to the previous machine. Only a replacement bind clears it.
 	ReplaceRequired bool `json:"replace_required,omitempty"`
+}
+
+// Zero generation and an absent parent are the encodings of older records.
+func (self SidecarNetworkRecord) validEnrollment() bool {
+	return 0 <= self.Generation && (self.Child || self.ParentClientId == (Id{}))
 }
 
 // The service urls an instance was set up against.
@@ -120,7 +129,7 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 	networkIds := map[Id]bool{}
 	for _, record := range document.NetworkRecords {
 		if record.NetworkId == (Id{}) || record.ClientId == (Id{}) || record.SidecarId == (Id{}) ||
-			record.ConnectInstanceId == (Id{}) || networkIds[record.NetworkId] {
+			record.ConnectInstanceId == (Id{}) || networkIds[record.NetworkId] || !record.validEnrollment() {
 			return nil, errStateJsonFormat
 		}
 		networkIds[record.NetworkId] = true

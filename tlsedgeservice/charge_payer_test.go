@@ -116,11 +116,11 @@ func TestTlsChargeBoundBytesSpendTheVisitorsLeaseFromTheBindOn(t *testing.T) {
 	world.mustBind(t, visitor, claims)
 	world.roundTrip(t, visitor, 100)
 	world.visitorSend(t, visitor, 40)
+	world.closeClean(t, visitor, 1)
 	listening, visitorBytes := world.usedBytes(t)
 	if listening != int64(visitor.helloLength+80) || visitorBytes != 140 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}
-	world.closeClean(t, visitor, 1)
 	records := world.flushedRecords(t)
 	if len(records) != 1 {
 		t.Fatalf("%d records", len(records))
@@ -162,14 +162,39 @@ func TestTlsChargeAskFallsBackWhenTheVisitorsLeaseRunsOut(t *testing.T) {
 	if counts := world.service.PayerConnectionCountsForTest(); counts[world.networkId] != 1 || counts[world.visitorNetworkId] != 0 {
 		t.Fatalf("payers %v", counts)
 	}
+	world.closeClean(t, visitor, 1)
 	listening, visitorBytes := world.usedBytes(t)
 	if listening != int64(visitor.helloLength+1010) || visitorBytes != 1500 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}
-	world.closeClean(t, visitor, 1)
 	records := world.flushedRecords(t)
 	if len(records) != 1 || records[0].boundByteCount != 1500 || records[0].grantId != claims.GrantId || records[0].payerNetworkId != world.visitorNetworkId {
 		t.Fatalf("the records are %+v", records)
+	}
+}
+
+// A write interrupted before carrying a byte leaves both the visitor's debit and the bound count at zero.
+func TestTlsChargeUnwrittenBytesDoNotDebit(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysRequired)
+	world.mustBind(t, visitor, claims)
+	visitor.stream.toListener.fail(errTestStreamReset)
+	if _, err := visitor.conn.Write(bytes.Repeat([]byte{0xa5}, 128)); err != nil {
+		t.Fatal(err)
+	}
+	testAwaitCount(t, world.service.ConnectionEndCountForTest(), 1)
+	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength) || visitorBytes != 0 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+	records := world.flushedRecords(t)
+	if len(records) != 1 {
+		t.Fatalf("%d records", len(records))
+	}
+	record := records[0]
+	if record.grantId != claims.GrantId || record.payerNetworkId != world.visitorNetworkId ||
+		record.byteCount != int64(visitor.helloLength) || record.boundByteCount != 0 {
+		t.Fatalf("the record is %+v", record)
 	}
 }
 
@@ -225,9 +250,6 @@ func TestTlsChargeRevocationEventFallsBackAnAskBinding(t *testing.T) {
 	}
 	world.roundTrip(t, visitor, 20)
 	testNotReset(t, visitor.stream)
-	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+20) || visitorBytes != 10 {
-		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
-	}
 	// an event for a grant bound nowhere here reads nothing
 	reads := world.host.Redis.OpCounts()["get"]
 	passes = world.service.ChargePassCountForTest().Value()
@@ -236,6 +258,10 @@ func TestTlsChargeRevocationEventFallsBackAnAskBinding(t *testing.T) {
 	world.awaitChargePass(t, passes)
 	if got := world.host.Redis.OpCounts()["get"]; got != reads {
 		t.Fatalf("%d mark reads for grants bound nowhere", got-reads)
+	}
+	world.closeClean(t, visitor, 1)
+	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+20) || visitorBytes != 10 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}
 }
 
@@ -339,6 +365,7 @@ func TestTlsChargeExpiryEndsTheBinding(t *testing.T) {
 		t.Fatalf("live bindings %v past the grant's exp", counts)
 	}
 	world.roundTrip(t, visitor, 20)
+	world.closeClean(t, visitor, 1)
 	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+20) || visitorBytes != 10 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}
@@ -359,6 +386,7 @@ func TestTlsChargeSpentListeningNetworkLeavesAVisitorPaidConnection(t *testing.T
 	}
 	world.roundTrip(t, paid, 50)
 	testNotReset(t, paid.stream)
+	world.closeClean(t, paid, 2)
 	if _, visitorBytes := world.usedBytes(t); visitorBytes != 50 {
 		t.Fatalf("the visitor's network paid %d", visitorBytes)
 	}
@@ -384,6 +412,8 @@ func TestTlsChargeSpentVisitorEndsEveryBindingItPays(t *testing.T) {
 	world.roundTrip(t, first, 10)
 	testNotReset(t, first.stream)
 	testNotReset(t, second.stream)
+	world.closeClean(t, first, 1)
+	world.closeClean(t, second, 2)
 	if listening, visitorBytes := world.usedBytes(t); listening != int64(first.helloLength+second.helloLength+610) || visitorBytes != 600 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}

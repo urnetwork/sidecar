@@ -59,6 +59,8 @@ type SidecarEnrollCredential struct {
 	// generation's ClientKey. The device's token stays the host's; only the child's answer comes back, and Enroll keeps
 	// nothing unless it confirms both marks.
 	MintChild func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error)
+	// The client the device's mint names as its parent, for the local enrollment record. Zero if unknown.
+	ParentClientId Id
 	// The keychain stays in memory and is never written: the instance must be on a memory backend (§5.6). Reaping
 	// the client revokes it (§7.10).
 	Ephemeral bool

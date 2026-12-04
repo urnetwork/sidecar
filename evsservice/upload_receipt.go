@@ -33,16 +33,17 @@ import (
 const (
 	uploadReceiptMacDomain    = "UR evs 1.0 upload receipt"
 	uploadReceiptMacByteCount = 16
+	receiptKeyIdByteCount     = 4
 	receiptKeyByteCount       = 32
 )
 
 var (
-	// A receipt that does not verify: a mac under no key evs holds, another repo's, another signer's, or a field
-	// out of shape. The push is refused as tampering, before anything is adopted.
+	// A receipt that cannot be adopted because its MAC, repo, signer, or fields are invalid.
 	ErrUploadReceiptInvalid = errors.New("evs upload receipt invalid")
-	// A receipt 24 h old or more: the push's segment is gone for adoption (409 SEGMENT_GONE), and the client
-	// re-uploads.
+	// A receipt past its age or an unavailable local receipt key. The client re-uploads its segment on 409 SEGMENT_GONE.
 	ErrUploadReceiptStale = errors.New("evs upload receipt past its age")
+
+	errLocalReceiptKeyUnavailable = fmt.Errorf("%w: local receipt key unavailable", ErrUploadReceiptStale)
 )
 
 // The mac's input for receipt, as the file header lays it out.
@@ -89,8 +90,7 @@ func IssueUploadReceipt(keys *ReceiptKeys, repoId sidecar.Id, segmentId [32]byte
 	return receipt, nil
 }
 
-// Check h (§11.8; §11.13's push row): see the file header. ErrUploadReceiptStale for one 24 h old or more, else
-// ErrUploadReceiptInvalid for any other failure. now is evs's clock.
+// Checks the receipt at the engine's clock. An expired receipt or one whose local key was lost asks for re-upload.
 func CheckUploadReceipt(keys *ReceiptKeys, receipt *protocol.EvsUploadReceipt, repoId sidecar.Id, signerSidecarId sidecar.Id, now time.Time) error {
 	if receipt == nil || len(receipt.GetRepoId()) != 16 || len(receipt.GetSegmentId()) != 32 || len(receipt.GetUploaderSidecarId()) != 16 ||
 		len(receipt.GetMac()) != uploadReceiptMacByteCount {
@@ -98,6 +98,10 @@ func CheckUploadReceipt(keys *ReceiptKeys, receipt *protocol.EvsUploadReceipt, r
 	}
 	key, ok := keys.verifying(receipt.GetKeyId(), now)
 	if !ok {
+		if keys.local != nil && receipt.GetKeyId() != 0 &&
+			sidecar.Id(receipt.GetRepoId()) == repoId && sidecar.Id(receipt.GetUploaderSidecarId()) == signerSidecarId {
+			return errLocalReceiptKeyUnavailable
+		}
 		return fmt.Errorf("%w: key %d does not verify", ErrUploadReceiptInvalid, receipt.GetKeyId())
 	}
 	if !hmac.Equal(uploadReceiptMac(key.Key, receipt), receipt.GetMac()) {

@@ -139,7 +139,11 @@ var testMailMessageFields = map[string][]string{
 		"4 uint64 unit_millis", "5 uint64 head_byte_count", "6 uint64 header_record_byte_count",
 		"7 uint64 envelope_group_count", "8 bytes key_set_id", "9 repeated uint32 ready_suites",
 	},
-	"MailSpamModel": {"1 uint32 version", "2 repeated uint32 counts"},
+	"MailSpamModel":        {"1 uint32 version", "2 repeated uint32 counts"},
+	"MailInboxPreferences": {"1 repeated MailInboxPreferenceEntry entries"},
+	"MailInboxPreferenceEntry": {
+		"1 string address", "2 string display_name", "3 bool exclude_from_all", "4 bool mute_notifications",
+	},
 }
 
 // The widest value of each field a bound test fills, keyed message.field: a string or bytes field's width in bytes, a
