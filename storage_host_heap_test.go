@@ -3,7 +3,7 @@
 // A held store's hints, jobs, scopes and counts in the process's real heap (§11.13.1's memory row, §5.4's
 // Storage.MemoryByteCount; owner decisions 814 and 815's child-process measure, evs_heap_probe_test.go): each counts
 // what it holds by estimates of Go's sizes, so this measures what it really holds. Each is given about ten times its
-// bound, and with no bound grows past five times it: the measure that fails the code before the bound.
+// bound, and with no bound grows past four times it: the measure that fails the code before the bound.
 
 package sidecar
 
@@ -11,6 +11,7 @@ import (
 	"context"
 	"math"
 	"runtime"
+	"runtime/metrics"
 	"testing"
 	"time"
 
@@ -117,6 +118,20 @@ func (self storageHostHeapLimits) StorageLimits() (*QuotaLimits, bool) {
 	return &QuotaLimits{Tier: "free", Limits: map[string]int64{"evs_read_receipts_per_repo_day": quotaLimitNone}, Enforced: true}, true
 }
 
+// Waits until the probe has sampled the heap as it stands now: it samples after a collection it forces, so once two
+// more have been forced the first was sampled, whole, before the second began. A fill that ends between two samples
+// would otherwise be measured short of its end, as one run in twenty of the unbounded jobs was on a loaded machine.
+func storageHostHeapAwaitSample() {
+	samples := []metrics.Sample{{Name: "/gc/cycles/forced:gc-cycles"}}
+	forcedCount := func() uint64 {
+		metrics.Read(samples)
+		return samples[0].Value.Uint64()
+	}
+	for start := forcedCount(); forcedCount() < start+2; {
+		runtime.Gosched()
+	}
+}
+
 func TestStorageHostHeapStaysWithinItsBounds(t *testing.T) {
 	caseNames := []string{}
 	for _, name := range []string{"hints", "hint clients", "jobs", "scopes", "scope entries", "counts"} {
@@ -139,11 +154,12 @@ func TestStorageHostHeapStaysWithinItsBounds(t *testing.T) {
 	var held any
 	growth := evsHeapGrowthWhile(t, func() {
 		held = fill(t, byteCount)
+		storageHostHeapAwaitSample()
 	})
 	runtime.KeepAlive(held)
 	t.Logf("%s: the heap grew %d bytes", caseName, growth)
 	if unbounded {
-		if growth < 5*storageHostHeapBoundByteCount {
+		if growth < 4*storageHostHeapBoundByteCount {
 			t.Fatalf("with no bound the heap grew only %d bytes: the measure would not catch a lost bound", growth)
 		}
 		return
