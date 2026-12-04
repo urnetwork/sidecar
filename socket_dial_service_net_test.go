@@ -31,7 +31,7 @@ import (
 )
 
 // How long the test waits, in real time, for what it expects: only a broken run's bound.
-const testPlatformDialNetTimeout = 45 * time.Second
+var testPlatformDialNetTimeout = sidecar.ScaledForTest(45 * time.Second)
 
 func testPlatformDialNetAwait[T any](t *testing.T, values <-chan T, what string) T {
 	t.Helper()

@@ -579,10 +579,10 @@ func TestStreamSidecarOpenWithNoHelloRefused(t *testing.T) {
 	accepted.Close()
 }
 
-// Waits until what side has sent satisfies done, failing past 10 s of real time.
+// Waits until what side has sent satisfies done, failing past 10 s of real time, scaled.
 func testAwaitSent(t *testing.T, side *testRpcSide, done func(sent []*protocol.Envelope) bool) []*protocol.Envelope {
 	t.Helper()
-	guard := time.After(10 * time.Second)
+	guard := time.After(testScaled(10 * time.Second))
 	for {
 		_, changed := side.sentCount.Get()
 		if sent := side.sent(); done(sent) {

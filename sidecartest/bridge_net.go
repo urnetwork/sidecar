@@ -128,7 +128,7 @@ type BridgeNetSettings struct {
 func DefaultBridgeNetSettings() *BridgeNetSettings {
 	return &BridgeNetSettings{
 		Block:                    netip.MustParsePrefix("100.80.0.0/16"),
-		WaitTimeout:              30 * time.Second,
+		WaitTimeout:              Scaled(30 * time.Second),
 		DelegationLifetime:       time.Hour,
 		ContractByteCount:        8 * 1024 * 1024,
 		SendTimeout:              5 * time.Second,

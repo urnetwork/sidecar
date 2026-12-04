@@ -29,7 +29,7 @@ import (
 )
 
 // A failing guard on a wait that should end at once.
-const testFetchWait = 30 * time.Second
+var testFetchWait = sidecar.ScaledForTest(30 * time.Second)
 
 // A loopback session over the fake web: every answer checked by the test's check (StandsForPublic) or refused whole,
 // every dial held to the port rule and the check again, and each connection's bytes kept, both ways.

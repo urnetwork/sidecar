@@ -52,7 +52,7 @@ type testWaitAppliedCtx struct {
 
 // A wait's ctx under parent, armed from the start when armed is set, else by arm.
 func newTestWaitAppliedCtx(t *testing.T, parent context.Context, armed bool) *testWaitAppliedCtx {
-	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, sidecar.ScaledForTest(30*time.Second))
 	t.Cleanup(cancel)
 	return &testWaitAppliedCtx{Context: ctx, parked: make(chan struct{}), armed: armed}
 }
@@ -248,7 +248,7 @@ func testWaitAppliedClient(world *testWriterWorld, projection sidecar.ConfigProj
 func testWaitAppliedStopped(t *testing.T, world *testWriterWorld, client *sidecar.ConfigClient, projection *testWaitAppliedProjection, alarms *testWaitAppliedAlarms, fork *sidecar.ConfigForkError) {
 	t.Helper()
 	reads := projection.reads()
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := client.CatchUp(ctx); err != fork {
 		t.Fatalf("a follow after the fork answered %v, want the fork", err)
@@ -323,7 +323,7 @@ func (self *testWaitAppliedJoiner) AuthUnconfirmed(state sidecar.GkmAuthView, co
 // Fails unless the rows-only pass hands a state at n or past it within 30 s.
 func (self *testWaitAppliedJoiner) waitHanded(t *testing.T, n uint64) {
 	t.Helper()
-	timeout := time.After(30 * time.Second)
+	timeout := time.After(sidecar.ScaledForTest(30 * time.Second))
 	for {
 		handed, changed := self.handed.Get()
 		if n <= handed {
@@ -480,7 +480,7 @@ func TestTheLogsForkIsReadUnderItsLockWhileTheFollowerRecordsIt(t *testing.T) {
 	go func() {
 		seen <- log.Fork()
 	}()
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	err := client.CatchUp(ctx)
 	fork := &sidecar.ConfigForkError{}
@@ -583,7 +583,7 @@ func TestAJoiningDevicesFullPassForkStopsItsRowsOnlyPass(t *testing.T) {
 	writer := world.writer(world.owner, owner, world.publisher(), 0, nil)
 	stranger := testWriterDeviceOf("never admitted", testWriterId("never admitted member"))
 	settings := world.statement(stranger, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{MailStrict: true})
-	saveCtx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	saveCtx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	pin, err := writer.SaveHead(saveCtx, func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
 		return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, settings)

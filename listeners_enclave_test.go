@@ -241,7 +241,7 @@ func TestListenersContainerDiscovererDumpsTheNamespace(t *testing.T) {
 }
 
 // A bounded wait for a forwarded notice; never a sleep.
-const testListenersNoticeWait = 30 * time.Second
+var testListenersNoticeWait = sidecar.ScaledForTest(30 * time.Second)
 
 // Waits for a notice on notices, which a bounded wait must see.
 func testListenersExpectNotice(t *testing.T, notices <-chan struct{}, what string) {

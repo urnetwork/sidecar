@@ -201,7 +201,7 @@ type DirectoryRunStart struct {
 	AgentId    *Id
 	// The daemon's normalization of §5.5's label, [a-z0-9-]{1,64}, or "".
 	AgentLabel string
-	// claude-code, codex or cursor.
+	// claude, codex or grok.
 	Harness string
 	// An identifier, or "".
 	Model string

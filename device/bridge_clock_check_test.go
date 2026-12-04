@@ -99,7 +99,7 @@ func newClockCheckStateTest(t *testing.T, interval time.Duration) (*stateTest, *
 // Waits until clock has a timer at at; the context is the guard that fails a test it never comes to.
 func clockCheckTestAwaitTimer(t *testing.T, clock *sidecartest.FakeClock, at time.Time) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for {
 		pending, added := clock.WatchTimers()
@@ -280,7 +280,7 @@ func TestBridgeCheckClockIsSafeFromACallbackAndAfterClose(t *testing.T) {
 	test.drainChanges()
 	test.bridge.CheckClock()
 	test.awaitChange()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case <-checked:
@@ -316,7 +316,7 @@ func TestBridgeCheckClockReachesTheLinks(t *testing.T) {
 	test := newStateTest(t, dispositionTestFixture(), true)
 	passes := test.bridge.LinksForTest().WatchForTest()
 	test.bridge.CheckClock()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case <-passes:

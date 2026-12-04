@@ -247,8 +247,8 @@ func TestRecordAppendTeamRoutes(t *testing.T) {
 	world.runs.StartRun(runId)
 	world.runs.StartRun(offRunId)
 	for _, start := range []*sidecar.DirectoryRunStart{
-		{RunId: runId, Claims: sidecar.DirectoryRunClaimsAuto, Harness: "claude-code", Title: "fix the retry path", Project: "app"},
-		{RunId: offRunId, Claims: sidecar.DirectoryRunClaimsOff, Harness: "claude-code", Title: "quiet", Project: "app"},
+		{RunId: runId, Claims: sidecar.DirectoryRunClaimsAuto, Harness: "claude", Title: "fix the retry path", Project: "app"},
+		{RunId: offRunId, Claims: sidecar.DirectoryRunClaimsOff, Harness: "claude", Title: "quiet", Project: "app"},
 	} {
 		if err := client.Runs().Started(start); err != nil {
 			t.Fatal(err)

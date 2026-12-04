@@ -343,7 +343,7 @@ func (self *Fs98AppHost) BeginFrom(mode string, confirmed bool, plan *sidecar.Da
 	defer self.world.Settle()
 	hello := &sidecar.DaemonHello{Mode: mode, Version: sidecar.Version, Pid: int64(os.Getpid())}
 	if mode == sidecar.DaemonModeHook {
-		hello.Harness = "claude-code"
+		hello.Harness = "claude"
 	}
 	client, err := sidecar.DialDaemon(self.world.admission.ctx, self.Host.SocketPath, hello)
 	if err != nil {
