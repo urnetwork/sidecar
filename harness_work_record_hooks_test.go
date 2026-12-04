@@ -3,6 +3,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -73,7 +74,13 @@ func testWorkReceipt(t *testing.T, now time.Time) (*sidecar.SessionRun, *sidecar
 // Starts a fresh session journal process view over the same local indexes.
 func testWorkReceiptJournal(t *testing.T, world *testRecordWorld, record sidecar.SessionRecord, store sidecar.SidecarStore) *sidecar.SessionJournal {
 	t.Helper()
-	journal, err := sidecar.NewSessionJournal(&sidecar.SessionJournalArgs{Record: record, Store: store, Clock: world.clock})
+	redactor, err := sidecar.NewRedactor(bytes.NewReader(bytes.Repeat([]byte{0x53}, 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := sidecar.NewSessionJournal(&sidecar.SessionJournalArgs{
+		Record: record, Store: store, Redactor: redactor, Clock: world.clock,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
