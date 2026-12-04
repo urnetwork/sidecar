@@ -7,7 +7,9 @@
 package sidecar
 
 import (
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"slices"
 	"strings"
 )
@@ -91,6 +93,27 @@ func isMemberPageSupportCode(code SupportLogCode) bool {
 		return true
 	}
 	return false
+}
+
+// An attachment can stay deferred longer than the retention window. Keep the in-memory frames at or after the
+// cutoff without re-encoding or sorting them. A page's clock can move backward between events.
+func keepFreshMemberPageEvents(pending []byte, cutoff int64) []byte {
+	fresh := pending[:0]
+	for len(pending) != 0 {
+		bodyBytes, lengthBytes := binary.Uvarint(pending)
+		if lengthBytes <= 0 || len(pending)-lengthBytes < crc32.Size ||
+			uint64(len(pending)-lengthBytes-crc32.Size) < bodyBytes {
+			break
+		}
+		bodyEnd := lengthBytes + int(bodyBytes)
+		frameEnd := bodyEnd + crc32.Size
+		timestamp, timestampBytes := binary.Uvarint(pending[lengthBytes:bodyEnd])
+		if timestampBytes > 0 && cutoff <= int64(timestamp) {
+			fresh = append(fresh, pending[:frameEnd]...)
+		}
+		pending = pending[frameEnd:]
+	}
+	return fresh
 }
 
 // The existing writer owns attachment and its retry cadence. An explicit close may make one more attempt before

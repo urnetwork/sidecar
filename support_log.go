@@ -744,6 +744,9 @@ func (self *SupportLog) flushWithFileLock() {
 		droppedCount, refusedCount, writeFailedCount = self.droppedCount, self.refusedCount, self.writeFailedCount
 		self.droppedCount, self.refusedCount, self.writeFailedCount = 0, 0, 0
 	}()
+	if self.memberPage {
+		pending = keepFreshMemberPageEvents(pending, now-int64(self.settings.RingMaxAge/time.Second))
+	}
 	// the counts ride with the flush they belong to, past the held events' bound
 	if 0 < droppedCount {
 		record, _ := self.encodeEvent(now, SupportLogCodeSupportLogEventsDropped, []SupportLogField{SupportLogFieldCount(droppedCount)})

@@ -220,6 +220,38 @@ func TestMemberPageSupportLogRetriesAttachmentAtTheWriterCadence(t *testing.T) {
 	}
 }
 
+func TestMemberPageSupportLogDropsExpiredQueuedEventsOnAttachmentRecovery(t *testing.T) {
+	backend := &testMemberPageSupportFailingListBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	instance, networkId := newTestMemberPageSupportInstance(t, backend)
+	clock := newSupportLogTestClock()
+	settings := DefaultSupportSettings()
+	log := NewMemberPageSupportLog(settings, clock)
+	t.Cleanup(log.Close)
+	writer := log.Writer()
+	writer.Event(SupportLogCodeAppPageApprovalRefused)
+	attachTestMemberPageSupportLog(t, log, instance.Store(&networkId))
+	clock.advance(time.Second)
+	cutoff := clock.Now().Unix()
+	writer.Event(SupportLogCodeConfigMemberPageAdmissionConfirmed)
+	clock.advance(-time.Second)
+	writer.Event(SupportLogCodeAppPageApprovalFailed)
+	clock.advance(settings.RingMaxAge + time.Second)
+	writer.Event(SupportLogCodeAppPageApprovalDecided)
+	log.Close()
+
+	log.ring.fileLock.Lock()
+	defer log.ring.fileLock.Unlock()
+	if len(log.ring.segments) != 1 || backend.attempts.Load() != 2 {
+		t.Fatal("the fixture did not recover its attachment and write one sealed segment")
+	}
+	records, unreadable := log.ring.readSegmentWithFileLock(log.ring.segments[0])
+	if unreadable != 0 || len(records) != 2 ||
+		records[0].code != SupportLogCodeConfigMemberPageAdmissionConfirmed || records[0].t != cutoff ||
+		records[1].code != SupportLogCodeAppPageApprovalDecided || records[1].t != clock.Now().Unix() {
+		t.Fatal("the sealed segment did not contain exactly the events inside the retention window")
+	}
+}
+
 func TestMemberPageSupportLogCloseDrainsAnUnscheduledAttachment(t *testing.T) {
 	_, instance, networkId := newTestMemberPageSupportStore(t)
 	log := NewMemberPageSupportLog(nil, newSupportLogTestClock())
