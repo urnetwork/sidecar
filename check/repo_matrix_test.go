@@ -10,6 +10,7 @@
 package check
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -254,13 +255,33 @@ const (
 		"`install.sh` checks the first, with tools the host already has, and `ur` both wherever it checks a release. *Why:* owner decision 821's answer 6; " +
 		"the release key was to be Ed25519 (owner decision 77) and is not made yet; a fresh host has no ML-DSA-65 verifier, and RSA is the advisory's stopgap."
 	repoReleaseIntegrityHeading = "- **Release integrity.**"
-	repoReleaseSigningNoKeys    = "The public keys are published at `sidecar/RELEASE-KEY.pub` and `sidecar/RELEASE-KEY.mldsa`, " +
-		"and at `https://ur.io/app/release-key.pub` and `https://ur.io/app/release-key.mldsa`; " +
-		"before the keys exist none of these files does, and `install.sh` refuses."
-	repoReleasePinPath     = "attest_policy_root.go"
-	repoReleaseWitnessPath = "attest_release_test.go"
-	repoReleaseWitnessTest = "TestDRepo12DefaultReleasePinRefusesAnOtherwiseValidArtifact"
+	repoOwnerDecisionsPath      = "design/source/owner/DECISIONS.md"
+	repoReleasePinPath          = "attest_policy_root.go"
+	repoReleaseWitnessPath      = "attest_release_test.go"
+	repoReleaseWitnessTest      = "TestDRepo12DefaultReleasePinRefusesAnOtherwiseValidArtifact"
 )
+
+// Owner decision 820(c) names the public release-key URL independently of §4.10.
+func (self *repository) repoReleaseRsaKeyUrl() (string, error) {
+	data, err := os.ReadFile(filepath.Join(self.topDirectory, filepath.FromSlash(repoOwnerDecisionsPath)))
+	if err != nil {
+		return "", err
+	}
+	decision := regexp.MustCompile("(?m)^820\\. \\*\\*[^\\n]*(?:\\n[ \\t]+[^\\n]*)*").FindString(string(data))
+	keys := regexp.MustCompile("and the release key `(https://[a-z0-9-]+(?:\\.[a-z0-9-]+)+/app/release-key\\.pub)`").FindAllStringSubmatch(decision, -1)
+	if len(keys) != 1 {
+		return "", fmt.Errorf("owner decision 820 must name one RSA release-key URL, found %d", len(keys))
+	}
+	return keys[0][1], nil
+}
+
+// The exact §4.10 publication clause, with both keys at the owner's release origin.
+func repoReleaseSigningNoKeys(rsaKeyUrl string) string {
+	mldsaKeyUrl := strings.TrimSuffix(rsaKeyUrl, ".pub") + ".mldsa"
+	return "The public keys are published at `sidecar/RELEASE-KEY.pub` and `sidecar/RELEASE-KEY.mldsa`, " +
+		"and at `" + rsaKeyUrl + "` and `" + mldsaKeyUrl + "`; " +
+		"before the keys exist none of these files does, and `install.sh` refuses."
+}
 
 // Until sig-release, §4.10 names no published key, and the current verifier refuses a release with the
 // default build pin. TestDRepo12DefaultReleasePinRefusesAnOtherwiseValidArtifact holds the latter in
@@ -287,7 +308,10 @@ func (self *repository) repoReleaseSigningFindings() []string {
 			findings = append(findings, "§4 no longer has the exact proposed release-signing decision from owner 821")
 		}
 		releaseIntegrity := regexp.MustCompile("(?m)^" + regexp.QuoteMeta(repoReleaseIntegrityHeading) + ".*$").FindString(design)
-		if !strings.Contains(releaseIntegrity, repoReleaseSigningNoKeys) {
+		rsaKeyUrl, err := self.repoReleaseRsaKeyUrl()
+		if err != nil {
+			findings = append(findings, findingf("reading %s: %v", repoOwnerDecisionsPath, err))
+		} else if !strings.Contains(releaseIntegrity, repoReleaseSigningNoKeys(rsaKeyUrl)) {
 			findings = append(findings, "§4.10's release-key paths or pre-ceremony refusal have changed")
 		}
 	}
@@ -405,51 +429,51 @@ func repoReleaseCommandDeclared(syntax *ast.File) bool {
 
 // Changes that end the pre-ceremony evidence fail independently in development and release layouts.
 func TestDRepo12PreCeremonyEvidenceExpires(t *testing.T) {
-	const design = repoReleaseIntegrityHeading + " " + repoReleaseSigningNoKeys + "\n\n" + repoReleaseSigningProposal + "\n"
+	const rsaKeyUrl = "https://release.example/app/release-key.pub"
+	const ownerDecision = "820. **Release paths.**\n    - (c) The release paths and the release key `" + rsaKeyUrl + "`.\n"
+	design := repoReleaseIntegrityHeading + " " + repoReleaseSigningNoKeys(rsaKeyUrl) + "\n\n" + repoReleaseSigningProposal + "\n"
 	const pin = "package sidecar\n\nconst computePolicyReleaseKeys = \"\"\n"
 	const witness = "package sidecar\n\nimport \"testing\"\n\nfunc " + repoReleaseWitnessTest + "(t *testing.T) {}\n"
 	const command = "package main\n\nfunc init() {\n\tregisterUrCommand(&urCommand{name: \"release\", usage: \"ur release verify <dir>\", run: runUrReleaseVerify})\n}\n"
 	for _, layout := range []string{"development", "release"} {
-		t.Run(layout, func(t *testing.T) {
-			modulePath := "."
-			if layout == "release" {
-				modulePath = strings.TrimPrefix(releaseSuffix, "/")
+		modulePath := "."
+		if layout == "release" {
+			modulePath = strings.TrimPrefix(releaseSuffix, "/")
+		}
+		pinPath := filepath.Join(modulePath, repoReleasePinPath)
+		witnessPath := filepath.Join(modulePath, repoReleaseWitnessPath)
+		for _, plant := range []struct{ name, path, source, finding string }{
+			{name: "pre-ceremony"},
+			{"decision adopted", repoDesignPath, strings.Replace(design, "(proposed)", "(decided)", 1), "exact proposed release-signing decision"},
+			{"owner text changed", repoDesignPath, strings.Replace(design, "RSA-4096", "Ed25519", 1), "exact proposed release-signing decision"},
+			{"pre-ceremony clause changed", repoDesignPath, strings.Replace(design, "none of these files does", "publish a placeholder", 1), "pre-ceremony refusal have changed"},
+			{"key publication path changed", repoDesignPath, strings.Replace(design, "sidecar/RELEASE-KEY.mldsa", "sidecar/other.mldsa", 1), "release-key paths or pre-ceremony refusal have changed"},
+			{"embedded pin", pinPath, strings.Replace(pin, "\"\"", "\"published key\"", 1), "no longer declares the empty release-key pin"},
+			{"behavioral witness removed", witnessPath, "package sidecar\n", "no longer declares the refusal test " + repoReleaseWitnessTest},
+			{"RSA key", "RELEASE-KEY.pub", "published key", "release-signing path RELEASE-KEY.pub is present"},
+			{"ML-DSA key", filepath.Join(modulePath, "RELEASE-KEY.mldsa"), "published key", "release-signing path RELEASE-KEY.mldsa is present"},
+			{"signing program", filepath.Join(modulePath, "cmd", "ur-sign", "main.go"), "package main\n", "release-signing path cmd/ur-sign is present"},
+			{"release verify command", "cli/cmd_release_verify.go", "package main\n", "release-signing path cli/cmd_release_verify.go is present"},
+			{"release command in another file", "cli/cmd_other.go", command, "cli/cmd_other.go declares the release command"},
+			{"test-only command", "cli/cmd_other_test.go", command, ""},
+		} {
+			t.Logf("%s / %s", layout, plant.name)
+			fixture := &fixture{t: t, directory: t.TempDir()}
+			fixture.write(repoDesignPath, design)
+			fixture.write(repoOwnerDecisionsPath, ownerDecision)
+			fixture.write(pinPath, pin)
+			fixture.write(witnessPath, witness)
+			fixture.write("cli/commands.go", "package main\n")
+			if plant.path != "" {
+				fixture.write(plant.path, plant.source)
 			}
-			pinPath := filepath.Join(modulePath, repoReleasePinPath)
-			witnessPath := filepath.Join(modulePath, repoReleaseWitnessPath)
-			for _, plant := range []struct{ name, path, source, finding string }{
-				{name: "pre-ceremony"},
-				{"decision adopted", repoDesignPath, strings.Replace(design, "(proposed)", "(decided)", 1), "exact proposed release-signing decision"},
-				{"owner text changed", repoDesignPath, strings.Replace(design, "RSA-4096", "Ed25519", 1), "exact proposed release-signing decision"},
-				{"pre-ceremony clause changed", repoDesignPath, strings.Replace(design, "none of these files does", "publish a placeholder", 1), "pre-ceremony refusal have changed"},
-				{"key publication path changed", repoDesignPath, strings.Replace(design, "sidecar/RELEASE-KEY.mldsa", "sidecar/other.mldsa", 1), "release-key paths or pre-ceremony refusal have changed"},
-				{"embedded pin", pinPath, strings.Replace(pin, "\"\"", "\"published key\"", 1), "no longer declares the empty release-key pin"},
-				{"behavioral witness removed", witnessPath, "package sidecar\n", "no longer declares the refusal test " + repoReleaseWitnessTest},
-				{"RSA key", "RELEASE-KEY.pub", "published key", "release-signing path RELEASE-KEY.pub is present"},
-				{"ML-DSA key", filepath.Join(modulePath, "RELEASE-KEY.mldsa"), "published key", "release-signing path RELEASE-KEY.mldsa is present"},
-				{"signing program", filepath.Join(modulePath, "cmd", "ur-sign", "main.go"), "package main\n", "release-signing path cmd/ur-sign is present"},
-				{"release verify command", "cli/cmd_release_verify.go", "package main\n", "release-signing path cli/cmd_release_verify.go is present"},
-				{"release command in another file", "cli/cmd_other.go", command, "cli/cmd_other.go declares the release command"},
-				{"test-only command", "cli/cmd_other_test.go", command, ""},
-			} {
-				t.Run(plant.name, func(t *testing.T) {
-					fixture := &fixture{t: t, directory: t.TempDir()}
-					fixture.write(repoDesignPath, design)
-					fixture.write(pinPath, pin)
-					fixture.write(witnessPath, witness)
-					fixture.write("cli/commands.go", "package main\n")
-					if plant.path != "" {
-						fixture.write(plant.path, plant.source)
-					}
-					topDirectory := filepath.Join(fixture.directory, "sidecar")
-					repository := &repository{topDirectory: topDirectory, moduleDirectory: filepath.Join(topDirectory, modulePath)}
-					var wants []string
-					if plant.finding != "" {
-						wants = append(wants, plant.finding)
-					}
-					wantFindings(t, repository.repoReleaseSigningFindings(), wants...)
-				})
+			topDirectory := filepath.Join(fixture.directory, "sidecar")
+			repository := &repository{topDirectory: topDirectory, moduleDirectory: filepath.Join(topDirectory, modulePath)}
+			var wants []string
+			if plant.finding != "" {
+				wants = append(wants, plant.finding)
 			}
-		})
+			wantFindings(t, repository.repoReleaseSigningFindings(), wants...)
+		}
 	}
 }
