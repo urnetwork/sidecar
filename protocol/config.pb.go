@@ -1570,6 +1570,7 @@ type AuthKeyBundle struct {
 	DelegationSigningSeed []byte                 `protobuf:"bytes,5,opt,name=delegation_signing_seed,json=delegationSigningSeed,proto3" json:"delegation_signing_seed,omitempty"` // 32 B: the Delegation's Ed25519 key, which signs SidecarAdmit
 	DelegationReaderSeed  []byte                 `protobuf:"bytes,6,opt,name=delegation_reader_seed,json=delegationReaderSeed,proto3" json:"delegation_reader_seed,omitempty"`    // 32 B: the Delegation's X-Wing reader key (§10.5)
 	TagIds                [][]byte               `protobuf:"bytes,7,rep,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`                                                // the Delegation's keyed tag ids, 16 B each, never names
+	HolderSidecarId       []byte                 `protobuf:"bytes,8,opt,name=holder_sidecar_id,json=holderSidecarId,proto3" json:"holder_sidecar_id,omitempty"`                   // 16 B on Community: the holder of the store the genesis names, whose evs/store
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -1649,6 +1650,13 @@ func (x *AuthKeyBundle) GetDelegationReaderSeed() []byte {
 func (x *AuthKeyBundle) GetTagIds() [][]byte {
 	if x != nil {
 		return x.TagIds
+	}
+	return nil
+}
+
+func (x *AuthKeyBundle) GetHolderSidecarId() []byte {
+	if x != nil {
+		return x.HolderSidecarId
 	}
 	return nil
 }
@@ -3829,7 +3837,7 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\x10DelegationRevoke\x12:\n" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12#\n" +
 	"\rdelegation_id\x18\x02 \x01(\fR\fdelegationId\x12\x17\n" +
-	"\asince_n\x18\x03 \x01(\x04R\x06sinceN\"\xac\x02\n" +
+	"\asince_n\x18\x03 \x01(\x04R\x06sinceN\"\xd8\x02\n" +
 	"\rAuthKeyBundle\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12%\n" +
 	"\x0egenesis_sha256\x18\x02 \x01(\fR\rgenesisSha256\x12.\n" +
@@ -3837,7 +3845,8 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\rdelegation_id\x18\x04 \x01(\fR\fdelegationId\x126\n" +
 	"\x17delegation_signing_seed\x18\x05 \x01(\fR\x15delegationSigningSeed\x124\n" +
 	"\x16delegation_reader_seed\x18\x06 \x01(\fR\x14delegationReaderSeed\x12\x17\n" +
-	"\atag_ids\x18\a \x03(\fR\x06tagIds\"\x97\x01\n" +
+	"\atag_ids\x18\a \x03(\fR\x06tagIds\x12*\n" +
+	"\x11holder_sidecar_id\x18\b \x01(\fR\x0fholderSidecarId\"\x97\x01\n" +
 	"\x18ServiceDirectorySettings\x128\n" +
 	"\x04runs\x18\x01 \x01(\x0e2$.urnetwork.sidecar.DirectoryRunsModeR\x04runs\x12A\n" +
 	"\aworkers\x18\x02 \x01(\x0e2'.urnetwork.sidecar.DirectoryWorkersModeR\aworkers\"\xc9\x04\n" +

@@ -90,11 +90,16 @@ const (
 	SignedType_SIGNED_GROUP_FORM        SignedType = 4869
 	SignedType_SIGNED_UR_MLS_CREDENTIAL SignedType = 4870
 	// 0x14xx §11: §6.11's two in its order, purposes evs-push and evs-reseed, then the two more §11.6 signs,
-	// purposes evs-path-epoch and evs-import.
-	SignedType_SIGNED_EVS_PUSH     SignedType = 5121
-	SignedType_SIGNED_EVS_RESEED   SignedType = 5122
-	SignedType_SIGNED_EVS_PATH_MAP SignedType = 5123
-	SignedType_SIGNED_EVS_IMPORT   SignedType = 5124
+	// purposes evs-path-epoch and evs-import, then owner decision 816's two, which §6.11 numbers: a merged repo's
+	// boundary per ref, purpose evs-moved, by a repo admin in the destination (11.13.1's boundary row), and a store
+	// export's manifest, purpose store-export, by the exporting device (11.13.1's export), its body
+	// protocol/storage.proto's EvsStoreManifest.
+	SignedType_SIGNED_EVS_PUSH           SignedType = 5121
+	SignedType_SIGNED_EVS_RESEED         SignedType = 5122
+	SignedType_SIGNED_EVS_PATH_MAP       SignedType = 5123
+	SignedType_SIGNED_EVS_IMPORT         SignedType = 5124
+	SignedType_SIGNED_EVS_MOVED          SignedType = 5125
+	SignedType_SIGNED_EVS_STORE_MANIFEST SignedType = 5126
 	// 0x15xx §13: a device key's attestation, purpose tls-key (§13.8), M6's members-device statement, purpose
 	// edge-login (§13.7, plan-TLS-small-readings#2), and a link audience's token, purpose tls-link (QD-134).
 	SignedType_SIGNED_TLS_KEY_ATTESTATION SignedType = 5377
@@ -192,6 +197,8 @@ var (
 		5122: "SIGNED_EVS_RESEED",
 		5123: "SIGNED_EVS_PATH_MAP",
 		5124: "SIGNED_EVS_IMPORT",
+		5125: "SIGNED_EVS_MOVED",
+		5126: "SIGNED_EVS_STORE_MANIFEST",
 		5377: "SIGNED_TLS_KEY_ATTESTATION",
 		5378: "SIGNED_TLS_EDGE_LOGIN",
 		5379: "SIGNED_TLS_LINK",
@@ -268,6 +275,8 @@ var (
 		"SIGNED_EVS_RESEED":          5122,
 		"SIGNED_EVS_PATH_MAP":        5123,
 		"SIGNED_EVS_IMPORT":          5124,
+		"SIGNED_EVS_MOVED":           5125,
+		"SIGNED_EVS_STORE_MANIFEST":  5126,
 		"SIGNED_TLS_KEY_ATTESTATION": 5377,
 		"SIGNED_TLS_EDGE_LOGIN":      5378,
 		"SIGNED_TLS_LINK":            5379,
@@ -524,7 +533,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12\x19\n" +
 	"\bact_size\x18\x05 \x01(\rR\aactSize\x12\x1b\n" +
 	"\tact_index\x18\x06 \x01(\rR\bactIndex\x12\x19\n" +
-	"\bact_path\x18\a \x03(\fR\aactPath*\xc4\x0f\n" +
+	"\bact_path\x18\a \x03(\fR\aactPath*\xfb\x0f\n" +
 	"\n" +
 	"SignedType\x12\x14\n" +
 	"\x10SIGNED_TYPE_NONE\x10\x00\x12\x1f\n" +
@@ -576,7 +585,9 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x0fSIGNED_EVS_PUSH\x10\x81(\x12\x16\n" +
 	"\x11SIGNED_EVS_RESEED\x10\x82(\x12\x18\n" +
 	"\x13SIGNED_EVS_PATH_MAP\x10\x83(\x12\x16\n" +
-	"\x11SIGNED_EVS_IMPORT\x10\x84(\x12\x1f\n" +
+	"\x11SIGNED_EVS_IMPORT\x10\x84(\x12\x15\n" +
+	"\x10SIGNED_EVS_MOVED\x10\x85(\x12\x1e\n" +
+	"\x19SIGNED_EVS_STORE_MANIFEST\x10\x86(\x12\x1f\n" +
 	"\x1aSIGNED_TLS_KEY_ATTESTATION\x10\x81*\x12\x1a\n" +
 	"\x15SIGNED_TLS_EDGE_LOGIN\x10\x82*\x12\x14\n" +
 	"\x0fSIGNED_TLS_LINK\x10\x83*\x12\x17\n" +

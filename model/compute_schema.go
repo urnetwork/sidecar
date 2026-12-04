@@ -12,7 +12,8 @@
 //	                          purchase token; with a self-serve refund's amount (QD-1252) (compute-2)
 //	compute_charge            each charge, partitioned by range on start_time, one partition a UTC day: the
 //	                          migration makes the parent and today's, compute_rollup_day the rest (BAL-M12-05)
-//	                          through ComputeChargePartitionStatement (compute-1)
+//	                          through ComputeChargePartitionStatement (compute-1); with what of a direct call's amount
+//	                          ran past its budget reservation (compute-3; QD-1713), a step after the mismatch record's
 //	compute_charge_lot        each lot a charge drew, in draw order; a refund's draws negative (compute-3)
 //	compute_charge_day        the day rollup, typed units, UNIQUE NULLS NOT DISTINCT (compute-1, compute-3)
 //	compute_charge_total      the lifetime rollup, no day, sidecar or agent (Q-BAL-10, QD-1258) (compute-3)
@@ -27,8 +28,8 @@
 //	compute_payer_day         a payer's day's purchases, no network column (compute-2)
 //	compute_terms             the compute terms' clauses a network accepted, by whom and when (compute-2; QD-1252)
 //	compute_direct_mismatch   each direct call whose provider served another model than the declared entry, and its
-//	                          review (compute-1; QD-1476), the last steps, compute_hold_direct.go's
-//	                          ComputeDirectMismatchMigrations (BAL-M12-21)
+//	                          review (compute-1; QD-1476), compute_hold_direct.go's ComputeDirectMismatchMigrations
+//	                          (BAL-M12-21), before compute_charge's overrun column, the last step
 //
 // Traps the statements keep: money is bigint nano-USD, never a float or numeric; times are timestamptz, and a day is
 // a date counted in UTC, so a partition's bounds are written at +00 and today is (now() AT TIME ZONE 'UTC')::date,
@@ -75,7 +76,7 @@ func ComputeChargePartitionStatement(day time.Time) string {
 }
 
 // MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
-// record's steps close it (QD-1476).
+// record's steps (QD-1476) and then compute_charge's overrun column (QD-1713) close it.
 func ComputeLedgerMigrations() []*operator.Migration {
 	return append([]*operator.Migration{
 		{
@@ -514,5 +515,21 @@ func ComputeLedgerMigrations() []*operator.Migration {
 				ALTER TABLE compute_op ADD COLUMN costliest_nano_usd bigint
 			`,
 		},
-	}, ComputeDirectMismatchMigrations()...)
+	}, append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...)...)
+}
+
+// The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct
+// call's amount ran past its budget reservation, which its network was charged with the rest, so `ur compute charges`
+// can say it was charged past the budget's room once the call's operation row, which held the reservation, is booked
+// and gone; zero for every other charge, and for a direct call within its reservation. compute-3's row names it
+// (QD-1713), beside the amount it is a part of.
+func computeChargeOverrunMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_charge_overrun",
+			Sql: `
+				ALTER TABLE compute_charge ADD COLUMN overrun_nano_usd bigint NOT NULL DEFAULT 0
+			`,
+		},
+	}
 }

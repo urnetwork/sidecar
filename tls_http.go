@@ -5,16 +5,21 @@
 // request, in order:
 //
 //	1  421 unless its Host, :authority and target are the SNI (tls_http_origin.go)
-//	2  /.well-known/ur/ is the front's: the callback, members-device's device step, the link, the notice and the
-//	   visitor tokens' JWKS (tls_visitor_token.go), which serves on every route and audience; anything else under it
-//	   is 404, and none of it reaches the service
+//	2  /.well-known/ur/ is the front's: the callback, members-device's device step, the link, the notice, the
+//	   visitor tokens' JWKS (tls_visitor_token.go) and the top-up page (tls_charge_bind.go), the last two serving on
+//	   every route and audience; anything else under it is 404, and none of it reaches the service
 //	3  the audience check on the request's counted cookies (tls_audience.go): under a sign-in audience a required
 //	   route without a session reaches edge login or 401 and nothing else, an optional route passes either way and a
 //	   public one passes reading no session; a link without its cookie is refused; public passes
 //	4  the one-time notice on a Community public endpoint, never on the system publish (tls_http_notice.go)
-//	5  a signed-in visitor's TlsVisitorToken, minted or reused, for a session on a required or optional route; a
-//	   token that cannot be minted answers 503 and reaches nothing
-//	6  the proxy, under the check's pass: on every route the front's own __Host-ur- cookies are stripped, as are
+//	5  where the endpoint's visitors pay, the connection's charge bind at tlsedge for a request counted under a
+//	   session (tls_charge_bind.go; owner decisions 812, 813): a request waits for its connection's bind; one of a
+//	   session other than the one that bound the connection, or may have, answers 421; under required a bind that did
+//	   not bind answers the top-up page, a sign-in again, 401 or 503 and reaches nothing; a protocol error resets the
+//	   stream
+//	6  a signed-in visitor's TlsVisitorToken, minted or reused, for a session on a required or optional route, its
+//	   charge visitor on a connection its session bound; a token that cannot be minted answers 503 and reaches nothing
+//	7  the proxy, under the check's pass: on every route the front's own __Host-ur- cookies are stripped, as are
 //	   every client-sent Forwarded and X-Forwarded- header, and X-Forwarded-Proto: https and X-Forwarded-Host: <SNI>
 //	   are set; on a sign-in audience's required and optional routes the visitor's own Authorization and every Ur-
 //	   header, in any case, are stripped too, and a session's token goes as Authorization: Bearer, while a public
@@ -62,7 +67,8 @@ const (
 	tlsProxyV2FamilyTcp6          = 0x21
 )
 
-// Everything under it is the front's (§13.7): the callback, the device step, the link, the notice, the JWKS.
+// Everything under it is the front's (§13.7): the callback, the device step, the link, the notice, the JWKS, the
+// top-up page.
 const tlsHttpFrontPathRoot = "/.well-known/ur"
 
 // The headers the front strips or sets on a request's way to the target (§13.7's identity and visitor address rows).
@@ -179,7 +185,7 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch verdict.outcome {
 	case tlsAudiencePassed:
 	case tlsAudienceLogin:
-		self.front.login.start(w, r, conn, verdict.grant)
+		self.front.login.start(w, r, conn, verdict.grant, false)
 		return
 	case tlsAudienceUnauthorized:
 		tlsHttpAnswer(w, http.StatusUnauthorized)
@@ -192,9 +198,41 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		self.notice.serve(w, r)
 		return
 	}
+	charge := self.front.charges.decide(r.Context(), conn, verdict.pass, verdict.grant, view)
+	switch charge.outcome {
+	case tlsChargePass:
+	case tlsChargeVisitor:
+		verdict.pass.charged = true
+	case tlsChargeMisdirected:
+		// another session pays for this connection, or may, so the browser takes a new one: Connection: close ends
+		// HTTP/1.1's keep-alive, whose browsers do not retry a 421, and net/http's h2 server sends GOAWAY for it once
+		// the streams in flight are answered
+		w.Header().Set("Connection", "close")
+		tlsHttpAnswer(w, http.StatusMisdirectedRequest)
+		return
+	case tlsChargeSignIn:
+		self.front.login.start(w, r, conn, verdict.grant, false)
+		return
+	case tlsChargeSignInConsent:
+		self.front.login.start(w, r, conn, verdict.grant, true)
+		return
+	case tlsChargeUnauthorized:
+		tlsHttpAnswer(w, http.StatusUnauthorized)
+		return
+	case tlsChargeTopUp:
+		self.front.charges.serveTopUp(w, r, http.StatusPaymentRequired, tlsEdgeLoginReturnPath(r, self.front.settings.ReturnPathMaxByteCount))
+		return
+	case tlsChargeProtocolError:
+		// §6.11: an edge's result no sender sets resets the stream it concerns, and nothing is answered on it
+		conn.reset(protocol.StreamResetCode_RST_PROTOCOL)
+		return
+	default:
+		self.front.charges.answerUnavailable(w, charge.retryAfter)
+		return
+	}
 	handler := self.front.target.Handler
 	if handler == nil && verdict.pass.session != nil {
-		token, err := self.front.tokens.token(tlsEdgeLoginOrigin(conn), verdict.pass.session, verdict.pass.route, false, self.front.clock.Now())
+		token, err := self.front.tokens.token(tlsEdgeLoginOrigin(conn), verdict.pass.session, verdict.pass.route, verdict.pass.charged, self.front.clock.Now())
 		if err != nil {
 			tlsHttpAnswer(w, http.StatusServiceUnavailable)
 			return
@@ -209,7 +247,7 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	self.proxy.ServeHTTP(w, passed)
 }
 
-// What a request takes on its way to the target, the proxy's or a component handler's (the file header's step 6):
+// What a request takes on its way to the target, the proxy's or a component handler's (the file header's step 7):
 // the front's cookies and every client-sent Forwarded and X-Forwarded- header go, the front's own X-Forwarded-Proto and
 // X-Forwarded-Host are set, and on a sign-in audience's required or optional route the visitor's Authorization and Ur-
 // headers go too, a session's token going in Authorization's place.
@@ -290,6 +328,8 @@ func (self *tlsHttpFront) serveFrontPath(w http.ResponseWriter, r *http.Request,
 		self.notice.accept(w, r, view)
 	case tlsVisitorTokenJwksPath:
 		self.serveJwks(w, r, conn)
+	case tlsTopUpPath:
+		self.front.charges.topUp(w, r)
 	default:
 		tlsHttpAnswer(w, http.StatusNotFound)
 	}

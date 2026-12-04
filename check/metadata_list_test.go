@@ -119,6 +119,21 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry; a remembered sign-in 90 days after its last",
 	},
 	{
+		// storage-plan-metadata-rows (QD-1556): evs-1's repo/ during a migration (owner decision 816; §11.12's Migration),
+		// which hosted evs sees in an upgrade's move up and a grace's move down (storage-wire): the states arriving,
+		// moving and moved, each with the migration's id, and moved with the destination's mode, words the owner's answer
+		// to storage-wire-readings takes as written (QD-1714)
+		question: "storage-plan-metadata-rows",
+		block:    "state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id)",
+		list:     "state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id; arriving, moving and moved, a migration's, each with the migration's id, and moved with its destination's mode, hosted, network or island, which every route's 409 MOVED names; owner decision 816)",
+	},
+	{
+		// evs-1's ttl: a moved repo's tombstone, kept for its store's life where a shredded one is kept for the network's
+		question: "storage-plan-metadata-rows",
+		block:    "then repo/<repo> becomes a shredded tombstone for the network's life (owner decision 133; §11.12)",
+		list:     "then repo/<repo> becomes a shredded tombstone for the network's life (owner decision 133; §11.12); a repo a migration moves out is freed by the same phases once its destination verifies it, its repo/<repo> kept as a moved tombstone for the store's life (owner decision 816)",
+	},
+	{
 		// GAMMA-M12-01 (track gamma-m12-01): compute-7 as the owner's simplification of 2026-12-02 leaves the treasury, ahead
 		// of design-records' fold of §2.8 (CONTRACTS C-49; COMPUTE-AMENDMENTS.md CA-152). simplify-s-money-1 (QD-1637), with
 		// simplify-s-money-2 (QD-1636): compute-7's jobs are the hourly balance check, the price reads and reconciliation;
@@ -184,6 +199,13 @@ var metadataListAdditions = []metadataListAddition{
 		question: "simplify-s-money-4-6",
 		block:    "ttl: \"7 years; a capacity until the provider's next account read replaces it\"",
 		list:     "ttl: 7 years",
+	},
+	{
+		// compute-3's sees: compute_charge's overrun column, what of a direct call's amount ran past its budget
+		// reservation, which its network is charged with the rest (Q-BAL-16 by the owner, QD-1678; QD-1713)
+		question: "bal-overrun-charge-network-charge-past-room-figure",
+		block:    "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), times;",
+		list:     "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation, times;",
 	},
 }
 

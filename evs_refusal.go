@@ -130,6 +130,7 @@ var evsRefusalStatuses = map[protocol.EvsRefusalCode]int{
 	protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY:    409,
 	protocol.EvsRefusalCode_EVS_REFUSAL_MAP_SOURCE:         409,
 	protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED:        409,
+	protocol.EvsRefusalCode_EVS_REFUSAL_MOVED:              409,
 	protocol.EvsRefusalCode_EVS_REFUSAL_INVALID:            400,
 	protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND:          404,
 	protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING:      409,
@@ -140,6 +141,7 @@ var evsRefusalStatuses = map[protocol.EvsRefusalCode]int{
 	protocol.EvsRefusalCode_EVS_REFUSAL_WAIT:               429,
 	protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE:        503,
 	protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED:    401,
+	protocol.EvsRefusalCode_EVS_REFUSAL_MOVING:             409,
 }
 
 // The HTTP status code answers with, and false for a code the table does not have.

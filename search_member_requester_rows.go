@@ -139,15 +139,16 @@ func (self *memberSearchSource) remoteRecordRows(repo Id, kind protocol.RepoKind
 	reader.stateLock.Unlock()
 	retention := self.record.Retention()
 	policies := retention.governing(repo)
+	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)
 	valid := func() bool {
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		return log.complete && log.searchRevision == revision
+		return log.searchRevision == revision
 	}
 	return func(hit SearchHit, now time.Time) bool {
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		if !log.complete || log.searchRevision != revision {
+		if log.searchRevision != revision {
 			return false
 		}
 		class := log.remoteRecordClass(kind, hit)

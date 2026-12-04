@@ -60,6 +60,7 @@ var testProtoFiles = []string{
 	"protocol/search.proto",
 	"protocol/smtp.proto",
 	"protocol/socket.proto",
+	"protocol/storage.proto",
 	"protocol/stream.proto",
 	"protocol/support.proto",
 	"protocol/tls.proto",

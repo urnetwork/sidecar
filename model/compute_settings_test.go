@@ -82,7 +82,6 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		{name: "PromoLapseInterval", got: settings.PromoLapseInterval, want: time.Hour},
 		{name: "RollupDayOffset", got: settings.RollupDayOffset, want: 2 * time.Hour},
 		{name: "DirectExposureNanoUsd", got: settings.DirectExposureNanoUsd, want: usd(5)},
-		{name: "AbsorbedPageDayNanoUsd", got: settings.AbsorbedPageDayNanoUsd, want: usd(50)},
 		{name: "DirectMismatchWindow", got: settings.DirectMismatchWindow, want: 30 * day},
 		// compute-1's ttl for a mismatch, as disputes (QD-1476)
 		{name: "DirectMismatchRetention", got: settings.DirectMismatchRetention, want: 400 * day},

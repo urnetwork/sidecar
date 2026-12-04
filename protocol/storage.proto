@@ -1,0 +1,102 @@
+// The storage family's wire (owner decisions 816 and 817; §9.9, §11.13.1): what a Community store's holder and the
+// network's devices exchange, and what a store keeps beside its objects or an export beside its copies. Only devices
+// and a holder's keyless storage service, on the person's own device or in the person's own cloud account, read these,
+// so no server reads a field of this file: a local store's status route is its own, an export is the person's files,
+// the migrate/ record lives in a held store, and the stream header rides evs/store end to end (§9.9). Numbers and names
+// are the storage plan's (storage-plan-wire-numbers, QD-1580), the manifest's shape storage-plan-manifest-shape's
+// (QD-1553), the rest the owner's answer to storage-wire-readings (QD-1714), and every one freezes with store format 1
+// at M2 (D-PHASE-7).
+//
+// No oneof and no map, so a value has one deterministic encoding. EVS-FORMAT.md's store chapter gives the fixed
+// layouts beside them: §9.9's StoreOpen header and an export's object list.
+
+syntax = "proto3";
+package urnetwork.sidecar;
+
+import "protocol/acl.proto";
+import "protocol/bridge/auth.proto";
+
+option go_package = "github.com/urnetwork/sidecar/protocol";
+
+message EvsStoreManifest {              // §6 Signed, purpose store-export, by the exporting device (SIGNED_EVS_STORE_MANIFEST,
+                                        // 0x1406): a store export's manifest (11.13.1's export; D-EVS-79), written after its
+                                        // objects, whose signature, network and list ur storage import checks before any
+                                        // write
+  uint32 format = 1;                    // 1, which every later release still imports
+  bytes network_id = 2;
+  bytes genesis_sha256 = 3;             // SHA-256 of the store's Signed Genesis
+  bytes export_id = 4;                  // 16 random bytes, which the export's folder names
+  int64 time_ms = 5;                    // when the export read every ref's head, the one snapshot it copies up to
+  AuthPin tip = 6;                      // the store's authorization log then: (n, A_n)
+  repeated EvsStoreManifestRepo repos = 7; // every repo, by repo_id ascending
+  bytes objects_sha256 = 8;             // SHA-256 of the export's object list, which the importer streams and hashes
+  uint64 object_count = 9;              // the list's lines, one an object
+}
+message EvsStoreManifestRepo {          // one repo of an export
+  bytes repo_id = 1;
+  RepoKind kind = 2;
+  repeated EvsStoreManifestRef refs = 3; // every ref's head the export copied up to, by ref_id ascending
+}
+message EvsStoreManifestRef {
+  bytes ref_id = 1;
+  uint64 version = 2;                   // v
+  bytes chain = 3;                      // C_v
+}
+
+message EvsStoreStatus {                // GET /evs/v1/store/status, which any sidecar the store admits may ask (11.13.1's
+                                        // status row), so a device whose store another holds shows the holder's state
+  uint64 store_byte_count = 1;          // its files' sizes, which the service sums as it writes and deletes and recounts
+                                        // nightly
+  uint64 cap_byte_count = 2;            // the holder's cap; 0: none, the store bounded by its disk alone
+  uint64 disk_byte_count = 3;           // the size of the disk holding the store
+  uint64 disk_free_byte_count = 4;      // its free bytes
+  uint64 reserve_byte_count = 5;        // Storage.ReserveByteCount: below it free, the service refuses as at the cap
+  repeated EvsStoreMigration migrations = 6; // each migration running with this store its source or destination
+}
+message EvsStoreMigration {             // one migration as a store's status shows it
+  bytes migration_id = 1;               // 16 random bytes
+  StorageMigrationState state = 2;
+  uint64 byte_count = 3;                // what it moves, by its inventory
+  uint64 moved_byte_count = 4;          // what has moved
+}
+enum StorageMigrationState {            // a migration's state, as §5.4's and §18's storage states name it
+  STORAGE_MIGRATION_STATE_UNSPECIFIED = 0;
+  STORAGE_MIGRATION_PENDING = 1;        // the bar: local content outside the current store, waiting to move
+  STORAGE_MIGRATION_CLASH = 2;          // an answer to a clash awaited
+  STORAGE_MIGRATION_RUNNING = 3;
+  STORAGE_MIGRATION_PAUSED = 4;
+  STORAGE_MIGRATION_DONE = 5;
+  STORAGE_MIGRATION_FAILED = 6;
+}
+
+message StorageMigrateRecord {          // a running migration's record in its source store's migrate/ (11.13.1's layout
+                                        // and resume rows), which with the driver's sealed state resumes it after a kill
+  bytes migration_id = 1;
+  StorageMigrationState state = 2;
+  repeated StorageMigrateRepo repos = 3; // every repo it moves or leaves, by repo_id ascending
+}
+message StorageMigrateRepo {            // one repo's place in its migration
+  bytes repo_id = 1;
+  StorageMigrateRepoPhase phase = 2;
+  string cursor = 3;                    // the last object key the phase finished, in the list route's order; empty: none
+}
+enum StorageMigrateRepoPhase {          // one repo's step, each a barrier site (§22.8)
+  STORAGE_MIGRATE_REPO_PHASE_UNSPECIFIED = 0;
+  STORAGE_MIGRATE_REPO_INVENTORY = 1;   // listed and sized against the destination's room
+  STORAGE_MIGRATE_REPO_COPY = 2;        // rounds copying its history while the source still takes pushes
+  STORAGE_MIGRATE_REPO_CUT = 3;         // the source moving, its last versions copying
+  STORAGE_MIGRATE_REPO_VERIFY = 4;      // the destination's objects compared with the source's list by SHA-256
+  STORAGE_MIGRATE_REPO_FREE = 5;        // active at the destination, the source moved and freeing
+  STORAGE_MIGRATE_REPO_DONE = 6;        // freed
+  STORAGE_MIGRATE_REPO_SKIPPED = 7;     // left at its source and never freed: a clash skipped, or no room
+  STORAGE_MIGRATE_REPO_FAILED = 8;      // a mismatch stopped it, naming the object, its source untouched
+}
+
+// §9.9's StoreOpen header, which opens every evs/store stream in OPEN's early data: a fixed layout, not protobuf, of
+// version u8 (1) | kind u8, as EVS-FORMAT.md's store chapter gives it, and any other version or kind resets the stream.
+enum StoreOpenKind {
+  STORE_OPEN_KIND_UNSPECIFIED = 0;
+  STORE_OPEN_HTTP = 1;                  // HTTP/1.1 requests and replies, kept alive, one at a time
+  STORE_OPEN_HINTS = 2;                 // the holder's PushReset parts until complete, then its PushHints, each behind a
+                                        // u32be length; the dialer writes nothing
+}

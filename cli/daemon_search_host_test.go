@@ -149,20 +149,14 @@ func readHostedSearchPage(ctx context.Context, running *sidecar.Sidecar, r *side
 	}
 }
 
-// Startup ingestion and each ingest a commit cues sync the signed reader beside a search. A sync that starts once the
-// search has opened its scan expires the page, and one still reading leaves the log incomplete, so the search finds
-// neither an index nor a scan and reports the log unbuilt. Under load such a sync outlasts any count of tries, so a try
-// that ends either way waits for the next completed sync of a log the request names, as the record's WatchSyncs reports
-// it, and searches again. Real time bounds only the failure, which reports the last try.
+// Startup ingestion and each ingest a commit cues sync the signed reader beside a search. The search opens its scan on
+// the reader as its last sync left it, waiting out a sync that is reading, and pages on through a sync that changes
+// nothing the scan reads (record_reader.go's search row; QD-1718). A sync that does change it, reading a push that
+// lands meanwhile, expires the page, and one that leaves the log incomplete leaves the search with neither an index nor
+// a scan, the log reported unbuilt; under load such a sync outlasts any count of tries, so a try that ends either way
+// waits for the next completed sync of a log the request names, as the record's WatchSyncs reports it, and searches
+// again. Real time bounds only the failure, which reports the last try.
 func hostedRecordSearchPage(t *testing.T, ctx context.Context, running *sidecar.Sidecar, r *sidecar.SearchRequest) ([]sidecar.SearchHit, sidecar.SearchProgress) {
-	t.Helper()
-	return hostedRecordSearchPageAcrossSyncs(t, ctx, running, r, nil)
-}
-
-// As hostedRecordSearchPage, calling interrupted, when not nil, with each try a sync interrupted, before the wait for
-// the next completed sync.
-func hostedRecordSearchPageAcrossSyncs(t *testing.T, ctx context.Context, running *sidecar.Sidecar, r *sidecar.SearchRequest,
-	interrupted func(err error, progress sidecar.SearchProgress)) ([]sidecar.SearchHit, sidecar.SearchProgress) {
 	t.Helper()
 	record, err := running.Record()
 	if err != nil {
@@ -189,9 +183,6 @@ func hostedRecordSearchPageAcrossSyncs(t *testing.T, ctx context.Context, runnin
 			t.Fatal(err)
 		default:
 			return hits, progress
-		}
-		if interrupted != nil {
-			interrupted(err, progress)
 		}
 		select {
 		case <-synced:

@@ -5,7 +5,8 @@
 // The handoff (D-BAL-13), each step a linearization point a fault schedule can stop on either side of:
 //
 //	ComputeHold          the hold, unconfirmed, in the network's script (balance, floor, budgets); the operation's row
-//	                     committed open in PostgreSQL; the hold confirmed; then the provider's capacity (§10.4). Only
+//	                     committed open in PostgreSQL; the hold confirmed; then the provider's capacity where a caller
+//	                     sets one (§10.4; none does since QD-1638). Only
 //	                     an admitted answer lets the caller forward, since the row precedes the liability. A
 //	                     PostgreSQL that cannot take the row voids the hold and answers capacity with a retry, so
 //	                     nothing reaches a provider without its row; a caller stopped between the hold and its row
@@ -35,8 +36,11 @@
 // A direct call differs in four places (§9.7): its request's reservation is the most it may take, its provider's
 // costliest worst case, which the script cuts to its budgets' room and answers; its row keeps the reservation taken and
 // that costliest worst case, which a lost projection's rebuild takes back for the exposure rule; its start, and once it
-// settles its end and settle times, are kept to the minute (compute-1); and it is charged up to its reservation, never
-// its hold alone, the rest absorbed.
+// settles its end and settle times, are kept to the minute (compute-1); and it is charged the provider's whole charge,
+// never cut at its hold or its reservation: past the reservation the overrun is its network's, charged past its
+// budgets, and URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678). The exposure rule bounds how far a network's
+// open direct calls can run past their reservations, the network's exposure. A charge that takes the balance under
+// the floor is booked as any charge is, and the states' review suspends the network by the floor's rule (§9.9).
 //
 // No request, row, outcome or log line here names content (R-BAL-6): a request holds ids, amounts, codes and times,
 // and the two strings a row keeps, a catalog id and a TEE call's provider reference, are held to printable ASCII
@@ -77,8 +81,10 @@ type ComputeBudgetSubjects struct {
 // them (BAL-M12-04). Calls and searches have lines; an enclave's kinds have none.
 type ComputeBudgetLines func(ctx context.Context, subjects *ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error)
 
-// The provider's capacity (§10.4): GAMMA-M12-05's GammaProviderCapacity, a script on the provider's own key after the
-// network's hold admits. A refusal undoes the network's hold. nil admits: until it lands nothing refuses for capacity.
+// The provider's capacity (§10.4), a seam the broker leaves nil: the owner dropped the broker's capacity check
+// (QD-1638), so nothing fills it, every caller passes nil and nil admits; a provider's own balance refusal answers
+// capacity at the provider, and its low-balance page warns first. A capacity a test or a later answer sets reserves
+// after the network's hold admits, and its refusal undoes that hold.
 type ComputeProviderCapacity interface {
 	// Reserves holdNanoUsd of provider's account for opKey: false, with when to ask again, where the account as last
 	// read, less what it served and the holds open there, cannot cover it.
@@ -126,7 +132,7 @@ type ComputeHoldRequest struct {
 	// What resolves every row's lines where the network's projection is lost and this call rebuilds it
 	// (ComputeRebuild, BAL-M12-04); nil leaves a lost projection as it is, and the call answers held.
 	Budgets ComputeBudgetLines
-	// The provider's capacity check; nil admits.
+	// The provider's capacity check; nil admits, as every broker path passes since QD-1638.
 	Capacity ComputeProviderCapacity
 }
 
@@ -400,9 +406,10 @@ func computeHoldReleaseRow(env operator.Env, ctx context.Context, settings *mode
 	ComputeRelease(env, ctx, settings, networkId, opKey)
 }
 
-// A settlement's outcome (§9.7, step 4): units, amount, cost, absorbed, and the end and settle times, which the
-// producer commits to the operation's row. The amount is usage times the prices of the catalog version the request
-// named, the cost what URnetwork pays the provider.
+// A settlement's outcome (§9.7, step 4): units, amount, cost, and the end and settle times, which the producer commits
+// to the operation's row; its absorbed amount stays zero, since URnetwork absorbs nothing (QD-1678), and an outcome
+// naming one is refused. The amount is usage times the prices of the catalog version the request named, the cost what
+// URnetwork pays the provider.
 type ComputeOutcome = model.ComputeOpOutcome
 
 // One settlement.
@@ -410,8 +417,8 @@ type ComputeSettleRequest struct {
 	NetworkId operator.Id
 	OpKey     operator.Id
 	// The path the operation was held by, which must be its row's: a direct call settles by BAL-M12-21's rules, its
-	// outcome's amount the provider's whole charge, which its row cuts to the call's budget reservation, the rest
-	// absorbed, and its end and settle times kept to the minute.
+	// outcome's amount the provider's whole charge, which its network is charged whole, past the call's budget
+	// reservation where it runs over (Q-BAL-16 by the owner, QD-1678), and its end and settle times kept to the minute.
 	Path    model.ComputeHoldPath
 	Outcome *ComputeOutcome
 	// Where the hold is gone from the projection, the lines its charge counts to; nil counts it to the hold's lines
@@ -436,9 +443,9 @@ const (
 // What a settlement came to.
 type ComputeSettleAnswer struct {
 	State ComputeSettleState
-	// For settled and repeat: the outcome the row holds, its amount cut to the hold where it passed it, a direct
-	// call's to its reservation, with what URnetwork absorbed: the part charged is AmountNanoUsd, what "URnetwork
-	// covered" AbsorbedNanoUsd, and the provider's whole charge their sum (§9.7).
+	// For settled and repeat: the outcome the row holds, its amount cut to the hold where a kind held at its worst case
+	// passed it, a direct call's the provider's whole charge, which its network is charged (QD-1678); its absorbed
+	// amount is zero.
 	Outcome *ComputeOutcome
 	// For settled and repeat: whether the hold became an unsettled charge in the projection by this call. Where it
 	// did not (Redis did not answer, or the script was late), compute_settle's drop releases the hold with its charge
@@ -455,11 +462,12 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 	}
 	direct := request.Path == model.ComputeHoldPathDirect
 	outcome := request.Outcome
+	if outcome.AbsorbedNanoUsd != 0 {
+		// URnetwork absorbs nothing on any path: a direct call's outcome names the provider's whole charge, which its
+		// network is charged (Q-BAL-16 by the owner, QD-1678)
+		return nil, fmt.Errorf("%w: a settlement absorbs nothing", ErrComputeLedgerArgs)
+	}
 	if direct {
-		if outcome.AbsorbedNanoUsd != 0 {
-			// what URnetwork absorbs is the ledger's to find, from the call's reservation
-			return nil, fmt.Errorf("%w: a direct call's outcome names the provider's whole charge, nothing absorbed", ErrComputeLedgerArgs)
-		}
 		// a direct call's end and settle times are its minutes (compute-1)
 		minutes := *outcome
 		minutes.EndTime = minutes.EndTime.UTC().Truncate(settings.OpMinuteGrain)
@@ -605,6 +613,9 @@ type ComputeWriteAnswer struct {
 func computeWriteCheck(write *ComputeSettledWrite) error {
 	if write.Outcome == nil {
 		return fmt.Errorf("%w: a settled write carries its outcome", ErrComputeLedgerArgs)
+	}
+	if write.Outcome.AbsorbedNanoUsd != 0 {
+		return fmt.Errorf("%w: a settled write absorbs nothing (QD-1678)", ErrComputeLedgerArgs)
 	}
 	amount := write.Outcome.AmountNanoUsd
 	var zero operator.Id
