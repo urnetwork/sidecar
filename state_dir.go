@@ -48,6 +48,7 @@ type sidecarInstanceNameSettings struct {
 	MaxByteCount int
 }
 
+// The instance-name bounds shared by process flags and app network names.
 func defaultSidecarInstanceNameSettings() sidecarInstanceNameSettings {
 	return sidecarInstanceNameSettings{MaxByteCount: 32}
 }
