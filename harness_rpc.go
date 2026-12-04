@@ -36,6 +36,7 @@ package sidecar
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,6 +149,8 @@ type HarnessRpcCommand struct {
 	Origin *HarnessOrigin
 
 	fields harnessPiObject
+	// Set only by the receiver for a person's native subscription command.
+	workReceiver *HarnessRpcCodec
 }
 
 // A command of commandType with id and no members yet.
@@ -483,9 +486,10 @@ type HarnessRpcCodec struct {
 
 	stateLock sync.Mutex
 	// the session's mode once the handshake passed, empty before
-	mode   HarnessRpcMode
-	ended  error
-	nextId uint64
+	mode    HarnessRpcMode
+	harness string
+	ended   error
+	nextId  uint64
 }
 
 // A codec for role over link, its line bound settings' RpcLineByteCount.
@@ -653,7 +657,7 @@ func (self *HarnessRpcCodec) AcceptHello(own *HarnessRpcHelloArgs) (*HarnessRpcH
 		return nil, self.end(fmt.Errorf("%w: %w", ErrHarnessRpcHandshake, err))
 	}
 	self.stateLock.Lock()
-	self.mode = own.Mode
+	self.mode, self.harness = own.Mode, own.Harness
 	self.stateLock.Unlock()
 	return theirs, nil
 }
@@ -695,7 +699,7 @@ func (self *HarnessRpcCodec) Hello(own *HarnessRpcHelloArgs) (*HarnessRpcHelloAr
 		return nil, self.end(fmt.Errorf("%w: %s", ErrHarnessRpcHandshake, mismatch))
 	}
 	self.stateLock.Lock()
-	self.mode = own.Mode
+	self.mode, self.harness = own.Mode, own.Harness
 	self.stateLock.Unlock()
 	return theirs, nil
 }
@@ -841,6 +845,10 @@ func (self *HarnessRpcCodec) ReadCommand() (*HarnessRpcCommand, error) {
 		}
 		command.Origin = origin
 	}
+	if command.Origin.Kind == HarnessOriginPerson &&
+		(command.Type == HarnessRpcSubscribe || command.Type == HarnessRpcManageSubscribe) {
+		command.workReceiver = self
+	}
 	return command, nil
 }
 
@@ -905,4 +913,102 @@ func (self *HarnessRpcCodec) ReadRecord() (*HarnessRpcResponse, *HarnessEvent, e
 		return nil, nil, fmt.Errorf("%w: %w", ErrHarnessRpcMalformed, err)
 	}
 	return nil, event, nil
+}
+
+// Checks the verified peer against the receiving network's attach policy for
+// the selected agent and run. The dispatcher binds those ids to its session.
+type HarnessRpcWorkAuthorize func(ctx context.Context, peerSidecarId Id, agentId Id, runId Id) error
+
+// The person's private projection on an admitted native attach session.
+type HarnessRpcWorkView struct {
+	ctx       context.Context
+	codec     *HarnessRpcCodec
+	harness   *Harness
+	agentId   Id
+	runId     Id
+	sidecarId Id
+	authorize HarnessRpcWorkAuthorize
+}
+
+// Opens a work view from a subscription the receiver obtained over the
+// verified link. The receiving dispatcher supplies its current admission and
+// pairing check; an authenticated line origin alone grants no work access.
+func (self *HarnessRpcCodec) WorkView(ctx context.Context, command *HarnessRpcCommand, harness *Harness, agentId Id, runId Id, authorize HarnessRpcWorkAuthorize) (*HarnessRpcWorkView, error) {
+	self.stateLock.Lock()
+	native := self.role == HarnessRpcReceiver && self.harness == HarnessRpcHarnessUr && self.ended == nil
+	self.stateLock.Unlock()
+	if !native || command == nil || command.workReceiver != self || harness == nil || authorize == nil || self.header.SidecarId == (Id{}) {
+		return nil, ErrHarnessRpcRefused
+	}
+	view := &HarnessRpcWorkView{
+		ctx: ctx, codec: self, harness: harness, agentId: agentId, runId: runId, sidecarId: self.header.SidecarId, authorize: authorize,
+	}
+	if err := view.admit(); err != nil {
+		return nil, err
+	}
+	if _, err := harness.workAgent(agentId, runId); err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+// Checks that the verified peer is still allowed to see this run.
+func (self *HarnessRpcWorkView) admit() error {
+	if err := self.ctx.Err(); err != nil {
+		return err
+	}
+	if err := self.codec.endedErr(); err != nil {
+		return err
+	}
+	if err := self.authorize(self.ctx, self.sidecarId, self.agentId, self.runId); err != nil {
+		return ErrHarnessRpcRefused
+	}
+	return nil
+}
+
+// Supplies the latest state and subscribes to later work events for this run.
+// Revisions let a dispatcher order the initial state with queued events.
+func (self *HarnessRpcWorkView) Subscribe(listener func(*HarnessEvent)) (*HarnessWorkUpdate, func(), error) {
+	if listener == nil {
+		return nil, nil, ErrHarnessRpcRefused
+	}
+	if err := self.admit(); err != nil {
+		return nil, nil, err
+	}
+	agentId := self.agentId.String()
+	unsubscribe := self.harness.Subscribe(func(event *HarnessEvent) {
+		if event.Type != HarnessEventWorkUpdate || event.Agent != agentId || self.admit() != nil {
+			return
+		}
+		if update := event.WorkUpdate(); update != nil && update.RunId == self.runId {
+			listener(event)
+		}
+	})
+	stop := context.AfterFunc(self.ctx, unsubscribe)
+	closeView := func() {
+		stop()
+		unsubscribe()
+	}
+	state, err := self.harness.WorkState(self.agentId, self.runId)
+	if err != nil {
+		closeView()
+		return nil, nil, err
+	}
+	return state, closeView, nil
+}
+
+// Reads an item page while the peer remains authorized for this run.
+func (self *HarnessRpcWorkView) Items(query HarnessWorkItemQuery) (*HarnessWorkItemPage, error) {
+	if err := self.admit(); err != nil {
+		return nil, err
+	}
+	return self.harness.WorkItems(self.agentId, self.runId, query)
+}
+
+// Pages the earlier goals of the same run while the peer remains authorized.
+func (self *HarnessRpcWorkView) EarlierGoals(before uint64) ([]*AgentWorkSnapshot, error) {
+	if err := self.admit(); err != nil {
+		return nil, err
+	}
+	return self.harness.EarlierWorkGoals(self.agentId, self.runId, before)
 }

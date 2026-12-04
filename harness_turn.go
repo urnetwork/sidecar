@@ -390,7 +390,7 @@ func (self *harnessStream) take(event *InferEvent) {
 		block := self.blocks[index]
 		block.text.WriteString(event.ToolCall.Arguments)
 		self.update(&HarnessAssistantMessageEvent{Type: HarnessAssistantEventToolCallDelta, ContentIndex: index,
-			Delta: event.ToolCall.Arguments})
+			Delta: event.ToolCall.Arguments, workPayload: block.toolCall.Name == "" || harnessWorkToolName(block.toolCall.Name)})
 	case InferEventToolCallEnd:
 		index, ok := self.toolIndexes[event.ToolCall.Id]
 		if !ok {

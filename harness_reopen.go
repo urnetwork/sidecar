@@ -320,6 +320,15 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
+	if err := run.replayWork(ctx, nodes, 0, self.workSettings()); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// A pruned or redacted report cannot establish a plan. The ordinary run
+		// can still reopen from the context the record holds.
+		self.log.Warningf("[harness]a reopened run's work history is incomplete")
+		run.work = agentWorkRun{}
+	}
 	if adder, ok := self.runs.(interface {
 		AddGap(ctx context.Context, runId Id, code string) error
 	}); ok {
@@ -394,11 +403,15 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			return nil, err
 		}
 	}
+	restoredWork := run.work.revision != 0
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.agents[agent.id] = agent
 	}()
+	if restoredWork {
+		agent.workChanged()
+	}
 	self.listenSupport()
 	return agent, nil
 }

@@ -8,7 +8,11 @@
 package sidecar
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -244,5 +248,144 @@ func TestStatusGrammar(t *testing.T) {
 	}
 	if cut := AgentStatusText("a\nb  ", 2); cut != "a" {
 		t.Errorf("a cut text: %q", cut)
+	}
+}
+
+// Builds a bounded full snapshot large enough to require the legacy projection.
+func testAgentStatusLargeWork(t *testing.T, now time.Time) *AgentWorkSnapshot {
+	t.Helper()
+	settings := DefaultAgentWorkSettings()
+	plan := &AgentWorkPlan{Goal: "Review the deliveries"}
+	for i := range 40 {
+		plan.Steps = append(plan.Steps, AgentWorkStep{
+			Id: fmt.Sprintf("review-%02d", i), Title: strings.Repeat("文", 65), State: AgentWorkDoing,
+		})
+	}
+	work := &agentWorkRun{}
+	if _, err := work.apply(t.Context(), "plan", &agentWorkUpdate{Plan: plan}, now, settings); err != nil {
+		t.Fatal(err)
+	}
+	items := &agentWorkItemUpdate{Step: "review-00"}
+	for i := range 30 {
+		items.Items = append(items.Items, AgentWorkItem{
+			Id: fmt.Sprintf("item-%02d", i), Name: fmt.Sprintf("Delivery %d", i), State: AgentWorkFailed,
+		})
+	}
+	if _, err := work.apply(t.Context(), "examples", &agentWorkUpdate{Items: items}, now, settings); err != nil {
+		t.Fatal(err)
+	}
+	projection, err := work.status(now, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return projection
+}
+
+// The work extension has its own read bound; older files and base/padding
+// limits retain their original bytes and behavior. Publication remains legible
+// to a decoder that can only read the original whole-file envelope.
+func TestAgentStatusWorkSeparatesExpandedAndLegacyLimits(t *testing.T) {
+	settings := DefaultSkillSettings()
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	status := &AgentStatus{State: AgentStateIdle, Activity: "waiting & ready", Updated: now, RunId: testConfigId("work"),
+		Work: testAgentStatusLargeWork(t, now)}
+	expanded, err := EncodeAgentStatus(status, settings)
+	if err != nil || len(expanded) <= settings.StatusMaxByteCount {
+		t.Fatalf("the expanded encoded status is %d bytes: %v", len(expanded), err)
+	}
+	decoded, err := ParseAgentStatus(expanded, settings)
+	if err != nil || len(decoded.Work.Steps[0].Items.ProblemItems) != 20 || decoded.Work.Steps[0].Items.Counts.Failed != 30 {
+		t.Fatalf("expanded preview: %+v, %v", decoded, err)
+	}
+	legacy, err := encodeCompatibleAgentStatus(status, settings)
+	if err != nil || len(legacy) > settings.StatusMaxByteCount {
+		t.Fatalf("the published status is %d bytes: %v", len(legacy), err)
+	}
+	old := struct {
+		Activity string `json:"activity"`
+		State    string `json:"state"`
+	}{}
+	if err := json.Unmarshal(legacy, &old); err != nil || old.Activity != status.Activity || old.State != string(status.State) {
+		t.Fatalf("an old reader lost its status: %+v, %v", old, err)
+	}
+	decoded, err = ParseAgentStatus(legacy, settings)
+	if err != nil || decoded.Work == nil || !decoded.Work.Truncated || decoded.Work.Counts.Doing != 40 ||
+		decoded.Work.Steps[0].Items.Counts.Failed != 30 || len(decoded.Work.Steps[0].Items.ProblemItems) > 20 {
+		t.Fatalf("legacy-compatible projection: %+v, %v", decoded, err)
+	}
+	noWork := *status
+	noWork.Work = nil
+	canonical, err := EncodeAgentStatus(&noWork, settings)
+	if err != nil || bytes.Contains(canonical, []byte(`"work":`)) {
+		t.Fatalf("absent work was serialized: %q, %v", canonical, err)
+	}
+	for _, data := range [][]byte{canonical, expanded} {
+		padding := bytes.Repeat([]byte(" "), settings.StatusMaxByteCount+1)
+		if _, err := ParseAgentStatus(append(padding, data...), settings); !errors.Is(err, ErrAgentStatusInvalid) {
+			t.Fatalf("oversize base fields were accepted: %v", err)
+		}
+	}
+	oversizeWork := append([]byte{}, expanded[:len(expanded)-3]...)
+	oversizeWork = append(oversizeWork, bytes.Repeat([]byte(" "), DefaultAgentWorkSettings().StatusByteCount)...)
+	oversizeWork = append(oversizeWork, expanded[len(expanded)-3:]...)
+	if _, err := ParseAgentStatus(oversizeWork, settings); !errors.Is(err, ErrAgentStatusInvalid) {
+		t.Fatalf("an oversize work extension was accepted: %v", err)
+	}
+}
+
+// The status writer keeps work and clear updates behind the same minute gate
+// seen by the member's other device, retaining the observed activity and taint.
+func TestAgentStatusWorkUpdatesUseExistingMinuteGate(t *testing.T) {
+	env := newTestAgentStatusEnv(t)
+	world := env.world
+	status := env.working("reviewing the inbox")
+	env.writer.Note(&AgentStatusNote{Name: "fix", Status: status})
+	if written := env.next(t); written.err != nil {
+		t.Fatal(written.err)
+	}
+	work := testAgentStatusLargeWork(t, world.now())
+	changed := &AgentStatus{State: AgentStateIdle, Updated: world.now(), RunId: status.RunId, Work: work}
+	env.writer.note(&AgentStatusNote{Name: "fix", Status: changed, Tainted: true}, true)
+	if err := world.timers.AwaitTimers(world.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	world.timers.Advance(world.settings.StatusMinInterval - time.Second)
+	read, err := env.phone.Status(world.ctx, "fix")
+	if err != nil || read.Status.Work != nil || env.statusVersions("fix") != 1 {
+		t.Fatalf("work bypassed the minute gate: %+v, %v", read, err)
+	}
+	world.timers.Advance(time.Second)
+	if written := env.next(t); written.err != nil {
+		t.Fatal(written.err)
+	}
+	read, err = env.phone.Status(world.ctx, "fix")
+	if err != nil || read.Status.Work == nil || read.Status.Activity != status.Activity || read.Trusted ||
+		read.Status.Work.Goal != work.Goal || read.Status.Work.Counts.Doing != 40 {
+		t.Fatalf("second device did not receive bounded work and provenance: %+v, %v", read, err)
+	}
+	cleared := *changed
+	cleared.Work = nil
+	env.writer.note(&AgentStatusNote{Name: "fix", Status: &cleared, Tainted: true}, true)
+	if err := world.timers.AwaitTimers(world.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	world.timers.Advance(world.settings.StatusMinInterval)
+	if written := env.next(t); written.err != nil {
+		t.Fatal(written.err)
+	}
+	read, err = env.phone.Status(world.ctx, "fix")
+	if err != nil || read.Status.Work != nil || read.Status.Activity != status.Activity || env.statusVersions("fix") != 3 {
+		t.Fatalf("work clear not visible in the minute-gated status: %+v, %v", read, err)
+	}
+}
+
+// A matching registered name alone cannot publish a different native agent's work.
+func TestAgentStatusWorkRequiresTheRegisteredAgent(t *testing.T) {
+	env := newTestAgentStatusEnv(t)
+	status := env.working("working")
+	status.Work = testAgentStatusLargeWork(t, env.world.now())
+	err := env.laptop.WriteStatus(context.Background(), &AgentStatusWrite{Name: "fix", Status: status, agentId: testConfigId("other-agent")})
+	if !errors.Is(err, ErrAgentsNotWriter) || env.statusVersions("fix") != 0 {
+		t.Fatalf("a mismatched agent published a status: %v", err)
 	}
 }

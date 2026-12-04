@@ -117,6 +117,7 @@ type harnessAgent struct {
 	workspace   *harnessWorkspace
 	toolSet     *harnessToolSet
 	subscribers *harnessSubscribers
+	workEvents  harnessWorkEvents
 	maxTurns    int
 	// ends with the agent
 	lifeCtx    context.Context
@@ -785,6 +786,8 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	self.workEvents.wait()
+	self.releaseWorkStatus()
 	if err := self.workspace.Remove(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}

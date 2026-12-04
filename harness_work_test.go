@@ -1,0 +1,364 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Starts a Harness with the native tools on its ordinary prompt path.
+func newHarnessWorkEventWorld(t *testing.T, args *HarnessArgs) (*harnessTestWorld, HarnessAgent) {
+	t.Helper()
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
+	}, args)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	return world, agent
+}
+
+// Runs the supplied reports through a model answer and waits for the turn to settle.
+func harnessWorkPrompt(t *testing.T, world *harnessTestWorld, agent HarnessAgent, reports ...[3]string) {
+	t.Helper()
+	world.router.script(harnessToolsCall(reports...), harnessTextCall("Finished the check."))
+	if err := agent.Prompt(t.Context(), "Update the work list.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A clear coalesced behind more reports still reaches the view at its normal
+// deadline, before the agent's view closes.
+func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
+	events := make(chan *HarnessEvent, 8)
+	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{Observer: func(agentId Id, event *HarnessEvent) {
+		if event.Type == HarnessEventWorkUpdate {
+			events <- event
+		}
+	}})
+	view := world.harness.viewLog()
+	view.open(agent.Id(), 0)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Check invoices","steps":[{"id":"audit","title":"Check invoice","state":"doing"}]}`},
+		[3]string{"items", AgentToolWorkItems, `{"step":"audit","items":[{"id":"invoice-1","name":"Invoice one","state":"done"}]}`},
+		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	first := <-events
+	if update := first.WorkUpdate(); update == nil || update.RunId != agent.Run().Id() ||
+		update.Work == nil || update.Revision != 1 || update.Work.Goal != "Check invoices" || first.Agent != agent.Id().String() {
+		t.Fatalf("first update: %+v", update)
+	}
+	closed := make(chan struct{})
+	go func() {
+		agent.Close()
+		close(closed)
+	}()
+	<-harnessAgentDone(agent)
+	interval := world.harness.settings.WorkUpdateMinInterval
+	world.clock.Advance(interval - time.Millisecond)
+	select {
+	case event := <-events:
+		t.Fatalf("an update was sent before the delivery deadline: %+v", event)
+	case <-closed:
+		t.Fatal("the agent closed before offering its pending final update")
+	default:
+	}
+	world.clock.Advance(time.Millisecond)
+	<-closed
+	last := <-events
+	if update := last.WorkUpdate(); update == nil || update.Work != nil || update.Revision != 3 ||
+		last.Seq <= first.Seq || string(last.Field("work")) != "null" {
+		t.Fatalf("final update: %+v", update)
+	}
+	if len(events) != 0 {
+		t.Fatal("an intermediate report escaped coalescing")
+	}
+	read := view.read(agent.Id(), first.Seq, 256, 1024*1024)
+	if !read.closed || read.next != last.Seq {
+		t.Fatalf("the closed view did not retain the final update: closed=%v seq=%v", read.closed, read.next)
+	}
+}
+
+// An item update held in its journal write remains invisible to views. A
+// failed write uses the ordinary tool error, and retry can commit that call.
+func TestHarnessWorkJournalRefusalDoesNotInstallStagedItems(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	view := world.harness.viewLog()
+	view.open(agent.Id(), 0)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Audit files","steps":[{"id":"audit","title":"Audit","state":"doing"}]}`})
+	previous, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || previous == nil {
+		t.Fatalf("initial plan: %+v, %v", previous, err)
+	}
+	world.clock.Advance(time.Second)
+	held, release := make(chan struct{}), make(chan struct{})
+	releaseWrite := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseWrite)
+	world.journal.stateLock.Lock()
+	world.journal.gate = func(node *HarnessJournalNode) error {
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult &&
+			message.ToolName() == AgentToolWorkItems {
+			close(held)
+			<-release
+			return errors.New("synthetic journal refusal")
+		}
+		return nil
+	}
+	world.journal.stateLock.Unlock()
+	items := [3]string{"items", AgentToolWorkItems, `{"step":"audit","items":[{"id":"file-1","name":"File one","state":"done"}]}`}
+	world.router.script(harnessToolsCall(items))
+	if err := agent.Prompt(t.Context(), "Record the item.", nil); err != nil {
+		t.Fatal(err)
+	}
+	<-held
+	during, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || !reflect.DeepEqual(during, previous) {
+		t.Fatalf("uncommitted state reached the live view: %+v, %v", during, err)
+	}
+	if _, err := world.harness.WorkItems(agent.Id(), agent.Run().Id(), HarnessWorkItemQuery{Step: "audit"}); !errors.Is(err, ErrAgentToolArguments) {
+		t.Fatalf("an uncommitted item was addressable: %v", err)
+	}
+	releaseWrite()
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	hadFailedResult := false
+	for _, raw := range view.read(agent.Id(), 0, 256, 1024*1024).events {
+		event := &HarnessEvent{}
+		if err := event.UnmarshalJSON(raw); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == HarnessEventToolExecutionEnd && event.fields.str("toolName") == AgentToolWorkItems {
+			if !event.Decode("isError", &hadFailedResult) || !hadFailedResult || bytes.Contains(event.Field("result"), []byte("revision")) {
+				t.Fatal("a failed journal write reported tool success")
+			}
+		}
+	}
+	if !hadFailedResult {
+		t.Fatal("the failed tool result was absent")
+	}
+	world.journal.stateLock.Lock()
+	world.journal.gate = nil
+	world.journal.stateLock.Unlock()
+	harnessWorkPrompt(t, world, agent, items)
+	current, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || current == nil || current.Revision != 2 || current.Work.Steps[0].Items.Counts.Done != 1 {
+		t.Fatalf("retry did not commit: %+v, %v", current, err)
+	}
+}
+
+// Restore accepted, rejected, and retried reports using their existing tool results.
+func TestHarnessWorkReopenReplaysCurrentAndEarlierGoals(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{OpenRuns: openRuns})
+	items := [3]string{"latest", AgentToolWorkItems, `{"step":"sort","total":3,"items":[{"id":"a","name":"First box","state":"done"}]}`}
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"first", AgentToolWorkPlan, `{"goal":"Check boxes","steps":[{"id":"old","title":"Check","state":"doing"}]}`},
+		[3]string{"first-items", AgentToolWorkItems, `{"step":"old","items":[{"id":"b","name":"Earlier box","state":"failed"}]}`},
+		[3]string{"next", AgentToolWorkPlan, `{"goal":"Sort boxes","steps":[{"id":"sort","title":"Sort","state":"doing"}]}`},
+		[3]string{"refused", AgentToolWorkItems, `{"step":"old","total":3}`}, items)
+	harnessWorkPrompt(t, world, agent, items)
+	world.clock.Advance(time.Second)
+	before, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || before == nil || before.Revision != 4 {
+		t.Fatalf("before restart: %+v, %v", before, err)
+	}
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: world.clock, Tools: map[string]*HarnessToolSpec{
+			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
+		}, TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
+		RunReader: &harnessTestRunReader{journal: world.journal}, WorkspaceParent: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	after, err := restarted.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("work changed at restart: %+v / %+v, %v", before, after, err)
+	}
+	history := reopened[0].Run().work.history(0, restarted.workSettings())
+	if len(history) != 1 || history[0].Goal != "Check boxes" || history[0].Steps[0].Items.Counts.Failed != 1 {
+		t.Fatalf("earlier goals: %+v", history)
+	}
+	page, err := restarted.WorkItems(agent.Id(), agent.Run().Id(), HarnessWorkItemQuery{Step: "sort"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "First box" || page.Summary.Total != 3 {
+		t.Fatalf("restored items: %+v, %v", page, err)
+	}
+}
+
+// Reads the subscription command through the same signature check as a receiving link.
+func harnessWorkPeer(t *testing.T, sidecarId Id, origin *HarnessOrigin) (*HarnessRpcCodec, *HarnessRpcCodec, *HarnessRpcCommand) {
+	t.Helper()
+	expect, args := testHarnessAttachExpect(sidecarId)
+	args.Mode, args.Origin = HarnessAttachModeCarried, origin
+	statement, err := NewHarnessAttachOrigin(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x55}, ed25519.SeedSize))
+	signed := testHarnessSignAttachOrigin(t, statement, key, HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN)
+	header, err := VerifyHarnessAttachOrigin(signed, key.Public().(ed25519.PublicKey), expect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, receiver, link := newTestHarnessRpcSession(t, header, HarnessRpcModeSession, nil)
+	command, refusal := testHarnessRpcSend(t, caller, receiver, link, `{"id":"work-view","type":"subscribe","from_seq":0}`)
+	if refusal != nil {
+		t.Fatal(refusal.Error)
+	}
+	return caller, receiver, command
+}
+
+// A verified remote person's device can subscribe and page. The receiving
+// policy denies an unpaired peer, a model origin or a different run.
+func TestHarnessWorkAttachScopesReadToAuthorizedRunAndPerson(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	peerId, runId := NewId(), agent.Run().Id()
+	var allowed atomic.Bool
+	allowed.Store(true)
+	admit := func(ctx context.Context, peer, targetAgent, targetRun Id) error {
+		if !allowed.Load() || peer != peerId || targetAgent != agent.Id() || targetRun != runId {
+			return errors.New("receiving island policy refused")
+		}
+		return nil
+	}
+	caller, receiver, command := harnessWorkPeer(t, peerId, HarnessPersonOrigin())
+	attachment, err := receiver.WorkView(t.Context(), command, world.harness, agent.Id(), runId, admit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := make(chan error, 4)
+	initial, stop, err := attachment.Subscribe(func(event *HarnessEvent) { written <- receiver.WriteEvent(event) })
+	if err != nil || initial != nil {
+		t.Fatalf("initial view: %+v, %v", initial, err)
+	}
+	t.Cleanup(stop)
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Review boxes","steps":[{"id":"box","title":"Review","state":"doing"}]}`},
+		[3]string{"items", AgentToolWorkItems, `{"step":"box","items":[{"id":"a","name":"Private box","state":"done"}]}`})
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	_, event, err := caller.ReadRecord()
+	if err != nil || event.WorkUpdate() == nil || event.WorkUpdate().Work.Goal != "Review boxes" {
+		t.Fatalf("remote event: %+v, %v", event, err)
+	}
+	page, err := attachment.Items(HarnessWorkItemQuery{Step: "box"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "Private box" {
+		t.Fatalf("remote item: %+v, %v", page, err)
+	}
+	_, unrelated, unrelatedCommand := harnessWorkPeer(t, NewId(), HarnessPersonOrigin())
+	_, model, modelCommand := harnessWorkPeer(t, peerId, HarnessRunOrigin(NewId(), NewId(), false))
+	for _, attempt := range []struct {
+		codec   *HarnessRpcCodec
+		command *HarnessRpcCommand
+		run     Id
+	}{
+		{codec: unrelated, command: unrelatedCommand, run: runId},
+		{codec: model, command: modelCommand, run: runId},
+		{codec: receiver, command: command, run: NewId()},
+		{codec: receiver, command: NewHarnessRpcCommand("forged", HarnessRpcSubscribe), run: runId},
+	} {
+		if view, err := attempt.codec.WorkView(t.Context(), attempt.command, world.harness, agent.Id(), attempt.run, admit); view != nil || !errors.Is(err, ErrHarnessRpcRefused) {
+			t.Fatalf("unauthorized attach obtained a view: %+v, %v", view, err)
+		}
+	}
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"new-goal", AgentToolWorkPlan, `{"goal":"Next boxes","steps":[]}`})
+	earlier, err := attachment.EarlierGoals(0)
+	if err != nil || len(earlier) != 1 || earlier[0].Goal != "Review boxes" {
+		t.Fatalf("earlier attached goal: %+v, %v", earlier, err)
+	}
+	allowed.Store(false)
+	if earlier, err := attachment.EarlierGoals(0); earlier != nil || !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatalf("revoked peer retained its history access: %+v, %v", earlier, err)
+	}
+}
+
+// The ordinary daemon event method retains sequence and public events for a
+// non-person view, withholds all private plan payloads, and gives the owner
+// the original events and current state.
+func TestHarnessWorkDaemonWithholdsReportAndStreamingArguments(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{17: true})
+	world.harness.viewLog().open(agent.Id(), 0)
+	secret := "Private planning text"
+	args := `{"goal":"` + secret + `","steps":[]}`
+	stream := harnessToolsCall([3]string{"private", AgentToolWorkPlan, args})
+	// A provider may deliver arguments before it has resolved the tool name.
+	stream.events[1].ToolCall.Name = ""
+	world.router.script(stream, harnessTextCall("Public result."))
+	if err := agent.Prompt(t.Context(), "Run the tools.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	params := &HarnessEventsParams{Agent: agent.Id().String()}
+	person, model := &HarnessEventsReply{}, &HarnessEventsReply{}
+	for _, view := range []struct {
+		caller *testHarnessCaller
+		reply  *HarnessEventsReply
+	}{
+		{caller: &testHarnessCaller{pid: 5, confirmed: true}, reply: person},
+		{caller: &testHarnessCaller{pid: 17, confirmed: true}, reply: model},
+	} {
+		if err := view.caller.call(methods[HarnessDaemonMethodEvents], params, view.reply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if person.Work == nil || person.Work.Work.Goal != secret || model.Work != nil || person.Next != model.Next ||
+		len(person.Events) != len(model.Events) {
+		t.Fatalf("unexpected view envelopes: person=%+v model=%+v", person.Work, model.Work)
+	}
+	sawPrivate, sawStub, sawPublic := false, false, false
+	for i, raw := range model.Events {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("the model received private work text in event %d: %s", i, raw)
+		}
+		sawPrivate = sawPrivate || bytes.Contains(person.Events[i], []byte(secret))
+		sawStub = sawStub || bytes.Contains(raw, []byte("Work report withheld."))
+		sawPublic = sawPublic || bytes.Contains(raw, []byte("Public result."))
+	}
+	if !sawPrivate || !sawStub || !sawPublic {
+		t.Fatal("the event log lost the owner text, restricted stub, or unrelated answer")
+	}
+}
+
+// Classification survives delta folding while normal tool deltas retain their bytes.
+func TestHarnessWorkRestrictedDeltasSurviveEventFolding(t *testing.T) {
+	makeDelta := func(text string, private bool) *HarnessEvent {
+		return NewHarnessMessageUpdateEvent(nil, &HarnessAssistantMessageEvent{
+			Type: HarnessAssistantEventToolCallDelta, ContentIndex: 1, Delta: text, workPayload: private,
+		})
+	}
+	work := harnessEventFold(makeDelta("private ", true), makeDelta("arguments", false))
+	if update := work.WithholdWork().AssistantMessageEvent(); update == nil || update.Delta != "" {
+		t.Fatalf("folded private arguments: %+v", update)
+	}
+	open := makeDelta("other-tool arguments", false)
+	if open.WithholdWork() != open || !strings.Contains(open.AssistantMessageEvent().Delta, "other-tool") {
+		t.Fatal("the unrelated delta was changed")
+	}
+	if _, err := json.Marshal(work); err != nil {
+		t.Fatal(err)
+	}
+}
