@@ -223,13 +223,9 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 	if self.spec.Budget != nil {
 		rendered.Budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
-	events, err := self.harness.router.Infer(ctx, rendered)
-	if err != nil {
-		return "", err
-	}
 	text := strings.Builder{}
 	var failure *InferError
-	for event := range events {
+	err = self.inferWithWork(ctx, rendered, "compacting context", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventText:
 			text.WriteString(event.Text)
@@ -238,6 +234,9 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 		case InferEventError:
 			failure = event.Error
 		}
+	})
+	if err != nil {
+		return "", err
 	}
 	if failure != nil {
 		return "", failure
