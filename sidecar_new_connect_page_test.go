@@ -296,10 +296,12 @@ func TestPageConnectIsAComponentOfItsSidecar(t *testing.T) {
 type testPagePeerLink struct {
 	args     *PageOverlayLinkArgs
 	clientId Id
-	nat      *connect.LocalUserNat
-	remove   func()
-	closed   chan struct{}
-	once     sync.Once
+	// names no device
+	unnamed bool
+	nat     *connect.LocalUserNat
+	remove  func()
+	closed  chan struct{}
+	once    sync.Once
 }
 
 func (self *testPagePeerLink) Source() connect.TransferPath {
@@ -315,6 +317,9 @@ func (self *testPagePeerLink) SendPacket(source connect.TransferPath, provideMod
 }
 
 func (self *testPagePeerLink) Exit() (Id, string, bool, <-chan struct{}) {
+	if self.unnamed {
+		return Id{}, "", false, make(chan struct{})
+	}
 	return self.clientId, "", true, make(chan struct{})
 }
 
@@ -334,7 +339,11 @@ type testPagePeerLinks struct {
 
 	stateLock sync.Mutex
 	opened    []*testPagePeerLink
-	refuse    error
+	// moves at each link opened
+	openedCount *MonitorValue[int]
+	refuse      error
+	// links name no device while set
+	unnamed bool
 }
 
 func (self *testPagePeerLinks) OpenLink(ctx context.Context, args *PageOverlayLinkArgs, receive connect.ReceivePacketFunction) (SidecarEgressLink, error) {
@@ -358,9 +367,28 @@ func (self *testPagePeerLinks) OpenLink(ctx context.Context, args *PageOverlayLi
 		nat:      connect.NewLocalUserNat(ctx, "test peer", settings),
 		closed:   make(chan struct{}),
 	}
+	link.unnamed = self.unnamed
 	link.remove = link.nat.AddReceivePacketCallback(receive)
 	self.opened = append(self.opened, link)
+	self.openedCount.Set(len(self.opened))
 	return link, nil
+}
+
+// Waits until count links have opened, or fails past a bound only a failure reaches.
+func (self *testPagePeerLinks) awaitOpened(count int) {
+	self.t.Helper()
+	deadline := time.After(testPageTimeout)
+	for {
+		opened, changed := self.openedCount.Get()
+		if count <= opened {
+			return
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			self.t.Fatalf("%d links opened, want %d", opened, count)
+		}
+	}
 }
 
 // The links opened so far.
@@ -522,7 +550,7 @@ func newTestPageOverlayWorld(t *testing.T, edit func(settings *PageOverlaySettin
 		generationCtx: generationCtx,
 	}
 	world.network.set([]*bridge.BridgeRuleEntry{testPageEntry(world.address.Addr(), link)}, []Id{peerId}, nil)
-	world.links = &testPagePeerLinks{t: t, route: func(ctx context.Context, network string, address string) (net.Conn, error) {
+	world.links = &testPagePeerLinks{t: t, openedCount: NewMonitorValue(0), route: func(ctx context.Context, network string, address string) (net.Conn, error) {
 		world.dialed <- address
 		var dialer net.Dialer
 		return dialer.DialContext(ctx, "tcp", listener.Addr().String())
@@ -556,16 +584,48 @@ func (self *testPageOverlayWorld) dial() net.Conn {
 	return conn
 }
 
-// Waits until the overlay holds count windows, or fails past a bound only a failure reaches.
+// Waits until value reaches what want takes, or fails past a bound only a failure reaches.
+func awaitTestPage[T comparable](t *testing.T, what string, value *MonitorValue[T], want func(value T) bool) {
+	t.Helper()
+	deadline := time.After(testPageTimeout)
+	for {
+		current, changed := value.Get()
+		if want(current) {
+			return
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("%s stays at %v", what, current)
+		}
+	}
+}
+
+// Waits until the overlay holds count windows.
 func (self *testPageOverlayWorld) awaitWindows(count int) {
 	self.t.Helper()
-	deadline := time.Now().Add(testPageTimeout)
-	for self.overlay.windowCount() != count {
-		if deadline.Before(time.Now()) {
-			self.t.Fatalf("%d windows, want %d", self.overlay.windowCount(), count)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitTestPage(self.t, "the window count", self.overlay.openCount, func(openCount int) bool { return openCount == count })
+}
+
+// Runs change, and has the overlay hold its windows to the rules as change left them: its watch sets its wait after the
+// change, the clock reaches it, and the check it runs has finished.
+func (self *testPageOverlayWorld) recheck(change func()) {
+	self.t.Helper()
+	waitCount := self.clock.waitCount.Value()
+	checkCount := self.overlay.checkCount.Value()
+	change()
+	delay := DefaultPageOverlaySettings().CompileDelay
+	self.clock.awaitWaitDue(waitCount, self.clock.Now().Add(delay))
+	self.clock.Advance(delay)
+	awaitTestPage(self.t, "the check count", self.overlay.checkCount, func(count uint64) bool { return checkCount < count })
+}
+
+// A connection to the world's harness in a window the overlay has just opened, whose own first check has run.
+func (self *testPageOverlayWorld) open() net.Conn {
+	self.t.Helper()
+	var conn net.Conn
+	self.recheck(func() { conn = self.dial() })
+	return conn
 }
 
 // The dial reaches the harness at its overlay address through the page's link to that device, bytes cross both ways, and
@@ -748,34 +808,34 @@ func TestPageOverlayWindowEndsWithItsRules(t *testing.T) {
 		return []*bridge.BridgeRuleEntry{testPageEntry(world.address.Addr(), world.link)}
 	}
 	for name, end := range map[string]func(world *testPageOverlayWorld){
-		"the device unlinked": func(world *testPageOverlayWorld) { world.network.set(nil, nil, nil) },
+		"the device unlinked": func(world *testPageOverlayWorld) {
+			world.recheck(func() { world.network.set(nil, nil, nil) })
+		},
 		"another client": func(world *testPageOverlayWorld) {
 			moved := proto.Clone(world.link).(*bridge.BridgeRuleLink)
 			moved.TargetClientId = NewId().Bytes()
-			world.network.set([]*bridge.BridgeRuleEntry{testPageEntry(world.address.Addr(), moved)}, []Id{world.peerId}, nil)
+			world.recheck(func() {
+				world.network.set([]*bridge.BridgeRuleEntry{testPageEntry(world.address.Addr(), moved)}, []Id{world.peerId}, nil)
+			})
 		},
-		"rules not known":    func(world *testPageOverlayWorld) { world.network.set(nil, nil, errors.New("planted")) },
+		"rules not known": func(world *testPageOverlayWorld) {
+			world.recheck(func() { world.network.set(nil, nil, errors.New("planted")) })
+		},
 		"the generation end": func(world *testPageOverlayWorld) { world.endGeneration() },
 	} {
 		world := newTestPageOverlayWorld(t, nil)
-		conn := world.dial()
+		conn := world.open()
 		link := world.links.all()[0]
 		// a change that leaves the rules as they were ends nothing
-		world.network.set(standing(world), []Id{world.peerId}, nil)
-		world.clock.Advance(time.Second)
+		world.recheck(func() { world.network.set(standing(world), []Id{world.peerId}, nil) })
+		if count := world.overlay.openCount.Value(); count != 1 {
+			t.Errorf("%s: %d windows, ended by rules that still link it", name, count)
+		}
 		if _, err := conn.Write([]byte("still here")); err != nil {
-			t.Errorf("%s: a window ended by rules that still link it: %v", name, err)
+			t.Errorf("%s: a connection ended by rules that still link it: %v", name, err)
 		}
 		end(world)
-		// the compile's delay, however often the watch asks for it
-		deadline := time.Now().Add(testPageTimeout)
-		for world.overlay.windowCount() != 0 {
-			if deadline.Before(time.Now()) {
-				t.Fatalf("%s: the window stands", name)
-			}
-			world.clock.Advance(time.Second)
-			time.Sleep(time.Millisecond)
-		}
+		world.awaitWindows(0)
 		select {
 		case <-link.closed:
 		case <-time.After(testPageTimeout):
@@ -800,7 +860,7 @@ func TestPageOverlayWindowIdleAndBound(t *testing.T) {
 	})
 	conn := world.dial()
 	world.clock.Advance(time.Hour)
-	if count := world.overlay.windowCount(); count != 1 {
+	if count := world.overlay.openCount.Value(); count != 1 {
 		t.Fatalf("%d windows while one connection stands", count)
 	}
 	otherId := NewId()
@@ -820,16 +880,60 @@ func TestPageOverlayWindowIdleAndBound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a dial once a window idles: %v", err)
 	}
-	if count := world.overlay.windowCount(); count != 1 {
+	if count := world.overlay.openCount.Value(); count != 1 {
 		t.Errorf("%d windows, over the bound", count)
 	}
 	other.Close()
 	world.clock.Advance(DefaultPageOverlaySettings().WindowIdleTimeout / 2)
-	if count := world.overlay.windowCount(); count != 1 {
+	if count := world.overlay.openCount.Value(); count != 1 {
 		t.Errorf("%d windows before the idle time", count)
 	}
 	world.clock.Advance(DefaultPageOverlaySettings().WindowIdleTimeout)
 	world.awaitWindows(0)
+}
+
+// Closing the overlay ends its windows before it returns: the link of an open one has closed, a window still opening has
+// ended, and every later dial is refused.
+func TestPageOverlayCloseEndsItsWindows(t *testing.T) {
+	world := newTestPageOverlayWorld(t, nil)
+	conn := world.dial()
+	defer conn.Close()
+	world.overlay.close()
+	select {
+	case <-world.links.all()[0].closed:
+	default:
+		t.Error("an open window's link outlived the overlay")
+	}
+	if count := world.overlay.openCount.Value(); count != 0 {
+		t.Errorf("%d windows after the overlay closed", count)
+	}
+	if _, err := world.overlay.DialContext(t.Context(), "tcp", world.peerId, world.address); !errors.Is(err, ErrPageOverlayUnavailable) {
+		t.Errorf("a dial after the overlay closed: %v", err)
+	}
+
+	// a window whose link never names its device stays opening until the overlay ends it
+	opening := newTestPageOverlayWorld(t, nil)
+	opening.links.unnamed = true
+	dialed := make(chan error, 1)
+	go func() {
+		_, err := opening.overlay.DialContext(t.Context(), "tcp", opening.peerId, opening.address)
+		dialed <- err
+	}()
+	opening.links.awaitOpened(1)
+	opening.overlay.close()
+	select {
+	case err := <-dialed:
+		if !errors.Is(err, ErrPageOverlayUnavailable) {
+			t.Errorf("a dial the overlay's close ended: %v", err)
+		}
+	case <-time.After(testPageTimeout):
+		t.Fatal("a window still opening outlived the overlay")
+	}
+	select {
+	case <-opening.links.all()[0].closed:
+	default:
+		t.Error("an opening window's link outlived the overlay")
+	}
 }
 
 // The page's HeadCheck on one generation: it answers a peer's exchange with its own pin, both sides are witnessed, and
@@ -919,12 +1023,9 @@ func TestPageHeadCheckReplies(t *testing.T) {
 		t.Errorf("a generation of another identity: %v", err)
 	}
 	endGeneration()
-	deadline := time.Now().Add(testPageTimeout)
-	for pageSide.subprotocol.headCheck.Load() != nil {
-		if deadline.Before(time.Now()) {
-			t.Fatal("HeadCheck outlived its generation")
-		}
-		time.Sleep(time.Millisecond)
+	awaitTestPage(t, "the generations joined", witness.joinedCount, func(count int) bool { return count == 0 })
+	if pageSide.subprotocol.headCheck.Load() != nil {
+		t.Error("HeadCheck outlived its generation")
 	}
 	// turned off, a generation joins none
 	off := newPageWitness(t.Context(), running, sources, &PageWitnessSettings{Enabled: false})
@@ -976,8 +1077,52 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 	if err := running.headSealAllowed(groupId); err != nil {
 		t.Errorf("after the witness: %v", err)
 	}
+	// a fork the follower held before the state started stops sealing from its start
+	other, otherEnrollment := newTestEnrolledInstance(t)
+	running.instance = other
+	sources.fork = func() *HeadFork {
+		return &HeadFork{Kind: HeadForkAuth, Local: []byte("local"), Remote: []byte("remote")}
+	}
+	held := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
+	defer held.close()
+	if _, err := held.stopState(&SidecarIdentity{NetworkId: otherEnrollment.networkId, SidecarId: otherEnrollment.sidecarId}); err != nil {
+		t.Fatal(err)
+	}
+	if err := running.headSealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
+		t.Errorf("a fork held from before: %v", err)
+	}
 	if _, err := witness.stopState(&SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}); !errors.Is(err, ErrSidecarClosed) {
 		t.Errorf("a closed witness: %v", err)
+	}
+}
+
+// HeadCheck's reads wait for no replica: with the Sidecar's replica lock held, as it is for as long as a replica takes to
+// open or to close, each read still answers.
+func TestPageWitnessReadsTakeNoReplicaLock(t *testing.T) {
+	sidecarSettings := DefaultSidecarSettings()
+	sidecarSettings.Log = NewNoopLogger()
+	running := newSidecarBase(&testSidecarHost{}, sidecarSettings)
+	sources := newPageWitnessSources(running)
+	running.memberReplicaLock.Lock()
+	defer running.memberReplicaLock.Unlock()
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		sources.Pin()
+		sources.Vetoes()
+		sources.GenHeads(NewId())
+		sources.GroupHeads(NewId())
+		sources.RefHeads(NewId())
+		sources.HeadCheckPeer(NewId())
+		sources.groupRepo(NewId())
+		sources.fork()
+		running.headSealAllowed(NewId())
+		running.reportHeadFork(HeadFork{Kind: HeadForkAuth})
+	}()
+	select {
+	case <-answered:
+	case <-time.After(testPageTimeout):
+		t.Fatal("a HeadCheck read waits for the replica lock")
 	}
 }
 

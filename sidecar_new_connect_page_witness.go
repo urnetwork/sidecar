@@ -16,7 +16,8 @@
 //
 // The page Worker summons no one: POST /sidecar/wake is an app's (§6.4's Bound), and a page names no app host.
 //
-// Safe for concurrent use. Nothing is called out while stateLock is held.
+// Safe for concurrent use. Nothing is called out while stateLock is held; startLock, which only the stop state's start
+// takes, is held while that start reads its store.
 
 package sidecar
 
@@ -70,39 +71,33 @@ type pageWitnessSources struct {
 // The page's own member replica as HeadCheck's sources.
 func newPageWitnessSources(running *Sidecar) *pageWitnessSources {
 	state := func() *ConfigState {
-		if replica := running.MemberReplica(); replica != nil {
-			if config := replica.Config(); config != nil {
-				return config.State()
-			}
+		if config, _ := running.followedReplica(); config != nil {
+			return config.State()
 		}
 		return nil
 	}
 	return &pageWitnessSources{
 		auth: func() HeadCheckAuthSource {
-			if replica := running.MemberReplica(); replica != nil {
-				if config := replica.Config(); config != nil {
-					return config
-				}
+			if config, _ := running.followedReplica(); config != nil {
+				return config
 			}
 			return nil
 		},
 		gens: func() HeadCheckGenSource {
-			if group := running.replicaGroup(); group != nil {
-				return group
+			if _, replica := running.followedReplica(); replica != nil && replica.group != nil {
+				return replica.group
 			}
 			return nil
 		},
 		groups: func() HeadCheckGroupSource {
-			if group := running.replicaGroup(); group != nil {
-				return group
+			if _, replica := running.followedReplica(); replica != nil && replica.group != nil {
+				return replica.group
 			}
 			return nil
 		},
 		refs: func() HeadCheckRefSource {
-			if replica := running.MemberReplica(); replica != nil {
-				if evs := replica.Evs(); evs != nil {
-					return evs
-				}
+			if _, replica := running.followedReplica(); replica != nil && replica.evs != nil {
+				return replica.evs
 			}
 			return nil
 		},
@@ -111,11 +106,11 @@ func newPageWitnessSources(running *Sidecar) *pageWitnessSources {
 			return pageWitnessPeer(state(), sidecarId)
 		},
 		groupRepo: func(groupId Id) (Id, bool) {
-			group := running.replicaGroup()
-			if group == nil {
+			_, replica := running.followedReplica()
+			if replica == nil || replica.group == nil {
 				return Id{}, false
 			}
-			_, repoIds, heads := group.heads()
+			_, repoIds, heads := replica.group.heads()
 			for index, head := range heads {
 				if head.pins.groupId == groupId {
 					return repoIds[index], true
@@ -124,11 +119,7 @@ func newPageWitnessSources(running *Sidecar) *pageWitnessSources {
 			return Id{}, false
 		},
 		fork: func() *HeadFork {
-			replica := running.MemberReplica()
-			if replica == nil {
-				return nil
-			}
-			config := replica.Config()
+			config, _ := running.followedReplica()
 			if config == nil {
 				return nil
 			}
@@ -147,13 +138,21 @@ func newPageWitnessSources(running *Sidecar) *pageWitnessSources {
 	}
 }
 
-// The key client of the member replica this host opened, nil while its configuration does not stand.
-func (self *Sidecar) replicaGroup() *GkmGroupClient {
-	replica := self.MemberReplica()
-	if replica == nil || replica.Config() == nil {
-		return nil
+// The standing config client of the member replica this host opened, and the replica, whose key and file clients it set
+// before its follower started; nil for both while the config does not stand. Read through the config follower and never
+// through the Sidecar's replica lock: that lock is held for as long as a replica takes to open or to close, and
+// HeadCheck's reads must not wait, least of all a read the close itself waits on.
+func (self *Sidecar) followedReplica() (*ConfigClient, *MemberReplica) {
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return nil, nil
 	}
-	return replica.group
+	config := follower.Client()
+	replica, _ := follower.Heads().(*MemberReplica)
+	if config == nil || replica == nil {
+		return nil, nil
+	}
+	return config, replica
 }
 
 var (
@@ -382,6 +381,14 @@ type pageWitness struct {
 	sources  *pageWitnessSources
 	settings *PageWitnessSettings
 
+	// each generation joined, which close joins
+	workers sync.WaitGroup
+	// the generations joined now: what a test waits on, with no sleep
+	joinedCount *MonitorValue[int]
+
+	// one start of the stop state at a time
+	startLock sync.Mutex
+
 	stateLock sync.Mutex
 	// one a network, from the first generation's attach
 	stop *HeadStopState
@@ -403,6 +410,8 @@ func newPageWitness(ctx context.Context, running *Sidecar, sources *pageWitnessS
 		sidecar:  running,
 		sources:  sources,
 		settings: settings,
+
+		joinedCount: NewMonitorValue(0),
 	}
 }
 
@@ -419,11 +428,20 @@ func (self *pageWitness) attach(env *SidecarEnv) error {
 	if err != nil {
 		return err
 	}
-	func() {
+	joins := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.closed {
+			return false
+		}
 		self.subprotocol = env.Subprotocol
+		// counted while the witness is open, so close never waits beside a count that starts after it
+		self.workers.Add(1)
+		return true
 	}()
+	if !joins {
+		return ErrSidecarClosed
+	}
 	api := env.SidecarApi
 	selfId := env.Identity.SidecarId
 	detach, err := env.Subprotocol.AttachHeadCheck(&HeadCheckEnv{
@@ -436,35 +454,53 @@ func (self *pageWitness) attach(env *SidecarEnv) error {
 		},
 	})
 	if err != nil {
+		self.workers.Done()
 		return err
 	}
-	// the generation's end, or the witness's
-	stopWatch := context.AfterFunc(self.ctx, detach)
-	context.AfterFunc(env.Ctx, func() {
-		stopWatch()
-		detach()
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.subprotocol == env.Subprotocol {
-			self.subprotocol = nil
-		}
+	self.joinedCount.Update(func(count int) int {
+		return count + 1
 	})
+	var once sync.Once
+	leave := func() {
+		once.Do(func() {
+			defer self.workers.Done()
+			detach()
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				if self.subprotocol == env.Subprotocol {
+					self.subprotocol = nil
+				}
+			}()
+			self.joinedCount.Update(func(count int) int {
+				return count - 1
+			})
+		})
+	}
+	// at the generation's end, or the witness's
+	context.AfterFunc(self.ctx, leave)
+	context.AfterFunc(env.Ctx, leave)
 	return nil
 }
 
 // The network's stop state, started at the first generation's attach from authlog/ (§5.9), with its status shown by
 // Status and any fork the follower already holds reported to it.
 func (self *pageWitness) stopState(identity *SidecarIdentity) (*HeadStopState, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.closed {
-		return nil, ErrSidecarClosed
-	}
-	if self.stop != nil {
-		if self.sidecarId != identity.SidecarId || self.networkId != identity.NetworkId {
+	self.startLock.Lock()
+	defer self.startLock.Unlock()
+	held, err := func() (*HeadStopState, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		switch {
+		case self.closed:
+			return nil, ErrSidecarClosed
+		case self.stop != nil && (self.sidecarId != identity.SidecarId || self.networkId != identity.NetworkId):
 			return nil, fmt.Errorf("%w: a generation of another identity", ErrPageConnectArgs)
 		}
 		return self.stop, nil
+	}()
+	if held != nil || err != nil {
+		return held, err
 	}
 	networkId := identity.NetworkId
 	store, err := self.sidecar.instance.Store(&networkId).Directory(sidecarAuthlogDirectoryName, sidecarAuthlogClass)
@@ -506,11 +542,25 @@ func (self *pageWitness) stopState(identity *SidecarIdentity) (*HeadStopState, e
 	if err != nil {
 		return nil, err
 	}
-	self.stop, self.sidecarId, self.networkId = stop, selfId, networkId
-	self.removeStatus = self.sidecar.InstallHeadCheckStatus(stop)
+	removeStatus := self.sidecar.InstallHeadCheckStatus(stop)
+	kept := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed {
+			return false
+		}
+		self.stop, self.sidecarId, self.networkId, self.removeStatus = stop, selfId, networkId, removeStatus
+		return true
+	}()
+	if !kept {
+		// the witness closed as the state started
+		removeStatus()
+		stop.Close()
+		return nil, ErrSidecarClosed
+	}
 	if fork := self.sources.fork(); fork != nil {
 		// a fork the follower found before this state ran stops sealing from its start
-		go stop.ReportFork(*fork)
+		stop.ReportFork(*fork)
 	}
 	return stop, nil
 }
@@ -530,7 +580,7 @@ func (self *pageWitness) requestRound() {
 	}
 }
 
-// Ends the witness: its status leaves Status, and the stop state ends and is joined.
+// Ends the witness: its status leaves Status, each generation joined leaves, and the stop state ends, all joined.
 func (self *pageWitness) close() {
 	stop, removeStatus := func() (*HeadStopState, func()) {
 		self.stateLock.Lock()
@@ -544,6 +594,7 @@ func (self *pageWitness) close() {
 	if removeStatus != nil {
 		removeStatus()
 	}
+	self.workers.Wait()
 	if stop != nil {
 		stop.Close()
 	}

@@ -186,6 +186,12 @@ type PageOverlay struct {
 	changed   chan struct{}
 	watchDone chan struct{}
 
+	// every window's opening and closing, which close joins
+	workers sync.WaitGroup
+	// the windows open or opening, and the checks of them against the rules finished: what a test waits on, with no sleep
+	openCount  *MonitorValue[int]
+	checkCount *MonitorValue[uint64]
+
 	stateLock sync.Mutex
 	// by device, the windows open or opening
 	windows map[Id]*pageOverlayWindow
@@ -220,17 +226,19 @@ type pageOverlayWindow struct {
 func newPageOverlay(ctx context.Context, running *Sidecar, network pageOverlayNetwork, links PageOverlayLinks, settings *PageOverlaySettings) (*PageOverlay, error) {
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &PageOverlay{
-		ctx:       cancelCtx,
-		cancel:    cancel,
-		sidecar:   running,
-		network:   network,
-		links:     links,
-		settings:  settings,
-		clock:     running.clock,
-		log:       running.log,
-		changed:   make(chan struct{}, 1),
-		watchDone: make(chan struct{}),
-		windows:   map[Id]*pageOverlayWindow{},
+		ctx:        cancelCtx,
+		cancel:     cancel,
+		sidecar:    running,
+		network:    network,
+		links:      links,
+		settings:   settings,
+		clock:      running.clock,
+		log:        running.log,
+		changed:    make(chan struct{}, 1),
+		watchDone:  make(chan struct{}),
+		openCount:  NewMonitorValue(0),
+		checkCount: NewMonitorValue[uint64](0),
+		windows:    map[Id]*pageOverlayWindow{},
 	}
 	windowSettings := settings.Window
 	if windowSettings == nil {
@@ -328,6 +336,9 @@ func (self *PageOverlay) hold(ctx context.Context, sidecarId Id, address netip.A
 	// the rules judge every dial, one into an open window too
 	compiled, err := self.network.Compile(ctx, sidecarId)
 	if err != nil {
+		if errors.Is(err, ErrPageOverlayRefused) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%w: %w", ErrPageOverlayUnavailable, err)
 	}
 	link, err := pageOverlayLink(compiled, sidecarId, address)
@@ -363,13 +374,19 @@ func (self *PageOverlay) hold(ctx context.Context, sidecarId Id, address netip.A
 		}
 		window.holdWithLock()
 		self.windows[sidecarId] = window
+		self.openCount.Set(len(self.windows))
+		// counted while the overlay is open, so close never waits beside a count that starts after it
+		self.workers.Add(1)
 		return window, true, nil
 	}()
 	if err != nil {
 		return nil, err
 	}
 	if opens {
-		go self.open(window, identity, generation)
+		go func() {
+			defer self.workers.Done()
+			self.open(window, identity, generation)
+		}()
 	}
 	select {
 	case <-window.opened:
@@ -435,7 +452,11 @@ func (self *PageOverlay) open(window *pageOverlayWindow, identity *SidecarIdenti
 		window.err = fmt.Errorf("%w: the window ended as it opened", ErrPageOverlayUnavailable)
 		return
 	}
-	context.AfterFunc(window.ctx, opened.close)
+	self.workers.Add(1)
+	context.AfterFunc(window.ctx, func() {
+		defer self.workers.Done()
+		opened.close()
+	})
 }
 
 // Signs one window client's delegation for window's device: the window must stand, the request be for its device, and
@@ -474,6 +495,9 @@ func (self *PageOverlay) watch() {
 		case <-self.clock.After(self.settings.CompileDelay):
 		}
 		self.holdWindowsToRules()
+		self.checkCount.Update(func(count uint64) uint64 {
+			return count + 1
+		})
 	}
 }
 
@@ -581,18 +605,12 @@ func (self *PageOverlay) endWithLock(window *pageOverlayWindow) {
 	}
 	if self.windows[window.sidecarId] == window {
 		delete(self.windows, window.sidecarId)
+		self.openCount.Set(len(self.windows))
 	}
 	window.cancel()
 }
 
-// The windows open or opening.
-func (self *PageOverlay) windowCount() int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return len(self.windows)
-}
-
-// Ends the overlay: every window, and the watch, joined.
+// Ends the overlay: every window, open or opening, and the watch, joined.
 func (self *PageOverlay) close() {
 	func() {
 		self.stateLock.Lock()
@@ -606,10 +624,12 @@ func (self *PageOverlay) close() {
 			window.cancel()
 		}
 		self.windows = map[Id]*pageOverlayWindow{}
+		self.openCount.Set(0)
 	}()
 	self.cancel()
 	self.egress.Close()
 	<-self.watchDone
+	self.workers.Wait()
 }
 
 // Dials the window's device on port through its stack, within DialTimeout. A link that names another client than the
