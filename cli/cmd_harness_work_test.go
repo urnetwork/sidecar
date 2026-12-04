@@ -371,7 +371,7 @@ func TestUrHarnessWorkOrdersSnapshots(t *testing.T) {
 	foreign := *current
 	foreign.RunId = sidecar.NewId()
 	view.accept(old, notice)
-	view.accept(foreign, notice)
+	view.accept(&foreign, notice)
 	if view.latest != current || len(lines) != 3 {
 		t.Fatalf("stale or foreign update changed the view: %+v, %v", view.latest, lines)
 	}
