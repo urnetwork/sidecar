@@ -26,7 +26,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"settled_nano_usd", "negative_floor_nano_usd", "indexer_reserve_nano_usd", "amount_nano_usd",
 		"remaining_nano_usd", "lapsed_nano_usd", "refunded_nano_usd", "cost_nano_usd", "absorbed_nano_usd",
 		"hold_nano_usd", "reserve_nano_usd", "below_nano_usd", "month_limit_nano_usd", "top_up_month_nano_usd",
-		"costliest_nano_usd",
+		"costliest_nano_usd", "overrun_nano_usd",
 	},
 	// counts and typed units, a jsonb of them included
 	"unit": {
@@ -76,8 +76,9 @@ type testComputeTable struct {
 var (
 	testCreateTablePattern = regexp.MustCompile(`(?is)^\s*CREATE TABLE (\w+) \((.*?)\)\s*(PARTITION BY RANGE \(\w+\))?\s*$`)
 	testConstraintPattern  = regexp.MustCompile(`(?i)^(PRIMARY KEY|UNIQUE|CONSTRAINT|FOREIGN KEY|CHECK)\b`)
-	// a column a later step adds to a table MG-C1 created, nullable, as BAL-M12-12's state_time
-	testAddColumnPattern = regexp.MustCompile(`(?is)^\s*ALTER TABLE (\w+) ADD COLUMN (\w+) \w+\s*$`)
+	// a column a later step adds to a table MG-C1 created, nullable, as BAL-M12-12's state_time, or NOT NULL with a
+	// constant default, as compute_charge's overrun (QD-1713)
+	testAddColumnPattern = regexp.MustCompile(`(?is)^\s*ALTER TABLE (\w+) ADD COLUMN (\w+) \w+(?:\s+NOT NULL DEFAULT \d+)?\s*$`)
 )
 
 // The tables MG-C1's steps create, each with its columns.

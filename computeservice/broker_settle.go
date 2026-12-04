@@ -16,7 +16,9 @@
 //     the version the device names (a reading: the tag binds no version, and the version a lying device names moves its
 //     own network's charge between two of a day's prices at most);
 //  5. computeDirectSettle (broker_direct_settle.go): the answer where the call stands, with its provider's usage, the
-//     model served, its whole charge, the part charged and what URnetwork covered, or the retry time of a pending one.
+//     model served and its charge, the provider's whole charge, which the network is charged past the call's budget
+//     reservation where it runs over, so the part charged is the whole and what URnetwork covered is zero (Q-BAL-16 by
+//     the owner, QD-1678; the field stays for the answer's shape), or the retry time of a pending one.
 //
 // The nonce, hash, tag and receipt reach no log line, metric or error (compute-1, IC-13): the route's service log line
 // carries its operation key alone. Safe for concurrent use, as the settlement is.
@@ -175,11 +177,11 @@ func serveComputeInferSettle(request *ComputeRequest) {
 		request.Unavailable()
 		return
 	}
+	// URnetwork covers nothing of a direct call (QD-1678): covered_nano_usd is answered zero
 	answer := &protocol.InferSettleAnswer{
 		State:                 result.state,
 		ProviderChargeNanoUsd: result.chargeNanoUsd,
 		ChargeNanoUsd:         result.amountNanoUsd,
-		CoveredNanoUsd:        result.absorbedNanoUsd,
 	}
 	if usage := result.usage; usage != nil {
 		answer.Usage = &protocol.InferSettleUsage{

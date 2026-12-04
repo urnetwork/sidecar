@@ -44,10 +44,15 @@ func TestComputeReadRouteGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(charges.Charges) != 2 || charges.NextCursor == "" || charges.Charges[0].Kind != ComputeChargeKindInference ||
-		charges.Charges[0].AgentId == nil || charges.Charges[0].CatalogId == "" || charges.Charges[1].EnclaveId == nil ||
-		charges.Charges[1].Units.Seconds != 600 || charges.Charges[0].StartTime.IsZero() {
+	if len(charges.Charges) != 3 || charges.NextCursor == "" || charges.Charges[0].Kind != ComputeChargeKindInference ||
+		charges.Charges[0].AgentId == nil || charges.Charges[0].CatalogId == "" || charges.Charges[2].EnclaveId == nil ||
+		charges.Charges[2].Units.Seconds != 600 || charges.Charges[0].StartTime.IsZero() {
 		t.Errorf("the charges read %+v", charges)
+	}
+	// a direct call's charge past its budget reservation (QD-1713), and none on the others
+	if direct := charges.Charges[1]; direct.AmountNanoUsd != 2_400_000_000 || direct.OverrunNanoUsd != 2_150_000_000 || direct.AbsorbedNanoUsd != 0 ||
+		charges.Charges[0].OverrunNanoUsd != 0 || charges.Charges[2].OverrunNanoUsd != 0 {
+		t.Errorf("the overruns read %+v, %+v, %+v", charges.Charges[0], direct, charges.Charges[2])
 	}
 	if !computeCursorValid(charges.NextCursor, DefaultComputeClientSettings()) {
 		t.Errorf("the cursor %q is not one the device sends back", charges.NextCursor)

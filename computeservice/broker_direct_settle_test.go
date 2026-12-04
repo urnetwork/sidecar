@@ -236,6 +236,74 @@ func TestPendingSettledByNonceAfterHashGone(t *testing.T) {
 	}
 }
 
+// A call whose broker lost its cache is finished from the nonce and hash its device returns with its settlement tag
+// (§9.7's recovery of a direct call): the lookup finds the provider served a costlier model than declared, $1.40
+// against a budget's last $0.25, and the network is charged all of it, the $1.15 past the call's budget reservation
+// too, nothing absorbed (Q-BAL-16 by the owner, QD-1678); a second delivery is a repeat, answered the same whole charge
+// with nothing covered, and charges nothing more.
+func TestLookupAfterCacheLossChargesAnOverrunWhole(t *testing.T) {
+	world := newTestSettleWorld(t, func(world *testDirectWorld) {
+		world.ledger.roomNanoUsd = 250_000_000
+	})
+	world.publishModels(2)
+	request, authorized := world.admit(testComputeId("request-1"), `{"model":"glm-5.2-max"}`, 2)
+	world.adapter.answer(request.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: "glm-5.2-max", InputTokens: 100_000, OutputTokens: 10_000})
+	world.fixture.redis.LoseKeys("{cmpd_")
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+	world.run()
+	if settled, _ := world.settled(authorized.GetOpKey()); settled != nil {
+		// the cache lost the call's record: the job has no nonce to ask until the device brings it
+		t.Fatalf("a lost call settled without its record: %+v", settled)
+	}
+	const whole = 100_000*10_000 + 10_000*40_000
+	for _, delivery := range []string{"the device's settlement", "a repeat"} {
+		answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, nil)))
+		if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED || answer.GetProviderChargeNanoUsd() != whole ||
+			answer.GetChargeNanoUsd() != whole || answer.GetCoveredNanoUsd() != 0 {
+			t.Fatalf("%s answered %v", delivery, answer)
+		}
+	}
+	if settled, charged := world.settled(authorized.GetOpKey()); settled == nil || settled.ChargeNanoUsd != whole || charged.AmountNanoUsd != whole {
+		t.Fatalf("the ledger settled %+v %+v, want the whole charge", settled, charged)
+	}
+	if overrun := world.overrun(authorized.GetOpKey()); overrun != whole-250_000_000 {
+		t.Errorf("the overrun charged %d", overrun)
+	}
+	if balance := world.balance(); balance != 10*1_000_000_000-whole {
+		t.Errorf("the balance is %d after one whole charge of %d", balance, whole)
+	}
+}
+
+// compute_direct_settle's own lookup finishes a call its device never settled: a costlier model served past the call's
+// budget reservation is charged whole to the network, nothing absorbed, as the device's settlement would charge it
+// (QD-1678), and the network is flagged for the mismatch.
+func TestDirectSettleJobChargesAnOverrunWhole(t *testing.T) {
+	world := newTestSettleWorld(t, func(world *testDirectWorld) {
+		world.ledger.roomNanoUsd = 250_000_000
+	})
+	world.publishModels(2)
+	request, authorized := world.admit(testComputeId("request-1"), `{"model":"glm-5.2-max"}`, 2)
+	world.adapter.answer(request.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: "glm-5.2-max", InputTokens: 100_000, OutputTokens: 10_000})
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+	world.run()
+	const whole = 100_000*10_000 + 10_000*40_000
+	if settled, charged := world.settled(authorized.GetOpKey()); settled == nil || settled.ChargeNanoUsd != whole || charged.AmountNanoUsd != whole {
+		t.Fatalf("the job settled %+v %+v, want the whole charge", settled, charged)
+	}
+	if overrun := world.overrun(authorized.GetOpKey()); overrun != whole-250_000_000 {
+		t.Errorf("the overrun charged %d", overrun)
+	}
+	if _, inFlight := world.where(request.GetNonce()); inFlight {
+		t.Error("a settled call stayed in flight")
+	}
+	world.ledger.stateLock.Lock()
+	mismatches := len(world.ledger.mismatches)
+	world.ledger.stateLock.Unlock()
+	if mismatches != 1 {
+		t.Errorf("%d mismatches flagged, want the costlier model's one", mismatches)
+	}
+}
+
 // A served model the policy does not map to the declared entry flags the network through BAL and alarms; an alias the
 // gate recorded is the declared model, charged at its price and flagged nowhere; and an id the provider listed only
 // after the call's catalog version is its substitution, alarmed and never the network's.
