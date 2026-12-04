@@ -5687,6 +5687,18 @@ The owner sent Filippo Valsorda's post on the NSA's advisory of 2026-12-01 (http
     - Not taken: for answer 1, "ML-DSA-44" and "ML-DSA-87"; for 2, "Chips sign ML-DSA too" and "Only ML-DSA chips count"; for 3, "RSA now, ML-DSA later (Recommended)" and "ML-DSA only"; for 4, "Everywhere" and "Warn only"; for 5, "RSA for both" and "P-384 and RSA split"; for 6, "ML-DSA only" and "OpenSSH's new key"; for 7, "Unproven, still usable (Recommended)" and "Off until Intel fixes it"; for 8, "Replace them in version 0" and "No sending until replaced"; for 9, "Half a day, plus a stop" and "No chain payments for now". ML-DSA alone, with no Ed25519 half: signing twice holds if either kind turns out weak.
     - Raised by the owner (2026-12-03). It amends owner decision 44 for signatures, 77 for the release key's kind, 358 for ReaderKeys, 75 and 185 for `presence` evidence, and 36, 39 and 69 for key types; X-Wing and owner decision 44's KEM stand.
 
+## The owner's answer of 2026-12-04 on the release keys
+
+On 2026-12-04 the coordinator session relayed that the owner had made the release keys' second half ML-DSA-87. The designer asked the owner to confirm it, among the open questions the owner asked for one at a time ("please prompt open questions one at a time"), and records the answer here.
+
+822. **The release keys are RSA-4096 and ML-DSA-87, not ML-DSA-65 (the owner's answer, 2026-12-04).**
+    - Question: "Another session says you decided today that `ur`'s offline release key is RSA-4096 plus ML-DSA-87, not ML-DSA-65. Its reason is that every long-lived release key should be the same kind, and the update-signature keys made today are ML-DSA-87. This changes owner decision 821's answer 6. The design still says ML-DSA-65 in DESIGN.md §4.10, D-REPO-12 and SIGNATURES-HANDOFF.md item 9. Shall I change the release key to ML-DSA-87? Every other signature stays ML-DSA-65."
+    - Answer: "Yes, ML-DSA-87 (Recommended)": "I record it as your decision changing 821's answer 6 and update DESIGN.md and SIGNATURES-HANDOFF.md. The key signs once per release, offline, so the bigger signature (4,627 bytes instead of 3,309) costs very little. ML-DSA-87 is also the size the NSA requires."
+    - Folded: §4.10's release integrity and D-REPO-12; §2.6's keys table, its Algorithms list and its table of what each thing rests on. The RSA-4096 key, `install.sh`'s check, `ur-sign`, the release's file names and the FIPS 204 context `ur-release` are unchanged. Every other ML-DSA signature stays ML-DSA-65 (owner decision 821's answer 1).
+    - Cost: the release's ML-DSA signature grows from 3,309 to 4,627 bytes and its public key from 1,952 to 2,592 bytes, once a release. No release key and no code that uses one exists yet, so nothing is redone.
+    - Not taken: "No, keep ML-DSA-65".
+    - Raised by the owner (2026-12-04), through the coordinator session. It amends owner decision 821's answer 6.
+
 ## Owner instructions after the v1 build (2026-11-05)
 
 These are instructions, not design decisions, so they carry no number.

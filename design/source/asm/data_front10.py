@@ -3571,3 +3571,24 @@ STATUS = STATUS.replace(_S820, "820, recurd.dev and the root redirecting to ur.i
 for _a, _b in [("FS-1 to FS-149 (", "FS-1 to FS-150 ("), ("C1-C23 (connect changes", "C1-C25 (connect changes")]:
     assert HOW.count(_a) == 1, _a
     HOW = HOW.replace(_a, _b)
+
+# Owner decision 822 (2026-12-04): the release keys are RSA-4096 and ML-DSA-87, amending 821's answer 6.
+_i = [r[0] for r in INDEX].index(821)
+_a = "releases RSA-4096 and ML-DSA-65;"
+assert INDEX[_i][2].count(_a) == 1, '821 moved'
+INDEX[_i] = (821, INDEX[_i][1], INDEX[_i][2] + " Amended by @@OD:822@@: the release keys take ML-DSA-87.")
+INDEX.append((
+    822, 'the release keys take ML-DSA-87',
+    "The two offline release keys are RSA-4096 and ML-DSA-87, not ML-DSA-65, so every long-lived release key is of one "
+    "kind; every other signature stays ML-DSA-65."))
+assert [r[0] for r in INDEX] == list(range(1, 823))
+DATES.update({822: '2026-12-04'})
+_D821 = "rest on a 256-bit elliptic curve (821). "
+assert DECISIONS_INTRO.count(_D821) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D821, "rest on a 256-bit elliptic curve (821). The owner's answer of 2026-12-04 makes the release keys RSA-4096 "
+    "and ML-DSA-87 (822). ")
+_S821 = "and on 2026-12-03 with owner decision 821, double signatures. "
+assert STATUS.count(_S821) == 1, 'status moved'
+STATUS = STATUS.replace(_S821, "on 2026-12-03 with owner decision 821, double signatures, and on 2026-12-04 with "
+                        "owner decision 822, ML-DSA-87 for the release keys. ")

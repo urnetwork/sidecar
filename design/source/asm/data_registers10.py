@@ -646,3 +646,8 @@ for _k, _a, _b in [
         ('D-TLS-6', 'own P-256 key', 'own P-384 key')]:
     assert D[_k].count(_a) == 1, (_k, D[_k])
     D[_k] = D[_k].replace(_a, _b)
+
+# Owner decision 822 (2026-12-04): the release keys are RSA-4096 and ML-DSA-87.
+_a = "Releases carry RSA-4096 and ML-DSA-65 signatures;"
+assert D['D-REPO-12'].count(_a) == 1, D['D-REPO-12']
+D['D-REPO-12'] = D['D-REPO-12'].replace(_a, "Releases carry RSA-4096 and ML-DSA-87 signatures;")
