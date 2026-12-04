@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 )
 
 // A pull held at a gate: it reports one chunk, waits for release, then ends with end.
@@ -44,6 +45,7 @@ func (self *testInferPullsGate) startedCount() int {
 func TestPullsShareOnePullAndOutliveAFollower(t *testing.T) {
 	gate := &testInferPullsGate{release: make(chan struct{})}
 	pulls := NewInferPulls(context.Background(), gate.pull, nil)
+	t.Cleanup(pulls.Close)
 	heardChunk := make(chan struct{}, 4)
 	tell := func(status *InferPullStatus) error {
 		if status.Progress != nil && status.Progress.DoneChunkCount == 1 {
@@ -103,4 +105,63 @@ func TestPullsShareOnePullAndOutliveAFollower(t *testing.T) {
 	if gate.startedCount() != 2 {
 		t.Errorf("%d pulls ran", gate.startedCount())
 	}
+}
+
+// Shutdown cancels both workers, prevents new work and waits through the last worker's cleanup.
+func TestInferPullsCloseWaitsForEveryWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancelParent := context.WithCancel(context.Background())
+		defer cancelParent()
+		first := make(chan struct{})
+		second := make(chan struct{})
+		releaseFirst := sync.OnceFunc(func() { close(first) })
+		releaseSecond := sync.OnceFunc(func() { close(second) })
+		releases := map[string]<-chan struct{}{"first-test-model": first, "second-test-model": second}
+		canceled := make(chan string, 2)
+		pulls := NewInferPulls(parent, func(ctx context.Context, name string, _ func(*InferPullProgress)) error {
+			release, ok := releases[name]
+			if !ok {
+				t.Errorf("shutdown admitted a new worker for %s", name)
+				return errors.New("unexpected worker")
+			}
+			<-ctx.Done()
+			canceled <- name
+			<-release
+			return ctx.Err()
+		}, nil)
+		defer func() {
+			releaseFirst()
+			releaseSecond()
+			pulls.Close()
+		}()
+
+		for name := range releases {
+			if status := pulls.Status(name); status.State != InferPullRunning {
+				t.Fatalf("starting %s answered %+v", name, status)
+			}
+		}
+		closed := make(chan struct{})
+		go func() {
+			pulls.Close()
+			close(closed)
+		}()
+		if a, b := <-canceled, <-canceled; a == b {
+			t.Fatalf("canceled the same worker twice: %s", a)
+		}
+		if status := pulls.Status("third-test-model"); status.State != InferPullFailed || status.Error == nil || status.Error.Code != string(InferErrorCanceled) {
+			t.Errorf("new pull during shutdown answered %+v", status)
+		}
+		releaseFirst()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Fatal("shutdown returned while the second worker was held")
+		default:
+		}
+		releaseSecond()
+		<-closed
+		if pulls.Running() || parent.Err() != nil {
+			t.Fatalf("after shutdown, pulling=%v parent error=%v", pulls.Running(), parent.Err())
+		}
+	})
 }
