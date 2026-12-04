@@ -626,19 +626,19 @@ assert Q['Q-DNS-3'][1] == _a, Q['Q-DNS-3'][1]
 Q['Q-DNS-3'] = (Q['Q-DNS-3'][0], 'ur.io/app on the main bringyour.com services; recurd.dev, deprecated, redirects there; '
                 'no dedicated keys.')
 
-# Owner decisions 827-854 (2026-11-25 to 2026-11-30): DESIGN-UI.md's rows for this design, folded by the nineteenth
+# Owner decisions 907-934 (2026-11-25 to 2026-11-30): DESIGN-UI.md's rows for this design, folded by the nineteenth
 # fold: roles as RBAC (D-TEAM-3), the conversion in place (D-TEAM-2, Q-TEAM-2) and Team's plans and price (Q-QUOTA-1).
-# Q-DNS-3's recurd.dev is owner decision 820's, above, which supersedes 851's ur.io/bot.
+# Q-DNS-3's recurd.dev is owner decision 820's, above, which supersedes 931's ur.io/bot.
 assert D['D-TEAM-2'].startswith('admin_user_id stays immutable'), 'D-TEAM-2 row moved'
 D['D-TEAM-2'] = "admin_user_id moves once, at a team's creation or a conversion, to a synthetic owner-of-record, then stays."
 assert D['D-TEAM-3'].startswith('Seven roles'), 'D-TEAM-3 row moved'
 D['D-TEAM-3'] = ("Seven built-in roles beside a team's own, compiled into the policy, several a person; unmapped "
                  "routes owner-only.")
 assert Q['Q-TEAM-2'][1].startswith('(a) no'), 'Q-TEAM-2 row moved'
-Q['Q-TEAM-2'] = (Q['Q-TEAM-2'][0], "(a) no, amended by owner decision 854: yes, a personal network converts in place.")
+Q['Q-TEAM-2'] = (Q['Q-TEAM-2'][0], "(a) no, amended by owner decision 934: yes, a personal network converts in place.")
 assert Q['Q-QUOTA-1'][1].startswith("PLAN's quotas"), 'Q-QUOTA-1 row moved'
 Q['Q-QUOTA-1'] = (Q['Q-QUOTA-1'][0], "Local on Community, 100 GB, Pro's a Team seat; three seats $10; existing overage rates.")
-# The fold's third piece: Q-CTX-3's team was a new network (owner decision 55), which owner decision 854 supersedes.
+# The fold's third piece: Q-CTX-3's team was a new network (owner decision 55), which owner decision 934 supersedes.
 assert Q['Q-CTX-3'][1].startswith('A new team network'), 'Q-CTX-3 row moved'
-Q['Q-CTX-3'] = (Q['Q-CTX-3'][0], "Its creator's personal network converted in place (owner decision 854), beside members' "
+Q['Q-CTX-3'] = (Q['Q-CTX-3'][0], "Its creator's personal network converted in place (owner decision 934), beside members' "
                 "personal networks.")
