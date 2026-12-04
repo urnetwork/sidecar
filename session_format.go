@@ -374,16 +374,33 @@ func SessionPartMarker(part *protocol.SessionPart) string {
 	return fmt.Sprintf("[pruned: %d, sha256 %s]", part.GetSize(), digest)
 }
 
-// Puts back a recorded item's parts and canonicalizes it. Text parts are JSON
-// strings. A held work argument restores the original object. Missing parts
-// keep their references unless the caller supplies a display marker (§24.6).
-func SessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes map[string][]byte) ([]byte, error) {
-	return sessionItemRestore(item, parts, partBytes, true)
+// A part's reference as RFC 8785 text, which the request hash uses in place of its bytes.
+func sessionPartRefText(part *protocol.SessionPart) ([]byte, error) {
+	encoded, err := json.Marshal(SessionPartRefOf(part))
+	if err != nil {
+		return nil, err
+	}
+	return CanonicalJson(encoded)
 }
 
-// The request hash always uses the existing text representation of the
-// part's reference, including for a structured part.
-func sessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes map[string][]byte, restoreWorkArguments bool) ([]byte, error) {
+// Puts back a recorded item's parts and canonicalizes it. Text parts are JSON
+// strings. A held work argument restores the original object. Missing parts
+// keep their references (§24.6).
+func SessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes map[string][]byte) ([]byte, error) {
+	return sessionItemRestore(item, parts, partBytes, sessionPartRestoreHeld)
+}
+
+type sessionPartRestoreForm int
+
+const (
+	sessionPartRestoreHeld sessionPartRestoreForm = iota
+	sessionPartRestoreDisplay
+	sessionPartRestoreHash
+)
+
+// A caller selects the missing display and hash representations by form.
+// A supplied structured part always has to match the archived bytes.
+func sessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes map[string][]byte, form sessionPartRestoreForm) ([]byte, error) {
 	if len(parts) == 0 {
 		return bytes.Clone(item), nil
 	}
@@ -392,28 +409,32 @@ func sessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes ma
 		return nil, err
 	}
 	for _, part := range slices.Clone(parts) {
-		content, ok := partBytes[part.GetPointer()]
-		if !ok {
-			continue
-		}
+		content, held := partBytes[part.GetPointer()]
 		var restored any
-		if !restoreWorkArguments || part.GetMediaType() != sessionWorkPartMediaType {
+		switch {
+		case form == sessionPartRestoreHash:
+			reference, err := sessionPartRefText(part)
+			if err != nil {
+				return nil, err
+			}
+			restored = string(reference)
+		case !held && form == sessionPartRestoreDisplay:
+			restored = SessionPartMarker(part)
+		case !held:
+			continue
+		case part.GetMediaType() != sessionWorkPartMediaType:
 			restored = string(content)
-		} else {
-			if !sessionWorkPartValid(value, part) {
+		default:
+			if !sessionWorkPartValid(value, part) || uint64(len(content)) != part.GetSize() {
 				return nil, ErrSessionPartInvalid
 			}
-			if bytes.Equal(content, []byte(SessionPartMarker(part))) {
-				restored = string(content)
-			} else {
-				digest := sha256.Sum256(content)
-				if uint64(len(content)) != part.GetSize() || !bytes.Equal(digest[:], part.GetSha256()) {
-					return nil, ErrSessionPartInvalid
-				}
-				restored, err = sessionItemDecode(content)
-				if _, ok := restored.(map[string]any); err != nil || !ok {
-					return nil, ErrSessionPartInvalid
-				}
+			digest := sha256.Sum256(content)
+			if !bytes.Equal(digest[:], part.GetSha256()) {
+				return nil, ErrSessionPartInvalid
+			}
+			restored, err = sessionItemDecode(content)
+			if _, ok := restored.(map[string]any); err != nil || !ok {
+				return nil, ErrSessionPartInvalid
 			}
 		}
 		if err := SessionPointerSet(value, part.GetPointer(), restored); err != nil {

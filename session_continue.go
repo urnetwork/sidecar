@@ -460,18 +460,12 @@ func (self *SessionContinue) walk(ctx context.Context, view *SessionRunView, sta
 func sessionContinueEntries(path []*sessionContinueNode) error {
 	for i, node := range path {
 		body := node.itemNode.Body
-		partBytes := map[string][]byte{}
 		for _, part := range body.GetParts() {
-			if held, ok := node.itemNode.PartBytes[part.GetPointer()]; ok {
-				partBytes[part.GetPointer()] = held
-				continue
-			}
-			partBytes[part.GetPointer()] = []byte(SessionPartMarker(part))
-			if !part.GetOmitted() {
+			if _, held := node.itemNode.PartBytes[part.GetPointer()]; !held && !part.GetOmitted() {
 				node.pruned = append(node.pruned, part)
 			}
 		}
-		item, err := SessionItemRestore(body.GetItem(), body.GetParts(), partBytes)
+		item, err := sessionItemRestore(body.GetItem(), body.GetParts(), node.itemNode.PartBytes, sessionPartRestoreDisplay)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrSessionContinueRefused, err)
 		}

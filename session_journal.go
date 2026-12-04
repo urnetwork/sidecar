@@ -159,6 +159,8 @@ type sessionRecordedNode struct {
 	NodeId      Id
 	ItemSha256  [sha256.Size]byte
 	ChainSha256 [sha256.Size]byte
+	// The checked archive form of an entry with structured work arguments.
+	workEntry *protocol.SessionEntryBody
 }
 
 // One part's blobs, as the store keeps them.
