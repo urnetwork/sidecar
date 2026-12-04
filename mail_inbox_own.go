@@ -79,22 +79,17 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 	if err != nil {
 		return err
 	}
-	fresh := false
-	for attempt := 0; ; {
+	for attempt := 0; ; attempt += 1 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		preferences, version, err := readMailInboxPreferences(ctx, mailbox.store, format, fresh)
+		// An apparent no-op, capacity refusal or format error must be judged at the current head too.
+		preferences, version, err := readMailInboxPreferences(ctx, mailbox.store, format, true)
 		if err != nil {
 			return err
 		}
 		if !applyMailInboxPreference(preferences, address, update) {
-			if fresh {
-				return nil
-			}
-			// The cache may still show the requested value even after another device changed it.
-			fresh = true
-			continue
+			return nil
 		}
 		if format.EntryMaxCount < len(preferences.Entries) || format.FileMaxByteCount < proto.Size(preferences) {
 			return fmt.Errorf("%w: inbox settings are full", ErrMailClientInvalid)
@@ -109,8 +104,6 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 		if !mailStoreConflictOn(err, MailInboxPreferencesPath) || self.settings.Store.WriteRetryCount <= attempt {
 			return err
 		}
-		attempt += 1
-		fresh = true
 	}
 }
 
@@ -238,10 +231,10 @@ func readMailInboxPreferences(ctx context.Context, store mailStore, format MailI
 // Applies a partial change to the sorted table, preserving unknown fields and discarding a row reset to defaults.
 // False means there is nothing to write.
 func applyMailInboxPreference(preferences *protocol.MailInboxPreferences, address string, update *MailInboxPreferenceUpdate) bool {
-	index, exists := slices.BinarySearchFunc(preferences.Entries, address, func(entry *protocol.MailInboxPreferences_Entry, address string) int {
+	index, exists := slices.BinarySearchFunc(preferences.Entries, address, func(entry *protocol.MailInboxPreferenceEntry, address string) int {
 		return strings.Compare(entry.Address, address)
 	})
-	entry := &protocol.MailInboxPreferences_Entry{Address: address}
+	entry := &protocol.MailInboxPreferenceEntry{Address: address}
 	if exists {
 		entry = preferences.Entries[index]
 	}

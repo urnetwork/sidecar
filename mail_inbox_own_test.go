@@ -70,7 +70,7 @@ func TestMailInboxSettingsSelectAndCountAllInboxes(t *testing.T) {
 	}
 }
 
-// A client that loses a CAS has a stale normal read until it asks for the current head.
+// A client's normal reads are stale until it asks for the current head. It can also be held at its first write.
 type testMailInboxPreferenceRacingStore struct {
 	*mailTestStore
 	writing    chan struct{}
@@ -169,7 +169,7 @@ func TestMailInboxSettingsMergeConcurrentDevices(t *testing.T) {
 	renameErr := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, DisplayName: &renamed})
 	close(mailbox.proceed)
 	phoneErr := <-reported
-	if renameErr != nil || phoneErr != nil || mailbox.attempts != 2 || mailbox.freshReads != 1 {
+	if renameErr != nil || phoneErr != nil || mailbox.attempts != 2 || mailbox.freshReads != 2 {
 		t.Fatalf("rename %v; phone %v, writes %d, fresh reads %d", renameErr, phoneErr, mailbox.attempts, mailbox.freshReads)
 	}
 	for _, device := range []*MailClient{world.client, phone} {
@@ -212,6 +212,44 @@ func TestMailInboxSettingsVerifyACachedNoop(t *testing.T) {
 	if err != nil || settings[testMailIngestRecipient] == nil || *settings[testMailIngestRecipient] != want ||
 		mailbox.freshReads != 1 || mailbox.attempts != 1 {
 		t.Fatalf("a confirmed reset: settings %+v, fresh reads %d, writes %d, %v", settings, mailbox.freshReads, mailbox.attempts, err)
+	}
+}
+
+// Another device can clear a row and free the only slot even while the cached table still appears full.
+func TestMailInboxSettingsUseCommittedCapacity(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	phoneId := world.repos.fixture.device(world.member, world.device.Bytes())
+	world.repos.rebuild()
+	world.enable()
+	world.client.settings.Inbox.PreferenceFormat.EntryMaxCount = 1
+	for _, localPart := range []string{"bo", "bea"} {
+		if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: localPart}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name, empty := "Receipts", ""
+	if err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, DisplayName: &name}); err != nil {
+		t.Fatal(err)
+	}
+	mailbox := &testMailInboxPreferenceRacingStore{
+		mailTestStore: world.ingest.store, writing: make(chan struct{}), proceed: make(chan struct{}),
+		stale: world.ingest.store.file(MailInboxPreferencesPath),
+	}
+	close(mailbox.proceed)
+	phone := newTestMailInboxPreferenceDevice(t, world, phoneId, mailbox)
+	phone.settings.Inbox.PreferenceFormat.EntryMaxCount = 1
+	if err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: testMailIngestRecipient, DisplayName: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	otherAddress := "bea@acme.root.example"
+	if err := phone.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: otherAddress, DisplayName: &name}); err != nil {
+		t.Fatal(err)
+	}
+	preferences, err := world.client.InboxSettings(ctx)
+	if err != nil || len(preferences) != 1 || preferences[otherAddress] == nil || preferences[otherAddress].DisplayName != name ||
+		mailbox.freshReads != 1 || mailbox.attempts != 1 {
+		t.Fatalf("reused capacity: preferences %+v, fresh reads %d, writes %d, %v", preferences, mailbox.freshReads, mailbox.attempts, err)
 	}
 }
 

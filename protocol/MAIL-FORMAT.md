@@ -145,7 +145,7 @@ A `MailSpamModel` is one mailbox's naive Bayes filter (§15.9), which its people
 
 QD-1727 keeps the member's preferences in their own sealed mailbox, including preferences for a group inbox. Entries are ordered by the lowercase canonical address from mailcfg. An absent entry uses the address as its name, includes the inbox in All inboxes and enables notifications. Categories always stay outside All inboxes (Q-UI-7). The format bounds come from the mail component's inbox settings.
 
-The owner's consented devices write with a path CAS. A conflict or a cached read that already matches the request prompts a fresh read, followed by the requested field changes if needed. The application control path requires confirmation and the MCP and Harness EVS paths refuse the file. Mailbox sharing and audit-reader keys retain their existing EVS scope.
+The owner's consented devices read the current head before applying a change with a path CAS. After a conflict they read the head again and apply only the requested field changes. The application control path requires confirmation and the MCP and Harness EVS paths refuse the file. Mailbox sharing and audit-reader keys retain their existing EVS scope.
 
 How a score follows from the model, the rules over the sealed results and the person's own verdict is MAIL-M7-12's (`mail_spam.go`), and none of it is format.
 
