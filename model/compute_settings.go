@@ -272,7 +272,7 @@ type ComputeLedgerSettings struct {
 	// names no figure.
 	BudgetRaiseDecisionMaxCount int
 
-	// §9.13's spend view: today so far and the 6 UTC days before it.
+	// The spend view (Q-UI-13): today so far and the 29 UTC days before it.
 	SpendDayCount int
 	// §14.3's charges route: 100 rows a page, the device's ChargesPageRowCount.
 	ChargesPageRowCount int
@@ -415,7 +415,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 
 		BudgetRaiseDecisionMaxCount: 16,
 
-		SpendDayCount:       7,
+		SpendDayCount:       30,
 		ChargesPageRowCount: 100,
 		AnswerMaxRowCount:   10_000,
 	}

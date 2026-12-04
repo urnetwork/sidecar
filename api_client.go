@@ -347,6 +347,8 @@ type sidecarApiRequest struct {
 	// Reads a refusal's whole body as the route's own, when set: the error it answers stands for the refusal, and nil
 	// leaves it a *SidecarApiError. It reads only fields of known shape, never the body's text.
 	refusal func(status int, body []byte) error
+	// An optional response bound for this route's successful answers.
+	responseMaxByteCount int64
 }
 
 // Sends request and returns the body of its 2xx answer. A refusal is a *SidecarApiError, and a
@@ -459,14 +461,19 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 		self.keepApiClock(response, sentAt, receivedAt)
 	}
 
-	responseBody, tooLarge, err := readSidecarApiBody(response.Body, self.settings.ApiResponseByteCount)
+	succeeded := 200 <= response.StatusCode && response.StatusCode < 300
+	responseMaxByteCount := self.settings.ApiResponseByteCount
+	if succeeded && 0 < request.responseMaxByteCount {
+		responseMaxByteCount = request.responseMaxByteCount
+	}
+	responseBody, tooLarge, err := readSidecarApiBody(response.Body, responseMaxByteCount)
 	if err != nil {
 		return nil, fmt.Errorf("sidecar api %s: %w", request.route, err)
 	}
 	if self.log.V(2).Enabled() {
 		self.log.Infof("[api]%s %d\n", request.route, response.StatusCode)
 	}
-	if response.StatusCode < 200 || 300 <= response.StatusCode {
+	if !succeeded {
 		if request.refusal != nil && !tooLarge {
 			if refusalErr := request.refusal(response.StatusCode, responseBody); refusalErr != nil {
 				return nil, refusalErr
@@ -475,7 +482,7 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 		return nil, newSidecarApiError(request.route, response, responseBody, self.apiNow)
 	}
 	if tooLarge {
-		return nil, fmt.Errorf("sidecar api %s: %w: past %d bytes", request.route, ErrSidecarApiReply, self.settings.ApiResponseByteCount)
+		return nil, fmt.Errorf("sidecar api %s: %w: past %d bytes", request.route, ErrSidecarApiReply, responseMaxByteCount)
 	}
 	return responseBody, nil
 }

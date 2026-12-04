@@ -12,8 +12,8 @@
 //	POST /compute/auto-renew     one mode's change, a mode turned on naming a card the person turning it on saved
 //	GET  /compute/charges        per-request charges, a page at a time (§9.10's roles, filtered server-side)
 //	GET  /compute/statement      a month's day rows and the lots bought or redeemed (§9.13)
-//	GET  /compute/spend          §9.13's spend view: each charge kind's total since the first charge day and its last
-//	                             7 UTC days, net of refunds with the refunds apart, broken down by one dimension
+//	GET  /compute/spend          §9.13's spend view: each charge kind's total since the first charge day and its recent
+//	                             UTC days, net of refunds with the refunds apart, broken down by one dimension
 //	POST /compute/refund         a Stripe lot's unspent part, within 30 days of its purchase (§9.12)
 //	POST /compute/promo/redeem   one promotion code (§9.11)
 //
@@ -458,7 +458,7 @@ const (
 	ComputeSpendByEnclave ComputeSpendBy = "enclave"
 	// Whom each charge counts to, the network's own line among them.
 	ComputeSpendByMember ComputeSpendBy = "member"
-	// The last 7 days only: no total is kept by agent (Q-BAL-10).
+	// The recent UTC days alone, since lifetime totals omit agents (Q-BAL-10).
 	ComputeSpendByAgent ComputeSpendBy = "agent"
 )
 
@@ -492,7 +492,7 @@ func (self *ComputeSpendFigures) add(other *ComputeSpendFigures) *ComputeSpendFi
 	}
 }
 
-// One line of the spend view: one charge kind's total since the network's first charge day, each of its last 7 UTC
+// One line of the spend view: one charge kind's total since the network's first charge day, each of its recent UTC
 // days, and its rows by the view's dimension.
 type ComputeSpendLine struct {
 	Kind  ComputeChargeKind      `json:"kind"`
@@ -1234,11 +1234,12 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 		Lines          []*computeSpendLineAnswer `json:"lines"`
 	}{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
-		route:     computeSpendRoute,
-		operation: "compute_spend",
-		method:    "GET",
-		url:       self.computeUrl("/compute/spend", query),
-		bearer:    true,
+		route:                computeSpendRoute,
+		operation:            "compute_spend",
+		method:               "GET",
+		url:                  self.computeUrl("/compute/spend", query),
+		bearer:               true,
+		responseMaxByteCount: settings.SpendAnswerMaxByteCount,
 	}, nil, &answer)
 	if err != nil {
 		return nil, err

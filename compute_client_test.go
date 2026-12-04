@@ -154,17 +154,29 @@ func testComputeFigures(amount int64, refunded int64, count int64) string {
 	return fmt.Sprintf(`{"amount_nano_usd":%d,"refunded_nano_usd":%d,"count":%d,"units":{"input_tokens":%d}}`, amount, refunded, count, count*1000)
 }
 
-// Seven days' figures, each amount.
-func testComputeSevenDays(amount int64) string {
-	days := []string{}
-	for range 7 {
-		days = append(days, testComputeFigures(amount, 0, 1))
+const testComputeSpendDayCount = 30
+
+// The default window's figures, with the same amount on every day.
+func testComputeDailySpend(amount int64) string {
+	days := make([]string, testComputeSpendDayCount)
+	for index := range days {
+		days[index] = testComputeFigures(amount, 0, 1)
 	}
 	return "[" + strings.Join(days, ",") + "]"
 }
 
-// The window the spend answers name: 2026-11-18 to 2026-11-24.
-const testComputeSpendDays = `["2026-11-18","2026-11-19","2026-11-20","2026-11-21","2026-11-22","2026-11-23","2026-11-24"]`
+// A window ending on November 24, 2026. Each day is already quoted for the JSON answer.
+func testComputeSpendWindow(dayCount int) []string {
+	today := time.Date(2026, time.November, 24, 0, 0, 0, 0, time.UTC)
+	days := make([]string, dayCount)
+	for index := range days {
+		day := today.AddDate(0, 0, index-dayCount+1)
+		days[index] = fmt.Sprintf("%q", day.Format(time.DateOnly))
+	}
+	return days
+}
+
+var testComputeSpendDays = "[" + strings.Join(testComputeSpendWindow(testComputeSpendDayCount), ",") + "]"
 
 // Each route: its method, path and query as sent, its body, the jwt as bearer, and its answer read into the client's
 // types. RaiseBudget's kind 21 is its own test, since it reaches the gate, not a route.
@@ -218,8 +230,8 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 			keep("spend", request, body)
 			return http.StatusOK, fmt.Sprintf(`{"by":"provider","days":%s,"first_charge_day":"2026-10-02","held_nano_usd":2580000000,`+
 				`"update_time_ms":1795000000000,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"provider":1,"total":%s,"days":%s}]}]}`,
-				testComputeSpendDays, testComputeFigures(9000000000, 500000000, 40), testComputeSevenDays(100000000),
-				testComputeFigures(9000000000, 500000000, 40), testComputeSevenDays(100000000))
+				testComputeSpendDays, testComputeFigures(9000000000, 500000000, 40), testComputeDailySpend(100000000),
+				testComputeFigures(9000000000, 500000000, 40), testComputeDailySpend(100000000))
 		},
 		"POST /compute/refund": func(request *http.Request, body []byte) (int, string) {
 			keep("refund", request, body)
@@ -287,7 +299,8 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	spend, err := client.Spend(ctx, ComputeSpendByProvider)
 	if err != nil || len(spend.Lines) != 1 || spend.Lines[0].Service != ComputeServiceInference || len(spend.Lines[0].Rows) != 1 ||
 		spend.Lines[0].Rows[0].Name.Text != "chutes" || spend.Lines[0].Total.RefundedNanoUsd != 500000000 ||
-		spend.AllTotal.AmountNanoUsd != 9000000000 || spend.AllDays[6].AmountNanoUsd != 100000000 || spend.HeldNanoUsd != 2580000000 {
+		len(spend.AllDays) != testComputeSpendDayCount || spend.Days[0] != "2026-10-26" || spend.Days[len(spend.Days)-1] != "2026-11-24" ||
+		spend.AllTotal.AmountNanoUsd != 9000000000 || spend.AllDays[len(spend.AllDays)-1].AmountNanoUsd != 100000000 || spend.HeldNanoUsd != 2580000000 {
 		t.Errorf("spend %+v, %v", spend, err)
 	}
 	refund, err := client.Refund(ctx, lotId)
@@ -381,11 +394,106 @@ func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 	}
 }
 
+// Extending an existing wide breakdown to 30 days preserves the rows and the generic API response bound.
+func TestComputeSpendPreservesWideBreakdownAcrossWindows(t *testing.T) {
+	const memberCount = 500
+	const oldDayCount = 7
+	type memberRow struct {
+		MemberId Id                     `json:"member_id"`
+		Total    *ComputeSpendFigures   `json:"total"`
+		Days     []*ComputeSpendFigures `json:"days"`
+	}
+	fixture := func(dayCount int) string {
+		daily := make([]*ComputeSpendFigures, dayCount)
+		empty := &ComputeSpendFigures{}
+		for index := range daily {
+			daily[index] = empty
+		}
+		charged := &ComputeSpendFigures{AmountNanoUsd: 1, Count: 1, Units: ComputeUnits{InputTokens: 1}}
+		daily[dayCount-oldDayCount] = charged
+		total := &ComputeSpendFigures{AmountNanoUsd: memberCount, Count: memberCount, Units: ComputeUnits{InputTokens: memberCount}}
+		lineDays := slices.Clone(daily)
+		lineDays[dayCount-oldDayCount] = total
+		line := struct {
+			Kind  ComputeChargeKind      `json:"kind"`
+			Total *ComputeSpendFigures   `json:"total"`
+			Days  []*ComputeSpendFigures `json:"days"`
+			Rows  []memberRow            `json:"rows"`
+		}{Kind: ComputeChargeKindInference, Total: total, Days: lineDays, Rows: make([]memberRow, 0, memberCount)}
+		for index := range memberCount {
+			memberId := Id{0x01, 0x93, 0x5f, 0x00, 0x00, 0x00, 0x70, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, byte(index >> 8), byte(index)}
+			line.Rows = append(line.Rows, memberRow{MemberId: memberId, Total: charged, Days: daily})
+		}
+		answer, err := json.Marshal(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"by":"member","days":[%s],"first_charge_day":"2026-11-18","held_nano_usd":0,"update_time_ms":1795000000000,"lines":[%s]}`,
+			strings.Join(testComputeSpendWindow(dayCount), ","), answer)
+	}
+	oldAnswer, newAnswer := fixture(oldDayCount), fixture(testComputeSpendDayCount)
+	answer := oldAnswer
+	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/spend": func(*http.Request, []byte) (int, string) { return http.StatusOK, answer },
+		"GET /compute/balance": func(*http.Request, []byte) (int, string) {
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, `,"padding":"`+strings.Repeat("x", len(newAnswer))+`"`)
+		},
+	})
+	api := newTestSidecarApi(t, transport)
+	settings := api.settings.Compute
+	genericLimit := api.settings.ApiResponseByteCount
+	if int64(len(oldAnswer)) > genericLimit || int64(len(newAnswer)) <= genericLimit {
+		t.Fatalf("7-day and 30-day fixtures use %d and %d bytes against the generic limit of %d", len(oldAnswer), len(newAnswer), genericLimit)
+	}
+	ctx := context.Background()
+	read := func(dayCount int) {
+		t.Helper()
+		spend, err := api.ComputeSpend(ctx, ComputeSpendByMember)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(spend.Days) != dayCount || len(spend.Lines) != 1 || len(spend.Lines[0].Rows) != memberCount {
+			t.Fatalf("the %d-day reply lost member rows", dayCount)
+		}
+		row := spend.Lines[0].Rows[0]
+		if len(row.Days) != dayCount || row.Days[dayCount-oldDayCount].AmountNanoUsd != 1 || row.Total.AmountNanoUsd != 1 {
+			t.Errorf("the %d-day member row lost its charge", dayCount)
+		}
+	}
+	settings.SpendDayCount = oldDayCount
+	settings.SpendAnswerMaxByteCount = 0
+	read(oldDayCount)
+	answer = newAnswer
+	settings.SpendDayCount = testComputeSpendDayCount
+	if _, err := api.ComputeSpend(ctx, ComputeSpendByMember); !errors.Is(err, ErrSidecarApiReply) || !strings.Contains(err.Error(), fmt.Sprintf("past %d bytes", genericLimit)) {
+		t.Errorf("the unset spend limit did not inherit the generic limit: %v", err)
+	}
+	settings.SpendAnswerMaxByteCount = DefaultComputeClientSettings().SpendAnswerMaxByteCount
+	read(testComputeSpendDayCount)
+	settings.SpendAnswerMaxByteCount = int64(len(newAnswer))
+	settings.AnswerMaxRowCount = memberCount + 1
+	read(testComputeSpendDayCount)
+	settings.AnswerMaxRowCount--
+	if _, err := api.ComputeSpend(ctx, ComputeSpendByMember); !errors.Is(err, ErrSidecarApiReply) || !strings.Contains(err.Error(), "past 500 rows") {
+		t.Errorf("the member reply past its configured row count: %v", err)
+	}
+	settings.AnswerMaxRowCount++
+	settings.SpendAnswerMaxByteCount--
+	if _, err := api.ComputeSpend(ctx, ComputeSpendByMember); !errors.Is(err, ErrSidecarApiReply) || !strings.Contains(err.Error(), fmt.Sprintf("past %d bytes", len(newAnswer)-1)) {
+		t.Errorf("the member reply past its configured byte count: %v", err)
+	}
+	if _, err := api.ComputeBalance(ctx); !errors.Is(err, ErrSidecarApiReply) || !strings.Contains(err.Error(), fmt.Sprintf("past %d bytes", genericLimit)) {
+		t.Errorf("the ordinary route no longer used the generic limit: %v", err)
+	}
+}
+
 // An answer that is not its route's is refused whole: a balance without its state or with one §9.9 does not name, a
-// Checkout url that is not Checkout's, a spend window that is not 7 consecutive UTC days or a line repeating its kind,
+// Checkout url that is not Checkout's, a spend window without 30 consecutive UTC days or a line repeating its kind,
 // a row of another breakdown, an agent row with a total, and a refusal read as the route's code.
 func TestComputeClientRefusesAnswersOutOfShape(t *testing.T) {
 	ctx := context.Background()
+	unorderedDays := testComputeSpendWindow(testComputeSpendDayCount)
+	unorderedDays[1], unorderedDays[2] = unorderedDays[2], unorderedDays[1]
 	for _, c := range []struct {
 		name   string
 		route  string
@@ -408,40 +516,48 @@ func TestComputeClientRefusesAnswersOutOfShape(t *testing.T) {
 				_, err := client.Checkout(ctx, &ComputeCheckoutArgs{PackCredits: 10})
 				return err
 			}},
-		{name: "six days", route: "GET /compute/spend", answer: `{"by":"","days":["2026-11-18","2026-11-19","2026-11-20","2026-11-21","2026-11-22","2026-11-23"],"held_nano_usd":0,"update_time_ms":1,"lines":[]}`,
+		{name: "one day short", route: "GET /compute/spend",
+			answer: fmt.Sprintf(`{"by":"","days":[%s],"held_nano_usd":0,"update_time_ms":1,"lines":[]}`, strings.Join(testComputeSpendWindow(testComputeSpendDayCount-1), ",")),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByNone)
 				return err
 			}},
-		{name: "days out of order", route: "GET /compute/spend", answer: `{"by":"","days":["2026-11-18","2026-11-20","2026-11-19","2026-11-21","2026-11-22","2026-11-23","2026-11-24"],"held_nano_usd":0,"update_time_ms":1,"lines":[]}`,
+		{name: "one day extra", route: "GET /compute/spend",
+			answer: fmt.Sprintf(`{"by":"","days":[%s],"held_nano_usd":0,"update_time_ms":1,"lines":[]}`, strings.Join(testComputeSpendWindow(testComputeSpendDayCount+1), ",")),
+			call: func(client *ComputeClient) error {
+				_, err := client.Spend(ctx, ComputeSpendByNone)
+				return err
+			}},
+		{name: "days out of order", route: "GET /compute/spend",
+			answer: fmt.Sprintf(`{"by":"","days":[%s],"held_nano_usd":0,"update_time_ms":1,"lines":[]}`, strings.Join(unorderedDays, ",")),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByNone)
 				return err
 			}},
 		{name: "a kind twice", route: "GET /compute/spend",
 			answer: fmt.Sprintf(`{"by":"","days":%s,"held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s},{"kind":1,"total":%s,"days":%s}]}`,
-				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1), testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
+				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeDailySpend(1), testComputeFigures(1, 0, 1), testComputeDailySpend(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByNone)
 				return err
 			}},
 		{name: "enclave_disk, never written", route: "GET /compute/spend",
 			answer: fmt.Sprintf(`{"by":"","days":%s,"held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":3,"total":%s,"days":%s}]}`,
-				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
+				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeDailySpend(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByNone)
 				return err
 			}},
 		{name: "a member row in a provider view", route: "GET /compute/spend",
 			answer: fmt.Sprintf(`{"by":"provider","days":%s,"held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"member_id":%q,"total":%s,"days":%s}]}]}`,
-				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1), NewId(), testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
+				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeDailySpend(1), NewId(), testComputeFigures(1, 0, 1), testComputeDailySpend(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByProvider)
 				return err
 			}},
 		{name: "an agent row with a total", route: "GET /compute/spend",
 			answer: fmt.Sprintf(`{"by":"agent","days":%s,"held_nano_usd":0,"update_time_ms":1,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[{"agent_id":%q,"total":%s,"days":%s}]}]}`,
-				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeSevenDays(1), NewId(), testComputeFigures(1, 0, 1), testComputeSevenDays(1)),
+				testComputeSpendDays, testComputeFigures(1, 0, 1), testComputeDailySpend(1), NewId(), testComputeFigures(1, 0, 1), testComputeDailySpend(1)),
 			call: func(client *ComputeClient) error {
 				_, err := client.Spend(ctx, ComputeSpendByAgent)
 				return err

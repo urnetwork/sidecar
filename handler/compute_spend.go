@@ -6,7 +6,7 @@
 //	lines   one a charge kind with any figure, in kind order: remote inference (1), an enclave's running time (2)
 //	        and its host egress (4), each its own line, adjustments (5, net) and web search (6); each with its
 //	        total since the network's first charge, from compute_charge_total, and each of the last SpendDayCount
-//	        UTC days, today so far and the 6 before, from compute_charge_day, in nano-USD net of refunds with the
+//	        UTC days, ending today, from compute_charge_day, in nano-USD net of refunds with the
 //	        refunds apart, the charges counted and their typed units
 //	rows    by the breakdown: provider, model (a shape for an enclave), enclave or member, each with its total and its
 //	        days; by agent the days alone, since no total is kept by agent (Q-BAL-10); none with no breakdown

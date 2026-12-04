@@ -69,7 +69,7 @@ func TestComputeReadRouteGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 	}
 }
 
-// The spend view of every breakdown parses whole: 7 UTC days, each line a kind once with its total and days, each row
+// The spend view of every breakdown parses whole: 30 UTC days, each line a kind once with its total and days, each row
 // keyed by its breakdown alone, and by agent no row's total.
 func TestComputeSpendGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 	for _, by := range []ComputeSpendBy{ComputeSpendByNone, ComputeSpendByProvider, ComputeSpendByModel, ComputeSpendByEnclave,
@@ -83,7 +83,8 @@ func TestComputeSpendGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 			t.Errorf("by %q: %v", by, err)
 			continue
 		}
-		if len(spend.Days) != 7 || spend.Days[6] != "2026-11-24" || spend.FirstChargeDay != "2026-11-02" || spend.HeldNanoUsd != 2_580_000_000 ||
+		if len(spend.Days) != testComputeSpendDayCount || spend.Days[0] != "2026-10-26" || spend.Days[len(spend.Days)-1] != "2026-11-24" ||
+			spend.FirstChargeDay != "2026-11-02" || spend.HeldNanoUsd != 2_580_000_000 ||
 			len(spend.Lines) != 4 || spend.UpdateTime.IsZero() {
 			t.Errorf("by %q read %+v", by, spend)
 			continue

@@ -53,8 +53,8 @@ func newTestComputeToolHost(t *testing.T, state ComputeAccountState, memberId Id
 	spend := fmt.Sprintf(`{"by":"model","days":%s,"first_charge_day":"2026-11-02","held_nano_usd":2580000000,`+
 		`"update_time_ms":1795000000000,"lines":[{"kind":1,"total":%s,"days":%s,"rows":[`+
 		`{"catalog_id":"engy-llama-5-70b-direct-medium","total":%s,"days":%s}]}]}`,
-		testComputeSpendDays, testComputeFigures(7_250_000_000, 250_000_000, 9), testComputeSevenDays(1_000_000_000),
-		testComputeFigures(7_250_000_000, 250_000_000, 9), testComputeSevenDays(1_000_000_000))
+		testComputeSpendDays, testComputeFigures(7_250_000_000, 250_000_000, 9), testComputeDailySpend(1_000_000_000),
+		testComputeFigures(7_250_000_000, 250_000_000, 9), testComputeDailySpend(1_000_000_000))
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
 		"GET /compute/balance": func(request *http.Request, body []byte) (int, string) {
 			return http.StatusOK, fmt.Sprintf(`{"available_nano_usd":987654321098,"held_nano_usd":123456789,"balance_nano_usd":987777777777,`+
@@ -166,7 +166,7 @@ func TestComputeSpendToolMarksUnsignedLabels(t *testing.T) {
 	if !strings.Contains(text, marked) {
 		t.Errorf("the unsigned model's label is not marked:\n%s", text)
 	}
-	if !strings.Contains(text, "$7.25 after $0.25 refunded") || !strings.Contains(text, "UTC") {
+	if !strings.Contains(text, "$7.25 after $0.25 refunded") || !strings.Contains(text, "The last 30 days are UTC days") {
 		t.Errorf("the figures:\n%s", text)
 	}
 	tool := &computeHarnessTool{tools: NewComputeTools(host), name: HarnessToolComputeSpend}

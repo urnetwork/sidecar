@@ -75,7 +75,7 @@ func testComputeReadSums(amount int64, refunded int64, count int64, units model.
 	return model.ComputeSpendSums{Units: units, AmountNanoUsd: amount, RefundedNanoUsd: refunded, Count: count}
 }
 
-// The spend read the goldens are built from, by by: an Owner's view of 2026-11-18 to 2026-11-24, remote inference on two
+// The spend read the goldens are built from, by by: an Owner's view of 2026-10-26 to 2026-11-24, remote inference on two
 // providers and two models, one with a refund, a search, an adjustment, and an enclave's running time.
 func testComputeSpendRead(by model.ComputeSpendBy) *ComputeSpendRead {
 	memberA, memberB := testComputeReadId(0x0a), testComputeReadId(0x0b)
@@ -144,7 +144,7 @@ func testComputeSpendRead(by model.ComputeSpendBy) *ComputeSpendRead {
 	}
 	return &ComputeSpendRead{
 		By:          by,
-		Days:        ComputeSpendWindow(time.Date(2026, time.November, 24, 23, 59, 0, 0, time.UTC), 7),
+		Days:        ComputeSpendWindow(time.Date(2026, time.November, 24, 23, 59, 0, 0, time.UTC), model.DefaultComputeLedgerSettings().SpendDayCount),
 		Totals:      project(totals, true),
 		DayRows:     project(days, false),
 		Account:     account,
@@ -168,31 +168,25 @@ func TestComputeSpendAnswersMatchTheirGoldens(t *testing.T) {
 	}
 }
 
-// Every line has its kind's total and the window's 7 days, every row its days; a row by agent has no total, while its
-// line keeps the kind's (Q-BAL-10); a refund nets into its kind's line with the refund apart (Q-BAL-12); the window is
-// 7 UTC days ending today, oldest first.
+// Each line and row fills the 30-day window. The line keeps its lifetime total and the agent rows have their daily
+// spend (Q-BAL-10). A refund nets into the line with the refund accounted for separately (Q-BAL-12).
 func TestComputeSpendLinesTotalsAndDays(t *testing.T) {
-	answer, err := ComputeSpendAnswerOf(testComputeSpendRead(model.ComputeSpendByAgent), 10_000)
+	settings := model.DefaultComputeLedgerSettings()
+	answer, err := ComputeSpendAnswerOf(testComputeSpendRead(model.ComputeSpendByAgent), settings.AnswerMaxRowCount)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"}
-	if len(answer.Days) != len(want) {
+	if len(answer.Days) != 30 || answer.Days[0] != "2026-10-26" || answer.Days[len(answer.Days)-1] != "2026-11-24" {
 		t.Fatalf("%d days", len(answer.Days))
-	}
-	for i := range want {
-		if answer.Days[i] != want[i] {
-			t.Errorf("day %d is %s, want %s", i, answer.Days[i], want[i])
-		}
 	}
 	kinds := []int16{}
 	for _, line := range answer.Lines {
 		kinds = append(kinds, line.Kind)
-		if line.Total == nil || len(line.Days) != 7 {
+		if line.Total == nil || len(line.Days) != len(answer.Days) {
 			t.Errorf("line %d: total %v, %d days", line.Kind, line.Total, len(line.Days))
 		}
 		for _, row := range line.Rows {
-			if row.Total != nil || len(row.Days) != 7 || row.Provider != nil || row.CatalogId != nil || row.EnclaveId != nil {
+			if row.Total != nil || len(row.Days) != len(answer.Days) || row.Provider != nil || row.CatalogId != nil || row.EnclaveId != nil {
 				t.Errorf("line %d's agent row %+v", line.Kind, row)
 			}
 		}
@@ -204,7 +198,7 @@ func TestComputeSpendLinesTotalsAndDays(t *testing.T) {
 	if inference.Total.AmountNanoUsd != 11_250_000_000 || inference.Total.RefundedNanoUsd != 500_000_000 || inference.Total.Count != 39 {
 		t.Errorf("inference's total %+v", inference.Total)
 	}
-	if today := inference.Days[6]; today.AmountNanoUsd != 1_000_000_000 || today.RefundedNanoUsd != 250_000_000 || today.Count != 4 {
+	if today := inference.Days[len(inference.Days)-1]; today.AmountNanoUsd != 1_000_000_000 || today.RefundedNanoUsd != 250_000_000 || today.Count != 4 {
 		t.Errorf("inference's today %+v", today)
 	}
 	// two agent rows: the agent's and the calls that named none
@@ -220,13 +214,73 @@ func TestComputeSpendLinesTotalsAndDays(t *testing.T) {
 	}
 }
 
+// The dense and sparse rows retain all thirty positions for both views, including the oldest day and today's partial
+// day. Lifetime totals include spend before the window. An agent's lifetime total is absent.
+func TestComputeSpendThirtyDaysByAgentAndMember(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	days := ComputeSpendWindow(testComputeReadDay(24), settings.SpendDayCount)
+	memberA, memberB := testComputeReadId(1), testComputeReadId(2)
+	agentA, agentB := testComputeReadId(3), testComputeReadId(4)
+	kind := model.ComputeChargeKindInference
+	outside := days[0].AddDate(0, 0, -1)
+	dayRows := []*model.ComputeSpendGroup{{Kind: kind, MemberId: &memberA, AgentId: &agentA, Day: &outside, Sums: testComputeReadSums(100, 0, 1, model.ComputeUnits{})}}
+	for index := range days {
+		dayRows = append(dayRows, &model.ComputeSpendGroup{Kind: kind, MemberId: &memberA, AgentId: &agentA,
+			Day: &days[index], Sums: testComputeReadSums(1, 0, 1, model.ComputeUnits{})})
+	}
+	dayRows = append(dayRows, &model.ComputeSpendGroup{Kind: kind, MemberId: &memberB, AgentId: &agentB,
+		Day: &days[0], Sums: testComputeReadSums(4, 0, 1, model.ComputeUnits{})})
+	for _, by := range []model.ComputeSpendBy{model.ComputeSpendByAgent, model.ComputeSpendByMember} {
+		totals := []*model.ComputeSpendGroup{{Kind: kind, Sums: testComputeReadSums(134, 0, 32, model.ComputeUnits{})}}
+		rows := dayRows
+		if by == model.ComputeSpendByMember {
+			totals = []*model.ComputeSpendGroup{
+				{Kind: kind, MemberId: &memberA, Sums: testComputeReadSums(130, 0, 31, model.ComputeUnits{})},
+				{Kind: kind, MemberId: &memberB, Sums: testComputeReadSums(4, 0, 1, model.ComputeUnits{})},
+			}
+			rows = make([]*model.ComputeSpendGroup, len(dayRows))
+			for index, group := range dayRows {
+				row := *group
+				row.AgentId = nil
+				rows[index] = &row
+			}
+		}
+		answer, err := ComputeSpendAnswerOf(&ComputeSpendRead{By: by, Days: days, Totals: totals, DayRows: rows}, settings.AnswerMaxRowCount)
+		if err != nil || len(answer.Lines) != 1 || len(answer.Lines[0].Rows) != 2 {
+			t.Fatalf("by %q: %v, %v", by, answer, err)
+		}
+		line := answer.Lines[0]
+		dense, sparse := line.Rows[0], line.Rows[1]
+		if len(dense.Days) != 30 || len(sparse.Days) != 30 || len(line.Days) != 30 || line.Total.AmountNanoUsd != 134 {
+			t.Fatalf("by %q: wrong lengths or total", by)
+		}
+		for index := range days {
+			var sparseAmount int64
+			if index == 0 {
+				sparseAmount = 4
+			}
+			if dense.Days[index].AmountNanoUsd != 1 || sparse.Days[index].AmountNanoUsd != sparseAmount || line.Days[index].AmountNanoUsd != 1+sparseAmount {
+				t.Errorf("by %q, day %d: dense=%+v sparse=%+v line=%+v", by, index, dense.Days[index], sparse.Days[index], line.Days[index])
+			}
+		}
+		if by == model.ComputeSpendByAgent {
+			if dense.AgentId == nil || *dense.AgentId != agentA || sparse.AgentId == nil || *sparse.AgentId != agentB || dense.Total != nil || sparse.Total != nil {
+				t.Errorf("wrong agent keys or totals: %+v %+v", dense, sparse)
+			}
+		} else if dense.MemberId == nil || *dense.MemberId != memberA || sparse.MemberId == nil || *sparse.MemberId != memberB ||
+			dense.Total == nil || dense.Total.AmountNanoUsd != 130 || sparse.Total == nil || sparse.Total.AmountNanoUsd != 4 {
+			t.Errorf("wrong member keys or totals: %+v %+v", dense, sparse)
+		}
+	}
+}
+
 // The window is the UTC days before the route's now, whatever zone that now was read in.
 func TestComputeSpendWindowIsUtcDays(t *testing.T) {
 	kiritimati := time.FixedZone("UTC+14", 14*60*60)
 	// 20:30 UTC on the 24th is already the 25th at UTC+14
 	now := time.Date(2026, time.November, 25, 10, 30, 0, 0, kiritimati)
-	days := ComputeSpendWindow(now, 7)
-	if len(days) != 7 || days[6] != testComputeReadDay(24) || days[0] != testComputeReadDay(18) {
+	days := ComputeSpendWindow(now, model.DefaultComputeLedgerSettings().SpendDayCount)
+	if len(days) != 30 || days[len(days)-1] != testComputeReadDay(24) || days[0] != testComputeReadDay(24).AddDate(0, 0, -29) {
 		t.Errorf("the window %v", days)
 	}
 	for _, day := range days {
@@ -238,22 +292,26 @@ func TestComputeSpendWindowIsUtcDays(t *testing.T) {
 
 // An answer past the bound is refused whole as too_large, never cut.
 func TestComputeSpendAnswerPastItsBoundIsRefused(t *testing.T) {
-	read := testComputeSpendRead(model.ComputeSpendByProvider)
-	answer, err := ComputeSpendAnswerOf(read, 10_000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	count := 0
-	for _, line := range answer.Lines {
-		count += 1 + len(line.Rows)
-	}
-	if _, err := ComputeSpendAnswerOf(read, count); err != nil {
-		t.Errorf("an answer of exactly its bound: %v", err)
-	}
-	_, err = ComputeSpendAnswerOf(read, count-1)
-	var refusal *ComputeApiRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ComputeApiRefusalTooLarge || refusal.Status != http.StatusRequestEntityTooLarge {
-		t.Errorf("an answer past its bound: %v", err)
+	settings := model.DefaultComputeLedgerSettings()
+	for _, by := range []model.ComputeSpendBy{model.ComputeSpendByNone, model.ComputeSpendByProvider, model.ComputeSpendByModel,
+		model.ComputeSpendByEnclave, model.ComputeSpendByMember, model.ComputeSpendByAgent} {
+		read := testComputeSpendRead(by)
+		answer, err := ComputeSpendAnswerOf(read, settings.AnswerMaxRowCount)
+		if err != nil {
+			t.Fatalf("by %q: %v", by, err)
+		}
+		count := len(answer.Lines)
+		for _, line := range answer.Lines {
+			count += len(line.Rows)
+		}
+		if _, err := ComputeSpendAnswerOf(read, count); err != nil {
+			t.Errorf("by %q, exactly at the row bound: %v", by, err)
+		}
+		_, err = ComputeSpendAnswerOf(read, count-1)
+		var refusal *ComputeApiRefusal
+		if !errors.As(err, &refusal) || refusal.Code != ComputeApiRefusalTooLarge || refusal.Status != http.StatusRequestEntityTooLarge {
+			t.Errorf("by %q, past the row bound: %v", by, err)
+		}
 	}
 }
 
