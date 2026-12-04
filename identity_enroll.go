@@ -133,7 +133,8 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	if enrollErr != nil && !errors.Is(enrollErr, ErrSidecarEnrolled) {
 		return enrollErr
 	}
-	if bound, err := self.resumeBinding(ctx, knownNetworkId, credential.Replace, bindingAuthKey, nil); err != nil || bound != nil {
+	source := sidecarBindingSource{operation: bindingAuthKey}
+	if bound, err := self.resumeBinding(ctx, knownNetworkId, credential.Replace, source, nil); err != nil || bound != nil {
 		return err
 	}
 	if enrollErr != nil {
@@ -245,7 +246,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return abandon(err)
 	}
 	if previous != nil {
-		return self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, bindingAuthKey, credential.Replace, anchor)
+		return self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, credential.Replace, anchor)
 	}
 	testHookBarrier("identity.bind.before", sidecarId.String())
 	boundGeneration, err := enrollApi.Bind(ctx, signedBinding)
@@ -288,6 +289,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		ClientId:          result.ClientId,
 		SidecarId:         sidecarId,
 		ConnectInstanceId: connectInstanceId,
+		Generation:        generation,
 	}, credential.Replace)
 	if err != nil {
 		return abandon(err)

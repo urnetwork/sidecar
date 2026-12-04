@@ -1,0 +1,2 @@
+# models owns identifiers 25000–25999. Bump version when adding definitions.
+version: 1

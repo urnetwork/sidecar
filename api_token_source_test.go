@@ -185,6 +185,58 @@ func TestSignerInstalledBeforeRefresherOff(t *testing.T) {
 	}
 }
 
+func TestRecoveredBindingKeepsCoreRefreshWhenHostStillHoldsPreviousToken(t *testing.T) {
+	source := newTestTokenSource(true)
+	running, initial := newTokenSourceTestSidecar(t, source)
+	source.refreshed(initial.byJwt)
+	if source.heldSigner() == nil {
+		t.Fatal("the original client was not refreshing through the host")
+	}
+	row := running.instance.Networks()[0]
+	row.Child = true
+	if err := running.instance.RecordNetwork(row); err != nil {
+		t.Fatal(err)
+	}
+	api := newTestEnrollApi(t)
+	api.networkId = initial.networkId
+	api.generationsBy[initial.sidecarId] = 1
+	api.loseBindReply = true
+	running.sidecarApi.setTransport(api)
+	parent, child := NewId(), NewId()
+	credential := func() *SidecarEnrollCredential {
+		return &SidecarEnrollCredential{
+			ParentClientId: parent,
+			MintChild: func(ctx context.Context, publicKey []byte) (*SidecarAuthClientResult, error) {
+				return &SidecarAuthClientResult{
+					ByClientJwt: testClientTokenOf(initial.networkId, child), ClientId: child, AdminRefused: true, StrictExp: true,
+				}, nil
+			},
+		}
+	}
+	if err := running.Enroll(t.Context(), credential()); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("lost bind reply: %v", err)
+	}
+	if err := running.Enroll(t.Context(), credential()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOnline, 2))
+	for {
+		generation, changed := running.runningGenerationNumber.Get()
+		if generation == 2 {
+			break
+		}
+		testAwait(t, changed, "the recovered generation to start")
+	}
+	manager := running.runningGeneration().tokenManager.Load()
+	if manager == nil || manager.args.HostRefreshes {
+		t.Fatal("the old client disabled the recovered generation's refresher")
+	}
+	proof, err := source.heldSigner()("GET", "https://api.example/auth/refresh", dpopAth(initial.byJwt))
+	if err != nil || !testDpopProofKey(t, proof).Equal(initial.keys.clientPublicKey()) {
+		t.Fatal("the old client received the recovered generation's signer")
+	}
+}
+
 // The host's refreshed token is re-sealed in the keychain and installed, and another client's is kept nowhere.
 func TestHostTokenReSealedAndInstalled(t *testing.T) {
 	source := newTestTokenSource(true)

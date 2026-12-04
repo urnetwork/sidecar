@@ -6,8 +6,9 @@
 //
 // testdata/disclosure/disclosures.json is the fixture disclosures line. Its English texts are DESIGN-COMPUTE.md's
 // version 1, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line,
-// the cloud form with each customer cloud's <label>, <account> and <inside> lines (owner decision 817), and the connect
-// form with each service's <revocation> line, connect:custom's <service> worded generically (QD-1440);
+// the cloud form with each customer cloud's <label>, <account> and <inside> lines (owner decision 817), the harness
+// form with each binary's <harness>, <vendor> and <readers> lines (CO-52), and the connect form with each service's
+// <revocation> line, connect:custom's <service> worded generically (QD-1440);
 // its one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
 // design, keeping each entry's version, grace, instant and translations.
@@ -233,8 +234,8 @@ func testDisclosureFilled(text *testDisclosureDesignText, replacements map[strin
 var testDisclosureCloudIds = map[string]string{"Google Cloud": "gcp", "AWS": "aws"}
 
 // Version 1 of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
-// filled for each provider and the cloud form for each customer cloud, §21.6's search, §25.12's connect form for Google
-// and Microsoft, and for connect:custom with <service> worded generically (QD-1440, question
+// filled for each provider, the cloud form for each customer cloud and the harness form for each binary; §21.6's search,
+// §25.12's connect form for Google and Microsoft, and for connect:custom with <service> worded generically (QD-1440, question
 // ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals and §28.13's support with the
 // fixture's retention.
 func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesignText {
@@ -257,6 +258,7 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		}
 		version1[id] = texts[id]
 	}
+	maps.Copy(version1, testDisclosureHarnessForms(t, texts, fills))
 	enclave := texts["enclave:<provider>"]
 	cloud := texts["enclave:<cloud>"]
 	if enclave == nil || cloud == nil || len(fills["<inside>"]) != 5 {
@@ -405,13 +407,16 @@ func TestComputeDisclosureTextsVersion1(t *testing.T) {
 		if view.AsksText != parts[len(parts)-1] {
 			t.Errorf("%s asks %q, the design's header %q", id, view.AsksText, parts[len(parts)-1])
 		}
+		if strings.HasPrefix(id, "harness:") && view.HeaderLine() != text.header {
+			t.Errorf("%s's header %q, want %q", id, view.HeaderLine(), text.header)
+		}
 	}
 }
 
 // The six harnesses' texts (CO-52, §7.12): §2.8's harness:<binary> form, filled by binary from its <harness>, <vendor>
 // and <readers> lists, one for each of the six binaries, each with its summary and both lists, and each saying, as the
-// owner decided (Q-HARN-17), that the person's own plan's terms apply and are theirs to follow. They are version 1
-// drafts (D-CTRUST-5) of a family the registry does not know yet, so the fixture carries none of them until it does.
+// owner decided (Q-HARN-17), that the person's own plan's terms apply and are theirs to follow. They remain version 1
+// drafts until a release shows them (D-CTRUST-5).
 func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 	data, err := os.ReadFile("DESIGN-COMPUTE.md")
 	if err != nil {
@@ -422,6 +427,26 @@ func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 		t.Fatalf("§2.8 holds %d text fences, want 1", len(fences))
 	}
 	texts, fills := testDisclosureDesignParse(t, fences[0])
+	for id, text := range testDisclosureHarnessForms(t, texts, fills) {
+		if text.summary == "" || len(text.exposed) == 0 || len(text.private) == 0 {
+			t.Errorf("%s: %+v", id, text)
+		}
+		for _, line := range slices.Concat([]string{text.header, text.summary}, text.exposed, text.private) {
+			if strings.Contains(line, "<") {
+				t.Errorf("%s keeps a placeholder: %q", id, line)
+			}
+		}
+		if !slices.ContainsFunc(text.exposed, func(item string) bool {
+			return strings.Contains(item, "terms apply") && strings.Contains(item, "up to you")
+		}) {
+			t.Errorf("%s does not say that the plan's terms apply and are the person's to follow", id)
+		}
+	}
+}
+
+// Version 1 of each attached harness's text, filled from §2.8's lists.
+func testDisclosureHarnessForms(t *testing.T, texts map[string]*testDisclosureDesignText, fills map[string]map[string]string) map[string]*testDisclosureDesignText {
+	t.Helper()
 	form := texts["harness:<binary>"]
 	if form == nil || !strings.Contains(form.header, " · version 1 · ") {
 		t.Fatalf("§2.8 holds no harness:<binary> form at version 1: %v", form)
@@ -432,33 +457,14 @@ func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 			t.Fatalf("§2.8's %s list names %v, want %v", placeholder, names, binaries)
 		}
 	}
+	filled := map[string]*testDisclosureDesignText{}
 	for _, binary := range binaries {
-		text := testDisclosureFilled(form, map[string]string{
+		filled["harness:"+binary] = testDisclosureFilled(form, map[string]string{
 			"<binary>": binary, "<harness>": fills["<harness>"][binary], "<vendor>": fills["<vendor>"][binary],
 			"<readers>": fills["<readers>"][binary],
 		})
-		if text.summary == "" || len(text.exposed) == 0 || len(text.private) == 0 {
-			t.Errorf("harness:%s: %+v", binary, text)
-		}
-		for _, line := range append(append([]string{text.header, text.summary}, text.exposed...), text.private...) {
-			if strings.Contains(line, "<") {
-				t.Errorf("harness:%s keeps a placeholder: %q", binary, line)
-			}
-		}
-		if !slices.ContainsFunc(text.exposed, func(item string) bool {
-			return strings.Contains(item, "terms apply") && strings.Contains(item, "up to you")
-		}) {
-			t.Errorf("harness:%s does not say that the plan's terms apply and are the person's to follow", binary)
-		}
 	}
-	for _, entry := range testDisclosureFixture(t) {
-		if strings.HasPrefix(entry.Id, "harness:") {
-			t.Errorf("the fixture carries %s, a draft the registry does not know yet", entry.Id)
-		}
-	}
-	if _, err := ParseComputeDisclosureId("harness:claude", DefaultComputeDisclosureSettings()); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
-		t.Errorf("the registry takes harness:claude (%v): carry the six in the fixture and drop this check", err)
-	}
+	return filled
 }
 
 // Writes the fixture's English texts from version1, keeping each entry's version, grace, instant and translations, and
@@ -472,6 +478,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 	// §2.8's order, then search, connect, listeners, approvals and support
 	order := []string{
 		"inference:local", "inference:chutes", "inference:engy", "inference:saygm",
+		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
 		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
 		"listeners:publish", "approvals:auto", "support:urnetwork",
@@ -521,7 +528,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"", "search", "weather:today", "Search:parallel", "inference:Chutes", "inference:", "inference:chutes ",
 		"inference:chu tes", "search:parallel:", "inference:-engy", "inference:engy-", "inference:en--gy",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount+1), "listeners:all", "approvals:manual",
-		"support:recurd", ":parallel", "inference:é",
+		"support:sidecar", ":parallel", "inference:é",
 	} {
 		if _, err := ParseComputeDisclosureId(text, settings); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
 			t.Errorf("%q: %v, want refused", text, err)
@@ -534,6 +541,23 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 	// a non-positive bound refuses every id
 	if _, err := ParseComputeDisclosureId("search:parallel", &ComputeDisclosureSettings{}); err == nil {
 		t.Error("a zero slug bound took an id")
+	}
+}
+
+// §2.8's six attached harness ids use lowercase binary names.
+func TestComputeDisclosureHarnessIds(t *testing.T) {
+	settings := DefaultComputeDisclosureSettings()
+	for _, slug := range []string{"claude", "codex", "grok", "agy", "gemini", "copilot"} {
+		text := "harness:" + slug
+		id, err := ParseComputeDisclosureId(text, settings)
+		if err != nil || id.Family != ComputeDisclosureFamilyHarness || id.Slug != slug || id.String() != text {
+			t.Errorf("%q: %v, %v", text, id, err)
+		}
+	}
+	for _, text := range []string{"harness:cursor", "harness:claude-code", "Harness:claude", "harness:Claude", "harness:"} {
+		if _, err := ParseComputeDisclosureId(text, settings); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
+			t.Errorf("%q: %v, want refused", text, err)
+		}
 	}
 }
 
@@ -684,8 +708,10 @@ func TestComputeDisclosureNoSource(t *testing.T) {
 	if list, err = registry.List(""); err != nil || list.PolicyVersion != 4 || len(list.Disclosures) != 1 {
 		t.Errorf("a newer policy: %v, %+v", err, list)
 	}
-	if _, err := registry.Disclosure("search:parallel"); !errors.Is(err, ErrComputeDisclosureNotCarried) {
-		t.Errorf("an id the policy no longer carries: %v", err)
+	for _, id := range []string{"search:parallel", "harness:claude"} {
+		if _, err := registry.Disclosure(id); !errors.Is(err, ErrComputeDisclosureNotCarried) {
+			t.Errorf("%s, an id the policy no longer carries: %v", id, err)
+		}
 	}
 }
 
@@ -707,6 +733,11 @@ func TestComputeDisclosureRefusesMissingSummary(t *testing.T) {
 		"an unfilled cloud":   func(entry *ComputePolicyDisclosure) { entry.Locales[0].Private[0] = "<cloud> itself reads it." },
 		"an unfilled account": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "A disk in your own <account>." },
 		"an unfilled label":   func(entry *ComputePolicyDisclosure) { entry.Locales[0].Summary = "<label>: in a TEE." },
+		// the attached harness form's placeholders (CO-52)
+		"an unfilled binary":  func(entry *ComputePolicyDisclosure) { entry.Locales[0].Summary = "Runs on <binary>." },
+		"an unfilled harness": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Summary = "Runs on your <harness> session." },
+		"an unfilled vendor":  func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your plan with <vendor> applies." },
+		"an unfilled readers": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your task goes to <readers>." },
 	}
 	for name, change := range cases {
 		policy := testDisclosurePolicy(t)

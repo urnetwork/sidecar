@@ -237,7 +237,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	// an sdk host's token source refreshes once it holds this generation's signer, and only then does the core's
 	// refresher stand down (CORE-M8-01)
 	source := self.hostTokenSource()
-	hostRefreshes := self.handOffDpopSigner(source, signer)
+	hostRefreshes := self.handOffDpopSigner(source, signer, args.identity)
 	manager := newSidecarTokenManager(generationCtx, &sidecarTokenManagerArgs{
 		Api:           self.sidecarApi,
 		Settings:      self.settings.TokenRefreshSettings,
