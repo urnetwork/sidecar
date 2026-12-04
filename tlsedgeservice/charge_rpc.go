@@ -213,6 +213,11 @@ func (self *TlsEdgeService) chargeBind(ctx context.Context, sourceId sidecar.Id,
 		}
 		return protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_UNSPECIFIED, "", errTlsChargeUnavailable
 	}
+	if lease.writeLease == nil {
+		self.dropPending(binding)
+		self.leases.Release(lease)
+		return protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_UNSPECIFIED, "", errTlsChargeUnavailable
+	}
 	testHookBarrier("tlsedge.charge_bind.commit", connection.connectionId.String())
 	if ctx.Err() != nil {
 		// the caller gave up, its timeout or its Cancel, while the lease was asked for: it was told nothing, so

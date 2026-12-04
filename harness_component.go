@@ -310,8 +310,9 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
-		RunReader: &harnessSidecarRunReader{sidecar: sidecar},
-		Untaken:   sources.Untaken,
+		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
+		Untaken:       sources.Untaken,
+		SkillSettings: sidecar.settings.Skill,
 	})
 	if err != nil {
 		return nil, err
