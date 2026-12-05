@@ -24,6 +24,7 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &SessionEntryBody{}, name: "program_id", number: 13},
 		{message: &SessionEntryBody{}, name: "schedule_id", number: 14},
 		{message: &ProgramBody{}, name: "manifest_sha256", number: 14},
+		{message: &ProgramBody{}, name: "work_json", number: 15},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},
 	} {
@@ -69,5 +70,62 @@ func TestOldSessionReaderKeepsProgramFields(t *testing.T) {
 	opened := &SessionEntryBody{}
 	if err := proto.Unmarshal(kept, opened); err != nil || !proto.Equal(opened, current) {
 		t.Errorf("old reader lost session metadata: %v", err)
+	}
+}
+
+func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
+	current := &ProgramBody{ProgramId: bytes.Repeat([]byte{1}, 16), ManifestSha256: bytes.Repeat([]byte{2}, 32)}
+	descriptor := current.ProtoReflect().Descriptor()
+	field := descriptor.Fields().ByNumber(15)
+	if field == nil || field.Kind() != protoreflect.BytesKind || field.IsList() || field.HasPresence() ||
+		field.HasOptionalKeyword() || field.ContainingOneof() != nil || descriptor.Oneofs().Len() != 0 {
+		t.Fatalf("work must be plain singular bytes on ProgramBody: %v", field)
+	}
+	encode := proto.MarshalOptions{Deterministic: true}
+	absent, err := encode.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := []byte(`{"goal":"Review files","steps":[]}`)
+	current.WorkJson = work
+	present, err := encode.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fieldBytes := append([]byte{0x7a, byte(len(work))}, work...)
+	if !bytes.Equal(present, append(bytes.Clone(absent), fieldBytes...)) {
+		t.Fatalf("present work did not append field 15: %x", present)
+	}
+
+	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
+	for _, message := range prior.GetMessageType() {
+		if message.GetName() == "ProgramBody" {
+			if len(message.GetField()) != 15 || message.GetField()[14].GetNumber() != 15 {
+				t.Fatal("unexpected ProgramBody field layout")
+			}
+			message.Field = message.Field[:14]
+		}
+	}
+	file, err := protodesc.NewFile(prior, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := dynamicpb.NewMessage(file.Messages().ByName("ProgramBody"))
+	if err := proto.Unmarshal(absent, old); err != nil || len(old.GetUnknown()) != 0 {
+		t.Fatalf("the prior descriptor changed absent work: %v", err)
+	}
+	if err := proto.Unmarshal(present, old); err != nil || !bytes.Equal(old.GetUnknown(), fieldBytes) {
+		t.Fatalf("the prior descriptor did not hold the unknown field: %x, %v", old.GetUnknown(), err)
+	}
+	kept, err := encode.Marshal(old)
+	if err != nil || !bytes.Equal(kept, present) {
+		t.Fatalf("the prior descriptor lost stored work bytes: %v", err)
+	}
+	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(present, old); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := encode.Marshal(old)
+	if err != nil || !bytes.Equal(dropped, absent) {
+		t.Fatalf("dropping the unknown field did not produce the stripped body: %v", err)
 	}
 }

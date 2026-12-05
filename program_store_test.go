@@ -5,16 +5,22 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/chacha20poly1305"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -1321,5 +1327,248 @@ func TestProgramStoreListenerReadsSyncedVersion(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+}
+
+func TestProgramStorePersistsOwnedDeclarationThroughPendingAndSyncedVersions(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device, other := world.device(true), world.device(true)
+	writer, reader := device.open(), other.open()
+	store, view := testOpenProgramStore(t, writer), testOpenProgramStore(t, reader)
+	program := testVaultProgram()
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	if err := writer.Land(t.Context(), []*sidecar.RecordEntryRef{first}); err != nil {
+		t.Fatal(err)
+	}
+	program.DeclaredWork = &sidecar.AgentWorkPlan{
+		Goal: "Review files",
+		Steps: []sidecar.AgentWorkStep{{
+			Id: "scan", Title: "Scan files", State: sidecar.AgentWorkDoing,
+			Count: &sidecar.AgentWorkCount{Done: 1<<53 + 1, Total: math.MaxInt64},
+		}},
+	}
+	for _, denied := range []*sidecar.ProgramPutArgs{
+		{Program: program, Source: sidecar.RecordSourceObserved, Confirmed: true},
+		{Program: program, Replaces: &first.EntryId, Source: sidecar.RecordSourceApprover},
+	} {
+		if ref, err := store.Put(t.Context(), denied); ref != nil || !errors.Is(err, sidecar.ErrProgramConfirmationRequired) {
+			t.Fatalf("an unauthorized declaration was appended: %+v, %v", ref, err)
+		}
+	}
+	device.tap.setDown(true)
+	approved := testPutVaultProgram(t, store, program, &first.EntryId, sidecar.RecordSourceApprover)
+	metadata := *program
+	metadata.Name, metadata.Favorite = "Renamed", true
+	edit := testPutVaultProgram(t, store, &metadata, &approved.EntryId, sidecar.RecordSourceApprover)
+	if approved.Seq != first.Seq+1 || edit.Seq != approved.Seq+1 {
+		t.Fatal("denied edits or pending recovery changed the journal sequence")
+	}
+	program.DeclaredWork.Goal = "Changed by the caller"
+	program.DeclaredWork.Steps[0].Count.Done = 0
+
+	device.tap.setDown(false)
+	if err := writer.Land(t.Context(), []*sidecar.RecordEntryRef{edit}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := view.Get(t.Context(), program.Id)
+	if err != nil || got == nil || got.EntryId != edit.EntryId || got.Source != sidecar.RecordSourceApprover ||
+		got.Replaces == nil || *got.Replaces != approved.EntryId || !got.Program.Favorite || got.Program.DeclaredWork == nil {
+		t.Fatalf("the separate reader did not get the confirmed edit: %+v, %v", got, err)
+	}
+	if work := got.Program.DeclaredWork; work.Goal != "Review files" || len(work.Steps) != 1 ||
+		work.Steps[0].Count == nil || work.Steps[0].Count.Done != 1<<53+1 {
+		t.Fatalf("the saved declaration changed: %+v", work)
+	}
+	legacyBody := testReadProgramBody(t, reader, world.vaultId, first.EntryId)
+	approvedBody := testReadProgramBody(t, reader, world.vaultId, approved.EntryId)
+	metadataBody := testReadProgramBody(t, reader, world.vaultId, edit.EntryId)
+	const canonical = `{"goal":"Review files","steps":[{"count":{"done":"9007199254740993","total":"9223372036854775807"},"id":"scan","state":"doing","title":"Scan files"}]}`
+	if len(legacyBody.GetWorkJson()) != 0 || string(approvedBody.GetWorkJson()) != canonical ||
+		!bytes.Equal(metadataBody.GetWorkJson(), approvedBody.GetWorkJson()) ||
+		!bytes.Equal(metadataBody.GetManifestSha256(), approvedBody.GetManifestSha256()) ||
+		bytes.Equal(legacyBody.GetManifestSha256(), approvedBody.GetManifestSha256()) {
+		t.Fatal("the signed versions did not preserve their work and digest bindings")
+	}
+	for _, link := range []struct {
+		version     *sidecar.RecordEntryRef
+		predecessor *sidecar.RecordEntryRef
+	}{
+		{version: approved, predecessor: first},
+		{version: edit, predecessor: approved},
+	} {
+		entry, ok := reader.Reader().Entry(world.vaultId, link.version.EntryId)
+		if !ok || entry.BodyInvalid {
+			t.Fatal("the separate reader could not verify the signed version")
+		}
+		content := entry.Header.Header.GetContent()
+		if len(content) != 1 || !bytes.Equal(content[0].GetObjectId(), link.predecessor.EntryId[:]) ||
+			!bytes.Equal(content[0].GetRepoId(), world.vaultId[:]) ||
+			!bytes.Equal(content[0].GetCommitment(), link.predecessor.Commitment[:]) {
+			t.Fatal("the signed edit does not prove its predecessor")
+		}
+	}
+
+	signed := world.storedEntries(device.sidecarId)
+	if len(signed) != 3 {
+		t.Fatalf("three signed program entries required, got %d", len(signed))
+	}
+	testVerifyProgramWorkSignature(t, world, device, signed[0], approvedBody.GetWorkJson())
+	testVerifyProgramWorkSignature(t, world, device, signed[1], nil)
+
+	removed := *got.Program
+	removed.DeclaredWork = nil
+	got.Program.DeclaredWork.Steps[0].Count.Done = 1
+	again, err := view.Get(t.Context(), program.Id)
+	if err != nil || again == nil || again.Program.DeclaredWork == nil || len(again.Program.DeclaredWork.Steps) != 1 ||
+		again.Program.DeclaredWork.Steps[0].Count == nil || again.Program.DeclaredWork.Steps[0].Count.Done != 1<<53+1 {
+		t.Fatalf("a caller mutated another read of the declaration: %+v, %v", again, err)
+	}
+	removal := testPutVaultProgram(t, store, &removed, &edit.EntryId, sidecar.RecordSourceApprover)
+	if err := writer.Land(t.Context(), []*sidecar.RecordEntryRef{removal}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := view.Get(t.Context(), program.Id)
+	if err != nil || latest == nil || latest.EntryId != removal.EntryId || latest.EntryId == first.EntryId || latest.Program.DeclaredWork != nil {
+		t.Fatalf("the confirmed removal did not become a new absent version: %+v, %v", latest, err)
+	}
+	lastBody := testReadProgramBody(t, reader, world.vaultId, removal.EntryId)
+	if len(lastBody.GetWorkJson()) != 0 || !bytes.Equal(lastBody.GetManifestSha256(), legacyBody.GetManifestSha256()) {
+		t.Fatal("removal did not restore the legacy execution digest")
+	}
+	if kept := testReadProgramBody(t, reader, world.vaultId, approved.EntryId); string(kept.GetWorkJson()) != canonical {
+		t.Fatal("the confirmed removal changed an earlier signed declaration")
+	}
+}
+
+func TestProgramStoreRefusesSignedUnreadableDeclarations(t *testing.T) {
+	world := newTestRecordWorld(t)
+	writer := world.device(true).open()
+	reader := world.device(true).open()
+	store, view := testOpenProgramStore(t, writer), testOpenProgramStore(t, reader)
+	program := testVaultProgram()
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	program.DeclaredWork = &sidecar.AgentWorkPlan{Goal: "Review files"}
+	approved := testPutVaultProgram(t, store, program, &first.EntryId, sidecar.RecordSourceApprover)
+	if err := writer.Land(t.Context(), []*sidecar.RecordEntryRef{approved}); err != nil {
+		t.Fatal(err)
+	}
+	body := testReadProgramBody(t, reader, world.vaultId, approved.EntryId)
+	body.Replaces = approved.EntryId.Bytes()
+	work := body.GetWorkJson()
+	body.WorkJson = nil
+	stripped, err := (proto.MarshalOptions{Deterministic: true}).Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withWork := func(raw, declaration []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(bytes.Clone(raw), 15, protowire.BytesType), declaration)
+	}
+	predecessor := &sidecar.RecordContentRef{LogId: world.vaultId, EntryId: approved.EntryId, Commitment: approved.Commitment}
+	refs := []*sidecar.RecordEntryRef{}
+	for _, raw := range [][]byte{
+		stripped,
+		withWork(stripped, nil),
+		withWork(withWork(stripped, []byte("{}")), work),
+		withWork(stripped, append(bytes.Clone(work), ' ')),
+	} {
+		refs = append(refs, testRecordAppend(t, writer, &sidecar.RecordDraft{
+			Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceApprover, NoSession: true,
+			StoredBody: raw, Content: []*sidecar.RecordContentRef{predecessor},
+		}))
+	}
+	observedId := sidecar.NewId()
+	body.ProgramId, body.Replaces, body.WorkJson = observedId.Bytes(), nil, work
+	refs = append(refs, testRecordAppend(t, writer, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceObserved, NoSession: true, Body: body,
+	}))
+	if err := writer.Land(t.Context(), refs); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := view.Get(t.Context(), program.Id)
+	if err != nil || latest == nil || latest.EntryId != approved.EntryId || latest.Program.DeclaredWork == nil {
+		t.Fatalf("a semantically invalid signed version replaced its valid predecessor: %+v, %v", latest, err)
+	}
+	if got, err := view.Get(t.Context(), observedId); got != nil || !errors.Is(err, sidecar.ErrProgramNotFound) {
+		t.Fatalf("a signed observed declaration became a root: %+v, %v", got, err)
+	}
+	for _, ref := range refs {
+		entry, ok := reader.Reader().Entry(world.vaultId, ref.EntryId)
+		if !ok || entry.BodyInvalid || len(entry.Body) == 0 {
+			t.Fatal("the control must be signed and readable by the generic record reader")
+		}
+	}
+}
+
+func testVerifyProgramWorkSignature(t *testing.T, world *testRecordWorld, device *testRecordDevice, stored *testRecordStored, replacement []byte) {
+	t.Helper()
+	signed := stored.entry.GetHeader()
+	public := device.key.Public().(ed25519.PublicKey)
+	if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, public); err != nil {
+		t.Fatal(err)
+	}
+	header, err := sidecar.ParseStoredRecordHeader(signed.GetBody())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot, err := world.streams.For(world.readerId).ReadSlot(t.Context(), world.vaultId, stored.slotId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key, salt []byte
+	for _, row := range slot.Rows {
+		if row.KeyIndex == stored.keyIndex {
+			key, salt, err = sidecar.RecordSlotRowSplit(row.Row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if len(key) == 0 {
+		t.Fatal("the fixture has no slot row for the signed body")
+	}
+	defer clear(key)
+	defer clear(salt)
+	commitment, err := sidecar.RecordBodyCommitment(salt, stored.body)
+	if err != nil || !bytes.Equal(header.Header.GetBodyCommitment(), commitment[:]) {
+		t.Fatalf("the signed commitment does not cover the opened bytes: %v", err)
+	}
+
+	changed := &protocol.ProgramBody{}
+	if err := proto.Unmarshal(stored.body, changed); err != nil {
+		t.Fatal(err)
+	}
+	changed.WorkJson = replacement
+	encode := proto.MarshalOptions{Deterministic: true}
+	rewritten, err := encode.Marshal(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, err := chacha20poly1305.NewX(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := bytes.Clone(stored.entry.GetSealedBody()[:sidecar.RecordSealNonceByteCount])
+	nonce[0] ^= 0xff
+	aad := append([]byte("urnetwork-sidecar-v1/record-seal"), header.Header.GetLogId()...)
+	aad = append(aad, header.Header.GetEntryId()...)
+	resealed := aead.Seal(bytes.Clone(nonce), nonce, rewritten, aad)
+	if _, err := sidecar.RecordOpen(header, resealed, key, salt); !errors.Is(err, sidecar.ErrRecordBodyInvalid) ||
+		!strings.Contains(err.Error(), "commitment") {
+		t.Fatalf("the rewritten body did not reach the commitment check: %v", err)
+	}
+	recommitment, err := sidecar.RecordBodyCommitment(salt, rewritten)
+	if err != nil || recommitment == commitment {
+		t.Fatalf("the commitment ignored changed wire bytes: %v", err)
+	}
+	changedHeader := proto.Clone(header.Header).(*protocol.RecordHeader)
+	changedHeader.BodyCommitment = recommitment[:]
+	oldSignature := proto.Clone(signed).(*bridge.Signed)
+	oldSignature.Body, err = encode.Marshal(changedHeader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.VerifySigned(oldSignature, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, public); err == nil {
+		t.Fatal("the original signature verified a changed commitment")
 	}
 }

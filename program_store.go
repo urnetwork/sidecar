@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sync"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -91,7 +92,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 			return nil, ErrProgramConfirmationRequired
 		}
 	case RecordSourceObserved:
-		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite {
+		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil {
 			return nil, ErrProgramConfirmationRequired
 		}
 		if program.Name == "" {
@@ -100,7 +101,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	default:
 		return nil, ErrProgramConfirmationRequired
 	}
-	if err := program.Validate(&self.settings); err != nil {
+	if err := program.validateDefinition(&self.settings); err != nil {
 		return nil, err
 	}
 	body, err := programBodyOf(&program, args.Replaces)
@@ -738,14 +739,18 @@ func programRootBefore(a *programHistoryEntry, b *programHistoryEntry) bool {
 
 // Encodes a validated definition, including the manifest digest and the predecessor's entry id.
 func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error) {
-	hash, err := ProgramManifestSha256(program)
+	work, err := programWorkBytes(program)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := programManifestSha256WithWork(program, work)
 	if err != nil {
 		return nil, err
 	}
 	body := &protocol.ProgramBody{
 		ProgramId: program.Id.Bytes(), Kind: programKindNumber(program.Kind), Name: program.Name,
 		Description: program.Description, Source: program.Source, Entry: program.Entry, Trusted: program.Trusted,
-		Favorite: program.Favorite, ManifestSha256: hash[:],
+		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work,
 	}
 	if replaces != nil {
 		body.Replaces = replaces.Bytes()
@@ -773,17 +778,48 @@ func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error
 	return body, nil
 }
 
+// The field carrying canonical work in the ProgramBody wire format.
+const programWorkField = 15
+
+// Checks presence, type and cardinality on the stored bytes before protobuf can merge a known field.
+func programStoredWorkPresent(stored []byte) (bool, error) {
+	present := false
+	for len(stored) != 0 {
+		number, wireType, size := protowire.ConsumeField(stored)
+		if size < 0 {
+			return false, ErrProgramInvalid
+		}
+		if number == programWorkField {
+			if present || wireType != protowire.BytesType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			work, _ := protowire.ConsumeBytes(stored[tagSize:size])
+			if len(work) == 0 || programWorkByteCount < len(work) {
+				return false, ErrProgramInvalid
+			}
+			present = true
+		}
+		stored = stored[size:]
+	}
+	return present, nil
+}
+
 // Reads a program version and its verified record provenance.
 func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*ProgramVersion, error) {
+	if entry.BodyInvalid {
+		return nil, ErrProgramInvalid
+	}
+	hasWork, err := programStoredWorkPresent(entry.Body)
 	body := &protocol.ProgramBody{}
-	if entry.BodyInvalid || proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
+	if err != nil || proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
 		return nil, ErrProgramInvalid
 	}
 	header := entry.Header.Header
 	source := RecordSource(header.GetSource())
 	switch source {
 	case RecordSourceObserved:
-		if body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() {
+		if body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() || hasWork {
 			return nil, ErrProgramInvalid
 		}
 	case RecordSourceApprover:
@@ -861,10 +897,23 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 	for _, input := range body.GetInputs() {
 		program.Inputs = append(program.Inputs, ProgramInput{Name: input.GetName(), Kind: input.GetKind(), Prompt: input.GetPrompt()})
 	}
-	if err := program.Validate(settings); err != nil {
+	work := body.GetWorkJson()
+	if len(work) != 0 {
+		limits := programWorkFormatLimits()
+		plan, err := decodeProgramDeclaredWork(work, limits)
+		if err != nil {
+			return nil, err
+		}
+		canonical, err := canonicalProgramDeclaredWork(plan, limits.ToolArgumentByteCount)
+		if err != nil || !bytes.Equal(canonical, work) {
+			return nil, ErrProgramInvalid
+		}
+		program.DeclaredWork = plan
+	}
+	if err := program.validateDefinition(settings); err != nil {
 		return nil, err
 	}
-	hash, err := ProgramManifestSha256(program)
+	hash, err := programManifestSha256WithWork(program, work)
 	if err != nil || !bytes.Equal(hash[:], body.GetManifestSha256()) {
 		return nil, ErrProgramInvalid
 	}

@@ -3,12 +3,20 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 func TestProgramManifestShaGolden(t *testing.T) {
@@ -178,5 +186,192 @@ func testStoredProgramRefusesAmbiguousAgentFields(t *testing.T, name string) {
 	}
 	if _, err := programFromBody(body, DefaultProgramSettings()); !errors.Is(err, ErrProgramInvalid) {
 		t.Errorf("stored agent with %s: %v", name, err)
+	}
+}
+
+func testProgramWithDeclaredWork(done int64) *Program {
+	program := testProgramDefinition()
+	program.DeclaredWork = &AgentWorkPlan{
+		Goal: "Check files",
+		Steps: []AgentWorkStep{{
+			Id: "scan", Title: "Scan files", State: AgentWorkDoing,
+			Count: &AgentWorkCount{Done: done, Total: math.MaxInt64, Unit: "files"},
+		}},
+	}
+	return program
+}
+
+func TestProgramManifestAndBodyBindDeclaredWork(t *testing.T) {
+	for _, test := range []struct {
+		done         int64
+		manifestHash string
+		bodyBytes    int
+		bodyHash     string
+	}{
+		{done: 1 << 53, manifestHash: "cd1ab0b0eab9cad012f0e6f5604501e42120b918f868b74cc12cb4df30234d19",
+			bodyBytes: 558, bodyHash: "64986d1a90295d24cf9f40b0f8e500990c000fdf5b38c5d997399d2a5c20895a"},
+		{done: 1<<53 + 1, manifestHash: "db12ed50f498179c096dcd8058c4735721b064ebcfd62d7f2147c97b447762ff",
+			bodyBytes: 558, bodyHash: "1a5a2ff01048f829af354d11bcf4f3dd803eec506688295ae1f068c837cb3eb6"},
+		{done: math.MaxInt64, manifestHash: "59359413ac90cf1818aa1b6fa888815b1736fe77999361226acccd21160375cf",
+			bodyBytes: 561, bodyHash: "ec22eb7b68a9f75ad979f7890e96f1bc9a5c822cfe9e73fcf24df1e57c234dd6"},
+	} {
+		program := testProgramWithDeclaredWork(test.done)
+		if err := program.Validate(nil); err != nil {
+			t.Fatal(err)
+		}
+		digest, err := ProgramManifestSha256(program)
+		if err != nil || fmt.Sprintf("%x", digest) != test.manifestHash {
+			t.Fatalf("manifest for %d: %x, %v", test.done, digest, err)
+		}
+		body, err := programBodyOf(program, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`{"goal":"Check files","steps":[{"count":{"done":"%d","total":"9223372036854775807","unit":"files"},"id":"scan","state":"doing","title":"Scan files"}]}`, test.done)
+		program.DeclaredWork.Steps[0].Count.Done = 0
+		if string(body.GetWorkJson()) != want || !bytes.Equal(body.GetManifestSha256(), digest[:]) {
+			t.Fatalf("frozen body for %d: %s, %x", test.done, body.GetWorkJson(), body.GetManifestSha256())
+		}
+		wire, err := (proto.MarshalOptions{Deterministic: true}).Marshal(body)
+		if err != nil || len(wire) != test.bodyBytes || fmt.Sprintf("%x", sha256.Sum256(wire)) != test.bodyHash {
+			t.Fatalf("body for %d: %d bytes (%x), %v", test.done, len(wire), sha256.Sum256(wire), err)
+		}
+	}
+}
+
+func TestProgramManifestChangesForDeclaredWorkOnlyWhenNormalizedWorkChanges(t *testing.T) {
+	plan := testProgramWithDeclaredWork(1)
+	plan.DeclaredWork.Steps = append(plan.DeclaredWork.Steps, AgentWorkStep{Id: "check", Title: "Review", State: AgentWorkTodo})
+	before, err := ProgramManifestSha256(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Name, plan.Favorite = "Renamed", true
+	plan.DeclaredWork.Steps[0].State = "in_progress"
+	if got, err := ProgramManifestSha256(plan); err != nil || got != before {
+		t.Fatalf("alias or metadata edit changed the manifest: %x, %v", got, err)
+	}
+	for name, change := range map[string]func(*AgentWorkPlan){
+		"goal":  func(work *AgentWorkPlan) { work.Goal = "Check other files" },
+		"order": func(work *AgentWorkPlan) { slices.Reverse(work.Steps) },
+		"id":    func(work *AgentWorkPlan) { work.Steps[0].Id = "other" },
+		"title": func(work *AgentWorkPlan) { work.Steps[0].Title = "Review files" },
+		"state": func(work *AgentWorkPlan) { work.Steps[0].State = AgentWorkTodo },
+		"note":  func(work *AgentWorkPlan) { work.Steps[0].Note = "Check for duplicates" },
+		"done":  func(work *AgentWorkPlan) { work.Steps[0].Count.Done++ },
+		"total": func(work *AgentWorkPlan) { work.Steps[0].Count.Total-- },
+		"unit":  func(work *AgentWorkPlan) { work.Steps[0].Count.Unit = "entries" },
+		"open":  func(work *AgentWorkPlan) { work.OpenEnded = true },
+	} {
+		next := testProgramWithDeclaredWork(1)
+		next.DeclaredWork.Steps = append(next.DeclaredWork.Steps, AgentWorkStep{Id: "check", Title: "Review", State: AgentWorkTodo})
+		change(next.DeclaredWork)
+		if got, err := ProgramManifestSha256(next); err != nil || got == before {
+			t.Errorf("%s edit did not produce a new manifest: %x, %v", name, got, err)
+		}
+	}
+	withWork, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.DeclaredWork = nil
+	withoutWork, err := json.Marshal(plan)
+	if err != nil || !bytes.Equal(withWork, withoutWork) {
+		t.Fatalf("generic JSON changed with the declared plan: %v", err)
+	}
+	if got, err := ProgramManifestSha256(plan); err != nil || got != sha256.Sum256([]byte(legacyProgramDeclaredWorkManifest)) {
+		t.Fatalf("removal did not restore the legacy digest: %x, %v", got, err)
+	}
+	plan.DeclaredWork = &AgentWorkPlan{}
+	if err := plan.Validate(nil); !errors.Is(err, ErrProgramInvalid) {
+		t.Fatalf("validation accepted a supplied empty plan: %v", err)
+	}
+}
+
+func TestProgramStoredWorkChecksRawPresenceAndCanonicalBytes(t *testing.T) {
+	encode := func(body *protocol.ProgramBody) []byte {
+		t.Helper()
+		raw, err := (proto.MarshalOptions{Deterministic: true}).Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	read := func(raw []byte, source RecordSource) (*ProgramVersion, error) {
+		return programVersionOf(&RecordReadEntry{
+			Body: raw, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Source: uint32(source)}},
+		}, DefaultProgramSettings())
+	}
+	withField := func(raw []byte, work []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(bytes.Clone(raw), 15, protowire.BytesType), work)
+	}
+	legacy, err := programBodyOf(testProgramDefinition(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	present, err := programBodyOf(testProgramWithDeclaredWork(1<<53+1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWire, presentWire := encode(legacy), encode(present)
+	work := present.GetWorkJson()
+	stripped := proto.Clone(present).(*protocol.ProgramBody)
+	stripped.WorkJson = nil
+	strippedWire := encode(stripped)
+	wrongType := protowire.AppendVarint(protowire.AppendTag(bytes.Clone(oldWire), 15, protowire.VarintType), 1)
+	nestedUnknown := proto.Clone(present).(*protocol.ProgramBody)
+	nestedUnknown.Agents[0].ProtoReflect().SetUnknown([]byte{0x20, 0x01})
+	unknownMember := strings.Replace(string(work), `"done":`, `"source":"agent","done":`, 1)
+	changedWork := strings.Replace(string(work), "Check files", "Check other files", 1)
+	for name, bad := range map[string][]byte{
+		"duplicate exact":     withField(presentWire, work),
+		"discarded first":     withField(withField(strippedWire, []byte("{}")), work),
+		"empty last":          withField(presentWire, nil),
+		"explicit empty":      withField(oldWire, nil),
+		"wrong wire type":     wrongType,
+		"truncated field":     append(bytes.Clone(oldWire), 0x7a, 0x05, '{'),
+		"outer unknown":       append(bytes.Clone(presentWire), 0x80, 0x01, 0x01),
+		"nested unknown":      encode(nestedUnknown),
+		"noncanonical JSON":   withField(strippedWire, append(bytes.Clone(work), ' ')),
+		"unknown work member": withField(strippedWire, []byte(unknownMember)),
+		"substituted work":    withField(strippedWire, []byte(changedWork)),
+		"stripped work":       strippedWire,
+	} {
+		if version, err := read(bad, RecordSourceApprover); version != nil || !errors.Is(err, ErrProgramInvalid) {
+			t.Errorf("%s produced a version: %+v, %v", name, version, err)
+		}
+	}
+	if version, err := read(presentWire, RecordSourceObserved); version != nil || !errors.Is(err, ErrProgramInvalid) {
+		t.Fatalf("observed work became a definition: %+v, %v", version, err)
+	}
+	if version, err := read(oldWire, RecordSourceObserved); err != nil || version == nil || version.Program.DeclaredWork != nil {
+		t.Fatalf("legacy observed definition: %+v, %v", version, err)
+	}
+	length := protowire.AppendVarint(nil, uint64(len(work)))
+	length[len(length)-1] |= 0x80
+	nonminimal := append([]byte{0xfa, 0x00}, length...)
+	nonminimal = append(nonminimal, 0)
+	nonminimal = append(nonminimal, work...)
+	nonminimal = append(nonminimal, strippedWire...)
+	for _, raw := range [][]byte{presentWire, nonminimal} {
+		version, err := read(raw, RecordSourceApprover)
+		if err != nil || version == nil || version.Program.DeclaredWork == nil {
+			t.Fatalf("the signed shape did not decode: %+v, %v", version, err)
+		}
+		if got := version.Program.DeclaredWork.Steps[0].Count.Done; got != 1<<53+1 {
+			t.Fatalf("the stored count changed to %d", got)
+		}
+	}
+}
+
+func TestProgramDeclaredWorkFormatBoundsStayFixed(t *testing.T) {
+	limits := programWorkFormatLimits()
+	if limits.TitleCharCount != 120 || limits.NoteCharCount != 200 || limits.IdCharCount != 120 ||
+		limits.StepCount != 100 || limits.ToolArgumentByteCount != 4*1024*1024 {
+		t.Fatalf("declared-work format limits changed: %+v", limits)
+	}
+	oversized := protowire.AppendBytes(protowire.AppendTag(nil, 15, protowire.BytesType), make([]byte, 4*1024*1024+1))
+	if present, err := programStoredWorkPresent(oversized); present || !errors.Is(err, ErrProgramInvalid) {
+		t.Fatalf("oversized stored work passed the raw field bound: %t, %v", present, err)
 	}
 }

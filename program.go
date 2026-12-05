@@ -31,18 +31,19 @@ const (
 
 // A program definition and the member's preferences (DESIGN-COMPUTE §29.4).
 type Program struct {
-	Id          Id
-	Kind        ProgramKind
-	Name        string
-	Description string
-	Parent      *Id
-	Source      string
-	Entry       string
-	Agents      []ProgramAgent
-	Edges       []ProgramEdge
-	Inputs      []ProgramInput
-	Trusted     bool
-	Favorite    bool
+	Id           Id
+	Kind         ProgramKind
+	Name         string
+	Description  string
+	Parent       *Id
+	Source       string
+	Entry        string
+	Agents       []ProgramAgent
+	Edges        []ProgramEdge
+	Inputs       []ProgramInput
+	DeclaredWork *AgentWorkPlan `json:"-"`
+	Trusted      bool
+	Favorite     bool
 }
 
 // One agent in the definition and the short role the graph displays.
@@ -67,8 +68,17 @@ type ProgramInput struct {
 
 var ErrProgramInvalid = errors.New("program invalid")
 
-// Checks the definition against §29.4 and the active settings. The caller derives a missing prompt name before this.
+// Checks the graph, member preferences and any declared entry plan.
 func (self *Program) Validate(settings *ProgramSettings) error {
+	if err := self.validateDefinition(settings); err != nil {
+		return err
+	}
+	_, err := programWorkBytes(self)
+	return err
+}
+
+// Checks the definition and preferences when the caller checks the declared work separately.
+func (self *Program) validateDefinition(settings *ProgramSettings) error {
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}

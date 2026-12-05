@@ -1031,6 +1031,7 @@ message ProgramBody {
   bool trusted = 12;
   bool favorite = 13;
   bytes manifest_sha256 = 14;
+  bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
 }
 
 message ProgramAgentBody {
