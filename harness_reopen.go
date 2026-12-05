@@ -289,6 +289,8 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.
 func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harnessAgent, error) {
+	// Own the saved ceiling before the reader or startup callbacks run.
+	toolCeiling := slices.Clone(open.Tools)
 	if self.skill == nil {
 		return nil, ErrHarnessSkillUnavailable
 	}
@@ -380,7 +382,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, open.Tools, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +412,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: open.Tools, Parent: open.Parent,
+	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
 		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {

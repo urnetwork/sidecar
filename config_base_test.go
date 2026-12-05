@@ -10,6 +10,9 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -19,6 +22,331 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// These synthetic signed bytes pin the behavior before AclRows names field 12 (QD-1587).
+//
+//go:embed testdata/config/rows/implicit_tag_legacy_wire.json
+var testConfigLegacyAclWireJson []byte
+
+// Hex bytes in the signed legacy fixture.
+type testConfigLegacyWireBytes []byte
+
+// Reads the fixture's hex without normalizing any protobuf bytes.
+func (self *testConfigLegacyWireBytes) UnmarshalJSON(encoded []byte) error {
+	var value string
+	if err := json.Unmarshal(encoded, &value); err != nil {
+		return err
+	}
+	decoded, err := hex.DecodeString(value)
+	if err != nil {
+		return err
+	}
+	*self = decoded
+	return nil
+}
+
+// A signed base and the exact bytes its header covers.
+type testConfigLegacyWireBase struct {
+	Acl        testConfigLegacyWireBytes `json:"acl_hex"`
+	Rows       testConfigLegacyWireBytes `json:"projection_rows_hex"`
+	RowsSha256 testConfigLegacyWireBytes `json:"projection_rows_sha256"`
+	Entry      testConfigLegacyWireBytes `json:"entry_hex"`
+	Chain      testConfigLegacyWireBytes `json:"chain_sha256"`
+}
+
+// The signed synthetic cases and their old generated protobuf encodings.
+type testConfigLegacyAclWire struct {
+	PublicKey testConfigLegacyWireBytes `json:"public_key_hex"`
+	TagId     testConfigLegacyWireBytes `json:"ordinary_tag_id_hex"`
+	Genesis   struct {
+		Envelope testConfigLegacyWireBytes `json:"envelope_hex"`
+	} `json:"genesis"`
+	Wire struct {
+		Unknown   testConfigLegacyWireBytes `json:"old_generated_unknown_hex"`
+		Encoded   testConfigLegacyWireBytes `json:"old_generated_deterministic_hex"`
+		Truncated testConfigLegacyWireBytes `json:"truncated_acl_refused_hex"`
+		NestedVia testConfigLegacyWireBytes `json:"nested_via_wire_control_acl_hex"`
+	} `json:"wire"`
+	Legacy        testConfigLegacyWireBase `json:"held_legacy_base"`
+	WithMarker    testConfigLegacyWireBase `json:"flagged_with_marker_hold"`
+	WithoutMarker testConfigLegacyWireBase `json:"flagged_empty_marker_hold"`
+	Settings      struct {
+		Body     testConfigLegacyWireBytes `json:"body_hex"`
+		Envelope testConfigLegacyWireBytes `json:"envelope_hex"`
+		Sha256   testConfigLegacyWireBytes `json:"envelope_sha256"`
+		Unknown  testConfigLegacyWireBytes `json:"old_generated_unknown_hex"`
+		Encoded  testConfigLegacyWireBytes `json:"old_generated_deterministic_hex"`
+	} `json:"sealed_service_settings_legacy_bytes"`
+}
+
+// Reads the same signed fixture independently for each test.
+func testLoadConfigLegacyAclWire(t *testing.T) *testConfigLegacyAclWire {
+	t.Helper()
+	vector := &testConfigLegacyAclWire{}
+	if err := json.Unmarshal(testConfigLegacyAclWireJson, vector); err != nil {
+		t.Fatal(err)
+	}
+	return vector
+}
+
+// Authenticates the raw fixture and serves its rows without re-encoding them.
+func (self *testConfigLegacyWireBase) verifyAndServe(t *testing.T, key []byte, previous *bridge.ProjectionHeader, source *testConfigRowsSource) (*bridge.AuthEntry, *bridge.ProjectionHeader) {
+	t.Helper()
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(self.Entry, entry); err != nil {
+		t.Fatal(err)
+	}
+	header, err := bridge.VerifyBaseKeyless(entry, key, self.Rows, previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rowsSha256 := sha256.Sum256(self.Rows)
+	if !bytes.Equal(self.RowsSha256, rowsSha256[:]) {
+		t.Fatalf("rows digest %x, want %x", rowsSha256, self.RowsSha256)
+	}
+	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+	if err != nil || !bytes.Equal(chain[:], self.Chain) {
+		t.Fatalf("base %d chain %x, want %x: %v", entry.GetN(), chain, self.Chain, err)
+	}
+	source.rows[rowsSha256] = self.Rows
+	return entry, header
+}
+
+// A keyless reader keeps the authenticated bytes and the generated reader's legacy opaque field behavior.
+func TestConfigSignedLegacyAclField12Preserved(t *testing.T) {
+	vector := testLoadConfigLegacyAclWire(t)
+	source := newTestConfigRowsSource()
+	entry, header := vector.Legacy.verifyAndServe(t, vector.PublicKey, nil, source)
+	log, err := NewConfigLogRowsOnly(testConfigLogSettings(), vector.Genesis.Envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict, err := log.Apply(vector.Legacy.Entry, source); err != nil || !verdict.Accepted() {
+		t.Fatalf("legacy base: %v, %v", verdict.Refusal, err)
+	}
+	state := log.State()
+	rows := &bridge.ProjectionRows{}
+	if err := proto.Unmarshal(vector.Legacy.Rows, rows); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(rows.GetAcl(), vector.Legacy.Acl) || bytes.Equal(rows.GetAcl(), vector.Wire.Encoded) {
+		t.Fatal("fixture no longer distinguishes the signed ACL bytes from a re-encoding")
+	}
+	oldUnknown := state.aclRows.ProtoReflect().GetUnknown()
+	if !bytes.Equal(oldUnknown, vector.Wire.Unknown) {
+		t.Fatalf("loaded unknown fields %x, want %x", oldUnknown, vector.Wire.Unknown)
+	}
+	if got := state.Rows().GetAcl(); !bytes.Equal(got, vector.Wire.Encoded) {
+		t.Fatalf("state ACL %x, want %x", got, vector.Wire.Encoded)
+	}
+	folded, err := log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: header.GetFoldedThrough()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := testConfigMarshal(t, folded.AclStatements); !bytes.Equal(got, vector.Wire.Encoded) {
+		t.Fatalf("same-fold ACL %x, want %x", got, vector.Wire.Encoded)
+	}
+	retained := log.Retained()
+	rowsSha256 := sha256.Sum256(vector.Legacy.Rows)
+	if len(retained.Entries) != 1 || !bytes.Equal(retained.Entries[0], vector.Legacy.Entry) ||
+		!bytes.Equal(retained.Rows[rowsSha256], vector.Legacy.Rows) {
+		t.Fatal("retention changed the original signed entry or rows")
+	}
+	restored, err := RestoreConfigLogRowsOnly(testConfigLogSettings(), retained, source, state.Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pin := restored.State().Pin(); pin.GetVersion() != entry.GetN() || !bytes.Equal(pin.GetChain(), vector.Legacy.Chain) {
+		t.Fatalf("restored pin %v", pin)
+	}
+	if got := restored.State().Rows().GetAcl(); !bytes.Equal(got, vector.Wire.Encoded) {
+		t.Fatalf("restored ACL %x, want %x", got, vector.Wire.Encoded)
+	}
+	nested := &protocol.AclRows{}
+	if err := proto.Unmarshal(vector.Wire.NestedVia, nested); err != nil {
+		t.Fatal(err)
+	}
+	rules := nested.GetRules()
+	if len(rules) != 1 || len(rules[0].GetVia()) != 1 || !bytes.Equal(rules[0].GetVia()[0].GetAtom(), vector.TagId) {
+		t.Fatal("nested field 12 did not decode as AclRule.via")
+	}
+	if err := proto.Unmarshal(vector.Wire.Truncated, &protocol.AclRows{}); err == nil {
+		t.Fatal("a truncated legacy field decoded")
+	}
+}
+
+// A reader lacking bit 16 holds at a signed base before it opens that candidate's head or builds the ACL.
+func TestConfigSignedBit16Held(t *testing.T) {
+	const required = AuthFeature(16)
+	if AuthFeaturesImplemented()&required != 0 {
+		t.Fatalf("fixture requires a reader lacking %s", required)
+	}
+	vector := testLoadConfigLegacyAclWire(t)
+	for _, test := range []struct {
+		name string
+		base *testConfigLegacyWireBase
+	}{
+		{name: "with field 12", base: &vector.WithMarker},
+		{name: "without field 12", base: &vector.WithoutMarker},
+	} {
+		t.Log(test.name)
+		source := newTestConfigRowsSource()
+		_, previous := vector.Legacy.verifyAndServe(t, vector.PublicKey, nil, source)
+		entry, _ := test.base.verifyAndServe(t, vector.PublicKey, previous, source)
+		if features, err := configRowsAuthFeatures(test.base.Rows); err != nil || features != required {
+			t.Fatalf("signed candidate mask %d: %v", features, err)
+		}
+		gate, err := NewConfigLogRowsOnly(testConfigLogSettings(), vector.Genesis.Envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		full, err := NewConfigLog(testConfigLogSettings(), vector.Genesis.Envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, log := range []*ConfigLog{gate, full} {
+			if verdict, err := log.Apply(vector.Legacy.Entry, source); err != nil || !verdict.Accepted() {
+				t.Fatalf("legacy base, rows only %t: %v, %v", log.RowsOnly(), verdict.Refusal, err)
+			}
+		}
+		if len(source.checks) != 1 || source.checks[0].Header.GetVersion() != previous.GetVersion() {
+			t.Fatal("the full reader did not check the preceding head")
+		}
+		retained := gate.Retained()
+		retained.Entries = append(retained.Entries, test.base.Entry)
+		retained.Rows[sha256.Sum256(test.base.Rows)] = test.base.Rows
+		priorGate := gate.State()
+		if err := gate.CheckBase(entry.GetBody(), test.base.Rows, entry.GetTimeMs()); !errors.Is(err, ErrAuthFeatureUnsupported) {
+			t.Fatalf("api precheck: %v", err)
+		}
+		if gate.State() != priorGate || gate.Fork() != nil {
+			t.Fatal("api precheck changed the held state")
+		}
+		assertHold := func(label string, err error) {
+			t.Helper()
+			hold := &ConfigForkError{}
+			if !errors.Is(err, ErrConfigUpgradeRequired) || errors.Is(err, ErrConfigFork) || !errors.As(err, &hold) ||
+				hold.UpgradeRequired != required || hold.N != entry.GetN() || !bytes.Equal(hold.RemoteChain[:], test.base.Chain) ||
+				!bytes.Equal(hold.Entry, test.base.Entry) {
+				t.Fatalf("%s: %v", label, err)
+			}
+		}
+		for _, log := range []*ConfigLog{gate, full} {
+			prior := log.State()
+			priorPin := prior.Pin()
+			_, err := log.Apply(test.base.Entry, source)
+			label := "moving full reader"
+			if log.RowsOnly() {
+				label = "moving keyless reader"
+			}
+			assertHold(label, err)
+			if log.State() != prior || !proto.Equal(log.Pin(), priorPin) {
+				t.Fatalf("%s published a candidate state", label)
+			}
+		}
+		_, err = RestoreConfigLog(testConfigLogSettings(), retained, source)
+		assertHold("cold full reader", err)
+		_, err = RestoreConfigLogRowsOnly(testConfigLogSettings(), retained, source, priorGate.Pin())
+		assertHold("cold keyless reader", err)
+		if len(source.checks) != 1 {
+			t.Fatal("an unsupported base reached the full head check")
+		}
+	}
+}
+
+// A signed ordinary tag admission still needs an authoritative owner row. Opaque ID bytes grant nothing.
+func TestConfigOpaqueTagFieldDeniesOrdinaryAdmission(t *testing.T) {
+	vector := testLoadConfigLegacyAclWire(t)
+	tagId, err := IdFromBytes(vector.TagId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	net := newTestConfigNet(t)
+	rows := net.log.State().Rows()
+	rows.Acl = vector.Legacy.Acl
+	if verdict := net.pushBase(net.owner, rows, net.n, 2, 0); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	state := net.log.State()
+	if state.aclRows.GetHasDocument() || len(state.aclRows.GetAtoms()) != 0 ||
+		!bytes.Equal(state.aclRows.ProtoReflect().GetUnknown(), vector.Wire.Unknown) {
+		t.Fatal("the signed ACL did not have just the opaque tag bytes")
+	}
+	baseRowsSha256 := [sha256.Size]byte(state.Base().GetRowsSha256())
+	legacyRows := net.log.Retained().Rows[baseRowsSha256]
+	agent := net.device("ordinary agent", Id{})
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.admission(agent, []Id{tagId}, true, net.timeMs+60*60*1000, 0), ErrConfigAuthority)
+	if net.log.State().SidecarRow(agent.sidecarId) != nil {
+		t.Fatal("opaque tag bytes authorized an ordinary admission")
+	}
+	if _, ok := net.log.State().Sponsor(agent.sidecarId); ok {
+		t.Fatal("the denied admission established a sponsor")
+	}
+	if gate := net.apiAtTip(); gate.State().SidecarRow(agent.sidecarId) != nil {
+		t.Fatal("the keyless log authorized the denied admission")
+	}
+	net.withTagOwner(tagId, net.ownerMemberId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.admission(agent, []Id{tagId}, true, net.timeMs+60*60*1000, 0))
+	if sponsor, ok := net.log.State().Sponsor(agent.sidecarId); !ok || sponsor != net.ownerMemberId {
+		t.Fatalf("the admitted agent's explicit tag owner: %s, %t", sponsor, ok)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: agent.sidecarId.Bytes(), SuspendId: aclTestSuspendId("ordinary agent"),
+	})
+	state = net.log.State()
+	suspensions := state.aclRows.GetSuspensions()
+	if !state.Suspended(agent.sidecarId) || len(suspensions) != 1 ||
+		!bytes.Equal(suspensions[0].GetSigner(), net.owner.sidecarId.Bytes()) {
+		t.Fatal("the signed Suspend did not keep the Owner's device as its signer")
+	}
+	if !bytes.Equal(state.aclRows.ProtoReflect().GetUnknown(), vector.Wire.Unknown) {
+		t.Fatal("a folded Suspend lost the opaque fields")
+	}
+	if got := net.log.Retained().Rows[baseRowsSha256]; len(legacyRows) == 0 || !bytes.Equal(got, legacyRows) {
+		t.Fatal("an ACL change rewrote the previously signed rows")
+	}
+}
+
+// A signed settings file from the same wire generation keeps its historical opaque field 12 occurrences.
+func TestConfigSignedLegacySettingsField12Preserved(t *testing.T) {
+	vector := testLoadConfigLegacyAclWire(t)
+	head, err := NewConfigHead(map[string][]byte{
+		ConfigHeadGenesisPath:         vector.Genesis.Envelope,
+		ConfigHeadServiceSettingsPath: vector.Settings.Envelope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, signed, err := head.ServiceSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	genesis, _ := head.Genesis()
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
+		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) {
+		t.Fatal("the signed settings do not name the verified genesis Owner device")
+	}
+	raw, err := head.ReadFile(ConfigHeadServiceSettingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(raw)
+	if !bytes.Equal(digest[:], vector.Settings.Sha256) || !bytes.Equal(raw, vector.Settings.Envelope) ||
+		!bytes.Equal(signed.GetBody(), vector.Settings.Body) {
+		t.Fatal("the signed settings bytes changed")
+	}
+	if !settings.GetMailStrict() || !bytes.Equal(settings.ProtoReflect().GetUnknown(), vector.Settings.Unknown) {
+		t.Fatal("the legacy reader lost the known setting or its opaque fields")
+	}
+	if got := testConfigMarshal(t, settings); !bytes.Equal(got, vector.Settings.Encoded) {
+		t.Fatalf("settings encoding %x, want %x", got, vector.Settings.Encoded)
+	}
+}
 
 // A base's entry over rows, as makeBase makes it but carrying verdicts as given.
 func (self *testConfigNet) makeBaseWithVerdicts(signer testConfigDevice, rows *bridge.ProjectionRows, foldedThrough uint64, configVersion uint64, threshold uint32, verdicts []byte) []byte {

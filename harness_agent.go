@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -234,6 +235,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: no model", ErrHarnessSpecInvalid)
 	}
+	// Own the initial tool ceiling before startup callbacks.
+	toolCeiling := slices.Clone(spec.Tools)
 	profile := spec.Profile
 	if profile == "" {
 		profile = HarnessProfileLocal
@@ -266,7 +269,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, spec.Tools, skillText,
+	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -298,6 +301,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		maxTurns = self.settings.MaxTurnCount
 	}
 	specCopy := *spec
+	specCopy.Tools = toolCeiling
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
 		harness:      self,
