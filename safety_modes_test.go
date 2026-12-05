@@ -159,14 +159,14 @@ func TestSafetyApprovalSettingsStoredModes(t *testing.T) {
 		data       string
 		preference string
 	}{
-		{"absent", `{"version":1}`, "auto"},
-		{"ask", `{"version":1,"approvals":{"mode":"ask"}}`, "ask"},
-		{"auto", `{"version":1,"approvals":{"mode":"auto"}}`, "auto"},
-		{"legacy kinds", `{"version":1,"approvals":{"mode":"auto","kinds":{"service_write":"ask"}}}`, ""},
-		{"null mode", `{"version":1,"approvals":{"mode":null}}`, ""},
-		{"null key", `{"version":1,"approvals":null}`, ""},
-		{"duplicate", `{"version":1,"approvals":{"mode":"ask","mode":"auto"}}`, ""},
-		{"unknown mode", `{"version":1,"approvals":{"mode":"other"}}`, ""},
+		{name: "absent", data: `{"version":1}`, preference: "auto"},
+		{name: "ask", data: `{"version":1,"approvals":{"mode":"ask"}}`, preference: "ask"},
+		{name: "auto", data: `{"version":1,"approvals":{"mode":"auto"}}`, preference: "auto"},
+		{name: "legacy kinds", data: `{"version":1,"approvals":{"mode":"auto","kinds":{"service_write":"ask"}}}`, preference: ""},
+		{name: "null mode", data: `{"version":1,"approvals":{"mode":null}}`, preference: ""},
+		{name: "null key", data: `{"version":1,"approvals":null}`, preference: ""},
+		{name: "duplicate", data: `{"version":1,"approvals":{"mode":"ask","mode":"auto"}}`, preference: ""},
+		{name: "unknown mode", data: `{"version":1,"approvals":{"mode":"other"}}`, preference: ""},
 	}
 	for _, current := range cases {
 		world := newTestSafetyApprovalWorld(t, current.data)
@@ -270,36 +270,36 @@ func TestSafetyApprovalSettingsDiscardsHeldRead(t *testing.T) {
 		want    error
 		barrier int
 	}{
-		{"close", func(world *testSafetyApprovalWorld) { world.core.Close() }, ErrSidecarClosed, vaultRead},
-		{"authority", func(world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }, ErrHarnessConfigUnavailable, vaultRead},
-		{"policy", func(world *testSafetyApprovalWorld) { world.offerPolicy(t, 4, 2) }, ErrDisclosureChanged, vaultRead},
-		{"lock round trip", func(world *testSafetyApprovalWorld) {
+		{name: "close", change: func(world *testSafetyApprovalWorld) { world.core.Close() }, want: ErrSidecarClosed, barrier: vaultRead},
+		{name: "authority", change: func(world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }, want: ErrHarnessConfigUnavailable, barrier: vaultRead},
+		{name: "policy", change: func(world *testSafetyApprovalWorld) { world.offerPolicy(t, 4, 2) }, want: ErrDisclosureChanged, barrier: vaultRead},
+		{name: "lock round trip", change: func(world *testSafetyApprovalWorld) {
 			world.core.instance.Lock()
 			if err := world.core.instance.Unlock(testPass); err != nil {
 				t.Fatal(err)
 			}
-		}, ErrHarnessConfigUnavailable, vaultRead},
-		{"policy during final owner check", func(world *testSafetyApprovalWorld) {
+		}, want: ErrHarnessConfigUnavailable, barrier: vaultRead},
+		{name: "policy during final owner check", change: func(world *testSafetyApprovalWorld) {
 			world.offerPolicy(t, 4, 2)
-		}, ErrDisclosureChanged, ownerCheck},
-		{"expiry during final owner check", func(world *testSafetyApprovalWorld) {
+		}, want: ErrDisclosureChanged, barrier: ownerCheck},
+		{name: "expiry during final owner check", change: func(world *testSafetyApprovalWorld) {
 			world.attest.clock.Set(world.policy.Newest().NotAfter().Add(time.Second))
-		}, ErrComputePolicyNotCurrent, ownerCheck},
-		{"fork during final policy check", func(world *testSafetyApprovalWorld) {
+		}, want: ErrComputePolicyNotCurrent, barrier: ownerCheck},
+		{name: "fork during final policy check", change: func(world *testSafetyApprovalWorld) {
 			state := world.config.log.State()
 			_, err := world.config.log.Apply(world.forkEntry, world.config.source)
 			fork := testConfigForkOf(t, err)
 			if fork.N != state.Pin().GetVersion() || world.config.log.State() != state {
 				t.Fatal("the competing signed entry did not stop the same accepted state")
 			}
-		}, ErrHarnessConfigUnavailable, policyCheck},
-		{"enrollment during final policy check", func(world *testSafetyApprovalWorld) {
+		}, want: ErrHarnessConfigUnavailable, barrier: policyCheck},
+		{name: "enrollment during final policy check", change: func(world *testSafetyApprovalWorld) {
 			// Pair and Logout enter here before they can change the persisted binding.
 			if world.core.enrollLock.TryLock() {
 				world.core.enrollLock.Unlock()
 				t.Error("an enrollment change can enter before the settings read returns")
 			}
-		}, nil, policyCheck},
+		}, want: nil, barrier: policyCheck},
 	}
 	for _, current := range cases {
 		world := newTestSafetyApprovalWorld(t, `{"version":1,"approvals":{"mode":"auto"},"compute":{"disclosures":{"approvals:auto":1}}}`)

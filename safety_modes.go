@@ -14,8 +14,8 @@ const (
 	safetyApprovalDisclosureId = "approvals:auto"
 )
 
-// SafetyApprovalSettings is the member's stored preference and disclosure status. A device's readiness to make
-// automatic decisions also depends on its runtime and the network's policy.
+// The member's stored preference and disclosure status. Readiness for automatic decisions also depends on the
+// device's runtime and the network's policy.
 type SafetyApprovalSettings struct {
 	// The stored preference, or auto when the member's config holds no approvals key.
 	Preference string
@@ -25,7 +25,7 @@ type SafetyApprovalSettings struct {
 	Acknowledged bool
 }
 
-// SafetyApprovalSettings reads the member's preference and acknowledgment through this Sidecar's already-open native
+// Reads the member's preference and acknowledgment through this Sidecar's already-open native
 // replica. The answer is a read-only snapshot. An unavailable or superseded scope returns no settings.
 func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprovalSettings, error) {
 	if self.isClosed() {
@@ -118,7 +118,7 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 	return settings, readErr
 }
 
-// safetyApprovalScope holds the lifetime and verified config that own one vault read.
+// The lifetime and verified config that own one vault read.
 type safetyApprovalScope struct {
 	replica          *MemberReplica
 	identity         *SidecarIdentity
@@ -130,7 +130,7 @@ type safetyApprovalScope struct {
 	followerChanged  <-chan struct{}
 }
 
-// ended reports an observed lifetime change, including a lock followed by an unlock on the same instance.
+// Reports an observed lifetime change, including a lock followed by an unlock on the same instance.
 func (self safetyApprovalScope) ended() bool {
 	select {
 	case <-self.instanceChanged:
@@ -144,7 +144,7 @@ func (self safetyApprovalScope) ended() bool {
 	}
 }
 
-// safetyApprovalScope takes a live native replica and its current installed authority. It holds no locks over the
+// Takes a live native replica and its current installed authority. It holds no locks over the
 // vault read. The same scope must still own the result when it returns.
 func (self *Sidecar) safetyApprovalScope() (safetyApprovalScope, error) {
 	if self.isClosed() {
@@ -189,7 +189,7 @@ func (self *Sidecar) safetyApprovalScope() (safetyApprovalScope, error) {
 	}, nil
 }
 
-// checkSafetyApprovalScope rechecks the in-memory owner and authority after potentially blocking lookups.
+// Rechecks the in-memory owner and authority after potentially blocking lookups.
 func (self *Sidecar) checkSafetyApprovalScope(scope safetyApprovalScope) error {
 	self.stateLock.Lock()
 	closed := self.closed
@@ -209,7 +209,7 @@ func (self *Sidecar) checkSafetyApprovalScope(scope safetyApprovalScope) error {
 	return nil
 }
 
-// safetyApprovalIdentity samples the live identity. Replacing it installs a different immutable value.
+// Samples the live identity. Replacing it installs a different immutable value.
 func (self *Sidecar) safetyApprovalIdentity() *SidecarIdentity {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -219,7 +219,7 @@ func (self *Sidecar) safetyApprovalIdentity() *SidecarIdentity {
 	return self.identity
 }
 
-// safetyApprovalBindingMatches checks the committed binding while the caller holds enrollLock.
+// Checks the committed binding while the caller holds enrollLock.
 func (self *Sidecar) safetyApprovalBindingMatches(identity *SidecarIdentity) bool {
 	if identity.Generation <= 0 || self.BoundGeneration() != identity.Generation {
 		return false
@@ -229,7 +229,7 @@ func (self *Sidecar) safetyApprovalBindingMatches(identity *SidecarIdentity) boo
 		(row.Generation == 0 || row.Generation == identity.Generation)
 }
 
-// owns checks the authority and EVS client selected by MemberHarnessConfig before the file is read.
+// Checks the authority and EVS client selected by MemberHarnessConfig before the file is read.
 func (self safetyApprovalScope) owns(place *memberHarnessConfigPlace) bool {
 	if place == nil || place.sidecarId != self.identity.SidecarId {
 		return false
@@ -240,8 +240,7 @@ func (self safetyApprovalScope) owns(place *memberHarnessConfigPlace) bool {
 		hasVault && vault.Client() == self.evs && vault.RepoId() == place.vaultId
 }
 
-// safetyApprovalDisclosure reads the versioned disclosure under a current verified policy without requesting a
-// policy refresh. The registry must use that same policy.
+// Reads the versioned disclosure under a current verified policy. The registry must use that same policy.
 func safetyApprovalDisclosure(gate *ComputePolicyGate, registry *ComputeDisclosureRegistry) (uint64, uint32, error) {
 	disclosure, err := registry.Disclosure(safetyApprovalDisclosureId)
 	if err != nil {
@@ -259,7 +258,7 @@ func safetyApprovalDisclosure(gate *ComputePolicyGate, registry *ComputeDisclosu
 	return policy.Version, disclosure.Version(), nil
 }
 
-// readSafetyApprovalSettings reads the preference and the personal acknowledgment out of the same file version.
+// Reads the preference and the personal acknowledgment out of the same file version.
 func readSafetyApprovalSettings(config *MemberHarnessConfigRead, version uint32) (*SafetyApprovalSettings, error) {
 	if config.Source == MemberHarnessConfigSourceUnreadable || config.Gap != "" {
 		return nil, ErrHarnessConfigUnreadable
