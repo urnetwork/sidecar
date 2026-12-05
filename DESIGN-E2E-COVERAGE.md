@@ -4,7 +4,7 @@
 
 The last audited plan had 105 of 124 planned cases with an exact-selector pass and 78 of 176 variants qualified through the stock runner. The pull to `469afb5f` expanded the plan to 136 cases. It added BOT-9 through BOT-14, ENC-7, FIND-3, FIND-4, MODEL-10, SAFE-4, and SITE-7. The earlier verification counts apply to the earlier inventory. The new cases and revised expectations need a fresh coverage audit.
 
-The paired Sidecar, Server, and SDK snapshots use the `handoff/sidecar-integration-20261205` branch in each repository. Use those three revisions together for the paired fixture builds. The `sidecar` branch contains the active Sidecar development checkout. The coverage ledger records which checks passed, which checks reproduced a bug, and which journeys still need implementation or a run.
+The `handoff/sidecar-integration-20261205` branches preserve the paired Sidecar, Server, and SDK snapshots used for the recorded fixture builds. Use the three matching snapshots to reproduce those runs. The `sidecar` branches are the integration targets for continued development. The coverage ledger records which checks passed, which checks reproduced a bug, and which journeys still need implementation or a run.
 
 The December 4 host restart removed the temporary paired Server and SDK worktrees and their raw receipts. The Sidecar worktree survived. Recovery uses fresh Server `4eccfa58f` and SDK `89586f38` worktrees on `/mnt/data`. The clean Server pin predates the user selectors and their schedule rows. This section records current recovery results. Later sections retain the pre-restart qualification history.
 
