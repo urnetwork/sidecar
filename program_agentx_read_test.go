@@ -402,42 +402,42 @@ func TestAgentxRefusesInvalidGraph(t *testing.T) {
 	}{
 		{
 			name: "unknown endpoint", index: 1,
-			member: testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"missing","kind":"launches"}]}`),
+			member:  testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"missing","kind":"launches"}]}`),
 			refusal: "archive program definition",
 		},
 		{
 			name: "repeated node", index: 1,
-			member: testAgentxFile("graph.json", `{"nodes":["entry","entry"],"edges":[]}`),
+			member:  testAgentxFile("graph.json", `{"nodes":["entry","entry"],"edges":[]}`),
 			refusal: "archive graph agent files",
 		},
 		{
 			name: "overlength node name", index: 1,
-			member: testAgentxFile("graph.json", fmt.Sprintf(`{"nodes":[%q,"helper"],"edges":[]}`, longName)),
+			member:  testAgentxFile("graph.json", fmt.Sprintf(`{"nodes":[%q,"helper"],"edges":[]}`, longName)),
 			refusal: "archive graph agent name",
 		},
 		{
 			name: "negative observation", index: 1,
-			member: testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":-1}]}`),
+			member:  testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":-1}]}`),
 			refusal: "definition array member",
 		},
 		{
 			name: "null observation", index: 1,
-			member: testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":null}]}`),
+			member:  testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":null}]}`),
 			refusal: "definition array member",
 		},
 		{
 			name: "repeated observation field", index: 1,
-			member: testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":1,"seen":2}]}`),
+			member:  testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":1,"seen":2}]}`),
 			refusal: "definition array member",
 		},
 		{
 			name: "ambiguous budget", index: 2,
-			member: testAgentxFile("agents/entry.json", `{"model":"test-model","profile":"local","tools":[],"budget":{"RunNanoUsd":3,"RunNanoUsd":4}}`),
+			member:  testAgentxFile("agents/entry.json", `{"model":"test-model","profile":"local","tools":[],"budget":{"RunNanoUsd":3,"RunNanoUsd":4}}`),
 			refusal: "archive agent spec",
 		},
 		{
 			name: "unknown session agent", index: -1,
-			member: testAgentxFile("sessions/unknown.jsonl", "{}\n"),
+			member:  testAgentxFile("sessions/unknown.jsonl", "{}\n"),
 			refusal: "archive file agent",
 		},
 	}
