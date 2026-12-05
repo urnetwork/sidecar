@@ -1340,6 +1340,12 @@ func TestProgramStorePersistsOwnedDeclarationThroughPendingAndSyncedVersions(t *
 	if err := writer.Land(t.Context(), []*sidecar.RecordEntryRef{first}); err != nil {
 		t.Fatal(err)
 	}
+	// Verify the landed root in the writer's reader before both approved writes go offline.
+	cached, err := store.Get(t.Context(), program.Id)
+	if err != nil || cached == nil || cached.Program == nil || cached.EntryId != first.EntryId ||
+		cached.Source != sidecar.RecordSourceObserved || cached.Program.DeclaredWork != nil {
+		t.Fatalf("the writer could not verify the landed observation: %+v, %v", cached, err)
+	}
 	program.DeclaredWork = &sidecar.AgentWorkPlan{
 		Goal: "Review files",
 		Steps: []sidecar.AgentWorkStep{{
