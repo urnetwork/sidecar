@@ -23,6 +23,7 @@ import (
 // Accepted input for manifest-only review. The archive id is still the original file's id.
 type agentxArchive struct {
 	definition       *Program
+	graph            agentxGraph
 	manifest         []byte
 	schedule         []byte
 	sourceSha256     [sha256.Size]byte
@@ -407,10 +408,10 @@ type agentxEdge struct {
 	Seen uint64 `json:"seen"`
 }
 
-// Keeps recorded graph order without using run observations as program identity.
+// Keeps ordered graph data for review, including observations outside the execution definition.
 type agentxGraph struct {
-	Nodes agentxList[string]     `json:"nodes"`
-	Edges agentxList[agentxEdge] `json:"edges"`
+	nodes []string
+	edges []agentxEdge
 }
 
 // The spec file carries the definition fields other than name and instructions.
@@ -421,6 +422,24 @@ type agentxAgentSpec struct {
 	Budget  *HarnessBudget `json:"budget"`
 	Role    string         `json:"role"`
 }
+
+// Lets the native decoder read exact integers after checking supplied budget amounts and observations are numbers.
+var agentxUnsignedNumbers = jsonv2.UnmarshalFromFunc(func(decoder *jsontext.Decoder, _ *uint64) error {
+	if decoder.PeekKind() != jsontext.KindNumber {
+		return agentxRefusal("archive unsigned number")
+	}
+	return errors.ErrUnsupported
+})
+
+// A supplied tool list must be an array. Missing tools and a null budget retain their existing defaults.
+var agentxAgentValues = jsonv2.JoinUnmarshalers(agentxUnsignedNumbers,
+	jsonv2.UnmarshalFromFunc(func(decoder *jsontext.Decoder, _ *[]string) error {
+		if decoder.PeekKind() != jsontext.KindBeginArray {
+			return agentxRefusal("archive tools array")
+		}
+		return errors.ErrUnsupported
+	}),
+)
 
 // Admits the definition only after all archive, inventory and graph checks agree.
 func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
@@ -435,6 +454,7 @@ func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings
 	if manifest.Format != 1 {
 		return nil, agentxRefusal("archive format")
 	}
+	fileCount := 0
 	for name, member := range members {
 		switch member.kind {
 		case agentxDirectory, agentxManifestMember:
@@ -444,10 +464,12 @@ func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings
 				archive.historyByteCount = new(int64)
 			}
 			*archive.historyByteCount += member.size
+		default:
+			archive.memberSha256[name] = member.digest
 		}
-		archive.memberSha256[name] = member.digest
+		fileCount += 1
 	}
-	if manifest.Files.checked != len(archive.memberSha256) {
+	if manifest.Files.checked != fileCount {
 		return nil, agentxRefusal("unlisted archive file")
 	}
 	if schedule, exists := members["schedule.json"]; exists {
@@ -457,23 +479,29 @@ func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings
 		}
 		archive.schedule = schedule.data
 	}
-	graph := agentxGraph{
+	graphJson := struct {
+		Nodes agentxList[string]     `json:"nodes"`
+		Edges agentxList[agentxEdge] `json:"edges"`
+	}{
 		Nodes: agentxList[string]{limit: settings.AgentMaxCount},
 		Edges: agentxList[agentxEdge]{limit: settings.EdgeMaxCount},
 	}
-	if err := jsonv2.Unmarshal(members["graph.json"].data, &graph, jsonv2.RejectUnknownMembers(true)); err != nil {
+	if err := jsonv2.Unmarshal(members["graph.json"].data, &graphJson,
+		jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(agentxUnsignedNumbers)); err != nil {
 		return nil, agentxReadError(err, "archive graph")
 	}
-	definition, err := agentxProgram(&manifest, &graph, members, settings)
+	graph := agentxGraph{nodes: graphJson.Nodes.values, edges: graphJson.Edges.values}
+	definition, err := agentxProgram(&manifest, graph, members, settings)
 	if err != nil {
 		return nil, err
 	}
 	archive.definition = definition
+	archive.graph = graph
 	return archive, nil
 }
 
 // Rebuilds the archived graph from its checked spec and instruction files.
-func agentxProgram(manifest *agentxManifest, graph *agentxGraph, members map[string]agentxMember, settings *ProgramSettings) (*Program, error) {
+func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[string]agentxMember, settings *ProgramSettings) (*Program, error) {
 	id, err := ParseId(manifest.Id)
 	if err != nil {
 		return nil, agentxRefusal("archive program id")
@@ -490,7 +518,11 @@ func agentxProgram(manifest *agentxManifest, graph *agentxGraph, members map[str
 		definition.Parent = &parent
 	}
 	agents := map[string]bool{}
-	for _, name := range graph.Nodes.values {
+	skill := DefaultSkillSettings()
+	for _, name := range graph.nodes {
+		if _, err := ParseAgentName(name, skill); err != nil {
+			return nil, agentxRefusal("archive graph agent name")
+		}
 		specFile, hasSpec := members["agents/"+name+".json"]
 		instructions, hasInstructions := members["agents/"+name+".md"]
 		if agents[name] || !hasSpec || !hasInstructions {
@@ -498,8 +530,9 @@ func agentxProgram(manifest *agentxManifest, graph *agentxGraph, members map[str
 		}
 		agents[name] = true
 		var spec agentxAgentSpec
-		if err := jsonv2.Unmarshal(specFile.data, &spec, jsonv2.RejectUnknownMembers(true)); err != nil {
-			return nil, agentxRefusal("archive agent spec")
+		if err := jsonv2.Unmarshal(specFile.data, &spec,
+			jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(agentxAgentValues)); err != nil {
+			return nil, agentxReadError(err, "archive agent spec")
 		}
 		definition.Agents = append(definition.Agents, ProgramAgent{Spec: HarnessAgentSpec{
 			Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
@@ -511,7 +544,7 @@ func agentxProgram(manifest *agentxManifest, graph *agentxGraph, members map[str
 			return nil, agentxRefusal("archive file agent")
 		}
 	}
-	for _, edge := range graph.Edges.values {
+	for _, edge := range graph.edges {
 		definition.Edges = append(definition.Edges, edge.ProgramEdge)
 	}
 	if err := definition.Validate(settings); err != nil {

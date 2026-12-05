@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,7 +39,7 @@ func testAgentxMembers() []agentxTestMember {
 	return []agentxTestMember{
 		{header: tar.Header{Name: "agents/", Typeflag: tar.TypeDir, Format: tar.FormatPAX}},
 		testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":2},{"from":"helper","to":"entry","kind":"messages","seen":1}]}`),
-		testAgentxFile("agents/entry.json", `{ "tools": ["file_read"], "budget": {"RunNanoUsd":9007199254740993}, "role":"Entry", "profile":"local", "model":"test-model" }`),
+		testAgentxFile("agents/entry.json", `{ "tools": ["file_read"], "budget": {"DayNanoUsd":0,"RunNanoUsd":9007199254740993}, "role":"Entry", "profile":"local", "model":"test-model" }`),
 		testAgentxFile("agents/entry.md", "  Inspect the test files.\n"),
 		testAgentxFile("agents/helper.json", `{"model":"test-model","profile":"enclave","tools":[],"budget":null,"role":"Helper"}`),
 		testAgentxFile("agents/helper.md", "Summarize.\n"),
@@ -123,6 +124,8 @@ func requireAgentxRefused(t *testing.T, label string, compressed []byte, setting
 // Gives review the exact manifest, archive digest, validated graph and history size.
 func TestAgentxReadsBaselineArchive(t *testing.T) {
 	history := "{\"type\":\"session\",\"version\":3,\"id\":\"synthetic\"}\n"
+	const sessionName = "sessions/entry.jsonl"
+	const advertisedSource = "https://share.example/program/example"
 	blob := "synthetic attachment"
 	blobHash := sha256.Sum256([]byte(blob))
 	blobName := "files/" + hex.EncodeToString(blobHash[:])
@@ -131,10 +134,12 @@ func TestAgentxReadsBaselineArchive(t *testing.T) {
 		agentxTestMember{header: tar.Header{Name: "sessions/", Typeflag: tar.TypeDir, Format: tar.FormatPAX}},
 		agentxTestMember{header: tar.Header{Name: "files/", Typeflag: tar.TypeDir, Format: tar.FormatPAX}},
 		testAgentxFile("schedule.json", schedule),
-		testAgentxFile("sessions/entry.jsonl", history),
+		testAgentxFile(sessionName, history),
 		testAgentxFile(blobName, blob),
 	)
-	raw, originalManifest := testAgentxTar(t, members, nil)
+	raw, originalManifest := testAgentxTar(t, members, func(manifest []byte) []byte {
+		return bytes.Replace(manifest, []byte(`"source": ""`), fmt.Appendf(nil, `"source": %q`, advertisedSource), 1)
+	})
 	compressed := testAgentxGzip(t, raw)
 	archive, err := readAgentxArchive(bytes.NewReader(compressed), nil)
 	if err != nil || archive == nil || archive.definition == nil {
@@ -147,26 +152,69 @@ func TestAgentxReadsBaselineArchive(t *testing.T) {
 	}
 	fileCount := 0
 	for _, member := range members {
-		if member.listed {
-			if archive.memberSha256[member.header.Name] != sha256.Sum256(member.data) {
-				t.Fatal("review lost an original member digest")
-			}
-			fileCount += 1
+		name := member.header.Name
+		if !member.listed || name == sessionName || name == blobName {
+			continue
 		}
+		if archive.memberSha256[name] != sha256.Sum256(member.data) {
+			t.Fatal("review lost an original definition member digest")
+		}
+		fileCount += 1
 	}
 	if len(archive.memberSha256) != fileCount {
-		t.Fatal("a header was counted as an inventoried file")
+		t.Fatal("review retained a header or history member in its digest index")
+	}
+	if _, exists := archive.memberSha256[sessionName]; exists {
+		t.Fatal("review retained a session member")
+	}
+	if _, exists := archive.memberSha256[blobName]; exists {
+		t.Fatal("review retained a blob member")
+	}
+	wantEdges := []agentxEdge{
+		{ProgramEdge: ProgramEdge{From: "entry", To: "helper", Kind: ProgramEdgeLaunches}, Seen: 2},
+		{ProgramEdge: ProgramEdge{From: "helper", To: "entry", Kind: ProgramEdgeMessages}, Seen: 1},
+	}
+	if !slices.Equal(archive.graph.nodes, []string{"entry", "helper"}) || !slices.Equal(archive.graph.edges, wantEdges) {
+		t.Fatal("review lost the graph's order, endpoints, kinds or observations")
 	}
 	program := archive.definition
-	if program.Id != (Id{0: 0x2a}) || program.Kind != ProgramKindPrompt || program.Entry != "entry" ||
+	if program.Id != (Id{0: 0x2a}) || program.Kind != ProgramKindPrompt || program.Entry != "entry" || program.Source != advertisedSource ||
 		program.Trusted || program.Favorite || program.Parent != nil || len(program.Agents) != 2 ||
 		len(program.Edges) != 2 || program.Edges[1].To != "entry" || len(program.Inputs) != 1 {
 		t.Fatalf("archived definition: %+v", program)
 	}
 	entry := program.Agents[0].Spec
 	if entry.Name != "entry" || entry.Instructions != "  Inspect the test files.\n" ||
-		entry.Budget == nil || entry.Budget.RunNanoUsd != 9007199254740993 {
+		entry.Budget == nil || entry.Budget.RunNanoUsd != 9007199254740993 ||
+		entry.Budget.DayNanoUsd != 0 || entry.Budget.MonthNanoUsd != 0 || program.Agents[1].Spec.Budget != nil {
 		t.Fatal("reader changed the instruction or budget bytes")
+	}
+}
+
+// A new observation count changes the file and review graph while preserving the execution digest.
+func TestAgentxGraphObservationsPreserveExecutionDigest(t *testing.T) {
+	members := testAgentxMembers()
+	members[2] = testAgentxFile("agents/entry.json", `{"model":"test-model","profile":"local","budget":null,"role":"Entry"}`)
+	members[1].data = bytes.Replace(members[1].data, []byte(`,"seen":2`), nil, 1)
+	raw, _ := testAgentxTar(t, members, nil)
+	first, err := readAgentxArchive(bytes.NewReader(testAgentxGzip(t, raw)), nil)
+	if err != nil || first == nil || len(first.graph.edges) != 2 || first.graph.edges[0].Seen != 0 {
+		t.Fatalf("first observation: %v", err)
+	}
+	members[1].data = bytes.Replace(members[1].data, []byte(`"kind":"launches"`), []byte(`"kind":"launches","seen":9`), 1)
+	raw, _ = testAgentxTar(t, members, nil)
+	second, err := readAgentxArchive(bytes.NewReader(testAgentxGzip(t, raw)), nil)
+	if err != nil || second == nil || len(second.graph.edges) != 2 || second.graph.edges[0].Seen != 9 {
+		t.Fatalf("second observation: %v", err)
+	}
+	before, err := ProgramManifestSha256(first.definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := ProgramManifestSha256(second.definition)
+	if err != nil || before != after || first.sourceSha256 == second.sourceSha256 ||
+		first.memberSha256["graph.json"] == second.memberSha256["graph.json"] {
+		t.Fatalf("observation changed the execution digest or left the archive digest unchanged: %v", err)
 	}
 }
 
@@ -216,6 +264,19 @@ func TestAgentxRefusesArchiveLimits(t *testing.T) {
 		settings := DefaultProgramSettings()
 		c.limit(settings)
 		requireAgentxRefused(t, c.name, compressed, settings, c.rule)
+	}
+
+	settings := DefaultProgramSettings()
+	settings.ExpandedMaxByteCount = agentxTarBlockSize + 1
+	requireAgentxRefused(t, "declared payload exceeds expanded limit", compressed, settings, agentxRefusal("expanded archive bytes"))
+	expanded := bytes.NewReader(raw)
+	stream := &agentxTarStream{limit: &agentxByteLimit{
+		reader: expanded, remaining: settings.ExpandedMaxByteCount, refusal: "expanded archive bytes",
+	}}
+	accepted, err := readAgentxMembers(stream, settings)
+	if accepted != nil || !errors.Is(err, agentxRefusal("expanded archive bytes")) ||
+		expanded.Len() != len(raw)-agentxTarBlockSize {
+		t.Fatalf("declared payload refusal consumed more than the first header: %v", err)
 	}
 }
 
@@ -287,6 +348,11 @@ func TestAgentxRefusesHashMismatch(t *testing.T) {
 	raw, _ := testAgentxTar(t, members, nil)
 	requireAgentxRefused(t, "member digest", testAgentxGzip(t, raw), nil, agentxRefusal("archive file digest"))
 
+	session := testAgentxFile("sessions/entry.jsonl", "{}\n")
+	session.claimedDigest = strings.Repeat("0", sha256.Size*2)
+	raw, _ = testAgentxTar(t, append(testAgentxMembers(), session), nil)
+	requireAgentxRefused(t, "session digest", testAgentxGzip(t, raw), nil, agentxRefusal("archive file digest"))
+
 	blobName := "files/" + strings.Repeat("0", sha256.Size*2)
 	raw, _ = testAgentxTar(t, append(testAgentxMembers(), testAgentxFile(blobName, "synthetic other content")), nil)
 	requireAgentxRefused(t, "blob name digest", testAgentxGzip(t, raw), nil, agentxRefusal("blob name digest"))
@@ -327,6 +393,7 @@ func TestAgentxRefusesAmbiguousManifest(t *testing.T) {
 
 // An inventoried member still needs to belong to the graph and decode to its unambiguous definition.
 func TestAgentxRefusesInvalidGraph(t *testing.T) {
+	longName := strings.Repeat("a", DefaultSkillSettings().NameMaxByteCount+1)
 	cases := []struct {
 		name    string
 		index   int
@@ -342,6 +409,26 @@ func TestAgentxRefusesInvalidGraph(t *testing.T) {
 			name: "repeated node", index: 1,
 			member: testAgentxFile("graph.json", `{"nodes":["entry","entry"],"edges":[]}`),
 			refusal: "archive graph agent files",
+		},
+		{
+			name: "overlength node name", index: 1,
+			member: testAgentxFile("graph.json", fmt.Sprintf(`{"nodes":[%q,"helper"],"edges":[]}`, longName)),
+			refusal: "archive graph agent name",
+		},
+		{
+			name: "negative observation", index: 1,
+			member: testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":-1}]}`),
+			refusal: "definition array member",
+		},
+		{
+			name: "null observation", index: 1,
+			member: testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":null}]}`),
+			refusal: "definition array member",
+		},
+		{
+			name: "repeated observation field", index: 1,
+			member: testAgentxFile("graph.json", `{"nodes":["entry","helper"],"edges":[{"from":"entry","to":"helper","kind":"launches","seen":1,"seen":2}]}`),
+			refusal: "definition array member",
 		},
 		{
 			name: "ambiguous budget", index: 2,
@@ -361,6 +448,27 @@ func TestAgentxRefusesInvalidGraph(t *testing.T) {
 		} else {
 			members[c.index] = c.member
 		}
+		raw, _ := testAgentxTar(t, members, nil)
+		requireAgentxRefused(t, c.name, testAgentxGzip(t, raw), nil, c.refusal)
+	}
+}
+
+// The supplied budget and tool fields must not turn the wrong JSON types into runtime defaults.
+func TestAgentxRefusesAgentValueTypes(t *testing.T) {
+	cases := []struct {
+		name, fields string
+		refusal      agentxRefusal
+	}{
+		{name: "null day amount", fields: `"budget":{"DayNanoUsd":null}`, refusal: "archive unsigned number"},
+		{name: "null month amount", fields: `"budget":{"MonthNanoUsd":null}`, refusal: "archive unsigned number"},
+		{name: "null run amount", fields: `"budget":{"RunNanoUsd":null}`, refusal: "archive unsigned number"},
+		{name: "null tools", fields: `"tools":null`, refusal: "archive tools array"},
+		{name: "string tools", fields: `"tools":"file_read"`, refusal: "archive tools array"},
+	}
+	for _, c := range cases {
+		members := testAgentxMembers()
+		spec := `{"model":"test-model","profile":"local",` + c.fields + `}`
+		members[2] = testAgentxFile("agents/entry.json", spec)
 		raw, _ := testAgentxTar(t, members, nil)
 		requireAgentxRefused(t, c.name, testAgentxGzip(t, raw), nil, c.refusal)
 	}
