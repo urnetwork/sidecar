@@ -1130,10 +1130,16 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-30 | The owner's answer on setting up a reviewer | [BOT-11](#bot-11) |
 | UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](#bot-11) |
 | UI-32 | The console in the terminal | [BOT-13](#bot-13) |
-| UI-33 | The CLI page and sidecar lead with "Get more from your API" | [SITE-7](#site-7) |
+| UI-33 | The CLI page and sidecar lead with "Get more from your AI" | [SITE-7](#site-7) |
 | UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
 | UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13) |
+| UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
+| UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
+| UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
+| UI-40 | Works with OpenAI, Grok, Claude and Antigravity on the CLI page | [SITE-7](#site-7) |
+| UI-41 | Works with, in three groups: models, enclaves, private decentralized infrastructure | [SITE-7](#site-7) |
+| UI-42 | A sixth point on the CLI page: a full audit trail | [SITE-7](#site-7) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -5590,23 +5596,26 @@ store, from M13a, while it is online.
 
 ##### SITE-7. The CLI page says what you get, and only what's measured
 
-*P2 · M13a · stack (Node, headless) · from UI-33, UI-35*
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42*
 
 A developer opens ur.io/cli and reads how sidecar gets more from their API, with no figure the bench hasn't measured,
 then follows a box to the docs.
 
 **Who:** a visitor's browser, ur.io from the stack, the bench's published figures (none, then one).
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your API", with the four points under it; the two that
-   carry figures read without them, since the bench hasn't published any.
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the six points under it, "Instant
+   results" and "Full audit trail" among them; the two that carry figures read without them, since the bench hasn't
+   published any.
 2. The bench publishes its figure for pairing a mentor: the page shows it, rounded, with its footnote. The visitor
    follows the Amplifiers box and the Console box to their docs pages.
 
 **Holds**
 
-- No figure appears on the page unless the bench measured it, and the TEE point says private inference in verified
-  hardware.
+- No figure appears on the page unless the bench measured it, the TEE point says private inference in verified
+  hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
 - Every box links to its docs page, and the install box copies `install.sh` and `ur login`.
+- "Works with" has three groups: models (OpenAI, Grok, and Claude and Antigravity marked "API plans only"), enclaves
+  (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
 
 **Also:** The page in each of the 30 locales.
 

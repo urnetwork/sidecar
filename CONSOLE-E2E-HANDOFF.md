@@ -9,9 +9,9 @@ Section 10 now plans 133 tests, up from 131. Two are new:
 | Test | What it proves | Priority | Milestone | Legs | File |
 |---|---|---|---|---|---|
 | [BOT-13](INTEGRATION.md#bot-13) | Bare `ur` opens the console: the welcome, history from the person's records on every device, Ctrl-R search, each pill's takeover, Escape always to the prompt, Ctrl-C clearing only the prompt, a run stopped only from the Stop pill, Ctrl-D leaving it running and the next `ur` coming back | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) | `user_bot_test.go` |
-| [SITE-7](INTEGRATION.md#site-7) | ur.io/cli leads with "Get more from your API", shows no figure the bench hasn't measured, says "private inference in verified hardware", and its boxes link to their docs | P2 | M13a | stack (Node, headless) | `user_site_test.go` |
+| [SITE-7](INTEGRATION.md#site-7) | ur.io/cli leads with "Get more from your AI", shows no figure the bench hasn't measured, says "private inference in verified hardware", and its boxes link to their docs | P2 | M13a | stack (Node, headless) | `user_site_test.go` |
 
-The map in 10.5 now has rows for CO-61 to CO-63 and UI-32 to UI-36, and the screens table maps the console's screens, CN1 to CN8, to BOT-13.
+The map in 10.5 now has rows for CO-61 to CO-63 and UI-32 to UI-42, and the screens table maps the console's screens, CN1 to CN8, to BOT-13.
 
 **A correction to the amplifiers' note.** [AMPLIFIERS-E2E-HANDOFF.md](AMPLIFIERS-E2E-HANDOFF.md) gave BOT-10 and SAFE-4 as P0 and BOT-12 as P2, but section 10 had rendered all three as P1, since it takes priorities from its own lists. It now matches the note: BOT-10 and SAFE-4 are P0, and BOT-12 is P2.
 

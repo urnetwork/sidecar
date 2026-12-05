@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sidecar pitch: get more from your API</title>
+<title>sidecar pitch: get more from your AI</title>
 <meta name="description" content="A six-page pitch for sidecar, URnetwork's open-source layer for getting more from AI: amplifiers in the harness, any model, agents that work across your machines, and end-to-end encrypted tools built in. 10x and 5x are targets, measured on our harness bench before launch.">
 <style>
   :root {
@@ -446,6 +446,11 @@
 
   /* pitch6 additions */
   .points { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 12px; }
+  .points.four { grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .points.four .point { padding: 9px 11px 8px; }
+  .points.four .point p { font-size: 8.6pt; line-height: 1.36; }
+  .points.four .point .point-line { font-size: 12.5pt; line-height: 1.15; }
+  .points.four .point .goal { font-size: 8.2pt; line-height: 1.35; }
   .point { border-radius: 8px; padding: 9px 13px 8px; border-top: 3px solid var(--accent); background: var(--accent-soft); display: flex; flex-direction: column; }
   .point .point-for { display: block; font-size: 7.6pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: 2px; }
   .point .point-line { font-size: 15pt; line-height: 1.15; font-weight: 750; letter-spacing: -.01em; color: var(--ink); margin: 0 0 5px; }
@@ -468,7 +473,7 @@
   .metrics.short td:first-child { width: 24%; }
   .metrics.short td:nth-child(2) { width: 42%; }
   @media screen and (max-width: 8.9in) {
-    .points, .cards3 { grid-template-columns: 1fr; }
+    .points, .points.four, .cards3 { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -478,7 +483,7 @@
 <section class="page" aria-label="Page 1: The focus">
   <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>1 / 6 · The focus</span></header>
 
-  <h1>Get more from your API</h1>
+  <h1>Get more from your AI</h1>
   <p class="lede">sidecar makes AI cheaper and easier to get value from: a small model does the work, a stronger one helps when stuck, and results are checked before they count.</p>
 
   <div class="problem">
@@ -494,7 +499,7 @@
     </ul>
   </div>
 
-  <div class="points">
+  <div class="points" style="margin-bottom:10px">
     <div class="point aim">
       <span class="point-for">Target · not yet measured</span>
       <p class="point-line">10x value from API tokens</p>
@@ -507,17 +512,31 @@
       <p>A goal-focused harness keeps models focused on delivering value: it catches loops, wrong tool calls, and unearned "done" before they cost you.</p>
       <p class="goal"><b>Target:</b> 5x fewer deviations from the goal, measured on our harness bench before launch.</p>
     </div>
+  </div>
+  <div class="points four">
     <div class="point">
       <span class="point-for">By design</span>
       <p class="point-line">Zero lock-in</p>
-      <p>Mix and match any model, from local ones to your ChatGPT, Grok, or Claude Code plan. Coordinate agents across machines and harnesses, including private inference in verified hardware.</p>
-      <p class="goal">Open source, and plain git underneath: leave with a clone.</p>
+      <p>Mix and match any model and coordinate agents across machines, including private inference in verified hardware.</p>
+      <p class="goal">Open source and plain git: leave with a clone.</p>
     </div>
     <div class="point">
       <span class="point-for">By design</span>
       <p class="point-line">Zero extra charge for privacy</p>
-      <p>End-to-end encrypted tools come built in: file storage and email, for agents and people. Our storage and mail servers see only encrypted bytes and a few small headers.</p>
+      <p>End-to-end encryption tools built in: file storage, email, private models.</p>
       <p class="goal">On every plan, the free one included.</p>
+    </div>
+    <div class="point">
+      <span class="point-for">By design</span>
+      <p class="point-line">Instant results</p>
+      <p>Continuously deploy and support users.</p>
+      <p class="goal">Publish from your machine to a public HTTPS name with an automatic certificate, while agents keep working.</p>
+    </div>
+    <div class="point">
+      <span class="point-for">By design</span>
+      <p class="point-line">Full audit trail</p>
+      <p>Every action is logged in your encrypted storage for review and compliance.</p>
+      <p class="goal">Signed, under your keys; each run says what the record could not see.</p>
     </div>
   </div>
 
@@ -1013,9 +1032,9 @@
       <p>Before "end-to-end encrypted" or a figure of ours appears in public:</p>
       <ul class="tight">
         <li>sidecar, the admin app, relay, and entry format ship open source, with signed releases.</li>
-        <li>The security page says the cryptography is not yet independently audited.</li>
+        <li>The security page says the cryptography has had no independent audit yet.</li>
         <li>A threat model assumes a malicious server and lists all metadata our servers see.</li>
-        <li>The TEE verifier is audited externally before anyone's first TEE call.</li>
+        <li>An external audit of the TEE verifier comes before anyone's first TEE call.</li>
         <li>No figure of ours until the bench has measured it.</li>
       </ul>
     </div>

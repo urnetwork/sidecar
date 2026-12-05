@@ -9,7 +9,7 @@ On 2026-12-04 the owner asked for three things (CO-61 to CO-63; DESIGN-UI.md UI-
 - **The console.** `ur` with no arguments, in a terminal, opens the Harness full screen. From top to bottom it shows the session's text, the prompt and the pills. Each pill is a full-screen takeover. The owner's rules: "escape always goes to the prompt. ctrl-c always clears the prompt", and then "A key does one thing no matter the context."
 - **Stopping a run.** The owner chose a Stop pill (Q-UI-108). It is the only way to stop a run. Escape at an empty prompt stops nothing: the owner called that "a horrible modal anti-pattern".
 - **The welcome.** The console opens with "Get more from your AI" and a guide to the reviewer, focus on delivery, mixing and matching models, coordinating across harnesses, and the private tools built in.
-- **The focus.** "Get more from your API": cheaper and easier value from AI. ur.io's CLI page leads with it, and so do README.md, the pitch (now design/pitch6.html) and a dated line in design/PLAN.md (Q-UI-110).
+- **The focus.** "Get more from your AI": cheaper and easier value from AI. ur.io's CLI page leads with it, and so do README.md, the pitch (now design/pitch6.html) and a dated line in design/PLAN.md (Q-UI-110).
 - **The CLI page's figures.** "10x" and "5x" appear only once the harness bench has measured them (Q-UI-109). Until then those two points read without their numbers. The TEE point says "private inference in verified hardware", not "complete privacy".
 
 ## Read first
@@ -33,7 +33,7 @@ On 2026-12-04 the owner asked for three things (CO-61 to CO-63; DESIGN-UI.md UI-
 | 7 | The welcome, `/guide`, and the config's `console.guide` (`full` or `short`) | §7.11, D-HARN-36; DESIGN-UI.md CN2 | the console |
 | 8 | Leaving with Ctrl-D: runs keep going in the daemon, the draft is kept, and the next `ur` comes back to the session | §7.11 | the console; the daemon's Harness (§20.7) |
 | 9 | A `## ur` section in `cli/UI.md` for the console's keys and pills | — | `cli/UI.md` |
-| 10 | ur.io's CLI page: the headline, the four points with figures only from the bench, the install box, and the technical features as boxes linking to their docs, the console's and the amplifiers' among them | DESIGN-UI.md's CLI page; the `w-cli` mock in design/mocks/ui-site.html | the ur.io site |
+| 10 | ur.io's CLI page: the headline, the six points with figures only from the bench, the install box, and the technical features as boxes linking to their docs, the console's and the amplifiers' among them | DESIGN-UI.md's CLI page; the `w-cli` mock in design/mocks/ui-site.html | the ur.io site |
 
 Items 1 to 9 come with the loop in M11. Item 10 comes with ur.io's pages, and its figures come from the bench's measured results before launch (DESIGN-COMPUTE.md §31.4).
 
