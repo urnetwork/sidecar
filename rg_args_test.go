@@ -5,9 +5,11 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -237,6 +239,41 @@ func TestRgArgsHelpAndVersion(t *testing.T) {
 	}
 	if rgArgsDisplayShortHelp.text(release) == rgArgsDisplayLongHelp.text(release) {
 		t.Error("expected separate short and long help")
+	}
+}
+
+// The complete help renders match the filtered pinned captures and advertise the live parser flags.
+func TestRgArgsHelpReference(t *testing.T) {
+	// Both digests include the version line with the fixture release.
+	cases := []struct {
+		option string
+		digest string
+	}{
+		{option: "-h", digest: "19dcf7beb56107838e1e61e5a165b6955e49c95e6c9d6ec0916bc9e90e14514a"},
+		{option: "--help", digest: "60413cc5ee18cca76290aa5914ff360ab8cd37869541d54a5fb2d5ad5154a8e2"},
+	}
+	optionPattern := regexp.MustCompile("--[a-z][a-z-]+")
+	for _, cell := range cases {
+		args, display, err := rgParseArgs([]string{cell.option}, defaultRgArgsSettings())
+		if err != nil || args != nil || display == rgArgsDisplayNone {
+			t.Fatalf("rg %s: args %+v, display %v, error %v", cell.option, args, display, err)
+		}
+		rendered := display.text("2026.12.5-fixture")
+		if digest := fmt.Sprintf("%x", sha256.Sum256([]byte(rendered))); digest != cell.digest {
+			t.Errorf("rg %s: help digest %s, want %s", cell.option, digest, cell.digest)
+		}
+		admittedOptions := make(map[string]bool)
+		for _, option := range optionPattern.FindAllString(rendered, -1) {
+			if _, ok := rgArgsFlagByName[option]; !ok {
+				t.Errorf("rg %s: unexpected option %s", cell.option, option)
+			}
+			admittedOptions[option] = true
+		}
+		for _, flag := range rgArgsFlags {
+			if !admittedOptions[flag.long] {
+				t.Errorf("rg %s: missing option %s", cell.option, flag.long)
+			}
+		}
 	}
 }
 

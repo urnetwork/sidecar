@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"math"
@@ -123,42 +124,40 @@ func (self *rgArgsError) ExitCode() int {
 	return 2
 }
 
-// The flag spellings and help for the M11 surface.
+// The flag spellings for the M11 surface.
 type rgArgsFlag struct {
-	short   string
-	long    string
-	value   string
-	summary string
-	detail  string
+	short string
+	long  string
+	value string
 }
 
 var rgArgsFlags = []rgArgsFlag{
-	{short: "-e", long: "--regexp", value: "PATTERN", summary: "A pattern to search for.", detail: "Repeat this option to search for any of the patterns. All positional arguments then specify paths."},
-	{short: "-F", long: "--fixed-strings", summary: "Treat all patterns as literals.", detail: "Regular expression metacharacters are treated as ordinary characters."},
-	{short: "-i", long: "--ignore-case", summary: "Case insensitive search.", detail: "Ignore case when matching all patterns. This overrides --smart-case."},
-	{short: "-S", long: "--smart-case", summary: "Smart case search.", detail: "Search case insensitively when the pattern contains a literal and none of its literals are uppercase. This overrides --ignore-case."},
-	{short: "-w", long: "--word-regexp", summary: "Show matches surrounded by word boundaries."},
-	{short: "-v", long: "--invert-match", summary: "Invert matching.", detail: "Print lines that do not match the given patterns."},
-	{short: "-m", long: "--max-count", value: "NUM", summary: "Limit the number of matching lines.", detail: "Apply the limit per file. A limit of zero searches nothing."},
-	{short: "-U", long: "--multiline", summary: "Enable searching across multiple lines."},
-	{short: "-g", long: "--glob", value: "GLOB", summary: "Include or exclude file paths.", detail: "Use a leading ! to exclude paths. When multiple globs match, the last one wins."},
-	{short: "-t", long: "--type", value: "TYPE", summary: "Only search files matching TYPE."},
-	{short: "-T", long: "--type-not", value: "TYPE", summary: "Do not search files matching TYPE."},
-	{short: "-A", long: "--after-context", value: "NUM", summary: "Show NUM lines after each match.", detail: "This overrides the trailing context set by --context, regardless of option order."},
-	{short: "-B", long: "--before-context", value: "NUM", summary: "Show NUM lines before each match.", detail: "This overrides the leading context set by --context, regardless of option order."},
-	{short: "-C", long: "--context", value: "NUM", summary: "Show NUM lines before and after each match."},
-	{short: "-n", long: "--line-number", summary: "Show line numbers."},
-	{short: "-o", long: "--only-matching", summary: "Print only matched parts of a line."},
-	{short: "-l", long: "--files-with-matches", summary: "Print the paths with at least one match."},
-	{short: "-c", long: "--count", summary: "Show count of matching lines for each file."},
-	{long: "--files", summary: "Print each file that would be searched.", detail: "Treat every positional argument as a path and list files without searching their contents."},
-	{long: "--files-without-match", summary: "Print the paths that contain zero matches."},
-	{short: "-.", long: "--hidden", summary: "Search hidden files and directories."},
-	{long: "--no-ignore", summary: "Don't use ignore files."},
-	{long: "--ur-max-read", value: "SIZE", summary: "Raise the device's read limit.", detail: "Use bytes or an uppercase K, M or G suffix. The maximum is four times the device's default."},
-	{long: "--ur-untrusted", value: "include", summary: "Show matches from untrusted files after tainting the run."},
-	{short: "-h", long: "--help", summary: "Show help output."},
-	{short: "-V", long: "--version", summary: "Print ripgrep's version."},
+	{short: "-e", long: "--regexp", value: "PATTERN"},
+	{short: "-F", long: "--fixed-strings"},
+	{short: "-i", long: "--ignore-case"},
+	{short: "-S", long: "--smart-case"},
+	{short: "-w", long: "--word-regexp"},
+	{short: "-v", long: "--invert-match"},
+	{short: "-m", long: "--max-count", value: "NUM"},
+	{short: "-U", long: "--multiline"},
+	{short: "-g", long: "--glob", value: "GLOB"},
+	{short: "-t", long: "--type", value: "TYPE"},
+	{short: "-T", long: "--type-not", value: "TYPE"},
+	{short: "-A", long: "--after-context", value: "NUM"},
+	{short: "-B", long: "--before-context", value: "NUM"},
+	{short: "-C", long: "--context", value: "NUM"},
+	{short: "-n", long: "--line-number"},
+	{short: "-o", long: "--only-matching"},
+	{short: "-l", long: "--files-with-matches"},
+	{short: "-c", long: "--count"},
+	{long: "--files"},
+	{long: "--files-without-match"},
+	{short: "-.", long: "--hidden"},
+	{long: "--no-ignore"},
+	{long: "--ur-max-read", value: "SIZE"},
+	{long: "--ur-untrusted", value: "include"},
+	{short: "-h", long: "--help"},
+	{short: "-V", long: "--version"},
 }
 
 var rgArgsFlagByName = func() map[string]rgArgsFlag {
@@ -172,7 +171,7 @@ var rgArgsFlagByName = func() map[string]rgArgsFlag {
 	return flags
 }()
 
-// The short and long option forms in help and in unsupported-option diagnostics.
+// The short and long option forms in unsupported-option diagnostics.
 func (self rgArgsFlag) usage() string {
 	usage := self.long
 	if self.value != "" {
@@ -184,36 +183,28 @@ func (self rgArgsFlag) usage() string {
 	return usage
 }
 
-// Formats display requests with the caller's release and the same flag table the parser accepts.
+// The help bodies come from the verified ripgrep 15.2.0 release, filtered to the M11 flags.
+// See third_party/ripgrep-help/URNETWORK.md for the archive and capture checksums.
+//
+//go:embed rg_help_short.txt
+var rgArgsShortHelp string
+
+//go:embed rg_help_long.txt
+var rgArgsLongHelp string
+
+// Formats a display request with the caller's release.
 func (self rgArgsDisplay) text(release string) string {
-	if self == rgArgsDisplayNone {
+	version := "ripgrep " + rgArgsReferenceVersion + " (ur rg " + release + ")\n"
+	switch self {
+	case rgArgsDisplayShortHelp:
+		return version + rgArgsShortHelp
+	case rgArgsDisplayLongHelp:
+		return version + rgArgsLongHelp
+	case rgArgsDisplayVersion:
+		return version
+	default:
 		return ""
 	}
-	version := "ripgrep " + rgArgsReferenceVersion + " (ur rg " + release + ")\n"
-	if self == rgArgsDisplayVersion {
-		return version
-	}
-	var text strings.Builder
-	text.WriteString(version)
-	text.WriteString("\nSearch workspace and EVS files for lines matching a pattern.\n\n" +
-		"USAGE:\n" +
-		"  rg [OPTIONS] PATTERN [PATH ...]\n" +
-		"  rg [OPTIONS] -e PATTERN ... [PATH ...]\n" +
-		"  rg [OPTIONS] --files [PATH ...]\n\n")
-	if self == rgArgsDisplayLongHelp {
-		text.WriteString("POSITIONAL ARGUMENTS:\n" +
-			"  <PATTERN>   A regular expression used for searching.\n" +
-			"  <PATH>...   A file or directory to search. With no path, search the workspace root.\n" +
-			"  Use -- to end option parsing, or -e for a pattern beginning with a dash.\n\n")
-	}
-	text.WriteString("OPTIONS:\n")
-	for _, flag := range rgArgsFlags {
-		fmt.Fprintf(&text, "  %-31s %s\n", flag.usage(), flag.summary)
-		if self == rgArgsDisplayLongHelp && flag.detail != "" {
-			fmt.Fprintf(&text, "    %s\n", flag.detail)
-		}
-	}
-	return text.String()
 }
 
 // Retains the M13a and compatibility-only entries in §32.4 without enabling them in M11.
