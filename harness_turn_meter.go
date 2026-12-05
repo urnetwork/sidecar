@@ -1,0 +1,434 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	harnessTurnMeterMember     = "turnMeter"
+	harnessResponseUsageMember = "sidecarUsage"
+	harnessCompactionUsageKind = "compaction"
+	harnessMeterLinePrefix     = "[sidecar] turn "
+)
+
+// The counters captured after a tool batch settles. The final result and the
+// usage event carry the same snapshot. ContextTokens is nil when the model
+// returned no usage. A nil BudgetLeft means no applicable balance was observed.
+type HarnessTurnMeter struct {
+	Turn            uint64              `json:"turn"`
+	ContextTokens   *uint64             `json:"contextTokens,omitempty"`
+	ContextWindow   uint64              `json:"contextWindow"`
+	RunInputTokens  uint64              `json:"runInputTokens"`
+	RunCachedTokens uint64              `json:"runCachedTokens"`
+	RunOutputTokens uint64              `json:"runOutputTokens"`
+	RunNanoUsd      uint64              `json:"runNanoUsd"`
+	Billing         string              `json:"billing"`
+	BudgetLeft      *HarnessMeterBudget `json:"budgetLeft,omitempty"`
+	ElapsedMs       int64               `json:"elapsedMs"`
+}
+
+// The applicable budget with the smallest known balance in nano-USD.
+type HarnessMeterBudget struct {
+	Period  string `json:"period"`
+	NanoUsd uint64 `json:"nanoUsd"`
+}
+
+const (
+	harnessMeterCompute = "compute"
+	harnessMeterLocal   = "local"
+	harnessMeterPlan    = "plan"
+)
+
+// The meter is a member of the Harness's tool result envelope. No tool text or
+// details can set it. Record exceptions can replace those fields independently.
+func (self *HarnessPiMessage) TurnMeter() *HarnessTurnMeter {
+	if self.Role() != HarnessPiRoleToolResult {
+		return nil
+	}
+	return harnessReadTurnMeter(self.Field(harnessTurnMeterMember))
+}
+
+// Reads a stored meter with a valid turn, elapsed time, billing and budget period.
+func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
+	meter := &HarnessTurnMeter{}
+	if json.Unmarshal(raw, meter) != nil || meter.Turn == 0 || meter.ElapsedMs < 0 {
+		return nil
+	}
+	switch meter.Billing {
+	case harnessMeterCompute, harnessMeterLocal, harnessMeterPlan:
+	default:
+		return nil
+	}
+	if meter.BudgetLeft != nil {
+		switch meter.BudgetLeft.Period {
+		case "run", "day", "month":
+		default:
+			return nil
+		}
+	}
+	return meter
+}
+
+// A tool's card can carry its own payload. Core usage and message accounting
+// fields are reserved for the Harness's turn loop.
+func harnessToolEventHasAccounting(event *HarnessEvent) bool {
+	if event.Type == HarnessEventUsage || event.Field(harnessTurnMeterMember) != nil || event.Field(harnessResponseUsageMember) != nil {
+		return true
+	}
+	hasAccounting := func(message *HarnessPiMessage) bool {
+		return message != nil && (message.Field(harnessTurnMeterMember) != nil || message.Field(harnessResponseUsageMember) != nil)
+	}
+	if hasAccounting(event.Message()) {
+		return true
+	}
+	for _, name := range []string{"toolResults", "messages"} {
+		var messages []*HarnessPiMessage
+		if event.Decode(name, &messages) && slices.ContainsFunc(messages, hasAccounting) {
+			return true
+		}
+	}
+	return false
+}
+
+// The line read by the model and shown in the terminal. All words come from
+// this formatter. The record supplies only the counters and enum values.
+func (self *HarnessTurnMeter) Text() string {
+	contextText := "?"
+	if self.ContextTokens != nil {
+		contextText = harnessMeterTokens(*self.ContextTokens, harnessMeterTokenUnit(self.ContextWindow))
+	}
+	inputUnit := harnessMeterTokenUnit(self.RunInputTokens)
+	charge := harnessMeterMoney(self.RunNanoUsd)
+	budget := " | budget left unknown"
+	switch self.Billing {
+	case harnessMeterLocal:
+		charge, budget = "local, no charge", ""
+	case harnessMeterPlan:
+		charge, budget = "on your plan", ""
+	default:
+		if left := self.BudgetLeft; left != nil {
+			budget = fmt.Sprintf(" | budget left %s (%s)", harnessMeterMoney(left.NanoUsd), left.Period)
+		}
+	}
+	seconds := self.ElapsedMs / 1000
+	elapsed := fmt.Sprintf("%d s", seconds)
+	if seconds >= 60 {
+		elapsed = fmt.Sprintf("%d min", seconds/60)
+	}
+	return fmt.Sprintf(harnessMeterLinePrefix+"%d | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
+		self.Turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
+		harnessMeterTokens(self.RunInputTokens, inputUnit), harnessMeterTokens(self.RunCachedTokens, inputUnit),
+		harnessMeterTokens(self.RunOutputTokens, 0), charge, budget, elapsed)
+}
+
+var harnessMeterLinePattern = regexp.MustCompile(`(?m)(^|[\r\x{2028}\x{2029}])([ \t]*` +
+	regexp.QuoteMeta(harnessMeterLinePrefix) + `[0-9]+ \| )`)
+
+// Some providers flatten tool text parts. Quote a reserved meter-looking line
+// in trusted tool text before the renderer appends its own meter.
+func harnessQuoteMeterLines(text string) string {
+	if !strings.Contains(text, harnessMeterLinePrefix) {
+		return text
+	}
+	return harnessMeterLinePattern.ReplaceAllString(text, "${1}> ${2}")
+}
+
+// Selects the largest decimal display unit the token count reaches.
+func harnessMeterTokenUnit(tokens uint64) uint64 {
+	switch {
+	case tokens >= 1_000_000_000:
+		return 1_000_000_000
+	case tokens >= 1_000_000:
+		return 1_000_000
+	case tokens >= 1_000:
+		return 1_000
+	default:
+		return 1
+	}
+}
+
+// Formats tokens with a scale that keeps small counts legible.
+func harnessMeterTokens(tokens uint64, unit uint64) string {
+	if tokens == 0 {
+		return "0"
+	}
+	if unit == 0 || tokens < unit/100 || (unit == 1_000 && tokens < 100) {
+		unit = harnessMeterTokenUnit(tokens)
+	}
+	var suffix string
+	precision := 2
+	switch unit {
+	case 1_000_000_000:
+		suffix = "B"
+	case 1_000_000:
+		suffix = "M"
+	case 1_000:
+		suffix, precision = "K", 1
+	default:
+		return strconv.FormatUint(tokens, 10)
+	}
+	text := strconv.FormatFloat(float64(tokens)/float64(unit), 'f', precision, 64)
+	return strings.TrimRight(strings.TrimRight(text, "0"), ".") + suffix
+}
+
+// Rounds nano-USD to cents and labels a positive amount that rounds to zero.
+func harnessMeterMoney(nanoUsd uint64) string {
+	const nanoUsdPerCent = 10_000_000
+	cents := nanoUsd / nanoUsdPerCent
+	if nanoUsd%nanoUsdPerCent >= nanoUsdPerCent/2 {
+		cents += 1
+	}
+	if cents == 0 && nanoUsd != 0 {
+		return "<$0.01"
+	}
+	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+}
+
+// Selects the smallest observed balance. A tie prefers the narrower period.
+// Nil device amounts, including server-only counters, contribute no balance.
+func harnessMeterBudget(run *HarnessBudget, spent uint64, left *ComputeBudgetLeft) *HarnessMeterBudget {
+	var smallest *HarnessMeterBudget
+	take := func(period string, room uint64) {
+		if smallest == nil || room < smallest.NanoUsd {
+			smallest = &HarnessMeterBudget{Period: period, NanoUsd: room}
+		}
+	}
+	takeObserved := func(period string, observed *ComputeBudgetPeriodLeft) {
+		if observed != nil && observed.LeftNanoUsd != nil && *observed.LeftNanoUsd >= 0 {
+			take(period, uint64(*observed.LeftNanoUsd))
+		}
+	}
+	if run != nil && run.RunNanoUsd != 0 {
+		take("run", run.RunNanoUsd-min(run.RunNanoUsd, spent))
+	}
+	if left != nil {
+		takeObserved("run", left.Run)
+		takeObserved("day", left.Day)
+		takeObserved("month", left.Month)
+	}
+	return smallest
+}
+
+// The selected catalog record establishes the billing path. The plan router
+// supplies kind plan (§30.7); a zero charge does not establish a plan.
+func harnessMeterBilling(entry *InferCatalogEntry) string {
+	switch entry.Kind {
+	case InferCatalogKindLocal:
+		return harnessMeterLocal
+	case "plan":
+		return harnessMeterPlan
+	default:
+		return harnessMeterCompute
+	}
+}
+
+// A finished response's exact call usage and model properties. The assistant
+// message keeps them before tools start, independently of the batch's outcome.
+type harnessResponseUsage struct {
+	Call          *InferUsage `json:"call,omitempty"`
+	ContextWindow uint64      `json:"contextWindow"`
+	Billing       string      `json:"billing"`
+	RunNanoUsd    uint64      `json:"runNanoUsd"`
+}
+
+// Reads the native usage snapshot stored on a message.
+func harnessResponseUsageOf(message *HarnessPiMessage) *harnessResponseUsage {
+	usage := &harnessResponseUsage{}
+	if !message.object.decode(harnessResponseUsageMember, usage) {
+		return nil
+	}
+	return usage
+}
+
+// Converts native inference usage to Pi counters and cost in dollars.
+func harnessPiUsageOf(usage *InferUsage) *HarnessPiUsage {
+	pi := &HarnessPiUsage{Input: int64(usage.InputTokens), Output: int64(usage.OutputTokens),
+		CacheRead: int64(usage.CachedTokens), TotalTokens: int64(usage.InputTokens + usage.OutputTokens)}
+	if 0 < usage.ReasoningTokens {
+		reasoning := int64(usage.ReasoningTokens)
+		pi.Reasoning = &reasoning
+	}
+	pi.Cost.Total = float64(usage.ChargeNanoUsd) / 1e9
+	return pi
+}
+
+// What has been observed over the run, including compaction and failed calls.
+// An agent holds this under stateLock and restores it before opening the run.
+type harnessMeterAccounting struct {
+	started time.Time
+	turns   uint64
+	usage   InferUsage
+}
+
+// Adds available token counts and charge, saturating at their maximum.
+func (self *harnessMeterAccounting) add(usage *InferUsage) {
+	if usage == nil {
+		return
+	}
+	self.usage.InputTokens += min(usage.InputTokens, math.MaxUint64-self.usage.InputTokens)
+	self.usage.CachedTokens += min(usage.CachedTokens, math.MaxUint64-self.usage.CachedTokens)
+	self.usage.OutputTokens += min(usage.OutputTokens, math.MaxUint64-self.usage.OutputTokens)
+	self.usage.ChargeNanoUsd += min(usage.ChargeNanoUsd, math.MaxUint64-self.usage.ChargeNanoUsd)
+}
+
+// Counts a call's usage and any answered turn, returning the cumulative charge.
+func (self *harnessAgent) countUsage(usage *InferUsage, answered bool) uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.meter.add(usage)
+	if answered {
+		self.meter.turns += 1
+	}
+	return self.meter.usage.ChargeNanoUsd
+}
+
+// Reads the cumulative run charge in nano-USD.
+func (self *harnessAgent) runCharge() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.meter.usage.ChargeNanoUsd
+}
+
+// Keeps the first start time as the origin for elapsed run time.
+func (self *harnessAgent) startMeter(at time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.meter.started.IsZero() {
+		self.meter.started = at
+	}
+}
+
+// Older messages held Pi's usage. Convert their cost back to the native unit
+// once on reopen. New messages carry the integer usage directly.
+func harnessLegacyUsage(usage *HarnessPiUsage) *InferUsage {
+	if usage == nil {
+		return nil
+	}
+	amount := math.Round(usage.Cost.Total * 1e9)
+	infer := &InferUsage{InputTokens: uint64(max(usage.Input, 0)),
+		CachedTokens: uint64(max(usage.CacheRead, 0)), OutputTokens: uint64(max(usage.Output, 0))}
+	if 0 < amount && amount < float64(math.MaxUint64) {
+		infer.ChargeNanoUsd = uint64(amount)
+	}
+	if usage.Reasoning != nil {
+		infer.ReasoningTokens = uint64(max(*usage.Reasoning, 0))
+	}
+	return infer
+}
+
+// Restores totals from trusted journal entries in writer order, using settled results as checkpoints.
+func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
+	meter := harnessMeterAccounting{}
+	nodes = slices.DeleteFunc(slices.Clone(nodes), func(node *HarnessJournalNode) bool {
+		return node == nil || node.Entry == nil || node.untrustedAccounting
+	})
+	slices.SortStableFunc(nodes, func(a, b *HarnessJournalNode) int {
+		return cmp.Compare(a.recordSequence, b.recordSequence)
+	})
+	for _, node := range nodes {
+		entry := node.Entry
+		if entry.Type() == HarnessPiEntryUsage && entry.object.str("kind") == harnessCompactionUsageKind {
+			usage := &InferUsage{}
+			if entry.object.decode(harnessResponseUsageMember, usage) {
+				meter.add(usage)
+			}
+			continue
+		}
+		message := entry.Message()
+		if message == nil {
+			continue
+		}
+		switch message.Role() {
+		case HarnessPiRoleUser:
+			if meter.started.IsZero() {
+				meter.started = entry.Timestamp()
+			}
+		case HarnessPiRoleAssistant:
+			if response := harnessResponseUsageOf(message); response != nil {
+				meter.add(response.Call)
+				meter.usage.ChargeNanoUsd = max(meter.usage.ChargeNanoUsd, response.RunNanoUsd)
+			} else {
+				meter.add(harnessLegacyUsage(message.Usage()))
+			}
+			switch message.StopReason() {
+			case HarnessPiStopStop, HarnessPiStopLength, HarnessPiStopToolUse:
+				meter.turns += 1
+			}
+		case HarnessPiRoleToolResult:
+			// A settled result is also a durable checkpoint. It can carry
+			// paid usage whose separate retry or compaction node was lost.
+			if settled := message.TurnMeter(); settled != nil {
+				meter.turns = max(meter.turns, settled.Turn)
+				meter.usage.InputTokens = max(meter.usage.InputTokens, settled.RunInputTokens)
+				meter.usage.CachedTokens = max(meter.usage.CachedTokens, settled.RunCachedTokens)
+				meter.usage.OutputTokens = max(meter.usage.OutputTokens, settled.RunOutputTokens)
+				meter.usage.ChargeNanoUsd = max(meter.usage.ChargeNanoUsd, settled.RunNanoUsd)
+			}
+		}
+	}
+	return meter
+}
+
+// Reads the budget observation after tool execution and captures the same
+// counters that the usage event will publish once the result is journaled.
+func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResponseUsage) *HarnessTurnMeter {
+	if response == nil {
+		return nil
+	}
+	var left *ComputeBudgetLeft
+	if response.Billing == harnessMeterCompute {
+		if host := computeToolHostOf(self.harness); host != nil {
+			if observed, err := host.ComputeBudgetLeft(ctx, self.id); err == nil {
+				left = observed
+			}
+		}
+	}
+	at := self.harness.clock.Now()
+	self.stateLock.Lock()
+	meter := self.meter
+	self.stateLock.Unlock()
+	settled := &HarnessTurnMeter{
+		Turn: meter.turns, ContextWindow: response.ContextWindow, Billing: response.Billing,
+		RunInputTokens: meter.usage.InputTokens, RunCachedTokens: meter.usage.CachedTokens,
+		RunOutputTokens: meter.usage.OutputTokens, RunNanoUsd: meter.usage.ChargeNanoUsd,
+	}
+	if response.Call != nil {
+		contextTokens := response.Call.InputTokens
+		settled.ContextTokens = &contextTokens
+	}
+	if !meter.started.IsZero() {
+		settled.ElapsedMs = max(0, at.Sub(meter.started).Milliseconds())
+	}
+	if response.Billing == harnessMeterCompute {
+		settled.BudgetLeft = harnessMeterBudget(self.spec.Budget, settled.RunNanoUsd, left)
+	}
+	return settled
+}
+
+// Publishes available call usage with the settled meter when one exists.
+func (self *harnessAgent) emitResponseUsage(model string, response *harnessResponseUsage, meter *HarnessTurnMeter) {
+	if response == nil || response.Call == nil && meter == nil {
+		return
+	}
+	usage := &HarnessUsage{Model: model, RunNanoUsd: response.RunNanoUsd, TurnMeter: meter}
+	if meter != nil {
+		usage.RunNanoUsd = meter.RunNanoUsd
+	}
+	if call := response.Call; call != nil {
+		usage.InputTokens, usage.OutputTokens = call.InputTokens, call.OutputTokens
+		usage.CachedTokens, usage.ReasoningTokens = call.CachedTokens, call.ReasoningTokens
+		usage.ChargeNanoUsd = call.ChargeNanoUsd
+	}
+	self.emit(NewHarnessUsageEvent(usage))
+}
