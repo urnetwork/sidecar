@@ -45,6 +45,10 @@ This document refers to it rather than repeating it.
   affected variants before updating the totals. See [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) for receipts,
   regressions, prerequisite skips and outstanding journeys. The runner schedule lives in
   `server/sidecare2e/scheduled-tests.txt`.
+- **Merge verification (2026-12-05).** The runner's nine unit tests passed. The combined Go build stopped on SDK
+  references to Sidecar APIs absent from the current branch, including `BridgeListedPort`, `ListenersComponent`,
+  and the calendar and mail view types. Those references already existed on the SDK branch before the merge.
+  Align the three repositories before rerunning `sidecare2e` on the merged branches.
 - **DESIGN.md, M0 to M10.** All of it is drafted (923 plan tasks), on the `sidecar` branch of every repo it touches.
   It was peer-reviewed on 2026-11-20, and the review's fixes were merged on 2026-11-21. REVIEW-HANDOFF.md is the map.
 - **The end-to-end suite.** The suite in `server/sidecare2e` runs every server block in one process, with real
