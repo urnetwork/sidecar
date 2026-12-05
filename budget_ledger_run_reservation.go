@@ -190,6 +190,11 @@ func (self *BudgetLedger) loadRunBudgetState() (*budgetLedgerState, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: run accounting: %w", ErrBudgetLedgerUnreadable, err)
 	}
+	return self.decodeRunBudgetState(data)
+}
+
+// Checks exact V2 bytes against the independent owner, including the original held-fit rule.
+func (self *BudgetLedger) decodeRunBudgetState(data []byte) (*budgetLedgerState, error) {
 	file := budgetLedgerRunFile{budgetLedgerState: &budgetLedgerState{}}
 	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, fmt.Errorf("%w: run accounting: %w", ErrBudgetLedgerUnreadable, err)
@@ -208,6 +213,9 @@ func (self *BudgetLedger) loadRunBudgetState() (*budgetLedgerState, error) {
 // Reloads exact sealed bytes before confirming them durably on a cold open or after an uncertain save.
 // The sealed writer can rename successfully and then fail its directory sync. Under stateLock.
 func (self *BudgetLedger) confirmRunBudgetState() error {
+	if self.runBudgetRetired {
+		return ErrBudgetLedgerUnreadable
+	}
 	if !self.runBudgetNeedsCommit {
 		return nil
 	}
