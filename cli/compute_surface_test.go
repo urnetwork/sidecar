@@ -164,8 +164,6 @@ var urComputeCommandUnbuilt = []string{
 	"gateway config",
 	"gateway run",
 	"install-harness --gateway",
-	"compute terms --json",
-	"compute terms accept",
 	"enclave create --shape --egress",
 	"enclave create --role",
 	"mail indexer grant",
