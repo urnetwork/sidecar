@@ -41,7 +41,7 @@ type ProgramSettings struct {
 	// Default catch-up window. Zero skips missed runs.
 	CatchUpDefault time.Duration
 	// Shortest catch-up window. Zero permits skipping missed runs.
-	CatchUpMin time.Duration
+	CatchUpMin time.Duration `settings:"zero"`
 	// Longest catch-up window. Zero disables catch-up.
 	CatchUpMax time.Duration
 	// Default wait for approval after pausing. The permitted range excludes zero.
