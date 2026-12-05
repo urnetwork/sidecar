@@ -63,6 +63,8 @@ type HarnessAgentRegistration struct {
 	Profile HarnessProfile
 	// The launching agent, for a sub-agent.
 	Parent *Id
+	// Set by the Agents skill after it holds the signed registration.
+	billingAgentId *Id
 }
 
 // One node the loop journals (§24.4, §24.5): an entry of the run's session tree, which CTXH's journal records as a
@@ -82,6 +84,9 @@ type HarnessJournalNode struct {
 	Sender    string
 	// A tool result's tool, for the form the record keeps it in (§24.9); nil for any other node.
 	Tool *HarnessJournalTool
+	// The signed representation of a reopened packed work entry, whose part
+	// references must survive its now-decoded live Pi entry.
+	recordedWork *SessionJournaled
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
@@ -91,6 +96,8 @@ type HarnessJournalTool struct {
 	BuiltIn    bool
 	KeepFalse  bool
 	SearchStub []byte
+	// Paid search charges and unread spans use the same subject.
+	billingAgentId *Id
 }
 
 // What a call's request is rendered from (§24.6): the context's last node and the system message in force, and the
@@ -135,6 +142,8 @@ type HarnessBudgetRaise struct {
 	Budget  *HarnessBudget
 	// day, month or run: the period the router said ran out.
 	Period string
+	// The signed registration for day and month budgets.
+	billingAgentId *Id
 }
 
 // Kind 21's builder (BAL's, on CACL's version-5 rules): the compute_budget_raise action for the person to approve, its
@@ -155,6 +164,12 @@ type HarnessTurnHook interface {
 	TurnStart(agent HarnessAgent)
 	TurnEnd(agent HarnessAgent)
 	ToolCallSlow(agent HarnessAgent, toolCallId string, toolName string)
+}
+
+// An optional notification after ordinary settlement, once the prompt's work has
+// ended and before another prompt can start. Like a turn hook, it returns promptly.
+type harnessRunSettledHook interface {
+	runSettled(agent HarnessAgent)
 }
 
 // The turn hooks, by name, written only during the package's init.
@@ -478,6 +493,15 @@ func (self *Harness) Tools() *HarnessToolRegistry {
 // Emits event as agentId's (HarnessEventSink): stamped with its agent and next seq, refused where its type is not
 // registered, and handed to the agent's subscribers and the Harness's.
 func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
+	return self.emit(agentId, event, false)
+}
+
+// Local execution evidence is available to the observer for this emission.
+// The event kept by the sink and sent to views carries only its public fields.
+func (self *Harness) emit(agentId Id, event *HarnessEvent, localModelCall bool) error {
+	if event != nil && event.localModelCall {
+		event = event.Clone()
+	}
 	// one emission at a time, so each agent's events reach every queue in their seq's order; nothing below blocks
 	self.emitLock.Lock()
 	defer self.emitLock.Unlock()
@@ -485,7 +509,12 @@ func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
 		return err
 	}
 	if self.observer != nil {
-		self.observer(agentId, event)
+		observed := event
+		if localModelCall {
+			observed = event.Clone()
+			observed.localModelCall = true
+		}
+		self.observer(agentId, observed)
 	}
 	if view := self.view.Load(); view != nil {
 		view.add(agentId, event)

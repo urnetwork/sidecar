@@ -166,8 +166,7 @@ func newFs36World(t *testing.T, senderSettings *pushservice.WakeSenderSettings) 
 	return self
 }
 
-// The senders' group on every shard, as it stands in production from the first sender's start: XGROUP
-// CREATE takes entries from then on, so one queued before it would never be read.
+// The senders' group on every empty shard, as it stands before the schedule's failures.
 func (self *fs36World) makeGroups() {
 	self.t.Helper()
 	for shard := range self.shardCount() {
@@ -237,9 +236,7 @@ func (self *fs36World) hint(clientId connect.Id, hint *sidecar.ClientHint) *push
 	return result
 }
 
-// A sender as consumer over redis, ended with ctx or at the test's end. Returns once each of its readers is
-// in its read, as a sender long up is: one that had not yet made its group would make it after the entries
-// a schedule queues, and never read them.
+// A sender as consumer over redis, ended with ctx or at the test's end. Returns once each shard is blocked in a read.
 func (self *fs36World) startSender(ctx context.Context, consumer string, redis pushservice.WakeSenderRedis) *pushservice.WakeSender {
 	self.t.Helper()
 	readsEnd := self.clock.Now().Add(self.senderSettings.ReadBlock)

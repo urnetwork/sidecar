@@ -295,18 +295,22 @@ func persistSidecarRecoveryRecord(secrets SidecarSecrets, record *sidecarRecover
 	return secrets.Put(sidecarRecoveryRecordName, encoded)
 }
 
-// The user a client token names, read unverified: §7.9's M, whose binding in effect the verified state must hold the
-// code's key as, so a wrong claim admits nothing.
-func sidecarJwtUserId(byJwt string) (Id, bool) {
+// Selects the member named by the stored client token for the signed binding lookup. Team credentials carry an
+// explicit member_id. A personal credential's user_id is its implicit member ID.
+func sidecarJwtRecoveryMemberId(byJwt string) (Id, bool) {
 	parse := parseSidecarJwt(byJwt)
 	if !parse.ok {
 		return Id{}, false
 	}
-	userId, err := ParseId(parse.stringClaim("user_id"))
-	if err != nil || userId == (Id{}) {
+	claim := "user_id"
+	if _, explicitMember := parse.claims["member_id"]; explicitMember {
+		claim = "member_id"
+	}
+	memberId, err := ParseId(parse.stringClaim(claim))
+	if err != nil || memberId == (Id{}) {
 		return Id{}, false
 	}
-	return userId, true
+	return memberId, true
 }
 
 // Sign's gate while this device recovers by code (§7.9's anchor). Before the anchor passes the identity key signs only
@@ -693,7 +697,7 @@ func (self *Sidecar) fileRecovery(ctx context.Context, identity *SidecarIdentity
 	if err != nil {
 		return nil, nil, err
 	}
-	memberId, ok := sidecarJwtUserId(byJwt)
+	memberId, ok := sidecarJwtRecoveryMemberId(byJwt)
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: the client token names no member", ErrSidecarRecoveryUnbound)
 	}

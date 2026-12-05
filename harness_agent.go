@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // §7.4's spec of an agent.
@@ -203,7 +204,7 @@ type harnessAgentStart struct {
 
 // The tool budget for model: the catalog's entry for it, resolved.
 func (self *Harness) modelEntry(ctx context.Context, model string) (*InferCatalogResolution, error) {
-	catalog, err := self.router.Catalog(ctx)
+	catalog, err := inferCatalogForModel(ctx, self.router, model)
 	if err != nil {
 		return nil, err
 	}
@@ -255,13 +256,15 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 
 	agentId, runId := NewId(), NewId()
-	name, err := self.skill.Register(ctx, &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
-		Model: resolution.Name, Profile: profile, Parent: spec.Parent})
+	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
+		Model: resolution.Name, Profile: profile, Parent: spec.Parent}
+	name, err := self.skill.Register(ctx, registration)
 	if err != nil {
 		return nil, err
 	}
 	runArgs := &HarnessRunArgs{RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
-		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks}
+		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
+		billingAgentId: registration.billingAgentId}
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks
@@ -333,7 +336,6 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 		tools = append(tools, &HarnessPiTool{Name: tool.Name(), Description: tool.Description(), Parameters: tool.Schema()})
 	}
 	now := self.harness.clock.Now()
-	system := NewHarnessPiSystemMessage(sections, tools, now.UnixMilli())
 	parentId := ""
 	var parentRunId *Id
 	if continuation != nil {
@@ -352,11 +354,9 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 		}
 		parentId = linkEntry.Id()
 	}
-	systemEntry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, system)
-	if err := self.journalWith(ctx, systemEntry, parentRunId, false, ""); err != nil {
+	if err := self.journalSystem(ctx, now, parentId, parentRunId, sections, tools); err != nil {
 		return err
 	}
-	self.systemNodeId = systemEntry.Id()
 	modelChange := &HarnessPiModelChange{Provider: resolution.Entry.Provider, ModelId: resolution.Name, ChangedBy: HarnessModelChangedByPerson}
 	if continuation != nil && continuation.PreviousModel != resolution.Name {
 		// a continuation on another model than the continued run's: the change names the old one (§24.7)
@@ -364,6 +364,64 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	}
 	change := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), self.leafNodeId, now, modelChange)
 	return self.journalWith(ctx, change, nil, false, "")
+}
+
+// Journals the system as one message when it fits. At the item cap, subsequent system patches carry the rest of the
+// tool declarations in order. The renderer already applies patches by tool name, and the call names the last patch.
+func (self *harnessAgent) journalSystem(ctx context.Context, now time.Time, parentId string, parentRunId *Id, sections []*HarnessPiSection, tools []*HarnessPiTool) error {
+	message := NewHarnessPiSystemMessage(sections, tools, now.UnixMilli())
+	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
+	err := self.journalWith(ctx, entry, parentRunId, false, "")
+	if err == nil {
+		self.systemNodeId = entry.Id()
+		return nil
+	}
+	var atItemCap *sessionItemCapError
+	checker, canCheck := self.harness.journal.(interface {
+		checkSystemItem(entry *HarnessPiEntry, continued bool) error
+	})
+	if !errors.As(err, &atItemCap) || len(tools) == 0 || !canCheck {
+		return err
+	}
+	entries, err := harnessSystemPatches(ctx, now, parentId, parentRunId != nil, sections, tools, checker.checkSystemItem)
+	if err != nil {
+		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
+	}
+	for _, patch := range entries {
+		if err := self.journalWith(ctx, patch, parentRunId, false, ""); err != nil {
+			return err
+		}
+		parentRunId = nil
+	}
+	self.systemNodeId = entries[len(entries)-1].Id()
+	return nil
+}
+
+// Checks all patches before any is written, so a declaration that cannot fit on its own leaves no partial system.
+func harnessSystemPatches(ctx context.Context, now time.Time, parentId string, continued bool, sections []*HarnessPiSection, tools []*HarnessPiTool, check func(*HarnessPiEntry, bool) error) ([]*HarnessPiEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	message := NewHarnessPiSystemMessage(sections, tools, now.UnixMilli())
+	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
+	err := check(entry, continued)
+	if err == nil {
+		return []*HarnessPiEntry{entry}, nil
+	}
+	var atItemCap *sessionItemCapError
+	if !errors.As(err, &atItemCap) || len(tools) == 0 || (len(tools) == 1 && len(sections) == 0) {
+		return nil, err
+	}
+	cut := len(tools) / 2
+	first, err := harnessSystemPatches(ctx, now, parentId, continued, sections, tools[:cut], check)
+	if err != nil {
+		return nil, err
+	}
+	rest, err := harnessSystemPatches(ctx, now, first[len(first)-1].Id(), false, nil, tools[cut:], check)
+	if err != nil {
+		return nil, err
+	}
+	return append(first, rest...), nil
 }
 
 // The tokens an entry's context takes, estimated as Pi does.
@@ -665,8 +723,9 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	if err != nil {
 		return err
 	}
-	runId, agentId := self.run.Id(), self.id
-	checkErr := self.harness.router.Check(ctx, &InferRequest{Model: resolution.Name, RunId: &runId, AgentId: &agentId})
+	request := &InferRequest{Model: resolution.Name}
+	self.run.bindInferRequest(request)
+	checkErr := self.harness.router.Check(ctx, request)
 	switch InferErrorCodeOf(checkErr) {
 	case InferErrorModelRefused, InferErrorServiceModel, InferErrorTeeUnverified:
 		return checkErr

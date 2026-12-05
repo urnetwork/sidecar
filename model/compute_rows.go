@@ -153,7 +153,9 @@ type ComputeOp struct {
 	// compute_settle's shard, from the network (ComputeOpShard).
 	Shard int16
 	State ComputeOpState
-	Kind  ComputeChargeKind
+	// A retained applied or void row's Redis drop was acknowledged.
+	ProjectionDropped bool
+	Kind              ComputeChargeKind
 	// As the charge's.
 	SubjectRef operator.Id
 	// A search's attempt; nil for the rest.

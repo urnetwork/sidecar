@@ -292,8 +292,8 @@ type EvsSettings struct {
 	// (EVS2-M10-30). Reading format 2 also needs its reader installed (EvsClient.EnableFormat2Reader), and writing it
 	// §19.11's format2 gate (Format2Admitted).
 	MaxFormat int
-	// How many times ReadHead reads a versionless file again from a fresh head after its content was replaced
-	// mid-read, before it answers ErrEvsReplacedMidRead (§11.7's reads row), 3. Not negative; 0 never rereads.
+	// Retries from a fresh head when a versionless file is replaced during ReadHead or an index changes during
+	// IndexStatus. Default 3. Zero leaves each read with one attempt.
 	ReadReplacedRestartCount int
 	// How many times a read whose head another read of the same client raised the pin past while it was in flight,
 	// and which the pin store cannot place on the pinned history, is read again, fresh, before it answers

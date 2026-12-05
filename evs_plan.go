@@ -323,6 +323,23 @@ func evsPlannedConflict(err error) (*EvsPathConflictError, bool) {
 	return nil, false
 }
 
+var errEvsSecretHeadMoved = errors.New("evs: the verified secret head moved")
+
+// The existing main ref head at which the keeper verified the device-sealed record it used.
+type evsSecretWriteHead struct {
+	version uint64
+	chain   [32]byte
+}
+
+func (self *evsSecretWriteHead) matches(head *EvsVerifiedHead) bool {
+	return head != nil && self.version == head.Version && self.chain == head.Chain
+}
+
+func evsIsOwnerSecretRepo(repo *protocol.AclRepo) bool {
+	owner, err := IdFromBytes(repo.GetOwnerMemberId())
+	return repo.GetKind() == protocol.RepoKind_REPO_KIND_SECRET && err == nil && owner != (Id{})
+}
+
 // What a plan is made against.
 type EvsPlanArgs struct {
 	// The ref's name bytes, and its id.
@@ -341,6 +358,8 @@ type EvsPlanArgs struct {
 	// The flags the push will carry, which the repo's prefix rules read: one 16.2.4's line 1 leaves outside the rules
 	// asks nothing of them.
 	Flags uint32
+	// Every planning round's head must equal this when writing a device-seal update.
+	secretHead *evsSecretWriteHead
 
 	// the write's one blob budget (EvsWritePathsArgs), which the plan's reads of its paths and its diffs share; nil for
 	// one of the plan's own
@@ -355,6 +374,8 @@ type EvsWritePlan struct {
 	RefMode protocol.EvsRefMode
 	// An owned ref's owner, this sidecar.
 	OwnerSidecarId *Id
+	// The live client generation that read and planned the changes.
+	writerIdentity *SidecarIdentity
 	// The head the plan was made on: v and C_v, the push's base.
 	BaseVersion uint64
 	BaseChain   [32]byte
@@ -583,6 +604,24 @@ func (self *EvsClient) writePlanHook() EvsWritePlanHook {
 	return self.writeHook
 }
 
+// Takes the live writer, and refuses an in-flight operation when its identity
+// went away or the client bound to a different enrollment or generation.
+func (self *EvsClient) writeIdentity(ctx context.Context, planned *SidecarIdentity) (*SidecarIdentity, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	identity := self.args.Identity()
+	if identity == nil {
+		return nil, fmt.Errorf("evs write: %w", ErrSidecarNoIdentity)
+	}
+	if planned != nil && (identity.NetworkId != planned.NetworkId || identity.SidecarId != planned.SidecarId ||
+		identity.ClientId != planned.ClientId || identity.Generation != planned.Generation ||
+		!bytes.Equal(identity.IdentityPublicKey, planned.IdentityPublicKey) || !bytes.Equal(identity.ClientPublicKey, planned.ClientPublicKey)) {
+		return nil, fmt.Errorf("%w: the sidecar's identity changed during the write", ErrEvsWriteInvalid)
+	}
+	return identity, nil
+}
+
 // Plans args' writes on the ref, from one verified read of the head, every written path and each parent directory
 // below the root. See the file header.
 func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWritePlan, error) {
@@ -608,9 +647,17 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 			return nil, fmt.Errorf("%w: the git-lfs store's write off ur/lfs", ErrEvsReservedPath)
 		}
 	}
+	writerIdentity, err := self.client.writeIdentity(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	writerIdentity = writerIdentity.clone()
 	repo, err := self.repoRow()
 	if err != nil {
 		return nil, err
+	}
+	if args.secretHead != nil && !evsIsOwnerSecretRepo(repo) {
+		return nil, fmt.Errorf("%w: an exact-head seal update requires an owner-bound secret repo", ErrEvsWriteInvalid)
 	}
 	// the write guards, before anything is read: the inbox refusal and the client's own (DESIGN-COMPUTE §20.4)
 	guardCheck := &EvsWriteGuardCheck{RepoId: self.repoId, Repo: repo, RefName: args.RefName}
@@ -711,18 +758,25 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 				return err
 			}
 			defer result.objects.close()
+			if _, err := self.client.writeIdentity(ctx, writerIdentity); err != nil {
+				return err
+			}
 			head := result.head.Head
+			if args.secretHead != nil && !args.secretHead.matches(result.head) {
+				return errEvsSecretHeadMoved
+			}
 			if plan == nil {
 				plan = &EvsWritePlan{
-					argsFlags: args.Flags,
-					RepoId:    self.repoId, RefId: args.RefId, BaseVersion: result.head.Version, BaseChain: result.head.Chain,
+					writerIdentity: writerIdentity,
+					argsFlags:      args.Flags,
+					RepoId:         self.repoId, RefId: args.RefId, BaseVersion: result.head.Version, BaseChain: result.head.Chain,
 					Head: head, PathEpoch: evsCurrentEpoch(head.GetPathEpoch()), Sources: evsSourceEpochs(head.GetPathEpoch()),
 					Generation: args.Generation, keys: result.keys, floors: map[string]uint64{},
 					slotKeyed: evsRepoSlotKeyed(repo), Tainted: args.Tainted, AgentId: args.AgentId,
 					refName: args.RefName, repoKind: repo.GetKind(), groupInbox: AclRepoIsInbox(repo),
 					budget: budget,
 				}
-				if err := plan.setRef(head, args.RefName, self.client.args.Identity().SidecarId, rekeyOnly); err != nil {
+				if err := plan.setRef(head, args.RefName, writerIdentity.SidecarId, rekeyOnly); err != nil {
 					return err
 				}
 				// a ref with no head, which the read sent no path of: the push commits only as the one that creates
@@ -870,6 +924,9 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 		if err := plan.tokenizeIn(ctx, epoch); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := self.client.writeIdentity(ctx, writerIdentity); err != nil {
+		return nil, err
 	}
 	keep = true
 	return plan, nil
@@ -1720,6 +1777,11 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 	if err := evsGitCheckLimits(args.Changes); err != nil {
 		return nil, err
 	}
+	writerIdentity, err := self.client.writeIdentity(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	writerIdentity = writerIdentity.clone()
 	repo, err := self.repoRow()
 	if err != nil {
 		return nil, err
@@ -1758,18 +1820,22 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 			return err
 		}
 		defer result.objects.close()
+		if _, err := self.client.writeIdentity(ctx, writerIdentity); err != nil {
+			return err
+		}
 		head := result.head.Head
 		if plan == nil {
 			if result.head.Version != args.BaseVersion {
 				return &EvsGitHeadMovedError{Head: result.head, BaseVersion: args.BaseVersion}
 			}
 			plan = &EvsWritePlan{
-				RepoId: self.repoId, RefId: args.RefId, BaseVersion: result.head.Version, BaseChain: result.head.Chain,
+				writerIdentity: writerIdentity,
+				RepoId:         self.repoId, RefId: args.RefId, BaseVersion: result.head.Version, BaseChain: result.head.Chain,
 				Head: head, PathEpoch: evsCurrentEpoch(head.GetPathEpoch()), Sources: evsSourceEpochs(head.GetPathEpoch()),
 				Generation: args.Generation, keys: result.keys, floors: map[string]uint64{}, gitUpdate: args.Update,
 				blobs: args.Blobs, Tainted: args.RunTainted, AgentId: args.AgentId, budget: budget,
 			}
-			if err := plan.setGitRef(head, args.RefName, self.client.args.Identity().SidecarId); err != nil {
+			if err := plan.setGitRef(head, args.RefName, writerIdentity.SidecarId); err != nil {
 				return err
 			}
 			plan.firstPush = result.head.Version == 0
@@ -1879,6 +1945,9 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 		if err := plan.tokenizeIn(ctx, epoch); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := self.client.writeIdentity(ctx, writerIdentity); err != nil {
+		return nil, err
 	}
 	keep = true
 	return plan, nil

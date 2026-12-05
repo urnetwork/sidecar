@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -101,6 +102,94 @@ func TestHarnessCompactionThresholds(t *testing.T) {
 	if !strings.Contains(after.Messages[1].Text(), "the summary of what came before") ||
 		after.Messages[len(after.Messages)-1].Text() != "a short question" {
 		t.Fatalf("after compaction: %q ... %q", after.Messages[1].Text(), after.Messages[len(after.Messages)-1].Text())
+	}
+}
+
+// A continued run can replace its prior context on demand. Its summary sees
+// both conversations, and the next turn uses just the summary and new input.
+func TestHarnessManualCompactionAfterContinue(t *testing.T) {
+	ctx := t.Context()
+	const firstPrompt, firstAnswer = "Plan the rehearsal.", "Reserve the music room."
+	const continuedPrompt, continuedAnswer = "When should we start?", "Start at three."
+	const summary, instructions = "Rehearse in the music room at three.", "Keep the room and the start time."
+	const nextPrompt = "Give me the short reminder."
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	router.script(harnessTextCall(firstAnswer), harnessTextCall(continuedAnswer), harnessTextCall(summary), harnessTextCall("Music room at three."))
+	first := world.agent(t, nil)
+	firstLog := harnessCollect(t, first)
+	harnessPromptIdle(t, first, firstPrompt)
+	firstLog.until(t, HarnessEventAgentSettled)
+	if err := first.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	firstAgent := first.(*harnessAgent)
+	var history []*HarnessPiEntry
+	for _, node := range firstAgent.contextNodes {
+		history = append(history, node.entry)
+	}
+	continued, err := world.harness.Continue(ctx, &HarnessAgentSpec{Model: harnessTestModel}, &HarnessContinuation{
+		ParentRunId: first.Run().Id(), ParentNodeId: firstAgent.leafNodeId, Nodes: history,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := harnessCollect(t, continued)
+	harnessPromptIdle(t, continued, continuedPrompt)
+	log.until(t, HarnessEventAgentSettled)
+	if err := continued.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := continued.Compact(ctx, instructions); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventCompactionEnd)
+	end := events[len(events)-1]
+	var reason string
+	var result HarnessCompactionResult
+	if !end.Decode("reason", &reason) || reason != HarnessCompactionManual || !end.Decode("result", &result) || result.Summary != summary {
+		t.Fatal("manual compaction did not report the summary of the continued run")
+	}
+	// With no old messages retained, the journal entry names itself as the
+	// first kept node and still links back to its previous leaf.
+	entry := world.journal.node(continued.Run().Id(), result.FirstKeptEntryId)
+	if entry == nil || entry.Entry.Type() != HarnessPiEntryCompaction {
+		t.Fatal("the summary was not the first kept journal entry")
+	}
+	parentId, _ := entry.Entry.ParentId()
+	parent := world.journal.node(continued.Run().Id(), parentId)
+	if parent == nil || parent.Entry.Message() == nil || parent.Entry.Message().Text() != continuedAnswer {
+		t.Fatal("the summary did not preserve the journal link to the previous answer")
+	}
+
+	harnessPromptIdle(t, continued, nextPrompt)
+	events = log.until(t, HarnessEventAgentSettled)
+	if harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+		t.Fatal("the turn after compaction did not complete")
+	}
+	requests := router.made()
+	if len(requests) != 4 {
+		t.Fatalf("got %d model calls, want four", len(requests))
+	}
+	for _, expectation := range []struct {
+		label string
+		call  *InferRequest
+		texts []string
+	}{
+		{"summary call", requests[2], []string{firstPrompt, firstAnswer, continuedPrompt, continuedAnswer, harnessCompactionInstruction + "\n\n" + instructions}},
+		{"after compaction", requests[3], []string{"Summary of the conversation so far:\n" + summary, nextPrompt}},
+	} {
+		messages := expectation.call.Messages
+		if len(messages) != len(expectation.texts)+1 || messages[0].Role != InferRoleSystem {
+			t.Fatalf("%s has %d messages or no system message", expectation.label, len(messages))
+		}
+		var texts []string
+		for _, message := range messages[1:] {
+			texts = append(texts, message.Text())
+		}
+		if !slices.Equal(texts, expectation.texts) {
+			t.Fatalf("%s context = %q, want %q", expectation.label, texts, expectation.texts)
+		}
 	}
 }
 

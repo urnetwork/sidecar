@@ -156,6 +156,7 @@ func TestReadOnlyDeviceSignsNoApproval(t *testing.T) {
 // as §7.9's presence row asks; a device outside the AdminSet may only let the window run.
 func TestVetoCountersignedWhenCovered(t *testing.T) {
 	world := newAlarmTestWorld(t)
+	identity := world.sidecar.currentIdentity()
 	key, keyId := addTestPresenceKey(t, world.authority)
 	world.authority.stateLock.Lock()
 	world.authority.covered[bridge.SignedType_SIGNED_RECOVERY_VETO] = true
@@ -195,12 +196,20 @@ func TestVetoCountersignedWhenCovered(t *testing.T) {
 	if len(posted) != 1 || bridge.SignedType(posted[0].GetType()) != bridge.SignedType_SIGNED_RECOVERY_VETO {
 		t.Fatalf("%+v", posted)
 	}
-	publicKey := world.authority.LiveKeys(world.sidecar.currentIdentity().SidecarId)[0].GetPublicKey()
-	if err := bridge.VerifyPresenceCountersign(posted[0], bridge.SignedPurposeAuthority, bridge.SignedKeyAlgEcdsaP256, publicKey); err != nil {
+	signed := posted[0]
+	if !bytes.Equal(signed.GetSignerId(), identity.SidecarId.Bytes()) {
+		t.Error("the veto does not name the standing admin device as signer")
+	}
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_RECOVERY_VETO,
+		bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+		t.Errorf("the veto's identity signature: %v", err)
+	}
+	publicKey := world.authority.LiveKeys(identity.SidecarId)[0].GetPublicKey()
+	if err := bridge.VerifyPresenceCountersign(signed, bridge.SignedPurposeAuthority, bridge.SignedKeyAlgEcdsaP256, publicKey); err != nil {
 		t.Errorf("the veto's countersignature: %v", err)
 	}
 	veto := &protocol.RecoveryVeto{}
-	proto.Unmarshal(posted[0].GetBody(), veto)
+	proto.Unmarshal(signed.GetBody(), veto)
 	if !bytes.Equal(veto.GetProposalId(), proposalId[:]) {
 		t.Error("the veto names another proposal")
 	}

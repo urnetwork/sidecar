@@ -98,6 +98,7 @@ type EvsFileInfo struct {
 	Size   uint64
 	// The ref's head the read verified and pinned.
 	HeadVersion uint64
+	headChain   [32]byte
 	// Under the repo's prefix write rules (DESIGN-DETAILS 16.2.5): the versions over this one that this device
 	// ignores, 0 where it is evs's newest; and held or update where a rule set this device cannot read yet, pending
 	// or a later release's, holds back everything above the version shown, empty otherwise.

@@ -412,6 +412,9 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 		self.refuse(writer, request, refusalStatus, refusalWord, err)
 		return
 	}
+	if turn.OnAccept != nil {
+		turn.OnAccept(request.RemoteAddr, slices.Clone(body))
+	}
 	if turn.ErrorStatus != 0 {
 		self.endCall(call, FakeInferenceCallFailed, 0)
 		errorBody := turn.ErrorBody

@@ -1,0 +1,94 @@
+//go:build !ios_extension && !sidecar_http
+
+// A queued support item's bytes and scope must both be covered when it leaves the device.
+
+package sidecar
+
+import "errors"
+
+// Why a support outbox item remains on the device.
+type SupportHold string
+
+const (
+	// The queued version is current, but the device cannot verify its acknowledgment.
+	SupportHoldReviewDisclosure SupportHold = "disclosure_required"
+	// A new draft is needed under the current disclosure and destination.
+	SupportHoldNewDraft SupportHold = "new_draft_required"
+)
+
+// A clean new draft may wait for the first signed destination while its disclosure version stays current.
+const supportInitialHost = "initial_host"
+
+// Marks an item that must stay queued without spending a delivery attempt.
+type supportConsentHold struct {
+	hold SupportHold
+}
+
+// The code also shown with the queued draft.
+func (self *supportConsentHold) Error() string { return string(self.hold) }
+
+// Takes the destination when the draft is built, or records that it has no first destination yet.
+func initialSupportScope(source SupportPolicySource, allowInitialHost bool) (string, error) {
+	if line, err := supportLine(source); err == nil {
+		return line.scope(), nil
+	} else if !allowInitialHost {
+		return "", err
+	}
+	return supportInitialHost, nil
+}
+
+// Rechecks the disclosure and destination before any request carrying queued data.
+func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
+	if item.Hold == SupportHoldNewDraft || item.Scope == "" || item.Disclosure == 0 {
+		return "", &supportConsentHold{hold: SupportHoldNewDraft}
+	}
+	sources := self.currentSources()
+	disclosure := supportDisclosure(sources.Disclosures)
+	if disclosure.Current != 0 && disclosure.Current != item.Disclosure {
+		return "", &supportConsentHold{hold: SupportHoldNewDraft}
+	}
+	if disclosure.approvedVersion() != item.Disclosure {
+		return "", &supportConsentHold{hold: SupportHoldReviewDisclosure}
+	}
+	line, err := supportLine(sources.Policy)
+	if err != nil {
+		return "", err
+	}
+	scope := line.scope()
+	switch item.Scope {
+	case scope:
+	case supportInitialHost:
+		// Pin the first destination durably before a later pass can send to it.
+		if err := self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) { stored.Scope = scope }); err != nil {
+			return "", err
+		}
+		item.Scope = scope
+	default:
+		return "", &supportConsentHold{hold: SupportHoldNewDraft}
+	}
+	return line.Host, nil
+}
+
+// Keeps the held bytes, retry and approval as they were. An obsolete draft no longer occupies a live queue slot.
+func (self *SupportClient) keepSupportHold(item *supportOutboxItem, err error) bool {
+	var held *supportConsentHold
+	if !errors.As(err, &held) {
+		return false
+	}
+	hold := held.hold
+	if item.Hold != hold {
+		err := self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) { stored.Hold = hold })
+		if err != nil {
+			return true
+		}
+	}
+	if hold == SupportHoldNewDraft {
+		// Recover if the previous pass stopped after writing the hold and before releasing the queue slot.
+		if state, err := self.loadState(); err == nil {
+			if _, waiting := state.Waiting[item.ClientRef]; waiting {
+				self.dropWaiting(item.ClientRef)
+			}
+		}
+	}
+	return true
+}

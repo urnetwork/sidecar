@@ -969,6 +969,7 @@ func CheckConfigBase(head *ConfigHead, check *ConfigHeadCheck, rows *ConfigCompi
 	if !bytes.Equal(compiled, check.Rows) {
 		return nil, fmt.Errorf("%w: the head compiles to other rows", ErrConfigHeadMismatch)
 	}
+	facts.recompiledProjection = check.FoldedKnown
 	return facts, nil
 }
 

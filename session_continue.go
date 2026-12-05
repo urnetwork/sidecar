@@ -402,7 +402,14 @@ func sessionContinueEntries(path []*sessionContinueNode) error {
 // The context the new run takes: harness-1's of the path, its system messages and the messages from its newest
 // compaction on, by the nodes they are.
 func sessionContinueContext(path []*sessionContinueNode) ([]*sessionContinueNode, []*sessionContinueNode, error) {
-	renderer, err := SessionRendererOf(SessionRendererHarness1)
+	rendererId := SessionRendererHarness1
+	for _, node := range path {
+		if sessionHasPackedWorkArguments(node.itemNode.Body.GetItem()) {
+			rendererId = sessionRendererHarnessWorkParts
+			break
+		}
+	}
+	renderer, err := SessionRendererOf(rendererId)
 	if err != nil {
 		return nil, nil, err
 	}

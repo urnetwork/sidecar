@@ -1,0 +1,166 @@
+//go:build sidecar_testhooks && !ios_extension && !sidecar_http
+
+// Composes one enrolled device's inference router with private provider and
+// policy fixtures. Its catalog, broker protocol and checks remain active.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The private fixture boundaries attached to an enrolled device.
+type EnrolledDirectInferTestArgs struct {
+	Device        *Sidecar
+	Policy        *ComputePolicyGate
+	PolicyStore   *ComputePolicyStore
+	BrokerHttp    *http.Client
+	Egress        ServiceEgressDialer
+	ProviderRoots *x509.CertPool
+	Settlement    InferDirectSettlement
+	Reporter      InferDirectReporter
+	Marks         InferMarkSource
+	// A private scripted TEE path, where a scenario needs to exercise the
+	// consumers of its result through the enrolled router.
+	TeePath InferRemotePath
+}
+
+// The device-facing surfaces over a fixture's policy and transport.
+type EnrolledDirectInferTest struct {
+	Router      InferRouter
+	Broker      *ComputeServiceClient
+	Disclosures *ComputeDisclosureRegistry
+	Acks        *ComputeDisclosureAcks
+	device      *Sidecar
+	attest      *ComputeAttest
+}
+
+// Builds a router for the given device without changing its shared components.
+func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*EnrolledDirectInferTest, error) {
+	if args == nil || args.Device == nil || args.Policy == nil || args.PolicyStore == nil || args.BrokerHttp == nil || args.ProviderRoots == nil {
+		return nil, errors.New("direct inference fixture needs an enrolled device, verified policy and private transports")
+	}
+	device := args.Device
+	settings := device.settings.Infer
+	client, err := newComputeServiceClient(&computeServiceClientArgs{
+		BaseUrl:     settings.ComputeServiceUrl,
+		Credentials: &computeServiceSidecarCredentials{sidecar: device, resource: settings.ComputeServiceUrl},
+		Settings:    settings,
+		HttpClient:  args.BrokerHttp,
+		Clock:       device.clock,
+		Log:         device.log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	broker := &enrolledDirectInferTestBroker{client: client}
+	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
+		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent,
+		Settings: settings, Clock: device.clock, Log: device.log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	broker.catalog = catalog
+	registry, err := NewComputeDisclosureRegistry(&ComputeDisclosureRegistryArgs{
+		Source: args.PolicyStore, Settings: device.settings.Disclosure, Log: device.log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	acks, _, _, err := newComputeDisclosureParts(device, registry, registry.Settings())
+	if err != nil {
+		return nil, err
+	}
+	sources := &InferCheckSources{Policy: args.Policy, ModelsKey: device}
+	if err := installInferCheckSources(device, sources, inferCheckSourcesRegistrations); err != nil {
+		return nil, err
+	}
+	if args.Marks != nil {
+		sources.Marks = args.Marks
+	}
+	path, err := NewInferDirectPath(&InferDirectPathArgs{
+		Settings: settings, Broker: broker, Gate: args.Policy,
+		Salts: &inferSidecarDirectSalts{sidecar: device}, Egress: args.Egress, RootCAs: args.ProviderRoots,
+		Settlement: args.Settlement, Reporter: args.Reporter, Clock: device.clock, Log: device.log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	paths := map[InferCatalogKind]InferRemotePath{InferCatalogKindDirect: path}
+	if args.TeePath != nil {
+		paths[InferCatalogKindTee] = args.TeePath
+	}
+	router, err := newInferRouter(&inferRouterArgs{
+		Settings: settings, Log: device.log, Clock: device.clock, RemoteCatalog: catalog,
+		RemotePaths: &inferRemotePaths{paths: paths},
+		Checker:     newInferSourceChecker(settings, sources, nil),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &EnrolledDirectInferTest{
+		Router: router, Broker: client, Disclosures: registry, Acks: acks,
+		device: device, attest: &ComputeAttest{store: args.PolicyStore, gate: args.Policy},
+	}, nil
+}
+
+// Installs this fixture's router and verified policy on its test-owned device
+// before opening the daemon and Harness surfaces.
+func (self *EnrolledDirectInferTest) InstallOnDevice() error {
+	device := self.device
+	router, ok := self.Router.(*inferRouter)
+	if !ok || device == nil || self.attest == nil {
+		return ErrComputeComponentUnavailable
+	}
+	components, ok := device.compute.Load().(*sidecarComputeComponents)
+	if !ok {
+		return ErrComputeComponentUnavailable
+	}
+	if _, err := components.component(computeAttestComponentName); err != nil {
+		return err
+	}
+	if _, err := components.component(computeInferComponentName); err != nil {
+		return err
+	}
+	entries := slices.Clone(components.entries)
+	for index, entry := range entries {
+		switch entry.registration.name {
+		case computeAttestComponentName:
+			entries[index] = &sidecarComputeEntry{registration: entry.registration, component: self.attest}
+		case computeInferComponentName:
+			entries[index] = &sidecarComputeEntry{registration: entry.registration, component: &sidecarInfer{router: router}}
+		}
+	}
+	if !device.compute.CompareAndSwap(components, &sidecarComputeComponents{entries: entries}) {
+		return ErrComputeComponentUnavailable
+	}
+	return nil
+}
+
+// Uses the enrolled device's authenticated compute protocol.
+type enrolledDirectInferTestBroker struct {
+	client  *ComputeServiceClient
+	catalog *inferRemoteCatalog
+}
+
+// Fetches a fresh catalog on the transport used for authorization.
+func (self *enrolledDirectInferTestBroker) FetchCatalog(ctx context.Context) (*protocol.InferCatalogAnswer, error) {
+	answer := &protocol.InferCatalogAnswer{}
+	if err := self.client.Get(ctx, inferRemoteCatalogPath, answer, self.client.settings.RemoteCatalogMaxByteCount); err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// Uses the current catalog version and the broker's measured clock offset.
+func (self *enrolledDirectInferTestBroker) Authorize(ctx context.Context, ask func(uint64, time.Time) *protocol.InferAuthorizeRequest) (*protocol.InferAuthorizeAnswer, error) {
+	return inferDirectAuthorizeWithCatalog(ctx, self.client, self.catalog, self.client.settings, ask)
+}

@@ -106,6 +106,8 @@ type EvsError struct {
 	Recorded bool
 	// A 429's, or a 503's where it applies; Retry-After's when the body names none.
 	RetryAfter time.Duration
+	// Even an unparsed Retry-After is not the local holder's no-header refusal.
+	retryAfterHeaderPresent bool
 	// A 503 {outcome: unknown}: the attempt may yet have committed, which a retry of the same push id resolves. So is
 	// a 502 or 504 whose body is not an evs refusal, which is the lb's answer and none from evs (QD-758): the push
 	// sender and the uploads send that attempt's bytes again, as when nothing answered.
@@ -139,6 +141,23 @@ func (self *EvsError) RefusesNothing() bool {
 		return false
 	}
 	return self.Status == http.StatusTooManyRequests || self.Status == http.StatusServiceUnavailable
+}
+
+// An upload's typed local holder refusal has no timed retry window. The
+// request still mutated nothing. Keep that distinct from RefusesNothing,
+// which other callers use to decide more than whether to schedule a retry.
+func (self *EvsError) noWindowLocalCapacity() bool {
+	if self.Status != http.StatusTooManyRequests || self.Code != protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED ||
+		self.OutcomeUnknown || self.Recorded || self.RetryAfter != 0 || self.retryAfterHeaderPresent ||
+		self.Quota.GetRetryAfterMs() != 0 || self.Quota.GetUpgrade() {
+		return false
+	}
+	switch self.Quota.GetLimitKey() {
+	case "store_cap", "store_disk":
+		return true
+	default:
+		return false
+	}
 }
 
 // The *EvsError err holds, and false for any other error.
@@ -176,6 +195,10 @@ type evsCall struct {
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
 }
+
+// A file write is reading its plan before it sends a push. Each planning
+// request can use the push retry count when the service is unavailable.
+type evsWritePlanningKey struct{}
 
 // A segment PUT's raw bytes, or a push part's or a path-map part's request, as a call streams them (owner decisions 814
 // and 815): their exact count, which the request's Content-Length states, and how to open a reader of the same bytes
@@ -373,13 +396,8 @@ func (self *evsHttp) callMessage(ctx context.Context, call *evsCall, reply proto
 // The first 401 of a call takes a new token (sendWithNewToken); a second is ErrEvsUnauthorized. The caller closes the
 // body.
 func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, error) {
-	attempts := 1
-	if call.retry {
-		attempts += self.settings.ReadRetryCount
-	}
 	tokenRenewed := false
-	var lastErr error
-	for attempt := 0; attempt < attempts; attempt += 1 {
+	for attempt := 0; ; attempt += 1 {
 		response, err := self.sendOnce(ctx, call)
 		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed {
 			tokenRenewed = true
@@ -388,9 +406,16 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 		if err == nil {
 			return response, nil
 		}
-		lastErr = err
 		evsError, ok := EvsErrorOf(err)
-		if !ok || !call.retry || !evsError.RefusesNothing() || attempt+1 == attempts {
+		if !ok || !call.retry || !evsError.RefusesNothing() {
+			return nil, err
+		}
+		retryCount := self.settings.ReadRetryCount
+		if evsError.Status == http.StatusServiceUnavailable && evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE && !evsError.Recorded &&
+			ctx.Value(evsWritePlanningKey{}) != nil {
+			retryCount = max(retryCount, self.settings.PushRetryCount)
+		}
+		if retryCount <= attempt {
 			return nil, err
 		}
 		wait := evsError.RetryAfter
@@ -406,7 +431,6 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 		case <-self.clock.After(wait):
 		}
 	}
-	return nil, lastErr
 }
 
 // 401 UNAUTHENTICATED's answer (§11.20): the refused token goes and call goes once more, under a token minted for it.
@@ -548,6 +572,7 @@ func evsErrorOfAnswer(response *http.Response, body []byte) *EvsError {
 		}
 	}
 	evsError := &EvsError{Status: response.StatusCode}
+	_, evsError.retryAfterHeaderPresent = response.Header["Retry-After"]
 	if parsed {
 		if status, ok := EvsRefusalStatus(reply.GetCode()); ok && status == response.StatusCode {
 			evsError.Code = reply.GetCode()

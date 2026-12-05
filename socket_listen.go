@@ -1256,7 +1256,7 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 // §9.9's Listen (§9.5): a registration on address in this sidecar's network, live once the service's first verdict
 // takes it. On tls/ and smtp/ it calls §5.4's Authorize first (I-8), which may answer *ApprovalPendingError. §13.9's
 // system publish, tls/443/mta-sts, is refused: it is ListenSystemPublish's. Other errors are *net.OpError with Net
-// "ur", which never repeat the address (I-13).
+// "ur", which never repeat the address (I-13). A locally verified removal denies a new registration immediately.
 func (self *Sidecar) Listen(ctx context.Context, address string, settings *SocketListenSettings) (*SocketListener, error) {
 	opError := func(err error) error {
 		return &net.OpError{Op: "listen", Net: "ur", Err: err}
@@ -1269,6 +1269,9 @@ func (self *Sidecar) Listen(ctx context.Context, address string, settings *Socke
 	if err != nil {
 		return nil, opError(err)
 	}
+	if self.socketListenRevoked() {
+		return nil, opError(&SocketCodeError{Err: ErrSocketDenied})
+	}
 	listener, err := component.listen(ctx, parsed, settings, false)
 	if err != nil {
 		var pending *ApprovalPendingError
@@ -1278,6 +1281,21 @@ func (self *Sidecar) Listen(ctx context.Context, address string, settings *Socke
 		return nil, opError(err)
 	}
 	return listener, nil
+}
+
+// Uses this device's signed lifecycle or its current network's verified log.
+// A registrar's HTTP authentication failure can still trigger credential renewal.
+func (self *Sidecar) socketListenRevoked() bool {
+	if self.lifecycleState() == SidecarStateRevoked {
+		return true
+	}
+	identity := self.currentIdentity()
+	authority, ok := self.authority().(*ConfigAuthority)
+	if identity == nil || !ok {
+		return false
+	}
+	state := authority.client.State()
+	return state != nil && state.NetworkId() == identity.NetworkId && state.SidecarRow(identity.SidecarId).GetRevokedAt() != 0
 }
 
 // §13.9's system publish (§9.10, §15.5; SOCK-M8-01): tls/443/mta-sts in this sidecar's network, where a mail

@@ -174,8 +174,9 @@ func TestAgentStatusWriterWritesNothingAfterItCloses(t *testing.T) {
 		clock := newClockSelectEndingClock(t, clockSelectTestStart(), true, settings.StatusRefreshInterval)
 		writeCount := &atomic.Int64{}
 		ctx, cancel := context.WithCancel(context.Background())
+		client := newClockSweepLaterAgentsClient(clock, settings)
 		writer := &AgentStatusWriter{
-			client:   newClockSweepLaterAgentsClient(clock, settings),
+			client:   func() (*AgentsClient, error) { return client, nil },
 			settings: settings,
 			clock:    clock,
 			log:      NewNoopLogger(),

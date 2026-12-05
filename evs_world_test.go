@@ -190,6 +190,7 @@ type evsTestWorld struct {
 	beforeRead     func(read *protocol.EvsReadRequest)
 	mutatePath     func(reply *protocol.EvsReadPathReply)
 	headOverride   *protocol.EvsHeadSummary
+	headOnlyExact  bool
 	logPageCount   int
 	reads          int
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
@@ -1048,7 +1049,12 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		frames := []*protocol.EvsReadFrame{{Head: self.headSummaryWithLock()}}
+		summary := self.headSummaryWithLock()
+		if self.headOnlyExact && read.GetFresh() && len(read.GetPaths()) == 0 {
+			summary = proto.Clone(summary).(*protocol.EvsHeadSummary)
+			summary.SupportsExactHead = true
+		}
+		frames := []*protocol.EvsReadFrame{{Head: summary}}
 		head := uint64(len(self.commits))
 		first := read.GetPinVersion() + 1
 		if self.window < int(head)-int(read.GetPinVersion()) {

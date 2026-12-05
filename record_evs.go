@@ -64,8 +64,9 @@
 //	bodies    a body file at s/<n> is listed by its path, never read during a sync (CTXH-M11-02): ReadBody fetches one,
 //	          walking and verifying the stream as a read does and rebuilding only that file from its version's payload,
 //	          into the blob it hands on
-//	hints     Subscribe leases the whole repo (EvsRepo.Subscribe) and listens to the client's verified changes, and this
-//	          binding's own commits call the callbacks too, each with no lock held
+//	hints     Subscribe leases the whole repo (EvsRepo.Subscribe) and listens to the client's verified changes. A new
+//	          vault waits for its GKM view and reader key. This binding's own commits call the callbacks too, each with
+//	          no lock held
 //
 // Every refusal of evs comes back as *RecordStreamRefusal with evs's code and whether evs recorded it; rows refused
 // before sending, a pin behind, an unreachable evs or a gkm failure come back as they are. On desktop and mobile
@@ -1579,8 +1580,8 @@ func (self *RecordEvsStreams) ReadErasures(ctx context.Context, repoId Id, after
 	return read, nil
 }
 
-// Calls callback, with no lock held, each time a ref of repoId moves: see the file header's hints row. The first
-// subscriber of a repo leases it, in the background, and the last one's unsubscribe ends the lease and listener.
+// Hints without a lock held when a ref moves and when its first subscription
+// is ready. The last unsubscribe ends the repo's lease and listener.
 func (self *RecordEvsStreams) Subscribe(repoId Id, callback func(repoId Id)) func() {
 	subscriberId, first := func() (uint64, bool) {
 		self.stateLock.Lock()
@@ -1603,20 +1604,28 @@ func (self *RecordEvsStreams) Subscribe(repoId Id, callback func(repoId Id)) fun
 		var subscription *EvsSubscription
 		var subscriptionLock sync.Mutex
 		go func() {
-			leased, err := self.client.Repo(repoId).Subscribe(ctx, &EvsSubscribeArgs{})
+			leased, err := self.leaseRepo(ctx, repoId)
 			if err != nil {
-				if self.client.log.V(1).Enabled() {
+				if ctx.Err() == nil && self.client.log.V(1).Enabled() {
 					self.client.log.Infof("[record]the lease of repo %s did not land: %v", repoId, err)
 				}
 				return
 			}
-			subscriptionLock.Lock()
-			defer subscriptionLock.Unlock()
-			if ctx.Err() != nil {
-				leased.Close()
-				return
+			kept := func() bool {
+				subscriptionLock.Lock()
+				defer subscriptionLock.Unlock()
+				if ctx.Err() != nil {
+					leased.Close()
+					return false
+				}
+				subscription = leased
+				return true
+			}()
+			if kept && ctx.Err() == nil {
+				// The key can arrive after the initial read and before lease
+				// preparation. EVS starts from the pins already held.
+				self.notify(repoId)
 			}
-			subscription = leased
 		}()
 		func() {
 			self.stateLock.Lock()
@@ -1651,4 +1660,29 @@ func (self *RecordEvsStreams) Subscribe(repoId Id, callback func(repoId Id)) fun
 			end()
 		}
 	}
+}
+
+// A Record subscriber can see a verified vault before GKM has the same state or
+// the first reader key, before EVS can maintain the subscription.
+func (self *RecordEvsStreams) leaseRepo(ctx context.Context, repoId Id) (*EvsSubscription, error) {
+	repo := self.client.Repo(repoId)
+	settings := self.client.settings
+	maxWait := settings.SubscribeRetryMaxWait
+	wait := min(settings.SubscribeRetryMinWait, maxWait)
+	for ctx.Err() == nil {
+		lease, err := repo.Subscribe(ctx, &EvsSubscribeArgs{})
+		if !errors.Is(err, ErrGkmNoRepo) && !errors.Is(err, ErrGkmUnavailable) {
+			return lease, err
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.client.clock.After(wait):
+		}
+		wait += min(wait, maxWait-wait)
+	}
+	return nil, ctx.Err()
 }

@@ -678,7 +678,7 @@ func TestConformanceComputeRowsParseSection18(t *testing.T) {
 	}
 }
 
-// The real §22.9 parses into its eleven rows, Postfix's own parentheses inside MTAs' list.
+// The parser reads every §22.9 row and preserves Postfix's parentheses inside the MTA peer list.
 func TestConformanceDesignRowsParseSection229(t *testing.T) {
 	repository, err := thisCheckout()
 	if err != nil {
@@ -699,7 +699,7 @@ func TestConformanceDesignRowsParseSection229(t *testing.T) {
 			t.Errorf("MTAs' peers read as %q", row.peers)
 		}
 	}
-	want := []string{"git", "git-lfs", "Restore", "File clusters", "MTAs", "ZK preamble", "ACME", "DNS", "Browsers", "Memory, size", "Index determinism"}
+	want := []string{"git", "git-lfs", "Restore", "File clusters", "Local backend", "Clouds", "OS backups", "MTAs", "ZK preamble", "ACME", "DNS", "Browsers", "Memory, size", "Index determinism"}
 	if !slices.Equal(names, want) {
 		t.Errorf("§22.9's rows read as %v, want %v", names, want)
 	}

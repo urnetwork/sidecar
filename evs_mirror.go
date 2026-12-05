@@ -142,6 +142,7 @@ func NewEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*E
 	if err != nil {
 		return nil, err
 	}
+	store.protectContents()
 	return &EvsMirror{client: client, repoId: repoId, store: store, settings: settings}, nil
 }
 

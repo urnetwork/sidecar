@@ -65,6 +65,11 @@ type searchIndexHolding struct {
 	allShards []*searchHeldShard
 }
 
+// Whether the held files can be searched using this build's format and normalizer.
+func (self *searchIndexHolding) formatSupported(tables indexTables) bool {
+	return !self.newerFormat && self.normalizer <= indexNormalizerId && tables.isNormalizerOne()
+}
+
 // One bucket a device holds.
 type searchHeldBucket struct {
 	window indexBucketWindow
@@ -147,7 +152,7 @@ func searchPlanRef(args *searchPlanArgs, holding *searchIndexHolding) *searchRef
 	case holding.off:
 		refPlan.status = searchRefOff
 		return refPlan
-	case holding.newerFormat || indexNormalizerId < holding.normalizer || !args.tables.isNormalizerOne():
+	case !holding.formatSupported(args.tables):
 		refPlan.status = searchRefUpdate
 		return refPlan
 	}

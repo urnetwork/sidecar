@@ -353,6 +353,11 @@ func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*Ag
 	if err != nil {
 		return nil, err
 	}
+	return self.cardsAt(ctx, place, includeRetired)
+}
+
+// The verified cards in the member's repo selected by place.
+func (self *AgentsClient) cardsAt(ctx context.Context, place *agentsPlace, includeRetired bool) ([]*AgentCardView, error) {
 	names, err := self.cardNames(ctx, place)
 	if err != nil {
 		return nil, err

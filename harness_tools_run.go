@@ -9,7 +9,8 @@
 // Each call runs through harnessRunToolCall (harness_tool.go): its profile, its tier and an O call's before-hook, and
 // an untrusted result's taint before it returns. A built-in tool's keep: false details are held in memory only: the
 // event carries them, the journal never does (§24.9). A call past HarnessSettings.ToolCallSlowAfter calls the turn
-// hooks' ToolCallSlow. On a phone no call starts while the app is in the background: the batch pauses at the call
+// hooks' ToolCallSlow. The native status hook also tracks when each call waits on an approval, so a slow timer does
+// not turn Waiting back into Working. On a phone no call starts while the app is in the background: the batch pauses at the call
 // boundary, and Resume runs what is left.
 
 package sidecar
@@ -51,6 +52,33 @@ func (self *harnessCallResult) payload() *HarnessToolResultPayload {
 	return &HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(self.text)}, Details: self.details}
 }
 
+// Changes in a native call's execution, keyed by the actual call object rather than a model-supplied ID.
+type harnessToolActivity uint8
+
+const (
+	harnessToolStarted harnessToolActivity = iota
+	harnessToolWaiting
+	harnessToolResumed
+	harnessToolSlow
+	harnessToolFinished
+)
+
+// A private turn-hook extension that distinguishes a tool doing work from an active approval wait.
+type harnessToolActivityHook interface {
+	toolActivity(agent HarnessAgent, call *HarnessCall, activity harnessToolActivity)
+}
+
+// Sends the native lifetime to the status hook while preserving the existing slow callback for other hooks.
+func (self *harnessAgent) toolActivity(call *HarnessCall, activity harnessToolActivity) {
+	self.hooks(func(hook HarnessTurnHook) {
+		if nativeHook, ok := hook.(harnessToolActivityHook); ok {
+			nativeHook.toolActivity(self, call, activity)
+		} else if activity == harnessToolSlow {
+			hook.ToolCallSlow(self, call.ToolCallId(), call.ToolName())
+		}
+	})
+}
+
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
 func (self *harnessAgent) runCall(ctx context.Context, toolCall *HarnessPiToolCall) *harnessCallResult {
 	result := &harnessCallResult{toolCall: toolCall, keep: true}
@@ -78,8 +106,17 @@ func (self *harnessAgent) runCall(ctx context.Context, toolCall *HarnessPiToolCa
 		},
 		Workspace: self.workspace,
 	})
+	call.approvalWait = func(waiting bool) {
+		if waiting {
+			self.toolActivity(call, harnessToolWaiting)
+		} else {
+			self.toolActivity(call, harnessToolResumed)
+		}
+	}
+	self.toolActivity(call, harnessToolStarted)
+	defer self.toolActivity(call, harnessToolFinished)
 	stopSlow := self.harness.clock.AfterFunc(self.harness.settings.ToolCallSlowAfter, func() {
-		self.hooks(func(hook HarnessTurnHook) { hook.ToolCallSlow(self, toolCall.Id, toolCall.Name) })
+		self.toolActivity(call, harnessToolSlow)
 	})
 	started := self.harness.clock.Now()
 	update := func(partial *HarnessToolUpdate) {
@@ -205,6 +242,9 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 	timestampMs := self.harness.clock.Now().UnixMilli()
 	journaled := result.message(timestampMs, true)
 	tool := &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
+	if tool.BuiltIn && tool.Name == WebSearchToolName {
+		tool.billingAgentId = self.run.billingAgentId
+	}
 	if _, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool); err != nil {
 		return nil, err
 	}

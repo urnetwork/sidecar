@@ -1449,6 +1449,7 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 	if err != nil {
 		return "", err
 	}
+	registration.billingAgentId = &got.AgentId
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

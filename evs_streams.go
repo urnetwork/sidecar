@@ -50,7 +50,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 
 	"google.golang.org/protobuf/proto"
 
@@ -553,24 +552,16 @@ type EvsRefsListing struct {
 
 // Lists the repo's refs, or those moved past args.MovedAfter: see the file header's moved row.
 func (self *EvsRepo) ListRefs(ctx context.Context, args *EvsListRefsArgs) (*EvsRefsListing, error) {
-	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/refs"
-	if args != nil && args.MovedAfter != nil {
-		path += "?moved_after=" + strconv.FormatUint(*args.MovedAfter, 10)
+	var movedAfter *uint64
+	if args != nil {
+		movedAfter = args.MovedAfter
 	}
-	reply := &protocol.EvsRefsReply{}
-	err := self.client.http.callMessage(ctx, &evsCall{
-		route:  "GET /evs/v1/repos/{repo_id}/refs",
-		method: http.MethodGet,
-		path:   path,
-		repoId: self.repoId,
-		role:   evsScopeRead,
-		retry:  true,
-	}, reply)
+	reply, err := self.listRefHeads(ctx, movedAfter)
 	if err != nil {
 		return nil, err
 	}
 	listing := &EvsRefsListing{Format: reply.GetFormat(), PushSequence: reply.GetPushSequence(), All: reply.GetAll(), Refs: reply.GetRefs()}
-	if args == nil || args.MovedAfter == nil {
+	if movedAfter == nil {
 		listing.All = true
 	}
 	return listing, nil

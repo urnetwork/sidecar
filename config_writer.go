@@ -919,7 +919,8 @@ func (self *ConfigWriter) PendingHead() (uint64, time.Time) {
 
 // POST /network/config/projection (§7.9's base row): a config writer's base with its rows, base 1's genesis and the
 // pushes that walk to its head. Answers the entry's (n, A_n): a new entry, or for a retry of a base api holds, that
-// entry. 409 is ErrConfigTipMoved, 403 an ErrConfigRefused; each is a *SidecarApiError too.
+// entry. An ordinary 409 is ErrConfigTipMoved and a 403 is ErrConfigRefused. A moved Store's 409
+// remains a *SidecarApiError, so the writer does not retry it as a moved tip.
 func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
 	route := "POST /network/config/projection"
 	if base == nil || len(base.SignedHeader) == 0 || len(base.Rows) == 0 {
@@ -943,7 +944,9 @@ func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBa
 		if errors.As(err, &apiError) {
 			switch apiError.Status {
 			case http.StatusConflict:
-				return nil, fmt.Errorf("%w: %w", ErrConfigTipMoved, err)
+				if !apiError.localStoreMoved() {
+					return nil, fmt.Errorf("%w: %w", ErrConfigTipMoved, err)
+				}
 			case http.StatusForbidden:
 				return nil, fmt.Errorf("%w: %w", ErrConfigRefused, err)
 			}

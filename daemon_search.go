@@ -230,7 +230,11 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 						call.Notify(DaemonMethodSearchProgress, progress)
 					}
 				}
-				return tools.Search(ctx, env, &params.SearchToolArgs)
+				result, err := tools.Search(ctx, env, &params.SearchToolArgs)
+				if err == nil && call.Hello != nil && call.Hello.Mode == DaemonModeControl {
+					daemonSearchFilePaths(result.Hits)
+				}
+				return result, err
 			},
 		},
 		{
@@ -281,6 +285,10 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 							repo.Network = network.NetworkId.String()
 							out.Repos = append(out.Repos, repo)
 						}
+						for _, exclusion := range status.Excluded {
+							exclusion.Network = network.NetworkId.String()
+							out.Excluded = append(out.Excluded, exclusion)
+						}
 					}
 					return out, nil
 				}
@@ -291,5 +299,23 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				return tools.Status(&params.SearchStatusToolArgs)
 			},
 		},
+	}
+}
+
+// The desktop SDK presents a file hit's path from its display fields. Use only
+// the path the search tool already released in a plain evs_read action.
+func daemonSearchFilePaths(hits []*SearchToolHit) {
+	for _, hit := range hits {
+		if hit == nil || hit.Stub || hit.Doc.Type != "file" || hit.Open == nil || hit.Open.Tool != "evs_read" {
+			continue
+		}
+		path, ok := hit.Open.Arguments["path"].(string)
+		if !ok || path == "" || hit.Fields["path"] != "" {
+			continue
+		}
+		if hit.Fields == nil {
+			hit.Fields = map[string]string{}
+		}
+		hit.Fields["path"] = path
 	}
 }

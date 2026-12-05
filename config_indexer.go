@@ -8,8 +8,11 @@
 //	SponsorSet  an admin's device names the member that sponsors a tagged sidecar; until one does, a removed
 //	              member's agents resolve to autogroup:admin (Sponsor)
 //
+// Store is the Owner's network-scope designation of the Community store indexer (D-TEAM-35). On hosted plans the
+// services still stand, but the Store bit is not used to select EVS.
+//
 // A designation grants no key, grant or read: it names who runs a service within what it already reads. api sees its
-// signer, subject, scope and retire; services is sealed to the config's current generation (IndexerServices,
+// signer, subject, scope, retire and store; services is sealed to the config's current generation (IndexerServices,
 // plan-TEAM-sealed-field-format), and readers ignore a value they do not know. Rows carry each designation that holds
 // (question team-m2-07-indexer-rows), so it survives a fold at every reader, with its IndexerSet header's nonce, which
 // the services are sealed under (owner decision 634): every reader, a new device started at a base and a gate
@@ -80,6 +83,20 @@ func configCheckIndexerSet(state *ConfigState, statement *configStatement) error
 	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
 		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
 	}
+	if designation.GetStore() {
+		if designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK || designation.GetRetire() {
+			return fmt.Errorf("%w: store takes a network designation, not a retirement", ErrConfigRule)
+		}
+		if configRowEnclave(subject) {
+			return fmt.Errorf("%w: an agents' enclave cannot hold the store", ErrConfigRule)
+		}
+		if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, _ Id, role bridge.MemberRole) bool {
+			return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !configRowStorePaired(state.sidecars[signerId])
+		}); !ok {
+			return fmt.Errorf("%w: a store designation needs an Owner's device", ErrConfigAuthority)
+		}
+		return nil
+	}
 	if designation.GetRetire() && statement.signers[0].SidecarId == subjectId {
 		return nil
 	}
@@ -127,6 +144,7 @@ func configApplyIndexerSet(next *configStateBuilder, statement *configStatement)
 		SealedServices: bytes.Clone(designation.GetSealedServices()),
 		// the services are sealed under the designation's own header, whose nonce the replay row held to 16 bytes
 		Nonce: bytes.Clone(designation.GetHeader().GetNonce()),
+		Store: designation.GetStore(),
 	})
 	return nil
 }
@@ -135,6 +153,8 @@ func configApplyIndexerSet(next *configStateBuilder, statement *configStatement)
 type ConfigIndexer struct {
 	SidecarId Id
 	Scope     protocol.IndexerScope
+	// The signed Store bit, not a plan or evidence that a migration has handed off the disk.
+	Store bool
 	// Who signed it, and its entry.
 	Signer Id
 	At     uint64
@@ -201,6 +221,7 @@ func (self *ConfigState) Indexers() []ConfigIndexer {
 		indexer := ConfigIndexer{
 			SidecarId:      key.sidecarId,
 			Scope:          key.scope,
+			Store:          row.GetStore(),
 			At:             row.GetAt(),
 			SealedServices: bytes.Clone(row.GetSealedServices()),
 			NetworkId:      self.networkId,
@@ -212,6 +233,30 @@ func (self *ConfigState) Indexers() []ConfigIndexer {
 		indexers = append(indexers, indexer)
 	}
 	return indexers
+}
+
+// The first standing Store row in this state, not proof of its authority. Only CommunityEvsStoreTarget exposes
+// the checked designation for use by a prospective native EVS client.
+func (self *ConfigState) communityStoreIndexerAt(timeMs int64) (ConfigIndexer, bool) {
+	var first ConfigIndexer
+	for _, indexer := range self.Indexers() {
+		if !indexer.Store || indexer.Scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK || indexer.At == 0 {
+			continue
+		}
+		row, standing := self.standingSidecar(indexer.SidecarId, timeMs)
+		if !standing || row.GetEphemeral() || configRowReadOnly(row) || configRowEnclave(row) {
+			continue
+		}
+		if first.At == 0 || indexer.At < first.At {
+			first = indexer
+		}
+	}
+	return first, first.At != 0
+}
+
+// A paired admission allows reach, never configuration or EVS authority (D-EVS-73, D-EVS-74).
+func configRowStorePaired(row *bridge.SidecarRow) bool {
+	return row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0
 }
 
 // The designations naming the device that hold and serve, as CORE's SidecarIndexerAuthority answers them.
@@ -471,20 +516,25 @@ func (self *Sidecar) DesignateIndexer(ctx context.Context, scope protocol.Indexe
 	if err != nil {
 		return err
 	}
-	err = act.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{SidecarId: identity.SidecarId.Bytes(), Scope: scope},
+	if err := act.addIndexerDesignation(&protocol.IndexerSet{SidecarId: identity.SidecarId.Bytes(), Scope: scope}, services, repoKey); err != nil {
+		return err
+	}
+	_, err = act.Run(ctx, check)
+	return err
+}
+
+// A signing primitive shared with Store designation. This only seals the services and adds the act. It does not
+// activate a storage service, apply a migration or expose a Store switch in the ordinary indexer command.
+func (self *sidecarAct) addIndexerDesignation(designation *protocol.IndexerSet, services []protocol.IndexerService, repoKey *EvsRepoKey) error {
+	return self.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, designation,
 		func(header *bridge.StatementHeader, statement proto.Message) error {
-			sealed, err := SealConfigBody(repoKey, NewConfigSealContext(bridge.SignedType_SIGNED_INDEXER_SET, header), &protocol.IndexerServices{Services: services}, nil)
+			sealed, err := SealConfigBody(repoKey, NewConfigSealContext(bridge.SignedType_SIGNED_INDEXER_SET, header), &protocol.IndexerServices{Services: services}, self.random)
 			if err != nil {
 				return err
 			}
 			statement.(*protocol.IndexerSet).SealedServices = sealed
 			return nil
 		})
-	if err != nil {
-		return err
-	}
-	_, err = act.Run(ctx, check)
-	return err
 }
 
 // Retires this device's designation at scope (`ur indexer rm`), as the person confirmed it; the subject itself may sign

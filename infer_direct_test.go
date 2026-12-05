@@ -409,6 +409,7 @@ type testDirectPathOptions struct {
 	model    func(model *computetest.FakeInferenceModel)
 	policy   func(policy *sidecar.ComputePolicy)
 	meter    sidecar.InferUploadMeter
+	egress   func(provider *computetest.FakeInferenceProvider) sidecar.ServiceEgressDialer
 }
 
 func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testDirectPathWorld {
@@ -471,12 +472,16 @@ func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testD
 		policy:     policy,
 		runId:      sidecar.NewId(),
 	}
+	egress := sidecar.ServiceEgressDialer(world.egress)
+	if options.egress != nil {
+		egress = options.egress(provider)
+	}
 	path, err := sidecar.NewInferDirectPath(&sidecar.InferDirectPathArgs{
 		Settings:   settings,
 		Broker:     world.broker,
 		Gate:       world.gate,
 		Salts:      testDirectSalts{},
-		Egress:     world.egress,
+		Egress:     egress,
 		Meter:      options.meter,
 		Settlement: world.settlement,
 		Reporter:   world.reporter,

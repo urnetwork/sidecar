@@ -226,6 +226,8 @@ type deviceSealFile struct {
 	Version uint64
 	// The sidecar that signed the push that wrote that version, as the verified head names it.
 	SignerSidecarId Id
+	// The verified head that served the record, to which the keeper binds its signed write.
+	head evsSecretWriteHead
 }
 
 // What the keeper reads and writes of the member's repos in evs. A test fakes it. Safe for concurrent use.
@@ -236,8 +238,9 @@ type deviceSealStore interface {
 	readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error)
 	// The file names of a directory, sorted; none where it does not stand.
 	listFiles(ctx context.Context, repoId Id, directory string) ([]string, error)
-	// One push of writes, each held to its IfVersion: errDeviceSealConflict where another write landed between.
-	write(ctx context.Context, repoId Id, writes []*deviceSealWrite) error
+	// One push of writes, each held to its IfVersion. The keeper also passes the record's verified head.
+	// errDeviceSealConflict where another write landed between.
+	write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error
 }
 
 // What one repo's sync did.
@@ -804,7 +807,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		return result, recipientsErr
 	}
 	testHookBarrier("oauth_seal.write.before", repoId.String())
-	err = self.store.write(ctx, repoId, writes)
+	err = self.store.write(ctx, repoId, writes, &file.head)
 	testHookBarrier("oauth_seal.write.after", repoId.String())
 	if err != nil {
 		return result, err
@@ -930,6 +933,10 @@ func (self *deviceSealSidecarStore) readFile(ctx context.Context, repoId Id, pat
 	if err != nil {
 		return nil, err
 	}
+	return readDeviceSealFile(ctx, client, repoId, path, maxByteCount)
+}
+
+func readDeviceSealFile(ctx context.Context, client *EvsClient, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	out := &deviceSealBoundedBuffer{maxByteCount: maxByteCount}
 	info, err := client.Repo(repoId).ReadHead(ctx, &EvsReadArgs{Path: path}, out)
 	switch {
@@ -940,7 +947,10 @@ func (self *deviceSealSidecarStore) readFile(ctx context.Context, repoId Id, pat
 	case err != nil:
 		return nil, err
 	}
-	return &deviceSealFile{Content: out.buffer.Bytes(), Version: info.Version, SignerSidecarId: info.SignerSidecarId}, nil
+	return &deviceSealFile{
+		Content: out.buffer.Bytes(), Version: info.Version, SignerSidecarId: info.SignerSidecarId,
+		head: evsSecretWriteHead{version: info.HeadVersion, chain: info.headChain},
+	}, nil
 }
 
 // See deviceSealStore.
@@ -966,13 +976,18 @@ func (self *deviceSealSidecarStore) listFiles(ctx context.Context, repoId Id, di
 	return names, nil
 }
 
-// See deviceSealStore: one WritePaths push, every path held to its version, an ask versionless where the network's
-// format 2 admits it and a record keeping its standing version's setting.
-func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes []*deviceSealWrite) error {
+// See deviceSealStore.
+func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
 	client, err := self.evs()
 	if err != nil {
 		return err
 	}
+	return writeDeviceSealPaths(ctx, client, repoId, writes, head)
+}
+
+// Sends the keeper's exact-head update or the calendar store's path-version update. An ask is versionless where
+// admitted, and a keeper rewrite keeps the standing record's versioning setting.
+func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
 	pathWrites := []*EvsPathWrite{}
 	for _, write := range writes {
 		version := write.IfVersion
@@ -987,9 +1002,15 @@ func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes
 		}
 		pathWrites = append(pathWrites, pathWrite)
 	}
-	_, err = client.Repo(repoId).WritePaths(ctx, &EvsWritePathsArgs{Writes: pathWrites})
+	repo := client.Repo(repoId)
+	var err error
+	if head == nil {
+		_, err = repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: pathWrites})
+	} else {
+		_, err = repo.writeSealPathsAtHead(ctx, pathWrites, *head)
+	}
 	var conflict *EvsPathConflictError
-	if errors.As(err, &conflict) || errors.Is(err, ErrEvsVersionlessConflict) || errors.Is(err, ErrEvsPathMoved) {
+	if errors.Is(err, errEvsSecretHeadMoved) || errors.As(err, &conflict) || errors.Is(err, ErrEvsVersionlessConflict) || errors.Is(err, ErrEvsPathMoved) {
 		return fmt.Errorf("%w: %w", errDeviceSealConflict, err)
 	}
 	return err

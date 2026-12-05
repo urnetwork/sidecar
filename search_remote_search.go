@@ -153,6 +153,20 @@ func (self *SearchRemoteClient) newSearch(ctx context.Context, request *SearchRe
 	if self.wire.QueryMaxByteCount < len(request.Text) {
 		return nil, nil
 	}
+	var sinceMs, untilMs int64
+	if !request.Since.IsZero() {
+		sinceMs = request.Since.UnixMilli()
+		if request.Since.Nanosecond()%int(time.Millisecond) != 0 {
+			sinceMs++
+		}
+	}
+	if !request.Until.IsZero() {
+		untilMs = request.Until.UnixMilli()
+	}
+	// The wire uses millisecond zero for an omitted bound.
+	if !request.Since.IsZero() && sinceMs == 0 || !request.Until.IsZero() && untilMs == 0 {
+		return nil, nil
+	}
 	filters, ok := searchRemoteFiltersOf(request.Filters, self.wire)
 	if !ok {
 		return nil, nil
@@ -187,13 +201,7 @@ func (self *SearchRemoteClient) newSearch(ctx context.Context, request *SearchRe
 	search := &searchRemoteSearch{
 		client: self, request: request, ctx: searchCtx, cancel: cancel, selfId: selfId, scope: scope, query: request.Text,
 		filters: filters, repos: map[Id]*searchRemoteRepo{}, events: make(chan *searchRemoteLegEvent, 2*len(scope)+8),
-		seenAgain: map[Id]int{}, parsed: parsed,
-	}
-	if !request.Since.IsZero() {
-		search.sinceMs = request.Since.UnixMilli()
-	}
-	if !request.Until.IsZero() {
-		search.untilMs = request.Until.UnixMilli()
+		seenAgain: map[Id]int{}, parsed: parsed, sinceMs: sinceMs, untilMs: untilMs,
 	}
 	for _, repoId := range scope {
 		search.repos[repoId] = &searchRemoteRepo{repoId: repoId, state: searchRemoteRepoTodo, asking: map[*searchRemoteLeg]bool{}, tried: map[Id]bool{}}

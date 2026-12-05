@@ -29,6 +29,20 @@ import (
 // A part's media type: its bytes are the UTF-8 text the string held.
 const sessionPartMediaType = "text/plain; charset=utf-8"
 
+// An item that still exceeds its format cap after replacing its largest strings with part references.
+type sessionItemCapError struct {
+	byteCount int
+	partCount int
+}
+
+func (self *sessionItemCapError) Error() string {
+	return fmt.Sprintf("%s: an item of %d bytes past its cap in %d parts", ErrSessionNodeRefused, self.byteCount, self.partCount)
+}
+
+func (self *sessionItemCapError) Unwrap() error {
+	return ErrSessionNodeRefused
+}
+
 // One part cut from an item: the node's SessionPart, and its bytes where they are kept whole, nil where omitted: a
 // view of the item's string, never a copy (owner decision 815).
 type sessionPartCut struct {
@@ -52,10 +66,15 @@ func sessionStringSha256(s string) [sha256.Size]byte {
 type sessionItemString struct {
 	pointer string
 	value   string
+	// For an opted-in work argument object, value is its canonical JSON text.
+	workBlock map[string]any
 }
 
 // Every string of value with its pointer, objects' members in key order, so a cut is the same every time.
-func sessionItemStrings(value any, pointer string, strings *[]*sessionItemString) {
+func sessionItemStrings(value any, pointer string, strings *[]*sessionItemString, wholeArgumentPointers map[string]bool) {
+	if wholeArgumentPointers[pointer] {
+		return
+	}
 	switch typed := value.(type) {
 	case string:
 		*strings = append(*strings, &sessionItemString{pointer: pointer, value: typed})
@@ -66,11 +85,11 @@ func sessionItemStrings(value any, pointer string, strings *[]*sessionItemString
 		}
 		slices.Sort(keys)
 		for _, key := range keys {
-			sessionItemStrings(typed[key], pointer+"/"+SessionPointerEscape(key), strings)
+			sessionItemStrings(typed[key], pointer+"/"+SessionPointerEscape(key), strings, wholeArgumentPointers)
 		}
 	case []any:
 		for index, element := range typed {
-			sessionItemStrings(element, fmt.Sprintf("%s/%d", pointer, index), strings)
+			sessionItemStrings(element, fmt.Sprintf("%s/%d", pointer, index), strings, wholeArgumentPointers)
 		}
 	}
 }
@@ -80,6 +99,10 @@ func sessionItemStrings(value any, pointer string, strings *[]*sessionItemString
 // budget's word; a part past SessionPartWholeByteCount never is. An item that does not fit within SessionPartCount
 // parts is refused.
 func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(size uint64) bool) ([]byte, []*sessionPartCut, error) {
+	return sessionCutPartsWithWorkArguments(value, settings, keepWhole, false)
+}
+
+func sessionCutPartsWithWorkArguments(value any, settings *RecordBodySettings, keepWhole func(size uint64) bool, allowWorkArguments bool) ([]byte, []*sessionPartCut, error) {
 	item, err := sessionCanonical(value)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: an item that is no JSON: %v", ErrSessionNodeRefused, err)
@@ -88,7 +111,34 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 		return item, nil, nil
 	}
 	candidates := []*sessionItemString{}
-	sessionItemStrings(value, "", &candidates)
+	entry, isEntry := value.(map[string]any)
+	_, hasEnvelope := entry[sessionWorkArgumentEnvelopeMember]
+	var wholeArgumentPointers map[string]bool
+	if allowWorkArguments && isEntry && !hasEnvelope && entry["type"] == "message" {
+		blocks := sessionWorkArgumentBlocks(entry)
+		if slices.ContainsFunc(blocks, func(candidate sessionWorkArgumentBlock) bool {
+			_, hasEncoding := candidate.block[sessionWorkArgumentEncodingMember]
+			return hasEncoding
+		}) {
+			// The entire legacy message stays on its old path. A neighboring
+			// large call must not turn an existing unknown member into a marker.
+			blocks = nil
+		}
+		wholeArgumentPointers = map[string]bool{}
+		for _, candidate := range blocks {
+			arguments, ok := candidate.block["arguments"].(map[string]any)
+			if !ok {
+				continue
+			}
+			argumentJson, err := sessionCanonical(arguments)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: a work argument does not encode", ErrSessionNodeRefused)
+			}
+			candidates = append(candidates, &sessionItemString{pointer: candidate.pointer, value: string(argumentJson), workBlock: candidate.block})
+			wholeArgumentPointers[candidate.pointer] = true
+		}
+	}
+	sessionItemStrings(value, "", &candidates, wholeArgumentPointers)
 	// the largest first; a string no larger than its reference saves nothing
 	slices.SortStableFunc(candidates, func(a *sessionItemString, b *sessionItemString) int { return len(b.value) - len(a.value) })
 	cuts := []*sessionPartCut{}
@@ -108,20 +158,25 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 		if err := SessionPointerSet(value, candidate.pointer, ref); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
-		cut := &sessionPartCut{part: part}
-		if part.GetSize() <= settings.SessionPartWholeByteCount && keepWhole(part.GetSize()) {
-			// a view of the string, which the caller's item holds: no copy of a part is ever made
-			cut.content = strings.NewReader(candidate.value)
-		} else {
-			part.Omitted = true
+		if candidate.workBlock != nil {
+			candidate.workBlock[sessionWorkArgumentEncodingMember] = sessionWorkArgumentPartsVersion
+			entry[sessionWorkArgumentEnvelopeMember] = sessionWorkArgumentPartsVersion
+			delete(entry, "type")
 		}
-		cuts = append(cuts, cut)
+		// A view of the item string, which the caller holds. Charge the run only once the item can be written.
+		cuts = append(cuts, &sessionPartCut{part: part, content: strings.NewReader(candidate.value)})
 		if item, err = sessionCanonical(value); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
 	}
 	if settings.SessionItemByteCount < len(item) {
-		return nil, nil, fmt.Errorf("%w: an item of %d bytes past its cap in %d parts", ErrSessionNodeRefused, len(item), len(cuts))
+		return nil, nil, &sessionItemCapError{byteCount: len(item), partCount: len(cuts)}
+	}
+	for _, cut := range cuts {
+		if cut.part.GetSize() > settings.SessionPartWholeByteCount || !keepWhole(cut.part.GetSize()) {
+			cut.part.Omitted = true
+			cut.content = nil
+		}
 	}
 	return item, cuts, nil
 }

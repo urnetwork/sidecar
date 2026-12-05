@@ -361,19 +361,20 @@ func NewConfigLog(settings *ConfigLogSettings, signedGenesis []byte) (*ConfigLog
 	}
 	self.history = newConfigStateHistory(settings, networkId, self.log)
 	state := &ConfigState{
-		networkId:    networkId,
-		genesis:      genesis,
-		genesisChain: genesisChain,
-		chain:        genesisChain,
-		members:      map[Id]*bridge.MemberRow{},
-		sidecars:     map[Id]*bridge.SidecarRow{},
-		delegations:  map[string]*bridge.DelegationRow{},
-		keys:         map[string]*bridge.KeyRow{},
-		proposals:    map[[sha256.Size]byte]*configProposal{},
-		indexers:     map[configIndexerKey]*bridge.IndexerRow{},
-		chains:       [][sha256.Size]byte{genesisChain},
-		chainsFrom:   0,
-		history:      self.history,
+		networkId:          networkId,
+		genesis:            genesis,
+		genesisChain:       genesisChain,
+		authReplayVerified: true,
+		chain:              genesisChain,
+		members:            map[Id]*bridge.MemberRow{},
+		sidecars:           map[Id]*bridge.SidecarRow{},
+		delegations:        map[string]*bridge.DelegationRow{},
+		keys:               map[string]*bridge.KeyRow{},
+		proposals:          map[[sha256.Size]byte]*configProposal{},
+		indexers:           map[configIndexerKey]*bridge.IndexerRow{},
+		chains:             [][sha256.Size]byte{genesisChain},
+		chainsFrom:         0,
+		history:            self.history,
 	}
 	self.history.reset(state, nil)
 	self.state.Store(state)

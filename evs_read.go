@@ -229,18 +229,34 @@ func (self *EvsClient) preDecrypt(ctx context.Context, repoId Id, refId Id, obje
 	if hook != nil {
 		return hook(ctx, repoId, refId, objectIds)
 	}
-	state, err := self.verifier.config()
+	needs, err := self.needsReceipt(repoId)
 	if err != nil {
 		return err
 	}
-	repo := state.Repo(repoId)
-	if repo == nil {
-		return fmt.Errorf("%w: a repo the state does not hold", ErrEvsNoConfig)
-	}
-	if aclRepoKindOwnerBound(repo.GetKind()) && !slices.Contains(state.RepoWriters(repoId), self.args.Identity().SidecarId) {
+	if needs {
 		return ErrEvsReceiptGate
 	}
 	return nil
+}
+
+// An owner-bound repo needs a receipt from a live sidecar that does not write it.
+func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
+	state, err := self.verifier.config()
+	if err != nil {
+		return false, err
+	}
+	repo := state.Repo(repoId)
+	if repo == nil {
+		return false, fmt.Errorf("%w: a repo the state does not hold", ErrEvsNoConfig)
+	}
+	if !aclRepoKindOwnerBound(repo.GetKind()) {
+		return false, nil
+	}
+	identity := self.args.Identity()
+	if identity == nil {
+		return false, fmt.Errorf("%w: %w", ErrEvsReceiptGate, ErrSidecarNoIdentity)
+	}
+	return !slices.Contains(state.RepoWriters(repoId), identity.SidecarId), nil
 }
 
 // A path as its raw names, refusing an empty component, and the empty path, which only a read names (the root).
@@ -944,6 +960,7 @@ func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *
 		Time:          evsTime(verified.Entry.GetTimeMs()),
 		Kind:          protocol.EvsEntryKind(verified.Entry.GetKind()),
 		HeadVersion:   head.Version,
+		headChain:     head.Chain,
 		Versioning:    verified.Entry.GetVersioning(),
 	}
 	info.PushId, _ = IdFromBytes(push.GetPushId())

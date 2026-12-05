@@ -68,7 +68,7 @@ const budgetLeaseField = "lease"
 
 var (
 	// Takes or renews a lease field: set to the holder while it is absent or already the holder's, with its ttl.
-	// KEYS[1] the cluster's key; ARGV the field, the holder, the ttl in ms. 1 when held.
+	// KEYS[1] the cluster's key; ARGV the field, the holder, the ttl in ms. 2 taken, 1 renewed.
 	budgetLeaseTakeScript = &sidecar.RedisScript{
 		Name: "evs_budget_lease_take",
 		Source: `
@@ -76,6 +76,7 @@ local holder = redis.call('HGET', KEYS[1], ARGV[1])
 if holder and holder ~= ARGV[2] then return 0 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 redis.call('HPEXPIRE', KEYS[1], ARGV[3], 'FIELDS', 1, ARGV[1])
+if not holder then return 2 end
 return 1`,
 	}
 	// Releases a lease field only while the holder holds it. KEYS[1] the cluster's key; ARGV the field, the
@@ -91,14 +92,21 @@ return 1`,
 
 // Takes or renews the lease field of the cluster's key for holder. held is false while another holds it.
 func takeBudgetLease(ctx context.Context, redis sidecar.Redis, clusterId string, holder string, ttl time.Duration) (held bool, err error) {
+	held, _, err = acquireBudgetLease(ctx, redis, clusterId, holder, ttl)
+	return held, err
+}
+
+// A newly acquired lease must reload even when the same loop held it before a pause.
+func acquireBudgetLease(ctx context.Context, redis sidecar.Redis, clusterId string, holder string, ttl time.Duration) (held, newlyHeld bool, err error) {
 	ttlMs := max(1, ttl.Milliseconds())
 	reply, err := redis.RunScript(ctx, budgetLeaseTakeScript, []string{writeBudgetKey(clusterId)}, []string{
 		budgetLeaseField, holder, strconv.FormatInt(ttlMs, 10),
 	})
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return reply.Kind == sidecar.RedisReplyInteger && reply.Integer == 1, nil
+	return reply.Kind == sidecar.RedisReplyInteger && (reply.Integer == 1 || reply.Integer == 2),
+		reply.Kind == sidecar.RedisReplyInteger && reply.Integer == 2, nil
 }
 
 // Releases the lease field while holder holds it, so the next loop need not wait out its ttl.
@@ -251,7 +259,7 @@ type BudgetLoop struct {
 	counterReadings map[string]uint64
 	driveTotals     map[string]uint64
 	driveSnapshots  []*GovernorDriveSnapshot
-	atLimit         bool
+	atLimit         *bool
 	// P0's forgiven excess the counter carries, so a holder adds only what it saw forgiven
 	exportedExcess map[sidecar.WriteP0Kind]int64
 	samples        []*budgetLoopSample
@@ -336,11 +344,14 @@ func (self *BudgetLoop) Holding() bool {
 func (self *BudgetLoop) Step(ctx context.Context) *WriteBudgetAllowance {
 	budget := self.settings.Budget
 	now := self.clock.Now()
-	held, err := takeBudgetLease(ctx, self.redis, self.clusterId, self.holderId, self.settings.LeaseTtl)
+	held, newlyHeld, err := acquireBudgetLease(ctx, self.redis, self.clusterId, self.holderId, self.settings.LeaseTtl)
 	if err != nil || !held {
 		// a loop that loses the lease forgets its state, and the holder's saved state is what counts
 		self.governor = nil
 		return nil
+	}
+	if newlyHeld {
+		self.governor = nil
 	}
 	if self.governor == nil {
 		state, err := LoadGovernorState(ctx, self.redis, self.clusterId)
@@ -355,12 +366,14 @@ func (self *BudgetLoop) Step(ctx context.Context) *WriteBudgetAllowance {
 	if !ok {
 		return nil
 	}
+	atLimit, err := self.capacityAtLimit(ctx, reading)
+	if err != nil {
+		self.log.Infof("[evsbudget]%s: previous capacity result not read: %v\n", self.clusterId, err)
+		return nil
+	}
 	measuredByteCount, counterReadings, ok := self.measure(reading)
 	if !ok {
 		return nil
-	}
-	if reading.UsageKnown {
-		self.atLimit = budgetAtLimit(self.settings, reading)
 	}
 
 	reports, err := ReadWriteBudgetReports(ctx, self.redis, self.clusterId)
@@ -372,7 +385,7 @@ func (self *BudgetLoop) Step(ctx context.Context) *WriteBudgetAllowance {
 	}
 	self.governor.SetStandingFundedBacklog(self.batches.costByteCount())
 	allowance := self.governor.Step(now, measuredByteCount, reports)
-	allowance.AtLimit = self.atLimit
+	allowance.AtLimit = atLimit
 
 	self.counterReadings = counterReadings
 	self.snapshotDrives(now)
@@ -380,15 +393,17 @@ func (self *BudgetLoop) Step(ctx context.Context) *WriteBudgetAllowance {
 	state.CounterReadings = maps.Clone(self.counterReadings)
 	state.DriveTotals = maps.Clone(self.driveTotals)
 	state.DriveSnapshots = cloneGovernorDriveSnapshots(self.driveSnapshots)
-	// a state saved before its allowance is published, so a published allowance always has its state; a save
-	// that fails leaves the older state, whose readings match its B
-	if err := SaveGovernorState(ctx, self.redis, budget, self.clusterId, state); err != nil {
-		self.log.Infof("[evsbudget]%s: state not saved: %v\n", self.clusterId, err)
-	}
-	if err := PublishWriteBudgetAllowance(ctx, self.redis, budget, allowance); err != nil {
-		self.log.Infof("[evsbudget]%s: allowance not published: %v\n", self.clusterId, err)
+	state.AtLimit = &atLimit
+	published, err := publishWriteBudgetEpoch(ctx, self.redis, budget, self.holderId, state, allowance)
+	if err != nil || !published {
+		if err != nil {
+			self.log.Infof("[evsbudget]%s: epoch not published: %v\n", self.clusterId, err)
+		}
+		// Even an error can be a lost reply. Reload the authoritative state with the next lease.
+		self.governor = nil
 		return nil
 	}
+	self.atLimit = state.AtLimit
 	self.export(now, allowance)
 	return allowance
 }
@@ -400,7 +415,9 @@ func (self *BudgetLoop) resume(state *GovernorState) {
 	self.driveTotals = map[string]uint64{}
 	self.driveSnapshots = []*GovernorDriveSnapshot{}
 	self.exportedExcess = map[sidecar.WriteP0Kind]int64{}
+	self.atLimit = nil
 	if state != nil {
+		self.atLimit = state.AtLimit
 		self.counterReadings = maps.Clone(state.CounterReadings)
 		self.driveTotals = maps.Clone(state.DriveTotals)
 		self.driveSnapshots = cloneGovernorDriveSnapshots(state.DriveSnapshots)
@@ -466,6 +483,26 @@ func (self *BudgetLoop) measure(reading *DriveCounterReading) (measuredByteCount
 	}
 	self.driveTotals = totals
 	return measuredByteCount, counterReadings, true
+}
+
+// An unread usage sample cannot replace the last published capacity result. A legacy checkpoint
+// can still recover that result from its matching live allowance during a rolling upgrade.
+func (self *BudgetLoop) capacityAtLimit(ctx context.Context, reading *DriveCounterReading) (bool, error) {
+	if reading.UsageKnown {
+		return budgetAtLimit(self.settings, reading), nil
+	}
+	if self.atLimit != nil {
+		return *self.atLimit, nil
+	}
+	state := self.governor.state
+	if state.Seq == 0 {
+		return false, nil
+	}
+	allowance, err := readWriteBudgetAllowance(ctx, self.redis, self.clusterId)
+	if err != nil {
+		return false, err
+	}
+	return allowance != nil && allowance.Seq == state.Seq && allowance.TimeMs == state.TimeMs && allowance.AtLimit, nil
 }
 
 // §19.9's line: summed raw use at or past AtLimitRawPercent of raw capacity, or inodes at or past

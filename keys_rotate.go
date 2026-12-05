@@ -457,7 +457,7 @@ func (self *keychain) resealFile(path string) (bool, error) {
 	}
 	defer in.Close()
 	buffered := bufio.NewReader(in)
-	prefix, _ := buffered.Peek(len(storeLogMagic))
+	prefix, peekErr := buffered.Peek(max(len(storeLogMagic), len(sealMagic)))
 	if isStoreLog(prefix) {
 		// an append-only log, which moves record by record (state_log.go)
 		return self.resealLog(path)
@@ -465,6 +465,16 @@ func (self *keychain) resealFile(path string) (bool, error) {
 	if isSpoolPlainFile(prefix) {
 		// the spool's locked segments and epoch keys, which no root seals (record_spool_locked.go)
 		return false, nil
+	}
+	if isNativeGitMountFile(path) {
+		if peekErr != nil && !errors.Is(peekErr, io.EOF) {
+			return false, sealReadFault(peekErr)
+		}
+		// A partial seal or log header is a torn file, even in a Git
+		// mount. Leave it to the normal parser.
+		if len(prefix) == 0 || !strings.HasPrefix(sealMagic, string(prefix)) && !strings.HasPrefix(storeLogMagic, string(prefix)) {
+			return false, nil
+		}
 	}
 	header, err := readSealHeader(buffered)
 	if err != nil {

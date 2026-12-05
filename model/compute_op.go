@@ -41,7 +41,7 @@ var (
 // compute_op's columns, in the order computeOpScan reads them.
 const computeOpColumns = `op_key, network_id, shard, state, kind, subject_ref, attempt, sidecar_id, agent_id, member_id,
 	enclave_id, catalog_id, catalog_version, provider, price_read, provider_ref, hold_nano_usd, reserve_nano_usd,
-	start_time, outcome::text`
+	start_time, outcome::text, projection_dropped IS TRUE`
 
 // One compute_op row from rows, in computeOpColumns' order.
 func computeOpScan(rows operator.DbRows) (*ComputeOp, error) {
@@ -51,7 +51,7 @@ func computeOpScan(rows operator.DbRows) (*ComputeOp, error) {
 	err := rows.Scan(
 		&op.OpKey, &op.NetworkId, &shard, &state, &kind, &op.SubjectRef, &op.Attempt, &op.SidecarId, &op.AgentId,
 		&op.MemberId, &op.EnclaveId, &op.CatalogId, &op.CatalogVersion, &provider, &op.PriceRead, &op.ProviderRef,
-		&op.HoldNanoUsd, &op.ReserveNanoUsd, &op.StartTime, &outcome,
+		&op.HoldNanoUsd, &op.ReserveNanoUsd, &op.StartTime, &outcome, &op.ProjectionDropped,
 	)
 	if err != nil {
 		return nil, err
@@ -245,6 +245,23 @@ func ComputeOpGet(env operator.Env, ctx context.Context, networkId operator.Id, 
 		return err
 	})
 	return op, err
+}
+
+// Reads an operation's accounting state under the caller's network fence. Zero means the row is absent.
+func ComputeOpStateInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId, opKey operator.Id) (ComputeOpState, error) {
+	rows, err := tx.Query(ctx, `SELECT state FROM compute_op WHERE op_key = $1 AND network_id = $2`, opKey, networkId)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return 0, rows.Err()
+	}
+	var stored int16
+	if err := rows.Scan(&stored); err != nil {
+		return 0, err
+	}
+	return ComputeOpState(stored), nil
 }
 
 // Whether a kind is held at its worst case and so never charged past its hold: every kind with a hold but a direct

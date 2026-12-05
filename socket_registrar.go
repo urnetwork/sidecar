@@ -393,11 +393,8 @@ func (self *socketAdmissionState) serverNowMillis(now time.Time) uint64 {
 	return uint64(millis)
 }
 
-// Whether a platform dial can verify a ticket with the advertised metadata now.
-func (self *socketAdmissionState) platformKeysCurrent(now time.Time) bool {
-	if self.urnetworkEdge == nil {
-		return false
-	}
+// Whether the advertised metadata includes a ticket key that can still verify.
+func (self *socketAdmissionState) ticketKeysCurrent(now time.Time) bool {
 	serverNow := self.serverNowMillis(now)
 	return slices.ContainsFunc(self.ticketKeys, func(key *SocketTicketKey) bool {
 		return key != nil && key.KeyId != "" && serverNow < key.ExpireTimeMillis
@@ -1404,6 +1401,14 @@ func (self *socketRegistrar) endMetadataRead() {
 // Idle dialers refresh on use, and concurrent dials share a single round. A ticket
 // signed by a new key needs an answer newer than the revision that could not verify it.
 func (self *socketRegistrar) platformAdmission(ctx context.Context, stale *socketAdmissionState) (*socketAdmissionState, error) {
+	return self.ticketAdmission(ctx, stale, true)
+}
+
+// The same authenticated metadata round for a ticket witness that does not require a platform network.
+func (self *socketRegistrar) ticketAdmission(ctx context.Context, stale *socketAdmissionState, requireEdge bool) (*socketAdmissionState, error) {
+	usable := func(admission *socketAdmissionState, now time.Time) bool {
+		return admission != nil && (!requireEdge || admission.urnetworkEdge != nil) && admission.ticketKeysCurrent(now)
+	}
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	attachment := self.attachment
@@ -1412,7 +1417,7 @@ func (self *socketRegistrar) platformAdmission(ctx context.Context, stale *socke
 		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
 	}
 	newEnough := stale == nil || stale.revision != self.state.admission.revision
-	if newEnough && !self.state.admissionAt.IsZero() && now.Before(self.state.admissionAt.Add(self.settings.HeartbeatInterval)) && self.state.admission.platformKeysCurrent(now) {
+	if newEnough && !self.state.admissionAt.IsZero() && now.Before(self.state.admissionAt.Add(self.settings.HeartbeatInterval)) && usable(&self.state.admission, now) {
 		admission := self.state.admission.clone()
 		self.stateLock.Unlock()
 		return admission, nil
@@ -1430,7 +1435,7 @@ func (self *socketRegistrar) platformAdmission(ctx context.Context, stale *socke
 	self.wake()
 	select {
 	case <-read.done:
-		if read.admission != nil {
+		if usable(read.admission, self.clock.Now()) {
 			return read.admission, nil
 		}
 	case <-ctx.Done():
@@ -1505,7 +1510,7 @@ func (self *socketRegistrar) run() {
 				effects := self.state.finish(call, result, err, sentAt, receivedAt)
 				rebase := err == nil && result != nil && result.Error != nil && result.Error.Code == SocketErrorCodeStale && self.state.staleCount == 1
 				if read := self.metadataRead; read != nil && self.attachment == attachment && !rebase {
-					if revision != self.state.admission.revision && self.state.admission.platformKeysCurrent(receivedAt) {
+					if revision != self.state.admission.revision && self.state.admission.ticketKeysCurrent(receivedAt) {
 						read.admission = self.state.admission.clone()
 					}
 					self.endMetadataRead()

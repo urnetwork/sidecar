@@ -346,6 +346,10 @@ type EvsMirrorStore struct {
 
 	// serializes each change's check and write, so two puts of one name cannot both find it absent
 	writeLock sync.Mutex
+	// A full sync or mount can need objects before a verified ref is recorded.
+	keepContents bool
+	// Explicit mirror removals invalidate the cache's earlier custody decisions.
+	cacheRevision uint64
 }
 
 // The mirror of repoId in component, the evs component's sealed directory. Nothing is written until a change.
@@ -384,6 +388,12 @@ func (self *EvsMirrorStore) heldSha256(name string) ([]byte, error) {
 // whole, and is read to its end or one byte past its family's bound; an empty one, one past the bound, and a segment
 // whose SHA-256 is not its id are refused (ErrEvsMirrorObjectInvalid). A refused put leaves what was held.
 func (self *EvsMirrorStore) Put(key EvsMirrorKey, body io.Reader) error {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	return self.putWithLock(key, body, "")
+}
+
+func (self *EvsMirrorStore) putWithLock(key EvsMirrorKey, body io.Reader, currentHold string) error {
 	name, err := key.Name()
 	if err != nil {
 		return err
@@ -403,8 +413,6 @@ func (self *EvsMirrorStore) Put(key EvsMirrorKey, body io.Reader) error {
 		return nil
 	}
 
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
 	if key.Family.immutable() {
 		heldHash, err := self.heldSha256(name)
 		if err != nil {
@@ -425,6 +433,11 @@ func (self *EvsMirrorStore) Put(key EvsMirrorKey, body io.Reader) error {
 				return fmt.Errorf("%w: %s", ErrEvsMirrorConflict, key.Family)
 			}
 			return nil
+		}
+	}
+	if key.Family == EvsMirrorSegments {
+		if err := self.retirePriorCacheHoldsWithLock([sha256.Size]byte(key.ObjectId), currentHold); err != nil {
+			return err
 		}
 	}
 	writer, err := self.store.Create(name)
@@ -476,6 +489,9 @@ func (self *EvsMirrorStore) Remove(key EvsMirrorKey) error {
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
+	if key.Family == EvsMirrorSegments {
+		self.cacheRevision++
+	}
 	return self.store.Remove(name)
 }
 
@@ -624,6 +640,7 @@ func (self *EvsMirrorStore) RaiseRef(ref *EvsMirrorRef) error {
 func (self *EvsMirrorStore) Forget() error {
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
+	self.cacheRevision++
 	entries, err := self.store.List("")
 	if err != nil {
 		return err
