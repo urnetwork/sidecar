@@ -1,6 +1,6 @@
 
 # SIDECAR
-*Focus (the owner, 2026-12-04): "get more from your api - how we can make it cheaper and easier for people to get value from ai." The amplifiers (DESIGN-COMPUTE.md §31), the console (§7.11) and ur.io's CLI page (DESIGN-UI.md) lead with it; this line replaces a blank one, so the line numbers the designs cite stay put.*
+*Focus (the owner, 2026-12-04): "Get more from your AI" ("AI not API", correcting the first wording, "get more from your api"): "how we can make it cheaper and easier for people to get value from ai." The amplifiers (DESIGN-COMPUTE.md §31), the console (§7.11) and ur.io's CLI page (DESIGN-UI.md) lead with it; this line replaces a blank one, so the line numbers the designs cite stay put.*
 
 The implementation of sidecar will be split across the sidecar repo, where a new cli and components will be built, and the server repo, where horizontally scaled services to support those components will be added and integrated into the overall architecture, as well as enhancements to network/team client management and access control. The sidecar components will be exposed in sdk.
 

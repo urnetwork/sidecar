@@ -1,11 +1,13 @@
 # sidecar
 
-**Get more from your API.** sidecar makes AI cheaper and easier to get value from.
+**Get more from your AI.** sidecar makes AI cheaper and easier to get value from.
 
 - **More value from your API tokens.** Pair smaller models with a larger mentor.
 - **Fewer deviations.** A goal-focused harness keeps models focused on delivering value.
 - **Zero lock-in.** Mix and match any model and coordinate across machines, including private inference in verified hardware.
-- **Zero extra charge for privacy.** End-to-end encryption tools built in: file storage and email.
+- **Zero extra charge for privacy.** End-to-end encryption tools built in: file storage, email, private models.
+- **Instant results.** Continuously deploy and support users, from your own machines to a public HTTPS name.
+- **Full audit trail.** Every action is logged in your encrypted storage for review and compliance.
 
 <a href="design/readme/sidecar-preview.mp4"><img alt="A 30-second preview of what's coming: Burner, Bot, programs, Bridge, storage on your own devices, setup in your own cloud, and the desktop menu bar" src="design/readme/sidecar-preview.gif" width="100%"></a>
 
