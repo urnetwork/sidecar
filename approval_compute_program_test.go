@@ -142,7 +142,23 @@ func TestDeviceActionRendersWholeEscapedBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := ParseStoredApprovalRequest(testRecordStored(t, testRecordRequest(t, stored.Bytes)))
+	approvalId := Id(bytes.Repeat([]byte{0x22}, recordIdByteCount))
+	actionId := ApprovalActionId(approvalId, stored.Bytes)
+	payloadSha256 := ApprovalPayloadSha256(stored.Bytes)
+	request, err := ParseStoredApprovalRequest(testRecordStored(t, &protocol.ApprovalRequest{
+		ApprovalId:         approvalId[:],
+		ActionId:           actionId[:],
+		RunId:              bytes.Repeat([]byte{0x77}, recordIdByteCount),
+		AgentId:            bytes.Repeat([]byte{0x88}, recordIdByteCount),
+		CanonicalAction:    stored.Bytes,
+		PayloadSha256:      payloadSha256[:],
+		Summary:            "point www at the new host",
+		Risk:               uint32(protocol.SidecarRisk_SIDECAR_RISK_NORMAL),
+		RequesterSidecarId: bytes.Repeat([]byte{0x55}, recordIdByteCount),
+		Approvers:          [][]byte{bytes.Repeat([]byte{0x66}, recordIdByteCount)},
+		NotAfterMillis:     1762387200000,
+		Version:            1,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +204,7 @@ func TestStandingDecisionVersion4(t *testing.T) {
 	world := newTestSpendWorld(t)
 	body := world.body(world.member, ApprovalChannelStanding)
 	body.Version = approvalDecisionVersionStanding
-	body.Basis = &protocol.StandingBasis{ApprovalId: testComputeId(0x42), PayloadSha256: make([]byte, sha256.Size)}
+	body.Basis = &protocol.StandingBasis{ApprovalId: bytes.Repeat([]byte{0x42}, recordIdByteCount), PayloadSha256: make([]byte, sha256.Size)}
 	signed := world.signed(t, world.laptop, body)
 	decision, err := ParseSignedApprovalDecision(signed)
 	if err != nil {
