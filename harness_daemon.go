@@ -153,12 +153,6 @@ type HarnessWorkEarlierParams struct {
 	Before  uint64 `json:"before,omitempty"`
 }
 
-// Earlier goals from newest to oldest, and the cursor for another page.
-type HarnessWorkEarlierReply struct {
-	Goals      []*AgentWorkSnapshot `json:"goals"`
-	NextBefore uint64               `json:"next_before,omitempty"`
-}
-
 // harness.respond_ui's params.
 type HarnessRespondUiParams struct {
 	Network  string             `json:"network,omitempty"`
