@@ -104,6 +104,7 @@ func TestProgramDeclaredWorkNormalizationAndOwnership(t *testing.T) {
 	if plan.Steps[0].Count.Total != 12 {
 		t.Fatal("a decoded count changed an earlier plan")
 	}
+	again.Steps[0].Count.Total = 12
 	slices.Reverse(again.Steps)
 	changed, err := encodeProgramDeclaredWork(again, nil)
 	if err != nil || string(normalized) != want || string(changed) == want {
@@ -161,24 +162,23 @@ func TestProgramDeclaredWorkRefusesInvalidShape(t *testing.T) {
 		"too much done":      stepWith(`,"count":{"done":"3","total":"2"}`),
 		"count hides input":  stepWith(`,"count":{"done":"synthetic-private-input","total":"2"}`),
 	} {
-		t.Run(name, func(t *testing.T) {
-			plan, err := decodeProgramDeclaredWork([]byte(raw), nil)
-			if plan != nil || !errors.Is(err, ErrProgramInvalid) {
-				t.Fatalf("unexpected plan %+v or error %v", plan, err)
-			}
-			if strings.Contains(err.Error(), "synthetic-private-input") {
-				t.Fatal("the refusal exposed input text")
-			}
-		})
+		plan, err := decodeProgramDeclaredWork([]byte(raw), nil)
+		if plan != nil || !errors.Is(err, ErrProgramInvalid) {
+			t.Errorf("%s accepted a declaration or returned the wrong error: %+v, %v", name, plan, err)
+			continue
+		}
+		if strings.Contains(err.Error(), "synthetic-private-input") {
+			t.Errorf("%s exposed input text in the refusal", name)
+		}
 	}
 }
 
 func TestProgramDeclaredWorkBoundsBeforeAndAfterNormalization(t *testing.T) {
-	unframed := []byte(`{"goal":"Check"}`)
+	withoutSteps := []byte(`{"goal":"Check"}`)
 	plan := &AgentWorkPlan{Goal: "Check"}
 	settings := DefaultAgentWorkSettings()
-	settings.ToolArgumentByteCount = len(unframed)
-	if got, err := decodeProgramDeclaredWork(unframed, settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
+	settings.ToolArgumentByteCount = len(withoutSteps)
+	if got, err := decodeProgramDeclaredWork(withoutSteps, settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("the raw value expanded beyond its budget: %+v, %v", got, err)
 	}
 	if raw, err := encodeProgramDeclaredWork(plan, settings); raw != nil || !errors.Is(err, ErrProgramInvalid) {
@@ -187,7 +187,7 @@ func TestProgramDeclaredWorkBoundsBeforeAndAfterNormalization(t *testing.T) {
 
 	const canonical = `{"goal":"Check","steps":[]}`
 	settings.ToolArgumentByteCount = len(canonical)
-	if got, err := decodeProgramDeclaredWork(unframed, settings); err != nil || got == nil || len(got.Steps) != 0 {
+	if got, err := decodeProgramDeclaredWork(withoutSteps, settings); err != nil || got == nil || len(got.Steps) != 0 {
 		t.Fatalf("normalized work at the limit %+v: %v", got, err)
 	}
 	if got, err := decodeProgramDeclaredWork([]byte(canonical+" "), settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
