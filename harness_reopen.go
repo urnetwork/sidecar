@@ -310,8 +310,13 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	// the leaf: the last node the run journaled that is no failed call's output beside the path
 	leafKey := ""
+	leafSequence := uint64(0)
 	for i := len(order) - 1; 0 <= i; i-- {
-		entry := keyNodes[order[i]].Entry
+		node := keyNodes[order[i]]
+		if leafKey != "" && node.recordSequence <= leafSequence {
+			continue
+		}
+		entry := node.Entry
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
 			parentKey, _ := entry.ParentId()
 			if parent := keyNodes[parentKey]; parent != nil {
@@ -326,7 +331,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		leafKey = order[i]
-		break
+		leafSequence = node.recordSequence
+		if leafSequence == 0 {
+			// Readers without a signed sequence supply journal order.
+			break
+		}
 	}
 	path := []*HarnessJournalNode{}
 	for key := leafKey; key != ""; {
@@ -427,6 +436,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
+		meter:        harnessRestoreMeter(nodes),
 	}
 	close(agent.idle)
 	if open.Parent != nil {
