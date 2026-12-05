@@ -48,6 +48,7 @@ const (
 // It is renderer metadata and never becomes a provider request parameter.
 const sessionHarnessUntrustedToolResultsParam = "untrusted_tool_results"
 
+// The saved request parameters and the tool origin decisions needed during replay.
 type sessionHarnessCallParams struct {
 	InferRequest
 	UntrustedToolResults []Id `json:"untrusted_tool_results,omitempty"`
@@ -83,8 +84,10 @@ func init() {
 	RegisterSessionRenderer(sessionHarnessRenderer{})
 }
 
+// The current request renderer for journaled Pi entries.
 type sessionHarnessRenderer struct{}
 
+// Returns the renderer id recorded with a newly rendered Harness call.
 func (sessionHarnessRenderer) Id() string {
 	return SessionRendererHarness2
 }

@@ -59,6 +59,7 @@ func (self *HarnessPiMessage) TurnMeter() *HarnessTurnMeter {
 	return harnessReadTurnMeter(self.Field(harnessTurnMeterMember))
 }
 
+// Reads a stored meter with a valid turn, elapsed time, billing and budget period.
 func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 	meter := &HarnessTurnMeter{}
 	if json.Unmarshal(raw, meter) != nil || meter.Turn == 0 || meter.ElapsedMs < 0 {
@@ -143,6 +144,7 @@ func harnessQuoteMeterLines(text string) string {
 	return harnessMeterLinePattern.ReplaceAllString(text, "${1}> ${2}")
 }
 
+// Selects the largest decimal display unit the token count reaches.
 func harnessMeterTokenUnit(tokens uint64) uint64 {
 	switch {
 	case tokens >= 1_000_000_000:
@@ -156,6 +158,7 @@ func harnessMeterTokenUnit(tokens uint64) uint64 {
 	}
 }
 
+// Formats tokens with a scale that keeps small counts legible.
 func harnessMeterTokens(tokens uint64, unit uint64) string {
 	if tokens == 0 {
 		return "0"
@@ -179,6 +182,7 @@ func harnessMeterTokens(tokens uint64, unit uint64) string {
 	return strings.TrimRight(strings.TrimRight(text, "0"), ".") + suffix
 }
 
+// Rounds nano-USD to cents and labels a positive amount that rounds to zero.
 func harnessMeterMoney(nanoUsd uint64) string {
 	const nanoUsdPerCent = 10_000_000
 	cents := nanoUsd / nanoUsdPerCent
@@ -238,6 +242,7 @@ type harnessResponseUsage struct {
 	RunNanoUsd    uint64      `json:"runNanoUsd"`
 }
 
+// Reads the native usage snapshot stored on a message.
 func harnessResponseUsageOf(message *HarnessPiMessage) *harnessResponseUsage {
 	usage := &harnessResponseUsage{}
 	if !message.object.decode(harnessResponseUsageMember, usage) {
@@ -246,6 +251,7 @@ func harnessResponseUsageOf(message *HarnessPiMessage) *harnessResponseUsage {
 	return usage
 }
 
+// Converts native inference usage to Pi counters and cost in dollars.
 func harnessPiUsageOf(usage *InferUsage) *HarnessPiUsage {
 	pi := &HarnessPiUsage{Input: int64(usage.InputTokens), Output: int64(usage.OutputTokens),
 		CacheRead: int64(usage.CachedTokens), TotalTokens: int64(usage.InputTokens + usage.OutputTokens)}
@@ -265,6 +271,7 @@ type harnessMeterAccounting struct {
 	usage   InferUsage
 }
 
+// Adds available token counts and charge, saturating at their maximum.
 func (self *harnessMeterAccounting) add(usage *InferUsage) {
 	if usage == nil {
 		return
@@ -275,6 +282,7 @@ func (self *harnessMeterAccounting) add(usage *InferUsage) {
 	self.usage.ChargeNanoUsd += min(usage.ChargeNanoUsd, math.MaxUint64-self.usage.ChargeNanoUsd)
 }
 
+// Counts a call's usage and any answered turn, returning the cumulative charge.
 func (self *harnessAgent) countUsage(usage *InferUsage, answered bool) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -285,12 +293,14 @@ func (self *harnessAgent) countUsage(usage *InferUsage, answered bool) uint64 {
 	return self.meter.usage.ChargeNanoUsd
 }
 
+// Reads the cumulative run charge in nano-USD.
 func (self *harnessAgent) runCharge() uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.meter.usage.ChargeNanoUsd
 }
 
+// Keeps the first start time as the origin for elapsed run time.
 func (self *harnessAgent) startMeter(at time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -317,6 +327,7 @@ func harnessLegacyUsage(usage *HarnessPiUsage) *InferUsage {
 	return infer
 }
 
+// Restores totals from trusted journal entries in writer order, using settled results as checkpoints.
 func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 	meter := harnessMeterAccounting{}
 	nodes = slices.DeleteFunc(slices.Clone(nodes), func(node *HarnessJournalNode) bool {
@@ -405,6 +416,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	return settled
 }
 
+// Publishes available call usage with the settled meter when one exists.
 func (self *harnessAgent) emitResponseUsage(model string, response *harnessResponseUsage, meter *HarnessTurnMeter) {
 	if response == nil || response.Call == nil && meter == nil {
 		return
