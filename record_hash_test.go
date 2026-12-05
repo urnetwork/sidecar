@@ -724,8 +724,8 @@ func TestParseSignedApprovalDecisionRefuses(t *testing.T) {
 		change func(decision *protocol.ApprovalDecision)
 		err    error
 	}{
-		// 2 and 3 are DESIGN-COMPUTE.md's (CACL-M12-01), so 4 stands for a version this build does not know
-		"version 4":            {change: func(decision *protocol.ApprovalDecision) { decision.Version = 4 }, err: ErrApprovalVersionUnknown},
+		// Through version 4 is defined; 5 stands for a version this build does not know.
+		"version 5":            {change: func(decision *protocol.ApprovalDecision) { decision.Version = 5 }, err: ErrApprovalVersionUnknown},
 		"version 2, no events": {change: func(decision *protocol.ApprovalDecision) { decision.Version = 2 }, err: ErrRecordStoredInvalid},
 		"verdict 0":            {change: func(decision *protocol.ApprovalDecision) { decision.Decision = 0 }, err: ErrRecordStoredInvalid},
 		"verdict 3":            {change: func(decision *protocol.ApprovalDecision) { decision.Decision = 3 }, err: ErrRecordStoredInvalid},
