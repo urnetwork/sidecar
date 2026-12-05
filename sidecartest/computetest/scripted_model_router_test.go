@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -17,14 +18,14 @@ import (
 
 // The context journal a Harness runs on here, as HARN-M11-08 wires CTXH's on a Sidecar: each node kept in memory under
 // its Pi entry id with the item sidecar.SessionNodeOfHarness gives it, and each call rendered from its path by
-// harness-1, CTXH's own renderer, so the request the model records is the one the Harness's renderer sends.
+// the current Harness renderer, so the model records the request the renderer sends.
 type scriptedTestJournal struct {
 	stateLock  sync.Mutex
 	runIdNodes map[sidecar.Id]map[string]*scriptedTestNode
 	turnEnds   int
 }
 
-// One journaled node: its parent's key and what harness-1 renders it from.
+// One journaled node: its parent's key and the item the renderer uses.
 type scriptedTestNode struct {
 	parentKey string
 	render    *sidecar.SessionRenderNode
@@ -162,7 +163,7 @@ func (self *scriptedTestLookup) Execute(ctx context.Context, callId string, args
 // engine: the Harness resolves the model in the router's catalog, sends each call through the router's checks and
 // stream, runs the tool the model called, and the model, which matched each call on its last message, saw the
 // Harness's whole context each time: the skill and instructions first, the tool, the run and agent, then the person's
-// prompt, and at the second call the tool's result answering its call.
+// prompt, and at the second call the tool's result and its Harness meter.
 func TestScriptedModelBehindTheRouter(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	model, err := NewScriptedModel(&ScriptedModelArgs{Clock: clock, Turns: []*ScriptedTurn{
@@ -244,6 +245,7 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 		t.Fatalf("the run settled with %q", stopReason)
 	}
 	toolEnded, reply := false, ""
+	var resultMeter, usageMeter *sidecar.HarnessTurnMeter
 	for _, event := range seen {
 		switch event.Type {
 		case sidecar.HarnessEventToolExecutionEnd:
@@ -253,8 +255,30 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 			event.Decode("isError", &isError)
 			toolEnded = toolEnded || (callId == "call_1" && toolName == "lookup" && !isError)
 		case sidecar.HarnessEventMessageEnd:
-			if message := event.Message(); message != nil && message.Role() == sidecar.HarnessPiRoleAssistant {
+			message := event.Message()
+			if message == nil {
+				continue
+			}
+			switch message.Role() {
+			case sidecar.HarnessPiRoleAssistant:
 				reply = message.Text()
+			case sidecar.HarnessPiRoleToolResult:
+				blocks := message.Blocks()
+				if resultMeter != nil || message.ToolCallId() != "call_1" || message.IsError() ||
+					len(blocks) != 1 || blocks[0] == nil || blocks[0].Type() != sidecar.HarnessPiBlockText || blocks[0].Text() != "the answer is 42" {
+					t.Fatalf("unexpected tool result: %+v", message)
+				}
+				resultMeter = message.TurnMeter()
+				if resultMeter == nil {
+					t.Fatal("the result has no separate Harness meter")
+				}
+			}
+		case sidecar.HarnessEventUsage:
+			if meter := event.TurnMeter(); meter != nil {
+				if resultMeter == nil || usageMeter != nil {
+					t.Fatal("the turn meter must follow its result exactly once")
+				}
+				usageMeter = meter
 			}
 		}
 	}
@@ -263,6 +287,12 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 	}
 	if reply != "It is 42." {
 		t.Fatalf("the reply was %q", reply)
+	}
+	contextTokens := uint64(20)
+	wantMeter := &sidecar.HarnessTurnMeter{Turn: 1, ContextTokens: &contextTokens, ContextWindow: 32 * 1024,
+		RunInputTokens: 20, RunOutputTokens: 5, Billing: "local"}
+	if !reflect.DeepEqual(resultMeter, wantMeter) || !reflect.DeepEqual(usageMeter, wantMeter) {
+		t.Fatalf("unexpected settled tool and usage meters: %+v, %+v", resultMeter, usageMeter)
 	}
 	lookup.stateLock.Lock()
 	argsTexts := lookup.argsTexts
@@ -303,8 +333,16 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 		called.ToolCalls[0].Name != "lookup" || called.ToolCalls[0].Arguments != `{"q":"answer"}` {
 		t.Fatalf("the second call's assistant turn: %+v", called)
 	}
-	if answered.Role != sidecar.InferRoleTool || answered.ToolCallId != "call_1" || answered.Text() != "the answer is 42" {
+	if answered.Role != sidecar.InferRoleTool || answered.ToolCallId != "call_1" || len(answered.Parts) != 2 {
 		t.Fatalf("the second call ends with %+v", answered)
+	}
+	original, meter := answered.Parts[0], answered.Parts[1]
+	if original == nil || original.Kind != sidecar.InferPartText || original.Text != "the answer is 42" {
+		t.Fatalf("the original tool part changed: %+v", original)
+	}
+	const wantMeterPart = "\n[sidecar] turn 1 | context 20 of 32.8K | in 20 (cached 0) out 5 | local, no charge | 0 s"
+	if meter == nil || meter.Kind != sidecar.InferPartText || meter.Text != wantMeterPart {
+		t.Fatalf("the Harness's meter is not a separate tool-result part: %+v", meter)
 	}
 }
 
