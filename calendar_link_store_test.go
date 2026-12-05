@@ -326,47 +326,60 @@ func newTestCalendarLinkReadCore(t *testing.T, device *testCalendarLinkDevice) (
 	return core, bind
 }
 
+func TestCalendarLinksForMemberFencesGenerationOnCommittedReplacement(t *testing.T) {
+	testCalendarLinksForMemberFencesGeneration(t, "committed replacement")
+}
+
+func TestCalendarLinksForMemberFencesGenerationWhenMemberReturnsOnNewGeneration(t *testing.T) {
+	testCalendarLinksForMemberFencesGeneration(t, "member returns on a new generation")
+}
+
+func TestCalendarLinksForMemberFencesGenerationOnOwnerCancellation(t *testing.T) {
+	testCalendarLinksForMemberFencesGeneration(t, "generation canceled")
+}
+
+func TestCalendarLinksForMemberFencesGenerationOnCallerCancellation(t *testing.T) {
+	testCalendarLinksForMemberFencesGeneration(t, "caller canceled")
+}
+
 // Views use the native store and are discarded if the read's owner or caller ends during the scan.
-func TestCalendarLinksForMemberFencesGeneration(t *testing.T) {
-	for _, change := range []string{"committed replacement", "member returns on a new generation", "generation canceled", "caller canceled"} {
-		t.Run(change, func(t *testing.T) {
-			world := newTestDeviceSealWorld(t)
-			member, other := NewId(), NewId()
-			device := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
-			entry, err := device.store.Save(t.Context(), testCalendarLinkCaldavArgs("personal", "a synthetic app password"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			core, bind := newTestCalendarLinkReadCore(t, device)
-			if views, err := core.CalendarLinksForMember(t.Context(), member); err != nil || len(views) != 1 ||
-				views[0].RepoId != entry.RepoId || views[0].Host != "caldav.calendar.example" || views[0].Calendar != "Calendar personal" {
-				t.Fatalf("a matching read returned %d views and %v", len(views), err)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			expected := ErrCalendarLinkRefused
-			if change == "caller canceled" {
-				expected = context.Canceled
-			}
-			device.store.repos = &testCalendarLinkReadRepos{calendarLinkRepos: device.repos, afterRead: func() {
-				switch change {
-				case "committed replacement":
-					bind(2, false)
-				case "member returns on a new generation":
-					device.member = &other
-					bind(2, true)
-					device.member = &member
-					bind(3, true)
-				case "generation canceled":
-					core.generation.cancel()
-				case "caller canceled":
-					cancel()
-				}
-			}}
-			if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, expected) {
-				t.Fatalf("a superseded or canceled read returned %d views and %v", len(views), err)
-			}
-		})
+func testCalendarLinksForMemberFencesGeneration(t *testing.T, change string) {
+	t.Helper()
+	world := newTestDeviceSealWorld(t)
+	member, other := NewId(), NewId()
+	device := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	entry, err := device.store.Save(t.Context(), testCalendarLinkCaldavArgs("personal", "a synthetic app password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, bind := newTestCalendarLinkReadCore(t, device)
+	if views, err := core.CalendarLinksForMember(t.Context(), member); err != nil || len(views) != 1 ||
+		views[0].RepoId != entry.RepoId || views[0].Host != "caldav.calendar.example" || views[0].Calendar != "Calendar personal" {
+		t.Fatalf("a matching read returned %d views and %v", len(views), err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	expected := ErrCalendarLinkRefused
+	if change == "caller canceled" {
+		expected = context.Canceled
+	}
+	device.store.repos = &testCalendarLinkReadRepos{calendarLinkRepos: device.repos, afterRead: func() {
+		switch change {
+		case "committed replacement":
+			bind(2, false)
+		case "member returns on a new generation":
+			device.member = &other
+			bind(2, true)
+			device.member = &member
+			bind(3, true)
+		case "generation canceled":
+			core.generation.cancel()
+		case "caller canceled":
+			cancel()
+		}
+	}}
+	if views, err := core.CalendarLinksForMember(ctx, member); views != nil || !errors.Is(err, expected) {
+		t.Fatalf("a superseded or canceled read returned %d views and %v", len(views), err)
 	}
 }
 
