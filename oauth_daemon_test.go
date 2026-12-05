@@ -1272,15 +1272,13 @@ func TestConnectionServicesReleasesContendedProof(t *testing.T) {
 				services, err := fixture.core.ConnectionServices(t.Context())
 				result <- reply{services: services, err: err}
 			}()
-			timer := time.NewTimer(testScaled(10 * time.Second))
-			defer timer.Stop()
 			select {
 			case got := <-result:
 				return got.services, got.err
-			case <-timer.C:
+			case <-time.After(testScaled(10 * time.Second)):
+				t.Fatalf("the read waited on a contended %s guard", check.name)
+				return nil, nil
 			}
-			t.Fatalf("the read waited on a contended %s guard", check.name)
-			return nil, nil
 		}()
 		if services != nil || !errors.Is(err, ErrConnectionRefused) {
 			t.Fatalf("the held %s guard gave %v, %v", check.name, services, err)
