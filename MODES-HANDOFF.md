@@ -48,7 +48,7 @@ Items 1 to 9 and 11 arrive with the loop in M11. Item 10 arrives with the enclav
 - Approvals, taint, budgets, profiles and the record are the same in both modes.
 - The bench sets a model's mode. The person doesn't pick it (Q-HARN-27).
 - The meter is about 30 tokens of the Harness's own trusted text. It reports numbers and never says what to do.
-- `context_edit` adds a branch to the record and never removes anything from it (I-7, I-8).
+- `context_edit` adds a branch to the record and never removes anything from it (§24's R-CTXH-1 and R-CTXH-2).
 - The local profile still has no shell, and lean mode keeps the typed tools (R-HARN-4).
 - No AI attribution in commits.
 
