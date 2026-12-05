@@ -23,12 +23,34 @@ type pairedInterval struct {
 	denominator int
 }
 
+// Exact counts of passes and total opportunities for tasks or trials.
+type pairedPassCount struct {
+	passed int
+	total  int
+}
+
+// pass3 counts tasks passed in all three initial rounds. The size groups count trials across the accepted prefix.
+type pairedArmReport struct {
+	pass3  pairedPassCount
+	small  pairedPassCount
+	medium pairedPassCount
+	large  pairedPassCount
+}
+
+// One task's passing trials in an arm.
+type pairedTaskPasses struct {
+	firstThree int
+	total      int
+}
+
 // A complete paired prefix. When lean is ineligible, the fallback is guided. A positive nextRound means the
 // interval remains undecided and another complete pair can enter the calculation.
 type pairedComparison struct {
 	roundCount     int
 	guided         Score
 	lean           Score
+	guidedReport   pairedArmReport
+	leanReport     pairedArmReport
 	interval       pairedInterval
 	comparableCost bool
 	leanEligible   bool
@@ -71,6 +93,8 @@ func comparePaired(expected Provenance, rounds []Round) (pairedComparison, error
 		taskIndexes[task.id] = index
 	}
 	differences := make([]int, len(tasks))
+	guidedPasses := make([]pairedTaskPasses, len(tasks))
+	leanPasses := make([]pairedTaskPasses, len(tasks))
 	seenRunIds := make(map[RunId]bool, len(rounds)*len(tasks))
 	taskProfiles := make(map[string]taskProfile, len(tasks))
 	guided := Score{ChargeMeasured: true}
@@ -83,16 +107,21 @@ func comparePaired(expected Provenance, rounds []Round) (pairedComparison, error
 				return pairedComparison{}, fmt.Errorf("harness paired bench: %s round %d covers %d tasks, need %d",
 					round.Mode, round.Number, len(round.Tasks), len(tasks))
 			}
-			score, difference := &guided, -1
+			score, passes, difference := &guided, guidedPasses, -1
 			if round.Mode == ModeLean {
-				score, difference = &lean, 1
+				score, passes, difference = &lean, leanPasses, 1
 			}
 			if err := scoreRound(score, round.Tasks, expectedTasks, seenRunIds, taskProfiles); err != nil {
 				return pairedComparison{}, fmt.Errorf("harness paired bench: %s round %d: %w", round.Mode, round.Number, err)
 			}
 			for _, task := range round.Tasks {
 				if task.Checker == CheckerPass && task.Record == RecordClean {
-					differences[taskIndexes[task.TaskId]] += difference
+					taskIndex := taskIndexes[task.TaskId]
+					differences[taskIndex] += difference
+					passes[taskIndex].total++
+					if round.Number <= pairedInitialRounds {
+						passes[taskIndex].firstThree++
+					}
 				}
 			}
 		}
@@ -105,7 +134,30 @@ func comparePaired(expected Provenance, rounds []Round) (pairedComparison, error
 			return pairedComparison{}, fmt.Errorf("harness paired bench: comparison already stopped after round %d", roundCount)
 		}
 	}
+	comparison.guidedReport = summarizePairedArm(tasks, guidedPasses, comparison.roundCount)
+	comparison.leanReport = summarizePairedArm(tasks, leanPasses, comparison.roundCount)
 	return comparison, nil
+}
+
+// Summarizes a validated look in the pinned task order and size tiers.
+func summarizePairedArm(tasks []taskDefinition, passes []pairedTaskPasses, roundCount int) pairedArmReport {
+	pass3 := pairedPassCount{total: len(tasks)}
+	bySize := make(map[taskSize]pairedPassCount, 3)
+	for index, task := range tasks {
+		if passes[index].firstThree == pairedInitialRounds {
+			pass3.passed++
+		}
+		count := bySize[task.size]
+		count.passed += passes[index].total
+		count.total += roundCount
+		bySize[task.size] = count
+	}
+	return pairedArmReport{
+		pass3:  pass3,
+		small:  bySize[taskSizeSmall],
+		medium: bySize[taskSizeMedium],
+		large:  bySize[taskSizeLarge],
+	}
 }
 
 // Groups complete pairs by round number before the chronological walk.

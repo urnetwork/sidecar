@@ -593,6 +593,11 @@ func (self *harnessAgent) Running() bool {
 func (self *harnessAgent) startRun() (context.Context, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.startRunWithLock()
+}
+
+// Marks the agent running with stateLock held, so Resume can claim its pause in the same operation.
+func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	switch {
 	case self.closed:
 		return nil, ErrHarnessAgentClosed
@@ -871,8 +876,9 @@ type harnessInput struct {
 	origin *HarnessOrigin
 }
 
-// An item boundary the loop stopped at when the app left the foreground: the tool calls its turn had left.
+// A prompt paused before a model call or with part of an admitted turn's tool batch left.
 type harnessPause struct {
+	turnCount int
 	message   *HarnessPiMessage
 	remaining []*HarnessPiToolCall
 	results   []*HarnessPiMessage

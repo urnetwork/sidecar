@@ -99,23 +99,21 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 
 // Takes up a run paused at an item boundary when the app left the foreground.
 func (self *harnessAgent) Resume(ctx context.Context) error {
-	paused := func() *harnessPause {
+	runCtx, paused, err := func() (context.Context, *harnessPause, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.paused == nil {
+			return nil, nil, nil
+		}
+		runCtx, err := self.startRunWithLock()
+		if err != nil {
+			return nil, nil, err
+		}
 		paused := self.paused
 		self.paused = nil
-		return paused
+		return runCtx, paused, nil
 	}()
-	if paused == nil {
-		return nil
-	}
-	runCtx, err := self.startRun()
-	if err != nil {
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.paused = paused
-		}()
+	if err != nil || paused == nil {
 		return err
 	}
 	go func() {
@@ -188,6 +186,9 @@ func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMes
 // The turns of one run, from a fresh prompt or from where a pause left them, until no work remains: what it came to.
 func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMessage, paused *harnessPause) *harnessRunEnd {
 	turnCount := 0
+	if paused != nil {
+		turnCount = paused.turnCount
+	}
 	first := paused == nil
 	pending := []*harnessQueued{}
 	for {
@@ -222,13 +223,13 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				message, toolCalls, results = paused.message, paused.remaining, paused.results
 				paused = nil
 			} else {
-				turnCount += 1
 				self.hooks(func(hook HarnessTurnHook) { hook.TurnStart(self) })
 				if !self.foreground() {
 					// the item boundary before the model call: Resume starts the turn again from here
-					self.pause(nil, nil, nil)
+					self.pause(nil, nil, nil, turnCount)
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
+				turnCount += 1
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
@@ -246,7 +247,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					meter = self.settleMeter(ctx, response)
 					return meter
 				}
-				batch, err := self.runTools(ctx, message, toolCalls, results, settleMeter)
+				batch, err := self.runTools(ctx, message, toolCalls, results, turnCount, settleMeter)
 				if err != nil {
 					if errors.Is(err, errHarnessBackgrounded) {
 						return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
@@ -275,6 +276,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
 		}
 		self.run.startPrompt()
+		turnCount = 0
 	}
 }
 

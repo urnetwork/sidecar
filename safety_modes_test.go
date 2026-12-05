@@ -1,0 +1,378 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// testSafetyApprovalWorld holds a native read owner, a signed member config log and an in-process EVS vault.
+type testSafetyApprovalWorld struct {
+	core      *Sidecar
+	vault     *evsTestWorld
+	attest    *testAttestStoreWorld
+	policy    *ComputePolicyStore
+	config    *testConfigNet
+	forkEntry []byte
+}
+
+// newTestSafetyApprovalWorld attaches the real components to a verified local identity. EVS serves signed, encrypted
+// fixture bytes over its test transport. The policy store verifies the synthetic policy signature.
+func newTestSafetyApprovalWorld(t *testing.T, data string) *testSafetyApprovalWorld {
+	t.Helper()
+	net := newTestConfigNet(t)
+	forkEntry := net.makeEntry(bridge.AuthEntryKindStatement,
+		net.sign(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("conflicting member")))
+	vault := newEvsTestWorld(t)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: vault.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	state := net.log.State()
+	pin := state.Pin()
+	vault.signer = &evsTestSigner{sidecarId: net.owner.sidecarId, privateKey: net.owner.key}
+	vault.authVersion, vault.authChain = pin.GetVersion(), pin.GetChain()
+	vault.config.repo = state.Repo(vault.repoId)
+	vault.config.identityKeys = map[Id][]byte{net.owner.sidecarId: state.IdentityKey(net.owner.sidecarId)}
+	vault.config.writers, vault.config.readers = []Id{net.owner.sidecarId}, []Id{net.owner.sidecarId}
+
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := instance.createKeychain(net.networkId); err != nil {
+		t.Fatal(err)
+	}
+	keys := &sidecarIdentityKeys{
+		identitySeed:  net.owner.key.Seed(),
+		clientKeySeed: testConfigDeviceKey("approvals settings client").Seed(),
+	}
+	defer keys.erase()
+	clientId := testConfigId("approvals settings client")
+	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: net.networkId, SidecarId: net.owner.sidecarId, ClientId: clientId,
+		Generation: 1, IssuedAt: testAttestNow,
+	}, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+	identity, err := persistSidecarIdentity(secrets, keys, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.RecordNetwork(SidecarNetworkRecord{
+		NetworkId: net.networkId, SidecarId: net.owner.sidecarId, ClientId: clientId,
+		Generation: 1, ConnectInstanceId: testConfigId("approvals settings instance"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	attest := newTestAttestStoreWorld(t)
+	policy := attest.open(t, 0)
+	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{
+		Store: policy, Verifier: attest.verifier, Settings: DefaultAttestSettings(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := &Sidecar{
+		ctx: ctx, cancel: cancel, instance: instance, networkId: &net.networkId, identity: identity,
+		settings: cheapKeychainSettings(), clock: attest.clock, log: NewNoopLogger(),
+	}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+	client.configLog.Store(net.log)
+	core.authorities.authority = client.Authority()
+	reader := vault.reader(t, net.owner.sidecarId)
+	reader.client.args.NetworkId = net.networkId
+	reader.client.args.Identity = core.Identity
+	reader.client.args.Config = func() GkmAuthView { return client.State() }
+	core.memberReplica = &MemberReplica{
+		running: core, ctx: ctx, identity: *identity.clone(), evs: reader.client,
+		follower: &SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), client: client},
+	}
+
+	registrations := []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(sidecarModelsComponentName, newSidecarModels, nil),
+		newSidecarComputeRegistration(computeDisclosureComponentName, newComputeDisclosureComponent, nil),
+		newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
+			return &ComputeAttest{store: policy, gate: gate}, nil
+		}, nil),
+	}
+	core.compute.Store(newSidecarComputeComponents(core, registrations))
+	world := &testSafetyApprovalWorld{
+		core: core, vault: vault, attest: attest, policy: policy, config: net, forkEntry: forkEntry,
+	}
+	world.offerPolicy(t, 3, 1)
+	vault.push(
+		&evsTestChange{path: "harness", children: []string{"config.json"}},
+		&evsTestChange{path: MemberHarnessConfigPath, content: []byte(data)},
+	)
+	return world
+}
+
+// offerPolicy signs an approvals:auto disclosure and installs it through the real policy store.
+func (self *testSafetyApprovalWorld) offerPolicy(t *testing.T, policyVersion int, disclosureVersion uint32) {
+	t.Helper()
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(testAttestPolicyVersion(t, policyVersion), &document); err != nil {
+		t.Fatal(err)
+	}
+	disclosures, err := json.Marshal([]*ComputePolicyDisclosure{{
+		Id: safetyApprovalDisclosureId, Version: disclosureVersion, GraceDays: 14,
+		SinceMs: self.attest.clock.Now().UnixMilli(),
+		Locales: []*ComputePolicyDisclosureText{{
+			Locale:  "en",
+			Summary: "An automatic decision can be wrong.",
+			Exposed: []string{"A decision can affect your data."},
+			Private: []string{"The check keeps its input on this device."},
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document["disclosures"] = disclosures
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := testAttestSign(t, self.attest.keys.policy, ComputePolicyNamespace, data)
+	if _, err := self.policy.Offer(data, signature); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSafetyApprovalSettingsStoredModes keeps the default distinct from malformed or older settings.
+func TestSafetyApprovalSettingsStoredModes(t *testing.T) {
+	cases := []struct {
+		name       string
+		data       string
+		preference string
+	}{
+		{"absent", `{"version":1}`, "auto"},
+		{"ask", `{"version":1,"approvals":{"mode":"ask"}}`, "ask"},
+		{"auto", `{"version":1,"approvals":{"mode":"auto"}}`, "auto"},
+		{"legacy kinds", `{"version":1,"approvals":{"mode":"auto","kinds":{"service_write":"ask"}}}`, ""},
+		{"null mode", `{"version":1,"approvals":{"mode":null}}`, ""},
+		{"null key", `{"version":1,"approvals":null}`, ""},
+		{"duplicate", `{"version":1,"approvals":{"mode":"ask","mode":"auto"}}`, ""},
+		{"unknown mode", `{"version":1,"approvals":{"mode":"other"}}`, ""},
+	}
+	for _, current := range cases {
+		world := newTestSafetyApprovalWorld(t, current.data)
+		before, _ := world.vault.head()
+		got, err := world.core.SafetyApprovalSettings(t.Context())
+		if current.preference == "" {
+			if got != nil || !errors.Is(err, ErrHarnessConfigUnreadable) {
+				t.Fatalf("%s: settings %v, error %v", current.name, got, err)
+			}
+		} else if err != nil || got == nil || got.Preference != current.preference || got.Acknowledged {
+			t.Fatalf("%s: settings %v, error %v", current.name, got, err)
+		}
+		if after, _ := world.vault.head(); before != after {
+			t.Fatalf("%s: the settings read changed the vault head", current.name)
+		}
+	}
+}
+
+// TestSafetyApprovalSettingsExactDisclosure requires the exact personal version, even during a catalog grace period.
+func TestSafetyApprovalSettingsExactDisclosure(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"compute":{"disclosures":{"approvals:auto":1}}}`)
+	first, err := world.core.SafetyApprovalSettings(t.Context())
+	if err != nil || first == nil || first.DisclosureVersion != 1 || !first.Acknowledged {
+		t.Fatalf("current acknowledgment: %v, %v", first, err)
+	}
+	world.offerPolicy(t, 4, 2)
+	next, err := world.core.SafetyApprovalSettings(t.Context())
+	if err != nil || next == nil || next.DisclosureVersion != 2 || next.Acknowledged {
+		t.Fatalf("older acknowledgment during grace: %v, %v", next, err)
+	}
+	world.attest.clock.Set(world.policy.Newest().NotAfter().Add(time.Second))
+	if got, err := world.core.SafetyApprovalSettings(t.Context()); got != nil || !errors.Is(err, ErrComputePolicyNotCurrent) {
+		t.Fatalf("expired policy: %v, %v", got, err)
+	}
+
+	future := newTestSafetyApprovalWorld(t, `{"version":1,"compute":{"disclosures":{"approvals:auto":2}}}`)
+	if got, err := future.core.SafetyApprovalSettings(t.Context()); err != nil || got == nil || got.Acknowledged {
+		t.Fatalf("future acknowledgment: %v, %v", got, err)
+	}
+}
+
+// TestSafetyApprovalSettingsVerifiedVault reads one member's accepted file through the installed config and EVS.
+func TestSafetyApprovalSettingsVerifiedVault(t *testing.T) {
+	var unstarted Sidecar
+	if got, err := unstarted.SafetyApprovalSettings(t.Context()); got != nil || !errors.Is(err, ErrComputeComponentUnavailable) {
+		t.Fatalf("before launch: %v, %v", got, err)
+	}
+
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"approvals":{"mode":"ask"},"compute":{"disclosures":{"approvals:auto":1}}}`)
+	world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+		if !world.core.enrollLock.TryLock() {
+			t.Error("the enrollment lock was held over a vault read")
+			return
+		}
+		world.core.enrollLock.Unlock()
+	}
+	got, err := world.core.SafetyApprovalSettings(t.Context())
+	if err != nil || got == nil || got.Preference != "ask" || got.DisclosureVersion != 1 || !got.Acknowledged {
+		t.Fatalf("the owner's vault: %v, %v", got, err)
+	}
+	reads := world.vault.reads
+	if reads == 0 {
+		t.Fatal("the settings did not reach the member's EVS vault")
+	}
+	world.core.InstallAuthority(nil)
+	if got, err := world.core.SafetyApprovalSettings(t.Context()); got != nil || !errors.Is(err, ErrHarnessConfigUnavailable) {
+		t.Fatalf("without installed authority: %v, %v", got, err)
+	}
+	if world.vault.reads != reads {
+		t.Fatal("an unavailable owner reached the vault")
+	}
+}
+
+// testSafetyApprovalPolicyClock holds the reader at the final attestation clock observation.
+type testSafetyApprovalPolicyClock struct {
+	Clock
+	wait func()
+}
+
+// Now waits while the test changes an independent part of the read scope.
+func (self *testSafetyApprovalPolicyClock) Now() time.Time {
+	self.wait()
+	return self.Clock.Now()
+}
+
+// TestSafetyApprovalSettingsDiscardsHeldRead covers independent changes during an admitted read and the final
+// enrollment interlock.
+func TestSafetyApprovalSettingsDiscardsHeldRead(t *testing.T) {
+	type result struct {
+		settings *SafetyApprovalSettings
+		err      error
+	}
+	const (
+		vaultRead = iota
+		ownerCheck
+		policyCheck
+	)
+	cases := []struct {
+		name    string
+		change  func(*testSafetyApprovalWorld)
+		want    error
+		barrier int
+	}{
+		{"close", func(world *testSafetyApprovalWorld) { world.core.Close() }, ErrSidecarClosed, vaultRead},
+		{"authority", func(world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }, ErrHarnessConfigUnavailable, vaultRead},
+		{"policy", func(world *testSafetyApprovalWorld) { world.offerPolicy(t, 4, 2) }, ErrDisclosureChanged, vaultRead},
+		{"lock round trip", func(world *testSafetyApprovalWorld) {
+			world.core.instance.Lock()
+			if err := world.core.instance.Unlock(testPass); err != nil {
+				t.Fatal(err)
+			}
+		}, ErrHarnessConfigUnavailable, vaultRead},
+		{"policy during final owner check", func(world *testSafetyApprovalWorld) {
+			world.offerPolicy(t, 4, 2)
+		}, ErrDisclosureChanged, ownerCheck},
+		{"expiry during final owner check", func(world *testSafetyApprovalWorld) {
+			world.attest.clock.Set(world.policy.Newest().NotAfter().Add(time.Second))
+		}, ErrComputePolicyNotCurrent, ownerCheck},
+		{"fork during final policy check", func(world *testSafetyApprovalWorld) {
+			state := world.config.log.State()
+			_, err := world.config.log.Apply(world.forkEntry, world.config.source)
+			fork := testConfigForkOf(t, err)
+			if fork.N != state.Pin().GetVersion() || world.config.log.State() != state {
+				t.Fatal("the competing signed entry did not stop the same accepted state")
+			}
+		}, ErrHarnessConfigUnavailable, policyCheck},
+		{"enrollment during final policy check", func(world *testSafetyApprovalWorld) {
+			// Pair and Logout enter here before they can change the persisted binding.
+			if world.core.enrollLock.TryLock() {
+				world.core.enrollLock.Unlock()
+				t.Error("an enrollment change can enter before the settings read returns")
+			}
+		}, nil, policyCheck},
+	}
+	for _, current := range cases {
+		world := newTestSafetyApprovalWorld(t, `{"version":1,"approvals":{"mode":"auto"},"compute":{"disclosures":{"approvals:auto":1}}}`)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var hold sync.Once
+		wait := func() {
+			hold.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		var arm sync.Once
+		var armed atomic.Bool
+		world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+			if current.barrier == vaultRead {
+				wait()
+			} else {
+				arm.Do(func() { armed.Store(true) })
+			}
+		}
+		holdOnceArmed := func() {
+			if armed.Swap(false) {
+				wait()
+			}
+		}
+		switch current.barrier {
+		case ownerCheck:
+			// After EVS starts, the next touch of the owner's instance is the final BoundGeneration read.
+			now := world.core.instance.now
+			world.core.instance.now = func() time.Time {
+				holdOnceArmed()
+				return now()
+			}
+		case policyCheck:
+			// The attestation clock is separate from the owner instance's clock.
+			world.policy.clock = &testSafetyApprovalPolicyClock{Clock: world.policy.clock, wait: holdOnceArmed}
+		}
+		unblock := sync.OnceFunc(func() { close(release) })
+		done := make(chan struct{})
+		t.Cleanup(func() {
+			unblock()
+			select {
+			case <-done:
+			case <-time.After(sidecarTestTimeout):
+				t.Error("the held settings call did not end")
+			}
+		})
+		results := make(chan result, 1)
+		go func() {
+			defer close(done)
+			got, err := world.core.SafetyApprovalSettings(t.Context())
+			results <- result{settings: got, err: err}
+		}()
+		select {
+		case <-entered:
+		case early := <-results:
+			t.Fatalf("%s: the read was never held: %v, %v", current.name, early.settings, early.err)
+		case <-time.After(sidecarTestTimeout):
+			t.Fatalf("%s: the read did not reach its barrier", current.name)
+		}
+		current.change(world)
+		unblock()
+		select {
+		case got := <-results:
+			if current.want == nil {
+				if got.err != nil || got.settings == nil || !got.settings.Acknowledged {
+					t.Fatalf("%s: held settings %v, error %v", current.name, got.settings, got.err)
+				}
+			} else if got.settings != nil || !errors.Is(got.err, current.want) {
+				t.Fatalf("%s: held settings %v, error %v", current.name, got.settings, got.err)
+			}
+		case <-time.After(sidecarTestTimeout):
+			t.Fatalf("%s: the held read did not finish", current.name)
+		}
+	}
+}

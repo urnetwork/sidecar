@@ -131,8 +131,9 @@ func (self *harnessAgent) batchSequential(toolCalls []*HarnessPiToolCall) bool {
 
 // Runs a turn's tool calls as the file header says, answering their results in call order. done holds results a
 // paused batch already settled, which are kept. errHarnessBackgrounded where the app left the foreground before a call
-// started, the batch paused.
-func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessage, toolCalls []*HarnessPiToolCall, done []*HarnessPiMessage, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
+// started, the batch paused with its current prompt's turn count.
+func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessage, toolCalls []*HarnessPiToolCall,
+	done []*HarnessPiMessage, turnCount int, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	if message.StopReason() == HarnessPiStopLength {
 		return self.failTruncated(ctx, toolCalls, settleMeter)
 	}
@@ -153,7 +154,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	if self.batchSequential(toolCalls) {
 		for i, toolCall := range toolCalls {
 			if !self.foreground() {
-				self.pause(message, toolCalls[i:], done)
+				self.pause(message, toolCalls[i:], done, turnCount)
 				return nil, errHarnessBackgrounded
 			}
 			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
@@ -175,7 +176,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return done, nil
 	}
 	if !self.foreground() {
-		self.pause(message, toolCalls, done)
+		self.pause(message, toolCalls, done, turnCount)
 		return nil, errHarnessBackgrounded
 	}
 	for _, toolCall := range toolCalls {
@@ -282,9 +283,9 @@ func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*Harnes
 	return messages, nil
 }
 
-// Keeps what a batch had left when the app left the foreground, for Resume.
-func (self *harnessAgent) pause(message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage) {
+// Keeps the prompt's turn count and any unfinished tool calls together for Resume.
+func (self *harnessAgent) pause(message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.paused = &harnessPause{message: message, remaining: remaining, results: done}
+	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done}
 }
