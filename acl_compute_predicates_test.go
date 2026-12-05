@@ -44,11 +44,15 @@ const testPredicateBit3 = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENC
 // after the checks' time.
 func testPredicateEnclave(fixture *aclTestFixture, sponsorId Id, signer Id) Id {
 	sidecarId := NewId()
-	tagIds := []Id{fixture.tag(sponsorId), fixture.tag(sponsorId)}
+	tagIds := []Id{EnclaveTagAtom(), EnclaveIdTagAtom(sidecarId)}
 	row := &bridge.SidecarRow{
-		SidecarId: sidecarId.Bytes(), AdmittedAt: fixture.next(), MemberId: sponsorId.Bytes(),
-		AdmissionSigners: [][]byte{signer.Bytes()}, Capabilities: testPredicateBit3,
-		NotAfter: aclTestNow.UnixMilli() + 60*60*1000,
+		SidecarId:        sidecarId.Bytes(),
+		AdmittedAt:       fixture.next(),
+		MemberId:         sponsorId.Bytes(),
+		AdmittedTimeMs:   aclTestNow.UnixMilli(),
+		AdmissionSigners: [][]byte{signer.Bytes()},
+		Capabilities:     testPredicateBit3,
+		NotAfter:         aclTestNow.UnixMilli() + testConfigHourMs,
 	}
 	for _, tagId := range tagIds {
 		row.TagIds = append(row.TagIds, tagId.Bytes())
@@ -95,7 +99,7 @@ func TestPredicatesFromRowsAlone(t *testing.T) {
 		{name: "an ephemeral device", sidecarId: burner},
 		{name: "a suspended device", sidecarId: suspended},
 		{name: "bit 3 naming a member beside its tags", sidecarId: enclave, autoCapable: true},
-		{name: "bit 3 naming a member, untagged", sidecarId: bare, autoCapable: true},
+		{name: "bit 3 naming a member, untagged", sidecarId: bare},
 		{name: "bit 3 naming none", sidecarId: stray},
 	}
 	for _, c := range cases {
@@ -120,6 +124,147 @@ func TestPredicatesFromRowsAlone(t *testing.T) {
 	if state.ConfigSigner(NewId(), member) || state.AutoCapable(NewId(), member, nowMs) || state.AutoCapable(phone, Id{}, nowMs) {
 		t.Error("a predicate holds for a sidecar the state does not hold, or for no member")
 	}
+	off := testPredicateState(t, fixture, 0)
+	if off.AutoCapable(enclave, member, nowMs) || !off.AutoCapable(phone, member, nowMs) {
+		t.Error("the enclave or the ordinary member device has the wrong capability with enclaves off")
+	}
+}
+
+func TestAutoCapableRequiresEnclaveRowShape(t *testing.T) {
+	nowMs := aclTestNow.UnixMilli()
+	cases := []struct {
+		name string
+		edit func(*bridge.SidecarRow)
+		want bool
+	}{
+		{name: "agents admission", want: true},
+		{name: "reversed tags", want: true, edit: func(row *bridge.SidecarRow) {
+			row.TagIds[0], row.TagIds[1] = row.TagIds[1], row.TagIds[0]
+		}},
+		{name: "no common enclave tag", edit: func(row *bridge.SidecarRow) {
+			row.TagIds = row.TagIds[1:]
+		}},
+		{name: "duplicate common enclave tag", edit: func(row *bridge.SidecarRow) {
+			row.TagIds[1] = EnclaveTagAtom().Bytes()
+		}},
+		{name: "extra tag", edit: func(row *bridge.SidecarRow) {
+			row.TagIds = append(row.TagIds, NewId().Bytes())
+		}},
+		{name: "malformed tag", edit: func(row *bridge.SidecarRow) {
+			row.TagIds[1] = []byte{1}
+		}},
+		{name: "another sponsor in the row", edit: func(row *bridge.SidecarRow) {
+			row.MemberId = NewId().Bytes()
+		}},
+		{name: "another sidecar in the row", edit: func(row *bridge.SidecarRow) {
+			row.SidecarId = NewId().Bytes()
+		}},
+		{name: "indexer admission", edit: func(row *bridge.SidecarRow) {
+			row.MemberId, row.Capabilities = nil, 0
+		}},
+		{name: "enclave with another capability", edit: func(row *bridge.SidecarRow) {
+			row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+		}},
+		{name: "ephemeral in the row", edit: func(row *bridge.SidecarRow) {
+			row.Ephemeral = true
+		}},
+		{name: "no expiry", edit: func(row *bridge.SidecarRow) {
+			row.NotAfter = 0
+		}},
+		{name: "expired when admitted", edit: func(row *bridge.SidecarRow) {
+			row.AdmittedTimeMs = row.GetNotAfter()
+		}},
+		{name: "expiry at evaluation time", edit: func(row *bridge.SidecarRow) {
+			row.AdmittedTimeMs = nowMs - 1
+			row.NotAfter = nowMs
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fixture := newAclTestFixture()
+			member := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+			device := fixture.invitedDevice(member)
+			enclave := testPredicateEnclave(fixture, member, device)
+			if c.edit != nil {
+				c.edit(fixture.admission(enclave).Row)
+			}
+			// Change only the raw row in each refusal case. A view's indexed sidecar and member cannot replace it.
+			acl := testPredicateState(t, fixture, AuthFeatureEnclaves)
+			if got := acl.AutoCapable(enclave, member, nowMs); got != c.want {
+				t.Errorf("enclave auto capability %t, want %t", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAutoCapableChecksVerifiedProjectionHistory(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	bare := net.device("bare projected bit 3", net.member)
+	net.admitDevice(net.sponsorDevice, bare, 0)
+	valid := net.incarnation("projected enclave before revocation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.enclaveAdmission(valid, net.member, testConfigId("projected enclave")))
+	expiring := net.incarnation("projected enclave before expiry")
+	expiringAdmission := net.enclaveAdmission(expiring, net.member, testConfigId("expiring projected enclave"))
+	// This admission, the base, and the later revocation entry each advance the fixture's clock by one second.
+	expiringAdmission.NotAfter = net.timeMs + 3000
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, expiringAdmission)
+
+	state := net.log.State()
+	rows := state.Rows()
+	for _, row := range rows.GetSidecars() {
+		if Id(row.GetSidecarId()) == bare.sidecarId {
+			row.Capabilities = testPredicateBit3
+			row.NotAfter = net.timeMs + testConfigHourMs
+			break
+		}
+	}
+	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
+		t.Fatalf("synthetic projection: %v", verdict.Refusal)
+	}
+	projection := net.apiAtTip()
+	check := func(state *ConfigState, wantLive bool) {
+		t.Helper()
+		row := state.SidecarRow(bare.sidecarId)
+		if row == nil || row.GetCapabilities() != testPredicateBit3 || len(row.GetTagIds()) != 0 || row.GetNotAfter() <= state.timeMs {
+			t.Fatalf("state %d does not hold the unexpired bare bit-3 row", state.n)
+		}
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !state.AuthFeatureOn(AuthFeatureEnclaves) || acl.AutoCapable(bare.sidecarId, net.member, state.timeMs) {
+			t.Errorf("state %d must deny the bare bit-3 row with the feature on", state.n)
+		}
+		if !acl.AutoCapable(net.sponsorDevice.sidecarId, net.member, state.timeMs) {
+			t.Errorf("state %d lost the ordinary member device", state.n)
+		}
+		if got := acl.AutoCapable(valid.sidecarId, net.member, state.timeMs); got != wantLive {
+			t.Errorf("state %d enclave under revocation control: capability %t, want %t", state.n, got, wantLive)
+		}
+		if got := acl.AutoCapable(expiring.sidecarId, net.member, state.timeMs); got != wantLive {
+			t.Errorf("state %d enclave under expiry control: capability %t, want %t", state.n, got, wantLive)
+		}
+	}
+	check(projection.State(), true)
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(valid, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	latest := net.apiAtTip()
+	restored, err := RestoreConfigLogRowsOnly(testConfigLogSettings(), latest.Retained(), net.rowsOnlySource(), latest.Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	historical, err := restored.StateAt(projection.Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := restored.State()
+	expired := current.SidecarRow(expiring.sidecarId)
+	if expired == nil || current.timeMs != expired.GetNotAfter() || expired.GetRevokedAt() != 0 {
+		t.Fatal("the later state must reach the second enclave's expiry without revoking it")
+	}
+	check(historical, true)
+	check(current, false)
 }
 
 // approval_capable, re-expressed as config_signer with M the device's member, answers what the approval capability

@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -264,13 +265,57 @@ func harnessRenderParams(args *HarnessRenderArgs, untrustedResults []Id) ([]byte
 func (self *harnessSessionJournal) Render(ctx context.Context, args *HarnessRenderArgs) (*InferRequest, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	path, err := self.pathWithLock(args.RunId, args.InputNodeId)
+	request, recorded, err := self.renderWithLock(args)
 	if err != nil {
 		return nil, err
 	}
+	self.runs[args.RunId].call = recorded
+	return request, nil
+}
+
+// Owns the logical request JSON and recorded context of one native render.
+type harnessRenderSnapshot struct {
+	requestJson []byte
+	recorded    *protocol.CallContext
+}
+
+// A detached copy of the live request's JSON.
+func (self *harnessRenderSnapshot) requestBytes() []byte {
+	return slices.Clone(self.requestJson)
+}
+
+// A detached copy of the recorded context, including its byte slices.
+func (self *harnessRenderSnapshot) recordedContext() *protocol.CallContext {
+	return proto.Clone(self.recorded).(*protocol.CallContext)
+}
+
+// Captures the native render and recorded context independently of the run's last-call cache.
+func (self *harnessSessionJournal) renderSnapshot(args *HarnessRenderArgs) (*harnessRenderSnapshot, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.runs[args.RunId] == nil {
+		return nil, fmt.Errorf("%w: the call's run is not journaled here", ErrSessionRenderRefused)
+	}
+	request, recorded, err := self.renderWithLock(args)
+	if err != nil {
+		return nil, err
+	}
+	requestJson, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	return &harnessRenderSnapshot{requestJson: requestJson, recorded: recorded}, nil
+}
+
+// Renders the live request and its recorded context from one journal view.
+func (self *harnessSessionJournal) renderWithLock(args *HarnessRenderArgs) (*InferRequest, *protocol.CallContext, error) {
+	path, err := self.pathWithLock(args.RunId, args.InputNodeId)
+	if err != nil {
+		return nil, nil, err
+	}
 	system, ok := self.nodeWithLock(args.RunId, args.SystemNodeId)
 	if !ok {
-		return nil, fmt.Errorf("%w: the call's system node is not journaled here", ErrSessionRenderRefused)
+		return nil, nil, fmt.Errorf("%w: the call's system node is not journaled here", ErrSessionRenderRefused)
 	}
 	systemNodeId := system.journaled.NodeId
 	render := func(recorded bool) (*SessionRenderInput, error) {
@@ -289,7 +334,7 @@ func (self *harnessSessionJournal) Render(ctx context.Context, args *HarnessRend
 	}
 	live, err := render(false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Pin the writer trust decision only for tool results in the rendered
 	// context, independently of the verifier's later trust state.
@@ -309,21 +354,21 @@ func (self *harnessSessionJournal) Render(ctx context.Context, args *HarnessRend
 	}
 	params, err := harnessRenderParams(args, untrustedResults)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	live.Params = params
 	request, err := SessionRenderRequest(self.renderer, live)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recorded, err := render(true)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recorded.Params = params
 	hash, err := SessionRequestSha256(self.renderer, recorded)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	exact := true
 	for _, node := range path {
@@ -338,16 +383,14 @@ func (self *harnessSessionJournal) Render(ctx context.Context, args *HarnessRend
 		}
 	}
 	input := path[len(path)-1]
-	sessionRun := self.runs[args.RunId]
-	sessionRun.call = &protocol.CallContext{
+	return request, &protocol.CallContext{
 		InputNodeId:   input.journaled.NodeId.Bytes(),
 		SystemNodeId:  systemNodeId.Bytes(),
 		RequestSha256: hash[:],
 		Exact:         exact,
 		Renderer:      self.renderer.Id(),
 		Params:        params,
-	}
-	return request, nil
+	}, nil
 }
 
 // The context of the run's last rendered call, with the response's node as its output, nil for none.
