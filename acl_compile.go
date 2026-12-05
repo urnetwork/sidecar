@@ -51,11 +51,13 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -188,6 +190,84 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	input.AuthFeatures = AuthFeature(settings.GetAuthFeatures())
 	input.head = head
 	return input, nil
+}
+
+// The independent bound on ordinary tag IDs in an implicit admission inventory.
+const aclImplicitAdmissionTagLimit = 4096
+
+type aclImplicitTagInventory struct {
+	table           *protocol.ConfigAtomTable
+	admissionTagIds []Id
+	commitment      [sha256.Size]byte
+}
+
+// Reads the exact tags file from a validated head for an implicit admission inventory.
+// occupiedIds names conflicting IDs already verified by the caller, including signed
+// groups, enclave claims and materialized ordinary selectors.
+func aclReadImplicitTagInventory(networkId Id, present bool, raw []byte, occupiedIds map[Id]struct{}) (*aclImplicitTagInventory, error) {
+	if !present && len(raw) != 0 {
+		return nil, aclCompileRefusal("an absent tags file has bytes")
+	}
+	table := &protocol.ConfigAtomTable{}
+	if err := proto.Unmarshal(raw, table); err != nil {
+		return nil, aclCompileRefusal("the tags file is not a tag table")
+	}
+	if len(table.ProtoReflect().GetUnknown()) != 0 {
+		return nil, aclCompileRefusal("the tag table has an unknown field")
+	}
+	canonical, err := proto.MarshalOptions{Deterministic: true}.Marshal(table)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return nil, aclCompileRefusal("the tag table is not canonically encoded")
+	}
+
+	inventory := &aclImplicitTagInventory{table: table}
+	seenIds := map[Id]struct{}{}
+	previousName := ""
+	for i, entry := range table.GetAtoms() {
+		if len(entry.ProtoReflect().GetUnknown()) != 0 {
+			return nil, aclCompileRefusal("tags[%d] has an unknown field", i)
+		}
+		name := entry.GetName()
+		if _, err := parseAclSelector("tag:"+name, aclPositionSrc); err != nil {
+			return nil, aclCompileRefusal("tags[%d] has a malformed tag name", i)
+		}
+		if i != 0 && name <= previousName {
+			return nil, aclCompileRefusal("tags[%d] repeats or is out of name order", i)
+		}
+		previousName = name
+		atomId, err := IdFromBytes(entry.GetAtomId())
+		if err != nil || aclAtomHasAutogroupForm(atomId) {
+			return nil, aclCompileRefusal("tags[%d] has an invalid atom id", i)
+		}
+		if _, seen := seenIds[atomId]; seen {
+			return nil, aclCompileRefusal("tags[%d] repeats an atom id", i)
+		}
+		seenIds[atomId] = struct{}{}
+		if name == aclMailIndexerTag || name == "enclave" || strings.HasPrefix(name, "enclave-") {
+			continue
+		}
+		if _, occupied := occupiedIds[atomId]; occupied || atomId == aclNetworkWildcardAtom() || atomId == EnclaveTagAtom() {
+			return nil, aclCompileRefusal("tags[%d] conflicts with a reserved atom id", i)
+		}
+		if len(inventory.admissionTagIds) == aclImplicitAdmissionTagLimit {
+			return nil, aclCompileRefusal("the tag table exceeds %d implicit admission IDs", aclImplicitAdmissionTagLimit)
+		}
+		inventory.admissionTagIds = append(inventory.admissionTagIds, atomId)
+	}
+	slices.SortFunc(inventory.admissionTagIds, Id.Cmp)
+
+	data := append([]byte("urnetwork-sidecar-v1/implicit-tag-inventory\x00"), networkId[:]...)
+	presence := byte(0)
+	if present {
+		presence = 1
+	}
+	data = append(data, presence)
+	data = binary.BigEndian.AppendUint64(data, uint64(len(raw)))
+	hash := sha256.New()
+	hash.Write(data)
+	hash.Write(raw)
+	inventory.commitment = [sha256.Size]byte(hash.Sum(nil))
+	return inventory, nil
 }
 
 // The newest ConfigRecord time in a head's folds, 0 for a head with none: from what the head keeps of each fold.
