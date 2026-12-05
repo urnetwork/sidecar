@@ -287,17 +287,17 @@ func TestProgramOfRunRefusesUnprovedRoot(t *testing.T) {
 			reader := world.record.Reader()
 			if err := reader.Sync(t.Context(), world.world.vaultId); err != nil {
 				t.Errorf("%s: sync later candidate: %v", test.name, err)
-			continue
+				continue
 			}
 			if count, err := reader.FetchBodies(t.Context(), world.world.vaultId, func(entry *sidecar.RecordReadEntry) bool {
 				return entry.EntryId == later.EntryId
 			}); err != nil || count != 1 {
 				t.Errorf("%s: hold later body: %d, %v", test.name, count, err)
-			continue
+				continue
 			}
 			if entry, ok := reader.Entry(world.world.vaultId, later.EntryId); !ok || entry.State != sidecar.RecordEntryLive {
 				t.Errorf("%s: later candidate was not held", test.name)
-			continue
+				continue
 			}
 		}
 		reads := world.world.streams.BodyReadCount(world.device.sidecarId)
