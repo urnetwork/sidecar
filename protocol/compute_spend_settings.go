@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 package protocol
 
 // The defaults for HTTP spend windows and the expanded member response.
