@@ -563,6 +563,12 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 		}
 		cli.printf("#%s  %-12s %d messages, %d replies (%d unread)  %s\n", entry, item.Status, item.Messages, item.Replies,
 			item.UnreadReplies, strings.Join(item.Senders, ", "))
+		switch item.Hold {
+		case sidecar.SupportHoldReviewDisclosure:
+			cli.printf("  Review and acknowledge the current support disclosure before this draft can send.\n")
+		case sidecar.SupportHoldNewDraft:
+			cli.printf("  Review the current support disclosure and send a new draft with a new approval where required.\n")
+		}
 	}
 	if len(reply.Items) == 0 {
 		cli.printf("no items\n")

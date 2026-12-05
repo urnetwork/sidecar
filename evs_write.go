@@ -140,6 +140,24 @@ func (self *EvsRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*
 	return self.writePaths(ctx, args, nil)
 }
 
+var errEvsSecretExactHeadUnsupported = errors.New("evs: signed exact-head secret writes are not supported")
+
+// Commits the keeper's updates at the verified head of an owner-bound secret repo, which is never indexed.
+// There is no exact-head variant for a general repo or a different ref.
+func (self *EvsRepo) writeSealPathsAtHead(ctx context.Context, writes []*EvsPathWrite, head evsSecretWriteHead) (*EvsWritePathsResult, error) {
+	repo, err := self.repoRow()
+	if err != nil {
+		return nil, err
+	}
+	if head.version == 0 || !evsIsOwnerSecretRepo(repo) {
+		return nil, fmt.Errorf("%w: an exact-head seal update requires an existing owner-bound secret repo", ErrEvsWriteInvalid)
+	}
+	return self.writePaths(ctx, &EvsWritePathsArgs{Writes: writes}, &evsPushExtras{
+		flags:      uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD),
+		secretHead: &head,
+	})
+}
+
 // WritePaths with what the push carries beside its changes, nil for none: a CLOSURE's flag, erased list, scope and
 // note.
 func (self *EvsRepo) writePaths(ctx context.Context, args *EvsWritePathsArgs, extras *evsPushExtras) (*EvsWritePathsResult, error) {
@@ -185,9 +203,51 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	if refName == nil {
 		refName = EvsMainRefName
 	}
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, nil, err
+	}
+	if view != nil {
+		identity, err := self.client.writeIdentity(ctx, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		var flags uint32
+		if extras != nil {
+			flags = extras.flags
+		}
+		if err := checkListenersRepoWrite(view, self.repoId, identity.SidecarId, refName, args.Writes, flags, self.client.clock.Now()); err != nil {
+			return nil, nil, err
+		}
+		if !self.client.Format2Admitted() {
+			return nil, nil, fmt.Errorf("%w: the listeners repo requires versionless storage", ErrEvsFormatUnsupported)
+		}
+		write := *args.Writes[0]
+		if !write.Remove && write.Options == nil {
+			write.Options = &EvsWriteOptions{}
+		}
+		copyArgs := *args
+		copyArgs.Writes = []*EvsPathWrite{&write}
+		args = &copyArgs
+	}
 	refId, err := self.resolveRefId(ctx, refName, nil)
 	if err != nil {
 		return nil, nil, err
+	}
+	exact := extras != nil && extras.secretHead != nil
+	if exact {
+		// A path read can spend Fresh on an epoch bootstrap or a lookup. The capability belongs to this
+		// separately verified fresh head read, not to the final path round. Each planned path still has to agree.
+		head, err := self.readHeadAlone(ctx, refId, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !extras.secretHead.matches(head) {
+			return nil, nil, errEvsSecretHeadMoved
+		}
+		if head.Head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE || !head.Head.GetSupportsExactHead() {
+			return nil, nil, errEvsSecretExactHeadUnsupported
+		}
 	}
 	// after a creation's 409: the paths the write itself created, which no later plan may find standing, and the 409
 	// that goes back if one does, with the plan its push was made of
@@ -197,10 +257,15 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	rebuilds := 0
 	dueWaits := 0
 	for attempt := 0; ; attempt += 1 {
-		result, plan, err := self.writeOnce(ctx, args, refName, refId, 0 < attempt, &rebuilds, extras, creations)
+		result, plan, err := self.writeOnce(ctx, args, refName, refId, exact || 0 < attempt, &rebuilds, extras, creations)
 		switch {
 		case err == nil:
 			return result, plan, nil
+		case exact:
+			if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
+				err = fmt.Errorf("%w: %w", errEvsSecretHeadMoved, err)
+			}
+			return nil, plan, err
 		case errors.Is(err, errEvsCreationStands):
 			// another writer created a path this write created: the write's content would replace theirs
 			return nil, creationPlan, creationErr
@@ -267,10 +332,20 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		// a newer generation, which may be a removal this device rotated to: its refs' mappers tick
 		self.client.NoteGeneration(self.repoId)
 	}
-	// a removed directory's versionless files, each listed as a removal of its own (§11.7's removal row)
-	planWrites, err := self.withRemovalLists(ctx, refName, writes)
+	// An unavailable service can interrupt the reads that prepare a write before
+	// the push sender's own retry loop has started.
+	planningCtx := context.WithValue(ctx, evsWritePlanningKey{}, struct{}{})
+	view, err := self.listenersRepoState()
 	if err != nil {
 		return nil, nil, err
+	}
+	planWrites := writes
+	if view == nil {
+		// A removed directory's versionless files each need a removal (§11.7). A listener slot can only be a file.
+		planWrites, err = self.withRemovalLists(planningCtx, refName, writes)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
@@ -279,8 +354,9 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)
 		planArgs.Flags = extras.flags
+		planArgs.secretHead = extras.secretHead
 	}
-	plan, err := self.PlanWrite(ctx, planArgs)
+	plan, err := self.PlanWrite(planningCtx, planArgs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -311,6 +387,10 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		if extras.signedTimeMs != 0 {
 			plan.SignedTimeMs = extras.signedTimeMs
 		}
+	}
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS && writes[0].Remove {
+		// PlanWrite has already limited this to a config writer cleaning up a revoked slot.
+		plan.scope = evsScopeAdmin
 	}
 	sealed, err := self.client.sealWrite(ctx, plan, repoKey)
 	if err != nil {

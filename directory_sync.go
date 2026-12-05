@@ -357,6 +357,7 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 		return err
 	}
 	reads := []*DirectoryStreamRead{}
+	streamTargets := map[Id]uint64{}
 	erasureMoved := false
 	for _, ref := range listing.Refs {
 		switch ref.Kind {
@@ -365,6 +366,7 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 			switch {
 			case held < ref.Version:
 				reads = append(reads, &DirectoryStreamRead{WriterSidecarId: ref.WriterSidecarId, PinVersion: held})
+				streamTargets[ref.WriterSidecarId] = max(streamTargets[ref.WriterSidecarId], ref.Version)
 			case ref.Version < held:
 				// evs lists less of the stream than this copy holds: wound back (I-16), so the copy keeps what it
 				// verified and alarms, as the reader does for any log (record_reader.go)
@@ -422,6 +424,19 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 	self.adapter.setErasureMoved(erasureMoved)
 	if err := self.reader.Sync(ctx, directoryId); err != nil {
 		return err
+	}
+	if len(streamTargets) != 0 {
+		held := self.store.State().StreamVersions
+		for writerId, target := range streamTargets {
+			if held[writerId] < target {
+				// A stream read can still see a cached head older than the
+				// listing. Keep partial progress and list all refs on the next sync.
+				if state.Sequence == 0 {
+					return nil
+				}
+				return self.store.FinishSync(0, false, day)
+			}
+		}
 	}
 	return self.store.FinishSync(listing.Sequence, full, day)
 }

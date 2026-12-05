@@ -427,13 +427,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 
 	// disclosure, grace 0: only the current version lets a message go
-	disclosureVersion := uint32(0)
-	if sources.Disclosures != nil {
-		if disclosure, err := sources.Disclosures.SupportDisclosure(); err == nil && disclosure != nil &&
-			0 < disclosure.Current && disclosure.Acknowledged == disclosure.Current {
-			disclosureVersion = disclosure.Current
-		}
-	}
+	disclosureVersion := supportDisclosure(sources.Disclosures).approvedVersion()
 	if disclosureVersion == 0 {
 		refusal := supportRefused(SupportRefusalDisclosureRequired)
 		refusal.DisclosureId = SupportDisclosureId
@@ -496,6 +490,10 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	default:
 		// an MCP session's, a harness process's and a container socket's: the person, inputs_unknown (Q-SUP-8)
 		outward = true
+	}
+	scope, err := initialSupportScope(sources.Policy, !outward && args.Entry == "" && !args.Logs && len(args.Files) == 0)
+	if err != nil {
+		return nil, self.refuse(args, supportRefused(SupportRefusalNoHost))
 	}
 
 	// limits, before a person is asked about a message that could not go
@@ -587,6 +585,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		CreatedMillis: self.clock.Now().UnixMilli(),
 		State:         supportOutboxPending,
 		Disclosure:    disclosureVersion,
+		Scope:         scope,
 	}
 	if args.Sender != nil {
 		item.AgentId = args.Sender.AgentId
@@ -925,22 +924,25 @@ func (self *SupportClient) lookup(ctx context.Context, canonical []byte, effectK
 // The policy's host and a token, or why there is none.
 func (self *SupportClient) hostAndToken(ctx context.Context) (string, string, error) {
 	sources := self.currentSources()
-	if sources.Policy == nil {
-		return "", "", supportRefused(SupportRefusalNoHost)
+	line, err := supportLine(sources.Policy)
+	if err != nil {
+		return "", "", err
 	}
-	line, err := sources.Policy.SupportLine()
-	if err != nil || line == nil || line.Host == "" {
-		return "", "", supportRefused(SupportRefusalNoHost)
+	token, err := self.supportToken(ctx, sources.Tokens)
+	return line.Host, token, err
+}
+
+// Gets a current service credential without choosing a destination for queued data.
+func (self *SupportClient) supportToken(ctx context.Context, source SupportTokenSource) (string, error) {
+	if source == nil {
+		return "", &supportServiceError{result: SupportLogPostResultUnauthorized}
 	}
-	if sources.Tokens == nil {
-		return "", "", &supportServiceError{result: SupportLogPostResultUnauthorized}
-	}
-	token, err := sources.Tokens.SupportToken(ctx)
+	token, err := source.SupportToken(ctx)
 	if err != nil || token == "" {
 		self.log.Event(SupportLogCodeSupportTokenFailed, SupportLogFieldPostResult(SupportLogPostResultUnauthorized))
-		return "", "", &supportServiceError{result: SupportLogPostResultUnauthorized}
+		return "", &supportServiceError{result: SupportLogPostResultUnauthorized}
 	}
-	return line.Host, token, nil
+	return token, nil
 }
 
 // The loop: posts what is due, spends decisions on what awaits one, reads the member's events, and prunes, each wake or
@@ -1027,6 +1029,13 @@ func (self *SupportClient) pass() error {
 		if self.ctx.Err() != nil {
 			return self.ctx.Err()
 		}
+		var scopeErr error
+		if item.State == supportOutboxAwaiting || item.State == supportOutboxPending {
+			_, scopeErr = self.postScope(item)
+			if self.keepSupportHold(item, scopeErr) {
+				continue
+			}
+		}
 		switch item.State {
 		case supportOutboxAwaiting:
 			if self.settings.RetryWindow <= now.Sub(time.UnixMilli(item.CreatedMillis)) {
@@ -1043,7 +1052,7 @@ func (self *SupportClient) pass() error {
 			if now.UnixMilli() < item.NextMillis {
 				continue
 			}
-			self.post(item)
+			self.post(item, scopeErr)
 		case supportOutboxPosted:
 			// a given-up message stays, shown as not sent until the person removes it
 			if self.settings.SentBundleRetention < now.Sub(time.UnixMilli(item.CreatedMillis)) {
@@ -1055,19 +1064,31 @@ func (self *SupportClient) pass() error {
 }
 
 // Posts one message, its attachments after it, and records what came of it: posted, retried later, or given up.
-func (self *SupportClient) post(item *supportOutboxItem) {
+func (self *SupportClient) post(item *supportOutboxItem, err error) {
 	now := self.clock.Now()
 	waited := now.Sub(time.UnixMilli(item.CreatedMillis))
-	host, token, err := self.hostAndToken(self.ctx)
+	var host, token string
+	if err == nil {
+		token, err = self.supportToken(self.ctx, self.currentSources().Tokens)
+	}
+	if err == nil {
+		host, err = self.postScope(item)
+	}
 	var answer *supportEntryAnswer
 	if err == nil {
 		// the vault's entry as the message first leaves (§28.6's outbox row, §28.12): its entry the item it continues or
 		// none and its seq 0, until the service's acknowledgment, which its client_ref joins
 		self.recordLeaving(item)
+		host, err = self.postScope(item)
+	}
+	if err == nil {
 		answer, err = self.service.postMessage(self.ctx, host, token, item.ClientRef, item.Entry, item.Body, item.Tier, item.approved())
 	}
 	if err == nil {
-		err = self.postAttachments(host, token, answer.Id, item)
+		err = self.postAttachments(token, answer.Id, item)
+	}
+	if self.keepSupportHold(item, err) {
+		return
 	}
 	if err != nil {
 		result := supportServiceResultOf(err)
@@ -1075,6 +1096,7 @@ func (self *SupportClient) post(item *supportOutboxItem) {
 		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= waited
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) {
+			stored.Hold = ""
 			stored.Attempts = attempts
 			if givenUp {
 				stored.State = supportOutboxGivenUp
@@ -1106,6 +1128,7 @@ func (self *SupportClient) post(item *supportOutboxItem) {
 		SupportLogFieldWaited(waited), SupportLogFieldEntry([]byte(answer.Id)))
 	self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) {
 		stored.State = supportOutboxPosted
+		stored.Hold = ""
 		stored.Entry = answer.Id
 		stored.Seq = answer.Seq
 	})
@@ -1114,7 +1137,7 @@ func (self *SupportClient) post(item *supportOutboxItem) {
 }
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.
-func (self *SupportClient) postAttachments(host string, token string, entry string, item *supportOutboxItem) error {
+func (self *SupportClient) postAttachments(token string, entry string, item *supportOutboxItem) error {
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
@@ -1130,6 +1153,10 @@ func (self *SupportClient) postAttachments(host string, token string, entry stri
 			}[item.FileTypes[index-1]]
 		}
 		key := fmt.Sprintf("%s-%d", item.ClientRef, index)
+		host, err := self.postScope(item)
+		if err != nil {
+			return err
+		}
 		if err := self.service.postAttachment(self.ctx, host, token, entry, key, contentType, data); err != nil {
 			return err
 		}
@@ -1420,9 +1447,10 @@ type SupportItemStub struct {
 	FirstMillis   int64 `json:"first_ms"`
 	UpdatedMillis int64 `json:"updated_ms"`
 	// a message of the caller's still in the outbox, by client_ref, and one given up after 7 days
-	Waiting  []string `json:"waiting,omitempty"`
-	NotSent  []string `json:"not_sent,omitempty"`
-	Approval []string `json:"approval_pending,omitempty"`
+	Waiting  []string    `json:"waiting,omitempty"`
+	NotSent  []string    `json:"not_sent,omitempty"`
+	Approval []string    `json:"approval_pending,omitempty"`
+	Hold     SupportHold `json:"hold,omitempty"`
 }
 
 // The scope a caller may read: an agent its own items, the member's whole conversation only in a run its person is
@@ -1479,7 +1507,7 @@ func (self *SupportClient) List(args *SupportListArgs) ([]*SupportItemStub, erro
 		if item.State == supportOutboxPosted {
 			continue
 		}
-		stub := &SupportItemStub{Entry: item.Entry, Status: "sending", FirstMillis: item.CreatedMillis, UpdatedMillis: item.CreatedMillis}
+		stub := &SupportItemStub{Entry: item.Entry, Status: "sending", FirstMillis: item.CreatedMillis, UpdatedMillis: item.CreatedMillis, Hold: item.Hold}
 		switch item.State {
 		case supportOutboxAwaiting:
 			stub.Approval = []string{item.ClientRef}

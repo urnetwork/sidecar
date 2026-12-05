@@ -417,10 +417,18 @@ func (self *bridgeCompiler) routeEntries(rule *BridgeLedgerRule, find func(prefi
 			entry = &bridgeCompileEntry{prefix: target, kind: bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_LINK}
 			add(entry)
 		}
-		if link != nil && !slices.ContainsFunc(entry.links, func(held *bridge.BridgeRuleLink) bool {
+		if link == nil {
+			continue
+		}
+		index := slices.IndexFunc(entry.links, func(held *bridge.BridgeRuleLink) bool {
 			return bytes.Equal(held.GetTargetClientId(), link.GetTargetClientId())
-		}) {
+		})
+		switch {
+		case index < 0:
 			entry.links = append(entry.links, link)
+		case entry.links[index].GetDrainingSince() != 0 && link.GetDrainingSince() == 0:
+			// A re-shared prefix can keep the same transport link while its previous rule drains.
+			entry.links[index] = link
 		}
 	}
 }

@@ -35,10 +35,20 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 133 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 136 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
-  It maps every use case to its tests. None of them is written yet. The owner decided on 2026-12-02 that all of them
+  It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9).
+- **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
+  previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
+  cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
+  affected variants before updating the totals. See [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) for receipts,
+  regressions, prerequisite skips and outstanding journeys. The runner schedule lives in
+  `server/sidecare2e/scheduled-tests.txt`.
+- **Merge verification (2026-12-05).** The runner's nine unit tests passed. The combined Go build stopped on SDK
+  references to Sidecar APIs absent from the current branch, including `BridgeListedPort`, `ListenersComponent`,
+  and the calendar and mail view types. Those references already existed on the SDK branch before the merge.
+  Align the three repositories before rerunning `sidecare2e` on the merged branches.
 - **DESIGN.md, M0 to M10.** All of it is drafted (923 plan tasks), on the `sidecar` branch of every repo it touches.
   It was peer-reviewed on 2026-11-20, and the review's fixes were merged on 2026-11-21. REVIEW-HANDOFF.md is the map.
 - **The end-to-end suite.** The suite in `server/sidecare2e` runs every server block in one process, with real
@@ -543,7 +553,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **133 tests** in 21 areas: 44 P0, 78 P1 and 11 P2. It assumes the first version is all of DESIGN.md
+This section plans **136 tests** in 21 areas: 45 P0, 80 P1 and 11 P2. It assumes the first version is all of DESIGN.md
 (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a person's
 first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -568,7 +578,9 @@ Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL
 SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
 hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
 BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
-CO-63, UI-32 to UI-36): BOT-13 and SITE-7.
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14.
 
 ### 10.1 What a test is, and is not
 
@@ -813,6 +825,8 @@ parentheses.
 |---|---|---|---|---|
 | [FIND-1](#find-1) | Find anything, with nothing searched on a server | P0 | M10 | stack (hosted, store) |
 | [FIND-2](#find-2) | "Search more" from the phone | P1 | M10; phones at M8 | stack (hosted, store) |
+| [FIND-3](#find-3) | Search files with `rg`, and get what ripgrep prints | P1 | M11 | stack (ScriptedModel) |
+| [FIND-4](#find-4) | Every change shows in the next search, on every device | P0 | M11 | stack (hosted, store, ScriptedModel) |
 
 **MODEL.** Models
 
@@ -867,6 +881,7 @@ parentheses.
 | [BOT-11](#bot-11) | A stronger reviewer, paired in one tap | P1 | M12a | stack (ScriptedModel as agent and as reviewer, hosted); live (one cheap model with one strong reviewer) |
 | [BOT-12](#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, guided) |
 | [BOT-13](#bot-13) | Type `ur`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [BOT-14](#bot-14) | The agent asks when a choice is yours, and says what it understood | P1 | M11 | stack (ScriptedModel) |
 
 **ENC.** Enclaves and machines in my own cloud
 
@@ -964,7 +979,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | F8 | A harness recording work through MCP | [START-7](#start-7), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-7](#life-7), [DAY-1](#day-1) |
 | F9 | Remove a member | [START-4](#start-4), [START-6](#start-6), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-9](#team-9), [LIFE-4](#life-4), [DAY-2](#day-2) |
 | F10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [SITE-4](#site-4), [SITE-6](#site-6) |
-| F11 | Search, and find agents working on a task | [FIND-1](#find-1) |
+| F11 | Search, and find agents working on a task | [FIND-1](#find-1), [FIND-4](#find-4) |
 | F12 | A phone's "search more" answered by an indexer | [FIND-2](#find-2), [ENC-4](#enc-4) |
 | F13 | Announce, find and request | [TEAM-6](#team-6), [DAY-2](#day-2) |
 | F14 | A Community device writes to the network store, and queues while the holder is away | [HOME-3](#home-3), [LIFE-7](#life-7) |
@@ -985,7 +1000,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | S8 | Subnets, port maps and discovery | [TEAM-4](#team-4), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5) |
 | S9 | Work through MCP | [REC-1](#rec-1), [REC-2](#rec-2), [REC-7](#rec-7) |
 | S10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3) |
-| S11 | Search and agents | [FIND-1](#find-1) |
+| S11 | Search and agents | [FIND-1](#find-1), [FIND-4](#find-4) |
 | S12 | Remote search | [FIND-2](#find-2) |
 | S13 | Announce, find and request | [TEAM-6](#team-6) |
 | S14 | A Community write while the holder is away | [HOME-3](#home-3) |
@@ -1093,6 +1108,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
 | CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13) |
+| CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4) |
+| CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14) |
+| CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1249,16 +1267,16 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `GetApprovals` | 55 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7) |
-| `NewHarness` | 36 | [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3) |
-| `GetEvs` | 22 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5) |
+| `GetApprovals` | 56 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7) |
+| `NewHarness` | 39 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3) |
+| `GetEvs` | 24 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5) |
 | `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
 | `Models` | 16 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2) |
 | `Compute` | 14 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4) |
 | `Storage` | 14 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4) |
 | `AckDisclosure` | 12 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
 | `AddEventListener` | 11 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7) |
-| `GetSearch` | 9 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7) |
+| `GetSearch` | 11 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
 | `Disclosures` | 7 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
@@ -1344,6 +1362,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_list` | 1 | [REC-4](#rec-4) |
 | `evs_read` | 2 | [REC-1](#rec-1), [REC-4](#rec-4) |
 | `evs_repos` | 3 | [START-7](#start-7), [REC-4](#rec-4), [REC-6](#rec-6) |
+| `evs_rg` | 2 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | `evs_write` | 2 | [STORE-2](#store-2), [REC-4](#rec-4) |
 | `harness_models` | 1 | [BOT-6](#bot-6) |
 | `harness_run` | 2 | [BOT-6](#bot-6), [SAFE-2](#safe-2) |
@@ -1361,7 +1380,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `record_query` | 3 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5) |
 | `run_coverage` | 1 | [REC-1](#rec-1) |
 | `run_restore` | 1 | [REC-3](#rec-3) |
-| `search` | 2 | [START-7](#start-7), [FIND-1](#find-1) |
+| `search` | 4 | [START-7](#start-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `search_agents` | 2 | [TEAM-6](#team-6), [FIND-1](#find-1) |
 | `search_status` | 1 | [FIND-1](#find-1) |
 | `service_call` | 2 | [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
@@ -1473,8 +1492,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur evs` | 7 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur gateway` | 5 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4) |
-| `ur git` | 1 | [BOT-1](#bot-1) |
-| `ur harness` | 15 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3) |
+| `ur git` | 2 | [FIND-4](#find-4), [BOT-1](#bot-1) |
+| `ur harness` | 16 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
@@ -1496,8 +1515,9 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
 | `ur program` | 4 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3) |
 | `ur record` | 4 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4) |
+| `ur rg` | 2 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur run` | 1 | [BOT-6](#bot-6) |
-| `ur search` | 1 | [FIND-1](#find-1) |
+| `ur search` | 3 | [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur share` | 1 | [WEB-5](#web-5) |
 | `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
 | `ur ssh` | 1 | [ENC-1](#enc-1) |
@@ -1521,11 +1541,11 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 101 |
-| evs | 93 |
+| api | 102 |
+| evs | 96 |
 | connect | 51 |
-| gkm | 44 |
-| compute | 33 |
+| gkm | 46 |
+| compute | 34 |
 | sockets | 32 |
 | mxedge | 19 |
 | push | 18 |
@@ -1557,10 +1577,11 @@ Names of `ur` in the designs that no test uses, and why:
 | FakeTeeEvidence | [MODEL-4](#model-4), [ENC-1](#enc-1), [ENC-4](#enc-4) |
 | FakeWakeVendor | [REC-2](#rec-2), [LIFE-7](#life-7) |
 | FakeWeb | [BOT-2](#bot-2), [TOOL-2](#tool-2), [SAFE-1](#safe-1) |
+| GNU grep | [FIND-3](#find-3) |
 | NewFakeBase | [PAY-7](#pay-7) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
-| ScriptedModel | [MAIL-6](#mail-6), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -1585,6 +1606,7 @@ Names of `ur` in the designs that no test uses, and why:
 | an intercepting HTTPS proxy | [START-3](#start-3) |
 | every fake | [DAY-4](#day-4) |
 | fake providers | [MODEL-10](#model-10) |
+| ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
@@ -1653,6 +1675,9 @@ itself (10.1).
 | Bot | T29 | [BOT-10](#bot-10) |
 | Bot | T30 | [BOT-12](#bot-12) |
 | Bot | T31 | [BOT-11](#bot-11) |
+| Bot | T32 | [BOT-14](#bot-14) |
+| Bot | T33 | [BOT-14](#bot-14) |
+| Bot | T34 | [BOT-14](#bot-14) |
 | Support | S1 | [HELP-1](#help-1) |
 | Support | S2 | [HELP-1](#help-1) |
 | Support | S3 | [HELP-1](#help-1) |
@@ -1702,7 +1727,7 @@ itself (10.1).
 | Console | CN3 | [BOT-13](#bot-13) |
 | Console | CN4 | [BOT-13](#bot-13) |
 | Console | CN5 | [BOT-13](#bot-13) |
-| Console | CN6 | [BOT-13](#bot-13) |
+| Console | CN6 | [BOT-13](#bot-13), [BOT-14](#bot-14) |
 | Console | CN7 | [BOT-13](#bot-13) |
 | Console | CN8 | [BOT-13](#bot-13) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
@@ -1723,8 +1748,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 44 |
-| P1 | every other use case, at its milestone | 78 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 45 |
+| P1 | every other use case, at its milestone | 80 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 11 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -1736,7 +1761,7 @@ features a test needs, P0 before P1 before P2:
 | 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
 | 3 | M6 and M7: teams, receiving mail | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4); **P2** [TEAM-9](#team-9) |
 | 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
-| 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
+| 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
 
@@ -1753,14 +1778,14 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 193 `stack` leg-runs take at most 27 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 18 shards a night and 20 a week at the bounds,
+All 198 `stack` leg-runs take at most 27 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 18 shards a night and 21 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when all 133 tests have passed three times in a row on `stack`, and once on each live leg that
+- Version 0 ships when all 136 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
@@ -1814,7 +1839,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, and BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04. 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -3694,6 +3719,102 @@ A phone asks the person's own indexer for older mail and files, and checks what 
 *In* `user_find_test.go`, `TestE2eUserFind2`. *Builds on* `TestE2eSdkSearchMoreThroughDesignatedMember`,
 `TestE2eSdkSearchMorePeerLoss`, FS-83.
 
+<a id="find-3"></a>
+
+##### FIND-3. Search files with `rg`, and get what ripgrep prints
+
+*P1 · M11 · stack (ScriptedModel) · from CO-64, CO-66*
+
+An agent searches a repository in EVS with `rg`, or with `grep` as it would with GNU grep, and gets each one's own
+output, while the index keeps a phone from downloading the repository; a person finds documents of every kind with
+rg's patterns in `search`.
+
+**Who:** sam (laptop, phone), a repository of 5,000 files in EVS with its index (code in four languages, a 3 MiB log,
+UTF-16 and binary files, `.gitignore`, `.ignore` and hidden files, text in Greek and Japanese), a file a tainted run
+wrote, an agent on a scripted model on each device, Claude Code through MCP.
+
+1. The laptop's agent runs 40 searches: `rg -n 'fn\s+parse_\w+' ur://acme/core`, and others with `-i`, `-w`, `-F`,
+   `-g '!vendor/**'`, `-t go`, `-C 2`, `-o`, `-l`, `-c`, `--files-without-match`, `--json`, `-U`, `--hidden`,
+   `--no-ignore`, a Unicode word boundary and a class set operation. Each output is compared with ripgrep 15.2.0's,
+   run with `--sort path` over a checkout of the same version.
+2. The phone's agent runs the same searches. The record of its reads shows it fetched only the files the index could
+   not rule out. A pattern with no 3-character literal reads up to the phone's 16 MiB limit and stops, saying how many
+   files it didn't search and how to narrow.
+3. The agent runs the same searches through `grep` in grep's syntax: `grep -rn 'parse_' ur://acme/core`, and others
+   with `-E`, `-F`, `-w`, `-i`, `-l`, `-c` and `--include`. Sam runs `ur search --regex 'fn\s+parse_\w+'`: the laptop
+   lists the documents that match, confirmed, and the phone shows them as possible until it reads them.
+4. The tainted run's file matches: it is withheld and counted, and the run stays clean. With `--ur-untrusted=include`
+   the run is tainted first, then the lines show between markers. A search of the vault marks the run private, and a
+   secret repo is refused.
+
+**Holds**
+
+- For every flag in DESIGN-COMPUTE §32.4's table, the output and exit status equal ripgrep's byte for byte, `--json`'s
+  timings aside. With the index and without it, every output is the same.
+- The phone reads no file the index rules out, and nothing a search read leaves the device.
+- `grep`'s output and exit status equal GNU grep's, the enclave image's release, run over the files ripgrep would
+  search. `search` with a regex finds every document the pattern matches, and confirms none it doesn't.
+- `-P` and `--pre` answer "not supported by ur rg" with the list, and the agent's next call works.
+
+**Also:** `ur rg` at a terminal and `evs_rg` through MCP print what the tool prints. A search with no path searches
+the workspace. A worktree cloned sparse fetches only the candidates among its unfetched paths.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `GetEvs`, `GetSearch` (Search); CLI: `ur rg`, `ur search`; MCP: `evs_rg`,
+`search`; services: evs, gkm; outside: ScriptedModel, ripgrep 15.2.0, GNU grep.
+
+*In* `user_find_test.go`, `TestE2eUserFind3`. *Builds on* DESIGN-COMPUTE §32.
+
+<a id="find-4"></a>
+
+##### FIND-4. Every change shows in the next search, on every device
+
+*P0 · M11 · stack (hosted, store, ScriptedModel) · from CO-64, F11, S11*
+
+A file is written, edited, renamed or removed on one device, and the next search on each device that can read it shows
+the change: `rg` at once, and the index's search at once where the device holds the text and within one index round
+where it doesn't, saying so meanwhile.
+
+**Who:** dana (a laptop that keeps her repos' text, a phone), an agent on a scripted model on each device, a file-mode
+repo and a git-mode repo in EVS, a worktree in the laptop agent's workspace.
+
+1. The laptop's agent writes `notes/plan.md` holding "rollout window" with `evs_write` and at once runs
+   `rg -n 'rollout window' ur://acme/docs`: the line is there. It changes the line to "launch window": the next `rg`
+   finds "launch window" and not "rollout window". It renames the file and removes another: `rg --files` lists the new
+   path and neither old one.
+2. Within a second of each push, the phone's agent runs the same searches: each output equals the laptop's. Its reads
+   show the changed files read whole, and the unchanged ones the index rules out left unread.
+3. Dana searches "launch window" with `search` on both devices. The laptop finds it at once, through its local
+   overlay. The phone shows "1 recent change not yet searchable", then the hit once its index round lands.
+4. In the git-mode repo the agent commits and pushes with the bundled git before the index's companion push lands: the
+   phone's `rg` finds the new line at once, reading the file the index doesn't cover yet. After the companion push the
+   same search reads only candidates again.
+5. In the worktree the agent edits a file without committing: `rg` over the workspace shows the edit, and `rg` over
+   `ur://` shows what was pushed. After the push both show the edit.
+6. The phone goes offline and the laptop pushes a change. The phone's `rg` answers from its last pin and says how old
+   it is. Back online, its next call shows the change.
+7. Dana erases the file's old version. No search on either device finds its words again, from the index, a cache or a
+   file.
+
+**Holds**
+
+- After each change, each device's next `rg` equals ripgrep's output over a checkout of the ref's head at that moment,
+  or of the older pin it names.
+- No search shows a removed or erased line as a confirmed match once the device has pinned past it, and a renamed file
+  appears only under its new name.
+- The index never hides a change: a file newer than the index's coverage is read, and `rg` prints the same with the
+  index as without it at every step.
+- `search` shows a change at once on a device that holds the text, and within one index round on the phone, which says
+  "not yet searchable" meanwhile and never leaves the change silently absent.
+
+**Also:** On Community with the store's holder away, both searches answer from the cache and say so, and catch up once
+the holder is back. An edit in the second MiB of a 3 MiB log. A file that turns binary leaves the default `rg`'s
+output.
+
+*Uses* sdk: `GetSearch` (Search, GetStatus), `GetEvs`, `NewHarness` (NewAgent, Prompt); CLI: `ur rg`, `ur search`,
+`ur git`; MCP: `evs_rg`, `search`; services: evs, gkm; outside: ScriptedModel, ripgrep 15.2.0.
+
+*In* `user_find_test.go`, `TestE2eUserFind4`. *Builds on* DESIGN-COMPUTE §32.4's freshness; DESIGN §11.14's coverage.
+
 #### MODEL. Models
 
 <a id="model-1"></a>
@@ -4774,6 +4895,52 @@ shows the Needs you pill, whose takeover answers it where its rule allows. `/gui
 services: evs, api, compute; outside: ScriptedModel, a pseudo-terminal.
 
 *In* `user_bot_test.go`, `TestE2eUserBot13`. *Builds on* DESIGN-COMPUTE §7.11; DESIGN-UI.md The terminal, CN1 to CN8.
+
+<a id="bot-14"></a>
+
+##### BOT-14. The agent asks when a choice is yours, and says what it understood
+
+*P1 · M11 · stack (ScriptedModel) · from CO-65*
+
+A person gives a short request with something unsettled. The agent says what it understood before it writes, asks one
+question with a recommended answer, keeps the person's instructions and preferences, and checks its result against the
+goal. A scheduled run that no one is watching takes the recommended answer and says so.
+
+**Who:** dana (phone, laptop), an agent on a scripted cheap model in guided mode, Dana's instructions in her vault, a
+repo with an AGENTS.md from her own runs and another with one a teammate's tainted run wrote, a scheduled program, an
+agent in Dana's enclave.
+
+1. Dana asks "tidy up the release notes". Before any write, the agent's plan gives the goal, what done looks like,
+   what Dana would expect with it (the changelog's link) and what's unclear (which release). "What I understood" shows
+   in the run on the phone.
+2. The agent asks "Which release?" with three choices, the newest recommended. Needs you shows 1. Dana picks on the
+   phone, and the run goes on with her answer.
+3. Dana says "never touch the 1.x notes". The run shows "Remembered" with Undo, and a new session's agent follows it.
+   The AGENTS.md from her own runs is read as instructions. The teammate's is read as untrusted text, and taints that
+   run.
+4. The context passes its trigger. The summary after compaction holds Dana's messages word for word, and the goal. The
+   run's check compares the result with the goal, and the final message says what was done, what was decided and what
+   is offered.
+5. At night the scheduled run reaches a question with no one attending. It takes the recommended choice, and its
+   result lists "Decided for you" with the question and the choice.
+
+**Holds**
+
+- In guided mode no write runs before the plan's goal and done. The question card never shows Approve and answers no
+  approval, and an answer adds no taint.
+- In a tainted run, a recipient that appears only in the question's options goes to Dana for approval
+  (`untrusted_target`).
+- Preferences come only from Dana's own messages in untainted runs. Settings › Memory lists each with its source, and
+  an erased one is gone from the next run.
+
+**Also:** A lean model gets the plan's fields offered, not required. A question from the agent in Dana's enclave shows
+the enclave's name. The console's Needs you pill answers a question with the arrows and Enter. `/plan` stops before
+any write until Dana taps Go.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener), `GetApprovals`; CLI: `ur harness`,
+`ur harness instructions`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_bot_test.go`, `TestE2eUserBot14`. *Builds on* DESIGN-COMPUTE §33; DESIGN-UI.md T32 to T34.
 
 #### ENC. Enclaves and machines in my own cloud
 

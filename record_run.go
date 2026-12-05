@@ -30,7 +30,7 @@
 //
 // Beside its taint the run file keeps §27.8's count of the run's automatic approvals and its run_flagged flag
 // (SAFE-M13-06): TakeAutoApproval counts one under the run's lock and fsyncs it before it answers, refusing past the
-// run's limit, so a restart resets nothing; FlagAuto sets the flag write-ahead as Mark sets a mark, once the classifier
+// run's limit or once the run is flagged. FlagAuto sets the flag write-ahead as Mark sets a mark, once the classifier
 // asks in the run or the person declines one of its actions, and it never clears. The flag is a field of its own, not
 // a mark, since a mark this build's Harness does not know reads as every mark (HarnessMarkOf). AutoFlagged answers true
 // with an error for a run whose file does not read, so a reader fails closed; a continuation or fork created with the
@@ -661,6 +661,9 @@ func (self *RunStore) AutoFlagged(runId Id) (bool, error) {
 // Past a run's limit of automatic approvals.
 var ErrRunAutoLimit = errors.New("the run's automatic approvals are at their limit")
 
+// An ask or decline stopped automatic approval for this run.
+var errRunAutoFlagged = errors.New("an ask or a decline ended automatic approvals in this run")
+
 // The run's automatic approvals so far, as its file holds them.
 func (self *RunStore) AutoApprovalCount(runId Id) (int, error) {
 	run, err := self.Get(runId)
@@ -670,8 +673,8 @@ func (self *RunStore) AutoApprovalCount(runId Id) (int, error) {
 	return run.AutoApprovalCount, nil
 }
 
-// Counts one more automatic approval of the run, fsynced before it answers the count, this one included; with
-// maxCount already taken it counts none and answers ErrRunAutoLimit. ErrRunUnknown for a run with no file.
+// Counts one more automatic approval of the run, fsynced before it answers. A flagged run or one at maxCount
+// counts none. ErrRunUnknown for a run with no file.
 func (self *RunStore) TakeAutoApproval(ctx context.Context, runId Id, maxCount int) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -684,6 +687,9 @@ func (self *RunStore) TakeAutoApproval(ctx context.Context, runId Id, maxCount i
 		return 0, ErrRunUnknown
 	} else if err != nil {
 		return 0, err
+	}
+	if run.AutoFlagged || self.autoFlaggedInMemory(runId) {
+		return run.AutoApprovalCount, errRunAutoFlagged
 	}
 	if maxCount <= run.AutoApprovalCount {
 		return run.AutoApprovalCount, ErrRunAutoLimit

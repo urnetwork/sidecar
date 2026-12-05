@@ -103,8 +103,9 @@ func parseEvsSegmentId(text string) ([32]byte, bool) {
 	return segmentId, true
 }
 
-// §20.7's QuotaRefusal as evs answers it: 429 RESOURCE_EXHAUSTED for a rate's, 402 QUOTA_PAYMENT where a purchase
-// lifts it, else QUOTA_LIMIT.
+// §20.7's QuotaRefusal as evs answers it: 429 RESOURCE_EXHAUSTED for a rate or a local holder's cap or disk,
+// 402 QUOTA_PAYMENT where a purchase lifts it, else QUOTA_LIMIT. A local cap and reserve have no retry window.
+// This reply mapper does not assign the fate of a signed push's refusal record.
 func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalReply {
 	code := protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT
 	switch {
@@ -112,6 +113,8 @@ func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalRep
 		code = protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED
 	case refusal.Upgrade:
 		code = protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT
+	case refusal.LimitKey == "store_cap" || refusal.LimitKey == "store_disk":
+		code = protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED
 	}
 	return &protocol.EvsRefusalReply{
 		Code:         code,

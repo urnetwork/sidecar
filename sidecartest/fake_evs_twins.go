@@ -22,6 +22,7 @@ const evsHeadCachePutScriptName = "evs_head_cache_put"
 const (
 	evsBudgetLeaseTakeScriptName    = "evs_budget_lease_take"
 	evsBudgetLeaseReleaseScriptName = "evs_budget_lease_release"
+	evsBudgetPublishEpochScriptName = "evs_budget_publish_epoch"
 )
 
 // The nightly count's scripts' Names (evsservice/nightly_sums.go).
@@ -35,6 +36,7 @@ func RegisterEvsTwins(redis *FakeRedis) {
 	redis.RegisterScript(evsHeadCachePutScriptName, evsHeadCachePutTwin)
 	redis.RegisterScript(evsBudgetLeaseTakeScriptName, evsBudgetLeaseTakeTwin)
 	redis.RegisterScript(evsBudgetLeaseReleaseScriptName, evsBudgetLeaseReleaseTwin)
+	redis.RegisterScript(evsBudgetPublishEpochScriptName, evsBudgetPublishEpochTwin)
 	redis.RegisterScript(evsPushSequenceRaiseScriptName, evsPushSequenceRaiseTwin)
 	redis.RegisterScript(evsLeasePutScriptName, evsLeasePutTwin)
 	redis.RegisterScript(evsLeaseDeleteScriptName, evsLeaseDeleteTwin)
@@ -79,6 +81,36 @@ func evsNightlySumsMissingTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, 
 	return RedisArrayReply(missing...), nil
 }
 
+// The holder commits its saved state and published allowance under the same lease check.
+func evsBudgetPublishEpochTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error) {
+	key, args := call.Keys[0], call.Args
+	current, found, err := call.HashGet(key, args[0])
+	if err != nil {
+		return nil, err
+	}
+	if !found || string(current) != args[1] {
+		return RedisIntegerReply(0), nil
+	}
+	stateMs, err := strconv.ParseInt(args[4], 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	allowanceMs, err := strconv.ParseInt(args[7], 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	if err := call.HashSet(key, map[string][]byte{args[2]: []byte(args[3]), args[5]: []byte(args[6])}); err != nil {
+		return nil, err
+	}
+	if err := call.HashExpire(key, []string{args[2]}, time.Duration(stateMs)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	if err := call.HashExpire(key, []string{args[5]}, time.Duration(allowanceMs)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	return RedisIntegerReply(1), nil
+}
+
 // A lease field taken or renewed: set to the holder while absent or already the holder's, with its own ttl.
 // KEYS[1] the cluster's {nvb_} key; ARGV the field, the holder, the ttl in ms. 1 when held.
 func evsBudgetLeaseTakeTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error) {
@@ -100,6 +132,9 @@ func evsBudgetLeaseTakeTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, err
 	}
 	if err := call.HashExpire(key, []string{field}, time.Duration(ttlMs)*time.Millisecond); err != nil {
 		return nil, err
+	}
+	if !found {
+		return RedisIntegerReply(2), nil
 	}
 	return RedisIntegerReply(1), nil
 }

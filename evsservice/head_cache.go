@@ -185,12 +185,30 @@ func headCacheStampMs(head *protocol.EvsHead, now time.Time) int64 {
 	return min(head.GetWrittenMs(), now.UnixMilli())
 }
 
-// Every ref's cached push sequence, for GET .../refs?moved_after= (§11.9's moved row): ref id to the sequence its
-// last cached commit raised. A field that does not parse is left out, which reads as a hash lacking that ref.
+// Every ref's cached push sequence. A field that does not parse is left out.
 func (self *HeadCache) PushSequences(ctx context.Context, repoId sidecar.Id) (map[sidecar.Id]uint64, error) {
-	refIdPushSequences := map[sidecar.Id]uint64{}
+	cachedRefs, err := self.refHeads(ctx, repoId)
+	if err != nil {
+		return nil, err
+	}
+	sequences := make(map[sidecar.Id]uint64, len(cachedRefs))
+	for refId, cached := range cachedRefs {
+		sequences[refId] = cached.pushSequence
+	}
+	return sequences, nil
+}
+
+// The cached fields a ref listing needs to identify the head that raised its sequence.
+type cachedRefHead struct {
+	version      uint64
+	pushSequence uint64
+	etag         string
+}
+
+func (self *HeadCache) refHeads(ctx context.Context, repoId sidecar.Id) (map[sidecar.Id]cachedRefHead, error) {
+	refs := map[sidecar.Id]cachedRefHead{}
 	if self.redis == nil {
-		return refIdPushSequences, nil
+		return refs, nil
 	}
 	fieldValues, err := self.redis.HashGetAll(ctx, HeadCacheKey(repoId))
 	if err != nil {
@@ -202,8 +220,8 @@ func (self *HeadCache) PushSequences(ctx context.Context, repoId sidecar.Id) (ma
 			continue
 		}
 		if entry, ok := decodeHeadCacheEntry(encoded); ok {
-			refIdPushSequences[refId] = entry.pushSequence
+			refs[refId] = cachedRefHead{version: entry.version, pushSequence: entry.pushSequence, etag: entry.etag}
 		}
 	}
-	return refIdPushSequences, nil
+	return refs, nil
 }

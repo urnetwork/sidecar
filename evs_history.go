@@ -60,6 +60,9 @@ import (
 
 // A path's versions, newest first.
 func (self *EvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err

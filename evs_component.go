@@ -43,7 +43,9 @@ type EvsComponent struct {
 
 	stateLock sync.Mutex
 	// the running generation's env, nil between generations
-	env *SidecarEnv
+	env                 *SidecarEnv
+	removeEffectLookups func()
+	closed              bool
 }
 
 // The component of client, which AddComponent or NewSidecar attaches. A client the composition did not enable the
@@ -65,6 +67,36 @@ func (self *EvsComponent) Name() string {
 // The component's client.
 func (self *EvsComponent) Client() *EvsClient {
 	return self.client
+}
+
+// Installs this component's approval lookups before its host publishes it as
+// the network's EVS client. Clients without the host binding keep their
+// explicit lookup registrations.
+func (self *EvsComponent) bindSidecar(running *Sidecar) error {
+	owner := func() *Sidecar {
+		self.client.stateLock.Lock()
+		defer self.client.stateLock.Unlock()
+		return self.client.effectLookupSidecar
+	}()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.removeEffectLookups != nil {
+		return fmt.Errorf("%w: the EVS component was already used", errInvalidSettings)
+	}
+	if owner == nil {
+		return nil
+	}
+	if owner != running {
+		return fmt.Errorf("%w: the EVS client is bound to another sidecar", errInvalidSettings)
+	}
+	lookup := NewEvsEffectLookup(self.client)
+	self.removeEffectLookups = registerEvsEffectLookups(running, func(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+		if running.EvsClient() != self.client || !running.matchesEvsIdentity(self.client) {
+			return nil, ErrEvsNoConfig
+		}
+		return lookup(ctx, canonical, effectKey)
+	}, true)
+	return nil
 }
 
 // The enrolled member's verified client, or the daemon's current EVS component. A stopped replica withholds both.
@@ -141,11 +173,18 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 // Ends the component: no generation follows, and the subscriptions' rounds end, their records kept for the next
 // start.
 func (self *EvsComponent) Close() {
-	func() {
+	removeEffectLookups := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.env = nil
+		self.closed = true
+		remove := self.removeEffectLookups
+		self.removeEffectLookups = nil
+		return remove
 	}()
+	if removeEffectLookups != nil {
+		removeEffectLookups()
+	}
 	self.client.Close()
 }
 

@@ -583,6 +583,7 @@ type FakeBridgeLink struct {
 	stateLock           sync.Mutex
 	packets             [][]byte
 	closed              bool
+	closedWithTcpReset  bool
 	localSecurityBypass bool
 }
 
@@ -603,6 +604,14 @@ func (self *FakeBridgeLink) Close() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.closed = true
+}
+
+// Records a close that resets the link's local TCP flows.
+func (self *FakeBridgeLink) CloseWithTcpReset() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.closed = true
+	self.closedWithTcpReset = true
 }
 
 func (self *FakeBridgeLink) Shuffle() {}
@@ -629,6 +638,13 @@ func (self *FakeBridgeLink) Closed() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.closed
+}
+
+// Whether the link was retired with local TCP reset.
+func (self *FakeBridgeLink) ClosedWithTcpReset() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closedWithTcpReset
 }
 
 // What SetLocalSecurityBypass last set, on from the build: a bridge sets it off on every link (BRIDGE-M4-12).

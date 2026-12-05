@@ -216,16 +216,13 @@ func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts) (*sid
 	}
 }
 
-// Step 2's rule for a placement that stands: its creator continues on its cluster, and for the config kind alone so
-// does any sidecar whose config admin the guard honored (QD-982): the config repo's id is the Genesis's, so no other id
-// can be picked, and every config writer administers it (QD-894). place/ keeps the cluster and creator it names, never
-// rewritten, so a config writer continues on the creator's placement and step 3's If-None-Match leaves racing config
-// writers one repo/. Any other gets 409 REPO_PLACED, final, and picks another id (QD-927), where a lifecycle 409 such
-// as STATEMENT_MISSING keeps the id.
+// A placement is resumed by its creator. A config writer can also resume the config or listeners singleton at
+// its signed id. The saved cluster and creator stay fixed, and If-None-Match leaves racing writers one repo object.
 func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, held *sidecar.EvsRepoPlace) (*sidecar.EvsRepoPlace, bool) {
 	creator := held.CreatorSidecarId == request.SidecarId
 	// the route takes admin, so the guard honored it; held to it here all the same, as the rule's own condition
-	configWriter := facts.Kind == protocol.RepoKind_REPO_KIND_CONFIG && request.Rights.Has(sidecar.AclEvsAdmin)
+	configWriter := (facts.Kind == protocol.RepoKind_REPO_KIND_CONFIG || facts.Kind == protocol.RepoKind_REPO_KIND_LISTENERS) &&
+		request.Rights.Has(sidecar.AclEvsAdmin)
 	if !creator && !configWriter {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		return nil, false

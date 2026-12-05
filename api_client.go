@@ -112,6 +112,12 @@ type SidecarApiError struct {
 	QuotaRefusal *QuotaRefusal
 }
 
+// The local-store-moved disposition (§7.9). The reply does not identify a verified holder or
+// authorize another origin.
+func (self *SidecarApiError) localStoreMoved() bool {
+	return self.Status == http.StatusConflict && self.Code == "local_store_moved"
+}
+
 // The route, status and code: nothing the server wrote but its code.
 func (self *SidecarApiError) Error() string {
 	if self.Code == "" {

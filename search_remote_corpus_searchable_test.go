@@ -15,10 +15,10 @@ import (
 )
 
 // The locators a view of the world's repo serves from its index for query, every page.
-func testRemoteCorpusLocators(t *testing.T, world *testEngineWorld, query string) []string {
+func testRemoteCorpusLocators(t *testing.T, world *testEngineWorld, query *searchRemoteQuery) []string {
 	t.Helper()
 	corpus := newSearchEngineRemoteCorpus(world.engine, nil)
-	view, rows, err := corpus.Open(t.Context(), &searchRemoteQuery{text: query}, []searchRemoteRefAsk{{repoId: world.sync.repoId}})
+	view, rows, err := corpus.Open(t.Context(), query, []searchRemoteRefAsk{{repoId: world.sync.repoId}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,16 +61,43 @@ func TestSearchRemoteCorpusMasksDocumentsPastTheScopesSearchableAge(t *testing.T
 	if len(times) != 2 {
 		t.Fatalf("the local search found %v", testHitPaths(hits))
 	}
-	if served := testRemoteCorpusLocators(t, world, "survey"); !slices.Equal(served, []string{"notes/newer.md", "notes/older.md"}) {
+	query := &searchRemoteQuery{text: "survey"}
+	if served := testRemoteCorpusLocators(t, world, query); !slices.Equal(served, []string{"notes/newer.md", "notes/older.md"}) {
 		t.Fatalf("with no age: %v", served)
 	}
 	now := world.sync.cache.clock.Now()
 	repo.SearchableAge = testSearchableAgeBetween(now, times["notes/older.md"], times["notes/newer.md"])
-	if served := testRemoteCorpusLocators(t, world, "survey"); !slices.Equal(served, []string{"notes/newer.md"}) {
+	if served := testRemoteCorpusLocators(t, world, query); !slices.Equal(served, []string{"notes/newer.md"}) {
 		t.Fatalf("with the cut between them: %v", served)
 	}
 	repo.SearchableAge = now.Sub(times["notes/older.md"]) + 24*time.Hour
-	if served := testRemoteCorpusLocators(t, world, "survey"); !slices.Equal(served, []string{"notes/newer.md", "notes/older.md"}) {
+	if served := testRemoteCorpusLocators(t, world, query); !slices.Equal(served, []string{"notes/newer.md", "notes/older.md"}) {
 		t.Fatalf("raised past the older: %v", served)
+	}
+}
+
+// The designated indexer applies time-only requests to the signed index rows.
+func TestSearchRemoteCorpusListsWithTimeBoundsAlone(t *testing.T) {
+	world := newTestEngineWorld(t, nil,
+		testEngineDocument(t, "survey", 1, 1, "notes/older.md", "Older harbor survey"),
+	)
+	boundMs := world.sync.head.at.Truncate(time.Second).UnixMilli()
+	world.sync.head.push(t, evsTestId("writer"),
+		testEngineDocument(t, "survey", 2, 1, "notes/newer.md", "Newer harbor survey"),
+	)
+	world.sync.round(t)
+	for _, row := range []struct {
+		name  string
+		query *searchRemoteQuery
+		want  []string
+	}{
+		{name: "since", query: &searchRemoteQuery{sinceMs: boundMs}, want: []string{"notes/newer.md"}},
+		{name: "since_fractional", query: &searchRemoteQuery{sinceMs: boundMs + 1}},
+		{name: "until", query: &searchRemoteQuery{untilMs: boundMs - 1000}, want: []string{"notes/older.md"}},
+		{name: "before_epoch", query: &searchRemoteQuery{untilMs: -1000}},
+	} {
+		if locators := testRemoteCorpusLocators(t, world, row.query); !slices.Equal(locators, row.want) {
+			t.Errorf("%s served %v, want %v", row.name, locators, row.want)
+		}
 	}
 }

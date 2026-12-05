@@ -225,7 +225,11 @@ func (self *evsClientEpochs) noteHead(client *EvsClient, repoId Id, refId Id, he
 		return
 	}
 	config, err := client.verifier.config()
-	if err != nil || !slices.Contains(config.RepoWriters(repoId), client.args.Identity().SidecarId) {
+	if err != nil {
+		return
+	}
+	identity := client.args.Identity()
+	if identity == nil || !slices.Contains(config.RepoWriters(repoId), identity.SidecarId) {
 		return
 	}
 	epoch := head.GetPathEpoch()

@@ -7,9 +7,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,7 +89,7 @@ type harnessRecordTestWorld struct {
 	recorder *harnessRecorder
 }
 
-func newHarnessRecordTestWorld(t *testing.T, router *harnessScriptedRouter, tools map[string]*HarnessToolSpec) *harnessRecordTestWorld {
+func newHarnessRecordTestWorld(t *testing.T, router InferRouter, tools map[string]*HarnessToolSpec) *harnessRecordTestWorld {
 	t.Helper()
 	instance, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	store, err := instance.Store(&testNetworkId).Directory(sessionComponentName, sessionComponentName)
@@ -116,13 +118,110 @@ func newHarnessRecordTestWorld(t *testing.T, router *harnessScriptedRouter, tool
 		Version:  "test-1",
 		Catalog:  router.Catalog,
 	}, journal)
-	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Observer: journal.observe})
+	scripted, _ := router.(*harnessScriptedRouter)
+	world := newHarnessTestWorld(t, scripted, tools, &HarnessArgs{Router: router, Observer: journal.observe})
 	// the world's run store is its own: the recorder reads the same one
 	recorder.args.Runs = world.runs
 	recorder.bind(world.harness)
 	// the loop journals through the session journal, not the test journal
 	world.harness.journal = journal
 	return &harnessRecordTestWorld{harnessTestWorld: world, record: record, sessions: sessions, journal: journal, recorder: recorder}
+}
+
+// The policy link can close as a local call starts. Remote network settings
+// count every read so the test also detects an unintended preflight.
+type harnessTestLocalModelPolicy struct {
+	offline     atomic.Bool
+	remoteReads atomic.Int32
+}
+
+func (self *harnessTestLocalModelPolicy) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if self.offline.Load() {
+		return nil, errors.New("the model-policy link closed")
+	}
+	return &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}, nil
+}
+
+func (self *harnessTestLocalModelPolicy) ComputeNetworkModels(ctx context.Context) (*ComputeNetworkModels, error) {
+	self.remoteReads.Add(1)
+	return DefaultComputeNetworkModels(), nil
+}
+
+// Checks a bundled model through the real router and runs it through the
+// Harness with a cold broker catalog. Once the engine has accepted the call it
+// can finish offline, even if the current policy cannot be read for later calls.
+func TestHarnessLocalCallSkipsRemoteCatalogAndRecords(t *testing.T) {
+	ctx := t.Context()
+	policy := &harnessTestLocalModelPolicy{}
+	models := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+		world.sources.ModelsKey = policy
+		world.sources.ComputeBlock = policy
+	})
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
+		testInferCatalogAnswerModel("chutes", "qwen3.8-27b-tee", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "AP"),
+	}}
+	fetcher := &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}
+	models.router.remoteCatalog = newTestInferRemoteCatalog(t, fetcher, testInferCatalogPolicy(), newTestEnvelopeClock())
+	models.engine.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
+		policy.offline.Store(true)
+		return testInferAnswer("A local answer.")(ctx, call, emit)
+	}
+	agentWorld := newHarnessRecordTestWorld(t, models.router, nil)
+	var observedLocalCall atomic.Bool
+	observe := agentWorld.harness.observer
+	agentWorld.harness.observer = func(agentId Id, event *HarnessEvent) {
+		if event.localModelCall {
+			observedLocalCall.Store(true)
+			if event.Clone().localModelCall {
+				t.Error("a copied completion kept the recorder's local execution evidence")
+			}
+		}
+		observe(agentId, event)
+	}
+	const alias = "local-gemma-4-e4b"
+	const model = alias + "-off"
+	if err := models.router.Check(ctx, testInferRequest(alias, "")); err != nil {
+		t.Fatal(err)
+	}
+	agent := agentWorld.agent(t, &HarnessAgentSpec{Name: "offline", Model: alias})
+	events := harnessCollect(t, agent)
+	if err := agent.Prompt(ctx, "Answer on this phone.", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events.until(t, HarnessEventAgentSettled) {
+		if event.localModelCall {
+			t.Error("a subscriber received the recorder's local execution evidence")
+		}
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !observedLocalCall.Load() {
+		t.Error("the recorder's observer did not get local execution evidence")
+	}
+	refusal := testInferErrorOf(t, models.router.Check(ctx, testInferRequest(model, "")), InferErrorModelRefused)
+	if refusal.Reason != string(ComputeModelRuleAllow) {
+		t.Errorf("the next call did not check the current local allow policy: %+v", refusal)
+	}
+	if fetcher.fetches != 0 || policy.remoteReads.Load() != 0 || len(models.engine.called()) != 1 {
+		t.Errorf("a local turn made %d broker catalog fetches, %d remote policy reads and %d engine calls",
+			fetcher.fetches, policy.remoteReads.Load(), len(models.engine.called()))
+	}
+	calls, _ := agentWorld.record.ofKind(RecordKindModelCall)
+	if len(calls) != 1 {
+		t.Errorf("the finished local call was recorded %d times", len(calls))
+	} else if body := harnessRecordBody(t, calls[0], &protocol.ModelCallBody{}); body.GetRoute() != RecordModelCallRouteLocal ||
+		body.GetModel() != model || body.GetReportedMicroUsd() != 0 || body.GetContext() == nil || !body.GetContext().GetExact() {
+		t.Errorf("the finished call lost its local provenance or context: %v", body)
+	}
+	policy.offline.Store(false)
+	catalog, err := models.router.Catalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Resolve("chutes-qwen3.8-27b-tee-high", ""); err != nil || fetcher.fetches != 1 {
+		t.Errorf("the full catalog did not fetch the broker's model: %d fetches, %v", fetcher.fetches, err)
+	}
 }
 
 // The body of a draft, decoded into body.

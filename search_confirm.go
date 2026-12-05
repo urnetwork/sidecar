@@ -112,9 +112,9 @@ func searchNewTerm(normalizer *indexNormalizer, text string) (*SearchTerm, bool,
 // §16.10's doc-table filters, which a confirmation applies to a row before any term. SEARCH-M10-26 maps §5.4's
 // SearchFilters onto them; the times the ranker applies before it reads a row.
 type searchRowFilters struct {
-	// The entry's time, in seconds, inclusive; 0 leaves an end open.
+	// The entry's time, in seconds, inclusive. A nil upper bound leaves the end open.
 	sinceSeconds uint64
-	untilSeconds uint64
+	untilSeconds *int64
 	// The locator starts with this (§16.10's path prefix).
 	pathPrefix string
 	// The row's doc kinds; empty passes every kind.
@@ -138,7 +138,8 @@ func (self *searchRowFilters) timeHolds(timeSeconds uint64) bool {
 	if self == nil {
 		return true
 	}
-	return self.sinceSeconds <= timeSeconds && (self.untilSeconds == 0 || timeSeconds <= self.untilSeconds)
+	return self.sinceSeconds <= timeSeconds &&
+		(self.untilSeconds == nil || 0 <= *self.untilSeconds && timeSeconds <= uint64(*self.untilSeconds))
 }
 
 // One candidate a confirmer checks.

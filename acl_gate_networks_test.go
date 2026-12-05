@@ -237,14 +237,19 @@ func TestAclGateIndexRefusesASharedSidecarAndDropsAnEvictedNetwork(t *testing.T)
 	settings := DefaultAclGateSettings()
 	settings.ByteBudget = 2*oneNetwork + oneNetwork/2
 	settings.FailureBackoff = 0
+	settings.PollInterval = 0
 	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)
 	cache.Changed(nets[0].networkId)
-	aclGateTestNextLoad(t, loads)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, nets[0].log.Pin()) {
+		t.Fatalf("loading the first network: %+v", load)
+	}
 	if networkId, found := cache.SidecarNetwork(sharedId); !found || networkId != nets[0].networkId {
 		t.Fatalf("one log's sidecar: %s, %t", networkId, found)
 	}
 	cache.Changed(nets[1].networkId)
-	aclGateTestNextLoad(t, loads)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, nets[1].log.Pin()) {
+		t.Fatalf("loading the second network: %+v", load)
+	}
 	if networkId, found := cache.SidecarNetwork(sharedId); found {
 		t.Fatalf("a sidecar two logs admit was given to %s", networkId)
 	}
@@ -254,11 +259,15 @@ func TestAclGateIndexRefusesASharedSidecarAndDropsAnEvictedNetwork(t *testing.T)
 		}
 	}
 
-	// the third load evicts the network read longest ago, the second
+	// OnLoad runs before the loader retires. Join both loaders so both networks are eligible for eviction.
+	cache.goroutines.Wait()
+	// The third load evicts the network read longest ago, the second.
 	cache.epoch.Add(1)
 	cache.State(nets[0].networkId)
 	cache.Changed(nets[2].networkId)
-	aclGateTestNextLoad(t, loads)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, nets[2].log.Pin()) {
+		t.Fatalf("loading the third network: %+v", load)
+	}
 	if cache.Stats().EvictionCount != 1 {
 		t.Fatalf("%+v", cache.Stats())
 	}
@@ -275,5 +284,27 @@ func TestAclGateIndexRefusesASharedSidecarAndDropsAnEvictedNetwork(t *testing.T)
 	}
 	if networkId, found := cache.SidecarNetwork(nets[2].owner.sidecarId); !found || networkId != nets[2].networkId {
 		t.Errorf("the loaded network's owner: %s, %t", networkId, found)
+	}
+
+	cache.goroutines.Wait()
+	cache.epoch.Add(1)
+	cache.State(nets[0].networkId)
+	cache.Changed(nets[1].networkId)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, nets[1].log.Pin()) {
+		t.Fatalf("reloading the evicted network: %+v", load)
+	}
+	want = []Id{nets[0].networkId, nets[1].networkId}
+	slices.SortFunc(want, Id.Cmp)
+	if networkIds := cache.Networks(); !slices.Equal(networkIds, want) || cache.Stats().EvictionCount != 2 {
+		t.Fatalf("the list after reloading %v, want %v with two evictions, stats %+v", networkIds, want, cache.Stats())
+	}
+	if networkId, found := cache.SidecarNetwork(nets[1].owner.sidecarId); !found || networkId != nets[1].networkId {
+		t.Errorf("the reloaded network's owner: %s, %t", networkId, found)
+	}
+	if _, found := cache.SidecarNetwork(nets[2].owner.sidecarId); found {
+		t.Error("the network evicted by the reload is still indexed")
+	}
+	if networkId, found := cache.SidecarNetwork(sharedId); found {
+		t.Errorf("the shared sidecar was attributed to %s after both logs returned", networkId)
 	}
 }

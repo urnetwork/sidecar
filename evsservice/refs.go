@@ -39,16 +39,15 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 		return
 	}
 	reply := &protocol.EvsRefsReply{Format: repo.Object.GetFormat()}
+	// Bound the reply's watermark before sampling the cache and durable heads.
 	sequence, sequenceErr := ReadPushSequence(ctx, self.host.Redis, repoId)
 	if sequenceErr == nil {
 		reply.PushSequence = sequence
 	}
-	refSequences, refSequencesErr := self.heads.Cache().PushSequences(ctx, repoId)
-	if refSequencesErr != nil {
-		refSequences = map[sidecar.Id]uint64{}
-	}
+	cachedRefs, cacheErr := self.heads.Cache().refHeads(ctx, repoId)
 	prefix := HeadRepoPrefix(repoId)
 	refIds := []sidecar.Id{}
+	refEtags := map[sidecar.Id]string{}
 	startAfter := ""
 	for {
 		objects, more, err := cluster.List(ctx, prefix, startAfter, self.settings.RefsListPageCount)
@@ -62,6 +61,9 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 				continue
 			}
 			refIds = append(refIds, refId)
+			if moved {
+				refEtags[refId] = object.Etag
+			}
 			startAfter = object.Key
 		}
 		if !more || len(objects) == 0 {
@@ -71,7 +73,7 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 	all := true
 	toRead := refIds
 	if moved {
-		toRead, all = movedRefCandidates(movedAfter, sequence, sequenceErr == nil, refSequences, refSequencesErr == nil, refIds)
+		toRead, all = movedRefCandidates(movedAfter, sequence, sequenceErr == nil, cachedRefs, cacheErr == nil, refIds, refEtags)
 	}
 	heads, ok := self.readRefHeads(ctx, cluster, repoId, toRead)
 	if !ok {
@@ -80,8 +82,13 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 	}
 	if !all {
 		for _, refId := range toRead {
-			if refSequences[refId] == 0 && evsRefHeadStands(heads[refId]) {
-				// a ref the hash lacks: evs cannot tell whether it moved, so every ref
+			head := heads[refId]
+			if !evsRefHeadStands(head) {
+				continue
+			}
+			cached := cachedRefs[refId]
+			if cached.pushSequence == 0 || cached.version != head.Version() {
+				// The cache has no sequence for this head. Include every ref.
 				all = true
 				break
 			}
@@ -103,12 +110,18 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 	}
 	for _, refId := range refIds {
 		head := heads[refId]
-		if !evsRefHeadStands(head) || (!all && refSequences[refId] <= movedAfter) {
+		if !evsRefHeadStands(head) {
+			continue
+		}
+		cached := cachedRefs[refId]
+		if !all && cached.pushSequence <= movedAfter {
 			continue
 		}
 		read := &readAttempt{engine: self, repoId: repoId, refId: refId, head: head}
 		summary := read.headSummary()
-		summary.PushSequence = refSequences[refId]
+		if cached.version == head.Version() {
+			summary.PushSequence = cached.pushSequence
+		}
 		reply.Refs = append(reply.Refs, summary)
 	}
 	reply.All = all

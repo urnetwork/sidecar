@@ -266,8 +266,11 @@ The Harness as a CLI made for a phone, with pills across the top: the current ha
 | T27 | A step's items | The large tier, for a step's list of up to 10,000 named items: the step's title, bar and counts by state; a strip of small cells colored by state, one for each item, or for a group of items when there are more items than cells, a tap on a cell opening its items; filters by state, Failed and Blocked first; search by name; and the list, which loads as it scrolls, each item with its state and note | UI-28; Q-UI-93, Q-UI-106 |
 | T28 | Add a reviewer | Under the chosen model in the picker (T4) and in an agent's or program's settings: "Add a reviewer", the bench's suggested pair, the one-line reason (UI-31), "In our tests" with the pair's figures where the bench measured them, one tap to pair, Change, None; a reviewer with another privacy label acknowledged once; in Settings › Agents, "Default reviewer for cheaper models", none until the person picks one | UI-29 to UI-31; COMPUTE §31.10; Q-UI-107 |
 | T29 | A checked result | The run's end in the bot (T1) and on an agent's card (T8): "Checked: tests pass", "Check failed: 2 tests fail" with the evidence a tap away, or "Not checked" and why; each attempt when there were several, with what each cost; after three failed attempts, "Retry with another model", or the fallback the person set, named | COMPUTE §31.7, §31.9, §31.11 |
-| T30 | Memory | Settings › Memory: each entry the Harness kept from a checked run, what worked or what went wrong and how it was fixed, with the run it came from and Erase; Erase all; Memory on or off | COMPUTE §31.12 |
+| T30 | Memory | Settings › Memory: each entry the Harness kept from a checked run, what worked or what went wrong and how it was fixed, with the run it came from and Erase; the person's preferences, each with the message it came from, Edit and Erase; Erase all; Memory on or off | COMPUTE §31.12, §33.7 |
 | T31 | Amplifiers | On every agent's and program's card (T8, T13): "Amplifiers: get more from your AI", each amplifier with its one line, on or off, and its "in our tests" figure where measured; switches for the reviewer, parallel attempts and memory; the fallback model | UI-31; COMPUTE §31 |
+| T32 | A question | In the run, a card for an agent's `ask_person`: each question with its header and choices, the recommended one first and marked Recommended, a preview where it has one, and Other, a short answer to type; one tap answers, and the run goes on; Needs you counts it, and on another device a notification opens it; once answered, the choice, or "Decided for you" with the choice a run no one attended took; one from an enclave's agent names the enclave; never an Approve button | COMPUTE §33.5; CO-65 |
+| T33 | What I understood | In the run, before an agent's first write on a new prompt in guided mode: the person's ask, the goal, what done looks like, what else the agent will do or offer, and what isn't settled, each with the default it takes or the question it asks; collapsed to the goal; Steer, which opens a message to the agent; with `/plan`, also Go and Stop | COMPUTE §33.6, §33.11; CO-65; UI-27 |
+| T34 | Instructions | Settings › Agents › Instructions: the person's own text, at most 8 KiB, which every run of theirs starts with, and when it last changed; a line saying a repository's AGENTS.md is read too, trusted only when it came from the person's own devices or clean runs; and that instructions and preferences go to each run's model, under its label | COMPUTE §33.7; CO-65 |
 | T7 | Compute balance | The balance, auto-renew, Add credit, Redeem code; the last 30 days or all time: a daily chart and the totals by service, agent and model | COMPUTE §9.5, §9.8, §9.10, §9.13; Q-UI-13 |
 
 ### Program progress and activity
@@ -299,6 +302,7 @@ Every program shows two things wherever the Harness shows it: how far along it i
 - `"open_ended": true` marks a goal with no end. `"count": {"done", "total", "unit"}` on a step reports a batch. `"goal": null` clears the plan.
 - The tool also takes `pending`, `in_progress` and `completed`, the words Codex's `update_plan` and Claude Code's to-do tool use, since models already know them.
 - A program can't report a bare percentage. A model's "60%" is a guess nobody can check.
+- Since 2026-12-05 a plan also takes `ask`, `done`, `also` and `unclear` beside `goal`: what the agent understood the person to want, what done looks like, what else it will do or offer, and what isn't settled. In the Harness's guided mode an agent's first plan of a new prompt comes before its first write, and the run shows these as "What I understood" (T33; DESIGN-COMPUTE.md §33.6, CO-65).
 
 **A step's items.** A model can't resend a list of 500 items on every update, so a step's items have their own tool, `work_items`. It adds items or changes their state, up to 500 in one call. Each item has an `id`, a `name`, a `state` and an optional `note`. A step may give its `total` ahead, so its share fills against the whole list from the start.
 
@@ -395,7 +399,7 @@ The sdk's `Programs()` gives each program's status as one object, and `Subscribe
 
 **Limits.**
 
-- A goal, a step title or an item name of at most 120 characters, and a note of at most 200.
+- A goal, a step title or an item name of at most 120 characters, and a note of at most 200. An `ask` or `done` of at most 300, up to 5 `also` items and 3 `unclear` items of 120 each.
 - At most 100 steps in a plan. At most 10,000 items in a step, sent at most 500 in a call. A count for anything bigger.
 - Live events batched to at most 2 a second for each agent. The plan in the status file at most 32 KiB.
 - An open-ended goal's finished steps leave the list after 24 hours and stay in its counts.
@@ -423,6 +427,7 @@ An amplifier gets more from the model an agent runs on (UI-31; DESIGN-COMPUTE.md
 | Memory | "Remembers what worked in your checked runs, so the next one starts ahead." | on; Settings › Memory to see, erase or turn off (T30) |
 | Tuned for this model | "URnetwork tuned the instructions for this model in its tests." | URnetwork, per model |
 | Guardrails | "Catches wrong tool calls and loops before they cost you." | always on |
+| Understands your goal | "Says what it understood before it starts, asks only when a choice is yours, and checks the result against your goal." | built in; a scheduled program takes the recommended answer unless it's set to wait |
 
 **The reviewer, set up in one tap** (UI-29 to UI-31). Under the picker's chosen model, a cheaper model shows "Add a reviewer" with the bench's suggested pair and the reason in one line: pairing a more powerful model with a lesser one is a great way to get more from the lesser model at a small cost. Where the bench measured the pair, a second line gives its figures: "In our tests: 62% of tasks done instead of 48%, for about 20% more cost." One tap pairs it; Change picks another; None removes it. Settings › Agents has "Default reviewer for cheaper models", none until the person picks one, which pairs every agent on a model cheaper than the reviewer. A reviewer whose privacy label differs from the model's, a model without a TEE reviewing one with, asks once and says what changes. An agent's or program's card shows its reviewer with a switch, and each consult appears in the run as a card, collapsed: when, why (stuck, or before delivery) and the advice.
 
@@ -430,7 +435,7 @@ An amplifier gets more from the model an agent runs on (UI-31; DESIGN-COMPUTE.md
 
 **Checked results** (DESIGN-COMPUTE.md Q-AMP-2). A run's end shows "Checked: tests pass", "Check failed: 2 tests fail" with the evidence a tap away, or "Not checked" with why ("no tests in this repository"). The words never say "verified" or "correct": a check says what it ran. After three failed attempts the card offers "Retry with another model", or names the fallback it moved to (Q-AMP-3).
 
-**Memory** (Q-AMP-7). Settings › Memory lists each entry, what worked, or what went wrong and how it was fixed, with the run it came from and Erase; then Erase all, and Memory on or off.
+**Memory** (Q-AMP-7). Settings › Memory lists each entry, what worked, or what went wrong and how it was fixed, with the run it came from and Erase; then Erase all, and Memory on or off. Since CO-65 it also lists the person's preferences, each with the message it came from; a run shows "Remembered: …" with Undo when it keeps one (DESIGN-COMPUTE.md §33.7).
 
 **Everywhere.** ur.io and the desktop menu's agent cards show the same; `ur harness show` prints the check and the amplifiers, and `ur harness reviewer` pairs a reviewer (DESIGN-COMPUTE.md §31.10). Every string joins the 30 locales.
 
@@ -650,7 +655,7 @@ Escape never stops or quits anything, Ctrl-C never quits or stops, and no key ne
 | Harness | the person's harnesses and enclaves | T2, T3 |
 | Agents | the agents' feed and each agent's card | T5, T8 |
 | Balance | the compute balance | T7 |
-| Needs you | what waits: approvals, disclosures, requests; shown only when one waits | T1's approvals in line |
+| Needs you | what waits: approvals, disclosures, requests and agents' questions; shown only when one waits | T1's approvals in line, T32 |
 | Stop | what runs, with its cost so far; Enter stops it all, the arrows pick one sub-agent; shown only while a run goes | — |
 
 **The welcome** (UI-34). The console opens with this guide in the session's text, each line naming where to use it. `/guide` shows it again.
@@ -674,7 +679,7 @@ Get more from your AI
 | CN3 | History | The prompt showing an older prompt, labeled with its date and session; Up and Down walk it; Escape returns to the draft | UI-32 |
 | CN4 | Search | Ctrl-R's query above the prompt and the matching prompts, newest first; Enter puts one in the prompt | UI-32 |
 | CN5 | A pill's takeover | The pill's screen full size, its name at the top and "Esc prompt" at the bottom; the Model pill's shows "Add a reviewer" under the chosen model (T28) | UI-32, UI-31 |
-| CN6 | Needs you | Each approval, disclosure or request that waits, answered here where its rule allows, and otherwise naming the device to answer on | UI-32; COMPUTE §7.8 |
+| CN6 | Needs you | Each approval, disclosure, request or agent's question that waits, answered here where its rule allows, and otherwise naming the device to answer on; a question's choices under the arrows, the recommended one first, and Enter answering | UI-32; COMPUTE §7.8, §33.5 |
 | CN7 | Stop | The run's turn and each sub-agent, with what each has cost; Enter stops them all, the arrows pick one | Q-UI-108 |
 | CN8 | Coming back | After Ctrl-D, the next `ur`: the session as it was, "2 agents still working" in the hint line, the draft restored | UI-32 |
 
@@ -775,6 +780,7 @@ The console's words and its welcome join the 30 locales with the apps' strings.
 | README.md, design/pitch6.html, design/PLAN.md | Lead with "Get more from your AI" | UI-33, Q-UI-110 |
 | The ur.io site (mmm/ur.io/react) | Minimal messages and pages (UI-43): the landing page's hero keeps only its badge, "The Privacy Network" and "Get connected", dropping the subtitle, the audit badge and the platform icons; the audit badge, still linking to the scoped /audit page (Q-OB-29), moves to /install's hero | UI-43 |
 | design/mocks/ui-site.html | The CLI page's mock (`w-cli`) takes the new headline, the four points and the boxes | UI-33 |
+| DESIGN-COMPUTE.md §33 (CO-65) | `work_plan` takes the intent fields; the question card, "What I understood" and Instructions (T32 to T34); Memory lists preferences (T30); the console's Needs you answers questions (CN6) | CO-65 |
 
 ## Questions
 
@@ -903,4 +909,5 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 5. Mock UI-25's screens in design/mocks/ui-app.html: the cloud setup wizard, CL1 to CL9, on Google Cloud and on AWS, and CL10; and the cloud entries in B10, ST6, T3, T2, B11 and BR2.
 6. Mock CO-52's screens in design/mocks/ui-app.html: T4's In your harnesses, T19 to T22, and T1 with a harness model in its pill.
 7. Mock UI-27's screens in design/mocks/ui-app.html: T13 and T14 with both indicators in each state (Working, Waiting, Idle, Offline and Needs you; steps, a step with items, open-ended and no goal; done, stopped, failed and ended), T25 in each size tier, T26, T27, T1's bar under the session pill, and the desktop menu's Programs (D4).
-8. Give every list screen its size tiers (UI-28's answer to Q-UI-93): name each list's small, medium and large forms in its row, among them Burner's inboxes, categories and search, Bridge's entries, the agents' feed, a program's graph and the desktop menu's lists, and draw them in the mockups.
+8. Mock CO-65's screens in design/mocks/ui-app.html: T32's question card answered, waiting and decided for you; T33 collapsed, open and with `/plan`'s Go; T34; T30 with preferences; and CN6 with a question.
+9. Give every list screen its size tiers (UI-28's answer to Q-UI-93): name each list's small, medium and large forms in its row, among them Burner's inboxes, categories and search, Bridge's entries, the agents' feed, a program's graph and the desktop menu's lists, and draw them in the mockups.

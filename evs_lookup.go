@@ -146,6 +146,9 @@ func ParseEvsEffectRef(effectRef []byte) (Id, uint64, error) {
 
 // Finds the path's first version after args.BaseVersion and whether it is the effect args names: see the file header.
 func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLookupResult, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
 	switch {
 	case args == nil || args.Path == "":
 		return nil, fmt.Errorf("%w: no path", ErrEvsLookupInvalid)
@@ -244,7 +247,11 @@ func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLooku
 	}
 	result.Version = first
 	result.State = EvsLookupOther
-	if first.SignerSidecarId != self.client.args.Identity().SidecarId || first.Removed != args.Remove {
+	identity := self.client.args.Identity()
+	if identity == nil {
+		return nil, fmt.Errorf("%w: the sidecar identity is unavailable", ErrEvsLookupUnknown)
+	}
+	if first.SignerSidecarId != identity.SidecarId || first.Removed != args.Remove {
 		return result, nil
 	}
 	if !args.Remove {
@@ -544,10 +551,15 @@ func evsLookupArgsOfAction(action *protocol.CanonicalAction) (Id, *EvsLookupArgs
 // Registers NewEvsEffectLookup over client for the agent-config kinds on running's gate; the answer removes them, after
 // which those kinds are refused before their Reserve again.
 func RegisterEvsEffectLookups(running *Sidecar, client *EvsClient) func() {
-	lookup := NewEvsEffectLookup(client)
+	return registerEvsEffectLookups(running, NewEvsEffectLookup(client), false)
+}
+
+func registerEvsEffectLookups(running *Sidecar, lookup SidecarEffectLookup, componentOwned bool) func() {
 	unregisters := []func(){}
 	for _, kind := range evsEffectKinds {
-		unregisters = append(unregisters, running.RegisterEffectLookup(kind, lookup))
+		if unregister := running.registerEffectLookup(kind, lookup, componentOwned); unregister != nil {
+			unregisters = append(unregisters, unregister)
+		}
 	}
 	return func() {
 		for _, unregister := range unregisters {

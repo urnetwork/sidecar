@@ -77,6 +77,9 @@ type supportOutboxItem struct {
 	CreatedMillis int64  `json:"created_ms"`
 	NextMillis    int64  `json:"next_ms,omitempty"`
 	Disclosure    uint32 `json:"disclosure"`
+	// The policy's recipient scope when the draft was prepared, separate from its approved bytes.
+	Scope string      `json:"scope,omitempty"`
+	Hold  SupportHold `json:"hold,omitempty"`
 }
 
 // One message this device sent, for the limits.

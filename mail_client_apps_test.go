@@ -102,6 +102,131 @@ func TestMailReposGroupRemoveDropsTheRecordThenTheGrant(t *testing.T) {
 	}
 }
 
+// A group admin's removal advances its drop key before the next SMTP deposit.
+// Retrying after a rotation failure still works with the reader grant gone.
+func TestMailReposGroupRemovalRestoresDropKeyOnRetry(t *testing.T) {
+	ctx := t.Context()
+	world := newMailReposTestWorld(t)
+	_, managerDevice := world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	leaving, leavingDevice := world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.rebuild()
+	groupId := evsTestId("group drop key after removal")
+	if err := world.file(managerDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		RepoId: groupId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if world.fixture.view.IsConfigWriter(managerDevice) ||
+		!aclTestRights(world.state(), managerDevice, groupId, AclTokenAudienceEvs).Has(AclEvsWrite) {
+		t.Fatal("the group manager must write only on the authority of their repo admin grant")
+	}
+	authority := newMailConfigTestAuthority()
+	authority.grant(managerDevice, "*")
+	authority.own(groupId, managerDevice)
+	config := newMailConfigTestDevice(t, newMailConfigTestRepo(), authority, managerDevice, nil).config
+	if _, err := config.CreateAddress(ctx, &MailCreateAddressArgs{LocalPart: "bookings", Kind: protocol.MailAddressKind_MAIL_ADDRESS_GROUP, MailboxRepoId: groupId}); err != nil {
+		t.Fatal(err)
+	}
+	repos := world.repos(managerDevice)
+	if err := repos.AddGroupMember(ctx, config, "bookings", leaving); err != nil {
+		t.Fatal(err)
+	}
+	if !aclTestRights(world.state(), leavingDevice, groupId, AclTokenAudienceEvs).Has(AclEvsRead) {
+		t.Fatal("the departing member did not start as a reader")
+	}
+	file := repos.fileStatement
+	repos.fileStatement = func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+		if err := file(ctx, kind, body); err != nil {
+			return err
+		}
+		if kind == bridge.SignedType_SIGNED_REPO_REVOKE {
+			// The test ACL folds the revoke; publish the holder watermark at its signed position.
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			next := &configStateBuilder{state: &ConfigState{n: world.fixture.position, aclRows: world.fixture.rows}}
+			configSetShrunkAt(next, func(repoId Id) bool { return repoId == groupId })
+			world.fixture.rows = next.state.aclRows
+			world.fixture.view.pin = next.state.Pin()
+			world.current = world.fixture.state(t)
+		}
+		return nil
+	}
+	interrupted := errors.New("the key service is temporarily unavailable")
+	keys := &mailGroupRemovalTestGkm{
+		world: world, repoId: groupId, auth: world.state().Pin(), generation: 1, failNextWrite: interrupted,
+	}
+	repos.gkm = keys
+	if _, err := keys.DropKey(ctx, groupId); err != nil {
+		t.Fatalf("the initial drop key: %v", err)
+	}
+	if err := repos.RemoveGroupMember(ctx, config, "bookings", leaving); !errors.Is(err, interrupted) {
+		t.Fatalf("an interrupted group key rotation must be reported after revocation: %v", err)
+	}
+	if aclTestRights(world.state(), leavingDevice, groupId, AclTokenAudienceEvs).Has(AclEvsRead) {
+		t.Fatal("the key service failure restored the reader grant")
+	}
+	if len(world.state().Repo(groupId).GetRevokes()) != 0 {
+		t.Fatal("the group admin's revoke left a config writer's standing revoke")
+	}
+	if _, err := keys.DropKey(ctx, groupId); !errors.Is(err, ErrGkmWait) {
+		t.Fatalf("the old key still accepted deposits after revocation: %v", err)
+	}
+	if err := repos.RemoveGroupMember(ctx, config, "bookings", leaving); err != nil {
+		t.Fatalf("finishing the drop key rotation after revocation: %v", err)
+	}
+	dropKey, err := keys.DropKey(ctx, groupId)
+	if err != nil || dropKey.Generation != 2 || world.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 1 ||
+		aclTestRights(world.state(), leavingDevice, groupId, AclTokenAudienceEvs).Has(AclEvsRead) {
+		t.Fatalf("the next deposit did not get the covering key while the member stayed revoked: %v", err)
+	}
+	if err := repos.RemoveGroupMember(ctx, config, "bookings", leaving); err != nil || keys.writeCalls != 2 ||
+		world.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 1 {
+		t.Fatalf("repeating a completed removal performed more work: %v", err)
+	}
+}
+
+// The depositor sees the group key only while it covers the holder watermark.
+type mailGroupRemovalTestGkm struct {
+	gkmRefusingClient
+	world         *mailReposTestWorld
+	repoId        Id
+	auth          *bridge.AuthPin
+	generation    uint64
+	failNextWrite error
+	writeCalls    int
+}
+
+func (self *mailGroupRemovalTestGkm) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	if repoId != self.repoId {
+		return nil, ErrGkmNoRepo
+	}
+	return &EvsRepoKey{repoId: repoId, generation: self.generation, auth: self.auth}, nil
+}
+
+func (self *mailGroupRemovalTestGkm) DropKey(ctx context.Context, repoId Id) (*GkmDropKey, error) {
+	if repoId != self.repoId {
+		return nil, ErrGkmNoRepo
+	}
+	if self.auth.GetVersion() < self.world.state().Repo(repoId).GetHoldersShrunkAt() {
+		return nil, ErrGkmWait
+	}
+	return &GkmDropKey{RepoId: repoId, Generation: self.generation}, nil
+}
+
+func (self *mailGroupRemovalTestGkm) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	if repoId != self.repoId {
+		return nil, ErrGkmNoRepo
+	}
+	self.writeCalls++
+	if err := self.failNextWrite; err != nil {
+		self.failNextWrite = nil
+		return nil, err
+	}
+	self.auth = self.world.state().Pin()
+	self.generation++
+	return self.CurrentRepoKey(ctx, repoId)
+}
+
 // Groups lists a group with its members, its repo and that this device manages it; People lists every member with
 // its role, the one this device is, and the addresses delivering to its mailbox; RemoveGroupMember through the client
 // takes the member out of the record and its grant away.

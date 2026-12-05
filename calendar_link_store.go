@@ -511,7 +511,7 @@ func (self *CalendarLinkStore) write(ctx context.Context, repoId Id, link *Calen
 		return fmt.Errorf("%w: link.json would pass %d bytes", ErrCalendarLinkInvalid, self.settings.LinkRecordMaxByteCount)
 	}
 	testHookBarrier("calendar_link.write.before", repoId.String())
-	err = self.repos.write(ctx, repoId, []*deviceSealWrite{{Path: calendarLinkFileName, Content: content, IfVersion: ifVersion, Versionless: true}})
+	err = self.repos.write(ctx, repoId, []*deviceSealWrite{{Path: calendarLinkFileName, Content: content, IfVersion: ifVersion, Versionless: true}}, nil)
 	testHookBarrier("calendar_link.write.after", repoId.String())
 	return err
 }

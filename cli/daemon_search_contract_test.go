@@ -1,4 +1,4 @@
-//go:build sidecar_e2e && sidecar_search_diagnostics
+//go:build sidecar_e2e
 
 package main
 
@@ -152,6 +152,16 @@ func TestDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T) {
 			status.Repos[0].IndexOn != on || !status.Repos[0].FormatSupported {
 			t.Fatalf("named status for %s, expected index on=%t: %+v", f.path, on, status)
 		}
+		if on {
+			if len(status.Excluded) != 0 {
+				t.Fatalf("named status excluded indexed %s: %+v", f.path, status.Excluded)
+			}
+			return
+		}
+		want := sidecar.SearchToolExclusion{RepoId: f.repoId.String(), RefId: f.refId.String(), Reason: sidecar.SearchExcludedIndexOff}
+		if len(status.Excluded) != 1 || status.Excluded[0] == nil || *status.Excluded[0] != want {
+			t.Fatalf("named status omitted the disabled ref of %s: %+v", f.path, status.Excluded)
+		}
 	}
 
 	initial := query(t, term, nil, nil)
@@ -166,11 +176,10 @@ func TestDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T) {
 	bound := evening.signedTime.Format(time.RFC3339)
 	filters := &sidecar.SearchToolFilters{PathPrefix: "evening-", Since: bound, Until: bound}
 	indexedHits(t, query(t, "", filters, nil), evening)
-	t.Run("time_bounds_alone", func(t *testing.T) {
-		result := query(t, "", &sidecar.SearchToolFilters{Since: bound, Until: bound}, nil)
-		indexedHits(t, result, evening)
-		coverage(t, result, evening, "searched")
-	})
+	timed := query(t, "", &sidecar.SearchToolFilters{Since: bound, Until: bound}, nil)
+	indexedHits(t, timed, evening)
+	coverage(t, timed, morning, "searched")
+	coverage(t, timed, evening, "searched")
 
 	cache, err := pair.reader.SearchCache()
 	if err != nil {
@@ -242,51 +251,25 @@ func TestDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T) {
 		t.Fatalf("the named scan lost the original signed file's identity or open action: %+v", hit)
 	}
 
-	t.Run("network_status_exclusion", func(t *testing.T) {
-		var status any
-		request := &urSearchStatusParams{Network: network, Scope: "network"}
-		if err := client.Call(world.ctx, sidecar.DaemonMethodSearchStatus, request, false, &status); err != nil {
-			t.Fatal(err)
-		}
-		if !searchContractStatusNamesReason(status, morning.repoId, sidecar.SearchExcludedIndexOff) {
-			t.Fatalf("search.status did not associate the disabled repository %s with index_off", morning.repoId)
-		}
-		if searchContractStatusNamesReason(status, evening.repoId, sidecar.SearchExcludedIndexOff) {
-			t.Fatalf("search.status assigned index_off to the still-searchable repository %s", evening.repoId)
-		}
-	})
-}
-
-// The design specifies the repo and reason, leaving the collection layout open.
-// Carry ownership through nested rows and reset it on a different repo ID.
-func searchContractStatusNamesReason(status any, repoId sidecar.Id, reason string) bool {
-	var match func(value any, owner sidecar.Id) bool
-	match = func(value any, owner sidecar.Id) bool {
-		switch value := value.(type) {
-		case map[string]any:
-			if explicit, ok := value["repo_id"]; ok {
-				id, _ := explicit.(string)
-				owner, _ = sidecar.ParseId(id)
-			}
-			for key, child := range value {
-				childOwner := owner
-				if id, err := sidecar.ParseId(key); err == nil {
-					childOwner = id
-				}
-				if match(child, childOwner) {
-					return true
-				}
-			}
-		case []any:
-			for _, child := range value {
-				if match(child, owner) {
-					return true
-				}
-			}
-		case string:
-			return owner == repoId && value == reason
-		}
-		return false
+	var status sidecar.SearchStatusToolResult
+	request := &urSearchStatusParams{Network: network, Scope: "network"}
+	if err := client.Call(world.ctx, sidecar.DaemonMethodSearchStatus, request, false, &status); err != nil {
+		t.Fatal(err)
 	}
-	return match(status, sidecar.Id{})
+	if len(status.Repos) != 1 || status.Repos[0] == nil || !status.Repos[0].IndexOn {
+		t.Fatalf("network status did not report the remaining index: %+v", status.Repos)
+	}
+	want := sidecar.SearchToolExclusion{RepoId: morning.repoId.String(), RefId: morning.refId.String(), Reason: sidecar.SearchExcludedIndexOff}
+	excluded := 0
+	for _, row := range status.Excluded {
+		if row != nil && (row.RepoId == morning.repoId.String() || row.RepoId == evening.repoId.String()) {
+			if *row != want {
+				t.Fatalf("network status has an incorrect exclusion: %+v", row)
+			}
+			excluded++
+		}
+	}
+	if excluded != 1 {
+		t.Fatalf("network status reported %d exclusions for the fixture, want one", excluded)
+	}
 }

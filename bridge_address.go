@@ -311,8 +311,8 @@ func RenumberBridgeAddress(address uint32, block *bridge.BridgeIpv4Prefix) (uint
 }
 
 // A prefix of the block's upper /17 for an alias (BRIDGE-M6-03) or an exposed_prefix (plan-BRIDGE-small-readings #14),
-// of the length asked, /17 to /32: first fit from the upper /17's bottom, aligned to its own size, skipping any
-// candidate that overlaps an alias or exposed prefix in force or that a host, live or a tombstone, sits inside.
+// of the length asked, /17 to /32: first aligned fit from the upper /17's bottom. A /32 must be a usable host
+// address. Skip any candidate that overlaps an alias, an exposed prefix, a live host or a host's tombstone.
 // ErrBridgeUpperBlockNoSpace when none fits, and ErrBridgeAddressInvalid for a length the upper /17 cannot hold.
 func AllocateBridgeUpperBlock(plan *BridgeAddressPlan, length uint32) (*bridge.BridgeIpv4Prefix, error) {
 	if length < 17 || 32 < length {
@@ -320,6 +320,9 @@ func AllocateBridgeUpperBlock(plan *BridgeAddressPlan, length uint32) (*bridge.B
 	}
 	size := uint32(1) << (32 - length)
 	for first := bridgeUpperHostBits; first <= 0xffff; first += size {
+		if length == 32 && !bridgeHostBitsValid(first) {
+			continue
+		}
 		last := first + size - 1
 		if plan.ledger.upperRangeHolding(first, last) == nil && !plan.ledger.hostIn(first, last) {
 			return &bridge.BridgeIpv4Prefix{Address: plan.block.address | first, Length: length}, nil

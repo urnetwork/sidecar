@@ -115,10 +115,10 @@ func (self *searchRemoteHeldKeys) ForgetRepo(ctx context.Context, repoId Id) err
 // getting hits the filter would have kept out.
 func searchRemoteEngineRequest(query *searchRemoteQuery) (*SearchRequest, error) {
 	request := &SearchRequest{Text: query.text, Fuzzy: query.fuzzy}
-	if 0 < query.sinceMs {
+	if query.sinceMs != 0 {
 		request.Since = time.UnixMilli(query.sinceMs)
 	}
-	if 0 < query.untilMs {
+	if query.untilMs != 0 {
 		request.Until = time.UnixMilli(query.untilMs)
 	}
 	filters := query.filters
@@ -222,7 +222,7 @@ func (self *searchEngineRemoteCorpus) Open(ctx context.Context, query *searchRem
 	if err != nil {
 		return nil, nil, err
 	}
-	if parsed.Empty() && len(request.Filters) == 0 {
+	if parsed.Empty() && !request.hasFilters() {
 		return nil, nil, fmt.Errorf("%w: a query or a filter", errSearchRemoteQuery)
 	}
 	filters, err := searchRowFiltersOf(request, normalizer, engine.args.Members)

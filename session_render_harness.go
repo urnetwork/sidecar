@@ -40,6 +40,9 @@ import (
 // harness-1's id.
 const SessionRendererHarness1 = "harness-1"
 
+// The same logical request shape with support for the packed work entry envelope.
+const sessionRendererHarnessWorkParts = "harness-2"
+
 // The Pi entry member a node's trust rides in, and its sender's.
 const (
 	sessionHarnessUntrustedMember = "untrusted"
@@ -68,6 +71,17 @@ var sessionHarness1RequestFields = []string{
 // Registers harness-1, which every build holds.
 func init() {
 	RegisterSessionRenderer(sessionHarness1Renderer{})
+	RegisterSessionRenderer(sessionHarnessWorkPartsRenderer{})
+}
+
+type sessionHarnessWorkPartsRenderer struct{ sessionHarness1Renderer }
+
+func (sessionHarnessWorkPartsRenderer) Id() string {
+	return sessionRendererHarnessWorkParts
+}
+
+func (sessionHarnessWorkPartsRenderer) Context(path []*SessionRenderNode, systemNodeId *Id, _ func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
+	return sessionHarnessContext(path, systemNodeId, true)
 }
 
 // harness-1.
@@ -120,10 +134,24 @@ func sessionHarnessIsSystem(entry *HarnessPiEntry) bool {
 }
 
 // The context of a Harness call (the file header's context row): path is the input node's path, its root first.
-func (sessionHarness1Renderer) Context(path []*SessionRenderNode, systemNodeId *Id, nodeOf func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
+func (sessionHarness1Renderer) Context(path []*SessionRenderNode, systemNodeId *Id, _ func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
+	return sessionHarnessContext(path, systemNodeId, false)
+}
+
+func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id, packedWork bool) (*SessionRenderInput, error) {
 	entries := make([]*HarnessPiEntry, 0, len(path))
 	for _, node := range path {
-		entry, err := sessionHarnessEntryOf(node.Item)
+		item := node.Item
+		if packedWork && sessionHasPackedWorkArguments(item) {
+			// This copy is only for structural selection. The input below keeps
+			// the original item and part pointers for hash, send and display.
+			restored, err := SessionItemRestore(item, node.Parts, nil)
+			if err != nil {
+				return nil, err
+			}
+			item = restored
+		}
+		entry, err := sessionHarnessEntryOf(item)
 		if err != nil {
 			return nil, err
 		}

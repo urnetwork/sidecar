@@ -122,7 +122,7 @@ func gatewayRecordResolve(ctx context.Context, network GatewayRecordNetwork, mod
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := router.Catalog(ctx)
+	catalog, err := inferCatalogForModel(ctx, router, model)
 	if err != nil {
 		return nil, err
 	}
@@ -260,13 +260,24 @@ func (self *gatewayRecordedCall) End(ctx context.Context, end *GatewayRecordEnd)
 		return sessionErr
 	}
 	now := self.recorder.clock.Now()
+	var catalogVersion uint64
+	if end.Outcome == GatewayRecordCompleted && end.Error == nil && end.Usage != nil &&
+		self.call != nil && self.call.Entry != nil && self.call.Entry.Kind == InferCatalogKindDirect {
+		if reference := inferDirectReceiptOf(ctx); reference.validFor(self.call.Name) {
+			// Keep the front's response id for hook merging. The existing record
+			// schema can retain the admitted catalog version, not the distinct
+			// broker operation or any claim that it settled.
+			catalogVersion = reference.catalogVersion
+		}
+	}
 	body, err := InferModelCall(&InferModelCallArgs{
-		Call:        self.call,
-		RequestId:   requestId,
-		Usage:       end.Usage,
-		Attestation: attestation,
-		StartedAt:   self.startedAt,
-		Duration:    now.Sub(self.startedAt),
+		Call:           self.call,
+		RequestId:      requestId,
+		Usage:          end.Usage,
+		Attestation:    attestation,
+		CatalogVersion: catalogVersion,
+		StartedAt:      self.startedAt,
+		Duration:       now.Sub(self.startedAt),
 	})
 	if err != nil {
 		self.recorder.gap(ctx, self.network, self.binding.RunId, RecordCoverageGapMissedEvent)

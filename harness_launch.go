@@ -250,7 +250,9 @@ func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBud
 // meet again, so it does not refuse the launch.
 func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent, model string) error {
 	runId, agentId := parent.run.Id(), parent.id
-	err := self.router.Check(ctx, &InferRequest{Model: model, RunId: &runId, AgentId: &agentId})
+	request := &InferRequest{Model: model}
+	parent.run.bindInferRequest(request)
+	err := self.router.Check(ctx, request)
 	inferError := &InferError{}
 	if err == nil || !errors.As(err, &inferError) {
 		return nil

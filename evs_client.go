@@ -176,7 +176,8 @@ type EvsClient struct {
 	// the local tier's mount registry, an *EvsMounts on desktop legs (evs_local_mount.go), nil in head mode
 	localTier any
 	// each repo's sealed mirror, one per repo so its puts serialize (evs_mirror_layout.go)
-	repoIdMirrors map[Id]*EvsMirrorStore
+	repoIdMirrors      map[Id]*EvsMirrorStore
+	mirrorSegmentCache *EvsMirrorSegmentCache
 	// format 2's reader, nil until a composition installs it (EnableFormat2Reader, evs_verify_format2.go), and each
 	// repo's ur/index and ur/lfs ref ids, derived once
 	format2Reads       evsFormat2Reader
@@ -188,6 +189,8 @@ type EvsClient struct {
 	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil
 	// answers false
 	format2Source func() (admitted bool, known bool)
+	// The first host to bind this client's rollout for its network also owns the component's approval lookups.
+	effectLookupSidecar *Sidecar
 	// a new path's versioning rules, from the composition's config state (evs_write_versionless.go); nil reads as
 	// no rule
 	versioningRules func(repoId Id, filePath string, size uint64) (uint32, error)
@@ -403,9 +406,14 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if self.args.FileStatement == nil {
 		return nil, ErrEvsNoStatementPoster
 	}
+	if args.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
+		if err := self.checkRepoAuthFeatureOn(AuthFeatureListeners); err != nil {
+			return nil, err
+		}
+	}
 	if args.ResumeRepoId == nil && aclRepoCreateUsesAgentRepos(&protocol.RepoCreate{Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: args.LabelMac}) {
 		// §16.6's before row: a device files no entry that uses a feature its network has not turned on
-		if err := self.checkAgentReposOn(); err != nil {
+		if err := self.checkRepoAuthFeatureOn(AuthFeatureAgentRepos); err != nil {
 			return nil, err
 		}
 	}
@@ -455,10 +463,8 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	return repo, nil
 }
 
-// Nil where this sidecar's verified state has the agent_repos feature on (DESIGN-COMPUTE §16.6); else an error wrapping
-// ErrAuthFeatureOff, ErrEvsNoConfig before a verified state, so no RepoCreate of the feature's kinds or marker is filed
-// for every reader to refuse.
-func (self *EvsClient) checkAgentReposOn() error {
+// Refuses to file a feature repo creation before the verified state has activated the feature (§16.6).
+func (self *EvsClient) checkRepoAuthFeatureOn(feature AuthFeature) error {
 	if self.args.Config == nil {
 		return ErrEvsNoConfig
 	}
@@ -467,8 +473,8 @@ func (self *EvsClient) checkAgentReposOn() error {
 		return ErrEvsNoConfig
 	}
 	state, ok := view.(interface{ AuthFeatureOn(AuthFeature) bool })
-	if !ok || !state.AuthFeatureOn(AuthFeatureAgentRepos) {
-		return fmt.Errorf("evs: %w: %s is not on for this network", ErrAuthFeatureOff, AuthFeatureAgentRepos)
+	if !ok || !state.AuthFeatureOn(feature) {
+		return fmt.Errorf("evs: %w: %s is not on for this network", ErrAuthFeatureOff, feature)
 	}
 	return nil
 }

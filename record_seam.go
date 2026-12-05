@@ -332,8 +332,8 @@ type RecordStreams interface {
 	Erase(ctx context.Context, repoId Id, erase *RecordStreamErase) (*RecordStreamCommit, error)
 	// The repo's committed ERASEs after afterVersion of its erasure ref, oldest first.
 	ReadErasures(ctx context.Context, repoId Id, afterVersion uint64) ([]*RecordStreamErasure, error)
-	// Calls back, with no lock held, each time a ref of repo moves, until unsubscribe runs: a hint to read again,
-	// carrying nothing (§11.10).
+	// The callback gives a hint to read again when a ref moves and can also
+	// signal initial readiness (§11.10). It runs with no lock held, until unsubscribe.
 	Subscribe(repoId Id, callback func(repoId Id)) (unsubscribe func())
 }
 

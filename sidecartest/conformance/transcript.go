@@ -5,7 +5,7 @@
 //	           it is the current or the previous pin, the API and path it calls, the headers every request of that
 //	           release carries, the header naming its session, and where its shapes were read and when
 //	session    its id, which the session header carries, and its requests
-//	request    its own headers beside the manifest's, its body exactly as the harness sends it (a later request's
+//	request    its own path and headers where they differ from the manifest's, its body as the harness sends it (a later request's
 //	           {{reasoning:<request>}} placeholder carries the encrypted_content of that earlier request's first
 //	           reasoning item, as the harness sends back what the gateway gave it), the model's answer an in-process
 //	           replay scripts, and what the answer must be
@@ -54,9 +54,11 @@ type TranscriptManifest struct {
 	Released string `json:"released"`
 	// current or previous.
 	Role string `json:"role"`
-	// The API and the path every request calls, under the gateway's base URL.
+	// The API and the default path under the gateway's base URL.
 	Api  string `json:"api"`
 	Path string `json:"path"`
+	// The token header, Authorization unless the harness sends x-api-key.
+	AuthHeader string `json:"auth_header"`
 	// The headers every request of this release carries, synthetic values; the runner adds the session header and
 	// the bearer.
 	Headers map[string]string `json:"headers"`
@@ -82,6 +84,8 @@ type TranscriptSession struct {
 // One request: its headers, its bytes, the model's scripted answer and the answer's expectation.
 type TranscriptRequest struct {
 	Name string `json:"name"`
+	// A different path under the gateway, such as the token count endpoint.
+	Path string `json:"path"`
 	// Headers beside the manifest's.
 	Headers map[string]string `json:"headers"`
 	// The body exactly as the harness sends it, but for {{reasoning:<request>}} placeholders.
@@ -130,6 +134,11 @@ type TranscriptExpect struct {
 	ErrorParam string `json:"error_param"`
 	// The tools the model must not receive: the hosted ones the gateway drops (§21.7).
 	DroppedTools []string `json:"dropped_tools"`
+	// Messages: the terminal delta's stop reason, and whether a Messages ping arrives during the stream.
+	StopReason string `json:"stop_reason"`
+	Ping       bool   `json:"ping"`
+	// Messages: the error in the hosted search tool result, with no billable usage.
+	HostedSearchError string `json:"hosted_search_error"`
 }
 
 // One harness's sessions at one pinned release.
@@ -154,8 +163,11 @@ func LoadTranscript(directory string) (*Transcript, error) {
 	if manifest.Version != filepath.Base(cleaned) || manifest.Harness != filepath.Base(filepath.Dir(cleaned)) {
 		return nil, fmt.Errorf("%w: %s names %s %s", ErrTranscriptInvalid, directory, manifest.Harness, manifest.Version)
 	}
-	if manifest.Pin == "" || manifest.Path == "" || manifest.SessionHeader == "" || !slices.Contains([]string{TranscriptRoleCurrent, TranscriptRolePrevious}, manifest.Role) {
+	if manifest.Pin == "" || !strings.HasPrefix(manifest.Path, "/") || manifest.SessionHeader == "" || !slices.Contains([]string{TranscriptRoleCurrent, TranscriptRolePrevious}, manifest.Role) {
 		return nil, fmt.Errorf("%w: %s's manifest names no pin, path, session header or role", ErrTranscriptInvalid, directory)
+	}
+	if manifest.AuthHeader != "" && !strings.EqualFold(manifest.AuthHeader, "x-api-key") {
+		return nil, fmt.Errorf("%w: %s's manifest has an unknown token header", ErrTranscriptInvalid, directory)
 	}
 	sessionPaths, err := filepath.Glob(filepath.Join(directory, "sessions", "*.json"))
 	if err != nil {
@@ -179,6 +191,9 @@ func LoadTranscript(directory string) (*Transcript, error) {
 		for _, request := range session.Requests {
 			if request.Name == "" || names[request.Name] || len(request.Body) == 0 || request.Expect == nil || request.Expect.Status == 0 {
 				return nil, fmt.Errorf("%w: %s: a request with no name, a name twice, no body or no expectation", ErrTranscriptInvalid, sessionPath)
+			}
+			if request.Path != "" && !strings.HasPrefix(request.Path, "/") {
+				return nil, fmt.Errorf("%w: %s: request %s's path is not absolute", ErrTranscriptInvalid, sessionPath, request.Name)
 			}
 			names[request.Name] = true
 			if !json.Valid(request.Body) {

@@ -160,7 +160,10 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 		// the statement evs just refused, on the same pin and generation: not built again (the file header's follow row)
 		return nil, err
 	}
-	identity := self.client.args.Identity()
+	identity, err := self.client.writeIdentity(ctx, plan.writerIdentity)
+	if err != nil {
+		return nil, err
+	}
 	timeMs := self.client.clock.Now().UnixMilli()
 	if plan.SignedTimeMs != 0 {
 		// the index's entries name this time, and their buckets are chosen by it (§11.14's in-ref row)
@@ -204,8 +207,18 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 	}
 	if plan.AgentId != nil {
 		// the agent's subkey signs this push and its commits inside the sealed metadata, never a field evs reads (§11.5)
-		message := EvsAgentProvenanceMessage(plan.RepoId, plan.RefId, pushId, timeMs, evsSealedCommitOids(metadata.Commits))
-		if err := evsSignPushProvenance(metadata.Provenance, self.client.args.SignProvenance, *plan.AgentId, message); err != nil {
+		commitOids := evsSealedCommitOids(metadata.Commits)
+		sign := func() error {
+			message := EvsAgentProvenanceMessage(plan.RepoId, plan.RefId, pushId, pushPlan.TimeMs, commitOids)
+			return evsSignPushProvenance(metadata.Provenance, self.client.args.SignProvenance, *plan.AgentId, message)
+		}
+		err := sign()
+		if errors.Is(err, errAgentProvenanceTime) && plan.SignedTimeMs == 0 {
+			// the signer selected its live certificate after the original time was sampled
+			pushPlan.TimeMs = self.client.clock.Now().UnixMilli()
+			err = sign()
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -261,7 +274,7 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 		}
 	}
 	for _, path := range sealed.Paths {
-		change, err := path.change(pushId, plan.BaseVersion, timeMs)
+		change, err := path.change(pushId, plan.BaseVersion, pushPlan.TimeMs)
 		if err != nil {
 			return nil, err
 		}
@@ -348,6 +361,9 @@ func (self *EvsRepo) buildPush(ctx context.Context, sealed *EvsSealedWrite, push
 				attempt.partReceipts[0] = append(attempt.partReceipts[0], segment.Receipt)
 			}
 		}
+	}
+	if _, err := self.client.writeIdentity(ctx, identity); err != nil {
+		return nil, err
 	}
 	handed = true
 	return attempt, nil
@@ -452,7 +468,8 @@ func evsCreationConflict(err error) bool {
 }
 
 // Sends sealed under a new push id until evs commits it, answering that push id and its version: uploads, builds and
-// posts it (above), and on 412 PATH_EPOCH re-tokenizes it and sends it again (the file header's retoken row).
+// posts it (above), and on 412 PATH_EPOCH re-tokenizes it and sends it again unless held to the exact head
+// (the file header's retoken row).
 // rebuilds counts the write's rebuilds and retokens against PushRebuildCount.
 func (self *EvsRepo) sendSealed(ctx context.Context, sealed *EvsSealedWrite, rebuilds *int) (Id, *protocol.EvsPushReply, error) {
 	return self.sendSealedNoting(ctx, sealed, rebuilds, nil, nil)
@@ -466,12 +483,18 @@ func (self *EvsRepo) sendSealedNoting(ctx context.Context, sealed *EvsSealedWrit
 		self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
 	}
 	for {
+		if _, err := self.client.writeIdentity(ctx, sealed.Plan.writerIdentity); err != nil {
+			return Id{}, nil, err
+		}
 		pushId := NewEvsPushId()
 		if note != nil {
 			note(pushId)
 		}
 		// a versionless record's kind-5 segment names this push: sealed under it, and uploaded again for it
 		if err := self.client.bindPush(sealed, pushId); err != nil {
+			return pushId, nil, err
+		}
+		if _, err := self.client.writeIdentity(ctx, sealed.Plan.writerIdentity); err != nil {
 			return pushId, nil, err
 		}
 		if err := self.uploadSegments(ctx, sealed, pushId); err != nil {
@@ -491,6 +514,10 @@ func (self *EvsRepo) sendSealedNoting(ctx context.Context, sealed *EvsSealedWrit
 		reply, err := self.sendPush(ctx, attempt)
 		// the parts' blobs go once it is sent, whatever evs answered: a rebuild builds them again
 		attempt.built.Close()
+		exact := sealed.Plan.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD) != 0
+		if exact && err == nil && (reply.GetVersion() == 0 || reply.GetVersion()-1 != sealed.Plan.BaseVersion) {
+			return pushId, nil, fmt.Errorf("%w: an exact-head commit did not land directly on its base", ErrEvsReplyInvalid)
+		}
 		if err == nil {
 			self.client.epochs.noteCommitted(self.repoId, sealed.Plan.RefId, reply.GetVersion())
 			self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
@@ -499,7 +526,7 @@ func (self *EvsRepo) sendSealedNoting(ctx context.Context, sealed *EvsSealedWrit
 			self.client.followClosedGate(ctx, evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId},
 				attempt.built.Statement.Push.GetAuth().GetVersion(), sealed.RepoKey.Generation(), err)
 		}
-		if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH) {
+		if exact || !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH) {
 			return pushId, reply, err
 		}
 		if evsEpochExempt(sealed.Plan.RefKind) || self.client.settings.PushRebuildCount <= *rebuilds {

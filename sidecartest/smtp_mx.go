@@ -143,6 +143,12 @@ func (self *mxConn) Close() error {
 	return nil
 }
 
+// CloseWrite sends EOF after the queued bytes and keeps the read direction open.
+func (self *mxConn) CloseWrite() error {
+	self.writeStream.close()
+	return nil
+}
+
 // A connected pair, the client's end first. Each end's addresses read as the other's reversed.
 func NewMxPipe(clientAddr net.Addr, serverAddr net.Addr) (net.Conn, net.Conn) {
 	clientToServer := newMxStream()

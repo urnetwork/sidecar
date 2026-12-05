@@ -58,6 +58,14 @@ func CheckRefs(view *PushView) *EvsCheckRefusal {
 	if refusal := checkFormat2Gate(view); refusal != nil {
 		return refusal
 	}
+	if view.Repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+		if err := sidecar.EvsCheckListenersRepoRef(view.Statement.Push); err != nil {
+			return newEvsCheckRefusal(EvsCheckReasonRefRule, "a listeners repo needs ordinary shared file-mode pushes")
+		}
+		if refusal := checkListenersRepoChanges(view); refusal != nil {
+			return refusal
+		}
+	}
 	if refusal := checkRefTable(view); refusal != nil {
 		return refusal
 	}

@@ -77,6 +77,9 @@ type SessionSettings struct {
 	// The record's caps a node, a part and a blob are held to, which every reader checks too (RECORD.md section 5.5's
 	// step 5): RecordBodySettings' own, carried rather than copied.
 	Body *RecordBodySettings
+	// Opt-in recorder extension for large work tool argument objects. Enable
+	// only when every required session consumer understands the packed format.
+	WorkArgumentParts bool
 }
 
 // The component's defaults, the only place one is set.

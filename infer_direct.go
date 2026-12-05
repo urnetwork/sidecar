@@ -55,6 +55,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -396,6 +397,40 @@ func (self *InferDirectPath) refuseRun(key string) {
 	}
 }
 
+// An admitted broker operation whose provider receipt the device checked. This
+// does not say that the operation settled and carries no settlement credential.
+type inferDirectReceiptReference struct {
+	requestId      Id
+	opKey          Id
+	catalogVersion uint64
+	model          string
+}
+
+func (self *inferDirectReceiptReference) validFor(model string) bool {
+	return self != nil && self.requestId != (Id{}) && self.opKey != (Id{}) &&
+		self.catalogVersion != 0 && model != "" && self.model == model
+}
+
+type inferDirectReceiptKey struct{}
+
+// A gateway opts in for its one dispatch. A single immutable reference may
+// cross to that call's recorder, independently of its budgeted stream events.
+func withInferDirectReceiptCapture(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inferDirectReceiptKey{}, &atomic.Pointer[inferDirectReceiptReference]{})
+}
+
+func inferDirectReceiptSlot(ctx context.Context) *atomic.Pointer[inferDirectReceiptReference] {
+	slot, _ := ctx.Value(inferDirectReceiptKey{}).(*atomic.Pointer[inferDirectReceiptReference])
+	return slot
+}
+
+func inferDirectReceiptOf(ctx context.Context) *inferDirectReceiptReference {
+	if slot := inferDirectReceiptSlot(ctx); slot != nil {
+		return slot.Load()
+	}
+	return nil
+}
+
 // Steps 6 and 7: the receipt checked on the device, then the usage and the settlement material.
 func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *inferDirectPlan, result *inferDirectResult, emit InferEmit, startedAt time.Time) error {
 	end := result.end
@@ -403,6 +438,7 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 		end = &InferProviderStreamEnd{}
 	}
 	usage := end.Usage
+	checkedUsage := false
 	if end.Receipt != nil || (plan.policyModel.ZeroRetention && end.Complete) {
 		receipt, err := self.checkReceipt(plan, end)
 		if err != nil {
@@ -418,6 +454,7 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 		}
 		if receipt.Usage != nil {
 			usage = receipt.Usage
+			checkedUsage = true
 		}
 	}
 	if usage != nil {
@@ -429,6 +466,17 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s from its nonce", self.settings.DirectCallMaxDuration)
 	case !end.Complete:
 		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end")
+	}
+	if checkedUsage && ctx.Err() == nil {
+		if slot := inferDirectReceiptSlot(ctx); slot != nil {
+			reference := &inferDirectReceiptReference{
+				requestId: plan.requestId, opKey: result.opKey,
+				catalogVersion: result.catalogVersion, model: call.Name,
+			}
+			if reference.validFor(call.Name) {
+				slot.CompareAndSwap(nil, reference)
+			}
+		}
 	}
 	return nil
 }
@@ -573,10 +621,15 @@ func (self *inferSidecarDirectBroker) Authorize(ctx context.Context, ask func(ve
 	if err != nil {
 		return nil, err
 	}
+	return inferDirectAuthorizeWithCatalog(ctx, client, catalog, self.settings, ask)
+}
+
+// Asks under the device's current catalog version and the broker's clock.
+func inferDirectAuthorizeWithCatalog(ctx context.Context, client *ComputeServiceClient, catalog *inferRemoteCatalog, settings *InferSettings, ask func(uint64, time.Time) *protocol.InferAuthorizeRequest) (*protocol.InferAuthorizeAnswer, error) {
 	answer := &protocol.InferAuthorizeAnswer{}
-	err = catalog.WithVersion(ctx, func(version uint64) error {
+	err := catalog.WithVersion(ctx, func(version uint64) error {
 		brokerNow, _ := client.BrokerNow()
-		return client.Post(ctx, inferDirectAuthorizePath, ask(version, brokerNow), answer, self.settings.ComputeServiceAnswerMaxByteCount)
+		return client.Post(ctx, inferDirectAuthorizePath, ask(version, brokerNow), answer, settings.ComputeServiceAnswerMaxByteCount)
 	})
 	if err != nil {
 		return nil, err

@@ -114,7 +114,9 @@ type ConfigHeadCheck struct {
 
 // What the head check found.
 type ConfigHeadFacts struct {
-	recoveryBodies map[Id]*configRecoveryBody
+	// Set only by the full head check after matching replayed records and their recompiled rows (not a checkpoint).
+	recompiledProjection bool
+	recoveryBodies       map[Id]*configRecoveryBody
 	// The ServiceSettings record the head holds, nil for none, so the defaults hold (§7.9's ServiceSettings).
 	Settings *protocol.ServiceSettings
 	// The VersioningRules record the head holds, nil for none, so the platform rule holds (§7.9, §11.7).
@@ -257,6 +259,7 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	if err := configApplyBaseShrinks(state, next, header); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
 	}
+	next.state.authReplayVerified = state.authReplayVerified && facts.recompiledProjection
 	result := next.finish()
 	self.retainBase(result, rows)
 	return result, nil
@@ -371,6 +374,8 @@ func (self *ConfigLog) stateFromBase(previous *ConfigState, kept *configKeptEntr
 	}
 	next := newConfigStateBuilder(previous, kept.n, kept.chain, kept.entry.GetTimeMs())
 	state := next.state
+	// Loading even signed projection rows is not independently replaying them. Only applyBase can extend that proof.
+	state.authReplayVerified = false
 	if err := configLoadRows(state, rows); err != nil {
 		return nil, nil, err
 	}
@@ -384,6 +389,9 @@ func (self *ConfigLog) stateFromBase(previous *ConfigState, kept *configKeptEntr
 	state.base = &configBase{n: kept.n, chain: kept.chain, timeMs: kept.entry.GetTimeMs(), header: header}
 	state.threshold = header.GetThreshold()
 	state.settings = configRowsSettingsOrDefault(rows.GetSettings())
+	if aclListenersRepoStands(state.aclRows.GetRepos()) && !state.AuthFeatureOn(AuthFeatureListeners) {
+		return nil, nil, fmt.Errorf("rows: %w: listeners repo", ErrAuthFeatureOff)
+	}
 	state.headSettings, state.headSettingsKnown, state.headVersioningRules = nil, false, nil
 	state.headSettingsRecordSha256, state.headVersioningRulesRecordSha256, state.bridgeBlockRecordSha256 = nil, nil, nil
 	next.membersOwned, next.sidecarsOwned, next.delegationsOwned, next.keysOwned, next.proposalsOwned = true, true, true, true, true
@@ -547,6 +555,11 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 		scope := protocol.IndexerScope(row.GetScope())
 		if scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK && scope != protocol.IndexerScope_INDEXER_SCOPE_MEMBER {
 			return fmt.Errorf("rows: indexers[%d].scope %d", i, row.GetScope())
+		}
+		if row.GetStore() {
+			if _, err := IdFromBytes(row.GetSigner()); scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK || row.GetAt() == 0 || err != nil {
+				return fmt.Errorf("rows: indexers[%d]: store requires network scope, signer and position", i)
+			}
 		}
 		key := configIndexerKey{sidecarId: sidecarId, scope: scope}
 		if state.indexers[key] != nil {

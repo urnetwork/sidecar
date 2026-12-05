@@ -157,6 +157,12 @@ func GkmFormSignerAllowed(view GkmAuthView, repoId Id, signerId Id) error {
 	if !gkmRowStanding(row) || gkmRowReadOnly(row) {
 		return fmt.Errorf("%w: a GroupForm needs a standing, writable sidecar", ErrGkmNotWriter)
 	}
+	if repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+		if len(repo.GetOwnerMemberId()) == 0 && listenersRepoConfigWriter(view, repoId, signerId, time.Time{}) {
+			return nil
+		}
+		return fmt.Errorf("%w: a listeners GroupForm needs a config writer and an ownerless repo", ErrGkmNotWriter)
+	}
 	if ownerMemberId := repo.GetOwnerMemberId(); 0 < len(ownerMemberId) {
 		consented := slices.ContainsFunc(repo.GetConsentedSidecarIds(), func(consentedId []byte) bool {
 			return bytes.Equal(consentedId, signerId.Bytes())

@@ -178,6 +178,9 @@ type ConfigState struct {
 	networkId    Id
 	genesis      *bridge.Genesis
 	genesisChain [sha256.Size]byte
+	// This in-memory lineage starts at Signed Genesis and extends only through checked replay and recompiled bases.
+	// A checkpoint's rows and cached head facts do not establish it. Used to authorize a prospective EVS Store target.
+	authReplayVerified bool
 
 	n      uint64
 	chain  [sha256.Size]byte
@@ -721,6 +724,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		teamScopes:          state.teamScopes,
 		genesis:             state.genesis,
 		genesisChain:        state.genesisChain,
+		authReplayVerified:  state.authReplayVerified,
 		n:                   state.n,
 		chain:               state.chain,
 		timeMs:              state.timeMs,

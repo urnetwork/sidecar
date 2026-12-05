@@ -176,6 +176,8 @@ type HarnessEvent struct {
 	Enclave string
 
 	fields harnessPiObject
+	// Execution evidence on the copy given to the Harness's synchronous observer.
+	localModelCall bool
 }
 
 // An event of type with no members yet.
@@ -225,6 +227,7 @@ func (self *HarnessEvent) SetFieldRaw(name string, raw json.RawMessage) error {
 func (self *HarnessEvent) Clone() *HarnessEvent {
 	clone := *self
 	clone.fields = self.fields.clone()
+	clone.localModelCall = false
 	return &clone
 }
 

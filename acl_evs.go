@@ -107,14 +107,11 @@ type AclEvsAccess struct {
 	AclDecision
 }
 
-// Whether kind is one this build's readers take: §11.12's nine, general to secret, and the agent_repos feature's
-// agents and agent (DESIGN-COMPUTE §20.4, §16.6; SKILL-M11-01), which this build implements (acl_statement_repo.go's
-// registration), so evs places them and gkm forms their groups. Every RepoCreate of one is refused before the feature's
-// base alike in this build and in one that predates the values (configAclAgentReposFeature), so no repo of either kind
-// stands at a position where an older reader would judge it. listeners, the listeners feature's, stays unknown until
-// its readers land (LSTN-M13-05). A versioning rule naming a kind reads only §11.12's nine (aclRepoKindVersioningNamed).
+// The repo kinds whose storage shapes this build knows. Recognizing a kind does not activate its auth feature.
+// The signed log holds feature kinds until their own base (§16.6). Versioning rules still read §11.12's nine.
 func aclRepoKindKnown(kind protocol.RepoKind) bool {
-	return aclRepoKindVersioningNamed(kind) || aclRepoKindAgentRepos(kind)
+	return aclRepoKindVersioningNamed(kind) || aclRepoKindAgentRepos(kind) ||
+		kind == protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
 // Whether a config head's versioning rule may name kind: §11.12's nine. The feature kinds are no kind there, as they
@@ -314,6 +311,15 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		}
 		if (repo.admins[sidecar.id] || sidecar.configWriter) && consented && !sidecar.readOnly {
 			accumulator.add(AclEvsAdmin, AclDecision{Reason: AclReasonRepoAdmin})
+		}
+	case protocol.RepoKind_REPO_KIND_LISTENERS:
+		// One inventory slot per admitted sidecar. EVS checks the slot separately from this repo-level right.
+		accumulator.add(AclEvsRead, kindDefault)
+		if !sidecar.readOnly {
+			accumulator.add(AclEvsWrite, kindDefault)
+			if memberDevice && sidecar.configWriter {
+				accumulator.add(AclEvsAdmin, kindDefault)
+			}
 		}
 	case protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_SECRET:
 		self.addOwnerBoundRights(&accumulator, sidecar, repoId, repo, consented, nowMs)
@@ -622,7 +628,7 @@ func (self *AclState) addAccessLogRights(accumulator *aclEvsAccumulator, sidecar
 // opt-in's record (acl_audit.go), and past its not_after the reader drops as an expiry (§7.9).
 func (self *AclState) addAuditRights(accumulator *aclEvsAccumulator, sidecar *aclSidecarState, repoId Id, repo *aclRepoState, nowMs int64) {
 	audit := self.rows.GetAudit()
-	if audit == nil || !self.auditStands(nowMs) {
+	if repo.kind == protocol.RepoKind_REPO_KIND_LISTENERS || audit == nil || !self.auditStands(nowMs) {
 		return
 	}
 	named := slices.Contains(audit.GetRepoKinds(), uint32(repo.kind)) ||

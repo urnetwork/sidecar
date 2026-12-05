@@ -371,7 +371,9 @@ func TestBridgeRouteRevokedEntryRejectsThenLeaves(t *testing.T) {
 		settings.LinkIdleTimeout = 2 * settings.RejectEntryHoldTimeout
 	})
 	packet := routeTestUdp(routeTestSource, "192.0.2.10", 9)
-	test.awaitLink(packet)
+	revokedLink := test.awaitLink(packet)
+	peerPacket := routeTestUdp(routeTestSource, "100.80.1.4", 9)
+	peerLink := test.awaitLink(peerPacket)
 	if err := test.bridge.Revoke(bridge.SignedType_SIGNED_SIDECAR_REVOKE, sidecartest.BridgeFixtureSidecarId(7), test.bridge.Status().PinN+1); err != nil {
 		t.Fatal(err)
 	}
@@ -380,6 +382,18 @@ func TestBridgeRouteRevokedEntryRejectsThenLeaves(t *testing.T) {
 	}
 	if status := test.bridge.Status(); status.HeldRejectCount != 1 {
 		t.Fatalf("held %d entries", status.HeldRejectCount)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for !revokedLink.Closed() {
+		select {
+		case <-test.passes:
+		case <-ctx.Done():
+			t.Fatal("the link to the revoked device stayed open")
+		}
+	}
+	if !revokedLink.ClosedWithTcpReset() || peerLink.Closed() || test.bridge.Route(peerPacket) != peerLink {
+		t.Fatal("revocation did not reset exactly the revoked device's link")
 	}
 	changes := make(chan struct{}, 1)
 	test.bridge.AddChangeCallback(func() {
@@ -395,8 +409,6 @@ func TestBridgeRouteRevokedEntryRejectsThenLeaves(t *testing.T) {
 		t.Fatal("the entry left before its hold ended")
 	}
 	test.clock.AdvanceTo(holdEnd)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
 	for test.bridge.Route(packet) != nil {
 		select {
 		case <-changes:

@@ -65,6 +65,9 @@ func (self *EvsRepo) ReadVersion(ctx context.Context, args *EvsReadArgs, out io.
 	if args.Version == 0 {
 		return nil, fmt.Errorf("%w: ReadVersion reads a version by its number", ErrEvsTokenInvalid)
 	}
+	if _, err := self.listenersRepoState(); err != nil {
+		return nil, err
+	}
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err

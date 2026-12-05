@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +23,74 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// Lists the current head like the native store, allowing a commit between any two reads.
+type testIndexStatusStore struct {
+	indexRefStore
+	beforeList func()
+}
+
+// A walk at a previous head is no longer listable.
+func (self *testIndexStatusStore) List(ctx context.Context, refVersion uint64) (*indexListing, error) {
+	self.beforeList()
+	head, err := self.Head(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if refVersion != 0 && head.version != refVersion {
+		return nil, indexEvsMoved(refVersion, head.version)
+	}
+	return self.indexRefStore.List(ctx, refVersion)
+}
+
+// A settings commit between the view and its counts restarts at the new verified head, within the read budget.
+func TestIndexStatusReadsTheNewHeadAfterSettingsChange(t *testing.T) {
+	for _, restartCount := range []int{0, 1} {
+		writerId := evsTestId("index admin")
+		store := testNewIndexRef().store(writerId)
+		at := testDayTime(20341, 0)
+		path := indexNewPaths(false, indexRootNumber).settings()
+		writeSettings := func(off bool) *indexCommitted {
+			t.Helper()
+			plaintext, err := indexEncodeSettings(&protocol.IndexSettings{Off: off})
+			if err != nil {
+				t.Fatal(err)
+			}
+			at = at.Add(time.Second)
+			return store.testCommit(t, at, &indexPushFile{path: path, plaintext: plaintext, replaces: store.testVersionOf(path)})
+		}
+		writeSettings(false)
+		listCount := 0
+		var off *indexCommitted
+		reader := &testIndexStatusStore{
+			indexRefStore: store,
+			beforeList: func() {
+				listCount++
+				if listCount == 2 {
+					off = writeSettings(true)
+				}
+			},
+		}
+		statuses, err := indexReadStatus(t.Context(), &indexStatusArgs{
+			store: reader, repoId: evsTestId("indexed repo"), refId: evsTestId("indexed ref"),
+			repoKind: protocol.RepoKind_REPO_KIND_GENERAL, isAdmin: func(file *indexFileVersion) bool { return file.signerSidecarId == writerId },
+			format: DefaultIndexFormatSettings(), restartCount: restartCount,
+		}, nil)
+		if off == nil {
+			t.Fatal("the fixture did not turn the index off between reads")
+		}
+		if restartCount == 0 {
+			if len(statuses) != 0 || !errors.Is(err, errEvsIndexMoved) || listCount != 2 {
+				t.Errorf("read with zero retries returned %+v, %v after %d listings", statuses, err, listCount)
+			}
+			continue
+		}
+		if err != nil || listCount != 4 || len(statuses) != 1 || statuses[0].State != EvsIndexStateOff ||
+			statuses[0].SettingsVersion != indexWrittenVersion(off, path) || statuses[0].FileCount != 1 {
+			t.Fatalf("read across an index setting change returned %+v, %v after %d listings", statuses, err, listCount)
+		}
+	}
+}
 
 // A front on the limit gate whose 507s name no wait: each refusal of an upload or a push the gate answers 507 loses its
 // retry_after_ms, and no Retry-After goes with it, as an evs that set none would answer. Every other answer, and a

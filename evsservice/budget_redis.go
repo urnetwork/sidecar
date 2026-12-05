@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,4 +136,40 @@ func LoadGovernorState(ctx context.Context, redis sidecar.Redis, clusterId strin
 		return nil, err
 	}
 	return state, nil
+}
+
+// A single publication under the election lease. A delayed loop may have lost it since it read
+// the counters. Granting wallet credit and recording who owns it must also survive takeover
+// together. JSON values pass through the script as opaque strings, preserving full precision.
+var writeBudgetPublishEpochScript = &sidecar.RedisScript{
+	Name: "evs_budget_publish_epoch",
+	Source: `
+if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+redis.call('HSET', KEYS[1], ARGV[3], ARGV[4], ARGV[6], ARGV[7])
+redis.call('HPEXPIRE', KEYS[1], ARGV[5], 'FIELDS', 1, ARGV[3])
+redis.call('HPEXPIRE', KEYS[1], ARGV[8], 'FIELDS', 1, ARGV[6])
+return 1`,
+}
+
+func publishWriteBudgetEpoch(ctx context.Context, redis sidecar.Redis, settings *WriteBudgetSettings, holder string, state *GovernorState, allowance *WriteBudgetAllowance) (bool, error) {
+	if settings.StateTtl <= 0 || settings.AllowanceTtl <= 0 {
+		return false, fmt.Errorf("nonpositive write budget publication TTL")
+	}
+	saved, err := json.Marshal(state)
+	if err != nil {
+		return false, err
+	}
+	published, err := json.Marshal(allowance)
+	if err != nil {
+		return false, err
+	}
+	ms := func(ttl time.Duration) string { return strconv.FormatInt(max(1, ttl.Milliseconds()), 10) }
+	reply, err := redis.RunScript(ctx, writeBudgetPublishEpochScript, []string{writeBudgetKey(allowance.ClusterId)}, []string{
+		budgetLeaseField, holder, writeBudgetStateField, string(saved), ms(settings.StateTtl),
+		writeBudgetAllowanceField, string(published), ms(settings.AllowanceTtl),
+	})
+	if err != nil {
+		return false, err
+	}
+	return reply.Kind == sidecar.RedisReplyInteger && reply.Integer == 1, nil
 }

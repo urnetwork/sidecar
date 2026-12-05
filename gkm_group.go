@@ -28,8 +28,9 @@
 // unconfirmed state, so a seal, a commit, a rotation, an admission, and a key of any other repo refuse with
 // ErrGkmUnavailable until the follower stands and AuthAdvanced gives the first verified state.
 //
-// Locks: a manager's flowLock is held across a whole flow and its I/O, so it is never taken under stateLock, which
-// guards only the newest state and the manager table. Safe for concurrent use.
+// Locks: a manager's flowLock is held across a whole flow and its I/O. Held key reads only take its keyReadLock.
+// Shredding and recovery anchor publication take keyReadLock exclusively under flowLock. Neither is taken under
+// stateLock, which guards only the newest state and the manager table. Safe for concurrent use.
 
 package sidecar
 
@@ -527,6 +528,8 @@ type gkmGroupManager struct {
 	repoId Id
 	// held across a flow and its I/O; never taken under the client's stateLock
 	flowLock sync.Mutex
+	// serializes held key reads with a shred and publishing the result of a recovery anchor
+	keyReadLock sync.RWMutex
 }
 
 // The keychain records' version byte.

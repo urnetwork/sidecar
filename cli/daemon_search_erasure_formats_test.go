@@ -4,14 +4,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 	"google.golang.org/protobuf/proto"
 )
@@ -20,9 +24,25 @@ import (
 // ordinary person erasure takes one entry's key, expires the reader's open
 // search and leaves the other signed entry searchable.
 func TestDaemonSearchRechecksSignedVaultAcrossErasureFormats(t *testing.T) {
-	for _, format := range []uint32{sidecar.EvsRepoFormat1, sidecar.EvsRepoFormat2} {
+	runDaemonSignedVaultSearch(t, []uint32{sidecar.EvsRepoFormat1, sidecar.EvsRepoFormat2}, false)
+}
+
+// Distinct terms against the same held vault must produce different local results
+// without calling either origin. The queries must still stay local after a signed
+// erasure ends the earlier cursor and removes only its target.
+func TestDaemonHostedVaultQueriesStayLocalAcrossSignedErasure(t *testing.T) {
+	runDaemonSignedVaultSearch(t, []uint32{sidecar.EvsRepoFormat2}, true)
+}
+
+func runDaemonSignedVaultSearch(t *testing.T, formats []uint32, checkPrivacy bool) {
+	t.Helper()
+	for _, format := range formats {
 		t.Run(fmt.Sprintf("format_%d", format), func(t *testing.T) {
 			world, engines, devices := newDaemonSearchReaderWorldInFormat(t, 1, false, format)
+			var traffic *daemonVaultSearchTraffic
+			if checkPrivacy {
+				traffic = observeDaemonVaultSearchTraffic(t, world, engines)
+			}
 			pair := devices[0]
 			writer, reader := pair.writer, pair.reader
 			writerId := writer.Identity().SidecarId
@@ -66,7 +86,14 @@ func TestDaemonSearchRechecksSignedVaultAcrossErasureFormats(t *testing.T) {
 			if err := record.PrepareDirectWrites(world.ctx); err != nil {
 				t.Fatal(err)
 			}
-			const targetText, controlText = "Redshank survey by the marsh", "Redshank survey by the inlet"
+			targetText, controlText := "Redshank survey by the marsh", "Redshank survey by the inlet"
+			var targetTerm, controlTerm string
+			if traffic != nil {
+				targetTerm = traffic.capture.CanaryText("erased-only search term")
+				controlTerm = traffic.capture.CanaryText("surviving search term")
+				targetText += " " + targetTerm
+				controlText += " " + controlTerm
+			}
 			file := func(text string) *sidecar.RecordEntryRef {
 				t.Helper()
 				refs, err := record.Writer().Append(&sidecar.RecordDraft{
@@ -129,7 +156,7 @@ func TestDaemonSearchRechecksSignedVaultAcrossErasureFormats(t *testing.T) {
 				t.Fatal("the two notes did not have independently held body keys")
 			}
 
-			client := dialDaemonSearchReaders(t, world, devices)
+			client := dialDaemonSearchReaders(t, world, devices, traffic.markSearch(reader, readerRepo))
 			defer client.Close()
 			network := pair.networkId.String()
 			call := func(args sidecar.SearchToolArgs) (*sidecar.SearchToolResult, error) {
@@ -164,6 +191,9 @@ func TestDaemonSearchRechecksSignedVaultAcrossErasureFormats(t *testing.T) {
 			if err != nil || !full.Status.Complete || len(full.Hits) != 2 {
 				t.Fatalf("the verified writer ref did not return both matching notes: %+v, %v", full, err)
 			}
+			if traffic != nil {
+				traffic.requireCalibration(t)
+			}
 			docKeys := map[string]string{}
 			for _, hit := range full.Hits {
 				docKeys[checkHit(hit)] = hit.Doc.Key
@@ -171,6 +201,45 @@ func TestDaemonSearchRechecksSignedVaultAcrossErasureFormats(t *testing.T) {
 			if len(docKeys) != 2 || docKeys[targetText] == docKeys[controlText] {
 				t.Fatal("the search did not return two distinct signed documents")
 			}
+			checkQueryPrivacy := func(erased bool) {
+				t.Helper()
+				if traffic == nil {
+					return
+				}
+				now := world.net.Clock().Now()
+				for _, test := range []struct {
+					query, title string
+					want         bool
+				}{
+					{query: targetTerm, title: targetText, want: !erased},
+					{query: controlTerm, title: controlText, want: true},
+				} {
+					query := request
+					query.Query = test.query
+					marked, evs, gkm := traffic.marked.Load(), traffic.evs.Load(), traffic.gkm.Load()
+					page, err := call(query)
+					if after := traffic.marked.Load(); after != marked+1 {
+						t.Fatalf("a held vault query entered the registered handler %d times with the foreground marker, want 1", after-marked)
+					}
+					if afterEvs, afterGkm := traffic.evs.Load(), traffic.gkm.Load(); evs != afterEvs || gkm != afterGkm {
+						t.Fatalf("a held vault query caused %d EVS and %d GKM requests", afterEvs-evs, afterGkm-gkm)
+					}
+					want := 0
+					if test.want {
+						want = 1
+					}
+					if err != nil || !page.Status.Complete || len(page.Hits) != want {
+						t.Fatalf("the held lookup returned %d hits, want %d: %v", len(page.Hits), want, err)
+					}
+					if test.want && (checkHit(page.Hits[0]) != test.title || page.Hits[0].Doc.Key != docKeys[test.title]) {
+						t.Fatal("the held lookup did not return its original signed note")
+					}
+				}
+				if !world.net.Clock().Now().Equal(now) {
+					t.Fatal("the fixture clock changed during the query comparison")
+				}
+			}
+			checkQueryPrivacy(false)
 			one := request
 			one.Limit = 1
 			firstPage := func() *sidecar.SearchToolResult {
@@ -263,7 +332,123 @@ func TestDaemonSearchRechecksSignedVaultAcrossErasureFormats(t *testing.T) {
 				fresh.Hits[0].Doc.Key != docKeys[controlText] {
 				t.Fatalf("a new search did not retain exactly the unaffected note: %+v, %v", fresh, err)
 			}
+			checkQueryPrivacy(true)
+			if traffic != nil {
+				for _, finding := range traffic.capture.Scan() {
+					t.Errorf("the service observer found %s in %s as %s", finding.Needle, finding.Source, finding.Form)
+				}
+				t.Log("both distinct vault searches completed with zero foreground EVS and GKM requests before and after signed erasure")
+			}
 			t.Logf("format %d verified the target ERASE, expired the old cursor and kept the control document", format)
 		})
 	}
+}
+
+// Marks foreground calls only. The real Record ingester also reads EVS while
+// these calls run, so counting wall-clock arrivals cannot attribute a request
+// to a search. Capture also searches all handler bytes for both query canaries,
+// independently of the marker.
+type daemonVaultSearchTraffic struct {
+	marked  atomic.Uint64
+	evs     atomic.Uint64
+	gkm     atomic.Uint64
+	capture *sidecartest.PrivacyCapture
+}
+
+type daemonVaultSearchContextKey struct{}
+
+func (self *daemonVaultSearchTraffic) context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, daemonVaultSearchContextKey{}, self)
+}
+
+// Calibrate on the first real daemon search RPC. The one-shot probe shares
+// the same marked context given to the stock handler for every search.
+func (self *daemonVaultSearchTraffic) markSearch(reader *sidecar.Sidecar, repo *sidecar.EvsRepo) func(*sidecar.DaemonMethod) {
+	return func(method *sidecar.DaemonMethod) {
+		if self == nil || method.Name != sidecar.DaemonMethodSearch {
+			return
+		}
+		handler := method.Handler
+		var calibrated atomic.Bool
+		search := func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if ctx.Value(daemonVaultSearchContextKey{}) == self {
+				self.marked.Add(1)
+			}
+			if calibrated.CompareAndSwap(false, true) {
+				if call.Sidecar != reader {
+					return nil, errors.New("the calibration did not run on the enrolled search reader")
+				}
+				if err := calibrateDaemonVaultSearchOrigins(ctx, call.Sidecar, repo); err != nil {
+					return nil, err
+				}
+			}
+			return handler(ctx, call)
+		}
+		method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return search(self.context(ctx), call)
+		}
+	}
+}
+
+// Ordinary enrolled reads as the selected reader. Use the incoming context
+// unchanged so these controls cannot pass if the actual daemon wrapper drops it.
+func calibrateDaemonVaultSearchOrigins(ctx context.Context, reader *sidecar.Sidecar, repo *sidecar.EvsRepo) error {
+	if _, err := repo.ListRefs(ctx, nil); err != nil {
+		return fmt.Errorf("the daemon search EVS calibration: %w", err)
+	}
+	args, err := reader.GkmApiArgs()
+	if err != nil {
+		return err
+	}
+	gkm, err := sidecar.NewGkmApi(args)
+	if err != nil {
+		return err
+	}
+	configRepo, err := sidecar.IdFromBytes(reader.ConfigFollower().VerifiedState().Genesis().GetConfigRepoId())
+	if err != nil {
+		return err
+	}
+	gkm.SetRepoScopes([]sidecar.GkmRepoScope{{RepoId: configRepo, Role: sidecar.GkmScopeRoleRead}})
+	key, err := gkm.ReaderKey(ctx, reader.Identity().SidecarId)
+	if err != nil {
+		return fmt.Errorf("the daemon search GKM calibration: %w", err)
+	}
+	if key == nil {
+		return errors.New("the daemon search GKM calibration did not return the enrolled reader's key")
+	}
+	return nil
+}
+
+func (self *daemonVaultSearchTraffic) requireCalibration(t *testing.T) {
+	t.Helper()
+	marked, evs, gkm := self.marked.Load(), self.evs.Load(), self.gkm.Load()
+	if marked != 1 || evs == 0 || gkm == 0 {
+		t.Fatalf("registered daemon search calibration missed tagged reads: calls=%d EVS=%d GKM=%d", marked, evs, gkm)
+	}
+	t.Logf("registered daemon search calibrated %d marked call with %d EVS and %d GKM arrivals", marked, evs, gkm)
+}
+
+func observeDaemonVaultSearchTraffic(t *testing.T, world *testUrFollowWorld, engines *enginenet.Engines) *daemonVaultSearchTraffic {
+	t.Helper()
+	traffic := &daemonVaultSearchTraffic{capture: sidecartest.NewPrivacyCapture()}
+	for _, origin := range []struct {
+		name     string
+		arrivals *atomic.Uint64
+	}{
+		{name: "evs", arrivals: &traffic.evs},
+		{name: "gkm", arrivals: &traffic.gkm},
+	} {
+		engine, ok := world.net.Process(origin.name).(sidecar.HttpEngine)
+		if !ok {
+			t.Fatalf("the private fixture has no %s handler", origin.name)
+		}
+		handler := traffic.capture.WrapHandler(origin.name, engine.Handler())
+		engines.Api().ServeService(origin.name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Context().Value(daemonVaultSearchContextKey{}) == traffic {
+				origin.arrivals.Add(1)
+			}
+			handler.ServeHTTP(w, r)
+		}))
+	}
+	return traffic
 }

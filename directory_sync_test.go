@@ -558,37 +558,45 @@ func (self *testDirectoryWriter) sign(purpose string, signedType bridge.SignedTy
 	}, nil
 }
 
+// Seals the next note for this writer's own stream.
+func (self *testDirectoryWriter) sealPush() *sidecar.RecordStreamPush {
+	t := self.world.t
+	t.Helper()
+	pin := self.world.pin()
+	sealed, err := sidecar.RecordSeal(self.env, &sidecar.RecordSealArgs{
+		LogId:         self.world.directoryId,
+		Kind:          sidecar.RecordKindNote,
+		Source:        sidecar.RecordSourceAgent,
+		TimeMillis:    self.world.pushClock.Now().UnixMilli(),
+		Tainted:       true,
+		PolicyVersion: pin.GetVersion(),
+		Body:          &protocol.CoordinationBody{Text: "a note in the directory"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.counter += 1
+	path, err := sidecar.RecordStreamPath(self.counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	push := &sidecar.RecordStreamPush{
+		PushId:          sidecar.NewId(),
+		WriterSidecarId: self.sidecarId,
+		SlotId:          sidecar.NewId(),
+		AuthPin:         pin,
+		SlotRows:        []*sidecar.RecordSlotRow{sealed.SlotRow(0)},
+	}
+	push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, 0))}}
+	return push
+}
+
 // Seals count notes and pushes them, each its own version of the writer's stream.
 func (self *testDirectoryWriter) push(count int) {
 	t := self.world.t
 	t.Helper()
 	for i := 0; i < count; i += 1 {
-		pin := self.world.pin()
-		sealed, err := sidecar.RecordSeal(self.env, &sidecar.RecordSealArgs{
-			LogId:         self.world.directoryId,
-			Kind:          sidecar.RecordKindNote,
-			Source:        sidecar.RecordSourceAgent,
-			TimeMillis:    self.world.pushClock.Now().UnixMilli(),
-			Tainted:       true,
-			PolicyVersion: pin.GetVersion(),
-			Body:          &protocol.CoordinationBody{Text: "a note in the directory"},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		self.counter += 1
-		path, err := sidecar.RecordStreamPath(self.counter)
-		if err != nil {
-			t.Fatal(err)
-		}
-		push := &sidecar.RecordStreamPush{
-			PushId:          sidecar.NewId(),
-			WriterSidecarId: self.sidecarId,
-			SlotId:          sidecar.NewId(),
-			AuthPin:         pin,
-			SlotRows:        []*sidecar.RecordSlotRow{sealed.SlotRow(0)},
-		}
-		push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, 0))}}
+		push := self.sealPush()
 		if _, err := self.world.streamsFor(self.sidecarId).Append(t.Context(), self.world.directoryId, push); err != nil {
 			t.Fatal(err)
 		}

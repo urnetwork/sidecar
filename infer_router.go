@@ -49,6 +49,17 @@ type InferRouter interface {
 	Check(ctx context.Context, request *InferRequest) error
 }
 
+// Looks up a named model through routers that can narrow their catalog to its
+// provider. Custom routers still supply their ordinary catalog.
+func inferCatalogForModel(ctx context.Context, router InferRouter, model string) (*InferCatalog, error) {
+	if named, ok := router.(interface {
+		catalogForModel(context.Context, string) (*InferCatalog, error)
+	}); ok {
+		return named.catalogForModel(ctx, model)
+	}
+	return router.Catalog(ctx)
+}
+
 // The local engine (§6.5): ur-engine's process client on a desktop (INFER-M11-04), an app's host on a phone
 // (INFER-M11-06). Its methods are safe for concurrent use.
 type InferLocalEngine interface {
@@ -220,6 +231,15 @@ func (self *inferRouter) base(ctx context.Context) *InferCatalog {
 	return joined
 }
 
+// The release manifest owns the local provider, including its aliases. A
+// broker catalog cannot add an entry under that provider.
+func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferCatalog {
+	if strings.HasPrefix(model, computeLocalProvider+"-") {
+		return self.local(ctx)
+	}
+	return self.base(ctx)
+}
+
 // catalog, its entries shared, saying why it offers no remote entry.
 func inferCatalogWithRemoteUnavailable(catalog *InferCatalog, reason string) *InferCatalog {
 	derived := catalog.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
@@ -231,10 +251,16 @@ func inferCatalogWithRemoteUnavailable(catalog *InferCatalog, reason string) *In
 
 // See InferRouter.
 func (self *inferRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
+	return self.catalogForModel(ctx, "")
+}
+
+// The checked catalog needed to resolve model. An empty model asks for the
+// app's complete list.
+func (self *inferRouter) catalogForModel(ctx context.Context, model string) (*InferCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return self.checker.limit(ctx, self.base(ctx)), nil
+	return self.checker.limit(ctx, self.baseForModel(ctx, model)), nil
 }
 
 // See InferRouter.
@@ -249,15 +275,22 @@ func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error
 
 // See InferRouter.
 func (self *inferRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
+	_, events, err := self.inferWithCall(ctx, request)
+	return events, err
+}
+
+// Dispatches the checked call and returns that same resolution for a native
+// receipt. A catalog read cannot substitute for the policy used at dispatch.
+func (self *inferRouter) inferWithCall(ctx context.Context, request *InferRequest) (*InferCall, <-chan *InferEvent, error) {
 	call, err := self.prepare(ctx, request)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	source, err := self.source(call)
 	if err != nil {
-		return nil, err
+		return call, nil, err
 	}
-	return self.dispatch(ctx, call, source, self.onGpu(ctx, call)), nil
+	return call, self.dispatch(ctx, call, source, self.onGpu(ctx, call)), nil
 }
 
 // The call request makes, resolved and checked; else the *InferError Infer answers.
@@ -274,7 +307,7 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest) (*I
 	if request.MaxOutput < 0 {
 		return nil, &InferError{Code: InferErrorModelRefused, Model: request.Model, Message: "a negative maximum output"}
 	}
-	catalog := self.base(ctx)
+	catalog := self.baseForModel(ctx, request.Model)
 	resolution, err := catalog.Resolve(request.Model, request.Reasoning)
 	if err != nil {
 		return nil, self.refusal(catalog, request.Model, err)

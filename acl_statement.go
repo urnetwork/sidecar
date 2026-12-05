@@ -412,6 +412,7 @@ func aclRowsCopy(rows *protocol.AclRows) *protocol.AclRows {
 		SpentGrants: rows.GetSpentGrants(),
 		// the base's compile, which no statement changes (QD-727)
 		EvidenceDefault: rows.GetEvidenceDefault(),
+		ComputeRows:     rows.GetComputeRows(),
 	}
 	if unknown := rows.ProtoReflect().GetUnknown(); len(unknown) != 0 {
 		next.ProtoReflect().SetUnknown(unknown)
@@ -512,6 +513,9 @@ func (self configAclStatementRules) check(state *ConfigState, statement *configS
 		return err
 	}
 	if err := configAclAgentReposFeature(state, statement); err != nil {
+		return err
+	}
+	if err := configAclListenersRepoFeature(state, statement); err != nil {
 		return err
 	}
 	acl, err := state.Acl()

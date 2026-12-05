@@ -183,9 +183,9 @@ func (self *evsTestWorld) tokensIn(path string, epoch uint64) EvsTokenPath {
 }
 
 // A reader of the world behind the lease stand-in, on store, its random offsets 0.
-func newEvsSubscribeTest(t *testing.T, world *evsTestWorld, leases *evsTestLeases, store SidecarStore) *evsTestClient {
+func newEvsSubscribeTest(t *testing.T, world *evsTestWorld, handler http.Handler, store SidecarStore) *evsTestClient {
 	t.Helper()
-	test := newEvsTestClient(t, leases, store)
+	test := newEvsTestClient(t, handler, store)
 	test.client.args.Gkm = world.gkm
 	test.client.args.Config = func() GkmAuthView { return world.config }
 	identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: evsTestId("subscriber"), ClientId: evsTestId("subscriber client")}
@@ -435,6 +435,546 @@ func TestEvsHintSequenceChoosesWhatToRead(t *testing.T) {
 	if request := queued(); request == nil || !request.all || !request.fresh {
 		t.Errorf("the reset queued %+v", request)
 	}
+	if leases.refsListed != 0 {
+		t.Fatalf("a named-ref-only subscription listed the repo %d times", leases.refsListed)
+	}
+}
+
+// A coalesced hint requires two owned refs to be read. Response latency on
+// the later ref must not delay delivery of the earlier ref's verified commits.
+func TestEvsSubscriberDeliversVerifiedRefBeforeLaterRead(t *testing.T) {
+	ctx := t.Context()
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "main.txt", content: []byte("existing main")})
+	earlier := world.otherRef(EvsOwnedRefName(world.signer.sidecarId, "one"))
+	later := world.otherRef(EvsOwnedRefName(world.signer.sidecarId, "two"))
+	if later.refId.Cmp(earlier.refId) < 0 {
+		earlier, later = later, earlier
+	}
+	earlier.owned, later.owned = true, true
+
+	leases := newEvsTestLeases(world)
+	listing := &protocol.EvsRefsReply{Format: 1, PushSequence: 10, All: true, Refs: []*protocol.EvsHeadSummary{{RefId: world.refId.Bytes()}}}
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/refs") {
+			leases.ServeHTTP(writer, request)
+			return
+		}
+		body, err := proto.Marshal(listing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = writer.Write(body)
+	})
+	test := newEvsSubscribeTest(t, world, handler, newEvsTestStore(t))
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	type notice struct {
+		change *EvsRepoChange
+		at     time.Time
+	}
+	var notices []notice
+	remove := test.client.AddRepoChangeListener(&world.repoId, func(change *EvsRepoChange) {
+		notices = append(notices, notice{change: change, at: test.clock.Now()})
+	})
+	defer remove()
+	if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	test.clock.advance(test.client.settings.SubscribeRereadDelay)
+	subscriber.runDue(ctx)
+	if len(notices) != 0 {
+		t.Fatalf("the baseline read delivered %d historical notices", len(notices))
+	}
+
+	earlier.push(&evsTestChange{path: "one.txt", content: []byte("one")})
+	earlier.push(&evsTestChange{path: "two.txt", content: []byte("two")})
+	later.push(&evsTestChange{path: "later.txt", content: []byte("later")})
+	committedAt := test.clock.Now()
+	listing = &protocol.EvsRefsReply{Format: 1, PushSequence: 13, Refs: []*protocol.EvsHeadSummary{
+		{RefId: earlier.refId.Bytes()}, {RefId: later.refId.Bytes()},
+	}}
+	const delay = 3 * time.Second
+	noticesBeforeLaterRead := -1
+	later.beforeRead = func(request *protocol.EvsReadRequest) {
+		if noticesBeforeLaterRead == -1 {
+			noticesBeforeLaterRead = len(notices)
+			test.clock.advance(delay)
+		}
+	}
+	later.hint(test, 13)
+	subscriber.runDue(ctx)
+	subscriber.runDue(ctx)
+
+	wants := []struct {
+		ref     *evsTestWorld
+		version uint64
+	}{{ref: earlier, version: 1}, {ref: earlier, version: 2}, {ref: later, version: 1}}
+	if len(notices) != len(wants) {
+		t.Fatalf("got %d signed notices, want %d", len(notices), len(wants))
+	}
+	for index, want := range wants {
+		got := notices[index].change
+		pushId, err := IdFromBytes(want.ref.commits[want.version-1].parsed.Push.GetPushId())
+		if err != nil || got.Gap || got.RepoId != world.repoId || got.RefId != want.ref.refId ||
+			got.Version != want.version || got.PushId != pushId || got.SignerSidecarId != world.signer.sidecarId {
+			t.Fatalf("notice %d does not match its signed ref, version, push and signer: %+v, %v", index, got, err)
+		}
+	}
+	if first, second := notices[0].at.Sub(committedAt), notices[1].at.Sub(committedAt); noticesBeforeLaterRead != 2 ||
+		2*time.Second < first || 2*time.Second < second || notices[2].at.Sub(committedAt) < delay {
+		t.Fatalf("the later ref's %v read saw %d earlier notices, which arrived after %v and %v", delay, noticesBeforeLaterRead, first, second)
+	}
+}
+
+// A wildcard subscriber finishes its first daily listing before the owned
+// refs exist. The service coalesces their commits to its latest hint. The
+// omitted ref must still be found and independently verified.
+func TestEvsSubscriberDiscoversOwnedRefsAcrossCoalescedHints(t *testing.T) {
+	ctx := t.Context()
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "main.txt", content: []byte("the existing head")})
+	leases := newEvsTestLeases(world)
+	main := &protocol.EvsHeadSummary{RefId: world.refId.Bytes()}
+	listing := &protocol.EvsRefsReply{Format: 1, PushSequence: 10, All: true, Refs: []*protocol.EvsHeadSummary{main}}
+	var queries []string
+	refuseListing := 0
+	var refusalWait uint32
+	var beforeListingReply func()
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/refs") {
+			leases.ServeHTTP(writer, request)
+			return
+		}
+		queries = append(queries, request.URL.Query().Get("moved_after"))
+		if refuseListing != 0 {
+			status := refuseListing
+			refuseListing = 0
+			if status == http.StatusNotFound {
+				writer.WriteHeader(status)
+				return
+			}
+			code := protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE
+			if status == http.StatusTooManyRequests {
+				code = protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT
+			}
+			body, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: code, RetryAfterMs: refusalWait})
+			writer.WriteHeader(status)
+			writer.Write(body)
+			return
+		}
+		if beforeListingReply != nil {
+			before := beforeListingReply
+			beforeListingReply = nil
+			before()
+		}
+		body, _ := proto.Marshal(listing)
+		writer.Write(body)
+	})
+	test := newEvsSubscribeTest(t, world, handler, newEvsTestStore(t))
+	test.client.settings.ReadRetryCount = 0
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	changes := map[Id][]*EvsRepoChange{}
+	if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{Changes: func(change *EvsRepoChange) {
+		changes[change.RefId] = append(changes[change.RefId], change)
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	test.clock.advance(test.client.settings.SubscribeRereadDelay)
+	subscriber.runDue(ctx)
+	if !slices.Equal(queries, []string{""}) || len(changes) != 0 {
+		t.Fatalf("the daily baseline must list one existing ref with no historical event: %v %v", queries, changes)
+	}
+	owned := func(label string) *evsTestWorld {
+		ref := world.otherRef(EvsOwnedRefName(world.signer.sidecarId, label))
+		ref.owned = true
+		ref.beforeRead = func(request *protocol.EvsReadRequest) {
+			if !request.GetFresh() {
+				t.Errorf("a newly discovered ref %s was read from the cache", ref.refId)
+			}
+		}
+		ref.push(&evsTestChange{path: label + ".txt", content: []byte(label)})
+		return ref
+	}
+	check := func(ref *evsTestWorld, count int) {
+		t.Helper()
+		heard := changes[ref.refId]
+		if len(heard) != count {
+			t.Fatalf("verified %d events for signed ref %s, want %d (listing cursors %v)", len(heard), ref.refId, count, queries)
+		}
+		for index, notice := range heard {
+			pushId, err := IdFromBytes(ref.commits[index].parsed.Push.GetPushId())
+			if err != nil || notice.Gap || notice.Version != uint64(index+1) ||
+				notice.PushId != pushId || notice.SignerSidecarId != world.signer.sidecarId {
+				t.Fatalf("ref %s emitted a different signed receipt: %+v", ref.refId, notice)
+			}
+		}
+	}
+	omitted, latest := owned("omitted"), owned("hinted")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 12, Refs: []*protocol.EvsHeadSummary{{RefId: omitted.refId.Bytes()}, {RefId: latest.refId.Bytes()}},
+	}
+	refuseListing = http.StatusServiceUnavailable
+	latest.hint(test, 12)
+	subscriber.runDue(ctx)
+	check(latest, 1)
+	check(omitted, 0)
+	if !slices.Equal(queries, []string{"", "10"}) {
+		t.Fatalf("the gap did not list from the successful baseline: %v", queries)
+	}
+	test.clock.advance(test.client.settings.ReadRetryWait)
+	subscriber.runDue(ctx)
+	check(latest, 1)
+	check(omitted, 1)
+	if !slices.Equal(queries, []string{"", "10", "10"}) {
+		t.Fatalf("a temporary listing failure moved the discovery cursor: %v", queries)
+	}
+
+	// The next sequence needs only its named ref. A reset or fall needs a
+	// whole listing and starts discovery again at the new sequence.
+	latest.beforeRead = nil
+	latest.push(&evsTestChange{path: "hinted.txt", content: []byte("the next commit")})
+	latest.hint(test, 13)
+	subscriber.runDue(ctx)
+	check(latest, 2)
+	if len(queries) != 3 {
+		t.Fatalf("a consecutive hint caused ref discovery: %v", queries)
+	}
+	afterFall := owned("after-fall")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 2, All: true, Refs: []*protocol.EvsHeadSummary{main, {RefId: afterFall.refId.Bytes()}},
+	}
+	latest.hint(test, 2)
+	subscriber.runDue(ctx)
+	check(afterFall, 1)
+	afterReset := owned("after-reset")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 4, All: true, Refs: []*protocol.EvsHeadSummary{main, {RefId: afterReset.refId.Bytes()}},
+	}
+	test.client.ReceiveResync(world.repoId, 4)
+	subscriber.runDue(ctx)
+	check(afterReset, 1)
+	afterNextGap := owned("after-next-gap")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 6, Refs: []*protocol.EvsHeadSummary{{RefId: afterNextGap.refId.Bytes()}},
+	}
+	afterNextGap.hint(test, 6)
+	subscriber.runDue(ctx)
+	check(afterNextGap, 1)
+	if !slices.Equal(queries, []string{"", "10", "10", "", "", "4"}) {
+		t.Fatalf("fall and reset did not refresh discovery, or kept the previous epoch's cursor: %v", queries)
+	}
+
+	// A quota window is independent of named reads and cannot be shortened
+	// by another hint while discovery is owed.
+	quotaOmitted := owned("quota-omitted")
+	quotaNamed := owned("quota-named")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 8, Refs: []*protocol.EvsHeadSummary{{RefId: quotaOmitted.refId.Bytes()}, {RefId: quotaNamed.refId.Bytes()}},
+	}
+	refuseListing, refusalWait = http.StatusTooManyRequests, uint32((45 * time.Second).Milliseconds())
+	quotaNamed.hint(test, 8)
+	subscriber.runDue(ctx)
+	check(quotaNamed, 1)
+	check(quotaOmitted, 0)
+	test.clock.advance(time.Second)
+	latest.hint(test, 9)
+	subscriber.runDue(ctx)
+	if !slices.Equal(queries[6:], []string{"6"}) {
+		t.Fatalf("a named hint retried discovery before Retry-After: %v", queries)
+	}
+	test.clock.advance(44 * time.Second)
+	subscriber.runDue(ctx)
+	check(quotaOmitted, 1)
+	if !slices.Equal(queries[6:], []string{"6", "6"}) {
+		t.Fatalf("the quota retry did not keep its prior cursor: %v", queries)
+	}
+
+	// A listing in flight during reset cannot restore its old cursor. A
+	// terminal old-route refusal of the reset's listing allows head reads,
+	// but leaves the next gap owing an unfiltered listing.
+	listing.PushSequence = 11
+	beforeListingReply = func() { test.client.ReceiveResync(world.repoId, 2) }
+	latest.hint(test, 11)
+	subscriber.runDue(ctx)
+	refuseListing = http.StatusNotFound
+	subscriber.runDue(ctx)
+	resetRecovery := owned("reset-recovery")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 12, All: true, Refs: []*protocol.EvsHeadSummary{main, {RefId: resetRecovery.refId.Bytes()}},
+	}
+	latest.hint(test, 12)
+	subscriber.runDue(ctx)
+	check(resetRecovery, 1)
+	if !slices.Equal(queries[8:], []string{"8", "", ""}) {
+		t.Fatalf("a pre-reset reply or a final refusal restored the old cursor: %v", queries)
+	}
+
+	// With the hourly round out of the way, the first hint of the UTC day
+	// is consecutive. The new ref needs discovery even though its hint is absent.
+	now := test.clock.Now().UTC()
+	tomorrow := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
+	subscriber.nextResyncAt = tomorrow.Add(time.Hour)
+	test.clock.advance(tomorrow.Sub(now))
+	rollover := owned("daily-rollover")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 13, All: true, Refs: []*protocol.EvsHeadSummary{main, {RefId: rollover.refId.Bytes()}},
+	}
+	scansBeforeRollover := len(queries)
+	latest.hint(test, 13)
+	subscriber.runDue(ctx)
+	check(rollover, 1)
+	if !slices.Equal(queries[scansBeforeRollover:], []string{""}) {
+		t.Fatalf("the first consecutive hint of the UTC day did not list every ref: %v", queries)
+	}
+
+	// The discovery route obtains its real token before HTTP. The OAuth
+	// exchange can refuse that attempt with a retry window of its own.
+	serviceToken := test.client.http.serviceToken
+	var exchangeErr error
+	test.client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+		if exchangeErr != nil {
+			err := exchangeErr
+			exchangeErr = nil
+			return "", err
+		}
+		return serviceToken(ctx, resource, scopes)
+	}
+	exchangeOmitted := owned("exchange-omitted")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 15, Refs: []*protocol.EvsHeadSummary{{RefId: exchangeOmitted.refId.Bytes()}},
+	}
+	exchangeErr = &SidecarApiError{Status: http.StatusServiceUnavailable, RetryAfterMs: 45_000}
+	scansBeforeExchange := len(queries)
+	latest.hint(test, 15)
+	subscriber.runDue(ctx)
+	if exchangeErr != nil || len(queries) != scansBeforeExchange {
+		t.Fatalf("the discovery's temporary exchange refusal was not exercised: %v %v", exchangeErr, queries)
+	}
+	check(exchangeOmitted, 0)
+	test.clock.advance(time.Second)
+	latest.hint(test, 16)
+	subscriber.runDue(ctx)
+	if len(queries) != scansBeforeExchange {
+		t.Fatalf("another hint cut short the exchange's retry window: %v", queries)
+	}
+	test.clock.advance(44 * time.Second)
+	subscriber.runDue(ctx)
+	check(exchangeOmitted, 1)
+	if !slices.Equal(queries[scansBeforeExchange:], []string{"13"}) {
+		t.Fatalf("the exchange retry lost the last successful listing cursor: %v", queries)
+	}
+
+	scansBeforeDenial := len(queries)
+	exchangeErr = &SidecarApiError{Status: http.StatusBadRequest, Code: "invalid_grant"}
+	latest.hint(test, 18)
+	subscriber.runDue(ctx)
+	test.clock.advance(time.Minute)
+	subscriber.runDue(ctx)
+	if exchangeErr != nil || len(queries) != scansBeforeDenial {
+		t.Fatalf("discovery retried a definitive exchange refusal: %v %v", exchangeErr, queries)
+	}
+
+	// A final listing denial can slow ordinary retries for this UTC day.
+	// It must not carry that local cooldown over to the first sync tomorrow.
+	now = test.clock.Now().UTC()
+	tomorrow = now.Truncate(24 * time.Hour).Add(24 * time.Hour)
+	subscriber.nextResyncAt = tomorrow.Add(time.Hour)
+	for _, state := range subscriber.subscriptions {
+		state.renewAt = tomorrow.Add(time.Hour)
+	}
+	test.clock.advance(tomorrow.Add(-time.Second).Sub(now))
+	refuseListing = http.StatusNotFound
+	scansBeforeLastDay := len(queries)
+	test.client.ReceiveResync(world.repoId, 30)
+	subscriber.runDue(ctx)
+	if !slices.Equal(queries[scansBeforeLastDay:], []string{""}) {
+		t.Fatalf("the before-midnight listing refusal was not exercised: %v", queries)
+	}
+	firstNextDay := owned("after-day-denial")
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 31, All: true, Refs: []*protocol.EvsHeadSummary{main, {RefId: firstNextDay.refId.Bytes()}},
+	}
+	test.clock.advance(time.Second)
+	latest.hint(test, 31)
+	subscriber.runDue(ctx)
+	check(firstNextDay, 1)
+	if !slices.Equal(queries[scansBeforeLastDay:], []string{"", ""}) {
+		t.Fatalf("the local denial cooldown blocked the next UTC day's listing: %v", queries)
+	}
+}
+
+// Discovery uses the same bounded scope-propagation window as other EVS
+// callers. Known heads can advance while a wildcard scan waits for the gate.
+func TestEvsSubscriberRefDiscoveryWaitsForNewScopeWithinGateWindow(t *testing.T) {
+	for _, grant := range []bool{true, false} {
+		name := "continuing_refusal_is_bounded"
+		if grant {
+			name = "grant_arrives_without_another_hint"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			world := newEvsTestWorld(t)
+			world.push(&evsTestChange{path: "main.txt", content: []byte("signed seed")})
+			leases := newEvsTestLeases(world)
+			listing := &protocol.EvsRefsReply{
+				Format: 1, PushSequence: 10, All: true, Refs: []*protocol.EvsHeadSummary{{RefId: world.refId.Bytes()}},
+			}
+			var queries []string
+			handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/refs") {
+					leases.ServeHTTP(writer, request)
+					return
+				}
+				queries = append(queries, request.URL.Query().Get("moved_after"))
+				body, _ := proto.Marshal(listing)
+				writer.Write(body)
+			})
+			test := newEvsSubscribeTest(t, world, handler, newEvsTestStore(t))
+			settings, subscriber := test.client.settings, test.client.subscriber
+			settings.ExchangeScopeWaitTimeout = 2500 * time.Millisecond
+			subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+			changes := map[Id]*EvsRepoChange{}
+			if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{Changes: func(change *EvsRepoChange) {
+				changes[change.RefId] = change
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			test.clock.advance(settings.SubscribeRereadDelay)
+			subscriber.runDue(ctx)
+			if !slices.Equal(queries, []string{""}) {
+				t.Fatalf("the initial daily full listing did not run: %q", queries)
+			}
+			omitted := world.otherRef(EvsOwnedRefName(world.signer.sidecarId, "scope"))
+			omitted.owned = true
+			omitted.push(&evsTestChange{path: "scope.txt", content: []byte("signed omitted head")})
+			listing = &protocol.EvsRefsReply{
+				Format: 1, PushSequence: 12, Refs: []*protocol.EvsHeadSummary{{RefId: omitted.refId.Bytes()}},
+			}
+
+			origin := test.clock.Now()
+			var deniedAt []time.Duration
+			denyNextToken := true
+			serviceToken := test.client.http.serviceToken
+			test.client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+				if denyNextToken {
+					denyNextToken = false
+					deniedAt = append(deniedAt, test.clock.Now().Sub(origin))
+					return "", &SidecarApiError{Status: http.StatusBadRequest, Code: sidecarExchangeCodeInvalidScope}
+				}
+				return serviceToken(ctx, resource, scopes)
+			}
+			world.push(&evsTestChange{path: "main.txt", content: []byte("known head during the gap")})
+			world.hint(test, 12)
+			subscriber.runDue(ctx)
+			if !slices.Equal(deniedAt, []time.Duration{0}) || changes[omitted.refId] != nil ||
+				changes[world.refId] == nil || changes[world.refId].Version != 2 {
+				t.Fatalf("waiting for discovery stalled the known head or yielded an unverified ref: refusals=%v changes=%v", deniedAt, changes)
+			}
+			if grant {
+				test.clock.advance(time.Second)
+				subscriber.runDue(ctx)
+				change := changes[omitted.refId]
+				pushId, err := IdFromBytes(omitted.commits[0].parsed.Push.GetPushId())
+				if err != nil || change == nil || change.Version != 1 || change.Gap || change.PushId != pushId ||
+					change.SignerSidecarId != world.signer.sidecarId || !slices.Equal(queries, []string{"", "10"}) {
+					t.Fatalf("the scope grant did not recover the signed omitted ref from its previous cursor: %+v %q", change, queries)
+				}
+				return
+			}
+
+			for _, at := range []time.Duration{time.Second, 2 * time.Second, 2500 * time.Millisecond} {
+				test.clock.advance(at - test.clock.Now().Sub(origin))
+				denyNextToken = true
+				if at == time.Second {
+					world.push(&evsTestChange{path: "main.txt", content: []byte("another named head")})
+					world.hint(test, 13)
+				}
+				subscriber.runDue(ctx)
+			}
+			test.clock.advance(time.Second)
+			denyNextToken = true
+			subscriber.runDue(ctx)
+			if !slices.Equal(deniedAt, []time.Duration{0, time.Second, 2 * time.Second, 2500 * time.Millisecond}) ||
+				!slices.Equal(queries, []string{""}) || changes[omitted.refId] != nil || changes[world.refId].Version != 3 {
+				t.Fatalf("the scope wait did not end at its configured bound or stalled a named head: refusals=%v queries=%q changes=%v",
+					deniedAt, queries, changes)
+			}
+		})
+	}
+}
+
+// A final reply can cross midnight. It still came from the previous day's
+// full scan, so its local refusal cooldown must not postpone the first scan
+// of the new UTC day. A server Retry-After follows the receipt's clock.
+func TestEvsSubscriberDailyDiscoveryAfterDelayedDenial(t *testing.T) {
+	ctx := t.Context()
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "main.txt", content: []byte("signed seed")})
+	leases := newEvsTestLeases(world)
+	main := &protocol.EvsHeadSummary{RefId: world.refId.Bytes()}
+	listing := &protocol.EvsRefsReply{Format: 1, PushSequence: 10, All: true, Refs: []*protocol.EvsHeadSummary{main}}
+	var queries []string
+	var beforeDeny func()
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/refs") {
+			leases.ServeHTTP(writer, request)
+			return
+		}
+		queries = append(queries, request.URL.Query().Get("moved_after"))
+		if beforeDeny != nil {
+			before := beforeDeny
+			beforeDeny = nil
+			before()
+			writer.WriteHeader(http.StatusNotFound)
+			return
+		}
+		body, _ := proto.Marshal(listing)
+		writer.Write(body)
+	})
+	test := newEvsSubscribeTest(t, world, handler, newEvsTestStore(t))
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	changes := map[Id]*EvsRepoChange{}
+	if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{Changes: func(change *EvsRepoChange) {
+		changes[change.RefId] = change
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	test.clock.advance(test.client.settings.SubscribeRereadDelay)
+	subscriber.runDue(ctx)
+	if !slices.Equal(queries, []string{""}) {
+		t.Fatalf("no initial unfiltered listing: %q", queries)
+	}
+	now := test.clock.Now().UTC()
+	tomorrow := now.Truncate(24 * time.Hour).Add(24 * time.Hour)
+	subscriber.nextResyncAt = tomorrow.Add(time.Hour)
+	for _, state := range subscriber.subscriptions {
+		state.renewAt = tomorrow.Add(time.Hour)
+	}
+	test.clock.advance(tomorrow.Add(-time.Second).Sub(now))
+	beforeDeny = func() { test.clock.advance(2 * time.Second) }
+	test.client.ReceiveResync(world.repoId, 20)
+	subscriber.runDue(ctx)
+	if beforeDeny != nil || !slices.Equal(queries, []string{"", ""}) || !test.clock.Now().Equal(tomorrow.Add(time.Second)) {
+		t.Fatalf("the final listing refusal did not cross midnight: %q at %s", queries, test.clock.Now())
+	}
+	newRef := world.otherRef(EvsOwnedRefName(world.signer.sidecarId, "after-delayed-denial"))
+	newRef.owned = true
+	newRef.push(&evsTestChange{path: "owned.txt", content: []byte("first signed change of the day")})
+	listing = &protocol.EvsRefsReply{
+		Format: 1, PushSequence: 21, All: true, Refs: []*protocol.EvsHeadSummary{main, {RefId: newRef.refId.Bytes()}},
+	}
+	world.push(&evsTestChange{path: "main.txt", content: []byte("one-past hint on a known ref")})
+	world.hint(test, 21)
+	subscriber.runDue(ctx)
+	change := changes[newRef.refId]
+	pushId, err := IdFromBytes(newRef.commits[0].parsed.Push.GetPushId())
+	if err != nil || change == nil || change.Version != 1 || change.Gap || change.PushId != pushId ||
+		change.SignerSidecarId != world.signer.sidecarId || !slices.Equal(queries, []string{"", "", ""}) {
+		t.Fatalf("the prior day's refusal suppressed today's signed discovery: %+v, queries %q", change, queries)
+	}
 }
 
 // FS-12's loss row: the lease family lost, the hourly resync lists the caller's leases, finds them gone, re-creates
@@ -533,6 +1073,266 @@ func TestEvsPathEpochReCreatesLeasesInTheNewEpoch(t *testing.T) {
 	}
 }
 
+// The holder's subscriptions share a whole-ref lease. The old epoch stays
+// leased until their last view moves, then an exact DELETE removes only it.
+func TestEvsPathEpochRetiresOnlyUnsharedWholeRefLease(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	repo := test.client.Repo(world.repoId)
+	ctx := t.Context()
+	world.push(&evsTestChange{path: "docs/a", content: []byte("before the epoch change")})
+	for range 2 {
+		subscription, err := repo.Subscribe(ctx, &EvsSubscribeArgs{RefId: &world.refId})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer subscription.Close()
+	}
+	oldField := evsTestLeaseField(world.refId.Bytes(), 1, nil)
+	newField := evsTestLeaseField(world.refId.Bytes(), 2, nil)
+	if got := leases.fields(); !slices.Equal(got, []string{oldField}) {
+		t.Fatalf("the two subscribers share leases %q, want only %q", got, oldField)
+	}
+	world.stateLock.Lock()
+	world.currentEpoch = 2
+	world.stateLock.Unlock()
+	version := world.push(&evsTestChange{path: "docs/b", content: []byte("after the epoch change")})
+	result, err := repo.read(ctx, world.refId, nil, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result.objects.close()
+	if result.head.Version != version || result.head.Head.GetPathEpoch().GetCurrent() != 2 {
+		t.Fatalf("the reader did not verify version %d at epoch 2: %+v", version, result.head)
+	}
+	views := subscriber.viewsOf(world.repoId, world.refId)
+	if len(views) != 2 {
+		t.Fatalf("%d subscription views, want two", len(views))
+	}
+	// Interleave the offers so the first moved view still shares the old key.
+	subscriber.followEpoch(ctx, repo, world.refId, result.head, views[:1])
+	subscriber.runDue(ctx)
+	if got := leases.fields(); !slices.Equal(got, []string{oldField, newField}) || len(leases.deletes) != 0 {
+		t.Fatalf("moving one view left leases %q and %d deletes, want both epochs and no deletes", got, len(leases.deletes))
+	}
+	subscriber.followEpoch(ctx, repo, world.refId, result.head, views[1:])
+	subscriber.runDue(ctx)
+	if got := leases.fields(); !slices.Equal(got, []string{newField}) {
+		t.Fatalf("moving the final view left leases %q, want only epoch 2's %q", got, newField)
+	}
+	if len(leases.deletes) != 1 {
+		t.Fatalf("moving the final view sent %d deletes, want one", len(leases.deletes))
+	}
+	deleteRequest := leases.deletes[0]
+	if deleteRequest.GetPathEpoch() != 1 || !bytes.Equal(deleteRequest.GetRepoId(), world.repoId.Bytes()) ||
+		!bytes.Equal(deleteRequest.GetRefId(), world.refId.Bytes()) || len(deleteRequest.GetPrefixes()) != 1 ||
+		len(deleteRequest.GetPrefixes()[0].GetToken()) != 0 {
+		t.Fatalf("the DELETE did not target only the old whole-ref lease: %v", deleteRequest)
+	}
+}
+
+// An ordinary Subscribe can have an earlier POST in flight when a signed
+// reread moves its ref. That earlier result may not settle the newer lease.
+func TestEvsPathEpochIgnoresObsoleteLeaseReplies(t *testing.T) {
+	for _, scenario := range []struct {
+		name          string
+		newLeaseFirst bool
+		refuseOld     bool
+	}{
+		{name: "old_success_before_new"},
+		{name: "old_success_after_new", newLeaseFirst: true},
+		{name: "old_refusal_after_new", newLeaseFirst: true, refuseOld: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			world := newEvsTestWorld(t)
+			leases := newEvsTestLeases(world)
+			oldStarted, finishOld := make(chan struct{}), make(chan struct{})
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/evs/v1/subscriptions" {
+					body, err := io.ReadAll(r.Body)
+					request := &protocol.EvsSubscriptionRequest{}
+					if err != nil || proto.Unmarshal(body, request) != nil {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					r.Body.Close()
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					if request.GetPathEpoch() == 1 {
+						close(oldStarted)
+						select {
+						case <-finishOld:
+						case <-r.Context().Done():
+							w.WriteHeader(http.StatusServiceUnavailable)
+							return
+						}
+						if scenario.refuseOld {
+							refusal, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE})
+							w.WriteHeader(http.StatusForbidden)
+							w.Write(refusal)
+							return
+						}
+					}
+				}
+				leases.ServeHTTP(w, r)
+			})
+			test := newEvsSubscribeTest(t, world, handler, newEvsTestStore(t))
+			subscriber := test.client.subscriber
+			subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+			repo := test.client.Repo(world.repoId)
+			world.push(&evsTestChange{path: "docs/a", content: []byte("before the epoch change")})
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			type subscribeResult struct {
+				subscription *EvsSubscription
+				err          error
+			}
+			subscribed := make(chan subscribeResult, 1)
+			go func() {
+				subscription, err := repo.Subscribe(ctx, &EvsSubscribeArgs{RefId: &world.refId})
+				subscribed <- subscribeResult{subscription: subscription, err: err}
+			}()
+			select {
+			case <-oldStarted:
+			case <-ctx.Done():
+				t.Fatalf("the initial lease did not reach the fixture: %v", ctx.Err())
+			}
+			world.stateLock.Lock()
+			world.currentEpoch = 2
+			world.stateLock.Unlock()
+			world.push(&evsTestChange{path: "docs/b", content: []byte("after the epoch change")})
+			result, err := repo.read(ctx, world.refId, nil, 0, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result.objects.close()
+			if epoch := result.head.Head.GetPathEpoch().GetCurrent(); epoch != 2 {
+				t.Fatalf("the reader verified epoch %d, want 2", epoch)
+			}
+			subscriber.followEpoch(ctx, repo, world.refId, result.head, subscriber.viewsOf(world.repoId, world.refId))
+			oldField := evsTestLeaseField(world.refId.Bytes(), 1, nil)
+			newField := evsTestLeaseField(world.refId.Bytes(), 2, nil)
+			if scenario.newLeaseFirst {
+				subscriber.runDue(ctx)
+				if got := leases.fields(); !slices.Equal(got, []string{newField}) {
+					t.Fatalf("the new lease did not settle while the old request was held: %q", got)
+				}
+			}
+			close(finishOld)
+			select {
+			case got := <-subscribed:
+				if got.err != nil || got.subscription == nil {
+					t.Fatalf("the obsolete result interrupted the public subscription: %v", got.err)
+				}
+				defer got.subscription.Close()
+			case <-ctx.Done():
+				t.Fatalf("the outstanding initial lease did not finish: %v", ctx.Err())
+			}
+			if !scenario.newLeaseFirst {
+				if got := leases.fields(); !slices.Equal(got, []string{oldField}) {
+					t.Fatalf("the older live lease was retired before its replacement: %q", got)
+				}
+				subscriber.runDue(ctx)
+			}
+			if got := leases.fields(); !slices.Equal(got, []string{newField}) {
+				t.Fatalf("the obsolete result left leases %q, want only epoch 2's %q", got, newField)
+			}
+		})
+	}
+}
+
+// Close retires confirmed older epochs while a newer lease is still owed, and
+// removes any successful request that arrives after the subscription ended.
+func TestEvsPathEpochClosesRetiredAndLateWholeRefLeases(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	armRenewal, renewalStarted, finishRenewal := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/evs/v1/subscriptions" {
+			select {
+			case <-armRenewal:
+				close(renewalStarted)
+				select {
+				case <-finishRenewal:
+				case <-r.Context().Done():
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+			default:
+			}
+		}
+		leases.ServeHTTP(w, r)
+	})
+	test := newEvsSubscribeTest(t, world, handler, newEvsTestStore(t))
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	repo := test.client.Repo(world.repoId)
+	world.push(&evsTestChange{path: "docs/a", content: []byte("before the epoch change")})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	subscription, err := repo.Subscribe(ctx, &EvsSubscribeArgs{RefId: &world.refId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer subscription.Close()
+	views := subscriber.viewsOf(world.repoId, world.refId)
+	if len(views) != 1 || len(leases.fields()) != 1 {
+		t.Fatal("the initial whole-ref lease did not settle")
+	}
+	close(armRenewal)
+	renewed := make(chan error, 1)
+	go func() {
+		_, err := subscriber.lease(ctx, views[0].id)
+		renewed <- err
+	}()
+	select {
+	case <-renewalStarted:
+	case <-ctx.Done():
+		t.Fatalf("the renewal did not reach the fixture: %v", ctx.Err())
+	}
+	world.stateLock.Lock()
+	world.currentEpoch = 2
+	world.stateLock.Unlock()
+	world.push(&evsTestChange{path: "docs/b", content: []byte("after the epoch change")})
+	result, err := repo.read(ctx, world.refId, nil, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result.objects.close()
+	if epoch := result.head.Head.GetPathEpoch().GetCurrent(); epoch != 2 {
+		t.Fatalf("the reader verified epoch %d, want 2", epoch)
+	}
+	subscriber.followEpoch(ctx, repo, world.refId, result.head, views)
+	subscription.Close()
+	subscriber.runDue(ctx)
+	if got := leases.fields(); len(got) != 0 {
+		t.Errorf("closing while epoch 2 was owed retained the confirmed old lease %q", got)
+	}
+	close(finishRenewal)
+	select {
+	case err := <-renewed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("the held renewal did not complete: %v", ctx.Err())
+	}
+	if got := leases.fields(); len(got) != 0 {
+		t.Errorf("the accepted renewal left a lease after Close: %q", got)
+	}
+	if len(leases.deletes) != 2 {
+		t.Fatalf("Close and the late renewal sent %d deletes, want two", len(leases.deletes))
+	}
+	for _, request := range leases.deletes {
+		if request.GetPathEpoch() != 1 || !bytes.Equal(request.GetRefId(), world.refId.Bytes()) ||
+			len(request.GetPrefixes()) != 1 || len(request.GetPrefixes()[0].GetToken()) != 0 {
+			t.Fatalf("the cleanup did not target the old whole-ref lease: %v", request)
+		}
+	}
+}
+
 // §22.5's prefix subscriptions: more than 16 paths are refused before anything is sent; no paths leases the whole
 // ref; no ref leases every ref, in main's epoch; Close drops the record and deletes the leases no other subscription
 // holds.
@@ -606,13 +1406,197 @@ func (self *evsSubscribeLoopClock) After(timeout time.Duration) <-chan time.Time
 	return self.fire
 }
 
+// A live round can confirm a lease while the initial caller's POST remains
+// outstanding. Canceling that caller retires its lease through the rounds.
+func TestEvsSubscribeCancellationRetiresOnlyUnsharedInitialLease(t *testing.T) {
+	for _, scenario := range []struct {
+		name   string
+		shared bool
+	}{
+		{name: "last_holder"},
+		{name: "shared_holder", shared: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			world := newEvsTestWorld(t)
+			leases := newEvsTestLeases(world)
+			store := newEvsTestStore(t)
+			test := newEvsSubscribeTest(t, world, leases, store)
+			subscriber := test.client.subscriber
+			subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+			test.client.clock = &evsSubscribeLoopClock{
+				evsTestClock: test.clock, armed: make(chan time.Duration, 8), fire: make(chan time.Time),
+			}
+			world.push(&evsTestChange{path: "docs/a", content: []byte("before the subscription")})
+			repo := test.client.Repo(world.repoId)
+			next := test.client.http.transport
+			firstPost := make(chan struct{})
+			var holdFirst sync.Once
+			test.client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if request.Method == http.MethodPost && request.URL.Path == "/evs/v1/subscriptions" {
+					held := false
+					holdFirst.Do(func() { held = true })
+					if held {
+						close(firstPost)
+						<-request.Context().Done()
+						request.Body.Close()
+						return nil, request.Context().Err()
+					}
+				}
+				return next.RoundTrip(request)
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			callerCtx, cancelCaller := context.WithCancel(ctx)
+			defer cancelCaller()
+			type subscribeResult struct {
+				subscription *EvsSubscription
+				err          error
+			}
+			answer := make(chan subscribeResult, 1)
+			go func() {
+				subscription, err := repo.Subscribe(callerCtx, &EvsSubscribeArgs{RefId: &world.refId})
+				answer <- subscribeResult{subscription: subscription, err: err}
+			}()
+			select {
+			case <-firstPost:
+			case <-ctx.Done():
+				t.Fatalf("the initial caller did not reach its held POST: %v", ctx.Err())
+			}
+			_, roundDone := subscriber.roundCount.Get()
+			if err := test.client.StartSubscriptions(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-roundDone:
+			case <-ctx.Done():
+				t.Fatalf("the independent subscription round did not finish: %v", ctx.Err())
+			}
+			field := evsTestLeaseField(world.refId.Bytes(), 1, nil)
+			if got := leases.fields(); !slices.Equal(got, []string{field}) || leases.postCount() != 1 {
+				t.Fatalf("the worker installed leases %q with %d backend POSTs, want only %q", got, leases.postCount(), field)
+			}
+			var shared *EvsSubscription
+			if scenario.shared {
+				var err error
+				shared, err = repo.Subscribe(ctx, &EvsSubscribeArgs{RefId: &world.refId})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer shared.Close()
+			}
+			// Join the automatic rounds after the worker's lease has settled.
+			// The cleanup round below runs with its own live context.
+			test.client.Close()
+			cancelCaller()
+			select {
+			case got := <-answer:
+				if !errors.Is(got.err, context.Canceled) || got.subscription != nil {
+					t.Fatalf("the initial caller returned subscription %v and error %v, want cancellation without a handle", got.subscription, got.err)
+				}
+			case <-ctx.Done():
+				t.Fatalf("the initial caller did not return after cancellation: %v", ctx.Err())
+			}
+			subscriber.runDue(ctx)
+			if shared != nil {
+				if got := leases.fields(); !slices.Equal(got, []string{field}) || len(leases.deletes) != 0 || len(subscriber.subscriptions) != 1 {
+					t.Fatalf("canceling one holder left leases %q, %d deletes and %d subscriptions, want one surviving holder",
+						got, len(leases.deletes), len(subscriber.subscriptions))
+				}
+				shared.Close()
+				subscriber.runDue(ctx)
+			}
+			if got := leases.fields(); len(got) != 0 || len(leases.deletes) != 1 {
+				t.Fatalf("ending the final holder left leases %q and %d deletes, want no lease and one exact delete", got, len(leases.deletes))
+			}
+			request := leases.deletes[0]
+			if request.GetPathEpoch() != 1 || !bytes.Equal(request.GetRepoId(), world.repoId.Bytes()) ||
+				!bytes.Equal(request.GetRefId(), world.refId.Bytes()) || len(request.GetPrefixes()) != 1 ||
+				len(request.GetPrefixes()[0].GetToken()) != 0 {
+				t.Fatalf("the cleanup did not name only the worker-confirmed whole-ref lease: %v", request)
+			}
+			if entries, err := store.List(evsSubscriptionDirectory); err != nil || len(entries) != 0 {
+				t.Fatalf("ending the final holder left durable subscriptions %v: %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestEvsSubscribeWakesIdleRoundsForPostLeaseReread(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
+	test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	clock := &evsSubscribeLoopClock{
+		evsTestClock: test.clock, armed: make(chan time.Duration, 1), fire: make(chan time.Time),
+	}
+	test.client.clock = clock
+	world.push(&evsTestChange{path: "docs/a", content: []byte("before the lease")})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, idle := test.client.subscriber.roundCount.Get()
+	if err := test.client.StartSubscriptions(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-idle:
+	case <-ctx.Done():
+		t.Fatalf("the first round with no subscriptions did not finish: %v", ctx.Err())
+	}
+	changes := &evsTestChanges{}
+	subscription, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{
+		RefId: &world.refId, Changes: changes.add,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer subscription.Close()
+	wantLease := evsTestLeaseField(world.refId.Bytes(), 1, nil)
+	if fields := leases.fields(); !slices.Equal(fields, []string{wantLease}) {
+		t.Fatalf("the direct subscription installed %q, want lease %q", fields, wantLease)
+	}
+	reads := world.readCount()
+	// No hint is sent for the commit between the lease and its mandatory reread.
+	version := world.push(&evsTestChange{path: "docs/b", content: []byte("after the lease")})
+	pushId, err := IdFromBytes(world.commits[version-1].parsed.Push.GetPushId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	delay := test.client.settings.SubscribeRereadDelay
+	select {
+	case wait := <-clock.armed:
+		if wait != delay {
+			t.Fatalf("the rounds armed a timer for %v, want the post-lease reread at %v", wait, delay)
+		}
+	case <-ctx.Done():
+		t.Fatalf("the successful explicit lease did not wake the rounds for its reread: %v", ctx.Err())
+	}
+	clock.advance(delay)
+	select {
+	case clock.fire <- clock.Now():
+	case <-ctx.Done():
+		t.Fatalf("the rounds did not take the post-lease timer: %v", ctx.Err())
+	}
+	if err := changes.await(ctx, version); err != nil {
+		t.Fatal(err)
+	}
+	change := changes.last()
+	if change == nil || change.RepoId != world.repoId || change.RefId != world.refId || change.Version != version ||
+		change.PushId != pushId || change.SignerSidecarId != world.signer.sidecarId || change.Gap || !change.WholeRef {
+		t.Fatalf("the reread did not deliver the leased ref's signed commit %s at %d: %+v", pushId, version, change)
+	}
+	if got := world.readCount() - reads; got != 1 {
+		t.Fatalf("the post-lease reread made %d reads, want one", got)
+	}
+}
+
 // The rounds' goroutine: Start loads and leases what is owed, a hint wakes it to read, and Close ends it.
 func TestEvsSubscriberRoundsRunOnTheirOwnGoroutine(t *testing.T) {
 	world := newEvsTestWorld(t)
 	leases := newEvsTestLeases(world)
 	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
 	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
 	if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -620,25 +1604,20 @@ func TestEvsSubscriberRoundsRunOnTheirOwnGoroutine(t *testing.T) {
 	test.client.clock = loopClock
 	listened := &evsTestChanges{}
 	test.client.AddRepoChangeListener(&world.repoId, listened.add)
-	rounds, changed := test.client.subscriber.roundCount.Get()
+	_, changed := test.client.subscriber.roundCount.Get()
 	if err := test.client.StartSubscriptions(); err != nil {
 		t.Fatal(err)
 	}
-	waitRounds := func(after int) {
-		for {
-			count, next := test.client.subscriber.roundCount.Get()
-			if after < count {
-				return
-			}
-			<-next
-		}
+	select {
+	case <-changed:
+	case <-ctx.Done():
+		t.Fatalf("subscriptions did not finish their first round: %v", ctx.Err())
 	}
-	<-changed
-	waitRounds(rounds)
-	rounds, _ = test.client.subscriber.roundCount.Get()
 	world.push(&evsTestChange{path: "docs/b", content: []byte("b")})
 	world.hint(test, 1)
-	waitRounds(rounds)
+	if err := listened.await(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
 	if change := listened.last(); change == nil || change.Version != 2 {
 		t.Errorf("the change %+v", change)
 	}

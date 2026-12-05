@@ -102,6 +102,13 @@ type HarnessSettings struct {
 	// The events a subscriber's queue holds before its oldest delta is folded or, past it, the subscriber is dropped,
 	// so a slow view never holds the loop: 1024. Below 1 holds one.
 	EventSubscriberBufferCount int
+	// The minimum time between delivered Work snapshots of one agent.
+	// Default 500 ms gives the two-per-second release limit. Shorter
+	// intervals, including zero, take that minimum.
+	WorkEventInterval time.Duration
+	// The aggregate bytes of ordinary frames held behind already-stamped Work.
+	// Non-positive takes the 16 MiB default.
+	WorkEventSuffixByteCount int64
 
 	// §7.9's limits for a local Harness: 8 agents at work at once, a woken one past them waiting its turn (§20.7), and
 	// 4 levels counted along the parent chain the Harness holds. Non-positive starts none.
@@ -200,6 +207,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,
+		WorkEventInterval:          time.Second / 2,
+		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
 		AgentConcurrentCount: 8,
 		AgentDepthCount:      4,

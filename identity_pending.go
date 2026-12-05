@@ -292,7 +292,10 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	testHookBarrier("identity.post.after", id)
 	if err != nil {
 		apiErr := &SidecarApiError{}
-		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
+		// A local Store handoff does not refuse the statement itself. Keep the exact signed act
+		// pending until a verified route is available, without using the reply as a route.
+		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() &&
+			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
 			if dropErr := self.dropPendingStatement(pending); dropErr != nil {
 				return nil, dropErr
 			}
@@ -376,7 +379,8 @@ type sidecarConfigPinReply struct {
 
 // POST /network/config/delta (§7.9's statement row): one Signed statement, its bytes as given. Answers its entry's (n,
 // A_n): a new entry, or, for a statement api already holds, that entry. A refusal is a *SidecarApiError: 403
-// config_refused with the tip, 409 when the tip moved past a base, 503 while the log is unavailable.
+// config_refused with the tip, 409 when the tip moved past a base or the source Store moved,
+// and 503 while the log is unavailable.
 func (self *SidecarApi) PostConfigDelta(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
 	route := "POST /network/config/delta"
 	if len(signed) == 0 {
