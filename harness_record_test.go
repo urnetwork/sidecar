@@ -181,7 +181,7 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	for _, modelCall := range modelCalls {
 		body := harnessRecordBody(t, modelCall, &protocol.ModelCallBody{})
 		call := body.GetContext()
-		if body.GetModel() != harnessTestModel || call == nil || call.GetRenderer() != SessionRendererHarness1 || len(call.GetRequestSha256()) != 32 ||
+		if body.GetModel() != harnessTestModel || call == nil || call.GetRenderer() != SessionRendererHarness2 || len(call.GetRequestSha256()) != 32 ||
 			!call.GetExact() || len(call.GetOutputNodeIds()) != 1 || *modelCall.RunId != agent.Run().Id() {
 			t.Fatalf("a model_call: %v", body)
 		}

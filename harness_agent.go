@@ -147,8 +147,8 @@ type harnessAgent struct {
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
-	// what the run's calls were charged, in nano-USD
-	chargeNanoUsd uint64
+	// The run's aggregate usage and the meter's elapsed-time clock.
+	meter harnessMeterAccounting
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	depth  int
@@ -414,11 +414,22 @@ func harnessSystemSkillText(message *HarnessPiMessage) (string, bool) {
 
 // The tokens an entry's context takes, estimated as Pi does.
 func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
+	var meterBytes int
+	if message := entry.Message(); message != nil && (message.Field(harnessResponseUsageMember) != nil ||
+		message.Field(harnessTurnMeterMember) != nil) {
+		entry = entry.Clone()
+		if meter := message.TurnMeter(); meter != nil {
+			meterBytes = 1 + len(meter.Text())
+		}
+		message.object.remove(harnessResponseUsageMember)
+		message.object.remove(harnessTurnMeterMember)
+		entry.object.set("message", message)
+	}
 	encoded, err := entry.Json()
 	if err != nil {
 		return 0
 	}
-	return harnessEstimateTokens(self.harness.settings, len(encoded))
+	return harnessEstimateTokens(self.harness.settings, len(encoded)+meterBytes)
 }
 
 // Journals entry as the run's next node, hanging from the leaf (its parent set at its build), and makes it the leaf.
