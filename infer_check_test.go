@@ -668,7 +668,7 @@ func testInferHarnessModeReplacement(t *testing.T) *ComputePolicy {
 	return policy
 }
 
-// Resolves the model through the same listed catalog a Harness uses to build context.
+// Resolves through the listed catalog a Harness uses to build context.
 func testInferHarnessModeResolution(t *testing.T, world *testInferCheckWorld, name string) *InferCatalogResolution {
 	t.Helper()
 	catalog, err := world.router.Catalog(t.Context())
@@ -715,7 +715,7 @@ func TestCheckHarnessModeRefusesPolicyTurnover(t *testing.T) {
 	}
 }
 
-// A Harness request built from an earlier catalog must be rebuilt when the same name resolves to a new pin and mode.
+// A Harness request needs a fresh selection when the same name gains a new pin and mode.
 func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 	world, measured, _ := testInferHarnessModeCheck(t)
 	const name = "directtest-test-model-35b-high"
@@ -779,52 +779,51 @@ func TestRouterBindsHarnessSelectionThroughPolicyRefresh(t *testing.T) {
 		{stage: "policy unavailable", reason: InferRefusedRulePolicy},
 		{stage: "remote work lapsed", reason: InferRefusedRulePolicy, remoteGates: 1},
 	} {
-		t.Run(c.stage, func(t *testing.T) {
-			world, _, changeAfterJoin := testInferHarnessModeCheck(t)
-			selected := testInferHarnessModeResolution(t, world, name)
-			request := testInferRunRequest(name, NewId())
-			repinned := testInferHarnessModeReplacement(t)
-			switch c.stage {
-			case "catalog join":
-				changeAfterJoin(repinned, nil)
-			case "remote work":
-				world.policy.refreshOnWork = repinned
-			case "disclosure", "disclosure declined":
-				world.acks.acknowledge(disclosureId, 0)
-				world.asker.attached[*request.RunId] = true
-				world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
-					if ask.DisclosureId != disclosureId || ask.DisclosureVersion != 2 {
-						t.Fatalf("unexpected disclosure: %+v", ask)
-					}
-					world.policy.setPolicy(repinned, nil)
-					if c.stage == "disclosure declined" {
-						return false, nil
-					}
-					world.acks.acknowledge(ask.DisclosureId, ask.DisclosureVersion)
-					return true, nil
+		t.Logf("checking bound admission at %s", c.stage)
+		world, _, changeAfterJoin := testInferHarnessModeCheck(t)
+		selected := testInferHarnessModeResolution(t, world, name)
+		request := testInferRunRequest(name, NewId())
+		repinned := testInferHarnessModeReplacement(t)
+		switch c.stage {
+		case "catalog join":
+			changeAfterJoin(repinned, nil)
+		case "remote work":
+			world.policy.refreshOnWork = repinned
+		case "disclosure", "disclosure declined":
+			world.acks.acknowledge(disclosureId, 0)
+			world.asker.attached[*request.RunId] = true
+			world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+				if ask.DisclosureId != disclosureId || ask.DisclosureVersion != 2 {
+					t.Fatalf("unexpected disclosure: %+v", ask)
 				}
-			case "policy unavailable":
-				changeAfterJoin(nil, ErrComputePolicyNotCurrent)
-			case "remote work lapsed":
-				world.policy.remoteErr = &ComputeRemoteLapsedError{
-					Operation: ComputeRemoteModelCallDirect,
-					Reason:    ComputeRemoteLapseTicketExpired,
+				world.policy.setPolicy(repinned, nil)
+				if c.stage == "disclosure declined" {
+					return false, nil
 				}
+				world.acks.acknowledge(ask.DisclosureId, ask.DisclosureVersion)
+				return true, nil
 			}
-			events, err := world.router.infer(t.Context(), request, selected)
-			code := InferErrorModelRefused
-			if c.stage == "disclosure declined" {
-				code = InferErrorDisclosureRequired
+		case "policy unavailable":
+			changeAfterJoin(nil, ErrComputePolicyNotCurrent)
+		case "remote work lapsed":
+			world.policy.remoteErr = &ComputeRemoteLapsedError{
+				Operation: ComputeRemoteModelCallDirect,
+				Reason:    ComputeRemoteLapseTicketExpired,
 			}
-			refused := testInferErrorOf(t, err, code)
-			if events != nil || refused.Reason != c.reason || refused.Model != name || world.dispatched() != 0 {
-				t.Fatalf("admission stream %v, refusal %s for %s, calls %d", events != nil, refused.Reason, refused.Model, world.dispatched())
-			}
-			if remoteGates, budgets, asks := len(world.policy.operations), world.budgets.asked, len(world.asker.asked()); remoteGates != c.remoteGates ||
-				budgets != c.budgetChecks || asks != c.asks {
-				t.Fatalf("admission ran %d remote gates, %d budget checks and %d disclosure asks", remoteGates, budgets, asks)
-			}
-		})
+		}
+		events, err := world.router.infer(t.Context(), request, selected)
+		code := InferErrorModelRefused
+		if c.stage == "disclosure declined" {
+			code = InferErrorDisclosureRequired
+		}
+		refused := testInferErrorOf(t, err, code)
+		if events != nil || refused.Reason != c.reason || refused.Model != name || world.dispatched() != 0 {
+			t.Fatalf("admission stream %v, refusal %s for %s, calls %d", events != nil, refused.Reason, refused.Model, world.dispatched())
+		}
+		if remoteGates, budgets, asks := len(world.policy.operations), world.budgets.asked, len(world.asker.asked()); remoteGates != c.remoteGates ||
+			budgets != c.budgetChecks || asks != c.asks {
+			t.Fatalf("admission ran %d remote gates, %d budget checks and %d disclosure asks", remoteGates, budgets, asks)
+		}
 	}
 }
 
