@@ -1,0 +1,1038 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sidecar pitch: get more from your API</title>
+<meta name="description" content="A six-page pitch for sidecar, URnetwork's open-source layer for getting more from AI: amplifiers in the harness, any model, agents that work across your machines, and end-to-end encrypted tools built in. 10x and 5x are targets, measured on our harness bench before launch.">
+<style>
+  :root {
+    --bg: #eceff3;
+    --paper: #ffffff;
+    --ink: #15171b;
+    --ink-2: #3b414b;
+    --muted: #6a7280;
+    --rule: #e3e6ea;
+    --chip: #f1f3f6;
+    --accent: #0e5a61;
+    --accent-soft: #e5f1f1;
+    --agents: #2457d6;
+    --agents-soft: #e9effd;
+    --devs: #a8540a;
+    --devs-soft: #fbf0e3;
+    --admins: #6d3fd6;
+    --admins-soft: #f0eafd;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 10px 30px rgba(16, 24, 40, .08);
+  }
+  @media screen and (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0c0e11;
+      --paper: #16191e;
+      --ink: #eceef2;
+      --ink-2: #c5cad3;
+      --muted: #98a1ad;
+      --rule: #2a2f37;
+      --chip: #20242b;
+      --accent: #62c3cb;
+      --accent-soft: #11302f;
+      --agents: #86a8ff;
+      --agents-soft: #172341;
+      --devs: #f0a75f;
+      --devs-soft: #33250f;
+      --admins: #b9a0ff;
+      --admins-soft: #251a40;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .35);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0c0e11;
+    --paper: #16191e;
+    --ink: #eceef2;
+    --ink-2: #c5cad3;
+    --muted: #98a1ad;
+    --rule: #2a2f37;
+    --chip: #20242b;
+    --accent: #62c3cb;
+    --accent-soft: #11302f;
+    --agents: #86a8ff;
+    --agents-soft: #172341;
+    --devs: #f0a75f;
+    --devs-soft: #33250f;
+    --admins: #b9a0ff;
+    --admins-soft: #251a40;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .35);
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 10pt/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  a { color: inherit; text-decoration-color: var(--rule); text-underline-offset: 2px; }
+  a:hover { text-decoration-color: currentColor; }
+  code {
+    font: 600 7.9pt/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 1px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  .page {
+    width: 8.5in;
+    height: 11in;
+    margin: 0.35in auto;
+    padding: 0.5in 0.6in 0.45in;
+    background: var(--paper);
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .page > * { flex-shrink: 0; }
+  .page-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 8pt;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 7px;
+    margin-bottom: 16px;
+  }
+  .page-head .brand { color: var(--accent); font-weight: 650; }
+  .page-foot {
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--rule);
+    font-size: 7.5pt;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  h1 {
+    font-size: 25pt;
+    line-height: 1.08;
+    letter-spacing: -.015em;
+    margin: 0 0 6px;
+    font-weight: 750;
+  }
+  .lede {
+    font-size: 13.5pt;
+    line-height: 1.3;
+    color: var(--accent);
+    margin: 0 0 12px;
+    font-weight: 560;
+  }
+  h2 {
+    font-size: 8.5pt;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 7px;
+    font-weight: 650;
+  }
+  p { margin: 0 0 8px; color: var(--ink-2); }
+  strong { color: var(--ink); }
+  .note { font-size: 7.8pt; color: var(--muted); margin: 5px 0 0; }
+
+  /* Page 1 */
+  .problem {
+    display: grid;
+    grid-template-columns: 0.82fr 1.45fr;
+    gap: 16px;
+    margin-bottom: 10px;
+  }
+  .pains { list-style: none; margin: 0; padding: 0; }
+  .pains li {
+    padding: 2px 0 2px 12px;
+    border-left: 2px solid var(--rule);
+    margin-bottom: 4px;
+    color: var(--ink-2);
+    font-size: 9.2pt;
+  }
+  .pains b { color: var(--ink); font-weight: 650; }
+  figure { margin: 2px auto 6px; width: 94%; }
+  figure svg { width: 100%; height: auto; display: block; }
+  .svg-agents { fill: var(--agents-soft); stroke: var(--agents); stroke-width: 1.3; }
+  .svg-devs { fill: var(--devs-soft); stroke: var(--devs); stroke-width: 1.3; }
+  .svg-admins { fill: var(--admins-soft); stroke: var(--admins); stroke-width: 1.3; }
+  .svg-dom { fill: var(--paper); stroke: var(--ink-2); stroke-width: 1.1; }
+  .svg-tool { fill: var(--paper); stroke: var(--accent); stroke-width: 1.3; }
+  .svg-net { fill: var(--chip); stroke: var(--rule); stroke-width: 1.2; }
+  .svg-band { fill: var(--accent-soft); }
+  .svg-band-arrow { fill: var(--accent); }
+  .svg-title { fill: var(--ink); font: 650 12.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .svg-sub { fill: var(--muted); font: 10.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .svg-band-text { fill: var(--accent); font: 600 10.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .svg-layer { fill: var(--muted); font: 650 9.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .07em; }
+  .svg-layer-accent { fill: var(--accent); }
+
+  .props { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+  .prop { border-radius: 8px; padding: 10px 12px 9px; background: var(--accent-soft); }
+  .prop h3 { margin: 0 0 3px; font-size: 10.5pt; color: var(--accent); display: flex; align-items: center; gap: 6px; }
+  .prop h3 svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .prop p { margin: 0; font-size: 9pt; line-height: 1.38; }
+
+  .callouts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .callout { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; }
+  .callout p { margin: 0; font-size: 9.3pt; }
+  .callout.quote { background: var(--accent-soft); border-color: transparent; display: flex; align-items: center; }
+  .callout.quote p { color: var(--ink); font-size: 10.5pt; font-weight: 560; line-height: 1.35; }
+
+  /* Shared pieces */
+  .tw { flex: none; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.6pt; }
+  th, td { text-align: left; vertical-align: top; padding: 4px 8px; border-bottom: 1px solid var(--rule); }
+  th { font-size: 7.8pt; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 650; }
+  td { color: var(--ink-2); line-height: 1.38; }
+  td:first-child { color: var(--ink); font-weight: 650; }
+  .entry {
+    display: inline-block;
+    font: 600 7.6pt/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--ink-2);
+    background: var(--chip);
+    padding: 1px 5px;
+    border-radius: 4px;
+    margin: 0 2px 2px 0;
+    white-space: nowrap;
+  }
+  .chip {
+    display: inline-block;
+    font-size: 7.6pt;
+    font-weight: 650;
+    padding: 1px 7px;
+    border-radius: 999px;
+    color: var(--accent);
+    background: var(--accent-soft);
+    white-space: nowrap;
+  }
+  .chip.plain { color: var(--muted); background: var(--chip); }
+  .tag {
+    font-size: 7pt;
+    font-weight: 650;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .t-agents { color: var(--agents); background: var(--agents-soft); }
+  .t-devs { color: var(--devs); background: var(--devs-soft); }
+  .t-admins { color: var(--admins); background: var(--admins-soft); }
+  .strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    background: var(--accent-soft);
+    border-radius: 8px;
+    padding: 9px 11px;
+  }
+  .strip div { font-size: 8.3pt; color: var(--ink-2); line-height: 1.34; }
+  .strip b { display: block; color: var(--accent); font-size: 8.8pt; margin-bottom: 1px; }
+
+  /* Page 2 */
+  .run td:first-child { font-variant-numeric: tabular-nums; width: 6%; white-space: nowrap; }
+  .run td:nth-child(2) { width: 49%; }
+  .run td:nth-child(3) { width: 12%; }
+  .run td:nth-child(4) { width: 18%; }
+  .run .muted { color: var(--muted); font-size: 7.8pt; }
+  .uses { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+  .use-col { border-radius: 8px; padding: 9px 11px 4px; border-top: 3px solid; }
+  .use-col h3 { margin: 0 0 6px; font-size: 10.5pt; }
+  .use-col h3 span { font-weight: 500; color: var(--muted); }
+  .u-agents { background: var(--agents-soft); border-color: var(--agents); }
+  .u-agents h3 { color: var(--agents); }
+  .u-devs { background: var(--devs-soft); border-color: var(--devs); }
+  .u-devs h3 { color: var(--devs); }
+  .u-admins { background: var(--admins-soft); border-color: var(--admins); }
+  .u-admins h3 { color: var(--admins); }
+  .use { margin-bottom: 7px; }
+  .use b { display: block; color: var(--ink); font-size: 9pt; }
+  .use p { margin: 0; font-size: 8.5pt; line-height: 1.36; }
+  .use .why { color: var(--muted); font-size: 7.8pt; margin-top: 1px; }
+
+  /* Page 3 */
+  .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 9px; }
+  .tool {
+    border: 1px solid var(--rule);
+    border-top: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 8px 11px 7px;
+    display: flex;
+    flex-direction: column;
+  }
+  .tool-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 3px; }
+  .tool-head h3 { margin: 0; font-size: 11pt; }
+  .tool .job { margin: 0 0 6px; font-size: 8.9pt; line-height: 1.37; color: var(--ink); }
+  .pae { display: grid; grid-template-columns: 62px 1fr; gap: 3px 8px; margin: 0 0 6px; }
+  .pae dt {
+    font-size: 7pt;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--accent);
+    padding-top: 2px;
+  }
+  .pae dd { margin: 0; font-size: 8.4pt; line-height: 1.35; color: var(--ink-2); }
+  .writes {
+    margin-top: auto;
+    padding-top: 6px;
+    border-top: 1px dashed var(--rule);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px;
+    font-size: 7.6pt;
+    color: var(--muted);
+  }
+  .writes .lbl { text-transform: uppercase; letter-spacing: .06em; font-weight: 650; margin-right: 3px; }
+  .writes .entry { margin: 0; }
+  .writes .readers { margin-left: auto; display: flex; gap: 4px; }
+
+  /* Page 4 */
+  .ends td:first-child { width: 17%; }
+  .ends td:nth-child(2) { width: 22%; }
+  .ends td:nth-child(3) { width: 25%; }
+  .boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 12px; margin-top: 12px; }
+  .box { border: 1px solid var(--rule); border-radius: 8px; padding: 9px 12px 8px; }
+  .box.accent { background: var(--accent-soft); border-color: transparent; }
+  .box h2 { margin-bottom: 5px; }
+  .box.accent h2 { color: var(--accent); }
+  .box p { font-size: 8.7pt; margin: 0 0 5px; line-height: 1.38; }
+  .box .src { font-size: 7.6pt; color: var(--muted); margin: 4px 0 0; }
+  ul.tight { margin: 0; padding-left: 15px; }
+  ul.tight li { margin-bottom: 3px; color: var(--ink-2); font-size: 8.7pt; line-height: 1.36; }
+
+  /* Page 5 */
+  .stages td:first-child { white-space: nowrap; }
+  .stages td:nth-child(2) { width: 54%; }
+  .tiers td:first-child { width: 21%; }
+  .tiers td:nth-child(2) { width: 41%; }
+  .price { color: var(--accent); font-weight: 650; display: block; margin-top: 1px; }
+  .for { display: block; font-weight: 400; color: var(--muted); font-size: 7.8pt; line-height: 1.3; margin-top: 2px; }
+  .costs td:first-child { width: 23%; }
+  .costs td:nth-child(2) { width: 20%; }
+  .costs td:nth-child(3) { width: 33%; }
+  .section { margin-bottom: 9px; }
+
+  /* Page 6 */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 12px; }
+  .stat { border: 1px solid var(--rule); border-radius: 8px; padding: 9px 10px 8px; }
+  .stat .num { font-size: 21pt; font-weight: 750; letter-spacing: -.02em; color: var(--accent); line-height: 1; margin-bottom: 4px; }
+  .stat p { margin: 0 0 4px; font-size: 8.5pt; line-height: 1.35; }
+  .stat .src { font-size: 7.4pt; color: var(--muted); }
+  .owners td:first-child { width: 17%; }
+  .owners td:nth-child(2) { width: 30%; }
+  .owners td:nth-child(3) { width: 31%; }
+  .owners tr.us td { color: var(--ink); background: var(--accent-soft); }
+  .owners tr.us td:first-child { color: var(--accent); }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 12px 0 11px; }
+  .two-col ul.tight li { font-size: 8.6pt; }
+  .timeline { display: grid; grid-template-columns: repeat(4, 1fr); border-radius: 8px; overflow: hidden; border: 1px solid var(--rule); }
+  .timeline div { padding: 8px 10px; font-size: 8.4pt; color: var(--ink-2); line-height: 1.36; }
+  .timeline div + div { border-left: 1px solid var(--rule); }
+  .timeline b { display: block; color: var(--ink); font-size: 9pt; margin-bottom: 2px; }
+  .timeline .moat { background: var(--accent-soft); }
+  .timeline .moat b { color: var(--accent); }
+
+  @media print {
+    @page { size: letter; margin: 0; }
+    body { background: #ffffff; }
+    .page { margin: 0; box-shadow: none; break-after: page; page-break-after: always; }
+    .page:last-child { break-after: auto; page-break-after: auto; }
+  }
+  @media screen and (max-width: 8.9in) {
+    .page { width: auto; height: auto; margin: 12px 16px; padding: 20px 18px; overflow: visible; }
+    .problem, .callouts, .two-col, .boxes, .tools, .uses, .props { grid-template-columns: 1fr; }
+    .strip { grid-template-columns: 1fr 1fr; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .timeline { grid-template-columns: 1fr; }
+    .timeline div + div { border-left: 0; border-top: 1px solid var(--rule); }
+    .page-foot { flex-direction: column; gap: 4px; }
+    .tw { overflow-x: auto; }
+    table { font-size: 8.4pt; min-width: 520px; }
+    figure { width: 100%; }
+  }
+
+  /* pitch3 additions */
+  .promises { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .promise { border-radius: 8px; padding: 10px 13px 10px; border-top: 3px solid; }
+  .promise .promise-for { display: block; font-size: 7.8pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 4px; }
+  .promise .promise-line { font-size: 12.5pt; line-height: 1.28; font-weight: 650; color: var(--ink); margin: 0 0 6px; }
+  .promise p { margin: 0; font-size: 9pt; line-height: 1.38; }
+  .p-devs { background: var(--devs-soft); border-color: var(--devs); }
+  .p-devs .promise-for { color: var(--devs); }
+  .p-sec { background: var(--admins-soft); border-color: var(--admins); }
+  .p-sec .promise-for { color: var(--admins); }
+  .svg-sidecar { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.4; }
+  .svg-harness { fill: var(--chip); stroke: var(--rule); stroke-width: 1.1; }
+  .svg-out { fill: var(--paper); stroke: var(--admins); stroke-width: 1.3; }
+  .svg-out-later { stroke-dasharray: 4 3; }
+  .svg-line { stroke: var(--muted); stroke-width: 1.2; fill: none; }
+  .svg-arrowhead { fill: var(--muted); }
+  .svg-fence { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+  .svg-accent { fill: var(--accent); }
+  .svg-hname { fill: var(--ink-2); font: 600 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .stats-note { margin: -4px 0 12px; }
+  .features { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-bottom: 12px; }
+  .feature { border: 1px solid var(--rule); border-left: 3px solid var(--accent); border-radius: 6px; padding: 7px 10px 6px; }
+  .feature h3 { margin: 0 0 2px; font-size: 9.8pt; display: flex; justify-content: space-between; gap: 8px; }
+  .feature h3 .tag { align-self: center; }
+  .f-agents { border-left-color: var(--agents); }
+  .f-devs { border-left-color: var(--devs); }
+  .f-admins { border-left-color: var(--admins); }
+  .feature p { margin: 0; font-size: 8.8pt; line-height: 1.38; }
+  .feature .why { color: var(--muted); font-size: 8.1pt; margin-top: 2px; }
+  .t-first { color: var(--accent); background: var(--accent-soft); }
+  .t-later { color: var(--muted); background: var(--chip); }
+  .day td:first-child { width: 8%; font-variant-numeric: tabular-nums; }
+  .day td:nth-child(2) { width: 48%; }
+  .strip-2 { grid-template-columns: 1fr 1fr; }
+  .stand td:first-child { width: 27%; }
+  .stand td:nth-child(2) { width: 40%; }
+  .stand tr.us td { color: var(--ink); background: var(--accent-soft); }
+  .stand tr.us td:first-child { color: var(--accent); }
+  .tiers3 td:first-child { width: 30%; white-space: nowrap; }
+  ul.tight.cols2 { display: grid; grid-template-columns: 1fr 1fr; column-gap: 22px; margin-bottom: 14px; }
+  .timeline.three { grid-template-columns: repeat(3, 1fr); }
+  .roadmap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stage { border: 1px solid var(--rule); border-radius: 8px; padding: 9px 11px 7px; }
+  .stage.now { background: var(--accent-soft); border-color: transparent; }
+  .stage b { display: block; font-size: 9.6pt; color: var(--ink); margin-bottom: 3px; }
+  .stage.now b { color: var(--accent); }
+  .stage p { margin: 0 0 4px; font-size: 8.6pt; line-height: 1.38; }
+  .metrics td:first-child { width: 26%; }
+  .metrics td:nth-child(2) { width: 38%; }
+  .lead-in { font-size: 9pt; margin: 0 0 6px; }
+  @media screen and (max-width: 8.9in) {
+    .promises, .features, .roadmap { grid-template-columns: 1fr; }
+    .timeline.three { grid-template-columns: 1fr; }
+    ul.tight.cols2 { grid-template-columns: 1fr; }
+  }
+
+  /* pitch4 additions */
+  .callouts.three { grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .callouts.three .callout p { font-size: 8.9pt; line-height: 1.38; }
+  .callouts.three .callout.quote p { font-size: 10pt; }
+  .callout.open { background: var(--chip); border-color: transparent; }
+  .callout.open h2 { color: var(--accent); }
+  .mine td:first-child { width: 28%; }
+  .mine td:nth-child(2) { width: 30%; }
+  .mine td:nth-child(3) { color: var(--ink); }
+  .fit { display: grid; grid-template-columns: 1.04fr 0.96fr; gap: 14px; margin: 12px 0; }
+  .seg { margin-bottom: 8px; padding-left: 10px; border-left: 2px solid var(--rule); }
+  .seg b { display: block; color: var(--ink); font-size: 9.2pt; margin-bottom: 1px; line-height: 1.3; }
+  .seg p { margin: 0; font-size: 8.7pt; line-height: 1.38; }
+  .opentools td:first-child { width: 16%; }
+  .opentools td:nth-child(2) { width: 55%; }
+  .opentools tr.us td { color: var(--ink); background: var(--accent-soft); }
+  .opentools tr.us td:first-child { color: var(--accent); }
+  figure.fig-narrow { width: 68%; }
+  @media screen and (max-width: 8.9in) {
+    .callouts.three, .fit { grid-template-columns: 1fr; }
+    figure.fig-narrow { width: 100%; }
+  }
+
+  /* pitch6 additions */
+  .points { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 12px; }
+  .point { border-radius: 8px; padding: 9px 13px 8px; border-top: 3px solid var(--accent); background: var(--accent-soft); display: flex; flex-direction: column; }
+  .point .point-for { display: block; font-size: 7.6pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: 2px; }
+  .point .point-line { font-size: 15pt; line-height: 1.15; font-weight: 750; letter-spacing: -.01em; color: var(--ink); margin: 0 0 5px; }
+  .point p { margin: 0 0 6px; font-size: 9pt; line-height: 1.38; }
+  .point .goal { margin: auto 0 0; padding-top: 6px; border-top: 1px dashed var(--accent); font-size: 8.5pt; line-height: 1.35; color: var(--ink); }
+  .point .goal b { color: var(--accent); }
+  .point.aim { background: var(--devs-soft); border-top-color: var(--devs); }
+  .point.aim .point-for, .point.aim .goal b { color: var(--devs); }
+  .point.aim .goal { border-top-color: var(--devs); }
+  .stat.rule { background: var(--accent-soft); border-color: transparent; }
+  .stat.rule .num { font-size: 12.5pt; line-height: 1.15; letter-spacing: -.01em; }
+  .svg-amp { fill: var(--paper); stroke: var(--accent); stroke-width: 1.1; }
+  .svg-amp-text { fill: var(--accent); font: 650 10.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .svg-mid { fill: var(--ink-2); font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .amps td:first-child { width: 16%; white-space: nowrap; }
+  .amps td:nth-child(2) { width: 60%; }
+  .amps td:nth-child(3) { color: var(--muted); }
+  .cards3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .cards3 .box p { font-size: 8.6pt; }
+  .metrics.short td:first-child { width: 24%; }
+  .metrics.short td:nth-child(2) { width: 42%; }
+  @media screen and (max-width: 8.9in) {
+    .points, .cards3 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<!-- PAGE 1: THE FOCUS -->
+<section class="page" aria-label="Page 1: The focus">
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>1 / 6 · The focus</span></header>
+
+  <h1>Get more from your API</h1>
+  <p class="lede">sidecar makes AI cheaper and easier to get value from: a small model does the work, a stronger one helps when stuck, and results are checked before they count.</p>
+
+  <div class="problem">
+    <div>
+      <h2>The problem</h2>
+      <p>People pay for AI by the token or the plan, and run it in Claude Code, Codex, Grok Build, and more, often beside a local model. Much of what agents spend never lands.</p>
+    </div>
+    <ul class="pains">
+      <li><b>Tokens are wasted.</b> Agents loop and call tools that don't exist.</li>
+      <li><b>"Done" is often wrong.</b> False success is a large share of failures.</li>
+      <li><b>The usual fix is a bigger model,</b> at a higher price per token.</li>
+      <li><b>Harnesses are islands.</b> Work and its record rarely follow you.</li>
+    </ul>
+  </div>
+
+  <div class="points">
+    <div class="point aim">
+      <span class="point-for">Target · not yet measured</span>
+      <p class="point-line">10x value from API tokens</p>
+      <p>Pair a smaller model with a larger mentor. The small model does the work; the mentor unblocks it when stuck and reviews the result before delivery.</p>
+      <p class="goal"><b>Target:</b> 10x value per API dollar, measured on our harness bench before launch.</p>
+    </div>
+    <div class="point aim">
+      <span class="point-for">Target · not yet measured</span>
+      <p class="point-line">5x fewer deviations</p>
+      <p>A goal-focused harness keeps models focused on delivering value: it catches loops, wrong tool calls, and unearned "done" before they cost you.</p>
+      <p class="goal"><b>Target:</b> 5x fewer deviations from the goal, measured on our harness bench before launch.</p>
+    </div>
+    <div class="point">
+      <span class="point-for">By design</span>
+      <p class="point-line">Zero lock-in</p>
+      <p>Mix and match any model, from local ones to your ChatGPT, Grok, or Claude Code plan. Coordinate agents across machines and harnesses, including private inference in verified hardware.</p>
+      <p class="goal">Open source, and plain git underneath: leave with a clone.</p>
+    </div>
+    <div class="point">
+      <span class="point-for">By design</span>
+      <p class="point-line">Zero extra charge for privacy</p>
+      <p>End-to-end encrypted tools come built in: file storage and email, for agents and people. Our storage and mail servers see only encrypted bytes and a few small headers.</p>
+      <p class="goal">On every plan, the free one included.</p>
+    </div>
+  </div>
+
+  <h2>What the research already shows</h2>
+  <div class="stats">
+    <div class="stat">
+      <div class="num">41.2%</div>
+      <p>Anthropic reports Haiku with an Opus advisor at 41.2% on BrowseComp, against 19.7% alone.</p>
+      <div class="src">Vendor-reported: <a href="https://claude.com/blog/the-advisor-strategy">Anthropic</a></div>
+    </div>
+    <div class="stat">
+      <div class="num">44–81%</div>
+      <p>of the gap to a stronger model recovered by consulting it at a few moments, at 35–48% of its cost.</p>
+      <div class="src"><a href="https://arxiv.org/abs/2610.13870">ARIA</a>, a 2026 preprint</div>
+    </div>
+    <div class="stat">
+      <div class="num">45%, 48%</div>
+      <p>of failures in two τ² domains were false claims of success (3% in a third).</p>
+      <div class="src"><a href="https://arxiv.org/abs/2606.09863">False success</a>, ICML 2026 workshop</div>
+    </div>
+    <div class="stat rule">
+      <div class="num">Numbers after the bench</div>
+      <p>10x and 5x stay targets until our harness bench measures them.</p>
+      <div class="src">It reports cost per solved task.</div>
+    </div>
+  </div>
+  <p class="note stats-note">So sidecar's reviewer steps in when an agent is stuck and before it delivers, and a result counts only once the harness has checked it. These are others' results on their own benchmarks, one vendor-reported; none was measured on our bench.</p>
+
+  <div class="strip">
+    <div><b>Free for one person</b>The amplifiers, local models, the vault and restore.</div>
+    <div><b>Nothing to change</b>Works beside your harnesses, from their own hooks.</div>
+    <div><b>Open source</b>Read every line, or build it yourself.</div>
+    <div><b>Plain git underneath</b>Back up, self-host, or leave with a clone.</div>
+  </div>
+
+  <footer class="page-foot"><span>sidecar is being built. 10x and 5x are targets, not results.</span><span>Sources: sidecar/design/reports; DESIGN-COMPUTE.md §31</span></footer>
+</section>
+
+<!-- PAGE 2: HOW -->
+<section class="page" aria-label="Page 2: How">
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>2 / 6 · How</span></header>
+
+  <h1>More value from every model</h1>
+  <p class="lede">Amplifiers get more from each model. Any model you pay for plugs in, agents work across your machines, and private tools come built in.</p>
+
+  <figure style="width:90%" aria-label="Diagram: your models feed sidecar's Harness and its amplifiers; agents run on your laptops, phones and enclaves, and tasks go to your own Claude Code or Codex sessions; encrypted storage, mail and the record come built in">
+    <svg viewBox="0 0 720 300" role="img">
+      <title>Your models, the Harness and its amplifiers, where agents run, and the private tools built in</title>
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+        </marker>
+      </defs>
+      <text class="svg-layer" x="0" y="12">YOUR MODELS</text>
+      <text class="svg-layer svg-layer-accent" x="360" y="12" text-anchor="middle">OPEN SOURCE · THE HARNESS</text>
+      <text class="svg-layer" x="720" y="12" text-anchor="end">WHERE AGENTS RUN</text>
+
+      <rect class="svg-harness" x="0" y="22" width="158" height="40" rx="7"/>
+      <text class="svg-hname" x="79" y="39" text-anchor="middle">On your devices</text>
+      <text class="svg-sub" x="79" y="54" text-anchor="middle">local models, no charge</text>
+      <rect class="svg-harness" x="0" y="70" width="158" height="40" rx="7"/>
+      <text class="svg-hname" x="79" y="87" text-anchor="middle">ChatGPT or Grok plan</text>
+      <text class="svg-sub" x="79" y="102" text-anchor="middle">yours, signed in once</text>
+      <rect class="svg-harness" x="0" y="118" width="158" height="40" rx="7"/>
+      <text class="svg-hname" x="79" y="135" text-anchor="middle">Cloud models</text>
+      <text class="svg-sub" x="79" y="150" text-anchor="middle">each labeled plainly</text>
+      <rect class="svg-harness" x="0" y="166" width="158" height="40" rx="7"/>
+      <text class="svg-hname" x="79" y="183" text-anchor="middle">Models in a TEE</text>
+      <text class="svg-sub" x="79" y="198" text-anchor="middle">hardware your device checks</text>
+
+      <path class="svg-line" d="M158,42 C178,42 174,122 192,122"/>
+      <path class="svg-line" d="M158,90 C178,90 174,122 192,122"/>
+      <path class="svg-line" d="M158,138 C178,138 174,122 192,122" marker-end="url(#ah2)"/>
+      <path class="svg-line" d="M158,186 C178,186 174,122 192,122"/>
+
+      <rect class="svg-sidecar" x="194" y="18" width="332" height="208" rx="12"/>
+      <text class="svg-title svg-accent" x="360" y="40" text-anchor="middle">The Harness · amplifiers</text>
+      <rect class="svg-amp" x="207" y="52" width="98" height="26" rx="6"/>
+      <text class="svg-amp-text" x="256" y="69" text-anchor="middle">Reviewer</text>
+      <rect class="svg-amp" x="311" y="52" width="98" height="26" rx="6"/>
+      <text class="svg-amp-text" x="360" y="69" text-anchor="middle">Checks</text>
+      <rect class="svg-amp" x="415" y="52" width="98" height="26" rx="6"/>
+      <text class="svg-amp-text" x="464" y="69" text-anchor="middle">Retries</text>
+      <rect class="svg-amp" x="207" y="84" width="98" height="26" rx="6"/>
+      <text class="svg-amp-text" x="256" y="101" text-anchor="middle">Parallel attempts</text>
+      <rect class="svg-amp" x="311" y="84" width="98" height="26" rx="6"/>
+      <text class="svg-amp-text" x="360" y="101" text-anchor="middle">Memory</text>
+      <rect class="svg-amp" x="415" y="84" width="98" height="26" rx="6"/>
+      <text class="svg-amp-text" x="464" y="101" text-anchor="middle">Tuned per model</text>
+      <rect class="svg-amp" x="207" y="116" width="306" height="26" rx="6"/>
+      <text class="svg-amp-text" x="360" y="133" text-anchor="middle">Guardrails under all of them</text>
+      <text class="svg-mid" x="360" y="168" text-anchor="middle">A smaller model does the work.</text>
+      <text class="svg-mid" x="360" y="184" text-anchor="middle">A stronger one steps in when it's stuck.</text>
+      <text class="svg-mid" x="360" y="200" text-anchor="middle">Results are checked before they count.</text>
+
+      <path class="svg-line" d="M526,122 C546,122 542,42 560,42" marker-end="url(#ah2)"/>
+      <path class="svg-line" d="M526,122 C546,122 542,90 560,90" marker-end="url(#ah2)"/>
+      <path class="svg-line" d="M526,122 C546,122 542,138 560,138" marker-end="url(#ah2)"/>
+      <path class="svg-line" d="M526,122 C546,122 542,186 560,186" marker-end="url(#ah2)"/>
+
+      <rect class="svg-agents" x="562" y="22" width="158" height="40" rx="8"/>
+      <text class="svg-hname" x="641" y="39" text-anchor="middle">Laptops and desktops</text>
+      <text class="svg-sub" x="641" y="54" text-anchor="middle">the Harness, any harness</text>
+      <rect class="svg-agents" x="562" y="70" width="158" height="40" rx="8"/>
+      <text class="svg-hname" x="641" y="87" text-anchor="middle">Phones and the browser</text>
+      <text class="svg-sub" x="641" y="102" text-anchor="middle">local models, runs continued</text>
+      <rect class="svg-agents" x="562" y="118" width="158" height="40" rx="8"/>
+      <text class="svg-hname" x="641" y="135" text-anchor="middle">Enclaves</text>
+      <text class="svg-sub" x="641" y="150" text-anchor="middle">VMs in a TEE</text>
+      <rect class="svg-agents" x="562" y="166" width="158" height="40" rx="8"/>
+      <text class="svg-hname" x="641" y="183" text-anchor="middle">Claude Code, Codex</text>
+      <text class="svg-sub" x="641" y="198" text-anchor="middle">your sessions, your plan</text>
+      <text class="svg-sub" x="641" y="222" text-anchor="middle">agents message and hand off</text>
+
+      <text class="svg-layer" x="0" y="265">BUILT IN · ENCRYPTED</text>
+      <path class="svg-line" d="M360,226 C360,234 245,232 245,240" marker-end="url(#ah2)"/>
+      <path class="svg-line" d="M360,226 C360,234 437,232 437,240" marker-end="url(#ah2)"/>
+      <path class="svg-line" d="M360,226 C360,234 629,232 629,240" marker-end="url(#ah2)"/>
+      <rect class="svg-admins" x="160" y="242" width="170" height="38" rx="8"/>
+      <text class="svg-hname" x="245" y="258" text-anchor="middle">Encrypted storage</text>
+      <text class="svg-sub" x="245" y="272" text-anchor="middle">versioned files, your keys</text>
+      <rect class="svg-admins" x="352" y="242" width="170" height="38" rx="8"/>
+      <text class="svg-hname" x="437" y="258" text-anchor="middle">Encrypted mail</text>
+      <text class="svg-sub" x="437" y="272" text-anchor="middle">for agents and people</text>
+      <rect class="svg-admins" x="544" y="242" width="170" height="38" rx="8"/>
+      <text class="svg-hname" x="629" y="258" text-anchor="middle">The record</text>
+      <text class="svg-sub" x="629" y="272" text-anchor="middle">sessions, edits, checks</text>
+      <text class="svg-band-text" x="437" y="296" text-anchor="middle">on every plan: our servers see only encrypted bytes and small headers</text>
+    </svg>
+  </figure>
+
+  <h2>The amplifiers</h2>
+  <div class="tw">
+  <table class="amps" aria-label="The Harness's amplifiers, what each does, and who sets it">
+    <thead><tr><th>Amplifier</th><th>What it does</th><th>Who sets it</th></tr></thead>
+    <tbody>
+      <tr><td>Reviewer</td><td>A stronger model, paired with a smaller one, steps in when the agent is stuck and checks the work before delivery. Capped, and on the meter.</td><td>You, in one tap</td></tr>
+      <tr><td>Checks</td><td>A result counts only once checked: tests run, writes read back, files parsed, the report compared with the record.</td><td>Always on</td></tr>
+      <tr><td>Retries</td><td>A failed check brings a fresh attempt carrying what went wrong, up to 3; then another model, only as you chose.</td><td>Always on</td></tr>
+      <tr><td>Parallel attempts</td><td>For coding, a model tries 2 to 4 ways at once and keeps the one that passes the tests. You can turn them off.</td><td>On where the bench shows a gain</td></tr>
+      <tr><td>Memory</td><td>Remembers what worked in your checked runs, in your vault; never learns from a run that read untrusted text.</td><td>On; you can see and erase it</td></tr>
+      <tr><td>Tuned per model</td><td>The bench sets each model's mode, edit format, and context budget; a setting ships only if held-out tasks gain.</td><td>URnetwork, per model</td></tr>
+      <tr><td>Guardrails</td><td>Catch wrong tool calls, loops, and oversized results before they cost you.</td><td>Always on</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">Each gain is measured per model on held-out tasks. Amplifiers run in sidecar's Harness, on any model it runs; a task sent to Claude Code or Codex runs in that harness's own loop. An amplifier changes how an agent works, never what it may do.</p>
+
+  <div class="cards3" style="margin-top:11px">
+    <div class="box">
+      <h2>Mix and match any model</h2>
+      <p>Local models at no charge; your ChatGPT or Grok plan, signed in once; and "run on opus 5.5 max, …" sent to your own Claude Code or Codex session, under your plan. Cloud models are labeled by what protects them.</p>
+    </div>
+    <div class="box">
+      <h2>Coordinate across machines</h2>
+      <p>Agents have names and inboxes: ask what they're doing, or message the one working on X. A run continues on another device, a phone, or an enclave, with its whole context.</p>
+    </div>
+    <div class="box accent">
+      <h2>Private tools built in</h2>
+      <p>File storage and mail, end-to-end encrypted on every plan. A TEE model or enclave gets a byte only after your device checks its hardware's evidence; a failed check sends nothing.</p>
+    </div>
+  </div>
+
+  <footer class="page-foot"><span>sidecar is being built; the amplifiers are designed, not yet built.</span><span>Sources: DESIGN-COMPUTE.md §7.12, §20, §24, §30, §31; DESIGN-UI.md</span></footer>
+</section>
+
+<!-- PAGE 3: THE RECORD -->
+<section class="page" aria-label="Page 3: The record">
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>3 / 6 · The record</span></header>
+
+  <h1>Never lose a result</h1>
+  <p class="lede">Work you pay for stays yours: every session, edit, and check is kept under your keys, whichever harness or model made it.</p>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="num">~280</div>
+      <p>developers report agent changes they could not review or undo.</p>
+    </div>
+    <div class="stat">
+      <div class="num">~200</div>
+      <p>report lost or hidden sessions. The Claude Code CLI clears local transcripts after 30 days by default.</p>
+      <div class="src"><a href="https://github.com/anthropics/claude-code/issues/62476">Claude Code #62476</a></div>
+    </div>
+    <div class="stat">
+      <div class="num">139</div>
+      <p>report handoffs that break between runs, machines, or harnesses.</p>
+    </div>
+    <div class="stat">
+      <div class="num">66%</div>
+      <p>of developers switched AI tools in the past year, so the record must outlive any one harness.</p>
+      <div class="src"><a href="https://survey.stackoverflow.co/2026/ai">Stack Overflow survey 2026</a></div>
+    </div>
+  </div>
+  <p class="note stats-note">The first three are counts of distinct people among 914 developer voices on GitHub, Hacker News, and forums, October 2026.</p>
+
+  <div class="promises">
+    <div class="promise p-devs">
+      <span class="promise-for">For developers</span>
+      <p class="promise-line">Never lose a session or an edit, whichever harness or model made it.</p>
+      <p>Every session goes to a vault under the developer's own keys, every change gets a restore point whatever tool path made it, and a run picks up on another machine, harness, or model.</p>
+    </div>
+    <div class="promise p-sec">
+      <span class="promise-for">For security buyers</span>
+      <p class="promise-line">Every way your agents reach the outside world is private, approved, and on a record only your team can read.</p>
+      <p>Each forward, private address, model server, public name, and mailbox is a scoped grant with a signed receipt; every run lists what it could not see; one switch revokes an agent's reach.</p>
+    </div>
+  </div>
+
+  <h2>One write, three readers</h2>
+  <p>sidecar runs beside any harness, its own Harness included. It captures each action once, from the harness's hooks, the filesystem, and its own traffic, and writes it once: the raw session to the developer's vault, a signed entry to the team's ledger. Agents coordinate, developers continue, admins answer, and the amplifiers' checks and memory read the same record.</p>
+
+  <figure class="fig-narrow" aria-label="Diagram: harnesses feed the open-source sidecar's one write, three readers read it, and every way out passes through it as a scoped grant">
+    <svg viewBox="0 0 720 290" role="img">
+      <title>Harnesses, one write, three readers, and the way out</title>
+      <defs>
+        <marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+        </marker>
+      </defs>
+      <text class="svg-layer" x="0" y="12">HARNESSES</text>
+      <text class="svg-layer svg-layer-accent" x="334" y="12" text-anchor="middle">OPEN SOURCE · BESIDE EVERY HARNESS</text>
+      <text class="svg-layer" x="540" y="12">READERS</text>
+      <text class="svg-layer" x="0" y="233">THE WAY OUT</text>
+
+      <rect class="svg-harness" x="0" y="22" width="124" height="26" rx="7"/>
+      <text class="svg-hname" x="62" y="39.5" text-anchor="middle">sidecar's Harness</text>
+      <rect class="svg-harness" x="0" y="54" width="124" height="26" rx="7"/>
+      <text class="svg-hname" x="62" y="71.5" text-anchor="middle">Claude Code</text>
+      <rect class="svg-harness" x="0" y="86" width="124" height="26" rx="7"/>
+      <text class="svg-hname" x="62" y="103.5" text-anchor="middle">Codex</text>
+      <rect class="svg-harness" x="0" y="118" width="124" height="26" rx="7"/>
+      <text class="svg-hname" x="62" y="135.5" text-anchor="middle">Grok Build</text>
+      <rect class="svg-harness" x="0" y="150" width="124" height="26" rx="7"/>
+      <text class="svg-hname" x="62" y="167.5" text-anchor="middle">Gemini CLI · Copilot</text>
+
+      <path class="svg-line" d="M124,35 C152,35 148,97 174,97" marker-end="url(#ah3)"/>
+      <path class="svg-line" d="M124,67 C152,67 148,97 174,97"/>
+      <path class="svg-line" d="M124,99 C152,99 148,97 174,97"/>
+      <path class="svg-line" d="M124,131 C152,131 148,97 174,97"/>
+      <path class="svg-line" d="M124,163 C152,163 148,97 174,97"/>
+
+      <rect class="svg-sidecar" x="176" y="18" width="316" height="158" rx="12"/>
+      <text class="svg-title svg-accent" x="334" y="40" text-anchor="middle">sidecar · one write per action</text>
+      <rect class="svg-dom" x="192" y="52" width="284" height="50" rx="8"/>
+      <text class="svg-title" x="334" y="73" text-anchor="middle">Developer's vault</text>
+      <text class="svg-sub" x="334" y="91" text-anchor="middle">sessions, edits, and checks · the developer's keys</text>
+      <rect class="svg-dom" x="192" y="112" width="284" height="50" rx="8"/>
+      <text class="svg-title" x="334" y="133" text-anchor="middle">Team ledger</text>
+      <text class="svg-sub" x="334" y="151" text-anchor="middle">actions, approvals, and reach · team keys</text>
+
+      <path class="svg-line" d="M492,77 C516,77 514,100 538,100" marker-end="url(#ah3)"/>
+      <path class="svg-line" d="M492,131 C516,131 514,46 538,46" marker-end="url(#ah3)"/>
+      <path class="svg-line" d="M492,137 C516,137 514,106 538,106" marker-end="url(#ah3)"/>
+      <path class="svg-line" d="M492,143 C516,143 514,154 538,154" marker-end="url(#ah3)"/>
+
+      <rect class="svg-agents" x="540" y="24" width="180" height="44" rx="8"/>
+      <text class="svg-title" x="630" y="42" text-anchor="middle">Agents</text>
+      <text class="svg-sub" x="630" y="59" text-anchor="middle">coordinate</text>
+      <rect class="svg-devs" x="540" y="78" width="180" height="44" rx="8"/>
+      <text class="svg-title" x="630" y="96" text-anchor="middle">Developers and next run</text>
+      <text class="svg-sub" x="630" y="113" text-anchor="middle">continue</text>
+      <rect class="svg-admins" x="540" y="132" width="180" height="44" rx="8"/>
+      <text class="svg-title" x="630" y="150" text-anchor="middle">Admins</text>
+      <text class="svg-sub" x="630" y="167" text-anchor="middle">answer</text>
+
+      <path class="svg-line" d="M334,176 C334,194 158,190 158,208" marker-end="url(#ah3)"/>
+      <path class="svg-line" d="M334,176 C334,194 284,190 284,208" marker-end="url(#ah3)"/>
+      <path class="svg-line" d="M334,176 C334,194 410,190 410,208" marker-end="url(#ah3)"/>
+      <path class="svg-line" d="M334,176 C334,194 536,190 536,208" marker-end="url(#ah3)"/>
+      <path class="svg-line" d="M334,176 C334,194 662,190 662,208" marker-end="url(#ah3)"/>
+
+      <rect class="svg-out" x="100" y="210" width="116" height="40" rx="8"/>
+      <text class="svg-hname" x="158" y="227" text-anchor="middle">Port forwarding</text>
+      <text class="svg-sub" x="158" y="243" text-anchor="middle">one port, one window</text>
+      <rect class="svg-out" x="226" y="210" width="116" height="40" rx="8"/>
+      <text class="svg-hname" x="284" y="227" text-anchor="middle">IP addresses</text>
+      <text class="svg-sub" x="284" y="243" text-anchor="middle">granted ranges only</text>
+      <rect class="svg-out" x="352" y="210" width="116" height="40" rx="8"/>
+      <text class="svg-hname" x="410" y="227" text-anchor="middle">Model servers</text>
+      <text class="svg-sub" x="410" y="243" text-anchor="middle">the ones you run</text>
+      <rect class="svg-out" x="478" y="210" width="116" height="40" rx="8"/>
+      <text class="svg-hname" x="536" y="227" text-anchor="middle">TLS edge</text>
+      <text class="svg-sub" x="536" y="243" text-anchor="middle">the key stays local</text>
+      <rect class="svg-out" x="604" y="210" width="116" height="40" rx="8"/>
+      <text class="svg-hname" x="662" y="227" text-anchor="middle">Email</text>
+      <text class="svg-sub" x="662" y="243" text-anchor="middle">agents and people</text>
+
+      <line class="svg-fence" x1="100" y1="262" x2="720" y2="262"/>
+      <text class="svg-band-text" x="410" y="282" text-anchor="middle">each way out is a scoped grant: approved, encrypted, and recorded</text>
+    </svg>
+  </figure>
+
+  <div class="callouts three">
+    <div class="callout">
+      <h2>Why one write matters</h2>
+      <p>Audit-only logs are overhead, so they get bypassed. Here agents coordinate, developers recover, and the amplifiers check from the same entries, so the record fills itself.</p>
+    </div>
+    <div class="callout">
+      <h2>Reach today is shared</h2>
+      <p><a href="https://learn.chatgpt.com/docs/environments/cloud-environments">Codex cloud</a> supports only Tailscale, which <a href="https://tailscale.com/blog/codex-cloud-tailscale">warns</a> Codex "could reach nearly everything in your tailnet." <a href="https://www.knostic.ai/blog/mapping-mcp-servers-study">Knostic</a> found 1,862 MCP servers open to the internet.</p>
+    </div>
+    <div class="callout quote">
+      <p>Private from us. Admins see actions and approvals; sessions stay with their author unless shared; in teams, run titles show by default.</p>
+    </div>
+  </div>
+
+  <footer class="page-foot"><span>sidecar is being built. Counts are distinct people, October 2026.</span><span>Sources: sidecar/research_notes and sidecar/design/reports</span></footer>
+</section>
+
+<!-- PAGE 4: OPEN ALL THE WAY DOWN -->
+<section class="page" aria-label="Page 4: Open all the way down">
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>4 / 6 · Open</span></header>
+
+  <h1>Open all the way down</h1>
+  <p class="lede">Open source, so no one has to take our word for it, and any model, so no one is locked in. Run the models yourself, and prompts and code never leave your control.</p>
+
+  <h2>What changes when the model is yours</h2>
+  <div class="tw">
+  <table class="mine" aria-label="Hosted models compared with open weights you run">
+    <thead><tr><th></th><th>Hosted model</th><th>Open weights you run</th></tr></thead>
+    <tbody>
+      <tr><td>Who sees prompts and code</td><td>The model provider</td><td>Only your team</td></tr>
+      <tr><td>Vendor record of agent work</td><td>Each vendor's, for its own product; GitLab now ingests some</td><td>None, so the record is the one you keep</td></tr>
+      <tr><td>What URnetwork holds</td><td>Ciphertext</td><td>Ciphertext, or nothing if you self-host</td></tr>
+      <tr><td>What the record can prove</td><td>Which harness and which model name</td><td>Also the weight digest, quantization, and engine, each labelled declared, reported, or measured</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">Between the two sits a model in a TEE: your device checks the hardware's evidence before it sends a byte, and the model's label says who is still trusted. <a href="https://claude.com/blog/compliance-api-security-partners">Anthropic's Compliance API</a> and OpenAI's compliance logs cover their own products. Open-weight teams get the whole privacy chain, and the most need for a record.</p>
+
+  <div class="fit">
+    <div class="tool">
+      <div class="tool-head"><h3>Model access</h3><span class="tag t-first">First release</span></div>
+      <p class="job">Agents reach the inference servers you run, such as vLLM, SGLang, Ollama, or llama.cpp, and nothing else.</p>
+      <dl class="pae">
+        <dt>Grant</dt><dd>Per agent and per model, approved by a person, revoked with the agent.</dd>
+        <dt>Encrypted</dt><dd>Between the sidecars. No vendor sits in the path.</dd>
+        <dt>Signs</dt><dd>Per grant and 5-minute window: the weight digest, quantization, and engine, each labelled by evidence level. Each call is recorded per request, as the harness reports it.</dd>
+      </dl>
+      <div class="writes"><span class="lbl">Records</span><span class="entry">route</span><span class="entry">model</span><span class="readers"><code>ur bridge forward</code></span></div>
+    </div>
+    <div>
+      <h2>Who it's for</h2>
+      <div class="seg">
+        <b>Mixed fleets — teams that run some agents on open-weight models</b>
+        <p>The common case, not a niche: ~11–20% of agent-model users name an open-weight family and ~2% name nothing else (<a href="https://survey.stackoverflow.co/2026/ai">Stack Overflow 2026</a>); on OpenRouter open weights carry ~80% of coding tokens but ~33% of spend.</p>
+      </div>
+      <div class="seg">
+        <b>Developers and homelabs</b>
+        <p>Adoption and credibility, but little revenue. Open tools draw big followings: <a href="https://github.com/anomalyco/opencode">OpenCode</a> has 224k GitHub stars, <a href="https://github.com/ollama/ollama">Ollama</a> 186k, <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> 133k. Stars measure attention, not use.</p>
+      </div>
+    </div>
+  </div>
+
+  <h2>Where open tools already stand</h2>
+  <div class="tw">
+  <table class="opentools" aria-label="What open tools already do, and where the sidecar stands">
+    <thead><tr><th>Piece</th><th>Open tools today</th><th>Where we stand</th></tr></thead>
+    <tbody>
+      <tr><td>Reach</td><td>Free to self-host: <a href="https://github.com/fatedier/frp">frp</a> (110k stars), <a href="https://github.com/juanfont/headscale">Headscale</a> (45k), zrok, and iroh. <a href="https://zrok.io/">zrok's</a> hosted service runs "the same code base" people self-host.</td><td>Free in ours too. We add per-agent grants and receipts.</td></tr>
+      <tr><td>Encrypted git</td><td><a href="https://radicle.dev/guides/user">Radicle</a> calls its private repos "unfit for use today"; <a href="https://github.com/AGWA/git-crypt">git-crypt</a> cannot revoke access; <a href="https://github.com/spwhitton/git-remote-gcrypt">git-remote-gcrypt</a> syncs only on push and pull.</td><td>Ours: real time, with team key rotation.</td></tr>
+      <tr class="us"><td>A signed record of agent work</td><td>About two dozen competing IETF drafts and an AUDIT BoF (17 Nov); <a href="https://github.com/ocsf/ocsf-schema/releases/tag/1.9.0">OCSF 1.9</a> defines signed agent events. <a href="https://agentreceipts.ai">Agent Receipts</a> and <a href="https://nono.sh/docs/cli/features/audit">nono</a> already sign tool calls and sessions.</td><td>Ours: one record across harnesses binding approvals, edits, and reach under your keys.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="box accent" style="margin-top:12px">
+    <h2>Open core, hosted blind</h2>
+    <p><strong>Free and open:</strong> sidecar, the Harness and its amplifiers, the admin app, relay, and entry format, and self-hosting any part, air-gapped if needed. <strong>Paid:</strong> relays, storage, and an edge we run and cannot read; names, certificates, and mail delivery; the team layer; remote models and enclaves on a prepaid balance; support for your own installs. iroh, zrok, and Tailscale earn the same way.</p>
+  </div>
+
+  <footer class="page-foot"><span>sidecar is being built. GitHub stars fetched 1 November 2026.</span><span>Sources: sidecar/research_notes, GitHub, Stack Overflow 2026</span></footer>
+</section>
+
+<!-- PAGE 5: WHAT'S OURS, AND WHO PAYS -->
+<section class="page" aria-label="Page 5: What's ours, and who pays">
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>5 / 6 · Market</span></header>
+
+  <h1>What's ours, and who pays</h1>
+  <p class="lede">Models and tools are table stakes. Getting more from every model, on a record under your own keys, is the product.</p>
+
+  <h2>Where we stand, piece by piece</h2>
+  <div class="tw">
+  <table class="stand" aria-label="Where the sidecar stands against what exists">
+    <thead><tr><th>Piece</th><th>Who already sells it</th><th>Where we stand</th></tr></thead>
+    <tbody>
+      <tr><td>A stronger model advising a cheaper one</td><td><a href="https://claude.com/blog/the-advisor-strategy">Anthropic's advisor tool</a>; <a href="https://ampcode.com/news/the-dial">Amp</a> pairs every tier with a stronger oracle</td><td>At par on the idea. Ours spans the models you mix, with checks.</td></tr>
+      <tr><td>Reach: forwards, private addresses, public names</td><td>ngrok, Cloudflare Tunnel, and Tailscale (<a href="https://tailscale.com/blog/codex-cloud-tailscale">Codex cloud's only VPN</a>)</td><td>At par, and free self-hosted. We add per-agent grants and receipts.</td></tr>
+      <tr><td>Agent mail</td><td>AgentMail, Resend Inboxes, Cloudflare Email Service</td><td>At par; our mail servers see only ciphertext and small headers.</td></tr>
+      <tr><td>Coordination across agents</td><td>Claude Code agent teams, Codex boards, Block's Buzz, Warp, Entire</td><td>Also span harnesses; we don't lead.</td></tr>
+      <tr class="us"><td>A signed team ledger across harnesses, under customer keys</td><td>Happy and Infisical Agent Vault keep host-unreadable records; none binds approvals, edits, and reach in one.</td><td>Ours.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">Why the gap stays open: harness owners earn when work stays on their runtime, and gateway and recorder vendors are built on reading the data. That is an inference about incentives.</p>
+
+  <div class="two-col">
+    <div>
+      <h2>Who pays</h2>
+      <table class="mini tiers3" aria-label="Plans and charges">
+        <tbody>
+          <tr><td>Community<span class="price">Free</span></td><td>The Harness and amplifiers, local models, storage on your devices, mail.</td></tr>
+          <tr><td>Pro<span class="price">Hosted</span></td><td>100 GB of hosted, encrypted, versioned storage, and higher caps.</td></tr>
+          <tr><td>Team<span class="price">$10 / month</span></td><td>Three seats, then $10 a seat; Pro's caps per seat, RBAC, custom sign-in, domain.</td></tr>
+          <tr><td>Compute<span class="price">Cost × 1.20</span></td><td>Remote models, enclaves, searches. Local models and your plans: no charge.</td></tr>
+          <tr><td>Services<span class="price">By contract</span></td><td>Private networks planned with us and set up on your machines.</td></tr>
+        </tbody>
+      </table>
+      <p class="note">Team: $10 a month or $80 a year, set 26 November 2026. Compute: the provider's price × 1.20, prepaid; the markup covers fees and leaves a margin.</p>
+    </div>
+    <div>
+      <h2>Where we start</h2>
+      <p class="lead-in">Privacy-first developers, founders, and consultants already in URnetwork's apps, on the CLI and Pro: the job is the reason, privacy is the gate, and proof makes them believe. Team is the second sale, first where a contract demands proof:</p>
+      <ul class="tight">
+        <li>Agencies and outsourcers under client AI terms, one AI policy per client</li>
+        <li>Suppliers to banks and defense primes with flow-down AI terms (Citi, Lockheed)</li>
+        <li>Teams whose cloud agents need private reach</li>
+        <li>Fintech and other regulated teams, including mixed open-weight fleets</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Money is moving into this space</h2>
+  <ul class="tight cols2">
+    <li><strong>Entire:</strong> $60M seed (Feb 2026), agent sessions in git</li>
+    <li><strong>Span:</strong> $25M (Nov 2025), agent traces</li>
+    <li><strong>AgentMail:</strong> <a href="https://techcrunch.com/2026/03/10/agentmail-raises-6m-to-build-an-email-service-for-ai-agents/">$6M seed</a> (Mar 2026), agent email</li>
+    <li><strong>Keycard</strong> ($38M), <strong>Mem0</strong> ($24M): identity, memory</li>
+    <li><strong>Tailscale:</strong> <a href="https://betakit.com/corporate-vpn-startup-tailscale-secures-230-million-cad-series-c-on-back-of-surprising-growth/">$160M Series C</a> (Apr 2025), <a href="https://tailscale.com/use-cases/secure-ai-agent-connectivity">now for agents</a></li>
+    <li><strong>Agent 365:</strong> <a href="https://www.microsoft.com/licensing/faqs/122">$15 per user</a>, agents unlicensed</li>
+  </ul>
+
+  <div class="timeline three" aria-label="Why now">
+    <div><b>Now</b>Questionnaires ask which AI a team uses and whether a human reviews its work.</div>
+    <div><b>From Dec 2027</b>If finalized, SOC 2's AI points of focus prompt auditors' questions, though they require no specific control.</div>
+    <div class="moat"><b>The moat is service, not lock-in</b>The format is open, so nothing traps the record. Teams stay for the amplifiers, hosting, and support.</div>
+  </div>
+
+  <footer class="page-foot"><span>sidecar is being built. Team prices set 26 November 2026.</span><span>Sources: sidecar/research_notes, DESIGN-UI.md, DESIGN-COMPUTE.md §9</span></footer>
+</section>
+
+<!-- PAGE 6: PROOF BEFORE SCALE -->
+<section class="page" aria-label="Page 6: Proof before scale">
+  <header class="page-head"><span class="brand">URnetwork · sidecar</span><span>6 / 6 · The plan</span></header>
+
+  <h1>Proof before scale</h1>
+  <p class="lede">Numbers after the bench. Every amplifier is measured, model by model, before we publish a figure, and design partners test the rest.</p>
+
+  <h2>The harness bench</h2>
+  <div class="strip">
+    <div><b>50 tasks, 20 held out</b>Code, research, mail, and calendar. The held-out tasks admit each tuned setting.</div>
+    <div><b>No model judges another</b>A Go checker reads each task's end state, tests included.</div>
+    <div><b>Paired and repeated</b>Three rounds a model, compared task by task; about $50 to $300 a measurement.</div>
+    <div><b>Shown only where measured</b>"In our tests" figures beside each amplifier in the apps, rounded.</div>
+  </div>
+
+  <h2 style="margin-top:12px">What ships, in order</h2>
+  <div class="roadmap">
+    <div class="stage now">
+      <b>Being built: the encrypted base</b>
+      <p>Encrypted storage and keys, the record with restore, and reach behind approved grants; then names and the TLS edge, teams, mail, and search.</p>
+    </div>
+    <div class="stage">
+      <b>Next: the Harness, with checks</b>
+      <p>The Harness, local models, the bench, guardrails, and checks; then the gateway, ChatGPT and Grok plans, tuning per model, the reviewer, and retries.</p>
+    </div>
+    <div class="stage">
+      <b>Then: enclaves, and the rest</b>
+      <p>Enclaves, parallel attempts, memory, and finer taint. Remote TEE inference opens when a provider passes its gate and the verifier its audit.</p>
+    </div>
+  </div>
+  <p class="note">Each stage ships whole. Until the bench measures a model, it runs guided with no tuned setting, so nothing waits on the bench.</p>
+
+  <h2 style="margin-top:12px">Ten to fifteen design partners</h2>
+  <p class="lead-in">Teams of 5 to 150 engineers on two or more harnesses, two or three of them on open weights. Each question has a measure, and a decision if the answer is no.</p>
+  <div class="tw">
+  <table class="metrics short" aria-label="What the design partners test">
+    <thead><tr><th>Question</th><th>What we measure</th><th>If the answer is no</th></tr></thead>
+    <tbody>
+      <tr><td>Do the amplifiers pay off?</td><td>Cost per solved task, each amplifier on and off</td><td>Keep only those that gain</td></tr>
+      <tr><td>Do people pair a reviewer?</td><td>Share of agents with a reviewer, and its cost</td><td>Lead with checks, which need no choice</td></tr>
+      <tr><td>Do people mix models?</td><td>Runs by source: local, plan, session, cloud</td><td>Lead with one model, done well</td></tr>
+      <tr><td>Do developers keep it on?</td><td>Daily use of the vault and restore</td><td>Rework the developer hook first</td></tr>
+      <tr><td>Will teams pay?</td><td>Conversions at $10 a month for three seats</td><td>Re-price before launch</td></tr>
+      <tr><td>Is reach a wedge?</td><td>Cloud-agent grants approved and used weekly</td><td>Keep reach as a feature</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="boxes">
+    <div class="box accent">
+      <h2>Trust documents first</h2>
+      <p>Before "end-to-end encrypted" or a figure of ours appears in public:</p>
+      <ul class="tight">
+        <li>sidecar, the admin app, relay, and entry format ship open source, with signed releases.</li>
+        <li>The security page says the cryptography is not yet independently audited.</li>
+        <li>A threat model assumes a malicious server and lists all metadata our servers see.</li>
+        <li>The TEE verifier is audited externally before anyone's first TEE call.</li>
+        <li>No figure of ours until the bench has measured it.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h2>Risks we manage</h2>
+      <ul class="tight">
+        <li><strong>Targets may miss.</strong> We publish what the bench shows, and keep each amplifier only where it gains.</li>
+        <li><strong>Hard work stays hard.</strong> On the hardest tasks a stronger model still wins; the reviewer brings one in.</li>
+        <li><strong>Provider gates.</strong> Remote TEE inference and enclaves wait on providers and audits; local models and your plans don't.</li>
+        <li><strong>Free built-ins and self-hosting.</strong> We sell hosting we can't read, the team layer, compute, and support.</li>
+        <li><strong>Completeness.</strong> Hooks differ by harness, so each run states what the record could not see.</li>
+      </ul>
+    </div>
+  </div>
+
+  <footer class="page-foot"><span>sidecar is being built. The metrics are the pilot plan, not results.</span><span>Sources: DESIGN-COMPUTE.md §18.1, §19, §31; HANDOFF.md</span></footer>
+</section>
+
+</body>
+</html>

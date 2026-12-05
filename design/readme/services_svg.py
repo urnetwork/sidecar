@@ -9,6 +9,12 @@ OUT = os.path.dirname(os.path.abspath(__file__))
 os.makedirs(OUT, exist_ok=True)
 
 CARDS = [
+    ('Amplifiers', 'harness', 'bolt',
+     "Get more from every model: pair a stronger reviewer with a lesser one, check results before "
+     "they count, retry with what went wrong, and remember what worked."),
+    ('Console', 'ur', 'terminal',
+     "Type ur for the Harness full screen: your session, the prompt and the pills. Escape always "
+     "goes to the prompt, Ctrl-C always clears it, and a key does one thing."),
     ('Encrypted storage', 'evs', 'storage',
      "Git repos and file trees, encrypted on your device: paths, names, messages and contents. "
      "Stock git still works, and your other devices hear of changes in real time."),
@@ -49,6 +55,7 @@ CARDS = [
 
 # Icons drawn on a 24-unit grid, stroked.
 ICONS = {
+    'bolt': '<path d="M13 2.5L4.5 13.5h6.5l-1 8 8.5-11h-6.5l1-8z"/>',
     'storage': '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>'
                '<path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>',
     'key': '<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3"/><path d="M16.5 6.5l3 3"/><path d="M14 9l2 2"/>',

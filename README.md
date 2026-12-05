@@ -1,5 +1,12 @@
 # sidecar
 
+**Get more from your API.** sidecar makes AI cheaper and easier to get value from.
+
+- **More value from your API tokens.** Pair smaller models with a larger mentor.
+- **Fewer deviations.** A goal-focused harness keeps models focused on delivering value.
+- **Zero lock-in.** Mix and match any model and coordinate across machines, including private inference in verified hardware.
+- **Zero extra charge for privacy.** End-to-end encryption tools built in: file storage and email.
+
 <a href="design/readme/sidecar-preview.mp4"><img alt="A 30-second preview of what's coming: Burner, Bot, programs, Bridge, storage on your own devices, setup in your own cloud, and the desktop menu bar" src="design/readme/sidecar-preview.gif" width="100%"></a>
 
 End-to-end encrypted infrastructure for agents, storage and mail. It runs on your devices and holds your keys; URnetwork's services see only ciphertext.
@@ -10,7 +17,7 @@ The design is in [DESIGN.md](DESIGN.md) for the system, [DESIGN-COMPUTE.md](DESI
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/readme/services-dark.svg">
-  <img alt="sidecar services: encrypted storage (evs), storage on your own devices, keys and access, agent record (MCP), Bot, enclaves in your own cloud, email and burners, public HTTPS (tlsedge), private network (bridge), sockets and sharing, teams, encrypted search" src="design/readme/services-light.svg" width="100%">
+  <img alt="sidecar services: amplifiers, which get more from every model; the console, the Harness full screen in a terminal; encrypted storage (evs), storage on your own devices, keys and access, agent record (MCP), Bot, enclaves in your own cloud, email and burners, public HTTPS (tlsedge), private network (bridge), sockets and sharing, teams, encrypted search" src="design/readme/services-light.svg" width="100%">
 </picture>
 
 ---

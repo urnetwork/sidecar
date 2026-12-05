@@ -35,7 +35,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 131 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 133 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. None of them is written yet. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9).
@@ -543,7 +543,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **131 tests** in 21 areas: 42 P0, 80 P1 and 9 P2. It assumes the first version is all of DESIGN.md
+This section plans **133 tests** in 21 areas: 44 P0, 78 P1 and 11 P2. It assumes the first version is all of DESIGN.md
 (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a person's
 first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -567,7 +567,8 @@ potentially spin up a headless browser but i would prefer to keep the test entir
 Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
 SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
 hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
-BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4.
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7.
 
 ### 10.1 What a test is, and is not
 
@@ -862,9 +863,10 @@ parentheses.
 | [BOT-7](#bot-7) | A long job on a strong model, which runs itself | P1 | M11; a live lean model from M12a, the fetch at M13a | stack (ScriptedModel, lean in a test policy); live (one model the harness bench measured lean) |
 | [BOT-8](#bot-8) | A small model keeps its guidance, and a new one starts guided | P1 | M11; the policy's modes from M12a | stack (fake engine, ScriptedModel); live (one model's harness bench result) |
 | [BOT-9](#bot-9) | A cheap model's slips, caught before they cost | P1 | M11 | stack (ScriptedModel, guided in a test policy) |
-| [BOT-10](#bot-10) | Done means checked | P1 | M11; retries at M13a, enclaves at M14 | stack (ScriptedModel, fake engine); live (one cheap model in an enclave) |
+| [BOT-10](#bot-10) | Done means checked | P0 | M11; retries at M13a, enclaves at M14 | stack (ScriptedModel, fake engine); live (one cheap model in an enclave) |
 | [BOT-11](#bot-11) | A stronger reviewer, paired in one tap | P1 | M12a | stack (ScriptedModel as agent and as reviewer, hosted); live (one cheap model with one strong reviewer) |
-| [BOT-12](#bot-12) | It remembers what worked | P1 | M14 | stack (ScriptedModel, guided) |
+| [BOT-12](#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, guided) |
+| [BOT-13](#bot-13) | Type `ur`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
 
 **ENC.** Enclaves and machines in my own cloud
 
@@ -894,7 +896,7 @@ parentheses.
 | [SAFE-1](#safe-1) | The classifier approves the ordinary, and asks about the rest | P0 | M13a, M13b | stack |
 | [SAFE-2](#safe-2) | Told once, plainly, before anything leaves | P1 | M11 on | stack |
 | [SAFE-3](#safe-3) | A stolen old-style key opens nothing | P0 | M2; tokens and sessions at M1, mail at M9, plans at M12a | stack (hosted, store, island) |
-| [SAFE-4](#safe-4) | A target copied from a mail asks, and a reader's answer doesn't taint | P1 | M14 | stack |
+| [SAFE-4](#safe-4) | A target copied from a mail asks, and a reader's answer doesn't taint | P0 | M14 | stack |
 
 **PROG.** Programs
 
@@ -920,6 +922,7 @@ parentheses.
 | [SITE-4](#site-4) | The extension fills what the vault holds | P1 | M8 | stack (fixture) |
 | [SITE-5](#site-5) | The team, read in a browser | P1 | M6; the whole member device at M13a | stack (Node) |
 | [SITE-6](#site-6) | A throwaway address on ur.io | P2 | M8; Community at M13a | stack (Node) |
+| [SITE-7](#site-7) | The CLI page says what you get, and only what's measured | P2 | M13a | stack (Node, headless) |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -1087,6 +1090,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4) |
 | CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11) |
+| CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13) |
+| CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
+| CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1123,6 +1129,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-29 | Reviewer pairing, easy to set up | [BOT-11](#bot-11) |
 | UI-30 | The owner's answer on setting up a reviewer | [BOT-11](#bot-11) |
 | UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](#bot-11) |
+| UI-32 | The console in the terminal | [BOT-13](#bot-13) |
+| UI-33 | The CLI page and sidecar lead with "Get more from your API" | [SITE-7](#site-7) |
+| UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
+| UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1233,7 +1244,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | Accessor | Tests | Which |
 |---|---|---|
 | `GetApprovals` | 55 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7) |
-| `NewHarness` | 35 | [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3) |
+| `NewHarness` | 36 | [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3) |
 | `GetEvs` | 22 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5) |
 | `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
 | `Models` | 16 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2) |
@@ -1457,7 +1468,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur gateway` | 5 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4) |
 | `ur git` | 1 | [BOT-1](#bot-1) |
-| `ur harness` | 14 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3) |
+| `ur harness` | 15 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
@@ -1468,7 +1479,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur keys` | 2 | [START-2](#start-2), [REC-2](#rec-2) |
 | `ur listeners` | 1 | [NET-6](#net-6) |
 | `ur lock` | 1 | [START-6](#start-6) |
-| `ur login` | 5 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1) |
+| `ur login` | 6 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [SITE-7](#site-7) |
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
@@ -1504,11 +1515,11 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 99 |
-| evs | 92 |
+| api | 101 |
+| evs | 93 |
 | connect | 51 |
 | gkm | 44 |
-| compute | 32 |
+| compute | 33 |
 | sockets | 32 |
 | mxedge | 19 |
 | push | 18 |
@@ -1543,7 +1554,7 @@ Names of `ur` in the designs that no test uses, and why:
 | NewFakeBase | [PAY-7](#pay-7) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
-| ScriptedModel | [MAIL-6](#mail-6), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3) |
+| ScriptedModel | [MAIL-6](#mail-6), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -1556,7 +1567,9 @@ Names of `ur` in the designs that no test uses, and why:
 | a fixture shop | [MAIL-2](#mail-2) |
 | a fixture site | [SITE-6](#site-6) |
 | a gamma chain | [PAY-5](#pay-5) |
+| a headless browser | [SITE-7](#site-7) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
+| a pseudo-terminal | [BOT-13](#bot-13) |
 | a reports feed | [LIFE-1](#life-1) |
 | a retrying MTA | [HOME-9](#home-9) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1) |
@@ -1678,6 +1691,14 @@ itself (10.1).
 | Storage | ST16 | [HOME-6](#home-6) |
 | Storage | ST17 | [ENC-4](#enc-4) |
 | Storage | ST18 | [HOME-2](#home-2) |
+| Console | CN1 | [BOT-13](#bot-13) |
+| Console | CN2 | [BOT-13](#bot-13) |
+| Console | CN3 | [BOT-13](#bot-13) |
+| Console | CN4 | [BOT-13](#bot-13) |
+| Console | CN5 | [BOT-13](#bot-13) |
+| Console | CN6 | [BOT-13](#bot-13) |
+| Console | CN7 | [BOT-13](#bot-13) |
+| Console | CN8 | [BOT-13](#bot-13) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
 | Cloud setup | CL3 | [ENC-5](#enc-5) |
@@ -1696,9 +1717,9 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 42 |
-| P1 | every other use case, at its milestone | 80 |
-| P2 | depth, variants and rare cases. Built last, and they gate too | 9 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 44 |
+| P1 | every other use case, at its milestone | 78 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 11 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
 features a test needs, P0 before P1 before P2:
@@ -1709,8 +1730,8 @@ features a test needs, P0 before P1 before P2:
 | 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
 | 3 | M6 and M7: teams, receiving mail | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4); **P2** [TEAM-9](#team-9) |
 | 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
-| 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2) |
-| 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [BOT-12](#bot-12), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [SAFE-4](#safe-4) |
+| 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
+| 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
@@ -1726,14 +1747,14 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 189 `stack` leg-runs take at most 26 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+All 193 `stack` leg-runs take at most 27 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
 each shard inside the runner's own walls of 90 minutes and four hours: 18 shards a night and 20 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when all 131 tests have passed three times in a row on `stack`, and once on each live leg that
+- Version 0 ships when all 133 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
@@ -1787,7 +1808,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, and BOT-7 to BOT-12, PROG-3, MODEL-10, ENC-7 and SAFE-4 on 2026-12-04. 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, and BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04. 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -4601,7 +4622,7 @@ ScriptedModel.
 
 ##### BOT-10. Done means checked
 
-*P1 · M11; retries at M13a, enclaves at M14 · stack (ScriptedModel, fake engine); live (one cheap model in an enclave)
+*P0 · M11; retries at M13a, enclaves at M14 · stack (ScriptedModel, fake engine); live (one cheap model in an enclave)
 · from CO-58, CO-59*
 
 Every run ends with the Harness's own check of what it produced, never the agent's word; a failed check goes back
@@ -4681,7 +4702,7 @@ ScriptedModel.
 
 ##### BOT-12. It remembers what worked
 
-*P1 · M14 · stack (ScriptedModel, guided) · from CO-59*
+*P2 · M14 · stack (ScriptedModel, guided) · from CO-59*
 
 A person's agent remembers checked successes and fixed mistakes from their own runs, kept in their vault, and the
 person can see and erase each one.
@@ -4708,6 +4729,45 @@ person can see and erase each one.
 evs, gkm; outside: ScriptedModel.
 
 *In* `user_bot_test.go`, `TestE2eUserBot12`. *Builds on* DESIGN-COMPUTE §31.12; DESIGN-UI.md T30.
+
+<a id="bot-13"></a>
+
+##### BOT-13. Type `ur`, and every key does one thing
+
+*P1 · M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-61, CO-62, CO-63, UI-32, UI-34, UI-35, UI-36*
+
+A person types `ur` in a terminal and gets the Harness full screen: the session, the prompt and the pills. Escape
+always goes to the prompt, Ctrl-C always clears it, a run stops only from the Stop pill, and leaving keeps the agents
+working.
+
+**Who:** sam (a laptop's terminal), an agent on a scripted model with a long task, three earlier prompts in Sam's
+record from his phone.
+
+1. Sam types `ur`. The console opens on Sam's session with "Get more from your AI" and its five lines, and the pills
+   under the prompt. Up shows the newest earlier prompt, the one typed on the phone, then the one before; Escape
+   brings back the draft. Ctrl-R finds a prompt by a word, and Enter puts it in the prompt.
+2. Sam sends a long task. While it runs, Escape and Ctrl-C at an empty prompt stop nothing; Down moves to the pills,
+   where Stop has appeared; Escape goes back to the prompt. Sam opens Model, then Agents: each takes over the screen,
+   and Escape returns to the prompt each time.
+3. Sam types half a prompt and presses Ctrl-C: the prompt is empty, and the run goes on. Down, Stop, Enter: the run
+   stops. Sam starts another and presses Ctrl-D: the console closes, and the agent keeps working in the daemon. Sam
+   types `ur` again: the session is as it was, the hint says one agent is still working, and the draft is back.
+
+**Holds**
+
+- Each key does the same thing in every state the test reaches: Escape to the prompt, Ctrl-C clearing only the prompt,
+  Up and Down along history, the prompt and the pills, Enter doing what has focus.
+- History comes from Sam's records on every device of his, never a file on the laptop; a prompt from another member
+  never shows.
+- Untrusted text reaches the screen with its control characters removed, as the line renderer's does.
+
+**Also:** `ur` with stdin that isn't a terminal speaks MCP. `ur --plain` gives the line renderer. A request that waits
+shows the Needs you pill, whose takeover answers it where its rule allows. `/guide` shows the welcome again.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, Abort, AddListener); CLI: `ur`, `ur harness`, `ur --help`;
+services: evs, api, compute; outside: ScriptedModel, a pseudo-terminal.
+
+*In* `user_bot_test.go`, `TestE2eUserBot13`. *Builds on* DESIGN-COMPUTE §7.11; DESIGN-UI.md The terminal, CN1 to CN8.
 
 #### ENC. Enclaves and machines in my own cloud
 
@@ -5180,7 +5240,7 @@ api, auth, gkm, evs, sockets, connect, tlsedge.
 
 ##### SAFE-4. A target copied from a mail asks, and a reader's answer doesn't taint
 
-*P1 · M14 · stack · from CO-59*
+*P0 · M14 · stack · from CO-59*
 
 In a tainted run, an action whose target came from untrusted text goes to the person whatever the classifier says, and
 a reader sub-agent reads untrusted text for its parent without tainting it.
@@ -5525,6 +5585,34 @@ store, from M13a, while it is online.
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
 *In* `user_site_test.go`, `TestE2eUserSite6`. *Builds on* DESIGN §18.8's quick burner, Q-SDK-4.
+
+<a id="site-7"></a>
+
+##### SITE-7. The CLI page says what you get, and only what's measured
+
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35*
+
+A developer opens ur.io/cli and reads how sidecar gets more from their API, with no figure the bench hasn't measured,
+then follows a box to the docs.
+
+**Who:** a visitor's browser, ur.io from the stack, the bench's published figures (none, then one).
+
+1. The visitor opens ur.io/cli: the headline is "Get more from your API", with the four points under it; the two that
+   carry figures read without them, since the bench hasn't published any.
+2. The bench publishes its figure for pairing a mentor: the page shows it, rounded, with its footnote. The visitor
+   follows the Amplifiers box and the Console box to their docs pages.
+
+**Holds**
+
+- No figure appears on the page unless the bench measured it, and the TEE point says private inference in verified
+  hardware.
+- Every box links to its docs page, and the install box copies `install.sh` and `ur login`.
+
+**Also:** The page in each of the 30 locales.
+
+*Uses* CLI: `ur login`; services: api; outside: a headless browser.
+
+*In* `user_site_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109.
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
