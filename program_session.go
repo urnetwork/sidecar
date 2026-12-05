@@ -172,14 +172,14 @@ func programRunRootId(runId Id, leaf [sha256.Size]byte, root *RecordReadEntry, e
 	body := &protocol.SessionEntryBody{}
 	if proto.Unmarshal(root.Body, body) != nil ||
 		len(body.GetParentNodeId()) != 0 || len(body.GetParentRunId()) != 0 || len(body.GetSameAs()) != 0 ||
-		SessionNodeCheck(body, nil) != nil || recordIdOf(body.GetNodeId()) == (Id{}) {
+		SessionNodeCheck(body, nil) != nil || recordIdOf(body.GetNodeId()) == (Id{}) || !nativeProgramRunRoot(runId, body) {
 		return nil, ErrProgramRunUnavailable
 	}
 	var programId *Id
 	if program := body.GetProgramId(); len(program) != 0 {
 		id, err := IdFromBytes(program)
 		agentId, agentErr := IdFromBytes(root.Header.Header.GetAgentId())
-		if err != nil || id == (Id{}) || agentErr != nil || agentId == (Id{}) || !nativeProgramRunRoot(runId, body) {
+		if err != nil || id == (Id{}) || agentErr != nil || agentId == (Id{}) {
 			return nil, ErrProgramRunUnavailable
 		}
 		programId = &id
@@ -188,7 +188,7 @@ func programRunRootId(runId Id, leaf [sha256.Size]byte, root *RecordReadEntry, e
 		if entry == root {
 			continue
 		}
-		if programId != nil && deferred != nil && entry.State == RecordEntryDeferred {
+		if deferred != nil && entry.State == RecordEntryDeferred {
 			deferred[entry.Leaf] = true
 			continue
 		}

@@ -46,6 +46,19 @@ func testProgramRunSystem(t *testing.T, world *testSessionJournalWorld, program 
 	return testProgramRunPiBody(t, entry, sidecar.SessionNodeMessage, program)
 }
 
+// Builds the ordinary model-change child that the native Harness journals after its system root.
+func testProgramRunModelChange(t *testing.T, world *testSessionJournalWorld, parentKey string,
+	parentBody *protocol.SessionEntryBody) (string, *protocol.SessionEntryBody) {
+	t.Helper()
+	entry := sidecar.NewHarnessPiModelChangeEntry(sidecar.NewHarnessPiEntryId(), parentKey, world.world.clock.Now(),
+		&sidecar.HarnessPiModelChange{Provider: "fixture", ModelId: "fixture-model", ChangedBy: sidecar.HarnessModelChangedByPerson})
+	body := testProgramRunPiBody(t, entry, sidecar.SessionNodeModelChange, nil)
+	body.ParentNodeId = parentBody.NodeId
+	chain := testSessionChain(parentBody.ChainSha256, body.ItemSha256)
+	body.ChainSha256 = chain[:]
+	return entry.Id(), body
+}
+
 // Alters an item while keeping its hashes valid, so the native shape check has to reject it.
 func testProgramRunChangeItem(t *testing.T, body *protocol.SessionEntryBody, pointer string, value any) {
 	t.Helper()
@@ -109,15 +122,10 @@ func TestProgramOfRunReadsOwnedRoot(t *testing.T) {
 	rootBody = testProgramRunBody(encoded, sidecar.SessionNodeMessage, &programId)
 	rootBody.Parts = []*protocol.SessionPart{part}
 	root := testSealProgramRun(t, hand, runId, rootBody, sidecar.RecordSourceObserved, false)
-	modelEntry := sidecar.NewHarnessPiModelChangeEntry(sidecar.NewHarnessPiEntryId(), rootEntry.Id(), world.world.clock.Now(),
-		&sidecar.HarnessPiModelChange{Provider: "fixture", ModelId: "fixture-model", ChangedBy: sidecar.HarnessModelChangedByPerson})
-	followingBody := testProgramRunPiBody(t, modelEntry, sidecar.SessionNodeModelChange, nil)
-	followingBody.ParentNodeId = rootBody.NodeId
-	chain := testSessionChain(rootBody.ChainSha256, followingBody.ItemSha256)
-	followingBody.ChainSha256 = chain[:]
+	modelKey, followingBody := testProgramRunModelChange(t, world, rootEntry.Id(), rootBody)
 	following := testSealProgramRun(t, hand, runId, followingBody, sidecar.RecordSourceObserved, false)
 	childLink := sidecar.NewHarnessPiLinkEntry(sidecar.NewHarnessPiEntryId(), "", world.world.clock.Now(), &sidecar.HarnessPiLink{
-		To: "parent", AgentId: runId, RunId: runId, Place: sidecar.HarnessLaunchWhereLocal, NodeId: modelEntry.Id(),
+		To: "parent", AgentId: runId, RunId: runId, Place: sidecar.HarnessLaunchWhereLocal, NodeId: modelKey,
 	})
 	childBody := testProgramRunPiBody(t, childLink, sidecar.SessionNodeLink, &programId)
 	child := testSealProgramRun(t, hand, childRunId, childBody, sidecar.RecordSourceObserved, false)
@@ -164,14 +172,21 @@ func TestProgramOfRunLeavesLegacyAndExternalRunsUnassociated(t *testing.T) {
 	hand := world.device.handChain()
 	programId := sidecar.NewId()
 	legacyRun, hookRun, outputRun := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
-	legacy := testSealProgramRun(t, hand, legacyRun, testProgramRunSystem(t, world, nil), sidecar.RecordSourceObserved, false)
+	legacyEntry := sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), "", world.world.clock.Now(),
+		testSessionRebuildSystem("Read the legacy example."))
+	legacyBody := testProgramRunPiBody(t, legacyEntry, sidecar.SessionNodeMessage, nil)
+	legacy := testSealProgramRun(t, hand, legacyRun, legacyBody, sidecar.RecordSourceObserved, false)
+	_, legacyModelBody := testProgramRunModelChange(t, world, legacyEntry.Id(), legacyBody)
+	legacyModel := testSealProgramRun(t, hand, legacyRun, legacyModelBody, sidecar.RecordSourceObserved, false)
 	hookBody := testProgramRunSystem(t, world, &programId)
 	hook := testSealProgramRun(t, hand, hookRun, hookBody, sidecar.RecordSourceHook, false)
 	// Gateway output is observed and can be parentless. Even signed program bytes do not make its item a native root.
 	outputBody := testProgramRunBody([]byte(`{"content":"program_id","role":"assistant","type":"message"}`),
 		sidecar.SessionNodeMessage, &programId)
 	output := testSealProgramRun(t, hand, outputRun, outputBody, sidecar.RecordSourceObserved, false)
-	world.device.pushSessionHand([]uint64{1, 2, 3}, []*sidecar.RecordSealedEntry{legacy, hook, output}, nil, nil, nil)
+	world.device.pushSessionHand([]uint64{1, 2, 3, 4}, []*sidecar.RecordSealedEntry{
+		legacy, legacyModel, hook, output,
+	}, nil, nil, nil)
 	store := testOpenProgramStore(t, world.record)
 
 	for _, test := range []struct {
@@ -182,8 +197,9 @@ func TestProgramOfRunLeavesLegacyAndExternalRunsUnassociated(t *testing.T) {
 	}{
 		{name: "unknown", run: sidecar.NewId(), wantErr: sidecar.ErrProgramRunUnavailable},
 		{name: "hook", run: hookRun},
-		{name: "legacy", run: legacyRun, wantReads: 1},
-		{name: "observed gateway", run: outputRun, wantErr: sidecar.ErrProgramRunUnavailable, wantReads: 2},
+		{name: "cold legacy with model change", run: legacyRun, wantReads: 2},
+		{name: "legacy repeated", run: legacyRun, wantReads: 2},
+		{name: "observed gateway", run: outputRun, wantErr: sidecar.ErrProgramRunUnavailable, wantReads: 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := store.ProgramOfRun(t.Context(), test.run)
