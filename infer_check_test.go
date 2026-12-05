@@ -668,7 +668,7 @@ func TestCheckHarnessModeRefusesPolicyTurnover(t *testing.T) {
 		t.Fatalf("could not reverify the same policy into a separate value: %v", err)
 	}
 	changeAfterJoin(equivalent, nil)
-	call, err := world.router.prepare(t.Context(), request)
+	call, err := world.router.prepare(t.Context(), request, nil)
 	if err != nil || call.Policy != equivalent || call.Entry.HarnessMode != HarnessModeLean ||
 		call.Entry.Remote.ProviderModelId != "test/model-35b" {
 		t.Fatalf("an equivalent verified policy did not preserve the lean model: %+v, %v", call, err)
@@ -688,6 +688,68 @@ func TestCheckHarnessModeRefusesPolicyTurnover(t *testing.T) {
 	if len(calls) != 1 || calls[0].Policy != repinned || calls[0].Entry.HarnessMode != HarnessModeGuided ||
 		calls[0].Entry.Remote.ProviderModelId != "test/repinned-model" {
 		t.Fatalf("the retried call did not use the new guided selection: %+v", calls)
+	}
+}
+
+// A Harness request built from an earlier catalog must be rebuilt when the same name resolves to a new pin and mode.
+func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
+	world, measured, _ := testInferHarnessModeCheck(t)
+	const name = "directtest-test-model-35b-high"
+	resolve := func() *InferCatalogResolution {
+		t.Helper()
+		catalog, err := world.router.Catalog(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolution, err := catalog.Resolve(name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resolution
+	}
+	setPolicy := func(policy *ComputePolicy) {
+		world.policy.stateLock.Lock()
+		defer world.policy.stateLock.Unlock()
+		world.policy.policy = policy
+	}
+	request, selected := testInferRequest(name, ""), resolve()
+	if selected.Entry.HarnessMode != HarnessModeLean || selected.Entry.Remote.ProviderModelId != "test/model-35b" {
+		t.Fatalf("original selection = %+v", selected.Entry)
+	}
+
+	equivalent, err := testAttestVerifyDocument(t, measured.Document())
+	if err != nil || equivalent == measured {
+		t.Fatalf("could not reverify the selected policy into a separate value: %v", err)
+	}
+	setPolicy(equivalent)
+	if _, err := world.router.prepare(t.Context(), request, selected); err != nil {
+		t.Fatalf("a separately verified copy of the selected policy was refused: %v", err)
+	}
+	budgetChecks, remoteGates := world.budgets.asked, len(world.policy.operations)
+
+	repinned := testInferHarnessModeReplacement(t)
+	// The replacement is current even before the router joins its own catalog.
+	setPolicy(repinned)
+	events, err := world.router.infer(t.Context(), request, selected)
+	refused := testInferErrorOf(t, err, InferErrorModelRefused)
+	if events != nil || refused.Reason != inferRefusedRuleSelectionChanged || refused.Model != name ||
+		world.dispatched() != 0 || world.budgets.asked != budgetChecks || len(world.policy.operations) != remoteGates {
+		t.Fatalf("stale selection: stream %v, refusal %s, calls %d, budget checks %d, remote gates %d",
+			events != nil, refused.Reason, world.dispatched(), world.budgets.asked-budgetChecks, len(world.policy.operations)-remoteGates)
+	}
+
+	events, err = world.router.infer(t.Context(), testInferRequest(name, ""), resolve())
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := testInferDrain(t, events)
+	if len(received) == 0 || received[len(received)-1].Kind != InferEventEnd {
+		t.Fatalf("the new selection did not complete: %+v", received)
+	}
+	calls := world.direct.called()
+	if len(calls) != 1 || world.dispatched() != 1 || calls[0].Name != name || calls[0].Policy != repinned ||
+		calls[0].Entry.HarnessMode != HarnessModeGuided || calls[0].Entry.Remote.ProviderModelId != "test/repinned-model" {
+		t.Fatalf("the new selection did not dispatch on the replacement pin and mode: %+v", calls)
 	}
 }
 

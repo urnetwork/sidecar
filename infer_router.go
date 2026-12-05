@@ -32,9 +32,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
+
+// The model selection that shaped the Harness context changed before admission.
+const inferRefusedRuleSelectionChanged = "model_selection_changed"
 
 // The router's surface (§6.4, D-INFER-1), the same for the Harness and the gateway.
 type InferRouter interface {
@@ -239,7 +243,7 @@ func (self *inferRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
 
 // See InferRouter.
 func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error {
-	call, err := self.prepare(ctx, request)
+	call, err := self.prepare(ctx, request, nil)
 	if err != nil {
 		return err
 	}
@@ -249,7 +253,12 @@ func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error
 
 // See InferRouter.
 func (self *inferRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
-	call, err := self.prepare(ctx, request)
+	return self.infer(ctx, request, nil)
+}
+
+// Runs request with the catalog resolution used to build its context, where supplied by the Harness.
+func (self *inferRouter) infer(ctx context.Context, request *InferRequest, expected *InferCatalogResolution) (<-chan *InferEvent, error) {
+	call, err := self.prepare(ctx, request, expected)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +270,7 @@ func (self *inferRouter) Infer(ctx context.Context, request *InferRequest) (<-ch
 }
 
 // The call request makes, resolved and checked; else the *InferError Infer answers.
-func (self *inferRouter) prepare(ctx context.Context, request *InferRequest) (*InferCall, error) {
+func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, expected *InferCatalogResolution) (*InferCall, error) {
 	if ctx.Err() != nil {
 		return nil, newInferError(InferErrorCanceled, "the call's context ended before it was sent")
 	}
@@ -285,6 +294,10 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest) (*I
 		Effort:  resolution.Effort,
 		Name:    resolution.Name,
 	}
+	if expected != nil && !inferModelSelectionMatches(expected, resolution) {
+		return nil, inferRefused(call, inferRefusedRuleSelectionChanged,
+			"the selected model changed before admission, so its context must be built again")
+	}
 	if err := self.checker.check(ctx, call); err != nil {
 		refused := inferErrorOf(err)
 		if refused.Model == "" {
@@ -293,6 +306,29 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest) (*I
 		return nil, refused
 	}
 	return call, nil
+}
+
+// Whether the router resolved the model and limits used when the Harness built its context.
+func inferModelSelectionMatches(expected *InferCatalogResolution, resolved *InferCatalogResolution) bool {
+	want, got := expected.Entry, resolved.Entry
+	if want == nil || expected.Name != resolved.Name || expected.Effort != resolved.Effort ||
+		want.Provider != got.Provider || want.Model != got.Model || want.Kind != got.Kind || want.Label != got.Label ||
+		want.HarnessMode != got.HarnessMode || want.ContextWindow != got.ContextWindow || want.MaxOutput != got.MaxOutput ||
+		want.Tools != got.Tools || want.ToolBudget != got.ToolBudget {
+		return false
+	}
+	if got.Kind == InferCatalogKindLocal {
+		if want.Local == nil || !slices.Equal(want.Local.Accelerators, got.Local.Accelerators) {
+			return false
+		}
+		return slices.EqualFunc(want.Local.Files, got.Local.Files, func(wantFile, gotFile *InferManifestModelFile) bool {
+			return wantFile != nil && wantFile.Sha256 == gotFile.Sha256 && wantFile.IndexSha256 == gotFile.IndexSha256 &&
+				wantFile.ByteCount == gotFile.ByteCount && wantFile.Accelerator == gotFile.Accelerator &&
+				slices.Equal(wantFile.Platforms, gotFile.Platforms)
+		})
+	}
+	return want.matchesPolicyModel() && got.matchesPolicyModel() &&
+		want.Remote.ProviderModelId == got.Remote.ProviderModelId && !want.policyChanged(got.policyModel.policy)
 }
 
 // model_refused for a name the catalog does not resolve, saying why: a local name on a host that lists no local model
