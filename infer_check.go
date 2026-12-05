@@ -312,7 +312,7 @@ func inferRefused(call *InferCall, rule string, format string, a ...any) *InferE
 }
 
 // See inferChecker.
-func (self *inferSourceChecker) check(ctx context.Context, call *InferCall) error {
+func (self *inferSourceChecker) check(ctx context.Context, call *InferCall, selectionBound bool) error {
 	local := call.Entry.Kind == InferCatalogKindLocal
 	facts := self.read(ctx, !local)
 	if local {
@@ -321,7 +321,7 @@ func (self *inferSourceChecker) check(ctx context.Context, call *InferCall) erro
 		}
 		return nil
 	}
-	return self.checkRemote(ctx, call, facts)
+	return self.checkRemote(ctx, call, facts, selectionBound)
 }
 
 // What the static checks read, once for a call or a list: the person's models key, and for remote models the newest
@@ -412,24 +412,48 @@ func inferPolicyCovers(policy *ComputePolicy, entry *InferCatalogEntry) (Compute
 	return "", "", "the catalog kind " + string(entry.Kind) + " is no remote model's"
 }
 
+// A refusal of the current policy, including a signed turnover that invalidates a bound selection.
+func inferPolicySnapshotRefusal(call *InferCall, policy *ComputePolicy, err error, selectionBound bool) *InferError {
+	if err != nil {
+		return inferRefused(call, InferRefusedRulePolicy, "no compute policy is current: %s", err)
+	}
+	if policy == nil || (selectionBound && len(policy.signature) == 0) {
+		return inferRefused(call, InferRefusedRulePolicy, "no compute policy is current")
+	}
+	if call.Entry.policyChanged(policy) {
+		if selectionBound {
+			return inferSelectionRefused(call)
+		}
+		return inferRefused(call, InferRefusedRulePolicy, "%s", inferPolicyChangedMessage)
+	}
+	return nil
+}
+
+// Re-reads the verified snapshot at a bound call's admission checkpoints.
+func (self *inferSourceChecker) confirmBoundPolicy(ctx context.Context, call *InferCall, facts *inferCheckFacts) *InferError {
+	if ctx.Err() != nil {
+		return newInferError(InferErrorCanceled, "the call's context ended before it was sent")
+	}
+	policy, err := self.sources.Policy.PolicyCurrent()
+	if refused := inferPolicySnapshotRefusal(call, policy, err, true); refused != nil {
+		return refused
+	}
+	facts.policy = policy
+	return nil
+}
+
 // The static half of a remote model's checks, which turns on no call: the sources, the policy's cover, the floor, the
 // providers, tee_only and allow. Answers the label the policy gives and the gate that passed it, or the refusal, and
 // the operation the remote-work gate judges.
-func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheckFacts) (ComputeLabel, ComputeRemoteOperation, *ComputeModelGate, *InferError) {
+func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheckFacts, selectionBound bool) (ComputeLabel, ComputeRemoteOperation, *ComputeModelGate, *InferError) {
 	if self.sourcesErr != nil {
 		return "", "", nil, inferRefused(call, InferRefusedRuleSource, "remote models are refused: %s", self.sourcesErr)
 	}
 	if unwired := self.sources.unwired(); 0 < len(unwired) {
 		return "", "", nil, inferRefused(call, InferRefusedRuleSource, "remote models wait for %s, which this build does not wire", strings.Join(unwired, ", "))
 	}
-	if facts.policyErr != nil {
-		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "no compute policy is current: %s", facts.policyErr)
-	}
-	if facts.policy == nil {
-		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "no compute policy is current")
-	}
-	if call.Entry.policyChanged(facts.policy) {
-		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s", inferPolicyChangedMessage)
+	if refused := inferPolicySnapshotRefusal(call, facts.policy, facts.policyErr, selectionBound); refused != nil {
+		return "", "", nil, refused
 	}
 	label, operation, uncovered := inferPolicyCovers(facts.policy, call.Entry)
 	if uncovered != "" {
@@ -449,13 +473,19 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 }
 
 // A remote model's checks, in the file comment's order. Sets the call's policy and floor once they pass.
-func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall, facts *inferCheckFacts) error {
-	label, operation, gate, refused := self.remoteRefusal(call, facts)
+func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall, facts *inferCheckFacts, selectionBound bool) error {
+	label, operation, gate, refused := self.remoteRefusal(call, facts, selectionBound)
 	if refused != nil {
 		return refused
 	}
 	if err := self.sources.Policy.RemoteWork(ctx, operation); err != nil {
 		return inferRefused(call, InferRefusedRulePolicy, "%s", err)
+	}
+	if selectionBound {
+		// RemoteWork can install a new policy while refreshing tickets. Refuse that turnover before budgets.
+		if refused := self.confirmBoundPolicy(ctx, call, facts); refused != nil {
+			return refused
+		}
 	}
 	if err := self.sources.Budgets.Admit(ctx, call); err != nil {
 		var inferError *InferError
@@ -477,6 +507,12 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 	if label == ComputeLabelNone {
 		if err := self.checkDisclosure(ctx, call, facts.policy); err != nil {
 			return err
+		}
+	}
+	if selectionBound {
+		// A disclosure ask can wait for the person. This final read fixes the snapshot the admitted call will use.
+		if refused := self.confirmBoundPolicy(ctx, call, facts); refused != nil {
+			return refused
 		}
 	}
 	call.Policy = facts.policy
@@ -510,7 +546,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		if entry.Kind == InferCatalogKindLocal {
 			refused = self.localRefusal(call, facts)
 		} else {
-			_, _, _, refused = self.remoteRefusal(call, facts)
+			_, _, _, refused = self.remoteRefusal(call, facts, false)
 		}
 		if refused == nil {
 			continue
