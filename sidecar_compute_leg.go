@@ -26,6 +26,14 @@ func DefaultSessionSettings() *SessionSettings {
 	return &SessionSettings{}
 }
 
+// DESIGN-COMPUTE §29's, which these legs do not run (program_settings.go on the others).
+type ProgramSettings struct{}
+
+// Nothing: these legs run no such component.
+func DefaultProgramSettings() *ProgramSettings {
+	return &ProgramSettings{}
+}
+
 // DESIGN-COMPUTE §6's, which these legs do not run (infer_settings.go on the others).
 type InferSettings struct{}
 
