@@ -56,7 +56,7 @@ enum HarnessOriginKind {
 message HarnessOrigin { HarnessOriginKind kind = 1; bytes run_id = 2; bytes agent_id = 3; bool tainted = 4; }
 message HarnessAttachOrigin {
   bytes network_id = 1; bytes sidecar_id = 2; bytes enclave_id = 3; uint64 incarnation = 4; bytes exchange_hash = 5;
-  HarnessAttachMode mode = 6; HarnessOrigin origin = 7;
+  HarnessAttachMode mode = 6; HarnessOrigin origin = 7; bytes device_sidecar_id = 8;
 }
 // sidecar/protocol/envelope.proto
 // §6.5: each result has its request's fields.

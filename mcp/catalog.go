@@ -263,9 +263,6 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 // until the review phase prunes them (CONTRACTS C-29).
 var mcpCatalogUnbuilt = []string{
 	"enclave_list", "enclave_status", "enclave_create", "enclave_stop", "enclave_start", "enclave_delete", "enclave_exec",
-	"web_search",
-	"listeners_list",
-	"calendar_list", "calendar_add", "calendar_update", "calendar_delete",
 	"connections_list", "service_call",
 	// registered only once the release's support switch is on, at G-SUP-service (DESIGN-COMPUTE §28.21)
 	"support_send", "support_list", "support_read",

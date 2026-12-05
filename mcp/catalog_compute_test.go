@@ -18,11 +18,13 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The existing BAL-M12-20 and SKILL-M11-07 registrations that have passed the C-29 review.
+// The compute registrations that have passed the C-29 review.
 var testReviewedComputeMcpNames = []string{
 	mcpToolComputeBalance, mcpToolComputeSpend,
 	sidecar.AgentToolRegister, sidecar.AgentToolSummary, sidecar.AgentToolList, sidecar.AgentToolFind,
 	sidecar.AgentToolSend, sidecar.AgentToolBroadcast, sidecar.AgentToolInbox, sidecar.AgentToolClose,
+	mcpToolWebSearch, sidecar.ListenersToolName,
+	sidecar.CalendarToolList, sidecar.CalendarToolAdd, sidecar.CalendarToolUpdate, sidecar.CalendarToolDelete,
 }
 
 // The daemon registers the reviewed compute tools at their design rows. With the support switch on, support's three
