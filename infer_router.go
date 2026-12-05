@@ -67,8 +67,8 @@ type InferLocalEngine interface {
 // The checks every call passes before a route is chosen (infer_check.go). Safe for concurrent use.
 type inferChecker interface {
 	// Nil where call may be dispatched now; else an *InferError, nothing having left the device. Sets call.Policy to
-	// the policy a remote call's checks read.
-	check(ctx context.Context, call *InferCall) error
+	// the policy a remote call's checks read. A bound selection keeps the joined policy through admission.
+	check(ctx context.Context, call *InferCall, selectionBound bool) error
 	// The catalog, each entry the checks would refuse whatever the call listed unavailable with why (§6.3).
 	limit(ctx context.Context, catalog *InferCatalog) *InferCatalog
 }
@@ -295,10 +295,9 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, exp
 		Name:    resolution.Name,
 	}
 	if expected != nil && !inferModelSelectionMatches(expected, resolution) {
-		return nil, inferRefused(call, inferRefusedRuleSelectionChanged,
-			"the selected model changed before admission, so its context must be built again")
+		return nil, inferSelectionRefused(call)
 	}
-	if err := self.checker.check(ctx, call); err != nil {
+	if err := self.checker.check(ctx, call, expected != nil); err != nil {
 		refused := inferErrorOf(err)
 		if refused.Model == "" {
 			refused.Model = call.Name
@@ -306,6 +305,12 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, exp
 		return nil, refused
 	}
 	return call, nil
+}
+
+// A bound request whose model selection must be resolved and rendered again.
+func inferSelectionRefused(call *InferCall) *InferError {
+	return inferRefused(call, inferRefusedRuleSelectionChanged,
+		"the selected model changed before admission, so its context must be built again")
 }
 
 // Whether the router resolved the model and limits used when the Harness built its context.
@@ -318,6 +323,7 @@ func inferModelSelectionMatches(expected *InferCatalogResolution, resolved *Infe
 		return false
 	}
 	if got.Kind == InferCatalogKindLocal {
+		// Admission binds the release file set. The host chooses its accelerator and file within that set.
 		if want.Local == nil || !slices.Equal(want.Local.Accelerators, got.Local.Accelerators) {
 			return false
 		}

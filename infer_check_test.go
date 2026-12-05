@@ -49,12 +49,13 @@ func testInferCheckPolicy() *ComputePolicy {
 
 // The newest policy, the remote-work gate and its clock, each settable.
 type testInferPolicySource struct {
-	stateLock  sync.Mutex
-	policy     *ComputePolicy
-	policyErr  error
-	remoteErr  error
-	now        time.Time
-	operations []ComputeRemoteOperation
+	stateLock     sync.Mutex
+	policy        *ComputePolicy
+	policyErr     error
+	remoteErr     error
+	refreshOnWork *ComputePolicy
+	now           time.Time
+	operations    []ComputeRemoteOperation
 }
 
 // See InferPolicySource.
@@ -69,7 +70,18 @@ func (self *testInferPolicySource) RemoteWork(ctx context.Context, operation Com
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.operations = append(self.operations, operation)
+	if self.remoteErr == nil && self.refreshOnWork != nil {
+		self.policy, self.policyErr = self.refreshOnWork, nil
+		self.refreshOnWork = nil
+	}
 	return self.remoteErr
+}
+
+// Publishes a new current policy or a policy-read error.
+func (self *testInferPolicySource) setPolicy(policy *ComputePolicy, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.policy, self.policyErr = policy, err
 }
 
 // See InferPolicySource.
@@ -638,9 +650,7 @@ func testInferHarnessModeCheck(t *testing.T) (*testInferCheckWorld, *ComputePoli
 	world.router.remoteCatalog = remote
 	return world, policy, func(policy *ComputePolicy, err error) {
 		afterJoin = func() {
-			world.policy.stateLock.Lock()
-			defer world.policy.stateLock.Unlock()
-			world.policy.policy, world.policy.policyErr = policy, err
+			world.policy.setPolicy(policy, err)
 		}
 	}
 }
@@ -656,6 +666,20 @@ func testInferHarnessModeReplacement(t *testing.T) *ComputePolicy {
 		t.Fatal(err)
 	}
 	return policy
+}
+
+// Resolves the model through the same listed catalog a Harness uses to build context.
+func testInferHarnessModeResolution(t *testing.T, world *testInferCheckWorld, name string) *InferCatalogResolution {
+	t.Helper()
+	catalog, err := world.router.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolution, err := catalog.Resolve(name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolution
 }
 
 // Admission accepts a separately verified copy of the same policy. A policy that repins the model during admission
@@ -695,24 +719,8 @@ func TestCheckHarnessModeRefusesPolicyTurnover(t *testing.T) {
 func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 	world, measured, _ := testInferHarnessModeCheck(t)
 	const name = "directtest-test-model-35b-high"
-	resolve := func() *InferCatalogResolution {
-		t.Helper()
-		catalog, err := world.router.Catalog(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		resolution, err := catalog.Resolve(name, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resolution
-	}
-	setPolicy := func(policy *ComputePolicy) {
-		world.policy.stateLock.Lock()
-		defer world.policy.stateLock.Unlock()
-		world.policy.policy = policy
-	}
-	request, selected := testInferRequest(name, ""), resolve()
+	request := testInferRequest(name, "")
+	selected := testInferHarnessModeResolution(t, world, name)
 	if selected.Entry.HarnessMode != HarnessModeLean || selected.Entry.Remote.ProviderModelId != "test/model-35b" {
 		t.Fatalf("original selection = %+v", selected.Entry)
 	}
@@ -721,7 +729,7 @@ func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 	if err != nil || equivalent == measured {
 		t.Fatalf("could not reverify the selected policy into a separate value: %v", err)
 	}
-	setPolicy(equivalent)
+	world.policy.setPolicy(equivalent, nil)
 	if _, err := world.router.prepare(t.Context(), request, selected); err != nil {
 		t.Fatalf("a separately verified copy of the selected policy was refused: %v", err)
 	}
@@ -729,7 +737,7 @@ func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 
 	repinned := testInferHarnessModeReplacement(t)
 	// The replacement is current even before the router joins its own catalog.
-	setPolicy(repinned)
+	world.policy.setPolicy(repinned, nil)
 	events, err := world.router.infer(t.Context(), request, selected)
 	refused := testInferErrorOf(t, err, InferErrorModelRefused)
 	if events != nil || refused.Reason != inferRefusedRuleSelectionChanged || refused.Model != name ||
@@ -738,7 +746,7 @@ func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 			events != nil, refused.Reason, world.dispatched(), world.budgets.asked-budgetChecks, len(world.policy.operations)-remoteGates)
 	}
 
-	events, err = world.router.infer(t.Context(), testInferRequest(name, ""), resolve())
+	events, err = world.router.infer(t.Context(), testInferRequest(name, ""), testInferHarnessModeResolution(t, world, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,6 +758,73 @@ func TestRouterBindsHarnessSelectionAtAdmission(t *testing.T) {
 	if len(calls) != 1 || world.dispatched() != 1 || calls[0].Name != name || calls[0].Policy != repinned ||
 		calls[0].Entry.HarnessMode != HarnessModeGuided || calls[0].Entry.Remote.ProviderModelId != "test/repinned-model" {
 		t.Fatalf("the new selection did not dispatch on the replacement pin and mode: %+v", calls)
+	}
+}
+
+// A bound remote request needs a fresh selection if its policy changes during admission.
+func TestRouterBindsHarnessSelectionThroughPolicyRefresh(t *testing.T) {
+	const name = "directtest-test-model-35b-high"
+	const disclosureId = "inference:directtest"
+	for _, c := range []struct {
+		stage        string
+		reason       string
+		remoteGates  int
+		budgetChecks int
+		asks         int
+	}{
+		{stage: "catalog join", reason: inferRefusedRuleSelectionChanged},
+		{stage: "remote work", reason: inferRefusedRuleSelectionChanged, remoteGates: 1},
+		{stage: "disclosure", reason: inferRefusedRuleSelectionChanged, remoteGates: 1, budgetChecks: 1, asks: 1},
+		{stage: "disclosure declined", reason: InferDisclosureReasonDeclined, remoteGates: 1, budgetChecks: 1, asks: 1},
+		{stage: "policy unavailable", reason: InferRefusedRulePolicy},
+		{stage: "remote work lapsed", reason: InferRefusedRulePolicy, remoteGates: 1},
+	} {
+		t.Run(c.stage, func(t *testing.T) {
+			world, _, changeAfterJoin := testInferHarnessModeCheck(t)
+			selected := testInferHarnessModeResolution(t, world, name)
+			request := testInferRunRequest(name, NewId())
+			repinned := testInferHarnessModeReplacement(t)
+			switch c.stage {
+			case "catalog join":
+				changeAfterJoin(repinned, nil)
+			case "remote work":
+				world.policy.refreshOnWork = repinned
+			case "disclosure", "disclosure declined":
+				world.acks.acknowledge(disclosureId, 0)
+				world.asker.attached[*request.RunId] = true
+				world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+					if ask.DisclosureId != disclosureId || ask.DisclosureVersion != 2 {
+						t.Fatalf("unexpected disclosure: %+v", ask)
+					}
+					world.policy.setPolicy(repinned, nil)
+					if c.stage == "disclosure declined" {
+						return false, nil
+					}
+					world.acks.acknowledge(ask.DisclosureId, ask.DisclosureVersion)
+					return true, nil
+				}
+			case "policy unavailable":
+				changeAfterJoin(nil, ErrComputePolicyNotCurrent)
+			case "remote work lapsed":
+				world.policy.remoteErr = &ComputeRemoteLapsedError{
+					Operation: ComputeRemoteModelCallDirect,
+					Reason:    ComputeRemoteLapseTicketExpired,
+				}
+			}
+			events, err := world.router.infer(t.Context(), request, selected)
+			code := InferErrorModelRefused
+			if c.stage == "disclosure declined" {
+				code = InferErrorDisclosureRequired
+			}
+			refused := testInferErrorOf(t, err, code)
+			if events != nil || refused.Reason != c.reason || refused.Model != name || world.dispatched() != 0 {
+				t.Fatalf("admission stream %v, refusal %s for %s, calls %d", events != nil, refused.Reason, refused.Model, world.dispatched())
+			}
+			if remoteGates, budgets, asks := len(world.policy.operations), world.budgets.asked, len(world.asker.asked()); remoteGates != c.remoteGates ||
+				budgets != c.budgetChecks || asks != c.asks {
+				t.Fatalf("admission ran %d remote gates, %d budget checks and %d disclosure asks", remoteGates, budgets, asks)
+			}
+		})
 	}
 }
 
