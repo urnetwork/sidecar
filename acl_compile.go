@@ -195,16 +195,24 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 // The independent bound on ordinary tag IDs in an implicit admission inventory.
 const aclImplicitAdmissionTagLimit = 4096
 
+// The reviewed table, its eligible ordinary IDs, and the commitment covering all its bytes.
 type aclImplicitTagInventory struct {
 	table           *protocol.ConfigAtomTable
 	admissionTagIds []Id
 	commitment      [sha256.Size]byte
 }
 
+// Existing namespaces verified by the caller before reading an implicit admission inventory.
+type aclImplicitTagNamespaces struct {
+	// Signed group IDs, unrelated selectors, and claims without a verified name binding.
+	foreignIds map[Id]struct{}
+	// Existing reserved names verified to denote the same selector. A claim proves an ID,
+	// so an enclave name must also derive that ID before this map can carry the name.
+	reservedTagNames map[Id]string
+}
+
 // Reads the exact tags file from a validated head for an implicit admission inventory.
-// occupiedIds names conflicting IDs already verified by the caller, including signed
-// groups, enclave claims and materialized ordinary selectors.
-func aclReadImplicitTagInventory(networkId Id, present bool, raw []byte, occupiedIds map[Id]struct{}) (*aclImplicitTagInventory, error) {
+func aclReadImplicitTagInventory(networkId Id, present bool, raw []byte, namespaces aclImplicitTagNamespaces) (*aclImplicitTagInventory, error) {
 	if !present && len(raw) != 0 {
 		return nil, aclCompileRefusal("an absent tags file has bytes")
 	}
@@ -222,6 +230,7 @@ func aclReadImplicitTagInventory(networkId Id, present bool, raw []byte, occupie
 
 	inventory := &aclImplicitTagInventory{table: table}
 	seenIds := map[Id]struct{}{}
+	wildcardAtom, enclaveAtom := aclNetworkWildcardAtom(), EnclaveTagAtom()
 	previousName := ""
 	for i, entry := range table.GetAtoms() {
 		if len(entry.ProtoReflect().GetUnknown()) != 0 {
@@ -243,11 +252,15 @@ func aclReadImplicitTagInventory(networkId Id, present bool, raw []byte, occupie
 			return nil, aclCompileRefusal("tags[%d] repeats an atom id", i)
 		}
 		seenIds[atomId] = struct{}{}
-		if name == aclMailIndexerTag || name == "enclave" || strings.HasPrefix(name, "enclave-") {
-			continue
+		reserved := name == aclMailIndexerTag || name == "enclave" || strings.HasPrefix(name, "enclave-")
+		if _, foreign := namespaces.foreignIds[atomId]; foreign || atomId == wildcardAtom || (atomId == enclaveAtom && name != "enclave") {
+			return nil, aclCompileRefusal("tags[%d] conflicts with another selector's atom id", i)
 		}
-		if _, occupied := occupiedIds[atomId]; occupied || atomId == aclNetworkWildcardAtom() || atomId == EnclaveTagAtom() {
-			return nil, aclCompileRefusal("tags[%d] conflicts with a reserved atom id", i)
+		if reservedName, occupied := namespaces.reservedTagNames[atomId]; occupied && (!reserved || name != reservedName) {
+			return nil, aclCompileRefusal("tags[%d] conflicts with a reserved tag's atom id", i)
+		}
+		if reserved {
+			continue
 		}
 		if len(inventory.admissionTagIds) == aclImplicitAdmissionTagLimit {
 			return nil, aclCompileRefusal("the tag table exceeds %d implicit admission IDs", aclImplicitAdmissionTagLimit)
