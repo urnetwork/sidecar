@@ -442,6 +442,33 @@ func (self *inferSourceChecker) confirmBoundPolicy(ctx context.Context, call *In
 	return nil
 }
 
+// Refuses a withdrawal the bound call can see after its waits and keeps its original assurance floor.
+func (self *inferSourceChecker) confirmBoundModelAccess(ctx context.Context, call *InferCall, facts *inferCheckFacts, floor ComputeLabel) *InferError {
+	current := &inferCheckFacts{}
+	if ctx.Err() == nil {
+		current.key, current.keyErr = self.sources.ModelsKey.ModelsKey(ctx)
+	}
+	if ctx.Err() == nil {
+		current.network, current.networkErr = self.sources.ComputeBlock.ComputeNetworkModels(ctx)
+	}
+	policyRefused := self.confirmBoundPolicy(ctx, call, current)
+	if ctx.Err() != nil {
+		return newInferError(InferErrorCanceled, "the call's context ended before it was sent")
+	}
+	if policyRefused != nil {
+		return policyRefused
+	}
+	_, _, gate, refused := self.remoteRefusal(call, current, true)
+	if refused != nil {
+		return refused
+	}
+	if !floor.Meets(gate.Assurance().EffectiveFloor()) {
+		return inferRefused(call, string(ComputeModelRuleFloor), "the effective assurance floor tightened during the call's checks")
+	}
+	facts.policy = current.policy
+	return nil
+}
+
 // The static half of a remote model's checks, which turns on no call: the sources, the policy's cover, the floor, the
 // providers, tee_only and allow. Answers the label the policy gives and the gate that passed it, or the refusal, and
 // the operation the remote-work gate judges.
@@ -509,14 +536,18 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 			return err
 		}
 	}
+	floor := gate.Assurance().EffectiveFloor()
 	if selectionBound {
-		// A disclosure ask can wait for the person. This final read fixes the snapshot the admitted call will use.
+		// A disclosure ask can wait for the person. Refuse observed policy loss before reading config again.
 		if refused := self.confirmBoundPolicy(ctx, call, facts); refused != nil {
+			return refused
+		}
+		if refused := self.confirmBoundModelAccess(ctx, call, facts, floor); refused != nil {
 			return refused
 		}
 	}
 	call.Policy = facts.policy
-	call.Floor = gate.Assurance().EffectiveFloor()
+	call.Floor = floor
 	return nil
 }
 

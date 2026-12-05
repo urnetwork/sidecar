@@ -129,9 +129,10 @@ func runUrHarnessConsoleViewport(
 
 // Row and cursor coordinates for the raw terminal. Cursor coordinates are one-based.
 type urHarnessConsoleLayout struct {
-	rows         []string
-	cursorRow    int
-	cursorColumn int
+	rows           []string
+	transcriptRows int
+	cursorRow      int
+	cursorColumn   int
 }
 
 // Paints at absolute cells, since raw mode disables output newline processing.
@@ -147,8 +148,25 @@ func (self urHarnessConsoleLayout) screen() string {
 	return output.String()
 }
 
-// Allocates the three CN1 regions without changing the underlying draft or focus.
+// Places a visible transcript slice above the measured prompt region.
+func (self *urHarnessConsoleLayout) placeTranscript(visible []string) {
+	copy(self.rows[self.transcriptRows-len(visible):self.transcriptRows], visible)
+}
+
+// Paints the ordinary bounded tail using the console's measured regions.
 func (self urHarnessConsoleFrame) layout(size urHarnessConsoleSize, transcript string) urHarnessConsoleLayout {
+	result := self.layoutRegions(size)
+	if pageRows := result.transcriptRows; pageRows > 0 {
+		// Each logical line takes at least one row. Only the last ones can reach this frame.
+		lastLines := urHarnessConsoleLastLines(strings.TrimSuffix(transcript, "\n"), pageRows)
+		lines := urHarnessConsoleWrap(sidecar.HarnessSanitize(lastLines), size.columns)
+		result.placeTranscript(lines[max(0, len(lines)-pageRows):])
+	}
+	return result
+}
+
+// Allocates the three CN1 regions without changing the underlying draft or focus.
+func (self urHarnessConsoleFrame) layoutRegions(size urHarnessConsoleSize) urHarnessConsoleLayout {
 	result := urHarnessConsoleLayout{
 		rows: make([]string, size.rows), cursorRow: 1, cursorColumn: 1,
 	}
@@ -198,14 +216,8 @@ func (self urHarnessConsoleFrame) layout(size urHarnessConsoleSize, transcript s
 	promptHeight := min(len(prompt), size.rows-hintRows-footerHeight)
 	promptFirst := min(max(0, promptRow-promptHeight+1), len(prompt)-promptHeight)
 	pageRows := size.rows - hintRows - footerHeight - promptHeight
+	result.transcriptRows = pageRows
 
-	if pageRows > 0 {
-		// Each logical line takes at least one row. Only the last ones can reach this frame.
-		lastLines := urHarnessConsoleLastLines(strings.TrimSuffix(transcript, "\n"), pageRows)
-		lines := urHarnessConsoleWrap(sidecar.HarnessSanitize(lastLines), size.columns)
-		visible := lines[max(0, len(lines)-pageRows):]
-		copy(result.rows[pageRows-len(visible):pageRows], visible)
-	}
 	copy(result.rows[pageRows:], prompt[promptFirst:promptFirst+promptHeight])
 	result.cursorRow = pageRows + promptRow - promptFirst + 1
 	result.cursorColumn = min(promptColumn, size.columns)
@@ -311,11 +323,21 @@ func urHarnessConsoleClip(line string, columns int) string {
 // Wraps printable text while keeping a combining mark beside its base.
 func urHarnessConsoleWrap(text string, columns int) []string {
 	rows := []string{}
+	urHarnessConsoleForEachWrappedRow(text, columns, func(_ int, row string) {
+		rows = append(rows, row)
+	})
+	return rows
+}
+
+// Emits wrapped rows with their source starts, including the logical line boundary.
+func urHarnessConsoleForEachWrappedRow(text string, columns int, visit func(int, string)) {
+	lineStart := 0
 	for _, line := range strings.Split(text, "\n") {
 		var out strings.Builder
 		available := columns
 		hasBase := false
-		for _, r := range line {
+		rowStart := lineStart
+		for offset, r := range line {
 			cells := urHarnessConsoleRuneColumns(r)
 			if cells > columns {
 				hasBase = false
@@ -328,15 +350,16 @@ func urHarnessConsoleWrap(text string, columns int) []string {
 				continue
 			}
 			if cells > available {
-				rows = append(rows, out.String())
+				visit(rowStart, out.String())
 				out.Reset()
 				available = columns
+				rowStart = lineStart + offset
 			}
 			out.WriteRune(r)
 			hasBase = true
 			available -= cells
 		}
-		rows = append(rows, out.String())
+		visit(rowStart, out.String())
+		lineStart += len(line) + 1
 	}
-	return rows
 }

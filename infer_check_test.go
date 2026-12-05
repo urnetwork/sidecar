@@ -827,6 +827,253 @@ func TestRouterBindsHarnessSelectionThroughPolicyRefresh(t *testing.T) {
 	}
 }
 
+// A synthetic run request with a disclosure that the checker asks and then reads back.
+func testInferBoundDisclosureRequest(t *testing.T, world *testInferCheckWorld, model string, afterDisclosure func()) *InferRequest {
+	t.Helper()
+	const disclosureId = "inference:directtest"
+	request := testInferRunRequest(model, NewId())
+	agentId := NewId()
+	request.AgentId = &agentId
+	world.acks.acknowledge(disclosureId, 0)
+	world.asker.attached[*request.RunId] = true
+	world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+		if ask.DisclosureId != disclosureId || ask.DisclosureVersion != 2 ||
+			ask.RunId != *request.RunId || ask.AgentId == nil || *ask.AgentId != agentId {
+			t.Fatalf("unexpected disclosure: %+v", ask)
+		}
+		world.acks.acknowledge(ask.DisclosureId, ask.DisclosureVersion)
+		afterDisclosure()
+		return true, nil
+	}
+	return request
+}
+
+// A models-key read with a synchronous change after the bound call's second read.
+type testInferLateModelsKey struct {
+	InferModelsKeySource
+	afterRead func()
+	reads     int
+}
+
+// Counts reads made by the preparation and makes the late transition at its actual checkpoint.
+func (self *testInferLateModelsKey) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	key, err := self.InferModelsKeySource.ModelsKey(ctx)
+	self.reads++
+	if self.reads == 2 {
+		self.afterRead()
+	}
+	return key, err
+}
+
+// A policy reader that observes the checkpoint following the second models-key read.
+type testInferLatePolicyRead struct {
+	InferPolicySource
+	models    *testInferLateModelsKey
+	afterRead func()
+	lateReads int
+}
+
+// Lets the fixture end the call while the final policy read is returning.
+func (self *testInferLatePolicyRead) PolicyCurrent() (*ComputePolicy, error) {
+	policy, err := self.InferPolicySource.PolicyCurrent()
+	if self.models.reads == 2 {
+		self.lateReads++
+		self.afterRead()
+	}
+	return policy, err
+}
+
+// The signed pin stays fixed while the model key or network gate withdraws access during disclosure.
+func TestRouterRefusesBoundModelAccessWithdrawal(t *testing.T) {
+	const name = "directtest-test-model-35b-high"
+	for _, c := range []struct {
+		stage    string
+		reason   string
+		withdraw func(*testInferCheckWorld)
+	}{
+		{
+			stage:  "person's allow",
+			reason: string(ComputeModelRuleAllow),
+			withdraw: func(world *testInferCheckWorld) {
+				world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Allow: []string{}}}
+			},
+		},
+		{
+			stage:  "network's providers",
+			reason: string(ComputeModelRuleProvider),
+			withdraw: func(world *testInferCheckWorld) {
+				world.block.network = &ComputeNetworkModels{Floor: ComputeLabelNone, Providers: []string{"teetest"}}
+			},
+		},
+		{
+			stage:  "network's assurance floor",
+			reason: string(ComputeModelRuleFloor),
+			withdraw: func(world *testInferCheckWorld) {
+				world.block.network = &ComputeNetworkModels{Floor: ComputeLabelAp, Providers: []string{"*"}}
+			},
+		},
+		{
+			stage:  "unreadable model key",
+			reason: string(ComputeModelRuleAllow),
+			withdraw: func(world *testInferCheckWorld) {
+				world.key.err = errors.New("the test models key no longer reads")
+			},
+		},
+		{
+			stage:  "unreadable network model policy",
+			reason: InferRefusedRuleSource,
+			withdraw: func(world *testInferCheckWorld) {
+				world.block.err = ErrComputePolicyUnread
+			},
+		},
+	} {
+		t.Logf("withdrawing %s at disclosure", c.stage)
+		world, measured, _ := testInferHarnessModeCheck(t)
+		selected := testInferHarnessModeResolution(t, world, name)
+		if selected.Name != name || !selected.Entry.matchesPolicyModel() || selected.Entry.policyModel.policy != measured ||
+			selected.Entry.HarnessMode != HarnessModeLean || selected.Entry.Remote.ProviderModelId != "test/model-35b" {
+			t.Fatalf("the disclosure did not begin with the signed lean selection: %+v", selected)
+		}
+		request := testInferBoundDisclosureRequest(t, world, name, func() { c.withdraw(world) })
+		events, err := world.router.infer(t.Context(), request, selected)
+		refused := testInferErrorOf(t, err, InferErrorModelRefused)
+		policy, err := world.policy.PolicyCurrent()
+		if events != nil || refused.Model != name || refused.Reason != c.reason || policy != measured || err != nil ||
+			world.dispatched() != 0 {
+			t.Fatalf("withdrawn model access: stream %t, refusal %+v, same policy %t, policy error %v, calls %d",
+				events != nil, refused, policy == measured, err, world.dispatched())
+		}
+		if len(world.policy.operations) != 1 || world.budgets.asked != 1 || len(world.asker.asked()) != 1 {
+			t.Fatalf("made %d remote work checks, %d budget checks and %d disclosure asks",
+				len(world.policy.operations), world.budgets.asked, len(world.asker.asked()))
+		}
+	}
+}
+
+// The signed policy can turn over or the request can end before the extra bound check is complete.
+func TestRouterRefusesBoundPolicyOrCancellationAtModelRecheck(t *testing.T) {
+	const name = "directtest-test-model-35b-high"
+	for _, c := range []struct {
+		stage       string
+		code        InferErrorCode
+		reason      string
+		modelReads  int
+		policyReads int
+	}{
+		{stage: "policy lost in disclosure", code: InferErrorModelRefused, reason: InferRefusedRulePolicy, modelReads: 1},
+		{stage: "policy lost in model read", code: InferErrorModelRefused, reason: InferRefusedRulePolicy, modelReads: 2, policyReads: 1},
+		{stage: "policy replaced in model read", code: InferErrorModelRefused, reason: inferRefusedRuleSelectionChanged, modelReads: 2, policyReads: 1},
+		{stage: "canceled in model read", code: InferErrorCanceled, modelReads: 2},
+		{stage: "canceled in equivalent policy read", code: InferErrorCanceled, modelReads: 2, policyReads: 1},
+		{stage: "canceled in replacement policy read", code: InferErrorCanceled, modelReads: 2, policyReads: 1},
+	} {
+		t.Logf("checking %s", c.stage)
+		world, measured, _ := testInferHarnessModeCheck(t)
+		selected := testInferHarnessModeResolution(t, world, name)
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		request := testInferBoundDisclosureRequest(t, world, name, func() {
+			if c.stage == "policy lost in disclosure" {
+				world.policy.setPolicy(nil, ErrComputePolicyNotCurrent)
+			}
+		})
+		models := &testInferLateModelsKey{
+			InferModelsKeySource: world.key,
+			afterRead: func() {
+				switch c.stage {
+				case "policy lost in model read":
+					world.policy.setPolicy(nil, ErrComputePolicyNotCurrent)
+				case "policy replaced in model read", "canceled in replacement policy read":
+					world.policy.setPolicy(testInferHarnessModeReplacement(t), nil)
+				case "canceled in model read":
+					cancel()
+				case "canceled in equivalent policy read":
+					equivalent, err := testAttestVerifyDocument(t, measured.Document())
+					if err != nil || equivalent == measured {
+						t.Fatalf("could not independently verify the same policy: %v", err)
+					}
+					world.policy.setPolicy(equivalent, nil)
+				}
+			},
+		}
+		policy := &testInferLatePolicyRead{
+			InferPolicySource: world.policy,
+			models:            models,
+			afterRead: func() {
+				if c.stage == "canceled in equivalent policy read" || c.stage == "canceled in replacement policy read" {
+					cancel()
+				}
+			},
+		}
+		world.sources.ModelsKey = models
+		world.sources.Policy = policy
+		events, err := world.router.infer(ctx, request, selected)
+		refused := testInferErrorOf(t, err, c.code)
+		if events != nil || refused.Model != name || refused.Reason != c.reason || world.dispatched() != 0 {
+			t.Fatalf("stream %t, refusal %+v, calls %d", events != nil, refused, world.dispatched())
+		}
+		if models.reads != c.modelReads || policy.lateReads != c.policyReads {
+			t.Fatalf("checked %d models reads and %d final policy reads, want %d and %d",
+				models.reads, policy.lateReads, c.modelReads, c.policyReads)
+		}
+		if len(world.policy.operations) != 1 || world.budgets.asked != 1 || len(world.asker.asked()) != 1 {
+			t.Fatalf("made %d remote work checks, %d budget checks and %d disclosure asks",
+				len(world.policy.operations), world.budgets.asked, len(world.asker.asked()))
+		}
+	}
+}
+
+// The fresh gate can withdraw a previously sufficient floor and cannot relax the original floor of a prepared call.
+func TestRouterKeepsBoundAssuranceFloor(t *testing.T) {
+	const name = "teetest-test-model-27b-high"
+	for _, c := range []struct {
+		initial ComputeLabel
+		current ComputeLabel
+	}{
+		{initial: ComputeLabelNone, current: ComputeLabelAp},
+		{initial: ComputeLabelAp, current: ComputeLabelNone},
+	} {
+		t.Logf("changing the network floor from %s to %s", c.initial, c.current)
+		world, measured, _ := testInferHarnessModeCheck(t)
+		world.block.network = &ComputeNetworkModels{Floor: c.initial, Providers: []string{"*"}}
+		selected := testInferHarnessModeResolution(t, world, name)
+		if !selected.Entry.matchesPolicyModel() || selected.Entry.Label != ComputeLabelAp ||
+			selected.Entry.Remote.ProviderModelId != "chute-test-0001" || !selected.Entry.Label.Meets(c.current) {
+			t.Fatalf("the signed TEE model does not independently meet the observed floor: %+v", selected)
+		}
+		equivalent, err := testAttestVerifyDocument(t, measured.Document())
+		if err != nil || equivalent == measured {
+			t.Fatalf("could not independently verify the same policy: %v", err)
+		}
+		models := &testInferLateModelsKey{
+			InferModelsKeySource: world.key,
+			afterRead: func() {
+				world.block.network = &ComputeNetworkModels{Floor: c.current, Providers: []string{"*"}}
+				world.policy.setPolicy(equivalent, nil)
+			},
+		}
+		world.sources.ModelsKey = models
+		request := testInferRunRequest(name, NewId())
+		if c.initial == ComputeLabelNone {
+			events, err := world.router.infer(t.Context(), request, selected)
+			refused := testInferErrorOf(t, err, InferErrorModelRefused)
+			if events != nil || refused.Model != name || refused.Reason != string(ComputeModelRuleFloor) {
+				t.Fatalf("tightened floor: stream %t, refusal %+v", events != nil, refused)
+			}
+		} else {
+			call, err := world.router.prepare(t.Context(), request, selected)
+			if err != nil || call == nil || call.Floor != c.initial || call.Policy != equivalent || call.Request != request {
+				t.Fatalf("relaxed floor did not keep the original assurance and finalized policy: %+v, %v", call, err)
+			}
+		}
+		if models.reads != 2 || len(world.policy.operations) != 1 || world.budgets.asked != 1 ||
+			len(world.asker.asked()) != 0 || world.dispatched() != 0 {
+			t.Fatalf("TEE made %d models reads, %d remote work checks, %d budget checks, %d disclosure asks and %d calls",
+				models.reads, len(world.policy.operations), world.budgets.asked, len(world.asker.asked()), world.dispatched())
+		}
+	}
+}
+
 // Losing the policy during the catalog check or SDK listing hides the remote measurement. Earlier catalogs retain
 // the modes they resolved, and the local model retains its mode from the release.
 func TestCheckCatalogHarnessModeDoesNotSurvivePolicyLoss(t *testing.T) {

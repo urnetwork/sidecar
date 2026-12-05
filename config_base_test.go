@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -251,6 +252,178 @@ func TestConfigSignedBit16Held(t *testing.T) {
 		if len(source.checks) != 1 {
 			t.Fatal("an unsupported base reached the full head check")
 		}
+	}
+}
+
+// Loads the already signed cold-start inputs and checks their signatures under the verified genesis key.
+func (self *testConfigLegacyAclWire) coldRetained(t *testing.T, withMarker bool) (*ConfigRetained, Id) {
+	t.Helper()
+	genesis, err := configParseGenesis(self.Genesis.Envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := genesis.GetOwnerIdentityPublicKey()
+	source := newTestConfigRowsSource()
+	_, previous := self.Legacy.verifyAndServe(t, key, nil, source)
+	retained := &ConfigRetained{SignedGenesis: self.Genesis.Envelope, Entries: [][]byte{self.Legacy.Entry}, Rows: source.rows}
+	if withMarker {
+		self.WithMarker.verifyAndServe(t, key, previous, source)
+		retained.Entries = append(retained.Entries, self.WithMarker.Entry)
+	}
+	networkId, _ := IdFromBytes(genesis.GetNetworkId())
+	return retained, networkId
+}
+
+// Changes only the opaque ID in the flagged rows, keeping the original length and feature field.
+func testConfigColdRowsWrongDigest(t *testing.T, vector *testConfigLegacyAclWire) []byte {
+	t.Helper()
+	rows := bytes.Clone(vector.WithMarker.Rows)
+	offset := bytes.Index(rows, vector.TagId)
+	if offset < 0 || len(vector.TagId) == 0 {
+		t.Fatal("flagged rows lack their opaque tag ID")
+	}
+	rows[offset] ^= 1
+	return rows
+}
+
+// Checks the exact cold refusal in both reader roles.
+func testConfigColdRowsRefused(t *testing.T, label string, retained *ConfigRetained, source ConfigRowsSource, want error, reason string) {
+	t.Helper()
+	for _, rowsOnly := range []bool{false, true} {
+		settings := testConfigLogSettings()
+		var log *ConfigLog
+		var err error
+		if rowsOnly {
+			log, err = RestoreConfigLogRowsOnly(settings, retained, source, nil)
+		} else {
+			log, err = RestoreConfigLog(settings, retained, source)
+		}
+		if log != nil || !errors.Is(err, ErrConfigFork) || !errors.Is(err, want) ||
+			errors.Is(err, ErrConfigUpgradeRequired) || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("%s, rows-only %t: got %v, want %v (%s) and no restored log", label, rowsOnly, err, want, reason)
+		}
+	}
+}
+
+// Inconsistent or oversized rows are refused before their feature mask is used.
+func TestConfigColdBaseChecksProjectionBytesBeforeFeatures(t *testing.T) {
+	const limit = 4 * 1024 * 1024
+	vector := testLoadConfigLegacyAclWire(t)
+	retained, _ := vector.coldRetained(t, true)
+	expected := [sha256.Size]byte(vector.WithMarker.RowsSha256)
+	wrongDigest := testConfigColdRowsWrongDigest(t, vector)
+	wrongCount := vector.WithoutMarker.Rows
+	if len(wrongDigest) != len(vector.WithMarker.Rows) || sha256.Sum256(wrongDigest) == expected ||
+		len(wrongCount) == len(vector.WithMarker.Rows) {
+		t.Fatal("the substituted rows do not distinguish the digest and count checks")
+	}
+	for _, rows := range [][]byte{wrongDigest, wrongCount} {
+		if err := proto.Unmarshal(rows, &bridge.ProjectionRows{}); err != nil {
+			t.Fatal(err)
+		}
+		if feature, err := configRowsAuthFeatures(rows); err != nil || feature != AuthFeature(16) {
+			t.Fatalf("substituted rows must still report the unsupported feature: %s, %v", feature, err)
+		}
+	}
+	oversized := make([]byte, limit+1)
+	source := newTestConfigRowsSource()
+	for _, test := range []struct {
+		label  string
+		rows   []byte
+		reason string
+	}{
+		{label: "wrong digest", rows: wrongDigest, reason: "rows do not hash to rows_sha256"},
+		{label: "wrong count", rows: wrongCount, reason: "do not match rows_byte_count"},
+		{label: "above the cap", rows: oversized, reason: "exceed the 4194304-byte limit"},
+		{label: "at the cap", rows: oversized[:limit], reason: "do not match rows_byte_count"},
+	} {
+		retained.Rows[expected] = test.rows
+		testConfigColdRowsRefused(t, test.label, retained, source, bridge.ErrBaseRefused, test.reason)
+	}
+	if len(source.checks) != 0 {
+		t.Fatal("invalid rows reached the full head checker")
+	}
+}
+
+// A fallback rows provider that can reuse its lookup or result buffers around callbacks.
+type testConfigColdRowsSource struct {
+	*testConfigRowsSource
+	read        func(Id, []byte) ([]byte, error)
+	beforeCheck func()
+}
+
+// Returns the configured fallback response without copying it.
+func (self *testConfigColdRowsSource) Rows(networkId Id, rowsSha256 []byte) ([]byte, error) {
+	return self.read(networkId, rowsSha256)
+}
+
+// Runs the provider's callback before recording what the full reader presented for checking.
+func (self *testConfigColdRowsSource) CheckHead(check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
+	if self.beforeCheck != nil {
+		self.beforeCheck()
+	}
+	return self.testConfigRowsSource.CheckHead(check)
+}
+
+// The fallback provider can reuse its lookup buffer without changing the signed digest the reader checks.
+func TestConfigColdBaseIsolatesProjectionSourceLookup(t *testing.T) {
+	vector := testLoadConfigLegacyAclWire(t)
+	retained, networkId := vector.coldRetained(t, true)
+	delete(retained.Rows, [sha256.Size]byte(vector.WithMarker.RowsSha256))
+	wrongRows := testConfigColdRowsWrongDigest(t, vector)
+	wrongDigest := sha256.Sum256(wrongRows)
+	var unavailable error
+	calls := 0
+	source := &testConfigColdRowsSource{
+		testConfigRowsSource: newTestConfigRowsSource(),
+		read: func(network Id, lookup []byte) ([]byte, error) {
+			calls += 1
+			if network != networkId || !bytes.Equal(lookup, vector.WithMarker.RowsSha256) {
+				t.Fatal("the fallback did not receive the signed base's original lookup")
+			}
+			copy(lookup, wrongDigest[:])
+			return wrongRows, unavailable
+		},
+	}
+	testConfigColdRowsRefused(t, "reused lookup", retained, source, bridge.ErrBaseRefused, "rows do not hash to rows_sha256")
+	unavailable = ErrConfigRowsUnavailable
+	testConfigColdRowsRefused(t, "rows unavailable", retained, source, ErrConfigRowsUnavailable, "base 2's rows")
+	if calls != 4 || len(source.checks) != 0 {
+		t.Fatalf("fallback reads %d, head checks %d", calls, len(source.checks))
+	}
+}
+
+// A full cold restore retains the authenticated raw snapshot after the provider reuses its rows buffer.
+func TestConfigColdBaseKeepsVerifiedProjectionSnapshot(t *testing.T) {
+	vector := testLoadConfigLegacyAclWire(t)
+	retained, networkId := vector.coldRetained(t, false)
+	retained.Rows = nil
+	borrowed := bytes.Clone(vector.Legacy.Rows)
+	source := &testConfigColdRowsSource{
+		testConfigRowsSource: newTestConfigRowsSource(),
+		read: func(network Id, lookup []byte) ([]byte, error) {
+			if network != networkId || !bytes.Equal(lookup, vector.Legacy.RowsSha256) {
+				t.Fatal("the fallback did not receive the legacy base's lookup")
+			}
+			return borrowed, nil
+		},
+		beforeCheck: func() {
+			borrowed[0] ^= 1
+		},
+	}
+	log, err := RestoreConfigLog(testConfigLogSettings(), retained, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(source.checks) != 1 || bytes.Equal(borrowed, vector.Legacy.Rows) ||
+		!bytes.Equal(source.checks[0].Rows, vector.Legacy.Rows) {
+		t.Fatal("the head checker did not keep the verified bytes when the source reused its buffer")
+	}
+	held := log.Retained()
+	digest := [sha256.Size]byte(vector.Legacy.RowsSha256)
+	if len(held.Entries) != 1 || !bytes.Equal(held.Entries[0], vector.Legacy.Entry) ||
+		!bytes.Equal(held.Rows[digest], vector.Legacy.Rows) || !bytes.Equal(log.State().Pin().GetChain(), vector.Legacy.Chain) {
+		t.Fatal("the restored log did not retain the signed entry, original rows and chain")
 	}
 }
 
