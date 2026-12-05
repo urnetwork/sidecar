@@ -15,6 +15,9 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -373,5 +376,50 @@ func TestProgramDeclaredWorkFormatBoundsStayFixed(t *testing.T) {
 	oversized := protowire.AppendBytes(protowire.AppendTag(nil, 15, protowire.BytesType), make([]byte, 4*1024*1024+1))
 	if present, err := programStoredWorkPresent(oversized); present || !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("oversized stored work passed the raw field bound: %t, %v", present, err)
+	}
+}
+
+func TestProgramPreviousReaderSkipsValidDeclaredWorkVersion(t *testing.T) {
+	prior := protodesc.ToFileDescriptorProto(protocol.File_protocol_program_proto)
+	for _, message := range prior.GetMessageType() {
+		if message.GetName() == "ProgramBody" {
+			if len(message.GetField()) != 15 || message.GetField()[14].GetNumber() != 15 {
+				t.Fatal("unexpected ProgramBody field layout")
+			}
+			message.Field = message.Field[:14]
+		}
+	}
+	file, err := protodesc.NewFile(prior, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := file.Messages().ByName("ProgramBody")
+	for _, program := range []*Program{testProgramDefinition(), testProgramWithDeclaredWork(1<<53 + 1)} {
+		body, err := programBodyOf(program, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := (proto.MarshalOptions{Deterministic: true}).Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := dynamicpb.NewMessage(previous)
+		if err := proto.Unmarshal(stored, old); err != nil {
+			t.Fatal(err)
+		}
+		hasWork := program.DeclaredWork != nil
+		var wantUnknown []byte
+		if hasWork {
+			wantUnknown = protowire.AppendBytes(protowire.AppendTag(nil, 15, protowire.BytesType), body.GetWorkJson())
+		}
+		if protoMessageHoldsUnknown(old.ProtoReflect()) != hasWork || !bytes.Equal(old.GetUnknown(), wantUnknown) {
+			t.Fatalf("previous reader policy differed for work=%t: %x", hasWork, old.GetUnknown())
+		}
+		version, err := programVersionOf(&RecordReadEntry{
+			Body: stored, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Source: uint32(RecordSourceApprover)}},
+		}, DefaultProgramSettings())
+		if err != nil || version == nil || version.Program.Id != program.Id || (version.Program.DeclaredWork != nil) != hasWork {
+			t.Fatalf("capable reader did not accept work=%t: %+v, %v", hasWork, version, err)
+		}
 	}
 }

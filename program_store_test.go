@@ -1463,14 +1463,23 @@ func TestProgramStoreRefusesSignedUnreadableDeclarations(t *testing.T) {
 	withWork := func(raw, declaration []byte) []byte {
 		return protowire.AppendBytes(protowire.AppendTag(bytes.Clone(raw), 15, protowire.BytesType), declaration)
 	}
+	legacySuccessor := testReadProgramBody(t, reader, world.vaultId, first.EntryId)
+	legacySuccessor.Replaces = approved.EntryId.Bytes()
+	legacyWire, err := (proto.MarshalOptions{Deterministic: true}).Marshal(legacySuccessor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongType := protowire.AppendVarint(protowire.AppendTag(legacyWire, 15, protowire.VarintType), 1)
 	predecessor := &sidecar.RecordContentRef{LogId: world.vaultId, EntryId: approved.EntryId, Commitment: approved.Commitment}
 	refs := []*sidecar.RecordEntryRef{}
-	for _, raw := range [][]byte{
+	rawBodies := [][]byte{
 		stripped,
 		withWork(stripped, nil),
 		withWork(withWork(stripped, []byte("{}")), work),
 		withWork(stripped, append(bytes.Clone(work), ' ')),
-	} {
+		wrongType,
+	}
+	for _, raw := range rawBodies {
 		refs = append(refs, testRecordAppend(t, writer, &sidecar.RecordDraft{
 			Kind: sidecar.RecordKindProgram, Source: sidecar.RecordSourceApprover, NoSession: true,
 			StoredBody: raw, Content: []*sidecar.RecordContentRef{predecessor},
@@ -1491,10 +1500,13 @@ func TestProgramStoreRefusesSignedUnreadableDeclarations(t *testing.T) {
 	if got, err := view.Get(t.Context(), observedId); got != nil || !errors.Is(err, sidecar.ErrProgramNotFound) {
 		t.Fatalf("a signed observed declaration became a root: %+v, %v", got, err)
 	}
-	for _, ref := range refs {
+	for i, ref := range refs {
 		entry, ok := reader.Reader().Entry(world.vaultId, ref.EntryId)
 		if !ok || entry.BodyInvalid || len(entry.Body) == 0 {
 			t.Fatal("the control must be signed and readable by the generic record reader")
+		}
+		if i < len(rawBodies) && !bytes.Equal(entry.Body, rawBodies[i]) {
+			t.Fatal("generic intake changed the signed control bytes")
 		}
 	}
 }
