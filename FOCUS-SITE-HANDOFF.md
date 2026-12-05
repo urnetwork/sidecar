@@ -28,7 +28,7 @@ Not built yet. The spec is DESIGN-UI.md's **CLI page**, and the mock is `w-cli` 
 
 ## The landing page and /install
 
-On mmm's branch `site/minimal-hero-1204` (3dae19b1d), pushed and **not merged**. The owner reviews it before it goes live.
+Merged to mmm's main as 3f566edf0 (owner approved, 2026-12-05), from the branch `site/minimal-hero-1204` (3dae19b1d).
 
 - **Home:** the hero keeps its badge, "The Privacy Network" and "Get connected". The subtitle, the audit badge and the platform icons are gone.
 - **/install:** the audit badge moves here, under the hero's subtitle, still linking to the scoped /audit page. It reuses the existing `home.auditBadge` string, so no new translations are needed.
@@ -45,5 +45,5 @@ On mmm's branch `site/minimal-hero-1204` (3dae19b1d), pushed and **not merged**.
 
 - README.md and design/pitch6 already lead with the focus.
 - The console's welcome says "Get more from your AI" (DESIGN-COMPUTE.md §7.11).
-- A new design for the "The privacy network" headline, ripples on black water, is being mocked up. It isn't part of this handoff.
+- The heading "The Privacy Network" is now drawn as waves of brand light on desktop layouts (781 px and wider), and stays the site's plain white heading in the mobile layout (780 px and under). It's on mmm's main as 58b5c2d56, from the branch `site/ripple-heading-1205` (b54624f14). Its values are named constants in `ur.io/react/src/components/rippleHeadingRenderer.js`.
 - Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.
