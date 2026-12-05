@@ -74,8 +74,9 @@ func TestHarnessTurnMeterPicksSmallestObservedBudget(t *testing.T) {
 			want: &HarnessMeterBudget{Period: "run", NanoUsd: 0}},
 		{left: &ComputeBudgetLeft{Day: &ComputeBudgetPeriodLeft{CapNanoUsd: period(3).LeftNanoUsd}, Month: period(-1)}},
 		{spent: 8},
+		{cap: 12, spent: 4, want: &HarnessMeterBudget{Period: "run", NanoUsd: 8}},
 	} {
-		got := harnessMeterBudget(&HarnessBudget{RunNanoUsd: test.cap}, test.spent, test.left)
+		got := harnessMeterBudget(&HarnessBudget{RunNanoUsd: test.cap}, test.spent, harnessMeterBudgetBalancesOf(test.left))
 		if !reflect.DeepEqual(got, test.want) {
 			t.Errorf("cap %d spent %d left %+v: got %+v, want %+v", test.cap, test.spent, test.left, got, test.want)
 		}

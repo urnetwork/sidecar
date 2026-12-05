@@ -195,27 +195,34 @@ func harnessMeterMoney(nanoUsd uint64) string {
 	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
 }
 
+// Device budget balances in nano-USD. A nil amount leaves that period unknown.
+type harnessMeterBudgetBalances struct {
+	runNanoUsd   *int64
+	dayNanoUsd   *int64
+	monthNanoUsd *int64
+}
+
 // Selects the smallest observed balance. A tie prefers the narrower period.
 // Nil device amounts, including server-only counters, contribute no balance.
-func harnessMeterBudget(run *HarnessBudget, spent uint64, left *ComputeBudgetLeft) *HarnessMeterBudget {
+func harnessMeterBudget(run *HarnessBudget, spent uint64, left *harnessMeterBudgetBalances) *HarnessMeterBudget {
 	var smallest *HarnessMeterBudget
 	take := func(period string, room uint64) {
 		if smallest == nil || room < smallest.NanoUsd {
 			smallest = &HarnessMeterBudget{Period: period, NanoUsd: room}
 		}
 	}
-	takeObserved := func(period string, observed *ComputeBudgetPeriodLeft) {
-		if observed != nil && observed.LeftNanoUsd != nil && *observed.LeftNanoUsd >= 0 {
-			take(period, uint64(*observed.LeftNanoUsd))
+	takeObserved := func(period string, observed *int64) {
+		if observed != nil && 0 <= *observed {
+			take(period, uint64(*observed))
 		}
 	}
 	if run != nil && run.RunNanoUsd != 0 {
 		take("run", run.RunNanoUsd-min(run.RunNanoUsd, spent))
 	}
 	if left != nil {
-		takeObserved("run", left.Run)
-		takeObserved("day", left.Day)
-		takeObserved("month", left.Month)
+		takeObserved("run", left.runNanoUsd)
+		takeObserved("day", left.dayNanoUsd)
+		takeObserved("month", left.monthNanoUsd)
 	}
 	return smallest
 }
@@ -386,13 +393,9 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	if response == nil {
 		return nil
 	}
-	var left *ComputeBudgetLeft
+	var left *harnessMeterBudgetBalances
 	if response.Billing == harnessMeterCompute {
-		if host := computeToolHostOf(self.harness); host != nil {
-			if observed, err := host.ComputeBudgetLeft(ctx, self.id); err == nil {
-				left = observed
-			}
-		}
+		left = self.observedMeterBudget(ctx)
 	}
 	at := self.harness.clock.Now()
 	self.stateLock.Lock()
