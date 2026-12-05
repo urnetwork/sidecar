@@ -46,6 +46,26 @@ func testProgramRunSystem(t *testing.T, world *testSessionJournalWorld, program 
 	return testProgramRunPiBody(t, entry, sidecar.SessionNodeMessage, program)
 }
 
+// Alters an item while keeping its hashes valid, so the native shape check has to reject it.
+func testProgramRunChangeItem(t *testing.T, body *protocol.SessionEntryBody, pointer string, value any) {
+	t.Helper()
+	var item any
+	if err := json.Unmarshal(body.Item, &item); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.SessionPointerSet(item, pointer, value); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Item = encoded
+	itemHash := sha256.Sum256(encoded)
+	chain := testSessionChain(make([]byte, sha256.Size), itemHash[:])
+	body.ItemSha256, body.ChainSha256 = itemHash[:], chain[:]
+}
+
 // Seals a session node through the real record format for the synthetic device and vault.
 func testSealProgramRun(t *testing.T, hand *testRecordHandChain, runId sidecar.Id, body *protocol.SessionEntryBody,
 	source sidecar.RecordSource, tainted bool) *sidecar.RecordSealedEntry {
@@ -186,17 +206,42 @@ func TestProgramOfRunRefusesUnprovedRoot(t *testing.T) {
 		{name: "missing earlier header"},
 		{name: "fork"},
 		{name: "competing roots", wantProgramReads: 2},
+		{name: "id-less first root with held competitor", wantProgramReads: 1},
 		{name: "wrong signer"},
 		{name: "flagged"},
 		{name: "zero id", wantProgramReads: 1},
+		{name: "malformed id", wantProgramReads: 1},
+		{name: "malformed Pi parent", wantProgramReads: 1},
+		{name: "malformed Pi entry id", wantProgramReads: 1},
+		{name: "system with content", wantProgramReads: 1},
+		{name: "system with malformed tool", wantProgramReads: 1},
+		{name: "malformed parent-link node", wantProgramReads: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			world := newTestSessionJournalWorld(t, nil, nil)
 			hand := world.device.handChain()
 			runId, programId := sidecar.NewId(), sidecar.NewId()
 			body := testProgramRunSystem(t, world, &programId)
-			if test.name == "zero id" {
+			switch test.name {
+			case "zero id":
 				body.ProgramId = (sidecar.Id{}).Bytes()
+			case "malformed id":
+				body.ProgramId = []byte{1}
+			case "id-less first root with held competitor":
+				body.ProgramId = nil
+			case "malformed Pi parent":
+				testProgramRunChangeItem(t, body, "/parentId", 7)
+			case "malformed Pi entry id":
+				testProgramRunChangeItem(t, body, "/id", "not a Pi entry id")
+			case "system with content":
+				testProgramRunChangeItem(t, body, "/message/content", "Gateway text")
+			case "system with malformed tool":
+				testProgramRunChangeItem(t, body, "/message/toolsAdded", []any{map[string]any{"name": "example"}})
+			case "malformed parent-link node":
+				link := sidecar.NewHarnessPiLinkEntry(sidecar.NewHarnessPiEntryId(), "", world.world.clock.Now(),
+					&sidecar.HarnessPiLink{To: "parent", AgentId: sidecar.NewId(), RunId: sidecar.NewId(),
+						Place: sidecar.HarnessLaunchWhereLocal, NodeId: "not a Pi entry id"})
+				body = testProgramRunPiBody(t, link, sidecar.SessionNodeLink, &programId)
 			}
 			first := testSealProgramRun(t, hand, runId, body, sidecar.RecordSourceObserved, test.name == "flagged")
 			var later *sidecar.RecordSealedEntry
@@ -215,6 +260,9 @@ func TestProgramOfRunRefusesUnprovedRoot(t *testing.T) {
 			case "competing roots":
 				second := testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
 				world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, second}, nil, nil, nil)
+			case "id-less first root with held competitor":
+				later = testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
+				world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, later}, nil, nil, nil)
 			case "wrong signer":
 				other := world.world.device(true)
 				foreign := testSealProgramRun(t, other.handChain(), runId, body, sidecar.RecordSourceObserved, false)
