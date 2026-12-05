@@ -157,6 +157,10 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 		call.Entry.HarnessMode != HarnessModeGuided || call.Entry.Remote.ProviderModelId != "test/repinned-model" {
 		t.Fatalf("the provider received a different request or selection: %+v", call)
 	}
+	if sent := call.Request; sent.Model != params.Model || sent.RunId == nil || *sent.RunId != *params.RunId ||
+		sent.AgentId == nil || *sent.AgentId != *params.AgentId || sent.Budget == nil || *sent.Budget != *params.Budget {
+		t.Fatalf("the provider request lost its recorded model, run, agent or budget: %+v", sent)
+	}
 	hash, err := SessionRequestSha256Of(call.Request)
 	if err != nil {
 		t.Fatal(err)
