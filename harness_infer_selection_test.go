@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // Exercises the private model selection through journal rendering, native admission and the Work stream relay.
 
