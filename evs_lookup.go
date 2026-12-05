@@ -146,6 +146,9 @@ func ParseEvsEffectRef(effectRef []byte) (Id, uint64, error) {
 
 // Finds the path's first version after args.BaseVersion and whether it is the effect args names: see the file header.
 func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLookupResult, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
 	switch {
 	case args == nil || args.Path == "":
 		return nil, fmt.Errorf("%w: no path", ErrEvsLookupInvalid)

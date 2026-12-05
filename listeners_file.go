@@ -51,9 +51,6 @@ import (
 // The file's format version (§26.6's v).
 const ListenersFileVersion = 1
 
-// The listeners repo's directory of device files, s/<sidecar_id> (§26.6).
-const listenersFilePathPrefix = "s/"
-
 // A file's times: UTC to the minute, as §26.6's example writes them.
 const listenersFileTimeLayout = "2006-01-02T15:04Z"
 
@@ -151,11 +148,6 @@ type listenersEntryJson struct {
 	Name        string `json:"name,omitempty"`
 	Audience    string `json:"audience,omitempty"`
 	Shadowed    bool   `json:"shadowed,omitempty"`
-}
-
-// The path of a device's file in its network's listeners repo.
-func ListenersFilePath(sidecarId Id) string {
-	return listenersFilePathPrefix + sidecarId.String()
 }
 
 // A refusal naming what failed and never a value.

@@ -127,8 +127,8 @@ func TestRepoKindsKnownOrRefusedAtCreation(t *testing.T) {
 			t.Errorf("%s: repo/ %v", kind, object)
 		}
 	}
-	if createdCount != 11 {
-		t.Errorf("%d kinds created, and §11.12 has nine and agent_repos two", createdCount)
+	if createdCount != 12 {
+		t.Errorf("%d kinds created, want nine ordinary and three feature repo kinds", createdCount)
 	}
 	refused := []*EvsRepoFacts{
 		{Kind: protocol.RepoKind(99), NetworkId: sidecar.Id(fixture.networkId)},
@@ -136,7 +136,7 @@ func TestRepoKindsKnownOrRefusedAtCreation(t *testing.T) {
 		{Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, OwnerMemberId: owner, NetworkId: sidecar.Id(fixture.networkId)},
 		{Kind: protocol.RepoKind_REPO_KIND_AGENTS, NetworkId: sidecar.Id(fixture.networkId)},
 		{Kind: protocol.RepoKind_REPO_KIND_AGENT, NetworkId: sidecar.Id(fixture.networkId)},
-		{Kind: protocol.RepoKind_REPO_KIND_LISTENERS, NetworkId: sidecar.Id(fixture.networkId)},
+		{Kind: protocol.RepoKind_REPO_KIND_LISTENERS, OwnerMemberId: owner, NetworkId: sidecar.Id(fixture.networkId)},
 	}
 	for i, facts := range refused {
 		repoId := testId("refused " + string(rune('a'+i)))

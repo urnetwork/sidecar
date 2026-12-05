@@ -37,8 +37,14 @@ This document refers to it rather than repeating it.
 
 - **The end-to-end tests to write (2026-12-02).** Section 10 plans 136 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
-  It maps every use case to its tests. None of them is written yet. The owner decided on 2026-12-02 that all of them
+  It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9).
+- **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
+  previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
+  cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
+  affected variants before updating the totals. See [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) for receipts,
+  regressions, prerequisite skips and outstanding journeys. The runner schedule lives in
+  `server/sidecare2e/scheduled-tests.txt`.
 - **DESIGN.md, M0 to M10.** All of it is drafted (923 plan tasks), on the `sidecar` branch of every repo it touches.
   It was peer-reviewed on 2026-11-20, and the review's fixes were merged on 2026-11-21. REVIEW-HANDOFF.md is the map.
 - **The end-to-end suite.** The suite in `server/sidecare2e` runs every server block in one process, with real

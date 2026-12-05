@@ -147,15 +147,16 @@ func mlsDecodeUrGroup(data []byte) (*MlsUrGroup, error) {
 	return urGroup, nil
 }
 
-// A kind this build's readers take (aclRepoKindKnown): §11.12's, general 1 to secret 9, directory among them (owner
-// decision 171), and the agent_repos feature's agents and agent; listeners, under its own feature, waits for its
-// readers.
+// The ur_group kind is recognized by this reader. A listeners group belongs to the network, not a member.
 func mlsCheckUrGroup(urGroup *MlsUrGroup) error {
 	if urGroup == nil {
 		return fmt.Errorf("%w: a group needs its ur_group", errMlsInvalid)
 	}
 	if !aclRepoKindKnown(urGroup.Kind) {
 		return fmt.Errorf("%w: ur_group kind %d", errMlsInvalid, urGroup.Kind)
+	}
+	if urGroup.Kind == protocol.RepoKind_REPO_KIND_LISTENERS && urGroup.OwnerMemberId != nil {
+		return fmt.Errorf("%w: a listeners group with an owner", errMlsInvalid)
 	}
 	return nil
 }

@@ -420,6 +420,9 @@ func (self *aclValidator) repoRow(rule string, field string, repo *protocol.AclR
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_DIRECTORY:
 		self.refuse(rule, field, "a grant on the config or the directory, whose readers the binary fixes (D-ACL-13, D-ACL-24)")
 		return
+	case protocol.RepoKind_REPO_KIND_LISTENERS:
+		self.refuse(rule, field, "a grant on the listeners repo, whose rights are fixed")
+		return
 	}
 	if !aclRepoRowOwnerBound(repo) {
 		return

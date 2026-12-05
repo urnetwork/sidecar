@@ -22,7 +22,8 @@ package sidecar
 import (
 	"context"
 	"time"
-	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/internal/computeclause"
 )
 
 // The routes, as errors name them.
@@ -95,22 +96,6 @@ func (self *ComputeTerms) AcceptedClause(clause string) *ComputeTermsAcceptance 
 	return nil
 }
 
-// Whether text may reach a terminal or a screen: UTF-8 with no control character but a line break and a tab.
-func computeTermsTextValid(text string) bool {
-	if !utf8.ValidString(text) {
-		return false
-	}
-	for _, r := range text {
-		if r == '\n' || r == '\t' {
-			continue
-		}
-		if r < 0x20 || r == 0x7f || (0x80 <= r && r < 0xa0) {
-			return false
-		}
-	}
-	return true
-}
-
 // Both routes' answer as the client reads it: every field checked, nothing taken in part.
 type computeTermsAnswer struct {
 	TermsVersion    *int64 `json:"terms_version"`
@@ -140,7 +125,7 @@ func (self *computeTermsAnswer) read(route string, settings *ComputeClientSettin
 		if clause.Version == nil || *clause.Version <= 0 || clause.Text == nil || *clause.Text == "" {
 			return nil, computeReplyError(route, "the web search clause lacks its version or text")
 		}
-		if settings.TermsTextMaxByteCount < len(*clause.Text) || !computeTermsTextValid(*clause.Text) {
+		if settings.TermsTextMaxByteCount < len(*clause.Text) || !computeclause.TextValid(*clause.Text) {
 			return nil, computeReplyError(route, "the web search clause's text is past its bound or holds a control character")
 		}
 		terms.WebSearchClause = &ComputeTermsClause{Version: *clause.Version, Text: *clause.Text}

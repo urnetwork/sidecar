@@ -659,6 +659,26 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 	if args.secretHead != nil && !evsIsOwnerSecretRepo(repo) {
 		return nil, fmt.Errorf("%w: an exact-head seal update requires an owner-bound secret repo", ErrEvsWriteInvalid)
 	}
+	if repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+		view, err := self.listenersRepoState()
+		if err != nil {
+			return nil, err
+		}
+		if err := checkListenersRepoWrite(view, self.repoId, writerIdentity.SidecarId,
+			args.RefName, args.Writes, args.Flags, self.client.clock.Now()); err != nil {
+			return nil, err
+		}
+		main, err := self.resolveRefId(ctx, EvsMainRefName, nil)
+		if err != nil {
+			return nil, err
+		}
+		if args.RefId != main {
+			return nil, fmt.Errorf("%w: the listeners repo's ref id must identify main", ErrEvsWriteInvalid)
+		}
+		if !args.Writes[0].Remove && args.Writes[0].Options == nil {
+			return nil, fmt.Errorf("%w: a listeners write needs format-aware options", ErrEvsWriteInvalid)
+		}
+	}
 	// the write guards, before anything is read: the inbox refusal and the client's own (DESIGN-COMPUTE §20.4)
 	guardCheck := &EvsWriteGuardCheck{RepoId: self.repoId, Repo: repo, RefName: args.RefName}
 	for _, write := range args.Writes {
@@ -1119,6 +1139,10 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		if !stands {
 			return nil, ErrEvsPathAbsent
 		}
+		if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS &&
+			verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+			return nil, fmt.Errorf("%w: a listeners cleanup target must stand as a file", ErrEvsWriteInvalid)
+		}
 		planned.Remove = true
 		planned.Kind = protocol.EvsEntryKind(verified.Entry.GetKind())
 		planned.BaseEntryVersion = evsVerifiedNewestVersion(verified)
@@ -1215,6 +1239,10 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		resolved := *write
 		resolved.Versioning = versioning
 		write = &resolved
+	}
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS &&
+		write.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+		return nil, fmt.Errorf("%w: the listeners repo keeps only the newest file version", ErrEvsWriteInvalid)
 	}
 	if evsPlanIsFormat2(write, verified) {
 		// a versionless version, or one over versionless content (EVS2-M10-15)
@@ -1785,6 +1813,9 @@ func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*
 	repo, err := self.repoRow()
 	if err != nil {
 		return nil, err
+	}
+	if repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+		return nil, fmt.Errorf("%w: the listeners repo has only a file-mode ref", ErrEvsWriteInvalid)
 	}
 	// the write guards, before anything is read: a git update writes no message, so nothing under an agents' inbox/
 	guardCheck := &EvsWriteGuardCheck{RepoId: self.repoId, Repo: repo, RefName: args.RefName, Git: true}

@@ -150,7 +150,8 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 		case protocol.RepoKind_REPO_KIND_SECRET:
 			// search_status omits it (16.6)
 			continue
-		case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_UNSPECIFIED:
+		case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_UNSPECIFIED,
+			protocol.RepoKind_REPO_KIND_LISTENERS:
 			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedNoIndex})
 			continue
 		}

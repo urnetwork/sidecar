@@ -81,7 +81,8 @@ var _ AclLeafRankView = (*ConfigState)(nil)
 // Whether a group's leaves follow §7.9's leaves rule rather than data seats: the config's and a team directory's
 // (owner decision 182).
 func aclRepoKindLeafRanked(kind protocol.RepoKind) bool {
-	return kind == protocol.RepoKind_REPO_KIND_CONFIG || kind == protocol.RepoKind_REPO_KIND_DIRECTORY
+	return kind == protocol.RepoKind_REPO_KIND_CONFIG || kind == protocol.RepoKind_REPO_KIND_DIRECTORY ||
+		kind == protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
 // §10.9's Add and delivery check on the sidecar a commit or a ReaderWrap adds, at this state, which must be the

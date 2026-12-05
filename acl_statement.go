@@ -515,6 +515,9 @@ func (self configAclStatementRules) check(state *ConfigState, statement *configS
 	if err := configAclAgentReposFeature(state, statement); err != nil {
 		return err
 	}
+	if err := configAclListenersRepoFeature(state, statement); err != nil {
+		return err
+	}
 	acl, err := state.Acl()
 	if err != nil {
 		return fmt.Errorf("%w: the state's acl rows do not build", ErrConfigRule)

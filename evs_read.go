@@ -852,6 +852,9 @@ func (self *EvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Wri
 // Internal mailbox readers use the original bytes of an i/ segment for row offsets,
 // append and re-checkpoint. All public reads check the segment before releasing it.
 func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
+	if _, err := self.listenersRepoState(); err != nil {
+		return nil, err
+	}
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err
@@ -876,6 +879,16 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 
 // One pass of ReadHead: the file at args.Version on a head read fresh or not.
 func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
+	initialView, err := self.listenersRepoState()
+	if err != nil {
+		return nil, err
+	}
+	listeners := initialView != nil
+	if listeners {
+		if err := self.checkListenersRepoRead(ctx, refId, args); err != nil {
+			return nil, err
+		}
+	}
 	ruled, err := self.prefixRuled()
 	if err != nil {
 		return nil, err
@@ -908,6 +921,30 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 		}
 	}
 	verified := result.replies[0]
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, err
+	}
+	if listeners || view != nil {
+		if view == nil {
+			return nil, ErrEvsNoConfig
+		}
+		if !listeners {
+			if err := self.checkListenersRepoRead(ctx, refId, args); err != nil {
+				return nil, err
+			}
+		}
+		if err := checkListenersRepoReadVersion(view, self.repoId, args.Path, verified, self.client.clock.Now()); err != nil {
+			var signerId *Id
+			if statement := listenersRepoReadStatement(verified); statement != nil {
+				if id, err := IdFromBytes(statement.Push.GetSignerSidecarId()); err == nil {
+					signerId = &id
+				}
+			}
+			self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, args.Path, signerId)
+			return nil, err
+		}
+	}
 	switch {
 	case verified.Base != nil:
 		return nil, ErrEvsOverlayBase

@@ -203,6 +203,33 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	if refName == nil {
 		refName = EvsMainRefName
 	}
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, nil, err
+	}
+	if view != nil {
+		identity, err := self.client.writeIdentity(ctx, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		var flags uint32
+		if extras != nil {
+			flags = extras.flags
+		}
+		if err := checkListenersRepoWrite(view, self.repoId, identity.SidecarId, refName, args.Writes, flags, self.client.clock.Now()); err != nil {
+			return nil, nil, err
+		}
+		if !self.client.Format2Admitted() {
+			return nil, nil, fmt.Errorf("%w: the listeners repo requires versionless storage", ErrEvsFormatUnsupported)
+		}
+		write := *args.Writes[0]
+		if !write.Remove && write.Options == nil {
+			write.Options = &EvsWriteOptions{}
+		}
+		copyArgs := *args
+		copyArgs.Writes = []*EvsPathWrite{&write}
+		args = &copyArgs
+	}
 	refId, err := self.resolveRefId(ctx, refName, nil)
 	if err != nil {
 		return nil, nil, err
@@ -308,10 +335,17 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	// An unavailable service can interrupt the reads that prepare a write before
 	// the push sender's own retry loop has started.
 	planningCtx := context.WithValue(ctx, evsWritePlanningKey{}, struct{}{})
-	// a removed directory's versionless files, each listed as a removal of its own (§11.7's removal row)
-	planWrites, err := self.withRemovalLists(planningCtx, refName, writes)
+	view, err := self.listenersRepoState()
 	if err != nil {
 		return nil, nil, err
+	}
+	planWrites := writes
+	if view == nil {
+		// A removed directory's versionless files each need a removal (§11.7). A listener slot can only be a file.
+		planWrites, err = self.withRemovalLists(planningCtx, refName, writes)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
@@ -353,6 +387,10 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		if extras.signedTimeMs != 0 {
 			plan.SignedTimeMs = extras.signedTimeMs
 		}
+	}
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS && writes[0].Remove {
+		// PlanWrite has already limited this to a config writer cleaning up a revoked slot.
+		plan.scope = evsScopeAdmin
 	}
 	sealed, err := self.client.sealWrite(ctx, plan, repoKey)
 	if err != nil {

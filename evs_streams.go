@@ -140,6 +140,9 @@ type evsStreamGroup struct {
 
 // Reads streams after their pins in one request: see the file header. The answer holds one entry a read, in order.
 func (self *EvsRepo) ReadStreams(ctx context.Context, reads []*EvsStreamRead) ([]*EvsStreamVersions, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
 	request, err := self.streamsRequest(ctx, reads)
 	if err != nil {
 		return nil, err

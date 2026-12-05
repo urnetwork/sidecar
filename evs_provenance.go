@@ -211,6 +211,9 @@ func (self *EvsClient) checkPushProvenance(repoId Id, refId Id, statement *EvsSt
 // The provenance of the push that wrote args' path at its version, the newest when args names none: its agent and
 // how that reads, and the run's tainted bit (see the file header's read row).
 func (self *EvsRepo) Provenance(ctx context.Context, args *EvsReadArgs) (*EvsPushProvenance, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err
