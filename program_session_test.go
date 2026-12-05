@@ -201,15 +201,13 @@ func TestProgramOfRunLeavesLegacyAndExternalRunsUnassociated(t *testing.T) {
 		{name: "legacy repeated", run: legacyRun, wantReads: 2},
 		{name: "observed gateway", run: outputRun, wantErr: sidecar.ErrProgramRunUnavailable, wantReads: 3},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := store.ProgramOfRun(t.Context(), test.run)
-			if got != nil || !errors.Is(err, test.wantErr) {
-				t.Fatalf("program = %v, %v, want no program and %v", got, err, test.wantErr)
-			}
-			if reads := world.world.streams.BodyReadCount(world.device.sidecarId); reads != test.wantReads {
-				t.Fatalf("read %d bodies, want %d", reads, test.wantReads)
-			}
-		})
+		got, err := store.ProgramOfRun(t.Context(), test.run)
+		if got != nil || !errors.Is(err, test.wantErr) {
+			t.Errorf("%s: program = %v, %v, want no program and %v", test.name, got, err, test.wantErr)
+		}
+		if reads := world.world.streams.BodyReadCount(world.device.sidecarId); reads != test.wantReads {
+			t.Errorf("%s: read %d bodies, want %d", test.name, reads, test.wantReads)
+		}
 	}
 }
 
@@ -233,119 +231,118 @@ func TestProgramOfRunRefusesUnprovedRoot(t *testing.T) {
 		{name: "system with malformed tool", wantProgramReads: 1},
 		{name: "malformed parent-link node", wantProgramReads: 1},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			world := newTestSessionJournalWorld(t, nil, nil)
-			hand := world.device.handChain()
-			runId, programId := sidecar.NewId(), sidecar.NewId()
-			body := testProgramRunSystem(t, world, &programId)
-			switch test.name {
-			case "zero id":
-				body.ProgramId = (sidecar.Id{}).Bytes()
-			case "malformed id":
-				body.ProgramId = []byte{1}
-			case "id-less first root with held competitor":
-				body.ProgramId = nil
-			case "malformed Pi parent":
-				testProgramRunChangeItem(t, body, "/parentId", 7)
-			case "malformed Pi entry id":
-				testProgramRunChangeItem(t, body, "/id", "not a Pi entry id")
-			case "system with content":
-				testProgramRunChangeItem(t, body, "/message/content", "Gateway text")
-			case "system with malformed tool":
-				testProgramRunChangeItem(t, body, "/message/toolsAdded", []any{map[string]any{"name": "example"}})
-			case "malformed parent-link node":
-				link := sidecar.NewHarnessPiLinkEntry(sidecar.NewHarnessPiEntryId(), "", world.world.clock.Now(),
-					&sidecar.HarnessPiLink{To: "parent", AgentId: sidecar.NewId(), RunId: sidecar.NewId(),
-						Place: sidecar.HarnessLaunchWhereLocal, NodeId: "not a Pi entry id"})
-				body = testProgramRunPiBody(t, link, sidecar.SessionNodeLink, &programId)
+		world := newTestSessionJournalWorld(t, nil, nil)
+		hand := world.device.handChain()
+		runId, programId := sidecar.NewId(), sidecar.NewId()
+		body := testProgramRunSystem(t, world, &programId)
+		switch test.name {
+		case "zero id":
+			body.ProgramId = (sidecar.Id{}).Bytes()
+		case "malformed id":
+			body.ProgramId = []byte{1}
+		case "id-less first root with held competitor":
+			body.ProgramId = nil
+		case "malformed Pi parent":
+			testProgramRunChangeItem(t, body, "/parentId", 7)
+		case "malformed Pi entry id":
+			testProgramRunChangeItem(t, body, "/id", "not a Pi entry id")
+		case "system with content":
+			testProgramRunChangeItem(t, body, "/message/content", "Gateway text")
+		case "system with malformed tool":
+			testProgramRunChangeItem(t, body, "/message/toolsAdded", []any{map[string]any{"name": "example"}})
+		case "malformed parent-link node":
+			link := sidecar.NewHarnessPiLinkEntry(sidecar.NewHarnessPiEntryId(), "", world.world.clock.Now(),
+				&sidecar.HarnessPiLink{To: "parent", AgentId: sidecar.NewId(), RunId: sidecar.NewId(),
+					Place: sidecar.HarnessLaunchWhereLocal, NodeId: "not a Pi entry id"})
+			body = testProgramRunPiBody(t, link, sidecar.SessionNodeLink, &programId)
+		}
+		first := testSealProgramRun(t, hand, runId, body, sidecar.RecordSourceObserved, test.name == "flagged")
+		var later *sidecar.RecordSealedEntry
+		switch test.name {
+		case "withheld first root":
+			later = testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
+			world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, later}, nil, []int{0}, nil)
+		case "missing earlier header":
+			later = testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
+			world.device.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{later}, nil, nil, nil)
+		case "fork":
+			fork := testSealProgramRun(t, world.device.handChain(), runId, testProgramRunSystem(t, world, &programId),
+				sidecar.RecordSourceObserved, false)
+			world.device.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{first}, nil, nil, nil)
+			world.device.pushSessionHand([]uint64{2}, []*sidecar.RecordSealedEntry{fork}, nil, nil, nil)
+		case "competing roots":
+			second := testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
+			world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, second}, nil, nil, nil)
+		case "id-less first root with held competitor":
+			later = testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
+			world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, later}, nil, nil, nil)
+		case "wrong signer":
+			other := world.world.device(true)
+			foreign := testSealProgramRun(t, other.handChain(), runId, body, sidecar.RecordSourceObserved, false)
+			other.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{foreign}, nil, nil, nil)
+		default:
+			world.device.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{first}, nil, nil, nil)
+		}
+		if later != nil {
+			reader := world.record.Reader()
+			if err := reader.Sync(t.Context(), world.world.vaultId); err != nil {
+				t.Errorf("%s: sync later candidate: %v", test.name, err)
+			continue
 			}
-			first := testSealProgramRun(t, hand, runId, body, sidecar.RecordSourceObserved, test.name == "flagged")
-			var later *sidecar.RecordSealedEntry
-			switch test.name {
-			case "withheld first root":
-				later = testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
-				world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, later}, nil, []int{0}, nil)
-			case "missing earlier header":
-				later = testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
-				world.device.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{later}, nil, nil, nil)
-			case "fork":
-				fork := testSealProgramRun(t, world.device.handChain(), runId, testProgramRunSystem(t, world, &programId),
-					sidecar.RecordSourceObserved, false)
-				world.device.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{first}, nil, nil, nil)
-				world.device.pushSessionHand([]uint64{2}, []*sidecar.RecordSealedEntry{fork}, nil, nil, nil)
-			case "competing roots":
-				second := testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
-				world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, second}, nil, nil, nil)
-			case "id-less first root with held competitor":
-				later = testSealProgramRun(t, hand, runId, testProgramRunSystem(t, world, &programId), sidecar.RecordSourceObserved, false)
-				world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, later}, nil, nil, nil)
-			case "wrong signer":
-				other := world.world.device(true)
-				foreign := testSealProgramRun(t, other.handChain(), runId, body, sidecar.RecordSourceObserved, false)
-				other.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{foreign}, nil, nil, nil)
-			default:
-				world.device.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{first}, nil, nil, nil)
+			if count, err := reader.FetchBodies(t.Context(), world.world.vaultId, func(entry *sidecar.RecordReadEntry) bool {
+				return entry.EntryId == later.EntryId
+			}); err != nil || count != 1 {
+				t.Errorf("%s: hold later body: %d, %v", test.name, count, err)
+			continue
 			}
-			if later != nil {
-				reader := world.record.Reader()
-				if err := reader.Sync(t.Context(), world.world.vaultId); err != nil {
-					t.Fatal(err)
-				}
-				if count, err := reader.FetchBodies(t.Context(), world.world.vaultId, func(entry *sidecar.RecordReadEntry) bool {
-					return entry.EntryId == later.EntryId
-				}); err != nil || count != 1 {
-					t.Fatalf("hold later body: %d, %v", count, err)
-				}
-				if entry, ok := reader.Entry(world.world.vaultId, later.EntryId); !ok || entry.State != sidecar.RecordEntryLive {
-					t.Fatal("later candidate was not held")
-				}
+			if entry, ok := reader.Entry(world.world.vaultId, later.EntryId); !ok || entry.State != sidecar.RecordEntryLive {
+				t.Errorf("%s: later candidate was not held", test.name)
+			continue
 			}
-			reads := world.world.streams.BodyReadCount(world.device.sidecarId)
-			got, err := testOpenProgramStore(t, world.record).ProgramOfRun(t.Context(), runId)
-			if got != nil || !errors.Is(err, sidecar.ErrProgramRunUnavailable) {
-				t.Fatalf("unproved program = %v, %v", got, err)
-			}
-			if more := world.world.streams.BodyReadCount(world.device.sidecarId) - reads; more != test.wantProgramReads {
-				t.Fatalf("read %d bodies during lookup, want %d", more, test.wantProgramReads)
-			}
-		})
+		}
+		reads := world.world.streams.BodyReadCount(world.device.sidecarId)
+		got, err := testOpenProgramStore(t, world.record).ProgramOfRun(t.Context(), runId)
+		if got != nil || !errors.Is(err, sidecar.ErrProgramRunUnavailable) {
+			t.Errorf("%s: unproved program = %v, %v", test.name, got, err)
+		}
+		if more := world.world.streams.BodyReadCount(world.device.sidecarId) - reads; more != test.wantProgramReads {
+			t.Errorf("%s: read %d bodies during lookup, want %d", test.name, more, test.wantProgramReads)
+		}
 	}
 }
 
 func TestProgramOfRunLeavesCrossRunRootsUnavailable(t *testing.T) {
 	for _, name := range []string{"self parent", "zero parent node", "bad chain", "missing parent", "cross-run root"} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestSessionJournalWorld(t, nil, nil)
-			hand := world.device.handChain()
-			parentRun, runId, programId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
-			parentBody := testProgramRunSystem(t, world, &programId)
-			parent := testSealProgramRun(t, hand, parentRun, parentBody, sidecar.RecordSourceObserved, false)
-			body := testProgramRunSystem(t, world, &programId)
-			body.ParentRunId = parentRun.Bytes()
-			body.ParentNodeId = parentBody.NodeId
-			switch name {
-			case "self parent":
-				body.ParentRunId = runId.Bytes()
-			case "zero parent node":
-				body.ParentNodeId = (sidecar.Id{}).Bytes()
-			case "missing parent":
-				body.ParentNodeId = sidecar.NewId().Bytes()
-			}
-			chain := testSessionChain(parentBody.ChainSha256, body.ItemSha256)
-			if name == "bad chain" {
-				chain[0] ^= 1
-			}
-			body.ChainSha256 = chain[:]
-			continued := testSealProgramRun(t, hand, runId, body, sidecar.RecordSourceObserved, false)
-			world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{parent, continued}, nil, nil, nil)
-			got, err := testOpenProgramStore(t, world.record).ProgramOfRun(t.Context(), runId)
-			if got != nil || !errors.Is(err, sidecar.ErrProgramRunUnavailable) {
-				t.Fatalf("continuation program = %v, %v", got, err)
-			}
-			if reads := world.world.streams.BodyReadCount(world.device.sidecarId); reads != 1 {
-				t.Fatalf("read %d bodies, want only the requested root", reads)
-			}
-		})
+		world := newTestSessionJournalWorld(t, nil, nil)
+		hand := world.device.handChain()
+		parentRun, runId, programId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+		parentBody := testProgramRunSystem(t, world, &programId)
+		parent := testSealProgramRun(t, hand, parentRun, parentBody, sidecar.RecordSourceObserved, false)
+		body := testProgramRunSystem(t, world, &programId)
+		body.ParentRunId = parentRun.Bytes()
+		body.ParentNodeId = parentBody.NodeId
+		switch name {
+		case "self parent":
+			body.ParentRunId = runId.Bytes()
+		case "zero parent node":
+			body.ParentNodeId = (sidecar.Id{}).Bytes()
+		case "missing parent":
+			body.ParentNodeId = sidecar.NewId().Bytes()
+		}
+		chain := testSessionChain(parentBody.ChainSha256, body.ItemSha256)
+		if name == "bad chain" {
+			chain[0] ^= 1
+		}
+		body.ChainSha256 = chain[:]
+		continued := testSealProgramRun(t, hand, runId, body, sidecar.RecordSourceObserved, false)
+		world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{parent, continued}, nil, nil, nil)
+		got, err := testOpenProgramStore(t, world.record).ProgramOfRun(t.Context(), runId)
+		if got != nil || !errors.Is(err, sidecar.ErrProgramRunUnavailable) {
+			t.Errorf("%s: continuation program = %v, %v", name, got, err)
+		}
+		if reads := world.world.streams.BodyReadCount(world.device.sidecarId); reads != 1 {
+			t.Errorf("%s: read %d bodies, want only the requested root", name, reads)
+		}
 	}
 }
 
@@ -365,55 +362,65 @@ func (self *testProgramRunVaultChange) ReadBody(ctx context.Context, vaultId sid
 }
 
 func TestProgramOfRunChecksTheCurrentOwnVault(t *testing.T) {
-	t.Run("vault changed during read", func(t *testing.T) {
-		world := newTestSessionJournalWorld(t, nil, nil)
-		runId, programId := sidecar.NewId(), sidecar.NewId()
-		root := testSealProgramRun(t, world.device.handChain(), runId, testProgramRunSystem(t, world, &programId),
-			sidecar.RecordSourceObserved, false)
-		world.device.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{root}, nil, nil, nil)
-		oldVault := world.world.vaultId
-		changed := false
-		world.record.Bind(&testProgramRunVaultChange{RecordStreams: world.device.tap, change: func() {
-			delete(world.world.fixture.Vaults, world.world.memberId)
-			world.world.publish()
-			changed = true
-		}}, world.world.auth.Tip)
-		got, err := testOpenProgramStore(t, world.record).ProgramOfRun(t.Context(), runId)
-		if !changed || got != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
-			t.Fatalf("program = %v, %v, vault changed %v", got, err, changed)
-		}
-		if reads := world.world.streams.BodyReadCount(world.device.sidecarId); reads != 1 {
-			t.Fatalf("read %d bodies while leaving %s, want 1", reads, oldVault)
-		}
+	testProgramOfRunAfterVaultChange(t)
+	testProgramOfRunAfterNewVersion(t)
+}
+
+// Checks the authorization change while the body read is in flight.
+func testProgramOfRunAfterVaultChange(t *testing.T) {
+	t.Helper()
+	const name = "vault changed during read"
+	world := newTestSessionJournalWorld(t, nil, nil)
+	runId, programId := sidecar.NewId(), sidecar.NewId()
+	root := testSealProgramRun(t, world.device.handChain(), runId, testProgramRunSystem(t, world, &programId),
+		sidecar.RecordSourceObserved, false)
+	world.device.pushSessionHand([]uint64{1}, []*sidecar.RecordSealedEntry{root}, nil, nil, nil)
+	oldVault := world.world.vaultId
+	changed := false
+	world.record.Bind(&testProgramRunVaultChange{RecordStreams: world.device.tap, change: func() {
+		delete(world.world.fixture.Vaults, world.world.memberId)
+		world.world.publish()
+		changed = true
+	}}, world.world.auth.Tip)
+	got, err := testOpenProgramStore(t, world.record).ProgramOfRun(t.Context(), runId)
+	if !changed || got != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+		t.Errorf("%s: program = %v, %v, vault changed %v", name, got, err, changed)
+	}
+	if reads := world.world.streams.BodyReadCount(world.device.sidecarId); reads != 1 {
+		t.Errorf("%s: read %d bodies while leaving %s, want 1", name, reads, oldVault)
+	}
+}
+
+// Checks the original association after a later confirmed definition.
+func testProgramOfRunAfterNewVersion(t *testing.T) {
+	t.Helper()
+	const name = "same id after a new version"
+	world := newTestSessionJournalWorld(t, nil, nil)
+	store := testOpenProgramStore(t, world.record)
+	program := testVaultProgram()
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	runId := sidecar.NewId()
+	world.world.runs.StartRun(runId)
+	testRecordAppend(t, world.record, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindSessionEntry, Source: sidecar.RecordSourceObserved, RunId: &runId, AgentId: &runId,
+		Body: testProgramRunSystem(t, world, &program.Id),
 	})
-	t.Run("same id after a new version", func(t *testing.T) {
-		world := newTestSessionJournalWorld(t, nil, nil)
-		store := testOpenProgramStore(t, world.record)
-		program := testVaultProgram()
-		first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
-		runId := sidecar.NewId()
-		world.world.runs.StartRun(runId)
-		testRecordAppend(t, world.record, &sidecar.RecordDraft{
-			Kind: sidecar.RecordKindSessionEntry, Source: sidecar.RecordSourceObserved, RunId: &runId, AgentId: &runId,
-			Body: testProgramRunSystem(t, world, &program.Id),
-		})
-		if err := world.record.Flush(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		next := *program
-		next.Name = "The person's new name"
-		second := testPutVaultProgram(t, store, &next, &first.EntryId, sidecar.RecordSourceApprover)
-		if err := world.record.Flush(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		newest, err := store.Get(t.Context(), program.Id)
-		if err != nil || newest == nil || newest.EntryId != second.EntryId {
-			t.Fatalf("newest definition = %v, %v", newest, err)
-		}
-		pushes := world.device.tap.pushCount()
-		got, err := store.ProgramOfRun(t.Context(), runId)
-		if err != nil || got == nil || *got != program.Id || world.device.tap.pushCount() != pushes {
-			t.Fatalf("program = %v, %v, pushed records during lookup %d", got, err, world.device.tap.pushCount()-pushes)
-		}
-	})
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatalf("%s: flush record: %v", name, err)
+	}
+	next := *program
+	next.Name = "The person's new name"
+	second := testPutVaultProgram(t, store, &next, &first.EntryId, sidecar.RecordSourceApprover)
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatalf("%s: flush record: %v", name, err)
+	}
+	newest, err := store.Get(t.Context(), program.Id)
+	if err != nil || newest == nil || newest.EntryId != second.EntryId {
+		t.Errorf("%s: newest definition = %v, %v", name, newest, err)
+	}
+	pushes := world.device.tap.pushCount()
+	got, err := store.ProgramOfRun(t.Context(), runId)
+	if err != nil || got == nil || *got != program.Id || world.device.tap.pushCount() != pushes {
+		t.Errorf("%s: program = %v, %v, pushed records during lookup %d", name, got, err, world.device.tap.pushCount()-pushes)
+	}
 }
