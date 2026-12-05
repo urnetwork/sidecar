@@ -521,7 +521,7 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 		return refuse("the model's worst case does not read, so no budget admits it")
 	}
 	now := self.sidecar.clock.Now()
-	budgetCall, err := self.sidecar.computeBudgetCall(call.Request.AgentId, now)
+	budgetCall, err := self.sidecar.computeBudgetCall(call.Request.agentForBilling(), now)
 	if err != nil {
 		return refuse(fmt.Sprintf("the device's budgets do not read: %s", err))
 	}

@@ -95,7 +95,8 @@ func harnessCompactionCut(nodes []*harnessContextNode, keep int64) int {
 		// the newest message alone passes what is kept: it is kept whole
 		cut -= 1
 	}
-	for 0 < cut {
+	// The end of the slice keeps no node, so it cannot split a tool exchange.
+	for 0 < cut && cut < len(nodes) {
 		message := nodes[cut].entry.Message()
 		if message == nil || message.Role() != HarnessPiRoleToolResult {
 			break
@@ -196,10 +197,8 @@ func (self *harnessAgent) summarize(ctx context.Context, lastId string, instruct
 	if err != nil {
 		return "", err
 	}
-	runId, agentId := self.run.Id(), self.id
 	rendered.Model = model
-	rendered.RunId = &runId
-	rendered.AgentId = &agentId
+	self.run.bindInferRequest(rendered)
 	rendered.Tools = nil
 	if self.spec.Budget != nil {
 		rendered.Budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}

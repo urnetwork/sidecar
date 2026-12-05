@@ -281,6 +281,11 @@ func (self *sidecarConnectLeg) addComponent(component SidecarComponent) error {
 	if slices.ContainsFunc(self.components, func(other SidecarComponent) bool { return other.Name() == name }) {
 		return fmt.Errorf("%w: a component named %s is there", errInvalidSettings, name)
 	}
+	if bound, ok := component.(interface{ bindSidecar(*Sidecar) error }); ok {
+		if err := bound.bindSidecar(self.sidecar); err != nil {
+			return err
+		}
+	}
 	self.components = append(self.components, component)
 	return nil
 }

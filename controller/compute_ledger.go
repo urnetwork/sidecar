@@ -49,10 +49,8 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-var (
-	// A ledger call the ledger cannot take: a kind the path does not hold, no remote provider, a missing id.
-	ErrComputeLedgerArgs = errors.New("compute ledger: arguments refused")
-)
+// A ledger call the ledger cannot take: a kind the path does not hold, no remote provider, a missing id.
+var ErrComputeLedgerArgs = errors.New("compute ledger: arguments refused")
 
 // Who an operation counts to, for the budgets it is charged against.
 type ComputeBudgetSubjects struct {
@@ -223,6 +221,48 @@ func computeHoldScript(env operator.Env, ctx context.Context, settings *model.Co
 	return result, err
 }
 
+// Serializes a search's projection update with booking and rebuild. A read in the callback sees any booking that
+// committed before the fence was acquired.
+func computeSearchProjectionTx(env operator.Env, ctx context.Context, networkId operator.Id, update func(operator.DbTx) error) error {
+	db, err := env.Db()
+	if err != nil {
+		return err
+	}
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
+			return err
+		}
+		return update(tx)
+	}, operator.DbIsolationReadCommitted, operator.DbRetryNone)
+}
+
+// Search keys outlive the Redis memo. Check their durable outcome before the script can take another hold.
+func computeHoldAttempt(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest, opKey operator.Id) (*model.ComputeHoldResult, error) {
+	if request.Path != model.ComputeHoldPathSearch {
+		return computeHoldScript(env, ctx, settings, request, opKey)
+	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
+	defer cancel()
+	var result *model.ComputeHoldResult
+	err := computeSearchProjectionTx(env, checkCtx, request.NetworkId, func(tx operator.DbTx) error {
+		state, err := model.ComputeOpStateInTx(env, checkCtx, tx, request.NetworkId, opKey)
+		if err != nil {
+			return err
+		}
+		if state != 0 && state != model.ComputeOpStateOpen {
+			result = &model.ComputeHoldResult{Outcome: model.ComputeHoldDropped}
+			return nil
+		}
+		result, err = computeHoldScript(env, checkCtx, settings, request, opKey)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 // Takes request's hold, commits its row and confirms it (see the file header). A refusal is an answer, never an
 // error; an error means the ledger could not say, and the caller forwards nothing.
 func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest) (*ComputeHoldAnswer, error) {
@@ -238,7 +278,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 			return nil, err
 		}
 	}
-	result, err := computeHoldScript(env, ctx, settings, request, opKey)
+	result, err := computeHoldAttempt(env, ctx, settings, request, opKey)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +288,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		projection, err := model.ComputeProjectionRead(env, ctx, request.NetworkId)
 		if err == nil && (!projection.Present || projection.Marked) {
 			if _, err := ComputeRebuild(env, ctx, settings, request.NetworkId, request.Budgets); err == nil {
-				if again, err := computeHoldScript(env, ctx, settings, request, opKey); err == nil {
+				if again, err := computeHoldAttempt(env, ctx, settings, request, opKey); err == nil {
 					result = again
 				}
 			}
@@ -455,8 +495,7 @@ func computeSettleScript(env operator.Env, ctx context.Context, settings *model.
 	for _, line := range lines {
 		subjectIds = append(subjectIds, line.SubjectId)
 	}
-	testHookBarrier("compute_ledger.settle.before", op.OpKey.String())
-	outcome, err := model.ComputeProjectionSettle(env, ctx, settings, &model.ComputeSettleRequest{
+	request := &model.ComputeSettleRequest{
 		NetworkId:      op.NetworkId,
 		OpKey:          op.OpKey,
 		Kind:           op.Kind,
@@ -466,7 +505,23 @@ func computeSettleScript(env operator.Env, ctx context.Context, settings *model.
 		StartTime:      op.StartTime,
 		Lines:          lines,
 		SubjectIds:     subjectIds,
-	})
+	}
+	testHookBarrier("compute_ledger.settle.before", op.OpKey.String())
+	var outcome model.ComputeScriptOutcome
+	var err error
+	if path == model.ComputeHoldPathSearch {
+		// A booking and rebuild may have removed the Redis memo while the settlement was waiting.
+		err = computeSearchProjectionTx(env, ctx, op.NetworkId, func(tx operator.DbTx) error {
+			state, err := model.ComputeOpStateInTx(env, ctx, tx, op.NetworkId, op.OpKey)
+			if err != nil || state != model.ComputeOpStateSettled {
+				return err
+			}
+			outcome, err = model.ComputeProjectionSettle(env, ctx, settings, request)
+			return err
+		})
+	} else {
+		outcome, err = model.ComputeProjectionSettle(env, ctx, settings, request)
+	}
 	testHookBarrier("compute_ledger.settle.after", op.OpKey.String())
 	return err == nil && outcome == model.ComputeScriptSettled
 }
@@ -483,9 +538,8 @@ const (
 	ComputeReleaseGone ComputeReleaseState = "gone"
 )
 
-// Releases opKey's operation at no charge (§9.7): its row from open to void, then its hold dropped. A row already void
-// runs the drop again, which acts once per key, so a first that failed is made good; a settled or booked row is left
-// as it is.
+// Releases an operation at no charge by committing void before dropping the hold. An interrupted search drop
+// remains recoverable, and a settled or booked operation keeps its charge.
 func ComputeRelease(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, opKey operator.Id) (ComputeReleaseState, error) {
 	testHookBarrier("compute_ledger.release.before", opKey.String())
 	moved, err := model.ComputeOpVoid(env, ctx, networkId, opKey)
@@ -499,10 +553,33 @@ func ComputeRelease(env operator.Env, ctx context.Context, settings *model.Compu
 	if moved.Op.State != model.ComputeOpStateVoid {
 		return ComputeReleaseSettled, nil
 	}
-	// the row is void, so nothing is booked for it whatever the script does; where Redis does not answer, the hold is
-	// dropped by a later release, or by a rebuild, which reads no void row
-	model.ComputeProjectionVoid(env, ctx, settings, networkId, opKey, moved.Op.SubjectIds())
+	if moved.Op.Kind == model.ComputeChargeKindWebSearch {
+		if !moved.Op.ProjectionDropped {
+			computeDropSearchVoid(env, ctx, settings, moved.Op)
+		}
+	} else {
+		model.ComputeProjectionVoid(env, ctx, settings, networkId, opKey, moved.Op.SubjectIds())
+	}
 	return ComputeReleaseReleased, nil
+}
+
+// Clears a retained search's hold under its network fence. A rebuild that already read it as open can finish first.
+// The locked void row stays pending until Redis has answered.
+func computeDropSearchVoid(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, op *model.ComputeOp) error {
+	return computeSearchProjectionTx(env, ctx, op.NetworkId, func(tx operator.DbTx) error {
+		pending, err := model.ComputeOpLockSearchVoidInTx(env, ctx, tx, op)
+		if err != nil || !pending {
+			return err
+		}
+		outcome, err := model.ComputeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds())
+		if err != nil {
+			return err
+		}
+		if outcome != model.ComputeScriptVoid && outcome != model.ComputeScriptAbsent {
+			return fmt.Errorf("compute release: the void search's projection answered %s", outcome)
+		}
+		return model.ComputeOpMarkSearchVoidDroppedInTx(env, ctx, tx, op.OpKey)
+	})
 }
 
 // One operation written already settled (§9.7): a host egress hour, a refund or a support adjustment.

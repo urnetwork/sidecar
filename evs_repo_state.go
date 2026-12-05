@@ -61,8 +61,7 @@ func EvsRepoObjectKey(repoId Id) string {
 	return EvsRepoObjectKeyPrefix + EvsKeyId(repoId)
 }
 
-// Whether kind is one this build's readers take (aclRepoKindKnown): §11.12's nine and the agent_repos feature's agents
-// and agent, not a kind acl.proto declares under an authorization feature whose readers have not landed (listeners).
+// Whether the EVS object codec recognizes this kind. The authorization projection still gates feature repo creation.
 func EvsRepoKindKnown(kind protocol.RepoKind) bool {
 	return aclRepoKindKnown(kind)
 }
@@ -88,6 +87,9 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 	}
 	if !EvsRepoKindKnown(object.GetKind()) {
 		return nil, fmt.Errorf("%w: kind %d", ErrEvsRepoInvalid, object.GetKind())
+	}
+	if object.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS && len(object.GetOwnerMemberId()) != 0 {
+		return nil, fmt.Errorf("%w: a listeners repo with an owner", ErrEvsRepoInvalid)
 	}
 	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_SHREDDED < object.GetState() {
 		return nil, fmt.Errorf("%w: state %d", ErrEvsRepoInvalid, object.GetState())

@@ -55,10 +55,8 @@ import (
 type WakeSenderRedis interface {
 	// See sidecar.Redis.
 	GetMany(ctx context.Context, keys []string) (values [][]byte, err error)
-	// See sidecar.Redis: WakeRateScript.
+	// See sidecar.Redis: WakeGroupCreateScript and WakeRateScript.
 	RunScript(ctx context.Context, script *sidecar.RedisScript, keys []string, args []string) (*sidecar.RedisReply, error)
-	// See sidecar.Redis.
-	StreamGroupCreate(ctx context.Context, key string, group string) error
 	// See sidecar.Redis.
 	StreamGroupRead(ctx context.Context, key string, group string, consumer string, count int64, block time.Duration) (entries []*sidecar.RedisStreamEntry, err error)
 	// See sidecar.Redis.
@@ -311,7 +309,7 @@ func (self *WakeSender) runReader(streamKey string) {
 			continue
 		}
 		if !groupReady {
-			if err := self.redis.StreamGroupCreate(self.ctx, streamKey, self.settings.ConsumerGroup); err != nil {
+			if _, err := self.redis.RunScript(self.ctx, WakeGroupCreateScript, []string{streamKey}, []string{self.settings.ConsumerGroup}); err != nil {
 				if !self.wait(self.settings.ErrorBackoff) {
 					return
 				}
@@ -347,6 +345,25 @@ func (self *WakeSender) runReader(streamKey string) {
 		testHookBarrier("pushservice.wake_sender.read", streamKey)
 		self.hold(streamKey, entries, false)
 	}
+}
+
+// Opens a wake shard's group from the oldest retained entry so hints queued before the first sender can settle.
+// A group that already exists keeps its delivery cursor and pending entries. KEYS: the shard. ARGV: the group.
+var WakeGroupCreateScript = &sidecar.RedisScript{
+	Name: "pushservice.wake_group_create",
+	Source: `
+if #KEYS ~= 1 or #ARGV ~= 1 then
+  return redis.error_reply('ERR wrong number of arguments')
+end
+local result = redis.pcall('XGROUP', 'CREATE', KEYS[1], ARGV[1], '0-0', 'MKSTREAM')
+if result.err then
+  if string.find(result.err, '^BUSYGROUP ') then
+    return 0
+  end
+  return result
+end
+return 1
+`,
 }
 
 // Holds entries read or claimed from streamKey until due; one malformed is acknowledged and dropped, and

@@ -305,9 +305,18 @@ type SearchToolRepoStatus struct {
 	Uncovered           int    `json:"uncovered"`
 }
 
-// search_status' result.
+// One repo or ref left out of indexed search, with the reason.
+type SearchToolExclusion struct {
+	Network string `json:"network,omitempty"`
+	RepoId  string `json:"repo_id"`
+	RefId   string `json:"ref_id,omitempty"`
+	Reason  string `json:"reason"`
+}
+
+// search_status' summaries and exclusions.
 type SearchStatusToolResult struct {
-	Repos []*SearchToolRepoStatus `json:"repos"`
+	Repos    []*SearchToolRepoStatus `json:"repos"`
+	Excluded []*SearchToolExclusion  `json:"excluded,omitempty"`
 }
 
 // What the search tools read of one network: its engine, the reader its hits are judged for, and the call's bounds.
@@ -524,7 +533,7 @@ func searchToolRequest(args *SearchToolArgs, reader *SearchTrustReader, pageSize
 			add(name, filters.Fields[name])
 		}
 	}
-	if strings.TrimSpace(request.Text) == "" && len(request.Filters) == 0 {
+	if strings.TrimSpace(request.Text) == "" && !request.hasFilters() {
 		return nil, ErrSearchToolArguments
 	}
 	return request, nil
@@ -954,6 +963,13 @@ func (self *SearchTools) Status(args *SearchStatusToolArgs) (*SearchStatusToolRe
 			repo.RepoId = repoId.String()
 		}
 		result.Repos = append(result.Repos, repo)
+		for _, exclusion := range status.Excluded {
+			row := &SearchToolExclusion{RepoId: exclusion.RepoId.String(), Reason: exclusion.Reason}
+			if exclusion.RefId != nil {
+				row.RefId = exclusion.RefId.String()
+			}
+			result.Excluded = append(result.Excluded, row)
+		}
 		return nil
 	}
 	if len(repoIds) == 0 {

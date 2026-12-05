@@ -68,7 +68,7 @@ const budgetLeaseField = "lease"
 
 var (
 	// Takes or renews a lease field: set to the holder while it is absent or already the holder's, with its ttl.
-	// KEYS[1] the cluster's key; ARGV the field, the holder, the ttl in ms. 1 when held.
+	// KEYS[1] the cluster's key; ARGV the field, the holder, the ttl in ms. 2 taken, 1 renewed.
 	budgetLeaseTakeScript = &sidecar.RedisScript{
 		Name: "evs_budget_lease_take",
 		Source: `
@@ -76,6 +76,7 @@ local holder = redis.call('HGET', KEYS[1], ARGV[1])
 if holder and holder ~= ARGV[2] then return 0 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 redis.call('HPEXPIRE', KEYS[1], ARGV[3], 'FIELDS', 1, ARGV[1])
+if not holder then return 2 end
 return 1`,
 	}
 	// Releases a lease field only while the holder holds it. KEYS[1] the cluster's key; ARGV the field, the
@@ -91,14 +92,21 @@ return 1`,
 
 // Takes or renews the lease field of the cluster's key for holder. held is false while another holds it.
 func takeBudgetLease(ctx context.Context, redis sidecar.Redis, clusterId string, holder string, ttl time.Duration) (held bool, err error) {
+	held, _, err = acquireBudgetLease(ctx, redis, clusterId, holder, ttl)
+	return held, err
+}
+
+// A newly acquired lease must reload even when the same loop held it before a pause.
+func acquireBudgetLease(ctx context.Context, redis sidecar.Redis, clusterId string, holder string, ttl time.Duration) (held, newlyHeld bool, err error) {
 	ttlMs := max(1, ttl.Milliseconds())
 	reply, err := redis.RunScript(ctx, budgetLeaseTakeScript, []string{writeBudgetKey(clusterId)}, []string{
 		budgetLeaseField, holder, strconv.FormatInt(ttlMs, 10),
 	})
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return reply.Kind == sidecar.RedisReplyInteger && reply.Integer == 1, nil
+	return reply.Kind == sidecar.RedisReplyInteger && (reply.Integer == 1 || reply.Integer == 2),
+		reply.Kind == sidecar.RedisReplyInteger && reply.Integer == 2, nil
 }
 
 // Releases the lease field while holder holds it, so the next loop need not wait out its ttl.
@@ -336,11 +344,14 @@ func (self *BudgetLoop) Holding() bool {
 func (self *BudgetLoop) Step(ctx context.Context) *WriteBudgetAllowance {
 	budget := self.settings.Budget
 	now := self.clock.Now()
-	held, err := takeBudgetLease(ctx, self.redis, self.clusterId, self.holderId, self.settings.LeaseTtl)
+	held, newlyHeld, err := acquireBudgetLease(ctx, self.redis, self.clusterId, self.holderId, self.settings.LeaseTtl)
 	if err != nil || !held {
 		// a loop that loses the lease forgets its state, and the holder's saved state is what counts
 		self.governor = nil
 		return nil
+	}
+	if newlyHeld {
+		self.governor = nil
 	}
 	if self.governor == nil {
 		state, err := LoadGovernorState(ctx, self.redis, self.clusterId)
@@ -380,13 +391,13 @@ func (self *BudgetLoop) Step(ctx context.Context) *WriteBudgetAllowance {
 	state.CounterReadings = maps.Clone(self.counterReadings)
 	state.DriveTotals = maps.Clone(self.driveTotals)
 	state.DriveSnapshots = cloneGovernorDriveSnapshots(self.driveSnapshots)
-	// a state saved before its allowance is published, so a published allowance always has its state; a save
-	// that fails leaves the older state, whose readings match its B
-	if err := SaveGovernorState(ctx, self.redis, budget, self.clusterId, state); err != nil {
-		self.log.Infof("[evsbudget]%s: state not saved: %v\n", self.clusterId, err)
-	}
-	if err := PublishWriteBudgetAllowance(ctx, self.redis, budget, allowance); err != nil {
-		self.log.Infof("[evsbudget]%s: allowance not published: %v\n", self.clusterId, err)
+	published, err := publishWriteBudgetEpoch(ctx, self.redis, budget, self.holderId, state, allowance)
+	if err != nil || !published {
+		if err != nil {
+			self.log.Infof("[evsbudget]%s: epoch not published: %v\n", self.clusterId, err)
+		}
+		// Even an error can be a lost reply. Reload the authoritative state with the next lease.
+		self.governor = nil
 		return nil
 	}
 	self.export(now, allowance)

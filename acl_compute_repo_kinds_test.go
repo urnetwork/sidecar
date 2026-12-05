@@ -2,11 +2,7 @@
 
 package sidecar
 
-// CACL-M11-05: acl.proto declares the repo kinds agents, agent and listeners and the inbox marker team, which
-// DESIGN-COMPUTE.md's authorization features turn on (§16.6). Until each feature's readers land every reader refuses
-// them as a reader that predates the values does, so a reader built with the values and one built before them agree on
-// every entry and head that names one. agent_repos' readers have landed (SKILL-M11-01): agents, agent and team are taken
-// past the feature's base and refused before it alike (agents_kinds_test.go); listeners waits for LSTN-M13-05.
+// Feature repo kinds are recognized by the codecs independently of the signed authorization gates (§16.6).
 
 import (
 	"errors"
@@ -21,13 +17,9 @@ var testFeatureRepoKinds = []protocol.RepoKind{
 	protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT, protocol.RepoKind_REPO_KIND_LISTENERS,
 }
 
-// The feature kinds whose readers have not landed: listeners (LSTN-M13-05).
-var testFeatureRepoKindsUnread = []protocol.RepoKind{protocol.RepoKind_REPO_KIND_LISTENERS}
-
-// §11.12's nine and agent_repos' agents and agent are known and listeners is not, to the ACL state, to evs and to a
-// group's ur_group alike; the team marker fits a general repo alone.
+// The ACL, EVS and MLS readers know the same repo kinds. Only general repos take the Team marker.
 func TestFeatureRepoKindsUnknownToReaders(t *testing.T) {
-	known := []protocol.RepoKind{protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT}
+	known := append([]protocol.RepoKind{}, testFeatureRepoKinds...)
 	for kind := protocol.RepoKind_REPO_KIND_GENERAL; kind <= protocol.RepoKind_REPO_KIND_SECRET; kind++ {
 		known = append(known, kind)
 	}
@@ -36,7 +28,7 @@ func TestFeatureRepoKindsUnknownToReaders(t *testing.T) {
 			t.Errorf("%s is unknown", kind)
 		}
 	}
-	for _, kind := range append([]protocol.RepoKind{protocol.RepoKind_REPO_KIND_UNSPECIFIED, 99}, testFeatureRepoKindsUnread...) {
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_UNSPECIFIED, 99} {
 		if aclRepoKindKnown(kind) || EvsRepoKindKnown(kind) || mlsCheckUrGroup(&MlsUrGroup{Kind: kind}) == nil {
 			t.Errorf("%s is known", kind)
 		}
@@ -51,19 +43,16 @@ func TestFeatureRepoKindsUnknownToReaders(t *testing.T) {
 	}
 }
 
-// A RepoCreate of a feature kind whose readers have not landed is refused by its member's consented device and by a
-// config writer, as a reader that predates the value refuses it.
-func TestFeatureRepoKindsRefusedAtRepoCreate(t *testing.T) {
+// An unrecognized repo kind is not filed even by a config writer.
+func TestUnknownRepoKindRefusedAtRepoCreate(t *testing.T) {
 	cast := newAclStatementCast()
 	fixture := cast.fixture
 	state := fixture.state(t)
-	for _, kind := range testFeatureRepoKindsUnread {
-		for _, signer := range []Id{cast.laptop, cast.ownerDevice} {
-			create := &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: kind}
-			_, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, create, signer), nil)
-			if aclTestRefusal(err) != ErrConfigRule {
-				t.Errorf("%s by %s: %v", kind, signer, err)
-			}
+	for _, signer := range []Id{cast.laptop, cast.ownerDevice} {
+		create := &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind(99)}
+		_, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, create, signer), nil)
+		if !errors.Is(err, ErrConfigRule) {
+			t.Errorf("%s by %s: %v", create.GetKind(), signer, err)
 		}
 	}
 }

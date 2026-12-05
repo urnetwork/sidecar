@@ -384,6 +384,9 @@ func (self *ConfigLog) stateFromBase(previous *ConfigState, kept *configKeptEntr
 	state.base = &configBase{n: kept.n, chain: kept.chain, timeMs: kept.entry.GetTimeMs(), header: header}
 	state.threshold = header.GetThreshold()
 	state.settings = configRowsSettingsOrDefault(rows.GetSettings())
+	if aclListenersRepoStands(state.aclRows.GetRepos()) && !state.AuthFeatureOn(AuthFeatureListeners) {
+		return nil, nil, fmt.Errorf("rows: %w: listeners repo", ErrAuthFeatureOff)
+	}
 	state.headSettings, state.headSettingsKnown, state.headVersioningRules = nil, false, nil
 	state.headSettingsRecordSha256, state.headVersioningRulesRecordSha256, state.bridgeBlockRecordSha256 = nil, nil, nil
 	next.membersOwned, next.sidecarsOwned, next.delegationsOwned, next.keysOwned, next.proposalsOwned = true, true, true, true, true

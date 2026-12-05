@@ -1137,6 +1137,30 @@ func TestRestartResumesProposal(t *testing.T) {
 	}
 }
 
+// A present membership claim determines which signed binding to look up. An invalid explicit claim cannot select
+// the personal fallback.
+func TestRecoveryMembershipHintUsesExplicitMemberClaim(t *testing.T) {
+	userId, memberId := NewId(), NewId()
+	for _, testCase := range []struct {
+		name   string
+		claims string
+		want   Id
+	}{
+		{name: "personal", claims: fmt.Sprintf(`{"user_id":%q}`, userId), want: userId},
+		{name: "team", claims: fmt.Sprintf(`{"user_id":%q,"member_id":%q}`, userId, memberId), want: memberId},
+		{name: "empty member", claims: fmt.Sprintf(`{"user_id":%q,"member_id":""}`, userId)},
+		{name: "malformed member", claims: fmt.Sprintf(`{"user_id":%q,"member_id":42}`, userId)},
+		{name: "zero member", claims: fmt.Sprintf(`{"user_id":%q,"member_id":%q}`, userId, Id{})},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			memberId, ok := sidecarJwtRecoveryMemberId(testClientJwt(testCase.claims))
+			if memberId != testCase.want || ok != (testCase.want != Id{}) {
+				t.Fatalf("recovery membership hint is %s (accepted %t), want %s", memberId, ok, testCase.want)
+			}
+		})
+	}
+}
+
 // What a recovery refuses keeps nothing: no statement, no record, no gate. Origins other than the person's
 // confirmation; a code that is not M's binding in effect, another member's or one a rebind retired; a device admitted
 // already by its member's laptop; no authority, no recovery seams, no judge; and api's refusal at the tip.

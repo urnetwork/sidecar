@@ -344,6 +344,30 @@ func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes 
 	return journaled, nil
 }
 
+// The node's item as the journal will take it, with the same exceptions and cap for a preflight and a write.
+func (self *SessionJournal) prepareItem(node *SessionNode, keepWhole func(uint64) bool) ([]byte, []*sessionPartCut, *sessionExceptionCounts, error) {
+	value, err := sessionDecodeJson(node.Item)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+	}
+	if _, ok := value.(map[string]any); !ok {
+		return nil, nil, nil, fmt.Errorf("%w: an item that is no JSON object", ErrSessionNodeRefused)
+	}
+	value, counts, err := sessionApplyExceptions(value, node.Tool, self.redactor)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// The caller's own stubs, a gateway's search copies (CTXH-M13-01).
+	counts.stubs += node.Stubs
+	item, cuts, err := sessionCutParts(value, self.settings.body(), keepWhole)
+	return item, cuts, counts, err
+}
+
+func (self *SessionJournal) checkItem(node *SessionNode) error {
+	_, _, _, err := self.prepareItem(node, func(uint64) bool { return false })
+	return err
+}
+
 // One node: its parent, its exceptions and parts, its blobs, then its entry, then its state.
 func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRun, node *SessionNode) (*SessionJournaled, error) {
 	if node == nil {
@@ -371,28 +395,14 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		body.ParentRunId = node.ParentRunId.Bytes()
 		parentChain = node.ParentChainSha256
 	}
-	value, err := sessionDecodeJson(node.Item)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
-	}
-	if _, ok := value.(map[string]any); !ok {
-		return nil, fmt.Errorf("%w: an item that is no JSON object", ErrSessionNodeRefused)
-	}
-	value, counts, err := sessionApplyExceptions(value, node.Tool, self.redactor)
-	if err != nil {
-		return nil, err
-	}
-	// the caller's own stubs, a gateway's search copies (CTXH-M13-01)
-	counts.stubs += node.Stubs
-	recordBody := self.settings.body()
-	oversize := 0
-	item, cuts, err := sessionCutParts(value, recordBody, func(size uint64) bool {
+	item, cuts, counts, err := self.prepareItem(node, func(size uint64) bool {
 		// at a cap a part that would need a blob is kept by hash and size, the run's gap oversize (§24.10)
 		return !self.isCapped() && self.chargeRunHour(state, int64(size))
 	})
 	if err != nil {
 		return nil, err
 	}
+	oversize := 0
 	itemSha256 := sessionItemSha256(item)
 	chainSha256 := sessionChainSha256(parentChain, itemSha256[:])
 	nodeId, err := self.drawNodeId()

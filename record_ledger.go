@@ -679,7 +679,8 @@ type sidecarRecords struct {
 
 // One registered Lookup, compared by its entry so a stale removal leaves a newer one.
 type sidecarEffectLookupEntry struct {
-	lookup SidecarEffectLookup
+	lookup         SidecarEffectLookup
+	componentOwned bool
 }
 
 // The network's sealed local state, net/<network_id>/ (§5.9): Directory(name, class) reaches §16's approvals/, runs/

@@ -145,6 +145,22 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
+	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopAborted {
+		return
+	}
+	queuesEmpty := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return !self.closed && len(self.steering) == 0 && len(self.followUps) == 0
+	}()
+	if !queuesEmpty {
+		return
+	}
+	self.hooks(func(hook HarnessTurnHook) {
+		if settledHook, ok := hook.(harnessRunSettledHook); ok {
+			settledHook.runSettled(self)
+		}
+	})
 }
 
 // Delivers queued text as user messages before the next request, text from an origin that is not trusted fenced (its
@@ -480,8 +496,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		return nil, nil, fmt.Errorf("the context did not render, so nothing was sent: %w", err)
 	}
 	request.Model = model
-	request.RunId = &runId
-	request.AgentId = &agentId
+	self.run.bindInferRequest(request)
 	request.Budget = budget
 	maxOutput := int64(request.MaxOutput)
 	if maxOutput == 0 {
@@ -516,7 +531,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		// the failed call's partial output is kept beside the leaf, off the context's path
 		self.journalAside(partial)
 		if stream.started {
-			self.emit(NewHarnessMessageEndEvent(partial))
+			self.emitCallEnd(partial, resolution.Entry.Kind)
 		}
 		return nil, failure, nil
 	}
@@ -531,8 +546,16 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	if _, err := self.journalMessage(ctx, message, false, ""); err != nil {
 		return nil, nil, err
 	}
-	self.emit(NewHarnessMessageEndEvent(message))
+	self.emitCallEnd(message, resolution.Entry.Kind)
 	return message, nil, nil
+}
+
+// Gives the recorder the local route the completed call was admitted to.
+func (self *harnessAgent) emitCallEnd(message *HarnessPiMessage, kind InferCatalogKind) {
+	event := NewHarnessMessageEndEvent(message)
+	if err := self.harness.emit(self.id, event, kind == InferCatalogKindLocal); err != nil {
+		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
+	}
 }
 
 // Journals a failed call's partial message beside the leaf, leaving the leaf where it was.

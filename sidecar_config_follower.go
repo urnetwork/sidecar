@@ -948,7 +948,12 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 			self.gkm.GkmClient.AuthAdvanced(state)
 		}
 	}
-	self.moveTo(SidecarConfigFollowerStanding, "")
+	if self.moveTo(SidecarConfigFollowerStanding, "") && removeRecord != nil {
+		// Its component can run before the authority is published.
+		if record, err := self.sidecar.Record(); err == nil {
+			record.writer.signal()
+		}
+	}
 	testHookBarrier("sidecar_config_follower.stand.after", networkId.String())
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[config]%s follows its log at %d", networkId, client.Pin().GetVersion())

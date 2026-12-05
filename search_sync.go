@@ -324,9 +324,7 @@ func (self *SearchSync) Follow(args *searchSyncRefArgs) error {
 	if args == nil || args.source == nil || args.repoId == (Id{}) || args.refId == (Id{}) || args.mayErase == nil {
 		return fmt.Errorf("%w: a followed ref needs its ids, source and erasure judge", ErrSearchCacheArgs)
 	}
-	switch args.repoKind {
-	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_SECRET,
-		protocol.RepoKind_REPO_KIND_UNSPECIFIED:
+	if indexRepoExcluded(args.repoKind) {
 		// §11.14's never row: these repos hold no index, and one found there is ignored
 		return fmt.Errorf("%w: a %s repo holds no index", ErrSearchSyncUnfollowed, args.repoKind)
 	}

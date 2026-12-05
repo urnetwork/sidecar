@@ -8,11 +8,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -28,6 +31,47 @@ var (
 	testSendingAddress = netip.MustParseAddr("192.0.2.25")
 	testMxAddress      = netip.MustParseAddr("198.51.100.25")
 )
+
+func TestMxPipeCloseWriteDeliversEofAndPreservesReply(t *testing.T) {
+	client, server := NewMxPipe(nil, nil)
+	defer client.Close()
+	defer server.Close()
+	writer, ok := client.(interface{ CloseWrite() error })
+	if !ok {
+		t.Fatal("the MX pipe cannot relay the sender's write-half close")
+	}
+	const request = "EHLO sender.example\r\n"
+	if _, err := io.WriteString(client, request); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := writer.CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The pipe reads queued bytes before checking a deadline. A past deadline
+	// turns a missing EOF into a deterministic error without waiting.
+	if err := server.SetReadDeadline(time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if received, err := io.ReadAll(server); err != nil || string(received) != request {
+		t.Fatalf("the MX did not read the queued bytes followed by EOF: %v", err)
+	}
+	if count, err := io.WriteString(client, request); count != 0 || !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("writing again on the closed half returned %d bytes, %v", count, err)
+	}
+	const reply = "250 mx.example\r\n"
+	if _, err := io.WriteString(server, reply); err != nil {
+		t.Fatalf("the MX could not reply after reading the sender's EOF: %v", err)
+	}
+	if err := client.SetReadDeadline(time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	received := make([]byte, len(reply))
+	if _, err := io.ReadFull(client, received); err != nil || string(received) != reply {
+		t.Fatalf("the sender did not read the MX's reply on its open half: %v", err)
+	}
+}
 
 // A channel that admits every part and keeps what it was sent, in place of an edge.
 type testSmtpChannel struct {

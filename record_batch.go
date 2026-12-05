@@ -278,12 +278,9 @@ func (self *recordWriter) queueLogIds() []Id {
 	return logIds
 }
 
-// Carries journaled entries to evs until ctx ends, calling tend, when given, at each pass before it pumps. See the
-// file's header. No pass starts once ctx has ended, a wake taken as it ended included, so nothing is tended, drained
-// from the spool or planned past the end, and an ended ctx asks the clock for nothing.
+// Carries journals to evs under the record's run lock, calling tend at each pass before pumping. A wake taken as ctx
+// ends starts no pass, so nothing is tended, drained from the spool or planned past the end.
 func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context)) {
-	self.runLock.Lock()
-	defer self.runLock.Unlock()
 	// select takes either of its ready cases at random: a wake taken as ctx ended reads as the end
 	for ctx.Err() == nil {
 		if tend != nil {

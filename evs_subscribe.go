@@ -11,8 +11,9 @@
 //	           exchange's invalid_scope is tried again for ExchangeScopeWaitTimeout first, a grant's way to api's gate
 //	renew      a lease over 24 h old is renewed at a random time within the next hour, never because of a reconnect
 //	hints      (evs_hint.go) a hint one past the repo's push sequence names the only commit between, and only its ref
-//	           is read; a skip, or a sequence that fell, reads every subscribed ref of the repo, a gap and never an
-//	           alarm. A hint carries no authority: it only sends a read, which verifies whatever it finds
+//	           is read; a skip, or a sequence that fell, reads every subscribed ref fresh. A wildcard subscription
+//	           discovers refs too, using the last successful listing's sequence after a skip and listing all after a
+//	           fall. A hint or listing carries no authority: the reads still verify whatever they find
 //	resync     a reset that moved a repo's topic catches the repo up at once; every subscribed ref is read fresh
 //	           hourly at a random offset, its leases listed and a lost one re-created; the first sync of a repo each
 //	           UTC day lists its refs whole (GET .../refs, M6's listing); and a background daemon told of an
@@ -64,6 +65,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -137,19 +139,61 @@ type evsSubscriptionState struct {
 	// the first of the token exchange's invalid_scope answers to its lease since its last 200 or final refusal, zero
 	// for none: the lease is tried again within ExchangeScopeWaitTimeout of it (lease)
 	scopeRefusedAt time.Time
-	// a previous epoch's prefixes to delete once the new epoch's lease lands
-	staleEpoch    uint64
-	stalePrefixes []EvsTokenPath
-	callback      EvsRepoChangeFunction
+	// Earlier epochs' prefixes to delete once the current epoch's lease lands.
+	retiredEpochPrefixes map[uint64][]EvsTokenPath
+	callback             EvsRepoChangeFunction
+}
+
+// Keeps the exact lease scope until the newer lease is confirmed.
+func (self *evsSubscriptionState) retireLease(epoch uint64, prefixes []EvsTokenPath) {
+	if self.retiredEpochPrefixes == nil {
+		self.retiredEpochPrefixes = map[uint64][]EvsTokenPath{}
+	}
+	self.retiredEpochPrefixes[epoch] = prefixes
+}
+
+// Takes the retired scopes for exact, shared-checked cleanup.
+func (self *evsSubscriptionState) takeRetiredLeases() []*evsSubscriptionView {
+	var retired []*evsSubscriptionView
+	for epoch, prefixes := range self.retiredEpochPrefixes {
+		retired = append(retired, &evsSubscriptionView{id: self.id, repoId: self.repoId, refId: self.refId, pathEpoch: epoch, prefixes: prefixes})
+	}
+	self.retiredEpochPrefixes = nil
+	return retired
 }
 
 // What a round reads of one repo: some refs, or every subscribed ref.
 type evsSyncRequest struct {
-	refIds map[Id]bool
-	all    bool
-	fresh  bool
+	refIds    map[Id]bool
+	all       bool
+	fresh     bool
+	discovery evsRefDiscovery
 	// not before this, zero for now
 	dueAt time.Time
+}
+
+// Additional discovery owed by a hint gap or a push reset. An ordinary
+// sync lists the repo once per UTC day, as before.
+type evsRefDiscovery int
+
+const (
+	evsDiscoverDaily evsRefDiscovery = iota
+	evsDiscoverMoved
+	evsDiscoverAll
+)
+
+type evsRefDiscoveryState struct {
+	// The last successful listing's sequence and the UTC day of the last full listing.
+	sequence uint64
+	day      string
+	// Protects the new baseline from a listing already in flight at reset.
+	epoch uint64
+	// A temporary refusal's listing retry time, independent of named reads.
+	retryAt time.Time
+	// When to try an implicit daily listing again after a final refusal.
+	dailyRetryAt time.Time
+	// The first invalid_scope in this listing's gate-propagation window.
+	scopeRefusedAt time.Time
 }
 
 // One followed ref's changes as the subscriber raised them (see the file header's marks row).
@@ -189,11 +233,10 @@ type evsSubscriber struct {
 	syncs         map[Id]*evsSyncRequest
 	// each followed ref's mark
 	refMarks map[evsRefKey]*evsRefMark
-	// each repo's push sequence as the last hint or listing gave it
-	repoSequences map[Id]uint64
-	// the UTC day of each repo's last whole listing
-	repoListedDays map[Id]string
-	nextResyncAt   time.Time
+	// each repo's push sequence as the last hint or reset gave it, or the initial listing before any hint
+	repoSequences   map[Id]uint64
+	repoDiscoveries map[Id]evsRefDiscoveryState
+	nextResyncAt    time.Time
 	// a full resync owed after an incomplete reset, not before this
 	resetResyncAt time.Time
 	listeners     map[int]*evsRepoChangeListener
@@ -234,7 +277,7 @@ func newEvsSubscriber(client *EvsClient) *evsSubscriber {
 		syncs:           map[Id]*evsSyncRequest{},
 		refMarks:        map[evsRefKey]*evsRefMark{},
 		repoSequences:   map[Id]uint64{},
-		repoListedDays:  map[Id]string{},
+		repoDiscoveries: map[Id]evsRefDiscoveryState{},
 		listeners:       map[int]*evsRepoChangeListener{},
 		wake:            make(chan struct{}, 1),
 		roundCount:      NewMonitorValue(0),
@@ -605,11 +648,12 @@ func (self *evsSubscriber) subscribe(ctx context.Context, repo *EvsRepo, args *E
 	for attempt := 0; ; attempt += 1 {
 		final, err := self.lease(ctx, state.id)
 		if err == nil {
+			// The lease scheduled its reread. The rounds may be waiting without a timer.
+			self.wakeRounds()
 			return subscription, nil
 		}
 		if final {
-			self.drop(state.id)
-			self.persist(repo.repoId)
+			self.unsubscribe(state.id)
 			return nil, err
 		}
 		if self.client.settings.SubscribeRetryCount <= attempt {
@@ -807,20 +851,17 @@ func (self *evsSubscriber) unsubscribe(id Id) {
 		return
 	}
 	self.persist(state.repoId)
-	if state.leasedAt.IsZero() {
-		return
+	if !state.leasedAt.IsZero() {
+		state.retireLease(state.pathEpoch, state.prefixes)
 	}
-	prefixes := state.prefixes
-	if len(prefixes) == 0 {
-		prefixes = []EvsTokenPath{{}}
+	retired := state.takeRetiredLeases()
+	if len(retired) == 0 {
+		return
 	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.pendingDeletes = append(self.pendingDeletes, &evsSubscriptionView{
-			id: state.id, refId: state.refId, paths: state.paths, pathEpoch: state.pathEpoch, prefixes: prefixes,
-			repoId: state.repoId,
-		})
+		self.pendingDeletes = append(self.pendingDeletes, retired...)
 	}()
 	self.wakeRounds()
 }
@@ -829,8 +870,13 @@ func (self *evsSubscriber) unsubscribe(id Id) {
 func (self *evsSubscriber) unsharedPrefixes(ended *evsSubscriptionView) []EvsTokenPath {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	prefixes := ended.prefixes
+	if len(prefixes) == 0 {
+		// A whole-ref lease needs an explicit empty prefix in an exact DELETE.
+		prefixes = []EvsTokenPath{{}}
+	}
 	unshared := []EvsTokenPath{}
-	for _, prefix := range ended.prefixes {
+	for _, prefix := range prefixes {
 		shared := false
 		for _, other := range self.subscriptions {
 			if other.id == ended.id || other.repoId != ended.repoId || other.pathEpoch != ended.pathEpoch || !evsSameRef(other.refId, ended.refId) {
@@ -863,37 +909,56 @@ func evsSameRef(a *Id, b *Id) bool {
 // SubscribeResyncInterval, which that cap does not shorten (§11.10's gap and loss rows: a lease is re-created at the
 // next hourly resync). The exchange's invalid_scope is tried again within ExchangeScopeWaitTimeout of the
 // subscription's first, its last try at the window's end, and is final after it. Answers whether the refusal was
-// final, and the error: nil once the lease answered 200, or where the subscription has ended.
+// final, and the error: nil once the lease answered 200, or where the subscription has moved or ended.
 func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
-	request, repoId, refId, ok := func() (*protocol.EvsSubscriptionRequest, Id, *Id, bool) {
+	attempted := func() *evsSubscriptionView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		state := self.subscriptions[id]
 		if state == nil {
-			return nil, Id{}, nil, false
+			return nil
 		}
-		return evsSubscriptionRequestOf(state.repoId, state.refId, state.pathEpoch, state.prefixes), state.repoId, state.refId, true
+		return &evsSubscriptionView{id: id, repoId: state.repoId, refId: state.refId, pathEpoch: state.pathEpoch, prefixes: state.prefixes}
 	}()
-	if !ok {
+	if attempted == nil {
 		return false, nil
 	}
 	err := self.client.http.callMessage(ctx, &evsCall{
 		route:  "POST /evs/v1/subscriptions",
 		method: http.MethodPost,
 		path:   "/evs/v1/subscriptions",
-		repoId: repoId,
+		repoId: attempted.repoId,
 		role:   evsScopeRead,
-		body:   request,
+		body:   evsSubscriptionRequestOf(attempted.repoId, attempted.refId, attempted.pathEpoch, attempted.prefixes),
 	}, nil)
 	now := self.client.clock.Now()
 	settings := self.client.settings
-	var stale *evsSubscriptionState
+	var retired []*evsSubscriptionView
+	obsolete := false
 	final := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		state := self.subscriptions[id]
 		if state == nil {
+			obsolete = true
+			if err == nil {
+				// An in-flight request can create a lease after Close removed it.
+				retired = append(retired, attempted)
+			}
+			return
+		}
+		if attempted.pathEpoch != state.pathEpoch {
+			// The response says nothing about the current epoch. An accepted
+			// old lease can be deleted after the new one has answered 200.
+			obsolete = true
+			if err == nil {
+				if state.leasedAt.IsZero() {
+					state.retireLease(attempted.pathEpoch, attempted.prefixes)
+				} else {
+					retired = append(retired, attempted)
+				}
+			}
 			return
 		}
 		if err != nil {
@@ -926,21 +991,24 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 		state.leaseDueAt = time.Time{}
 		state.leaseFailureCount = 0
 		state.scopeRefusedAt = time.Time{}
-		if 0 < state.staleEpoch {
-			stale = &evsSubscriptionState{id: state.id, repoId: state.repoId, refId: state.refId, pathEpoch: state.staleEpoch, prefixes: state.stalePrefixes}
-			state.staleEpoch = 0
-			state.stalePrefixes = nil
+		retired = state.takeRetiredLeases()
+		rereadAt := now.Add(settings.SubscribeRereadDelay)
+		if state.refId == nil {
+			self.queueDiscoveryWithLock(state.repoId, evsDiscoverMoved, true, rereadAt)
+		} else {
+			self.queueSyncWithLock(state.repoId, state.refId, true, rereadAt)
 		}
-		self.queueSyncWithLock(state.repoId, state.refId, true, now.Add(settings.SubscribeRereadDelay))
 	}()
-	if err != nil {
-		return final, err
+	if !obsolete {
+		if err != nil {
+			return final, err
+		}
+		if err := self.persist(attempted.repoId); err != nil {
+			return false, err
+		}
 	}
-	if perr := self.persist(repoId); perr != nil {
-		return false, perr
-	}
-	if stale != nil {
-		self.deleteLeases(ctx, stale.repoId, refId, stale.pathEpoch, stale.prefixes)
+	for _, lease := range retired {
+		self.deleteLeases(ctx, lease.repoId, lease.refId, lease.pathEpoch, self.unsharedPrefixes(lease))
 	}
 	return false, nil
 }
@@ -996,6 +1064,23 @@ func (self *evsSubscriber) queueSyncWithLock(repoId Id, refId *Id, fresh bool, d
 	request.fresh = request.fresh || fresh
 }
 
+// Keep the strongest requested discovery when hints arrive during a read or
+// while a previously refused listing waits for its retry.
+func (self *evsSubscriber) queueDiscoveryWithLock(repoId Id, discovery evsRefDiscovery, fresh bool, dueAt time.Time) {
+	self.queueSyncWithLock(repoId, nil, fresh, dueAt)
+	request := self.syncs[repoId]
+	request.discovery = max(request.discovery, discovery)
+}
+
+func (self *evsSubscriber) invalidateDiscoveryWithLock(repoId Id) {
+	state := self.repoDiscoveries[repoId]
+	state.sequence = 0
+	state.day = ""
+	state.dailyRetryAt = time.Time{}
+	state.epoch++
+	self.repoDiscoveries[repoId] = state
+}
+
 // Whether repoId has a subscription.
 func (self *evsSubscriber) followsWithLock(repoId Id) bool {
 	for _, state := range self.subscriptions {
@@ -1007,7 +1092,8 @@ func (self *evsSubscriber) followsWithLock(repoId Id) bool {
 }
 
 // One round at the clock's now: owed leases, renewals, the hourly resync and an incomplete reset's, then the reads
-// due, then the changes owed. Answers when the next work is due, zero for none.
+// due, delivering verified changes from a read where possible, then the changes still owed.
+// Answers when the next work is due, zero for none.
 func (self *evsSubscriber) runDue(ctx context.Context) time.Time {
 	defer self.roundCount.Update(func(count int) int { return count + 1 })
 	if self.load() != nil {
@@ -1017,6 +1103,7 @@ func (self *evsSubscriber) runDue(ctx context.Context) time.Time {
 	settings := self.client.settings
 	leaseIds := []Id{}
 	resyncRepoIds := []Id{}
+	resyncDiscovery := evsDiscoverMoved
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1046,6 +1133,9 @@ func (self *evsSubscriber) runDue(ctx context.Context) time.Time {
 		}
 		resetDue := !self.resetResyncAt.IsZero() && !now.Before(self.resetResyncAt)
 		if !now.Before(self.nextResyncAt) || resetDue {
+			if resetDue {
+				resyncDiscovery = evsDiscoverAll
+			}
 			if !now.Before(self.nextResyncAt) {
 				self.nextResyncAt = now.Add(settings.SubscribeResyncInterval)
 			}
@@ -1075,7 +1165,10 @@ func (self *evsSubscriber) runDue(ctx context.Context) time.Time {
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.queueSyncWithLock(repoId, nil, true, time.Time{})
+			if resyncDiscovery == evsDiscoverAll {
+				self.invalidateDiscoveryWithLock(repoId)
+			}
+			self.queueDiscoveryWithLock(repoId, resyncDiscovery, true, time.Time{})
 		}()
 	}
 	for _, repoId := range self.dueSyncs(now) {
@@ -1083,7 +1176,7 @@ func (self *evsSubscriber) runDue(ctx context.Context) time.Time {
 	}
 	// the reads above and every other call's raises since owe these; a raise during them owes the next round
 	for _, key := range self.dueMarks(self.client.clock.Now()) {
-		self.raiseOwed(ctx, key)
+		self.raiseOwed(ctx, key, false)
 	}
 	return self.nextDue()
 }
@@ -1243,7 +1336,6 @@ func (self *evsSubscriber) syncRepo(ctx context.Context, repoId Id) {
 	refIds, err := self.refsToRead(ctx, repo, request)
 	if err != nil {
 		self.requeue(repoId, request)
-		return
 	}
 	for _, refId := range refIds {
 		key := evsRefKey{repoId: repoId, refId: refId}
@@ -1261,7 +1353,16 @@ func (self *evsSubscriber) syncRepo(ctx context.Context, repoId Id) {
 			continue
 		}
 		result.objects.close()
-		self.followEpoch(ctx, repo, refId, result.head, self.viewsOf(repoId, refId))
+		views := self.viewsOf(repoId, refId)
+		self.followEpoch(ctx, repo, refId, result.head, views)
+
+		// A whole-ref change with all its statements held can go out before
+		// the next ref's read. Leave prefix lookups to the regular delivery.
+		if len(views) != 0 && !slices.ContainsFunc(views, func(view *evsSubscriptionView) bool { return len(view.paths) != 0 }) {
+			if ruled, err := repo.prefixRuled(); ruled == nil && err == nil {
+				self.raiseOwed(ctx, key, true)
+			}
+		}
 	}
 }
 
@@ -1271,7 +1372,7 @@ func (self *evsSubscriber) requeue(repoId Id, request *evsSyncRequest) {
 	defer self.stateLock.Unlock()
 	dueAt := self.client.clock.Now().Add(self.client.settings.ReadRetryWait)
 	if request.all {
-		self.queueSyncWithLock(repoId, nil, request.fresh, dueAt)
+		self.queueDiscoveryWithLock(repoId, request.discovery, request.fresh, dueAt)
 	}
 	for refId := range request.refIds {
 		self.queueSyncWithLock(repoId, &refId, request.fresh, dueAt)
@@ -1283,7 +1384,9 @@ func (self *evsSubscriber) requeue(repoId Id, request *evsSyncRequest) {
 // main do.
 func (self *evsSubscriber) refsToRead(ctx context.Context, repo *EvsRepo, request *evsSyncRequest) ([]Id, error) {
 	refIdSet := map[Id]bool{}
-	everyRef := false
+	everyRef, dailyDue := false, false
+	now := self.client.clock.Now()
+	day := now.UTC().Format(time.DateOnly)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1299,18 +1402,21 @@ func (self *evsSubscriber) refsToRead(ctx context.Context, repo *EvsRepo, reques
 				refIdSet[*state.refId] = true
 			}
 		}
+		if everyRef {
+			state := self.repoDiscoveries[repo.repoId]
+			dailyDue = state.day != day && !now.Before(state.dailyRetryAt) && !now.Before(state.retryAt)
+		}
 	}()
+	var discoveryErr error
 	if everyRef {
+		maps.Copy(refIdSet, request.refIds)
+		if dailyDue {
+			request.all, request.fresh, request.discovery = true, true, evsDiscoverAll
+		}
 		if request.all {
-			listed, err := self.listRefs(ctx, repo)
-			if err != nil {
-				return nil, err
-			}
+			listed, err := self.listRefs(ctx, repo, request.discovery)
+			discoveryErr = err
 			for _, refId := range listed {
-				refIdSet[refId] = true
-			}
-		} else {
-			for refId := range request.refIds {
 				refIdSet[refId] = true
 			}
 		}
@@ -1320,13 +1426,13 @@ func (self *evsSubscriber) refsToRead(ctx context.Context, repo *EvsRepo, reques
 		refIds = append(refIds, refId)
 	}
 	slices.SortFunc(refIds, func(a Id, b Id) int { return strings.Compare(a.String(), b.String()) })
-	return refIds, nil
+	return refIds, discoveryErr
 }
 
-// Every ref of a repo for a whole repo's subscription: the first listing each UTC day is GET .../refs with no
-// moved_after (M6's listing), later ones and a listing that does not answer fall back to the refs this device holds
-// pins of, and main.
-func (self *evsSubscriber) listRefs(ctx context.Context, repo *EvsRepo) ([]Id, error) {
+// A whole-repo read always includes pins and main. On a forward hint gap it
+// also finds moved refs since the last successful listing. A day boundary,
+// unknown cursor, fall or reset requires a full listing.
+func (self *evsSubscriber) listRefs(ctx context.Context, repo *EvsRepo, discovery evsRefDiscovery) ([]Id, error) {
 	refIdSet := map[Id]bool{}
 	mainRefId, err := repo.resolveRefId(ctx, nil, nil)
 	if err != nil {
@@ -1340,22 +1446,24 @@ func (self *evsSubscriber) listRefs(ctx context.Context, repo *EvsRepo) ([]Id, e
 	for _, pin := range pins {
 		refIdSet[pin.RefId] = true
 	}
-	day := self.client.clock.Now().UTC().Format(time.DateOnly)
-	listed := func() bool {
+	started := self.client.clock.Now().UTC()
+	day := started.Format(time.DateOnly)
+	before := func() evsRefDiscoveryState {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.repoListedDays[repo.repoId] == day
+		return self.repoDiscoveries[repo.repoId]
 	}()
-	if !listed {
-		reply := &protocol.EvsRefsReply{}
-		err := self.client.http.callMessage(ctx, &evsCall{
-			route:  "GET /evs/v1/repos/{repo_id}/refs",
-			method: http.MethodGet,
-			path:   "/evs/v1/repos/" + evsUrlId(repo.repoId) + "/refs",
-			repoId: repo.repoId,
-			role:   evsScopeRead,
-			retry:  true,
-		}, reply)
+	listed := before.day == day
+	if self.client.clock.Now().Before(before.retryAt) {
+		if discovery != evsDiscoverDaily {
+			self.deferRefDiscovery(repo.repoId, discovery, before.retryAt)
+		}
+	} else if !listed || discovery != evsDiscoverDaily {
+		var movedAfter *uint64
+		if listed && discovery == evsDiscoverMoved && before.sequence != 0 {
+			movedAfter = &before.sequence
+		}
+		reply, err := repo.listRefHeads(ctx, movedAfter)
 		if err == nil {
 			for _, head := range reply.GetRefs() {
 				if refId, err := IdFromBytes(head.GetRefId()); err == nil {
@@ -1363,11 +1471,40 @@ func (self *evsSubscriber) listRefs(ctx context.Context, repo *EvsRepo) ([]Id, e
 				}
 			}
 			self.stateLock.Lock()
-			self.repoListedDays[repo.repoId] = day
-			if self.repoSequences[repo.repoId] < reply.GetPushSequence() {
-				self.repoSequences[repo.repoId] = reply.GetPushSequence()
+			state := self.repoDiscoveries[repo.repoId]
+			if state.epoch == before.epoch {
+				if movedAfter == nil || reply.GetAll() {
+					state.day = day
+					state.dailyRetryAt = time.Time{}
+				}
+				state.sequence = reply.GetPushSequence()
+				state.retryAt = time.Time{}
+				state.scopeRefusedAt = time.Time{}
+				self.repoDiscoveries[repo.repoId] = state
+				if _, known := self.repoSequences[repo.repoId]; !known && reply.GetPushSequence() != 0 {
+					self.repoSequences[repo.repoId] = reply.GetPushSequence()
+				}
 			}
 			self.stateLock.Unlock()
+		} else if discovery != evsDiscoverDaily && ctx.Err() == nil {
+			if wait := self.refDiscoveryRetryWait(repo.repoId, err); wait > 0 {
+				self.deferRefDiscovery(repo.repoId, discovery, self.client.clock.Now().Add(wait))
+			} else if movedAfter == nil {
+				// Known refs still advance. A final refusal does not make every
+				// subsequent contiguous hint repeat the same unfiltered query.
+				self.stateLock.Lock()
+				state := self.repoDiscoveries[repo.repoId]
+				if state.epoch == before.epoch {
+					now := self.client.clock.Now().UTC()
+					state.dailyRetryAt = now.Add(self.client.settings.SubscribeResyncInterval)
+					nextDay := started.Truncate(24 * time.Hour).Add(24 * time.Hour)
+					if nextDay.Before(state.dailyRetryAt) {
+						state.dailyRetryAt = nextDay
+					}
+					self.repoDiscoveries[repo.repoId] = state
+				}
+				self.stateLock.Unlock()
+			}
 		}
 	}
 	refIds := []Id{}
@@ -1376,6 +1513,85 @@ func (self *evsSubscriber) listRefs(ctx context.Context, repo *EvsRepo) ([]Id, e
 	}
 	slices.SortFunc(refIds, func(a Id, b Id) int { return strings.Compare(a.String(), b.String()) })
 	return refIds, nil
+}
+
+func (self *evsSubscriber) refDiscoveryRetryWait(repoId Id, err error) time.Duration {
+	wait := self.client.settings.ReadRetryWait
+	if refusal, refused := EvsErrorOf(err); refused {
+		if refusal.RefusesNothing() || refusal.OutcomeUnknown {
+			return max(wait, refusal.RetryAfter)
+		}
+		return 0
+	}
+	var exchangeError *SidecarApiError
+	if errors.Is(err, errEvsNoServiceToken) || (errors.Is(err, ErrEvsUnauthorized) && errors.As(err, &exchangeError)) {
+		refusal := sidecarServiceTokenRefusalOf(err)
+		if refusal.scopeRefused {
+			return self.refDiscoveryScopeWait(repoId)
+		}
+		if refusal.final {
+			return 0
+		}
+		return max(wait, refusal.retryAfter)
+	}
+	if errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) {
+		return 0
+	}
+	var transportError net.Error
+	if errors.As(err, &transportError) || errors.Is(err, io.EOF) {
+		return wait
+	}
+	return 0
+}
+
+// Scope grants can reach the device before the exchange's gate. Retry until
+// the configured window ends, and leave a continuing refusal to the normal
+// resync interval so repeated hints cannot restart that window.
+func (self *evsSubscriber) refDiscoveryScopeWait(repoId Id) time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	settings := self.client.settings
+	state := self.repoDiscoveries[repoId]
+	now := self.client.clock.Now()
+	end := state.scopeRefusedAt.Add(settings.ExchangeScopeWaitTimeout)
+	if state.scopeRefusedAt.IsZero() || !now.Before(end.Add(settings.SubscribeResyncInterval)) {
+		state.scopeRefusedAt = now
+		self.repoDiscoveries[repoId] = state
+		end = now.Add(settings.ExchangeScopeWaitTimeout)
+	}
+	return max(0, min(settings.ReadRetryWait, end.Sub(now)))
+}
+
+// A later named hint can wake a read before retryAt. Keep the refs listing's
+// service-directed retry time while allowing the named read to proceed.
+func (self *evsSubscriber) deferRefDiscovery(repoId Id, discovery evsRefDiscovery, retryAt time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state := self.repoDiscoveries[repoId]
+	state.retryAt = retryAt
+	self.repoDiscoveries[repoId] = state
+	self.queueDiscoveryWithLock(repoId, discovery, true, retryAt)
+}
+
+// The ref listing wire call is used by subscription legs including the iOS
+// extension. The public streams API wraps it on the legs that expose that API.
+func (self *EvsRepo) listRefHeads(ctx context.Context, movedAfter *uint64) (*protocol.EvsRefsReply, error) {
+	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/refs"
+	if movedAfter != nil {
+		path += "?moved_after=" + strconv.FormatUint(*movedAfter, 10)
+	}
+	reply := &protocol.EvsRefsReply{}
+	if err := self.client.http.callMessage(ctx, &evsCall{
+		route:  "GET /evs/v1/repos/{repo_id}/refs",
+		method: http.MethodGet,
+		path:   path,
+		repoId: self.repoId,
+		role:   evsScopeRead,
+		retry:  true,
+	}, reply); err != nil {
+		return nil, err
+	}
+	return reply, nil
 }
 
 // A subscription as one round's read sees it, copied under the lock.
@@ -1417,19 +1633,26 @@ type evsRaised struct {
 
 // The changes owed on one followed ref, raised from its mark to its pin, and the mark moved to where they reach (see
 // the file header's marks row). A walk withheld for a statement pinned above this device's config state holds the
-// ref, its delivery owed to the release (evs_subscribe_pin_wait.go).
-func (self *evsSubscriber) raiseOwed(ctx context.Context, key evsRefKey) {
+// ref, its delivery owed to the release (evs_subscribe_pin_wait.go). While
+// other refs still need their reads, only deliver signed changes already held.
+func (self *evsSubscriber) raiseOwed(ctx context.Context, key evsRefKey, heldOnly bool) {
 	self.deliverLock.Lock()
 	defer self.deliverLock.Unlock()
 	pin, pinned, pinErr := self.client.pins.Pin(key.repoId, key.refId)
+	if heldOnly && (pinErr != nil || !pinned) {
+		return
+	}
+	now := self.client.clock.Now()
+	var claimed *evsRefMark
 	mark := func() *evsRefMark {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		held := self.refMarks[key]
-		if held == nil {
+		if held == nil || (heldOnly && (!held.owed || now.Before(held.deliverAt) || self.heldForPinWithLock(key))) {
 			return nil
 		}
 		// a raise from here on owes the next delivery
+		claimed = held
 		held.owed = false
 		copied := *held
 		copied.versionStatements = maps.Clone(held.versionStatements)
@@ -1454,7 +1677,15 @@ func (self *evsSubscriber) raiseOwed(ctx context.Context, key evsRefKey) {
 	// the exchange's invalid_scope is owed again only within ExchangeScopeWaitTimeout of the mark's first
 	scopeWaitOpen := mark.scopeRefusedAt.IsZero() || self.client.clock.Now().Before(mark.scopeRefusedAt.Add(settings.ExchangeScopeWaitTimeout))
 	deferral := &evsPinWaitDeferral{}
-	raised, version, chain, retryErr := self.owedChanges(withEvsPinWaitDeferral(ctx, deferral), key, mark, pin, scopeWaitOpen)
+	raised, version, chain, retryErr := self.owedChanges(withEvsPinWaitDeferral(ctx, deferral), key, mark, pin, scopeWaitOpen, heldOnly)
+	if heldOnly && (len(raised) == 0 || slices.ContainsFunc(raised, func(change *evsRaised) bool { return change.gap })) {
+		self.stateLock.Lock()
+		if self.refMarks[key] == claimed {
+			claimed.owed = true
+		}
+		self.stateLock.Unlock()
+		return
+	}
 	heldPosition := deferral.heldPosition(retryErr)
 	fell := version < mark.version || (version == mark.version && chain != mark.chain)
 	startHold := func() func() {
@@ -1519,7 +1750,8 @@ func (self *evsSubscriber) oweAgain(key evsRefKey) {
 // What a delivery from mark to pin raises, in version order, and the version and chain it reaches; the error to retry
 // on where the log did not answer, or held what this device cannot judge yet, short of the pin, what was raised before
 // standing, nil for none. scopeWaitOpen: the exchange's invalid_scope is one to retry (evsDeliveryRetries).
-func (self *evsSubscriber) owedChanges(ctx context.Context, key evsRefKey, mark *evsRefMark, pin *EvsPin, scopeWaitOpen bool) ([]*evsRaised, uint64, [sha256.Size]byte, error) {
+// With heldOnly, a missing statement leaves the whole delivery for the regular pass.
+func (self *evsSubscriber) owedChanges(ctx context.Context, key evsRefKey, mark *evsRefMark, pin *EvsPin, scopeWaitOpen bool, heldOnly bool) ([]*evsRaised, uint64, [sha256.Size]byte, error) {
 	pinGap := func() ([]*evsRaised, uint64, [sha256.Size]byte, error) {
 		return []*evsRaised{{version: pin.Version, gap: true}}, pin.Version, pin.Chain, nil
 	}
@@ -1537,6 +1769,9 @@ func (self *evsSubscriber) owedChanges(ctx context.Context, key evsRefKey, mark 
 				version, chain = statement.Version, statement.Chain
 				continue
 			}
+		}
+		if heldOnly {
+			return nil, mark.version, mark.chain, nil
 		}
 		if version < mark.gapVersion && mark.gapVersion <= pin.Version {
 			raised = append(raised, &evsRaised{version: mark.gapVersion, gap: true})
@@ -1848,8 +2083,7 @@ func (self *evsSubscriber) followEpoch(ctx context.Context, repo *EvsRepo, refId
 				return
 			}
 			if !state.leasedAt.IsZero() {
-				state.staleEpoch = state.pathEpoch
-				state.stalePrefixes = state.prefixes
+				state.retireLease(state.pathEpoch, state.prefixes)
 			}
 			state.pathEpoch = current
 			state.prefixes = prefixes

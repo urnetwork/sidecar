@@ -415,6 +415,11 @@ func agentProvenancePurposeKnown(purpose string) bool {
 // (ErrAgentProvenancePurpose): a subkey never signs a statement, which Sign keeps for the identity key (D-CORE-6).
 // ErrAgentSubkeyRevoked once AgentRevoke ran for the agent.
 func (self *Sidecar) SignProvenance(agentId Id, purpose string, message []byte) (*AgentProvenanceSignature, error) {
+	return self.signProvenance(agentId, purpose, message, 0)
+}
+
+// The selected certificate must cover entryTimeMs when a writer supplies it.
+func (self *Sidecar) signProvenance(agentId Id, purpose string, message []byte, entryTimeMs int64) (*AgentProvenanceSignature, error) {
 	if !agentProvenancePurposeKnown(purpose) {
 		return nil, fmt.Errorf("%w: %q", ErrAgentProvenancePurpose, purpose)
 	}
@@ -425,6 +430,12 @@ func (self *Sidecar) SignProvenance(agentId Id, purpose string, message []byte) 
 		return nil, err
 	}
 	defer clear(record.seed)
+	if entryTimeMs != 0 {
+		notAfterMs := cert.NotAfter.UnixMilli()
+		if entryTimeMs < 0 || notAfterMs <= entryTimeMs || self.settings.AgentSubkeys.MaxLifetime.Milliseconds() < notAfterMs-entryTimeMs {
+			return nil, errAgentProvenanceTime
+		}
+	}
 	subkey := ed25519.NewKeyFromSeed(record.seed)
 	defer clear(subkey)
 	return &AgentProvenanceSignature{
@@ -434,6 +445,9 @@ func (self *Sidecar) SignProvenance(agentId Id, purpose string, message []byte) 
 		Cert:      bytes.Clone(cert.Cert),
 	}, nil
 }
+
+// The signature would be unusable at the carrying statement's selected time.
+var errAgentProvenanceTime = errors.New("the agent certificate does not cover the write time")
 
 // QD-232's AgentRevoke: deletes the agent's subkey from keychain.ur, leaving a tombstone, so this daemon signs nothing
 // more for agentId and never mints it another subkey. An agent with no subkey yet gets the tombstone all the same.

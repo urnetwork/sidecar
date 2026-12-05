@@ -177,6 +177,10 @@ type evsCall struct {
 	accepted bool
 }
 
+// A file write is reading its plan before it sends a push. Each planning
+// request can use the push retry count when the service is unavailable.
+type evsWritePlanningKey struct{}
+
 // A segment PUT's raw bytes, or a push part's or a path-map part's request, as a call streams them (owner decisions 814
 // and 815): their exact count, which the request's Content-Length states, and how to open a reader of the same bytes
 // from the first, which each attempt does, and the transport again for a retry of its own (http.Request.GetBody).
@@ -373,13 +377,8 @@ func (self *evsHttp) callMessage(ctx context.Context, call *evsCall, reply proto
 // The first 401 of a call takes a new token (sendWithNewToken); a second is ErrEvsUnauthorized. The caller closes the
 // body.
 func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, error) {
-	attempts := 1
-	if call.retry {
-		attempts += self.settings.ReadRetryCount
-	}
 	tokenRenewed := false
-	var lastErr error
-	for attempt := 0; attempt < attempts; attempt += 1 {
+	for attempt := 0; ; attempt += 1 {
 		response, err := self.sendOnce(ctx, call)
 		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed {
 			tokenRenewed = true
@@ -388,9 +387,16 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 		if err == nil {
 			return response, nil
 		}
-		lastErr = err
 		evsError, ok := EvsErrorOf(err)
-		if !ok || !call.retry || !evsError.RefusesNothing() || attempt+1 == attempts {
+		if !ok || !call.retry || !evsError.RefusesNothing() {
+			return nil, err
+		}
+		retryCount := self.settings.ReadRetryCount
+		if evsError.Status == http.StatusServiceUnavailable && evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE && !evsError.Recorded &&
+			ctx.Value(evsWritePlanningKey{}) != nil {
+			retryCount = max(retryCount, self.settings.PushRetryCount)
+		}
+		if retryCount <= attempt {
 			return nil, err
 		}
 		wait := evsError.RetryAfter
@@ -406,7 +412,6 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 		case <-self.clock.After(wait):
 		}
 	}
-	return nil, lastErr
 }
 
 // 401 UNAUTHENTICATED's answer (§11.20): the refused token goes and call goes once more, under a token minted for it.

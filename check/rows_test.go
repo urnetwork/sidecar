@@ -444,6 +444,11 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
+		row: "hygiene", item: "INTEGRATION.md §10.8's map guard: a design case with no §10.5 row or a row whose test is missing from §10.10",
+		checkoutTest: "TestIntegrationMapCoversTheDesign",
+		plantedTests: []string{"TestIntegrationMapFailsOnDesignOrTestDrift"},
+	},
+	{
 		row: "hygiene", item: "test.sh: a failed phase passing or retried, a go test without -count=1, an unknown cadence, a process left behind, a gate run missing a phase (D-TEST-1, R-TEST-9)",
 		checkoutTest: "TestTestShPlansEveryModuleOfThisTree",
 		plantedTests: []string{

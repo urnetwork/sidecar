@@ -471,7 +471,7 @@ func (self *Bridge) buildRouteWithLock(rules *bridge.BridgeRules, overlayEntries
 			}
 		}
 	}
-	uses := self.links.RetainShares(targets, shareAliases)
+	uses := self.links.retainShares(targets, shareAliases, overlay.revokedSidecarIds)
 	entryLinks := func(ruleLinks []*bridge.BridgeRuleLink) []BridgeEntryLink {
 		links := []BridgeEntryLink{}
 		for _, link := range ruleLinks {

@@ -29,6 +29,20 @@ import (
 // A part's media type: its bytes are the UTF-8 text the string held.
 const sessionPartMediaType = "text/plain; charset=utf-8"
 
+// An item that still exceeds its format cap after replacing its largest strings with part references.
+type sessionItemCapError struct {
+	byteCount int
+	partCount int
+}
+
+func (self *sessionItemCapError) Error() string {
+	return fmt.Sprintf("%s: an item of %d bytes past its cap in %d parts", ErrSessionNodeRefused, self.byteCount, self.partCount)
+}
+
+func (self *sessionItemCapError) Unwrap() error {
+	return ErrSessionNodeRefused
+}
+
 // One part cut from an item: the node's SessionPart, and its bytes where they are kept whole, nil where omitted: a
 // view of the item's string, never a copy (owner decision 815).
 type sessionPartCut struct {
@@ -108,20 +122,20 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 		if err := SessionPointerSet(value, candidate.pointer, ref); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
-		cut := &sessionPartCut{part: part}
-		if part.GetSize() <= settings.SessionPartWholeByteCount && keepWhole(part.GetSize()) {
-			// a view of the string, which the caller's item holds: no copy of a part is ever made
-			cut.content = strings.NewReader(candidate.value)
-		} else {
-			part.Omitted = true
-		}
-		cuts = append(cuts, cut)
+		// A view of the item string, which the caller holds. Charge the run only once the item can be written.
+		cuts = append(cuts, &sessionPartCut{part: part, content: strings.NewReader(candidate.value)})
 		if item, err = sessionCanonical(value); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
 	}
 	if settings.SessionItemByteCount < len(item) {
-		return nil, nil, fmt.Errorf("%w: an item of %d bytes past its cap in %d parts", ErrSessionNodeRefused, len(item), len(cuts))
+		return nil, nil, &sessionItemCapError{byteCount: len(item), partCount: len(cuts)}
+	}
+	for _, cut := range cuts {
+		if cut.part.GetSize() > settings.SessionPartWholeByteCount || !keepWhole(cut.part.GetSize()) {
+			cut.part.Omitted = true
+			cut.content = nil
+		}
 	}
 	return item, cuts, nil
 }

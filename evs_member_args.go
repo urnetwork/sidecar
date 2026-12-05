@@ -44,7 +44,7 @@ func (self *Sidecar) EvsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 		RepoCreated:        self.announceCreatedRepo,
 		ConfigFollow:       self.evsConfigFollow,
 		ConfigWait:         self.evsConfigWait,
-		SignProvenance:     self.SignProvenance,
+		SignProvenance:     self.signEvsProvenance,
 		AgentSubkeys:       self.settings.AgentSubkeys,
 	}
 	self.setMemberEvsHooks(args)

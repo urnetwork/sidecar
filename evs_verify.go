@@ -289,9 +289,10 @@ func (self *EvsVerifier) config() (GkmAuthView, error) {
 	return state, nil
 }
 
-// The kinds whose refs are record-class streams (§11.12's kinds table): every kind but general and config.
+// The kinds whose owned refs are record-class streams. Listeners use general-class file storage (§26.6).
 func EvsRepoKindRecordClass(kind protocol.RepoKind) bool {
-	return kind != protocol.RepoKind_REPO_KIND_GENERAL && kind != protocol.RepoKind_REPO_KIND_CONFIG
+	return kind != protocol.RepoKind_REPO_KIND_GENERAL && kind != protocol.RepoKind_REPO_KIND_CONFIG &&
+		kind != protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
 // Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and for the config
@@ -653,6 +654,11 @@ func (self *evsRefRule) finish(push *protocol.EvsPush) error {
 // DELETE, BASE, CONSUME and ERASE there.
 func evsRefRuleOf(kind protocol.RepoKind, rights evsRefRights, statement *EvsStatement, repoId Id, refId Id, signerId Id) *evsRefRule {
 	push := statement.Push
+	if kind == protocol.RepoKind_REPO_KIND_LISTENERS {
+		if err := EvsCheckListenersRepoRef(push); err != nil {
+			return &evsRefRule{refused: err}
+		}
+	}
 	flags := push.GetFlags()
 	has := func(flag protocol.EvsPushFlag) bool { return flags&uint32(flag) != 0 }
 	writer, admin := rights.writer, rights.admin

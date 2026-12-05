@@ -459,7 +459,7 @@ func (self *GatewayFronts) checkGrantModel(ctx context.Context, grant *GatewayGr
 		return nil
 	}
 	name := request.Model
-	if catalog, err := router.Catalog(ctx); err == nil {
+	if catalog, err := inferCatalogForModel(ctx, router, request.Model); err == nil {
 		if resolution, err := catalog.Resolve(request.Model, request.Reasoning); err == nil {
 			name = resolution.Name
 		}

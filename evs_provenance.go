@@ -42,9 +42,12 @@ import (
 // (D-CORE-6), as record-agent stands beside record-entry.
 const AgentProvenancePurposeEvsAgent = "evs-agent"
 
+// The push timestamp follows its three ids in the provenance message.
+const evsAgentProvenanceTimeOffset = 3 * len(Id{})
+
 // What an agent subkey signs of a push: see the file header.
 func EvsAgentProvenanceMessage(repoId Id, refId Id, pushId Id, timeMs int64, commitOids []EvsGitOid) []byte {
-	message := make([]byte, 0, 3*len(Id{})+8+4+len(commitOids)*len(EvsGitOid{}))
+	message := make([]byte, 0, evsAgentProvenanceTimeOffset+8+4+len(commitOids)*len(EvsGitOid{}))
 	message = append(message, repoId[:]...)
 	message = append(message, refId[:]...)
 	message = append(message, pushId[:]...)
@@ -54,6 +57,15 @@ func EvsAgentProvenanceMessage(repoId Id, refId Id, pushId Id, timeMs int64, com
 		message = append(message, oid[:]...)
 	}
 	return message
+}
+
+// Binds the existing EVS signing callback to the timestamp in its canonical message.
+func (self *Sidecar) signEvsProvenance(agentId Id, purpose string, message []byte) (*AgentProvenanceSignature, error) {
+	if purpose != AgentProvenancePurposeEvsAgent || len(message) < evsAgentProvenanceTimeOffset+8+4 {
+		return self.SignProvenance(agentId, purpose, message)
+	}
+	timeMs := int64(binary.BigEndian.Uint64(message[evsAgentProvenanceTimeOffset:]))
+	return self.signProvenance(agentId, purpose, message, timeMs)
 }
 
 // The oids of the commits a push's sealed metadata carries, in its order.
@@ -199,6 +211,9 @@ func (self *EvsClient) checkPushProvenance(repoId Id, refId Id, statement *EvsSt
 // The provenance of the push that wrote args' path at its version, the newest when args names none: its agent and
 // how that reads, and the run's tainted bit (see the file header's read row).
 func (self *EvsRepo) Provenance(ctx context.Context, args *EvsReadArgs) (*EvsPushProvenance, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err

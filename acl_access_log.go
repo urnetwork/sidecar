@@ -137,9 +137,15 @@ func FoldAclRepos(repos []*protocol.AclRepo, entries []AclAccessLogEntry) ([]*pr
 				Inbox:  body.GetInbox(),
 				// an agent repo's keyed label, immutable as the kind is (QD-1434)
 				LabelMac: bytes.Clone(body.GetLabelMac()),
-				Admins:   []*protocol.AclRepoAdminRow{{SidecarId: signer, Signer: signer, At: at}},
 				// the making is the repo's t_s until its first shrink (QD-1015)
 				HoldersShrunkTimeMs: statement.TimeMs,
+			}
+			if body.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+				if aclListenersRepoStands(next) {
+					return nil, ErrAclAccessLogFold
+				}
+			} else {
+				repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: signer, Signer: signer, At: at}}
 			}
 			ownerBound := aclRepoKindOwnerBound(body.GetKind())
 			if body.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG && (!verdict.ConfigWriter || aclNetworkMailcfgStands(next)) {

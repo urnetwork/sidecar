@@ -560,6 +560,59 @@ func TestAWithdrawnRouteDrainsThenLeaves(t *testing.T) {
 	}
 }
 
+// Re-sharing the same remap on the same client must serve new flows while
+// the earlier route drains. Both rule ID orders keep the original transport.
+func TestCompileResharedPrefixKeepsLiveLink(t *testing.T) {
+	first := bytes.Repeat([]byte{1}, sha256.Size)
+	second := bytes.Repeat([]byte{2}, sha256.Size)
+	for _, order := range []struct {
+		name        string
+		withdrawnId []byte
+		resharedId  []byte
+	}{
+		{name: "withdrawn rule sorts first", withdrawnId: first, resharedId: second},
+		{name: "re-shared rule sorts first", withdrawnId: second, resharedId: first},
+	} {
+		t.Run(order.name, func(t *testing.T) {
+			net := newTestBridgeCompileNet(t)
+			prefix := testBridgePrefix(192, 0, 2, 22, 32)
+			exposed := testBridgePrefix(100, 80, 128, 1, 32)
+			post := func(ruleId []byte) {
+				t.Helper()
+				body := testBridgeSubnet(prefix, "private phone")
+				body.ExposedPrefix = exposed
+				net.mustPost(net.peer, bridge.SignedType_SIGNED_BRIDGE_ROUTE, net.bridgeRoute(net.peer, ruleId, body))
+			}
+			compiledLink := func() *bridge.BridgeRuleLink {
+				t.Helper()
+				_, rules := testBridgeCompile(t, net.view(), net.local())
+				entry := testBridgeCompileEntry(rules, exposed)
+				if len(entry.GetLinks()) != 1 {
+					t.Fatalf("the shared prefix must have one link to its client, got %v", entry)
+				}
+				return entry.GetLinks()[0]
+			}
+
+			post(order.withdrawnId)
+			original := compiledLink()
+			if !bytes.Equal(original.GetRuleId(), order.withdrawnId) || original.GetDrainingSince() != 0 {
+				t.Fatalf("the original share must start live: %v", original)
+			}
+			net.mustPost(net.peer, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, net.bridgeWithdraw(order.withdrawnId, bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN))
+			if draining := compiledLink(); !bytes.Equal(draining.GetRuleId(), order.withdrawnId) || draining.GetDrainingSince() != net.timeMs {
+				t.Fatalf("the withdrawn share must leave the link draining: %v", draining)
+			}
+
+			post(order.resharedId)
+			expected := proto.Clone(original).(*bridge.BridgeRuleLink)
+			expected.RuleId = order.resharedId
+			if live := compiledLink(); !proto.Equal(live, expected) {
+				t.Fatalf("the re-share must use the original transport and the live rule: got %v, want %v", live, expected)
+			}
+		})
+	}
+}
+
 // D-BRIDGE-16: a head whose block no admin signed keeps the previous block and alarms block_refused; with none held, the
 // rest compiles with no address and no entry.
 func TestCompileKeepsThePreviousBlockOnARefusal(t *testing.T) {

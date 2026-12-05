@@ -573,10 +573,15 @@ func (self *inferSidecarDirectBroker) Authorize(ctx context.Context, ask func(ve
 	if err != nil {
 		return nil, err
 	}
+	return inferDirectAuthorizeWithCatalog(ctx, client, catalog, self.settings, ask)
+}
+
+// Asks under the device's current catalog version and the broker's clock.
+func inferDirectAuthorizeWithCatalog(ctx context.Context, client *ComputeServiceClient, catalog *inferRemoteCatalog, settings *InferSettings, ask func(uint64, time.Time) *protocol.InferAuthorizeRequest) (*protocol.InferAuthorizeAnswer, error) {
 	answer := &protocol.InferAuthorizeAnswer{}
-	err = catalog.WithVersion(ctx, func(version uint64) error {
+	err := catalog.WithVersion(ctx, func(version uint64) error {
 		brokerNow, _ := client.BrokerNow()
-		return client.Post(ctx, inferDirectAuthorizePath, ask(version, brokerNow), answer, self.settings.ComputeServiceAnswerMaxByteCount)
+		return client.Post(ctx, inferDirectAuthorizePath, ask(version, brokerNow), answer, settings.ComputeServiceAnswerMaxByteCount)
 	})
 	if err != nil {
 		return nil, err

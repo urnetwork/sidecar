@@ -66,6 +66,9 @@ type WriteBudgetReport struct {
 	UnfundedByteCount int64 `json:"p2u"`
 	FundedByteCount   int64 `json:"p2f"`
 
+	// Present for clients that enforce cumulative wallet grants.
+	Wallet *WriteBudgetWalletReport `json:"wallet,omitempty"`
+
 	// P1 waiting in the process's fair queues.
 	P1QueuedByteCount int64 `json:"p1q"`
 	// Issued and not yet ended.
@@ -81,6 +84,9 @@ type WriteBudgetReport struct {
 func (self *WriteBudgetReport) validate() error {
 	if self.ProcessId == "" {
 		return fmt.Errorf("a report with no process")
+	}
+	if w := self.Wallet; w != nil && (w.LegacyPending < 0 || w.LegacyIssued < 0 || w.Settled < 0 || w.Granted < w.Settled || w.Available < 0 || w.Granted-w.Settled < w.Available) {
+		return fmt.Errorf("invalid process wallet")
 	}
 	for kind, byteCount := range self.P0ByteCounts {
 		if !kind.Valid() || byteCount < 0 {
@@ -138,6 +144,9 @@ type WriteBudgetShare struct {
 	UncoveredByteCount int64 `json:"uncovered"`
 	// A2's part.
 	FundedByteCount int64 `json:"a2"`
+	// Cumulative credit entrusted to this process, including all earlier grants.
+	WalletGranted *int64 `json:"wallet_granted,omitempty"`
+	WalletEpoch   string `json:"wallet_epoch,omitempty"`
 }
 
 // What a step publishes in {nvb_<set>} (§19.6's budget row): the accounts, the calibration, P0's
@@ -185,12 +194,16 @@ type WriteBudgetAllowance struct {
 
 // The last totals the governor saw from a process.
 type GovernorProcess struct {
-	LastSeenMs        int64                         `json:"seen_ms"`
-	P0ByteCounts      map[sidecar.WriteP0Kind]int64 `json:"p0,omitempty"`
-	P1ByteCount       int64                         `json:"p1"`
-	CreditByteCount   int64                         `json:"credit"`
-	UnfundedByteCount int64                         `json:"p2u"`
-	FundedByteCount   int64                         `json:"p2f"`
+	LastSeenMs         int64                         `json:"seen_ms"`
+	WalletGranted      int64                         `json:"wg,omitempty"`
+	WalletSettled      int64                         `json:"ws,omitempty"`
+	WalletLegacyIssued int64                         `json:"wli,omitempty"`
+	WalletCapable      bool                          `json:"wallet_capable,omitempty"`
+	P0ByteCounts       map[sidecar.WriteP0Kind]int64 `json:"p0,omitempty"`
+	P1ByteCount        int64                         `json:"p1"`
+	CreditByteCount    int64                         `json:"credit"`
+	UnfundedByteCount  int64                         `json:"p2u"`
+	FundedByteCount    int64                         `json:"p2f"`
 }
 
 // One interval's calibration figures.
@@ -209,6 +222,21 @@ type GovernorCopySample struct {
 // What the loop saves every interval with a 48 h ttl, so a loop that takes the lease resumes exactly
 // (§19.6). Its absence starts B and W at zero, which is conservative.
 type GovernorState struct {
+	// A new interval-only grant makes this owner's later issue indistinguishable from new work.
+	RetiredWalletExcluded map[string]bool `json:"retired_wallet_excluded,omitempty"`
+	// Prior governor versions forgot process IDs without preserving their possible
+	// interval-only grants. Mark the existing balance on first import and on any
+	// subsequent loss of a legacy process before ownership is fenced.
+	WalletOwnershipKnown bool  `json:"wallet_ownership_known,omitempty"`
+	UnattributedLegacy   int64 `json:"unattributed_legacy,omitempty"`
+	UnattributedBeforeMs int64 `json:"unattributed_before_ms,omitempty"`
+	RetiredUnattributed  int64 `json:"retired_unattributed,omitempty"`
+	RetiredBeforeMs      int64 `json:"retired_before_ms,omitempty"`
+	// Previously lapsed old credit may still be reported by these process identities.
+	// It was removed from W when its owner could no longer be confirmed.
+	RetiredWalletOwners   map[string]bool               `json:"retired_wallet_owners,omitempty"`
+	RetiredLegacyWallet   int64                         `json:"retired_legacy_wallet,omitempty"`
+	WalletActivation      *GovernorWalletActivation     `json:"wallet_activation,omitempty"`
 	Seq                   uint64                        `json:"seq"`
 	TimeMs                int64                         `json:"time_ms"`
 	BucketByteCount       int64                         `json:"b"`
@@ -233,6 +261,14 @@ type GovernorState struct {
 // A deep copy.
 func (self *GovernorState) clone() *GovernorState {
 	state := *self
+	state.RetiredWalletOwners = maps.Clone(self.RetiredWalletOwners)
+	state.RetiredWalletExcluded = maps.Clone(self.RetiredWalletExcluded)
+	if self.WalletActivation != nil {
+		a := *self.WalletActivation
+		a.Waiting = maps.Clone(a.Waiting)
+		a.Unconfirmed = maps.Clone(a.Unconfirmed)
+		state.WalletActivation = &a
+	}
 	state.CalibrationSamples = []*GovernorCalibrationSample{}
 	for _, sample := range self.CalibrationSamples {
 		copied := *sample
@@ -258,9 +294,10 @@ func (self *GovernorState) clone() *GovernorState {
 
 // See the file header.
 type Governor struct {
-	clusterId string
-	settings  *WriteBudgetSettings
-	state     *GovernorState
+	legacyWallet bool
+	clusterId    string
+	settings     *WriteBudgetSettings
+	state        *GovernorState
 	// funded backlog the loop counts beyond the processes' reports, priced bytes
 	standingFundedByteCount int64
 }
@@ -293,10 +330,16 @@ func NewGovernor(clusterId string, settings *WriteBudgetSettings, state *Governo
 	if state.Processes == nil {
 		state.Processes = map[string]*GovernorProcess{}
 	}
+	if !state.WalletOwnershipKnown && state.WalletActivation == nil && state.Seq > 0 {
+		state.UnattributedLegacy = state.WalletByteCount
+		state.UnattributedBeforeMs = state.TimeMs
+	}
+	state.WalletOwnershipKnown = true
 	return &Governor{
-		clusterId: clusterId,
-		settings:  settings,
-		state:     state,
+		legacyWallet: state.WalletActivation == nil && state.Seq > 0,
+		clusterId:    clusterId,
+		settings:     settings,
+		state:        state,
 	}
 }
 
@@ -307,7 +350,8 @@ func (self *Governor) State() *GovernorState {
 
 // One reporting process this step: its report, and what it did since its last.
 type governorLive struct {
-	report *WriteBudgetReport
+	legacyFunded int64
+	report       *WriteBudgetReport
 	// deltas since the last report seen
 	p0ByteCounts      map[sidecar.WriteP0Kind]int64
 	p1ByteCount       int64
@@ -350,31 +394,60 @@ func (self *Governor) takeReports(nowMs int64, reports []*WriteBudgetReport) []*
 					UnfundedByteCount: report.UnfundedByteCount,
 					FundedByteCount:   report.FundedByteCount,
 				}
+				if report.Wallet != nil {
+					previous.WalletLegacyIssued = report.Wallet.LegacyIssued
+				}
 			}
 		}
-		// a total that went down is a process that began again: its totals are the new baseline
+		// A process restart has a fresh random ProcessId. An older report from this same
+		// process cannot lower the cumulative floor and cause a later replay to count twice.
 		delta := func(now int64, before int64) int64 {
 			return max(0, now-before)
 		}
+		p0Totals := maps.Clone(previous.P0ByteCounts)
+		if p0Totals == nil {
+			p0Totals = map[sidecar.WriteP0Kind]int64{}
+		}
 		for kind, byteCount := range report.P0ByteCounts {
 			live.p0ByteCounts[kind] = delta(byteCount, previous.P0ByteCounts[kind])
+			p0Totals[kind] += live.p0ByteCounts[kind]
 		}
 		live.p1ByteCount = delta(report.P1ByteCount, previous.P1ByteCount)
 		live.creditByteCount = delta(report.CreditByteCount, previous.CreditByteCount)
 		live.unfundedByteCount = delta(report.UnfundedByteCount, previous.UnfundedByteCount)
 		live.fundedByteCount = delta(report.FundedByteCount, previous.FundedByteCount)
+		legacyIssued := previous.WalletLegacyIssued
+		live.legacyFunded = live.fundedByteCount
+		granted, settled := previous.WalletGranted, previous.WalletSettled
+		if w := report.Wallet; w != nil {
+			granted = max(granted, w.Granted)
+			settled = max(settled, w.Settled)
+			live.legacyFunded = min(live.fundedByteCount, delta(w.LegacyIssued, legacyIssued))
+			legacyIssued = max(legacyIssued, w.LegacyIssued)
+		}
 		self.state.Processes[processId] = &GovernorProcess{
-			LastSeenMs:        nowMs,
-			P0ByteCounts:      maps.Clone(report.P0ByteCounts),
-			P1ByteCount:       report.P1ByteCount,
-			CreditByteCount:   report.CreditByteCount,
-			UnfundedByteCount: report.UnfundedByteCount,
-			FundedByteCount:   report.FundedByteCount,
+			WalletGranted:      granted,
+			WalletSettled:      settled,
+			WalletLegacyIssued: legacyIssued,
+			WalletCapable:      previous.WalletCapable || report.Wallet != nil,
+			LastSeenMs:         nowMs,
+			P0ByteCounts:       p0Totals,
+			P1ByteCount:        max(report.P1ByteCount, previous.P1ByteCount),
+			CreditByteCount:    max(report.CreditByteCount, previous.CreditByteCount),
+			UnfundedByteCount:  max(report.UnfundedByteCount, previous.UnfundedByteCount),
+			FundedByteCount:    max(report.FundedByteCount, previous.FundedByteCount),
 		}
 		lives = append(lives, live)
 	}
 	for processId, process := range self.state.Processes {
 		if self.settings.ProcessForgetAfter.Milliseconds() < nowMs-process.LastSeenMs {
+			if self.state.WalletActivation == nil {
+				self.state.UnattributedLegacy = max(self.state.UnattributedLegacy, self.state.WalletByteCount)
+				self.state.UnattributedBeforeMs = max(self.state.UnattributedBeforeMs, process.LastSeenMs)
+			}
+			// A missing process may already have spent its grant. Lapse the uncertain credit
+			// before forgetting its identity so another process cannot spend it.
+			self.state.WalletByteCount = max(0, self.state.WalletByteCount-(process.WalletGranted-process.WalletSettled))
 			delete(self.state.Processes, processId)
 		}
 	}
@@ -475,6 +548,10 @@ func (self *Governor) Step(now time.Time, measuredByteCount int64, reports []*Wr
 	}
 
 	fundedBacklogByteCount += self.standingFundedByteCount
+	var legacyFunded int64
+	for _, live := range lives {
+		legacyFunded += live.legacyFunded
+	}
 
 	// k, over the priced bytes issued to the drives: P0's, P1's immediate part and P2's
 	pricedByteCount := p0ByteCount + p1ByteCount + unfundedByteCount + fundedByteCount
@@ -541,13 +618,65 @@ func (self *Governor) Step(now time.Time, measuredByteCount int64, reports []*Wr
 	totalByteCount := int64(math.Floor(total / k))
 
 	// W
-	wallet := max(0, state.WalletByteCount+creditByteCount-fundedByteCount)
+	lateRetired := self.settledRetiredWallet(lives)
+	wallet := max(0, state.WalletByteCount+creditByteCount-(fundedByteCount-lateRetired))
 	wallet = min(wallet, fundedBacklogByteCount)
+	state.UnattributedLegacy = min(wallet, max(0, state.UnattributedLegacy-max(0, legacyFunded-lateRetired)))
+	wallet, walletReady := self.activateWallet(lives, wallet, legacyFunded)
+	tracked := state.WalletActivation != nil
 	state.WalletByteCount = wallet
 
 	// A_U and A1
-	uncoveredDemandByteCount := max(0, fundedDemandByteCount-wallet)
-	uncoveredBacklogByteCount := max(0, fundedBacklogByteCount-wallet)
+	freeWallet := wallet
+	for _, process := range state.Processes {
+		freeWallet = max(0, freeWallet-(process.WalletGranted-process.WalletSettled))
+	}
+	if tracked && !walletReady {
+		freeWallet = 0
+	}
+	funding := governorWallet{
+		free: freeWallet, owned: make([]int64, len(lives)),
+		headroom: make([]int64, len(lives)), newGrants: make([]int64, len(lives)),
+	}
+	uncoveredDemandByteCount := fundedDemandByteCount
+	uncoveredBacklogByteCount := fundedBacklogByteCount
+	var ungrantableDemand, ungrantableBacklog int64
+	usableWallet := funding.free
+	for i, live := range lives {
+		report := live.report
+		funding.headroom[i] = math.MaxInt64
+		if w := report.Wallet; tracked && walletReady && w != nil {
+			// Reports may race fresh allowances. This worker still enforces its own cumulative
+			// limit when an old snapshot says it has more credit available than it now has.
+			process := state.Processes[report.ProcessId]
+			// A grant after this report may be repeated for this owner, which enforces
+			// its cumulative limit even if it spent or reserved the grant in the meantime.
+			outstanding := process.WalletGranted - process.WalletSettled
+			knownAvailable := min(w.Available, outstanding)
+			unacknowledged := process.WalletGranted - w.Granted
+			funding.owned[i] = knownAvailable + min(unacknowledged, outstanding-knownAvailable)
+			demand := sumByteCounts(report.FundedDemandByteCounts)
+			backlog := max(demand, sumByteCounts(report.FundedBacklogByteCounts))
+			owned := funding.owned[i]
+			usableWallet += min(wallet-usableWallet, owned)
+			funding.headroom[i] = math.MaxInt64 - process.WalletGranted
+			remainingDemand := max(0, demand-owned)
+			remainingBacklog := max(0, backlog-owned)
+			uncoveredDemandByteCount -= min(demand, owned)
+			uncoveredBacklogByteCount -= min(backlog, owned)
+			ungrantableDemand += max(0, remainingDemand-funding.headroom[i])
+			ungrantableBacklog += max(0, remainingBacklog-funding.headroom[i])
+		} else if tracked && report.Wallet == nil {
+			// A client with no cumulative limit can use the earmarked A_U portion.
+			// It receives no new A2 from an active wallet.
+			funding.headroom[i] = 0
+			demand := sumByteCounts(report.FundedDemandByteCounts)
+			ungrantableDemand += demand
+			ungrantableBacklog += max(demand, sumByteCounts(report.FundedBacklogByteCounts))
+		}
+	}
+	uncoveredDemandByteCount = max(ungrantableDemand, uncoveredDemandByteCount-funding.free)
+	uncoveredBacklogByteCount = max(ungrantableBacklog, uncoveredBacklogByteCount-funding.free)
 	var unfundedAllowance int64
 	if 0 < unfundedBacklogByteCount+uncoveredBacklogByteCount {
 		unfundedAllowance = min(unfundedDemandByteCount+uncoveredDemandByteCount, int64(math.Floor(settings.UnfundedShare*float64(totalByteCount))))
@@ -556,7 +685,7 @@ func (self *Governor) Step(now time.Time, measuredByteCount int64, reports []*Wr
 
 	// A2
 	room := bucket - total - inFlight
-	fundedAllowance := max(0, min(wallet, int64(math.Floor(room/k))))
+	fundedAllowance := max(0, min(usableWallet, int64(math.Floor(room/k))))
 
 	// the copy rate, from the spare A1 left over the last CopySpareWindow
 	p1Debit := p1ByteCount + creditByteCount
@@ -597,13 +726,13 @@ func (self *Governor) Step(now time.Time, measuredByteCount int64, reports []*Wr
 	}
 	p1Shares := splitByWeights(p1Allowance, p1Weights)
 
-	fundedDemandShares, fundedLeft := splitByRank(fundedAllowance, func(i int, rank int) int64 {
+	fundedDemandShares, fundedLeft := funding.split(fundedAllowance, func(i int, rank int) int64 {
 		return rankByteCount(lives[i].report.FundedDemandByteCounts, rank)
-	}, count)
-	fundedBacklogShares, _ := splitByRank(fundedLeft, func(i int, rank int) int64 {
+	})
+	fundedBacklogShares, _ := funding.split(fundedLeft, func(i int, rank int) int64 {
 		report := lives[i].report
 		return rankByteCount(report.FundedBacklogByteCounts, rank) - rankByteCount(report.FundedDemandByteCounts, rank)
-	}, count)
+	})
 
 	// funded demand A2 did not meet, which the uncovered part is split by
 	unmetWeights := make([]int64, count)
@@ -624,6 +753,26 @@ func (self *Governor) Step(now time.Time, measuredByteCount int64, reports []*Wr
 			P1ByteCount:       p1Shares[i],
 			UnfundedByteCount: unfundedShares[i],
 			FundedByteCount:   fundedDemandShares[i] + fundedBacklogShares[i],
+		}
+		if !tracked && share.FundedByteCount > 0 {
+			// The recipient can now issue fresh untracked work. Its later counter cannot
+			// prove it spent an older authorization, even if this process predates import.
+			id := live.report.ProcessId
+			delete(state.RetiredWalletOwners, id)
+			if state.RetiredUnattributed > 0 && live.report.StartMs <= state.RetiredBeforeMs {
+				if state.RetiredWalletExcluded == nil {
+					state.RetiredWalletExcluded = map[string]bool{}
+				}
+				state.RetiredWalletExcluded[id] = true
+			}
+		}
+		if tracked && live.report.Wallet != nil {
+			share.WalletEpoch = state.WalletActivation.Epoch
+			process := state.Processes[live.report.ProcessId]
+			process.WalletGranted += funding.newGrants[i]
+			// A published allowance owns its value across later steps.
+			granted := process.WalletGranted
+			share.WalletGranted = &granted
 		}
 		if 0 < unfundedWeights[i] {
 			share.UncoveredByteCount = int64(math.Floor(float64(unfundedShares[i]) * float64(uncoveredWeights[i]) / float64(unfundedWeights[i])))

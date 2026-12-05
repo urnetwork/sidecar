@@ -105,13 +105,6 @@ func newTestSenderEnv(t *testing.T, settings *pushservice.WakeSenderSettings) *t
 			t.Errorf("violations %v", violations)
 		}
 	})
-	// the group stands before any entry, as it does in production from the first sender's start: XGROUP
-	// CREATE takes entries from now on, so one queued before it would never be read
-	for shard := range settings.Queue.ShardCount {
-		if err := redis.StreamGroupCreate(t.Context(), pushservice.WakeQueueKey(shard), settings.ConsumerGroup); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return self
 }
 
@@ -280,6 +273,54 @@ func TestWakeSenderSendsAtDue(t *testing.T) {
 	}
 	if pending := env.redis.StreamPending(pushservice.WakeQueueKey(pushservice.WakeQueueShard(now, 16)), env.settings.ConsumerGroup); len(pending) != 0 {
 		t.Errorf("pending %v", pending)
+	}
+}
+
+// First startup considers the retained backlog under the usual age policy. Restarting the same group only consumes
+// entries ordered after the ones the previous sender settled, including entries queued between lifetimes.
+func TestWakeSenderDrainsFreshBacklogOnFirstStartAndResumesItsCursor(t *testing.T) {
+	settings := testWakeSenderSettings()
+	settings.Queue.ShardCount = 1
+	settings.SendConcurrency = 1
+	settings.ClaimInterval = settings.ReadBlock + time.Hour
+	env := newTestSenderEnv(t, settings)
+	stale, fresh, later := testWakeClient(1), testWakeClient(2), testWakeClient(3)
+	env.token(stale, pushservice.WakePlatformApns, 1)
+	freshToken := env.token(fresh, pushservice.WakePlatformApns, 1)
+	laterToken := env.token(later, pushservice.WakePlatformApns, 1)
+	env.enqueue(stale, "mail", 1, settings.MaxAge+time.Millisecond, 0)
+	env.enqueue(fresh, "mail", 2, 0, 0)
+
+	first := env.start("first")
+	env.awaitTimerAt(env.clock.Now().Add(settings.ReadBlock))
+	// This entry follows group creation and would settle first if the reader skipped the backlog.
+	control := testWakeClient(4)
+	env.enqueue(control, "mail", 4, 0, 0)
+	if settled := env.expect(stale, pushservice.WakeSettledExpired); !settled.Acked {
+		t.Fatalf("expired entry: %+v", settled)
+	}
+	if settled := env.expect(fresh, pushservice.WakeSettledSent); !settled.Acked {
+		t.Fatalf("fresh entry: %+v", settled)
+	}
+	if settled := env.expect(control, pushservice.WakeSettledNoToken); !settled.Acked {
+		t.Fatalf("entry queued after group creation: %+v", settled)
+	}
+	first.Close()
+	env.enqueue(later, "mail", 3, 0, 0)
+	second := env.start("second")
+	if settled := env.expect(later, pushservice.WakeSettledSent); !settled.Acked {
+		t.Fatalf("entry queued between senders: %+v", settled)
+	}
+	second.Close()
+	if stats := second.Stats(); stats.ReadCount != 1 || stats.ClaimedCount != 0 {
+		t.Fatalf("restarted sender: %+v", stats)
+	}
+	if pending := env.redis.StreamPending(pushservice.WakeQueueKey(0), settings.ConsumerGroup); len(pending) != 0 {
+		t.Fatalf("pending entries: %v", pending)
+	}
+	if submissions := env.apns.Submissions(); len(submissions) != 2 || submissions[0].Token != freshToken || submissions[0].Payload.Version != 2 ||
+		submissions[1].Token != laterToken || submissions[1].Payload.Version != 3 {
+		t.Fatalf("vendor submissions: %+v", submissions)
 	}
 }
 

@@ -131,8 +131,11 @@ func (self *AclState) statementRepo(repoIdBytes []byte) (*aclRepoState, error) {
 	if repo == nil {
 		return nil, fmt.Errorf("%w: a repo the rows do not hold", ErrConfigRule)
 	}
-	if repo.kind == protocol.RepoKind_REPO_KIND_CONFIG {
+	switch repo.kind {
+	case protocol.RepoKind_REPO_KIND_CONFIG:
 		return nil, fmt.Errorf("%w: the config takes no access-log statement", ErrConfigRule)
+	case protocol.RepoKind_REPO_KIND_LISTENERS:
+		return nil, fmt.Errorf("%w: the listeners repo takes no access-log statement after creation", ErrConfigRule)
 	}
 	return repo, nil
 }
@@ -338,6 +341,13 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 			if repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
 				return nil, fmt.Errorf("%w: a second directory in one network", ErrConfigRule)
 			}
+		}
+	case protocol.RepoKind_REPO_KIND_LISTENERS:
+		if !signer.configWriter || signer.class != AclSubjectClassMemberDevice {
+			return nil, fmt.Errorf("%w: only a config writer creates the listeners repo", ErrConfigAuthority)
+		}
+		if aclListenersRepoStands(self.rows.GetRepos()) {
+			return nil, fmt.Errorf("%w: a second listeners repo in one network", ErrConfigRule)
 		}
 	case protocol.RepoKind_REPO_KIND_CONFIG:
 		return nil, fmt.Errorf("%w: the config repo comes from the network's bootstrap, never a RepoCreate", ErrConfigRule)

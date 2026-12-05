@@ -191,7 +191,7 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	if err != nil {
 		return nil, "", err
 	}
-	if query.Empty() && len(request.Filters) == 0 {
+	if query.Empty() && !request.hasFilters() {
 		return nil, "", fmt.Errorf("%w: a query or a filter", ErrSearchRequest)
 	}
 	filters, err := searchRowFiltersOf(request, normalizer, self.args.Members)
@@ -333,10 +333,16 @@ func (self *SearchEngine) Close() {
 func searchRowFiltersOf(request *SearchRequest, normalizer *indexNormalizer, members func(memberId Id) []Id) (*searchRowFilters, error) {
 	filters := &searchRowFilters{}
 	if !request.Since.IsZero() {
-		filters.sinceSeconds = uint64(max(request.Since.Unix(), 0))
+		sinceSeconds := request.Since.Unix()
+		filters.sinceSeconds = uint64(max(sinceSeconds, 0))
+		// Indexed times land on whole seconds. A fractional lower bound excludes its preceding second.
+		if 0 <= sinceSeconds && request.Since.Nanosecond() != 0 {
+			filters.sinceSeconds++
+		}
 	}
 	if !request.Until.IsZero() {
-		filters.untilSeconds = uint64(max(request.Until.Unix(), 0))
+		untilSeconds := request.Until.Unix()
+		filters.untilSeconds = &untilSeconds
 	}
 	var kinds *searchFieldFilter
 	for _, filter := range request.Filters {
@@ -522,12 +528,8 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 			exclude(reason)
 			return nil
 		}
-		if entry.scan {
-			reason := SearchExcludedUnbuilt
-			if entry.ref.IndexOff {
-				reason = SearchExcludedIndexOff
-			}
-			if err := fallback(reason); err != nil {
+		if entry.scanReason != "" {
+			if err := fallback(entry.scanReason); err != nil {
 				return err
 			}
 			continue

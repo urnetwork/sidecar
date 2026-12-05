@@ -143,7 +143,14 @@ func DialDaemonWithSettings(ctx context.Context, socketPath string, hello *Daemo
 	if err != nil {
 		return nil, err
 	}
+	// The context bounds the protocol hello as well as opening the socket.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	client, err := startDaemonClient(conn, hello, settings)
+	stop()
+	if cause := ctx.Err(); cause != nil {
+		conn.Close()
+		return nil, cause
+	}
 	if err != nil {
 		conn.Close()
 		return nil, err

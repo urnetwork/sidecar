@@ -30,7 +30,8 @@ func TestSignedVectorsHoldOnTheHttpLeg(t *testing.T) {
 	tests := "^(TestSignedVectors|TestPresenceAct|TestSignedBytes|TestVerifyPresenceCountersign|" +
 		"FuzzSignedTypeConfusion|FuzzVerifyPresenceCountersign)"
 	command := exec.Command("go", "test", "-count=1", "-v", "-tags", "sidecar_http", "-exec", wasmExec, "-run", tests, ".")
-	command.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	// Node passes this setting to the Wasm guest, which runs on one thread.
+	command.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "GOMAXPROCS=1")
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("the leg's tests failed: %v\n%s", err, output)

@@ -191,6 +191,9 @@ func (self *tlsPublishTestBackend) recordProbeRefusal(refusal TlsProbeRefusal) {
 }
 
 func (self *tlsPublishTestBackend) serve(ctx context.Context, target *TlsFrontTarget, settings *SocketListenSettings) (tlsPublishEndpoint, error) {
+	if _, err := newTlsFrontTarget(target); err != nil {
+		return nil, err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	endpoint := &tlsPublishTestEndpoint{target: target, settings: settings}
@@ -304,13 +307,14 @@ func TestTlsPublishEachFlag(t *testing.T) {
 	publisher, backend, target := newTlsPublishTest(t)
 	backend.approve()
 	port := strconv.Itoa(int(netip.MustParseAddrPort(target).Port()))
+	httpAlpn := []string{tlsAlpnH2, tlsAlpnHttp11}
 	// a bare port takes 127.0.0.1
 	result, err := publisher.publish(t.Context(), &TlsPublishSettings{
 		Host:          "@",
 		Port:          8443,
 		Target:        port,
 		Audience:      TlsPublishAudiencePublic,
-		Alpn:          []string{"http/1.1"},
+		Alpn:          httpAlpn,
 		ProxyProtocol: true,
 		Expires:       2 * time.Hour,
 	})
@@ -336,8 +340,8 @@ func TestTlsPublishEachFlag(t *testing.T) {
 	if endpoint.target.LocalAddress != "127.0.0.1:"+port || !endpoint.target.Forwarded || endpoint.target.ProxyProtocol {
 		t.Errorf("the front's target %+v", endpoint.target)
 	}
-	if !slices.Equal(endpoint.target.Alpn, []string{"http/1.1"}) || !slices.Equal(backend.authorized[0].Detail.Alpn, []string{"http/1.1"}) {
-		t.Errorf("alpn %v", endpoint.target.Alpn)
+	if len(endpoint.target.Alpn) != 0 || !slices.Equal(endpoint.settings.Alpn, httpAlpn) || !slices.Equal(backend.authorized[0].Detail.Alpn, httpAlpn) {
+		t.Errorf("HTTP ALPN in front %v, registration %v, approval %v", endpoint.target.Alpn, endpoint.settings.Alpn, backend.authorized[0].Detail.Alpn)
 	}
 	for _, audience := range []string{TlsPublishAudienceMembersDevice, TlsPublishAudienceLink} {
 		other, otherBackend, otherTarget := newTlsPublishTest(t)
@@ -369,6 +373,8 @@ func TestTlsPublishRefusesBeforeAnyFiling(t *testing.T) {
 		{name: "raw to members", settings: &TlsPublishSettings{Host: "blog", Tcp: true}, want: ErrTlsPublishInvalid},
 		{name: "raw to members-device", settings: &TlsPublishSettings{Host: "blog", Tcp: true, Audience: TlsPublishAudienceMembersDevice}, want: ErrTlsPublishInvalid},
 		{name: "an empty ALPN id", settings: &TlsPublishSettings{Host: "blog", Alpn: []string{""}}, want: ErrTlsPublishInvalid},
+		{name: "an HTTP ALPN subset", settings: &TlsPublishSettings{Host: "blog", Alpn: []string{tlsAlpnHttp11}}, want: ErrTlsPublishInvalid},
+		{name: "a raw ALPN on HTTP", settings: &TlsPublishSettings{Host: "blog", Alpn: []string{"mqtt"}}, want: ErrTlsPublishInvalid},
 		{name: "an expiry in the past", settings: &TlsPublishSettings{Host: "blog", Expires: -time.Hour}, want: ErrTlsPublishInvalid},
 	}
 	for _, c := range cases {
@@ -446,7 +452,8 @@ func TestTlsPublishTcpShapes(t *testing.T) {
 
 	// --tcp --audience link: a client key and certificate in a file of mode 0600, whose pin the request carries
 	link, linkBackend, linkTarget := newTlsPublishTest(t)
-	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: linkTarget, Tcp: true, Audience: TlsPublishAudienceLink}
+	rawAlpn := []string{"postgresql"}
+	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: linkTarget, Tcp: true, Audience: TlsPublishAudienceLink, Alpn: rawAlpn}
 	_, err = link.publish(t.Context(), settings)
 	var pending *ApprovalPendingError
 	if !errors.As(err, &pending) {
@@ -464,6 +471,10 @@ func TestTlsPublishTcpShapes(t *testing.T) {
 	}
 	if !bytes.Equal(linkBackend.lastStoredAction.Action.GetLinkSpkiSha256(), pin) {
 		t.Errorf("the pin changed between the request and its use")
+	}
+	linkEndpoint := linkBackend.endpoints[0]
+	if !slices.Equal(linkEndpoint.target.Alpn, rawAlpn) || !slices.Equal(linkEndpoint.settings.Alpn, rawAlpn) || !slices.Equal(linkBackend.authorized[0].Detail.Alpn, rawAlpn) {
+		t.Errorf("raw ALPN in front %v, registration %v, approval %v", linkEndpoint.target.Alpn, linkEndpoint.settings.Alpn, linkBackend.authorized[0].Detail.Alpn)
 	}
 	if result.ClientCertificateFile == "" {
 		t.Fatalf("a raw link's result names no client-certificate file")

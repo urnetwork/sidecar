@@ -791,6 +791,7 @@ func (self *AclState) indexSuspensions() error {
 func (self *AclState) indexRepos() error {
 	adminInbox := false
 	teamInbox := false
+	listenersRepo := false
 	for i, row := range self.rows.GetRepos() {
 		field := fmt.Sprintf("repos[%d]", i)
 		repoId, err := aclRowsId(row.GetRepoId(), field+".repo_id")
@@ -821,6 +822,12 @@ func (self *AclState) indexRepos() error {
 				return aclRowsRefusal("%s repeats the standing Team inbox", field)
 			}
 			teamInbox = true
+		}
+		if row.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+			if listenersRepo || !aclListenersRepoRowFits(row) {
+				return aclRowsRefusal("%s is an invalid or repeated listeners repo", field)
+			}
+			listenersRepo = true
 		}
 		repo := &aclRepoState{
 			row:      row,

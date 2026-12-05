@@ -40,15 +40,28 @@ func sidecarActionServerGated(kind SidecarActionKind) bool {
 // Registers kind's Lookup for this sidecar's gate, replacing any before; the answer removes it, if it is still the
 // registered one, after which the kind is refused before its Reserve again.
 func (self *Sidecar) RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func() {
-	entry := &sidecarEffectLookupEntry{lookup: lookup}
-	func() {
+	return self.registerEffectLookup(kind, lookup, false)
+}
+
+// A component may replace another component's lookup while its removal is
+// still closing. An explicitly registered lookup takes priority over both.
+func (self *Sidecar) registerEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup, componentOwned bool) func() {
+	entry := &sidecarEffectLookupEntry{lookup: lookup, componentOwned: componentOwned}
+	installed := func() bool {
 		self.records.stateLock.Lock()
 		defer self.records.stateLock.Unlock()
+		if previous := self.records.effectLookups[kind]; componentOwned && previous != nil && !previous.componentOwned {
+			return false
+		}
 		if self.records.effectLookups == nil {
 			self.records.effectLookups = map[SidecarActionKind]*sidecarEffectLookupEntry{}
 		}
 		self.records.effectLookups[kind] = entry
+		return true
 	}()
+	if !installed {
+		return nil
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {

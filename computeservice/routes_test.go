@@ -1,10 +1,10 @@
 package computeservice
 
-// §14.3's route table (CSRV-M12-01): nineteen routes on compute.<root> under /v1/, each registered by its area or
-// listed unbuilt and never both, an unbuilt route answering not_built behind the whole guard, and the registry refusing
-// what no design route is.
+// The compute.<root> route table (§14.3 and QD-1241). Each route has a handler or is listed as unbuilt.
+// An unbuilt route answers not_built behind the whole guard.
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -18,8 +18,8 @@ import (
 // route: as mcpCatalogUnbuilt holds MCP's tools, so a gap between the areas' plans fails here, never in a block.
 func TestComputeDesignRoutesAreRegisteredOrUnbuilt(t *testing.T) {
 	design := computeRouteDesign()
-	if len(design) != 19 {
-		t.Fatalf("the table holds %d routes, §14.3 nineteen", len(design))
+	if len(design) != 20 {
+		t.Fatalf("the table holds %d routes, want 20 from §14.3 and QD-1241", len(design))
 	}
 	registered := registeredComputeRouteHandlers()
 	names := map[string]bool{}
@@ -97,6 +97,10 @@ func TestComputeDesignRoutesCarryTheirFlags(t *testing.T) {
 			t.Errorf("%s is no admission", name)
 		}
 	}
+	if route := routes[ComputeRouteInferSettle]; route == nil || route.Owner != computeOwnerInfer ||
+		route.Admission || route.IdempotencyKey || route.Approval != 0 || route.Streams || route.Hijacks {
+		t.Fatal("infer settlement needs the standard sidecar write guard and nonce idempotency")
+	}
 	if !routes[ComputeRouteInfer].Streams || !routes[ComputeRouteEnclaveEvidencePost].Streams || !routes[ComputeRouteTunnel].Hijacks {
 		t.Error("infer streams, the VM's evidence long-polls and the tunnel hijacks")
 	}
@@ -107,7 +111,8 @@ func TestComputeDesignRoutesCarryTheirFlags(t *testing.T) {
 func TestComputeUnbuiltRouteAnswersNotBuilt(t *testing.T) {
 	fixture := newComputeFixture(t, &computeFixtureOptions{approvalGate: &fakeComputeApprovalGate{}})
 	headers := map[string]string{ComputeIdempotencyKeyHeader: "effect-key-1"}
-	for _, route := range computeRouteDesign() {
+	design := computeRouteDesign()
+	for _, route := range design {
 		path := strings.ReplaceAll(route.Pattern, "{id}", sidecar.EvsKeyId(testComputeId("enclave-1")))
 		path = strings.ReplaceAll(path, "{vendor}", "intel")
 		path = strings.ReplaceAll(path, "{item}", "tcb-info")
@@ -116,7 +121,7 @@ func TestComputeUnbuiltRouteAnswersNotBuilt(t *testing.T) {
 			t.Errorf("%s: %d %s", route.Name, recorder.Code, recorder.Body.String())
 		}
 	}
-	if unbuilt := fixture.engine.UnbuiltRoutes(); len(unbuilt) != 19 {
+	if unbuilt := fixture.engine.UnbuiltRoutes(); len(unbuilt) != len(design) {
 		t.Fatalf("the engine lists %d routes unbuilt", len(unbuilt))
 	}
 	// a route with no caller still waits on an enabled gate
@@ -124,6 +129,36 @@ func TestComputeUnbuiltRouteAnswersNotBuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireComputeRefusal(t, fixture.serve(http.MethodGet, "/v1/collateral/intel/tcb-info", "", "", nil), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+}
+
+// The unbuilt settlement route returns not_built once sidecar authorization and the compute write gate pass.
+func TestComputeInferSettleRefusesBehindTheGuard(t *testing.T) {
+	fixture := newComputeFixture(t, &computeFixtureOptions{handlers: registeredComputeRouteHandlers()})
+	const path = "/v1/infer/settle"
+	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, "", "", nil),
+		http.StatusUnauthorized, ComputeRefusalUnauthenticated)
+	evsBearer := fixture.authenticator.Issue(fixture.principal("evs"))
+	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, evsBearer, "", nil),
+		http.StatusUnauthorized, ComputeRefusalUnauthenticated)
+	principal := fixture.principal(ComputeAudience)
+	principal.SidecarId = nil
+	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, fixture.authenticator.Issue(principal), "", nil),
+		http.StatusForbidden, ComputeRefusalScope)
+
+	bearer := fixture.token()
+	fixture.authState.load(fixture.networkId, ComputeAuthFeatureEnclaves)
+	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, bearer, "", nil),
+		http.StatusServiceUnavailable, ComputeRefusalUpgradeRequired)
+	fixture.authState.load(fixture.networkId, ComputeAuthFeatureComputePolicy)
+	gate := fmt.Sprintf("sidecar:\n  compute: {enabled: true, writes: false, networks: [%s], percent: 0}\n", fixture.networkId)
+	if err := fixture.gates.Set(gate); err != nil {
+		t.Fatal(err)
+	}
+	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, bearer, "", nil),
+		http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+	fixture.gates.OpenService(sidecar.ServiceGateCompute, principal.NetworkId)
+	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, bearer, "", nil),
+		http.StatusServiceUnavailable, ComputeRefusalNotBuilt)
 }
 
 // The registry takes a design route's handler once, and refuses a name that is no route, a nil handler and a second

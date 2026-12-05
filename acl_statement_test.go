@@ -531,6 +531,31 @@ func TestAclInboxCreationBindsItsRoleAndAuthority(t *testing.T) {
 	}
 }
 
+// Creating a vault keeps the signed compute policy when its statement folds or
+// is replayed on a base.
+func TestAclRepoCreatePreservesComputeRows(t *testing.T) {
+	cast := newAclStatementCast()
+	fixture := cast.fixture
+	compute := &protocol.AclComputeRows{SearchEnabled: true, SearchDayMax: 6}
+	expected := proto.CloneOf(compute)
+	fixture.rows.ComputeRows = compute
+	state := fixture.state(t)
+	create := fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE,
+		&protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT}, cast.ownerDevice)
+	verdict, err := state.CheckStatement(create, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folded, _, err := state.ApplyStatement(create, verdict)
+	if err != nil || !proto.Equal(folded.GetComputeRows(), expected) {
+		t.Fatalf("apply RepoCreate returned compute rows %v, want %v: %v", folded.GetComputeRows(), expected, err)
+	}
+	replayed, _, err := state.ReapplyStatement(create, aclBodyVerdict(create))
+	if err != nil || !proto.Equal(replayed.GetComputeRows(), expected) || !proto.Equal(state.ComputeRows(), expected) {
+		t.Fatalf("replay RepoCreate returned compute rows %v, base %v, want %v: %v", replayed.GetComputeRows(), state.ComputeRows(), expected, err)
+	}
+}
+
 // RepoCreate by kind: a member device makes a general repo and becomes its admin; a tagged agent only under an admin
 // rule; a config writer makes the team record, mailcfg and one directory; an owner-bound repo by a consented device of
 // its owner, listing the owner's consented devices; never the config or a repo the rows hold.

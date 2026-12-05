@@ -122,7 +122,7 @@ func gatewayRecordResolve(ctx context.Context, network GatewayRecordNetwork, mod
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := router.Catalog(ctx)
+	catalog, err := inferCatalogForModel(ctx, router, model)
 	if err != nil {
 		return nil, err
 	}

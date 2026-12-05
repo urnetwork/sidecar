@@ -224,6 +224,9 @@ func (self *MemberReplica) open() error {
 	// first self-verified genesis of this network for its admitter's safety-number comparison.
 	settings := DefaultSidecarConfigFollowerSettings()
 	settings.TrustFirstUse = self.trustFirstUse
+	settings.ConfigClient = DefaultConfigClientSettings()
+	settings.ConfigClient.LogSettings = DefaultConfigLogSettings()
+	settings.ConfigClient.LogSettings.AclSpendCheck = NewSpendCheck(nil)
 	self.follower, err = running.FollowConfig(&SidecarConfigFollowerArgs{Heads: self, Gkm: keys, Hints: self.hints, Settings: settings, RecordEvs: func() (*EvsClient, error) { return self.evs, nil }})
 	if err != nil {
 		return err

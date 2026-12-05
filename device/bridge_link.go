@@ -166,6 +166,8 @@ type bridgeLink struct {
 	// left its target, or drained: it builds nothing, Route rejects for it, and run closes it; set under the
 	// manager's stateLock
 	retired atomic.Bool
+	// Set before retirement when a verified revocation ends the target's authority.
+	resetTcpOnRetire atomic.Bool
 
 	// under the manager's stateLock: when a rebuild replaced it, zero while it is its target's current link, and
 	// when its drain ends
@@ -346,6 +348,12 @@ func (self *BridgeLinkManager) Retain(targets []BridgeLinkTarget) map[BridgeLink
 // Retain, with each share link target's aliases, which its link carries as C18's source half: a share link target
 // whose aliases shareAliases does not hold gets none, so its link builds nothing (bridge_route.go names them all).
 func (self *BridgeLinkManager) RetainShares(targets []BridgeLinkTarget, shareAliases map[BridgeLinkTarget][]netip.Prefix) map[BridgeLinkTarget][]BridgeLinkUse {
+	return self.retainShares(targets, shareAliases, nil)
+}
+
+// Discards absent links. A verified device revocation also ends the local TCP
+// connections owned by the discarded link, including connections idle in the app.
+func (self *BridgeLinkManager) retainShares(targets []BridgeLinkTarget, shareAliases map[BridgeLinkTarget][]netip.Prefix, revokedSidecarIds map[string]bool) map[BridgeLinkTarget][]BridgeLinkUse {
 	uses := map[BridgeLinkTarget][]BridgeLinkUse{}
 	retired := false
 	func() {
@@ -373,6 +381,7 @@ func (self *BridgeLinkManager) RetainShares(targets []BridgeLinkTarget, shareAli
 				continue
 			}
 			if !kept[link.target] {
+				link.resetTcpOnRetire.Store(!link.target.shareLink() && revokedSidecarIds[string(link.target.SidecarId[:])])
 				link.retired.Store(true)
 				retired = true
 				continue
@@ -818,8 +827,14 @@ func (self *BridgeLinkManager) buildLink(link *bridgeLink) error {
 // Closes the host's client and ends the build's context, which stops its window clients' signing. On the manager's
 // goroutine or a build's, outside every lock.
 func (self *bridgeLinkBuilt) close() {
+	defer self.cancel()
+	if self.link.resetTcpOnRetire.Load() {
+		if client, ok := self.client.(interface{ CloseWithTcpReset() }); ok {
+			client.CloseWithTcpReset()
+			return
+		}
+	}
 	self.client.Close()
-	self.cancel()
 }
 
 // Notes a generator the host wrapped for this build, whose live window clients resign signs again.

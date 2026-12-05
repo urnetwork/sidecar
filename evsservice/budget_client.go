@@ -442,6 +442,7 @@ type writeBudgetAccount struct {
 	unfundedLeft  int64
 	uncoveredLeft int64
 	fundedLeft    int64
+	wallet        writeBudgetClientWallet
 	// the last allowance read
 	allowance *WriteBudgetAllowance
 	fallback  writeBudgetFallback
@@ -646,42 +647,53 @@ func (self *writeBudgetAccount) abandonP2(waiter *writeBudgetP2Waiter) {
 	}
 }
 
-// Reserves work's bytes from its pools, false when they do not cover it: funded work from the funded
-// share, then the uncovered part of the unfunded share; unfunded work from the rest of that share.
-func (self *writeBudgetAccount) reserveWithLock(work *sidecar.WriteP2Work) (writeBudgetPool, bool) {
+// Reserves the whole work from this interval. A funded work may need both
+// its funded share and the uncovered part of the unfunded share.
+func (self *writeBudgetAccount) reserveWithLock(work *sidecar.WriteP2Work) (writeBudgetP2Reservation, bool) {
 	size := work.ByteCount
 	if work.Funded {
-		switch {
-		case size <= self.fundedLeft:
-			self.fundedLeft -= size
-			return writeBudgetPoolFunded, true
-		case size <= self.uncoveredLeft:
-			self.uncoveredLeft -= size
-			return writeBudgetPoolUncovered, true
+		fundedByteCount := min(size, max(0, self.fundedLeft))
+		// Keep the existing preference for using one pool when it covers everything.
+		if fundedByteCount < size && size <= self.uncoveredLeft {
+			fundedByteCount = 0
 		}
-		return 0, false
+		uncoveredByteCount := size - fundedByteCount
+		if max(0, self.uncoveredLeft) < uncoveredByteCount {
+			return writeBudgetP2Reservation{}, false
+		}
+		self.fundedLeft -= fundedByteCount
+		self.uncoveredLeft -= uncoveredByteCount
+		if self.wallet.enabled {
+			self.wallet.pending[work.Rank] += fundedByteCount
+		} else {
+			self.wallet.legacyPending[work.Rank] += fundedByteCount
+		}
+		return writeBudgetP2Reservation{rank: work.Rank, fundedByteCount: fundedByteCount, uncoveredByteCount: uncoveredByteCount, walletBacked: self.wallet.enabled}, true
 	}
 	if size <= self.unfundedLeft {
 		self.unfundedLeft -= size
-		return writeBudgetPoolUnfunded, true
+		return writeBudgetP2Reservation{unfundedByteCount: size}, true
 	}
-	return 0, false
+	return writeBudgetP2Reservation{}, false
 }
 
-// Gives a reservation's bytes back to its interval's pool, and serves the queue again. Bytes of an
+// Gives a reservation's bytes back to its interval's shares, and serves the queue again. Bytes of an
 // interval that has passed lapse with it.
 func (self *writeBudgetAccount) releaseWithLock(waiter *writeBudgetP2Waiter) {
 	waiter.state = writeBudgetAbandoned
-	if waiter.epoch == self.epoch {
-		size := waiter.work.ByteCount
-		switch waiter.pool {
-		case writeBudgetPoolFunded:
-			self.fundedLeft += size
-		case writeBudgetPoolUncovered:
-			self.uncoveredLeft += size
-		case writeBudgetPoolUnfunded:
-			self.unfundedLeft += size
+	if waiter.reservation.walletBacked {
+		funded := waiter.reservation.fundedByteCount
+		self.wallet.pending[waiter.reservation.rank] -= funded
+		if waiter.epoch != self.epoch || self.closed {
+			self.wallet.settled += funded
 		}
+	} else {
+		self.wallet.legacyPending[waiter.reservation.rank] -= waiter.reservation.fundedByteCount
+	}
+	if waiter.epoch == self.epoch && !self.closed {
+		self.fundedLeft += waiter.reservation.fundedByteCount
+		self.uncoveredLeft += waiter.reservation.uncoveredByteCount
+		self.unfundedLeft += waiter.reservation.unfundedByteCount
 	}
 	self.dispatchP2WithLock()
 }
@@ -695,7 +707,7 @@ func (self *writeBudgetAccount) dispatchP2WithLock() {
 		if (waiter.work.Funded && fundedBlocked) || (!waiter.work.Funded && unfundedBlocked) {
 			continue
 		}
-		pool, ok := self.reserveWithLock(waiter.work)
+		reservation, ok := self.reserveWithLock(waiter.work)
 		if !ok {
 			if waiter.work.Funded {
 				fundedBlocked = true
@@ -704,7 +716,7 @@ func (self *writeBudgetAccount) dispatchP2WithLock() {
 			}
 			continue
 		}
-		waiter.pool = pool
+		waiter.reservation = reservation
 		waiter.epoch = self.epoch
 		waiter.state = writeBudgetAdmitted
 		self.p2.removeWithLock(waiter)
@@ -720,11 +732,11 @@ func (self *writeBudgetAccount) tryReserveP2(work *sidecar.WriteP2Work) (*writeB
 	if self.closed || self.p2.blocksWithLock(work) {
 		return nil, false
 	}
-	pool, ok := self.reserveWithLock(work)
+	reservation, ok := self.reserveWithLock(work)
 	if !ok {
 		return nil, false
 	}
-	return &writeBudgetP2Waiter{work: work, state: writeBudgetAdmitted, pool: pool, epoch: self.epoch}, true
+	return &writeBudgetP2Waiter{work: work, state: writeBudgetAdmitted, reservation: reservation, epoch: self.epoch}, true
 }
 
 // Runs a reserved work's Recheck, outside the lock, then issues it, or gives its bytes back.
@@ -740,17 +752,22 @@ func (self *writeBudgetAccount) issueP2(ctx context.Context, waiter *writeBudget
 			return nil, err
 		}
 	}
-	size := waiter.work.ByteCount
+	reservation := waiter.reservation
+	unfundedByteCount := reservation.uncoveredByteCount + reservation.unfundedByteCount
+	size := reservation.fundedByteCount + unfundedByteCount
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		switch waiter.pool {
-		case writeBudgetPoolFunded:
-			self.fundedByteCount += size
-			self.fundedIssuedByteCount += size
-		default:
-			self.unfundedByteCount += size
+		if reservation.walletBacked {
+			self.wallet.pending[reservation.rank] -= reservation.fundedByteCount
+			self.wallet.settled += reservation.fundedByteCount
+		} else {
+			self.wallet.legacyPending[reservation.rank] -= reservation.fundedByteCount
+			self.wallet.legacyIssued += reservation.fundedByteCount
 		}
+		self.fundedByteCount += reservation.fundedByteCount
+		self.fundedIssuedByteCount += reservation.fundedByteCount
+		self.unfundedByteCount += unfundedByteCount
 		self.inFlightByteCount += size
 	}()
 	testHookBarrier("evs.budget.p2.issued", self.clusterId)
@@ -788,7 +805,7 @@ func (self *writeBudgetAccount) reportWithLock(now time.Time) *WriteBudgetReport
 	// an owner's declaration holds the work it has waiting, so the larger of the two is the backlog
 	for rank := range sidecar.WriteP2RankCount {
 		unfundedBacklog[rank] = max(unfundedBacklog[rank], declared[0][rank])
-		fundedBacklog[rank] = max(fundedBacklog[rank], declared[1][rank])
+		fundedBacklog[rank] = max(fundedBacklog[rank]+self.wallet.pending[rank]+self.wallet.legacyPending[rank], declared[1][rank])
 	}
 	p0ByteCounts := map[sidecar.WriteP0Kind]int64{}
 	for kind, byteCount := range self.p0KindByteCounts {
@@ -797,14 +814,18 @@ func (self *writeBudgetAccount) reportWithLock(now time.Time) *WriteBudgetReport
 		}
 	}
 	return &WriteBudgetReport{
-		ProcessId:                 self.client.processId,
-		StartMs:                   self.client.startTime.UnixMilli(),
-		TimeMs:                    now.UnixMilli(),
-		P0ByteCounts:              p0ByteCounts,
-		P1ByteCount:               self.p1ByteCount,
-		CreditByteCount:           self.creditByteCount,
-		UnfundedByteCount:         self.unfundedByteCount,
-		FundedByteCount:           self.fundedByteCount,
+		ProcessId:         self.client.processId,
+		StartMs:           self.client.startTime.UnixMilli(),
+		TimeMs:            now.UnixMilli(),
+		P0ByteCounts:      p0ByteCounts,
+		P1ByteCount:       self.p1ByteCount,
+		CreditByteCount:   self.creditByteCount,
+		UnfundedByteCount: self.unfundedByteCount,
+		FundedByteCount:   self.fundedByteCount,
+		Wallet: &WriteBudgetWalletReport{
+			Epoch: self.wallet.epoch, Legacy: self.wallet.legacy, LegacyPending: sumByteCounts(self.wallet.legacyPending[:]), LegacyIssued: self.wallet.legacyIssued,
+			Granted: self.wallet.granted, Settled: self.wallet.settled, Available: self.wallet.available(),
+		},
 		P1QueuedByteCount:         self.p1.queuedByteCount,
 		InFlightByteCount:         self.inFlightByteCount,
 		UnfundedDemandByteCounts:  unfundedDemand,
@@ -849,7 +870,7 @@ func (self *writeBudgetAccount) tick(ctx context.Context) {
 		if self.closed {
 			return nil
 		}
-		share, _ := self.fallback.takeShares(client.settings, client.processId, input, self.fundedIssuedByteCount)
+		share, fresh := self.fallback.takeShares(client.settings, client.processId, input, self.fundedIssuedByteCount)
 		self.fundedIssuedByteCount = 0
 		if input.allowance != nil {
 			self.allowance = input.allowance
@@ -859,7 +880,7 @@ func (self *writeBudgetAccount) tick(ctx context.Context) {
 		self.p1Left = share.P1ByteCount
 		self.uncoveredLeft = min(max(0, share.UncoveredByteCount), share.UnfundedByteCount)
 		self.unfundedLeft = share.UnfundedByteCount - self.uncoveredLeft
-		self.fundedLeft = share.FundedByteCount
+		self.fundedLeft = self.wallet.take(share, fresh)
 		self.p1.startIntervalWithLock(share.P1ByteCount)
 		self.dispatchP1WithLock()
 		self.dispatchP2WithLock()
@@ -915,6 +936,10 @@ func (self *writeBudgetAccount) close() {
 		return
 	}
 	self.closed = true
+	if self.wallet.enabled {
+		self.wallet.settled += self.wallet.available()
+		self.fundedLeft = 0
+	}
 	for _, waiter := range self.p1.waitersWithLock() {
 		waiter.state = writeBudgetAbandoned
 		self.p1.removeWithLock(waiter)

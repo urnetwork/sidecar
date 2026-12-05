@@ -1,7 +1,8 @@
 // compute_settle's and the rebuild's queries (DESIGN-COMPUTE §9.4, §9.7, §9.13, §14.5, D-BAL-13; BAL-M12-04): the
 // network's fence, a shard's settled rows, the charges inserted ON CONFLICT DO NOTHING RETURNING, the lots a charge
 // draws and the draws a refund returns, the account's booking, the day and lifetime rollups, each row's move to
-// applied and the booked rows' delete; and the account, the open and settled rows and the booked days a rebuild reads.
+// applied and acknowledgement after the projection drop; and the account, the open and settled rows and the booked
+// days a rebuild reads.
 // The controller's compute_book.go and compute_rebuild.go run them in their transactions, which is why each takes its
 // transaction after the Env: never a second connection, never a nested transaction (connect/CODESTYLE.md's locking).
 //
@@ -717,8 +718,28 @@ func ComputeOpDeleteAppliedInTx(env operator.Env, ctx context.Context, tx operat
 	return err
 }
 
-// Up to limit of shard's booked rows that a booking's drop has not yet deleted, by network and key: those an
-// interrupted run left, which the next run drops and deletes. Rows kept once booked are not among them.
+// Acknowledges the projection drop for applied rows kept for replay or retention.
+func ComputeOpMarkDroppedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, opKeys []operator.Id) error {
+	if len(opKeys) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE compute_op SET projection_dropped = true WHERE op_key = ANY($1::uuid[]) AND state = $2 AND projection_dropped IS NOT TRUE`,
+		computeIdTexts(opKeys), int16(ComputeOpStateApplied))
+	return err
+}
+
+// Rechecks a batch's drop candidates under the network fence. Another worker may have acknowledged them since the
+// batch committed or the recovery scan selected them.
+func ComputeOpUndroppedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, opKeys []operator.Id) ([]*ComputeOp, error) {
+	return computeOpQuery(ctx, tx, `
+		SELECT `+computeOpColumns+` FROM compute_op
+		WHERE network_id = $1 AND op_key = ANY($2::uuid[]) AND state = $3 AND projection_dropped IS NOT TRUE
+		ORDER BY op_key
+	`, networkId, computeIdTexts(opKeys), int16(ComputeOpStateApplied))
+}
+
+// Up to limit booked rows whose projection drop has not been acknowledged, by network and key. An interrupted run
+// leaves these for the next worker, including rows that will be kept after the drop.
 func ComputeOpListUndropped(env operator.Env, ctx context.Context, shard int16, limit int) ([]*ComputeOp, error) {
 	db, err := env.Db()
 	if err != nil {
@@ -729,17 +750,17 @@ func ComputeOpListUndropped(env operator.Env, ctx context.Context, shard int16, 
 		var err error
 		ops, err = computeOpQuery(ctx, conn, `
 			SELECT `+computeOpColumns+` FROM compute_op
-			WHERE shard = $1 AND state = $2 AND kind <> $3 AND kind <> $4 AND (outcome->>'amount_nano_usd')::bigint >= 0
+			WHERE shard = $1 AND state = $2 AND projection_dropped IS NOT TRUE
 			ORDER BY network_id, op_key
-			LIMIT $5
-		`, shard, int16(ComputeOpStateApplied), int16(ComputeChargeKindWebSearch), int16(ComputeChargeKindAdjustment), limit)
+			LIMIT $3
+		`, shard, int16(ComputeOpStateApplied), limit)
 		return err
 	})
 	return ops, err
 }
 
-// Up to limit void rows started before before, oldest first, but a search's, which its purge deletes: what
-// compute_op_recover drops from Redis again and deletes.
+// Up to limit void rows recoverable now, oldest first. Search holds can be cleared immediately. Other void rows
+// wait for the memo window before recovery clears their holds and removes the operation rows.
 func ComputeOpListVoid(env operator.Env, ctx context.Context, before time.Time, limit int) ([]*ComputeOp, error) {
 	db, err := env.Db()
 	if err != nil {
@@ -750,13 +771,43 @@ func ComputeOpListVoid(env operator.Env, ctx context.Context, before time.Time, 
 		var err error
 		ops, err = computeOpQuery(ctx, conn, `
 			SELECT `+computeOpColumns+` FROM compute_op
-			WHERE state = $1 AND kind <> $2 AND start_time < $3
+			WHERE state = $1 AND projection_dropped IS NOT TRUE AND (kind = $2 OR start_time < $3)
 			ORDER BY start_time, op_key
 			LIMIT $4
 		`, int16(ComputeOpStateVoid), int16(ComputeChargeKindWebSearch), before.UTC(), limit)
 		return err
 	})
 	return ops, err
+}
+
+// Locks the pending search release if it still stands. A concurrent worker may already have cleared the hold.
+func ComputeOpLockSearchVoidInTx(env operator.Env, ctx context.Context, tx operator.DbTx, op *ComputeOp) (bool, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT 1 FROM compute_op
+		WHERE op_key = $1 AND network_id = $2 AND start_time = $3 AND state = $4 AND kind = $5 AND projection_dropped IS NOT TRUE
+		FOR UPDATE
+	`, op.OpKey, op.NetworkId, op.StartTime, int16(ComputeOpStateVoid), int16(ComputeChargeKindWebSearch))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return true, nil
+	}
+	return false, rows.Err()
+}
+
+// Acknowledges the projection drop for a retained search release locked by the caller.
+func ComputeOpMarkSearchVoidDroppedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, opKey operator.Id) error {
+	result, err := tx.Exec(ctx, `UPDATE compute_op SET projection_dropped = true WHERE op_key = $1 AND state = $2 AND kind = $3 AND projection_dropped IS NOT TRUE`,
+		opKey, int16(ComputeOpStateVoid), int16(ComputeChargeKindWebSearch))
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected != 1 {
+		return fmt.Errorf("compute release: the locked search did not acknowledge its projection drop")
+	}
+	return nil
 }
 
 // Deletes opKeys' void rows.

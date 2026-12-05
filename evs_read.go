@@ -229,18 +229,34 @@ func (self *EvsClient) preDecrypt(ctx context.Context, repoId Id, refId Id, obje
 	if hook != nil {
 		return hook(ctx, repoId, refId, objectIds)
 	}
-	state, err := self.verifier.config()
+	needs, err := self.needsReceipt(repoId)
 	if err != nil {
 		return err
 	}
-	repo := state.Repo(repoId)
-	if repo == nil {
-		return fmt.Errorf("%w: a repo the state does not hold", ErrEvsNoConfig)
-	}
-	if aclRepoKindOwnerBound(repo.GetKind()) && !slices.Contains(state.RepoWriters(repoId), self.args.Identity().SidecarId) {
+	if needs {
 		return ErrEvsReceiptGate
 	}
 	return nil
+}
+
+// An owner-bound repo needs a receipt from a live sidecar that does not write it.
+func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
+	state, err := self.verifier.config()
+	if err != nil {
+		return false, err
+	}
+	repo := state.Repo(repoId)
+	if repo == nil {
+		return false, fmt.Errorf("%w: a repo the state does not hold", ErrEvsNoConfig)
+	}
+	if !aclRepoKindOwnerBound(repo.GetKind()) {
+		return false, nil
+	}
+	identity := self.args.Identity()
+	if identity == nil {
+		return false, fmt.Errorf("%w: %w", ErrEvsReceiptGate, ErrSidecarNoIdentity)
+	}
+	return !slices.Contains(state.RepoWriters(repoId), identity.SidecarId), nil
 }
 
 // A path as its raw names, refusing an empty component, and the empty path, which only a read names (the root).
@@ -836,6 +852,9 @@ func (self *EvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Wri
 // Internal mailbox readers use the original bytes of an i/ segment for row offsets,
 // append and re-checkpoint. All public reads check the segment before releasing it.
 func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
+	if _, err := self.listenersRepoState(); err != nil {
+		return nil, err
+	}
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err
@@ -860,6 +879,16 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 
 // One pass of ReadHead: the file at args.Version on a head read fresh or not.
 func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
+	initialView, err := self.listenersRepoState()
+	if err != nil {
+		return nil, err
+	}
+	listeners := initialView != nil
+	if listeners {
+		if err := self.checkListenersRepoRead(ctx, refId, args); err != nil {
+			return nil, err
+		}
+	}
 	ruled, err := self.prefixRuled()
 	if err != nil {
 		return nil, err
@@ -892,6 +921,30 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 		}
 	}
 	verified := result.replies[0]
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, err
+	}
+	if listeners || view != nil {
+		if view == nil {
+			return nil, ErrEvsNoConfig
+		}
+		if !listeners {
+			if err := self.checkListenersRepoRead(ctx, refId, args); err != nil {
+				return nil, err
+			}
+		}
+		if err := checkListenersRepoReadVersion(view, self.repoId, args.Path, verified, self.client.clock.Now()); err != nil {
+			var signerId *Id
+			if statement := listenersRepoReadStatement(verified); statement != nil {
+				if id, err := IdFromBytes(statement.Push.GetSignerSidecarId()); err == nil {
+					signerId = &id
+				}
+			}
+			self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, args.Path, signerId)
+			return nil, err
+		}
+	}
 	switch {
 	case verified.Base != nil:
 		return nil, ErrEvsOverlayBase

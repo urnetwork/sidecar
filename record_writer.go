@@ -226,6 +226,8 @@ type SidecarRecord struct {
 	accounting *RecordAccounting
 	log        *RecordLog
 	export     *RecordExport
+	// One run owns the ingest subscriptions until it releases them.
+	runLock sync.Mutex
 
 	stateLock sync.Mutex
 	// the mirrors and kept deposits (record_mirror.go, which no ios_extension leg links), made at the first Mirrors:
@@ -311,8 +313,7 @@ func (self *SidecarRecord) takeIngestDue() bool {
 
 // The logs this device ingests now: its vault where it writes there as a consented device, and the team record where
 // it writes its stream, as a log admin's device or a designated indexer (RECORD.md section 5.4's ingester row).
-func (self *SidecarRecord) ingestedLogs() []Id {
-	auth := self.writer.auth()
+func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 	logIds := []Id{}
 	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && !route.deposit {
 		logIds = append(logIds, route.logId)
@@ -340,7 +341,7 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 	for _, hook := range hooks {
 		hook(ctx)
 	}
-	logIds := self.ingestedLogs()
+	logIds := self.ingestedLogs(self.writer.auth())
 	if len(logIds) == 0 || !self.takeIngestDue() {
 		return
 	}
@@ -354,17 +355,41 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 // Carries journaled entries to evs, ingests this device's vault's deposits and mirrors queued events until ctx ends:
 // one client generation's loop. A second Run waits for the first to return.
 func (self *SidecarRecord) Run(ctx context.Context) {
+	self.runLock.Lock()
+	defer self.runLock.Unlock()
 	self.markIngestDue()
-	unsubscribes := []func(){}
-	for _, logId := range self.ingestedLogs() {
-		unsubscribes = append(unsubscribes, self.writer.boundStreams().Subscribe(logId, func(repoId Id) { self.markIngestDue() }))
-	}
-	defer func() {
-		for _, unsubscribe := range unsubscribes {
+	logIdUnsubscribes := map[Id]func(){}
+	var streamsVersion uint64
+	release := func() {
+		for _, unsubscribe := range logIdUnsubscribes {
 			unsubscribe()
 		}
-	}()
-	self.writer.run(ctx, self.tend)
+		clear(logIdUnsubscribes)
+	}
+	defer release()
+	self.writer.run(ctx, func(ctx context.Context) {
+		// Reconcile only the logs this device currently ingests. The
+		// verified configuration can add or withdraw one between passes.
+		streams, version, auth := self.writer.binding()
+		if version != streamsVersion {
+			release()
+			streamsVersion = version
+		}
+		logIds := self.ingestedLogs(resolveRecordAuth(auth))
+		for logId, unsubscribe := range logIdUnsubscribes {
+			if !slices.Contains(logIds, logId) {
+				unsubscribe()
+				delete(logIdUnsubscribes, logId)
+			}
+		}
+		for _, logId := range logIds {
+			if _, subscribed := logIdUnsubscribes[logId]; !subscribed {
+				logIdUnsubscribes[logId] = streams.Subscribe(logId, func(Id) { self.markIngestDue() })
+				self.markIngestDue()
+			}
+		}
+		self.tend(ctx)
+	})
 }
 
 // Pushes and deposits everything queued now, retrying nothing that fails, and answers the first failure: what sleep
@@ -535,7 +560,6 @@ type recordWriter struct {
 	log               Logger
 	wake              chan struct{}
 
-	runLock   sync.Mutex
 	pumpLock  sync.Mutex
 	drainLock sync.Mutex
 	// Serializes capture installation, fresh signatures and plan construction, so a plan never takes sequence n+1
@@ -545,11 +569,12 @@ type recordWriter struct {
 	capturePending bool
 	loadLock       sync.Mutex
 
-	stateLock sync.Mutex
-	streams   RecordStreams
-	authFunc  func() RecordAuthView
-	loaded    bool
-	logQueues map[Id]*recordLogQueue
+	stateLock      sync.Mutex
+	streams        RecordStreams
+	streamsVersion uint64
+	authFunc       func() RecordAuthView
+	loaded         bool
+	logQueues      map[Id]*recordLogQueue
 	// whether the spool may hold drafts: true until a drain finds none without a concurrent capture
 	spoolBacklog bool
 	// incremented after each durable spool append, so an overlapping drain cannot clear its wakeup
@@ -615,14 +640,15 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 
 // The authorization state now, failing closed to RecordAuthUnavailable.
 func (self *recordWriter) auth() RecordAuthView {
-	authFunc := func() func() RecordAuthView {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.authFunc
-	}()
-	if authFunc != nil {
-		if auth := authFunc(); auth != nil {
-			return auth
+	_, _, auth := self.binding()
+	return resolveRecordAuth(auth)
+}
+
+// Resolves a captured binding's authorization outside the writer lock.
+func resolveRecordAuth(auth func() RecordAuthView) RecordAuthView {
+	if auth != nil {
+		if view := auth(); view != nil {
+			return view
 		}
 	}
 	return RecordAuthUnavailable{}
@@ -630,9 +656,16 @@ func (self *recordWriter) auth() RecordAuthView {
 
 // The streams bound now.
 func (self *recordWriter) boundStreams() RecordStreams {
+	streams, _, _ := self.binding()
+	return streams
+}
+
+// Captures transport and authorization together so an ingester grant can only
+// open a subscription on the streams bound with it.
+func (self *recordWriter) binding() (RecordStreams, uint64, func() RecordAuthView) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.streams
+	return self.streams, self.streamsVersion, self.authFunc
 }
 
 // SidecarRecord.Bind's: a new binding lets every log adopt again, and wakes the loop.
@@ -646,6 +679,7 @@ func (self *recordWriter) bind(streams RecordStreams, auth func() RecordAuthView
 		defer self.stateLock.Unlock()
 		if streams != nil {
 			self.streams = streams
+			self.streamsVersion += 1
 		}
 		if auth != nil {
 			self.authFunc = auth

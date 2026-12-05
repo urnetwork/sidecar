@@ -64,7 +64,7 @@ type dnsMetrics struct {
 	signatureCapped sidecar.MetricsCounter
 	// Responses RRL held back, by class and action: dropped, or slipped out empty with TC.
 	rrlLimited sidecar.MetricsCounter
-	// Packets answered with nothing, by reason: one that does not parse, or a root not yet ready.
+	// Packets answered with nothing, by fixed reason.
 	dropped sidecar.MetricsCounter
 	// TCP connections closed at accept, by reason: a source at its cap, every connection taken, or a
 	// draining edge.
