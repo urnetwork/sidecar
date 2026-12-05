@@ -103,6 +103,8 @@ type SidecarSettings struct {
 	Harness *HarnessSettings
 	// §24's context history (session_settings.go).
 	Session *SessionSettings
+	// §29's programs (program_settings.go).
+	Program *ProgramSettings
 	// §6's inference: the catalog, the router, the local engine and the remote path (infer_settings.go).
 	Infer *InferSettings
 	// §5's attestation and the signed compute policy (attest_settings.go).
@@ -1342,6 +1344,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 
 		Harness:       DefaultHarnessSettings(),
 		Session:       DefaultSessionSettings(),
+		Program:       DefaultProgramSettings(),
 		Infer:         DefaultInferSettings(),
 		Attest:        DefaultAttestSettings(),
 		Disclosure:    DefaultComputeDisclosureSettings(),

@@ -140,6 +140,7 @@ var approvalComputeSectionFields = map[string]string{
 	"ServiceCallFields.body":          "the whole body the call sends",
 	"SupportFields.text":              "the whole message",
 	"CalendarEventAction.description": "the event's whole description",
+	"DeviceActionFields.body":         "the whole action body",
 }
 
 // The fields that hold nano-USD, by message and field name.
@@ -283,6 +284,13 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 			self.withhold("%s holds %d entries, more than this device shows whole", name, list.Len())
 			return
 		}
+		if key == "DeviceActionFields.lines" || key == "DeviceActionFields.taint_reasons" {
+			for i := 0; i < list.Len(); i += 1 {
+				lineName := fmt.Sprintf("%s[%d]", name, i)
+				self.field(lineName, self.text(lineName, list.Get(i).String()))
+			}
+			return
+		}
 		if !nested {
 			values := make([]string, 0, list.Len())
 			for i := 0; i < list.Len(); i += 1 {
@@ -300,9 +308,15 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 		self.message(name, value.Message())
 		return
 	}
-	if title, ok := approvalComputeSectionFields[key]; ok && field.Kind() == protoreflect.StringKind {
-		self.section(name, title, value.String())
-		return
+	if title, ok := approvalComputeSectionFields[key]; ok {
+		switch field.Kind() {
+		case protoreflect.StringKind:
+			self.section(name, title, value.String())
+			return
+		case protoreflect.BytesKind:
+			self.section(name, title, string(value.Bytes()))
+			return
+		}
 	}
 	self.field(name, self.scalar(name, key, field, value))
 }
@@ -502,6 +516,10 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			meaning += ", continuing item " + self.named("support.entry", "")
 		}
 		return meaning
+	case SidecarActionProgramShare:
+		return "Share a program"
+	case SidecarActionProgramSchedule:
+		return "Give a program schedule standing approval"
 	}
 	return ""
 }
