@@ -110,7 +110,7 @@ func (self *agentWorkRun) commitWorkWithLock(next *agentWorkRun, settings *Agent
 
 // Runs a native work call with its ordinary journaled tool result as the commit.
 // Other tools retain their existing result path, including parallel read calls.
-func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCall, settings *AgentWorkSettings, emitEnd func(*harnessCallResult)) (*HarnessPiMessage, error) {
+func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCall, settings *AgentWorkSettings, emitEnd func(*harnessCallResult), settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
 	work := &self.run.work
 	key := self.run.Id().String()
 	testHookBarrier("harness_work.write.before", key)
@@ -135,7 +135,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 			}
 			result.details = encoded
 		}
-		message, err := self.journalToolResult(ctx, result)
+		message, err := self.journalToolResult(ctx, result, settleMeter)
 		if err == nil && !result.isError {
 			changed = work.commitWorkWithLock(&staged.work, settings)
 			if changed {
