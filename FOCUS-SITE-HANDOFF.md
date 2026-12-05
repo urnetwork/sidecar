@@ -1,0 +1,49 @@
+# Handoff to the ur.io site developer: "Get more from your AI"
+
+*2026-12-05. For the developer who builds ur.io's pages. The decisions are in DESIGN-UI.md, UI-33 and UI-37 to UI-43. The outbound campaigns have their own note: [FOCUS-OUTBOUND-HANDOFF.md](FOCUS-OUTBOUND-HANDOFF.md).*
+
+## What was decided
+
+sidecar's focus is getting more from your AI: making AI cheaper and easier to get value from. The headline is **"Get more from your AI"**. The owner corrected an earlier "API": "`Get more from your AI` not `Get more from your API` AI not API" (UI-37). Phrases about API spending, like "value from API tokens", keep "API".
+
+The owner also asked for minimal messages and pages (UI-43): a headline, the few points that matter, and one action.
+
+## The CLI page (ur.io/cli)
+
+Not built yet. The spec is DESIGN-UI.md's **CLI page**, and the mock is `w-cli` in [design/mocks/ui-site.html](design/mocks/ui-site.html).
+
+1. **The headline:** "Get more from your AI".
+2. **Six points:**
+   - "10x value from API tokens by pairing smaller models with a larger mentor"
+   - "5x fewer deviations: a goal-focused harness keeps models focused on delivering value"
+   - "Zero lock-in: mix and match any model and coordinate across machines, including private inference in verified hardware"
+   - "Zero extra charge for privacy: end-to-end encryption tools built in: file storage, email, private models"
+   - "Instant results: continuously deploy and support users"
+   - "Full audit trail: every action is logged in your encrypted storage for review and compliance"
+3. **Works with:**
+   - Models: OpenAI, Grok, Claude\* and Antigravity\*, with the footnote "\* API plans only".
+   - Enclaves: AWS and GCP.
+   - Private decentralized infrastructure: Cathedral, "confidential enclaves", and engy, "decentralized inference".
+4. **The install box**, then the technical features as boxes linking to their docs, as README.md's Services boxes do.
+
+## The landing page and /install
+
+On mmm's branch `site/minimal-hero-1204` (3dae19b1d), pushed and **not merged**. The owner reviews it before it goes live.
+
+- **Home:** the hero keeps its badge, "The Privacy Network" and "Get connected". The subtitle, the audit badge and the platform icons are gone.
+- **/install:** the audit badge moves here, under the hero's subtitle, still linking to the scoped /audit page. It reuses the existing `home.auditBadge` string, so no new translations are needed.
+
+## Rules
+
+- **Figures:** no number goes on a page until the harness bench has measured it (Q-UI-109). Until then, the 10x and 5x points read without their numbers; after that, they're rounded and footnoted. SITE-7 checks this.
+- **TEE:** say "private inference in verified hardware", never "complete privacy".
+- **Audits:** never say sidecar is "audited" (Q-OB-29). "Audit trail" is the feature, not a claim.
+- **engy:** its first-version models have no TEE, so every name in "Works with" says what it is.
+- **Comparisons:** "Works with" lists names; it never compares us with anyone.
+
+## Related
+
+- README.md and design/pitch6 already lead with the focus.
+- The console's welcome says "Get more from your AI" (DESIGN-COMPUTE.md §7.11).
+- A new design for the "The privacy network" headline, ripples on black water, is being mocked up. It isn't part of this handoff.
+- Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.
