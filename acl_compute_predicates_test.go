@@ -180,20 +180,18 @@ func TestAutoCapableRequiresEnclaveRowShape(t *testing.T) {
 		}},
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			fixture := newAclTestFixture()
-			member := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
-			device := fixture.invitedDevice(member)
-			enclave := testPredicateEnclave(fixture, member, device)
-			if c.edit != nil {
-				c.edit(fixture.admission(enclave).Row)
-			}
-			// Change only the raw row in each refusal case. A view's indexed sidecar and member cannot replace it.
-			acl := testPredicateState(t, fixture, AuthFeatureEnclaves)
-			if got := acl.AutoCapable(enclave, member, nowMs); got != c.want {
-				t.Errorf("enclave auto capability %t, want %t", got, c.want)
-			}
-		})
+		fixture := newAclTestFixture()
+		member := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		device := fixture.invitedDevice(member)
+		enclave := testPredicateEnclave(fixture, member, device)
+		if c.edit != nil {
+			c.edit(fixture.admission(enclave).Row)
+		}
+		// Change only the raw row in each refusal case. A view's indexed sidecar and member cannot replace it.
+		acl := testPredicateState(t, fixture, AuthFeatureEnclaves)
+		if got := acl.AutoCapable(enclave, member, nowMs); got != c.want {
+			t.Errorf("%s: enclave auto capability %t, want %t", c.name, got, c.want)
+		}
 	}
 }
 
