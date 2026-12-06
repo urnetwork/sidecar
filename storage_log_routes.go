@@ -425,13 +425,24 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 				return
 			}
 		}
-		projection, err := self.ReadConfigProjection(ctx, caller, after)
+		plan, err := self.sequencer.planRead(ctx, self.networkId, after, true, func(state *ConfigState) error {
+			_, err := self.admitted(state, caller)
+			return err
+		})
 		if err != nil {
 			configLogWriteError(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = writeConfigLogProjection(w, projection)
+		counted := &configLogCountingWriter{w: w}
+		if err := self.sequencer.writePlannedProjection(ctx, counted, plan); err != nil {
+			if counted.count == 0 {
+				configLogWriteError(w, configSequencerUnavailable(nil, err))
+				return
+			}
+			// a partial body must not read as a whole projection
+			panic(http.ErrAbortHandler)
+		}
 		return
 	case req.Method == http.MethodPost && req.URL.Path == "/network/config/delta":
 		var args sidecarConfigDeltaWire
@@ -559,18 +570,45 @@ func (self *ConfigSequencerLimitError) HttpErrorResultBody() any {
 	}{"The network's log is at its append limit.", "rate_limited", self.RetryAfterMs}
 }
 
+// Writes one body: the raw bytes, which the page writer base64-encodes as
+// they pass, so neither form is held whole.
+type configLogBodyWriter func(io.Writer) error
+
+func configLogBytesBody(body []byte) configLogBodyWriter {
+	return func(w io.Writer) error {
+		_, err := w.Write(body)
+		return err
+	}
+}
+
 // Writes base64 directly to the socket without a second, encoded page.
 func writeConfigLogProjection(w io.Writer, projection *ConfigProjection) error {
+	bodies := func(values [][]byte) []configLogBodyWriter {
+		writers := make([]configLogBodyWriter, len(values))
+		for i, value := range values {
+			writers[i] = configLogBytesBody(value)
+		}
+		return writers
+	}
+	var genesis configLogBodyWriter
+	if len(projection.SignedGenesis) != 0 {
+		genesis = configLogBytesBody(projection.SignedGenesis)
+	}
+	return writeConfigLogPage(w, genesis, bodies(projection.Entries), bodies(projection.Rows), projection.Tip, projection.More)
+}
+
+// The projection body, its fields in the order api writes them.
+func writeConfigLogPage(w io.Writer, genesis configLogBodyWriter, entries []configLogBodyWriter, rows []configLogBodyWriter, tip *bridge.AuthPin, more bool) error {
 	write := func(s string) error {
 		_, err := io.WriteString(w, s)
 		return err
 	}
-	writeBody := func(body []byte) error {
+	writeBody := func(body configLogBodyWriter) error {
 		if err := write("\""); err != nil {
 			return err
 		}
 		encoder := base64.NewEncoder(base64.StdEncoding, w)
-		if _, err := encoder.Write(body); err != nil {
+		if err := body(encoder); err != nil {
 			return err
 		}
 		if err := encoder.Close(); err != nil {
@@ -578,7 +616,7 @@ func writeConfigLogProjection(w io.Writer, projection *ConfigProjection) error {
 		}
 		return write("\"")
 	}
-	writeList := func(field string, values [][]byte) error {
+	writeList := func(field string, values []configLogBodyWriter) error {
 		if err := write("\"" + field + "\":["); err != nil {
 			return err
 		}
@@ -597,33 +635,68 @@ func writeConfigLogProjection(w io.Writer, projection *ConfigProjection) error {
 	if err := write("{"); err != nil {
 		return err
 	}
-	if len(projection.SignedGenesis) != 0 {
+	if genesis != nil {
 		if err := write("\"genesis\":"); err != nil {
 			return err
 		}
-		if err := writeBody(projection.SignedGenesis); err != nil {
+		if err := writeBody(genesis); err != nil {
 			return err
 		}
 		if err := write(","); err != nil {
 			return err
 		}
 	}
-	if err := writeList("entries", projection.Entries); err != nil {
+	if err := writeList("entries", entries); err != nil {
 		return err
 	}
-	if err := writeList("rows", projection.Rows); err != nil {
+	if err := writeList("rows", rows); err != nil {
 		return err
 	}
-	if projection.Tip != nil {
+	if tip != nil {
 		if err := write("\"tip\":"); err != nil {
 			return err
 		}
-		if err := json.NewEncoder(w).Encode(configLogPinReply(projection.Tip)); err != nil {
+		if err := json.NewEncoder(w).Encode(configLogPinReply(tip)); err != nil {
 			return err
 		}
 		if err := write(","); err != nil {
 			return err
 		}
 	}
-	return write(fmt.Sprintf("\"more\":%t}\n", projection.More))
+	return write(fmt.Sprintf("\"more\":%t}\n", more))
+}
+
+// Streams a planned page from Blobs, one object and one copy buffer at a
+// time (§11.15's working set): the route's read, which holds no page whole.
+func (self *ConfigSequencer) writePlannedProjection(ctx context.Context, w io.Writer, plan *configSequencerReadPlan) error {
+	body := func(object configSequencerPlannedObject) configLogBodyWriter {
+		return func(w io.Writer) error {
+			return self.copyPlanned(ctx, w, object)
+		}
+	}
+	bodies := func(objects []configSequencerPlannedObject) []configLogBodyWriter {
+		writers := make([]configLogBodyWriter, len(objects))
+		for i, object := range objects {
+			writers[i] = body(object)
+		}
+		return writers
+	}
+	var genesis configLogBodyWriter
+	if plan.genesis != nil {
+		genesis = body(*plan.genesis)
+	}
+	return writeConfigLogPage(w, genesis, bodies(plan.entries), bodies(plan.rows), plan.tip, plan.more)
+}
+
+// Counts what a streamed answer has sent, since an error after its first
+// byte can only end the connection.
+type configLogCountingWriter struct {
+	w     io.Writer
+	count int64
+}
+
+func (self *configLogCountingWriter) Write(p []byte) (int, error) {
+	n, err := self.w.Write(p)
+	self.count += int64(n)
+	return n, err
 }

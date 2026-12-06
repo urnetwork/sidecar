@@ -988,6 +988,8 @@ func caseConfigLogConcurrentAppenders(env *configLogSuiteEnv) error {
 // as the suite's cases make them, on a network id of its own.
 type ConfigLogSuiteWorld struct {
 	env *configLogSuiteEnv
+	// the config head version the last base named, which a fold advances
+	configVersion uint64
 }
 
 // A fresh network over cluster, whose appends the test sends to a sequencer of its own.
@@ -1086,6 +1088,28 @@ func (self *ConfigLogSuiteWorld) SignedGenesis() []byte {
 // Base 1 with the genesis, through sequencer.
 func (self *ConfigLogSuiteWorld) Start(sequencer ConfigLogSequencer) error {
 	return self.env.start(sequencer)
+}
+
+// A compactor's fold: a base at the tip folding every entry before it, over rows (the owner's base-1 rows when nil),
+// naming the config head's next version with its push. What bounds the entries a verifier retains (§7.9's retain
+// row); the keyless sequencer takes the rows on their signer's word, as clients check the fold.
+func (self *ConfigLogSuiteWorld) PostFold(sequencer ConfigLogSequencer, rows []byte) (*bridge.AuthPin, error) {
+	if self.configVersion == 0 {
+		self.configVersion = 1
+	}
+	if rows == nil {
+		rows = self.env.baseOneRows(self.env.owner, self.env.signedGenesis)
+	}
+	tip := self.env.tip
+	version := self.configVersion + 1
+	signedHeader := self.env.base(self.env.owner, tip, rows, tip.GetVersion(), version)
+	pin, err := sequencer.AppendBase(self.env.ctx, self.env.networkId, signedHeader, rows, nil, self.env.configRepo.pushes(self.configVersion, version))
+	if err != nil {
+		return nil, err
+	}
+	self.configVersion = version
+	self.SetTip(pin)
+	return pin, nil
 }
 
 // The owner's MemberAdmit of a fresh member at the tip, through sequencer.
