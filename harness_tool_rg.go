@@ -745,38 +745,43 @@ func (self *harnessRgMultilineBinary) afterContext(upto int, limited, quotaPendi
 	return true
 }
 
-// Supplies before-context in physical line order, stopping before any binary line is printed.
-func (self *harnessRgMultilineBinary) beforeContext(group rgPatternLine) bool {
+// Supplies before-context in physical line order, returning the start of its owed span.
+func (self *harnessRgMultilineBinary) beforeContext(group rgPatternLine) (int, bool) {
 	printer := &self.printer
 	start, number := group.text.Start, group.number
 	lower := printer.lastLine.text.End
 	for left := printer.args.BeforeContextLineCount; left > 0 && lower < start; left-- {
 		if printer.ctx.Err() != nil {
-			return false
+			return start, false
 		}
 		start = lower + bytes.LastIndexByte(printer.text[lower:start-1], '\n') + 1
 		number--
 	}
+	beforeStart := start
 	for start < group.text.Start {
 		if printer.ctx.Err() != nil {
-			return false
+			return beforeStart, false
 		}
 		line := rgPatternLineAt(printer.text[:group.text.Start], start, number)
 		if !self.breakBefore(start) || self.detect(line.text) || !printer.contextLine(line, false) {
-			return false
+			return beforeStart, false
 		}
 		printer.lastLine = line
 		start, number = line.text.End, number+1
 	}
-	return true
+	return beforeStart, true
 }
 
 // Checks the full selected span for binary data before admitting individual output records.
 func (self *harnessRgMultilineBinary) selected(group rgPatternLine, limited bool) bool {
-	if !self.afterContext(group.text.Start, limited, false) || !self.beforeContext(group) {
-		// A capped context record can stop before a known clean selection is rendered.
-		if self.printer.counts.Stopped && self.binaryAt < 0 &&
-			bytes.IndexByte(self.printer.text[group.text.Start:group.text.End], 0) < 0 {
+	if !self.afterContext(group.text.Start, limited, false) {
+		return false
+	}
+	beforeStart, complete := self.beforeContext(group)
+	if !complete {
+		// A stopped visitor can still count a selection with clean required context and text.
+		if !self.matched && self.printer.counts.Stopped && self.binaryAt < 0 &&
+			bytes.IndexByte(self.printer.text[beforeStart:group.text.End], 0) < 0 {
 			self.matched = true
 		}
 		return false
@@ -854,12 +859,20 @@ func harnessRgPrintMultilineBinary(
 			return keepGoing
 		}
 		rawMatches++
-		if group.number != 0 && next.text.Start <= group.text.End {
-			group.text.End = max(group.text.End, next.text.End)
-			return true
-		}
-		if !settleGroup(compiled.hasMaxCount && rawMatches >= compiled.maxCount) {
-			return false
+		if group.number != 0 {
+			if next.text.Start <= group.text.End {
+				group.text.End = max(group.text.End, next.text.End)
+				return true
+			}
+			limited := compiled.hasMaxCount && rawMatches >= compiled.maxCount
+			if !settleGroup(limited) {
+				return false
+			}
+			// The new hit proves the gap, including lines passed while earlier context was deferred.
+			keepGoing = binary.afterContext(next.text.Start, limited, compiled.hasMaxCount && !limited)
+			if !keepGoing {
+				return false
+			}
 		}
 		group = next
 		return true

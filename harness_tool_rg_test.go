@@ -935,13 +935,15 @@ func TestHarnessRgWorkspaceTrueMultilineBinaryStopsBeforeTail(t *testing.T) {
 
 // A later raw hit can reclassify the preceding group's owed context under the -m quota.
 // Receipts 8a0bd7eac458c8765bf57426d7310728c71d954d16dcd1821bcf9a4060db0de8
-// and 5883caede2c88ac5bb9b1d027cd8f34ac3eeccc78e7ac7f1c5ea6f186cd6094f.
+// 5883caede2c88ac5bb9b1d027cd8f34ac3eeccc78e7ac7f1c5ea6f186cd6094f,
+// and 6420e855267707766fa43e1bbc4619bcd27caab8d9f3346e9ec0733b43d4877c.
 func TestHarnessRgWorkspaceTrueMultilineBinaryContextQuota(t *testing.T) {
 	const prefix = "hit\ncontext\nspacer\nhit\n"
 	tail := strings.Repeat("x", 70000) + "\x00\n"
 	workspace := rgWalkWorkspaceFixture(t, map[string]string{
 		"two":   prefix + tail,
 		"three": prefix + "spacer\nhit\n" + tail,
+		"four":  "hit\ncontext\ngap\nhit\ncontext\ngap\nhit\ngap\nhit\n" + tail,
 	})
 	agent := harnessRgTestAgent(t, workspace, nil)
 	for _, cell := range []struct {
@@ -957,6 +959,10 @@ func TestHarnessRgWorkspaceTrueMultilineBinaryContextQuota(t *testing.T) {
 			`binary file matches (found "\0" byte around offset 70034)` + "\n"},
 		{"-Unm4", "three", "1:hit\n2-context\n--\n4:hit\n5-spacer\n6:hit\n" +
 			`binary file matches (found "\0" byte around offset 70034)` + "\n"},
+		{"-Unm4", "four", "1:hit\n2-context\n--\n4:hit\n5:context\n--\n7:hit\n8-gap\n9:hit\n" +
+			`binary file matches (found "\0" byte around offset 70044)` + "\n"},
+		{"-Unm5", "four", "1:hit\n2-context\n--\n4:hit\n5-context\n--\n7:hit\n8-gap\n9:hit\n" +
+			`binary file matches (found "\0" byte around offset 70044)` + "\n"},
 	} {
 		result := harnessRgTestCall(t, agent, cell.flag, "-A1", "hit|\\Acontext|\nq", cell.path)
 		if result.text != cell.text {
@@ -966,37 +972,50 @@ func TestHarnessRgWorkspaceTrueMultilineBinaryContextQuota(t *testing.T) {
 	}
 }
 
-// Preserves the known match status when before-context fills the output cap.
-// The selected NUL control has no admitted match. Receipt
-// c64ee5fcb686a00b218629f2b3353dcf53494b93ee83088a501d7dbb648eca38.
+// A capped before-context record keeps the match status only for an eligible selection.
+// Receipts c64ee5fcb686a00b218629f2b3353dcf53494b93ee83088a501d7dbb648eca38
+// and bd9b193868c229d497aa3e21c94d27064b09ac0b53cc7f8126164b1f7c5fa792.
 func TestHarnessRgWorkspaceTrueMultilineContextCapStatus(t *testing.T) {
 	const prefix = "ctx\nhit\nmore\n"
 	tail := strings.Repeat("x", 70000)
+	lines := strings.Repeat("x\n", 35000)
 	workspace := rgWalkWorkspaceFixture(t, map[string]string{
 		"clean":         prefix + tail + "\n",
 		"unobserved":    prefix + tail + "\x00\n",
-		"selected/data": strings.Repeat("x\n", 35000) + "ctx\nhit\x00more\n",
+		"selected/data": lines + "ctx\nhit\x00more\n",
+		"d/data":        lines + "ctxA\nctx\x00B\nhit\n",
+		"outside/data":  lines + "other\x00\nctxA\nctx B\nhit\n",
 	})
 	for _, cell := range []struct {
-		path string
-		text string
-		exit int
+		flag             string
+		path             string
+		text             string
+		extraResultBytes int
+		exit             int
 	}{
-		{"clean", "1-ctx\n", 0},
-		{"unobserved", "1-ctx\n", 0},
-		{"selected", "selected/data-35001-ctx\n", 1},
+		{"-UnB1", "clean", "1-ctx\n", 0, 0},
+		{"-UnB1", "unobserved", "1-ctx\n", 0, 0},
+		{"-UnB1", "selected", "selected/data-35001-ctx\n", 0, 1},
+		{"-UnB2", "d", "d/data-35001-ctxA\n", 0, 1},
+		{"-UnB2", "d", "d/data-35001-ctxA\n", 1, 1},
+		{"-UnB2", "outside", "outside/data-35002-ctxA\n", 0, 0},
 	} {
 		settings := DefaultHarnessSettings()
-		settings.OutputByteCount = harnessRgResultFooterBytes + len(cell.text)
+		settings.OutputByteCount = harnessRgResultFooterBytes + len(cell.text) + cell.extraResultBytes
 		agent := harnessRgTestAgent(t, workspace, settings)
-		result := harnessRgTestCall(t, agent, "-UnB1", "hit|\nq", cell.path)
-		want := cell.text + harnessRgStopPrefix + harnessRgOutputLimit + harnessRgStopSuffix
+		result := harnessRgTestCall(t, agent, cell.flag, "hit|\nq", cell.path)
+		want, stop := cell.text, ""
+		if cell.extraResultBytes == 0 {
+			stop = harnessRgOutputLimit
+			want += harnessRgStopPrefix + stop + harnessRgStopSuffix
+		}
 		if cell.exit == 1 {
 			want += harnessRgNoMatch
 		}
 		if result.text != want {
-			t.Errorf("rg capped before-context on %s produced %q, want %q", cell.path, result.text, want)
+			t.Errorf("rg capped before-context on %s with %d extra bytes produced %q, want %q",
+				cell.path, cell.extraResultBytes, result.text, want)
 		}
-		harnessRgTestStatus(t, result, cell.exit, harnessRgOutputLimit)
+		harnessRgTestStatus(t, result, cell.exit, stop)
 	}
 }
