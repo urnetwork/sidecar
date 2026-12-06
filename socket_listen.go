@@ -41,6 +41,13 @@
 // that no longer stands (AU4), and the sockets service would refuse the registration. The copy is in memory alone, so
 // a request filed before a restart is filed again after it.
 //
+// evs/store is a Community store holder's (§9.9, D-SOCK-17; owner decision 816), reached only from storage_listen.go
+// through listenStore: its registration carries the store's mark in app_mode and its Genesis digest in store_genesis,
+// both under the claim the registrar signs, protocol evs-store version 1 and max_streams Storage.ListenStreamCount. It
+// asks no grant on any tier, so it calls no Authorize, holds no Service, and needs no K_sock ring, its name going in the
+// clear. Its target opts into restricted Hellos (D-PROTO-25), and its admission's step 6 is the storage service's
+// classifier (socket_admission.go). Listen and every other entry refuse the name.
+//
 // smtp/ is a receiver's (§15.5; SOCK-M7-01): smtp/25/mx, or a Team scope's smtp/25/mx.<scope>, protocol smtp-starttls,
 // 16 streams unless the settings say otherwise. A receiver listens not serving, so its lease takes no ticket until §15
 // has published its mail host key and calls SetServing(true): the closed direction until it can terminate TLS.
@@ -256,9 +263,10 @@ func (self *SocketListener) attach(generation *socketGeneration) {
 	if generation == nil || generation.subprotocol == nil {
 		return
 	}
+	// evs/store alone takes opens from a restricted session (D-PROTO-25): its admission asks the store
 	remove, err := generation.subprotocol.Listen(self.target, func(ctx context.Context, incoming *StreamIncoming) error {
 		return self.accept(ctx, generation, incoming)
-	})
+	}, StreamListenOptions{AcceptsRestricted: self.namespace == SocketNamespaceStore})
 	if err != nil {
 		return
 	}
@@ -1104,18 +1112,38 @@ func socketListenArgs(format *SocketFormatSettings, sockets *SidecarSocketSettin
 // A Listen on this component; allowShare lets share/ through for `ur share add` (SOCK-M5-15). §13.9's system publish
 // is refused here: only listenSystemPublish takes it.
 func (self *SocketComponent) listen(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool) (*SocketListener, error) {
-	return self.listenAs(ctx, address, settings, allowShare, false)
+	return self.listenAs(ctx, address, settings, allowShare, false, nil)
+}
+
+// What listenStore registers evs/store with: the store's mark and Genesis digest, which its claim covers, its
+// max_streams, and the storage service's word on each caller.
+type socketStoreListen struct {
+	// SocketStoreAppModeNetwork or SocketStoreAppModeIsland.
+	mark string
+	// The SHA-256 of the store's Signed Genesis.
+	storeGenesis []byte
+	// Storage.ListenStreamCount.
+	maxStreams int
+	classifier StorageCallerClassifier
+}
+
+// The store socket's listen (storage_listen.go's alone): see the file header's evs/store paragraph.
+func (self *SocketComponent) listenStore(ctx context.Context, store *socketStoreListen) (*SocketListener, error) {
+	if store == nil || store.classifier == nil {
+		return nil, fmt.Errorf("%w: a store listen needs its classifier", errSocketRegistrationInvalid)
+	}
+	return self.listenAs(ctx, &SocketAddress{Name: SocketStoreName}, nil, false, false, store)
 }
 
 // §13.9's system publish on this component (SOCK-M8-01): tls/443/mta-sts in this network, on this sidecar's own
 // approved smtp/25/mx listen grant (socket_admission.go).
 func (self *SocketComponent) listenSystemPublish(ctx context.Context, settings *SocketListenSettings) (*SocketListener, error) {
-	return self.listenAs(ctx, &SocketAddress{Name: SocketSystemPublishName}, settings, false, true)
+	return self.listenAs(ctx, &SocketAddress{Name: SocketSystemPublishName}, settings, false, true, nil)
 }
 
-// listen's body: allowShare lets share/ through, and systemPublish is the system publish's own entry, the one way to
-// its name, which takes no other.
-func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool, systemPublish bool) (*SocketListener, error) {
+// listen's body: allowShare lets share/ through, systemPublish is the system publish's own entry, the one way to its
+// name, which takes no other, and store is listenStore's, the one way to evs/store.
+func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool, systemPublish bool, store *socketStoreListen) (*SocketListener, error) {
 	if settings == nil {
 		settings = &SocketListenSettings{}
 	}
@@ -1129,8 +1157,16 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		if !allowShare {
 			return nil, &SocketCodeError{Err: ErrSocketDenied}
 		}
+	case SocketNamespaceStore:
+		// evs/store is the storage listener's alone (storage_listen.go)
+		if store == nil {
+			return nil, &SocketCodeError{Err: ErrSocketDenied}
+		}
 	default:
 		// ur/ is the platform's (SOCK-M9-01), and a reserved name has no owner
+		return nil, &SocketCodeError{Err: ErrSocketDenied}
+	}
+	if store != nil && namespace != SocketNamespaceStore {
 		return nil, &SocketCodeError{Err: ErrSocketDenied}
 	}
 	if (name == SocketSystemPublishName) != systemPublish {
@@ -1154,9 +1190,26 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 			return nil, &SocketCodeError{Err: ErrSocketDenied}
 		}
 	}
-	args, err := socketListenArgs(self.format, self.settings, name, namespace, settings)
-	if err != nil {
-		return nil, err
+	var args *socketRegistrationArgs
+	if store != nil {
+		// no grant on any tier, so no Authorize below; the name goes in the clear, so no ring
+		if store.maxStreams < 1 {
+			return nil, fmt.Errorf("%w: max_streams is at least 1", errSocketRegistrationInvalid)
+		}
+		args = &socketRegistrationArgs{
+			Name:         name,
+			Protocol:     SocketStoreProtocol,
+			Version:      SocketStoreProtocolVersion,
+			AppMode:      store.mark,
+			StoreGenesis: slices.Clone(store.storeGenesis),
+			Weight:       self.format.DefaultWeight,
+			MaxStreams:   store.maxStreams,
+		}
+	} else {
+		args, err = socketListenArgs(self.format, self.settings, name, namespace, settings)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// an outward name goes through §5.4's gate first (I-8), except §13.9's system publish, whose receiver's approved
 	// smtp/25/mx listen grant stands in for its tls/ grants and their approval (socket_admission.go)
@@ -1206,6 +1259,9 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		streamsChanged:  make(chan struct{}),
 	}
 	listener.admission = newSocketAdmission(self.settings, self.clock, self.networkId, listener.listenId, namespace, name, listener.nameTokens, args.MaxStreams)
+	if store != nil {
+		listener.admission.classifier = store.classifier
+	}
 	args.ListenId = listener.listenId
 	args.Ended = listener.ended
 	args.DrainHinted = listener.drainHinted

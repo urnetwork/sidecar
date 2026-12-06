@@ -96,8 +96,11 @@ type socketRegistrationArgs struct {
 	Protocol string
 	Version  int
 	Alpns    []string
-	// tls/: "http" or "raw". Any other name: "".
+	// tls/: "http" or "raw". evs/store: its mark, SocketStoreAppModeNetwork or SocketStoreAppModeIsland. Any other
+	// name: "".
 	AppMode string
+	// evs/store alone: the SHA-256 of its store's Signed Genesis, which the claim covers (§9.9). Other names: nil.
+	StoreGenesis []byte
 	// 1 to 1000.
 	Weight int
 	// At least 1.
@@ -119,18 +122,20 @@ type socketRegistrationArgs struct {
 // One Listen as the registrar holds it: what it registers, fixed at add, and its state, which the registrar's lock
 // guards.
 type socketRegistrarEntry struct {
-	listenId   Id
-	name       string
-	namespace  SocketNamespace
-	protocol   string
-	version    int
-	alpns      []string
-	appMode    string
-	weight     int
-	maxStreams int
-	exclusive  bool
-	affinity   bool
-	owner      *socketRegistration
+	listenId  Id
+	name      string
+	namespace SocketNamespace
+	protocol  string
+	version   int
+	alpns     []string
+	appMode   string
+	// evs/store: its store's Genesis digest, under the claim
+	storeGenesis []byte
+	weight       int
+	maxStreams   int
+	exclusive    bool
+	affinity     bool
+	owner        *socketRegistration
 	// tls/: DESIGN-DETAILS 17.2.10's two lists, which UpdateTls changes with alpns
 	certifiedNames []string
 	acmeNames      []*SocketAcmeName
@@ -185,8 +190,15 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		return nil, fmt.Errorf("%w: %w", errSocketRegistrationInvalid, err)
 	}
 	appModeValid := args.AppMode == ""
-	if namespace == SocketNamespaceTls {
+	storeValid := len(args.StoreGenesis) == 0
+	switch namespace {
+	case SocketNamespaceTls:
 		appModeValid = args.AppMode == "http" || args.AppMode == "raw"
+	case SocketNamespaceStore:
+		// a mark, the store's Genesis digest and evs-store's protocol and version, all under the claim (§9.9)
+		appModeValid = args.AppMode == SocketStoreAppModeNetwork || args.AppMode == SocketStoreAppModeIsland
+		storeValid = len(args.StoreGenesis) == socketStoreGenesisByteCount && args.Protocol == SocketStoreProtocol &&
+			args.Version == SocketStoreProtocolVersion
 	}
 	switch {
 	case namespace == SocketNamespaceReserved:
@@ -201,20 +213,23 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		return nil, fmt.Errorf("%w: max_streams below 1", errSocketRegistrationInvalid)
 	case !appModeValid:
 		return nil, fmt.Errorf("%w: an app_mode the namespace does not take", errSocketRegistrationInvalid)
+	case !storeValid:
+		return nil, fmt.Errorf("%w: a store_genesis, protocol or version evs/store does not take", errSocketRegistrationInvalid)
 	}
 	return &socketRegistrarEntry{
-		listenId:   args.ListenId,
-		name:       name,
-		namespace:  namespace,
-		protocol:   args.Protocol,
-		version:    args.Version,
-		alpns:      slices.Clone(args.Alpns),
-		appMode:    args.AppMode,
-		weight:     args.Weight,
-		maxStreams: args.MaxStreams,
-		exclusive:  args.Exclusive,
-		affinity:   args.Affinity,
-		serving:    !args.NotServing,
+		listenId:     args.ListenId,
+		name:         name,
+		namespace:    namespace,
+		protocol:     args.Protocol,
+		version:      args.Version,
+		alpns:        slices.Clone(args.Alpns),
+		appMode:      args.AppMode,
+		storeGenesis: slices.Clone(args.StoreGenesis),
+		weight:       args.Weight,
+		maxStreams:   args.MaxStreams,
+		exclusive:    args.Exclusive,
+		affinity:     args.Affinity,
+		serving:      !args.NotServing,
 	}, nil
 }
 
@@ -257,21 +272,22 @@ func (self *socketRegistrarEntry) dualUntilMs(nowMs int64) (int64, bool) {
 func (self *socketRegistrarEntry) registration(row *socketRegistrarRow) *SocketRegistration {
 	listenId := connect.Id(self.listenId)
 	registration := &SocketRegistration{
-		NameToken:  row.tokenPath,
-		SealedName: row.sealedName,
-		ListenId:   &listenId,
-		Protocol:   self.protocol,
-		Version:    self.version,
-		Alpn:       slices.Clone(self.alpns),
-		AppMode:    self.appMode,
-		Weight:     self.weight,
-		MaxStreams: self.maxStreams,
-		Exclusive:  self.exclusive,
-		Affinity:   self.affinity,
-		Serving:    self.serving,
-		Draining:   self.draining,
-		Inflight:   self.inflight,
-		Claim:      row.claim,
+		NameToken:    row.tokenPath,
+		SealedName:   row.sealedName,
+		ListenId:     &listenId,
+		Protocol:     self.protocol,
+		Version:      self.version,
+		Alpn:         slices.Clone(self.alpns),
+		AppMode:      self.appMode,
+		StoreGenesis: slices.Clone(self.storeGenesis),
+		Weight:       self.weight,
+		MaxStreams:   self.maxStreams,
+		Exclusive:    self.exclusive,
+		Affinity:     self.affinity,
+		Serving:      self.serving,
+		Draining:     self.draining,
+		Inflight:     self.inflight,
+		Claim:        row.claim,
 	}
 	registration.CertifiedNames = slices.Clone(self.certifiedNames)
 	for _, acmeName := range self.acmeNames {
@@ -350,6 +366,8 @@ func signSocketRegistrationClaim(networkId Id, sign socketSignFunction, entry *s
 		ListenId:  entry.listenId.Bytes(),
 		Protocol:  entry.protocol,
 		AppMode:   entry.appMode,
+		// evs/store: the claim covers its store, so a dialer opens only to the holder of the Genesis it expects
+		StoreGenesis: entry.storeGenesis,
 	}
 	if tokenPath == nil {
 		claim.Name = entry.name

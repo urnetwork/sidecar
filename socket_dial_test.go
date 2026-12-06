@@ -100,6 +100,7 @@ type testDialOpener struct {
 
 	stateLock sync.Mutex
 	opened    []Id
+	requests  []*StreamOpenRequest
 	verified  []Id
 	// each accepted stream's far end, in order
 	farEnds []*socketPipeEnd
@@ -126,6 +127,7 @@ func (self *testDialOpener) verify(ctx context.Context, clientId Id) (*Subprotoc
 func (self *testDialOpener) open(ctx context.Context, clientId Id, request *StreamOpenRequest) (socketStream, error) {
 	self.stateLock.Lock()
 	self.opened = append(self.opened, clientId)
+	self.requests = append(self.requests, request)
 	self.events = append(self.events, "open")
 	self.stateLock.Unlock()
 	if self.onOpen != nil {
@@ -664,4 +666,156 @@ func TestSocketDialBusyBackoff(t *testing.T) {
 	if got := dialer.busyBackoff(1, 0); got != time.Duration(float64(settings.DialBusyBackoff)*(1-settings.Jitter)) {
 		t.Errorf("the low draw: %v", got)
 	}
+}
+
+// A Find answer's evs/store ticket and claim for listener, the claim under mark and storeGenesis.
+func (self *testDialFixture) storeFindTicket(t testing.TB, listener *testDialListener, mark string, storeGenesis []byte) *SocketFindTicket {
+	t.Helper()
+	self.ticketCount += 1
+	listenId := testSocketId("store listen " + listener.clientId.String())
+	ticket := &protocol.SocketTicket{
+		TicketId:         testSocketId("store ticket " + string(rune('a'+self.ticketCount))).Bytes(),
+		NetworkId:        testRegistrarNetworkId.Bytes(),
+		Name:             SocketStoreName,
+		ListenerClientId: listener.clientId.Bytes(),
+		ListenId:         listenId.Bytes(),
+		DialerClientId:   self.clientId.Bytes(),
+		DialerNetworkId:  testRegistrarNetworkId.Bytes(),
+		IssueTimeMillis:  1,
+		ExpireTimeMillis: 30_001,
+	}
+	signedTicket, err := SignSocketTicket(testAdmissionKeyId, testAdmissionKey, ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticketBytes, err := proto.Marshal(signedTicket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := listener.signer
+	if listener.wrongClaim {
+		signer = newTestSocketSigner("an impostor")
+	}
+	claimBody, err := proto.Marshal(&protocol.SocketRegistrationClaim{
+		NetworkId:    testRegistrarNetworkId.Bytes(),
+		Name:         SocketStoreName,
+		ListenId:     listenId.Bytes(),
+		Protocol:     SocketStoreProtocol,
+		AppMode:      mark,
+		StoreGenesis: storeGenesis,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := signer.sign(SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, claimBody, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := proto.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &SocketFindTicket{Ticket: ticketBytes, Claim: claim}
+}
+
+// DialStoreHolder's dialer (§9.9, D-SOCK-17): the Find names evs/store and the holder; before OPEN the verified
+// sidecar must be the holder and the claim evs/store's under the expected mark and store_genesis; no listen grant is
+// asked; the open is marked restricted; and Dial refuses evs/store.
+func TestStorageDialChecksTheHolderBeforeOpen(t *testing.T) {
+	storeGenesis := bytes.Repeat([]byte{0x5a}, 32)
+	for _, c := range []struct {
+		name         string
+		holderOf     func(holder *testDialListener, other *testDialListener) Id
+		mark         string
+		storeGenesis []byte
+		wrongClaim   bool
+		accepted     bool
+	}{
+		{name: "the holder", mark: SocketStoreAppModeIsland, storeGenesis: storeGenesis, accepted: true},
+		{name: "another sidecar", holderOf: func(holder *testDialListener, other *testDialListener) Id { return other.signer.sidecarId },
+			mark: SocketStoreAppModeIsland, storeGenesis: storeGenesis},
+		{name: "another mark", mark: SocketStoreAppModeNetwork, storeGenesis: storeGenesis},
+		{name: "another store", mark: SocketStoreAppModeIsland, storeGenesis: bytes.Repeat([]byte{0x01}, 32)},
+		{name: "a claim of another key", mark: SocketStoreAppModeIsland, storeGenesis: storeGenesis, wrongClaim: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			listener := newTestDialListener("holder")
+			listener.wrongClaim = c.wrongClaim
+			other := newTestDialListener("other")
+			fixture := newTestDialFixture(t, listener)
+			// no listen grant anywhere: evs/store asks none
+			fixture.policy.listen = map[Id]bool{}
+			holderId := listener.signer.sidecarId
+			if c.holderOf != nil {
+				holderId = c.holderOf(listener, other)
+			}
+			var finds []*SocketFindArgs
+			fixture.dialer.find = newSocketFindClient(func(ctx context.Context, args *SocketFindArgs) (*SocketFindResult, error) {
+				copied := *args
+				finds = append(finds, &copied)
+				return &SocketFindResult{Primary: fixture.storeFindTicket(t, listener, c.mark, c.storeGenesis)}, nil
+			})
+			fixture.dialer.storeHolder = &StorageHolder{SidecarId: holderId, Mark: SocketStoreAppModeIsland, StoreGenesis: storeGenesis}
+			conn, err := fixture.dialer.dial(context.Background(), &SocketAddress{Name: SocketStoreName}, nil, false)
+			if len(finds) == 0 || finds[0].Name != SocketStoreName || finds[0].Holder == nil || Id(*finds[0].Holder) != holderId || finds[0].NameToken != nil {
+				t.Fatalf("finds %+v", finds)
+			}
+			if !c.accepted {
+				if err == nil || len(fixture.opener.openedIds()) != 0 {
+					t.Fatalf("opened %v, %v", fixture.opener.openedIds(), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			fixture.opener.stateLock.Lock()
+			request := fixture.opener.requests[0]
+			fixture.opener.stateLock.Unlock()
+			if !request.Restricted || request.Target != fixture.labels.Label+":"+SocketStoreName {
+				t.Errorf("open %+v", request)
+			}
+			if asked, _ := fixture.policy.asked(); len(asked) != 0 {
+				t.Errorf("a listen grant was asked: %v", asked)
+			}
+		})
+	}
+
+	// Dial and a holder-less Find refuse evs/store
+	fixture := newTestDialFixture(t)
+	if _, err := fixture.dial(SocketStoreName); !errors.Is(err, ErrSocketDenied) {
+		t.Errorf("Dial of evs/store: %v", err)
+	}
+	if err := checkSocketFindArgs(&SocketFindArgs{Name: SocketStoreName, NetworkId: (*connect.Id)(&testRegistrarNetworkId)}); !errors.Is(err, errSocketFindInvalid) {
+		t.Errorf("a store find with no holder: %v", err)
+	}
+	holder := connect.Id(testSocketId("holder"))
+	if err := checkSocketFindArgs(&SocketFindArgs{Name: "smtp/25/mx", NetworkId: (*connect.Id)(&testRegistrarNetworkId), Holder: &holder}); !errors.Is(err, errSocketFindInvalid) {
+		t.Errorf("a holder off evs/store: %v", err)
+	}
+}
+
+// DialPinned's dialer (pairing's reach): the pinned sidecar alone, with no listen grant asked.
+func TestStorageDialPinnedAsksNoGrant(t *testing.T) {
+	listener := newTestDialListener("island")
+	fixture := newTestDialFixture(t, listener)
+	fixture.policy.listen = map[Id]bool{}
+	fixture.service.answers = [][]*testDialListener{{listener}}
+	fixture.dialer.skipListenGrant = true
+	other := testSocketId("another sidecar")
+	fixture.dialer.listenerSidecarId = &other
+	if _, err := fixture.dial(testDialName); err == nil {
+		t.Fatal("a listener other than the pinned one was opened")
+	}
+	fixture = newTestDialFixture(t, listener)
+	fixture.policy.listen = map[Id]bool{}
+	fixture.service.answers = [][]*testDialListener{{listener}}
+	fixture.dialer.skipListenGrant = true
+	fixture.dialer.listenerSidecarId = &listener.signer.sidecarId
+	conn, err := fixture.dial(testDialName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
 }
