@@ -89,7 +89,7 @@ func TestBaseOnesOwnerRowNamesTheSignedGenesis(t *testing.T) {
 		t.Errorf("the first device's row names admission %x, want SHA-256(Signed Genesis) %x", row.GetAdmissionSha256(), genesisSha256)
 	}
 	if signers := row.GetAdmissionSigners(); len(signers) != 1 || !bytes.Equal(signers[0], world.owner.sidecarId.Bytes()) ||
-		!bytes.Equal(row.GetIdentityPublicKey(), world.owner.key.Public().(ed25519.PublicKey)) ||
+		!bytes.Equal(row.GetIdentityKeySha256(), testRowKeyHash(world.owner.key.Public().(ed25519.PublicKey))) ||
 		!bytes.Equal(row.GetMemberId(), world.owner.memberId.Bytes()) {
 		t.Errorf("the first device's row: %v", row)
 	}

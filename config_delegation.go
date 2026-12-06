@@ -79,7 +79,8 @@ func (self *ConfigState) verifyDelegationSigner(signed *bridge.Signed, purpose s
 	if ConfigDelegationRowForwards(delegation) {
 		return ConfigSigner{}, fmt.Errorf("%w: a forwarding Delegation's key signs no %s: it admits nothing", ErrConfigSigner, signedType)
 	}
-	pubkey := delegation.GetPubkey()
+	// the row holds the key's hash (QD-1729): a key the store cannot find is none, and refuses the signer
+	pubkey := self.DelegationKey(delegation.GetDelegationId())
 	pubkeySha256 := sha256.Sum256(pubkey)
 	if len(pubkey) != ed25519.PublicKeySize || !bytes.Equal(pubkeySha256[:], signed.GetKeyId()) {
 		return ConfigSigner{}, fmt.Errorf("%w: key_id is not the Delegation's key", ErrConfigSigner)
@@ -174,7 +175,7 @@ func configApplyDelegation(next *configStateBuilder, statement *configStatement)
 		Signer:               statement.signers[0].RowsSigner(),
 		At:                   statement.n,
 		NotAfter:             delegation.GetNotAfter(),
-		Pubkey:               bytes.Clone(delegation.GetPubkey()),
+		PubkeySha256:         next.state.keepSigningKey(delegation.GetPubkey()),
 		ReaderXwingPublicKey: bytes.Clone(delegation.GetReaderXwingPublicKey()),
 		MaxAdmits:            delegation.GetMaxAdmits(),
 	}

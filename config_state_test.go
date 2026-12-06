@@ -36,8 +36,14 @@ func testConfigLogSettings() *ConfigLogSettings {
 	settings := DefaultConfigLogSettings()
 	settings.Log = NewNoopLogger()
 	settings.AclPrefix = testAclPrefixSettingsOn()
+	// every test log keeps the keys it applies in one store, as api answers any key of the network by its hash
+	// (GET /sidecar/signing-key), so a reader started at a base finds the keys its rows name by hash
+	settings.SigningKeys = testConfigSigningKeys
 	return settings
 }
+
+// The keys every test log's statements carried (testConfigLogSettings).
+var testConfigSigningKeys = newConfigSigningKeyStore(nil)
 
 // A synthetic id from a label, the same on every run.
 func testConfigId(label string) Id {
@@ -170,7 +176,7 @@ func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLog
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityPublicKey: self.owner.publicKey(),
+			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
 			IdentityAlg:       configIdentityAlgEd25519,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],

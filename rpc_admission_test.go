@@ -53,11 +53,12 @@ func (self *testAdmissionAuthority) admit(sidecarId Id, identitySeed []byte, edi
 		Row: &bridge.SidecarRow{
 			SidecarId:         sidecarId.Bytes(),
 			AdmittedAt:        self.pin.GetVersion() + 1,
-			IdentityPublicKey: bytes.Clone(identityPublicKey),
+			IdentityKeySha256: testSigningKeyHash(bytes.Clone(identityPublicKey)),
 			IdentityAlg:       "ed25519",
 			MemberId:          memberId.Bytes(),
 		},
-		MemberId: memberId,
+		MemberId:    memberId,
+		IdentityKey: bytes.Clone(identityPublicKey),
 	}
 	if edit != nil {
 		edit(admission)

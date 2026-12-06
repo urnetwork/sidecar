@@ -42,6 +42,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -418,8 +419,22 @@ func (self *AdmissionNet) logSettings() *sidecar.ConfigLogSettings {
 func admissionLogSettings() *sidecar.ConfigLogSettings {
 	settings := sidecar.DefaultConfigLogSettings()
 	settings.Log = sidecar.NewNoopLogger()
+	// every log here keeps the keys its statements carry in one store, as api answers any key of the network by its
+	// hash (GET /sidecar/signing-key), so a device that starts at a base finds the keys its rows name by hash
+	settings.SigningKeys = admissionSigningKeys
 	return settings
 }
+
+// The keys every log of the suite applied (admissionLogSettings), by hash.
+var admissionSigningKeys = func() *sidecar.SigningKeyStore {
+	keySettings := sidecar.DefaultSidecarSigningKeySettings()
+	keySettings.MemoryKeyCount = math.MaxInt
+	store, err := sidecar.NewSigningKeyStore(&sidecar.SigningKeyStoreArgs{Settings: keySettings})
+	if err != nil {
+		panic(err)
+	}
+	return store
+}()
 
 // The suite's stand-in for ACL's compile (C-05) until ACL-M2-04 registers CompileAcl: the log's acl statements as they
 // are, but for the tag owners a head's tags file declares, an AclRows whose atoms replace those of the same atom. Pure

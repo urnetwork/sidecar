@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -77,7 +78,31 @@ func (self *FakeApi) configLogSettings() *sidecar.ConfigLogSettings {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	settings.AclSpendCheck = self.configLogSpendCheck
+	settings.SigningKeys = self.configSigningKeysWithLock()
 	return settings
+}
+
+// The keys every verifier of this api keeps, in memory and unbounded, as api's own look-up finds every key of the
+// network (§6.9's keys row). The caller holds stateLock.
+func (self *FakeApi) configSigningKeysWithLock() *sidecar.SigningKeyStore {
+	if self.configSigningKeys == nil {
+		keySettings := sidecar.DefaultSidecarSigningKeySettings()
+		keySettings.MemoryKeyCount = math.MaxInt
+		store, err := sidecar.NewSigningKeyStore(&sidecar.SigningKeyStoreArgs{Settings: keySettings})
+		if err != nil {
+			panic(err)
+		}
+		self.configSigningKeys = store
+	}
+	return self.configSigningKeys
+}
+
+// GET /sidecar/signing-key/<hex hash>: a key some verifier of this api applied, sidecar.ErrSigningKeyUnknown for none.
+func (self *FakeApi) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	self.stateLock.Lock()
+	store := self.configSigningKeysWithLock()
+	self.stateLock.Unlock()
+	return store.Lookup(ctx, keyHash)
 }
 
 // The network's log, made empty on first use.

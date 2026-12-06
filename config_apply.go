@@ -374,7 +374,9 @@ func NewConfigLog(settings *ConfigLogSettings, signedGenesis []byte) (*ConfigLog
 		chains:       [][sha256.Size]byte{genesisChain},
 		chainsFrom:   0,
 		history:      self.history,
+		signingKeys:  configLogSigningKeys(settings),
 	}
+	state.keepSigningKey(genesis.GetOwnerIdentityPublicKey())
 	self.history.reset(state, nil)
 	self.state.Store(state)
 	return self, nil

@@ -15,8 +15,10 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -77,6 +79,12 @@ type ConfigLogSettings struct {
 	// does not carry (QD-1032). Every verifier of one network's log, api's included, must hold the same switch. Nil is
 	// DefaultAclPrefixSettings.
 	AclPrefix *AclPrefixSettings
+	// The network's signing keys by hash (signing_keys.go; §6.9's keys row; D-TEAM-44), which rows name by
+	// bridge.SigningKeyHash alone: IdentityKey and DelegationKey read a row's hash, then this store, and the log
+	// keeps here each key its Genesis, SidecarAdmits and Delegations carry. Nil gives the log a memory-only store of
+	// its own that keeps every key it is handed (configLogSigningKeys), so a log with no store still finds each key
+	// its entries named; a reader starting from a base's rows alone needs one that reads disk, the config head or api.
+	SigningKeys *SigningKeyStore
 }
 
 // §7.9's values.
@@ -249,6 +257,10 @@ type ConfigState struct {
 	// each sidecar's live forwarding Delegation, built on first use (config_forwarding.go)
 	forwardingOnce  sync.Once
 	forwardingCache map[Id]*bridge.DelegationRow
+
+	// the keys rows name by hash (ConfigLogSettings.SigningKeys), shared by every state of the log; nil for none,
+	// where every look-up fails closed
+	signingKeys *SigningKeyStore
 }
 
 // The network the log is of.
@@ -362,7 +374,7 @@ func (self *ConfigState) Sidecar(sidecarId Id) *AclSidecar {
 	if row == nil {
 		return nil
 	}
-	sidecar := &AclSidecar{Row: row, Ephemeral: row.GetEphemeral()}
+	sidecar := &AclSidecar{Row: row, Ephemeral: row.GetEphemeral(), IdentityKey: self.IdentityKey(sidecarId)}
 	if len(row.GetMemberId()) != 0 {
 		memberId, err := IdFromBytes(row.GetMemberId())
 		if err != nil {
@@ -415,15 +427,98 @@ func (self *ConfigState) RegisteredKey(keyId []byte) *bridge.KeyRow {
 }
 
 // The identity key the log admits for a sidecar, by its SidecarAdmit or, for a network's first device, the
-// Genesis; nil for none. A revoked sidecar keeps it, for what it signed before (§10.9's history row).
+// Genesis; nil for none. A revoked sidecar keeps it, for what it signed before (§10.9's history row). The row holds
+// the key's hash alone (identity_key_sha256; D-TEAM-44): the key is the Genesis's where it hashes to the row's, and
+// else the signing-key store's (signingKey), so a key the store cannot find, or bytes that hash to another, are no
+// key and every check under it fails closed. Before base 1 the Genesis owner's device has no row, and the Genesis
+// names its key.
 func (self *ConfigState) IdentityKey(sidecarId Id) []byte {
-	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityPublicKey()) != 0 {
-		return row.GetIdentityPublicKey()
+	if row := self.sidecars[sidecarId]; row != nil {
+		return self.signingKey(row.GetIdentityKeySha256())
 	}
 	if self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
 		return self.genesis.GetOwnerIdentityPublicKey()
 	}
 	return nil
+}
+
+// The signing key of a Delegation's row, by its pubkey_sha256 (QD-1729), as IdentityKey finds an admission's; nil
+// for no row or no key found.
+func (self *ConfigState) DelegationKey(delegationId []byte) []byte {
+	row := self.delegations[string(delegationId)]
+	if row == nil {
+		return nil
+	}
+	return self.signingKey(row.GetPubkeySha256())
+}
+
+// The key whose bridge.SigningKeyHash is keyHash: the Genesis owner's where it is that key, else the store's, held
+// to the hash again here; nil for a malformed hash, no store, or none found.
+func (self *ConfigState) signingKey(keyHash []byte) []byte {
+	if len(keyHash) != bridge.SigningKeyHashSize {
+		return nil
+	}
+	hash := [bridge.SigningKeyHashSize]byte(keyHash)
+	if self.genesis != nil {
+		if genesisKey := self.genesis.GetOwnerIdentityPublicKey(); len(genesisKey) != 0 && bridge.SigningKeyHash(genesisKey) == hash {
+			return genesisKey
+		}
+	}
+	if self.signingKeys == nil {
+		return nil
+	}
+	publicKey, err := self.signingKeys.Lookup(context.Background(), hash)
+	if err != nil || !signingKeyHashes(publicKey, hash) {
+		return nil
+	}
+	return publicKey
+}
+
+// The hash a row holds of publicKey (bridge.SigningKeyHash), after keeping publicKey in the log's store so the row's
+// readers find it. The store keeps it in memory before its disk, so a disk that fails costs only that copy, never
+// the entry, which every reader applies alike.
+func (self *ConfigState) keepSigningKey(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	if self.signingKeys != nil {
+		_, _ = self.signingKeys.Keep(publicKey)
+	}
+	return keyHash[:]
+}
+
+// The store a log keeps its keys in: settings', or else one of the log's own, in memory and unbounded, since its keys
+// have nowhere else to come from.
+func configLogSigningKeys(settings *ConfigLogSettings) *SigningKeyStore {
+	if settings.SigningKeys != nil {
+		return settings.SigningKeys
+	}
+	return newConfigSigningKeyStore(nil)
+}
+
+// A store in memory alone that keeps every key it is handed, reading keys/<hex hash> from config's head, if any, at
+// each miss: a log's own, whose keys have nowhere else to stay.
+func newConfigSigningKeyStore(config func() SigningKeyConfigReader) *SigningKeyStore {
+	return newConfigSigningKeyStoreOn(nil, config, nil)
+}
+
+// A log's store: sealed on disk under SidecarSigningKeySettings' memory bound where disk is given, else in memory
+// alone and unbounded, since its keys then have nowhere else to stay; at each miss it reads keys/<hex hash> from
+// config's head, then api, each where given.
+func newConfigSigningKeyStoreOn(disk SidecarStore, config func() SigningKeyConfigReader, api SigningKeyFetcher) *SigningKeyStore {
+	keySettings := DefaultSidecarSigningKeySettings()
+	if disk == nil {
+		keySettings.MemoryKeyCount = math.MaxInt
+	}
+	store, err := NewSigningKeyStore(&SigningKeyStoreArgs{Settings: keySettings, Disk: disk, Config: config, Api: api})
+	if err == nil {
+		return store
+	}
+	// a disk the store cannot narrow keeps the keys in memory instead
+	keySettings.MemoryKeyCount = math.MaxInt
+	store, err = NewSigningKeyStore(&SigningKeyStoreArgs{Settings: keySettings, Config: config, Api: api})
+	if err != nil {
+		panic(err)
+	}
+	return store
 }
 
 // The member an untagged row names, false for a tagged row or a malformed id.
@@ -765,6 +860,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		chainsFrom:          state.chainsFrom,
 		basePins:            state.basePins,
 		history:             state.history,
+		signingKeys:         state.signingKeys,
 
 		headSettingsRecordSha256:        state.headSettingsRecordSha256,
 		headVersioningRulesRecordSha256: state.headVersioningRulesRecordSha256,
